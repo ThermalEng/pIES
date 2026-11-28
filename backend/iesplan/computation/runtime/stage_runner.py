@@ -11,6 +11,7 @@ Enforces the container stage lifecycle through ``JobRunnerClient``:
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import time
@@ -240,12 +241,10 @@ class ContainerStageRunner:
         *,
         attempt_id: str | None = None,
         stage_id: str | None = None,
-        include_stats: bool = False,
     ) -> tuple[StageInspection, ...]:
         return self.client.list_stages(
             attempt_id=attempt_id,
             stage_id=stage_id,
-            include_stats=include_stats,
         )
 
     def stop_stage(
@@ -332,7 +331,6 @@ class ContainerStageRunner:
         final_inspection = self.client.inspect_stage(
             stage_execution_id,
             iterations_tail=spec.iterations_tail,
-            include_stats=True,
         )
         if final_inspection.termination_reason is None and inspection.termination_reason is not None:
             final_inspection = replace(
@@ -441,7 +439,9 @@ class ContainerStageRunner:
                 try:
                     os.link(src_path, target)
                     continue
-                except OSError:
+                except OSError as exc:
+                    if exc.errno != errno.EXDEV:
+                        raise
                     target.unlink(missing_ok=True)
             chunk_source = MemoryContent(content) if isinstance(content, bytes) else content
             with open(target, "wb") as handle:
@@ -481,7 +481,6 @@ class ContainerStageRunner:
             inspection = self.client.inspect_stage(
                 stage_execution_id,
                 iterations_tail=0,
-                include_stats=False,
             )
         return inspection
 

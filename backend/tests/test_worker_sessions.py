@@ -84,7 +84,7 @@ class TestProgressVisibleAcrossSessions:
         claim = _claim(factory, env["task"].id)
         with factory() as db:
             assert worker_app.report_attempt_progress(
-                db, claim.attempt_id, claim.lease_token,
+                db, claim.attempt_id,
                 env["task"].id, 45.0, "solve", {"it": 1},
             ) is True
             db.rollback()  # 调用方回滚: 已提交进度不受影响
@@ -98,13 +98,13 @@ class TestProgressVisibleAcrossSessions:
     def test_rejected_progress_writes_nothing(
         self, factory, env: dict[str, Any]
     ):
-        """错误 token 的进度被拒绝, 不在其他会话留下任何进度行。"""
-        from uuid import uuid4
-
+        """已结束尝试的进度被拒绝, 不在其他会话留下任何进度行。"""
         claim = _claim(factory, env["task"].id)
         with factory() as db:
+            worker_app.fail_attempt(db, claim, code="TASK-SOLVE-001", message="done")
+        with factory() as db:
             assert worker_app.report_attempt_progress(
-                db, claim.attempt_id, uuid4(), env["task"].id, 50.0, "solve",
+                db, claim.attempt_id, env["task"].id, 50.0, "solve",
             ) is False
         with factory() as other:
             assert tasks_domain.get_progress(other, claim.attempt_id) is None
