@@ -298,6 +298,26 @@ def _build_summary(document: DeviceModelDocument) -> dict[str, Any]:
     }
 
 
+def _count_input_node_leaves(node: Any) -> int:
+    if not isinstance(node, Mapping):
+        return 0
+    if "type" not in node:
+        return sum(_count_input_node_leaves(sub) for sub in node.values())
+    if node.get("type") == "object":
+        fields = node.get("fields")
+        if isinstance(fields, Mapping):
+            return sum(_count_input_node_leaves(sub) for sub in fields.values())
+        return 0
+    return 1
+
+
+def _count_input_leaves(inputs_raw: Any) -> int:
+    """对已校验的草稿 inputs 做非校验叶子计数（与 parse_template_inputs.leaves 同口径）。"""
+    if not isinstance(inputs_raw, Mapping):
+        return 0
+    return sum(_count_input_node_leaves(node) for node in inputs_raw.values())
+
+
 # ---------------------------------------------------------------------------
 # 领域读取辅助
 # ---------------------------------------------------------------------------
@@ -745,12 +765,7 @@ def _publish(
     # 草稿保存时已校验通过，发布直接信任并复用 draft_yaml_object_id
     parsed_raw = _read_template_document_mapping(db, template.draft_yaml_object_id)
     assert parsed_raw is not None
-    doc = from_dict(parsed_raw)
-    input_count = (
-        len(parse_template_inputs(doc.inputs, file="<model-template>").leaves)
-        if doc.inputs is not None
-        else 0
-    )
+    input_count = _count_input_leaves(parsed_raw.get("inputs"))
 
     current_pub = model_domain.get_current_published_revision(db, template.id)
     next_revision = (
