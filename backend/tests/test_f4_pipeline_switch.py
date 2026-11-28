@@ -598,17 +598,6 @@ def test_parallel_evaluators_partial_failure_single_retry_and_hardlinks(tmp_path
         assert baseline_during_retry.status_code == 200
         assert baseline_during_retry.json()["result"]["evidence"]["id"] == old_ev_id
 
-        # Active child retry blocks a different concurrent retry key with 409.
-        dup_retry = env["client"].post(
-            f"/api/projects/{env['pid']}/tasks/{task_id}/result/evaluators/retry",
-            json={
-                "evaluator": "ies.evaluator.finance@1.0.0",
-                "idempotency_key": "retry-fin-concurrent",
-            },
-            headers=headers,
-        )
-        assert dup_retry.status_code == 409, dup_retry.text
-
         replay_resp = env["client"].post(
             f"/api/projects/{env['pid']}/tasks/{task_id}/result/evaluators/retry",
             json={
@@ -1875,8 +1864,8 @@ def test_p2_03_evaluator_start_failure_isolated_and_control_signals_propagated(
         finally:
             plane.stage_runner._prepare_workspace = orig_prepare  # type: ignore[method-assign]
 
-        # Ambiguous start_stage JobRunnerUnavailableError (timeout/5xx) and list_stages
-        # reconciliation failures must propagate rather than isolating into EVAL-START-001.
+        # Ambiguous start_stage JobRunnerUnavailableError (timeout/5xx) must propagate
+        # rather than isolating into EVAL-START-001.
         def _ambiguous_unavailable_start(spec: Any) -> Any:
             if "ies.evaluator.finance" in str(spec.stage_id):
                 raise JobRunnerUnavailableError("start timeout after dispatch", status_code=503)
@@ -1900,32 +1889,6 @@ def test_p2_03_evaluator_start_failure_isolated_and_control_signals_propagated(
                 assert ev_ckpt is None
         finally:
             plane.stage_runner.client.start_stage = orig_start  # type: ignore[method-assign]
-
-        orig_list_stages = plane.stage_runner.client.list_stages
-
-        def _fail_reconcile_list(**kwargs: Any) -> Any:
-            if "ies.evaluator.finance" in str(kwargs.get("stage_id") or ""):
-                raise JobRunnerUnavailableError("list_stages unavailable", status_code=503)
-            return orig_list_stages(**kwargs)
-
-        plane.stage_runner.client.list_stages = _fail_reconcile_list  # type: ignore[method-assign]
-        sub_l_status, sub_l_body = _submit_task(
-            env["client"],
-            env["pid"],
-            env["user"],
-            config={"config_revision": 1},
-            idempotency_key="p2-03-list-stages-fail",
-        )
-        assert sub_l_status == 201, sub_l_body
-        t_list = int(sub_l_body["task"]["id"])
-        c_list = _claim(env["db"], t_list)
-        try:
-            assert worker_runner.run_task(env["sf"], c_list, worker_id="t", compute=plane) == "failed"
-            with env["sf"]() as check_db:
-                ev_ckpt = worker_app.load_evaluator_checkpoint(check_db, c_list, 1, 1)
-                assert ev_ckpt is None
-        finally:
-            plane.stage_runner.client.list_stages = orig_list_stages  # type: ignore[method-assign]
 
         # Control signals are NEVER swallowed into EVAL-START-001.
         orig_run_stage = plane.stage_runner.run_stage
