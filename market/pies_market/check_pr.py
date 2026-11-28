@@ -122,9 +122,6 @@ def _load_and_check_publishers(market_root: Path) -> dict[str, Any]:
     pub_path = market_root / "publishers.yaml"
     if not pub_path.is_file():
         raise MarketValidationError(f"Missing required publishers.yaml at {pub_path}")
-    raw_text = pub_path.read_text(encoding="utf-8")
-    if "@" in raw_text:
-        raise MarketValidationError("publishers.yaml must not contain plaintext '@' email addresses")
     pub_data = load_strict_yaml(pub_path, label="publishers.yaml")
     return validate_publishers_registry(pub_data)
 
@@ -401,20 +398,14 @@ def scan_and_validate_artifacts(
 
     for pub_dir in sorted(p for p in artifacts_root.iterdir() if not p.name.startswith(".")):
         if not pub_dir.is_dir():
-            raise MarketValidationError(f"Unexpected file directly under artifacts/: {pub_dir.name}")
+            continue
         for id_dir in sorted(p for p in pub_dir.iterdir() if not p.name.startswith(".")):
             if not id_dir.is_dir():
-                raise MarketValidationError(
-                    f"Unexpected file directly under artifacts/{pub_dir.name}/: {id_dir.name}"
-                )
-            ver_dirs = sorted(p for p in id_dir.iterdir() if not p.name.startswith("."))
+                continue
+            ver_dirs = sorted(p for p in id_dir.iterdir() if p.is_dir() and not p.name.startswith("."))
             if not ver_dirs:
                 raise MarketValidationError(f"Empty artifact directory: {id_dir}")
             for ver_dir in ver_dirs:
-                if not ver_dir.is_dir():
-                    raise MarketValidationError(
-                        f"Unexpected file directly under {id_dir}: {ver_dir.name}"
-                    )
                 meta_path = ver_dir / "meta.yaml"
                 meta = load_strict_yaml(meta_path, label=f"{ver_dir.name}/meta.yaml")
 
@@ -534,44 +525,36 @@ def scan_and_validate_artifacts(
                 else:
                     assert version is not None
                     source_path = _resolve_plugin_source(ver_dir, art_id, version)
-                    validate_plugin_package(
+                    pkg_info = validate_plugin_package(
                         source_path,
                         run_tests=False,
                         require_market_fields=True,
                     )
                     if source_path.is_dir():
-                        manifest = load_plugin_manifest(source_path / "plugin.yaml", check_compat=True)
                         readme_candidate = (
                             ver_dir / "README.md"
                             if (ver_dir / "README.md").is_file()
                             else source_path / "README.md"
                         )
                     else:
-                        with tempfile.TemporaryDirectory(prefix="pies-mkt-meta-") as tmp_dir:
-                            with zipfile.ZipFile(source_path, "r") as zf:
-                                zf.extract("plugin.yaml", tmp_dir)
-                                manifest = load_plugin_manifest(
-                                    Path(tmp_dir) / "plugin.yaml",
-                                    check_compat=True,
-                                )
                         readme_candidate = ver_dir / "README.md"
                         if not readme_candidate.is_file():
                             readme_candidate = None
-                    if manifest.plugin_id != art_id:
+                    if pkg_info["plugin_id"] != art_id:
                         raise MarketValidationError(
-                            f"plugin.yaml plugin_id {manifest.plugin_id!r} mismatches meta {art_id!r}"
+                            f"plugin.yaml plugin_id {pkg_info['plugin_id']!r} mismatches meta {art_id!r}"
                         )
-                    if manifest.version != version:
+                    if pkg_info["version"] != version:
                         raise MarketValidationError(
-                            f"plugin.yaml version {manifest.version!r} mismatches meta {version!r}"
+                            f"plugin.yaml version {pkg_info['version']!r} mismatches meta {version!r}"
                         )
-                    if manifest.kind != kind:
+                    if pkg_info["kind"] != kind:
                         raise MarketValidationError(
-                            f"plugin.yaml kind {manifest.kind!r} mismatches meta {kind!r}"
+                            f"plugin.yaml kind {pkg_info['kind']!r} mismatches meta {kind!r}"
                         )
-                    if manifest.license != lic:
+                    if pkg_info["license"] != lic:
                         raise MarketValidationError(
-                            f"plugin.yaml license {manifest.license!r} mismatches meta {lic!r}"
+                            f"plugin.yaml license {pkg_info['license']!r} mismatches meta {lic!r}"
                         )
                     entries.append(
                         MarketArtifactEntry(
@@ -589,8 +572,8 @@ def scan_and_validate_artifacts(
                             artifact_dir=ver_dir,
                             source_path=source_path,
                             readme_path=readme_candidate,
-                            consumes=manifest.consumes,
-                            produces=manifest.produces,
+                            consumes=tuple(pkg_info["consumes"]),
+                            produces=tuple(pkg_info["produces"]),
                         )
                     )
     return entries

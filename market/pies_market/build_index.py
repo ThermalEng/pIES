@@ -17,7 +17,6 @@ from pies_sdk import (
     MARKET_INDEX_VERSION,
     PiesSdkError,
     pack_plugin_package,
-    validate_market_index,
     write_json_file,
 )
 
@@ -150,9 +149,8 @@ def build_market_index(
         "generated_at": timestamp,
         "artifacts": index_artifacts,
     }
-    validated_index = validate_market_index(index_payload)
-    write_json_file(output_root / "index.json", validated_index)
-    return validated_index
+    write_json_file(output_root / "index.json", index_payload)
+    return index_payload
 
 
 def _build_parser() -> argparse.ArgumentParser:

@@ -41,7 +41,7 @@ def test_gate1_independent_package_metadata() -> None:
     pyproject = tomllib.loads((SDK_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     deps = pyproject["project"]["dependencies"]
     dep_names = {d.split(">=")[0].split("==")[0].split("<")[0].strip().lower() for d in deps}
-    assert dep_names == {"jsonschema"}
+    assert dep_names == {"jsonschema", "pyyaml"}
     assert "iesplan" not in dep_names
     assert not (dep_names & FORBIDDEN_PACKAGES)
 

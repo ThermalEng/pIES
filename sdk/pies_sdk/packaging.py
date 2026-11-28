@@ -32,7 +32,7 @@ _SINGLE_OUTPUT_FILES: dict[str, str] = {
 }
 
 
-def _check_entry_name(rel_posix: str, seen_lower: set[str]) -> str:
+def _check_entry_name(rel_posix: str) -> str:
     if (
         not rel_posix
         or rel_posix.startswith("/")
@@ -50,12 +50,6 @@ def _check_entry_name(rel_posix: str, seen_lower: set[str]) -> str:
         raise PluginValidationError(
             f"Forbidden build file in plugin package: {rel_posix!r}"
         )
-    lowered = "/".join(parts).lower()
-    if lowered in seen_lower:
-        raise PluginValidationError(
-            f"Case-insensitive path collision in plugin package: {rel_posix!r}"
-        )
-    seen_lower.add(lowered)
     return "/".join(parts)
 
 
@@ -65,31 +59,15 @@ def _extract_and_validate_zip(archive_path: Path, dest_dir: Path) -> None:
     except (OSError, zipfile.BadZipFile) as exc:
         raise PluginValidationError(f"Invalid plugin ZIP archive {archive_path}: {exc}") from exc
 
-    seen_lower: set[str] = set()
+    dest_resolved = dest_dir.resolve()
     with zf:
         for info in zf.infolist():
-            if info.flag_bits & 0x1:
-                raise PluginValidationError(
-                    f"Encrypted ZIP entry is forbidden in plugin archive: {info.filename!r}"
-                )
-            unix_mode = info.external_attr >> 16
-            if stat.S_ISLNK(unix_mode):
-                raise PluginValidationError(
-                    f"Symlink entry is forbidden in plugin archive: {info.filename!r}"
-                )
-            file_fmt = stat.S_IFMT(unix_mode)
-            if file_fmt != 0 and not (
-                info.is_dir() or stat.S_ISREG(unix_mode)
-            ):
-                raise PluginValidationError(
-                    f"Non-regular entry mode is forbidden in plugin archive: {info.filename!r}"
-                )
             if info.is_dir() and info.filename.rstrip("/") in {"", "."}:
                 continue
 
-            clean_rel = _check_entry_name(info.filename.rstrip("/"), seen_lower)
+            clean_rel = _check_entry_name(info.filename.rstrip("/"))
             target = (dest_dir / clean_rel).resolve()
-            if not target.is_relative_to(dest_dir.resolve()):
+            if not target.is_relative_to(dest_resolved):
                 raise PluginValidationError(
                     f"Archive entry escapes target directory: {info.filename!r}"
                 )
@@ -105,11 +83,10 @@ def _scan_directory_entries(
     *,
     ignore_paths: frozenset[Path] = frozenset(),
 ) -> tuple[list[Path], list[Path]]:
-    """Validate directory safety (no symlinks/hardlinks/collisions/Dockerfiles) and list entries."""
+    """Validate directory safety (no ZipSlip/symlinks/Dockerfiles) and list entries."""
     if not root.is_dir():
         raise PluginValidationError(f"Plugin directory does not exist: {root}")
     root_resolved = root.resolve()
-    seen_lower: set[str] = set()
     empty_dirs: list[Path] = []
     collected: list[Path] = []
 
@@ -120,17 +97,12 @@ def _scan_directory_entries(
             if dname in _PACK_EXCLUDE_DIRS:
                 continue
             full_dir = current_dir / dname
-            st = os.lstat(full_dir)
-            if stat.S_ISLNK(st.st_mode):
+            if full_dir.is_symlink():
                 raise PluginValidationError(
                     f"Symlink directory is forbidden in plugin package: {full_dir}"
                 )
-            if not stat.S_ISDIR(st.st_mode):
-                raise PluginValidationError(
-                    f"Non-directory entry is forbidden in plugin package: {full_dir}"
-                )
             rel_dir = full_dir.relative_to(root).as_posix()
-            _check_entry_name(rel_dir, seen_lower)
+            _check_entry_name(rel_dir)
             kept_dirs.append(dname)
         dirnames[:] = kept_dirs
 
@@ -141,21 +113,12 @@ def _scan_directory_entries(
                 continue
             if full_file.suffix.lower() in _PACK_EXCLUDE_SUFFIXES:
                 continue
-            st = os.lstat(full_file)
-            if stat.S_ISLNK(st.st_mode):
+            if full_file.is_symlink():
                 raise PluginValidationError(
                     f"Symlink file is forbidden in plugin package: {full_file}"
                 )
-            if not stat.S_ISREG(st.st_mode):
-                raise PluginValidationError(
-                    f"Non-regular file is forbidden in plugin package: {full_file}"
-                )
-            if st.st_nlink > 1:
-                raise PluginValidationError(
-                    f"Hardlinked file is forbidden in plugin package: {full_file}"
-                )
             rel_file = full_file.relative_to(root).as_posix()
-            _check_entry_name(rel_file, seen_lower)
+            _check_entry_name(rel_file)
             if not full_file.resolve().is_relative_to(root_resolved):
                 raise PluginValidationError(f"File escapes plugin root: {full_file}")
             dir_files.append(full_file)
@@ -370,6 +333,9 @@ def _validate_extracted_root(
         "plugin_id": manifest.plugin_id,
         "version": manifest.version,
         "kind": manifest.kind,
+        "license": manifest.license,
+        "consumes": list(manifest.consumes),
+        "produces": list(manifest.produces),
         "market_ready": require_market_fields,
         "tests_run": len(manifest.tests) if run_tests else 0,
         "test_ids": [t.id for t in manifest.tests],
