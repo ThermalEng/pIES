@@ -683,7 +683,7 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
         assembly_id="asm-f",
         calculation_config_id="c-1",
     )
-    with pytest.raises(worker_app.StageExecutionError, match="stopped_after_staging"):
+    with pytest.raises(worker_app.StageExecutionError) as exc_info:
         worker_app.generate_bundle(
             plane,
             snap,
@@ -699,6 +699,7 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
             session_factory=factory,
             save_checkpoint=worker_app.save_bundle_checkpoint,
         )
+    assert exc_info.value.termination_reason == "stopped_after_staging"
 
     assert len(seen_specs) == 1
     spec = seen_specs[0]

@@ -513,7 +513,7 @@ def _save_evaluated_stage_checkpoint(
     hourly_content: Content | bytes | None = None,
     hourly_meta: Mapping[str, Any] | None = None,
     planning_variables: Sequence[Mapping[str, Any]] = (),
-) -> int:
+) -> dict[str, dict[str, Any]]:
     try:
         to_seal: dict[str, tuple[Content | bytes, str]] = {
             "result.json": (
@@ -536,7 +536,8 @@ def _save_evaluated_stage_checkpoint(
             data["hourly_file"] = files["hourly/series.json"]
         if hourly_meta is not None:
             data["hourly_meta"] = thaw_json_value(hourly_meta)
-        return _publish(db, claim, number, stage, data, {stage: files})
+        _publish(db, claim, number, stage, data, {stage: files})
+        return {k: dict(v) for k, v in files.items()}
     except Exception:
         db.rollback()
         raise
@@ -558,7 +559,7 @@ def save_algorithm_checkpoint(
     hourly_content: Content | bytes | None = None,
     hourly_meta: Mapping[str, Any] | None = None,
     planning_variables: Sequence[Mapping[str, Any]] = (),
-) -> int:
+) -> dict[str, dict[str, Any]]:
     """Persist unified algorithm stage outputs durably before cleanup_stage."""
     return _save_evaluated_stage_checkpoint(
         db,

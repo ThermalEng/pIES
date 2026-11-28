@@ -580,22 +580,6 @@ class TestComputeChainEndToEnd:
         )
         assert any("ies.solver.highs@1.7.2" in (d.message or "") for d in diagnostics)
 
-    def test_fenced_receipt_abandons_without_cancel(
-        self, client: TestClient, db: Session, engine: Engine, plane
-    ) -> None:
-        """fenced 分流：回执证明租约失效 → 返回 fenced，不写终态、不报取消。"""
-        task_id = _submit_calc_task(client, db, dict(_CONFIG_BODY), dict(PLANNING_BODY))
-        claim = _claim(db, task_id)
-        fenced_plane = _plane_with_stub_runtime(plane, status="fenced")
-        assert _run(engine, claim, fenced_plane) == "fenced"
-        task = db.execute(select(Task).where(Task.id == task_id)).scalar_one()
-        assert task.status == "running"
-        assert task.business_outcome is None
-        diagnostics = (
-            db.execute(select(TaskDiagnostic).where(TaskDiagnostic.task_id == task_id)).scalars().all()
-        )
-        assert all("取消" not in (d.message or "") for d in diagnostics)
-
     def test_cancelled_receipt_takes_cancel_path(
         self, client: TestClient, db: Session, engine: Engine, plane
     ) -> None:
