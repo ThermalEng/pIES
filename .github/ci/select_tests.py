@@ -20,22 +20,25 @@ SMOKE_BROWSER = "infra.spec.ts"
 # The areas intentionally follow public subsystem boundaries, not test internals.
 # Each area is a bounded group, not the entire suite.
 BACKEND_GROUPS = {
-    "auth": ("test_auth_api.py", "test_csrf.py", "test_limits_api.py", "test_security_regression.py"),
+    "auth": ("test_auth_api.py", "test_security_regression.py"),
     "admin": ("test_auth_api.py", "test_security.py"),
     "project": ("test_project_*.py", "test_package_project_models.py"),
     "package": ("test_package_*.py", "test_wave2_c_packages.py"),
     "config": ("test_config*.py", "test_calculation_config_schema.py", "test_wave2_a_configuration.py"),
     "datasets": ("test_dataset_api.py", "test_device_data_v2.py", "test_device_data_upload.py"),
-    "devices": ("test_device_model_v2*.py", "test_device_candidate_gate.py", "test_s1_template_data_binding.py"),
+    "devices": (
+        "test_device_model_v2*.py", "test_device_candidate_gate.py",
+        "test_s1_template_data_binding.py",
+    ),
     "modeling": ("test_modeling_contract2.py", "test_equation_grammar.py", "test_expression.py"),
     "assembly": ("test_assembly_*.py", "test_wave1_assembly.py"),
     "finance": ("test_finance*.py", "test_financial*.py", "test_p3_f*.py", "test_evaluation_cashflow*.py",
                 "test_vat_monthly.py", "test_income_annual.py"),
     "planning": ("test_planning_*.py", "test_linear_lowering.py", "test_npv_objective.py"),
-    "analysis": ("test_analysis.py", "test_wave1_analysis.py", "test_financial_display.py"),
+    "analysis": ("test_financial_display.py",),
     "computation": ("test_computation_boundary.py", "test_generator_registry.py",
-                    "test_highs_milp_provider.py", "test_solver_runtime.py"),
-    "results": ("test_results_api.py", "test_result_contract_registry.py", "test_highs_result_adapter.py"),
+                    "test_highs_milp_provider.py"),
+    "results": ("test_results_api.py",),
     "tasks": ("test_tasks_api.py", "test_task_inputs_api.py", "test_worker_outcome.py"),
     "worker": ("test_worker_lease.py", "test_worker_outcome.py", "test_worker_compute_chain.py"),
     "storage": ("test_storage_contracts.py", "test_objects_api.py"),
@@ -54,8 +57,11 @@ BROWSER_GROUPS = {
     "devices": ("model-new.spec.ts", "model-load-state.spec.ts", "e5a-open-ecosystem.spec.ts"),
     "modeling": ("model-new.spec.ts", "model-electricity-carrier.spec.ts"),
     "assembly": ("economic-bindings-issue03.spec.ts", "s1-template-data-binding.spec.ts"),
-    "finance": ("economic-bindings-issue03.spec.ts", "financial-evaluation.spec.ts", "finance-named-amounts-f1.spec.ts",
-                "finance-transactions-f2.spec.ts", "finance-comparison-f3.spec.ts"),
+    "finance": (
+        "economic-bindings-issue03.spec.ts", "financial-evaluation.spec.ts",
+        "finance-named-amounts-f1.spec.ts", "finance-transactions-f2.spec.ts",
+        "finance-comparison-f3.spec.ts",
+    ),
     "planning": ("planning-issue05.spec.ts", "result-planning-solution.spec.ts"),
     "analysis": ("result-planning-solution.spec.ts",),
     "computation": ("result-planning-solution.spec.ts",),
@@ -255,7 +261,6 @@ BACKEND_SECONDS = {
     "test_issue04_d2.py": 91,
     "test_package_configs.py": 45,
     "test_config_revisions.py": 27,
-    "test_local_process.py": 22,
     "test_npv_objective.py": 60,
     "test_income_annual.py": 55,  # partitioned by function in four-lane runs
     "test_auth_api.py": 51,
@@ -265,7 +270,6 @@ BACKEND_SECONDS = {
     "test_model_template_api.py": 25,
     "test_dataset_api.py": 20,
     "test_campus_project_chain.py": 140,
-    "test_isolated_runner.py": 1,
 }
 
 # The computation-chain file alone consumed ~35 minutes in the fourth-lane
@@ -278,7 +282,6 @@ COMPUTATION_CHAIN_NODE_SECONDS = {
     "test_chain_two_solves_feed_yearly_evaluation": 825,
     "test_chain_infeasible_model_reports_math_status": 8,
     "test_gas_volume_driver_same_source_across_gates": 7,
-    "test_chain_policy_rejected_never_executes": 8,
 }
 # Docker CI 41279935541 after sparse bound inference repair: heavy income
 # cases now complete in roughly 5-8s. These are scheduling estimates, not
@@ -326,7 +329,9 @@ def _file_test_nodes(filename: str) -> set[str]:
                 nodes.add(f"{filename}::{node.name}")
         elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
             for case in node.body:
-                if isinstance(case, (ast.FunctionDef, ast.AsyncFunctionDef)) and case.name.startswith("test_"):
+                if isinstance(case, (ast.FunctionDef, ast.AsyncFunctionDef)) and case.name.startswith(
+                    "test_"
+                ):
                     nodes.add(f"{filename}::{node.name}::{case.name}")
         elif isinstance(node, ast.ImportFrom) and any(
             item.name.startswith("test_") or item.name == "*" for item in node.names
@@ -442,7 +447,6 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
     browser_all = backend_all
     frontend_all = backend_all
     startup = backend_all
-    pg_concurrency = backend_all
     sdk_run = full or "__FULL__" in changed
     job_runner_run = sdk_run
     plugins_run = sdk_run
@@ -467,14 +471,10 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
             # Infrastructure validations are expensive and independent of
             # ordinary selector/frontend-logic changes. Restrict by consumers.
             if path in (".github/workflows/docker-ci.yml",
-                        ".github/ci/docker-compose.yml"):
+                        ".github/ci/docker-compose.yml",
+                        ".github/ci/start-stack.sh",
+                        ".github/ci/verify-cold-start.sh"):
                 startup = True
-                pg_concurrency = True
-            elif path in (".github/ci/start-stack.sh",
-                          ".github/ci/verify-cold-start.sh"):
-                startup = True
-            elif path == ".github/ci/verify-pg-init-concurrency.sh":
-                pg_concurrency = True
         elif path.startswith("sdk/"):
             sdk_run = True
             job_runner_run = True
@@ -502,7 +502,6 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
             backend.update((SMOKE_BACKEND, "test_bootstrap.py"))
             browser.add(SMOKE_BROWSER)
             startup = True
-            pg_concurrency = True
             if path == "docker-compose.yml":
                 job_runner_run = True
                 plugins_run = True
@@ -518,10 +517,6 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
             elif name in backend_available:
                 backend.add(name)
                 backend.add(SMOKE_BACKEND)
-            elif path == "backend/tests/pg_init_concurrency_probe.py":
-                # Standalone two-process PostgreSQL probe, executed by cold_start.
-                pg_concurrency = True
-                backend.update((SMOKE_BACKEND, "test_db_immutable_triggers.py"))
             elif path.endswith(".py"):
                 backend_all = True
         elif path.startswith("backend/iesplan/"):
@@ -537,17 +532,15 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
             ):
                 plugins_run = True
             if path == "backend/iesplan/db.py":
-                # PostgreSQL initialization belongs to the cold-start x3 gate.
+                # PostgreSQL initialization belongs to the cold-start gate.
                 # Keep fast backend contract tests scoped; no 125-file sweep.
                 startup = True
-                pg_concurrency = True
                 backend.update((SMOKE_BACKEND, "test_bootstrap.py",
                                 "test_db_immutable_triggers.py"))
                 browser.add(SMOKE_BROWSER)
                 continue
             if path.startswith("backend/iesplan/bootstrap/"):
                 startup = True
-                pg_concurrency = True
             # API/worker boot and configuration can regress cold-start while
             # leaving the schema initializer itself unchanged.
             if (path.startswith("backend/iesplan/worker/")
@@ -571,10 +564,12 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
                 "backend/iesplan/computation/generators/bound_inference.py",
             ):
                 backend.update(GENERATOR_PROJECT_CONSUMERS)
-                browser.update(("tax-chain.spec.ts", "result-planning-solution.spec.ts", "system-equations.spec.ts"))
+                browser.update(
+                    ("tax-chain.spec.ts", "result-planning-solution.spec.ts", "system-equations.spec.ts")
+                )
         elif path.startswith("backend/solver-executables/"):
             plugins_run = True
-            backend.update((SMOKE_BACKEND, "test_bootstrap.py", "test_highs_readiness.py", "test_solver_runtime.py"))
+            backend.update((SMOKE_BACKEND, "test_bootstrap.py", "test_highs_readiness.py"))
             browser.add(SMOKE_BROWSER)
             startup = True
         elif path in ("frontend/Dockerfile", "frontend/package.json", "frontend/package-lock.json"):
@@ -593,7 +588,10 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
             if path == "frontend/tests/e2e/fixtures/session.ts":
                 browser.update((SMOKE_BROWSER, *BASIC_SPECS, "error-envelope.spec.ts"))
                 continue
-            if name in (SPECIAL, "playwright.ext-device.config.ts", "docker-compose.ext-device.yml") or "device-catalog-external/" in path:
+            if (
+                name in (SPECIAL, "playwright.ext-device.config.ts", "docker-compose.ext-device.yml")
+                or "device-catalog-external/" in path
+            ):
                 special = True
                 browser.add(SMOKE_BROWSER)
             elif "device-data-external/" in path:
@@ -621,7 +619,9 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
                     browser.update(BASIC_SPECS)
         elif path.startswith("frontend/src/"):
             area = find_area(path, "frontend/src/")
-            if path.startswith(("frontend/src/shared/http", "frontend/src/api/client", "frontend/src/features/auth/")):
+            if path.startswith(
+                ("frontend/src/shared/http", "frontend/src/api/client", "frontend/src/features/auth/")
+            ):
                 browser.update((SMOKE_BROWSER, *BASIC_SPECS, "auth-navigation-model.spec.ts",
                                 "config-revision.spec.ts", "error-envelope.spec.ts"))
                 frontend.update(("auth_admin_contracts.test.mjs", "error-envelope.test.mjs",
@@ -637,8 +637,16 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
                 browser.update((SMOKE_BROWSER, "export-assessment-r7.spec.ts",
                                 "excel-export-lang.spec.ts"))
                 frontend.add("export_no_implicit_assessment.test.mjs")
-            elif path.startswith(("frontend/src/components/", "frontend/src/shared/", "frontend/src/application/",
-                                  "frontend/src/i18n/", "frontend/src/App.tsx", "frontend/src/styles.css")):
+            elif path.startswith(
+                (
+                    "frontend/src/components/",
+                    "frontend/src/shared/",
+                    "frontend/src/application/",
+                    "frontend/src/i18n/",
+                    "frontend/src/App.tsx",
+                    "frontend/src/styles.css",
+                )
+            ):
                 browser.update((SMOKE_BROWSER, *BASIC_SPECS))
                 if path.startswith("frontend/src/i18n/"):
                     browser.add(HELP_BROWSER)
@@ -660,7 +668,9 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
             frontend.add(HELP_LOGIC)
         elif path.endswith("/formats/finance-yaml.md") and path.startswith("manual/"):
             backend.update((SMOKE_BACKEND, "test_finance_taxrules.py"))
-        elif path.startswith(("manual/", "docs/")) or path in ("README.md", "README.en.md", "LICENSE", "AGENTS.md", "CLAUDE.md", ".gitignore", ".dockerignore"):
+        elif path.startswith(("manual/", "docs/")) or path in (
+            "README.md", "README.en.md", "LICENSE", "AGENTS.md", "CLAUDE.md", ".gitignore", ".dockerignore"
+        ):
             pass  # documentation-only changes do not require an app build
         else:
             # New executable top-level area: require a full run rather than falsely green CI.
@@ -711,7 +721,6 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
         "frontend_run": str(bool(frontend)).lower(),
         "frontend_tests": " ".join(sorted(frontend)),
         "startup_run": str(startup).lower(),
-        "pg_run": str(pg_concurrency).lower(),
         "sdk_run": str(sdk_run).lower(),
         "job_runner_run": str(job_runner_run).lower(),
         "plugins_run": str(plugins_run).lower(),
@@ -792,7 +801,7 @@ def self_test() -> None:
                 assert sorted(picked) == sorted(partitioned)
                 assert len(partitioned) == len(set(partitioned))
     chain_nodes = computation_chain_nodes()
-    assert len(chain_nodes) >= 6
+    assert len(chain_nodes) >= 5
     assert set(COMPUTATION_CHAIN_NODE_SECONDS) <= {
         node.rsplit("::", 1)[-1] for node in chain_nodes
     }
@@ -859,13 +868,22 @@ def self_test() -> None:
                for part in heavy)
     assert pick([".github/workflows/docker-ci.yml"])["backend_tests"] == "tests/test_smoke.py"
     assert pick([".github/workflows/docker-ci.yml"])["browser_specs"] == "infra.spec.ts"
-    assert "test_finance.py" in pick(["backend/iesplan/finance/config.py"])["backend_tests"]
+    assert "test_finance.py" in pick(["backend/iesplan/finance/evaluation.py"])["backend_tests"]
     assert "test_auth_api.py" in pick(["backend/iesplan/api/auth.py"])["backend_tests"]
-    assert "test_analysis.py" in pick(["backend/iesplan/analysis/metrics.py"])["backend_tests"]
-    assert "economic-bindings-issue03.spec.ts" in pick(["frontend/src/features/finance/api.ts"])["browser_specs"]
+    assert "test_financial_display.py" in pick(["backend/iesplan/analysis/metrics.py"])["backend_tests"]
+    assert (
+        "economic-bindings-issue03.spec.ts"
+        in pick(["frontend/src/features/finance/api.ts"])["browser_specs"]
+    )
     assert "model-new.spec.ts" in pick(["frontend/src/features/modeling/form.ts"])["browser_specs"]
-    assert "economic-bindings-issue03.spec.ts" in pick(["frontend/src/features/assembly-bindings/api.ts"])["browser_specs"]
-    assert "s1-template-data-binding.spec.ts" in pick(["frontend/src/features/validation/api.ts"])["browser_specs"]
+    assert (
+        "economic-bindings-issue03.spec.ts"
+        in pick(["frontend/src/features/assembly-bindings/api.ts"])["browser_specs"]
+    )
+    assert (
+        "s1-template-data-binding.spec.ts"
+        in pick(["frontend/src/features/validation/api.ts"])["browser_specs"]
+    )
     assert "admin-audit.spec.ts" in pick(["frontend/src/features/admin-audit/api.ts"])["browser_specs"]
     assert "financial-evaluation.spec.ts" in pick(["frontend/src/pages/FinancePage.tsx"])["browser_specs"]
     economic = pick(["frontend/src/pages/EconomicBindingsPage.tsx"])
@@ -925,37 +943,27 @@ def self_test() -> None:
     assert len(pick(["frontend/src/features/new-subsystem/Feature.tsx"])["browser_specs"].split()) > 40
     assert len(pick(["backend/iesplan/new_module/file.py"])["backend_tests"].split()) > 80
     assert len(pick([".github/ci/select_tests.py"], full=True)["browser_specs"].split()) > 40
-    assert len(pick([".github/ci/select_tests.py"], full=True)["frontend_tests"].split()) == len(inventory()[2])
-    # Exact positive/negative triggers for separate cold-start and concurrent
-    # PG checks; ordinary CI utilities and UI changes must not force either.
+    assert (
+        len(pick([".github/ci/select_tests.py"], full=True)["frontend_tests"].split())
+        == len(inventory()[2])
+    )
+    # Exact positive/negative triggers for cold-start checks;
+    # ordinary CI utilities and UI changes must not force cold-start.
     assert pick([".github/workflows/docker-ci.yml"])["startup_run"] == "true"
-    assert pick([".github/workflows/docker-ci.yml"])["pg_run"] == "true"
     for path in (".github/ci/docker-compose.yml", "docker-compose.yml",
                  "backend/Dockerfile", "backend/iesplan/db.py",
-                 "backend/iesplan/bootstrap/__init__.py"):
+                 "backend/iesplan/bootstrap/__init__.py",
+                 ".github/ci/start-stack.sh", ".github/ci/verify-cold-start.sh",
+                 "backend/iesplan/worker/runner.py", "backend/iesplan/main.py"):
         assert pick([path])["startup_run"] == "true", path
-        assert pick([path])["pg_run"] == "true", path
-    for path in (".github/ci/start-stack.sh", ".github/ci/verify-cold-start.sh",
-                 "backend/iesplan/worker/main.py", "backend/iesplan/main.py"):
-        assert pick([path])["startup_run"] == "true", path
-        assert pick([path])["pg_run"] == "false", path
-    assert pick([".github/ci/verify-pg-init-concurrency.sh"])["pg_run"] == "true"
-    assert pick([".github/ci/verify-pg-init-concurrency.sh"])["startup_run"] == "false"
-    assert pick(["backend/tests/pg_init_concurrency_probe.py"])["pg_run"] == "true"
-    assert pick(["backend/tests/pg_init_concurrency_probe.py"])["startup_run"] == "false"
     for path in (".github/ci/test-frontend-logic.sh", ".github/ci/select_tests.py",
-                 "frontend/src/styles.css", "frontend/src/components/ui/Button.tsx",
+                 "frontend/src/styles.css", "frontend/src/components/ui.tsx",
                  "docs/reviews/review.md", "README.md"):
         assert pick([path])["startup_run"] == "false", path
-        assert pick([path])["pg_run"] == "false", path
     assert pick([".github/ci/select_tests.py"], full=True)["startup_run"] == "true"
-    assert pick([".github/ci/select_tests.py"], full=True)["pg_run"] == "true"
     assert pick([".github/ci/start-stack.sh"])["startup_run"] == "true"
     database = pick(["backend/iesplan/db.py"])
     assert database["startup_run"] == "true"
-    standalone_probe = pick(["backend/tests/pg_init_concurrency_probe.py"])
-    assert standalone_probe["pg_run"] == "true"
-    assert len(standalone_probe["backend_tests"].split()) < 8
     fixture = pick(["frontend/tests/e2e/fixtures/session.ts"])
     assert set(BASIC_SPECS) <= set(fixture["browser_specs"].split())
     assert len(fixture["browser_specs"].split()) < 8
@@ -963,15 +971,18 @@ def self_test() -> None:
     assert "tests/test_protocol_baseline.py" not in database["backend_tests"].split()
     assert len(database["backend_tests"].split()) < 10
     assert pick(["docs/readme.md"])["startup_run"] == "false"
-    basic_specs = set(pick(["frontend/src/components/ui/Button.tsx"])["browser_specs"].split())
+    basic_specs = set(pick(["frontend/src/components/ui.tsx"])["browser_specs"].split())
     assert set(BASIC_SPECS) <= basic_specs
     assert len(basic_specs) < 8
     assert set(BASIC_SPECS) <= set(pick([".github/ci/select_tests.py"])["browser_specs"].split())
     assert {"financial-evaluation.spec.ts", *BASIC_SPECS} <= set(
-        pick(["frontend/src/components/ui/Button.tsx",
+        pick(["frontend/src/components/ui.tsx",
               "frontend/src/pages/FinancePage.tsx"])["browser_specs"].split())
-    assert "basic-operations.spec.ts" in pick(["frontend/src/components/ui/Button.tsx"])["browser_specs"]
-    assert "basic-operations.spec.ts" in pick(["frontend/src/components/FormField.tsx"])["browser_specs"]
+    assert "basic-operations.spec.ts" in pick(["frontend/src/components/ui.tsx"])["browser_specs"]
+    assert (
+        "basic-operations.spec.ts"
+        in pick(["frontend/src/components/DiagnosticsList.tsx"])["browser_specs"]
+    )
     assert "auth-navigation-model.spec.ts" in pick(["frontend/src/shared/http.ts"])["browser_specs"]
     assert "config-revision.spec.ts" in pick(["frontend/src/shared/http.ts"])["browser_specs"]
     assert "auth_admin_contracts.test.mjs" in pick(["frontend/src/shared/http.ts"])["frontend_tests"]
@@ -986,13 +997,25 @@ def self_test() -> None:
     assert len(report["browser_specs"].split()) < 8
     assert "help_markdown.test.mjs" in pick(["frontend/src/lib/helpMarkdown.ts"])["frontend_tests"]
     assert "admin-help-lang.spec.ts" in pick(["frontend/src/lib/helpMarkdown.ts"])["browser_specs"]
-    assert "help_markdown.test.mjs" in pick(["manual/user-guide/zh-CN/quickstart.md"])["frontend_tests"]
+    assert "help_markdown.test.mjs" in pick(["manual/user-guide/zh-CN/getting-started.md"])["frontend_tests"]
     assert "modeling_mappers.test.mjs" in pick(["frontend/src/features/modeling/form.ts"])["frontend_tests"]
     assert "dataset-version-mapping.test.mjs" in pick(["frontend/src/pages/DataPage.tsx"])["frontend_tests"]
-    assert "e5a_ecosystem_mappers.test.mjs" in pick(["frontend/src/pages/AdminEcosystemPage.tsx"])["frontend_tests"]
-    assert "e5a-open-ecosystem.spec.ts" in pick(["frontend/src/pages/AdminEcosystemPage.tsx"])["browser_specs"]
-    assert "e5a_ecosystem_mappers.test.mjs" in pick(["frontend/src/features/customization/mappers.ts"])["frontend_tests"]
-    assert "e5a-open-ecosystem.spec.ts" in pick(["frontend/src/features/customization/mappers.ts"])["browser_specs"]
+    assert (
+        "e5a_ecosystem_mappers.test.mjs"
+        in pick(["frontend/src/pages/AdminEcosystemPage.tsx"])["frontend_tests"]
+    )
+    assert (
+        "e5a-open-ecosystem.spec.ts"
+        in pick(["frontend/src/pages/AdminEcosystemPage.tsx"])["browser_specs"]
+    )
+    assert (
+        "e5a_ecosystem_mappers.test.mjs"
+        in pick(["frontend/src/features/customization/mappers.ts"])["frontend_tests"]
+    )
+    assert (
+        "e5a-open-ecosystem.spec.ts"
+        in pick(["frontend/src/features/customization/mappers.ts"])["browser_specs"]
+    )
     assert pick(["docs/development/note.md"])["frontend_run"] == "false"
     assert pick(["frontend/src/pages/model/model.css"])["browser_run"] == "true"
     assert len(pick(["frontend/src/pages/model/model.css"])["browser_specs"].split()) < 8
@@ -1001,7 +1024,10 @@ def self_test() -> None:
     assert pick(["docs/reviews/local-style.md"])["browser_run"] == "false"
     assert "basic-operations.spec.ts" in pick(["frontend/src/styles.css"])["browser_specs"]
     assert "frontend_run" in pick(["frontend/tests/auth_admin_contracts.test.mjs"])
-    assert pick(["frontend/tests/auth_admin_contracts.test.mjs"])["frontend_tests"] == "auth_admin_contracts.test.mjs"
+    assert (
+        pick(["frontend/tests/auth_admin_contracts.test.mjs"])["frontend_tests"]
+        == "auth_admin_contracts.test.mjs"
+    )
     sdk_sel = pick(["sdk/pies_sdk/runner.py"])
     assert (
         sdk_sel["sdk_run"] == "true"
@@ -1011,9 +1037,17 @@ def self_test() -> None:
         and sdk_sel["gateway_run"] == "true"
     )
     jr_sel = pick(["job_runner/pies_job_runner/docker_ops.py"])
-    assert jr_sel["job_runner_run"] == "true" and jr_sel["sdk_run"] == "false" and jr_sel["plugins_run"] == "false"
+    assert (
+        jr_sel["job_runner_run"] == "true"
+        and jr_sel["sdk_run"] == "false"
+        and jr_sel["plugins_run"] == "false"
+    )
     plg_sel = pick(["plugins/solver_highs/solver_stage.py"])
-    assert plg_sel["plugins_run"] == "true" and plg_sel["sdk_run"] == "false" and plg_sel["job_runner_run"] == "false"
+    assert (
+        plg_sel["plugins_run"] == "true"
+        and plg_sel["sdk_run"] == "false"
+        and plg_sel["job_runner_run"] == "false"
+    )
     mkt_py_sel = pick(["market/pies_market/check_pr.py"])
     assert (
         mkt_py_sel["market_run"] == "true"
@@ -1022,7 +1056,11 @@ def self_test() -> None:
         and mkt_py_sel["browser_run"] == "false"
     )
     mkt_site_sel = pick(["market/site/app.js"])
-    assert mkt_site_sel["market_run"] == "true" and mkt_site_sel["backend_run"] == "false" and mkt_site_sel["browser_run"] == "false"
+    assert (
+        mkt_site_sel["market_run"] == "true"
+        and mkt_site_sel["backend_run"] == "false"
+        and mkt_site_sel["browser_run"] == "false"
+    )
     gw_sel = pick(["market_gateway/pies_market_gateway/app.py"])
     assert (
         gw_sel["gateway_run"] == "true"

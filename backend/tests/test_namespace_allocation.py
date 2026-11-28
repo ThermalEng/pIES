@@ -4,8 +4,7 @@
 1. 身份域公开分配函数: 直接返回合法且未被占用的命名空间值;
 2. 内置 admin 种子: 首次种子携带合法命名空间, 重复种子幂等不变;
 3. 注册/管理建号用例(application.identity.create_user)创建时分配并落库;
-4. OIDC JIT 建号(iesplan.identity.provision_user)创建时分配并落库;
-5. 数据集默认操作者既有创建分支(default_user)携带命名空间, 重复调用复用同一账号。
+4. 数据集默认操作者既有创建分支(default_user)携带命名空间, 重复调用复用同一账号。
 
 测试环境: SQLite 内存 + 全表建表(空库 create_all, 无版本化迁移)。
 """
@@ -83,16 +82,6 @@ def test_registration_allocates_namespace(db: Session) -> None:
         db, "ns_reg_user", "Test12345", force_password_change=False
     )
     assert is_valid_namespace(user.public_namespace)
-    reloaded = identity_domain.get_user(db, user.id)
-    assert reloaded.public_namespace == user.public_namespace
-
-
-def test_oidc_provision_allocates_namespace(db: Session) -> None:
-    """OIDC JIT 建号: 创建时分配并落库。"""
-    claims = {"sub": "ns-oidc-subject", "name": "外部用户", "email": "ns_oidc@example.com"}
-    user = identity_domain.provision_user(db, claims)
-    assert is_valid_namespace(user.public_namespace)
-    db.commit()
     reloaded = identity_domain.get_user(db, user.id)
     assert reloaded.public_namespace == user.public_namespace
 

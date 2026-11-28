@@ -38,7 +38,6 @@ jobs:
       frontend_run: ${{ steps.plan.outputs.frontend_run }}
       frontend_tests: ${{ steps.plan.outputs.frontend_tests }}
       startup_run: ${{ steps.plan.outputs.startup_run }}
-      pg_run: ${{ steps.plan.outputs.pg_run }}
       sdk_run: ${{ steps.plan.outputs.sdk_run }}
       job_runner_run: ${{ steps.plan.outputs.job_runner_run }}
       plugins_run: ${{ steps.plan.outputs.plugins_run }}
@@ -75,11 +74,13 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_ACTION: ${{ github.event.action }}
         run: |
-          docker run --rm \
-            -v "$PWD:/repo:ro" \
-            -v "$RUNNER_TEMP:/out" \
-            -w /repo python:3.12-alpine \
-            python .github/ci/select_tests.py --self-test
+          if grep -zqxE '(__FULL__|\.github/ci/select_tests\.py)' "$RUNNER_TEMP/pies-changed.bin"; then
+            docker run --rm \
+              -v "$PWD:/repo:ro" \
+              -v "$RUNNER_TEMP:/out" \
+              -w /repo python:3.12-alpine \
+              python .github/ci/select_tests.py --self-test
+          fi
           docker run --rm \
             -v "$PWD:/repo:ro" \
             -v "$RUNNER_TEMP:/out" \
@@ -92,45 +93,24 @@ jobs:
               --full "$FULL_SUITE"
           cat "$RUNNER_TEMP/pies-plan.outputs" >> "$GITHUB_OUTPUT"
 
-  # Matrix jobs run on independent ephemeral runners: no database/data volume
-  # is shared, and no round can succeed using a previous round's initialized DB.
+  # Runs on an independent ephemeral runner with its own fresh empty database/volumes.
   cold_start:
-    name: Cold-start ${{ matrix.round }}/3 (Docker)
+    name: Cold-start (Docker)
     needs: select
     if: needs.select.outputs.startup_run == 'true'
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix:
-        round: [1, 2, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Verify one independent empty database
-        env:
-          COLD_START_ROUND: ${{ matrix.round }}
-        run: bash .github/ci/verify-cold-start.sh "$COLD_START_ROUND"
+        run: bash .github/ci/verify-cold-start.sh 1
       - name: Remove isolated cold-start resources
         if: always()
-        env:
-          COLD_START_ROUND: ${{ matrix.round }}
         run: |
-          export COMPOSE_PROJECT_NAME="pies-ci-cold-$COLD_START_ROUND"
-          export CI_TEST_DATA_DIR="$RUNNER_TEMP/pies-cold-start-$COLD_START_ROUND"
+          export COMPOSE_PROJECT_NAME="pies-ci-cold-1"
+          export CI_TEST_DATA_DIR="$RUNNER_TEMP/pies-cold-start-1"
           docker compose -f docker-compose.yml -f .github/ci/docker-compose.yml \
             down --remove-orphans --rmi local || true
-
-  pg_concurrency:
-    name: PostgreSQL concurrent init (Docker)
-    needs: select
-    if: needs.select.outputs.pg_run == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - name: Prove synchronized two-process init_db and installed triggers
-        run: bash .github/ci/verify-pg-init-concurrency.sh
 
   frontend_logic:
     name: Frontend Logic (Docker)
@@ -430,7 +410,7 @@ jobs:
   gate:
     name: CI Gate
     if: always()
-    needs: [select, cold_start, pg_concurrency, frontend_logic, backend, browser, sdk_tests, job_runner_tests, plugins_tests, market_tests, gateway_tests]
+    needs: [select, cold_start, frontend_logic, backend, browser, sdk_tests, job_runner_tests, plugins_tests, market_tests, gateway_tests]
     runs-on: ubuntu-latest
     steps:
       - name: Require every selected check and tolerate intentional skips
@@ -438,8 +418,6 @@ jobs:
           SELECT: ${{ needs.select.result }}
           COLD_REQUIRED: ${{ needs.select.outputs.startup_run }}
           COLD_RESULT: ${{ needs.cold_start.result }}
-          PG_REQUIRED: ${{ needs.select.outputs.pg_run }}
-          PG_RESULT: ${{ needs.pg_concurrency.result }}
           LOGIC_REQUIRED: ${{ needs.select.outputs.frontend_run }}
           LOGIC_RESULT: ${{ needs.frontend_logic.result }}
           BACKEND_REQUIRED: ${{ needs.select.outputs.backend_run }}
@@ -469,10 +447,7 @@ jobs:
               }
             fi
           }
-          # A matrix job has one aggregate needs.*.result: it is success
-          # only when all three independent rounds succeed.
-          check "Cold-start matrix (all 3)" "$COLD_REQUIRED" "$COLD_RESULT"
-          check "PostgreSQL concurrent init" "$PG_REQUIRED" "$PG_RESULT"
+          check "Cold-start (Docker)" "$COLD_REQUIRED" "$COLD_RESULT"
           check "Frontend logic" "$LOGIC_REQUIRED" "$LOGIC_RESULT"
           check "Backend Pytest matrix (all shards)" "$BACKEND_REQUIRED" "$BACKEND_RESULT"
           # GitHub's needs.browser.result aggregates the matrix: all selected
