@@ -30,7 +30,6 @@ get_artifact_by_identity = persistence.get_artifact_by_identity
 get_artifact_by_stable_id = persistence.get_artifact_by_stable_id
 get_member_install = persistence.get_member_install
 get_settings = persistence.get_settings
-install_triggers = persistence.install_triggers
 list_artifacts = persistence.list_artifacts
 list_enabled_artifacts_for_user = persistence.list_enabled_artifacts_for_user
 list_member_installs = persistence.list_member_installs
@@ -60,7 +59,6 @@ __all__ = [
     "get_artifact_by_stable_id",
     "get_member_install",
     "get_settings",
-    "install_triggers",
     "list_artifacts",
     "list_enabled_artifacts_for_user",
     "list_member_installs",

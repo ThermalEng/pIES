@@ -3,7 +3,7 @@
  * 非法 HTML 与不安全 URL 有渲染/安全测试)。
  *
  * 纯 Node 环境(无浏览器/无 React): 用 esbuild 把 lib/helpMarkdown.ts 打包为 CJS
- * 后直接调用 splitBlocks / safeHref / pageIdFromPath / resolveLocale。
+ * 后直接调用 splitBlocks / pageIdFromPath / resolveLocale。
  *
  * 运行(在 frontend 目录):
  *   npx esbuild src/lib/helpMarkdown.ts --bundle --format=cjs --outfile=/tmp/help-md.cjs
@@ -71,17 +71,6 @@ check('紧接段落的真实表格仍被识别', adjacentTable.length === 2 &&
   adjacentTable[1].raw.includes('| a | b |'))
 const adjacentRule = md.splitBlocks('段落\n---\n下一段\n***')
 check('紧接段落的水平线仍被识别', adjacentRule.map((b) => b.type).join(',') === 'p,hr,p,hr')
-
-// ---- safeHref: 过滤 javascript: 等不安全 URL ----
-check('https 放行', md.safeHref('https://example.com') === 'https://example.com')
-check('相对路径放行', md.safeHref('/help/zh-CN/getting-started') === '/help/zh-CN/getting-started')
-check('锚点放行', md.safeHref('#intro') === '#intro')
-check('mailto 放行', md.safeHref('mailto:x@y.z') === 'mailto:x@y.z')
-check('javascript: 拒绝', md.safeHref('javascript:alert(1)') === null)
-check('空格 javascript: 拒绝', md.safeHref('javascript:alert(1) ') === null)
-check('空 href 拒绝', md.safeHref('') === null)
-check('data: 拒绝', md.safeHref('data:text/html;base64,PHNjcmlwdD4=') === null)
-check('vbscript: 拒绝', md.safeHref('vbscript:msgbox(1)') === null)
 
 // ---- pageIdFromPath: 章节 id 稳定(README → 指南名) ----
 check('README → 指南 id', md.pageIdFromPath('user-guide/zh-CN/README.md') === 'user-guide')

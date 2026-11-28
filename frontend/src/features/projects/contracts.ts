@@ -5,7 +5,7 @@
  *   GET    /api/projects                          项目列表 {projects: [...]}
  *   POST   /api/projects                          创建项目 {project, my_role}
  *   GET    /api/projects/{pid}                    项目视图 {project, draft, versions, my_role}
- *   PUT    /api/projects/{pid}/draft              草稿语义命令 {expected_revision, commands} → {revision}
+ *   PUT    /api/projects/{pid}/draft              草稿语义命令 {commands} → {revision}
  *   POST   /api/projects/{id}/archive             归档 {project, my_role}
  *   POST   /api/projects/{id}/unarchive           撤销归档 {project, my_role}
  *   DELETE /api/projects/{id}                     删除(须 name 精确匹配)
@@ -171,11 +171,10 @@ export interface ProjectViewResponseDto {
 // 草稿语义命令(项目业务协议, 各家族共用传输)
 // ---------------------------------------------------------------------------
 
-/** 草稿命令(与后端 update_draft 命令形态同形: id/project_id/expected_revision/session/unit/type/payload)。 */
+/** 草稿命令(与后端 update_draft 命令形态同形: id/project_id/session/unit/type/payload)。 */
 export interface DraftCommandDto {
   id: string
   project_id: number
-  expected_revision: number
   session: string
   unit: string
   type: string
@@ -188,9 +187,8 @@ export interface DraftCommandInput {
   payload: Record<string, unknown>
 }
 
-/** PUT draft 请求: 精确 {expected_revision, commands}。 */
+/** PUT draft 请求: 精确 {commands}。 */
 export interface DraftUpdateRequestDto {
-  expected_revision: number
   commands: DraftCommandDto[]
 }
 

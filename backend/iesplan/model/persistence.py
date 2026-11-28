@@ -324,19 +324,6 @@ def get_project_model(db: Session, model_id: int) -> ProjectModelRecord | None:
     return _row_to_project_model(row) if row is not None else None
 
 
-def find_project_model_by_idempotency(
-    db: Session, project_id: int, idempotency_key: str
-) -> ProjectModelRecord | None:
-    """按幂等键取清单行（重放用）；无返回 None。"""
-    row = db.execute(
-        select(ProjectModel).where(
-            ProjectModel.project_id == project_id,
-            ProjectModel.idempotency_key == idempotency_key,
-        )
-    ).scalar_one_or_none()
-    return _row_to_project_model(row) if row is not None else None
-
-
 def create_project_model(
     db: Session,
     *,
@@ -350,7 +337,7 @@ def create_project_model(
     source: str,
     template_id: str | None,
     template_revision: int | None,
-    idempotency_key: str | None,
+    idempotency_key: str | None = None,
     created_by: int,
 ) -> ProjectModelRecord:
     """新增清单行；编号/最终 ID 冲突抛 ModelConflictError。"""
@@ -423,41 +410,25 @@ def list_project_models(
 
 
 def allocate_project_model_suffix(db: Session, project_id: int) -> int:
-    """项目内分配下一个 _N 编号（只递增、删除不复用）。
-
-    ``UPDATE ... RETURNING`` 在数据库内原子完成（PostgreSQL 行锁 +
-    SQLite 写锁串行化）；计数器行缺失时以 savepoint 插入并重查；
-    重试耗尽抛 ModelConflictError（即 ConflictError，由调用方决定重试）。
-    """
-
-    for _attempt in range(3):
-        row = db.execute(
-            text(
-                "UPDATE project_model_sequences SET next_suffix = next_suffix + 1 "
-                "WHERE project_id = :pid RETURNING next_suffix - 1"
-            ),
-            {"pid": project_id},
-        ).first()
-        if row is not None:
-            return int(row[0])
-        try:
-            with db.begin_nested():  # 只回滚嵌套 savepoint, 不触调用方外层事务
-                db.execute(
-                    text(
-                        "INSERT INTO project_model_sequences (project_id, next_suffix) "
-                        "VALUES (:pid, 2)"
-                    ),
-                    {"pid": project_id},
-                )
-                db.flush()
-            return 1
-        except IntegrityError:
-            continue  # 并发竞争者已插入计数器行: 下一轮 UPDATE 原子重试
-    raise ModelConflictError(
-        "项目模型编号分配失败(并发冲突), 请重试",
-        params={"project_id": project_id},
-        location={"object_type": "project_model", "project_id": str(project_id)},
+    """项目内分配下一个 _N 编号（只递增、删除不复用）。"""
+    row = db.execute(
+        text(
+            "UPDATE project_model_sequences SET next_suffix = next_suffix + 1 "
+            "WHERE project_id = :pid RETURNING next_suffix - 1"
+        ),
+        {"pid": project_id},
+    ).first()
+    if row is not None:
+        return int(row[0])
+    db.execute(
+        text(
+            "INSERT INTO project_model_sequences (project_id, next_suffix) "
+            "VALUES (:pid, 2)"
+        ),
+        {"pid": project_id},
     )
+    db.flush()
+    return 1
 
 
 # ORM 表定义: Wave2A 由 iesplan.models.model_template 迁入, 表真相归本域所有。

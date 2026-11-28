@@ -75,19 +75,7 @@ class ModelCandidateRequest(BaseModel):
 
 
 class ModelSaveRequest(ModelCandidateRequest):
-    """正式保存请求体(可重试写操作携带幂等键; 重放返回同一逻辑结果)。"""
-
-    idempotency_key: str | None = Field(
-        default=None, min_length=1, max_length=128,
-        pattern=r"^[A-Za-z0-9._:-]{1,128}$", description="项目内幂等键",
-    )
-    expected_revision: int = Field(ge=1, description="预期项目草稿 revision(乐观锁)")
-
-
-class ModelDeleteRequest(BaseModel):
-    """删除项目模型同样推进项目草稿 revision。"""
-
-    expected_revision: int = Field(ge=1)
+    """正式保存请求体。"""
 
 
 
@@ -150,8 +138,6 @@ def save_project_model_endpoint(
         source=payload.source,
         template_id=payload.template_id,
         template_inputs=payload.template_inputs,
-        idempotency_key=payload.idempotency_key,
-        expected_revision=payload.expected_revision,
     )
     return result
 
@@ -160,12 +146,9 @@ def save_project_model_endpoint(
 def delete_project_model_endpoint(
     project_id: int,
     model_id: int,
-    payload: ModelDeleteRequest,
     db: DbSession,
     user: CurrentUser,
 ) -> dict[str, Any]:
     """删除项目模型(硬删除清单行 + 解绑对象引用; 编号不复用)。"""
-    revision = delete_project_model(
-        db, user, project_id, model_id, expected_revision=payload.expected_revision
-    )
+    revision = delete_project_model(db, user, project_id, model_id)
     return {"ok": True, "deleted": str(model_id), "project_revision": revision}

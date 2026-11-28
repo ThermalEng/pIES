@@ -16,6 +16,4 @@ export interface LoginResult {
 /** 登录页公开设置。 */
 export interface PublicAuthSettings {
   registration_enabled: boolean
-  sso_enabled: boolean
-  sso_provider_name: string
 }

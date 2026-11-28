@@ -34,13 +34,10 @@ config_router = APIRouter(prefix="/api/projects/{project_id}/config", tags=["con
 
 
 class CalculationConfigSaveRequest(BaseModel):
-    """保存请求: 13 字段 CalculationConfig 全文 + 自有链期望 revision。"""
+    """保存请求: 13 字段 CalculationConfig 全文。"""
 
     calculation_config: dict[str, Any] = Field(
         description="计算配置(13 字段 CalculationConfig 契约)"
-    )
-    expected_revision: int | None = Field(
-        default=None, ge=1, description="期望的当前 revision; 首次保存为 null"
     )
 
 
@@ -76,7 +73,7 @@ def save_config_endpoint(
         getattr(bootstrap, "algorithm_registry", None) if bootstrap is not None else None
     )
     return config_cases.save_calculation_config_case(
-        db, user, project_id, body.calculation_config, body.expected_revision,
+        db, user, project_id, body.calculation_config,
         predictor_registry=predictor_registry,
         generator_registry=generator_registry,
         solver_registry=solver_registry,

@@ -324,7 +324,7 @@ def _prepare_t2_project(
         headers=_h(client, user),
     )
     assert resp.status_code == 200, resp.text
-    config_cases.save_planning_config(db, pid, planning, None, user.id)
+    config_cases.save_planning_config(db, pid, planning, user.id)
     revision = _set_explicit_calc(client, pid, user, resp.json()["revision"])
     instances = {
         "grid1": {"type": "none"},

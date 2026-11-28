@@ -92,21 +92,18 @@ def save_finance_overrides_case(
     user: UserRecord,
     project_id: int,
     finance_overrides: dict[str, Any],
-    expected_revision: int | None,
 ) -> dict[str, Any]:
     """保存覆盖：追加 Overrides revision → 重新合并生成新 Effective（失败原子）。"""
     ensure_access(db, user, project_id, "edit")
-    overrides_rev, eff_row, effective = revisions.save_finance_overrides(
-        db, project_id, finance_overrides, expected_revision, user.id
+    _, eff_row, effective = revisions.save_finance_overrides(
+        db, project_id, finance_overrides, user.id
     )
     overrides, _ = revisions.get_finance_overrides(db, project_id)
     assert overrides is not None
     return {
-        **{"finance_overrides": overrides.to_dict(), "revision": overrides_rev},
-        **{
-            "effective_finance_config": effective.to_dict(),
-            "revision": eff_row.revision,
-        },
+        "finance_overrides": overrides.to_dict(),
+        "effective_finance_config": effective.to_dict(),
+        "revision": eff_row.revision,
     }
 
 
@@ -114,21 +111,16 @@ def delete_finance_overrides_case(
     db: Session,
     user: UserRecord,
     project_id: int,
-    expected_revision: int | None,
 ) -> dict[str, Any]:
-    """清空覆盖：追加显式空 Overrides + 新 Effective，失效旧 Planning（409 乐观锁）。"""
+    """清空覆盖：追加显式空 Overrides + 新 Effective，失效旧 Planning。"""
     ensure_access(db, user, project_id, "edit")
-    overrides_rev, eff_row, effective = revisions.delete_finance_overrides(
-        db, project_id, expected_revision, user.id
-    )
+    _, eff_row, effective = revisions.delete_finance_overrides(db, project_id, user.id)
     overrides, _ = revisions.get_finance_overrides(db, project_id)
     assert overrides is not None
     return {
-        **{"finance_overrides": overrides.to_dict(), "revision": overrides_rev},
-        **{
-            "effective_finance_config": effective.to_dict(),
-            "revision": eff_row.revision,
-        },
+        "finance_overrides": overrides.to_dict(),
+        "effective_finance_config": effective.to_dict(),
+        "revision": eff_row.revision,
     }
 
 
@@ -155,15 +147,11 @@ def save_planning_config_case(
     user: UserRecord,
     project_id: int,
     planning_config: dict[str, Any],
-    expected_revision: int | None,
 ) -> dict[str, Any]:
-    """保存规划配置：乐观锁 409。"""
+    """保存规划配置。"""
     ensure_access(db, user, project_id, "edit")
-    _, revision = revisions.save_planning_config(
-        db, project_id, planning_config, expected_revision, user.id
-    )
-    config, _, _ = revisions.get_planning_config(db, project_id)
-    return {"planning_config": config.to_dict(), "revision": revision}
+    row, revision = revisions.save_planning_config(db, project_id, planning_config, user.id)
+    return {"planning_config": row.content, "revision": revision}
 
 
 def list_finance_profiles_case(

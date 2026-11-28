@@ -62,7 +62,6 @@ class ProjectCreateRequest(BaseModel):
 class DraftUpdateRequest(BaseModel):
     """草稿语义命令批量请求体(宪法 §4.4 assembly、§12 快照 + domain-model §项目聚合)。"""
 
-    expected_revision: int = Field(ge=1)
     commands: list[dict[str, Any]] = Field(default_factory=list)
 
 
@@ -92,7 +91,6 @@ class ApplyResultRequest(BaseModel):
     solution_id: int
     name: str | None = Field(default=None, max_length=200)
     description: str | None = Field(default=None, max_length=2000)
-    expected_revision: int | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -170,7 +168,7 @@ def update_draft_endpoint(
 ) -> dict:
     """应用草稿语义命令(乐观锁: 预期修订不符 → 409; 整批重试幂等)。"""
     result = project_ops.update_draft(
-        db, user, project_id, payload.commands, payload.expected_revision
+        db, user, project_id, payload.commands
     )
     return result
 
@@ -243,7 +241,6 @@ def apply_result_endpoint(
         solution_id=payload.solution_id,
         name=payload.name,
         description=payload.description,
-        expected_revision=payload.expected_revision,
     )
     return result
 
@@ -286,7 +283,6 @@ def import_package_endpoint(
     db: Annotated[Session, Depends(get_request_db)],
     user: CurrentUser,
     file: Annotated[UploadFile, File(description="项目包 zip")],
-    idempotency_key: str | None = None,
 ) -> dict:
     """上传项目包并创建导入提案(校验 → 暂存对象 → 提案记录, 不创建普通项目)。
 
@@ -307,9 +303,7 @@ def import_package_endpoint(
             413, "PKG-SIZE-001", "ies.diag.pkg.too_large",
             reason="package_too_large", max_bytes=package_ops.MAX_PACKAGE_BYTES,
         )
-    proposal = package_ops.propose_import_case(
-        db, user, file_bytes=data, idempotency_key=idempotency_key,
-    )
+    proposal = package_ops.propose_import_case(db, user, file_bytes=data)
     return {"proposal": _proposal_to_dict(proposal)}
 
 

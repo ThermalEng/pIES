@@ -91,7 +91,6 @@ export default function FinancePage(props: FinancePageProps) {
   const [overridesRevision, setOverridesRevision] = useState<number | null>(null)
   const [overridesAbsent, setOverridesAbsent] = useState(false)
   const [savingOverrides, setSavingOverrides] = useState(false)
-  const [overridesConflict, setOverridesConflict] = useState(false)
   const [effectiveText, setEffectiveText] = useState<string | null>(null)
   const [fieldError, setFieldError] = useState<string | null>(null)
   const [fieldDetail, setFieldDetail] = useState<string | null>(null)
@@ -122,40 +121,6 @@ export default function FinancePage(props: FinancePageProps) {
       } else {
         throw err
       }
-    }
-    setOverridesConflict(false)
-  }
-
-  async function reloadAll(projectIdNum: number): Promise<void> {
-    setLoading(true)
-    setError(null)
-    try {
-      const listed = await listFinanceProfiles()
-      setOptions(mapProfileRowsToOptions(listed.items))
-      try {
-        const bound = await getProjectFinanceProfile(projectIdNum)
-        const doc = bound.finance_profile as Record<string, unknown>
-        const profile = doc.profile as Record<string, unknown> | undefined
-        const row = bound.row as Record<string, unknown>
-        const current = typeof profile?.id === 'string' ? (profile.id as string) : ''
-        setBoundId(current || null)
-        setBoundRegion(typeof row.region === 'string' ? (row.region as string) : '')
-        setBoundProfile(doc)
-        setSelectedId((prev) => prev || current)
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 404) {
-          setBoundId(null)
-          setBoundRegion('')
-          setBoundProfile(null)
-        } else {
-          throw err
-        }
-      }
-      await refreshOverlays(projectIdNum)
-    } catch (err) {
-      setError(translateError(err as ApiError))
-    } finally {
-      setLoading(false)
     }
   }
 
@@ -271,7 +236,7 @@ export default function FinancePage(props: FinancePageProps) {
     }
   }
 
-  /** 保存覆盖: 失败保留输入; 409 仅提示冲突, 由用户主动重载。 */
+  /** 保存覆盖: 失败保留输入。 */
   async function saveOverridesDoc(): Promise<void> {
     if (savingOverrides || binding || loading) return
     const parsed = parseJsonField(overridesText)
@@ -285,15 +250,12 @@ export default function FinancePage(props: FinancePageProps) {
     setFieldDetail(null)
     setNotice(null)
     try {
-      await saveFinanceOverrides(projectIdNum, parsed.value, overridesRevision)
+      await saveFinanceOverrides(projectIdNum, parsed.value)
       // 后端保存响应同名 revision 只保留 Effective 侧: 重读覆盖取真实 revision。
       await refreshOverlays(projectIdNum)
       setPlanningHint(true)
       setNotice({ kind: 'success', text: pt('ies.finance.overrides_saved') })
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
-        setOverridesConflict(true)
-      }
       setFieldError(translateError(err as ApiError))
       setFieldDetail(diagnosticDetail(err))
     } finally {
@@ -309,14 +271,11 @@ export default function FinancePage(props: FinancePageProps) {
     setFieldDetail(null)
     setNotice(null)
     try {
-      await deleteFinanceOverrides(projectIdNum, overridesRevision)
+      await deleteFinanceOverrides(projectIdNum)
       await refreshOverlays(projectIdNum)
       setPlanningHint(true)
       setNotice({ kind: 'success', text: pt('ies.finance.overrides_cleared') })
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
-        setOverridesConflict(true)
-      }
       setFieldError(translateError(err as ApiError))
       setFieldDetail(diagnosticDetail(err))
     } finally {
@@ -463,11 +422,6 @@ export default function FinancePage(props: FinancePageProps) {
             >
               {pt('ies.finance.clear_btn')}
             </Button>
-            {overridesConflict ? (
-              <Button variant="secondary" disabled={overridesLocked} onClick={() => void reloadAll(projectIdNum)}>
-                {pt('ies.finance.conflict_reload')}
-              </Button>
-            ) : null}
           </div>
         </div>
       </Card>

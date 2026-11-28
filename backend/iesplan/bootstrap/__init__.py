@@ -33,14 +33,15 @@ from iesplan import audit as audit_domain
 from iesplan import configuration as configuration_domain
 from iesplan import dataset as dataset_domain
 from iesplan import ecosystem as ecosystem_domain
-from iesplan import identity as identity_domain
+from iesplan import identity as identity_domain  # noqa: F401 - 加载本域 ORM 声明
 from iesplan import model as model_domain
 from iesplan import package as package_domain  # noqa: F401 - 加载本域 ORM 声明
 from iesplan import project as project_domain
 from iesplan import results as results_domain
 from iesplan import storage as storage_domain  # noqa: F401 - 加载本域 ORM 声明
-from iesplan import tasks as tasks_domain
+from iesplan import tasks as tasks_domain  # noqa: F401 - 加载本域 ORM 声明
 from iesplan.identity import IMMUTABLE_TABLES as IDENTITY_IMMUTABLE_TABLES
+from iesplan.tasks import IMMUTABLE_TABLES as TASKS_IMMUTABLE_TABLES
 
 logger = logging.getLogger(__name__)
 
@@ -219,36 +220,13 @@ def _container_stage_policy_from_settings() -> Any:
     )
 
 
-def collect_trigger_statements() -> tuple[str, ...]:
-    """编排收集各领域触发器部署语句: 按顺序拼接拥有者公开门面 install_triggers() 结果。
-
-    返回可直接传给 ``db.init_db(trigger_statements=...)`` 的执行序语句序列
-    (各域自带幂等 DROP, 语句内不含业务规则解释, 只做拼接; 无触发器的域
-    不参评, 按能力缺席而非空函数占位)。
-    """
-    statements: list[str] = []
-    statements.extend(identity_domain.install_triggers())
-    statements.extend(project_domain.install_triggers())
-    statements.extend(dataset_domain.install_triggers())
-    statements.extend(tasks_domain.install_triggers())
-    statements.extend(results_domain.install_triggers())
-    statements.extend(audit_domain.install_triggers())
-    statements.extend(configuration_domain.install_triggers())
-    statements.extend(ecosystem_domain.install_triggers())
-    return tuple(statements)
-
-
 def collect_immutable_tables() -> tuple[str, ...]:
-    """编排收集各领域不可变表清单(各拥有者公开门面 IMMUTABLE_TABLES 之和, 按触发器编排序)。
-
-    清单唯一真相仍归各域 persistence 所有(门面只做引用重导出), 本包不建
-    第二份表名清单; 无 IMMUTABLE_TABLES 的域按能力缺席。
-    """
+    """编排收集各领域不可变表清单(各拥有者公开门面 IMMUTABLE_TABLES 之和)。"""
     tables: list[str] = []
     tables.extend(IDENTITY_IMMUTABLE_TABLES)
     tables.extend(getattr(project_domain, "IMMUTABLE_TABLES", ()))
     tables.extend(getattr(dataset_domain, "IMMUTABLE_TABLES", ()))
-    tables.extend(getattr(tasks_domain, "IMMUTABLE_TABLES", ()))
+    tables.extend(TASKS_IMMUTABLE_TABLES)
     tables.extend(getattr(results_domain, "IMMUTABLE_TABLES", ()))
     tables.extend(getattr(audit_domain, "IMMUTABLE_TABLES", ()))
     tables.extend(getattr(configuration_domain, "IMMUTABLE_TABLES", ()))
@@ -262,7 +240,7 @@ def _initialize_database() -> None:
     from iesplan import db as db_module
     from iesplan.application.identity import seed_builtin_admin
 
-    db_module.init_db(trigger_statements=collect_trigger_statements())
+    db_module.init_db()
     with db_module.SessionLocal() as session:
         seed_builtin_admin(session)
 
@@ -425,5 +403,4 @@ __all__ = [
     "assemble_api",
     "assemble_embedded_scheduler",
     "collect_immutable_tables",
-    "collect_trigger_statements",
 ]

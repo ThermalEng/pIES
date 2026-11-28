@@ -108,8 +108,6 @@ export default function NewModelPage() {
       template_id: summary.template_id,
       inputs_json: result.inputs,
       content_yaml: null,
-      project_revision: 0, // 由 useCandidateSave 在提交时读取项目草稿修订
-      idempotency_key: '', // 由 useCandidateSave 生成
     }
     await save.submit(candidate)
   }, [detail.document, form, save])
@@ -122,8 +120,6 @@ export default function NewModelPage() {
       template_id: null,
       inputs_json: null,
       content_yaml: yaml.yaml_text,
-      project_revision: 0,
-      idempotency_key: '',
     }
     await save.submit(candidate)
   }, [yaml.yaml_text, save])

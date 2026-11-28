@@ -24,10 +24,9 @@ export async function getBindingDraft(projectId: number): Promise<BindingDraft> 
   }
 }
 
-/** All three whole-section commands share one optimistic-lock draft transaction. */
+/** All three whole-section commands share one draft transaction. */
 export function saveBindings(
   projectId: number,
-  revision: number,
   instances: Record<string, CostBindingDto>,
   tariffs: Record<string, TariffBindingDto>,
   demands: Record<string, DemandBindingDto>,
@@ -36,5 +35,5 @@ export function saveBindings(
     { type: 'assembly.set_finance_binding', payload: { instances } },
     { type: 'assembly.set_tariff_bindings', payload: { bindings: tariffs } },
     { type: 'assembly.set_demand_bindings', payload: { bindings: demands } },
-  ], revision)
+  ])
 }

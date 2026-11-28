@@ -22,7 +22,7 @@ from iesplan.api.auth import router as auth_router
 from iesplan.api.deps import get_request_db
 from iesplan.application import identity
 from iesplan.db import Base
-from iesplan.identity.persistence import AuthEvent, User, WindowSession, expire_sessions
+from iesplan.identity.persistence import User, WindowSession, expire_sessions
 from iesplan.main import create_app
 
 ADMIN_PASSWORD = "Admin12345"
@@ -42,7 +42,7 @@ def db_session() -> Iterator[Session]:
         poolclass=StaticPool,
     )
     # 与启动组合根一致，经公开钩子加载全部关联表；不依赖其他测试的导入顺序。
-    bootstrap.collect_trigger_statements()
+    bootstrap.collect_immutable_tables()
     Base.metadata.create_all(engine)
     TestingSession = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with TestingSession() as session:
@@ -221,8 +221,6 @@ def test_logout_revokes_session(client: TestClient, db_session: Session) -> None
     # 服务端会话已撤销, 且浏览器 Cookie 被清除
     assert client.post("/api/auth/refresh", headers=headers).status_code == 401
     assert client.cookies.get(SESSION_COOKIE_NAME) is None
-    events = list(db_session.execute(select(AuthEvent)).scalars())
-    assert any(e.event_type == "logout" for e in events)
 
 
 def test_refresh_extends_session(client: TestClient, db_session: Session) -> None:
@@ -272,7 +270,6 @@ def test_activity_extends_idle_window_but_reads_do_not(
     assert client.get("/api/auth/me", headers=bearer(token)).status_code == 200
     db_session.refresh(session)
     assert service.as_utc(session.expires_at) == original_expiry
-    assert service.as_utc(session.last_seen_at) == now
 
     renewed = client.post("/api/auth/refresh")  # 真实浏览器的 Cookie 路径
     assert renewed.status_code == 200
@@ -609,7 +606,6 @@ def test_register_toggle(client: TestClient, db_session: Session) -> None:
     resp = client.get("/api/auth/public-settings")
     assert resp.status_code == 200
     assert resp.json()["registration_enabled"] is False
-    assert resp.json()["sso_enabled"] is False
     resp = client.post("/api/auth/register", json={"username": "bob", "password": "Bob12345"})
     assert resp.status_code == 403
     assert resp.json()["error"]["message_key"] == "ies.diag.auth.registration_disabled"
@@ -681,44 +677,27 @@ def test_service_expire_sessions(client: TestClient, db_session: Session) -> Non
 # ---------------------------------------------------------------------------
 
 
-def test_auth_events_recorded(client: TestClient, db_session: Session) -> None:
-    """登录成功/失败/登出/改密/停用均写入 auth_events 审计。"""
+def test_auth_critical_mutations_audited(client: TestClient, db_session: Session) -> None:
+    """改密与停用写入 audit_log 关键审计。"""
+    from iesplan import audit as audit_domain
+
     seed_admin(db_session, force_change=False)
     alice = seed_engineer(db_session)
-    login(client, "admin", ADMIN_PASSWORD, device="audit-window")
-    login(client, "admin", "Wrong12345")
     r = login(client, "alice", USER_PASSWORD)
     token = r.json()["token"]
-    headers = bearer(token)
     client.post(
         "/api/auth/change-password",
         json={"old_password": USER_PASSWORD, "new_password": "Alice9999"},
-        headers=headers,
+        headers=bearer(token),
     )
-    # 改密后旧凭证已失效, 需重新登录后再登出
-    r1b = login(client, "alice", "Alice9999")
-    token_b = r1b.json()["token"]
-    client.post("/api/auth/logout", headers=bearer(token_b))
 
     r2 = login(client, "admin", ADMIN_PASSWORD)
-    admin_token = r2.json()["token"]
-    admin_headers = bearer(admin_token)
+    admin_headers = bearer(r2.json()["token"])
     client.post(f"/api/auth/users/{alice.id}/deactivate", headers=admin_headers)
 
-    types = [e.event_type for e in db_session.execute(select(AuthEvent)).scalars()]
-    for expected in (
-        "login_success",
-        "login_failure",
-        "logout",
-        "password_change",
-        "account_disabled",
-    ):
-        assert expected in types, f"缺少审计事件: {expected}"
-
-
-# ---------------------------------------------------------------------------
-# 公开设置(登录页)与外部认证(OIDC/SSO)
-# ---------------------------------------------------------------------------
+    actions = [e.action for e in audit_domain.list_entries(db_session)]
+    assert audit_domain.AUDIT_AUTH_PASSWORD_CHANGED in actions
+    assert audit_domain.AUDIT_AUTH_ACCOUNT_DISABLED in actions
 
 
 def test_public_settings_unauthenticated(client: TestClient, db_session: Session) -> None:
@@ -726,86 +705,9 @@ def test_public_settings_unauthenticated(client: TestClient, db_session: Session
     resp = client.get("/api/auth/public-settings")
     assert resp.status_code == 200
     body = resp.json()
-    assert set(body) == {"registration_enabled", "sso_enabled", "sso_provider_name"}
+    assert set(body) == {"registration_enabled"}
     assert body["registration_enabled"] is False
-    assert body["sso_enabled"] is False
-    # 不应暴露内部细节
     assert "secret" not in body
-
-
-def test_oidc_disabled_by_default(client: TestClient, db_session: Session) -> None:
-    """OIDC 默认关闭: 登录入口返回 404, 公开设置 sso_enabled=False。"""
-    resp = client.get("/api/auth/oidc/login")
-    assert resp.status_code == 404
-    assert client.get("/api/auth/public-settings").json()["sso_enabled"] is False
-
-
-def test_oidc_state_roundtrip(client: TestClient, db_session: Session) -> None:
-    """state 签名令牌: 签发→校验往返; 篡改/过期均被拒。"""
-    import time as _time
-    from unittest.mock import patch
-
-    from iesplan import identity as external_auth
-    from iesplan.identity import ExternalAuthError
-
-    state = external_auth.build_state(nonce="n1", code_verifier="v1")
-    payload = external_auth.verify_state(state)
-    assert payload == {"nonce": "n1", "verifier": "v1"}
-
-    # 篡改 state → 拒签(BadSignature → ExternalAuthError)
-    with pytest.raises(ExternalAuthError):
-        external_auth.verify_state(state + "x")
-    # 伪造内容(不同盐/密钥)→ 拒签
-    from itsdangerous import URLSafeTimedSerializer
-
-    forged = URLSafeTimedSerializer(
-        "different-secret", salt="oidc-pkce-state", signer_kwargs={"key_derivation": "hmac"}
-    ).dumps({"nonce": "n", "verifier": "v"})
-    with pytest.raises(ExternalAuthError):
-        external_auth.verify_state(forged)
-    # 过期 → 拒绝(收窄安全窗口为 1s 后休眠触发; itsdangerous 秒级精度, 需 >1s 差)
-    with patch.object(external_auth, "AUTH_CODE_WINDOW_SECONDS", 1):
-        stale = external_auth.build_state(nonce="n2", code_verifier="v2")
-        _time.sleep(2.1)
-        with pytest.raises(ExternalAuthError):
-            external_auth.verify_state(stale)
-
-
-def test_oidc_provision_user_jit(
-    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """JIT 建号: 首次外部主体登录自动创建 engineer 账号并绑定 subject。
-
-    同一 subject 再次登录返回同一用户(不重复建号); 绑定关系落库。
-    """
-    from iesplan import identity as external_auth
-
-    # 即使随机部分碰巧不含大小写/数字，内部凭证也必须稳定通过复杂度门禁。
-    monkeypatch.setattr(external_auth.secrets, "token_urlsafe", lambda _size: "_" * 24)
-
-    claims = {"sub": "oidc-user-001", "name": "外部用户", "email": "oidc@example.com"}
-    user = external_auth.provision_user(db_session, claims)
-    assert user.username == "oidc_user_001"
-    assert user.auth_subject == "oidc-user-001"
-    assert user.email == "oidc@example.com"
-    assert "engineer" in identity.user_roles(db_session, user)
-
-    # 同 subject 再次登录: 返回同一用户(不重复建号)
-    user2 = external_auth.provision_user(db_session, claims)
-    assert user2.id == user.id
-    assert [u.id for u in db_session.execute(select(User)).scalars().all()] == [user.id]
-
-    # 用户名规则冲突 → 追加序号: 不同 subject 清洗后用户名恰好与既有账号同名
-    claims2 = {"sub": "OIDC_USER.001", "name": "x"}  # 小写+点→下划线 → oidc_user_001
-    user3 = external_auth.provision_user(db_session, claims2)
-    assert user3.username == "oidc_user_001_2"
-    assert user3.auth_subject == "OIDC_USER.001"
-
-
-def test_oidc_callback_disabled(client: TestClient, db_session: Session) -> None:
-    """回调在 OIDC 未启用时返回 404。"""
-    resp = client.get("/api/auth/oidc/callback?code=x&state=y")
-    assert resp.status_code == 404
 
 
 def test_auth_view_fields_consistent_across_endpoints(

@@ -96,11 +96,10 @@ export function lineageFromServer(body: VersionLineageResponseDto): {
   return { version, draftId: draft.id, draftRevision: draft.revision }
 }
 
-/** 应用方案输入 → 请求体(只发送引用与确认时修订)。 */
+/** 应用方案输入 → 请求体。 */
 export function applySchemeRequestFromInput(input: ApplySchemeInput): ApplySchemeRequestDto {
   return {
     task_id: input.task_id,
     solution_id: input.solution_id,
-    expected_revision: input.expected_revision,
   }
 }

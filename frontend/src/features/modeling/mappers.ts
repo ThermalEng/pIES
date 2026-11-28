@@ -613,8 +613,6 @@ export function buildCandidateRequest(candidate: CandidateModel): CandidateSaveR
       model_yaml: '',
       template_id: candidate.template_id,
       template_inputs: candidate.inputs_json ?? {},
-      expected_revision: candidate.project_revision,
-      idempotency_key: candidate.idempotency_key,
     }
   }
   if (candidate.content_yaml === null || candidate.content_yaml.trim() === '') {
@@ -625,8 +623,6 @@ export function buildCandidateRequest(candidate: CandidateModel): CandidateSaveR
     model_yaml: candidate.content_yaml,
     template_id: null,
     template_inputs: null,
-    expected_revision: candidate.project_revision,
-    idempotency_key: candidate.idempotency_key,
   }
 }
 

@@ -13,7 +13,6 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from iesplan import audit as audit_domain
-from iesplan.audit.contracts import AuditRecord
 
 
 def query_audit(
@@ -44,26 +43,6 @@ def query_audit(
     )
 
 
-def record_unlock_audit(
-    db: Session,
-    *,
-    admin_id: int,
-    task_id: int,
-    task_type: str,
-) -> AuditRecord:
-    """记录管理员解锁任务审计(只 INSERT，不提交；加入调用方事务)。"""
-    return audit_domain.audit(
-        db,
-        admin_id,
-        audit_domain.AUDIT_MAINTENANCE_UNLOCK_TASK,
-        "task",
-        task_id,
-        actor_type="admin",
-        result={"from": "running/cancelling", "to": "queued", "task_type": task_type},
-    )
-
-
 __all__ = [
     "query_audit",
-    "record_unlock_audit",
 ]

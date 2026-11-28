@@ -514,8 +514,3 @@ def list_enabled_artifacts_for_user(
 
 
 IMMUTABLE_TABLES: tuple[str, ...] = ()
-
-
-def install_triggers() -> tuple[str, ...]:
-    """本域无不可变表触发器（制品生命周期依赖状态推进与卸载互斥）。"""
-    return ()

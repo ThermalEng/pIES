@@ -38,8 +38,6 @@ from iesplan.db import (
     Base,
     BigIntArray,
     bigint_pk,
-    drop_trigger_function_sql,
-    immutable_trigger_sql,
     regex_check,
 )
 from iesplan.tasks.contracts import (
@@ -1093,29 +1091,3 @@ IMMUTABLE_TABLES: tuple[str, ...] = (
     "task_diagnostics",
     "uncertainty_snapshots",
 )
-
-#: tasks: 终态迁出仅授权的手动重试(failed/cancelled/timed_out → queued;
-#: completed 永不重开, 其余终态迁出仍阻断)
-TASKS_TERMINAL_TRIGGER_SQL: str = """\
--- tasks: 终态任务不可迁移状态(唯一例外: 授权的手动重试
--- failed/cancelled/timed_out → queued; completed 永不重开)
-CREATE FUNCTION tg_tasks_terminal() RETURNS trigger AS $$
-BEGIN
-  IF OLD.status IN ('completed','cancelled','timed_out','failed') AND NEW.status <> OLD.status
-     AND NOT (OLD.status IN ('failed','cancelled','timed_out') AND NEW.status = 'queued') THEN
-    RAISE EXCEPTION '终态任务不可迁移状态';
-  END IF;
-  RETURN NEW;
-END $$ LANGUAGE plpgsql;
-CREATE TRIGGER tg_tasks_terminal BEFORE UPDATE ON tasks
-  FOR EACH ROW EXECUTE FUNCTION tg_tasks_terminal();
-"""
-
-
-def install_triggers() -> tuple[str, ...]:
-    """公开钩子: 返回本域触发器部署语句(按执行序, 含幂等 DROP, 供组合根编排收集)。"""
-    statements = [drop_trigger_function_sql(f"tg_{table}_immutable") for table in IMMUTABLE_TABLES]
-    statements.extend(immutable_trigger_sql(table) for table in IMMUTABLE_TABLES)
-    statements.append(drop_trigger_function_sql("tg_tasks_terminal"))
-    statements.append(TASKS_TERMINAL_TRIGGER_SQL)
-    return tuple(statements)

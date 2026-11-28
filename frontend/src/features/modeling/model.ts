@@ -111,10 +111,6 @@ export interface CandidateModel {
   inputs_json: unknown | null
   /** source=yaml: 候选 YAML 文本。 */
   content_yaml: string | null
-  /** 项目草稿修订(乐观锁)。 */
-  project_revision: number
-  /** 幂等键。 */
-  idempotency_key: string
 }
 
 /** 保存成功后的正式模型信息(以后端返回为权威)。 */

@@ -2,31 +2,16 @@
 
 - engine / SessionLocal: 全局单例(连接池 + 预检)。
 - Base: 全部 ORM 模型的声明基类 + 共享列基元(JSONB/正则 CHECK/主键构造)。
-- 通用触发器 DDL 构造与部署执行(纯函数, 不拥有任何业务表名与规则)。
-- init_db(): 幂等建表(create_all) + 部署调用方传入的触发器语句
-  (未发布前无版本化迁移, 当前 schema 从空库直接建立;
-  种子身份数据归 application.identity.seed_builtin_admin, 本模块不留业务种子)。
+- init_db(): 幂等建表(create_all) + 版本化迁移。
 
-本模块只保留连接 / Session / Base 无业务状态基础设施:
-
-- 不集中注册任何领域 metadata: 组合根静态导入各领域公开门面，门面加载
-  自己的 persistence 后自然完成声明注册；不设无行为的安装钩子。
-- 不拥有跨领域表名与触发器规则: 规则归各自领域 persistence 的
-  ``install_triggers()`` 钩子所有, 本模块只提供无业务状态的 DDL 构造
-  (``immutable_trigger_sql`` /
-  ``drop_trigger_function_sql``)与执行(``deploy_trigger_statements``)帮助函数。
-- 不从业务领域反向导入任何 contracts: 正则等唯一权威留在各领域
-  contracts, 由拥有者 persistence 直接引用(本模块仅保留 ``HASH64_RE``
-  这类无业务归属的通用格式)。
+历史记录与审计日志的不可变性由只增不改（append-only）的 Repository
+接口与架构测试保障（宪法 §11），不在启动期维护数据库触发器。
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-
 import sqlalchemy as sa
 from sqlalchemy import create_engine
-from sqlalchemy import text as sa_text
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import DeclarativeBase, MappedColumn, mapped_column, sessionmaker
@@ -138,79 +123,13 @@ def bigint_pk() -> MappedColumn:
     """
     return mapped_column(IdentityBigInt(), sa.Identity(always=True), primary_key=True)
 
-# ---------------------------------------------------------------------------
-# 通用触发器 DDL 构造与部署执行(无业务状态基础设施)。
-#
-# 本节函数均为纯构造/执行帮助: 不拥有任何业务表名与规则, 表名与规则由
-# 各领域 persistence 的 ``install_triggers()`` 钩子提供, 组合根编排收集后
-# 经 ``init_db`` / ``deploy_trigger_statements`` 部署。
-# ---------------------------------------------------------------------------
-
-
-def immutable_trigger_sql(table: str) -> str:
-    """生成单张不可变表的触发器 DDL(函数 + UPDATE/DELETE 两个触发器)。"""
-    return f"""\
--- {table}: 不可变表(仅 INSERT), 禁止 UPDATE/DELETE(01 第0节三道防线第3层)
-CREATE FUNCTION tg_{table}_immutable() RETURNS trigger AS $$
-BEGIN
-  RAISE EXCEPTION '{table} 为不可变表, 禁止 %', TG_OP;
-END $$ LANGUAGE plpgsql;
-CREATE TRIGGER tg_{table}_no_update BEFORE UPDATE ON {table}
-  FOR EACH ROW EXECUTE FUNCTION tg_{table}_immutable();
-CREATE TRIGGER tg_{table}_no_delete BEFORE DELETE ON {table}
-  FOR EACH ROW EXECUTE FUNCTION tg_{table}_immutable();
-"""
-
-
-def drop_trigger_function_sql(func: str) -> str:
-    """生成触发器函数的幂等删除语句(重建前先 DROP, 保证重复部署无副作用)。"""
-    return f"DROP FUNCTION IF EXISTS {func}() CASCADE"
-
-
-def deploy_trigger_statements(statements: Iterable[str]) -> None:
-    """部署触发器语句(01 第0节三道防线第 2/3 层)。
-
-    调用方(组合根)传入各领域 ``install_triggers()`` 钩子收集的语句,
-    按序逐条执行(含各域自带的幂等 DROP, 重复执行无副作用)。
-
-    仅 PostgreSQL 执行; SQLite 测试库不解析 plpgsql 触发器语法, 直接跳过
-    (create_all 每次全量重建, 无生产数据, 不可变性由应用层唯一写入单元保证)。
-    """
-    if not settings.db_url.startswith("postgresql"):
-        return
-    pending = [stmt for stmt in statements if stmt and stmt.strip()]
-    if not pending:
-        return
-    with engine.begin() as conn:
-        for stmt in pending:
-            conn.execute(sa_text(stmt))
-
-
-def init_db(trigger_statements: Iterable[str] | None = None) -> None:
-    """幂等初始化数据库: 建表 + 部署触发器。
-
-    - create_all 只建不存在的表, 重复调用无副作用;
-    - 本函数不注册领域 metadata；调用前须已由组合根加载领域公开门面；
-    - ``trigger_statements`` 为各领域 ``install_triggers()`` 钩子收集的
-      部署语句(组合根编排收集后传入); 为空时只建表, 不部署触发器。
-    - 项目未发布, 无版本化迁移: 当前 schema 从空库直接建立,
-      不保留旧库 ALTER/DROP/回填分支与 schema_migrations 台账;
-      正式发布后的 schema 变更走版本化 migration(宪法 §11);
-      种子管理员改由 application.identity.seed_builtin_admin 负责。
-    """
+def init_db() -> None:
+    """幂等初始化数据库: 建表 + 版本化迁移。"""
     if engine.dialect.name != "postgresql":
         Base.metadata.create_all(bind=engine)
         return
-    # Every API/Worker process assembles the same database. Serialize schema
-    # creation and trigger installation across *all* entry points, including
-    # deployments that start several processes at once (not only CI).
-    # The transaction-scoped lock releases on either commit or exception.
     with engine.begin() as conn:
-        conn.execute(sa_text("SELECT pg_advisory_xact_lock(174962, 1)"))
         Base.metadata.create_all(bind=conn)
-        for stmt in trigger_statements or ():
-            if stmt and stmt.strip():
-                conn.execute(sa_text(stmt))
         from iesplan.migrations.runner import apply_migrations
 
         apply_migrations(conn)

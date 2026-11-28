@@ -1,9 +1,8 @@
 /**
- * 帮助中心 Markdown 解析与安全(FE-DOC-01)。
+ * 帮助中心 Markdown 解析(FE-DOC-01)。
  *
  * 纯函数模块(无 React 依赖), 供 HelpPage 渲染与 Node 单元测试共用:
  * - splitBlocks: Markdown 文本 → 块序列(标题/段落/列表/表格/引用/代码块);
- * - safeHref:    链接 URL 安全检查(只放行 http(s)/mailto/相对/锚点, 过滤 javascript:);
  * - pageIdFromPath / resolveLocale / interpolate: 章节 id 与语言解析。
  */
 
@@ -25,15 +24,6 @@ export type BlockType =
 export interface Block {
   type: BlockType
   raw: string
-}
-
-/** 链接 URL 安全检查: 只放行 http(s)/mailto/相对路径/锚点, 其余(含 javascript:)丢弃。 */
-export function safeHref(href: string): string | null {
-  const trimmed = href.trim()
-  if (!trimmed) return null
-  if (trimmed.startsWith('#') || trimmed.startsWith('/')) return trimmed
-  if (/^(https?:|mailto:)/i.test(trimmed)) return trimmed
-  return null
 }
 
 /** 章节 id: 指南 README → 指南名(user-guide); 其余 → basename(去 .md)。 */

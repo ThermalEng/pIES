@@ -528,93 +528,31 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     expect(await taskIds(req, pid, token)).toEqual([t1, t2, t3])
     expect(creates.length).toBe(3)
 
-    // ---- GUI 块 A1：旧保存与新载入排序（在途旧表单保存不得盖住新载入）。
-    // 仅首个草稿 PUT 延迟 15s（修订读取不受影响）：对话框编辑 N=9 后
-    // 防抖保存必在途，此时取消（落定排队）并立即到结果页选 T1 证据包。
-    // 有协调时：选择 supersede 排队旧保存（取消落定/卸载兜底写前丢弃）
-    // 并等在途（防抖保存）落定后再载入，最终为 T1 业务值（operation_years
-    // 数字 2），修订 +2（防抖保存/载入各一）。无协调时：排队旧保存
-    // （取消落定）在载入后读到新修订并落地，盖住载入，最终为旧 N=9
-    // 文本（修订同为 +2，以内容区分）。
-    await guiLoginTasks(page, projectName, soloUser, soloPass, session)
-    const revBeforeA1 = (await guiDraft(page, pid)).revision
-    let delayedFirstPut = false
-    await page.route('**/api/projects/*/draft', async (route) => {
-      if (route.request().method() !== 'PUT' || delayedFirstPut) return route.continue()
-      delayedFirstPut = true
-      await new Promise((res) => setTimeout(res, 15000))
-      await route.continue()
-    })
-    try {
-      await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
-      await page.locator('#task-operation-years').fill('9')
-      // 防抖 700ms 已触发、在途 PUT 被延迟卡住时取消（落定排队）并立即
-      // 到结果页选 T1 证据包（对话框模态挡住导航，必须先取消）。
-      await page.waitForTimeout(1000)
-      await page.getByRole('dialog').getByRole('button', { name: /取消|Cancel/i }).click({ timeout: 30_000 })
-      await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('结果分析').click({ timeout: 30_000 })
-      const pkgA1 = await selectEvidenceForTask(page, t1)
-      await expect(page.getByText(new RegExp(`任务\\s*#${t1}\\s*·\\s*证据包\\s*#${pkgA1}`)).first()).toBeVisible({
-        timeout: 60_000,
-      })
-      await expect
-        .poll(async () => (await guiDraft(page, pid)).working, { timeout: 60_000 })
-        .toEqual({
-          task_type: 'optimization',
-          construction_period: 1,
-          operation_years: 2,
-          discount_rate: 0.08,
-          construction_payments: [
-            { t: 0, ratio: '0.6' },
-            { t: 1, ratio: '0.4' },
-          ],
-          maintenance_expenses: [],
-          comparison: { mode: 'absolute' },
-        })
-      const viewA1 = await guiDraft(page, pid)
-      expect(hpCop(viewA1.content)).toBe(3.5)
-      expect(bindingVids(viewA1.content)).toEqual([v1])
-      expect(viewA1.revision).toBe(revBeforeA1 + 2)
-      expect(creates.length).toBe(3)
-    } finally {
-      await page.unroute('**/api/projects/*/draft')
-    }
-
-    // ---- GUI 块 A2：编辑后立即导航保留最终编辑（卸载兜底用新修订写）。
-    // 对话框编辑 N=9 后防抖在途，再改 N=8 并立即取消+导航：最终服务端
-    // 为 N=8 文本（修订 +2）。本块是已定行为的端到端刻画（导航前最后
-    // 一次编辑不丢失）；排序竞争的红绿判定由块 A1 承担。
+    // ---- GUI 块 A2：编辑后取消+导航保留最终编辑（显式落定，无后台防抖）。
     await guiLoginTasks(page, projectName, soloUser, soloPass, session)
     const revBeforeA2 = (await guiDraft(page, pid)).revision
-    await page.route('**/api/projects/*/draft', async (route) => {
-      if (route.request().method() !== 'PUT') return route.continue()
-      await new Promise((res) => setTimeout(res, 3000))
-      await route.continue()
+    await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
+    await page.locator('#task-operation-years').fill('9')
+    await page.locator('#task-operation-years').fill('8')
+    await page.getByRole('dialog').getByRole('button', { name: /取消|Cancel/i }).click({ timeout: 30_000 })
+    await expect(page.getByRole('dialog')).toBeHidden({ timeout: 30_000 })
+    await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('结果分析').click({ timeout: 30_000 })
+    await expect
+      .poll(async () => (await guiDraft(page, pid)).working?.operation_years ?? null, { timeout: 60_000 })
+      .toBe('8')
+    const viewA2 = await guiDraft(page, pid)
+    expect(viewA2.revision).toBe(revBeforeA2 + 1)
+    expect(creates.length).toBe(3)
+    // 切到 T1 再切回 T2，恢复 T2 的冻结工作输入（后续块从 T2 出发）。
+    await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click({ timeout: 30_000 })
+    await clickTaskRow(page, t1)
+    await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(new RegExp(`#${t1}.*载入工作草稿`), {
+      timeout: 60_000,
     })
-    try {
-      await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
-      await page.locator('#task-operation-years').fill('9')
-      await page.waitForTimeout(1000)
-      await page.locator('#task-operation-years').fill('8')
-      // 取消即落定（落定失败保持打开）；随后立即导航触发卸载。
-      await page.getByRole('dialog').getByRole('button', { name: /取消|Cancel/i }).click({ timeout: 30_000 })
-      await expect(page.getByRole('dialog')).toBeHidden({ timeout: 30_000 })
-      await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('结果分析').click({ timeout: 30_000 })
-      await expect
-        .poll(async () => (await guiDraft(page, pid)).working?.operation_years ?? null, { timeout: 60_000 })
-        .toBe('8')
-      const viewA2 = await guiDraft(page, pid)
-      expect(viewA2.revision).toBe(revBeforeA2 + 2)
-      expect(creates.length).toBe(3)
-      // 恢复 T2 选择（后续块从 T2 出发；重载入 +1 修订，不影响后续相对断言）。
-      await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click({ timeout: 30_000 })
-      await clickTaskRow(page, t2)
-      await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(new RegExp(`#${t2}.*载入工作草稿`), {
-        timeout: 60_000,
-      })
-    } finally {
-      await page.unroute('**/api/projects/*/draft')
-    }
+    await clickTaskRow(page, t2)
+    await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(new RegExp(`#${t2}.*载入工作草稿`), {
+      timeout: 60_000,
+    })
 
     // ---- API 块 I：等 T3 完成（T1/T2 已在块 7 完成；T3 完成时刻最晚，
     // 后续全新上下文默认即 T3，顺序确定不靠猜）。

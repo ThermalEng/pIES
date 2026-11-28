@@ -205,7 +205,6 @@ test.describe('S3-B: 应用方案写回与派生', () => {
     await expect(page.getByText('规划解参数预览')).toBeVisible({ timeout: 30_000 })
     await page.getByRole('button', { name: '应用方案' }).click({ timeout: 10_000 })
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 10_000 })
-    await expect(page.getByRole('dialog').getByText(/确认基线：当前草稿修订 r\d+/)).toBeVisible({ timeout: 30_000 })
     let projectGets = 0
     await page.route('**/apply-result', async (route) => {
       if (route.request().method() === 'POST') applyPosts += 1

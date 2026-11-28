@@ -14,7 +14,7 @@ from iesplan.computation import CalculationConfig, validate_calculation_config
 from iesplan.computation.config import build_stage_plugin_map
 from iesplan.computation.contracts.compatibility import validate_stage_compatibility
 from iesplan.computation.errors import ComputationUnavailableError
-from iesplan.core.errors import AppError, ConflictError, NotFoundError
+from iesplan.core.errors import AppError, NotFoundError
 from iesplan.identity.contracts import UserRecord
 
 __all__ = [
@@ -120,7 +120,6 @@ def save_calculation_config_case(
     user: UserRecord,
     project_id: int,
     calculation_config: dict[str, Any],
-    expected_revision: int | None,
     predictor_registry: Any | None = None,
     generator_registry: Any | None = None,
     solver_registry: Any | None = None,
@@ -224,13 +223,6 @@ def save_calculation_config_case(
             project_id=project_id,
         ) from exc
 
-    latest = configuration_domain.get_latest_calculation_config(db, project_id)
-    current = latest.version if latest is not None else None
-    if current != expected_revision:
-        raise ConflictError(
-            "计算配置已在其他会话中修改, 请基于最新 revision 重试",
-            params={"expected_revision": expected_revision, "current": current},
-        )
     try:
         row = configuration_domain.create_calculation_config(
             db,

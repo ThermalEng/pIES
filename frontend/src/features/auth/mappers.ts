@@ -36,7 +36,5 @@ export function mapAuthResponseDtoToModel(dto: AuthResponseDto): LoginResult {
 export function mapPublicSettingsDtoToModel(dto: PublicSettingsDto): PublicAuthSettings {
   return {
     registration_enabled: dto.registration_enabled,
-    sso_enabled: dto.sso_enabled,
-    sso_provider_name: dto.sso_provider_name,
   }
 }

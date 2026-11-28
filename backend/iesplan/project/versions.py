@@ -150,7 +150,6 @@ def build_version_content(
         k: v
         for k, v in content.items()
         if k not in (
-            "applied_commands",
             "planning",
             "effective_finance",
             "planning_config",

@@ -15,8 +15,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { canSubmitScan, createHeadScan, nextScanStatus } from './uploadHeadScan'
-import type { HeadScanStatus } from './uploadHeadScan'
+import { readAndDecideHead } from './uploadHeadScan'
 
 import {
   bindVersion,
@@ -309,36 +308,16 @@ function UploadDialog({ projectId, defaultOffsetMinutes, open, onClose, onUpload
   const [file, setFile] = useState<File | null>(null)
   const [schemaMode, setSchemaMode] = useState<'generic' | 'device-data' | 'price-series'>('generic')
   const [fileResolution, setFileResolution] = useState<string | null>(null)
-  // 头判定状态即提交可否判据: 非 ready 一律不可提交; failed 须重选并成功才可恢复。
-  const [scanStatus, setScanStatus] = useState<HeadScanStatus>('empty')
+  const [scanning, setScanning] = useState(false)
+  const [headUnreadable, setHeadUnreadable] = useState(false)
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<UploadOutcome | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const scanRef = useRef<ReturnType<typeof createHeadScan> | null>(null)
-  if (!scanRef.current) {
-    scanRef.current = createHeadScan({
-      onSettled(seq, outcome) {
-        if (!scanRef.current?.isCurrent(seq)) return
-        if (!outcome.ok) {
-          // 读取失败: 可见错误 + 本轮文件作废, 不静默回退 generic 组装。
-          setScanStatus((prev) => nextScanStatus(prev, 'fail'))
-          setSchemaMode('generic')
-          setFileResolution(null)
-          setError(pt('ies.data.file_head_unreadable'))
-          return
-        }
-        setScanStatus((prev) => nextScanStatus(prev, 'ok'))
-        if (outcome.decision.mode === 'device-data' || outcome.decision.mode === 'price-series') {
-          setSchemaMode(outcome.decision.mode)
-          setFileResolution(outcome.decision.resolution)
-        }
-      },
-    })
-  }
+  const inspectSeqRef = useRef(0)
 
   useEffect(() => {
     if (!open) return
-    scanRef.current?.invalidate()
+    inspectSeqRef.current += 1
     setName('')
     setResolution('1h')
     setOffset(defaultOffsetMinutes)
@@ -348,26 +327,41 @@ function UploadDialog({ projectId, defaultOffsetMinutes, open, onClose, onUpload
     setFile(null)
     setSchemaMode('generic')
     setFileResolution(null)
-    setScanStatus('empty')
+    setScanning(false)
+    setHeadUnreadable(false)
     setBusy(false)
     setResult(null)
     setError(null)
   }, [open, defaultOffsetMinutes])
 
   function inspectFile(selected: File | null) {
+    const seq = ++inspectSeqRef.current
     setFile(selected)
     setSchemaMode('generic')
     setFileResolution(null)
+    setHeadUnreadable(false)
     setError(null)
     if (!selected) {
-      // 清空选择必须同时作废进行中判定, 否则旧 File.text() 迟到返回 step 头
-      // 仍会被 onSettled 接受, 造成无文件却显示 step 模式。
-      scanRef.current?.invalidate()
-      setScanStatus((prev) => nextScanStatus(prev, 'clear'))
+      setScanning(false)
       return
     }
-    setScanStatus((prev) => nextScanStatus(prev, 'select'))
-    scanRef.current?.scan(selected)
+    setScanning(true)
+    void readAndDecideHead(selected).then(
+      (decision) => {
+        if (inspectSeqRef.current !== seq) return
+        setScanning(false)
+        if (decision.mode === 'device-data' || decision.mode === 'price-series') {
+          setSchemaMode(decision.mode)
+          setFileResolution(decision.resolution)
+        }
+      },
+      () => {
+        if (inspectSeqRef.current !== seq) return
+        setScanning(false)
+        setHeadUnreadable(true)
+        setError(pt('ies.data.file_head_unreadable'))
+      },
+    )
   }
 
   const opt = resolutionOption(resolution)
@@ -377,9 +371,7 @@ function UploadDialog({ projectId, defaultOffsetMinutes, open, onClose, onUpload
   }
 
   async function submit() {
-    // 与提交按钮共用判据: 非 ready(未判定/判定中/读取失败)一律不可提交;
-    // 读取失败的本轮文件作废, 只有重选并成功判定才可恢复。
-    if (!canSubmitScan(scanStatus)) return
+    if (!file || scanning || headUnreadable) return
     if (!name.trim()) {
       setError(t('ies.common.required_field'))
       return
@@ -439,7 +431,7 @@ function UploadDialog({ projectId, defaultOffsetMinutes, open, onClose, onUpload
             <Button variant="secondary" onClick={onClose}>
               {t('ies.common.cancel')}
             </Button>
-            <Button variant="primary" loading={busy || scanStatus === 'pending'} onClick={() => void submit()} disabled={busy || !canSubmitScan(scanStatus)}>
+            <Button variant="primary" loading={busy || scanning} onClick={() => void submit()} disabled={busy || !file || scanning || headUnreadable}>
               {t('ies.data.upload')}
             </Button>
           </>

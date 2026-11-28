@@ -25,7 +25,7 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 from iesplan.application.configuration import revisions as config_uc  # noqa: E402
 from iesplan.application.projects import lifecycle as projects_uc  # noqa: E402
 from iesplan.config import settings  # noqa: E402
-from iesplan.core.errors import ConflictError, NotFoundError  # noqa: E402
+from iesplan.core.errors import NotFoundError  # noqa: E402
 from iesplan.db import Base  # noqa: E402
 from iesplan.finance import FinanceProfile  # noqa: E402
 
@@ -157,7 +157,7 @@ def test_register_set_profile_and_commit(engine: Engine, db_session: Session) ->
 
     # Planning 在 Effective 生成前拒绝
     with pytest.raises(config_uc.InvalidRequestError):
-        config_uc.save_planning_config(db_session, project.id, _planning_payload(), None, owner.id)
+        config_uc.save_planning_config(db_session, project.id, _planning_payload(), owner.id)
 
     rev, eff_row, effective = config_uc.set_project_finance_profile(
         db_session, project.id, "cn-north-demo", owner.id
@@ -193,10 +193,10 @@ def test_behavior_repeatable_consistent(engine: Engine, db_session: Session) -> 
 
     # Overrides 保存对照
     new_orev, _, new_eff2 = config_uc.save_finance_overrides(
-        db_session, p_new.id, _overrides_payload(profile), new_rev, owner.id
+        db_session, p_new.id, _overrides_payload(profile), owner.id
     )
     old_orev, _, old_eff2 = config_uc.save_finance_overrides(
-        db_session, p_old.id, _overrides_payload(profile), old_rev, owner.id
+        db_session, p_old.id, _overrides_payload(profile), owner.id
     )
     db_session.commit()
     assert new_orev == old_orev
@@ -204,10 +204,10 @@ def test_behavior_repeatable_consistent(engine: Engine, db_session: Session) -> 
 
     # Planning 保存对照
     new_plan_row, new_plan_rev = config_uc.save_planning_config(
-        db_session, p_new.id, _planning_payload(), None, owner.id
+        db_session, p_new.id, _planning_payload(), owner.id
     )
     old_plan_row, old_plan_rev = config_uc.save_planning_config(
-        db_session, p_old.id, _planning_payload(), None, owner.id
+        db_session, p_old.id, _planning_payload(), owner.id
     )
     db_session.commit()
     assert (new_plan_rev, new_plan_row.content) == (old_plan_rev, old_plan_row.content)
@@ -217,20 +217,12 @@ def test_behavior_repeatable_consistent(engine: Engine, db_session: Session) -> 
         assert new_got_rev == new_plan_rev
 
 
-def test_optimistic_lock_and_delete_flow(db_session: Session) -> None:
+def test_delete_overrides_flow(db_session: Session) -> None:
     owner = make_user(db_session, "w2a_cfg_owner3")
-    project = projects_uc.create_project(db_session, owner, "W2A 锁项目", **BASELINE)
+    project = projects_uc.create_project(db_session, owner, "W2A 覆盖项目", **BASELINE)
     config_uc.register_finance_profile(db_session, PROFILE_PAYLOAD, owner.id)
     rev, _, _ = config_uc.set_project_finance_profile(db_session, project.id, "cn-north-demo", owner.id)
-    profile = FinanceProfile.from_dict(PROFILE_PAYLOAD)
-
-    # 过期 expected_revision → 409
-    with pytest.raises(ConflictError):
-        config_uc.save_finance_overrides(
-            db_session, project.id, _overrides_payload(profile), rev + 99, owner.id
-        )
-    # 清空覆盖追加空文档 revision
-    rev2, _, _ = config_uc.delete_finance_overrides(db_session, project.id, rev, owner.id)
+    rev2, _, _ = config_uc.delete_finance_overrides(db_session, project.id, owner.id)
     assert rev2 == rev + 1
     overrides, got_rev = config_uc.get_finance_overrides(db_session, project.id)
     assert got_rev == rev2

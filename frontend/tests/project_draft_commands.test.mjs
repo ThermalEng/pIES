@@ -41,22 +41,20 @@ globalThis.fetch = async (url, init = {}) => {
 
   // 1. PUT /api/projects/10/draft
   if (method === 'PUT' && urlStr.endsWith('/projects/10/draft')) {
-    if (parsedBody?.expected_revision === 999) {
-      // 模拟并发修订冲突 409
+    if (parsedBody?.commands?.[0]?.payload?.trigger_409) {
       return new Response(
         JSON.stringify({
           error: {
-            code: 'PROJ-REV-001',
-            message_key: 'ies.error.draft_conflict',
-            params: { current_revision: 5, expected_revision: 999 },
+            code: 'PROJ-STATE-001',
+            message_key: 'ies.error.project_archived',
+            params: {},
           },
         }),
         { status: 409, headers: { 'Content-Type': 'application/json' } },
       )
     }
-    // 成功返回新修订号
     return new Response(
-      JSON.stringify({ revision: (parsedBody?.expected_revision ?? 0) + 1 }),
+      JSON.stringify({ revision: 5 }),
       { status: 200, headers: { 'Content-Type': 'application/json' } },
     )
   }
@@ -105,37 +103,37 @@ globalThis.fetch = async (url, init = {}) => {
 }
 
 // ---------------------------------------------------------------------------
-// 1. putDraftCommands: 显式 expected_revision 原样发送与响应消费
+// 1. putDraftCommands: 单所有者最后写胜出, 不发 expected_revision
 // ---------------------------------------------------------------------------
 {
-  const res = await putDraftCommands(10, [{ type: 'model.upsert_device', payload: { name: 'dev1' } }], 4)
+  const res = await putDraftCommands(10, [{ type: 'model.upsert_device', payload: { name: 'dev1' } }])
   check('putDraftCommands: 请求路径与方法', lastRequest.method === 'PUT' && lastRequest.url.endsWith('/projects/10/draft'))
-  check('putDraftCommands: expected_revision 原样发出', lastRequest.body.expected_revision === 4)
-  check('putDraftCommands: 命令组装包含 expected_revision 与 project_id', lastRequest.body.commands[0].expected_revision === 4 && lastRequest.body.commands[0].project_id === 10)
+  check('putDraftCommands: 不发送 expected_revision', !('expected_revision' in lastRequest.body))
+  check('putDraftCommands: 命令组装包含 project_id 且无 expected_revision', lastRequest.body.commands[0].project_id === 10 && !('expected_revision' in lastRequest.body.commands[0]))
   check('putDraftCommands: 命令 unit 派生自 type 前缀', lastRequest.body.commands[0].unit === 'model')
   check('putDraftCommands: 成功直接消费返回新修订号', res.revision === 5)
 }
 
-// 409 冲突原样抛出
+// 真实业务状态 409 原样抛出
 {
   let caught = null
   try {
-    await putDraftCommands(10, [{ type: 'model.upsert_device', payload: { name: 'dev1' } }], 999)
+    await putDraftCommands(10, [{ type: 'model.upsert_device', payload: { trigger_409: true } }])
   } catch (err) {
     caught = err
   }
-  check('putDraftCommands: 409 冲突原样抛出', caught instanceof ApiError && caught.status === 409)
-  check('putDraftCommands: 409 错误码保留', caught?.code === 'PROJ-REV-001')
+  check('putDraftCommands: 409 原样抛出', caught instanceof ApiError && caught.status === 409)
+  check('putDraftCommands: 409 错误码保留', caught?.code === 'PROJ-STATE-001')
 }
 
 // ---------------------------------------------------------------------------
-// 2. sendDraftCommand: 先读视图草稿 revision 再 PUT
+// 2. sendDraftCommand: 直接 PUT 草稿命令
 // ---------------------------------------------------------------------------
 {
   const res = await sendDraftCommand(10, 'dataset.bind', { dataset_version_id: 12 })
-  check('sendDraftCommand: 从视图读取 draft.revision(3) 作为 expected_revision 发出', lastRequest.body.expected_revision === 3)
+  check('sendDraftCommand: 不发送 expected_revision', !('expected_revision' in lastRequest.body))
   check('sendDraftCommand: 命令 unit 派生为 dataset', lastRequest.body.commands[0].unit === 'dataset')
-  check('sendDraftCommand: 成功直接返回新修订号', res.revision === 4)
+  check('sendDraftCommand: 成功直接返回新修订号', res.revision === 5)
 }
 
 // ---------------------------------------------------------------------------
@@ -244,17 +242,12 @@ globalThis.fetch = async (url, init = {}) => {
 // ---------------------------------------------------------------------------
 {
   const working = { evaluation: { horizon_years: 20 } }
-  // 带期望修订
-  const res1 = await saveWorkingInputs(10, working, 4)
-  check('saveWorkingInputs (带期望修订): 正确发送 PUT draft', lastRequest.method === 'PUT' && lastRequest.url.endsWith('/projects/10/draft'))
+  const res = await saveWorkingInputs(10, working)
+  check('saveWorkingInputs: 正确发送 PUT draft', lastRequest.method === 'PUT' && lastRequest.url.endsWith('/projects/10/draft'))
+  check('saveWorkingInputs: 不发送 expected_revision', !('expected_revision' in lastRequest.body))
   check('saveWorkingInputs: 命令类型为 task.set_working_inputs', lastRequest.body.commands[0].type === 'task.set_working_inputs')
   check('saveWorkingInputs: 负载结构为 { working }', lastRequest.body.commands[0].payload.working?.evaluation?.horizon_years === 20)
-  check('saveWorkingInputs: 返回新修订号', res1.revision === 5)
-
-  // 无期望修订(先读草稿)
-  const res2 = await saveWorkingInputs(10, working)
-  check('saveWorkingInputs (无期望修订): 自动取视图 draft.revision(3) 发送', lastRequest.body.expected_revision === 3)
-  check('saveWorkingInputs: 返回新修订号', res2.revision === 4)
+  check('saveWorkingInputs: 返回新修订号', res.revision === 5)
 }
 
 // ---------------------------------------------------------------------------

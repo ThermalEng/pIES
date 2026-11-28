@@ -8,7 +8,6 @@ import type { CategorySeries, ScatterPoint } from '../../components/charts'
 import { Alert, Table, TBody, TD, TH, THead, TR } from '../../components/ui'
 import { useI18n } from '../../i18n'
 import type { EvaluationReportBlock } from '../../types'
-import { asObjectArray } from './chartMappers'
 
 const REPORT_COLORS = [
   'var(--ies-primary)',
@@ -51,15 +50,15 @@ function formatCell(val: unknown): string {
 
 export function EvaluationReportSection({ reports }: { reports: EvaluationReportBlock[] }) {
   const { t } = useI18n()
-  const validReports = asObjectArray<EvaluationReportBlock>(reports)
+  const validReports = reports ?? []
   if (validReports.length === 0) return null
 
   return (
     <div className="ies-stack">
       {validReports.map((rep, repIdx) => {
-        const repMetrics = asObjectArray<Record<string, unknown>>(rep.metrics)
-        const repCharts = asObjectArray<RawReportChart>(rep.charts)
-        const repTables = asObjectArray<RawReportTable>(rep.tables)
+        const repMetrics = (rep.metrics ?? []) as Array<Record<string, unknown>>
+        const repCharts = (rep.charts ?? []) as unknown as RawReportChart[]
+        const repTables = (rep.tables ?? []) as unknown as RawReportTable[]
         const summaryText = typeof rep.summary === 'string' && rep.summary ? rep.summary : null
 
         return (
@@ -104,7 +103,7 @@ export function EvaluationReportSection({ reports }: { reports: EvaluationReport
             ) : null}
 
             {repCharts.map((chart, cIdx) => {
-              const rawSeries = asObjectArray<RawReportChart['series'][number]>(chart.series)
+              const rawSeries = chart.series ?? []
               if (rawSeries.length === 0) return null
               const maxLen = Math.max(
                 Array.isArray(chart.x_values) ? chart.x_values.length : 0,
@@ -203,7 +202,7 @@ export function EvaluationReportSection({ reports }: { reports: EvaluationReport
             })}
 
             {repTables.map((tbl, tIdx) => {
-              const cols = asObjectArray<RawReportTable['columns'][number]>(tbl.columns)
+              const cols = tbl.columns ?? []
               const rows = Array.isArray(tbl.rows) ? tbl.rows : []
               if (cols.length === 0) return null
               return (

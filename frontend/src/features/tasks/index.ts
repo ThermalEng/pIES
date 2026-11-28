@@ -23,11 +23,9 @@ export {
   formFromWorking,
   evaluationFieldErrors,
   hasSavedConfig,
-  logicalSigOf,
   newSubmitNonce,
   parseEvaluation,
   serializeParams,
-  stableHash,
   SUBMITTABLE_TYPES,
   workingOfForm,
 } from './form'

@@ -32,7 +32,6 @@ from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
-from iesplan import project as project_domain  # noqa: E402
 from iesplan.api.deps import get_request_db
 from iesplan.application import identity  # noqa: E402
 from iesplan.application.models import (
@@ -47,7 +46,6 @@ from iesplan.db import Base  # noqa: E402
 from iesplan.identity.persistence import User  # noqa: E402
 from iesplan.main import create_app  # noqa: E402
 from iesplan.model.persistence import ProjectModel, ProjectModelSequence  # noqa: E402
-from iesplan.project.persistence import Project  # noqa: E402
 from iesplan.storage import find_refs_by_entity_type  # noqa: E402
 from iesplan.tasks.persistence import Task  # noqa: E402,F401
 
@@ -561,11 +559,8 @@ def test_numbering_monotonic_and_delete_no_reuse(client: TestClient, db_session:
     assert m1["device_id"] == "acme.device.heat_pump_1"
     assert m2["device_id"] == "acme.device.heat_pump_2"
     # 删除 _2 → 编号不复用: 下一次保存是 _3
-    current = client.get(f"/api/projects/{pid}", headers=headers).json()["draft"]["revision"]
-    resp_del = client.request(
-        "DELETE",
+    resp_del = client.delete(
         f"/api/projects/{pid}/models/{m2['id']}",
-        json={"expected_revision": current},
         headers=headers,
     )
     assert resp_del.status_code == 200, resp_del.text
@@ -597,22 +592,6 @@ def test_save_duplicate_device_id_conflict(client: TestClient, db_session: Sessi
     headers, pid = _make_owner(client, db_session, "sv_dup")
     assert _save(client, pid, headers, HEAT_PUMP_YAML).status_code == 201
     assert _save(client, pid, headers, HEAT_PUMP_YAML).status_code == 201
-
-
-def test_idempotency_replay(client: TestClient, db_session: Session) -> None:
-    headers, pid = _make_owner(client, db_session, "sv_idem")
-    key = "idem-key-0001"
-    r1 = _save(client, pid, headers, HEAT_PUMP_YAML, idempotency_key=key)
-    assert r1.status_code == 201, r1.text
-    assert r1.json()["duplicate"] is False
-    r2 = _save(client, pid, headers, HEAT_PUMP_YAML, idempotency_key=key)
-    assert r2.status_code == 201, r2.text
-    body2 = r2.json()
-    assert body2["duplicate"] is True
-    assert body2["project_model"]["id"] == r1.json()["project_model"]["id"]
-    # 不重复占号
-    assert len(_model_rows(db_session, pid)) == 1
-    assert _seq_rows(db_session, pid)[0].next_suffix == 2
 
 
 def test_save_permissions_and_project_state(client: TestClient, db_session: Session) -> None:
@@ -706,7 +685,7 @@ def test_save_failure_midway_no_half_state(
     owner = identity_user(db_session, "sv_crash")
     with pytest.raises(RuntimeError, match="simulated storage failure"):
         save_project_model(
-            db_session, owner, pid, model_yaml=HEAT_PUMP_YAML, expected_revision=1
+            db_session, owner, pid, model_yaml=HEAT_PUMP_YAML
         )
     # API 层不提交 → 事务整体回滚: 无清单行、无编号、无对象引用、无审计
     # (回滚后再断言: 未提交行只对会话可见, 对用户不可见)
@@ -763,8 +742,6 @@ def test_concurrent_numbering_unique(tmp_path: Path) -> None:
             for _attempt in range(10):
                 with factory() as s:
                     u = s.get(User, user.id)
-                    project = s.get(Project, pid)
-                    revision = project_domain.get_current_draft(s, project.id).revision
                     try:
                         result = save_project_model(
                             s,
@@ -772,7 +749,6 @@ def test_concurrent_numbering_unique(tmp_path: Path) -> None:
                             pid,
                             model_yaml=HEAT_PUMP_YAML,
                             source="direct_yaml",
-                            expected_revision=revision,
                         )
                     except ConflictError:
                         continue

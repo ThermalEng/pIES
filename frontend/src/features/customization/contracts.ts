@@ -101,15 +101,10 @@ export interface TemplateDraftRequestDto {
   slug: string
   model_yaml: string
   description?: string | null
-  /** 保存草稿时必填(乐观锁)。 */
-  expected_revision?: number
 }
 
-/** 发布请求(可重试写操作携带幂等键)。 */
-export interface TemplatePublishRequestDto {
-  expected_revision: number
-  idempotency_key?: string | null
-}
+/** 发布请求。 */
+export interface TemplatePublishRequestDto {}
 
 /** 校验请求(直接提交候选 YAML)。 */
 export interface TemplateValidateRequestDto {
