@@ -580,3 +580,50 @@ def test_empty_db_builds_current_schema(tmp_path: Path) -> None:
     assert "schema_migrations" not in tables
     fresh.dispose()
 
+
+def test_publish_array_input_template_with_list_items(
+    client: TestClient, db_session: Session
+) -> None:
+    """含列表形态 array items 的模板保存草稿后可直接发布，不因内部 freeze 转 tuple 报错。"""
+    headers = _make_owner(client, db_session, "tpl_array_pub")
+    array_yaml = _yaml_for_user(
+        """
+schema: ies.device-model
+schema_version: "1.0.0"
+device: {id: acme.device.electric_load, names: {zh-CN: 数组模板, en-US: Array Template}}
+inputs:
+  properties:
+    peak_power_kw:
+      value: {type: number, unit: kW, valid_range: {minimum: 0, maximum: 1000}}
+  equations:
+    relations:
+      type: array
+      items:
+        - type: object
+          fields:
+            id: {type: string}
+            expression: {type: string}
+properties:
+  peak_power_kw: {value: 100, unit: kW, valid_range: {minimum: 0, maximum: 1000}}
+interfaces:
+  electric_demand:
+    type: predefined
+    carrier: electricity
+    unit: kW
+    valid_range: {minimum: 0, maximum: null}
+equations:
+  variables: {}
+  relations: []
+""",
+        "array-tpl",
+        headers,
+    )
+    tpl = _create(client, headers, yaml_text=array_yaml, slug="array-tpl")
+    body = _publish(client, headers, tpl["template_id"], 1)
+    assert body["duplicate"] is False
+    assert body["revision"]["revision"] == 1
+    assert body["revision"]["input_count"] == 2
+    pub = client.get(f"/api/model-templates/{tpl['template_id']}/published", headers=headers)
+    assert pub.status_code == 200, pub.text
+    assert pub.json()["revision"]["input_count"] == 2
+
