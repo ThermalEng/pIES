@@ -107,11 +107,10 @@ class BlobStore(Protocol):
     """字节存储适配器(10.7: 文件系统 / S3 等 provider 接口)。
 
     实现只负责字节的可靠存取, 不理解业务引用与生命周期, 不做内容摘要与复核。
-    - put_blob: 分块原子提交到调用方给定的对象 id 路径, 返回内部位置和实际大小;
+    - put_blob: 分块写入到调用方给定的对象 id 路径, 返回内部位置和实际大小;
     - get_content: 返回可重复分块读取的内容(实际读取失败抛 BlobMissingError);
-    - blob_size: 仅查询文件大小, 用于登记磁盘孤儿, 不读取内容;
-    - delete_blob: 删除字节(不存在幂等);
-    - reconcile: 扫描磁盘孤儿(有文件无记录)与缺失(有记录无文件), 幂等。
+    - blob_size: 仅查询文件大小, 不读取内容;
+    - delete_blob: 删除字节(不存在幂等)。
     """
 
     def put_blob(self, content: Content, oid: str) -> tuple[str, int]: ...

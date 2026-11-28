@@ -42,17 +42,12 @@ _ALLOWED_DEPLOY_SECTIONS: dict[str, frozenset[str]] = {
         "max_timeout_seconds",
         "max_memory_mib",
         "max_cpu_cores",
-        "allow_network",
-        "allowed_executables",
         "allowed_environment_vars",
     }),
     "calculation": frozenset({"time_limit_seconds"}),
     "stage": frozenset({
         "builtin_image",
-        "pids_limit",
-        "tmpfs_size_mb",
         "stop_grace_seconds",
-        "evaluator_max_concurrency",
     }),
 }
 
@@ -65,15 +60,10 @@ _APP_TOML_MAP: tuple[tuple[str, str, str], ...] = (
     ("solver_max_timeout_seconds", "solver", "max_timeout_seconds"),
     ("solver_max_memory_mib", "solver", "max_memory_mib"),
     ("solver_max_cpu_cores", "solver", "max_cpu_cores"),
-    ("solver_allow_network", "solver", "allow_network"),
-    ("solver_allowed_executables", "solver", "allowed_executables"),
     ("solver_allowed_environment_vars", "solver", "allowed_environment_vars"),
     ("calc_time_limit_seconds", "calculation", "time_limit_seconds"),
     ("stage_builtin_image", "stage", "builtin_image"),
-    ("stage_pids_limit", "stage", "pids_limit"),
-    ("stage_tmpfs_size_mb", "stage", "tmpfs_size_mb"),
     ("stage_stop_grace_seconds", "stage", "stop_grace_seconds"),
-    ("stage_evaluator_max_concurrency", "stage", "evaluator_max_concurrency"),
 )
 
 
@@ -169,24 +159,14 @@ class Settings(BaseSettings):
     solver_max_memory_mib: int = Field(exclude=True, gt=0)
     #: 求解 CPU 允许上限(核)：策略上限，非硬件保证
     solver_max_cpu_cores: int = Field(exclude=True, gt=0)
-    #: 求解是否允许联网(普通 solver 默认断网)
-    solver_allow_network: bool = Field(exclude=True)
-    #: 默认允许的 executable 精确引用
-    solver_allowed_executables: tuple[str, ...] = Field(exclude=True, min_length=1)
     #: 允许注入的环境变量名(空 = 不允许任何环境变量)
     solver_allowed_environment_vars: tuple[str, ...] = Field(exclude=True)
     #: 新建计算配置表单 time_limit_seconds 初值(秒)；保存后属项目 revision
     calc_time_limit_seconds: int = Field(exclude=True, gt=0)
     #: 内置计算阶段容器镜像精确引用
     stage_builtin_image: str = Field(exclude=True, min_length=1)
-    #: 临时计算容器进程数上限
-    stage_pids_limit: int = Field(exclude=True, gt=0)
-    #: 临时计算容器 /tmp tmpfs 大小上限(MiB)
-    stage_tmpfs_size_mb: int = Field(exclude=True, gt=0)
     #: 停止/取消临时容器宽限(秒)
     stage_stop_grace_seconds: int = Field(exclude=True, ge=0, le=300)
-    #: 单个计算任务评价器阶段并发度上限
-    stage_evaluator_max_concurrency: int = Field(exclude=True, gt=0)
 
     def __init__(self, **values: Any) -> None:
         raw_path = (

@@ -99,12 +99,9 @@ class StartStageSpec:
 
     attempt_id: str
     stage_id: str
-    fencing_token: str
     image: str
     cpu_cores: float
     memory_mb: int
-    pids_limit: int
-    tmpfs_size_mb: int
     stage_execution_id: str | None = None
     workspace_rel: str | None = None
     command: tuple[str, ...] | None = None
@@ -114,12 +111,9 @@ class StartStageSpec:
         payload: dict[str, Any] = {
             "attempt_id": self.attempt_id,
             "stage_id": self.stage_id,
-            "fencing_token": self.fencing_token,
             "image": self.image,
             "cpu_cores": float(self.cpu_cores),
             "memory_mb": int(self.memory_mb),
-            "pids_limit": int(self.pids_limit),
-            "tmpfs_size_mb": int(self.tmpfs_size_mb),
             "environment": {str(k): str(v) for k, v in self.environment.items()},
         }
         if self.stage_execution_id is not None:
@@ -133,12 +127,11 @@ class StartStageSpec:
 
 @dataclass(frozen=True, slots=True)
 class StageInspection:
-    """Normalized stage status, cgroup metrics, iterations, and output files."""
+    """Normalized stage status, Docker attrs limits/OOM, iterations, and output files."""
 
     stage_execution_id: str
     attempt_id: str
     stage_id: str
-    fencing_token: str
     container_id: str
     container_name: str
     image: str
@@ -160,7 +153,6 @@ class StageInspection:
             stage_execution_id=str(data["stage_execution_id"]),
             attempt_id=str(data["attempt_id"]),
             stage_id=str(data["stage_id"]),
-            fencing_token=str(data["fencing_token"]),
             container_id=str(data["container_id"]),
             container_name=str(data["container_name"]),
             image=str(data["image"]),
@@ -350,9 +342,8 @@ class JobRunnerClient:
         attempt_id: str | None = None,
         stage_id: str | None = None,
         iterations_tail: int = 20,
-        include_stats: bool = False,
     ) -> tuple[StageInspection, ...]:
-        """List managed stage containers via GET /v1/stages for restart reconciliation."""
+        """List managed stage containers via GET /v1/stages."""
         data = self._request(
             "GET",
             "/v1/stages",
@@ -360,7 +351,6 @@ class JobRunnerClient:
                 "attempt_id": attempt_id,
                 "stage_id": stage_id,
                 "iterations_tail": iterations_tail,
-                "include_stats": include_stats,
             },
         )
         items: Sequence[Mapping[str, Any]] = data.get("items") or ()
@@ -371,16 +361,12 @@ class JobRunnerClient:
         stage_execution_id: str,
         *,
         iterations_tail: int = 20,
-        include_stats: bool = True,
     ) -> StageInspection:
         """Inspect a single stage container via GET /v1/stages/{stage_execution_id}."""
         data = self._request(
             "GET",
             f"/v1/stages/{stage_execution_id}",
-            params={
-                "iterations_tail": iterations_tail,
-                "include_stats": include_stats,
-            },
+            params={"iterations_tail": iterations_tail},
         )
         return StageInspection.from_dict(data)
 

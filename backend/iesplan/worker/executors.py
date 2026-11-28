@@ -52,66 +52,6 @@ class ResourceExhaustedError(Exception):
     """Execution evidence explicitly identified a resource exhaustion."""
 
 
-class LeaseFenced(Exception):
-    """租约隔离：回执证明执行期间租约已失效，本次执行结果不得提交。
-
-    控制流异常（非错误）：调用方直接返回，不写任务终态、不报取消。
-    """
-
-
-ControlPlaneDetached = worker_app.ControlPlaneDetached
-
-
-def _thaw_json_value(value: Any) -> Any:
-    if isinstance(value, Mapping):
-        return {str(k): _thaw_json_value(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_thaw_json_value(v) for v in value]
-    return value
-
-
-def normalize_worker_resources(raw: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Normalize stage-container ``StageResources`` into the canonical ``worker_resources`` contract."""
-    if not raw:
-        return {
-            "source": "cgroup_v2",
-            "scope": "worker_cgroup",
-            "memory_limit": {"status": "unknown", "bytes": None},
-            "swap_limit": {"status": "unknown", "bytes": None},
-            "memory_current_bytes": None,
-            "memory_peak_bytes": None,
-            "swap_current_bytes": None,
-            "oom_kill_count": None,
-        }
-    if "memory_limit" in raw and "scope" in raw:
-        return _thaw_json_value(raw)
-
-    def _limit(field: Any) -> dict[str, Any]:
-        if isinstance(field, Mapping):
-            status = field.get("status")
-            if status == "limited":
-                return {"status": "limited", "bytes": field.get("value")}
-            if status == "unlimited":
-                return {"status": "unlimited", "bytes": None}
-        return {"status": "unknown", "bytes": None}
-
-    def _metric(field: Any) -> Any:
-        if isinstance(field, Mapping) and field.get("status") == "known":
-            return field.get("value")
-        return None
-
-    return {
-        "source": "cgroup_v2",
-        "scope": "worker_cgroup",
-        "memory_limit": _limit(raw.get("memory_limit_bytes")),
-        "swap_limit": {"status": "unknown", "bytes": None},
-        "memory_current_bytes": _metric(raw.get("memory_current_bytes")),
-        "memory_peak_bytes": _metric(raw.get("memory_peak_bytes")),
-        "swap_current_bytes": None,
-        "oom_kill_count": _metric(raw.get("oom_kill_count")),
-    }
-
-
 @dataclass(slots=True)
 class RunContext:
     """一次任务执行上下文(执行器/进度/取消检查共用)。
@@ -127,9 +67,7 @@ class RunContext:
     claim: worker_app.Claim
     session_factory: Callable[[], Session]
     worker_id: str = ""
-    stop_event: threading.Event | None = None
     cancel_event: threading.Event | None = None
-    detach_event: threading.Event | None = None
     progress_fn: Callable[[float, str, dict | None], None] | None = None
     snapshot: worker_app.CalcSnapshotRecord | None = None  # 计算类任务快照记录; 网关读出
     io_params: dict[str, Any] = field(default_factory=dict)  # io 任务参数(队列消息扩展)
@@ -140,10 +78,10 @@ class RunContext:
     evidence_target_task_id: int | None = None
 
     def update_stage_resources(self, resources: Mapping[str, Any] | None) -> None:
-        """Record latest observed stage-container cgroup v2 resource metrics."""
+        """Record latest observed stage-container resource metadata."""
         if resources:
             self.stage_resources.clear()
-            self.stage_resources.update(normalize_worker_resources(resources))
+            self.stage_resources.update(dict(resources))
 
     def progress(self, percent: float, stage: str, detail: dict | None = None) -> None:
         """阶段化进度报告（PG 持久进度 + Redis 秒级进度，见 contracts §快照与异步契约）。"""
@@ -151,21 +89,11 @@ class RunContext:
             self.progress_fn(percent, stage, detail)
 
     def checkpoint(self, stage: str) -> None:
-        """取消检查点: 每阶段检查任务是否 cancelling（见宪法 §12）。
-
-        用户取消、租约隔离与控制面关闭分离是不同控制流。
-        """
-        if self.detach_event is not None and self.detach_event.is_set():
-            raise ControlPlaneDetached(f"control plane detached at stage {stage}")
-        reason = self.stop_reason()
-        if reason == "fenced":
-            raise LeaseFenced()
-        if reason == "cancelled":
+        """取消检查点: 每阶段检查任务是否 cancelling（见宪法 §12）。"""
+        if self.stop_reason() == "cancelled":
             raise TaskCancelled(stage)
 
-    def stop_reason(self):
-        if self.stop_event is not None and self.stop_event.is_set():
-            return "fenced"
+    def stop_reason(self) -> str | None:
         if (self.cancel_event is not None and self.cancel_event.is_set()
                 or _cancel_signal(self.task.id)):
             return "cancelled"
