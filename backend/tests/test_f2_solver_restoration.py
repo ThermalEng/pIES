@@ -1483,7 +1483,7 @@ def test_p2_01_file_backed_inputs_reuse_path_without_chunk_streaming(
     assert copied_dest.read_bytes() == expected_bytes
     assert projected_copied.solution_path == copied_dest
 
-    # Non-file MemoryContent fallback still streams normally.
+    # Non-file MemoryContent fallback still streams normally in isolated spawn child.
     raw_bytes = sol_out.read_bytes()
     projected_mem = project_engineering_solution(
         MemoryContent(raw_bytes),
@@ -1491,4 +1491,50 @@ def test_p2_01_file_backed_inputs_reuse_path_without_chunk_streaming(
         receipt_id="r-p2-01-mem",
         outputs=("solution", "metrics"),
     )
+    assert projected_mem.child_pid is not None and projected_mem.child_pid != os.getpid()
     assert projected_mem.load_engineering_solution()["solver_summary"]["objective_value"] == 1.0
+
+    # Large JSON integers (> int64) in primal_solution.json stream without yajl2_c int64 overflow.
+    large_int_primal = {
+        "schema": PRIMAL_SOLUTION_SCHEMA,
+        "schema_version": PRIMAL_SOLUTION_VERSION,
+        "math_status": "solved",
+        "termination_reason": "optimal",
+        "has_feasible_solution": True,
+        "column_count": 1,
+        "values": [9223372036854775808],
+        "objective_value": 100000000000000000000,
+        "best_bound": 100000000000000000000,
+        "relative_gap": 0.0,
+        "receipt": {"solver": "acme.solver@1.0.0", "big_int": 9223372036854775808},
+        "extensions": {},
+    }
+    int_bundle = _minimal_bundle(
+        columns=["x"],
+        records=[
+            ["column_names", ["x"]],
+            ["units", [[0, "kW", 1.0, 0.0]]],
+            ["facts", {"construction_units": []}],
+        ],
+    )
+    int_res = ResultAdapter().restore(
+        int_bundle,
+        _succeeded_receipt(),
+        {PRIMAL_SOLUTION_OUTPUT_PATH: json.dumps(large_int_primal).encode("utf-8")},
+        solution_output_path=tmp_path / "large_int_eng.json",
+    )
+    assert int_res.math_status == "solved"
+
+    # Financial evaluation contract rejects minimal empty stub lacking top-level required fields.
+    from iesplan.computation.contracts.outputs import validate_financial_evaluation_doc
+
+    with pytest.raises(ValueError, match="price_basis"):
+        validate_financial_evaluation_doc(
+            {
+                "schema": "ies.financial-evaluation",
+                "schema_version": "1.0.0",
+                "status": "evaluated",
+                "currency": "CNY",
+                "evaluation": {},
+            }
+        )

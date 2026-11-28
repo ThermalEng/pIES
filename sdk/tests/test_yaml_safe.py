@@ -23,12 +23,20 @@ def test_parse_and_roundtrip_safe_yaml() -> None:
     assert "&" not in dumped
     assert "*" not in dumped
     assert load_safe_yaml(dumped) == doc
-    digit_doc = {"octal_like_8": "0008", "octal_like_9": "0009", "signed": "+008"}
+    digit_doc = {"octal_like_8": "0008", "octal_like_9": "0009", "signed": "+008", "sci": "1e-6"}
     dumped_digits = dump_safe_yaml(digit_doc)
     assert "'0008'" in dumped_digits
     assert "'0009'" in dumped_digits
     assert "'+008'" in dumped_digits
+    assert "'1e-6'" in dumped_digits
     assert load_safe_yaml(dumped_digits) == digit_doc
+
+    # YAML 1.2 Core scalar resolution: 'on' stays str, '012' is decimal 12, '1e-6' is float, dates stay str
+    core_parsed = load_safe_yaml("mode: on\ncount: 012\ntol: 1e-6\ndate: 2026-11-28\n")
+    assert core_parsed == {"mode": "on", "count": 12, "tol": 1e-6, "date": "2026-11-28"}
+    assert isinstance(core_parsed["mode"], str)
+    assert isinstance(core_parsed["tol"], float)
+    assert isinstance(core_parsed["date"], str)
 
 
 def test_unquoted_colon_in_scalar_preserved() -> None:

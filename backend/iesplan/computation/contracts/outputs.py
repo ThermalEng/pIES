@@ -264,6 +264,43 @@ def validate_evaluation_report_doc(
     return dict(data)
 
 
+_FIN_EVAL_STR_FIELDS = (
+    "status",
+    "currency",
+    "price_basis",
+    "construction_total",
+    "construction_total_unit",
+    "annual_fixed_om",
+)
+_FIN_EVAL_INT_MINS = (
+    ("evaluation_years", 1),
+    ("operation_years", 1),
+    ("construction_period", 0),
+    ("base_year", 1),
+)
+_FIN_EVAL_LIST_FIELDS = (
+    "construction_units",
+    "payments_applied",
+    "net_cashflows",
+    "cost_items",
+    "amounts",
+    "cash_movements",
+    "assets",
+    "annual_operation",
+    "monthly_demand",
+    "annual_net_flows",
+)
+_FIN_EVAL_TAX_LIST_FIELDS = (
+    "vat",
+    "vat_rules",
+    "refunds",
+    "income",
+    "depreciation",
+    "loss_balances",
+    "derived",
+)
+
+
 def validate_financial_evaluation_doc(data: Any) -> dict[str, Any]:
     """Validate canonical ``ies.financial-evaluation@1.0.0`` top-level structure & required fields."""
     fail = _default_raise
@@ -273,10 +310,53 @@ def validate_financial_evaluation_doc(data: Any) -> dict[str, Any]:
         fail(f"financial_evaluation.json schema 非法: {data.get('schema')!r}")
     if data.get("schema_version") != FINANCIAL_EVALUATION_VERSION:
         fail(f"financial_evaluation.json schema_version 非法: {data.get('schema_version')!r}")
-    _require_str(data.get("status"), "financial_evaluation.status", fail)
-    _require_str(data.get("currency"), "financial_evaluation.currency", fail)
-    if not isinstance(data.get("evaluation"), Mapping):
+
+    for key in _FIN_EVAL_STR_FIELDS:
+        _require_str(data.get(key), f"financial_evaluation.{key}", fail)
+    if not isinstance(data.get("profile_id"), str):
+        fail("financial_evaluation.profile_id 须为字符串")
+    for key, minimum in _FIN_EVAL_INT_MINS:
+        val = data.get(key)
+        if isinstance(val, bool) or not isinstance(val, int) or val < minimum:
+            fail(f"financial_evaluation.{key} 须为 >= {minimum} 的整数，得到 {val!r}")
+    discount_rate = data.get("discount_rate")
+    if (
+        isinstance(discount_rate, bool)
+        or not isinstance(discount_rate, (int, float))
+        or not math.isfinite(float(discount_rate))
+    ):
+        fail(f"financial_evaluation.discount_rate 须为有限数值，得到 {discount_rate!r}")
+    for key in _FIN_EVAL_LIST_FIELDS:
+        _require_list(data.get(key), f"financial_evaluation.{key}", fail)
+
+    comparison = data.get("comparison")
+    if (
+        not isinstance(comparison, Mapping)
+        or not isinstance(comparison.get("mode"), str)
+        or not comparison["mode"]
+    ):
+        fail("financial_evaluation.comparison 须包含非空字符串 mode")
+
+    tax_cash = data.get("tax_cash")
+    if not isinstance(tax_cash, Mapping):
+        fail("financial_evaluation.tax_cash 须为 JSON 对象")
+    for key in _FIN_EVAL_TAX_LIST_FIELDS:
+        _require_list(tax_cash.get(key), f"financial_evaluation.tax_cash.{key}", fail)
+
+    evaluation = data.get("evaluation")
+    if not isinstance(evaluation, Mapping):
         fail("financial_evaluation.evaluation 须为 JSON 对象")
+    _require_list(evaluation.get("rows"), "financial_evaluation.evaluation.rows", fail)
+    npv = evaluation.get("npv")
+    if (
+        isinstance(npv, bool)
+        or not (
+            (isinstance(npv, str) and bool(npv))
+            or (isinstance(npv, (int, float)) and math.isfinite(float(npv)))
+        )
+    ):
+        fail("financial_evaluation.evaluation 须包含有效 npv")
+    _require_str(evaluation.get("irr_status"), "financial_evaluation.evaluation.irr_status", fail)
     return dict(data)
 
 

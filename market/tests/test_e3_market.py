@@ -307,6 +307,33 @@ def test_device_validator_ast_equations_and_forbidden_fields() -> None:
     with pytest.raises(MarketValidationError, match="Additional properties"):
         validate_device_model_mapping(bad_iface)
 
+    # Implicit omitted type and explicit 'blind' are allowed; empty valid_range is rejected
+    blind_doc = {
+        **parsed,
+        "interfaces": {
+            "implicit_iface": {
+                "carrier": "heat",
+                "unit": "kW",
+                "valid_range": {"minimum": 0, "maximum": None},
+            },
+            "explicit_blind": {
+                "type": "blind",
+                "carrier": "electricity",
+                "unit": "kW",
+                "valid_range": {"minimum": None, "maximum": 100},
+            },
+        },
+    }
+    assert validate_device_model_mapping(blind_doc)["device"]["id"] == parsed["device"]["id"]
+    bad_range_doc = {
+        **parsed,
+        "interfaces": {
+            "missing_minmax": {"carrier": "heat", "unit": "kW", "valid_range": {}},
+        },
+    }
+    with pytest.raises(MarketValidationError, match="minimum"):
+        validate_device_model_mapping(bad_range_doc)
+
 
 def test_docker_selftest_builds_requirements_sets_limits_and_cleans_on_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

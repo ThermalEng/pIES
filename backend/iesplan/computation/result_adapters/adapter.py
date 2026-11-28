@@ -12,6 +12,7 @@ import time
 from array import array
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from multiprocessing.connection import Connection
 from pathlib import Path
 from typing import Any, NoReturn
@@ -162,12 +163,26 @@ def _require_non_empty_str(value: object, label: str) -> str:
 
 
 def _require_finite_float(value: object, label: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
         _fail(f"{label} 须为有限数值，得到 {value!r}")
-    num = float(value)
+    try:
+        num = float(value)
+    except OverflowError as exc:
+        _fail(f"{label} 非有限数值: {value!r}")
+        raise AssertionError from exc
     if not math.isfinite(num):
         _fail(f"{label} 非有限数值: {value!r}")
     return num
+
+
+def _normalize_json_number(value: object, label: str) -> int | float:
+    if isinstance(value, Decimal):
+        return _require_finite_float(value, label)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        _fail(f"{label} 须为有限数值，得到 {value!r}")
+    if isinstance(value, float) and not math.isfinite(value):
+        _fail(f"{label} 非有限数值: {value!r}")
+    return value
 
 
 def _require_optional_finite_float(value: object, label: str) -> float | None:
@@ -399,7 +414,7 @@ def _stream_primal_solution(primal_path: Path, expected_columns: int) -> tuple[d
 
     try:
         with primal_path.open("rb") as handle:
-            for _prefix, event, value in ijson.parse(handle, use_float=True, buf_size=CHUNK_BYTES):
+            for _prefix, event, value in ijson.parse(handle, buf_size=CHUNK_BYTES):
                 if not in_root:
                     if event != "start_map":
                         _fail("primal_solution.json 须为 JSON 对象")
@@ -454,7 +469,9 @@ def _stream_primal_solution(primal_path: Path, expected_columns: int) -> tuple[d
                     finished_arr = stack.pop()
                     pending_keys.pop()
                     _assign(finished_arr)
-                elif event in ("null", "boolean", "number", "string"):
+                elif event == "number":
+                    _assign(_normalize_json_number(value, f"primal_solution.{root_key or 'value'}"))
+                elif event in ("null", "boolean", "string"):
                     _assign(value)
                 else:
                     _fail(f"primal_solution.json 非法 JSON 事件: {event!r}")
@@ -1095,6 +1112,52 @@ def _subprocess_restore_entry(
         conn.close()
 
 
+def _subprocess_project_entry(
+    sol_path_str: str,
+    hourly_out_str: str | None,
+    outputs: tuple[str, ...],
+    conn: Connection,
+) -> None:
+    """Spawned child-process projection releasing engineering-solution DOM allocations on exit."""
+    try:
+        sol_path = Path(sol_path_str)
+        hourly_output_path = Path(hourly_out_str) if hourly_out_str else None
+        try:
+            doc = json.loads(
+                sol_path.read_text(encoding="utf-8"), parse_constant=_reject_json_constant
+            )
+        except (OSError, json.JSONDecodeError) as exc:
+            _fail(f"读取工程解失败: {exc}")
+        validate_engineering_solution_doc(doc, on_error=_fail)
+        summary = doc["solver_summary"]
+        has_feasible = bool(summary["has_feasible_solution"])
+        if has_feasible:
+            planning_vars, hourly_meta, hourly_size_bytes = _extract_solution_projections_and_hourly(
+                doc, hourly_output_path
+            )
+        else:
+            planning_vars, hourly_meta, hourly_size_bytes = [], None, 0
+        meta_out: dict[str, Any] = {
+            "math_status": str(summary["math_status"]),
+            "has_feasible_solution": has_feasible,
+            "solver_summary": dict(summary),
+            "solution_size_bytes": sol_path.stat().st_size,
+            "planning_variables": planning_vars,
+        }
+        if hourly_meta is not None:
+            meta_out["hourly_meta"] = hourly_meta
+            meta_out["hourly_size_bytes"] = hourly_size_bytes
+        if "metrics" in outputs and isinstance(doc.get("metrics"), Mapping):
+            meta_out["metrics"] = dict(doc["metrics"])
+        conn.send(meta_out)
+    except ComputationUnavailableError as exc:
+        conn.send({"error": str(exc), "reason": exc.reason})
+    except MemoryError as exc:
+        conn.send({"error": f"受限子进程内存超限: {exc}", "reason": "resource_exhausted"})
+    finally:
+        conn.close()
+
+
 def _terminate_process(proc: multiprocessing.Process) -> None:
     if proc.is_alive():
         proc.terminate()
@@ -1150,16 +1213,17 @@ def _allocate_solution_path(solution_output_path: Path | None) -> tuple[Path, Pa
     return out_dir / "engineering_solution.json", out_dir
 
 
-def _run_spawn_restore(
+def _run_spawn_entry(
+    target: Any,
     args: tuple[Any, ...],
     *,
     deadline: float,
     stop: StopProbe | None,
 ) -> tuple[dict[str, Any], int | None]:
-    """Run restoration in a minimal ``spawn`` child process and receive compact metadata over Pipe."""
+    """Run ``target`` in a minimal ``spawn`` child process and receive compact metadata over Pipe."""
     ctx = multiprocessing.get_context("spawn")
     parent_conn, child_conn = ctx.Pipe(duplex=False)
-    proc = ctx.Process(target=_subprocess_restore_entry, args=(*args, child_conn), daemon=False)
+    proc = ctx.Process(target=target, args=(*args, child_conn), daemon=False)
     proc.start()
     child_conn.close()
     child_pid = proc.pid
@@ -1300,7 +1364,8 @@ def _restore_paths_validated(
             )
 
         hourly_str = str(hourly_output_path) if hourly_output_path is not None else None
-        meta_doc, child_pid = _run_spawn_restore(
+        meta_doc, child_pid = _run_spawn_entry(
+            _subprocess_restore_entry,
             (
                 str(parameters_path),
                 str(records_path) if records_path is not None else None,
@@ -1340,7 +1405,7 @@ def project_engineering_solution(
     timeout_seconds: float | None = None,
     stop: StopProbe | None = None,
 ) -> RestorationOutcome:
-    """Validate and project canonical ``ies.engineering-solution@1.0.0`` directly in-process."""
+    """Validate and project canonical ``ies.engineering-solution@1.0.0`` in a ``spawn`` child."""
     _eff_mem_mb, eff_timeout_s = _validate_resource_budgets(memory_limit_mb, timeout_seconds)
     deadline = time.monotonic() + eff_timeout_s
     _check_stop_and_deadline(stop, deadline, "启动前")
@@ -1358,42 +1423,20 @@ def project_engineering_solution(
         elif src_path is None:
             _stream_content_to_path(solution_content, sol_path, stop=stop, deadline=deadline)
 
-        try:
-            doc = json.loads(sol_path.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
-        except (OSError, json.JSONDecodeError) as exc:
-            _fail(f"读取工程解失败: {exc}")
-        validate_engineering_solution_doc(doc, on_error=_fail)
-        summary = doc["solver_summary"]
-        math_status = str(summary["math_status"])
-        has_feasible = bool(summary["has_feasible_solution"])
-
-        if has_feasible:
-            planning_vars, hourly_meta, hourly_size_bytes = _extract_solution_projections_and_hourly(
-                doc, hourly_output_path
-            )
-        else:
-            planning_vars, hourly_meta, hourly_size_bytes = [], None, 0
-
-        meta_out: dict[str, Any] = {
-            "math_status": math_status,
-            "has_feasible_solution": has_feasible,
-            "solver_summary": dict(summary),
-            "solution_size_bytes": sol_path.stat().st_size,
-            "planning_variables": planning_vars,
-        }
-        if hourly_meta is not None:
-            meta_out["hourly_meta"] = hourly_meta
-            meta_out["hourly_size_bytes"] = hourly_size_bytes
-        if "metrics" in outputs and isinstance(doc.get("metrics"), Mapping):
-            meta_out["metrics"] = dict(doc["metrics"])
-
+        hourly_str = str(hourly_output_path) if hourly_output_path is not None else None
+        meta_out, child_pid = _run_spawn_entry(
+            _subprocess_project_entry,
+            (str(sol_path), hourly_str, tuple(outputs)),
+            deadline=deadline,
+            stop=stop,
+        )
         return _outcome_from_meta_doc(
             meta_doc=meta_out,
             bundle_id=bundle_id,
             receipt_id=receipt_id,
             sol_path=sol_path,
             hourly_path=hourly_output_path,
-            child_pid=None,
+            child_pid=child_pid,
         )
     except BaseException:
         if owned_tmp_dir is not None:

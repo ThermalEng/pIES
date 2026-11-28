@@ -18,10 +18,10 @@ DEVICE_MODEL_VERSION = "1.0.0"
 _VALID_RANGE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
+    "required": ["minimum", "maximum"],
     "properties": {
         "minimum": {"type": ["number", "null", "object"]},
         "maximum": {"type": ["number", "null", "object"]},
-        "unit": {"type": "string", "minLength": 1},
     },
 }
 
@@ -68,9 +68,9 @@ _DEVICE_MODEL_JSON_SCHEMA: dict[str, Any] = {
             "additionalProperties": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["type", "carrier", "unit"],
+                "required": ["carrier", "unit", "valid_range"],
                 "properties": {
-                    "type": {"enum": ["in", "out", "bidirectional", "predefined"]},
+                    "type": {"enum": ["in", "out", "bidirectional", "predefined", "blind"]},
                     "carrier": {"type": "string", "minLength": 1},
                     "unit": {"type": "string", "minLength": 1},
                     "valid_range": _VALID_RANGE_SCHEMA,

@@ -1,13 +1,68 @@
-"""PyYAML-backed safe YAML loading and dumping helpers."""
+"""PyYAML-backed safe YAML 1.2 Core loader and dumper."""
 
 from __future__ import annotations
 
 import math
+import re
 from typing import Any
 
 import yaml
 
 from pies_sdk.errors import SafeYamlError
+
+_YAML12_BOOL_RE = re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$")
+_YAML12_INT_RE = re.compile(r"^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+)$")
+_YAML12_FLOAT_RE = re.compile(
+    r"^(?:[-+]?(?:\.[0-9]+(?:[eE][-+]?[0-9]+)?|[0-9]+\.[0-9]*(?:[eE][-+]?[0-9]+)?|[0-9]+[eE][-+]?[0-9]+)|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$"
+)
+_YAML12_NULL_RE = re.compile(r"^(?:~|null|Null|NULL|)$")
+
+
+class _Yaml12SafeLoader(yaml.SafeLoader):
+    """SafeLoader configured with YAML 1.2 Core scalar resolution."""
+
+    yaml_implicit_resolvers: dict[str, list[tuple[str, re.Pattern[str]]]] = {}
+
+
+_Yaml12SafeLoader.add_implicit_resolver(
+    "tag:yaml.org,2002:null", _YAML12_NULL_RE, ["~", "n", "N", ""]
+)
+_Yaml12SafeLoader.add_implicit_resolver("tag:yaml.org,2002:bool", _YAML12_BOOL_RE, list("tTfF"))
+_Yaml12SafeLoader.add_implicit_resolver(
+    "tag:yaml.org,2002:int", _YAML12_INT_RE, list("-+0123456789")
+)
+_Yaml12SafeLoader.add_implicit_resolver(
+    "tag:yaml.org,2002:float", _YAML12_FLOAT_RE, list("-+0123456789.")
+)
+
+
+def _construct_yaml12_int(loader: _Yaml12SafeLoader, node: yaml.ScalarNode) -> int:
+    value = loader.construct_scalar(node)
+    if value.startswith("0x"):
+        return int(value, 16)
+    if value.startswith("0o"):
+        return int(value[2:], 8)
+    return int(value, 10)
+
+
+def _construct_yaml12_float(loader: _Yaml12SafeLoader, node: yaml.ScalarNode) -> float:
+    value = loader.construct_scalar(node).lower()
+    if value in (".inf", "+.inf"):
+        return float("inf")
+    if value == "-.inf":
+        return float("-inf")
+    if value == ".nan":
+        return float("nan")
+    return float(value)
+
+
+def _construct_yaml12_bool(loader: _Yaml12SafeLoader, node: yaml.ScalarNode) -> bool:
+    return loader.construct_scalar(node).lower() == "true"
+
+
+_Yaml12SafeLoader.add_constructor("tag:yaml.org,2002:int", _construct_yaml12_int)
+_Yaml12SafeLoader.add_constructor("tag:yaml.org,2002:float", _construct_yaml12_float)
+_Yaml12SafeLoader.add_constructor("tag:yaml.org,2002:bool", _construct_yaml12_bool)
 
 
 def _extract_line(exc: yaml.YAMLError) -> int | None:
@@ -31,11 +86,11 @@ def _ensure_finite(value: Any) -> None:
 
 
 def load_safe_yaml(text: str) -> Any:
-    """Parse YAML text via ``yaml.safe_load`` and reject non-finite floats."""
+    """Parse YAML text via YAML 1.2 Core ``SafeLoader`` and reject non-finite floats."""
     if not isinstance(text, str):
         raise TypeError("YAML input must be a str")
     try:
-        loaded = yaml.safe_load(text)
+        loaded = yaml.load(text, Loader=_Yaml12SafeLoader)
     except yaml.YAMLError as exc:
         raise SafeYamlError(str(exc), line=_extract_line(exc)) from exc
     _ensure_finite(loaded)
@@ -43,12 +98,16 @@ def load_safe_yaml(text: str) -> Any:
 
 
 class _Yaml12SafeDumper(yaml.SafeDumper):
-    """YAML 1.1 dumper that keeps YAML 1.2 integer-looking strings quoted."""
+    """SafeDumper that keeps YAML 1.2 Core scalar-looking strings quoted."""
 
 
 def _represent_str(dumper: yaml.SafeDumper, data: str) -> yaml.ScalarNode:
-    stripped = data[1:] if data[:1] in ("+", "-") else data
-    if stripped and stripped.isascii() and stripped.isdigit():
+    if (
+        _YAML12_INT_RE.match(data)
+        or _YAML12_FLOAT_RE.match(data)
+        or _YAML12_BOOL_RE.match(data)
+        or (data and _YAML12_NULL_RE.match(data))
+    ):
         return dumper.represent_scalar("tag:yaml.org,2002:str", data, style="'")
     return dumper.represent_str(data)
 
@@ -57,7 +116,7 @@ _Yaml12SafeDumper.add_representer(str, _represent_str)
 
 
 def dump_safe_yaml(value: Any) -> str:
-    """Serialize a Python value via ``yaml.safe_dump``."""
+    """Serialize a Python value via YAML 1.2-compatible ``SafeDumper``."""
     _ensure_finite(value)
     try:
         return yaml.dump(value, Dumper=_Yaml12SafeDumper, sort_keys=False, allow_unicode=True)

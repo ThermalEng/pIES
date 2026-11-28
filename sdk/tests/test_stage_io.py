@@ -195,6 +195,20 @@ def test_generator_solver_evaluator_stage_io(tmp_path: Path) -> None:
     with pytest.raises(StageIOError, match="requires"):
         read_financial_evaluation(bare_fin_out / "financial_evaluation.json")
 
+    stub_fin_out = tmp_path / "stub_fin_out"
+    write_json_file(
+        stub_fin_out / "financial_evaluation.json",
+        {
+            "schema": "ies.financial-evaluation",
+            "schema_version": "1.0.0",
+            "status": "evaluated",
+            "currency": "CNY",
+            "evaluation": {},
+        },
+    )
+    with pytest.raises(StageIOError, match="requires"):
+        read_financial_evaluation(stub_fin_out / "financial_evaluation.json")
+
     legacy_only = tmp_path / "legacy_eval_out"
     write_json_file(legacy_only / "result.json", {"schema": "ies.compute-result", "schema_version": "1.0.0"})
     with pytest.raises(StageIOError, match="missing 'evaluation_report.json' or 'financial_evaluation.json'"):
