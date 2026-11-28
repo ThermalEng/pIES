@@ -165,7 +165,7 @@ def test_model_api_non_owner_denied_and_owner_allowed(client: TestClient, db: Se
     2.0 唯一建模面: 读经项目视图, 写经草稿语义命令(PUT draft)。
     """
     make_user(db, "owner_c03")
-    other = make_user(db, "other_c03")
+    make_user(db, "other_c03")
     make_user(db, "stranger_c03")
     owner_token = _login(client, "owner_c03")
     pid = _create_project(client, owner_token, "模型权限项目")
@@ -219,7 +219,7 @@ def test_model_api_non_owner_denied_and_owner_allowed(client: TestClient, db: Se
 def test_non_owner_cannot_cancel_or_retry_task(client: TestClient, db: Session) -> None:
     """非所有者取消/重试任务 → 403(要求项目 edit 能力, 仅所有者具备)。"""
     owner = make_user(db, "owner_c05")
-    other = make_user(db, "other_c05")
+    make_user(db, "other_c05")
     owner_token = _login(client, "owner_c05")
     pid = _create_project(client, owner_token, "任务权限项目")
 
