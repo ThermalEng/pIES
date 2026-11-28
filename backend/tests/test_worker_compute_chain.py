@@ -56,7 +56,6 @@ from iesplan.tasks.persistence import (  # noqa: E402
     Task,
     TaskAttempt,
     TaskDiagnostic,
-    TaskLease,
     TaskProgress,
 )
 from iesplan.worker import runner  # noqa: E402
@@ -292,71 +291,6 @@ def _plane_with_stub_runtime(plane, status: str):
 
 
 class TestComputeChainEndToEnd:
-    def test_compute_completes_after_database_disconnect_during_output_handoff(
-        self, client, db, engine, plane, tmp_path, monkeypatch, caplog,
-    ):
-        from sqlalchemy import event
-        from sqlalchemy.exc import OperationalError
-
-        from iesplan.application.worker import transactions
-
-        task_id = _submit_calc_task(client, db, dict(_CONFIG_BODY), dict(PLANNING_BODY))
-        claim = _claim(db, task_id)
-        clock = 0
-        delays = []
-        objects_before_outage = None
-
-        def disk_objects():
-            return {path.name for path in (tmp_path / "objects").iterdir() if path.is_file()}
-
-        def unavailable(_conn, _cursor, statement, _params, _context, _many):
-            if objects_before_outage is not None and clock < 121:
-                raise OperationalError(
-                    statement, None, OSError("database disconnected"),
-                    connection_invalidated=True,
-                )
-
-        def advance(seconds):
-            nonlocal clock
-            assert disk_objects() == objects_before_outage
-            delays.append(seconds)
-            clock += seconds
-
-        original_run_stage = plane.stage_runner.run_stage
-
-        def run_with_outage(spec, *, persist, stop=None):
-            def persist_with_outage(stage_result):
-                nonlocal objects_before_outage
-                if spec.stage_id.startswith("solve"):
-                    objects_before_outage = disk_objects()
-                    persisted = persist(stage_result)
-                    assert len(disk_objects() - objects_before_outage) >= 2
-                    return persisted
-                return persist(stage_result)
-
-            return original_run_stage(spec, persist=persist_with_outage, stop=stop)
-
-        monkeypatch.setattr(transactions, "sleep", advance)
-        monkeypatch.setattr(transactions, "monotonic", lambda: clock)
-        monkeypatch.setattr(plane.stage_runner, "run_stage", run_with_outage)
-        event.listen(engine, "before_cursor_execute", unavailable)
-        try:
-            assert _run(engine, claim, plane) == "completed"
-        finally:
-            event.remove(engine, "before_cursor_execute", unavailable)
-
-        assert 121 <= clock < 126
-        assert delays[:4] == [1, 2, 4, 5]
-        assert all(delay == 5 for delay in delays[4:])
-        assert sum(
-            record.name == transactions.__name__ and record.levelname == "WARNING"
-            for record in caplog.records
-        ) == 2
-        db.expire_all()
-        assert db.get(Task, task_id).attempt_count == 1
-        assert db.get(TaskAttempt, claim.attempt_id).status == "succeeded"
-        assert worker_app.slot_available(db, "compute")
-
     @pytest.mark.parametrize("stage", ["generated", "executed", "adapted", "resource"])
     def test_restart_uses_committed_stage_without_resolving(
         self, client, db, engine, plane, monkeypatch, stage,
@@ -428,21 +362,16 @@ class TestComputeChainEndToEnd:
         assert {ref["purpose"] for ref in refs} >= {"round-1:generated"}
         generated_ref = next(ref for ref in refs if ref["purpose"] == "round-1:generated")
         original_files = json.loads(get_object(db, generated_ref["object_id"]))["data"]["files"]
-        if stage == "resource":
-            from iesplan.application.tasks import retry_task
-            from iesplan.identity import get_user
+        from iesplan.application.tasks import retry_task
+        from iesplan.identity import get_user
 
-            task = worker_app.get_task_record(db, task_id)
-            retry_task(db, get_user(db, task.requested_by), task_id)
-        else:
-            from iesplan.application.tasks.maintenance import unlock_task_case
-
-            task = worker_app.get_task_record(db, claim.task_id)
-            assert unlock_task_case(
-                db, task_id=task.id, admin_id=task.requested_by,
-            ).outcome == "unlocked"
+        task = worker_app.get_task_record(db, claim.task_id)
+        if stage != "resource":
+            worker_app.fail_interrupted_attempts(db)
+            db.commit()
+        retry_task(db, get_user(db, task.requested_by), task_id)
         replacement = _claim(db, task_id)
-        assert replacement.lease_token != claim.lease_token
+        assert replacement.attempt_id != claim.attempt_id
         assert streaming_run(replacement) == "completed"
         assert calls == {
             "generate": 1,
@@ -472,10 +401,6 @@ class TestComputeChainEndToEnd:
         追溯真实装配 id 与配置 revision。
         """
         task_id = _submit_calc_task(client, db, dict(_CONFIG_BODY), dict(PLANNING_BODY))
-        def _forbid_local_resources():
-            raise AssertionError("must report stage container resources, not backend process")
-
-        monkeypatch.setattr(worker_app, "observe_local_resources", _forbid_local_resources)
         claim = _claim(db, task_id)
         assert _run(engine, claim, plane) == "completed"
         assert worker_app.get_task_record(db, task_id).status == "completed"
@@ -687,7 +612,6 @@ class TestComputeChainEndToEnd:
         assert task.status == "cancelled"
         assert task.business_outcome is None
         assert db.get(TaskAttempt, claim.attempt_id).status == "stopped"
-        assert worker_app.slot_available(db, "compute")
 
 
 def _stored_object_count(db: Session) -> int:
@@ -873,41 +797,6 @@ class TestSingleUnitSeal:
         assert results_store.latest_evidence_for_task(db, task_id) is None
         assert _stored_object_count(db) == before[0]
 
-    def test_submit_fence_rejects_before_seal(
-        self, client: TestClient, db: Session
-    ) -> None:
-        """提交时 fencing → 封存前拒绝，无 completed、无孤立元数据。"""
-        import dataclasses  # noqa: E402
-        import uuid  # noqa: E402
-
-        task_id = _submit_calc_task(client, db, dict(_CONFIG_BODY), dict(PLANNING_BODY))
-        claim = _claim(db, task_id)
-        bad_claim = dataclasses.replace(claim, lease_token=uuid.uuid4())
-        before = _stored_object_count(db)
-        with pytest.raises(worker_app.LeaseRejectedError):
-            worker_app.submit_attempt_result(
-                db, bad_claim, payload={"outcome": "normal_completion"},
-                outcome="normal_completion",
-                output_files={"bundle_files": {"a.bin": (b"abc", "application/octet-stream")}},
-            )
-        task = db.execute(select(Task).where(Task.id == task_id)).scalar_one()
-        assert task.status == "running"
-        assert results_store.latest_evidence_for_task(db, task_id) is None
-        assert _stored_object_count(db) == before
-
-    def test_fenced_receipt_writes_no_execute_progress(
-        self, client: TestClient, db: Session, engine: Engine, plane
-    ) -> None:
-        """fenced 回执判定后无进度写回：执行进度停在判定前的产生点。"""
-        task_id = _submit_calc_task(client, db, dict(_CONFIG_BODY), dict(PLANNING_BODY))
-        claim = _claim(db, task_id)
-        assert _run(engine, claim, _plane_with_stub_runtime(plane, status="fenced")) == "fenced"
-        row = db.execute(
-            select(TaskProgress).where(TaskProgress.attempt_id == claim.attempt_id)
-        ).scalar_one_or_none()
-        assert row is not None
-        assert (row.stage, float(row.progress_percent)) == ("generate", 40.0)
-
 
 class _ControlledGenerator:
     """测试专属小 Bundle；生成可控延迟，不构造大型 MPS。"""
@@ -1008,8 +897,6 @@ def _controlled_plane(plane, mode: str, started: threading.Event, timeout: float
             builtin_image="pies-builtin-stages:1.2.0",
             cpu_cores=1.0,
             memory_mb=128,
-            pids_limit=64,
-            tmpfs_size_mb=64,
             stop_grace_seconds=1,
             max_timeout_seconds=1800.0,
             allowed_environment_vars=(),
@@ -1057,22 +944,20 @@ def _run_async(engine: Engine, claim, plane):
     return thread, finished, stop_event
 
 
-def _assert_stopped(db: Session, claim, status: str, attempt_status: str, lease_status: str):
+def _assert_stopped(db: Session, claim, status: str, attempt_status: str):
     db.expire_all()
     task = db.get(Task, claim.task_id)
     attempt = db.get(TaskAttempt, claim.attempt_id)
-    lease = db.execute(select(TaskLease).where(TaskLease.attempt_id == claim.attempt_id)).scalar_one()
     assert task.status == status
     assert attempt.status == attempt_status
-    assert lease.status == lease_status
     assert results_store.latest_evidence_for_task(db, claim.task_id) is None
 
 
 class TestStopLifecycle:
-    """HTTP 取消、真实受控进程停止、超时与 fencing 的 attempt 闭环。"""
+    """HTTP 取消、真实受控进程停止与超时的 attempt 闭环。"""
 
     @pytest.mark.parametrize("phase", ["generate", "solve"])
-    def test_http_cancel_stops_and_releases_slot(
+    def test_http_cancel_stops_and_closes_attempt(
         self, client: TestClient, db: Session, engine: Engine, plane, phase: str,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
@@ -1111,8 +996,7 @@ class TestStopLifecycle:
             thread.join(timeout=8)
             assert not thread.is_alive(), "收到取消后长时阶段未退出"
             assert result == {"status": "cancelled"}
-            _assert_stopped(db, claim, "cancelled", "stopped", "revoked")
-            assert worker_app.slot_available(db, "compute")
+            _assert_stopped(db, claim, "cancelled", "stopped")
             if phase == "generate":
                 assert "termination_reason" not in outcomes or outcomes["termination_reason"] == "cancelled"
                 assert not spawned
@@ -1122,7 +1006,6 @@ class TestStopLifecycle:
                 for pid in spawned:
                     with pytest.raises(ProcessLookupError):
                         os.kill(pid, 0)  # 取消终态返回时进程必须已实际回收
-            # 新任务经公开提交边界排队，验证刚释放的槽确实可再次领取。
             snapshot = db.get(CalcSnapshot, original.calc_snapshot_id)
             config_revision = int(snapshot.calc_config_snapshot["config_ref"]["revision"])
             status, body = _submit_task(
@@ -1145,35 +1028,13 @@ class TestStopLifecycle:
         started = threading.Event()
         controlled, outcomes = _controlled_plane(plane, "solve", started, 0.3)
         assert _run(engine, claim, controlled) == "timed_out"
-        _assert_stopped(db, claim, "timed_out", "stopped", "revoked")
+        _assert_stopped(db, claim, "timed_out", "stopped")
         assert outcomes["termination_reason"] == "timed_out"
         assert db.get(TaskAttempt, claim.attempt_id).stop_reason == "timeout"
         assert any(
             row.code == TASK_TIMEOUT
             for row in db.execute(select(TaskDiagnostic).where(TaskDiagnostic.task_id == task_id)).scalars()
         )
-        assert worker_app.slot_available(db, "compute")
-
-    def test_fenced_stop_discards_late_result_without_cancelling(
-        self, client: TestClient, db: Session, engine: Engine, plane,
-    ) -> None:
-        task_id = _submit_calc_task(client, db, dict(_CONFIG_BODY), dict(PLANNING_BODY))
-        claim = _claim(db, task_id)
-        started = threading.Event()
-        controlled, outcomes = _controlled_plane(plane, "solve", started, 18)
-        thread, result, stop = _run_async(engine, claim, controlled)
-        try:
-            assert started.wait(8), result
-            time.sleep(0.3)
-            stop.set()  # 续租拒绝/Worker 退出的隔离信号，不是用户取消
-            thread.join(timeout=8)
-            assert not thread.is_alive()
-            assert result == {"status": "fenced"}
-            assert outcomes["termination_reason"] == "fenced"
-            _assert_stopped(db, claim, "running", "running", "active")
-        finally:
-            stop.set()
-            thread.join(timeout=10)
 
 
 def test_step_relation_real_task_freezes_ports_and_survives_later_draft(

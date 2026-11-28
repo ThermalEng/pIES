@@ -29,10 +29,9 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
-from uuid import UUID, uuid4
 
 if TYPE_CHECKING:
     from iesplan.finance import EffectiveFinanceConfig
@@ -73,7 +72,6 @@ from iesplan.assembly import (
     validate_project_export,
 )
 from iesplan.computation.errors import ComputationUnavailableError
-from iesplan.config import settings
 from iesplan.core.contracts import horizon_point_count
 from iesplan.core.diagnostics import (
     SEVERITY_BLOCKING,
@@ -103,9 +101,7 @@ from iesplan.tasks.contracts import (
     TERMINAL_STATUSES,
     CalcSnapshotRecord,
     CancelDeniedError,
-    ComputeSlotRecord,
     InvalidRequestError,
-    TaskAttemptRecord,
     TaskRecord,
     TaskStateError,
 )
@@ -122,16 +118,6 @@ from iesplan.tasks.contracts import parse_evaluation_input as _parse_evaluation_
 #: 幂等键格式唯一权威见 tasks.contracts(顶层导入 _IDEMPOTENCY_KEY_RE)。
 
 #: 项目所有者能力集唯一权威: iesplan.project.OWNER_CAPABILITIES(经 project_domain 取用, 此处不复制)。
-
-
-@dataclass(frozen=True, slots=True)
-class Claim:
-    """一次领取结果(尝试 + 租约 + fencing token)。"""
-
-    task_id: int
-    attempt_id: int
-    attempt_no: int
-    lease_token: UUID
 
 
 # ---------------------------------------------------------------------------
@@ -2067,94 +2053,7 @@ def submit_task(
 
 
 # ---------------------------------------------------------------------------
-# 并发槽与领取/租约(复制 services.tasks 语义; 顶层拥有事务)
-# ---------------------------------------------------------------------------
-
-
-def _ensure_slots(db: Session) -> None:
-    """惰性初始化槽表(每池 capacity 行、每行容量 1, 幂等)。"""
-    tasks_domain.ensure_slots(db, {"compute": settings.compute_slots, "io": settings.io_slots})
-
-
-def acquire_slot(db: Session, pool_name: str) -> ComputeSlotRecord | None:
-    """占用一个并发槽(总量低于部署额度方可领取); 无空槽返回 None。只 flush, 不拥有事务。"""
-    capacities = {"compute": settings.compute_slots, "io": settings.io_slots}
-    tasks_domain.ensure_slots(db, capacities)
-    return tasks_domain.acquire_slot(db, pool_name, capacities[pool_name])
-
-
-def release_slot(db: Session, attempt_id: int) -> None:
-    """释放绑定的并发槽。只 flush, 不拥有事务。"""
-    tasks_domain.release_slot(db, attempt_id)
-
-
-def _claim_task(db: Session, task_id: int, worker_id: str) -> Claim | None:
-    """领取任务: 占槽 + 建尝试 + 建租约(发 fencing token) + 任务 running。
-
-    task_attempts(running) / task_leases(active, UUID token) /
-    tasks.status='running' / compute_slots.in_use+1 同事务完成。无空槽或任务
-    非 queued 时返回 None(任务保持排队)。
-    """
-    _ensure_slots(db)
-    task = _get_task(db, task_id)
-    if task.status != "queued":
-        return None
-    pool = POOL_BY_TYPE.get(task.type, "compute")
-    slot = acquire_slot(db, pool)
-    if slot is None:
-        return None
-    attempt = tasks_domain.create_attempt(db, task_id=task.id, worker_id=worker_id)
-    token = uuid4()
-    tasks_domain.acquire_lease(
-        db,
-        attempt_id=attempt.id,
-        lease_token=str(token),
-        acquired_by=worker_id,
-    )
-    tasks_domain.set_task_status(db, task.id, "running")
-    tasks_domain.bind_slot_attempt(db, slot.id, attempt.id)
-    tasks_domain.remove(task.id, pool)  # 领取后出队(视图)
-    return Claim(
-        task_id=task.id,
-        attempt_id=attempt.id,
-        attempt_no=attempt.attempt_no,
-        lease_token=token,
-    )
-
-
-def claim_task(db: Session, task_id: int, worker_id: str) -> Claim | None:
-    """领取任务用例(租约编排); 本层拥有事务提交/回滚。"""
-    try:
-        result = _claim_task(db, task_id, worker_id)
-        db.commit()
-        return result
-    except Exception:
-        db.rollback()
-        raise
-
-
-def _finish_attempt(
-    db: Session, task: TaskRecord, status: str, stop_reason: str | None
-) -> TaskAttemptRecord | None:
-    """收尾当前运行尝试: 尝试终态 + 租约释放/吊销 + 槽释放。"""
-    attempt = tasks_domain.get_running_attempt(db, task.id)
-    if attempt is None:
-        return None
-    finished = tasks_domain.finish_attempt(db, attempt.id, status, stop_reason=stop_reason)
-    lease = tasks_domain.get_active_lease_for_attempt(db, attempt.id)
-    if lease is not None:
-        tasks_domain.release_lease(
-            db,
-            attempt.id,
-            lease.lease_token,
-            status="released" if status == "succeeded" else "revoked",
-        )
-    release_slot(db, attempt.id)
-    return finished
-
-
-# ---------------------------------------------------------------------------
-# 取消(复制 services.tasks.cancel_task/acknowledge_cancel 语义; 顶层拥有事务)
+# 取消(复制 services.tasks.cancel_task 语义; 顶层拥有事务)
 # ---------------------------------------------------------------------------
 
 
@@ -2217,54 +2116,6 @@ def cancel_task(
     for signal_task_id in signals:
         tasks_domain.set_cancel(signal_task_id, reason)
     return result
-
-
-def _acknowledge_cancel(db: Session, task_id: int) -> TaskRecord:
-    """确认取消(Worker 终止子进程后调用; cancelling → cancelled)。
-
-    已产出的样本/证据保留不回滚; 批量父任务在部分子任务已完成时记
-    business_outcome=partial_batch。
-    """
-    task = _get_task(db, task_id)
-    if task.status == "cancelled":
-        return task
-    if task.status != "cancelling":
-        raise TaskStateError(
-            "任务不在取消中",
-            params={"task_id": task_id, "status": task.status},
-            location={"object_type": "task", "object_id": task_id},
-        )
-    attempt = _finish_attempt(db, task, status="stopped", stop_reason="cancelled")
-    outcome: str | None = None
-    if task.type == "uncertainty":
-        completed_children = sum(
-            1 for child in tasks_domain.list_child_tasks(db, task.id) if child.status == "completed"
-        )
-        if completed_children > 0:
-            outcome = "partial_batch"
-    task = tasks_domain.set_task_status(db, task.id, "cancelled", business_outcome=outcome)
-    tasks_domain.clear_cancel(task.id)
-    _write_diagnostic(
-        db,
-        task.id,
-        level=SEVERITY_INFO,
-        code=TASK_QUEUED,
-        message="任务已取消",
-        attempt_id=attempt.id if attempt else None,
-        context={"business_outcome": outcome},
-    )
-    return task
-
-
-def acknowledge_cancel(db: Session, task_id: int) -> TaskRecord:
-    """确认取消用例; 本层拥有事务提交/回滚。"""
-    try:
-        result = _acknowledge_cancel(db, task_id)
-        db.commit()
-        return result
-    except Exception:
-        db.rollback()
-        raise
 
 
 # ---------------------------------------------------------------------------

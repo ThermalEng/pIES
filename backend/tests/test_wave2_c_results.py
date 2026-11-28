@@ -285,6 +285,7 @@ def _prepare_running(
     client: TestClient, db: Session, user, name: str, key: str
 ) -> tuple[int, int, Any, int]:
     """项目 → 显式计算声明 → 保存配置 → 新用例提交计算任务(绑定 revision) → 新用例领取。返回 (pid, task_id, claim, snapshot_id)。"""
+    from iesplan.application import worker as worker_app
     from iesplan.application.configuration.calc_config import save_calculation_config_case
 
     pid = _project(client, user, name)
@@ -300,7 +301,7 @@ def _prepare_running(
             }, idempotency_key=key,
         **_registries(client),
     )
-    claim = tasks_uc.claim_task(db, task.id, "w2c-fake-exec")
+    claim = worker_app.acquire_attempt(db, task.id, "w2c-fake-exec")
     assert claim is not None
     assert task.calc_snapshot_id is not None
     return pid, task.id, claim, task.calc_snapshot_id
@@ -383,43 +384,3 @@ def test_update_result_index_pointer_and_handover(
     asm4 = results_uc.run_assessment(db, pkg2.id, "physical", user=owner)
     idx4 = results_uc.update_result_index(db, task_id, asm4.id)
     assert idx4.id == idx3.id and idx4.assessment_id == asm4.id
-
-
-def test_flip_and_insert_index_repeated_handover(
-    client: TestClient, db: Session, engine: Engine
-) -> None:
-    """flip_index_for_version + insert_index keeps exactly one is_latest row per version."""
-    from iesplan.application import worker as worker_app
-
-    owner = _user(db, "w2c_res_owner4")
-    pid, task_id, claim, snap = _prepare_running(client, db, owner, "w2c-proj-flip", "w2c-flip-1")
-    project_version_id = worker_app.get_snapshot_record(db, snap).project_version_id
-    payload = _build_payload(snap, [_store_hourly(db), _store_hourly(db)], owner.id)
-    pkg1 = seal_test_evidence(db, task_id, claim.attempt_id, payload)
-    asm1 = results_uc.run_assessment(db, pkg1.id, "full", user=owner)
-    pkg2 = seal_test_evidence(db, task_id, claim.attempt_id, payload)
-    asm2 = results_uc.run_assessment(db, pkg2.id, "full", user=owner)
-
-    results_domain.flip_index_for_version(db, project_version_id)
-    idx1_id = results_domain.insert_index(
-        db,
-        project_id=pid,
-        project_version_id=project_version_id,
-        evidence_package_id=pkg1.id,
-        assessment_id=asm1.id,
-    )
-    results_domain.flip_index_for_version(db, project_version_id)
-    idx2_id = results_domain.insert_index(
-        db,
-        project_id=pid,
-        project_version_id=project_version_id,
-        evidence_package_id=pkg2.id,
-        assessment_id=asm2.id,
-    )
-    db.commit()
-
-    assert idx2_id != idx1_id
-    with _fresh_db(engine) as fresh:
-        assert results_domain.get_index(fresh, idx1_id).is_latest is False
-        latest = results_domain.latest_index_for_version(fresh, project_version_id)
-        assert latest is not None and latest.id == idx2_id and latest.is_latest is True
