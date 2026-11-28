@@ -1342,7 +1342,7 @@ def run_algorithm_stage(
     finance: EffectiveFinanceConfig,
     config: CalculationConfig,
     session_factory: Callable[[], Session],
-    save_checkpoint: Callable[..., int],
+    save_checkpoint: Callable[..., Mapping[str, Any]],
     stop: StopProbe | None = None,
 ) -> EvaluatedStageOutput:
     """一体化 algorithm 模式容器化执行，消费标准 ``solution.json`` 并在 cleanup 前持久化检查点。"""
@@ -1422,14 +1422,8 @@ def run_algorithm_stage(
                     math_status=cr.math_status,
                     outputs=cr_dict["outputs"],
                 )
-            evaluated = EvaluatedStageOutput(
-                result=cr,
-                hourly_meta=hourly_meta,
-                planning_variables=tuple(planning_vars),
-                resources=dict(stage_result.resources or {}),
-            )
             # Durably persist container algorithm payload BEFORE cleanup_stage.
-            run_worker_transaction(
+            saved_files = run_worker_transaction(
                 session_factory,
                 save_checkpoint,
                 claim,
@@ -1438,6 +1432,23 @@ def run_algorithm_stage(
                 hourly_content=hourly_content,
                 hourly_meta=hourly_meta,
                 planning_variables=planning_vars,
+            )
+            files_map = saved_files if isinstance(saved_files, Mapping) else {}
+            evaluated = EvaluatedStageOutput(
+                result=cr,
+                hourly_ref=(
+                    dict(files_map["hourly/series.json"])
+                    if "hourly/series.json" in files_map
+                    else None
+                ),
+                hourly_meta=hourly_meta,
+                planning_variables=tuple(planning_vars),
+                resources=dict(stage_result.resources or {}),
+                solution_ref=(
+                    dict(files_map["solution.json"])
+                    if "solution.json" in files_map
+                    else None
+                ),
             )
             return evaluated
 
