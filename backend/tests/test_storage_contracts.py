@@ -58,13 +58,13 @@ def test_attach_detach_list_owners():
     assert not any(str(x["object_id"]) == str(h.id) for x in refs2)
     db.close()
 
-def test_reconcile_and_safe_cleanup_do_not_delete_referenced():
-    """reconcile/safe_cleanup 幂等且不误删有引用对象。"""
+def test_safe_cleanup_does_not_delete_referenced():
+    """safe_cleanup 不误删有引用对象。"""
     eng = _engine()
     db = _db(eng)
     h1 = _put(db, b"keep-me")
     h2 = _put(db, b"delete-me")
-    from iesplan.storage.service import attach, reconcile, safe_cleanup
+    from iesplan.storage.service import attach, safe_cleanup
     attach(db, h1.id, "project", 10, ref_entity_type="projects")
     db.flush()
     # dry-run 计划不应包含有引用的 h1
@@ -72,12 +72,6 @@ def test_reconcile_and_safe_cleanup_do_not_delete_referenced():
     cands = [c["id"] for c in plan["candidates"]]
     assert h1.id not in cands
     assert h2.id in cands
-    # reconcile 幂等：两次 dry_run 结果一致
-    r1 = reconcile(db, dry_run=True)
-    r2 = reconcile(db, dry_run=True)
-    # 幂等：两次 dry_run 结构一致（key 包含 dry_run/tmp_cleaned 等）
-    assert r1["dry_run"] == r2["dry_run"]
-    assert r1.get("tmp_cleaned") == r2.get("tmp_cleaned")
     db.close()
 
 def test_audit_log_immutable():

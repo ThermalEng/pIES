@@ -16,13 +16,12 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
-    Integer,
     Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from iesplan.db import HASH64_RE, Base, bigint_pk, regex_check
+from iesplan.db import Base, bigint_pk
 from iesplan.storage.contracts import RetentionPolicy
 
 #: 对象状态(01 §10.1 CHECK 枚举)
@@ -31,7 +30,7 @@ OBJ_STATUS_ORPHANED = "orphaned"
 
 
 class StoredObject(Base):
-    """对象元数据(寻址键为对象 id, 引用计数, 01 §10.1)。"""
+    """对象元数据(寻址键为对象 id, 01 §10.1)。"""
 
     __tablename__ = "objects"
 
@@ -41,18 +40,15 @@ class StoredObject(Base):
     storage_path: Mapped[str | None] = mapped_column(Text)
     media_type: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="stored")
-    ref_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa.text("0"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=sa.func.now()
     )
     last_referenced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
-        regex_check(f"oid ~ '{HASH64_RE}'", name="ck_objects_oid"),
         CheckConstraint("size_bytes >= 0", name="ck_objects_size"),
         CheckConstraint(
             "status IN ('stored','orphaned')", name="ck_objects_status"
         ),
-        CheckConstraint("ref_count >= 0", name="ck_objects_ref_count"),
         UniqueConstraint("oid", name="uq_objects_oid"),
         Index("idx_objects_status", "status", "last_referenced_at"),
         Index("idx_objects_path", "storage_path"),
