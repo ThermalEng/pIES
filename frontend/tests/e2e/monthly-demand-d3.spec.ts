@@ -201,23 +201,18 @@ test.describe('D3 natural-month demand GUI → task → export', () => {
     )
     expect((saved.finance_overrides.demand_charges as { peak_fee: { rate: { value: string } } }).peak_fee.rate.value).toBe('30')
 
-    // A concurrent update creates a real 409. UI retains the unsaved edit and
-    // reloads the newer backend document ONLY on explicit user action.
+    // Single-owner last-write-wins: subsequent save overwrites directly without 409.
     await rate.fill('40')
     await browserJson(page, 'PUT', overridesPath, {
       finance_overrides: {
         ...saved.finance_overrides,
         demand_charges: { peak_fee: { rate: { value: '35', unit: 'CNY/kW' } } },
       },
-      expected_revision: saved.revision,
     })
     await save.click()
-    const reload = page.getByRole('button', { name: /版本冲突.*重新加载|Version conflict, reload/i })
-    await expect(reload).toBeVisible()
+    await expect(save).toBeEnabled()
     await expect(rate).toHaveValue('40')
     expect(JSON.parse(await raw.inputValue()).demand_charges.peak_fee.rate.value).toBe('40')
-    await reload.click()
-    await expect(rate).toHaveValue('35')
 
     // Profile switch also replaces this same document. Lock both edit paths
     // until the switch PUT AND its ensuing GET re-read complete.
@@ -264,10 +259,8 @@ test.describe('D3 natural-month demand GUI → task → export', () => {
     await expect(select).toBeEnabled()
     await expect(bind).toBeEnabled()
 
-    // A real revision conflict is the only expected non-successful write.
     // Switches may produce the legitimate no-overrides GET 404.
     session.assertNoErrors([
-      { method: 'PUT', path: overridesPath, status: 409, times: 1 },
       { method: 'GET', path: overridesPath, status: 404 },
     ])
     await context.close()

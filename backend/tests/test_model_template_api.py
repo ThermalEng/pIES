@@ -289,22 +289,6 @@ def test_update_draft_with_expected_revision(client: TestClient, db_session: Ses
     assert updated["description"] == "更新说明"
 
 
-def test_update_draft_revision_conflict(client: TestClient, db_session: Session) -> None:
-    headers = _make_owner(client, db_session, "tpl_conf")
-    tpl = _create(client, headers)
-    yaml_v2b = _yaml_for_user(TEMPLATE_V2_YAML, "electric-load", headers)
-    resp = client.put(
-        f"/api/model-templates/{tpl['template_id']}",
-        json={"model_yaml": yaml_v2b, "expected_revision": 2},
-        headers=headers,
-    )
-    assert resp.status_code == 409, resp.text
-    assert resp.json()["error"]["code"] == "TPL-MDL-003"
-    # 草稿内容未变
-    detail = client.get(f"/api/model-templates/{tpl['template_id']}", headers=headers).json()
-    assert detail["template"]["draft_revision"] == 1
-
-
 def test_update_draft_validation_failure_keeps_content(client: TestClient, db_session: Session) -> None:
     headers = _make_owner(client, db_session, "tpl_fail")
     tpl = _create(client, headers)

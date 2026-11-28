@@ -10,7 +10,7 @@
  */
 
 import { ApiError } from '../../types'
-import { putDraftCommands, sendDraftCommand } from '../projects'
+import { sendDraftCommand } from '../projects'
 import type {
   PageResult,
   Task,
@@ -144,19 +144,10 @@ export async function retryTask(projectId: number, taskId: number): Promise<Task
 
 /**
  * 保存任务提交工作输入到项目草稿(task.set_working_inputs 语义命令)。
- * 复用 projects 唯一公开草稿命令传输; 有显式修订时写前不 GET, 无时先读当前草稿。
  */
 export async function saveWorkingInputs(
   projectId: number,
   working: Record<string, unknown>,
-  expectedRevision?: number,
 ): Promise<{ revision: number }> {
-  if (expectedRevision !== undefined) {
-    return putDraftCommands(
-      projectId,
-      [{ type: 'task.set_working_inputs', payload: { working } }],
-      expectedRevision,
-    )
-  }
   return sendDraftCommand(projectId, 'task.set_working_inputs', { working })
 }

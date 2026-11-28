@@ -4,8 +4,8 @@
  * CreateForm 是草稿 task_working_inputs 的可编辑镜像; workingOfForm /
  * formFromWorking 只做形态转换(未完成编辑态原文保留, 缺席取显式空态),
  * 不做领域校验(提交边界与后端为权威); buildParams/parseEvaluation/
- * logicalSigOf/buildInput 组装提交输入(评价确认顶层字段、幂等键装配口径
- * 与旧行为一致)。全部函数为纯函数: 不访问网络、缓存或 React 状态。
+ * buildInput 组装提交输入(评价确认顶层字段与提交结构)。
+ * 全部函数为纯函数: 不访问网络、缓存或 React 状态。
  * 脏标记/防抖/切换序列等时序协调仍归页面, 不在此层。
  */
 
@@ -216,18 +216,6 @@ export function hasSavedConfig(cfg: CalcConfig | null): boolean {
   return cfg !== null && typeof cfg.revision === 'number' && cfg.revision > 0
 }
 
-/** 确定性哈希(FNV 变体),用于生成客户端幂等键。 */
-export function stableHash(input: string): string {
-  let h1 = 0x811c9dc5
-  let h2 = 0x01000193
-  for (let i = 0; i < input.length; i++) {
-    const c = input.charCodeAt(i)
-    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0
-    h2 = Math.imul(h2 ^ c, 0x85ebca6b) >>> 0
-  }
-  return (h1 ^ h2).toString(36)
-}
-
 /** 序列化任务附加参数(键排序,保证相同输入产生相同签名)。 */
 export function serializeParams(params: Record<string, unknown> | undefined): string {
   if (!params) return ''
@@ -355,24 +343,7 @@ export function parseEvaluation(f: CreateForm): ParsedEvaluation | null {
   }
 }
 
-/** 逻辑签名(类型 + 所引 revision + 参数指纹): 仅用于重复提交提示的
- * 同输入判断, 不是幂等身份(幂等身份是完整幂等键, 由后端裁决)。 */
-export function logicalSigOf(f: CreateForm, savedRevision: number | null): string {
-  const params = buildParams(f)
-  // 整个评价签名必须落在后端幂等键格式集 [A-Za-z0-9._:-] 内且有界:
-  // 合法表单取已解析规范值(K/N/费率规范文本 + 付款/维护 JSON 指纹),
-  // 不同写法但同数值(如 '+1' 与 '1')得同一签名; 非法表单取原始文本
-  // 指纹(仍合法有界, 仅用于对话框内提示, 提交仍走输入反馈)。
-  // 不另加数值上限, 不放宽后端键格式, 不新增安全哈希。
-  const parsed = parseEvaluation(f)
-  const evalSig =
-    parsed === null
-      ? `x${stableHash(`${f.constructionPeriod.trim()}|${f.operationYears.trim()}|${f.discountRate.trim()}|${f.constructionPayments.trim()}|${f.maintenanceExpenses.trim()}|${f.comparison}`)}`
-      : `${parsed.construction_period}_${parsed.operation_years}_${String(parsed.discount_rate)}_${stableHash(JSON.stringify(parsed.construction_payments))}_${stableHash(JSON.stringify(parsed.maintenance_expenses))}_${stableHash(JSON.stringify(parsed.comparison ?? { mode: 'absolute' }))}`
-  return `sub-${f.type}-r${savedRevision ?? 'none'}-${stableHash(serializeParams(params))}-e${evalSig}`
-}
-
-/** 表单 → 提交输入(幂等键 = 逻辑签名 + 本次提交一次性随机段)。 */
+/** 表单 → 提交输入。 */
 export function buildInput(
   f: CreateForm,
   projectId: number,
@@ -380,10 +351,7 @@ export function buildInput(
   submitNonce: string,
 ): TaskCreateInput {
   const params = buildParams(f)
-  // 幂等键 = 逻辑签名 + 本次提交一次性随机段: 每次明确发起的新逻辑
-  // 提交(对话框打开)换新键, 参数变更/项目版本变化永不误复用历史任务;
-  // 同一提交的网络重试复用原键, 由后端按同键返回同一任务。
-  const idemKey = `${logicalSigOf(f, savedRevision)}-${submitNonce}`
+  const idemKey = `submit-${f.type}-${submitNonce}`
   const evaluation = parseEvaluation(f)
   return {
     project_id: projectId,

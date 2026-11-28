@@ -110,9 +110,6 @@ export default function ConfigPage(props: ConfigPageProps) {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
-  // 409 冲突后为 true: 表单保留用户编辑, 仅提供主动重载入口
-  const [conflict, setConflict] = useState(false)
-  const [reloading, setReloading] = useState(false)
   const [stageCatalog, setStageCatalog] = useState<StageCatalogDto | null>(null)
   const [catalogError, setCatalogError] = useState<string | null>(null)
   const [selectedPredictor, setSelectedPredictor] = useState('')
@@ -135,7 +132,6 @@ export default function ConfigPage(props: ConfigPageProps) {
     setRevision(rev)
     setFieldErrors({})
     setNotice(null)
-    setConflict(false)
   }
 
   useEffect(() => {
@@ -174,7 +170,6 @@ export default function ConfigPage(props: ConfigPageProps) {
             setRevision(null)
             setFieldErrors({})
             setNotice(null)
-            setConflict(false)
           } catch (depErr) {
             if (!cancelled) setError(errorMessage(depErr))
           }
@@ -275,20 +270,6 @@ export default function ConfigPage(props: ConfigPageProps) {
     }
   }
 
-  /** 用户主动重载: 以最新 revision 覆盖当前表单(将丢弃未提交编辑)。 */
-  async function handleReloadLatest() {
-    if (pid === undefined) return
-    setReloading(true)
-    try {
-      const latest = await getCalcConfig(pid)
-      applyBody(latest.calculation_config, latest.revision)
-    } catch (err) {
-      setNotice({ kind: 'error', text: errorMessage(err) })
-    } finally {
-      setReloading(false)
-    }
-  }
-
   async function handleSave() {
     if (pid === undefined) return
     const { body, errors } = buildBody()
@@ -296,9 +277,8 @@ export default function ConfigPage(props: ConfigPageProps) {
     if (!body) return
     setSaving(true)
     setNotice(null)
-    setConflict(false)
     try {
-      const saved = await saveCalcConfig(pid, { calculation_config: body, expected_revision: revision })
+      const saved = await saveCalcConfig(pid, { calculation_config: body })
       applyBody(saved.calculation_config, saved.revision)
       setNotice({ kind: 'success', text: pt('ies.config.saved_ok', { revision: saved.revision }) })
     } catch (err) {
@@ -310,14 +290,7 @@ export default function ConfigPage(props: ConfigPageProps) {
           setFieldErrors({ [field]: errorMessage(err) })
         }
       }
-      if (err instanceof ApiError && err.status === 409) {
-        // 他人已保存新 revision: 保留当前表单编辑, 仅提示冲突,
-        // 由用户决定是否主动重载(重载将覆盖未提交编辑)
-        setConflict(true)
-        setNotice({ kind: 'error', text: t('ies.config.conflict') })
-      } else {
-        setNotice({ kind: 'error', text: errorMessage(err) })
-      }
+      setNotice({ kind: 'error', text: errorMessage(err) })
     } finally {
       setSaving(false)
     }
@@ -361,13 +334,6 @@ export default function ConfigPage(props: ConfigPageProps) {
 
       {notice ? (
         <Alert variant={notice.kind === 'success' ? 'success' : 'error'}>{notice.text}</Alert>
-      ) : null}
-      {conflict ? (
-        <div className="ies-flex">
-          <Button onClick={() => void handleReloadLatest()} loading={reloading}>
-            {t('ies.config.reload_latest')}
-          </Button>
-        </div>
       ) : null}
 
       <Card title={pt('ies.config_eco.title')}>

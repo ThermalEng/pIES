@@ -5,11 +5,8 @@
 子串检查就会漏过, 本检查必失败。
 
 期望行按 :func:`_expected_pairs` 从封存字典独立组装展示文本
-(只组装、不重算财务业务); 单元格转义复用生产 ``_excel_safe``
-(M-09 防公式注入, 同源展示规则)。
+(只组装、不重算财务业务)。
 """
-
-from iesplan.application.packages.transfers import _excel_safe
 
 BLOCK_START_LABEL = "评价年限 E / Evaluation years"
 
@@ -99,7 +96,7 @@ def _expected_pairs(fin: dict) -> list:
             )
         else:
             rows.append((f"{label} / {key} payback", f"— / {evaluation[f'{key}_status']}"))
-    return [(label, _excel_safe(value)) for label, value in rows]
+    return rows
 
 
 def _expected_tax_pairs(fin: dict, ccy: str) -> list:
@@ -183,7 +180,7 @@ def _expected_tax_pairs(fin: dict, ccy: str) -> list:
             )
     else:
         rows.append(("亏损余额 / Loss balances", "无适用规则 / No applicable rules"))
-    return [(label, _excel_safe(value)) for label, value in rows]
+    return rows
 
 
 def assert_block_exact(pairs: list, sealed: dict) -> None:

@@ -27,12 +27,10 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 from iesplan.audit.contracts import AuditRecord, RetentionRuleRecord
 from iesplan.core.jsonutil import jsonable
 from iesplan.db import (
-    Base,
     JSONB,
+    Base,
     InetType,
     bigint_pk,
-    drop_trigger_function_sql,
-    immutable_trigger_sql,
 )
 
 
@@ -215,10 +213,3 @@ class RetentionRule(Base):
 
 #: 本域拥有的不可变表(仅 INSERT, 禁止 UPDATE/DELETE)
 IMMUTABLE_TABLES: tuple[str, ...] = ("audit_log",)
-
-
-def install_triggers() -> tuple[str, ...]:
-    """公开钩子: 返回本域触发器部署语句(按执行序, 含幂等 DROP, 供组合根编排收集)。"""
-    statements = [drop_trigger_function_sql(f"tg_{table}_immutable") for table in IMMUTABLE_TABLES]
-    statements.extend(immutable_trigger_sql(table) for table in IMMUTABLE_TABLES)
-    return tuple(statements)

@@ -127,7 +127,7 @@ def test_identity_user_crud_and_conflicts(db: Session) -> None:
 def test_identity_credential_lifecycle(db: Session) -> None:
     user = identity_domain.create_user(db, username="cu", display_name="CU")
     assert identity_domain.get_active_credential(db, user.id) is None
-    assert identity_domain.get_active_password_secret(db, user.id) is None
+    assert identity_domain.get_active_password_auth(db, user.id) is None
 
     cred = identity_domain.add_credential(
         db,
@@ -135,7 +135,6 @@ def test_identity_credential_lifecycle(db: Session) -> None:
         credential_type="password",
         secret_hash="hashed",
         algorithm="bcrypt",
-        strength_score=80,
         requires_change=True,
     )
     assert cred.id > 0 and cred.requires_change is True
@@ -143,7 +142,8 @@ def test_identity_credential_lifecycle(db: Session) -> None:
     assert active is not None and active.id == cred.id
     # 记录永不携带密钥材料, 密钥只经专用访问器流出
     assert not hasattr(active, "secret_hash")
-    assert identity_domain.get_active_password_secret(db, user.id) == "hashed"
+    auth_pair = identity_domain.get_active_password_auth(db, user.id)
+    assert auth_pair is not None and auth_pair[0].id == cred.id and auth_pair[1] == "hashed"
 
     assert identity_domain.revoke_credentials(db, user.id) == 1
     assert identity_domain.get_active_credential(db, user.id) is None
@@ -155,7 +155,8 @@ def test_identity_credential_lifecycle(db: Session) -> None:
         rotated_at="2026-01-02T00:00:00+00:00",
     )
     assert rotated.id > cred.id
-    assert identity_domain.get_active_password_secret(db, user.id) == "hashed-2"
+    auth_pair2 = identity_domain.get_active_password_auth(db, user.id)
+    assert auth_pair2 is not None and auth_pair2[1] == "hashed-2"
 
 
 def test_identity_roles_and_settings_events(db: Session) -> None:
@@ -172,14 +173,6 @@ def test_identity_roles_and_settings_events(db: Session) -> None:
     saved = identity_domain.set_app_setting(db, "site", {"name": "pIES"}, updated_by=user.id)
     assert saved.value == {"value": {"name": "pIES"}}
     assert identity_domain.get_app_setting(db, "site") == saved
-
-    event = identity_domain.record_auth_event(db, event_type="login_success", user_id=user.id, ip="127.0.0.1")
-    assert event.id > 0 and event.event_type == "login_success"
-
-    bound = identity_domain.bind_auth_subject(db, user.id, "oidc:sub-1")
-    assert bound.auth_subject == "oidc:sub-1"
-    found_sub = identity_domain.get_user_by_auth_subject(db, "oidc:sub-1")
-    assert found_sub is not None and found_sub.id == user.id
 
 
 def test_identity_session_lifecycle(db: Session) -> None:
@@ -203,8 +196,6 @@ def test_identity_session_lifecycle(db: Session) -> None:
     assert identity_domain.get_session_by_token_hash(db, "0" * 64) is None
     assert [s.id for s in identity_domain.list_active_sessions(db, user.id)] == [created.id]
 
-    heartbeated = identity_domain.heartbeat_session(db, created.id)
-    assert heartbeated.last_seen_at is not None
     extended = identity_domain.extend_session(db, created.id, expires_at="2099-06-01T00:00:00+00:00")
     assert extended.expires_at == "2099-06-01T00:00:00+00:00"
 
@@ -296,13 +287,6 @@ def test_service_session_expiry_and_revoke_helpers(db: Session) -> None:
     identity_service.revoke_session_after_credential_change(db, session3.id, authed.id)
     revoked = identity_domain.get_session(db, session3.id)
     assert revoked.status == "revoked" and revoked.revoked_by == authed.id
-
-    session4, _token4 = identity_service.create_window_session(db, authed)
-    before = identity_domain.get_session(db, session4.id).last_seen_at
-    identity_service.touch_session(db, session4.id)
-    assert identity_domain.get_session(db, session4.id).last_seen_at is not None
-    assert before is not None
-
 
 def test_service_create_user_duplicate_name_and_email(db: Session) -> None:
     _seed_admin(db)

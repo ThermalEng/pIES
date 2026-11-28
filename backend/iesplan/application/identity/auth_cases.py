@@ -2,24 +2,18 @@
 
 路由层不直接依赖 services、不提交/回滚事务、不直接导入 ORM。
 本模块拥有身份业务顺序与事务: 端点级完整用例(登录/注册/用户列表/
-账号状态变更/删除预告确认/安全设置/OIDC 回调/会话校验)全部在此,
-API 只留请求 DTO、凭证提取/Cookie/重定向传输与错误/响应映射。
-
-- 公开设置三元组: 注册开关 + OIDC 入口状态;
-- 管理员用户列表项目数: project 域 read model 单次聚合(防 N+1);
-- 安全设置更新: 注册开关持久化 + 维护审计, 单事务提交;
-- OIDC 登录入口/回调: identity 域外部认证能力, 会话写入与事务提交在此。
+账号状态变更/删除预告确认/安全设置/会话校验)全部在此,
+API 只留请求 DTO、凭证提取/Cookie 传输与错误/响应映射。
 """
 
 from __future__ import annotations
 
-import secrets
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
-from iesplan import identity as identity_domain
+from iesplan import audit as audit_domain
 from iesplan import project as project_domain
 from iesplan.application.identity.service import (
     as_utc,
@@ -34,17 +28,14 @@ from iesplan.application.identity.service import (
     list_users,
     preview_user_delete,
     reactivate_user,
-    record_auth_event,
     registration_enabled,
     reset_password,
     revoke_session_after_credential_change,
     set_registration_enabled,
-    touch_session,
     utcnow,
 )
 from iesplan.application.identity.views import UserView, user_view, user_views
 from iesplan.core.errors import NotFoundError
-from iesplan.identity import ExternalAuthError
 from iesplan.identity.contracts import (
     AuthRequiredError,
     LoginFailedError,
@@ -55,24 +46,17 @@ from iesplan.identity.contracts import (
 )
 
 __all__ = [
-    "ExternalAuthError",
-    "OidcCallbackResult",
     "UserWithProjectCount",
-    "begin_oidc_login",
-    "complete_oidc_login",
     "deactivate_user_case",
     "delete_user_case",
     "get_public_auth_settings",
     "get_security_settings",
     "get_user_view_case",
-    "is_oidc_enabled",
     "list_users_case",
     "login_case",
-    "oidc_callback_case",
     "preview_user_delete_case",
     "project_counts_by_owner",
     "reactivate_user_case",
-    "record_oidc_login_failure",
     "register_case",
     "reset_password_case",
     "resolve_auth_context",
@@ -80,27 +64,13 @@ __all__ = [
 ]
 
 
-def is_oidc_enabled() -> bool:
-    """外部认证(SSO)是否启用(登录页入口与回调门禁共用)。"""
-    return identity_domain.is_oidc_enabled()
-
-
-def get_public_auth_settings(db: Session) -> tuple[bool, bool, str]:
-    """登录页公开设置三元组(注册开关, SSO 是否启用, SSO 提供方显示名)。
-
-    无需认证(登录页渲染前置条件); 仅返回登录页需要的布尔与显示名。
-    """
-    sso_enabled = identity_domain.is_oidc_enabled()
-    return registration_enabled(db), sso_enabled, "OIDC" if sso_enabled else ""
+def get_public_auth_settings(db: Session) -> bool:
+    """登录页公开设置(注册开关)。"""
+    return registration_enabled(db)
 
 
 def project_counts_by_owner(db: Session, owner_ids: Sequence[int]) -> dict[int, int]:
-    """项目数量 read model: owner_id → 未删除项目数(管理员用户列表消费)。
-
-    统计口径: 该用户拥有的 active + archived 项目, deleted 一律排除;
-    一次 GROUP BY 聚合查询(单条 SQL, 防 N+1)。
-    数据库故障沿用统一错误处理(异常向上传播, 不在此转为 0)。
-    """
+    """项目数量 read model: owner_id → 未删除项目数(管理员用户列表消费)。"""
     return project_domain.count_projects_by_owner(db, owner_ids)
 
 
@@ -112,78 +82,32 @@ def update_security_settings(
     ip: str | None = None,
     user_agent: str | None = None,
 ) -> bool:
-    """更新安全设置: 自助注册开关持久化(多 Worker 一致)+ 维护审计, 单事务提交。
-
-    返回持久化后的最新开关值。
-    """
+    """更新安全设置: 自助注册开关持久化 + 关键变更审计, 单事务提交。"""
+    _ = ip, user_agent
     set_registration_enabled(db, enabled, updated_by=updated_by)
-    record_auth_event(
-        db,
-        "maintenance",
-        user_id=updated_by,
-        ip=ip,
-        user_agent=user_agent,
-        detail={"action": "registration_toggle", "registration_enabled": enabled},
-    )
+    if updated_by is not None:
+        audit_domain.append_entry(
+            db,
+            actor_id=updated_by,
+            action="auth.settings_updated",
+            entity_type="app_settings",
+            entity_id=0,
+            actor_type="admin",
+            extra={"registration_enabled": enabled},
+        )
     db.commit()
     return registration_enabled(db)
 
 
-def begin_oidc_login() -> str:
-    """OIDC 登录入口: 未启用抛 404; 否则签发 state(PKCE)并返回提供方授权 URL。
-
-    state 为签名令牌(含 nonce 与 PKCE verifier, 360s 窗口), 回调时校验;
-    回调完成前由签名 state 携带 nonce/verifier(无状态, 多 Worker 可用)。
-    """
-    if not identity_domain.is_oidc_enabled():
-        raise NotFoundError("", params={"object_type": "auth_provider"})
-    nonce = secrets.token_urlsafe(24)
-    verifier = secrets.token_urlsafe(48)[:64]
-    state = identity_domain.build_state(nonce, verifier)
-    return identity_domain.build_authorization_url(state)
-
-
-def complete_oidc_login(
-    db: Session,
-    *,
-    code: str,
-    state: str,
-    ip: str | None = None,
-    user_agent: str | None = None,
-) -> tuple[UserRecord, str]:
-    """OIDC 回调主路径: 校验 state → 交换令牌 → 账号绑定(JIT)→ 签发窗口会话。
-
-    失败抛 ExternalAuthError(调用方记录 login_failure 审计后回登录页)。
-    """
-    payload = identity_domain.verify_state(state)
-    claims = identity_domain.exchange_code(code, payload["verifier"])
-    user = identity_domain.provision_user(db, claims, ip=ip, user_agent=user_agent)
-    db.flush()
-    _session, token = create_window_session(db, user)
-    return user, token
-
-
-def record_oidc_login_failure(
-    db: Session,
-    *,
-    reason: str,
-    ip: str | None = None,
-    user_agent: str | None = None,
-) -> None:
-    """OIDC 回调失败审计(login_failure, 单事务提交)。"""
-    record_auth_event(db, "login_failure", ip=ip, user_agent=user_agent, detail={"reason": reason})
-    db.commit()
-
-
 # ---------------------------------------------------------------------------
-# 端点级完整用例(API 只留请求 DTO、凭证提取/Cookie/重定向传输与错误/响应映射)
+# 端点级完整用例(API 只留请求 DTO、凭证提取/Cookie 传输与错误/响应映射)
 # ---------------------------------------------------------------------------
 
 
 def resolve_auth_context(
     db: Session, *, token: str | None
 ) -> tuple[UserRecord, WindowSessionRecord]:
-    """解析会话并检查账号、有效期及凭证版本。"""
+    """解析会话并检查账号、有效期及凭证版本(只读, 不写库)。"""
     if not token:
         raise AuthRequiredError()
     session = get_session_by_token(db, token)
@@ -194,17 +118,14 @@ def resolve_auth_context(
         raise SessionInvalidError()
     expires_at = as_utc(session.expires_at)
     if expires_at is not None and expires_at <= now:
-        # 已过期: 置终态(系统自动过期, 无操作者; 会话写入经 application 身份用例)
         expire_session(db, session.id)
         raise SessionInvalidError()
     user = get_user_by_id(db, session.user_id)
     if user is None or user.status != "active":
         raise SessionInvalidError()
     if session.credential_version_at_issue != user.credential_version:
-        # 凭证已轮换(改密/重置): 旧会话立即失效(domain-model §身份权限审计 凭证失效机制)
         revoke_session_after_credential_change(db, session.id, user.id)
         raise SessionInvalidError()
-    touch_session(db, session.id)
     return user, session
 
 
@@ -360,36 +281,3 @@ def delete_user_case(
 def get_security_settings(db: Session) -> dict:
     """读取安全设置完整用例: 自助注册开关(数据库权威值)。"""
     return {"registration_enabled": registration_enabled(db)}
-
-
-@dataclass(frozen=True)
-class OidcCallbackResult:
-    """OIDC 回调用例结果(与 HTTP 无关): 成功带窗口凭证, 失败由 API 映射为登录页重定向。"""
-
-    ok: bool
-    token: str | None = None
-
-
-def oidc_callback_case(
-    db: Session,
-    *,
-    code: str,
-    state: str,
-    ip: str | None = None,
-    user_agent: str | None = None,
-) -> OidcCallbackResult:
-    """OIDC 回调完整用例: 提供方启用判断 → 令牌交换/账号绑定/会话签发(含事务提交)。
-
-    未启用抛 404; 失败记录 login_failure 审计后返回 ok=False(不泄露提供方细节),
-    由 API 映射为登录页错误重定向。
-    """
-    if not is_oidc_enabled():
-        raise NotFoundError("", params={"object_type": "auth_provider"})
-    try:
-        _, token = complete_oidc_login(db, code=code, state=state, ip=ip, user_agent=user_agent)
-    except ExternalAuthError as exc:
-        record_oidc_login_failure(
-            db, reason=exc.params.get("reason", "oidc_failed"), ip=ip, user_agent=user_agent
-        )
-        return OidcCallbackResult(ok=False)
-    return OidcCallbackResult(ok=True, token=token)

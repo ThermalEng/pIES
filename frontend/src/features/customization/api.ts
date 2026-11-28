@@ -60,18 +60,17 @@ export async function createTemplate(
   return res.template
 }
 
-/** 保存模板草稿(完整替换; expected_revision 乐观锁)。 */
+/** 保存模板草稿(完整替换)。 */
 export async function saveTemplateDraft(
   templateId: string,
   modelYaml: string,
-  expectedRevision: number,
   description: string | null,
 ): Promise<TemplateDto> {
   const res = await request<TemplateMutationResponseDto>(
     `/model-templates/${encodeURIComponent(templateId)}`,
     {
       method: 'PUT',
-      body: { model_yaml: modelYaml, expected_revision: expectedRevision, description },
+      body: { model_yaml: modelYaml, description },
     },
   )
   return res.template
@@ -90,17 +89,14 @@ export async function validateTemplateYaml(
   )
 }
 
-/** 发布模板草稿为不可变 revision(相同内容幂等; 幂等键重放返回同一结果)。 */
+/** 发布模板草稿为不可变 revision(相同内容幂等)。 */
 export async function publishTemplate(
   templateId: string,
-  expectedRevision: number,
-  idempotencyKey: string,
 ): Promise<{ revision: TemplateRevisionDto; duplicate: boolean }> {
   return request<TemplatePublishResponseDto>(
     `/model-templates/${encodeURIComponent(templateId)}/publish`,
     {
       method: 'POST',
-      body: { expected_revision: expectedRevision, idempotency_key: idempotencyKey },
     },
   )
 }

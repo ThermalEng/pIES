@@ -130,7 +130,7 @@ export function derivePorts(spec: DeviceTypeSpec, params: Record<string, unknown
 // 连接兼容校验
 // ---------------------------------------------------------------------------
 
-export type IncompatReason = 'type' | 'direction' | 'same_device' | 'duplicate' | 'solar'
+export type IncompatReason = 'type' | 'direction' | 'same_device' | 'duplicate'
 
 export interface Compatibility {
   ok: boolean
@@ -152,9 +152,6 @@ export function checkConnection(
 ): Compatibility {
   if (fromDevice.id === toDevice.id) {
     return { ok: false, reason: 'same_device' }
-  }
-  if (fromPort.carrier === 'solar' || toPort.carrier === 'solar') {
-    return { ok: false, reason: 'solar' }
   }
   if (fromPort.carrier !== toPort.carrier) {
     return { ok: false, reason: 'type' }

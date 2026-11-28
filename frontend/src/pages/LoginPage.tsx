@@ -224,21 +224,6 @@ export default function LoginPage() {
             <Button type="submit" variant="primary" size="lg" fullWidth loading={loginBusy}>
               {t('ies.auth.login_submit')}
             </Button>
-            {publicSettings?.sso_enabled ? (
-              <Button
-                type="button"
-                variant="secondary"
-                size="lg"
-                fullWidth
-                disabled={loginBusy}
-                onClick={() => {
-                  // 302 跳转 OIDC 提供方授权页(整页跳转, 保留浏览器会话上下文)
-                  window.location.assign('/api/auth/oidc/login')
-                }}
-              >
-                {t('ies.auth.sso')}
-              </Button>
-            ) : null}
             {publicSettings?.registration_enabled ? (
               <div className="ies-login__switch">
                 <Button

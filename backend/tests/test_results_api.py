@@ -1190,9 +1190,6 @@ def test_apply_scheme_guards(client: TestClient, db: Session) -> None:
     # 不存在的解 404
     resp = _apply(client, pid, owner, task_id, solution_id=7)
     assert resp.status_code == 404
-    # 修订冲突 409
-    resp = _apply(client, pid, owner, task_id, expected_revision=1)
-    assert resp.status_code == 409
 
     listed = client.get(f"/api/projects/{pid}/versions", headers=_h(client, owner)).json()
     assert len(listed["versions"]) == 1

@@ -1,13 +1,21 @@
-"""身份用例族(application/identity)。
+"""身份用例族(application/identity)。"""
 
-本包提供用户、窗口会话、登录限速、认证审计和应用设置用例，负责跨域
-审计与项目编排及事务边界；数据读写只经 identity/project/audit 域公开门面。
-
-输入规则、身份错误与身份状态归 identity 域所有(定义见
-iesplan.identity 门面与 iesplan.identity.contracts)。本包对外重导出身份
-用例、审计与项目编排能力，作为应用层稳定门面。
-"""
-
+from iesplan.application.identity.auth_cases import (
+    UserWithProjectCount,
+    deactivate_user_case,
+    delete_user_case,
+    get_public_auth_settings,
+    get_security_settings,
+    get_user_view_case,
+    list_users_case,
+    login_case,
+    preview_user_delete_case,
+    reactivate_user_case,
+    register_case,
+    reset_password_case,
+    resolve_auth_context,
+    update_security_settings,
+)
 from iesplan.application.identity.service import (
     EMAIL_RE,
     KEY_REGISTRATION_ENABLED,
@@ -32,7 +40,6 @@ from iesplan.application.identity.service import (
     list_users,
     preview_user_delete,
     reactivate_user,
-    record_auth_event,
     registration_enabled,
     reset_password,
     revoke_all_user_sessions,
@@ -41,28 +48,8 @@ from iesplan.application.identity.service import (
     seed_builtin_admin,
     set_app_setting,
     set_registration_enabled,
-    touch_session,
     user_roles,
     utcnow,
-)
-from iesplan.application.identity.auth_cases import (
-    OidcCallbackResult,
-    UserWithProjectCount,
-    begin_oidc_login,
-    deactivate_user_case,
-    delete_user_case,
-    get_public_auth_settings,
-    get_security_settings,
-    get_user_view_case,
-    list_users_case,
-    login_case,
-    oidc_callback_case,
-    preview_user_delete_case,
-    reactivate_user_case,
-    register_case,
-    reset_password_case,
-    resolve_auth_context,
-    update_security_settings,
 )
 from iesplan.application.identity.views import UserView, user_view, user_views
 from iesplan.core.security import token_hash
@@ -86,7 +73,6 @@ from iesplan.identity.contracts import (
 __all__ = [
     "EMAIL_RE",
     "KEY_REGISTRATION_ENABLED",
-    "OidcCallbackResult",
     "ROLE_ADMIN",
     "ROLE_ENGINEER",
     "USERNAME_RE",
@@ -104,7 +90,6 @@ __all__ = [
     "WeakPasswordError",
     "as_utc",
     "authenticate",
-    "begin_oidc_login",
     "change_password",
     "create_user",
     "create_window_session",
@@ -128,12 +113,10 @@ __all__ = [
     "list_users",
     "list_users_case",
     "login_case",
-    "oidc_callback_case",
     "preview_user_delete",
     "preview_user_delete_case",
     "reactivate_user",
     "reactivate_user_case",
-    "record_auth_event",
     "register_case",
     "registration_enabled",
     "reset_password",
@@ -146,7 +129,6 @@ __all__ = [
     "set_app_setting",
     "set_registration_enabled",
     "token_hash",
-    "touch_session",
     "update_security_settings",
     "user_roles",
     "user_view",

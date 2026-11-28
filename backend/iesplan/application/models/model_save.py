@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -46,7 +46,6 @@ from iesplan.devices import (
     is_valid_id,
     parse_candidate_text,
     parse_device_model_v2,
-    to_dict,
 )
 from iesplan.model import (
     MODEL_SOURCE_DIRECT,
@@ -313,10 +312,6 @@ def _resolve_template_data_bindings(
                 )
             )
             continue
-        # 读取权威数据对象: 不可读是真实存储错误(直接透传), 不伪装成成功。
-        # CSV 内容(device_id/mode/列/单位/值域)由装配绑定边界一次校验(宪法 §2.6),
-        # 此处只确认项目数据集版本与数据本体可解析, 不复制第二套校核。
-        get_object(db, data_file.object_id)
         resolved.append(
             {
                 "interface": iface,
@@ -434,10 +429,7 @@ def _allocate_suffix(db: Session, project_id: int) -> int:
 def _rebuild_with_final_id(
     document: DeviceModelDocument, final_id: str
 ) -> tuple[DeviceModelDocument | None, list[Diagnostic], str, dict[str, Any]]:
-    """用最终 ID 重建文档: 替换 device.id → 完整重新校验 → 规范文本与回执。文本只校验字头。"""
-    raw = to_dict(document)
-    raw.setdefault("device", {})
-    raw["device"]["id"] = final_id
+    """用最终 ID 重建文档: 替换 device.id → 规范文本与回执。文本只校验字头。"""
     if not is_valid_id(final_id):
         return (
             None,
@@ -457,37 +449,19 @@ def _rebuild_with_final_id(
             "",
             {},
         )
-    result = parse_device_model_v2(raw, file="<candidate>")
-    if not result.ok:
-        return None, result.diagnostics, "", {}
-    doc = result.document
-    assert doc is not None
+    doc = (
+        replace(document, device=replace(document.device, id=final_id))
+        if document.device is not None
+        else document
+    )
     text = canonical_bytes(doc).decode("utf-8")
     return doc, [], text, canonical_receipt(doc)
-
-
-def _find_idempotent_model(db: Session, project_id: int, idempotency_key: str) -> ProjectModelRecord | None:
-    return model_domain.find_project_model_by_idempotency(db, project_id, idempotency_key)
 
 
 def _receipt_bytes(receipt: Mapping[str, Any]) -> bytes:
     return json.dumps(dict(receipt), ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
         "utf-8"
     )
-
-
-def _load_stored_receipt(db: Session, model: ProjectModelRecord) -> dict[str, Any]:
-    """读取清单行关联的校验回执(读取时经存储门面校验完整性)。"""
-    raw = get_object(db, model.receipt_object_id)
-    parsed = json.loads(raw.decode("utf-8"))
-    if not isinstance(parsed, dict):
-        raise AppError(
-            "项目模型回执对象损坏",
-            code="SYS-STORE-001",
-            message_key="ies.diag.store.corrupt",
-            location={"object_type": "project_model", "object_id": str(model.id)},
-        )
-    return parsed
 
 
 def _project_model_draft_refs(db: Session, project_id: int) -> list[dict[str, object]]:
@@ -518,8 +492,6 @@ def _save_project_model(
     source: str = MODEL_SOURCE_DIRECT,
     template_id: str | None = None,
     template_inputs: Mapping[str, Any] | None = None,
-    idempotency_key: str | None = None,
-    expected_revision: int,
 ) -> dict[str, Any]:
     """正式保存项目模型(候选校验 → 编号分配 → 规范化 → 原子保存)。
 
@@ -542,23 +514,7 @@ def _save_project_model(
             "项目已归档, 不能保存模型",
             location={"object_type": "project", "object_id": project_id},
         )
-    if idempotency_key:
-        existing = _find_idempotent_model(db, project_id, idempotency_key)
-        if existing is not None:
-            # 幂等重试: 返回同一逻辑结果, 不重复副作用(不占新编号)
-            return {
-                "project_model": project_model_to_dict(existing),
-                "receipt": _load_stored_receipt(db, existing),
-                "project_revision": existing.project_revision,
-                "duplicate": True,
-            }
     current_draft = project_domain.require_current_draft(db, project)
-    if current_draft.revision != expected_revision:
-        raise ConflictError(
-            "项目草稿已被其他操作更新",
-            params={"expected_revision": expected_revision, "current_revision": current_draft.revision},
-            location={"object_type": "draft", "object_id": str(current_draft.id)},
-        )
 
     validation = validate_candidate(
         db,
@@ -628,13 +584,12 @@ def _save_project_model(
             suffix=suffix,
             base_device_id=base_device_id,
             device_id=final_id,
-            project_revision=expected_revision + 1,
+            project_revision=current_draft.revision + 1,
             model_object_id=model_handle.id,
             receipt_object_id=receipt_handle.id,
             source=source,
             template_id=template_id,
             template_revision=resolved_template_revision,
-            idempotency_key=idempotency_key,
             created_by=user.id,
         )
     except ModelConflictError as exc:
@@ -681,7 +636,6 @@ def _save_project_model(
         db,
         user,
         project_id,
-        expected_revision,
         _project_model_draft_refs(db, project_id),
     )
     model = model_domain.update_project_model(db, model.id, project_revision=new_draft.revision)
@@ -699,11 +653,9 @@ def save_project_model_in_transaction(
     project_id: int,
     *,
     model_yaml: str,
-    expected_revision: int,
     source: str = MODEL_SOURCE_DIRECT,
     template_id: str | None = None,
     template_inputs: Mapping[str, Any] | None = None,
-    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """在调用方事务内保存项目模型(不提交/不回滚; 事务边界归调用方)。
 
@@ -715,11 +667,9 @@ def save_project_model_in_transaction(
         user,
         project_id,
         model_yaml=model_yaml,
-        expected_revision=expected_revision,
         source=source,
         template_id=template_id,
         template_inputs=template_inputs,
-        idempotency_key=idempotency_key,
     )
 
 
@@ -729,11 +679,9 @@ def save_project_model(
     project_id: int,
     *,
     model_yaml: str,
-    expected_revision: int,
     source: str = MODEL_SOURCE_DIRECT,
     template_id: str | None = None,
     template_inputs: Mapping[str, Any] | None = None,
-    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """事务型保存命令；application 层统一提交或回滚。文本文件只校验字头。"""
     try:
@@ -742,11 +690,9 @@ def save_project_model(
             user,
             project_id,
             model_yaml=model_yaml,
-            expected_revision=expected_revision,
             source=source,
             template_id=template_id,
             template_inputs=template_inputs,
-            idempotency_key=idempotency_key,
         )
         db.commit()
         return result
@@ -776,8 +722,6 @@ def _delete_project_model(
     user,
     project_id: int,
     model_id: int,
-    *,
-    expected_revision: int,
 ) -> int:
     """删除项目模型(硬删除清单行 + 解绑最终 owner 引用)。
 
@@ -807,7 +751,6 @@ def _delete_project_model(
         db,
         user,
         project_id,
-        expected_revision,
         _project_model_draft_refs(db, project_id),
     )
     return new_draft.revision
@@ -818,8 +761,6 @@ def delete_project_model(
     user,
     project_id: int,
     model_id: int,
-    *,
-    expected_revision: int,
 ) -> int:
     """事务型删除命令；编号计数器不回退。"""
     try:
@@ -828,7 +769,6 @@ def delete_project_model(
             user,
             project_id,
             model_id,
-            expected_revision=expected_revision,
         )
         db.commit()
         return revision

@@ -86,7 +86,6 @@ def save_compute_planning(
             },
             "constraints": {},
         },
-        None,
         user_id,
     )
     return revision

@@ -48,7 +48,6 @@ from iesplan.project import (
 )
 from iesplan.project.contracts import (
     DraftRecord,
-    ProjectConflictError,
     ProjectRecord,
 )
 from iesplan.storage import get_object
@@ -195,7 +194,6 @@ def get_project_view(db: Session, user: UserRecord, project_id: int) -> dict:
     project = require_project(db, project_id)
     draft = require_current_draft(db, project)
     content = _load_draft_content(db, draft)
-    content.pop("applied_commands", None)  # 命令簿记不外泄
     devices = content.get("model", {}).get("devices", [])
     if isinstance(devices, list):
         from iesplan.assembly import annotate_device_refs
@@ -433,16 +431,10 @@ def _update_draft(
     user: UserRecord,
     project_id: int,
     commands: list[dict],
-    expected_revision: int,
 ) -> dict:
     """应用草稿语义命令(架构宪法 §4.4 assembly/§12、domain-model §项目聚合，唯一写入：项目草稿)。
 
-    每个命令至少包含: id(幂等命令标识)/project_id/expected_revision/session
-    (发起窗口会话)/unit(唯一写入单元)/type/payload。
-    语义:
-    - 乐观锁: 当前修订 != expected_revision 且存在未应用命令 → ConflictError;
-      全部命令已应用(整批重试) → 返回原结果且不再递增修订(幂等)。
-    - 领域内容修改与新 Draft 行(revision+1)在同一事务内完成(domain-model §项目聚合)。
+    领域内容修改与新 Draft 行(revision+1)在同一事务内完成(domain-model §项目聚合)。
     返回 {"revision": 新修订号, "results": [每命令结果]}。
     """
     ensure_access(db, user, project_id, "edit")
@@ -456,32 +448,13 @@ def _update_draft(
         raise InvalidRequestError("commands 必须是数组", code="PROJ-CMD-001")
     draft = require_current_draft(db, project)
     content = _load_draft_content(db, draft)
-    applied = content.setdefault("applied_commands", {})
-
-    # 幂等重试: 当前修订已推进且整批命令均已应用 → 返回原结果
-    if draft.revision != expected_revision:
-        if commands and all(_already_applied(applied, cmd) for cmd in commands):
-            results = [
-                _idempotent_result(cmd["id"], applied[cmd["id"]])
-                for cmd in commands
-                if isinstance(cmd, dict) and isinstance(cmd.get("id"), str) and cmd["id"] in applied
-            ]
-            return {"revision": draft.revision, "results": results}
-        raise ConflictError(
-            "草稿修订冲突: 预期修订与当前修订不一致",
-            params={"expected_revision": expected_revision, "current_revision": draft.revision},
-            location={"object_type": "draft", "object_id": draft.id},
-        )
 
     results: list[dict] = []
     changed = False
     for cmd in commands:
-        if not isinstance(cmd, dict) or not isinstance(cmd.get("id"), str) or not cmd["id"]:
-            raise InvalidRequestError("命令缺少幂等标识(id)", code="PROJ-CMD-004")
-        cid = cmd["id"]
-        if cid in applied:
-            results.append(_idempotent_result(cid, applied[cid]))
-            continue
+        if not isinstance(cmd, dict):
+            raise InvalidRequestError("命令必须是对象", code="PROJ-CMD-004")
+        cid = cmd.get("id") if isinstance(cmd.get("id"), str) and cmd.get("id") else None
         _validate_command_scope(cmd, project_id)
         if cmd.get("type") == "dataset.bind" and isinstance(cmd.get("payload"), dict):
             _validate_dataset_bind(db, project_id, cmd["payload"])
@@ -489,7 +462,6 @@ def _update_draft(
             _validate_device_type_ref(db, content, cmd["payload"], user_id=user.id)
             cmd = _with_created_source_bindings(db, content, cmd)
         result = _apply_command(content, cmd)
-        applied[cid] = {"revision": draft.revision + 1, "result": jsonable(result)}
         changed = True
         results.append(
             {
@@ -504,29 +476,11 @@ def _update_draft(
         return {"revision": draft.revision, "results": results}
 
     content_object_id = store_content_object(db, content)
-    try:
-        new_draft = project_domain.create_draft(
-            db,
-            project_id=project.id,
-            content_object_id=content_object_id,
-            updated_by=user.id,
-        )
-    except ProjectConflictError as exc:
-        raise ConflictError(
-            "草稿修订冲突(并发编辑), 请重新加载后再试",
-            params={"revision": draft.revision + 1},
-        ) from exc
-    _audit(
+    new_draft = project_domain.create_draft(
         db,
-        "project",
-        project.id,
-        "project.draft_updated",
-        user.id,
-        after={
-            "revision": new_draft.revision,
-            "previous_revision": draft.revision,
-            "command_ids": [r["command_id"] for r in results if r["status"] == "applied"],
-        },
+        project_id=project.id,
+        content_object_id=content_object_id,
+        updated_by=user.id,
     )
     return {"revision": new_draft.revision, "results": results}
 
@@ -536,30 +490,15 @@ def update_draft(
     user: UserRecord,
     project_id: int,
     commands: list[dict],
-    expected_revision: int,
 ) -> dict:
     """事务型草稿修订；application 层统一提交或回滚。"""
     try:
-        result = _update_draft(db, user, project_id, commands, expected_revision)
+        result = _update_draft(db, user, project_id, commands)
         db.commit()
         return result
     except Exception:
         db.rollback()
         raise
-
-
-def _already_applied(applied: dict, cmd: Any) -> bool:
-    return isinstance(cmd, dict) and isinstance(cmd.get("id"), str) and cmd["id"] in applied
-
-
-def _idempotent_result(cid: str, record: dict) -> dict:
-    """幂等重试结果: 返回命令首次应用时的原始结果(相同命令重试返回原结果，domain-model §项目聚合)。"""
-    return {
-        "command_id": cid,
-        "status": "idempotent",
-        "revision": record.get("revision"),
-        "result": record.get("result"),
-    }
 
 
 def _validate_command_scope(cmd: dict, project_id: int) -> None:
@@ -958,15 +897,13 @@ _COMMAND_HANDLERS.update(
 
 
 def get_current_draft_content(db: Session, project_id: int) -> dict:
-    """读取当前草稿内容文档(命令簿记不外泄)。
+    """读取当前草稿内容文档。
 
     项目不存在抛 NotFoundError; 缺少当前草稿视为数据损坏。
     """
     project = require_project(db, project_id)
     draft = require_current_draft(db, project)
-    content = _load_draft_content(db, draft)
-    content.pop("applied_commands", None)
-    return content
+    return _load_draft_content(db, draft)
 
 
 def _load_draft_content(db: Session, draft: DraftRecord) -> dict:

@@ -37,15 +37,15 @@ from iesplan.application import packages as packages_uc  # noqa: E402
 from iesplan.application.packages import transfers as transfers_uc  # noqa: E402
 from iesplan.config import settings  # noqa: E402
 from iesplan.db import Base  # noqa: E402
-from iesplan.main import create_app  # noqa: E402
-from iesplan.tasks.persistence import CalcSnapshot, Task  # noqa: E402
-from iesplan.results.persistence import EvidencePackage, ResultAssessment, ResultIndex  # noqa: E402
-from iesplan.storage import get_object, put_object, storage_stats  # noqa: E402
 
 # 建表前必须显式导入: 包域/结果域表外键指向身份域 users 表, 而身份域
 # persistence 为延迟装载, 未显式导入时 create_all 报 NoReferencedTableError
 # (与 test_config_api.py / test_integration.py 同一既有做法, 不改生产注册)。
 from iesplan.identity.persistence import User as _UserForDDL  # noqa: E402,F401
+from iesplan.main import create_app  # noqa: E402
+from iesplan.results.persistence import EvidencePackage, ResultAssessment, ResultIndex  # noqa: E402
+from iesplan.storage import get_object, put_object, storage_stats  # noqa: E402
+from iesplan.tasks.persistence import CalcSnapshot, Task  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # 测试环境
@@ -234,11 +234,8 @@ def test_import_roundtrip_via_usecases(client: TestClient, db: Session, engine: 
     imp = identity_domain.get_user(db, importer.id)
     assert imp is not None
 
-    proposal = packages_uc.propose_import(db, imp, zip_bytes, idempotency_key="w2c-imp-1")
+    proposal = packages_uc.propose_import(db, imp, zip_bytes)
     assert proposal.status == "proposed"
-    # 幂等: 同键返回同一提案
-    again = packages_uc.propose_import(db, imp, zip_bytes, idempotency_key="w2c-imp-1")
-    assert again.id == proposal.id
 
     new_project = packages_uc.confirm_import(db, imp, proposal.id)
     assert new_project.owner_id == imp.id
@@ -268,7 +265,7 @@ def test_import_proposal_writes_source_object_once(
     imp = identity_domain.get_user(db, importer.id)
     assert imp is not None
     before = storage_stats(db)["objects"]["count"]
-    proposal = packages_uc.propose_import(db, imp, zip_bytes, idempotency_key="w2c-imp-once")
+    proposal = packages_uc.propose_import(db, imp, zip_bytes)
     after = storage_stats(db)["objects"]["count"]
     staged_n = len((proposal.review_summary.get("staging") or {}).get("objects", []))
     assert after - before == staged_n + 1
@@ -450,7 +447,7 @@ def test_export_excel_preserves_named_costs_and_amount_values(
          "0", "0", "0", "0", "CNY"),
     ]
     assert list(wb["命名金额"].iter_rows(min_row=3, values_only=True)) == [
-        ("signed", "scalar", 0, "'-4.5000000000000000000001", "CNY"),
+        ("signed", "scalar", 0, "-4.5000000000000000000001", "CNY"),
         ("annual_rate", "financial_year", 2, "31", "CNY/a"),
         ("annual_rate", "financial_year", 3, "0", "CNY/a"),
         ("monthly", "tax_month", 13, "8.1250", "CNY"),

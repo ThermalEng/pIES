@@ -37,6 +37,7 @@ from iesplan.api import tasks as tasks_api  # noqa: E402
 from iesplan.api.config import config_router  # noqa: E402
 from iesplan.api.deps import get_request_db  # noqa: E402
 from iesplan.application import tasks as tasks_uc  # noqa: E402
+from iesplan.application import worker as worker_app  # noqa: E402
 from iesplan.assembly import (  # noqa: E402
     CANON_ALGORITHM_ID,
     CANON_ALGORITHM_VERSION,
@@ -59,7 +60,6 @@ from iesplan.db import Base  # noqa: E402
 from iesplan.identity.persistence import User  # noqa: E402,F401
 from iesplan.main import create_app  # noqa: E402
 from iesplan.tasks import queue  # noqa: E402
-from iesplan.application import worker as worker_app  # noqa: E402
 from iesplan.tasks.persistence import CalcSnapshot, Task, TaskProgress  # noqa: E402
 
 # ---------------------------------------------------------------------------
@@ -869,7 +869,7 @@ def test_submit_construction_capabilities_from_selected_descriptor(client, db, m
         "construction_units": {} if missing == "unused" else {
             "build": {"device_ref": device_ref, "mode": "optional", "scales": {"cap": {}}},
         },
-    }, 1, owner.id)
+    }, owner.id)
     binding = {"type": "costed", "finance_type": "storage", "drivers": {},
                "cost_occurrence": {"upfront_capex.fixed": (
                    {"kind": "always"} if missing == "unused"

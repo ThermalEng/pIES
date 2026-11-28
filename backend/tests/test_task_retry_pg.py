@@ -19,7 +19,6 @@ import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
-from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 PG_URL = os.environ.get("IESPLAN_TEST_PG_URL")
@@ -56,7 +55,6 @@ from iesplan.api import projects as projects_api  # noqa: E402
 from iesplan.api import tasks as tasks_api  # noqa: E402
 from iesplan.api.config import config_router  # noqa: E402
 from iesplan.api.deps import get_request_db  # noqa: E402
-from iesplan.bootstrap import collect_trigger_statements  # noqa: E402
 from iesplan.config import settings  # noqa: E402
 from iesplan.db import Base  # noqa: E402
 from iesplan.main import create_app  # noqa: E402
@@ -64,18 +62,9 @@ from iesplan.tasks import queue  # noqa: E402
 from iesplan.tasks.persistence import CalcSnapshot  # noqa: E402
 
 
-def _deploy_production_triggers(eng: Engine) -> None:
-    """经本测试专属 schema 的 search_path 部署真实生产触发器(不可变与终态)。"""
-    stmts = [s for s in collect_trigger_statements() if s and s.strip()]
-    assert stmts, "生产触发器定义为空，拒绝在无触发器库上伪装验证"
-    with eng.begin() as conn:
-        for stmt in stmts:
-            conn.execute(sa.text(stmt))
-
-
 @pytest.fixture()
 def pg_client(tmp_path: Path) -> Iterator[tuple[TestClient, Session]]:
-    """每测隔离 PG 客户端：创建唯一专属 schema 并经其 search_path 建表/装触发器。
+    """每测隔离 PG 客户端：创建唯一专属 schema 并经其 search_path 建表。
 
     结束只删该专属 schema，从不碰 public 或其他既有 schema；依赖覆盖到同一
     会话，对象存储指临时目录。
@@ -87,7 +76,6 @@ def pg_client(tmp_path: Path) -> Iterator[tuple[TestClient, Session]]:
         conn.execute(sa.text(f"CREATE SCHEMA {schema}"))
     try:
         Base.metadata.create_all(eng)
-        _deploy_production_triggers(eng)
         factory = sessionmaker(bind=eng, autoflush=False, expire_on_commit=False)
         db = factory()
         settings.data_dir = tmp_path
@@ -202,18 +190,3 @@ def test_retry_terminal_states_pg(
     assert body["task"]["idempotency_key"] == idem_key
     claim = T._claim(db, task_id, "pg-exec-2")
     assert claim.attempt_no == first_claim_no
-
-
-def test_completed_reopen_blocked_by_trigger_pg(pg_client: tuple[TestClient, Session]) -> None:
-    """触发器仍阻断已完成任务的直接迁出：无异常即测试失败，不静默通过。"""
-    client, db = pg_client
-    owner = make_user(db, "pg_rt_guard")
-    pid, task_id, _, _ = _submit(client, db, owner, "pg-rt-guard")
-    T._run_task(db, task_id)
-    assert tasks_domain.get_task(db, task_id).status == "completed"
-
-    with pytest.raises(sa.exc.DBAPIError, match="终态任务不可迁移状态"):
-        tasks_domain.set_task_status(db, task_id, "running")
-        db.commit()
-    db.rollback()
-    assert tasks_domain.get_task(db, task_id).status == "completed"

@@ -93,17 +93,10 @@ class TemplateValidateRequest(BaseModel):
 
 
 class TemplateDraftUpdateRequest(BaseModel):
-    """保存模板草稿(完整替换; expected_revision 乐观锁)。"""
+    """保存模板草稿(完整替换)。"""
 
     model_yaml: str = Field(min_length=1, max_length=2_000_000, description="模板 YAML 文本(含顶层 inputs)")
     description: str | None = Field(default=None, max_length=500, description="简短说明")
-    expected_revision: int = Field(ge=0, description="预期草稿修订(乐观锁)")
-
-
-class TemplatePublishRequest(BaseModel):
-    """发布模板草稿为不可变 revision。"""
-
-    expected_revision: int = Field(ge=0, description="预期草稿修订(乐观锁)")
 
 
 # ---------------------------------------------------------------------------
@@ -172,7 +165,6 @@ def save_template_draft_endpoint(
     result = save_template_draft(
         db, user, template_id,
         model_yaml=payload.model_yaml,
-        expected_revision=payload.expected_revision,
         description=payload.description,
     )
     return {"template": result}
@@ -217,15 +209,11 @@ def validate_template_endpoint(
 @router.post("/{template_id}/publish", status_code=201, summary="发布不可变 revision")
 def publish_template_endpoint(
     template_id: str,
-    payload: TemplatePublishRequest,
     db: DbSession,
     user: CurrentUser,
 ) -> dict[str, Any]:
-    """发布草稿为不可变 revision(相同内容幂等; 幂等键重放返回同一结果)。"""
-    result = publish_template(
-        db, user, template_id,
-        expected_revision=payload.expected_revision,
-    )
+    """发布草稿为不可变 revision(相同内容幂等)。"""
+    result = publish_template(db, user, template_id)
     return result
 
 

@@ -2,8 +2,7 @@
  * 计算配置 feature 请求(传输层实现)。
  *
  * 成功正文按 contracts 具名键直接消费后交 mappers 映射; 畸形体自然抛错
- * 可见。保存请求体 {calculation_config, expected_revision} 与后端
- * CalculationConfigSaveRequest 同形(首次保存 expected_revision 为 null)。
+ * 可见。
  * 统一部署公开初值是计算配置空白新建的初值来源, 同属本家族。
  */
 
@@ -23,11 +22,11 @@ export async function getCalcConfig(projectId: number): Promise<CalcConfig> {
   return configFromServer(body, projectId)
 }
 
-/** 保存计算配置(全文替换, 自有链乐观锁; 成功返回新 revision)。 */
+/** 保存计算配置(全文替换; 成功返回新 revision)。 */
 export async function saveCalcConfig(projectId: number, input: CalcConfigInput): Promise<CalcConfig> {
   const body = await request<ConfigEnvelopeDto>(`/projects/${projectId}/config`, {
     method: 'PUT',
-    body: { calculation_config: input.calculation_config, expected_revision: input.expected_revision },
+    body: { calculation_config: input.calculation_config },
   })
   return configFromServer(body, projectId)
 }
@@ -48,10 +47,9 @@ export async function getPlanningConfig(projectId: number): Promise<PlanningConf
 export async function savePlanningConfig(
   projectId: number,
   planningConfig: PlanningConfigBody,
-  expectedRevision: number | null,
 ): Promise<PlanningConfigEnvelopeDto> {
   return request<PlanningConfigEnvelopeDto>('/projects/' + projectId + '/planning-config', {
     method: 'PUT',
-    body: { planning_config: planningConfig, expected_revision: expectedRevision },
+    body: { planning_config: planningConfig },
   })
 }

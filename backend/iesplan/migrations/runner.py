@@ -39,8 +39,6 @@ def applied_versions(conn: Connection) -> set[str]:
 
 
 def _apply_on_connection(conn: Connection) -> list[str]:
-    if conn.dialect.name == "postgresql":
-        conn.execute(text("SELECT pg_advisory_xact_lock(174962, 2)"))
     done = applied_versions(conn)
     applied_now: list[str] = []
     for version, fn in MIGRATIONS:

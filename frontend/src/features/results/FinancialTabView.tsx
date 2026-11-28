@@ -13,7 +13,6 @@ import type {
   TaskOutcome,
 } from '../../types'
 import {
-  asObjectArray,
   buildAnnualOperationChartData,
   buildCashflowChartData,
   buildComparisonChartData,
@@ -83,18 +82,10 @@ export function FinancialTabView({
     difference: t('ies.result.comparison_diff'),
   }
 
-  const paymentsApplied = asObjectArray<FinancialEvaluationBlock['payments_applied'][number]>(
-    fin?.payments_applied,
-  )
-  const netCashflows = asObjectArray<FinancialEvaluationBlock['net_cashflows'][number]>(
-    fin?.net_cashflows,
-  )
-  const annualOperation = asObjectArray<FinancialEvaluationBlock['annual_operation'][number]>(
-    fin?.annual_operation,
-  )
-  const evalRows = asObjectArray<FinancialEvaluationBlock['evaluation']['rows'][number]>(
-    fin?.evaluation?.rows,
-  )
+  const paymentsApplied = fin?.payments_applied ?? []
+  const netCashflows = fin?.net_cashflows ?? []
+  const annualOperation = fin?.annual_operation ?? []
+  const evalRows = fin?.evaluation?.rows ?? []
 
   const cfRowCount = fin
     ? Math.max(evalRows.length, Array.isArray(fin.annual_net_flows) ? fin.annual_net_flows.length : 0)

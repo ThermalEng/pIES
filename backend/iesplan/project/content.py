@@ -41,7 +41,6 @@ def initial_content(language: str = "zh-CN") -> dict:
             "tolerances": {},
             "random_seed": None,
         },
-        "applied_commands": {},
     }
 
 

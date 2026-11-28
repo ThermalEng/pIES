@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 # 单文件运行安全网: 固定 SQLite/内存队列(全量运行时由 conftest 先行覆盖)。
 os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
@@ -470,7 +471,6 @@ def test_snapshot_freezes_project_model_math(
             },
             "constraints": {},
         },
-        None,
         owner.id,
     )
     revision = _declare_calc(client, owner, pid, revision)
@@ -478,7 +478,7 @@ def test_snapshot_freezes_project_model_math(
         client, owner, pid, revision, {"load2": {"type": "none"}, "gas1": {"type": "none"}}
     )
     saved = save_calculation_config_case(
-        db, owner, pid, dict(CONFIG_BODY), None, **_registries(client),
+        db, owner, pid, dict(CONFIG_BODY), **_registries(client),
     )
 
     task, flags = tasks_uc.submit_task(
@@ -525,10 +525,8 @@ def test_snapshot_freezes_project_model_math(
 
     # 历史任务不读当前草稿: 删除项目模型后, 既有快照冻结内容原样保留。
     frozen_before = snapshot.device_models
-    resp = client.request(
-        "DELETE",
+    resp = client.delete(
         f"/api/projects/{pid}/models/{model_id_of(client, owner, pid)}",
-        json={"expected_revision": _revision(client, owner, pid)},
         headers=_h(client, owner),
     )
     assert resp.status_code == 200, resp.text
@@ -644,10 +642,8 @@ def test_save_or_delete_after_restore_rebuilds_refs_from_full_model_list(
     assert _selector_ids(client, owner, pid) & {SINK_TYPE_FINAL, AUX_TYPE_FINAL} == set()
 
     # 删除其一: 引用按删除后的清单重建 → 另一个资产回到选择器与命令边界。
-    resp = client.request(
-        "DELETE",
+    resp = client.delete(
         f"/api/projects/{pid}/models/{second['id']}",
-        json={"expected_revision": _revision(client, owner, pid)},
         headers=_h(client, owner),
     )
     assert resp.status_code == 200, resp.text

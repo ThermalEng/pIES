@@ -495,14 +495,14 @@ def test_planning_revision_persists_amount_references_and_rejects_bad_units(cont
             )
             revisions.register_finance_profile(session, profile_payload, owner.id)
             revisions.set_project_finance_profile(session, project.id, "amount-save", owner.id)
-            _, revision = revisions.save_planning_config(session, project.id, doc["planning"], None, owner.id)
+            _, revision = revisions.save_planning_config(session, project.id, doc["planning"], owner.id)
             restored, read_revision, _ = revisions.get_planning_config(session, project.id)
             assert read_revision == revision
             assert restored.constraints["spend_limit"].to_dict() == _constraint()
             bad = deepcopy(doc["planning"])
             bad["constraints"]["spend_limit"]["expression"] = "spend <= 1 kWh"
             with pytest.raises(revisions.InvalidRequestError) as error:
-                revisions.save_planning_config(session, project.id, bad, revision, owner.id)
+                revisions.save_planning_config(session, project.id, bad, owner.id)
             assert error.value.code == "PROJ-PLAN-003"
             assert error.value.params["diagnostics"][0]["field"].endswith("spend_limit.expression")
             restored, current, _ = revisions.get_planning_config(session, project.id)

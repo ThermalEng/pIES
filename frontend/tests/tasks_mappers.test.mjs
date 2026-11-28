@@ -41,7 +41,6 @@ const tk = require('/tmp/b1-tasks.cjs')
   check('F3 frozen object restores to document without loss', JSON.stringify(JSON.parse(tk.formFromWorking({
     ...tk.workingOfForm(form), comparison,
   }).comparison)) === JSON.stringify(comparison))
-  check('F3 comparison affects logical submission identity', tk.logicalSigOf(form, 1) !== tk.logicalSigOf({ ...form, comparison: '' }, 1))
   check('F3 malformed document stays in editable working input', tk.workingOfForm({ ...form, comparison: '{bad' }).comparison === '{bad')
   check('F3 malformed document has field error', tk.evaluationFieldErrors({ ...form, comparison: '{bad' }).comparison === 'ies.task.comparison_invalid')
 }
@@ -281,13 +280,9 @@ const PAYMENTS = JSON.stringify([{ t: 0, ratio: '0.6' }, { t: 1, ratio: '0.4' }]
   const ui = tk.buildInput(u, 4, 2, 'nonce1')
   check('不确定性 params', ui.params !== undefined && ui.params.mode === 'fixed_reliability' && ui.params.seed === 42)
 }
-// 14. 签名稳定('+1' 与 '1' 同签名; 非法表单仍有界)
+// 14. 参数序列化与提交 nonce
 {
-  const a = { ...tk.DEFAULT_FORM, constructionPeriod: '+1', operationYears: '1', discountRate: '0.08', constructionPayments: PAYMENTS, maintenanceExpenses: '[]' }
-  const b = { ...a, constructionPeriod: '1' }
-  check('同数值同签名', tk.logicalSigOf(a, 2) === tk.logicalSigOf(b, 2))
-  check('签名字符集', /^[A-Za-z0-9._:-]+$/.test(tk.logicalSigOf(a, 2)))
-  check('stableHash 确定', tk.stableHash('x') === tk.stableHash('x') && tk.serializeParams({ b: 1, a: 2 }) === '{"a":2,"b":1}')
+  check('serializeParams 键排序', tk.serializeParams({ b: 1, a: 2 }) === '{"a":2,"b":1}')
   check('nonce 形态', /^[a-z0-9]+$/.test(tk.newSubmitNonce()))
 }
 // 15. 冻结摘要

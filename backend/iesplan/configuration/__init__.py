@@ -41,11 +41,6 @@ register_profile = persistence.register_profile
 IMMUTABLE_TABLES = persistence.IMMUTABLE_TABLES
 
 
-def install_triggers() -> tuple[str, ...]:
-    """公开生命周期钩子: 返回本域触发器部署语句(按执行序, 供组合根编排收集)。"""
-    return persistence.install_triggers()
-
-
 __all__ = [
     "CalcConfigRecord",
     "ConfigurationConflictError",
@@ -74,5 +69,4 @@ __all__ = [
     "next_planning_revision",
     "register_profile",
     "IMMUTABLE_TABLES",
-    "install_triggers",
 ]

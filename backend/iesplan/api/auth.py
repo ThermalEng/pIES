@@ -22,7 +22,6 @@ from datetime import datetime
 from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, Request, Response
-from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -46,18 +45,11 @@ class PublicSettings(BaseModel):
     """登录页可见的公开设置(不泄露任何内部细节)。"""
 
     registration_enabled: bool
-    sso_enabled: bool
-    sso_provider_name: str = ""
 
 
 def public_settings(db: Session) -> PublicSettings:
-    """公开设置: 注册开关(数据库权威值) + 外部认证入口(经 application 门面)。"""
-    registration_enabled, sso_enabled, sso_provider_name = identity.get_public_auth_settings(db)
-    return PublicSettings(
-        registration_enabled=registration_enabled,
-        sso_enabled=sso_enabled,
-        sso_provider_name=sso_provider_name,
-    )
+    """公开设置: 注册开关(数据库权威值)。"""
+    return PublicSettings(registration_enabled=identity.get_public_auth_settings(db))
 
 
 # ---------------------------------------------------------------------------
@@ -476,45 +468,5 @@ def read_settings(db: DbSession, admin: CurrentAdmin) -> dict:
 
 @router.get("/public-settings", response_model=PublicSettings, summary="公开设置(登录页)")
 def get_public_settings(db: DbSession) -> PublicSettings:
-    """登录页公开设置: 自助注册开关与外部认证(SSO)入口状态。
-
-    无需认证(登录页渲染前置条件); 仅暴露登录页需要的布尔与显示名,
-    不泄露任何内部配置细节。
-    """
+    """登录页公开设置: 自助注册开关。"""
     return public_settings(db)
-
-
-@router.get("/oidc/login", summary="外部认证(SSO)登录入口")
-def oidc_login(request: Request, db: DbSession) -> RedirectResponse:
-    """跳转 OIDC 提供方授权页(PKCE + state 防 CSRF)。
-
-    state 为签名令牌(含 nonce 与 PKCE verifier, 360s 窗口), 回调时校验;
-    授权 URL 构造经 application.identity 用例(未启用抛 404)。
-    """
-    # 回调完成前由签名 state 携带 nonce/verifier(无状态, 多 Worker 可用)
-    return RedirectResponse(identity.begin_oidc_login())
-
-
-@router.get("/oidc/callback", summary="OIDC 回调(令牌交换)")
-def oidc_callback(
-    request: Request,
-    response: Response,
-    db: DbSession,
-    code: str = "",
-    state: str = "",
-) -> RedirectResponse:
-    """OIDC 提供方回调: 校验 state → 交换令牌 → 账号绑定 → 签发窗口会话。
-
-    成功: 建立浏览器会话并 302 回首页(带 ies_session Cookie);
-    失败: 302 回登录页并携带 error 提示(不泄露提供方细节)。
-    本端点一次转交 ``oidc_callback_case`` 完整用例(含启用判断、失败记录
-    与事务提交), 只做 Cookie 写入与重定向映射。
-    """
-    ip = _client_ip(request)
-    ua = request.headers.get("user-agent")
-    result = identity.oidc_callback_case(db, code=code, state=state, ip=ip, user_agent=ua)
-    if not result.ok:
-        return RedirectResponse("/login?error=oidc_failed", status_code=302)
-    assert result.token is not None
-    _set_session_cookie(response, request, result.token)
-    return RedirectResponse("/", status_code=302)

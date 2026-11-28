@@ -309,12 +309,12 @@ def test_error_envelope_shape_all_error_paths(
     client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """全库代表性错误路径均输出标准 8 字段信封, 字段集精确。"""
-    owner = make_user(db, "proto_owner")
-    viewer = make_user(db, "proto_viewer")
-    admin = make_user(db, "proto_admin", role="admin")
+    make_user(db, "proto_owner")
+    make_user(db, "proto_viewer")
+    make_user(db, "proto_admin", role="admin")
     owner_tok = _login(client, "proto_owner")
     viewer_tok = _login(client, "proto_viewer")
-    admin_tok = _login(client, "proto_admin")
+    _login(client, "proto_admin")
 
     # --- 1) config PUT 422(CONFIG-VAL-001): 非 12 字段契约触发输入校验失败 ---
     pid = _create_project(client, owner_tok, "协议项目")
@@ -406,7 +406,7 @@ def test_success_wrappers_projects_domain(client: TestClient, db: Session) -> No
     实际为 {"project", "draft", "versions", "my_role"}(项目视图含草稿摘要与
     版本列表, services/project.get_project_view)。以实际为准锁定。
     """
-    user = make_user(db, "wrap_proj")
+    make_user(db, "wrap_proj")
     tok = _login(client, "wrap_proj")
     resp = client.post(
         "/api/projects",
@@ -459,7 +459,7 @@ def test_success_wrappers_config_validation_model_domain(client: TestClient, db:
     (validate/default)与算法注册表已退役。
     2.0 建模面: 模型读经项目视图(含草稿内容), 校验读经校验报告。
     """
-    user = make_user(db, "wrap_cfg")
+    make_user(db, "wrap_cfg")
     tok = _login(client, "wrap_cfg")
     pid = _create_project(client, tok, "配置包装项目")
     _add_device(client, tok, pid)
@@ -490,8 +490,8 @@ def test_success_wrappers_datasets_auth_admin_exports_domain(client: TestClient,
       (AuthResponse 模型), 非任务书假设的 {"ok", ...}; 登出为 {"ok"}。
     - /api/admin/storage 直接返回存储容量、对象和引用的状态视图。
     """
-    user = make_user(db, "wrap_ds")
-    admin = make_user(db, "wrap_adm", role="admin")
+    make_user(db, "wrap_ds")
+    make_user(db, "wrap_adm", role="admin")
     tok = _login(client, "wrap_ds")
     adm_tok = _login(client, "wrap_adm")
     pid = _create_project(client, tok, "数据集包装项目")
@@ -695,7 +695,7 @@ def test_pydantic_request_validation_422_uses_envelope(
     定位(loc/msg/type), 当前端点进 params.location(经 envelope
     location 字段, 与 Diagnostic 字段同构)。
     """
-    user = make_user(db, "wrap_pyd")
+    make_user(db, "wrap_pyd")
     tok = _login(client, "wrap_pyd")
     pid = _create_project(client, tok, "pydantic 422 项目")
 

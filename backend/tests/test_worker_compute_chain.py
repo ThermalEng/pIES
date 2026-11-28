@@ -149,7 +149,7 @@ def _prepare_with_planning(
     pid = _create_project(client, user, "链测试项目")
     _declare_finance(db, user, pid)
     device_ref, revision = declare_compute_device(client, pid, _h(client, user))
-    config_cases.save_planning_config(db, pid, planning_body, None, user.id)
+    config_cases.save_planning_config(db, pid, planning_body, user.id)
     revision = _set_explicit_calc(client, pid, user, revision)
     bindings = {device_ref: {"type": "none"}}
     if external_supply:
@@ -229,14 +229,14 @@ def _prepare_tax_loop(client: TestClient, db: Session, user) -> int:
     pid = _create_project(client, user, "链税务测试项目")
     _declare_finance(db, user, pid)
     device_ref, revision = declare_compute_device(client, pid, _h(client, user))
-    config_cases.save_planning_config(db, pid, dict(TAX_PLANNING_BODY), None, user.id)
+    config_cases.save_planning_config(db, pid, dict(TAX_PLANNING_BODY), user.id)
     revision = _set_explicit_calc(client, pid, user, revision)
     revision = _declare_assembly_sections(client, pid, user, revision, {device_ref: {"type": "none"}})
     _bind_and_freeze(client, pid, user, None, revision=revision)
     tax_payload = _tax_profile_payload()
     config_cases.register_finance_profile(db, dict(tax_payload), user.id)
     config_cases.set_project_finance_profile(db, pid, "cn-tax-demo", user.id)
-    config_cases.save_planning_config(db, pid, dict(TAX_PLANNING_BODY), None, user.id)
+    config_cases.save_planning_config(db, pid, dict(TAX_PLANNING_BODY), user.id)
     return pid
 
 
@@ -1095,7 +1095,7 @@ def test_step_relation_real_task_freezes_ports_and_survives_later_draft(
     _, current_rev, _ = configuration_cases.get_planning_config(db, pid)
     changed = deepcopy(original)
     changed["constraints"]["pin_battery_port"]["enabled"] = False
-    configuration_cases.save_planning_config(db, pid, changed, current_rev, user.id)
+    configuration_cases.save_planning_config(db, pid, changed, user.id)
     frozen_after = worker_app.get_snapshot_record(db, task.calc_snapshot_id)
     assert frozen_after.canonical_assembly_text == frozen_before
     assert get_object(db, evidence.object_id) == sealed_bytes

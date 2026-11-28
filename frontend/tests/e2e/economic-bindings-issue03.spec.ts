@@ -6,7 +6,7 @@ import { createSession, attachTab, uniqueName, strongPassword } from './fixtures
 import { createEngineer, loginToken, requestJson } from './setup/api'
 import { financeProfile } from './financial-scaffold'
 
-test('cost and tariff GUI: no inferred cost, atomic draft save, reload, 409 preserves edits', async ({ browser }) => {
+test('cost and tariff GUI: no inferred cost, atomic draft save, reload, last-write-wins', async ({ browser }) => {
   const username = uniqueName('issue03')
   const password = strongPassword('Init')
   const projectName = uniqueName('Issue03 bindings')
@@ -129,14 +129,11 @@ test('cost and tariff GUI: no inferred cost, atomic draft save, reload, 409 pres
 
   await page.locator('input[id^="tariff-id-"]').fill('edited_meter')
   await page.getByRole('button', { name: /保存成本、能源与需量绑定|Save cost, energy & demand bindings/i }).click()
-  await expect(page.getByText(/草稿修订冲突|draft revision|修改|conflict/i).first()).toBeVisible()
+  await expect(page.getByText(/绑定已保存|Bindings saved/)).toBeVisible()
+  await page.reload()
+  await expect(page.locator('input[id^="tariff-id-"]')).toHaveCount(1)
   await expect(page.locator('input[id^="tariff-id-"]')).toHaveValue('edited_meter')
-  await page.getByRole('button', { name: /重载最新草稿|Reload latest draft/i }).click()
-  await expect(page.locator('input[id^="tariff-id-"]')).toHaveCount(2)
-  await expect.poll(() => page.locator('input[id^="tariff-id-"]').evaluateAll(
-    inputs => inputs.map(input => (input as HTMLInputElement).value).sort(),
-  )).toEqual(['backup_meter', 'import_meter'])
-  assertMainErrors([{ method: 'PUT', path: draftPath, status: 409, times: 1 }])
+  assertMainErrors()
   assertSecondErrors()
   await context.close()
 })

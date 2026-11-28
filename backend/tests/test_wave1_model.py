@@ -201,9 +201,7 @@ def test_template_lifecycle_reads_writes_via_model_repository(db_session: Sessio
     assert stored.draft_yaml_object_id is not None
     assert created["id"] == str(stored.id)
 
-    published = publish_template(
-        db_session, user, template_id, expected_revision=1
-    )
+    published = publish_template(db_session, user, template_id)
     assert published["duplicate"] is False
     rev = model_domain.get_current_published_revision(db_session, stored.id)
     assert rev is not None
@@ -243,7 +241,6 @@ def test_project_model_save_reads_writes_via_model_repository(db_session: Sessio
         user,
         project.id,
         model_yaml=DIRECT_YAML,
-        expected_revision=draft.revision,
     )
     assert result["duplicate"] is False
     assert result["project_model"]["device_id"] == "acme.device.electric_load_1"
