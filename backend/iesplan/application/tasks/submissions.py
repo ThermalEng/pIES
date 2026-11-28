@@ -1516,13 +1516,13 @@ def _check_submit_coverage(
     evaluation: Mapping[str, Any],
     effective: EffectiveFinanceConfig,
 ) -> None:
-    """The unique upload-object/metadata and horizon validation at submit.
+    """The unique horizon & source-metadata validation at submit.
 
     Only actually tariff-bound prices are consulted. Whole-term time_series
     requires the exact horizon; monthly_daily each source requires exactly one
-    complete day. Frozen declaration metadata must match real CSV bytes and the
-    project resolution. Reused object IDs are parsed once; declared metadata
-    is compared separately for each referring month.
+    complete day. Authoritative DB ingest metadata (`dataset_versions` /
+    `dataset_files`) is checked for each referenced object ID without re-reading
+    CSV bytes (falling back to object parse only for unregistered test objects).
     """
     from iesplan.finance import DAY_POINTS, parse_price_series_file
     from iesplan.storage.contracts import ObjectCorruptError
@@ -1549,7 +1549,7 @@ def _check_submit_coverage(
     expected_horizon = horizon_point_count(
         resolution, baseline["start_year"], evaluation["operation_years"],
     )
-    parsed_objects: dict[str, Any] = {}
+    source_meta_by_oid: dict[str, tuple[int, str, str]] = {}
     for binding_id in sorted(bindings):
         price_id = bindings[binding_id]["price"]
         price = price_catalog.get(price_id)
@@ -1567,10 +1567,10 @@ def _check_submit_coverage(
             continue
         for month, oid, declared, expected_points in refs_meta:
             field = f"tariff_bindings.{binding_id}.price"
-            if oid not in parsed_objects:
+            if oid not in source_meta_by_oid:
                 try:
-                    raw = get_object(db, oid)
-                except (NotFoundError, ObjectCorruptError):
+                    obj = object_info(db, oid)
+                except NotFoundError:
                     raise InvalidRequestError(
                         "价格来源对象不存在或不可读取",
                         code="TASK-REQ-017",
@@ -1579,36 +1579,73 @@ def _check_submit_coverage(
                         location={"object_type": "tariff_binding",
                                   "object_id": str(binding_id), "field": field},
                     ) from None
-                parsed, diagnostics = parse_price_series_file(raw)
-                if parsed is None or any(d.blocking for d in diagnostics):
-                    raise InvalidRequestError(
-                        "价格来源对象内容不可解析",
-                        code="TASK-REQ-017",
-                        params={"binding_id": binding_id, "price": price_id,
-                                "month": month, "reason": "object_unparsable"},
-                        location={"object_type": "tariff_binding",
-                                  "object_id": str(binding_id), "field": field},
+                ver = dataset_domain.get_version_by_object_id(db, obj["id"])
+                if ver is not None:
+                    qr = ver.quality_report if isinstance(ver.quality_report, Mapping) else {}
+                    if qr.get("schema") != "ies.price-series" or qr.get("row_count") is None:
+                        raise InvalidRequestError(
+                            "价格来源对象内容不可解析",
+                            code="TASK-REQ-017",
+                            params={"binding_id": binding_id, "price": price_id,
+                                    "month": month, "reason": "object_unparsable"},
+                            location={"object_type": "tariff_binding",
+                                      "object_id": str(binding_id), "field": field},
+                        )
+                    source_meta_by_oid[oid] = (
+                        int(qr["row_count"]),
+                        str(qr.get("resolution") or ver.resolution or ""),
+                        str(qr.get("unit") or (ver.units or {}).get("price") or ""),
                     )
-                parsed_objects[oid] = parsed
-            parsed = parsed_objects[oid]
+                else:
+                    try:
+                        raw = get_object(db, oid)
+                    except (NotFoundError, ObjectCorruptError):
+                        raise InvalidRequestError(
+                            "价格来源对象不存在或不可读取",
+                            code="TASK-REQ-017",
+                            params={"binding_id": binding_id, "price": price_id,
+                                    "month": month, "reason": "object_unavailable"},
+                            location={"object_type": "tariff_binding",
+                                      "object_id": str(binding_id), "field": field},
+                        ) from None
+                    parsed, diagnostics = parse_price_series_file(raw)
+                    if parsed is None or any(d.blocking for d in diagnostics):
+                        raise InvalidRequestError(
+                            "价格来源对象内容不可解析",
+                            code="TASK-REQ-017",
+                            params={"binding_id": binding_id, "price": price_id,
+                                    "month": month, "reason": "object_unparsable"},
+                            location={"object_type": "tariff_binding",
+                                      "object_id": str(binding_id), "field": field},
+                        )
+                    source_meta_by_oid[oid] = (
+                        len(parsed.values),
+                        parsed.meta.resolution,
+                        parsed.meta.unit,
+                    )
+            actual_count, actual_resolution, actual_unit = source_meta_by_oid[oid]
             if (
-                len(parsed.values) != expected_points
+                actual_count != expected_points
                 or declared.point_count != expected_points
                 or declared.resolution != resolution
-                or parsed.meta.resolution != declared.resolution
-                or parsed.meta.unit != declared.unit
+                or actual_resolution != declared.resolution
+                or actual_unit != declared.unit
             ):
                 raise InvalidRequestError(
                     "价格来源长度／分辨率／单位与冻结声明或运营时轴不相容",
                     code="TASK-REQ-017",
                     params={
-                        "binding_id": binding_id, "price": price_id, "month": month,
-                        "series_point_count": len(parsed.values),
+                        "binding_id": binding_id,
+                        "price": price_id,
+                        "month": month,
+                        "actual_point_count": actual_count,
                         "declared_point_count": declared.point_count,
                         "expected_point_count": expected_points,
-                        "source_resolution": parsed.meta.resolution,
+                        "source_resolution": actual_resolution,
+                        "declared_resolution": declared.resolution,
                         "project_resolution": resolution,
-                        "source_unit": parsed.meta.unit, "declared_unit": declared.unit,
+                        "source_unit": actual_unit,
+                        "declared_unit": declared.unit,
                     },
                     location={"object_type": "tariff_binding",
                               "object_id": str(binding_id), "field": field},
@@ -1780,18 +1817,25 @@ def _assembly_gate(
 def _dataset_contents_for(
     db: Session, content: dict,
 ) -> dict[str, dict]:
-    """项目绑定数据集版本 → 装配显式注入({合成路径: 对象字节})。
+    """项目绑定数据集版本 → 装配显式注入({合成路径: 元数据或字节})。
 
-    只通过 dataset 域与 storage 公开门面读取。绑定由 dataset.bind
-    输入边界写入类型化整数 id(不存在/跨项目当场拒绝)，此处直接信任：
-    每个版本选择 ``file_kind=data`` 的权威数据本体；缺数据本体或
-    对象不可读是门面的真实错误(直接透传)，一律不跳过、不伪装成
-    装配引用缺失。
+    只通过 dataset 域与 storage 公开门面读取。已入库 ``ies.device-data``
+    版本直接消费数据库质量报告与单位元数据，不回读与重解析 CSV 字节。
     """
     from iesplan.assembly import dataset_export_path
 
+    bindings = content.get("dataset_bindings", []) or []
+    version_ids = [
+        b["dataset_version_id"]
+        for b in bindings
+        if isinstance(b, Mapping) and isinstance(b.get("dataset_version_id"), int)
+    ]
+    versions_by_id = {
+        v.id: v for v in dataset_domain.list_versions_by_ids(db, version_ids)
+    }
+
     contents: dict[str, dict] = {}
-    for binding in content.get("dataset_bindings", []) or []:
+    for binding in bindings:
         vid = binding["dataset_version_id"]
         data_file = next(
             (f for f in dataset_domain.list_files(db, vid) if f.file_kind == "data"),
@@ -1802,7 +1846,6 @@ def _dataset_contents_for(
                 "数据集版本缺少权威数据本体(file_kind=data)",
                 params={"dataset_version_id": vid},
             )
-        raw = get_object(db, data_file.object_id)
         object_meta: dict = object_info(db, data_file.object_id)
         media_type = object_meta.get("media_type")
         if not media_type:
@@ -1812,11 +1855,25 @@ def _dataset_contents_for(
                 "json": "application/json",
             }.get(data_file.format, "application/octet-stream")
         path = dataset_export_path(vid)
-        contents[path] = {
+        entry: dict[str, Any] = {
             "object_id": str(data_file.object_id),
             "media_type": media_type,
-            "data": raw,
         }
+        ver = versions_by_id.get(vid)
+        qr = ver.quality_report if ver is not None else None
+        if isinstance(qr, Mapping) and qr.get("schema") == "ies.device-data":
+            entry["meta"] = {
+                "device_id": qr.get("device_id"),
+                "source_mode": qr.get("source_mode"),
+                "resolution": qr.get("resolution") or ver.resolution,
+                "row_count": qr.get("row_count", data_file.row_count),
+                "column_order": list(qr.get("column_order") or ()),
+                "column_bounds": dict(qr.get("column_bounds") or {}),
+                "units": dict(ver.units or {}),
+            }
+        else:
+            entry["data"] = get_object(db, data_file.object_id)
+        contents[path] = entry
     return contents
 
 

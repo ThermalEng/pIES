@@ -162,33 +162,33 @@ def load_all_devices(base_dir: Path) -> list[DeviceModelDocument]:
     seen_ids: dict[str, Path] = {}
     for d in discover_device_dirs(base):
         for yaml_path in _device_yaml_files(d):
-            ds = validate_device_file(yaml_path)
-            all_diags.extend(ds)
-            if not any(x.severity == SEVERITY_ERROR or x.blocking for x in ds):
-                # 解析成功才追加
-                raw, _ = _load_raw(yaml_path)
-                assert raw is not None
-                res = parse_device_model_v2(raw, file=str(yaml_path))
-                if res.document is not None:
-                    dev_id = res.document.device.id if res.document.device else ""
-                    first = seen_ids.get(dev_id) if dev_id else None
-                    if first is None:
-                        if dev_id:
-                            seen_ids[dev_id] = yaml_path
-                    else:
-                        all_diags.append(
-                            make_diag(
-                                SYS_CFG_INVALID,
-                                severity=SEVERITY_ERROR,
-                                blocking=True,
-                                params={
-                                    "file": str(yaml_path),
-                                    "detail": f"重复稳定设备 ID {dev_id!r}: 已定义于 {first}",
-                                },
-                                location={"object_type": "device-model", "file": str(yaml_path)},
-                            )
-                        )
-                    docs.append(res.document)
+            raw, load_diags = _load_raw(yaml_path)
+            all_diags.extend(load_diags)
+            if load_diags or raw is None:
+                continue
+            res = parse_device_model_v2(raw, file=str(yaml_path))
+            all_diags.extend(res.diagnostics)
+            if not res.ok or res.document is None:
+                continue
+            dev_id = res.document.device.id if res.document.device else ""
+            first = seen_ids.get(dev_id) if dev_id else None
+            if first is None:
+                if dev_id:
+                    seen_ids[dev_id] = yaml_path
+            else:
+                all_diags.append(
+                    make_diag(
+                        SYS_CFG_INVALID,
+                        severity=SEVERITY_ERROR,
+                        blocking=True,
+                        params={
+                            "file": str(yaml_path),
+                            "detail": f"重复稳定设备 ID {dev_id!r}: 已定义于 {first}",
+                        },
+                        location={"object_type": "device-model", "file": str(yaml_path)},
+                    )
+                )
+            docs.append(res.document)
     if any(x.severity == SEVERITY_ERROR or x.blocking for x in all_diags):
         raise _diag_error(base, all_diags)
     return sorted(docs, key=lambda doc: doc.device.id if doc.device else "")

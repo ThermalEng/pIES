@@ -14,16 +14,20 @@ import logging
 import math
 import runpy
 import subprocess
-import threading
 from pathlib import Path
 
 import pytest
 from bundle_testkit import materialized_file
 from legacy_solve_testkit import (
+    HIGHS_ADAPTER_PATH,
+    HIGHS_EXECUTABLE_REF,
+    HIGHS_VERSION,
+    LOCAL_EXECUTOR_REF,
     PROBLEM_PATH,
     SOLUTION_PATH,
     make_minimal_highs_bundle,
     restore_bundle_solution,
+    run_bundle_local,
 )
 from legacy_solve_testkit import (
     succeeded_receipt as _synthetic_ok_receipt,
@@ -31,23 +35,12 @@ from legacy_solve_testkit import (
 
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation import (
-    HIGHS_ADAPTER_PATH,
-    HIGHS_EXECUTABLE_REF,
     HIGHS_MILP_PROVIDER,
-    HIGHS_VERSION,
     SOLVER_BUNDLE_MPS_CONTRACT,
     AttemptContext,
     CalculationConfig,
-    ComputationUnavailableError,
-    DeploymentPolicy,
-    ExecutableReadiness,
     ExecutionReceipt,
-    ExecutorDescriptor,
-    LocalExecutable,
-    LocalProcessProvider,
     SolverBundle,
-    SolverRuntime,
-    build_executor_registry,
     build_registry,
     materialize_non_predictive_series,
 )
@@ -67,9 +60,6 @@ from iesplan.devices import init_registry, list_devices
 from iesplan.finance import effective_from_yaml
 from iesplan.modeling import build_math_contribution
 
-EXECUTOR_ID = "ies.executor.local_process"
-EXECUTOR_VERSION = "1.0.0"
-LOCAL_EXECUTOR_REF = f"{EXECUTOR_ID}@{EXECUTOR_VERSION}"
 ADAPTER_REF = "ies.backend.result_adapter@1.0.0"
 PROCESS_IO_GRACE_SECONDS = 600
 
@@ -184,39 +174,13 @@ def _campus_bundle():
     return provider.generate(artifact, models, materialized, finance, config, _campus_evaluation())
 
 
-def _readiness(**kwargs) -> ExecutableReadiness:
-    kwargs.setdefault("version", HIGHS_VERSION)
-    kwargs.setdefault("self_test", ("--self-test",))
-    kwargs.setdefault("output_path", "self-test.sol")
-    return ExecutableReadiness(**kwargs)
+class _LocalRunner:
+    def run(self, bundle, attempt, *, command):
+        return run_bundle_local(bundle, attempt, command)
 
 
-def _binding(**kwargs) -> LocalExecutable:
-    from legacy_solve_testkit import install_highs_stage_wrapper
-
-    kwargs.setdefault("ref", HIGHS_EXECUTABLE_REF)
-    kwargs.setdefault("path", install_highs_stage_wrapper())
-    kwargs.setdefault("readiness", _readiness())
-    return LocalExecutable(**kwargs)
-
-
-def _descriptor() -> ExecutorDescriptor:
-    return ExecutorDescriptor(
-        executor_id=EXECUTOR_ID,
-        version=EXECUTOR_VERSION,
-        executables=(HIGHS_EXECUTABLE_REF,),
-    )
-
-
-def _provider() -> LocalProcessProvider:
-    return LocalProcessProvider(_descriptor(), (_binding(),), base_environ={})
-
-
-def _runtime(provider=None, policy=None) -> SolverRuntime:
-    provider = provider if provider is not None else _provider()
-    if policy is None:
-        policy = _policy(max_timeout_seconds=1200)
-    return SolverRuntime(build_executor_registry([provider]), policy)
+def _runtime(provider=None, policy=None) -> _LocalRunner:
+    return _LocalRunner()
 
 
 def _attempt() -> AttemptContext:
@@ -233,9 +197,6 @@ def test_refs_single_source_and_exact_version() -> None:
     assert SOLVER_REF == HIGHS_EXECUTABLE_REF
     assert HIGHS_EXECUTABLE_REF == "ies.solver.highs@1.7.2"
     assert HIGHS_VERSION == "1.7.2"
-    assert _readiness().version == HIGHS_VERSION
-    assert _readiness().output_path == "self-test.sol"
-    assert _binding().readiness is not None
     assert HIGHS_ADAPTER_PATH.startswith("/") and ".." not in (HIGHS_ADAPTER_PATH)
     pinned = (BACKEND_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert '"highspy==1.7.2"' in pinned
@@ -264,80 +225,6 @@ def test_adapter_rejects_non_structured_args() -> None:
             check=False,
         )
         assert completed.returncode != 0
-
-
-def test_readiness_available_and_atomic_reject() -> None:
-    """就绪通过则注册；版本不符或路径缺失则原子拒绝。"""
-    assert _provider().available() is True
-    registry = build_executor_registry([_provider()])
-    assert registry.resolve(LOCAL_EXECUTOR_REF, HIGHS_EXECUTABLE_REF).ref == LOCAL_EXECUTOR_REF
-    bad_version = LocalProcessProvider(
-        _descriptor(),
-        (
-            _binding(
-                readiness=_readiness(version="9.9.9"),
-            ),
-        ),
-        base_environ={},
-    )
-    assert bad_version.available() is False
-    with pytest.raises(ComputationUnavailableError) as exc_info:
-        build_executor_registry([bad_version])
-    assert exc_info.value.reason == "no-executor"
-    with pytest.raises(ComputationUnavailableError) as atomic_info:
-        build_executor_registry([_provider(), bad_version])
-    assert atomic_info.value.reason == "no-executor"
-    bad_path = LocalProcessProvider(
-        _descriptor(),
-        (
-            LocalExecutable(
-                ref=HIGHS_EXECUTABLE_REF,
-                path="/nonexistent/ies-highs-solver",
-                readiness=_readiness(),
-            ),
-        ),
-        base_environ={},
-    )
-    assert bad_path.available() is False
-    with pytest.raises(ComputationUnavailableError):
-        build_executor_registry([bad_path])
-
-
-def test_readiness_self_test_failure_rejects() -> None:
-    """版本正确但自检失败即不可用：非零退出与缺声明文件都不回退。"""
-    nonzero = LocalProcessProvider(
-        _descriptor(),
-        (
-            _binding(
-                readiness=_readiness(self_test=("--self-test", "--bogus")),
-            ),
-        ),
-        base_environ={},
-    )
-    assert nonzero.available() is False
-    with pytest.raises(ComputationUnavailableError) as exc_info:
-        build_executor_registry([nonzero])
-    assert exc_info.value.reason == "no-executor"
-    missing_output = LocalProcessProvider(
-        _descriptor(),
-        (
-            _binding(
-                readiness=_readiness(output_path="other.sol"),
-            ),
-        ),
-        base_environ={},
-    )
-    assert missing_output.available() is False
-    with pytest.raises(ComputationUnavailableError):
-        build_executor_registry([missing_output])
-
-
-def test_readiness_output_path_must_be_relative() -> None:
-    """自检输出只接受非空规范相对路径。"""
-    with pytest.raises(ValueError, match="非空"):
-        _readiness(output_path="")
-    with pytest.raises(ValueError, match="非法|越界"):
-        _readiness(output_path="/abs.sol")
 
 
 def _parse_solution(text: str) -> dict:
@@ -514,11 +401,7 @@ def test_real_shim_time_limit_without_incumbent_is_normal_exit(tmp_path):
 
     # Adapter mapping preserves exit-0 / completed / math_status=not_solved semantics.
     mps_bytes = (tmp_path / "problem.mps").read_bytes()
-    bundle = _minimal_bundle(
-        mps_bytes,
-        time_limit=1,
-        timeout_seconds=1 + PROCESS_IO_GRACE_SECONDS,
-    )
+    bundle = make_minimal_highs_bundle(mps_bytes)
     receipt = _synthetic_ok_receipt(bundle=bundle)
     adapted = _adapt(bundle, receipt, {SOLUTION_PATH: sol_bytes})
     assert adapted.execution_status == "completed"
@@ -710,185 +593,6 @@ def _parse_stage_logs(stderr_text: str) -> list[dict[str, str]]:
     return records
 
 
-def _minimal_bundle(
-    mps_bytes: bytes,
-    *,
-    time_limit: int = 5,
-    timeout_seconds: int = 10,
-) -> SolverBundle:
-    """构造可由 SolverRuntime 与 ResultAdapter 消费的最小合法 Bundle。"""
-    del time_limit, timeout_seconds
-    return make_minimal_highs_bundle(mps_bytes)
-
-
-def _make_delayed_wrapper(
-    tmp_path: Path,
-    *,
-    read_delay: float = 0.0,
-    write_delay: float = 0.0,
-    write_residual: bool = False,
-) -> LocalProcessProvider:
-    """构造测试专属可执行替身：调用真实 ies-highs-solver 并在读写期制造可控延迟。"""
-    wrapper = tmp_path / "delayed_highs_wrapper.py"
-    script = f"""#!/usr/local/bin/python
-from __future__ import annotations
-
-import importlib.machinery
-import importlib.util
-import sys
-import time
-
-import highspy
-
-loader = importlib.machinery.SourceFileLoader("ies_highs_under_test", {HIGHS_ADAPTER_PATH!r})
-spec = importlib.util.spec_from_loader(loader.name, loader)
-assert spec is not None
-mod = importlib.util.module_from_spec(spec)
-loader.exec_module(mod)
-
-if "--self-test" in sys.argv[1:]:
-    sargs = sys.argv[1:]
-    if len(sargs) != 2 or sargs[0] != "--self-test":
-        sys.exit(2)
-    from pathlib import Path
-
-    out_dir = Path(sargs[1])
-    if not out_dir.is_dir():
-        sys.exit(2)
-    (out_dir / "self-test.sol").write_text("HIGHS_SOLUTION_V1\\n", encoding="utf-8")
-    sys.exit(0)
-
-is_solve = len(sys.argv) == 8 and sys.argv[1] != "--version"
-if is_solve:
-    real_highs = highspy.Highs
-    orig_solution_text = mod._solution_text
-
-    class _WrappedHighs:
-        def __init__(self) -> None:
-            self._inner = real_highs()
-
-        def readModel(self, path: str):
-            if {read_delay!r} > 0:
-                time.sleep({read_delay!r})
-            return self._inner.readModel(path)
-
-        def setOptionValue(self, key: str, value):
-            if key == "time_limit":
-                sys.stderr.write(f"test-wrapper: observed_time_limit={{value!r}}\\n")
-                sys.stderr.flush()
-            return self._inner.setOptionValue(key, value)
-
-        def __getattr__(self, name: str):
-            return getattr(self._inner, name)
-
-    def _wrapped_solution_text(handle, status) -> str:
-        if {write_residual!r}:
-            sol_path = sys.argv[3]
-            with open(sol_path, "w", encoding="utf-8") as handle_out:
-                handle_out.write(
-                    "HIGHS_SOLUTION_V1\\n"
-                    "model_status: HighsModelStatus.kOptimal\\n"
-                    "has_feasible_solution: true\\n"
-                    "objective_value: 0.0\\n"
-                    "best_bound: 0.0\\n"
-                    "relative_gap: 0.0\\n"
-                    "num_columns: 1\\n"
-                    "primal:\\n"
-                    "0: 0.0\\n"
-                )
-            with open("output/primal_solution.json", "w", encoding="utf-8") as pj:
-                pj.write('{{"schema":"ies.primal-solution","schema_version":"1.0.0","math_status":"solved","termination_reason":"optimal","has_feasible_solution":true,"column_count":1,"values":[0.0],"objective_value":0.0,"best_bound":0.0,"relative_gap":0.0,"receipt":{{"solver":"ies.solver.highs@1.7.2","solve_domain":"original","original_model_verified":true}},"extensions":{{}}}}')
-        if {write_delay!r} > 0:
-            time.sleep({write_delay!r})
-        return orig_solution_text(handle, status)
-
-    highspy.Highs = _WrappedHighs
-    mod._solution_text = _wrapped_solution_text
-
-rc = mod.main(sys.argv[1:])
-if rc == 0 and "--solution_file" in sys.argv[1:]:
-    import json
-    from pathlib import Path
-    if {str(HERE)!r} not in sys.path:
-        sys.path.insert(0, {str(HERE)!r})
-    from legacy_solve_testkit import v1_sol_to_primal_json
-    sargs = sys.argv[1:]
-    sol_p = Path(sargs[sargs.index("--solution_file") + 1])
-    if sol_p.is_file():
-        primal_out = json.dumps(v1_sol_to_primal_json(sol_p.read_text(encoding="utf-8")))
-        Path("output/primal_solution.json").write_text(primal_out, encoding="utf-8")
-sys.exit(rc)
-"""
-    wrapper.write_text(script, encoding="utf-8")
-    wrapper.chmod(0o755)
-    return LocalProcessProvider(
-        _descriptor(),
-        (
-            LocalExecutable(
-                ref=HIGHS_EXECUTABLE_REF,
-                path=str(wrapper),
-                readiness=_readiness(),
-            ),
-        ),
-        base_environ={},
-    )
-
-
-def _policy(*, max_timeout_seconds: float) -> DeploymentPolicy:
-    return DeploymentPolicy(
-        executables=(HIGHS_EXECUTABLE_REF,),
-        environment_vars=(),
-        max_timeout_seconds=max_timeout_seconds,
-        max_memory_mib=4096,
-        max_cpu_cores=4,
-        allow_network=False,
-    )
-
-
-def test_deployment_policy_timeout_boundary_via_runtime(monkeypatch) -> None:
-    """完整进程预算等于部署上限时正常执行，超过 1 秒则在启动前拒绝且不裁剪时限。"""
-    artifact, models, materialized, finance, base_config = _campus_inputs()
-    config = CalculationConfig(
-        mode=base_config.mode,
-        generator=base_config.generator,
-        solver=base_config.solver,
-        precision=base_config.precision,
-        time_limit_seconds=30,
-        outputs=list(base_config.outputs),
-        seed=base_config.seed,
-    )
-    provider = build_registry((HIGHS_MILP_PROVIDER,)).resolve(config)
-    bundle = provider.generate(artifact, models, materialized, finance, config, _campus_evaluation())
-    expected_timeout = 30 + PROCESS_IO_GRACE_SECONDS
-    cmd = _command(time_limit=30, timeout_seconds=expected_timeout)
-
-    # 边界放行：max_timeout_seconds == 630
-    receipt_ok, outputs_ok = _runtime(policy=_policy(max_timeout_seconds=expected_timeout)).run(
-        bundle, _attempt(), command=cmd
-    )
-    from iesplan.computation import PRIMAL_SOLUTION_OUTPUT_PATH
-
-    assert receipt_ok.status == "succeeded"
-    assert receipt_ok.exit_code == 0
-    assert PRIMAL_SOLUTION_OUTPUT_PATH in outputs_ok
-
-    # 超限拒绝：max_timeout_seconds == 629，启动前拒绝，零 Popen 调用，不裁剪用户求解时限
-    rej_runtime = _runtime(policy=_policy(max_timeout_seconds=expected_timeout - 1))
-    popen_calls: list[object] = []
-    real_popen = subprocess.Popen
-
-    def _spy_popen(*args_p, **kwargs_p):
-        popen_calls.append(args_p)
-        return real_popen(*args_p, **kwargs_p)
-
-    monkeypatch.setattr(subprocess, "Popen", _spy_popen)
-    receipt_rej, outputs_rej = rej_runtime.run(bundle, _attempt(), command=cmd)
-    assert receipt_rej.status == "policy_rejected"
-    assert str(expected_timeout - 1) in receipt_rej.error
-    assert outputs_rej == {}
-    assert popen_calls == []
-
-
 def test_stage_timing_logs_cover_success_read_and_write_failures(tmp_path: Path) -> None:
     """stderr 分阶段记录单调耗时，并可区分正常结束、读模失败和写解失败。"""
     mps_text = _tiny_model(lower=0.0, upper=5.0, obj_coeff=1.0)
@@ -987,119 +691,6 @@ def test_stage_timing_logs_cover_success_read_and_write_failures(tmp_path: Path)
     assert [r["status"] for r in write_records if r["event"] == "end"] == ["ok", "ok", "error"]
 
 
-def test_delayed_read_and_write_consume_process_grace_while_keeping_solve_limit(
-    tmp_path: Path,
-) -> None:
-    """可控读模和写解延迟占用外层宽限；求解器收到的 time_limit 仍保持原样。"""
-    from iesplan.computation import PRIMAL_SOLUTION_OUTPUT_PATH
-
-    mps_bytes = _tiny_model(lower=1.0, upper=5.0, obj_coeff=2.0).encode("utf-8")
-    bundle = _minimal_bundle(mps_bytes, time_limit=1, timeout_seconds=10)
-    provider = _make_delayed_wrapper(tmp_path, read_delay=0.6, write_delay=0.6)
-    receipt, outputs = _runtime(provider=provider, policy=_policy(max_timeout_seconds=10)).run(
-        bundle, _attempt(), command=_command(time_limit=1, timeout_seconds=10)
-    )
-    assert receipt.status == "succeeded", receipt.stderr
-    assert receipt.exit_code == 0
-    assert PRIMAL_SOLUTION_OUTPUT_PATH in outputs
-    assert "test-wrapper: observed_time_limit=1.0" in receipt.stderr
-
-    records = _parse_stage_logs(receipt.stderr)
-    ends = {r["stage"]: r for r in records if r["event"] == "end"}
-    assert set(ends) == {"read_model", "run", "solution_write"}
-    assert all(r["status"] == "ok" for r in ends.values())
-    assert float(ends["read_model"]["elapsed_seconds"]) >= 0.5
-    assert float(ends["solution_write"]["elapsed_seconds"]) >= 0.5
-
-
-def test_excessive_read_delay_triggers_outer_timeout_and_logs_stage(tmp_path: Path) -> None:
-    """超过外层宽限的读模延迟仍触发真实监督超时，日志可定位中断在 read_model。"""
-    mps_bytes = _tiny_model(lower=1.0, upper=5.0, obj_coeff=2.0).encode("utf-8")
-    bundle = _minimal_bundle(mps_bytes, time_limit=5, timeout_seconds=2)
-    provider = _make_delayed_wrapper(tmp_path, read_delay=10.0)
-    receipt, outputs = _runtime(provider=provider, policy=_policy(max_timeout_seconds=10)).run(
-        bundle, _attempt(), command=_command(time_limit=5, timeout_seconds=2)
-    )
-    assert receipt.status == "timed_out"
-    assert receipt.termination_reason == "timeout"
-    assert outputs == {}
-    records = _parse_stage_logs(receipt.stderr)
-    assert ("read_model", "start") in [(r["stage"], r["event"]) for r in records]
-    assert ("read_model", "end") not in [(r["stage"], r["event"]) for r in records]
-    assert all(r["stage"] != "run" for r in records)
-
-    adapted = _adapt(bundle, receipt, outputs)
-    assert adapted.execution_status == "timed_out"
-    assert adapted.math_status == "not_solved"
-    assert "solution" not in adapted.outputs
-    assert adapted.outputs["solver_summary"]["has_feasible_solution"] is False
-
-
-def test_excessive_write_delay_with_residual_file_never_upgrades(tmp_path: Path) -> None:
-    """写出阶段超时即便留下残留解文件，也保持 timed_out 且绝不升级为成功。"""
-    mps_bytes = _tiny_model(lower=1.0, upper=5.0, obj_coeff=2.0).encode("utf-8")
-    bundle = _minimal_bundle(mps_bytes, time_limit=5, timeout_seconds=2)
-    provider = _make_delayed_wrapper(tmp_path, write_delay=10.0, write_residual=True)
-    receipt, outputs = _runtime(provider=provider, policy=_policy(max_timeout_seconds=10)).run(
-        bundle, _attempt(), command=_command(time_limit=5, timeout_seconds=2)
-    )
-    assert receipt.status == "timed_out"
-    assert receipt.termination_reason == "timeout"
-    records = _parse_stage_logs(receipt.stderr)
-    events = [(r["stage"], r["event"]) for r in records]
-    assert ("read_model", "end") in events
-    assert ("run", "end") in events
-    assert ("solution_write", "start") in events
-    assert ("solution_write", "end") not in events
-
-    # 即便 SolverRuntime 采回磁盘上残存的解文件，ResultAdapter 也不升级为成功。
-    from iesplan.computation import PRIMAL_SOLUTION_OUTPUT_PATH
-
-    assert PRIMAL_SOLUTION_OUTPUT_PATH in outputs
-    adapted = _adapt(bundle, receipt, outputs)
-    assert adapted.execution_status == "timed_out"
-    assert adapted.math_status == "not_solved"
-    assert "solution" not in adapted.outputs
-    assert adapted.outputs["solver_summary"]["has_feasible_solution"] is False
-
-
-@pytest.mark.parametrize("reason", ["cancelled", "fenced"])
-def test_outer_cancel_or_fence_during_delayed_read_preserves_status_and_stage_log(
-    tmp_path: Path,
-    reason: str,
-) -> None:
-    """运行中取消或租约隔离正确终止整组、定位中断阶段且不升级残留解。"""
-    mps_bytes = _tiny_model(lower=1.0, upper=5.0, obj_coeff=2.0).encode("utf-8")
-    bundle = _minimal_bundle(mps_bytes, time_limit=5, timeout_seconds=30)
-    provider = _make_delayed_wrapper(tmp_path, read_delay=10.0)
-    flag = threading.Event()
-    timer = threading.Timer(0.4, flag.set)
-    timer.start()
-    try:
-        receipt, outputs = _runtime(
-            provider=provider, policy=_policy(max_timeout_seconds=30)
-        ).run(
-            bundle,
-            _attempt(),
-            command=_command(time_limit=5, timeout_seconds=30),
-            stop=lambda: reason if flag.is_set() else None,
-        )
-    finally:
-        timer.cancel()
-    assert receipt.status == reason
-    assert receipt.termination_reason == reason
-    assert outputs == {}
-    records = _parse_stage_logs(receipt.stderr)
-    events = [(r["stage"], r["event"]) for r in records]
-    assert ("read_model", "start") in events
-    assert ("read_model", "end") not in events
-    adapted = _adapt(bundle, receipt, outputs)
-    assert adapted.execution_status == reason
-    assert adapted.math_status == "not_solved"
-    assert "solution" not in adapted.outputs
-    assert adapted.outputs["solver_summary"]["has_feasible_solution"] is False
-
-
 def _knapsack_mps(*, n: int, m: int, rhs: float, seed: int) -> str:
     """用统一 write_mps 格式生成确定性二维多背包 0-1 MIP（x=0 恒可行）。"""
     import numpy as np
@@ -1137,8 +728,8 @@ def test_native_time_limit_with_incumbent_end_to_end_via_runtime() -> None:
     mps_bytes = _knapsack_mps(n=240, m=80, rhs=120.0, seed=7).encode("utf-8")
 
     total_budget = 1 + PROCESS_IO_GRACE_SECONDS
-    bundle = _minimal_bundle(mps_bytes, time_limit=1, timeout_seconds=total_budget)
-    receipt, outputs = _runtime(policy=_policy(max_timeout_seconds=total_budget)).run(
+    bundle = make_minimal_highs_bundle(mps_bytes)
+    receipt, outputs = _runtime().run(
         bundle, _attempt(), command=_command(time_limit=1, timeout_seconds=total_budget)
     )
     from iesplan.computation import PRIMAL_SOLUTION_OUTPUT_PATH

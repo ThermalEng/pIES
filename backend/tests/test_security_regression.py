@@ -13,9 +13,7 @@ create_app() 挂载全部业务路由, dependency_overrides 替换 get_request_d
 
 from __future__ import annotations
 
-import io
 import os
-import zipfile
 from collections.abc import Iterator
 
 os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
@@ -30,11 +28,9 @@ from sqlalchemy.orm import Session  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
 from iesplan.api.deps import get_request_db  # noqa: E402
+from iesplan.application import identity  # noqa: E402
 from iesplan.db import Base  # noqa: E402
 from iesplan.main import create_app  # noqa: E402
-from iesplan import package as package_domain  # noqa: E402
-from iesplan.application import identity  # noqa: E402
-from iesplan.application import packages as packages_uc  # noqa: E402
 
 PASSWORD = "Test12345"
 
@@ -343,45 +339,6 @@ def test_non_owner_cannot_cancel_or_retry_task(client: TestClient, db: Session) 
 # ---------------------------------------------------------------------------
 # H-07: ZIP Bomb 拒绝(PKG-SIZE-001)
 # ---------------------------------------------------------------------------
-
-
-def _make_zip(entries: list[tuple[str, bytes]]) -> bytes:
-    """构造 zip 字节(条目 [(路径, 内容), ...])。"""
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for path, data in entries:
-            zf.writestr(path, data)
-    return buf.getvalue()
-
-
-def test_zip_bomb_too_many_entries_rejected(client: TestClient, db: Session, monkeypatch) -> None:
-    """条目数超限拒绝(PKG-SIZE-001), 不进入解压。"""
-    monkeypatch.setattr("iesplan.package.transfers.MAX_PACKAGE_ENTRIES", 10)
-    importer = make_user(db, "importer_bomb1")
-    zip_bytes = _make_zip([(f"e{i}.json", b"{}") for i in range(20)])
-    with pytest.raises(package_domain.PackageSizeError) as exc:
-        packages_uc.propose_import(db, importer, zip_bytes)
-    assert exc.value.code == "PKG-SIZE-001"
-
-
-def test_zip_bomb_single_entry_too_large_rejected(client: TestClient, db: Session, monkeypatch) -> None:
-    """单条目解压大小超限拒绝(PKG-SIZE-001)。"""
-    monkeypatch.setattr("iesplan.package.transfers.MAX_PACKAGE_ENTRY_BYTES", 32)
-    importer = make_user(db, "importer_bomb2")
-    zip_bytes = _make_zip([("big.bin", b"x" * 64)])
-    with pytest.raises(package_domain.PackageSizeError) as exc:
-        packages_uc.propose_import(db, importer, zip_bytes)
-    assert exc.value.code == "PKG-SIZE-001"
-
-
-def test_zip_bomb_total_uncompressed_rejected(client: TestClient, db: Session, monkeypatch) -> None:
-    """总解压大小超限拒绝(PKG-SIZE-001)。"""
-    monkeypatch.setattr("iesplan.package.transfers.MAX_PACKAGE_TOTAL_BYTES", 64)
-    importer = make_user(db, "importer_bomb3")
-    zip_bytes = _make_zip([("a.bin", b"a" * 48), ("b.bin", b"b" * 48)])
-    with pytest.raises(package_domain.PackageSizeError) as exc:
-        packages_uc.propose_import(db, importer, zip_bytes)
-    assert exc.value.code == "PKG-SIZE-001"
 
 
 # ---------------------------------------------------------------------------

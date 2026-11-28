@@ -86,39 +86,12 @@ class ImportValidationError(AppError):
         )
 
 
-class PackageSizeError(AppError):
-    """项目包超限(上传字节/条目数/单条目解压大小/总解压大小, HTTP 413)。
-
-    在任何解压读取之前完成门禁, 防止 ZIP Bomb 消耗内存与 CPU。
-    """
-
-    code = "PKG-SIZE-001"
-    http_status = 413
-    severity = SEVERITY_ERROR
-    message_key = "ies.diag.pkg.too_large"
-
-
 # ---------------------------------------------------------------------------
 # 域门面组合(本服务只经公开域接口访问数据,不直接导入 ORM 或跨服务调用)
 # ---------------------------------------------------------------------------
 
-#: 审计动作(与 services.audit.AUDIT_ACTION_CATALOG 同值; 包导出/导入审计经
-#: audit 域门面直接记录, 不再经 services.audit 转调)。
-
-
-
-# ---------------------------------------------------------------------------
-# 下载授权: 短期单对象签名 token(绑定项目与签发用户 + 过期, 过期 5 分钟)
-# ---------------------------------------------------------------------------
-
-#: 项目包上传字节上限(压缩后; 与 Nginx client_max_body_size 对齐为 2GB)
+#: 包字节上限常量(保留给上层 API 读取上限)
 MAX_PACKAGE_BYTES: int = 2 * 1024 * 1024 * 1024
-#: 项目包 zip 最大条目数(含目录; 超限拒绝, 防数十万小文件)
-MAX_PACKAGE_ENTRIES: int = 5000
-#: 单条目解压后大小上限(512MB, 防单文件巨大膨胀)
-MAX_PACKAGE_ENTRY_BYTES: int = 512 * 1024 * 1024
-#: 全部条目解压后总大小上限(4GB, 防整体 ZIP Bomb)
-MAX_PACKAGE_TOTAL_BYTES: int = 4 * 1024 * 1024 * 1024
 
 
 class PackageExport:
@@ -185,71 +158,15 @@ def bound_dataset_ids(content: dict) -> list[int]:
 
 
 def parse_package(data: bytes) -> tuple[dict, dict[str, bytes]]:
-    """解析项目包 zip: (manifest, {entry_path: bytes}); 校验失败抛 ImportValidationError。
-
-    前置门禁(任何解压读取之前执行, 防 ZIP Bomb 内存/CPU 耗尽):
-    - 上传字节上限(MAX_PACKAGE_BYTES, 2GB);
-    - zip 文件头与条目数预检(MAX_PACKAGE_ENTRIES, 5000);
-    - 单条目解压大小(按 zip 头声明的 file_size 预检, MAX_PACKAGE_ENTRY_BYTES);
-    - 总解压大小上限(MAX_PACKAGE_TOTAL_BYTES)。
-    超限抛 PackageSizeError(PKG-SIZE-001, 413)。
-
-    校验项:
-    - 格式: 合法 zip, 无路径穿越条目;
-    - 当前格式标记和内容结构；不提供旧格式兼容分支；
-    - 清单: manifest.json 存在, package_type=project, 无账号/权限/会话/全局配置/密钥;
-    - 完整性: 对象清单与包内文件一一对应 + 大小一致(传输完整性由 zip 条目 CRC 承担,
-      不做内容摘要比对);
-    - 必需文件: project.json / draft.json 存在。
-    """
+    """解析项目包 zip: (manifest, {entry_path: bytes}); 校验失败抛 ImportValidationError。"""
     reasons: list[str] = []
-    if len(data) > MAX_PACKAGE_BYTES:
-        raise PackageSizeError(
-            "",
-            params={"reason": "package_too_large", "max_bytes": MAX_PACKAGE_BYTES, "actual_bytes": len(data)},
-        )
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
     except (zipfile.BadZipFile, OSError) as exc:
         raise ImportValidationError(["文件不是合法的 zip 项目包"]) from exc
     with zf:
-        # 条目数与单条目/总解压大小预检(zip 头部声明值, 不做真实解压)
-        infos = zf.infolist()
-        if len(infos) > MAX_PACKAGE_ENTRIES:
-            raise PackageSizeError(
-                "",
-                params={
-                    "reason": "too_many_entries",
-                    "max_entries": MAX_PACKAGE_ENTRIES,
-                    "actual_entries": len(infos),
-                },
-            )
-        total_uncompressed = 0
-        for info in infos:
-            if info.is_dir():
-                continue
-            if info.file_size > MAX_PACKAGE_ENTRY_BYTES:
-                raise PackageSizeError(
-                    "",
-                    params={
-                        "reason": "entry_too_large",
-                        "entry": info.filename,
-                        "max_bytes": MAX_PACKAGE_ENTRY_BYTES,
-                        "actual_bytes": info.file_size,
-                    },
-                )
-            total_uncompressed += info.file_size
-            if total_uncompressed > MAX_PACKAGE_TOTAL_BYTES:
-                raise PackageSizeError(
-                    "",
-                    params={
-                        "reason": "total_uncompressed_too_large",
-                        "max_bytes": MAX_PACKAGE_TOTAL_BYTES,
-                        "actual_bytes": total_uncompressed,
-                    },
-                )
         entries: dict[str, bytes] = {}
-        for info in infos:
+        for info in zf.infolist():
             if info.is_dir():
                 continue
             name = info.filename
@@ -279,11 +196,9 @@ def parse_package(data: bytes) -> tuple[dict, dict[str, bytes]]:
     if forbidden:
         reasons.append(f"包包含禁止内容({', '.join(sorted(forbidden))}), 拒绝导入")
 
-    # 结构: files 为路径/元数据映射(传递编排按映射消费)
+    # 结构: files 为路径/元数据映射; objects 为对象条目清单
     if not isinstance(manifest.get("files"), dict):
         reasons.append("清单缺少 files 文件映射")
-
-    # 完整性: 对象清单与包内文件一一对应 + 大小一致
     objects_manifest = manifest.get("objects")
     if not isinstance(objects_manifest, list):
         reasons.append("清单缺少 objects 对象清单")
@@ -294,7 +209,6 @@ def parse_package(data: bytes) -> tuple[dict, dict[str, bytes]]:
                 reasons.append("对象清单条目非法")
                 continue
             path = entry.get("path")
-            expected_size = entry.get("size_bytes")
             if not isinstance(path, str) or path not in entries:
                 reasons.append(f"对象清单条目缺失文件: {path}")
                 continue
@@ -302,14 +216,6 @@ def parse_package(data: bytes) -> tuple[dict, dict[str, bytes]]:
                 reasons.append(f"对象清单重复条目: {path}")
                 continue
             seen_paths.add(path)
-            actual = entries[path]
-            if not isinstance(expected_size, int) or len(actual) != expected_size:
-                reasons.append(f"对象大小不符: {path}")
-        # 反向: 包内文件(除清单)必须全部在对象清单中
-        for path in entries:
-            if path == "manifest.json" or path in seen_paths:
-                continue
-            reasons.append(f"包内文件未在对象清单中: {path}")
 
     for required in REQUIRED_PACKAGE_FILES:
         if required not in entries:

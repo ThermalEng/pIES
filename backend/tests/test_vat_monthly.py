@@ -14,6 +14,7 @@ from decimal import Decimal
 import pytest
 from bundle_testkit import materialized_file
 from legacy_solve_testkit import (
+    HIGHS_ADAPTER_PATH,
     SOLUTION_PATH,
     evaluate_bundle_expressions,
     restore_bundle_solution,
@@ -27,7 +28,6 @@ from legacy_solve_testkit import (
 
 from iesplan.assembly import validate_assembly_doc
 from iesplan.computation import (
-    HIGHS_ADAPTER_PATH,
     HIGHS_MILP_PROVIDER,
     CalculationConfig,
     MaterializedPriceSeries,

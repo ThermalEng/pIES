@@ -6,25 +6,18 @@ hourly(逐时费用列口径/LCOE/回收期/交叉校验/回退)、params(配置
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError
 from decimal import Decimal
 
-import numpy as np
 import pytest
 
-from iesplan.core.errors import AppError
 from iesplan.finance import (
-    FinanceParams,
-    FinancialResult,
     IRRStatus,
+    PaybackStatus,
     build_equity_cashflows,
     build_project_cashflows,
     cashflow_irr,
-    compute_financials,
-    compute_lcoe,
-    compute_payback,
     equity_irr,
-    finance_params_from_config,
+    evaluate_payback,
     npv,
     project_irr,
     project_npv,
@@ -203,261 +196,28 @@ def test_equity_irr_valid_status():
 # ---------------------------------------------------------------------------
 
 
-def test_compute_lcoe_basic():
-    """LCOE = 总成本/总发电量;发电量非正 → None。"""
-    assert compute_lcoe(Decimal("1000"), Decimal("5000")) == Decimal("0.2")
-    assert compute_lcoe(1000, 0) is None
-    assert compute_lcoe(1000, -5) is None
-    assert compute_lcoe(Decimal("0"), Decimal("1")) == Decimal("0")
-
-
-def test_compute_payback_basic():
+def test_evaluate_payback_basic():
     """静态回收期:累计现金流首次转正的年数(线性插值)。"""
-    assert compute_payback([-100, 50, 60]) == pytest.approx(1 + 50 / 60)
-    assert compute_payback([-100, 90, 20]) == pytest.approx(1.5)
-    assert compute_payback([-100, 40, 60]) == 2.0  # 恰在第 2 年末回收
-    assert compute_payback([-100, 100]) == 1.0
+    assert evaluate_payback([-100, 50, 60]) == (pytest.approx(1 + 50 / 60), PaybackStatus.recovered)
+    assert evaluate_payback([-100, 90, 20]) == (pytest.approx(1.5), PaybackStatus.recovered)
+    assert evaluate_payback([-100, 40, 60]) == (2.0, PaybackStatus.recovered)
+    assert evaluate_payback([-100, 100]) == (1.0, PaybackStatus.recovered)
 
 
-def test_compute_payback_boundaries():
+def test_evaluate_payback_boundaries():
     """边界:未回收 / 无须回收 / 空序列。"""
-    assert compute_payback([-100, 30, 30]) is None
-    assert compute_payback([100, 5]) is None
-    assert compute_payback([]) is None
-
-
-# ---------------------------------------------------------------------------
-# hourly:compute_financials 逐时 → 财务指标
-# ---------------------------------------------------------------------------
-
-
-def _basic_params() -> FinanceParams:
-    return FinanceParams(
-        discount_rate=Decimal("0.08"),
-        tax_rate=Decimal("0.25"),
-        depreciation_years=5,
-        project_years=5,
-        irr_floor=Decimal("0.08"),
-    )
-
-
-def _basic_kpi(energy_kwh: float = 1000.0) -> dict:
-    return {
-        "total_op_cost": 7.0,
-        "buy_cost": 6.0,
-        "gas_cost": 2.0,
-        "sell_revenue": 1.0,
-        "annual_pv_kwh": energy_kwh,
-    }
-
-
-def _basic_flows() -> dict[str, np.ndarray]:
-    return {
-        "cost_buy": np.array([3.0, 3.0]),
-        "cost_gas": np.array([1.0, 1.0]),
-        "revenue_sell": np.array([0.5, 0.5]),
-    }
-
-
-def test_compute_financials_basic():
-    """逐时费用列 → 年运营费 = Σ(buy+gas)-Σ(sell)=7;现金流/IRR/NPV/LCOE/回收期齐备。"""
-    result = compute_financials(
-        _basic_kpi(), _basic_flows(), Decimal("100"), Decimal("50"), _basic_params()
-    )
-    assert isinstance(result, FinancialResult)
-    assert result.annual_op_cost == Decimal("7")
-    assert result.annual_revenue == Decimal("1")
-    assert result.capex == Decimal("100")
-    assert result.baseline_cost == Decimal("50")
-    # 现金流:节省=50-7=43,折旧=100/5=20,ATCF=0.75*(43-20)+20=37.25
-    assert result.cashflows == [Decimal("-100")] + [Decimal("37.25")] * 5
-    # IRR:100 = 37.25 * 年金因子(5,r) → r≈0.25
-    assert result.irr_status == IRRStatus.unique
-    assert result.irr is not None and 0.24 < result.irr < 0.26
-    # NPV 与独立计算一致
-    assert result.npv == npv(Decimal("0.08"), result.cashflows)
-    # 回收期:累计 -100/-62.75/-25.5/+11.75 → 2 + 25.5/37.25
-    assert result.payback_years == pytest.approx(2 + 25.5 / 37.25)
-    # LCOE = (100 + Σ7/1.08^y) / (Σ1000/1.08^y)
-    af = sum(Decimal("1") / Decimal("1.08") ** y for y in range(1, 6))
-    expected_lcoe = (Decimal("100") + Decimal("7") * af) / (Decimal("1000") * af)
-    assert result.lcoe is not None and abs(result.lcoe - expected_lcoe) < Decimal("1e-10")
-    # 交叉校验一致 → 无诊断
-    assert result.detail["diagnostics"] == []
-    assert result.detail["irr_floor"] == "0.08"
-    # Decimal("50") - Decimal("7") 字符串为 "43.0"(Decimal 保持小数位), 数值比较
-    assert float(result.detail["annual_saving"]) == pytest.approx(43.0)
-
-
-def test_compute_financials_flows_authoritative_and_cross_check():
-    """kpi 与逐时口径偏差 >1% 时记诊断,年运营费以逐时费用列为准。"""
-    kpi = _basic_kpi()
-    kpi["total_op_cost"] = 10.0  # 与 flows 的 7 偏差 30%
-    result = compute_financials(kpi, _basic_flows(), 100, 50, _basic_params())
-    assert result.annual_op_cost == Decimal("7")  # 逐时费用列权威
-    assert any("偏差" in d for d in result.detail["diagnostics"])
-    assert float(result.detail["cross_check"]["deviation"]) > 0.01
-
-
-def test_compute_financials_kpi_fallback():
-    """flows 无费用列 → 回退 kpi.total_op_cost 并给出诊断。"""
-    kpi = _basic_kpi()
-    for flows in (None, {}):
-        result = compute_financials(kpi, flows, 100, 50, _basic_params())
-        assert result.annual_op_cost == Decimal("7")
-        assert any("回退" in d for d in result.detail["diagnostics"])
-
-
-def test_compute_financials_missing_all_cost_sources():
-    """flows 与 kpi 均无成本 → ValueError。"""
-    with pytest.raises(ValueError):
-        compute_financials({}, None, 100, 50, _basic_params())
-
-
-def test_compute_financials_missing_capex():
-    """capex/baseline 为空 → ValueError。"""
-    with pytest.raises(ValueError):
-        compute_financials(_basic_kpi(), _basic_flows(), None, 50, _basic_params())
-    with pytest.raises(ValueError):
-        compute_financials(_basic_kpi(), _basic_flows(), 100, None, _basic_params())
-
-
-def test_compute_financials_lcoe_missing_or_zero_energy():
-    """kpi 无发电量键 / 发电量为 0 → LCOE=None 且附说明。"""
-    kpi_no_energy = {k: v for k, v in _basic_kpi().items() if k != "annual_pv_kwh"}
-    result = compute_financials(kpi_no_energy, _basic_flows(), 100, 50, _basic_params())
-    assert result.lcoe is None
-    assert "无年度发电量键" in result.detail["lcoe_note"]
-
-    kpi_zero_energy = _basic_kpi(energy_kwh=0.0)
-    result = compute_financials(kpi_zero_energy, _basic_flows(), 100, 50, _basic_params())
-    assert result.lcoe is None
-    assert "为 0" in result.detail["lcoe_note"]
-
-
-def test_compute_financials_si_energy_via_units():
-    """SI 发电量键(J)经 core.units.convert 换算 kWh,与 kWh 键结果一致。"""
-    kpi_si = _basic_kpi()
-    kpi_si.pop("annual_pv_kwh")
-    kpi_si["annual_pv_gen_j"] = 3.6e9  # = 1000 kWh
-    result_si = compute_financials(kpi_si, _basic_flows(), 100, 50, _basic_params())
-    result_kwh = compute_financials(_basic_kpi(), _basic_flows(), 100, 50, _basic_params())
-    assert result_si.lcoe == result_kwh.lcoe
-
-
-def test_compute_financials_list_flows_and_empty_arrays():
-    """flows 为纯 list / 空数组时仍可计算(不崩溃)。"""
-    flows_list = {"cost_buy": [3.0, 3.0], "cost_gas": [1.0, 1.0], "revenue_sell": [0.5, 0.5]}
-    result = compute_financials(_basic_kpi(), flows_list, 100, 50, _basic_params())
-    assert result.annual_op_cost == Decimal("7")
-
-    flows_empty = {"cost_buy": np.array([]), "cost_gas": np.array([]), "revenue_sell": np.array([])}
-    kpi = _basic_kpi()
-    kpi["total_op_cost"] = 0.0
-    result = compute_financials(kpi, flows_empty, 100, 50, _basic_params())
-    assert result.annual_op_cost == Decimal("0")
-    assert result.lcoe is not None  # 发电量仍在
-
-
-def test_compute_financials_default_params():
-    """params=None 时使用 FinanceParams() 默认值。"""
-    result = compute_financials(_basic_kpi(), _basic_flows(), 100, 50)
-    assert result.detail["discount_rate"] == "0.08"
-    assert result.detail["tax_rate"] == "0.25"
-    assert result.detail["project_years"] == 20
-
-
-# ---------------------------------------------------------------------------
-# params:配置来源
-# ---------------------------------------------------------------------------
-
-
-def test_finance_params_defaults():
-    """空配置 / None → 全部默认值。"""
-    for cfg in ({}, None, {"parameters": {}}):
-        params = finance_params_from_config(cfg)
-        assert params.discount_rate == Decimal("0.08")
-        assert params.tax_rate == Decimal("0.25")
-        assert params.depreciation_years == 10
-        assert params.project_years == 20
-        assert params.currency == "CNY"
-        assert params.irr_floor == Decimal("0.08")
-
-
-def test_finance_params_from_config():
-    """calc_config parameters.economic + 顶层 irr_floor → FinanceParams。"""
-    cfg = {
-        "irr_floor": 0.1,
-        "parameters": {
-            "economic": {
-                "discount_rate": 0.05,
-                "tax_rate": 0.2,
-                "project_years": 15,
-                "depreciation_years": 5,
-                "currency": "USD",
-            }
-        },
-    }
-    params = finance_params_from_config(cfg)
-    assert params.discount_rate == Decimal("0.05")
-    assert params.tax_rate == Decimal("0.2")
-    assert params.project_years == 15
-    assert params.depreciation_years == 5
-    assert params.currency == "USD"
-    assert params.irr_floor == Decimal("0.1")
-
-
-def test_finance_params_from_config_params_alias():
-    """文档别名路径 calc_config.params.economic 兼容。"""
-    params = finance_params_from_config({"params": {"economic": {"discount_rate": 0.06}}, "irr_floor": 0.09})
-    assert params.discount_rate == Decimal("0.06")
-    assert params.irr_floor == Decimal("0.09")
-    assert params.tax_rate == Decimal("0.25")  # 其余默认
-
-
-def test_finance_params_frozen():
-    """FinanceParams 不可变。"""
-    with pytest.raises(FrozenInstanceError):
-        FinanceParams().discount_rate = Decimal("0.1")  # type: ignore[misc]
-
-
-# ---------------------------------------------------------------------------
-# 门面与结果类型
-# ---------------------------------------------------------------------------
+    assert evaluate_payback([-100, 30, 30]) == (None, PaybackStatus.not_recovered)
+    assert evaluate_payback([100, 5]) == (None, PaybackStatus.not_applicable)
+    assert evaluate_payback([]) == (None, PaybackStatus.not_applicable)
 
 
 def test_facade_exports():
     """finance 门面导出全部公共入口(03 §7.2)。"""
-    from iesplan.finance import (
-        IRRStatus as S,
-        build_equity_cashflows as b,
-        compute_financials as c,
-        compute_lcoe as l,
-        compute_payback as p,
-        equity_irr as e,
-        finance_params_from_config as f,
-        project_npv as n,
-    )
+    from iesplan.finance import IRRStatus as S
+    from iesplan.finance import build_equity_cashflows as b
+    from iesplan.finance import equity_irr as e
+    from iesplan.finance import evaluate_payback as p
+    from iesplan.finance import project_npv as n
 
     assert S.unique == "unique"
-    assert callable(b) and callable(c) and callable(l) and callable(p) and callable(e) and callable(f)
-    assert callable(n)
-
-
-def test_financial_result_dataclass_defaults():
-    """FinancialResult.detail 默认空字典(evidence 块可序列化)。"""
-    result = FinancialResult(
-        irr=None,
-        irr_status=IRRStatus.none,
-        npv=Decimal("0"),
-        payback_years=None,
-        lcoe=None,
-        capex=Decimal("0"),
-        baseline_cost=Decimal("0"),
-        annual_op_cost=Decimal("0"),
-        annual_revenue=Decimal("0"),
-        cashflows=[],
-    )
-    assert result.detail == {}
-    assert result.npv == Decimal("0")
-    assert result.irr_status == IRRStatus.none
+    assert callable(b) and callable(p) and callable(e) and callable(n)

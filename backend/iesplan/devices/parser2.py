@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from iesplan.core.diagnostics import (
     SEVERITY_ERROR,
@@ -41,12 +43,12 @@ from iesplan.devices.contracts2 import (
     DeviceInfo,
     DeviceModelDocument,
     EquationRelation,
-    EquationVariable,
     Equations,
+    EquationVariable,
     InterfaceSpec,
     PropertySpec,
-    TemplateInputSpec,
     TemplateInputs,
+    TemplateInputSpec,
     is_valid_id,
 )
 
@@ -60,10 +62,18 @@ class ParseError(Exception):
     """结构无法解释时的解析异常（携带行号信息，由调用方转诊断）。"""
 
 
+@lru_cache(maxsize=1)
 def _load_schema() -> dict:
     path = Path(__file__).resolve().parent / SCHEMA_FILE
     with path.open(encoding="utf-8") as fh:
         return json.load(fh)
+
+
+@lru_cache(maxsize=1)
+def _schema_validator():
+    from jsonschema import Draft202012Validator
+
+    return Draft202012Validator(_load_schema())
 
 
 def _diag(code: str, detail: str, *, file: str, field: str | None = None,
@@ -191,8 +201,8 @@ def validate_equations(
     interfaces: Mapping[str, InterfaceSpec],
     *,
     file: str,
-) -> None:
-    """校验 equations：变量单位/值域、引用白名单、时间索引与循环引用。
+) -> Equations:
+    """校验 equations 并构建值对象（变量单位/值域、引用白名单、时间索引与循环引用）。
 
     校验失败以 ParseError 抛出（聚合诊断由调用方逐项 catch 收集）。
     """
@@ -256,7 +266,8 @@ def validate_equations(
         )
         allowed.add(vid)
 
-    relation_ids: list[str] = []
+    relation_ids: set[str] = set()
+    parsed_relations: list[EquationRelation] = []
     relation_edges: list[tuple[str, tuple[str, ...]]] = []
     for i, rraw in enumerate(relations_raw):
         if not isinstance(rraw, Mapping):
@@ -267,33 +278,30 @@ def validate_equations(
             raise ParseError(f"equations.relations[{i}].id 非法: {rid!r}")
         if rid in relation_ids:
             raise ParseError(f"relation ID 重复: {rid!r}")
-        relation_ids.append(rid)
+        relation_ids.add(rid)
         if not isinstance(expr, str) or not expr.strip():
             raise ParseError(f"relation {rid!r} 缺少 expression")
         try:
             lhs, rhs = split_relation(expr)
-            for side in (lhs, rhs):
-                atoms, _ = reference_atoms(side, rid)
-                for name in atoms:
-                    if name not in allowed:
-                        raise ParseError(
-                            f"relation {rid!r} 引用了未声明的标识符: {name!r}（只允许 properties、interfaces、equations.variables）"
-                        )
-            # 左侧必须恰好一个引用原子（输出变量），但为兼容 battery 的 exclusivity 约束
-            # charge[t] * discharge[t] = 0（左側 2 变量），放宽为 1 或 2
             lhs_atoms, _ = reference_atoms(lhs, rid)
+            rhs_atoms, _ = reference_atoms(rhs, rid)
+            for name in lhs_atoms + rhs_atoms:
+                if name not in allowed:
+                    raise ParseError(
+                        f"relation {rid!r} 引用了未声明的标识符: {name!r}（只允许 properties、interfaces、equations.variables）"
+                    )
             if len(lhs_atoms) not in (1, 2):
                 raise ParseError(f"relation {rid!r} 左侧必须恰好一个或两个变量（当前 {len(lhs_atoms)} 个）")
-            # 边: lhs 变量 -> rhs 引用（用于循环引用检测；变量为起点、引用为终点）
-            rhs_atoms, _ = reference_atoms(rhs, rid)
             relation_edges.append((lhs_atoms[0], rhs_atoms))
         except EquationSyntaxError as exc:
             raise ParseError(str(exc)) from exc
+        parsed_relations.append(EquationRelation(id=rid, expression=expr))
 
     try:
         check_cycles(var_specs, relation_edges)
     except EquationSyntaxError as exc:
         raise ParseError(str(exc)) from exc
+    return Equations(variables=var_specs, relations=tuple(parsed_relations))
 
 
 # ---------------------------------------------------------------------------
@@ -413,15 +421,7 @@ def parse_device_model_v2(raw: Mapping[str, Any], *, file: str = "") -> DeviceMo
 
     # ---- 阶段 1: JSON Schema（顶层结构 + 未知核心字段 + 字段类型） ----
     try:
-        import jsonschema
-    except ImportError:  # pragma: no cover
-        diags.append(_diag("SYS-CFG-001", "jsonschema 依赖缺失", file=file))
-        return DeviceModelParseResult(document=None, diagnostics=diags)
-    schema = _load_schema()
-    try:
-        from jsonschema import Draft202012Validator
-
-        errors = list(Draft202012Validator(schema).iter_errors(dict(raw)))
+        errors = sorted(_schema_validator().iter_errors(dict(raw)), key=lambda e: list(e.path))
     except ImportError:  # pragma: no cover
         diags.append(_diag("SYS-CFG-001", "jsonschema 依赖缺失", file=file))
         return DeviceModelParseResult(document=None, diagnostics=diags)
@@ -570,50 +570,7 @@ def parse_device_model_v2(raw: Mapping[str, Any], *, file: str = "") -> DeviceMo
         diags.append(_diag("SYS-CFG-001", "equations 必须是 mapping", file=file, field="equations"))
     else:
         try:
-            validate_equations(equations_raw, properties, interfaces, file=file)
-            eq_vars = {
-                vid: EquationVariable(
-                    id=vid,
-                    unit=vraw.get("unit", "").strip(),
-                    valid_range=(
-                        _check_range_bounds_ref(
-                            vraw["valid_range"].get("minimum") if isinstance(vraw.get("valid_range"), Mapping) else None,
-                            vraw["valid_range"].get("maximum") if isinstance(vraw.get("valid_range"), Mapping) else None,
-                            properties, file, f"equations.variables.{vid}",
-                        )[0]
-                        if vraw.get("valid_range") is not None
-                        else None
-                    ),
-                    initial_property_ref=(
-                        vraw["initial"].get("property_ref")
-                        if isinstance(vraw.get("initial"), Mapping)
-                        else None
-                    ),
-                    initial_expression=(
-                        vraw["initial"].get("expression")
-                        if isinstance(vraw.get("initial"), Mapping)
-                        else None
-                    ),
-                    minimum_property_ref=(
-                        vraw["valid_range"].get("minimum", {}).get("property_ref")
-                        if isinstance(vraw.get("valid_range"), Mapping)
-                        and isinstance(vraw["valid_range"].get("minimum"), Mapping)
-                        else None
-                    ),
-                    maximum_property_ref=(
-                        vraw["valid_range"].get("maximum", {}).get("property_ref")
-                        if isinstance(vraw.get("valid_range"), Mapping)
-                        and isinstance(vraw["valid_range"].get("maximum"), Mapping)
-                        else None
-                    ),
-                )
-                for vid, vraw in equations_raw.get("variables", {}).items()
-            }
-            relations = tuple(
-                EquationRelation(id=r.get("id", ""), expression=r.get("expression", ""))
-                for r in equations_raw.get("relations", [])
-            )
-            equations = Equations(variables=dict(eq_vars), relations=relations)
+            equations = validate_equations(equations_raw, properties, interfaces, file=file)
         except ParseError as exc:
             diags.append(_diag("SYS-CFG-001", str(exc), file=file, field="equations"))
 

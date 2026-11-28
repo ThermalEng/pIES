@@ -47,7 +47,7 @@ from iesplan.core.expression import (
     ExpressionSyntaxError,
 )
 from iesplan.core.units import ALIAS_MAP, UNITS, dims_of
-from iesplan.finance import CURRENCIES, EffectiveFinanceConfig, FinanceTypeEntry
+from iesplan.finance import EffectiveFinanceConfig, FinanceTypeEntry
 
 #: 分量后缀族(实例前缀合法)与能源后缀族(绑定前缀合法)
 _COST_SUFFIXES: tuple[str, ...] = ("upfront_capex", "annual_fixed_om", "period_variable_om")
@@ -56,11 +56,6 @@ _DEMAND_SUFFIX = "period_demand_charge"
 
 #: 标识符词元
 _IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-
-#: 金额字面量(数值 + 币种词)：只核已知币种词汇，币种须与快照一致
-_CURRENCY_LITERAL_RE = re.compile(
-    r"(?<![A-Za-z0-9_.])\d[\d_]*(?:\.\d+)?\s*(CNY|USD)(?![A-Za-z0-9_])"
-)
 
 
 def _plan_fail(diags, code, field, reason, extra=None):
@@ -148,14 +143,7 @@ def _check_expression(
     prod: Mapping[str, dict],
     diags: list[Diagnostic],
 ) -> None:
-    """单个表达式：币种字面量 → __ 预分类 → 别名改写 → 公共引擎。"""
-    for match in _CURRENCY_LITERAL_RE.finditer(expr):
-        if match.group(1) != currency:
-            _plan_fail(
-                diags, ASM_PLAN_DIM, field, "currency_mismatch",
-                {"expression": expr, "literal": match.group(0).strip(), "currency": currency},
-            )
-            return
+    """单个表达式：__ 预分类 → 别名改写 → 公共引擎（含币种与量纲检查）。"""
     for token in _IDENT_RE.findall(expr):
         if "__" not in token or token in allowed:
             continue
@@ -191,19 +179,22 @@ def _check_expression(
             {"expression": expr, "identifier": token},
         )
         return
-    # 别名改写与编译收敛到公共规划 IR 入口（币种已在上方先行核对，
-    # 此处传 currency=None 不重复核对；单位字面量由引擎内部一次改写）。
     try:
-        compile_planning_expression(expr, allowed, currency=None)
+        compile_planning_expression(expr, allowed, currency=currency)
     except ExpressionSyntaxError as exc:
         _plan_fail(
             diags, ASM_PLAN_SYNTAX, field, "expression_syntax",
             {"expression": expr, "detail": str(exc)},
         )
     except ExpressionDimensionError as exc:
+        reason = (
+            "currency_mismatch"
+            if "literal" in exc.params and "currency" in exc.params
+            else "dimension_mismatch"
+        )
         _plan_fail(
-            diags, ASM_PLAN_DIM, field, "dimension_mismatch",
-            {"expression": expr, "detail": str(exc)},
+            diags, ASM_PLAN_DIM, field, reason,
+            {"expression": expr, "detail": str(exc), **exc.params},
         )
     except ExpressionCodeError as exc:
         symbol = str(exc.params.get("variable", ""))
