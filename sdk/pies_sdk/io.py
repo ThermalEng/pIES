@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -322,6 +323,43 @@ def read_algorithm_request(work_in: Path = DEFAULT_WORK_IN) -> dict[str, Any]:
     return data
 
 
+_FIN_EVAL_STR_FIELDS = (
+    "status",
+    "currency",
+    "price_basis",
+    "construction_total",
+    "construction_total_unit",
+    "annual_fixed_om",
+)
+_FIN_EVAL_INT_MINS = (
+    ("evaluation_years", 1),
+    ("operation_years", 1),
+    ("construction_period", 0),
+    ("base_year", 1),
+)
+_FIN_EVAL_LIST_FIELDS = (
+    "construction_units",
+    "payments_applied",
+    "net_cashflows",
+    "cost_items",
+    "amounts",
+    "cash_movements",
+    "assets",
+    "annual_operation",
+    "monthly_demand",
+    "annual_net_flows",
+)
+_FIN_EVAL_TAX_LIST_FIELDS = (
+    "vat",
+    "vat_rules",
+    "refunds",
+    "income",
+    "depreciation",
+    "loss_balances",
+    "derived",
+)
+
+
 def _validate_financial_evaluation_mapping(data: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(data, Mapping):
         raise StageIOError("FinancialEvaluation must be a JSON object")
@@ -331,14 +369,62 @@ def _validate_financial_evaluation_mapping(data: Mapping[str, Any]) -> dict[str,
         raise StageIOError(
             f"Invalid FinancialEvaluation schema_version: {data.get('schema_version')!r}"
         )
-    status = data.get("status")
-    if not isinstance(status, str) or not status:
-        raise StageIOError("FinancialEvaluation requires non-empty string 'status'")
-    currency = data.get("currency")
-    if not isinstance(currency, str) or not currency:
-        raise StageIOError("FinancialEvaluation requires non-empty string 'currency'")
-    if not isinstance(data.get("evaluation"), Mapping):
+    for key in _FIN_EVAL_STR_FIELDS:
+        val = data.get(key)
+        if not isinstance(val, str) or not val:
+            raise StageIOError(f"FinancialEvaluation requires non-empty string {key!r}")
+    if not isinstance(data.get("profile_id"), str):
+        raise StageIOError("FinancialEvaluation requires string 'profile_id'")
+    for key, minimum in _FIN_EVAL_INT_MINS:
+        val = data.get(key)
+        if isinstance(val, bool) or not isinstance(val, int) or val < minimum:
+            raise StageIOError(
+                f"FinancialEvaluation requires integer {key!r} >= {minimum}, got {val!r}"
+            )
+    discount_rate = data.get("discount_rate")
+    if (
+        isinstance(discount_rate, bool)
+        or not isinstance(discount_rate, (int, float))
+        or not math.isfinite(float(discount_rate))
+    ):
+        raise StageIOError(
+            f"FinancialEvaluation requires finite number 'discount_rate', got {discount_rate!r}"
+        )
+    for key in _FIN_EVAL_LIST_FIELDS:
+        if not isinstance(data.get(key), list):
+            raise StageIOError(f"FinancialEvaluation.{key} requires list")
+
+    comparison = data.get("comparison")
+    if (
+        not isinstance(comparison, Mapping)
+        or not isinstance(comparison.get("mode"), str)
+        or not comparison["mode"]
+    ):
+        raise StageIOError("FinancialEvaluation.comparison requires non-empty string 'mode'")
+    tax_cash = data.get("tax_cash")
+    if not isinstance(tax_cash, Mapping):
+        raise StageIOError("FinancialEvaluation.tax_cash requires object")
+    for key in _FIN_EVAL_TAX_LIST_FIELDS:
+        if not isinstance(tax_cash.get(key), list):
+            raise StageIOError(f"FinancialEvaluation.tax_cash.{key} requires list")
+
+    evaluation = data.get("evaluation")
+    if not isinstance(evaluation, Mapping):
         raise StageIOError("FinancialEvaluation requires 'evaluation' object")
+    if not isinstance(evaluation.get("rows"), list):
+        raise StageIOError("FinancialEvaluation.evaluation.rows requires list")
+    npv = evaluation.get("npv")
+    if (
+        isinstance(npv, bool)
+        or not (
+            (isinstance(npv, str) and bool(npv))
+            or (isinstance(npv, (int, float)) and math.isfinite(float(npv)))
+        )
+    ):
+        raise StageIOError("FinancialEvaluation.evaluation.npv requires number or numeric string")
+    irr_status = evaluation.get("irr_status")
+    if not isinstance(irr_status, str) or not irr_status:
+        raise StageIOError("FinancialEvaluation.evaluation requires non-empty string 'irr_status'")
     return dict(data)
 
 
