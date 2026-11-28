@@ -76,7 +76,6 @@ TEMPLATE_MEDIA_TYPE: str = "application/json"
 #: 模板域诊断码(集中登记于 core/diagnostics.py NEW_DIAG_CODES)
 TPL_MDL_YAML_PARSE = "TPL-MDL-001"  # 模板 YAML 解析失败
 TPL_MDL_VALIDATION_FAILED = "TPL-MDL-002"  # 模板校验失败(保存/发布拒绝, 包络码)
-TPL_MDL_REVISION_CONFLICT = "TPL-MDL-003"  # 草稿乐观锁冲突
 TPL_MDL_NOT_FOUND = "TPL-MDL-004"  # 模板或 revision 不存在
 TPL_MDL_STATUS_INVALID = "TPL-MDL-005"  # 生命周期状态不允许该操作
 TPL_MDL_REVISION_REQUIRED = "TPL-MDL-006"  # 尚未发布, 需要先发布
@@ -108,13 +107,6 @@ class TemplateValidationError(AppError):
     severity = SEVERITY_ERROR
     message_key = "ies.diag.tpl.validation_failed"
     http_status = 400
-
-
-class TemplateConflictError(ConflictError):
-    """模板状态/乐观锁冲突(HTTP 409, TPL-MDL-003)。"""
-
-    code = TPL_MDL_REVISION_CONFLICT
-    message_key = "ies.diag.tpl.revision_conflict"
 
 
 def _status_error(template_id: str, status: str) -> AppError:
@@ -458,12 +450,10 @@ def _save_draft(
     template_id: str,
     *,
     model_yaml: str,
-    expected_revision: int | None,
     description: str | None = None,
 ) -> dict[str, Any]:
     """保存模板草稿(完整校验 → 校验通过落盘; 失败仅保留诊断)。
 
-    乐观锁: ``expected_revision`` 与当前 ``draft_revision`` 不一致时 409;
     校验失败返回 400 包络码(诊断入 params.diagnostics), 草稿内容不变。
     """
     template = _get_owned_template(db, user, template_id)
@@ -474,13 +464,6 @@ def _save_draft(
             code="API-VAL-004",
             message_key="ies.diag.tpl.api.stable_id_invalid",
             params={"template_id": template.template_id, "expected": "user.<namespace>.device.<slug>"},
-            location={"object_type": "model_template", "template_id": template_id},
-        )
-    if expected_revision is not None and template.draft_revision != expected_revision:
-        raise TemplateConflictError(
-            "模板草稿已被其他操作更新",
-            params={"expected_revision": expected_revision,
-                    "current_revision": template.draft_revision},
             location={"object_type": "model_template", "template_id": template_id},
         )
     validation = validate_template_yaml(model_yaml)
@@ -556,13 +539,12 @@ def save_template_draft(
     template_id: str,
     *,
     model_yaml: str,
-    expected_revision: int | None,
     description: str | None = None,
 ) -> dict[str, Any]:
     """事务型草稿保存命令(application 统一 commit/rollback 边界)。"""
     try:
         result = _save_draft(db, user, template_id, model_yaml=model_yaml,
-                             expected_revision=expected_revision, description=description)
+                             description=description)
         db.commit()
         return result
     except Exception:
@@ -732,8 +714,6 @@ def _publish(
     db: Session,
     user,
     template_id: str,
-    *,
-    expected_revision: int | None,
 ) -> dict[str, Any]:
     """将已校验草稿直接发布为当前唯一发布 revision。"""
     template = _get_owned_template(db, user, template_id)
@@ -744,13 +724,6 @@ def _publish(
             code="API-VAL-004",
             message_key="ies.diag.tpl.api.stable_id_invalid",
             params={"template_id": template.template_id, "expected": "user.<namespace>.device.<slug>"},
-            location={"object_type": "model_template", "template_id": template_id},
-        )
-    if expected_revision is not None and template.draft_revision != expected_revision:
-        raise TemplateConflictError(
-            "模板草稿已被其他操作更新",
-            params={"expected_revision": expected_revision,
-                    "current_revision": template.draft_revision},
             location={"object_type": "model_template", "template_id": template_id},
         )
     if template.draft_yaml_object_id is None:
@@ -822,12 +795,10 @@ def publish_template(
     db: Session,
     user,
     template_id: str,
-    *,
-    expected_revision: int | None,
 ) -> dict[str, Any]:
     """事务型发布命令。"""
     try:
-        result = _publish(db, user, template_id, expected_revision=expected_revision)
+        result = _publish(db, user, template_id)
         db.commit()
         return result
     except Exception:

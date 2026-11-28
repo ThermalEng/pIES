@@ -37,11 +37,9 @@ from iesplan.configuration.contracts import (
     PlanningRevisionRecord,
 )
 from iesplan.db import (
-    Base,
     JSONB,
+    Base,
     bigint_pk,
-    drop_trigger_function_sql,
-    immutable_trigger_sql,
 )
 
 
@@ -575,11 +573,3 @@ IMMUTABLE_TABLES: tuple[str, ...] = (
     "planning_configs",
     "calc_configs",
 )
-
-
-def install_triggers() -> tuple[str, ...]:
-    """公开钩子: 返回本域触发器部署语句(按执行序, 含幂等 DROP, 供组合根编排收集)。"""
-    statements = [drop_trigger_function_sql(f"tg_{table}_immutable") for table in IMMUTABLE_TABLES]
-    statements.extend(immutable_trigger_sql(table) for table in IMMUTABLE_TABLES)
-    statements.append(drop_trigger_function_sql("tg_calc_configs_frozen"))
-    return tuple(statements)

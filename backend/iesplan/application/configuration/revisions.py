@@ -34,9 +34,7 @@ storage 公开门面``；不导入 ORM、不导入其他域内部模块、不调
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
-from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
@@ -50,7 +48,7 @@ from iesplan.configuration.contracts import (
 )
 from iesplan.core.contracts import PlanningConfig, PlanningConfigError
 from iesplan.core.diagnostics import SEVERITY_ERROR
-from iesplan.core.errors import AppError, ConflictError, NotFoundError
+from iesplan.core.errors import AppError, NotFoundError
 from iesplan.core.yamlmini import dump as yaml_dump
 from iesplan.finance import (
     EffectiveFinanceConfig,
@@ -285,60 +283,6 @@ def _current_overrides(
     return row, overrides
 
 
-def _store_config_receipt(
-    db: Session,
-    *,
-    kind: str,
-    project_id: int,
-    revision: int,
-    refs: dict,
-    created_by: int,
-) -> int:
-    """可审计回执落对象存储, 返回对象 id(0.6.5 条目 1 退出标准)。
-
-    回执记录本次 revision 固定的引用(稳定 ID/revision), 不存业务文本
-    摘要; 调用方把返回 id 写入 revision 行 receipt_object_id 并建 owner
-    引用(防 orphan 清理)。失败抛错, 由外层事务回滚(无部分发布)。
-    """
-    receipt = {
-        "schema": "ies.config-receipt",
-        "schema_version": "1",
-        "kind": kind,
-        "project_id": project_id,
-        "revision": revision,
-        "refs": dict(refs),
-        "created_by": created_by,
-        "created_at": datetime.now(UTC).isoformat(),
-    }
-    handle = put_object(
-        db,
-        json.dumps(receipt, ensure_ascii=False, sort_keys=True).encode("utf-8"),
-        "application/json",
-        source_category="config_receipt",
-    )
-    return handle.id
-
-
-def _attach_config_receipt(
-    db: Session,
-    *,
-    object_id: int,
-    ref_type: str,
-    row_id: int,
-    ref_entity_type: str,
-    purpose: str,
-) -> None:
-    """回执对象建 owner 引用(引用清单为权威, 防 orphan 清理误回收)。"""
-    add_ref(
-        db,
-        object_id,
-        ref_type,
-        row_id,
-        ref_entity_type=ref_entity_type,
-        purpose=purpose,
-    )
-
-
 def _set_project_finance_profile(
     db: Session,
     project_id: int,
@@ -353,10 +297,9 @@ def _set_project_finance_profile(
     project = project_domain.require_project(db, project_id)
     profile_row, _ = get_finance_profile_by_ref(db, profile_id)
     # 失效旧 Planning 由 _set_project_profile + save_finance_overrides_empty 共同保证
-    project = _set_project_profile(db, project, profile_row)
-    # 传入当前指针(None 因已清空)以生成空覆盖
+    _set_project_profile(db, project, profile_row)
     overrides_rev, eff_row, effective = _save_finance_overrides_empty(
-        db, project_id, project.overrides_revision, user_id
+        db, project_id, user_id
     )
     return overrides_rev, eff_row, effective
 
@@ -473,7 +416,6 @@ def _save_finance_overrides(
     db: Session,
     project_id: int,
     payload: object,
-    expected_revision: int | None,
     user_id: int,
 ) -> tuple[int, EffectiveRevisionRecord, EffectiveFinanceConfig]:
     """保存 FinanceOverrides: 追加 revision → 重新合并生成 Effective（只 flush，不提交）。
@@ -483,13 +425,11 @@ def _save_finance_overrides(
     2. 严格恢复 + 对目标 Profile 结构校验(profile_ref 必须精确匹配, 覆盖
        只许既有叶子, 禁改单位/carrier/direction/tax, 禁新增 finance_type/
        price_id);
-    3. 乐观锁: expected_revision 必须等于项目当前 overrides_revision
-       (None=首次, 空覆盖文档语义; 不匹配 → 409);
-    4. 追加 Overrides revision(空覆盖 = 显式空文档; 版本链以显式 revision
+    3. 追加 Overrides revision(空覆盖 = 显式空文档; 版本链以显式 revision
        引用, 不计算业务文本摘要);
-    5. 从 Profile + 新 Overrides 确定性合并 → 追加 Effective revision →
+    4. 从 Profile + 新 Overrides 确定性合并 → 追加 Effective revision →
        更新项目 overrides_revision + effective_finance_revision;
-    6. 任何新 Effective 生成都会使当前 planning 指针失效(历史行保留,
+    5. 任何新 Effective 生成都会使当前 planning 指针失效(历史行保留,
        宪法 4.6: 规划必须重新引用新有效快照)。
 
     返回 (overrides_revision, effective_row, effective)。
@@ -517,48 +457,17 @@ def _save_finance_overrides(
             code=_triplet_error_code(exc),
             params={"detail": str(exc)},
         ) from exc
-    if project.overrides_revision != expected_revision:
-        raise ConflictError(
-            "财务覆盖已在其他会话中修改, 请基于最新 revision 重试",
-            code="SYS-STORE-004",
-            params={
-                "expected_revision": expected_revision,
-                "current": project.overrides_revision,
-            },
-        )
-    # 追加 Overrides revision(序号经域预读表内 max+1; Profile 切换后指针清空
-    # 不重置计数; 回执对象先于行落盘, 故序号显式传入, 唯一约束兜底并发)
     next_overrides_rev = configuration_domain.next_overrides_revision(db, project_id)
-    overrides_receipt_id = _store_config_receipt(
-        db,
-        kind="finance_overrides",
-        project_id=project_id,
-        revision=next_overrides_rev,
-        refs={"profile_id": overrides.profile_ref["id"]},
-        created_by=user_id,
-    )
-    overrides_row = configuration_domain.append_overrides(
+    configuration_domain.append_overrides(
         db,
         project_id=project_id,
         revision=next_overrides_rev,
         content=overrides.to_dict(),
         profile_id=overrides.profile_ref["id"],
         created_by=user_id,
-        receipt_object_id=overrides_receipt_id,
+        receipt_object_id=None,
     )
-    _attach_config_receipt(
-        db,
-        object_id=overrides_row.receipt_object_id,
-        ref_type="finance_overrides_revision",
-        row_id=overrides_row.id,
-        ref_entity_type="finance_overrides",
-        purpose="finance_overrides_receipt",
-    )
-    # 合并生成 Effective(from_dict 已按 Profile 完成全部结构校验, 合并失败即
-    # 内部错误, 不吞异常, 事务回滚后以 500 可见)
     effective = merge_effective(profile, overrides)
-    # 签发内容对象: 已签发快照的确定性 YAML 字节写入对象存储(真实对象身份),
-    # revision 精确引用其身份; receipt 只存校验回执, 不冒充内容对象。
     content_handle = put_object(
         db,
         effective_to_yaml(effective).encode("utf-8"),
@@ -566,17 +475,6 @@ def _save_finance_overrides(
         source_category="effective_finance",
     )
     next_eff_rev = configuration_domain.next_effective_revision(db, project_id)
-    eff_receipt_id = _store_config_receipt(
-        db,
-        kind="effective_finance",
-        project_id=project_id,
-        revision=next_eff_rev,
-        refs={
-            "profile_id": effective.profile_id,
-            "overrides_revision": next_overrides_rev,
-        },
-        created_by=user_id,
-    )
     eff_row = configuration_domain.append_effective(
         db,
         project_id=project_id,
@@ -584,22 +482,14 @@ def _save_finance_overrides(
         content=effective.to_dict(),
         profile_id=effective.profile_id,
         created_by=user_id,
-        receipt_object_id=eff_receipt_id,
+        receipt_object_id=None,
         content_object_id=content_handle.id,
     )
-    _attach_config_receipt(
+    add_ref(
         db,
-        object_id=eff_row.receipt_object_id,
-        ref_type="effective_finance_revision",
-        row_id=eff_row.id,
-        ref_entity_type="effective_finance_revisions",
-        purpose="effective_finance_receipt",
-    )
-    _attach_config_receipt(
-        db,
-        object_id=content_handle.id,
-        ref_type="effective_finance_revision",
-        row_id=eff_row.id,
+        content_handle.id,
+        "effective_finance_revision",
+        eff_row.id,
         ref_entity_type="effective_finance_revisions",
         purpose="effective_finance_content",
     )
@@ -621,12 +511,11 @@ def save_finance_overrides(
     db: Session,
     project_id: int,
     payload: object,
-    expected_revision: int | None,
     user_id: int,
 ) -> tuple[int, EffectiveRevisionRecord, EffectiveFinanceConfig]:
     """事务型保存 FinanceOverrides；application 层统一提交或回滚。"""
     try:
-        result = _save_finance_overrides(db, project_id, payload, expected_revision, user_id)
+        result = _save_finance_overrides(db, project_id, payload, user_id)
         db.commit()
         return result
     except Exception:
@@ -637,7 +526,6 @@ def save_finance_overrides(
 def _save_finance_overrides_empty(
     db: Session,
     project_id: int,
-    expected_revision: int | None,
     user_id: int,
 ) -> tuple[int, EffectiveRevisionRecord, EffectiveFinanceConfig]:
     """无覆盖保存: 显式空 Overrides 文档 → 合并结果等于 Profile（只 flush，不提交）。"""
@@ -651,18 +539,17 @@ def _save_finance_overrides_empty(
         )
     profile = FinanceProfile.from_dict(profile_row.content)
     empty = FinanceOverrides.empty_for_profile(profile)
-    return _save_finance_overrides(db, project_id, empty.to_dict(), expected_revision, user_id)
+    return _save_finance_overrides(db, project_id, empty.to_dict(), user_id)
 
 
 def save_finance_overrides_empty(
     db: Session,
     project_id: int,
-    expected_revision: int | None,
     user_id: int,
 ) -> tuple[int, EffectiveRevisionRecord, EffectiveFinanceConfig]:
     """事务型无覆盖保存；application 层统一提交或回滚。"""
     try:
-        result = _save_finance_overrides_empty(db, project_id, expected_revision, user_id)
+        result = _save_finance_overrides_empty(db, project_id, user_id)
         db.commit()
         return result
     except Exception:
@@ -673,25 +560,23 @@ def save_finance_overrides_empty(
 def _delete_finance_overrides(
     db: Session,
     project_id: int,
-    expected_revision: int | None,
     user_id: int,
 ) -> tuple[int, EffectiveRevisionRecord, EffectiveFinanceConfig]:
     """清空覆盖: 追加显式空 Overrides + 新 Effective, 失效旧 Planning（只 flush，不提交）。
 
     不是删除历史, 而是追加空文档 revision(宪法 11 不可变追加)。
     """
-    return _save_finance_overrides_empty(db, project_id, expected_revision, user_id)
+    return _save_finance_overrides_empty(db, project_id, user_id)
 
 
 def delete_finance_overrides(
     db: Session,
     project_id: int,
-    expected_revision: int | None,
     user_id: int,
 ) -> tuple[int, EffectiveRevisionRecord, EffectiveFinanceConfig]:
     """事务型清空覆盖；application 层统一提交或回滚。"""
     try:
-        result = _delete_finance_overrides(db, project_id, expected_revision, user_id)
+        result = _delete_finance_overrides(db, project_id, user_id)
         db.commit()
         return result
     except Exception:
@@ -752,13 +637,11 @@ def _save_planning_config(
     db: Session,
     project_id: int,
     payload: object,
-    expected_revision: int | None,
     user_id: int,
 ) -> tuple[PlanningRevisionRecord, int]:
     """保存规划配置（只 flush，不提交）。
 
-    - 项目未生成 EffectiveFinanceConfig → 400;
-    - 乐观锁同前。
+    - 项目未生成 EffectiveFinanceConfig → 400。
     """
     project = project_domain.require_project(db, project_id)
     try:
@@ -823,28 +706,14 @@ def _save_planning_config(
                 "金额关系引用或表达式非法", code="PROJ-PLAN-003",
                 params=_diag_params(amount_diags),
             )
-    if project.planning_revision != expected_revision:
-        raise ConflictError(
-            "规划配置已在其他会话中修改, 请基于最新 revision 重试",
-            code="SYS-STORE-004",
-            params={"expected_revision": expected_revision, "current": project.planning_revision},
-        )
     next_revision = configuration_domain.next_planning_revision(db, project_id)
-    receipt_object_id = _store_config_receipt(
-        db,
-        kind="planning_config",
-        project_id=project_id,
-        revision=next_revision,
-        refs={"effective_revision": project.effective_finance_revision},
-        created_by=user_id,
-    )
     row = configuration_domain.append_planning(
         db,
         project_id=project_id,
         revision=next_revision,
         content=config.to_dict(),
         created_by=user_id,
-        receipt_object_id=receipt_object_id,
+        receipt_object_id=None,
     )
     project_domain.update_revision_pointers(
         db,
@@ -855,14 +724,6 @@ def _save_planning_config(
         planning_revision=next_revision,
     )
     db.flush()
-    _attach_config_receipt(
-        db,
-        object_id=row.receipt_object_id,
-        ref_type="planning_config_revision",
-        row_id=row.id,
-        ref_entity_type="planning_configs",
-        purpose="planning_config_receipt",
-    )
     return row, next_revision
 
 
@@ -870,12 +731,11 @@ def save_planning_config(
     db: Session,
     project_id: int,
     payload: object,
-    expected_revision: int | None,
     user_id: int,
 ) -> tuple[PlanningRevisionRecord, int]:
     """事务型保存规划配置；application 层统一提交或回滚。"""
     try:
-        result = _save_planning_config(db, project_id, payload, expected_revision, user_id)
+        result = _save_planning_config(db, project_id, payload, user_id)
         db.commit()
         return result
     except Exception:

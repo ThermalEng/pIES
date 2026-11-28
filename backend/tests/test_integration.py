@@ -29,13 +29,14 @@ from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
 from iesplan.api.deps import get_request_db  # noqa: E402
-from iesplan.config import settings  # noqa: E402
-from iesplan.db import Base  # noqa: E402
-from iesplan.main import create_app  # noqa: E402
-from iesplan.identity.persistence import User  # noqa: E402
 from iesplan.application import identity  # noqa: E402
 from iesplan.application import worker as worker_app  # noqa: E402
+from iesplan.config import settings  # noqa: E402
+from iesplan.db import Base  # noqa: E402
+from iesplan.identity.persistence import User  # noqa: E402
+from iesplan.main import create_app  # noqa: E402
 from iesplan.tasks import queue  # noqa: E402
+
 # 注册任务侧表: 结果域 persistence 在导入期即登记 evidence_packages(外键指向
 # 任务侧表), 而任务域 persistence 为延迟装载; 建表前必须显式导入, 否则
 # create_all 报 NoReferencedTableError(单文件运行时必现)。
@@ -630,7 +631,6 @@ def _prepare_project(
             },
             "constraints": {},
         },
-        None,
         user_id,
     )
     revision = _set_explicit_calc(client, user_id, pid, revision)
@@ -745,24 +745,14 @@ def test_submit_without_legacy_confirm_audit(client: TestClient, db: Session) ->
 
 
 def test_project_semantics(client: TestClient, db: Session) -> None:
-    """草稿乐观锁 409、归档后禁止编辑、删除须 confirm、版本创建/恢复。"""
+    """归档后禁止编辑、删除须 confirm、版本创建/恢复。"""
     eng_id = _seed_engineer_direct(client, db)
     pid = _create_project(client, eng_id)
-
-    # 乐观锁: 期望修订不符 → 409
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={"expected_revision": 99, "commands": []},
-        headers=_h(client, eng_id),
-    )
-    assert resp.status_code == 409
-    assert resp.json()["error"]["message_key"] == "ies.diag.store.save_conflict"
 
     # 正常推进一个修订(合法命令: 语言设置)
     resp = client.put(
         f"/api/projects/{pid}/draft",
         json={
-            "expected_revision": 1,
             "commands": [
                 {"id": "lang-1", "project_id": pid, "unit": "project",
                  "type": "project.set_language", "payload": {"language": "zh-CN"}}
@@ -772,21 +762,6 @@ def test_project_semantics(client: TestClient, db: Session) -> None:
     )
     assert resp.status_code == 200
     assert resp.json()["revision"] == 2
-
-    # 整批重试幂等: 同修订返回原结果且不再递增
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={
-            "expected_revision": 1,
-            "commands": [
-                {"id": "lang-1", "project_id": pid, "unit": "project",
-                 "type": "project.set_language", "payload": {"language": "zh-CN"}}
-            ],
-        },
-        headers=_h(client, eng_id),
-    )
-    assert resp.status_code == 200
-    assert resp.json()["revision"] == 2  # 不递增
 
     # 归档 → 编辑 409
     resp = client.post(f"/api/projects/{pid}/archive", headers=_h(client, eng_id))

@@ -1,12 +1,11 @@
-"""身份域 SQL repository 实现（users/roles/user_roles/credentials/window_sessions/app_settings/auth_events）。
+"""身份域 SQL repository 实现（users/roles/user_roles/credentials/window_sessions/app_settings）。
 
 - 本模块是 `IdentityRepository` 协议的实现，可经 `iesplan.identity` 门面调用；
-- 表真相收归本模块（Wave2A 由 iesplan.models.identity 迁入）；绝不 commit/rollback（调用方事务拥有）；
-- 唯一冲突转 `IdentityConflictError`；冲突后调用方须回滚会话
-  （与旧 services 契约一致；实测 SA 2.0 下 flush 失败后会话不可继续）；
-- 密钥材料绝不进入记录：密码哈希只经 `get_active_password_secret`
-  以原文字符串返回供验算，永不装入 DTO、不落日志；
-- 用户名/邮箱按旧 services 语义规范化（去空格转小写）后查询。
+- 绝不 commit/rollback（调用方事务拥有）；
+- 唯一冲突转 `IdentityConflictError`；
+- 密钥材料绝不进入记录：密码哈希只经 `get_active_password_auth` /
+  `get_active_password_secret` 返回供验算，永不装入 DTO、不落日志；
+- 用户名/邮箱规范化（去空格转小写）后查询。
 """
 
 from __future__ import annotations
@@ -22,7 +21,6 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
-    SmallInteger,
     Text,
     UniqueConstraint,
     select,
@@ -33,10 +31,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 from iesplan.db import (
     JSONB,
     Base,
-    InetType,
     bigint_pk,
-    drop_trigger_function_sql,
-    immutable_trigger_sql,
     regex_check,
 )
 from iesplan.identity.contracts import (
@@ -47,7 +42,6 @@ from iesplan.identity.contracts import (
     USER_STATUS_ACTIVE,
     USERNAME_RE,
     AppSettingRecord,
-    AuthEventRecord,
     CredentialRecord,
     IdentityConflictError,
     RoleRecord,
@@ -79,7 +73,6 @@ def _row_to_user(row: User) -> UserRecord:
         fixed_utc_offset_minutes=row.fixed_utc_offset_minutes,
         credential_version=row.credential_version,
         is_system=row.is_system,
-        auth_subject=row.auth_subject,
         public_namespace=row.public_namespace,
         last_login_at=_iso(row.last_login_at),
     )
@@ -91,7 +84,6 @@ def _row_to_credential(row: Credential) -> CredentialRecord:
         user_id=row.user_id,
         credential_type=row.credential_type,
         algorithm=row.algorithm,
-        strength_score=row.strength_score,
         requires_change=row.requires_change,
         expires_at=_iso(row.expires_at),
         revoked_at=_iso(row.revoked_at),
@@ -125,7 +117,6 @@ def _row_to_session(row: WindowSession) -> WindowSessionRecord:
         user_id=row.user_id,
         status=row.status,
         credential_version_at_issue=row.credential_version_at_issue,
-        last_seen_at=_iso(row.last_seen_at),
         expires_at=_iso(row.expires_at),
         revoked_at=_iso(row.revoked_at),
         revoked_by=row.revoked_by,
@@ -136,17 +127,6 @@ def _row_to_setting(row: AppSetting) -> AppSettingRecord:
     return AppSettingRecord(key=row.key, value=row.value, updated_by=row.updated_by)
 
 
-def _row_to_auth_event(row: AuthEvent) -> AuthEventRecord:
-    return AuthEventRecord(
-        id=row.id,
-        user_id=row.user_id,
-        session_id=row.session_id,
-        event_type=row.event_type,
-        occurred_at=_iso(row.occurred_at),
-        detail=row.detail,
-    )
-
-
 def get_user(db: Session, user_id: int) -> UserRecord | None:
     """按主键取用户（含停用）；不存在返回 None。"""
     row = db.get(User, user_id)
@@ -154,7 +134,7 @@ def get_user(db: Session, user_id: int) -> UserRecord | None:
 
 
 def get_user_by_username(db: Session, username: str) -> UserRecord | None:
-    """按用户名取用户（去空格转小写后查询，与旧 services 语义一致）。"""
+    """按用户名取用户（去空格转小写后查询）。"""
     row = db.execute(
         select(User).where(User.username == (username or "").strip().lower())
     ).scalar_one_or_none()
@@ -175,27 +155,6 @@ def get_user_by_namespace(db: Session, namespace: str) -> UserRecord | None:
         select(User).where(User.public_namespace == namespace)
     ).scalar_one_or_none()
     return _row_to_user(row) if row is not None else None
-
-
-def get_user_by_auth_subject(db: Session, subject: str) -> UserRecord | None:
-    """按外部主体(sub)取已绑定用户；未绑定返回 None。"""
-    row = db.execute(
-        select(User).where(User.auth_subject == subject)
-    ).scalar_one_or_none()
-    return _row_to_user(row) if row is not None else None
-
-
-def bind_auth_subject(db: Session, user_id: int, subject: str) -> UserRecord:
-    """绑定外部主体（唯一键；冲突抛 IdentityConflictError，调用方回滚）。"""
-    row = db.get(User, user_id)
-    if row is None:
-        raise UserNotFoundError("用户不存在", params={"user_id": user_id})
-    row.auth_subject = subject
-    try:
-        db.flush()
-    except IntegrityError as exc:
-        raise IdentityConflictError("外部主体已被绑定", params={"user_id": user_id}) from exc
-    return _row_to_user(row)
 
 
 def list_users(db: Session) -> list[UserRecord]:
@@ -322,10 +281,10 @@ def active_credentials_by_user(db: Session, user_ids: list[int]) -> dict[int, Cr
     return grouped
 
 
-def get_active_password_secret(db: Session, user_id: int) -> str | None:
-    """用户当前有效密码哈希（仅供验算；永不装入 DTO、不落日志）。"""
+def get_active_password_auth(db: Session, user_id: int) -> tuple[CredentialRecord, str] | None:
+    """单次查询返回用户当前有效密码凭证元数据及哈希（仅供认证与改密使用）。"""
     row = db.execute(
-        select(Credential.secret_hash)
+        select(Credential)
         .where(
             Credential.user_id == user_id,
             Credential.credential_type == "password",
@@ -334,7 +293,9 @@ def get_active_password_secret(db: Session, user_id: int) -> str | None:
         .order_by(Credential.created_at.desc())
         .limit(1)
     ).scalar_one_or_none()
-    return row
+    if row is None:
+        return None
+    return _row_to_credential(row), row.secret_hash
 
 
 def add_credential(
@@ -344,7 +305,6 @@ def add_credential(
     credential_type: str,
     secret_hash: str,
     algorithm: str | None = None,
-    strength_score: int = 0,
     requires_change: bool = True,
     created_by: int | None = None,
     rotated_at: str | None = None,
@@ -355,7 +315,6 @@ def add_credential(
         credential_type=credential_type,
         secret_hash=secret_hash,
         algorithm=algorithm,
-        strength_score=strength_score,
         requires_change=requires_change,
         created_by=created_by,
         rotated_at=datetime.fromisoformat(rotated_at) if rotated_at is not None else None,
@@ -505,7 +464,6 @@ def create_session(
         credential_version_at_issue=credential_version_at_issue,
         status=status,
         created_at=now,
-        last_seen_at=now,
         expires_at=datetime.fromisoformat(expires_at),
     )
     db.add(row)
@@ -536,22 +494,11 @@ def set_session_status(
     return _row_to_session(row)
 
 
-def heartbeat_session(db: Session, session_id: int) -> WindowSessionRecord:
-    """刷新会话 last_seen（高频调用，只 flush 不提交）；缺失抛 UserNotFoundError。"""
-    row = db.get(WindowSession, session_id)
-    if row is None:
-        raise UserNotFoundError("会话不存在", params={"session_id": session_id})
-    row.last_seen_at = _now()
-    db.flush()
-    return _row_to_session(row)
-
-
 def extend_session(db: Session, session_id: int, *, expires_at: str) -> WindowSessionRecord:
-    """续期会话（last_seen 与 expires_at 同步推进）；缺失抛 UserNotFoundError。"""
+    """续期会话（推进 expires_at）；缺失抛 UserNotFoundError。"""
     row = db.get(WindowSession, session_id)
     if row is None:
         raise UserNotFoundError("会话不存在", params={"session_id": session_id})
-    row.last_seen_at = _now()
     row.expires_at = datetime.fromisoformat(expires_at)
     db.flush()
     return _row_to_session(row)
@@ -598,40 +545,15 @@ def set_app_setting(
     return _row_to_setting(row)
 
 
-def record_auth_event(
-    db: Session,
-    *,
-    event_type: str,
-    user_id: int | None = None,
-    session_id: int | None = None,
-    ip: str | None = None,
-    user_agent: str | None = None,
-    detail: dict[str, Any] | None = None,
-) -> AuthEventRecord:
-    """追加认证审计事件（仅 INSERT，不提交；ip 由调用方域服务先白名单化）。"""
-    row = AuthEvent(
-        event_type=event_type,
-        user_id=user_id,
-        session_id=session_id,
-        ip=ip,
-        user_agent=user_agent,
-        detail=detail,
-    )
-    db.add(row)
-    db.flush()
-    return _row_to_auth_event(row)
-
-
 # ---------------------------------------------------------------------------
-# ORM 表定义: Wave2A 由 iesplan.models.identity 迁入, 表真相归本域所有。
+# ORM 表定义: 表真相归本域所有。
 # ---------------------------------------------------------------------------
 
 class User(Base):
     """用户账号(01 §1.1)。
 
-    生命周期状态: active 正常 / disabled 停用 / locked 锁定;删除一律软删。
-    新增 public_namespace：系统分配的 12 位小写 Crockford Base32（60 bit 熵），
-    首次需要时分配，终身不变、不可转让、不复用；不包含个人信息；账号改名/停用/重启用不改变。
+    生命周期状态: active 正常 / disabled 停用; 删除一律软删。
+    public_namespace: 系统分配的 12 位小写 Crockford Base32（60 bit 熵）。
     """
 
     __tablename__ = "users"
@@ -648,8 +570,6 @@ class User(Base):
     )
     credential_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa.text("0"))
     is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=sa.text("false"))
-    #: 外部认证主体(OIDC sub; 仅外部认证账号非空, 唯一约束防重复绑定)
-    auth_subject: Mapped[str | None] = mapped_column(Text)
     #: 公开命名空间（12 位小写 Crockford Base32，全局唯一，首次需要时分配）
     public_namespace: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
@@ -662,7 +582,7 @@ class User(Base):
         CheckConstraint("username = lower(username)", name="ck_users_username_lower"),
         regex_check(f"username ~ '{USERNAME_RE}'", name="ck_users_username_format"),
         regex_check(f"email IS NULL OR email ~ '{EMAIL_RE}'", name="ck_users_email_format"),
-        CheckConstraint("status IN ('active','disabled','locked')", name="ck_users_status"),
+        CheckConstraint("status IN ('active','disabled')", name="ck_users_status"),
         CheckConstraint("fixed_utc_offset_minutes BETWEEN -720 AND 840", name="ck_users_utc_offset"),
         regex_check(
             "public_namespace IS NULL OR public_namespace ~ '^[0-9a-hjkmnp-tv-z]{12}$'",
@@ -670,7 +590,6 @@ class User(Base):
         ),
         UniqueConstraint("username", name="uq_users_username"),
         UniqueConstraint("email", name="uq_users_email"),
-        UniqueConstraint("auth_subject", name="uq_users_auth_subject"),
         Index("idx_users_status", "status"),
         Index("uq_users_public_namespace", "public_namespace", unique=True,
               postgresql_where=sa.text("public_namespace IS NOT NULL"),
@@ -729,7 +648,7 @@ class UserRole(Base):
 
 
 class Credential(Base):
-    """凭证(哈希、强度、首次改密;不可变——只 INSERT, 01 §1.4)。"""
+    """凭证(哈希、首次改密; 不可变——只 INSERT, 01 §1.4)。"""
 
     __tablename__ = "credentials"
 
@@ -738,8 +657,6 @@ class Credential(Base):
     credential_type: Mapped[str] = mapped_column(Text, nullable=False)
     secret_hash: Mapped[str] = mapped_column(Text, nullable=False)
     algorithm: Mapped[str | None] = mapped_column(Text)
-    cost_params: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=sa.text("'{}'"))
-    strength_score: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     requires_change: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=sa.text("true"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=sa.func.now()
@@ -751,10 +668,9 @@ class Credential(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "credential_type IN ('password','totp','webauthn','recovery_code')",
+            "credential_type = 'password'",
             name="ck_credentials_type",
         ),
-        CheckConstraint("strength_score BETWEEN 0 AND 100", name="ck_credentials_strength"),
         Index(
             "uq_credentials_active_password",
             "user_id",
@@ -767,7 +683,7 @@ class Credential(Base):
 
 
 class WindowSession(Base):
-    """浏览器会话(单点登录, 01 §1.5)。"""
+    """浏览器会话(01 §1.5)。"""
 
     __tablename__ = "window_sessions"
 
@@ -776,12 +692,7 @@ class WindowSession(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     credential_version_at_issue: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="active")
-    ip: Mapped[str | None] = mapped_column(InetType)
-    user_agent: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=sa.func.now()
-    )
-    last_seen_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=sa.func.now()
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -799,11 +710,7 @@ class WindowSession(Base):
 
 
 class AppSetting(Base):
-    """应用级键值设置(身份/安全域, 如自助注册开关)。
-
-    多 worker 一致性的权威来源(M-12): 注册开关等设置落库,
-    所有 Worker 从同一来源读取, 避免进程内存态在多 Worker 间不一致。
-    """
+    """应用级键值设置(身份/安全域, 如自助注册开关)。"""
 
     __tablename__ = "app_settings"
 
@@ -815,41 +722,5 @@ class AppSetting(Base):
     )
 
 
-class AuthEvent(Base):
-    """身份认证审计(不可变, 仅 INSERT, 01 §1.6)。"""
-
-    __tablename__ = "auth_events"
-
-    id: Mapped[int] = bigint_pk()
-    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
-    session_id: Mapped[int | None] = mapped_column(ForeignKey("window_sessions.id"))
-    event_type: Mapped[str] = mapped_column(Text, nullable=False)
-    occurred_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=sa.func.now()
-    )
-    ip: Mapped[str | None] = mapped_column(InetType)
-    user_agent: Mapped[str | None] = mapped_column(Text)
-    detail: Mapped[dict | None] = mapped_column(JSONB)
-
-    __table_args__ = (
-        CheckConstraint(
-            "event_type IN ('login_success','login_failure','logout','password_change',"
-            "'credential_reset','account_disabled','permission_change',"
-            "'role_change','session_revoke','maintenance')",
-            name="ck_auth_events_type",
-        ),
-        Index("idx_auth_events_user", "user_id", sa.text("occurred_at DESC")),
-        Index("idx_auth_events_type", "event_type", sa.text("occurred_at DESC")),
-        Index("idx_auth_events_time", "occurred_at"),
-    )
-
-
-#: 本域拥有的不可变表(仅 INSERT, 禁止 UPDATE/DELETE)
-IMMUTABLE_TABLES: tuple[str, ...] = ("auth_events",)
-
-
-def install_triggers() -> tuple[str, ...]:
-    """公开钩子: 返回本域触发器部署语句(按执行序, 含幂等 DROP, 供组合根编排收集)。"""
-    statements = [drop_trigger_function_sql(f"tg_{table}_immutable") for table in IMMUTABLE_TABLES]
-    statements.extend(immutable_trigger_sql(table) for table in IMMUTABLE_TABLES)
-    return tuple(statements)
+#: 本域无不可变表触发器
+IMMUTABLE_TABLES: tuple[str, ...] = ()

@@ -22,12 +22,11 @@ os.environ.setdefault("IESPLAN_QUEUE", "memory")
 import pytest  # noqa: E402
 from auth_helpers import login_headers, make_user  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from worker_testkit import seal_test_evidence
-
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
+from worker_testkit import seal_test_evidence
 
 from iesplan import identity as identity_domain  # noqa: E402
 from iesplan import results as results_domain  # noqa: E402
@@ -290,7 +289,7 @@ def _prepare_running(
 
     pid = _project(client, user, name)
     _declare_optimization_ready(client, db, user, pid)
-    saved = save_calculation_config_case(db, user, pid, dict(_CONFIG_BODY), None, **_registries(client))
+    saved = save_calculation_config_case(db, user, pid, dict(_CONFIG_BODY), **_registries(client))
     task, _ = tasks_uc.submit_task(
         db, user, pid, "optimization",
         config={"config_revision": saved["revision"]}, evaluation={

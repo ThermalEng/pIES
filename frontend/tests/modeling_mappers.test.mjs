@@ -402,21 +402,20 @@ check('请求: template 来源', (() => {
     template_id: 'ies.test.sample',
     inputs_json: { properties: { x: { value: 1 } } },
     content_yaml: null,
-    project_revision: 2,
-    idempotency_key: 'k1',
   })
   return (
     req.source === 'template' &&
     req.template_id === 'ies.test.sample' &&
     !('template_revision' in req) &&
     req.template_inputs && req.template_inputs.properties.x.value === 1 &&
-    req.expected_revision === 2 &&
+    !('expected_revision' in req) &&
+    !('idempotency_key' in req) &&
     req.model_yaml === ''
   )
 })())
 check('请求: template 缺 template_id 抛错', (() => {
   try {
-    md.buildCandidateRequest({ source: 'template', template_id: null, inputs_json: {}, content_yaml: null, project_revision: 1, idempotency_key: 'k' })
+    md.buildCandidateRequest({ source: 'template', template_id: null, inputs_json: {}, content_yaml: null })
     return false
   } catch (err) {
     return err.name === 'MapperError'
@@ -428,14 +427,12 @@ check('请求: yaml 来源', (() => {
     template_id: null,
     inputs_json: null,
     content_yaml: 'schema: ies.device-model\n',
-    project_revision: 2,
-    idempotency_key: 'k2',
   })
-  return req.source === 'direct_yaml' && req.model_yaml.includes('ies.device-model') && req.template_id === null && !('template_revision' in req) && req.expected_revision === 2
+  return req.source === 'direct_yaml' && req.model_yaml.includes('ies.device-model') && req.template_id === null && !('template_revision' in req) && !('expected_revision' in req) && !('idempotency_key' in req)
 })())
 check('请求: yaml 空内容抛错', (() => {
   try {
-    md.buildCandidateRequest({ source: 'yaml', template_id: null, inputs_json: null, content_yaml: '   ', project_revision: 1, idempotency_key: 'k' })
+    md.buildCandidateRequest({ source: 'yaml', template_id: null, inputs_json: null, content_yaml: '   ' })
     return false
   } catch (err) {
     return err.name === 'MapperError'

@@ -51,7 +51,7 @@ test('N3 system document survives editing and feeds same-solve curves and export
   await page.getByRole('button', { name: '重载系统方程', exact: true }).click()
   await expect(editor).toHaveValue(/actual\[t\] = electricity_in\[t\]/)
 
-  // Another real browser window saves first; stale writes must preserve input.
+  // Another real browser window saves first; single-owner last-write-wins persists the latest save.
   const other = await context.newPage()
   await other.goto(`/projects/${pid}/planning`)
   const otherEditor = other.getByLabel('系统方程 YAML', { exact: true })
@@ -61,12 +61,10 @@ test('N3 system document survives editing and feeds same-solve curves and export
   await expect(other.getByText('系统方程草稿已保存', { exact: true })).toBeVisible()
   await other.close()
   await editor.fill(source)
-  const conflict = page.waitForResponse((res) => res.url().endsWith(`/api/projects/${pid}/draft`) && res.request().method() === 'PUT')
+  const overwrite = page.waitForResponse((res) => res.url().endsWith(`/api/projects/${pid}/draft`) && res.request().method() === 'PUT')
   await page.getByRole('button', { name: '保存系统方程', exact: true }).click()
-  expect((await conflict).status()).toBe(409)
+  expect((await overwrite).status()).toBe(200)
   await expect(editor).toHaveValue(source)
-  await page.getByRole('button', { name: '重载系统方程', exact: true }).click()
-  await expect(editor).toHaveValue(/actual\[t\] = electricity_in\[t\]/)
 
   // Real task submission UI, no solver/result mocking.
   await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click()
@@ -179,7 +177,7 @@ test('N3 system document survives editing and feeds same-solve curves and export
   expect(readPackage(roundtripPath).versions).toEqual(expect.arrayContaining([
     expect.objectContaining({ system_equations: document.system_equations, outputs: document.outputs }),
   ]))
-  session.assertNoErrors([{ method: 'PUT', path: `/api/projects/${pid}/draft`, status: 409, times: 1 }])
+  session.assertNoErrors()
   await context.close()
   await setup.close()
 })

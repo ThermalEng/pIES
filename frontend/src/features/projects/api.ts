@@ -77,10 +77,9 @@ export async function deleteProject(id: number): Promise<void> {
 /** 语义命令批次的命令 id 计数器(保证批次内唯一)。 */
 let commandSeq = 0
 
-/** 构造后端草稿命令(id/project_id/expected_revision/session/unit/type/payload)。 */
+/** 构造后端草稿命令(id/project_id/session/unit/type/payload)。 */
 function makeCommand(
   projectId: number,
-  expectedRevision: number,
   type: string,
   payload: Record<string, unknown>,
   unit: string,
@@ -89,7 +88,6 @@ function makeCommand(
   return {
     id: `fe-${Date.now().toString(36)}-${commandSeq.toString(36)}`,
     project_id: projectId,
-    expected_revision: expectedRevision,
     session: 'browser',
     unit,
     type,
@@ -102,33 +100,25 @@ function commandUnit(type: string): string {
   return type.split('.')[0] ?? 'model'
 }
 
-/**
- * 发送草稿语义命令(调用方给定显式期望修订, 写前不 GET;
- * 成功直接消费后端返回的新修订号, 冲突由后端 409 表达)。
- */
+/** 发送草稿语义命令。 */
 export async function putDraftCommands(
   projectId: number,
   commands: DraftCommandInput[],
-  expectedRevision: number,
 ): Promise<{ revision: number }> {
   const body = await request<DraftUpdateResponseDto>(`/projects/${projectId}/draft`, {
     method: 'PUT',
     body: {
-      expected_revision: expectedRevision,
-      commands: commands.map((c) => makeCommand(projectId, expectedRevision, c.type, c.payload, commandUnit(c.type))),
+      commands: commands.map((c) => makeCommand(projectId, c.type, c.payload, commandUnit(c.type))),
     },
   })
   return { revision: body.revision }
 }
 
-/**
- * 发送单条草稿语义命令(先取项目视图当前草稿修订作乐观锁, 再 PUT)。
- */
+/** 发送单条草稿语义命令。 */
 export async function sendDraftCommand(
   projectId: number,
   type: string,
   payload: Record<string, unknown>,
 ): Promise<{ revision: number }> {
-  const body = await request<ProjectViewResponseDto>(`/projects/${projectId}`)
-  return putDraftCommands(projectId, [{ type, payload }], body.draft.revision)
+  return putDraftCommands(projectId, [{ type, payload }])
 }

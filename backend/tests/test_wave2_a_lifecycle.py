@@ -22,7 +22,7 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 
 from iesplan.application.projects import lifecycle as lifecycle_uc  # noqa: E402
 from iesplan.config import settings  # noqa: E402
-from iesplan.core.errors import ConflictError, ForbiddenError, NotFoundError  # noqa: E402
+from iesplan.core.errors import ForbiddenError, NotFoundError  # noqa: E402
 from iesplan.db import Base  # noqa: E402
 
 # 旧 services.project 已删除, 等价对照测试已随之删除; 仅保留新用例行为测试。
@@ -124,7 +124,7 @@ def test_archive_unarchive_delete_flow(engine: Engine, db_session: Session) -> N
             lifecycle_uc.get_project_view(fresh, owner, pid)
 
 
-def test_update_draft_idempotent_and_conflict(db_session: Session) -> None:
+def test_update_draft_applies_command(db_session: Session) -> None:
     owner = make_user(db_session, "w2a_owner4")
     project = lifecycle_uc.create_project(db_session, owner, "W2A 草稿", **BASELINE)
     pid = project.id
@@ -135,13 +135,6 @@ def test_update_draft_idempotent_and_conflict(db_session: Session) -> None:
         "type": "model.upsert_device",
         "payload": {"name": "pv1", "device_type": "ies.device.pv", "kind": "new"},
     }
-    first = lifecycle_uc.update_draft(db_session, owner, pid, [cmd], 1)
+    first = lifecycle_uc.update_draft(db_session, owner, pid, [cmd])
     assert first["revision"] == 2
-    # 整批重试 → 幂等返回原结果，不再递增
-    retry = lifecycle_uc.update_draft(db_session, owner, pid, [cmd], 1)
-    assert retry["revision"] == 2
-    assert retry["results"][0]["status"] == "idempotent"
-    # 新命令携带过期修订 → 冲突
-    cmd2 = dict(cmd, id="c2")
-    with pytest.raises(ConflictError):
-        lifecycle_uc.update_draft(db_session, owner, pid, [cmd2], 1)
+    assert first["results"][0]["status"] == "applied"

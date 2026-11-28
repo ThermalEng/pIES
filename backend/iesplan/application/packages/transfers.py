@@ -86,10 +86,8 @@ from iesplan.package import (
 from iesplan.package import (
     bound_dataset_ids as _bound_dataset_ids,
 )
-from iesplan.package import claim_proposal_for_confirm as _claim_proposal_for_confirm
 from iesplan.package import create_proposal as _create_proposal
 from iesplan.package import get_proposal as _get_proposal
-from iesplan.package import list_proposals_for_proposer as _list_proposals_for_proposer
 from iesplan.package import (
     media_file_kind as _media_file_kind,
 )
@@ -275,10 +273,9 @@ def _build_package_zip(
         _add("project.json", project_json, "application/json")
         zf.writestr("project.json", project_json)
 
-        # 当前草稿(领域内容, 命令簿记不外泄)
-        content = {k: v for k, v in draft_content.items() if k != "applied_commands"}
+        # 当前草稿
         draft_json = json.dumps(
-            {"revision": draft.revision, "content": content},
+            {"revision": draft.revision, "content": draft_content},
             ensure_ascii=False,
             indent=2,
         ).encode()
@@ -1046,15 +1043,6 @@ def _check_version_dependencies(
             raise ImportValidationError([f"包内版本文件结构非法: {version_path}"])
         ver_meta = doc.get("version") or {}
         version_no = ver_meta.get("version_no", "?")
-        version_baseline_errors = ProjectBaseline.validate(ver_meta.get("project_baseline"))
-        if version_baseline_errors:
-            raise ImportValidationError(
-                [
-                    f"包内版本 {version_no} 项目计算基线非法: "
-                    f"{d.params.get('detail') or d.code}"
-                    for d in version_baseline_errors
-                ]
-            )
         try:
             version_baseline = ProjectBaseline.from_dict(ver_meta.get("project_baseline"))
         except ProjectBaselineError as exc:
@@ -1099,10 +1087,6 @@ def _check_version_dependencies(
                 raise ImportValidationError(
                     [f"版本 {key} 的冻结 Effective 引用与历史依赖 Profile 来源不一致"]
                 )
-            # 外部输入核心财务约束: 历史组同样从精确来源合并确定结果。
-            expected = merge_effective(group["profile"], group["overrides"])
-            if expected.to_dict() != group["effective"].to_dict():
-                raise ImportValidationError([f"版本 {key} 的 Effective 与来源合并结果不一致"])
         if plan and "planning" not in group:
             raise ImportValidationError([f"版本 {key} 的规划依赖文件缺失"])
         _check_package_step_relations(
@@ -1133,15 +1117,11 @@ def import_proposal(
     db: Session,
     user: UserRecord,
     file_bytes: bytes,
-    idempotency_key: str | None = None,
 ) -> ImportProposalRecord:
     """创建导入提案: 校验 → 暂存对象 → 提案记录 → 校验报告(domain-model §对象生命周期)。
 
     - 校验失败(格式/兼容性/清单/完整性/历史依赖关系)抛 ImportValidationError,
       不创建任何记录;
-    - 幂等: 调用方传入 idempotency_key 时, 同一提议人已有相同键的未确认提案
-      直接返回(不重复暂存); 无键时每次调用新建提案(对象存储无内容去重,
-      源包字节相同也不复用对象行);
     - 暂存: 包内全部对象按对象 id 落盘, 源包落盘为新对象;
     - 提案阶段不创建普通项目(无目标项目身份); 拟创建项目快照(名称/币种/
       基线)与校验报告写入 review_summary(review_errors 空);
@@ -1149,14 +1129,6 @@ def import_proposal(
     - 确认导入见 confirm_import(确认时才创建新项目身份, 导入者成为所有者)。
     """
     manifest, entries = _parse_package(file_bytes)
-    # 幂等: 同一提议人 + 同一幂等键的未确认提案 → 直接返回(校验已通过, 不重复暂存)
-    if idempotency_key:
-        for cand in _list_proposals_for_proposer(db, user.id):
-            if (
-                cand.status == "proposed"
-                and (cand.review_summary or {}).get("idempotency_key") == idempotency_key
-            ):
-                return cand
     # 1) 暂存对象: 包内全部对象按对象 id 落盘(每次写入新对象, 无内容去重)
     staged: dict[str, dict] = {}  # path → 元数据 dict(公开门面)
     for entry in manifest.get("objects", []):
@@ -1182,13 +1154,6 @@ def import_proposal(
     currency = project_meta.get("currency") or "CNY"
     if currency not in ("CNY", "USD"):
         raise ImportValidationError([f"包内币种非法: {currency}"])
-    # 项目计算基线(0.6.5 事项 1): 包必须携带完整基线, 缺失/非法一律拒绝导入
-    # (不静默默认; 导入内容必须携带完整项目基线)。
-    baseline_errors = ProjectBaseline.validate(project_meta.get("project_baseline"))
-    if baseline_errors:
-        raise ImportValidationError(
-            [f"包内项目计算基线非法: {d.params.get('detail') or d.code}" for d in baseline_errors]
-        )
     try:
         # 基线为用户输入口径(不含内部派生摘要); 契约校验失败即拒绝导入。
         baseline = ProjectBaseline.from_dict(project_meta.get("project_baseline"))
@@ -1281,7 +1246,6 @@ def import_proposal(
                 "zip_ok": True,
                 "manifest_ok": True,
             },
-            "idempotency_key": idempotency_key,
         },
         review_errors={},
     )
@@ -1342,14 +1306,7 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
     导入者成为新项目所有者; 原授权关系不迁移。确认重放返回同一已应用项目。
     同一提案的并发确认经提案行锁串行化, 等候者返回同一项目。
     """
-    # 确认领取(同一提案串行化): 原子抢占行锁, 持有到本事务提交/回滚。
-    # 未抢到说明行已被他方确认, 重读最新状态并按状态机处理。
-    proposal = _claim_proposal_for_confirm(db, proposal_id)
-    if proposal is None:
-        # 丢弃本事务内可能已读的旧快照, 等候者必须看到最新 applied, 不得
-        # 沿用身份缓存中的旧 proposed。
-        db.expire_all()
-        proposal = _get_proposal(db, proposal_id)
+    proposal = _get_proposal(db, proposal_id)
     if proposal is None:
         raise NotFoundError(
             "导入提案不存在",
@@ -1483,7 +1440,6 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
                     original = decl.get("dataset_version_id")
                     if original in dataset_id_map:
                         decl["dataset_version_id"] = dataset_id_map[original]
-        content.pop("applied_commands", None)  # 命令簿记不外泄
         return content
 
     def _ensure_profile(entry_bytes: bytes, label: str) -> configuration_domain.FinanceProfileRecord:
@@ -1683,7 +1639,6 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
             user,
             project.id,
             model_yaml=yaml_dump(doc),
-            expected_revision=project_domain.require_current_draft(db, project).revision,
             source="direct_yaml",
         )["project_model"]
         model_map[source_device_id] = {
@@ -1843,20 +1798,9 @@ def _section_rows(section: Any) -> list[tuple[str, Any]]:
     return rows
 
 
-def _excel_safe(value: Any) -> Any:
-    """Excel 公式注入防护(M-09): 用户可控字符串以 = + - @ 开头时前置单引号。
-
-    所有写入 Excel 单元格的用户可控值都必须经过本函数, 防止恶意项目名/设备名/
-    评论等在打开报表时被 Excel/LibreOffice 当作公式执行(客户端文件风险)。
-    """
-    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@"):
-        return "'" + value
-    return value
-
-
 def _set_sheet_title(ws, title_zh: str, title_en: str) -> None:
     """写入双语节标题(加粗)。"""
-    cell = WriteOnlyCell(ws, value=_excel_safe(f"{title_zh} / {title_en}"))
+    cell = WriteOnlyCell(ws, value=f"{title_zh} / {title_en}")
     cell.font = Font(bold=True)
     ws.append((cell,))
 
@@ -1870,7 +1814,7 @@ def _write_kv(ws, rows: list[tuple[str, Any]], *, blank_row: bool = True) -> Non
             value = "—"
         elif isinstance(value, (dict, list)):
             value = json.dumps(value, ensure_ascii=False)[:500]
-        ws.append((_excel_safe(str(key)), _excel_safe(value)))
+        ws.append((str(key), value))
 
 
 def _is_sealed_evaluation(section: Any) -> bool:
@@ -2084,7 +2028,7 @@ def _write_sealed_construction_units(ws, fin: dict[str, Any]) -> None:
                 unit["unit_id"], unit["instance_id"], unit["mode"], unit["built"],
                 scale["planning_variable_id"], scale["value"], scale["unit"],
             )
-            ws.append(tuple(_excel_safe(value) for value in values))
+            ws.append(values)
 
 
 def _write_sealed_monthly_demand(ws, fin: dict[str, Any]) -> None:
@@ -2106,7 +2050,7 @@ def _write_sealed_monthly_demand(ws, fin: dict[str, Any]) -> None:
             item["peak_unit"], item["rate"]["value"], item["rate"]["unit"],
             item["charge"], fin["currency"],
         )
-        ws.append(tuple(_excel_safe(value) for value in values))
+        ws.append(values)
 
 
 def _write_sealed_cost_items(ws, fin: dict[str, Any]) -> None:
@@ -2125,7 +2069,7 @@ def _write_sealed_cost_items(ws, fin: dict[str, Any]) -> None:
         "raw", "gross", "deductible_input", "net_basis", "unit",
     )
     for item in fin["cost_items"]:
-        ws.append(tuple(_excel_safe(item[field]) for field in fields))
+        ws.append(tuple(item[field] for field in fields))
 
 
 def _write_sealed_amounts(ws, fin: dict[str, Any]) -> None:
@@ -2140,7 +2084,7 @@ def _write_sealed_amounts(ws, fin: dict[str, Any]) -> None:
     for item in fin["amounts"]:
         for period in item["values"]:
             values = (item["id"], item["axis"], period["period"], period["value"], item["unit"])
-            ws.append(tuple(_excel_safe(value) for value in values))
+            ws.append(values)
 
 
 def _write_frozen_relation_table(ws, headers: tuple[str, ...], rows: list[tuple[Any, ...]]) -> None:
@@ -2149,7 +2093,7 @@ def _write_frozen_relation_table(ws, headers: tuple[str, ...], rows: list[tuple[
     if not rows:
         ws.append(("无适用项 / No applicable items",))
     for values in rows:
-        ws.append(tuple(_excel_safe(value) for value in values))
+        ws.append(values)
 
 
 _SHEET_ILLEGAL_CHARS_RE = re.compile(r"[\\/:*?\[\]]")
@@ -2263,10 +2207,10 @@ def _write_non_financial_evaluator_sheets(wb: Workbook, evidence_content: Mappin
                 mval = m["value"]
                 ws.append(
                     (
-                        _excel_safe(str(m["id"])),
-                        _excel_safe(str(m["label"])),
-                        _excel_safe("—" if mval is None else mval),
-                        _excel_safe(str(m["unit"])),
+                        str(m["id"]),
+                        str(m["label"]),
+                        "—" if mval is None else mval,
+                        str(m["unit"]),
                     )
                 )
 
@@ -2282,18 +2226,18 @@ def _write_non_financial_evaluator_sheets(wb: Workbook, evidence_content: Mappin
                         continue
                     label = str(col["label"])
                     unit = col.get("unit")
-                    headers.append(_excel_safe(f"{label} ({unit})" if unit else label))
+                    headers.append(f"{label} ({unit})" if unit else label)
                 if not headers:
                     continue
                 ws.append(())
                 raw_title = str(tbl.get("title") or tbl.get("id") or "Table")
-                t_title = WriteOnlyCell(ws, value=_excel_safe(raw_title))
+                t_title = WriteOnlyCell(ws, value=raw_title)
                 t_title.font = Font(bold=True)
                 ws.append((t_title,))
                 ws.append(tuple(headers))
                 for row in tbl.get("rows") or ():
                     if isinstance(row, (list, tuple)):
-                        ws.append(tuple(_excel_safe(cell) for cell in row))
+                        ws.append(tuple(row))
 
 
 def _write_sealed_transactions(wb, fin: dict[str, Any]) -> None:
@@ -2531,10 +2475,10 @@ def export_excel(
         kp_sheet.append(("指标 / Metric", "值 / Value", "单位 / Unit"))
         for item in kp_rows:
             if isinstance(item, dict):
-                kp_sheet.append((_excel_safe(str(item.get("name") or item.get("key") or "")),
-                                 _excel_safe(item.get("value")), _excel_safe(item.get("unit") or "")))
+                kp_sheet.append((str(item.get("name") or item.get("key") or ""),
+                                 item.get("value"), item.get("unit") or ""))
             elif isinstance(item, tuple) and len(item) >= 2:
-                kp_sheet.append((_excel_safe(str(item[0])), _excel_safe(item[1])))
+                kp_sheet.append((str(item[0]), item[1]))
     else:
         kp_sheet.append(())
         kp_sheet.append(("无指标数据 / No metric data",))
@@ -2548,8 +2492,8 @@ def export_excel(
         for dev in devices:
             params = dev.get("params") or {}
             type_name = dev.get("device_type") or "—"
-            dev_sheet.append((_excel_safe(str(dev.get("name") or "")), _excel_safe(str(type_name)),
-                              _excel_safe(json.dumps(params, ensure_ascii=False)[:300])))
+            dev_sheet.append((str(dev.get("name") or ""), str(type_name),
+                              json.dumps(params, ensure_ascii=False)[:300]))
     else:
         dev_sheet.append(())
         dev_sheet.append(("无设备配置 / No equipment",))

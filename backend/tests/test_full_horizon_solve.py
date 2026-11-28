@@ -414,7 +414,7 @@ def _prepare_full_project(client: TestClient, db: Session, user, raw: bytes) -> 
         "sense": "minimize",
         "expression": "grid_import__period_energy_purchase",
     }
-    config_cases.save_planning_config(db, pid, planning, None, user.id)
+    config_cases.save_planning_config(db, pid, planning, user.id)
     revision = _set_explicit_calc(client, pid, user, revision)
     instances = {device_ref: {"type": "none"}, "grid1": {"type": "none"}, "load1": {"type": "none"}}
     view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
@@ -795,7 +795,7 @@ def _prepare_predict_n2(client: TestClient, db: Session, user) -> int:
         "sense": "minimize",
         "expression": "grid_import__period_energy_purchase",
     }
-    config_cases.save_planning_config(db, pid, planning, None, user.id)
+    config_cases.save_planning_config(db, pid, planning, user.id)
     revision = _set_explicit_calc(client, pid, user, revision)
     instances = {device_ref: {"type": "none"}, "grid1": {"type": "none"}}
     instances.update({dev: {"type": "none"} for dev in vids})
@@ -1120,7 +1120,7 @@ def _prepare_tou_project(client: TestClient, db: Session, user, raw: bytes) -> t
             " + grid_export__period_energy_sale"
         ),
     }
-    config_cases.save_planning_config(db, pid, planning, None, user.id)
+    config_cases.save_planning_config(db, pid, planning, user.id)
     revision = _set_explicit_calc(client, pid, user, revision)
     instances = {device_ref: {"type": "none"}, "grid1": {"type": "none"}, "load1": {"type": "none"}}
     view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
@@ -1472,7 +1472,7 @@ def _prepare_build_project(
         },
         "constraints": {},
     }
-    config_cases.save_planning_config(db, pid, planning, None, user.id)
+    config_cases.save_planning_config(db, pid, planning, user.id)
     revision = _set_explicit_calc(client, pid, user, revision)
     instances = {
         "pv1": {
@@ -1785,7 +1785,7 @@ def _prepare_hp_project(client: TestClient, db: Session, user) -> int:
         },
         "constraints": {},
     }
-    config_cases.save_planning_config(db, pid, planning, None, user.id)
+    config_cases.save_planning_config(db, pid, planning, user.id)
     revision = _set_explicit_calc(client, pid, user, revision)
     instances = {
         "hp1": {"type": "none"},

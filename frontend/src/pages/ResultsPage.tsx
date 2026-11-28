@@ -38,7 +38,6 @@ import type { BadgeVariant, IconName, TabItem } from '../components/ui'
 import { listDatasets, listVersions as listDatasetVersions } from '../features/datasets'
 import { exportPackage as createPackageExport } from '../features/exports'
 import { applyScheme, listVersions } from '../features/project-versions'
-import { getProject } from '../features/projects'
 import {
   assess,
   buildCashflowChartData,
@@ -60,7 +59,7 @@ import {
   select,
   TaxDetailsTabView,
 } from '../features/results'
-import { newSubmitNonce, stableHash } from '../features/tasks'
+import { newSubmitNonce } from '../features/tasks'
 import type { HourlySeriesMeta, ResultDetail, ResultTab } from '../features/results'
 import { exportTaskReport, isNoAssessmentError } from '../application/exportTaskReport'
 import { translateError, useI18n } from '../i18n'
@@ -261,10 +260,6 @@ export default function ResultsPage() {
   const [schemeError, setSchemeError] = useState<string | null>(null)
   const [schemeOk, setSchemeOk] = useState<string | null>(null)
   const [schemeRefreshError, setSchemeRefreshError] = useState<string | null>(null)
-  const [schemeRevision, setSchemeRevision] = useState<number | null>(null)
-  const [schemeRevisionError, setSchemeRevisionError] = useState<string | null>(null)
-  const [schemeRevLoading, setSchemeRevLoading] = useState(false)
-  const schemeReadSeq = useRef(0)
   const schemeFlight = useRef(0)
   const selectedPkgRef = useRef<number | null>(null)
   selectedPkgRef.current = selectedPkgId
@@ -372,10 +367,6 @@ export default function ResultsPage() {
     setSchemeError(null)
     setSchemeOk(null)
     setSchemeRefreshError(null)
-    setSchemeRevision(null)
-    setSchemeRevisionError(null)
-    setSchemeRevLoading(false)
-    schemeReadSeq.current += 1
     hourlySeq.current += 1
     let cancelled = false
     const controller = new AbortController()
@@ -441,8 +432,6 @@ export default function ResultsPage() {
           setSchemeError(null)
           setSchemeOk(null)
           setSchemeRefreshError(null)
-          setSchemeRevLoading(false)
-          schemeReadSeq.current += 1
           resultErrorTaskRef.current = taskId
           setResultError(translateError(err as ApiError))
         }
@@ -589,39 +578,15 @@ export default function ResultsPage() {
     }
   }, [projectId, selectedCandidate, pickedTaskId])
 
-  const openSchemeDialog = useCallback(async () => {
+  const openSchemeDialog = useCallback(() => {
     setSchemeError(null)
     setSchemeOk(null)
     setSchemeRefreshError(null)
-    setSchemeRevision(null)
-    setSchemeRevisionError(null)
-    setSchemeRevLoading(true)
     setSchemeOpen(true)
-    const seq = schemeReadSeq.current + 1
-    schemeReadSeq.current = seq
-    try {
-      const view = await getProject(projectId)
-      if (schemeReadSeq.current !== seq) return
-      const rev = view.draft?.revision ?? null
-      if (rev === null) {
-        setSchemeRevisionError(t('ies.result.apply_scheme_revision_unavailable'))
-      } else {
-        setSchemeRevision(rev)
-      }
-    } catch {
-      if (schemeReadSeq.current !== seq) return
-      setSchemeRevisionError(t('ies.result.apply_scheme_revision_unavailable'))
-    } finally {
-      if (schemeReadSeq.current === seq) setSchemeRevLoading(false)
-    }
-  }, [projectId, t])
+  }, [])
 
   const confirmScheme = useCallback(async () => {
-    if (!planSolution || schemeBusy || schemeRevLoading) return
-    if (schemeRevision === null) {
-      setSchemeRevisionError(t('ies.result.apply_scheme_revision_unavailable'))
-      return
-    }
+    if (!planSolution || schemeBusy) return
     const pkgAtConfirm = selectedPkgId
     const flight = schemeFlight.current + 1
     schemeFlight.current = flight
@@ -633,7 +598,6 @@ export default function ResultsPage() {
       const applied = await applyScheme(projectId, {
         task_id: pickedTaskId,
         solution_id: planSolution.solution_id,
-        expected_revision: schemeRevision,
       })
       const refreshed = await refreshDetailed()
       if (schemeFlight.current !== flight || selectedPkgRef.current !== pkgAtConfirm) return
@@ -649,7 +613,7 @@ export default function ResultsPage() {
     } finally {
       if (schemeFlight.current === flight) setSchemeBusy(false)
     }
-  }, [projectId, planSolution, schemeBusy, schemeRevLoading, schemeRevision, selectedPkgId, pickedTaskId, refreshDetailed, t])
+  }, [projectId, planSolution, schemeBusy, selectedPkgId, pickedTaskId, refreshDetailed])
 
   const handleRetryEvaluator = useCallback(
     async (evaluatorRef: string) => {
@@ -658,7 +622,7 @@ export default function ResultsPage() {
       setEvalRetryError(null)
       setRetryingEvaluator(evaluatorRef)
       try {
-        const key = `eval-retry-${pickedTaskId}-${stableHash(evaluatorRef)}-${newSubmitNonce()}`
+        const key = `eval-retry-${pickedTaskId}-${newSubmitNonce()}`
         const res = await retryEvaluator(projectId, pickedTaskId, {
           evaluator: evaluatorRef,
           idempotency_key: key,
@@ -1505,8 +1469,7 @@ export default function ResultsPage() {
               {t('ies.common.cancel')}
             </Button>
             <Button
-              loading={schemeBusy || schemeRevLoading}
-              disabled={schemeRevision === null}
+              loading={schemeBusy}
               onClick={() => void confirmScheme()}
             >
               {t('ies.common.confirm')}
@@ -1520,16 +1483,6 @@ export default function ResultsPage() {
               {t('ies.result.apply_scheme_source')}:{' '}
               {snapSources?.projectVersion ?? `id:${planSolution.refs.project_version_id}`}
             </p>
-            <p className="ies-text-note">
-              {schemeRevLoading
-                ? t('ies.result.apply_scheme_revision_loading')
-                : t('ies.result.apply_scheme_revision', { revision: schemeRevision ?? '—' })}
-            </p>
-            {schemeRevisionError ? (
-              <div style={{ marginTop: 'var(--ies-space-2)' }}>
-                <Alert variant="error">{schemeRevisionError}</Alert>
-              </div>
-            ) : null}
             <p className="ies-text-note">
               {t('ies.result.plan_solution_refs', {
                 solution: planSolution.solution_id,

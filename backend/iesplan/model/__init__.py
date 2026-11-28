@@ -32,7 +32,6 @@ create_project_model = persistence.create_project_model
 create_template = persistence.create_template
 delete_project_model = persistence.delete_project_model
 delete_template = persistence.delete_template
-find_project_model_by_idempotency = persistence.find_project_model_by_idempotency
 get_current_published_revision = persistence.get_current_published_revision
 get_owned_template = persistence.get_owned_template
 get_project_model = persistence.get_project_model
@@ -67,7 +66,6 @@ __all__ = [
     "create_template",
     "delete_project_model",
     "delete_template",
-    "find_project_model_by_idempotency",
     "get_current_published_revision",
     "get_owned_template",
     "get_project_model",

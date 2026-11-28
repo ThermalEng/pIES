@@ -88,7 +88,6 @@ export default function EconomicBindingsPage() {
   const [tariffs, setTariffs] = useState<TariffRow[]>([])
   const [demands, setDemands] = useState<DemandRow[]>([])
   const [busy, setBusy] = useState<'save' | 'reload' | null>(null)
-  const [conflict, setConflict] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [formDetail, setFormDetail] = useState<string | null>(null)
@@ -133,7 +132,6 @@ export default function EconomicBindingsPage() {
       interfaceId: binding.interface,
     })))
     setRevision(draft.revision)
-    setConflict(false)
     setNotice(null)
     setFormError(null)
     setFormDetail(null)
@@ -254,15 +252,13 @@ export default function EconomicBindingsPage() {
     if (!payload) return
     setBusy('save')
     setNotice(null)
-    setConflict(false)
     try {
-      await saveBindings(projectId, revision, payload.instances, payload.tariffs, payload.demands)
+      await saveBindings(projectId, payload.instances, payload.tariffs, payload.demands)
       // Read back the actual saved draft, not a locally fabricated saved state.
       const draft = await getBindingDraft(projectId)
       applyDraft(draft)
       setNotice(pt('ies.bindings.saved', { revision: draft.revision }))
     } catch (err) {
-      setConflict(err instanceof ApiError && err.status === 409)
       setFormError(errorMessage(err))
       setFormDetail(errorDetails(err))
     } finally {
@@ -307,7 +303,6 @@ export default function EconomicBindingsPage() {
       )}
       {notice && <Alert variant="success">{notice}</Alert>}
       {formError && <Alert variant="error" title={formError}>{formDetail}</Alert>}
-      {conflict && <Alert variant="warning">{pt('ies.bindings.conflict')}</Alert>}
       {devices.length === 0 && <Alert variant="info">{pt('ies.bindings.no_devices')}</Alert>}
       {orphans.length > 0 && (
         <Card title={pt('ies.bindings.orphans')}>

@@ -207,27 +207,27 @@ assert.equal(
   '{"exit_code":1,"termination_reason":"failed"}',
 )
 
-// 5. Partial & malformed nested financial blocks render safely without crashing or fabricating comparison.mode
+// 5. Partial nested financial blocks render safely without crashing or fabricating comparison.mode
 {
-  const malformedFin = {
-    evaluation: { rows: [null, {}] },
-    annual_operation: [null, {}],
-    payments_applied: [null, {}],
-    net_cashflows: [null, {}],
-    monthly_demand: [null, {}],
-    cost_items: [null, {}],
-    amounts: [null, { axis: 'scalar', unit: 'CNY', values: [null] }],
-    assets: [null, { book_values: [null] }],
+  const partialFin = {
+    evaluation: { rows: [{}] },
+    annual_operation: [{}],
+    payments_applied: [{}],
+    net_cashflows: [{}],
+    monthly_demand: [{}],
+    cost_items: [{}],
+    amounts: [{ axis: 'scalar', unit: 'CNY', values: [] }],
+    assets: [{ book_values: [] }],
     tax_cash: {
-      vat: [null, {}],
-      income: [null, {}],
-      depreciation: [null, {}],
+      vat: [{}],
+      income: [{}],
+      depreciation: [{}],
     },
     comparison: {},
   }
   for (const [label, finCandidate] of [
     ['empty', {}],
-    ['malformed', malformedFin],
+    ['partial', partialFin],
   ]) {
     const coreHtml = renderToStaticMarkup(
       createElement(

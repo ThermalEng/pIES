@@ -338,7 +338,7 @@ export default function CustomizationPage() {
         }
       }
       const result = selected
-        ? await saveTemplateDraft(selected.template_id, yamlText, selected.draft_revision, description)
+        ? await saveTemplateDraft(selected.template_id, yamlText, description)
         : await createTemplate(createSlug || 'my-device', yamlText, description || null)
       setSelected(result)
       setDiagnostics([])
@@ -361,11 +361,7 @@ export default function CustomizationPage() {
     setBusy(true)
     setActionError(null)
     try {
-      const result = await publishTemplate(
-        selected.template_id,
-        selected.draft_revision,
-        `pub-${selected.template_id}-${Date.now()}`,
-      )
+      const result = await publishTemplate(selected.template_id)
       setRevisionDetail({ revision: result.revision, summary: {} })
       setDiagnostics([])
       const list = await reloadTemplates()

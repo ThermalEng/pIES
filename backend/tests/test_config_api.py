@@ -223,27 +223,6 @@ def test_save_second_bumps_revision(client: TestClient, db: Session) -> None:
     assert resp.json() == {"calculation_config": second, "revision": 2}
 
 
-def test_save_stale_expected_revision_conflict(client: TestClient, db: Session) -> None:
-    """首保存带非空期望 revision → 409; 旧 revision 保存 → 409。"""
-    project = seed_project(db)
-    resp = client.put(
-        f"/api/projects/{project.id}/config",
-        json={"calculation_config": _valid_payload(), "expected_revision": 1},
-    )
-    assert resp.status_code == 409, resp.text
-
-    resp = client.put(
-        f"/api/projects/{project.id}/config",
-        json={"calculation_config": _valid_payload(), "expected_revision": None},
-    )
-    assert resp.status_code == 200, resp.text
-    resp = client.put(
-        f"/api/projects/{project.id}/config",
-        json={"calculation_config": _valid_payload(), "expected_revision": None},
-    )
-    assert resp.status_code == 409, resp.text
-
-
 def test_save_requires_edit_permission(client: TestClient, db: Session) -> None:
     """无项目编辑权限的用户保存 → 403; 读取 → 403。"""
     project = seed_project(db)

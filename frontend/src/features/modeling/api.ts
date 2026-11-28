@@ -128,20 +128,18 @@ export async function getModel(projectId: number): Promise<{ revision: number; m
   return modelSectionFromView(body)
 }
 
-/** 发送模型语义命令(修订号由调用方已加载值传入, 写前不 GET; 成功以后端返回为准)。 */
+/** 发送模型语义命令。 */
 export async function sendCommands(
   projectId: number,
   commands: Array<{ type: string; payload: Record<string, unknown> }>,
-  expectedRevision: number,
 ): Promise<{ revision: number }> {
-  return putDraftCommands(projectId, commands, expectedRevision)
+  return putDraftCommands(projectId, commands)
 }
 
 /** 新增/更新设备实例(model.upsert_device)。 */
 export async function upsertDevice(
   projectId: number,
   input: DeviceInput,
-  expectedRevision: number,
 ): Promise<{ revision: number }> {
   return sendCommands(
     projectId,
@@ -156,20 +154,18 @@ export async function upsertDevice(
         },
       },
     ],
-    expectedRevision,
   )
 }
 
 /** 删除设备实例(model.remove_device)。 */
-export async function removeDevice(projectId: number, name: string, expectedRevision: number): Promise<{ revision: number }> {
-  return sendCommands(projectId, [{ type: 'model.remove_device', payload: { name } }], expectedRevision)
+export async function removeDevice(projectId: number, name: string): Promise<{ revision: number }> {
+  return sendCommands(projectId, [{ type: 'model.remove_device', payload: { name } }])
 }
 
 /** 新增/更新连接(model.upsert_connection; 缺省名与后端公式一致)。 */
 export async function upsertConnection(
   projectId: number,
   input: ConnectionInput,
-  expectedRevision: number,
 ): Promise<{ revision: number; name: string }> {
   const name =
     input.name ?? connectionName(input.from_device, input.from_port, input.to_device, input.to_port)
@@ -187,14 +183,13 @@ export async function upsertConnection(
         },
       },
     ],
-    expectedRevision,
   )
   return { revision, name }
 }
 
 /** 删除连接(model.remove_connection)。 */
-export async function removeConnection(projectId: number, name: string, expectedRevision: number): Promise<{ revision: number }> {
-  return sendCommands(projectId, [{ type: 'model.remove_connection', payload: { name } }], expectedRevision)
+export async function removeConnection(projectId: number, name: string): Promise<{ revision: number }> {
+  return sendCommands(projectId, [{ type: 'model.remove_connection', payload: { name } }])
 }
 
 /** 运行项目模型校验(复用 validation feature 公开能力)。 */

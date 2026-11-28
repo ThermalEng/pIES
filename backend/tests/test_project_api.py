@@ -29,14 +29,14 @@ from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
 from iesplan.api import projects as projects_api  # noqa: E402
-from iesplan.application.projects.content_objects import load_content_object  # noqa: E402
 from iesplan.api.deps import get_request_db  # noqa: E402
+from iesplan.application.projects.content_objects import load_content_object  # noqa: E402
+from iesplan.audit.persistence import AuditLog  # noqa: E402
 from iesplan.config import settings  # noqa: E402
 from iesplan.db import Base  # noqa: E402
 from iesplan.identity.persistence import User as _UserForDDL  # noqa: E402,F401
-from iesplan.tasks.persistence import Task as _TaskForDDL  # noqa: E402,F401
 from iesplan.main import create_app  # noqa: E402
-from iesplan.audit.persistence import AuditLog  # noqa: E402
+from iesplan.tasks.persistence import Task as _TaskForDDL  # noqa: E402,F401
 
 # ---------------------------------------------------------------------------
 # 测试环境
@@ -220,29 +220,6 @@ def test_project_lifecycle_flow(client: TestClient, db_session: Session) -> None
     assert len(result["results"]) == 3
     assert all(item["status"] == "applied" for item in result["results"])
 
-    # 修订冲突: 陈旧预期修订 + 新命令 → 409
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={
-            "expected_revision": 1,
-            "commands": [_device_cmd("cmd-4", "电制冷机1", "ies.device.electric_chiller", "existing")],
-        },
-        headers=owner_h,
-    )
-    assert resp.status_code == 409
-
-    # 幂等重试: 整批重试返回原结果, 修订不再递增
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={"expected_revision": 1, "commands": commands},
-        headers=owner_h,
-    )
-    assert resp.status_code == 200
-    retry = resp.json()
-    assert retry["revision"] == 2
-    assert all(item["status"] == "idempotent" for item in retry["results"])
-    assert retry["results"][0]["result"]["device"] == "热泵1"
-
     # 草稿内容可见
     view = client.get(f"/api/projects/{pid}", headers=owner_h).json()
     assert view["draft"]["revision"] == 2
@@ -298,7 +275,6 @@ def test_project_lifecycle_flow(client: TestClient, db_session: Session) -> None
     actions = [row.action for row in rows]
     for expected in (
         "project.created",
-        "project.draft_updated",
         "project.version_created",
         "project.archived",
         "project.unarchived",
@@ -491,10 +467,10 @@ def test_invalid_commands(client: TestClient, db_session: Session) -> None:
     )
     assert resp.status_code == 400
 
-    # 正常提交后, 陈旧修订 + 新命令 → 409
+    # 单所有者最后写胜出: 连续命令推进草稿修订
     resp = client.put(
         f"/api/projects/{pid}/draft",
-        json={"expected_revision": 1, "commands": [
+        json={"commands": [
             {"id": "c-1", "unit": "config", "type": "config.patch", "payload": {"params": {"a": 1}}},
         ]},
         headers=owner_h,
@@ -502,12 +478,12 @@ def test_invalid_commands(client: TestClient, db_session: Session) -> None:
     assert resp.status_code == 200 and resp.json()["revision"] == 2
     resp = client.put(
         f"/api/projects/{pid}/draft",
-        json={"expected_revision": 1, "commands": [
+        json={"commands": [
             {"id": "c-2", "unit": "config", "type": "config.patch", "payload": {"params": {"b": 2}}},
         ]},
         headers=owner_h,
     )
-    assert resp.status_code == 409
+    assert resp.status_code == 200 and resp.json()["revision"] == 3
 
 
 @pytest.mark.parametrize("extra", [
@@ -530,14 +506,13 @@ def test_upsert_connection_rejects_extra_fields(
     view = client.get(f"/api/projects/{pid}", headers=owner_h).json()
     revision = view["draft"]["revision"]
     connections = view["draft"]["content"]["model"]["connections"]
-    applied = view["draft"]["content"].get("applied_commands", {})
     payload = {
         "name": "c1", "from_device": "d1", "from_port": "p1",
         "to_device": "d2", "to_port": "p2", **extra,
     }
     resp = client.put(
         f"/api/projects/{pid}/draft",
-        json={"expected_revision": revision, "commands": [
+        json={"commands": [
             {
                 "id": "conn-bad-1", "unit": "model",
                 "type": "model.upsert_connection", "payload": payload,
@@ -550,7 +525,6 @@ def test_upsert_connection_rejects_extra_fields(
     again = client.get(f"/api/projects/{pid}", headers=owner_h).json()
     assert again["draft"]["revision"] == revision
     assert again["draft"]["content"]["model"]["connections"] == connections
-    assert again["draft"]["content"].get("applied_commands", {}) == applied
 
 
 def test_upsert_connection_legal_shape_passes(
@@ -899,8 +873,7 @@ def test_issue04_demand_bindings_draft_receipts_remain_bounded_and_idempotent(
             "type": "assembly.set_demand_bindings",
             "payload": {"bindings": {}},
         }
-        request = {"expected_revision": revision, "commands": [cmd]}
-        put = client.put(endpoint, headers=headers, json=request)
+        put = client.put(endpoint, headers=headers, json={"commands": [cmd]})
         assert put.status_code == 200, put.text
         reply = put.json()
         assert reply["revision"] == revision + 1
@@ -908,22 +881,7 @@ def test_issue04_demand_bindings_draft_receipts_remain_bounded_and_idempotent(
         view = client.get(f"/api/projects/{pid}", headers=headers).json()
         assert view["draft"]["content"]["demand_bindings"] == {}
         content = load_content_object(db_session, view["draft"]["content_object_id"])
-        assert len(content["applied_commands"]) == index + 1
-        for applied in content["applied_commands"].values():
-            assert applied["result"] == {"stored": True, "bindings": []}
+        assert "applied_commands" not in content
         sizes.append(len(json.dumps(content, ensure_ascii=False)))
-        if index == 0:
-            # Retry stale expected_revision + same idempotency key, no new draft.
-            retry = client.put(endpoint, headers=headers, json=request)
-            assert retry.status_code == 200, retry.text
-            assert retry.json()["revision"] == reply["revision"]
-            assert retry.json()["results"][0]["status"] == "idempotent"
-            assert retry.json()["results"][0]["result"] == reply["results"][0]["result"]
-            after = client.get(f"/api/projects/{pid}", headers=headers).json()
-            assert load_content_object(db_session, after["draft"]["content_object_id"]) == content
         revision = reply["revision"]
-    # Five empty saves add five small ledger entries, not recursive draft snapshots.
-    increments = [b - a for a, b in zip(sizes, sizes[1:])]
-    assert increments
-    assert max(increments) <= 2 * min(increments)
-    assert sizes[-1] < sizes[0] + 1000
+    assert sizes[-1] == sizes[0]

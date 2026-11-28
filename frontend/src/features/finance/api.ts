@@ -55,26 +55,23 @@ export async function getFinanceOverrides(
   return request<FinanceOverridesEnvelopeDto>(`/projects/${projectId}/finance-overrides`)
 }
 
-/** 保存 Overrides(全文替换, 自有链乐观锁; 成功返回新 revision)。 */
+/** 保存 Overrides(全文替换; 成功返回新 revision)。 */
 export async function saveFinanceOverrides(
   projectId: number,
   doc: Record<string, unknown>,
-  expectedRevision: number | null,
 ): Promise<SaveOverridesEnvelopeDto> {
   return request<SaveOverridesEnvelopeDto>(`/projects/${projectId}/finance-overrides`, {
     method: 'PUT',
-    body: { finance_overrides: doc, expected_revision: expectedRevision },
+    body: { finance_overrides: doc },
   })
 }
 
 /** 清空 Overrides(回退到 Profile 裸合并; 成功返回新 revision)。 */
 export async function deleteFinanceOverrides(
   projectId: number,
-  expectedRevision: number | null,
 ): Promise<SaveOverridesEnvelopeDto> {
   return request<SaveOverridesEnvelopeDto>(`/projects/${projectId}/finance-overrides`, {
     method: 'DELETE',
-    body: { expected_revision: expectedRevision },
   })
 }
 

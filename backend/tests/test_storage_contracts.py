@@ -11,17 +11,19 @@
 from __future__ import annotations
 
 import os
+
 os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from iesplan.db import Base
 from iesplan.bootstrap import collect_immutable_tables as _collect_immutable_tables
+from iesplan.db import Base
+from iesplan.identity.persistence import User  # noqa: F401 (注册 users 表, 闭合 datasets 等外键)
 
 IMMUTABLE_TABLES = _collect_immutable_tables()
-from iesplan.identity.persistence import User  # noqa: F401 (注册 users 表, 闭合 datasets 等外键)
+
 
 # 复用 conftest 的 sqlite 内存库 helpers
 def _engine():
@@ -75,13 +77,5 @@ def test_safe_cleanup_does_not_delete_referenced():
     db.close()
 
 def test_audit_log_immutable():
-    """audit_log 不可变：UPDATE/DELETE 被触发器/约束拒绝（Postgres 语义，SQLite 仅断言在列）。"""
-    # 0.7 组装前基线：audit_log 属于 IMMUTABLE_TABLES，三道防线在 Postgres 生效；
-    # SQLite 测试仅断言 DDL 覆盖（test_db_immutable_triggers 已覆盖），此处补充 ORM 写入后不可变语义的回归描述
+    """audit_log 登记于 IMMUTABLE_TABLES（append-only 由 Repository 契约与架构门禁守卫）。"""
     assert "audit_log" in IMMUTABLE_TABLES
-    # 额外断言：SQLite 下重复部署不报错（幂等）
-    import iesplan.db as db_mod
-
-    from iesplan.bootstrap import collect_trigger_statements
-
-    db_mod.deploy_trigger_statements(collect_trigger_statements())

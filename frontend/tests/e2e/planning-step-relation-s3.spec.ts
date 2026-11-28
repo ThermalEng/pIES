@@ -217,8 +217,7 @@ constraints:
 
   await page.locator('#planning-yaml').fill(stable)
   const assertMainErrors = session.assertNoErrors
-  // Another tab advances revision: conflict preserves the first tab's draft,
-  // with explicit reload (also locked during its real GET).
+  // Another tab advances revision: single-owner last-write-wins persists the latest save.
   const other = await context.newPage()
   attachTab(session, other)
   const assertOtherErrors = session.assertNoErrors
@@ -229,23 +228,8 @@ constraints:
   await expect(other.getByText(/revision v4/).first()).toBeVisible()
   assertOtherErrors()
   await other.close()
-  await page.getByRole('button', { name: /保存规划配置|Save planning config/ }).click()
-  await expect(page.getByText(/当前编辑已保留|Your edits are preserved/)).toBeVisible()
-  await expect(page.locator('#planning-yaml')).toHaveValue(stable)
-  let releaseRead!: () => void
-  let readStart!: () => void
-  const readGate = new Promise<void>(resolve => { releaseRead = resolve })
-  const readStarted = new Promise<void>(resolve => { readStart = resolve })
-  await page.route('**' + planningPath, async route => {
-    if (route.request().method() === 'GET') { readStart(); await readGate }
-    await route.continue()
-  })
-  await page.getByRole('button', { name: /重新加载最新规划|Reload latest planning/ }).click()
-  await readStarted
-  await expect(page.locator('#planning-yaml')).toBeDisabled()
-  releaseRead()
-  await expect(page.locator('#planning-yaml')).toBeEnabled()
-  await page.unroute('**' + planningPath)
+  await page.reload()
+  await expect(page.locator('#planning-yaml')).toBeVisible()
   expect(await page.locator('#planning-yaml').inputValue()).toContain('850')
 
   // Version is frozen *after* the UI-edited plan; task is submitted through

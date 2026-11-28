@@ -54,23 +54,15 @@ class ProfileSaveRequest(BaseModel):
 
 
 class OverridesSaveRequest(BaseModel):
-    """保存 FinanceOverrides 请求体(乐观锁: expected_revision=当前 overrides_revision)。"""
+    """保存 FinanceOverrides 请求体。"""
 
     finance_overrides: dict[str, Any]
-    expected_revision: int | None = Field(default=None, ge=1)
-
-
-class OverridesDeleteRequest(BaseModel):
-    """清空 FinanceOverrides 请求体(乐观锁)。"""
-
-    expected_revision: int | None = Field(default=None, ge=1)
 
 
 class PlanningConfigSaveRequest(BaseModel):
     """保存规划配置请求体。"""
 
     planning_config: dict[str, Any]
-    expected_revision: int | None = Field(default=None, ge=1)
 
 
 class ProfileRegistrationRequest(BaseModel):
@@ -126,21 +118,18 @@ def save_finance_overrides_endpoint(
 ) -> dict:
     """保存覆盖: 追加 Overrides revision → 重新合并生成新 Effective(失败原子)。"""
     return revision_cases.save_finance_overrides_case(
-        db, user, project_id, payload.finance_overrides, payload.expected_revision
+        db, user, project_id, payload.finance_overrides
     )
 
 
 @router.delete("/finance-overrides", summary="清空 FinanceOverrides(追加空文档, 失效旧 Planning)")
 def delete_finance_overrides_endpoint(
     project_id: int,
-    payload: OverridesDeleteRequest,
     db: DbSession,
     user: CurrentUser,
 ) -> dict:
-    """清空覆盖: 追加显式空 Overrides + 新 Effective, 失效旧 Planning(409 乐观锁)。"""
-    return revision_cases.delete_finance_overrides_case(
-        db, user, project_id, payload.expected_revision
-    )
+    """清空覆盖: 追加显式空 Overrides + 新 Effective, 失效旧 Planning。"""
+    return revision_cases.delete_finance_overrides_case(db, user, project_id)
 
 
 @router.get("/effective-finance", summary="当前 EffectiveFinanceConfig")
@@ -172,7 +161,7 @@ def save_planning_config_endpoint(
 ) -> dict:
     """保存规划配置: 乐观锁 409。"""
     return revision_cases.save_planning_config_case(
-        db, user, project_id, payload.planning_config, payload.expected_revision
+        db, user, project_id, payload.planning_config
     )
 
 

@@ -13,14 +13,17 @@
 
 from __future__ import annotations
 
-
 from sqlalchemy.orm import Session
 
 from iesplan import package as package_domain
 from iesplan import project as project_domain
 from iesplan.application.packages.transfers import (
     confirm_import as _confirm_import,
+)
+from iesplan.application.packages.transfers import (
     export_package as _export_package,
+)
+from iesplan.application.packages.transfers import (
     import_proposal as _import_proposal,
 )
 from iesplan.identity.contracts import UserRecord
@@ -55,13 +58,10 @@ def propose_import(
     db: Session,
     user: UserRecord,
     file_bytes: bytes,
-    idempotency_key: str | None = None,
 ) -> ImportProposalRecord:
     """创建导入提案用例(校验 → 暂存 → 拟创建项目快照); 本层拥有事务提交/回滚。"""
     try:
-        result = _import_proposal(
-            db, user, file_bytes, idempotency_key=idempotency_key
-        )
+        result = _import_proposal(db, user, file_bytes)
         db.commit()
         return result
     except Exception:
@@ -90,10 +90,9 @@ def propose_import_case(
     user: UserRecord,
     *,
     file_bytes: bytes,
-    idempotency_key: str | None = None,
 ) -> ImportProposalRecord:
     """校验上传包并暂存导入提案，确认时创建项目。"""
-    return propose_import(db, user, file_bytes, idempotency_key=idempotency_key)
+    return propose_import(db, user, file_bytes)
 
 
 def confirm_import_case(db: Session, user: UserRecord, *, proposal_id: int) -> dict:

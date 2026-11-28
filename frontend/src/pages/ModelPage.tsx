@@ -41,7 +41,6 @@ import {
   validateModel,
 } from '../features/modeling'
 import { listDatasets, listVersions } from '../features/datasets'
-import { ApiError } from '../types'
 import type { Diagnostic, DeviceTypeSpec, ParameterSpec } from '../types'
 import { useI18n, translateDiagnostic, errorMessage } from '../i18n'
 import { pt } from '../i18n/pageMessages'
@@ -77,7 +76,7 @@ import { lt } from './model/text'
 import './model/model.css'
 
 /** 保存状态:头部指示 + 页面状态点。 */
-type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error' | 'conflict'
+type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error'
 
 /** 连接失败/校验诊断的展示条目(可定位)。 */
 interface IssueItem {
@@ -175,24 +174,9 @@ function ModelCanvas({ projectId }: { projectId: number }) {
   // -- 保存 ------------------------------------------------------------
   const [saveState, setSaveState] = useState<SaveState>('idle')
   const [lastError, setLastError] = useState<string | null>(null)
-  // 草稿修订(乐观锁): 已加载值, 写操作直接使用, 成功后以后端返回为准;
-  // ref 镜像防连续写之间闭包过期, 写前不再 GET(单 PUT 即原子提交)。
-  const revisionRef = useRef<number>(1)
   const devicesRef = useRef(devices)
   devicesRef.current = devices
   const devicePatchQueue = useRef<Promise<LocalDevice | undefined>>(Promise.resolve(undefined))
-  /** 写冲突(409)进冲突态: 提示加载服务器版本(本地画布未动, 与服务端一致)。 */
-  const handleWriteError = useCallback(
-    (err: unknown, onOther: () => void) => {
-      if (err instanceof ApiError && err.status === 409) {
-        setSaveState('conflict')
-        setAutosave('error')
-      } else {
-        onOther()
-      }
-    },
-    [setAutosave],
-  )
 
   // -- 校验与连接诊断 --------------------------------------------------
   const [issues, setIssues] = useState<IssueItem[]>([])
@@ -226,10 +210,9 @@ function ModelCanvas({ projectId }: { projectId: number }) {
     }
     try {
       // 2.0 唯一项目建模事实: 项目视图草稿内容 model 节(名键设备与端点连接)。
-      const { model, revision } = await getModel(projectId)
+      const { model } = await getModel(projectId)
       // 归属已作废(切换项目/卸载): 旧回包整体丢弃, 不发布任何状态。
       if (cancelledRef.current) return
-      revisionRef.current = revision
       const layout = loadLayout(projectId)
       const deviceList = model.devices.map((d, i) =>
         // 缺省布局须保证节点互不重叠(节点宽 ≥190px 含端口手柄, 手柄外伸约 7px):
@@ -333,7 +316,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
         const sameTypeCount = devices.filter((d) => d.deviceType === spec.type_id).length
         const name = uniqueDeviceName(defaultDeviceName(spec as DeviceTypeSpec, sameTypeCount, locale))
         const params = buildDefaultParams(spec as DeviceTypeSpec, 'new')
-        const { revision } = await upsertDevice(
+        await upsertDevice(
           projectId,
           {
             device_type: spec.type_id,
@@ -341,9 +324,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
             params,
             kind: 'new',
           },
-          revisionRef.current,
         )
-        revisionRef.current = revision
         // 创建入口可能携带模板保存的显式来源声明(服务端补齐到实例 params);
         // 读回权威实例内容, 保证画布/侧栏与已保存事实一致。
         let savedParams: Record<string, unknown>
@@ -374,21 +355,19 @@ function ModelCanvas({ projectId }: { projectId: number }) {
         setFlash(t('ies.modeling.device_added', { name }))
         window.setTimeout(() => setFlash(null), 1800)
       } catch (err) {
-        handleWriteError(err, () => {
-          setLastError(errorMessage(err))
-          setSaveState('error')
-          setAutosave('error')
-        })
+        setLastError(errorMessage(err))
+        setSaveState('error')
+        setAutosave('error')
       }
     },
-    [devices, locale, projectId, setAutosave, t, uniqueDeviceName, handleWriteError],
+    [devices, locale, projectId, setAutosave, t, uniqueDeviceName],
   )
 
   const patchDevice = useCallback(
     async (selectedId: string, patch: Partial<Pick<LocalDevice, 'name' | 'kind' | 'params'>>, paramKeys: string[] = []) => {
       const original = devices.find((d) => d.id === selectedId)
       if (!original) return
-      // 排队时记录字段意图，执行时合并最新参数/名称/修订，避免旧整包覆盖。
+      // 排队时记录字段意图，执行时合并最新参数/名称，避免同页连续编辑并发互覆。
       const paramChanges = paramKeys.map((key) => ({
         key, present: key in patch.params!, value: patch.params![key],
       }))
@@ -415,41 +394,30 @@ function ModelCanvas({ projectId }: { projectId: number }) {
           kind: patch.kind ?? current.kind,
         }
         try {
-          // 写在途标保存中: 刷新按钮此间禁用, 读回旧修订不得覆盖本次保存。
           setSaveState('saving')
           if (!renamed) {
-            const { revision } = await upsertDevice(
-              projectId,
-              {
-                device_type: current.deviceType,
-                name: current.name,
-                kind: next.kind,
-                params: next.params,
-              },
-              revisionRef.current,
-            )
-            revisionRef.current = revision
+            await upsertDevice(projectId, {
+              device_type: current.deviceType,
+              name: current.name,
+              kind: next.kind,
+              params: next.params,
+            })
             devicesRef.current = devicesRef.current.map((d) => (d.id === deviceId ? next : d))
             setDevices(devicesRef.current)
           } else {
             // 原地改名保留实例来源、连接和布局，不触发新建模板输入。
-            const { revision } = await sendCommands(
-              projectId,
-              [
-                { type: 'model.rename_device', payload: { name: current.name, new_name: finalName } },
-                {
-                  type: 'model.upsert_device',
-                  payload: {
-                    name: finalName,
-                    device_type: current.deviceType,
-                    kind: next.kind,
-                    params: next.params,
-                  },
+            await sendCommands(projectId, [
+              { type: 'model.rename_device', payload: { name: current.name, new_name: finalName } },
+              {
+                type: 'model.upsert_device',
+                payload: {
+                  name: finalName,
+                  device_type: current.deviceType,
+                  kind: next.kind,
+                  params: next.params,
                 },
-              ],
-              revisionRef.current,
-            )
-            revisionRef.current = revision
+              },
+            ])
             devicesRef.current = devicesRef.current.map((d) => (d.id === deviceId ? next : d))
             setDevices(devicesRef.current)
             setConnections((prev) =>
@@ -463,7 +431,6 @@ function ModelCanvas({ projectId }: { projectId: number }) {
                   : c,
               ),
             )
-            // 布局跟随新键, 旧键清理
             const layout = loadLayout(projectId)
             if (layout[deviceId] !== undefined) {
               layout[finalName] = layout[deviceId]
@@ -476,18 +443,16 @@ function ModelCanvas({ projectId }: { projectId: number }) {
           setAutosave('saved')
           return next
         } catch (err) {
-          handleWriteError(err, () => {
-            setLastError(errorMessage(err))
-            setSaveState('error')
-            setAutosave('error')
-          })
+          setLastError(errorMessage(err))
+          setSaveState('error')
+          setAutosave('error')
         }
       }
       const pending = devicePatchQueue.current.then(execute)
       devicePatchQueue.current = pending
       return pending
     },
-    [devices, projectId, setAutosave, uniqueDeviceName, handleWriteError],
+    [devices, projectId, setAutosave, uniqueDeviceName],
   )
 
   const deleteDevice = useCallback(
@@ -495,11 +460,9 @@ function ModelCanvas({ projectId }: { projectId: number }) {
       const current = devices.find((d) => d.id === deviceId)
       if (!current) return
       try {
-        // 写在途标保存中: 刷新按钮此间禁用, 读回旧修订不得覆盖本次保存。
         setSaveState('saving')
         // 服务端删设备级联移除关联连接, 本地同步裁剪。
-        const { revision } = await removeDevice(projectId, current.name, revisionRef.current)
-        revisionRef.current = revision
+        await removeDevice(projectId, current.name)
         setDevices((prev) => prev.filter((d) => d.id !== deviceId))
         setConnections((prev) => prev.filter((c) => c.fromDeviceId !== deviceId && c.toDeviceId !== deviceId))
         setSelectedDeviceId((cur) => (cur === deviceId ? null : cur))
@@ -507,14 +470,12 @@ function ModelCanvas({ projectId }: { projectId: number }) {
         setSaveState('saved')
         setAutosave('saved')
       } catch (err) {
-        handleWriteError(err, () => {
-          setLastError(errorMessage(err))
-          setSaveState('error')
-          setAutosave('error')
-        })
+        setLastError(errorMessage(err))
+        setSaveState('error')
+        setAutosave('error')
       }
     },
-    [devices, projectId, setAutosave, handleWriteError],
+    [devices, projectId, setAutosave],
   )
 
   // -- 连接 ------------------------------------------------------------
@@ -591,7 +552,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
         // 写在途标保存中: 刷新按钮此间禁用, 读回旧修订不得覆盖本次保存。
         setSaveState('saving')
         // 2.0 连接只表达真实端点(设备名 + 注册表端口名), 无类型/容量/损耗字段
-        const { name, revision } = await upsertConnection(
+        const { name } = await upsertConnection(
           projectId,
           {
             from_device: fromDevice.name,
@@ -599,9 +560,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
             to_device: toDevice.name,
             to_port: toReg.name,
           },
-          revisionRef.current,
         )
-        revisionRef.current = revision
         const newConn: LocalConnection = {
           id: name,
           fromDeviceId: fromDevice.id,
@@ -617,43 +576,37 @@ function ModelCanvas({ projectId }: { projectId: number }) {
         setSaveState('saved')
         setAutosave('saved')
       } catch (err) {
-        handleWriteError(err, () => {
-          const item: IssueItem = {
-            id: localId(),
-            severity: 'error',
-            message: errorMessage(err),
-            deviceId: fromDevice.id,
-          }
-          setIssues((prev) => [...prev.slice(-3), item])
-          // 写失败同样离开 saving(否则刷新永久禁用); 诊断面板已定位问题。
-          setSaveState('error')
-          setAutosave('error')
-        })
+        const item: IssueItem = {
+          id: localId(),
+          severity: 'error',
+          message: errorMessage(err),
+          deviceId: fromDevice.id,
+        }
+        setIssues((prev) => [...prev.slice(-3), item])
+        // 写失败同样离开 saving(否则刷新永久禁用); 诊断面板已定位问题。
+        setSaveState('error')
+        setAutosave('error')
       }
     },
-    [devices, connections, projectId, connectionLabel, findRegistryPort, setAutosave, handleWriteError],
+    [devices, connections, projectId, connectionLabel, findRegistryPort, setAutosave],
   )
 
   const disconnectConn = useCallback(
     async (connId: string) => {
       try {
-        // 写在途标保存中: 刷新按钮此间禁用, 读回旧修订不得覆盖本次保存。
         setSaveState('saving')
-        const { revision } = await removeConnection(projectId, connId, revisionRef.current)
-        revisionRef.current = revision
+        await removeConnection(projectId, connId)
         setConnections((prev) => prev.filter((c) => c.id !== connId))
         setSelectedConnId((cur) => (cur === connId ? null : cur))
         setSaveState('saved')
         setAutosave('saved')
       } catch (err) {
-        handleWriteError(err, () => {
-          setLastError(errorMessage(err))
-          setSaveState('error')
-          setAutosave('error')
-        })
+        setLastError(errorMessage(err))
+        setSaveState('error')
+        setAutosave('error')
       }
     },
-    [projectId, setAutosave, handleWriteError],
+    [projectId, setAutosave],
   )
 
   // -- 布局(与拓扑分离:仅坐标,不触发脏标记; 按设备名存取, 与 2.0 名键一致) --
@@ -843,15 +796,6 @@ function ModelCanvas({ projectId }: { projectId: number }) {
         </Alert>
       ) : null}
 
-      {saveState === 'conflict' ? (
-        <Alert variant="warning" title={lt('save.conflict')}>
-          {lt('save.conflict_banner')}{' '}
-          <Button variant="secondary" size="sm" onClick={() => void reloadGraph()} disabled={loading}>
-            {lt('save.conflict_reload')}
-          </Button>
-        </Alert>
-      ) : null}
-
       {loadError && graphReady ? (
         <Alert variant="warning" title={lt('load.error', { reason: loadError })}>
           <Button variant="secondary" size="sm" onClick={retryLoad} disabled={loading}>
@@ -1026,7 +970,6 @@ const SAVE_STATE_TEXT: Record<SaveState, { cls: string; label: string }> = {
   saving: { cls: 'mp-save-state mp-save-state--saving', label: 'save.saving' },
   saved: { cls: 'mp-save-state mp-save-state--saved', label: 'save.saved' },
   error: { cls: 'mp-save-state mp-save-state--error', label: 'save.error' },
-  conflict: { cls: 'mp-save-state mp-save-state--conflict', label: 'save.conflict' },
 }
 
 function SaveStateChip({ state }: { state: SaveState }) {
@@ -1873,8 +1816,6 @@ function incompatMessage(
       return lt('conn.incompatible_same_device')
     case 'duplicate':
       return lt('conn.incompatible_duplicate')
-    case 'solar':
-      return lt('conn.incompatible_solar')
     default:
       return lt('conn.incompatible_direction', { a: '?', b: '?' })
   }

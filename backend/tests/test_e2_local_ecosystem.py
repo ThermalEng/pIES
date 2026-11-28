@@ -777,7 +777,6 @@ def test_plugin_zip_security_scheduler_build_dual_selftest_and_calc_config(
         member,
         proj.id,
         calc_cfg,
-        expected_revision=None,
         predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
         generator_registry=build_generator_registry((HIGHS_MILP_PROVIDER,)),
         solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
@@ -1263,7 +1262,6 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
             member,
             proj.id,
             bad_cfg,
-            expected_revision=None,
             predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
             generator_registry=build_generator_registry((HIGHS_MILP_PROVIDER,)),
             solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
@@ -1277,7 +1275,6 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
         member,
         proj.id,
         ok_cfg,
-        expected_revision=None,
         predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
         generator_registry=build_generator_registry((HIGHS_MILP_PROVIDER,)),
         solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
@@ -1404,7 +1401,6 @@ def test_lifecycle_single_active_overwrite_stale_build_and_retryable_cleanup(
                 },
             }
         ],
-        expected_revision=1,
     )
     assert upd1["revision"] == 2
     draft_doc = projects_app.get_current_draft_content(db, proj.id)
@@ -1639,7 +1635,6 @@ def test_codex_r3_queued_build_version_binding_replace_order_and_collaborator_pr
                 },
             }
         ],
-        expected_revision=1,
     )
     # Admin has view access; when admin has NOT installed collab_dev_id, admin precheck raises
     from iesplan.core.errors import NotFoundError

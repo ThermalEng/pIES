@@ -9,7 +9,6 @@ from iesplan.bootstrap import (
     assemble_api,
     assemble_embedded_scheduler,
     collect_immutable_tables,
-    collect_trigger_statements,
 )
 
 
@@ -104,12 +103,9 @@ def test_public_facades_register_domain_metadata() -> None:
     assert "objects" in names
 
 
-def test_collect_trigger_statements_covers_immutable_tables() -> None:
-    """触发器语句由各领域钩子编排收集: 每张不可变表都有函数和两个触发器。"""
-    statements = collect_trigger_statements()
-    assert statements
-    ddl = "\n\n".join(statements)
-    for table in collect_immutable_tables():
-        assert f"CREATE FUNCTION tg_{table}_immutable() RETURNS trigger" in ddl
-        assert f"CREATE TRIGGER tg_{table}_no_update BEFORE UPDATE ON {table}" in ddl
-        assert f"CREATE TRIGGER tg_{table}_no_delete BEFORE DELETE ON {table}" in ddl
+def test_collect_immutable_tables_registered() -> None:
+    """不可变表清单由各领域 persistence 收集。"""
+    tables = collect_immutable_tables()
+    assert "audit_log" in tables
+    assert "task_diagnostics" in tables
+    assert "project_versions" in tables

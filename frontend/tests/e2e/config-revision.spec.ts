@@ -16,8 +16,6 @@ import { buildMinimalModel, createEngineer, loginToken, requestJson, seedAssembl
 
 const SAVE_BTN = /保存计算配置|Save calculation config/i
 const SAVED_OK = /已保存 revision v\d+|Saved revision v\d+/i
-const CONFLICT = /当前表单编辑已保留|your edits are kept/i
-const RELOAD_BTN = /重新加载最新配置|Reload latest config/i
 
 /** UI 创建项目并进入计算配置页, 返回项目 id(起始年必填, 无默认值, 必须显式填写)。 */
 async function createProjectEnterConfig(page: Page, projectName: string): Promise<string> {
@@ -46,7 +44,7 @@ async function fillConfig(page: Page, mode: string, timeLimit: string): Promise<
 }
 
 test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
-  test('部署初值预填时间其余无预填 / 保存 / 重读 / 409 保留表单并主动重载', async ({ browser }) => {
+  test('部署初值预填时间其余无预填 / 保存 / 重读 / 单所有者最后写胜出', async ({ browser }) => {
     const username = uniqueName('es-cfgrev')
     const password = strongPassword('Init')
     const apiCtx = await browser.newContext({ baseURL: process.env.E2E_APP_URL ?? 'http://web:80' })
@@ -91,20 +89,17 @@ test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
     await expect(tabB.getByText(/已保存 revision v2|Saved revision v2/i).first()).toBeVisible({ timeout: 10_000 })
     await tabB.close()
 
-    // 5) 原页(仍基于 v1)修改并保存 → 409, 表单保留未提交编辑
+    // 5) 原页修改并保存 → 单所有者最后写胜出 v3
     await page.locator('#calc-time-limit').fill('650')
     await page.getByRole('button', { name: SAVE_BTN }).click()
-    await expect(page.getByText(CONFLICT).first()).toBeVisible({ timeout: 10_000 })
-    await expect(page.getByRole('button', { name: RELOAD_BTN })).toBeVisible()
-    // 未提交编辑未被覆盖, 远端 v2 也未自动灌入
+    await expect(page.getByText(/已保存 revision v3|Saved revision v3/i).first()).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByText(/当前 revision: v3|Current revision.*v3/i)).toBeVisible()
+
+    // 6) 刷新重读 → 保留最新保存的 v3 内容
+    await page.reload()
     await expect(page.locator('#calc-mode')).toHaveValue('planning')
     await expect(page.locator('#calc-time-limit')).toHaveValue('650')
-
-    // 6) 用户主动重载 → 表单切换为 v2 内容
-    await page.getByRole('button', { name: RELOAD_BTN }).click()
-    await expect(page.locator('#calc-mode')).toHaveValue('planning')
-    await expect(page.locator('#calc-time-limit')).toHaveValue('900')
-    await expect(page.getByText(/当前 revision: v2|Current revision.*v2/i)).toBeVisible()
+    await expect(page.getByText(/当前 revision: v3|Current revision.*v3/i)).toBeVisible()
 
     session.assertNoErrors()
     await context.close()

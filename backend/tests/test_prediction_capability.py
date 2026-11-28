@@ -584,7 +584,7 @@ def _prepare_predict_project(
     device_ref, revision = declare_compute_device(client, pid, _h(client, user))
     # 规划变量须为额定功率类（容量变量会引入生成器不支持的除法）。
     config_cases.save_planning_config(
-        db, pid, dict(planning_body or PLANNING_BODY), None, user.id
+        db, pid, dict(planning_body or PLANNING_BODY), user.id
     )
     revision = _set_explicit_calc(client, pid, user, revision)
     instances = {device_ref: {"type": "none"}, "grid1": {"type": "none"}}
@@ -650,7 +650,7 @@ def _save_calc_case(db: Session, user, pid: int, body: dict, registry) -> int:
     )
 
     saved = save_calculation_config_case(
-        db, user, pid, body, None, predictor_registry=registry,
+        db, user, pid, body, predictor_registry=registry,
         **_registry_kwargs(),
     )
     return saved["revision"]
@@ -834,17 +834,17 @@ class TestPredictEndToEnd:
 
         with pytest.raises(AppError) as exc_info:
             save_calculation_config_case(
-                db, user, pid, _body({}), None, predictor_registry=registry,
+                db, user, pid, _body({}), predictor_registry=registry,
                 **_registry_kwargs(),
             )
         assert exc_info.value.code == "CONFIG-VAL-001"
         with pytest.raises(AppError):
             save_calculation_config_case(
-                db, user, pid, _body({"scale": 0}), None, predictor_registry=registry,
+                db, user, pid, _body({"scale": 0}), predictor_registry=registry,
                 **_registry_kwargs(),
             )
         saved = save_calculation_config_case(
-            db, user, pid, _body({"scale": 5.0}), None, predictor_registry=registry,
+            db, user, pid, _body({"scale": 5.0}), predictor_registry=registry,
             **_registry_kwargs(),
         )
         assert saved["revision"] == 1
@@ -859,13 +859,13 @@ class TestPredictEndToEnd:
         ]
         with pytest.raises(AppError) as exc_info:
             save_calculation_config_case(
-                db, user, pid, unknown, 1, predictor_registry=registry,
+                db, user, pid, unknown, predictor_registry=registry,
                 **_registry_kwargs(),
             )
         assert exc_info.value.code == "CONFIG-VAL-001"
         # 目录缺席而含预测目标同样不可用。
         with pytest.raises(AppError):
             save_calculation_config_case(
-                db, user, pid, _body({"scale": 5.0}), 1, predictor_registry=None,
+                db, user, pid, _body({"scale": 5.0}), predictor_registry=None,
                 **_registry_kwargs(),
             )

@@ -1,7 +1,7 @@
-"""身份域公开契约(用户/角色/授权/凭证/会话/设置/认证事件表，归属 identity)。
+"""身份域公开契约(用户/角色/授权/凭证/会话/设置，归属 identity)。
 
-- 绝不携带密钥材料：无 secret_hash、无 cost_params、无 session_token_hash；
-  凭证只暴露元数据，token 只以哈希形态进入 repository（见 repository.py）；
+- 绝不携带密钥材料：无 secret_hash、无 session_token_hash；
+  凭证只暴露元数据，token 只以哈希形态进入 repository（见 persistence.py）；
 - 只含不可变值对象与领域错误；不导入 ORM、Session、services 或 application。
 """
 
@@ -13,31 +13,10 @@ from typing import Any
 from iesplan.core.errors import AppError, ConflictError, NotFoundError
 
 #: 用户名格式(小写字母/数字/下划线, 3-32 位)。身份域唯一权威:
-#: 用户输入边界校验、外部主体 → 本地用户名映射与 DDL 均引用此处,
-#: 不得各自复述字面量, 不得上提 core。
+#: 用户输入边界校验与 DDL 均引用此处, 不得各自复述字面量, 不得上提 core。
 USERNAME_RE: str = "^[a-z0-9_]{3,32}$"
 #: 邮箱格式。身份域唯一权威(用户输入边界校验与 DDL 引用)。
 EMAIL_RE: str = r"^[^@\s]+@[^@\s]+$"
-
-
-class ExternalAuthError(AppError):
-    """外部认证失败(配置/提供方/令牌校验错误)。
-
-    由 services/external_auth.py 收敛至本域(纠偏 Wave 1 切片 C);
-    语义与旧实现一致(HTTP 400, 前端经 message_key 渲染)。
-    """
-
-    code = "AUTH-OIDC-001"
-    http_status = 400
-    severity = "error"
-    message_key = "ies.diag.auth.external_failed"
-
-    def __init__(self, message: str = "外部认证失败", **params: Any) -> None:
-        # http_status 为类属性, 不得传给 AppError 构造函数
-        super().__init__(
-            message, code=self.code, severity=self.severity,
-            message_key=self.message_key, params=params,
-        )
 
 
 class UserNotFoundError(NotFoundError):
@@ -62,7 +41,6 @@ class UserRecord:
     fixed_utc_offset_minutes: int = 480
     credential_version: int = 0
     is_system: bool = False
-    auth_subject: str | None = None
     public_namespace: str | None = None
     last_login_at: str | None = None
 
@@ -75,7 +53,6 @@ class CredentialRecord:
     user_id: int
     credential_type: str
     algorithm: str | None = None
-    strength_score: int = 0
     requires_change: bool = True
     expires_at: str | None = None
     revoked_at: str | None = None
@@ -112,7 +89,6 @@ class WindowSessionRecord:
     user_id: int
     status: str
     credential_version_at_issue: int
-    last_seen_at: str | None = None
     expires_at: str | None = None
     revoked_at: str | None = None
     revoked_by: int | None = None
@@ -125,18 +101,6 @@ class AppSettingRecord:
     key: str
     value: dict[str, Any]
     updated_by: int | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class AuthEventRecord:
-    """身份认证审计事件（auth_events 表公开视图，仅 INSERT）。"""
-
-    id: int
-    user_id: int | None
-    session_id: int | None
-    event_type: str
-    occurred_at: str | None = None
-    detail: dict[str, Any] | None = None
 
 
 #: 用户状态取值唯一权威(users.status; 应用层与 persistence 经此复用, 不各自写字面量)。

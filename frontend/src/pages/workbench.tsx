@@ -45,8 +45,6 @@ export interface WorkbenchValue {
   setSelectedTaskId: (taskId: number | null) => void
   /** 正在载入草稿的任务 id(载入期间请选择保持不变, 不并发二次载入)。 */
   draftLoadingTaskId: number | null
-  /** 工作区读写协调(草稿保存与任务切换载入共享; 子页保存与本选择同序列)。 */
-  workspaceCoord: WorkspaceCoord
   /**
    * 显式选择任务并将其冻结输入载入本项目可编辑草稿(工作区更新)。
    * loaded=true 表示确已载入, draftRevision 为新草稿修订(调用方据此等待
@@ -70,19 +68,6 @@ export interface WorkbenchRefreshErrors {
 }
 
 const WorkbenchContext = createContext<WorkbenchValue | null>(null)
-
-/**
- * 工作区读写协调(草稿保存与任务切换载入共享, 同页/跨页同一序列)。
- *
- * switchSeq: 切换序列, 每次显式选择任务即递增; 保存执行前比对, 已被
- * 超越的保存(旧任务表单值)在写前丢弃, 不得落地覆盖新载入。
- * saveMutex: 保存互斥链尾; 选择载入前等待在途保存落定(旧值先落, 载入
- * 后覆盖, 顺序确定), 不得让旧值在载入后落地。
- */
-export interface WorkspaceCoord {
-  switchSeq: { current: number }
-  saveMutex: { current: Promise<void> }
-}
 
 /** 在 WorkbenchProvider 内获取工作台上下文。 */
 export function useWorkbench(): WorkbenchValue {
@@ -191,14 +176,6 @@ export function WorkbenchProvider({ projectId, children }: { projectId: number; 
   selectedRef.current = selectedTaskId
   const [draftLoadingTaskId, setDraftLoadingTaskId] = useState<number | null>(null)
   const draftLoadingRef = useRef<number | null>(null)
-  // 工作区读写协调: 保存互斥与切换序列归工作台持有, 各子页保存与
-  // 本选择同序列(同页防抖/落定/卸载保存与跨页选择载入互斥有序)。
-  const switchSeqRef = useRef(0)
-  const saveMutexRef = useRef<Promise<void>>(Promise.resolve())
-  const workspaceCoord = useMemo(
-    (): WorkspaceCoord => ({ switchSeq: switchSeqRef, saveMutex: saveMutexRef }),
-    [],
-  )
   /**
    * 显式选择即载入(仅用户手势调用; 初始化/重挂载/程序跟随不调用,
    * 故重进页面不会用旧快照覆盖用户已做的草稿编辑)。
@@ -208,31 +185,20 @@ export function WorkbenchProvider({ projectId, children }: { projectId: number; 
       taskId: number | null,
     ): Promise<{ loaded: boolean; error: string | null; draftRevision: number | null }> => {
       if (taskId === null) {
-        // 取消选择不载入。若有载入在途, 同其他新选择一律忽略(由下分支),
-        // 在途载入落定后发布其任务, 不复活已取消的意图。
         if (draftLoadingRef.current !== null) {
           return { loaded: false, error: null, draftRevision: null }
         }
         setSelectedTaskId(null)
         return { loaded: false, error: null, draftRevision: null }
       }
-      // 单一在途载入: 载入期间的任何新选择(含其他任务)一律忽略——不递增
-      // 序列、不发起载入、不报错。调用方(任务行/结果选择器/直达初始化)在
-      // 发起前同样按忙态阻止, 此处是共享边界的决定性 enforcement: 响应
-      // 顺序检查无法撤销已提交的写, 故不允许第二份载入与第一份交错提交。
       if (draftLoadingRef.current !== null) {
         return { loaded: false, error: null, draftRevision: null }
       }
       if (taskId === selectedRef.current) {
-        // 同任务重复选择: 无操作(调用方不得为此清计时器/脏态)。
         return { loaded: false, error: null, draftRevision: null }
       }
-      // 与保存同序列: 递增序列作废已排队/在途的旧保存, 等其落定(旧值
-      // 先落), 再载入并覆盖, 顺序确定; 旧值不得在载入后落地。
-      switchSeqRef.current += 1
       draftLoadingRef.current = taskId
       setDraftLoadingTaskId(taskId)
-      await saveMutexRef.current
       try {
         const loaded = await loadTaskDraft(projectId, taskId)
         setSelectedTaskId(taskId)
@@ -269,12 +235,11 @@ export function WorkbenchProvider({ projectId, children }: { projectId: number; 
       selectedTaskId,
       setSelectedTaskId,
       draftLoadingTaskId,
-      workspaceCoord,
       selectTaskWithDraft,
       refresh,
       refreshDetailed,
     }),
-    [projectId, project, projectLoading, projectError, versions, currentVersion, autosave, refresh, refreshDetailed, selectedTaskId, setSelectedTaskId, draftLoadingTaskId, workspaceCoord, selectTaskWithDraft],
+    [projectId, project, projectLoading, projectError, versions, currentVersion, autosave, refresh, refreshDetailed, selectedTaskId, setSelectedTaskId, draftLoadingTaskId, selectTaskWithDraft],
   )
 
   return <WorkbenchContext.Provider value={value}>{children}</WorkbenchContext.Provider>

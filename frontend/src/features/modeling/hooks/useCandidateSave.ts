@@ -11,7 +11,6 @@
 
 import { useCallback, useMemo, useState } from 'react'
 
-import { getProject } from '../../projects'
 import { saveCandidate } from '../api'
 import type { CandidateModel, ModelDiagnostic, ModelSavePhase, SavedModelInfo } from '../model'
 import { CandidateSaveError } from '../model'
@@ -29,29 +28,11 @@ export interface CandidateSaveController {
   reset: () => void
 }
 
-/** 幂等键: 优先 crypto.randomUUID; 非安全上下文(http 非 localhost)回退时间戳+随机段。 */
-function newIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
-  }
-  return `fe-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
-}
-
 export function useCandidateSave(projectId: number): CandidateSaveController {
   const [phase, setPhase] = useState<ModelSavePhase>('editing')
   const [diagnostics, setDiagnostics] = useState<ModelDiagnostic[]>([])
   const [saved, setSaved] = useState<SavedModelInfo | null>(null)
   const [lastError, setLastError] = useState<Error | null>(null)
-
-  /** 读取项目草稿修订(乐观锁; 失败时用 1 兜底会掩盖冲突, 因此直接抛出)。 */
-  const resolveProjectRevision = useCallback(async (): Promise<number> => {
-    const project = await getProject(projectId)
-    const revision = project.draft?.revision
-    if (typeof revision !== 'number' || revision < 1) {
-      throw new Error(`项目草稿修订不可用: ${String(revision)}`)
-    }
-    return revision
-  }, [projectId])
 
   const submit = useCallback(
     async (candidate: CandidateModel): Promise<boolean> => {
@@ -59,12 +40,7 @@ export function useCandidateSave(projectId: number): CandidateSaveController {
       setDiagnostics([])
       setLastError(null)
       try {
-        const revision = await resolveProjectRevision()
-        const info = await saveCandidate(projectId, {
-          ...candidate,
-          project_revision: revision,
-          idempotency_key: candidate.idempotency_key || newIdempotencyKey(),
-        })
+        const info = await saveCandidate(projectId, candidate)
         setSaved(info)
         setPhase('saved')
         return true
@@ -80,7 +56,7 @@ export function useCandidateSave(projectId: number): CandidateSaveController {
         return false
       }
     },
-    [projectId, resolveProjectRevision],
+    [projectId],
   )
 
   const backToEditing = useCallback(() => {

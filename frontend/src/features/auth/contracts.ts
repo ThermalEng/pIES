@@ -71,6 +71,4 @@ export interface RegisterRequestDto {
 /** 公开设置响应 DTO(GET /api/auth/public-settings)。 */
 export interface PublicSettingsDto {
   registration_enabled: boolean
-  sso_enabled: boolean
-  sso_provider_name: string
 }

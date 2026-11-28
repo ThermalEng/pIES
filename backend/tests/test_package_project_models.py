@@ -218,10 +218,8 @@ def _save_model(client: TestClient, user, pid: int, model_yaml: str) -> dict:
 
 
 def _delete_model(client: TestClient, user, pid: int, model_id: int) -> None:
-    resp = client.request(
-        "DELETE",
+    resp = client.delete(
         f"/api/projects/{pid}/models/{model_id}",
-        json={"expected_revision": _revision(client, user, pid)},
         headers=_h(client, user),
     )
     assert resp.status_code == 200, resp.text

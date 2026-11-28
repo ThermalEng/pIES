@@ -30,13 +30,21 @@ from iesplan import results as results_domain
 from iesplan import tasks as tasks_domain
 from iesplan.application.configuration import (
     get_effective_finance_config as _read_effective,
+)
+from iesplan.application.configuration import (
     get_finance_profile_by_ref as _profile_by_ref,
+)
+from iesplan.application.configuration import (
     get_planning_config as _read_planning,
 )
 from iesplan.application.projects import ensure_access
 from iesplan.application.projects.content_objects import (
     load_content_bytes as _load_content_bytes,
+)
+from iesplan.application.projects.content_objects import (
     load_content_object as _load_content_object,
+)
+from iesplan.application.projects.content_objects import (
     store_content_object as _store_content_object,
 )
 from iesplan.core.errors import AppError, ConflictError, NotFoundError
@@ -137,19 +145,12 @@ def replace_project_model_refs(
     db: Session,
     user: UserRecord,
     project_id: int,
-    expected_revision: int,
     refs: list[dict[str, object]],
 ) -> DraftRecord:
-    """以项目模型清单的权威快照推进草稿修订(乐观锁；调用方拥有事务)。"""
+    """以项目模型清单的权威快照推进草稿修订(调用方拥有事务)。"""
     ensure_access(db, user, project_id, "edit")
     project = project_domain.require_project(db, project_id)
     draft = project_domain.require_current_draft(db, project)
-    if draft.revision != expected_revision:
-        raise ConflictError(
-            "项目草稿已被其他操作更新",
-            params={"expected_revision": expected_revision, "current_revision": draft.revision},
-            location={"object_type": "draft", "object_id": str(draft.id)},
-        )
     content = _load_content_object(db, draft.content_object_id)
     content["project_models"] = refs
     content_object_id = _store_content_object(db, content)
@@ -394,9 +395,7 @@ def restore_version(
         source = project_domain.require_version(db, project_id, version_id)
         src_content = _load_content_object(db, source.content_object_id)
         eff_lineage, plan_rev = _source_pins(db, project_id, src_content)
-        draft_content = {
-            k: v for k, v in src_content.items() if k != "applied_commands"
-        }
+        draft_content = dict(src_content)
         content_object_id = _store_content_object(db, draft_content)
         new_draft = project_domain.create_draft(
             db,
@@ -509,7 +508,6 @@ def apply_scheme(
     solution_id: int,
     name: str | None = None,
     description: str | None = None,
-    expected_revision: int | None = None,
 ) -> dict[str, Any]:
     """事务型应用方案(真实规划参数 → 来源版本派生新草稿 + 新版本)；统一提交或回滚。
 
@@ -527,17 +525,6 @@ def apply_scheme(
                 "项目已归档或已删除, 不能应用方案",
                 location={"object_type": "project", "object_id": project_id},
             )
-        if expected_revision is not None:
-            draft_now = project_domain.require_current_draft(db, project)
-            if draft_now.revision != expected_revision:
-                raise ConflictError(
-                    "项目草稿已被其他操作更新",
-                    params={
-                        "expected_revision": expected_revision,
-                        "current_revision": draft_now.revision,
-                    },
-                    location={"object_type": "draft", "object_id": str(draft_now.id)},
-                )
         task = tasks_domain.get_task(db, task_id)
         if task is None or task.project_id != project_id:
             raise NotFoundError(
@@ -568,9 +555,7 @@ def apply_scheme(
                 location={"object_type": "task", "object_id": task_id},
             )
         src_content = _load_content_object(db, source.content_object_id)
-        draft_content = {
-            k: v for k, v in src_content.items() if k != "applied_commands"
-        }
+        draft_content = dict(src_content)
         devices = draft_content["model"]["devices"]
         for param in params:
             device = next(
@@ -727,7 +712,7 @@ def load_task_into_draft(
                 "快照引用的项目版本缺失(数据损坏)", object_id=snapshot.project_version_id
             )
         content = _load_content_object(db, version.content_object_id)
-        draft_content = {k: v for k, v in content.items() if k != "applied_commands"}
+        draft_content = dict(content)
         eff_lineage, plan_rev = _source_pins(db, project_id, content)
         project_domain.update_revision_pointers(
             db,
