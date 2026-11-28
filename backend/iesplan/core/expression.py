@@ -23,7 +23,6 @@ import ast
 import math
 import re
 from collections import Counter
-from typing import Final
 
 from iesplan.core.errors import AppError
 from iesplan.core.unitparse import NUMBER_RE as _NUMBER_RE
@@ -31,11 +30,7 @@ from iesplan.core.unitparse import NUMBER_RE as _NUMBER_RE
 # ---------------------------------------------------------------------------
 # 常量
 # ---------------------------------------------------------------------------
-MAX_NODES: Final[int] = 512  # AST 节点数上限(04 §4.2)
-MAX_DEPTH: Final[int] = 32  # AST 深度上限(04 §4.2)
-MAX_EVAL_STEPS: Final[int] = 100_000  # 求值步数上限(04 §4.4)
-MAX_LITERAL_ABS: Final[float] = 1e15  # 常量字面量绝对值上限
-MAX_POW_EXPONENT: Final[float] = 100.0  # 幂指数范围
+# 无沙盒节点/深度/步数/字面量限制 — 仅保留表达式解析、安全 AST 白名单与量纲检查。
 
 #: 函数白名单(任务清单;if 为控制结构)
 WHITELIST_FUNCTIONS: frozenset[str] = frozenset(
@@ -137,13 +132,6 @@ class ExpressionDimensionError(ExpressionError):
         super().__init__(message, code="EXPR-DIM-001", message_key="ies.expr.dim_mismatch", params=kw)
 
 
-class ExpressionRangeError(ExpressionError):
-    """范围检查失败(EXPR-RNG-001)。"""
-
-    def __init__(self, message: str, **kw) -> None:
-        super().__init__(message, code="EXPR-RNG-001", message_key="ies.expr.range_error", params=kw)
-
-
 class ExpressionTypeError(ExpressionError):
     """类型检查失败(EXPR-TYP-001)。"""
 
@@ -156,13 +144,6 @@ class ExpressionCodeError(ExpressionError):
 
     def __init__(self, message: str, **kw) -> None:
         super().__init__(message, code="EXPR-CODE-001", message_key="ies.expr.code_error", params=kw)
-
-
-class ExpressionRunError(ExpressionError):
-    """运行期错误(EXPR-RUN-001)。"""
-
-    def __init__(self, message: str, **kw) -> None:
-        super().__init__(message, code="EXPR-RUN-001", message_key="ies.expr.run_error", params=kw)
 
 
 # ---------------------------------------------------------------------------
@@ -214,194 +195,22 @@ class CompiledExpr:
         text: 原始表达式文本。
         allowed_vars: 允许的变量集合。
         ir: 内部受限 IR(嵌套元组,不含任何 Python 对象访问能力)。
-        node_count: 编译后节点数(≤ MAX_NODES)。
-        depth: 表达式深度(≤ MAX_DEPTH)。
         dimension: 根量纲(编译期已算出,调用方自有 Counter 的独立副本)。
     """
 
-    __slots__ = ("text", "allowed_vars", "ir", "node_count", "depth", "dimension")
+    __slots__ = ("text", "allowed_vars", "ir", "dimension")
 
     def __init__(
         self,
         text: str,
         allowed_vars: frozenset[str],
         ir: tuple,
-        node_count: int,
-        depth: int,
         dimension: Dimensions | None = None,
     ) -> None:
         self.text = text
         self.allowed_vars = allowed_vars
         self.ir = ir
-        self.node_count = node_count
-        self.depth = depth
         self.dimension = Counter(dimension) if dimension else Counter()
-
-    def eval(self, values: dict) -> float:
-        """在给定变量值下求值(纯函数,无副作用)。
-
-        参数:
-            values: 变量名 → 数值;变量必须在 allowed_vars 中,数值必须为
-                有限数(int/float),否则抛 ExpressionCodeError / ExpressionRunError。
-        返回:
-            浮点结果(含 0.0/1.0 表示的比较逻辑值)。
-        异常:
-            ExpressionError 子类:缺变量、除零、定义域、溢出、步数超限。
-        """
-        ctx: dict[str, float] = {}
-        for name, val in values.items():
-            if name not in self.allowed_vars:
-                raise ExpressionCodeError(f"变量 {name} 不在允许集合中", variable=name, expr=self.text)
-            try:
-                f = float(val)
-            except (TypeError, ValueError):
-                raise ExpressionRunError(
-                    f"变量 {name} 不是数值", variable=name, value=repr(val), expr=self.text
-                ) from None
-            if not math.isfinite(f):
-                raise ExpressionRunError(
-                    f"变量 {name} 不是有限数", variable=name, value=str(f), expr=self.text
-                )
-            ctx[name] = f
-
-        state = {"steps": 0}
-
-        def run(ir: tuple) -> float:
-            state["steps"] += 1
-            if state["steps"] > MAX_EVAL_STEPS:
-                raise ExpressionRunError("求值步数超过上限", limit=MAX_EVAL_STEPS, expr=self.text)
-            kind = ir[0]
-            if kind == "num":
-                return ir[1]
-            if kind == "var":
-                name = ir[1]
-                if name not in ctx:
-                    raise ExpressionCodeError(f"缺少变量 {name}", variable=name, expr=self.text)
-                return ctx[name]
-            if kind == "bin":
-                op = ir[1]
-                if op == "pow":
-                    return _safe_pow(run(ir[2]), run(ir[3]), self.text)
-                left, right = run(ir[2]), run(ir[3])
-                return _bin(op, left, right, self.text)
-            if kind == "unary":
-                x = run(ir[2])
-                return _neg(x, self.text) if ir[1] == "neg" else x
-            if kind == "cmp":
-                left, right = run(ir[2]), run(ir[3])
-                return 1.0 if _cmp(ir[1], left, right) else 0.0
-            if kind == "bool":
-                items = ir[2]
-                if ir[1] == "and":
-                    return 1.0 if all(run(it) != 0.0 for it in items) else 0.0
-                return 1.0 if any(run(it) != 0.0 for it in items) else 0.0
-            if kind == "call":
-                return _call(ir[1], [run(a) for a in ir[2]], self.text)
-            if kind == "if":
-                c = run(ir[1])
-                return run(ir[2]) if c != 0.0 else run(ir[3])
-            raise ExpressionRunError(f"未知 IR 节点 {kind!r}", expr=self.text)  # 不可达
-
-        return _check_finite(run(self.ir), self.text)
-
-
-def _neg(x: float, text: str) -> float:
-    return _check_finite(-x, text)
-
-
-def _bin(op: str, left: float, right: float, text: str) -> float:
-    try:
-        if op == "add":
-            return _check_finite(left + right, text)
-        if op == "sub":
-            return _check_finite(left - right, text)
-        if op == "mul":
-            return _check_finite(left * right, text)
-        if op == "div":
-            if right == 0.0:
-                raise ZeroDivisionError
-            return _check_finite(left / right, text)
-        if op == "floordiv":
-            if right == 0.0:
-                raise ZeroDivisionError
-            return _check_finite(math.floor(left / right), text)
-        if op == "mod":
-            if right == 0.0:
-                raise ZeroDivisionError
-            return _check_finite(math.fmod(left, right), text)
-        if op == "pow":
-            return _safe_pow(left, right, text)
-        raise ExpressionRunError(f"未知二元运算 {op!r}", expr=text)
-    except ZeroDivisionError:
-        raise ExpressionRunError("除数为零", expr=text) from None
-    except OverflowError:
-        raise ExpressionRunError("数值溢出", expr=text) from None
-
-
-def _safe_pow(base: float, exp: float, text: str) -> float:
-    if base < 0 and exp != math.floor(exp):
-        raise ExpressionRunError("负底数的非整数次幂无实数结果", expr=text)
-    try:
-        return _check_finite(base**exp, text)
-    except OverflowError:
-        raise ExpressionRunError("幂运算溢出", expr=text) from None
-    except ValueError:
-        raise ExpressionRunError("幂运算定义域错误", expr=text) from None
-
-
-def _cmp(op: str, left: float, right: float) -> bool:
-    if op == "eq":
-        return left == right
-    if op == "ne":
-        return left != right
-    if op == "lt":
-        return left < right
-    if op == "le":
-        return left <= right
-    if op == "gt":
-        return left > right
-    if op == "ge":
-        return left >= right
-    raise ExpressionRunError(f"未知比较运算 {op!r}")
-
-
-def _check_finite(x: float, text: str) -> float:
-    if not math.isfinite(x):
-        raise ExpressionRunError("产生非有限数值(NaN/Inf)", expr=text)
-    return x
-
-
-def _call(fn: str, args: list[float], text: str) -> float:
-    try:
-        if fn == "abs":
-            return _check_finite(abs(args[0]), text)
-        if fn == "min":
-            return _check_finite(min(args), text)
-        if fn == "max":
-            return _check_finite(max(args), text)
-        if fn == "sin":
-            return _check_finite(math.sin(math.radians(args[0])), text)
-        if fn == "cos":
-            return _check_finite(math.cos(math.radians(args[0])), text)
-        if fn == "tan":
-            return _check_finite(math.tan(math.radians(args[0])), text)
-        if fn == "exp":
-            return _check_finite(math.exp(args[0]), text)
-        if fn == "log":
-            if args[0] <= 0:
-                raise ValueError
-            return _check_finite(math.log(args[0]), text)
-        if fn == "sqrt":
-            if args[0] < 0:
-                raise ValueError
-            return _check_finite(math.sqrt(args[0]), text)
-        if fn == "pow":
-            return _safe_pow(args[0], args[1], text)
-        raise ExpressionSecurityError(f"调用白名单外的函数 {fn}", fn=fn, expr=text)
-    except ValueError:
-        raise ExpressionRunError("函数定义域错误", fn=fn, expr=text) from None
-    except OverflowError:
-        raise ExpressionRunError("数值溢出", fn=fn, expr=text) from None
 
 
 # ---------------------------------------------------------------------------
@@ -420,13 +229,10 @@ _QCONST_PREFIX = "qconst"
 
 
 def _unit_dims(unit: str) -> Dimensions:
-    """单位 → 表达式量纲(core/units.dims_of;未注册单位无量纲)。"""
-    try:
-        from iesplan.core.units import dims_of
+    """单位 → 表达式量纲(core/units.dims_of;未注册单位抛 UnitError)。"""
+    from iesplan.core.units import dims_of
 
-        return dims_of(unit)
-    except Exception:
-        return _dim_of()
+    return dims_of(unit)
 
 
 def rewrite_unit_suffixes(
@@ -440,8 +246,8 @@ def rewrite_unit_suffixes(
     数值统一转为 SI: 表达式变量均为 SI 值(core/units 边界约定),
     常量不换算将造成 1000 倍量级偏差(codex 二次审核 High-4)。
     """
-    from iesplan.core.units import ALIAS_MAP, UNITS, UnitError, to_si
     from iesplan.core.unitparse import parse_number
+    from iesplan.core.units import ALIAS_MAP, UNITS, UnitError, to_si
 
     counter = 0
     values: dict[str, float] = {}
@@ -518,28 +324,16 @@ def parse_expr(
             col=exc.offset or 0,  # SyntaxError 的位置属性为 offset
         ) from None
 
-    state = {"nodes": 0, "depth": 0}
-
-    def compile_node(node: ast.AST, depth: int) -> tuple:
+    def compile_node(node: ast.AST) -> tuple:
         nonlocal qconst_values
-        state["nodes"] += 1
-        if state["nodes"] > MAX_NODES:
-            raise ExpressionRangeError("表达式节点数超过上限", limit=MAX_NODES, expr=text)
-        if depth > MAX_DEPTH:
-            raise ExpressionRangeError("表达式嵌套深度超过上限", limit=MAX_DEPTH, expr=text)
 
         if isinstance(node, ast.Expression):
-            return compile_node(node.body, depth)
+            return compile_node(node.body)
         if isinstance(node, ast.Constant):
             if isinstance(node.value, bool):
                 return ("num", 1.0 if node.value else 0.0), _dim_of()
             if isinstance(node.value, (int, float)):
-                v = float(node.value)
-                if abs(v) > MAX_LITERAL_ABS:
-                    raise ExpressionRangeError(
-                        "常量字面量超出允许范围", value=v, limit=MAX_LITERAL_ABS, expr=text
-                    )
-                return ("num", v), _dim_of()
+                return ("num", float(node.value)), _dim_of()
             raise ExpressionSecurityError("仅允许数值常量", literal_type=type(node.value).__name__, expr=text)
         if isinstance(node, ast.Name):
             if node.id.startswith("_"):
@@ -561,8 +355,8 @@ def parse_expr(
                 raise ExpressionSecurityError(
                     f"不允许的二元运算 {op_type.__name__}", node=op_type.__name__, expr=text
                 )
-            left, dl = compile_node(node.left, depth + 1)
-            r, dr = compile_node(node.right, depth + 1)
+            left, dl = compile_node(node.left)
+            r, dr = compile_node(node.right)
             op = _ARITH_OPS[op_type]
             if op in ("add", "sub"):
                 if dl != dr:
@@ -578,10 +372,6 @@ def parse_expr(
                 if not isinstance(node.right, ast.Constant) or isinstance(node.right.value, bool):
                     raise ExpressionTypeError("幂指数必须为常数", op="pow", expr=text)
                 e = float(node.right.value)
-                if abs(e) > MAX_POW_EXPONENT:
-                    raise ExpressionRangeError(
-                        "幂指数超出范围", exponent=e, limit=MAX_POW_EXPONENT, expr=text
-                    )
                 return ("bin", op, left, r), _pow_dims(dl, e, text)
             # 乘除:量纲合并(有符号运算，保留负指数)
             if op == "mul":
@@ -592,7 +382,7 @@ def parse_expr(
                 raise ExpressionSecurityError(
                     f"不允许的一元运算 {type(node.op).__name__}", node=type(node.op).__name__, expr=text
                 )
-            x, d = compile_node(node.operand, depth + 1)
+            x, d = compile_node(node.operand)
             return ("unary", "neg" if isinstance(node.op, ast.USub) else "pos", x), d
         if isinstance(node, ast.Compare):
             if len(node.ops) != 1 or len(node.comparators) != 1:
@@ -602,8 +392,8 @@ def parse_expr(
                 raise ExpressionSecurityError(
                     f"不允许的比较运算 {op_type.__name__}", node=op_type.__name__, expr=text
                 )
-            left, dl = compile_node(node.left, depth + 1)
-            r, dr = compile_node(node.comparators[0], depth + 1)
+            left, dl = compile_node(node.left)
+            r, dr = compile_node(node.comparators[0])
             if dl != dr:
                 raise ExpressionDimensionError(
                     f"比较两侧量纲不一致: {_dim_str(dl)} 与 {_dim_str(dr)}",
@@ -620,7 +410,7 @@ def parse_expr(
                 )
             items: list[tuple] = []
             for v in node.values:
-                ir, d = compile_node(v, depth + 1)
+                ir, d = compile_node(v)
                 if d:
                     raise ExpressionDimensionError("逻辑运算要求无量纲操作数", dim=_dim_str(d), expr=text)
                 items.append(ir)
@@ -647,23 +437,17 @@ def parse_expr(
             if node.keywords:
                 raise ExpressionSecurityError("不支持关键字参数", expr=text)
             if fn == "pow":
-                # 04 §4.3:pow 指数必须为常数,且受限(与 '**' 运算符同一规则)
                 exp_node = node.args[1]
                 if not isinstance(exp_node, ast.Constant) or isinstance(exp_node.value, bool):
                     raise ExpressionTypeError("pow 指数必须为常数", fn="pow", expr=text)
-                e = float(exp_node.value)
-                if abs(e) > MAX_POW_EXPONENT:
-                    raise ExpressionRangeError(
-                        "幂指数超出范围", exponent=e, limit=MAX_POW_EXPONENT, expr=text
-                    )
             args: list[tuple] = []
             dims_list: list[Dimensions] = []
             for a in node.args:
-                ir, d = compile_node(a, depth + 1)
+                ir, d = compile_node(a)
                 args.append(ir)
                 dims_list.append(d)
             if fn == "if":
-                # 编译为专用 ("if", cond, a, b) 节点,cond 惰性求值(只算选中的分支)
+                # 编译为专用 ("if", cond, a, b) 节点
                 return ("if", args[0], args[1], args[2]), _call_dims(fn, dims_list, text)
             return ("call", fn, tuple(args)), _call_dims(fn, dims_list, text)
         if isinstance(node, ast.IfExp):
@@ -673,8 +457,8 @@ def parse_expr(
             f"不允许的 AST 节点 {type(node).__name__}", node=type(node).__name__, expr=text
         )
 
-    ir, root_dims = compile_node(tree, 0)
-    return CompiledExpr(text, allowed, ir, state["nodes"], state["depth"], root_dims)
+    ir, root_dims = compile_node(tree)
+    return CompiledExpr(text, allowed, ir, root_dims)
 
 
 def _pow_dims(d: Dimensions, e: float, text: str) -> Dimensions:

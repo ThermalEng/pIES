@@ -21,9 +21,7 @@ from __future__ import annotations
 
 import json
 import math
-import re
 from collections.abc import Mapping
-from datetime import UTC, datetime
 from typing import Any
 
 from iesplan.assembly.contracts import CANON_ALGORITHM_ID, CANON_ALGORITHM_VERSION
@@ -51,65 +49,6 @@ _TOP_ORDER = (
 # ---------------------------------------------------------------------------
 # 时间
 # ---------------------------------------------------------------------------
-
-_OFFSET_SUFFIX = re.compile(r"([+-]\d{2}:\d{2})$")
-
-
-def parse_iso8601_utc(text: str) -> datetime:
-    """解析 ISO 8601 时间戳 → UTC datetime(带 Z 或 ±HH:MM 偏移)。
-
-    无偏移的本地时间无法唯一换算,确定性拒绝(结构阶段同样拒绝)。
-    """
-    value = text.strip()
-    if value.endswith("Z") or value.endswith("z"):
-        inner = value[:-1]
-        try:
-            return datetime.fromisoformat(inner).replace(tzinfo=UTC)
-        except ValueError:
-            raise ValueError(f"非法 UTC 时间戳: {text!r}") from None
-    if _OFFSET_SUFFIX.search(value) is not None:
-        try:
-            dt = datetime.fromisoformat(value)
-        except ValueError:
-            raise ValueError(f"非法带偏移时间戳: {text!r}") from None
-        if dt.tzinfo is None:
-            raise ValueError(f"非法带偏移时间戳: {text!r}") from None
-        return dt.astimezone(UTC)
-    raise ValueError(f"时间戳必须带 Z 或 ±HH:MM 偏移(无法唯一换算 UTC): {text!r}")
-
-
-def format_utc_z(dt: datetime) -> str:
-    """datetime → 规范 UTC 文本(带 Z,秒精度;亚秒保留)。"""
-    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
-
-
-def _to_utc_z(value: Any) -> str:
-    if not isinstance(value, str):
-        raise ValueError(f"时间戳必须为字符串: {value!r}")
-    return format_utc_z(parse_iso8601_utc(value))
-
-
-# ---------------------------------------------------------------------------
-# 数值唯一有限表示
-# ---------------------------------------------------------------------------
-
-
-def format_number(value: Any) -> str:
-    """数值 → 唯一有限十进制表示(整数与整值浮点同文本;非有限拒绝)。
-
-    - int → 十进制整数文本;
-    - float → 整值(|x| < 1e15)输出整数文本,否则 repr(最短往返);
-    - bool 由 JSON 序列化处理(true/false),不在此转换。
-    """
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"非数值不能进入规范数字表示: {value!r}")
-    f = float(value)
-    if not math.isfinite(f):
-        raise ValueError(f"不可序列化的非有限数值: {value!r}")
-    if f.is_integer() and abs(f) < 1e15:
-        return str(int(f))
-    return repr(f)
-
 
 def _normalize_number(value: Any) -> int | float:
     """数值 → JSON 安全规范形态(整值统一为 int;非有限拒绝)。
@@ -210,9 +149,6 @@ def canonical_algorithm_ref() -> str:
 __all__ = [
     "CANON_ALGORITHM_ID",
     "CANON_ALGORITHM_VERSION",
-    "parse_iso8601_utc",
-    "format_utc_z",
-    "format_number",
     "canonicalize_assembly_doc",
     "canonical_algorithm_ref",
 ]

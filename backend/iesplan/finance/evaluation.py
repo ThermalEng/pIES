@@ -28,8 +28,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Final
 
-from iesplan.finance.hourly import PaybackStatus, evaluate_payback
-from iesplan.finance.metrics import IRRStatus, cashflow_irr
+from iesplan.finance.metrics import IRRStatus, cashflow_irr, cashflow_zero_tolerance
 
 EVALUATION_SCHEMA: Final[str] = "ies.project-evaluation"
 EVALUATION_VERSION: Final[str] = "1.0.0"
@@ -156,6 +155,35 @@ def _as_decimal(value: Decimal | float | int) -> Decimal:
     return d
 
 
+class PaybackStatus(StrEnum):
+    """已回收、存在资金缺口但未回收、未发生实质资金缺口（不适用）。"""
+
+    recovered = "recovered"
+    not_recovered = "not_recovered"
+    not_applicable = "not_applicable"
+
+
+def evaluate_payback(
+    cashflows: list[Decimal] | tuple[Decimal, ...],
+) -> tuple[float | None, PaybackStatus]:
+    """从 t=0 起首次实质资金缺口的回收时点；原年轴内线性插值。"""
+    if not cashflows:
+        return None, PaybackStatus.not_applicable
+    flows = [_as_decimal(value) for value in cashflows]
+    tolerance = Decimal(str(cashflow_zero_tolerance(float(max(abs(c) for c in flows)))))
+    cum = Decimal("0")
+    deficit = False
+    for i, c in enumerate(flows):
+        prev = cum
+        if abs(c) > tolerance:
+            cum += c
+        if prev < -tolerance and cum >= -tolerance:
+            frac = min(1.0, float(-prev / (cum - prev)))
+            return float(i - 1) + frac, PaybackStatus.recovered
+        deficit = deficit or cum < -tolerance
+    return None, PaybackStatus.not_recovered if deficit else PaybackStatus.not_applicable
+
+
 def evaluate_project_investment(
     annual_net_flows: list[Decimal | float | int] | tuple[Decimal | float | int, ...],
     discount_rate: Decimal | float | int,
@@ -250,5 +278,6 @@ __all__ = [
     "IRREvaluationStatus",
     "PaybackStatus",
     "ProjectEvaluation",
+    "evaluate_payback",
     "evaluate_project_investment",
 ]

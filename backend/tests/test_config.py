@@ -38,7 +38,6 @@ def test_defaults_from_deploy_file() -> None:
     """应用运行值与部署文件一致；编排/秘密默认值不变。"""
     s = Settings()
     assert s.db_url == "postgresql+psycopg://iesplan:iesplan_dev_password@localhost:5432/iesplan"
-    assert s.redis_url == "redis://localhost:6379/0"
     assert s.data_dir == Path("/data")
     assert isinstance(s.data_dir, Path)
     assert s.secret_key == "dev-only-secret-change-me"
@@ -73,7 +72,6 @@ def test_sqlalchemy_url_property() -> None:
 def test_env_override_only_for_env_layer(monkeypatch) -> None:
     """编排/秘密/角色仍走环境；应用运行值不受环境变量覆盖。"""
     monkeypatch.setenv("IESPLAN_DB_URL", "postgresql+psycopg://u:p@db:5432/other")
-    monkeypatch.setenv("IESPLAN_REDIS_URL", "redis://redis:6380/1")
     monkeypatch.setenv("IESPLAN_DATA_DIR", "/tmp/ies-data")
     monkeypatch.setenv("IESPLAN_DEBUG", "true")
     monkeypatch.setenv("IESPLAN_JOB_RUNNER_URL", "http://job_runner:8090")
@@ -83,7 +81,6 @@ def test_env_override_only_for_env_layer(monkeypatch) -> None:
     monkeypatch.setenv("IESPLAN_SOLVER_MAX_TIMEOUT_SECONDS", "60")
     s = Settings()
     assert s.db_url == "postgresql+psycopg://u:p@db:5432/other"
-    assert s.redis_url == "redis://redis:6380/1"
     assert s.data_dir == Path("/tmp/ies-data")
     assert s.debug is True
     assert s.job_runner_url == "http://job_runner:8090"
@@ -166,7 +163,7 @@ def test_invalid_deploy_file_fails(tmp_path: Path) -> None:
         + 'compute_slots_typo = 3\n',
         encoding="utf-8",
     )
-    with pytest.raises(ValueError, match="未知键"):
+    with pytest.raises(ValueError, match="部署配置文件非法"):
         Settings(deploy_config_file=unknown_key)
 
     missing_key = tmp_path / "missing.toml"
@@ -176,7 +173,7 @@ def test_invalid_deploy_file_fails(tmp_path: Path) -> None:
         ),
         encoding="utf-8",
     )
-    with pytest.raises(ValueError, match="缺少必需项"):
+    with pytest.raises(ValueError, match="部署配置文件非法"):
         Settings(deploy_config_file=missing_key)
 
 

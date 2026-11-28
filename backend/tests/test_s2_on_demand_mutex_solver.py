@@ -29,6 +29,7 @@ import highspy
 import pytest
 from bundle_testkit import fixture_files
 from legacy_solve_testkit import (
+    HIGHS_ADAPTER_PATH,
     PROBLEM_PATH,
     make_minimal_highs_bundle,
     restore_bundle_solution,
@@ -39,7 +40,6 @@ from legacy_solve_testkit import (
 from test_highs_milp_provider import _campus_inputs
 
 from iesplan.computation import (
-    HIGHS_ADAPTER_PATH,
     SOLVER_BUNDLE_MPS_CONTRACT,
     SolverBundle,
     SolverBundleManifest,

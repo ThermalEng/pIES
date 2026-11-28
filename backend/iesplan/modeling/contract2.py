@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from iesplan.core.diagnostics import (
@@ -190,10 +190,15 @@ def parse_equation_relation(expression: str, *, relation_id: str) -> MathRelatio
     left, right = split_relation(expression)
     lhs, lo = reference_atoms(left, relation_id)
     rhs, ro = reference_atoms(right, relation_id)
+    try:
+        lhs_root = _parse_side(_tokenize(left, relation_id), relation_id)
+        rhs_root = _parse_side(_tokenize(right, relation_id), relation_id)
+    except _ExprError as exc:
+        raise EquationSyntaxError(exc.detail) from exc
     return MathRelation(relation_id, None, RelationAst(
         relation_id, None,
-        parse_equation_expression(left, relation_id=relation_id),
-        parse_equation_expression(right, relation_id=relation_id),
+        lhs_root,
+        rhs_root,
         tuple(TimeIndexedRef(n, o) for n, o in zip(lhs, lo, strict=True)),
         tuple(TimeIndexedRef(n, o) for n, o in zip(rhs, ro, strict=True)),
     ))
@@ -563,6 +568,10 @@ def ast_from_dict(data: Mapping[str, Any] | None) -> object | None:
     raise ValueError(f"未知 AST 节点形态: {sorted(data)!r}")
 
 
+def _with_canonical_text(contribution: DeviceMathContribution) -> DeviceMathContribution:
+    return replace(contribution, canonical_text=canonical_bytes(contribution).decode("utf-8"))
+
+
 def contribution_from_dict(data: Mapping[str, Any]) -> DeviceMathContribution:
     """``contribution_to_dict`` 逆操作：已冻结贡献 dict → 不可变贡献(纯结构恢复)。
 
@@ -648,33 +657,22 @@ def contribution_from_dict(data: Mapping[str, Any]) -> DeviceMathContribution:
                 is_state_transition=entry["is_state_transition"],
             )
         )
-    contribution = DeviceMathContribution(
-        device_id=data["device_id"],
-        equation_ast_id=equation_ast["id"],
-        equation_ast_version=equation_ast["version"],
-        contract_schema_id=data["schema"],
-        contract_schema_version=data["schema_version"],
-        variables=variables,
-        interfaces=interfaces,
-        relations=tuple(relations),
-        states=tuple(data["states"]),
-        results=tuple(
-            ResultMappingEntry(variable=item["variable"], unit=item["unit"], kind=item["kind"])
-            for item in data["results"]
-        ),
-    )
-    return DeviceMathContribution(
-        device_id=contribution.device_id,
-        equation_ast_id=contribution.equation_ast_id,
-        equation_ast_version=contribution.equation_ast_version,
-        contract_schema_id=contribution.contract_schema_id,
-        contract_schema_version=contribution.contract_schema_version,
-        variables=contribution.variables,
-        interfaces=contribution.interfaces,
-        relations=contribution.relations,
-        states=contribution.states,
-        results=contribution.results,
-        canonical_text=canonical_bytes(contribution).decode("utf-8"),
+    return _with_canonical_text(
+        DeviceMathContribution(
+            device_id=data["device_id"],
+            equation_ast_id=equation_ast["id"],
+            equation_ast_version=equation_ast["version"],
+            contract_schema_id=data["schema"],
+            contract_schema_version=data["schema_version"],
+            variables=variables,
+            interfaces=interfaces,
+            relations=tuple(relations),
+            states=tuple(data["states"]),
+            results=tuple(
+                ResultMappingEntry(variable=item["variable"], unit=item["unit"], kind=item["kind"])
+                for item in data["results"]
+            ),
+        )
     )
 
 
@@ -751,6 +749,7 @@ def build_math_contribution(
     relation_ids: set[str] = set()
     outputs: dict[str, str] = {}  # output 变量名 → relation id(唯一性)
     state_refs: dict[str, bool] = {}  # 变量 → 是否自引用 [t-k]
+    initial_asts: dict[str, object] = {}
     for raw_rel in document.equations.relations:
         rid = raw_rel.id
         if rid in relation_ids:
@@ -914,6 +913,7 @@ def build_math_contribution(
         if initial_expr is not None:
             try:
                 parsed = _parse_side(_tokenize(initial_expr, f"{vid}.initial"), f"{vid}.initial")
+                initial_asts[vid] = parsed
                 if _initial_dimensions(parsed, properties) != dims_of(vspec.unit):
                     diags.append(_diag(
                         MOD_EQ_UNIT_CONFLICT,
@@ -942,10 +942,7 @@ def build_math_contribution(
             valid_range=v.valid_range,
             is_state=is_state,
             initial_property_ref=v.initial_property_ref if is_state else None,
-            initial_ast=(
-                _parse_side(_tokenize(v.initial_expression, f"{vid}.initial"), f"{vid}.initial")
-                if v.initial_expression is not None else None
-            ),
+            initial_ast=initial_asts.get(vid),
             minimum_property_ref=v.minimum_property_ref,
             maximum_property_ref=v.maximum_property_ref,
         )
@@ -974,31 +971,23 @@ def build_math_contribution(
         for rel in sorted(relations, key=lambda r: r.id)
         if rel.output is not None
     )
-    contribution = DeviceMathContribution(
-        device_id=device_id,
-        variables=variables,
-        interfaces=interfaces_out,
-        relations=tuple(
-            MathRelation(
-                id=rel.id,
-                output=rel.output,
-                ast=rel.ast,
-                is_state_transition=rel.output in states,
-            )
-            for rel in relations
-        ),
-        states=states,
-        results=results,
-    )
-    text = canonical_bytes(contribution).decode("utf-8")
-    contribution = DeviceMathContribution(
-        device_id=contribution.device_id,
-        variables=contribution.variables,
-        interfaces=contribution.interfaces,
-        relations=contribution.relations,
-        states=contribution.states,
-        results=contribution.results,
-        canonical_text=text,
+    contribution = _with_canonical_text(
+        DeviceMathContribution(
+            device_id=device_id,
+            variables=variables,
+            interfaces=interfaces_out,
+            relations=tuple(
+                MathRelation(
+                    id=rel.id,
+                    output=rel.output,
+                    ast=rel.ast,
+                    is_state_transition=rel.output in states,
+                )
+                for rel in relations
+            ),
+            states=states,
+            results=results,
+        )
     )
     return MathContributionResult(diagnostics=diags, contribution=contribution)
 

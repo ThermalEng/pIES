@@ -17,27 +17,23 @@ from __future__ import annotations
 import pytest
 
 from iesplan.core import units as base_units
-from iesplan.core.stdunits import (
+from iesplan.core.unitparse import parse_number, parse_quantity, parse_unit_string
+from iesplan.core.units import (
     AFFINE_UNITS,
     ALIAS_MAP,
     DATA_FIELD_UNITS,
     MULTIPLIERS,
-    Quantity,
     UNITS,
+    Quantity,
     UnitError,
     UnitParseError,
     assert_same_dims,
     convert,
     dims_of,
-    flow_unit_of,
     format_value,
     from_si,
-    hourly_meta,
     is_known_unit,
     normalize_unit,
-    parse_number,
-    parse_quantity,
-    parse_unit_string,
     si_unit_of,
     to_si,
     unit_meta,
@@ -611,27 +607,3 @@ class TestFieldContract:
     def test_all_declared_units_are_normalizable(self):
         for field, unit in DATA_FIELD_UNITS.items():
             assert normalize_unit(unit) == unit, f"{field}: {unit}"
-
-    def test_flow_unit_explicit(self):
-        assert flow_unit_of("e_import") == ("W", "W")
-        assert flow_unit_of("e_battery") == ("J", "J")
-        assert flow_unit_of("soc") == ("-", "1")
-        assert flow_unit_of("pv_gen") == ("W", "W")
-
-    def test_flow_unit_fallback(self):
-        assert flow_unit_of("p_pump") == ("W", "W")  # 功率前缀
-        assert flow_unit_of("h_boiler") == ("W", "W")
-        assert flow_unit_of("e_bat") == ("J", "J")  # 能量前缀
-        assert flow_unit_of("u_ch") == ("-", "1")  # 0/1 控制量
-        assert flow_unit_of("foo") == ("-", "1")  # 未知名兜底
-
-    def test_hourly_meta(self):
-        meta = hourly_meta(["e_import", "e_battery", "soc", "pv_gen"])
-        assert meta == {
-            "units": {
-                "e_import": {"unit": "W", "si": "W"},
-                "e_battery": {"unit": "J", "si": "J"},
-                "soc": {"unit": "-", "si": "1"},
-                "pv_gen": {"unit": "W", "si": "W"},
-            }
-        }

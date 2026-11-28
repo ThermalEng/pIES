@@ -24,12 +24,12 @@ import highspy
 import numpy as np
 import pytest
 from legacy_solve_testkit import (
+    HIGHS_ADAPTER_PATH,
     make_minimal_highs_bundle,
     restore_bundle_solution,
     succeeded_receipt,
 )
 
-from iesplan.computation import HIGHS_ADAPTER_PATH
 from iesplan.computation.generators.linear import (
     LinearConstraint,
     LinearExpression,

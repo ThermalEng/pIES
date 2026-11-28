@@ -260,8 +260,8 @@ def run_phase_d(spec: AssemblySpec, ctx) -> tuple[list[Diagnostic], list[BusSumm
             )
 
         # ASM-SOLV-007:自由度提示(可控变量数 vs 平衡方程数)
+        n_vars = _bus_controllable(spec, ctx, bus) if bus["edge_ids"] else 0
         if bus["edge_ids"]:
-            n_vars = _bus_controllable(spec, ctx, bus)
             n_eq = n_steps
             diags.append(
                 make_diag(
@@ -289,7 +289,7 @@ def run_phase_d(spec: AssemblySpec, ctx) -> tuple[list[Diagnostic], list[BusSumm
                 has_grid=has_grid,
                 fixed_supply_max_w=fixed_supply,
                 demand_max_w=demand,
-                n_controllable=_bus_controllable(spec, ctx, bus),
+                n_controllable=n_vars if bus["edge_ids"] else _bus_controllable(spec, ctx, bus),
                 n_balance_eq=n_steps,
             )
         )

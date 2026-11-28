@@ -650,9 +650,75 @@ def _check_csv_binding(
     operation_years: int | None = None,
     base_device_id: str | None = None,
 ) -> bool:
-    """绑定 CSV 内容确认(device_id/mode/分辨率/step/列/单位/值域)。"""
+    """绑定 CSV 内容或已入库元数据确认(device_id/mode/分辨率/列/单位/覆盖长度)。"""
     from iesplan.core.contracts import horizon_point_count
     from iesplan.devices import parse_data_file_v2, repeat_cycle_lengths
+
+    mode = binding.get("mode")
+    expected_device_id = base_device_id or type_id
+    col = iface_id.lower()
+
+    db_meta = payload.get("meta")
+    if isinstance(db_meta, Mapping):
+        actual_dev_id = db_meta.get("device_id")
+        if actual_dev_id != expected_device_id:
+            _bind_fail(
+                diags, dev_id, iface_id, "csv_device_mismatch",
+                {"expected": expected_device_id, "actual": actual_dev_id},
+            )
+            return False
+        actual_mode = db_meta.get("source_mode")
+        if actual_mode != mode:
+            _bind_fail(
+                diags, dev_id, iface_id, "csv_mode_mismatch",
+                {"expected": mode, "actual": actual_mode},
+            )
+            return False
+        actual_res = db_meta.get("resolution")
+        if actual_res != resolution:
+            _bind_fail(
+                diags, dev_id, iface_id, "csv_resolution_mismatch",
+                {"expected": resolution, "actual": actual_res},
+            )
+            return False
+        header = [str(cell) for cell in (db_meta.get("column_order") or ())]
+        if col not in header:
+            _bind_fail(
+                diags, dev_id, iface_id, "csv_column_missing",
+                {"column": iface_id, "header": header},
+            )
+            return False
+        units_map = db_meta.get("units") or {}
+        unit = units_map.get(iface_id, units_map.get(col, ""))
+        if not unit:
+            _bind_fail(diags, dev_id, iface_id, "csv_unit_missing", {"column": iface_id})
+            return False
+        if not units_compatible(unit, iface.unit):
+            _bind_fail(
+                diags, dev_id, iface_id, "csv_unit_mismatch",
+                {"unit": unit, "expected": iface.unit},
+            )
+            return False
+        n_rows = int(db_meta.get("row_count", 0))
+        if mode == "data_repeat":
+            day, week, year = repeat_cycle_lengths(str(resolution), start_year=int(start_year))
+            if n_rows not in (day, week, year):
+                _bind_fail(
+                    diags, dev_id, iface_id, "csv_repeat_length",
+                    {"actual": n_rows, "expected": [day, week, year]},
+                )
+                return False
+        if mode == "data_full" and operation_years is not None:
+            expected = horizon_point_count(
+                str(resolution), int(start_year), operation_years
+            )
+            if n_rows != expected:
+                _bind_fail(
+                    diags, dev_id, iface_id, "csv_full_length",
+                    {"actual": n_rows, "expected": expected},
+                )
+                return False
+        return True
 
     data = payload.get("data")
     if not isinstance(data, (bytes, bytearray)):
@@ -663,8 +729,6 @@ def _check_csv_binding(
     if parsed is None or any(d.blocking for d in parse_diags):
         return False
     meta = parsed.meta
-    mode = binding.get("mode")
-    expected_device_id = base_device_id or type_id
     if meta.device_id != expected_device_id:
         _bind_fail(
             diags, dev_id, iface_id, "csv_device_mismatch",

@@ -5,9 +5,9 @@
 
 import pytest
 
-from iesplan.metrics.financial import IRRStatus
 from iesplan.metrics.validity import (
     FinancialValidity,
+    IRRStatus,
     OptimalityValidity,
     PhysicalValidity,
     ReliabilityStatus,
@@ -177,3 +177,36 @@ class TestFromDbValue:
 
     def test_none_na(self):
         assert from_db_value(None, "physical") == ValidityLevel.na
+
+
+
+class TestCheckFinancial:
+    def test_passed_unique(self):
+        from iesplan.results import check_financial
+
+        level, checks = check_financial(
+            {"financial": {"irr": 0.12, "irr_status": "unique", "npv": 1000.0, "cashflows": [1, 2]}}
+        )
+        assert level == FinancialValidity.passed
+        assert checks["cashflows_len"] == 2
+        assert checks["irr"] == 0.12
+
+    def test_missing_block_insufficient(self):
+        from iesplan.results import check_financial
+
+        level, checks = check_financial({})
+        assert level == FinancialValidity.insufficient
+        assert checks["reason"] == "missing_financial"
+
+    def test_invalid_status_insufficient(self):
+        from iesplan.results import check_financial
+
+        level, _ = check_financial({"financial": {"irr_status": "bogus"}})
+        assert level == FinancialValidity.insufficient
+
+    def test_multiple_restricted(self):
+        from iesplan.results import check_financial
+
+        level, checks = check_financial({"financial": {"irr_status": "multiple"}})
+        assert level == FinancialValidity.restricted
+        assert checks["irr_status"] == "multiple"
