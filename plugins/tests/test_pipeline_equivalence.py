@@ -10,7 +10,6 @@ from typing import Any
 import pytest
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation import (
-    HIGHS_EXECUTABLE_REF,
     HIGHS_MILP_PROVIDER,
     NAIVE_PREDICTOR,
     NAIVE_PREDICTOR_REF,
@@ -151,7 +150,7 @@ def _stage_receipt(
         generator_ref=GENERATOR_REF,
         solver_ref=solver_ref,
         executor_ref=EXECUTOR_REF,
-        executable_ref=HIGHS_EXECUTABLE_REF,
+        executable_ref=SOLVER_REF,
         result_adapter_ref=None,
         status="succeeded",
         exit_code=0,
