@@ -1126,7 +1126,7 @@ def _subprocess_project_entry(
             doc = json.loads(
                 sol_path.read_text(encoding="utf-8"), parse_constant=_reject_json_constant
             )
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             _fail(f"读取工程解失败: {exc}")
         validate_engineering_solution_doc(doc, on_error=_fail)
         summary = doc["solver_summary"]
@@ -1240,12 +1240,13 @@ def _run_spawn_entry(
             if time.monotonic() > deadline:
                 _terminate_process(proc)
                 raise ComputationUnavailableError("结果还原受限子进程超时", reason="timed_out")
-            if parent_conn.poll(0.02):
-                meta_doc = parent_conn.recv()
-                break
-            if not proc.is_alive():
-                if parent_conn.poll():
-                    meta_doc = parent_conn.recv()
+            ready = parent_conn.poll(0.02)
+            if ready or not proc.is_alive():
+                if ready or parent_conn.poll():
+                    try:
+                        meta_doc = parent_conn.recv()
+                    except EOFError:
+                        meta_doc = None
                 break
         proc.join(timeout=1.0)
         if proc.is_alive():

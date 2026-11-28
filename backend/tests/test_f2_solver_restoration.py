@@ -1538,3 +1538,26 @@ def test_p2_01_file_backed_inputs_reuse_path_without_chunk_streaming(
                 "evaluation": {},
             }
         )
+
+    # Non-UTF-8 engineering solution triggers clean ComputationUnavailableError (not Pipe EOFError).
+    with pytest.raises(ComputationUnavailableError, match="读取工程解失败") as bad_utf8_exc:
+        project_engineering_solution(
+            MemoryContent(b"\xff\xfe\xfd"),
+            bundle_id="b-p2-01-bad-utf8",
+            receipt_id="r-p2-01-bad-utf8",
+            outputs=("solution",),
+        )
+    assert bad_utf8_exc.value.reason == "result-protocol-failure"
+
+    # Spawn child EOF without metadata (e.g. SIGKILL / OOMKilled) classifies via exitcode.
+    from iesplan.computation.result_adapters.adapter import _run_spawn_entry
+
+    with pytest.raises(ComputationUnavailableError, match="exitcode=-9") as eof_exc:
+        _run_spawn_entry(_sigkill_spawn_child, (), deadline=time.monotonic() + 5.0, stop=None)
+    assert eof_exc.value.reason == "resource_exhausted"
+
+
+def _sigkill_spawn_child(conn: Any) -> None:
+    """Test helper simulating abrupt child termination (e.g. OOM SIGKILL) before pipe send."""
+    conn.close()
+    os.kill(os.getpid(), 9)
