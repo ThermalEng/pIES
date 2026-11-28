@@ -51,7 +51,6 @@ def _sample_resources(*, oom_killed: bool = False, memory_peak: int = 12_345_678
         "memory_peak_bytes": {"status": "known", "value": memory_peak},
         "cpu_limit_cores": {"status": "limited", "value": 2.0},
         "cpu_usage_ns": {"status": "known", "value": 9_000_000},
-        "pids_limit": {"status": "limited", "value": 256},
         "oom_killed": {"status": "known", "value": oom_killed},
         "oom_kill_count": {"status": "known", "value": 1 if oom_killed else 0},
     }
@@ -62,7 +61,6 @@ def _stage_payload(
     stage_execution_id: str,
     attempt_id: str = "10",
     stage_id: str = "solver",
-    fencing_token: str = "tok-10",
     workspace_rel: str | None = None,
     status: str = "exited",
     running: bool = False,
@@ -78,7 +76,6 @@ def _stage_payload(
         "stage_execution_id": stage_execution_id,
         "attempt_id": attempt_id,
         "stage_id": stage_id,
-        "fencing_token": fencing_token,
         "container_id": f"cid-{stage_execution_id}",
         "container_name": f"pies-stage-{stage_execution_id}",
         "image": "pies-builtin-stages:1.2.0",
@@ -189,12 +186,9 @@ def test_job_runner_client_fixed_endpoints_and_error_mapping() -> None:
         StartStageSpec(
             attempt_id="10",
             stage_id="solver",
-            fencing_token="tok-10",
             image="pies-builtin-stages:1.2.0",
             cpu_cores=2.0,
             memory_mb=512,
-            pids_limit=256,
-            tmpfs_size_mb=128,
         )
     )
     assert started.running is True
@@ -268,7 +262,6 @@ def test_stage_runner_six_step_lifecycle_and_direct_handoff(tmp_path: Path) -> N
                     stage_execution_id="21--generator",
                     attempt_id="21",
                     stage_id="generator",
-                    fencing_token="tok-21",
                     output_files=["result.json"],
                     iterations={"present": True, "count": 2, "tail": [{"iter": 1}, {"iter": 2}]},
                 ),
@@ -1034,7 +1027,6 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
                     stage_execution_id=body["stage_execution_id"],
                     attempt_id=body["attempt_id"],
                     stage_id=body["stage_id"],
-                    fencing_token=body["fencing_token"],
                     status="exited",
                     running=False,
                     exit_code=0,
@@ -1054,7 +1046,6 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
                     stage_execution_id=seid,
                     attempt_id=str(claim.attempt_id),
                     stage_id=stage_id,
-                    fencing_token="tok-1",
                     status="exited",
                     running=False,
                     exit_code=0,
