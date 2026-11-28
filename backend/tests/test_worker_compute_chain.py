@@ -928,20 +928,20 @@ def _controlled_plane(plane, mode: str, started: threading.Event, timeout: float
 
 def _run_async(engine: Engine, claim, plane):
     finished: dict[str, object] = {}
-    stop_event = threading.Event()
+    cancel_event = threading.Event()
 
     def run() -> None:
         try:
             factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
             finished["status"] = runner.run_task(
-                factory, claim, worker_id="cw-stop-test", compute=plane, stop_event=stop_event,
+                factory, claim, worker_id="cw-stop-test", compute=plane, cancel_event=cancel_event,
             )
         except BaseException as exc:
             finished["error"] = exc
 
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
-    return thread, finished, stop_event
+    return thread, finished, cancel_event
 
 
 def _assert_stopped(db: Session, claim, status: str, attempt_status: str):

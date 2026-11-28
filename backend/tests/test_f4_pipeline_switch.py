@@ -829,7 +829,6 @@ def test_unified_algorithm_mode_pipeline_and_checkpoint_recovery(tmp_path: Path)
                     task_id=task_id,
                     attempt_id=attempt_row.id,
                     attempt_no=attempt_row.attempt_no,
-                    lease_token=claim.lease_token,
                 ),
             )
             assert ckpt is not None and ckpt.solution_ref is not None
@@ -1772,10 +1771,10 @@ def test_p1_02_failed_or_cancelled_retry_preserves_completed_source_and_allows_r
         env["engine"].dispose()
 
 
-def test_p2_02_multiple_evaluators_execute_sequentially(
+def test_p2_02_multiple_evaluators_execute_in_parallel(
     tmp_path: Path,
 ) -> None:
-    """Multiple configured evaluators execute sequentially and collect all reports."""
+    """Multiple configured evaluators execute in parallel and collect all reports."""
     import threading
     import time
 
@@ -1813,7 +1812,7 @@ def test_p2_02_multiple_evaluators_execute_sequentially(
                     state["active"] += 1
                     state["peak"] = max(state["peak"], state["active"])
                 try:
-                    time.sleep(0.04)
+                    time.sleep(0.08)
                 finally:
                     with lock:
                         state["active"] -= 1
@@ -1851,7 +1850,7 @@ def test_p2_02_multiple_evaluators_execute_sequentially(
         )
         t1 = _save_and_submit(env, cfg, idempotency_key="p2-02-seq")
         assert _run(env["engine"], _claim(env["db"], t1), plane) == "completed"
-        assert state["peak"] == 1
+        assert state["peak"] > 1
     finally:
         env["db"].close()
         env["engine"].dispose()

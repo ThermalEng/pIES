@@ -516,7 +516,6 @@ def run_task(
     claim: worker_app.Claim,
     *,
     worker_id: str = "",
-    stop_event: Any = None,
     cancel_event: Any = None,
     compute: Any = None,
 ) -> str:
@@ -560,7 +559,7 @@ def run_task(
 
     ctx = RunContext(
         task=task, claim=claim, session_factory=factory, worker_id=worker_id,
-        stop_event=stop_event, cancel_event=cancel_event,
+        cancel_event=cancel_event,
         snapshot=snapshot, progress_fn=_report_progress, compute=compute,
     )
     try:

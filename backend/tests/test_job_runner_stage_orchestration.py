@@ -1054,7 +1054,7 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
                     stage_execution_id=seid,
                     attempt_id=str(claim.attempt_id),
                     stage_id=stage_id,
-                    fencing_token=str(claim.lease_token),
+                    fencing_token="tok-1",
                     status="exited",
                     running=False,
                     exit_code=0,

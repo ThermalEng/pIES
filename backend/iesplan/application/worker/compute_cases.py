@@ -33,7 +33,10 @@ from __future__ import annotations
 import json
 import re
 import tempfile
+import threading
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -961,17 +964,19 @@ def _save_evaluator_outcome(
     result_entry: Mapping[str, Any],
     report_doc: Mapping[str, Any] | None,
     fin_eval: Mapping[str, Any] | None,
+    db_lock: threading.Lock | None = None,
 ) -> dict[str, Any]:
-    run_worker_transaction(
-        session_factory,
-        save_checkpoint,
-        claim,
-        number,
-        idx,
-        result_entry=result_entry,
-        report=report_doc,
-        financial_evaluation=fin_eval,
-    )
+    with db_lock or nullcontext():
+        run_worker_transaction(
+            session_factory,
+            save_checkpoint,
+            claim,
+            number,
+            idx,
+            result_entry=result_entry,
+            report=report_doc,
+            financial_evaluation=fin_eval,
+        )
     return {
         "result_entry": dict(result_entry),
         "report": dict(report_doc) if report_doc is not None else None,
@@ -998,16 +1003,19 @@ def _execute_one_evaluator(
     load_checkpoint: Callable[[Session, Claim, int, int], dict[str, Any] | None],
     save_checkpoint: Callable[..., int],
     stop: StopProbe | None = None,
+    db_lock: threading.Lock | None = None,
 ) -> dict[str, Any]:
     """Run one evaluator container stage with checkpoint reuse and isolated error capture."""
-    cached = run_worker_transaction(session_factory, load_checkpoint, claim, number, idx)
+    with db_lock or nullcontext():
+        cached = run_worker_transaction(session_factory, load_checkpoint, claim, number, idx)
     stage_id = f"eval-r{number}-{idx}-{_slugify_stage_id(evaluator_ref)}"
     if cached is not None:
         return cached
 
-    sol_content = run_worker_transaction(
-        session_factory, get_object_content, int(solution_ref["object_id"])
-    )
+    with db_lock or nullcontext():
+        sol_content = run_worker_transaction(
+            session_factory, get_object_content, int(solution_ref["object_id"])
+        )
 
     def _fail_start(exc: BaseException) -> dict[str, Any]:
         if isinstance(exc, ComputationUnavailableError) and exc.reason == "cancelled":
@@ -1037,22 +1045,24 @@ def _execute_one_evaluator(
             },
             report_doc=None,
             fin_eval=None,
+            db_lock=db_lock,
         )
 
     try:
-        eval_stage = _stage_descriptor(
-            plane, evaluator_ref, kind_label="evaluator", session_factory=session_factory
-        )
-        declared_produces: tuple[str, ...] = ()
-        if plane.evaluator_registry is not None:
-            try:
-                declared_produces = tuple(plane.evaluator_registry.get(evaluator_ref).produces)
-            except ComputationUnavailableError:
-                with session_factory() as db:
-                    local_prod = resolve_local_evaluator_produces(db, evaluator_ref)
-                if local_prod is None:
-                    raise
-                declared_produces = local_prod
+        with db_lock or nullcontext():
+            eval_stage = _stage_descriptor(
+                plane, evaluator_ref, kind_label="evaluator", session_factory=session_factory
+            )
+            declared_produces: tuple[str, ...] = ()
+            if plane.evaluator_registry is not None:
+                try:
+                    declared_produces = tuple(plane.evaluator_registry.get(evaluator_ref).produces)
+                except ComputationUnavailableError:
+                    with session_factory() as db:
+                        local_prod = resolve_local_evaluator_produces(db, evaluator_ref)
+                    if local_prod is None:
+                        raise
+                    declared_produces = local_prod
         input_files = _build_evaluator_input_files(
             engineering_solution=sol_content,
             snapshot=snapshot,
@@ -1139,6 +1149,7 @@ def _execute_one_evaluator(
             result_entry=result_entry,
             report_doc=report_doc,
             fin_eval=fin_eval,
+            db_lock=db_lock,
         )
 
     try:
@@ -1194,6 +1205,7 @@ def _execute_one_evaluator(
         },
         report_doc=None,
         fin_eval=None,
+        db_lock=db_lock,
     )
 
 
@@ -1216,7 +1228,7 @@ def run_evaluators_stage(
     save_checkpoint: Callable[..., int],
     stop: StopProbe | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None]:
-    """Execute configured ``evaluators[]`` or mark skipped when core solution is infeasible."""
+    """Execute configured ``evaluators[]`` in parallel or mark skipped when core solution is infeasible."""
     evaluators = tuple(config.evaluators or ())
     if not evaluators:
         return [], [], None
@@ -1234,8 +1246,11 @@ def run_evaluators_stage(
         ]
         return skipped, [], None
 
-    raw_outcomes = [
-        _execute_one_evaluator(
+    db_lock = threading.Lock() if len(evaluators) > 1 else None
+
+    def _run_idx(idx_and_ev: tuple[int, Mapping[str, object]]) -> dict[str, Any]:
+        idx, ev = idx_and_ev
+        return _execute_one_evaluator(
             plane=plane,
             attempt=attempt,
             claim=claim,
@@ -1253,9 +1268,15 @@ def run_evaluators_stage(
             load_checkpoint=load_checkpoint,
             save_checkpoint=save_checkpoint,
             stop=stop,
+            db_lock=db_lock,
         )
-        for idx, ev in enumerate(evaluators)
-    ]
+
+    items = list(enumerate(evaluators))
+    if len(items) == 1:
+        raw_outcomes = [_run_idx(items[0])]
+    else:
+        with ThreadPoolExecutor(max_workers=len(items)) as pool:
+            raw_outcomes = list(pool.map(_run_idx, items))
 
     evaluator_results: list[dict[str, Any]] = []
     evaluation_reports: list[dict[str, Any]] = []

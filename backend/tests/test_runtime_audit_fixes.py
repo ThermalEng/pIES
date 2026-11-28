@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import threading
@@ -456,11 +457,6 @@ def test_stage_runner_prepare_workspace_hardlinks_and_falls_back_on_oserror(
     )
     sr = ContainerStageRunner(client, stage_root=stage_root, policy=_default_policy(), poll_interval=0.01)
 
-    # Pre-create stale target to verify safe replacement via os.link
-    pre_target = stage_root / "10--gen" / "in" / "objects" / f"{handle.id}"
-    pre_target.parent.mkdir(parents=True, exist_ok=True)
-    pre_target.write_bytes(b"stale")
-
     spec = StageExecutionSpec(
         attempt_id="10",
         stage_id="gen",
@@ -475,9 +471,13 @@ def test_stage_runner_prepare_workspace_hardlinks_and_falls_back_on_oserror(
     assert os.stat(target).st_ino == os.stat(src_path).st_ino
     assert (stage_root / "10--gen" / "in" / "inline.txt").read_bytes() == b"hello"
 
-    # Cross-device OSError fallback to chunk streaming
+    # Non-EXDEV OSError (e.g. FileExistsError) must raise rather than silently unlink/copy
+    with pytest.raises(FileExistsError):
+        sr._prepare_workspace("10--gen", spec)
+
+    # Cross-device OSError (EXDEV) fallback to chunk streaming
     def fail_link(_src: Any, _dst: Any) -> None:
-        raise OSError("EXDEV simulated")
+        raise OSError(errno.EXDEV, "EXDEV simulated")
 
     monkeypatch.setattr(os, "link", fail_link)
     sr._prepare_workspace("11--gen", spec)

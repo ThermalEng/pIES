@@ -153,7 +153,7 @@ class EmbeddedScheduler:
         stages: tuple[Any, ...] = ()
         if self.stage_runner is not None:
             try:
-                stages = tuple(self.stage_runner.list_stages(include_stats=False))
+                stages = tuple(self.stage_runner.list_stages())
             except Exception:  # noqa: BLE001 - best-effort container sweep on startup
                 logger.warning(
                     "Startup stage cleanup could not list job_runner stages",
@@ -250,7 +250,6 @@ class EmbeddedScheduler:
             self.session_factory,
             claim,
             worker_id=self.worker_id,
-            stop_event=cancel_event,
             cancel_event=cancel_event,
             compute=compute_arg,
         )
