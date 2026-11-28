@@ -23,7 +23,6 @@ API 跨包二次调用。
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -33,12 +32,11 @@ from iesplan import tasks as tasks_domain
 from iesplan.application.projects import ensure_access
 from iesplan.application.results import writes as results_writes
 from iesplan.application.tasks import ensure_task_belongs, task_summary
-from iesplan.core.errors import ConflictError, NotFoundError
+from iesplan.core.errors import NotFoundError
 from iesplan.identity.contracts import UserRecord
 from iesplan.results.contracts import ResultAssessmentRecord, ResultSelectionRecord
 from iesplan.storage import get_object
 from iesplan.tasks.contracts import (
-    IDEMPOTENCY_KEY_RE,
     POOL_BY_TYPE,
     InvalidRequestError,
     TaskConflictError,
@@ -217,21 +215,11 @@ def retry_evaluator_case(
     idempotency_key: str,
 ) -> dict[str, Any]:
     """单项评价器重试用例：保留已完成源任务状态不变，派生独立 analysis 子任务重试单个评价器。"""
-    from iesplan.application.worker import (
-        find_active_evaluator_retry_for_source,
-        load_evaluator_retry_directive,
-        save_evaluator_retry_request,
-    )
+    from iesplan.application.worker import save_evaluator_retry_request
 
     ensure_access(db, user, project_id, "edit")
-    if not idempotency_key or not re.fullmatch(IDEMPOTENCY_KEY_RE, idempotency_key):
-        raise InvalidRequestError(
-            "单项评价器重试必须提供合法幂等键",
-            code="TASK-REQ-003",
-            params={"idempotency_key": idempotency_key},
-        )
     try:
-        source_task = tasks_domain.get_task_for_update(db, task_id)
+        source_task = tasks_domain.get_task(db, task_id)
         if source_task is None or source_task.project_id != project_id:
             raise NotFoundError(
                 "任务不存在",
@@ -240,16 +228,6 @@ def retry_evaluator_case(
             )
         existing_task = tasks_domain.get_task_by_idempotency(db, project_id, idempotency_key)
         if existing_task is not None:
-            directive = load_evaluator_retry_directive(db, existing_task.id)
-            if (
-                directive is None
-                or int(directive.get("source_task_id", -1)) != source_task.id
-                or directive.get("evaluator") != evaluator
-            ):
-                raise ConflictError(
-                    "同一幂等键已绑定其他任务或评价器重试请求",
-                    params={"idempotency_key": idempotency_key, "evaluator": evaluator},
-                )
             return {
                 "task": task_summary(db, existing_task),
                 "source_task_id": source_task.id,
@@ -261,15 +239,6 @@ def retry_evaluator_case(
             raise TaskConflictError(
                 "仅已完成任务支持单项评价器重试",
                 params={"task_id": task_id, "status": source_task.status},
-            )
-        active_retry = find_active_evaluator_retry_for_source(db, source_task.id)
-        if active_retry is not None:
-            raise TaskConflictError(
-                "该任务已有进行中的单项评价器重试",
-                params={
-                    "task_id": task_id,
-                    "retry_task_id": active_retry.get("retry_task_id"),
-                },
             )
 
         package = results_writes.latest_evidence(db, task_id)

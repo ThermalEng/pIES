@@ -17,7 +17,6 @@ import json
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -126,11 +125,9 @@ def _make_task(db: Session, project_id: int, snapshot_id: int | None = None) -> 
     return task.id
 
 
-def _claim(db: Session, task_id: int) -> tuple[int, str]:
+def _claim(db: Session, task_id: int) -> int:
     attempt = tasks_domain.create_attempt(db, task_id=task_id)
-    token = str(uuid4())
-    tasks_domain.acquire_lease(db, attempt_id=attempt.id, lease_token=token)
-    return attempt.id, token
+    return attempt.id
 
 
 def _evidence_payload(snapshot_id: int, hourly_object_id: int, *, seed: int = 42) -> dict:
@@ -223,7 +220,7 @@ def test_config_service_lists_profiles_through_domain(db: Session) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_tasks_domain_snapshot_task_attempt_lease(db: Session) -> None:
+def test_tasks_domain_snapshot_and_task_attempt(db: Session) -> None:
     project = _make_project(db)
     version_id = _make_version(db, project.id)
     snapshot_id = _make_snapshot(db, version_id)
@@ -234,12 +231,8 @@ def test_tasks_domain_snapshot_task_attempt_lease(db: Session) -> None:
     assert task is not None and task.calc_snapshot_id == snapshot_id
     assert [t.id for t in tasks_domain.list_tasks(db, project.id)] == [task_id]
 
-    attempt_id, token = _claim(db, task_id)
+    attempt_id = _claim(db, task_id)
     assert tasks_domain.get_attempt(db, attempt_id) is not None
-    lease = tasks_domain.get_lease_by_token(db, token)
-    assert lease is not None and lease.attempt_id == attempt_id and lease.status == "active"
-    assert tasks_domain.get_lease_by_token(db, "not-a-token") is None
-    assert tasks_domain.get_lease_by_token(db, str(uuid4())) is None
 
 
 def test_tasks_service_belongs_through_domain(db: Session) -> None:
@@ -261,7 +254,7 @@ def test_tasks_service_belongs_through_domain(db: Session) -> None:
 
 def _submit(db: Session, task_id: int, snapshot_id: int):
     hourly_id = _store(db, {"hourly": True}, "hourly")
-    attempt_id, _token = _claim(db, task_id)
+    attempt_id = _claim(db, task_id)
     payload = _evidence_payload(snapshot_id, hourly_id)
     package = seal_test_evidence(db, task_id, attempt_id, payload)
     assert package.status == "complete"

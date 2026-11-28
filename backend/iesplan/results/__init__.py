@@ -26,11 +26,9 @@ create_report = persistence.create_report
 create_system_assessment = persistence.create_system_assessment
 current_selection = persistence.current_selection
 evidence_statuses_for_tasks = persistence.evidence_statuses_for_tasks
-flip_index_for_version = persistence.flip_index_for_version
 get_assessment = persistence.get_assessment
 get_evidence = persistence.get_evidence
 get_index = persistence.get_index
-insert_index = persistence.insert_index
 latest_assessment = persistence.latest_assessment
 latest_evidence_for_tasks = persistence.latest_evidence_for_tasks
 latest_evidence_for_task = persistence.latest_evidence_for_task
@@ -122,11 +120,9 @@ __all__ = [
     "evidence_statuses_for_tasks",
     "fine_states",
     "fine_to_db",
-    "flip_index_for_version",
     "get_assessment",
     "get_evidence",
     "get_index",
-    "insert_index",
     "latest_assessment",
     "latest_evidence_for_tasks",
     "latest_evidence_for_task",

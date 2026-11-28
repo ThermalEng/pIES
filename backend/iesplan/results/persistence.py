@@ -369,16 +369,6 @@ def list_assessments_for_task(db: Session, task_id: int) -> list[ResultAssessmen
 # ---------------------------------------------------------------------------
 
 
-def _lock_result_index_version(db: Session, project_version_id: int) -> None:
-    """Serialize latest-index updates per project_version_id on PostgreSQL."""
-    bind = db.get_bind()
-    if bind is not None and bind.dialect.name == "postgresql":
-        db.execute(
-            sa.text("SELECT pg_advisory_xact_lock(:ns, :key)"),
-            {"ns": 174963, "key": int(project_version_id) & 0x7FFFFFFF},
-        )
-
-
 def point_index_latest(
     db: Session,
     *,
@@ -388,7 +378,6 @@ def point_index_latest(
     assessment_id: int | None = None,
 ) -> ResultIndexRecord:
     """将版本索引指向新证据（同证据只更新评估指针；新证据则旧 latest 翻转后插入新行）。"""
-    _lock_result_index_version(db, project_version_id)
     existing = db.execute(
         select(ResultIndex).where(
             ResultIndex.project_version_id == project_version_id,
@@ -511,43 +500,6 @@ def count_reports(db: Session) -> int:
     return int(db.execute(select(func.count(Report.id))).scalar() or 0)
 
 
-def flip_index_for_version(db: Session, project_version_id: int) -> int:
-    """结果索引翻转：同版本旧 is_latest 行置 false（返回影响行数，不提交）。"""
-    _lock_result_index_version(db, project_version_id)
-    result = db.execute(
-        select(ResultIndex).where(
-            ResultIndex.project_version_id == project_version_id,
-            ResultIndex.is_latest.is_(True),
-        ))
-    rows = result.scalars().all()
-    for row in rows:
-        row.is_latest = False
-    db.flush()
-    return len(rows)
-
-
-def insert_index(
-    db: Session,
-    *,
-    project_id: int,
-    project_version_id: int,
-    evidence_package_id: int,
-    assessment_id: int,
-) -> int:
-    """插入新结果索引行（is_latest=true；返回新行 id，不提交）。"""
-    _lock_result_index_version(db, project_version_id)
-    row = ResultIndex(
-        project_id=project_id,
-        project_version_id=project_version_id,
-        evidence_package_id=evidence_package_id,
-        assessment_id=assessment_id,
-        is_latest=True,
-    )
-    db.add(row)
-    db.flush()
-    return int(row.id)
-
-
 def publish_result_index(
     db: Session,
     *,
@@ -557,8 +509,7 @@ def publish_result_index(
     assessment_id: int | None,
     only_if_latest_owner_task_id: int | None = None,
 ) -> int:
-    """Under version lock, publish ResultIndex while preserving newer tasks' is_latest on retry."""
-    _lock_result_index_version(db, project_version_id)
+    """Publish ResultIndex while preserving newer tasks' is_latest on retry."""
     current_latest = (
         db.execute(
             select(ResultIndex).where(

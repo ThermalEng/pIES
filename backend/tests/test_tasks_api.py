@@ -59,7 +59,8 @@ from iesplan.db import Base  # noqa: E402
 from iesplan.identity.persistence import User  # noqa: E402,F401
 from iesplan.main import create_app  # noqa: E402
 from iesplan.tasks import queue  # noqa: E402
-from iesplan.tasks.persistence import CalcSnapshot, ComputeSlot, Task, TaskLease, TaskProgress  # noqa: E402
+from iesplan.application import worker as worker_app  # noqa: E402
+from iesplan.tasks.persistence import CalcSnapshot, Task, TaskProgress  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # 测试环境
@@ -340,10 +341,8 @@ def _submit_task(
 
 
 def _claim(db: Session, task_id: int, worker_id: str = "fake-exec-1") -> Any:
-    """假执行器: 领取任务(占槽 + 建尝试 + 建租约 + running)。"""
-    claim = tasks_uc.claim_task(db, task_id, worker_id)
-    db.commit()
-    return claim
+    """假执行器: 领取任务(建尝试 + running)。"""
+    return worker_app.acquire_attempt(db, task_id, worker_id)
 
 
 def _get_task(db: Session, task_id: int) -> Any:
@@ -359,25 +358,17 @@ def _get_task(db: Session, task_id: int) -> Any:
 
 
 def _finish_attempt(db: Session, task: Any, status: str, stop_reason: str | None) -> Any:
-    """收尾当前运行尝试: 尝试终态 + 租约释放/吊销 + 槽释放(经 tasks 域门面)。"""
+    """收尾当前运行尝试(经 tasks 域门面)。"""
     attempt = tasks_domain.get_running_attempt(db, task.id)
     if attempt is None:
         return None
-    finished = tasks_domain.finish_attempt(db, attempt.id, status, stop_reason=stop_reason)
-    lease = tasks_domain.get_active_lease_for_attempt(db, attempt.id)
-    if lease is not None:
-        tasks_domain.release_lease(
-            db, attempt.id, lease.lease_token,
-            status="released" if status == "succeeded" else "revoked",
-        )
-    tasks_domain.release_slot(db, attempt.id)
-    return finished
+    return tasks_domain.finish_attempt(db, attempt.id, status, stop_reason=stop_reason)
 
 
 def _record_task_progress(
     db: Session, task_id: int, stage: str, percent: float, detail: dict[str, Any] | None = None
 ) -> Any:
-    """假执行器进度: PG UPSERT + 队列秒级进度(经 tasks 域门面)。"""
+    """假执行器进度: PG UPSERT(经 tasks 域门面)。"""
     task = _get_task(db, task_id)
     attempt = tasks_domain.get_latest_attempt(db, task.id)
     if attempt is None:
@@ -386,7 +377,6 @@ def _record_task_progress(
     tasks_domain.upsert_progress(
         db, attempt_id=attempt.id, progress_percent=percent, stage=stage, detail=detail
     )
-    tasks_domain.set_queue_progress(task.id, attempt.attempt_no, percent, stage, detail)
     return attempt
 
 
@@ -1266,39 +1256,28 @@ def test_state_advance_with_fake_executor(client: TestClient, db: Session) -> No
     assert status == 201
     task_id = body["task"]["id"]
 
-    # 领取: 槽占用 + 尝试 running + 租约 active(fencing token)
+    # 领取: 尝试 running
     claim = _claim(db, task_id, "fake-exec-1")
     assert claim is not None
     task = db.get(Task, task_id)
     assert task.status == "running"
     assert task.attempt_count == 1
-    lease = db.execute(select(TaskLease).where(TaskLease.attempt_id == claim.attempt_id)).scalar_one()
-    assert lease.status == "active"
-    assert str(lease.lease_token) == str(claim.lease_token)
-    slot = db.execute(
-        select(ComputeSlot).where(ComputeSlot.current_attempt_id == claim.attempt_id)
-    ).scalar_one()
-    assert slot.in_use == 1
 
-    # 进度: PG 持久进度 + Redis 秒级进度
+    # 进度: PG 持久进度
     _record_task_progress(db, task_id, "solve", 45.5, {"iterations": 120})
     db.commit()
     row = db.execute(select(TaskProgress).where(TaskProgress.attempt_id == claim.attempt_id)).scalar_one()
     assert float(row.progress_percent) == 45.5
-    live = queue.get_progress(task_id, claim.attempt_no)
-    assert float(live["percent"]) == 45.5
     running = client.get(f"/api/projects/{pid}/tasks/{task_id}", headers=_h(client, owner))
     assert running.status_code == 200
     assert running.json()["task"]["summary"]["percent"] == 45.5
     assert running.json()["task"]["progress"]["stage"] == "solve"
 
-    # 完成: OPTIMAL → normal_completion; 尝试 succeeded; 租约 released; 槽释放
+    # 完成: OPTIMAL → normal_completion; 尝试 succeeded
     completed = _complete_task(db, task_id, outcome=tasks_domain.map_business_outcome("OPTIMAL"))
     db.commit()
     assert completed.status == "completed"
     assert completed.business_outcome == "normal_completion"
-    assert db.get(TaskLease, lease.id).status == "released"
-    assert db.execute(select(ComputeSlot)).scalars().all()[0].in_use == 0
     # 重复完成幂等
     again = _complete_task(db, task_id, outcome=tasks_domain.map_business_outcome("OPTIMAL"))
     db.commit()
@@ -1405,7 +1384,7 @@ def test_cancel_flow(client: TestClient, db: Session) -> None:
         client, pid, owner, config={"config_revision": rev}, idempotency_key="cancel-2"
     )
     running_id = body["task"]["id"]
-    _claim(db, running_id)
+    running_claim = _claim(db, running_id)
     resp = client.post(f"/api/projects/{pid}/tasks/{running_id}/cancel", headers=_h(client, owner))
     assert resp.status_code == 200
     assert resp.json()["cancel_status"] == "cancelling"
@@ -1414,8 +1393,9 @@ def test_cancel_flow(client: TestClient, db: Session) -> None:
     resp = client.post(f"/api/projects/{pid}/tasks/{running_id}/cancel", headers=_h(client, owner))
     assert resp.status_code == 200 and resp.json()["cancel_status"] == "cancelling"
     # Worker 收拢确认
-    task = tasks_uc.acknowledge_cancel(db, running_id)
-    db.commit()
+    worker_app.cancel_attempt(db, running_claim)
+    task = db.get(Task, running_id)
+    db.refresh(task)
     assert task.status == "cancelled"
     assert queue.get_cancel(running_id) is None
 
@@ -1560,54 +1540,7 @@ def test_retry_denied_for_running(client: TestClient, db: Session) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 并发槽限制(compute 默认 2)
-# ---------------------------------------------------------------------------
-
-
-def test_slot_limit_two_concurrent(client: TestClient, db: Session) -> None:
-    """默认 2 个计算并发槽: 第 3 个任务保持 queued; 释放后继续领取。"""
-    owner = make_user(db, "owner_slot")
-    pid = _prepare_project(client, db, owner)
-    rev = _save_config(client, pid, owner)
-    task_ids: list[int] = []
-    for i in range(3):
-        _, body = _submit_task(
-            client, pid, owner, config={"config_revision": rev}, idempotency_key=f"slot-{i}"
-        )
-        task_ids.append(body["task"]["id"])
-
-    # 前两个任务各占一槽 → running
-    c1 = _claim(db, task_ids[0], "fake-w1")
-    c2 = _claim(db, task_ids[1], "fake-w2")
-    assert c1 is not None and c2 is not None
-    assert db.get(Task, task_ids[0]).status == "running"
-    assert db.get(Task, task_ids[1]).status == "running"
-
-    # 第 3 个: 无空槽 → 领取失败, 保持 queued
-    c3 = tasks_uc.claim_task(db, task_ids[2], "fake-w3")
-    db.commit()
-    assert c3 is None
-    assert db.get(Task, task_ids[2]).status == "queued"
-
-    # 释放一槽(完成 t1)后第 3 个可领取; 池总占用回到 1
-    _complete_task(db, task_ids[0], outcome=tasks_domain.map_business_outcome("OPTIMAL"))
-    db.commit()
-    slots = db.execute(select(ComputeSlot)).scalars().all()
-    assert sum(s.in_use for s in slots) == 1
-    c3 = _claim(db, task_ids[2], "fake-w3")
-    assert c3 is not None
-    assert db.get(Task, task_ids[2]).status == "running"
-    slots = db.execute(select(ComputeSlot)).scalars().all()
-    assert sum(s.in_use for s in slots) == 2
-
-
-# ---------------------------------------------------------------------------
-# 存储门禁
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# report(io 池)与队列/心跳/进度/取消信号
+# report(io 池)与队列/取消信号
 # ---------------------------------------------------------------------------
 
 
@@ -1625,8 +1558,8 @@ def test_report_task_goes_to_io_queue(client: TestClient, db: Session) -> None:
     assert queue.dequeue("compute") is None
 
 
-def test_queue_heartbeat_progress_cancel(db: Session) -> None:
-    """队列服务(内存后端): 入队/出队/重入队/位次 + 心跳 + 进度 + 取消信号。"""
+def test_queue_dequeue_and_cancel(db: Session) -> None:
+    """队列服务(内存后端): 入队/出队/位次 + 取消信号。"""
     assert queue.queue_status()["backend"] == "memory"
 
     queue.enqueue(101, "compute", task_type="optimization", priority=5, trace_id="trc-101")
@@ -1634,22 +1567,8 @@ def test_queue_heartbeat_progress_cancel(db: Session) -> None:
     assert queue.queue_position(101, "compute") == 0
     assert queue.queue_position(102, "compute") == 1
     assert queue.dequeue("compute") == 101
-    queue.requeue(102, "compute")  # 已在队中 → 移到队尾, 不重复
     assert queue.dequeue("compute") == 102
-    queue.requeue(101, "compute")  # 已出队 → 重建消息
-    assert queue.dequeue("compute") == 101
     assert queue.dequeue("compute") is None
-
-    # Worker 心跳(带 TTL)
-    queue.set_heartbeat("cw-1", {"host": "node-a", "pool": "compute", "load": {"cpu": 0.3}}, ttl=15)
-    hb = queue.get_heartbeat("cw-1")
-    assert hb is not None and hb["host"] == "node-a"
-
-    # 秒级进度
-    queue.set_progress(101, 1, 45.5, "solve", {"iterations": 1200})
-    live = queue.get_progress(101, 1)
-    assert float(live["percent"]) == 45.5
-    assert live["stage"] == "solve"
 
     # 取消信号
     queue.set_cancel(101, "user_cancel")

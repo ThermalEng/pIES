@@ -30,20 +30,17 @@ os.environ.setdefault("IESPLAN_QUEUE", "memory")
 import pytest  # noqa: E402
 from sqlalchemy import create_engine, select  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
-from sqlalchemy.exc import OperationalError  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 from worker_testkit import setup_environment  # noqa: E402
 
 from iesplan.application import worker as worker_app  # noqa: E402
-from iesplan.application.worker import transactions  # noqa: E402
 from iesplan.core.diagnostics import (  # noqa: E402
     TASK_DATA_SNAPSHOT_MISSING,
     TASK_RESOURCE_EXHAUSTED,
     TASK_SOLVE_FAILED,
 )
 from iesplan.db import Base  # noqa: E402
-from iesplan.tasks.persistence import Task, TaskAttempt, TaskDiagnostic, TaskLease  # noqa: E402
 from iesplan.results import (  # noqa: E402
     ASSESSMENT_RULE_VERSION,
     EVIDENCE_COMPLETE,
@@ -55,6 +52,7 @@ from iesplan.results import (  # noqa: E402
 )
 from iesplan.storage import put_object  # noqa: E402
 from iesplan.tasks import queue  # noqa: E402
+from iesplan.tasks.persistence import Task, TaskAttempt, TaskDiagnostic  # noqa: E402
 from iesplan.worker import runner  # noqa: E402
 
 #: 未实现的 I/O 任务类型(0.8 真实实现落地前不得产生成功回执)。
@@ -430,90 +428,36 @@ class TestReportStageCommands:
         persisted = latest_assessment(db, package.id)
         assert persisted is not None and persisted.id == result.assessment.id
 
-    def test_rejected_assess_stage_commits_nothing(
-        self, db: Session, env: dict[str, Any]
-    ):
-        """租约失效时评估阶段被拒绝: 迟到评估不入权威库。"""
-        package = _store_evidence(db, env, _divergent_evidence_payload())
-        task = _add_task(db, env, "report")
-        claim = _claim_task(db, task.id)
-        row = db.execute(
-            select(TaskLease).where(TaskLease.attempt_id == claim.attempt_id)
-        ).scalars().first()
-        assert row is not None
-        row.status = "revoked"
-        db.commit()
-
-        with pytest.raises(worker_app.LeaseRejectedError):
-            worker_app.assess_report_stage(db, claim, evidence_id=package.id)
-        db.rollback()
-
-        assert latest_assessment(db, package.id) is None
-
 
 # ---------------------------------------------------------------------------
-# 回归组: 运行编排(领取/租约/取消/收拢)不受本轮纠偏破坏
+# 回归组: 运行编排(领取/取消/收拢)不受本轮纠偏破坏
 # ---------------------------------------------------------------------------
 
 
 class TestWorkerExecutionGuards:
-    """权限与错误语义回归: 非持有者写回被拒、取消信号中止执行。"""
+    """错误语义与取消信号回归。"""
 
-    def test_revoked_lease_rejects_run(self, db: Session, env: dict[str, Any], factory):
-        """租约撤销后执行: 迟到写回整笔拒绝, 任务保持 running。"""
-        task = _add_task(db, env, "report")
-        claim = _claim_task(db, task.id)
-        row = db.execute(
-            select(TaskLease).where(TaskLease.attempt_id == claim.attempt_id)
-        ).scalars().first()
-        assert row is not None
-        row.status = "revoked"
-        db.commit()
-
-        status = runner.run_task(factory, claim, worker_id="w-report")
-        db.expire_all()
-
-        assert status == "lease_rejected", status
-        assert worker_app.verify_lease(db, claim.attempt_id, claim.lease_token) is None
-        view = _task_view(db, task.id)
-        assert view is not None and view.status == "running", view
-
-    @pytest.mark.parametrize(("failure", "command", "diagnostic"), [
-        (runner.SnapshotInputError("original diagnostic"), "fail_attempt", TASK_DATA_SNAPSHOT_MISSING),
-        (worker_app.ComputationUnavailableError("original diagnostic", reason="provider"),
-         "fail_attempt", TASK_SOLVE_FAILED),
-        (ValueError("original diagnostic"), "fail_attempt", TASK_SOLVE_FAILED),
-        (MemoryError("original diagnostic"), "fail_resource_attempt", TASK_RESOURCE_EXHAUSTED),
-        (runner.ResourceExhaustedError("original diagnostic"), "fail_resource_attempt", TASK_RESOURCE_EXHAUSTED),
+    @pytest.mark.parametrize(("failure", "diagnostic"), [
+        (runner.SnapshotInputError("original diagnostic"), TASK_DATA_SNAPSHOT_MISSING),
+        (worker_app.ComputationUnavailableError("original diagnostic", reason="provider"), TASK_SOLVE_FAILED),
+        (ValueError("original diagnostic"), TASK_SOLVE_FAILED),
+        (MemoryError("original diagnostic"), TASK_RESOURCE_EXHAUSTED),
+        (runner.ResourceExhaustedError("original diagnostic"), TASK_RESOURCE_EXHAUSTED),
     ])
-    def test_failure_keeps_original_diagnostic_after_disconnect(
-        self, db, env, factory, monkeypatch, failure, command, diagnostic,
+    def test_failure_keeps_original_diagnostic(
+        self, db, env, factory, monkeypatch, failure, diagnostic,
     ):
         task = _add_task(db, env, "report")
         claim = _claim_task(db, task.id)
-        original = getattr(worker_app, command)
-        attempts = 0
 
         def fail_dispatch(_ctx):
             raise failure
 
-        def write_failure(*args, **kwargs):
-            nonlocal attempts
-            attempts += 1
-            if attempts == 1:
-                raise OperationalError("UPDATE", None, OSError("connection lost"),
-                                       connection_invalidated=True)
-            return original(*args, **kwargs)
-
         monkeypatch.setattr(runner, "dispatch", fail_dispatch)
-        monkeypatch.setattr(worker_app, command, write_failure)
-        monkeypatch.setattr(transactions, "sleep", lambda _delay: None)
         assert runner.run_task(factory, claim) == "failed"
-        assert attempts == 2
         recorded = [entry for entry in _task_diagnostics(db, task.id) if entry.code == diagnostic]
         assert recorded
         assert all("original diagnostic" in entry.message for entry in recorded)
-        assert worker_app.slot_available(db, "io")
 
     def test_cancel_signal_closes_run_as_cancelled(self, db: Session, env: dict[str, Any], factory):
         """取消信号 + cancelling 状态下执行: 收拢为 cancelled。"""
@@ -532,49 +476,15 @@ class TestWorkerExecutionGuards:
         assert queue.get_cancel(task.id) is None  # 取消信号已清除
 
     def test_uncommitted_cancel_signal_cannot_leave_running_attempt(
-        self, db: Session, env: dict[str, Any], factory, monkeypatch,
+        self, db: Session, env: dict[str, Any], factory,
     ):
-        """取消信号抢跑且查询时断连，恢复后按权威状态收拢。"""
+        """取消信号抢跑且任务未进入 cancelling，按权威状态收拢为失败。"""
         task = _add_task(db, env, "report")
         claim = _claim_task(db, task.id)
         queue.set_cancel(task.id, "early-cancel")
         db.commit()  # 权威任务并未进入 cancelling
-        original = worker_app.get_task_record
-        reads = 0
-
-        def read_task(*args, **kwargs):
-            nonlocal reads
-            reads += 1
-            if reads == 2:  # 首次从取消竞态中读取权威状态。
-                raise OperationalError("SELECT", None, OSError("connection lost"),
-                                       connection_invalidated=True)
-            return original(*args, **kwargs)
-
-        monkeypatch.setattr(worker_app, "get_task_record", read_task)
-        monkeypatch.setattr(transactions, "sleep", lambda _delay: None)
         assert runner.run_task(factory, claim, worker_id="cw-early") == "failed"
-        assert reads > 2
         db.expire_all()
         assert db.get(Task, task.id).status == "failed"
         attempt = db.get(TaskAttempt, claim.attempt_id)
         assert attempt is not None and attempt.status == "failed"
-        assert worker_app.slot_available(db, "io")
-
-    def test_cancel_signal_after_lease_loss_cannot_claim_cancelled(
-        self, db: Session, env: dict[str, Any], factory,
-    ):
-        """取消与租约丢失竞态：旧 attempt 不得落取消终态或冒领释放。"""
-        task = _add_task(db, env, "report")
-        claim = _claim_task(db, task.id)
-        task.status = "cancelling"
-        queue.set_cancel(task.id, "user_cancel")
-        lease = db.execute(
-            select(TaskLease).where(TaskLease.attempt_id == claim.attempt_id)
-        ).scalar_one()
-        lease.status = "revoked"
-        db.commit()
-
-        assert runner.run_task(factory, claim, worker_id="cw-lost") == "lease_rejected"
-        db.expire_all()
-        assert db.get(Task, task.id).status == "cancelling"
-        assert lease.status == "revoked"

@@ -11,7 +11,6 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 import httpx
 import pytest
@@ -52,7 +51,6 @@ def _sample_resources(*, oom_killed: bool = False, memory_peak: int = 12_345_678
         "memory_peak_bytes": {"status": "known", "value": memory_peak},
         "cpu_limit_cores": {"status": "limited", "value": 2.0},
         "cpu_usage_ns": {"status": "known", "value": 9_000_000},
-        "pids_limit": {"status": "limited", "value": 256},
         "oom_killed": {"status": "known", "value": oom_killed},
         "oom_kill_count": {"status": "known", "value": 1 if oom_killed else 0},
     }
@@ -63,7 +61,6 @@ def _stage_payload(
     stage_execution_id: str,
     attempt_id: str = "10",
     stage_id: str = "solver",
-    fencing_token: str = "tok-10",
     workspace_rel: str | None = None,
     status: str = "exited",
     running: bool = False,
@@ -79,7 +76,6 @@ def _stage_payload(
         "stage_execution_id": stage_execution_id,
         "attempt_id": attempt_id,
         "stage_id": stage_id,
-        "fencing_token": fencing_token,
         "container_id": f"cid-{stage_execution_id}",
         "container_name": f"pies-stage-{stage_execution_id}",
         "image": "pies-builtin-stages:1.2.0",
@@ -102,8 +98,6 @@ def _default_policy() -> ContainerStagePolicy:
         builtin_image="pies-builtin-stages:1.2.0",
         cpu_cores=2.0,
         memory_mb=512,
-        pids_limit=256,
-        tmpfs_size_mb=128,
         stop_grace_seconds=3,
         max_timeout_seconds=60.0,
     )
@@ -192,12 +186,9 @@ def test_job_runner_client_fixed_endpoints_and_error_mapping() -> None:
         StartStageSpec(
             attempt_id="10",
             stage_id="solver",
-            fencing_token="tok-10",
             image="pies-builtin-stages:1.2.0",
             cpu_cores=2.0,
             memory_mb=512,
-            pids_limit=256,
-            tmpfs_size_mb=128,
         )
     )
     assert started.running is True
@@ -271,7 +262,6 @@ def test_stage_runner_six_step_lifecycle_and_direct_handoff(tmp_path: Path) -> N
                     stage_execution_id="21--generator",
                     attempt_id="21",
                     stage_id="generator",
-                    fencing_token="tok-21",
                     output_files=["result.json"],
                     iterations={"present": True, "count": 2, "tail": [{"iter": 1}, {"iter": 2}]},
                 ),
@@ -307,7 +297,6 @@ def test_stage_runner_six_step_lifecycle_and_direct_handoff(tmp_path: Path) -> N
         StageExecutionSpec(
             attempt_id="21",
             stage_id="generator",
-            fencing_token="tok-21",
             input_files={"request.json": MemoryContent(b'{"k":1}')},
             required_outputs=("result.json",),
         ),
@@ -316,8 +305,6 @@ def test_stage_runner_six_step_lifecycle_and_direct_handoff(tmp_path: Path) -> N
 
     assert result.cleaned_up is True
     assert result.persisted_result == "persisted-ref"
-    assert start_payloads[0]["pids_limit"] == 256
-    assert start_payloads[0]["tmpfs_size_mb"] == 128
     assert start_payloads[0]["cpu_cores"] == 2.0
     assert start_payloads[0]["memory_mb"] == 512
     assert events.index("persist") < events.index("cleanup_stage")
@@ -427,7 +414,6 @@ def test_stage_runner_persist_before_cleanup_even_on_cancel_or_timeout(
             StageExecutionSpec(
                 attempt_id="30",
                 stage_id="solver",
-                fencing_token="tok-30",
                 timeout_seconds=0.02 if mode == "timeout" else 10.0,
             ),
             stop=stop_on_second_poll if mode == "cancel" else None,
@@ -451,7 +437,6 @@ def test_stage_runner_persist_before_cleanup_even_on_cancel_or_timeout(
         StageExecutionSpec(
             attempt_id="30",
             stage_id="solver",
-            fencing_token="tok-30",
             timeout_seconds=0.02 if mode == "timeout" else 10.0,
         ),
         stop=stop_on_second_poll if mode == "cancel" else None,
@@ -461,112 +446,6 @@ def test_stage_runner_persist_before_cleanup_even_on_cancel_or_timeout(
     assert stop_reasons == ["cancelled" if mode == "cancel" else "timed_out"]
     stop_idx = events.index("stop_stage")
     assert events[stop_idx:] == ["stop_stage", "inspect_stage", "persist_ok", "cleanup_stage"]
-
-
-@pytest.mark.parametrize("existing_status", ["exited", "running", "created"])
-def test_stage_runner_restart_reconciliation_no_duplicate_launch(
-    tmp_path: Path, existing_status: str
-) -> None:
-    stage_root = tmp_path / "stages"
-    out_dir = stage_root / "44--solver" / "out"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "solution.sol").write_text("kOptimal", encoding="utf-8")
-
-    start_calls = 0
-    inspect_calls = 0
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal start_calls, inspect_calls
-        if request.method == "GET" and request.url.path == "/v1/stages":
-            return httpx.Response(
-                200,
-                json={
-                    "items": [
-                        _stage_payload(
-                            stage_execution_id="44--solver",
-                            attempt_id="44",
-                            stage_id="solver",
-                            fencing_token="tok-44",
-                            status=existing_status,
-                            running=existing_status == "running",
-                            exit_code=0 if existing_status == "exited" else None,
-                            termination_reason="normal" if existing_status == "exited" else None,
-                            output_files=["solution.sol"] if existing_status == "exited" else [],
-                        )
-                    ],
-                    "total": 1,
-                },
-            )
-        if request.method == "POST" and request.url.path == "/v1/stages/start":
-            start_calls += 1
-            # Only expected when resuming a container stuck in status="created".
-            return httpx.Response(
-                200,
-                json=_stage_payload(
-                    stage_execution_id="44--solver",
-                    attempt_id="44",
-                    stage_id="solver",
-                    fencing_token="tok-44",
-                    reused=True,
-                    status="exited",
-                    running=False,
-                    exit_code=0,
-                    termination_reason="normal",
-                    output_files=["solution.sol"],
-                ),
-            )
-        if request.method == "GET" and request.url.path == "/v1/stages/44--solver":
-            inspect_calls += 1
-            return httpx.Response(
-                200,
-                json=_stage_payload(
-                    stage_execution_id="44--solver",
-                    attempt_id="44",
-                    stage_id="solver",
-                    fencing_token="tok-44",
-                    reused=True,
-                    status="exited",
-                    running=False,
-                    exit_code=0,
-                    termination_reason="normal",
-                    output_files=["solution.sol"],
-                ),
-            )
-        if request.method == "POST" and request.url.path == "/v1/stages/44--solver/cleanup":
-            return httpx.Response(
-                200,
-                json={
-                    "stage_execution_id": "44--solver",
-                    "status": "cleaned",
-                    "container_removed": True,
-                    "workspace_removed": True,
-                },
-            )
-        raise AssertionError(f"Unexpected call: {request.method} {request.url}")
-
-    client = JobRunnerClient(
-        "http://job_runner:8090",
-        client=httpx.Client(base_url="http://job_runner:8090", transport=httpx.MockTransport(handler)),
-    )
-    runner = ContainerStageRunner(client, stage_root=stage_root, policy=_default_policy(), poll_interval=0.01)
-
-    res = runner.run_stage(
-        StageExecutionSpec(
-            attempt_id="44",
-            stage_id="solver",
-            fencing_token="tok-44",
-            required_outputs=("solution.sol",),
-        ),
-        persist=lambda _res: "ok",
-    )
-    assert res.reused is True
-    assert res.status == "succeeded"
-    assert res.cleaned_up is True
-    assert b"".join(res.outputs["solution.sol"].iter_chunks()) == b"kOptimal"
-    if existing_status == "created":
-        assert start_calls == 1
-    else:
-        assert start_calls == 0
 
 
 # ---------------------------------------------------------------------------
@@ -783,8 +662,8 @@ def test_embedded_scheduler_enforces_compute_and_io_pool_separation(
     assert any(name.startswith("pies-io") for name in started_threads)
 
 
-def test_embedded_scheduler_reconcile_on_startup_adopts_active_and_cleans_orphans(
-    memory_db: tuple[Engine, sessionmaker[Session]], monkeypatch: pytest.MonkeyPatch
+def test_embedded_scheduler_reconcile_on_startup_cleans_leftovers_and_fails_interrupted(
+    memory_db: tuple[Engine, sessionmaker[Session]],
 ) -> None:
     _eng, factory = memory_db
     with factory() as db:
@@ -805,32 +684,27 @@ def test_embedded_scheduler_reconcile_on_startup_adopts_active_and_cleans_orphan
             db, project_id=proj.id, type="calc", idempotency_key="rec-1", requested_by=user.id
         )
         attempt = tasks_domain.create_attempt(db, task_id=task.id, worker_id="old-backend")
-        token = str(uuid4())
-        tasks_domain.acquire_lease(db, attempt_id=attempt.id, lease_token=token, acquired_by="old-backend")
+        tasks_domain.set_task_status(db, task.id, "running")
         db.commit()
-        active_attempt_id = attempt.id
+        interrupted_task_id = task.id
+        interrupted_attempt_id = attempt.id
 
     cleaned_ids: list[str] = []
     stopped_ids: list[str] = []
-    adopted_claims: list[int] = []
-    adopted_event = threading.Event()
 
     class FakeStage:
-        def __init__(
-            self, stage_execution_id: str, attempt_id: str, fencing_token: str, running: bool
-        ) -> None:
+        def __init__(self, stage_execution_id: str, attempt_id: str, running: bool) -> None:
             self.stage_execution_id = stage_execution_id
             self.attempt_id = attempt_id
             self.stage_id = "solver"
-            self.fencing_token = fencing_token
             self.running = running
             self.status = "running" if running else "exited"
 
     class FakeStageRunner:
         def list_stages(self, **_kwargs: Any) -> list[FakeStage]:
             return [
-                FakeStage(f"{active_attempt_id}--solver", str(active_attempt_id), token, True),
-                FakeStage("99999--solver", "99999", "stale-tok", True),
+                FakeStage(f"{interrupted_attempt_id}--solver", str(interrupted_attempt_id), True),
+                FakeStage("99999--solver", "99999", False),
             ]
 
         def stop_stage(self, stage_execution_id: str, **_kwargs: Any) -> None:
@@ -839,12 +713,6 @@ def test_embedded_scheduler_reconcile_on_startup_adopts_active_and_cleans_orphan
         def cleanup_stage(self, stage_execution_id: str, **_kwargs: Any) -> None:
             cleaned_ids.append(stage_execution_id)
 
-    def fake_run_task(_factory: Any, claim: worker_app.Claim, **_kwargs: Any) -> str:
-        adopted_claims.append(claim.attempt_id)
-        adopted_event.set()
-        return "completed"
-
-    monkeypatch.setattr("iesplan.worker.scheduler.runner.run_task", fake_run_task)
     scheduler = EmbeddedScheduler(
         session_factory=factory,
         compute_slots=1,
@@ -854,16 +722,19 @@ def test_embedded_scheduler_reconcile_on_startup_adopts_active_and_cleans_orphan
         stage_runner=FakeStageRunner(),
         poll_interval=0.5,
     )
-    try:
-        actions = scheduler.reconcile_on_startup()
-        assert adopted_event.wait(timeout=3.0)
-    finally:
-        scheduler.stop(timeout=3.0)
+    actions = scheduler.reconcile_on_startup()
+    scheduler.stop(timeout=1.0)
 
-    assert actions == [f"adopted:{active_attempt_id}--solver", "cleaned:99999--solver"]
-    assert adopted_claims == [active_attempt_id]
-    assert stopped_ids == ["99999--solver"]
-    assert cleaned_ids == ["99999--solver"]
+    assert actions == [
+        f"cleaned:{interrupted_attempt_id}--solver",
+        "cleaned:99999--solver",
+        f"failed_interrupted:{interrupted_task_id}",
+    ]
+    assert stopped_ids == [f"{interrupted_attempt_id}--solver"]
+    assert cleaned_ids == [f"{interrupted_attempt_id}--solver", "99999--solver"]
+    with factory() as db:
+        assert tasks_domain.get_task(db, interrupted_task_id).status == "failed"
+        assert tasks_domain.get_attempt(db, interrupted_attempt_id).status == "failed"
 
 
 def test_builtin_stage_catalog_contains_all_four_official_stages() -> None:
@@ -908,254 +779,44 @@ def test_computation_package_imports_cleanly_without_httpx() -> None:
     assert proc.returncode == 0, proc.stderr
 
 
-def test_stage_runner_requires_persist_callback_and_enforces_timeout_ceiling(
+def test_stage_runner_requires_persist_callback(
     tmp_path: Path,
 ) -> None:
-    from datetime import UTC, datetime, timedelta
-
     stage_root = tmp_path / "stages"
-    out_dir = stage_root / "61--solver" / "out"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "solution.sol").write_text("ok", encoding="utf-8")
-
-    started_at = (datetime.now(UTC) - timedelta(seconds=9.5)).isoformat().replace("+00:00", "Z")
-    events: list[str] = []
-    stopped = {"flag": False}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "GET" and request.url.path == "/v1/stages":
-            events.append("list_stages")
-            return httpx.Response(
-                200,
-                json={
-                    "items": [
-                        _stage_payload(
-                            stage_execution_id="61--solver",
-                            attempt_id="61",
-                            stage_id="solver",
-                            fencing_token="tok-61",
-                            status="running",
-                            running=True,
-                            exit_code=None,
-                            termination_reason=None,
-                            started_at=started_at,
-                            output_files=["solution.sol"],
-                        )
-                    ],
-                    "total": 1,
-                },
-            )
-        if request.method == "POST" and request.url.path == "/v1/stages/61--solver/stop":
-            body = json.loads(request.content.decode())
-            stopped["flag"] = True
-            events.append(f"stop:{body['reason']}")
-            return httpx.Response(
-                200,
-                json=_stage_payload(
-                    stage_execution_id="61--solver",
-                    attempt_id="61",
-                    stage_id="solver",
-                    fencing_token="tok-61",
-                    status="exited",
-                    running=False,
-                    exit_code=137,
-                    termination_reason=body["reason"],
-                    started_at=started_at,
-                    output_files=["solution.sol"],
-                ),
-            )
-        if request.method == "GET" and request.url.path == "/v1/stages/61--solver":
-            if not stopped["flag"]:
-                return httpx.Response(
-                    200,
-                    json=_stage_payload(
-                        stage_execution_id="61--solver",
-                        attempt_id="61",
-                        stage_id="solver",
-                        fencing_token="tok-61",
-                        status="running",
-                        running=True,
-                        exit_code=None,
-                        termination_reason=None,
-                        started_at=started_at,
-                    ),
-                )
-            return httpx.Response(
-                200,
-                json=_stage_payload(
-                    stage_execution_id="61--solver",
-                    attempt_id="61",
-                    stage_id="solver",
-                    fencing_token="tok-61",
-                    status="exited",
-                    running=False,
-                    exit_code=137,
-                    termination_reason="timed_out",
-                    started_at=started_at,
-                    output_files=["solution.sol"],
-                ),
-            )
-        if request.method == "POST" and request.url.path == "/v1/stages/61--solver/cleanup":
-            events.append("cleanup_stage")
-            return httpx.Response(
-                200,
-                json={
-                    "stage_execution_id": "61--solver",
-                    "status": "cleaned",
-                    "container_removed": True,
-                    "workspace_removed": True,
-                },
-            )
-        raise AssertionError(f"Unexpected call: {request.method} {request.url}")
-
     client = JobRunnerClient(
         "http://job_runner:8090",
-        client=httpx.Client(base_url="http://job_runner:8090", transport=httpx.MockTransport(handler)),
+        client=httpx.Client(
+            base_url="http://job_runner:8090",
+            transport=httpx.MockTransport(lambda _req: httpx.Response(200, json={"items": []})),
+        ),
     )
-    policy = ContainerStagePolicy(
-        builtin_image="pies-builtin-stages:1.2.0",
-        cpu_cores=2.0,
-        memory_mb=512,
-        pids_limit=256,
-        tmpfs_size_mb=128,
-        stop_grace_seconds=3,
-        max_timeout_seconds=10.0,
-    )
-    runner = ContainerStageRunner(client, stage_root=stage_root, policy=policy, poll_interval=0.05)
+    runner = ContainerStageRunner(client, stage_root=stage_root, policy=_default_policy(), poll_interval=0.05)
 
     with pytest.raises(TypeError, match="persist"):
         runner.run_stage(
-            StageExecutionSpec(attempt_id="61", stage_id="solver", fencing_token="tok-61"),
+            StageExecutionSpec(attempt_id="61", stage_id="solver"),
             persist=None,  # type: ignore[arg-type]
         )
 
-    # Elapsed ~9.5s out of max_timeout_seconds=10.0s -> remaining <= ~0.5s even with timeout_seconds=None.
-    result = runner.run_stage(
-        StageExecutionSpec(
-            attempt_id="61",
-            stage_id="solver",
-            fencing_token="tok-61",
-            timeout_seconds=None,
-            optional_outputs=("solution.sol",),
-        ),
-        persist=lambda res: events.append(f"persist:{res.status}"),
-    )
-    assert result.reused is True
-    assert result.status == "timed_out"
-    assert events == ["list_stages", "stop:timed_out", "persist:timed_out", "cleanup_stage"]
 
-
-def test_stage_runner_reconciles_existing_container_before_pre_start_stop_probe(
-    tmp_path: Path,
-) -> None:
-    stage_root = tmp_path / "stages"
-    events: list[str] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "GET" and request.url.path == "/v1/stages":
-            events.append("list_stages")
-            return httpx.Response(
-                200,
-                json={
-                    "items": [
-                        _stage_payload(
-                            stage_execution_id="71--solver",
-                            attempt_id="71",
-                            stage_id="solver",
-                            fencing_token="tok-71",
-                            status="running",
-                            running=True,
-                            exit_code=None,
-                            termination_reason=None,
-                        )
-                    ],
-                    "total": 1,
-                },
-            )
-        if request.method == "POST" and request.url.path == "/v1/stages/71--solver/stop":
-            body = json.loads(request.content.decode())
-            events.append(f"stop:{body['reason']}")
-            return httpx.Response(
-                200,
-                json=_stage_payload(
-                    stage_execution_id="71--solver",
-                    attempt_id="71",
-                    stage_id="solver",
-                    fencing_token="tok-71",
-                    status="exited",
-                    running=False,
-                    exit_code=137,
-                    termination_reason=body["reason"],
-                ),
-            )
-        if request.method == "GET" and request.url.path == "/v1/stages/71--solver":
-            return httpx.Response(
-                200,
-                json=_stage_payload(
-                    stage_execution_id="71--solver",
-                    attempt_id="71",
-                    stage_id="solver",
-                    fencing_token="tok-71",
-                    status="exited",
-                    running=False,
-                    exit_code=137,
-                    termination_reason="cancelled",
-                ),
-            )
-        if request.method == "POST" and request.url.path == "/v1/stages/71--solver/cleanup":
-            events.append("cleanup_stage")
-            return httpx.Response(
-                200,
-                json={
-                    "stage_execution_id": "71--solver",
-                    "status": "cleaned",
-                    "container_removed": True,
-                    "workspace_removed": True,
-                },
-            )
-        raise AssertionError(f"Unexpected call: {request.method} {request.url}")
-
-    client = JobRunnerClient(
-        "http://job_runner:8090",
-        client=httpx.Client(base_url="http://job_runner:8090", transport=httpx.MockTransport(handler)),
-    )
-    runner = ContainerStageRunner(client, stage_root=stage_root, policy=_default_policy(), poll_interval=0.01)
-
-    res = runner.run_stage(
-        StageExecutionSpec(attempt_id="71", stage_id="solver", fencing_token="tok-71"),
-        stop=lambda: "cancelled",
-        persist=lambda r: events.append(f"persist:{r.status}"),
-    )
-    assert res.reused is True
-    assert res.status == "cancelled"
-    assert events == ["list_stages", "stop:cancelled", "persist:cancelled", "cleanup_stage"]
-
-
-def test_embedded_scheduler_retries_reconciliation_after_transient_startup_failure(
+def test_embedded_scheduler_reconcile_marks_reconciled_when_list_stages_fails(
     memory_db: tuple[Engine, sessionmaker[Session]],
 ) -> None:
     _eng, factory = memory_db
-    calls = {"n": 0}
 
-    class FlakyStageRunner:
+    class FailingStageRunner:
         def list_stages(self, **_kwargs: Any) -> list[Any]:
-            calls["n"] += 1
-            if calls["n"] == 1:
-                raise RuntimeError("job_runner not yet reachable")
-            return []
+            raise RuntimeError("job_runner not yet reachable")
 
     scheduler = EmbeddedScheduler(
         session_factory=factory,
         compute_slots=1,
         io_slots=1,
         build_slots=1,
-        stage_runner=FlakyStageRunner(),
+        stage_runner=FailingStageRunner(),
         poll_interval=0.5,
     )
     assert scheduler.reconcile_on_startup() == []
-    assert scheduler._reconciled is False
-    scheduler.tick_once()
-    assert calls["n"] == 2
     assert scheduler._reconciled is True
 
 
@@ -1366,7 +1027,6 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
                     stage_execution_id=body["stage_execution_id"],
                     attempt_id=body["attempt_id"],
                     stage_id=body["stage_id"],
-                    fencing_token=body["fencing_token"],
                     status="exited",
                     running=False,
                     exit_code=0,
@@ -1386,7 +1046,6 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
                     stage_execution_id=seid,
                     attempt_id=str(claim.attempt_id),
                     stage_id=stage_id,
-                    fencing_token=str(claim.lease_token),
                     status="exited",
                     running=False,
                     exit_code=0,
@@ -1573,7 +1232,6 @@ def test_build_receipt_from_stage_does_not_fabricate_missing_execution_facts() -
         stage_execution_id="1--solve-r1",
         attempt_id="1",
         stage_id="solve-r1",
-        fencing_token="tok-1",
         workspace_rel="1--solve-r1",
         status="process_failed",
         reused=False,
@@ -1601,7 +1259,6 @@ def test_build_receipt_from_stage_does_not_fabricate_missing_execution_facts() -
         stage_execution_id="1--solve-r1",
         attempt_id="1",
         stage_id="solve-r1",
-        fencing_token="tok-1",
         workspace_rel="1--solve-r1",
         status="oom",
         reused=False,
@@ -1654,7 +1311,6 @@ def test_build_receipt_from_stage_does_not_fabricate_missing_execution_facts() -
         stage_execution_id="1--solve-r1",
         attempt_id="1",
         stage_id="solve-r1",
-        fencing_token="tok-1",
         workspace_rel="1--solve-r1",
         status="process_failed",
         reused=False,
@@ -1680,228 +1336,3 @@ def test_build_receipt_from_stage_does_not_fabricate_missing_execution_facts() -
     assert sig_receipt.termination_reason == "signaled"
     assert sig_receipt.signal_number == 11
     assert sig_receipt.exit_code is None
-
-
-@pytest.mark.parametrize("stage_kind", ["generate", "algorithm"])
-def test_non_succeeded_non_solve_stages_persist_outcome_before_cleanup(
-    memory_db: tuple[Engine, sessionmaker[Session]],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    stage_kind: str,
-) -> None:
-    from types import SimpleNamespace
-
-    from iesplan.application.worker.checkpoints import (
-        save_algorithm_checkpoint,
-        save_bundle_checkpoint,
-    )
-    from iesplan.computation import (
-        NAIVE_PREDICTOR,
-        AttemptContext,
-        CalculationConfig,
-        MaterializedSet,
-        build_evaluator_registry,
-        build_predictor_registry,
-        build_solver_registry,
-    )
-    from iesplan.computation.config import (
-        BUILTIN_EVALUATOR_FINANCE_SPEC,
-        BUILTIN_SOLVER_HIGHS_SPEC,
-    )
-    from iesplan.computation.generators import HIGHS_MILP_PROVIDER, build_registry
-    from iesplan.computation.runtime.stage_runner import BuiltinStageCatalog, BuiltinStageDescriptor
-    from iesplan.storage import find_refs_by_owner, get_object
-
-    _eng, factory = memory_db
-    monkeypatch.setattr(settings, "data_dir", tmp_path)
-    with factory() as db:
-        from auth_helpers import make_user
-
-        from iesplan import project as project_domain
-
-        user = make_user(db, f"fail_{stage_kind}", role="admin")
-        proj = project_domain.create_project(
-            db,
-            name=f"Fail-{stage_kind}",
-            description="",
-            owner_id=user.id,
-            created_by=user.id,
-            baseline_start_year=2026,
-        )
-        task = tasks_domain.create_task(
-            db,
-            project_id=proj.id,
-            type="calc",
-            idempotency_key=f"fail-{stage_kind}",
-            requested_by=user.id,
-        )
-        db.commit()
-        claim = worker_app.acquire_attempt(db, task.id, "test-worker")
-        assert claim is not None
-
-    stage_root = tmp_path / "stages"
-    cleanup_saw_outcome: list[bool] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content.decode()) if request.content else None
-        if request.method == "GET" and request.url.path == "/v1/stages":
-            return httpx.Response(200, json={"items": [], "total": 0})
-        if request.method == "POST" and request.url.path == "/v1/stages/start":
-            out_dir = stage_root / body["workspace_rel"] / "out"
-            out_dir.mkdir(parents=True, exist_ok=True)
-            (out_dir / "partial.log").write_text("partial-diagnostic-data", encoding="utf-8")
-            return httpx.Response(
-                200,
-                json=_stage_payload(
-                    stage_execution_id=body["stage_execution_id"],
-                    attempt_id=body["attempt_id"],
-                    stage_id=body["stage_id"],
-                    fencing_token=body["fencing_token"],
-                    status="exited",
-                    running=False,
-                    exit_code=1,
-                    termination_reason="process_failed",
-                    output_files=["partial.log"],
-                ),
-            )
-        if request.method == "GET" and request.url.path.startswith("/v1/stages/"):
-            seid = request.url.path.split("/")[-1]
-            return httpx.Response(
-                200,
-                json=_stage_payload(
-                    stage_execution_id=seid,
-                    attempt_id=str(claim.attempt_id),
-                    stage_id=seid.split("--", 1)[-1],
-                    fencing_token=str(claim.lease_token),
-                    status="exited",
-                    running=False,
-                    exit_code=1,
-                    termination_reason="process_failed",
-                    output_files=["partial.log"],
-                ),
-            )
-        if request.method == "POST" and request.url.path.endswith("/cleanup"):
-            seid = request.url.path.split("/")[-2]
-            with factory() as db:
-                refs = find_refs_by_owner(db, "task_checkpoint", claim.attempt_id, "task_attempts")
-                matching = [r for r in refs if r["purpose"] == f"round-1:{stage_kind}:outcome"]
-                assert matching, f"expected round-1:{stage_kind}:outcome persisted before cleanup"
-                doc = json.loads(get_object(db, matching[0]["object_id"]).decode("utf-8"))
-                assert doc["data"]["status"] == "process_failed"
-                assert doc["data"]["exit_code"] == 1
-                assert doc["data"]["resources"]["memory_peak_bytes"]["value"] == 12_345_678
-                assert "partial.log" in doc["data"]["files"]
-                raw_log = get_object(db, doc["data"]["files"]["partial.log"]["object_id"])
-                assert raw_log == b"partial-diagnostic-data"
-            cleanup_saw_outcome.append(True)
-            return httpx.Response(
-                200,
-                json={
-                    "stage_execution_id": seid,
-                    "status": "cleaned",
-                    "container_removed": True,
-                    "workspace_removed": True,
-                },
-            )
-        raise AssertionError(f"Unexpected call: {request.method} {request.url}")
-
-    client = JobRunnerClient(
-        "http://job_runner:8090",
-        client=httpx.Client(base_url="http://job_runner:8090", transport=httpx.MockTransport(handler)),
-    )
-    runner = ContainerStageRunner(client, stage_root=stage_root, policy=_default_policy(), poll_interval=0.01)
-    descs = list(build_builtin_stage_catalog("pies-builtin-stages:1.2.0").snapshot())
-    descs.append(
-        BuiltinStageDescriptor(
-            plugin_id="acme.algorithm.demo",
-            version="1.0.0",
-            kind="algorithm",
-            image="pies-plugin/acme:1.0.0",
-            entrypoint="algo:run",
-        )
-    )
-    plane = worker_app.ComputeExecutionPlane(
-        generator_registry=build_registry((HIGHS_MILP_PROVIDER,)),
-        predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
-        solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
-        evaluator_registry=build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC,)),
-        stage_runner=runner,
-        stage_catalog=BuiltinStageCatalog(tuple(descs)),
-    )
-    attempt = AttemptContext(
-        attempt_id=str(claim.attempt_id),
-        bundle_id="b-1",
-        assembly_id="a-1",
-        calculation_config_id="c-1",
-    )
-    fake_finance = SimpleNamespace(to_dict=lambda: {"profile_id": "p"})
-    fake_snapshot = SimpleNamespace(
-        executor="ies.executor.container@1.0.0",
-        result_adapter="ies.backend.result_adapter@1.0.0",
-        assembly_receipt={"schema": "ies.validation-receipt"},
-        device_models={},
-        evaluation={"evaluation_years": 1},
-        random_seed=7,
-    )
-    materialized = MaterializedSet(operation_years=1, series=(), pending_predict=(), prices=())
-
-    with pytest.raises(worker_app.StageExecutionError) as exc_info:
-        if stage_kind == "generate":
-            cfg = CalculationConfig(
-                mode="planning",
-                predictions=(),
-                generator="ies.generator.highs_milp@1.0.0",
-                solver="ies.solver.highs@1.7.2",
-                algorithm=None,
-                evaluators=(),
-                precision="medium",
-                time_limit_seconds=60,
-                options={"generator": {}, "solver": {}},
-                seed=None,
-                outputs=("solution", "metrics"),
-            )
-            worker_app.generate_bundle(
-                plane,
-                fake_snapshot,
-                SimpleNamespace(canonical_text="{}"),  # type: ignore[arg-type]
-                {},
-                materialized,
-                fake_finance,  # type: ignore[arg-type]
-                cfg,
-                SimpleNamespace(),  # type: ignore[arg-type]
-                attempt=attempt,
-                claim=claim,
-                number=1,
-                session_factory=factory,
-                save_checkpoint=save_bundle_checkpoint,
-            )
-        else:
-            algo_cfg = CalculationConfig(
-                mode="planning",
-                predictions=(),
-                generator=None,
-                solver=None,
-                algorithm="acme.algorithm.demo@1.0.0",
-                evaluators=(),
-                precision="medium",
-                time_limit_seconds=60,
-                options={"algorithm": {}},
-                seed=None,
-                outputs=("solution", "metrics"),
-            )
-            worker_app.run_algorithm_stage(
-                plane=plane,
-                attempt=attempt,
-                claim=claim,
-                snapshot=fake_snapshot,
-                artifact=SimpleNamespace(canonical_text="{}"),  # type: ignore[arg-type]
-                materialized=materialized,
-                finance=fake_finance,  # type: ignore[arg-type]
-                config=algo_cfg,
-                session_factory=factory,
-                save_checkpoint=save_algorithm_checkpoint,
-            )
-
-    assert exc_info.value.stage == stage_kind
-    assert exc_info.value.status == "process_failed"
-    assert cleanup_saw_outcome == [True]

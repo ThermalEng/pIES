@@ -47,28 +47,18 @@ def _task_trace_id(db: Session, task: TaskRecord) -> str | None:
 def _progress_summary(
     db: Session, task: TaskRecord
 ) -> tuple[int | None, float, str | None, dict[str, Any] | None]:
-    """当前进度摘要 (attempt_no, percent, stage, detail): running 优先读队列秒级进度。"""
+    """当前进度摘要 (attempt_no, percent, stage, detail)。"""
     attempt = tasks_domain.get_latest_attempt(db, task.id)
     if attempt is None:
         return None, 0.0, "queued" if task.status == "queued" else None, None
     percent: float = 0.0
     stage: str | None = None
     detail: dict[str, Any] | None = None
-    if task.status == "running":
-        live = tasks_domain.get_queue_progress(task.id, attempt.attempt_no)
-        if live is not None:
-            try:
-                percent = float(live.get("percent", 0.0))
-            except (TypeError, ValueError):
-                percent = 0.0
-            stage = live.get("stage")
-            detail = live.get("detail")
-    if stage is None:
-        row = tasks_domain.get_progress(db, attempt.id)
-        if row is not None:
-            percent = float(row.progress_percent)
-            stage = row.stage
-            detail = row.detail
+    row = tasks_domain.get_progress(db, attempt.id)
+    if row is not None:
+        percent = float(row.progress_percent)
+        stage = row.stage
+        detail = row.detail
     if task.status == "completed":
         # 任务完成即整体100%；最后阶段观测只保留为详情，不覆盖任务终态。
         percent = 100.0
@@ -248,16 +238,7 @@ def task_detail(
         }
         for a in attempts
     ]
-    lease = tasks_domain.get_active_lease_for_task(db, task.id)
     detail["current_lease"] = None
-    if lease is not None:
-        # 只暴露 acquired_by/acquired_at, 不暴露 lease_token
-        attempt = tasks_domain.get_attempt(db, lease.attempt_id)
-        detail["current_lease"] = {
-            "attempt_no": attempt.attempt_no if attempt else None,
-            "acquired_by": lease.acquired_by,
-            "acquired_at": lease.acquired_at,
-        }
 
     attempt_no, percent, stage, detail_json = _progress_summary(db, task)
     detail["progress"] = {

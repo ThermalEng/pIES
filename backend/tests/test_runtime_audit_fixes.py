@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import threading
@@ -11,7 +12,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from uuid import uuid4
 
 import httpx
 import pytest
@@ -55,7 +55,6 @@ from iesplan.computation.runtime.stage_runner import (
     BuiltinStageDescriptor,
     ContainerStagePolicy,
     ContainerStageRunner,
-    ControlPlaneDetached,
     StageExecutionSpec,
     build_builtin_stage_catalog,
 )
@@ -126,8 +125,6 @@ def _default_policy() -> ContainerStagePolicy:
         builtin_image="pies-builtin-stages:1.2.0",
         cpu_cores=2.0,
         memory_mb=512,
-        pids_limit=256,
-        tmpfs_size_mb=128,
         stop_grace_seconds=3,
         max_timeout_seconds=60.0,
     )
@@ -167,8 +164,8 @@ def _create_project_and_task(
 # ---------------------------------------------------------------------------
 
 
-def test_list_active_reconcilable_claims_and_containerless_gap_reconciliation(
-    memory_db: tuple[Engine, sessionmaker[Session]], monkeypatch: pytest.MonkeyPatch
+def test_startup_cleanup_marks_interrupted_attempts_failed_and_cleans_containers(
+    memory_db: tuple[Engine, sessionmaker[Session]],
 ) -> None:
     _eng, factory = memory_db
     with factory() as db:
@@ -183,49 +180,35 @@ def test_list_active_reconcilable_claims_and_containerless_gap_reconciliation(
         )
         db.flush()
 
-        # 1. Active compute attempt with zero containers in job_runner (e.g. inter-stage gap)
         a_comp = tasks_domain.create_attempt(db, task_id=compute_task.id, worker_id="old-1")
-        t_comp = str(uuid4())
-        tasks_domain.acquire_lease(db, attempt_id=a_comp.id, lease_token=t_comp, acquired_by="old-1")
-
-        # 2. Active IO attempt with zero containers in job_runner
+        tasks_domain.set_task_status(db, compute_task.id, "running")
         a_io = tasks_domain.create_attempt(db, task_id=io_task.id, worker_id="old-1")
-        t_io = str(uuid4())
-        tasks_domain.acquire_lease(db, attempt_id=a_io.id, lease_token=t_io, acquired_by="old-1")
+        tasks_domain.set_task_status(db, io_task.id, "running")
 
-        # 3. Released / finished attempt MUST NOT be returned
         a_done = tasks_domain.create_attempt(db, task_id=finished_task.id, worker_id="old-1")
-        t_done = str(uuid4())
-        tasks_domain.acquire_lease(db, attempt_id=a_done.id, lease_token=t_done, acquired_by="old-1")
-        tasks_domain.release_lease(db, a_done.id, t_done, status="released")
         tasks_domain.finish_attempt(db, a_done.id, "succeeded")
+        tasks_domain.set_task_status(db, finished_task.id, "completed", business_outcome="normal_completion")
         db.commit()
 
-        claims = worker_app.list_active_reconcilable_claims(db)
-        assert [c.attempt_id for c in claims] == [a_comp.id, a_io.id]
-        assert worker_app.get_task_pool(db, compute_task.id) == "compute"
-        assert worker_app.get_task_pool(db, io_task.id) == "io"
+        running = worker_app.list_running_attempts(db)
+        assert [a.id for a in running] == [a_comp.id, a_io.id]
 
     stopped_ids: list[str] = []
     cleaned_ids: list[str] = []
-    launched: list[tuple[int, str]] = []
-    both_launched = threading.Event()
 
     class FakeStage:
-        def __init__(self, seid: str, attempt_id: str, fencing_token: str) -> None:
+        def __init__(self, seid: str, attempt_id: str) -> None:
             self.stage_execution_id = seid
             self.attempt_id = attempt_id
             self.stage_id = "solve-r1"
-            self.fencing_token = fencing_token
             self.running = True
             self.status = "running"
 
     class FakeStageRunner:
         def list_stages(self, **_kwargs: Any) -> list[FakeStage]:
-            # Only a mismatched/fenced stale container exists; active DB claims have 0 containers.
             return [
-                FakeStage(f"{a_comp.id}--solve-r1", str(a_comp.id), "wrong-token"),
-                FakeStage(f"{a_done.id}--solve-r1", str(a_done.id), t_done),
+                FakeStage(f"{a_comp.id}--solve-r1", str(a_comp.id)),
+                FakeStage(f"{a_done.id}--solve-r1", str(a_done.id)),
             ]
 
         def stop_stage(self, seid: str, **_kwargs: Any) -> None:
@@ -234,14 +217,6 @@ def test_list_active_reconcilable_claims_and_containerless_gap_reconciliation(
         def cleanup_stage(self, seid: str, **_kwargs: Any) -> None:
             cleaned_ids.append(seid)
 
-    def fake_run_task(_factory: Any, claim: worker_app.Claim, **kwargs: Any) -> str:
-        pool = "compute" if kwargs.get("compute") is not None else "io"
-        launched.append((claim.attempt_id, pool))
-        if len(launched) == 2:
-            both_launched.set()
-        return "completed"
-
-    monkeypatch.setattr("iesplan.worker.scheduler.runner.run_task", fake_run_task)
     scheduler = EmbeddedScheduler(
         session_factory=factory,
         compute_slots=1,
@@ -251,17 +226,21 @@ def test_list_active_reconcilable_claims_and_containerless_gap_reconciliation(
         stage_runner=FakeStageRunner(),
         poll_interval=0.5,
     )
-    try:
-        actions = scheduler.reconcile_on_startup()
-        assert both_launched.wait(timeout=3.0)
-    finally:
-        scheduler.stop(timeout=3.0)
+    actions = scheduler.reconcile_on_startup()
+    scheduler.stop(timeout=1.0)
 
     assert stopped_ids == [f"{a_comp.id}--solve-r1", f"{a_done.id}--solve-r1"]
     assert cleaned_ids == [f"{a_comp.id}--solve-r1", f"{a_done.id}--solve-r1"]
-    assert set(launched) == {(a_comp.id, "compute"), (a_io.id, "io")}
-    assert f"adopted:attempt-{a_comp.id}" in actions
-    assert f"adopted:attempt-{a_io.id}" in actions
+    assert actions == [
+        f"cleaned:{a_comp.id}--solve-r1",
+        f"cleaned:{a_done.id}--solve-r1",
+        f"failed_interrupted:{compute_task.id}",
+        f"failed_interrupted:{io_task.id}",
+    ]
+    with factory() as db:
+        assert tasks_domain.get_task(db, compute_task.id).status == "failed"
+        assert tasks_domain.get_task(db, io_task.id).status == "failed"
+        assert tasks_domain.get_task(db, finished_task.id).status == "completed"
 
 
 # ---------------------------------------------------------------------------
@@ -478,15 +457,9 @@ def test_stage_runner_prepare_workspace_hardlinks_and_falls_back_on_oserror(
     )
     sr = ContainerStageRunner(client, stage_root=stage_root, policy=_default_policy(), poll_interval=0.01)
 
-    # Pre-create stale target to verify safe replacement via os.link
-    pre_target = stage_root / "10--gen" / "in" / "objects" / f"{handle.id}"
-    pre_target.parent.mkdir(parents=True, exist_ok=True)
-    pre_target.write_bytes(b"stale")
-
     spec = StageExecutionSpec(
         attempt_id="10",
         stage_id="gen",
-        fencing_token="tok-10",
         input_files={
             f"objects/{handle.id}": content,
             "inline.txt": MemoryContent(b"hello"),
@@ -498,56 +471,19 @@ def test_stage_runner_prepare_workspace_hardlinks_and_falls_back_on_oserror(
     assert os.stat(target).st_ino == os.stat(src_path).st_ino
     assert (stage_root / "10--gen" / "in" / "inline.txt").read_bytes() == b"hello"
 
-    # Cross-device OSError fallback to chunk streaming
+    # Non-EXDEV OSError (e.g. FileExistsError) must raise rather than silently unlink/copy
+    with pytest.raises(FileExistsError):
+        sr._prepare_workspace("10--gen", spec)
+
+    # Cross-device OSError (EXDEV) fallback to chunk streaming
     def fail_link(_src: Any, _dst: Any) -> None:
-        raise OSError("EXDEV simulated")
+        raise OSError(errno.EXDEV, "EXDEV simulated")
 
     monkeypatch.setattr(os, "link", fail_link)
     sr._prepare_workspace("11--gen", spec)
     fallback_target = stage_root / "11--gen" / "in" / "objects" / f"{handle.id}"
     assert fallback_target.read_bytes() == b"step,p\n0,1.5\n"
     assert os.stat(fallback_target).st_ino != os.stat(src_path).st_ino
-
-
-def test_stage_runner_prepare_workspace_upgrades_0600_hardlink_permissions(
-    memory_db: tuple[Engine, sessionmaker[Session]],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _eng, factory = memory_db
-    monkeypatch.setattr(settings, "data_dir", tmp_path)
-
-    with factory() as db:
-        handle = put_object(db, b"step,p\n0,2.5\n", "text/csv", "dataset_file")
-        db.commit()
-        content = get_object_content(db, handle.id)
-        src_path = getattr(content, "path", None)
-        assert isinstance(src_path, Path) and src_path.is_file()
-
-    os.chmod(src_path, 0o600)
-    assert (src_path.stat().st_mode & 0o777) == 0o600
-
-    stage_root = tmp_path / "stages"
-    client = JobRunnerClient(
-        "http://job_runner:8090",
-        client=httpx.Client(
-            base_url="http://job_runner:8090",
-            transport=httpx.MockTransport(lambda _req: httpx.Response(200, json={"items": []})),
-        ),
-    )
-    sr = ContainerStageRunner(client, stage_root=stage_root, policy=_default_policy(), poll_interval=0.01)
-    spec = StageExecutionSpec(
-        attempt_id="12",
-        stage_id="gen",
-        fencing_token="tok-12",
-        input_files={f"objects/{handle.id}": content},
-    )
-    sr._prepare_workspace("12--gen", spec)
-
-    target = stage_root / "12--gen" / "in" / "objects" / f"{handle.id}"
-    assert target.read_bytes() == b"step,p\n0,2.5\n"
-    assert target.stat().st_ino == src_path.stat().st_ino
-    assert (target.stat().st_mode & 0o444) == 0o444
 
 
 def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
@@ -725,10 +661,15 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
                 policy=_default_policy(),
             )
 
-        def run_stage(self, spec: StageExecutionSpec, *, persist: Any, stop: Any = None, detach: Any = None):
+        def run_stage(self, spec: StageExecutionSpec, *, persist: Any, stop: Any = None):
             seen_specs.append(spec)
             self.stage_runner._prepare_workspace(f"{spec.attempt_id}--{spec.stage_id}", spec)
-            raise worker_app.LeaseRejectedError("stop after workspace staging")
+            raise worker_app.StageExecutionError(
+                stage="generate",
+                status="failed",
+                termination_reason="stopped_after_staging",
+                detail="stop after workspace staging",
+            )
 
     plane = worker_app.ComputeExecutionPlane(
         generator_registry=build_registry((HIGHS_MILP_PROVIDER,)),
@@ -742,7 +683,7 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
         assembly_id="asm-f",
         calculation_config_id="c-1",
     )
-    with pytest.raises(worker_app.StageExecutionError, match="fenced"):
+    with pytest.raises(worker_app.StageExecutionError, match="stopped_after_staging"):
         worker_app.generate_bundle(
             plane,
             snap,
@@ -835,7 +776,7 @@ def test_result_json_boundary_requires_valid_schema_and_version(
                     stage_execution_id=body["stage_execution_id"],
                     attempt_id=body["attempt_id"],
                     stage_id=body["stage_id"],
-                    fencing_token=body["fencing_token"],
+                    fencing_token=body.get("fencing_token", ""),
                     status="exited",
                     running=False,
                     exit_code=0,
@@ -851,7 +792,7 @@ def test_result_json_boundary_requires_valid_schema_and_version(
                     stage_execution_id=seid,
                     attempt_id=str(claim.attempt_id),
                     stage_id=seid.split("--", 1)[-1],
-                    fencing_token=str(claim.lease_token),
+                    fencing_token="",
                     status="exited",
                     running=False,
                     exit_code=0,
@@ -937,111 +878,8 @@ def test_result_json_boundary_requires_valid_schema_and_version(
 
 
 # ---------------------------------------------------------------------------
-# Item 6: Non-blocking control-plane detach on shutdown
+# Item 6: EmbeddedScheduler stop timeout
 # ---------------------------------------------------------------------------
-
-
-def test_control_plane_detach_preserves_live_container_and_active_attempt(
-    memory_db: tuple[Engine, sessionmaker[Session]],
-    tmp_path: Path,
-) -> None:
-    _eng, factory = memory_db
-    with factory() as db:
-        _user, _proj, task = _create_project_and_task(
-            db, username="detach_user", idempotency_key="detach-1"
-        )
-        db.commit()
-        claim = worker_app.acquire_attempt(db, task.id, "w-detach")
-        assert claim is not None
-
-    stage_root = tmp_path / "stages"
-    stop_calls: list[str] = []
-    cleanup_calls: list[str] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "GET" and request.url.path == "/v1/stages":
-            return httpx.Response(200, json={"items": [], "total": 0})
-        if request.method == "POST" and request.url.path == "/v1/stages/start":
-            body = json.loads(request.content.decode())
-            return httpx.Response(
-                200,
-                json=_stage_payload(
-                    stage_execution_id=body["stage_execution_id"],
-                    attempt_id=body["attempt_id"],
-                    stage_id=body["stage_id"],
-                    fencing_token=body["fencing_token"],
-                    status="running",
-                    running=True,
-                    exit_code=None,
-                    termination_reason=None,
-                ),
-            )
-        if request.method == "GET" and request.url.path.startswith("/v1/stages/"):
-            seid = request.url.path.split("/")[-1]
-            return httpx.Response(
-                200,
-                json=_stage_payload(
-                    stage_execution_id=seid,
-                    attempt_id=str(claim.attempt_id),
-                    stage_id="solve-r1",
-                    fencing_token=str(claim.lease_token),
-                    status="running",
-                    running=True,
-                    exit_code=None,
-                    termination_reason=None,
-                ),
-            )
-        if request.method == "POST" and request.url.path.endswith("/stop"):
-            stop_calls.append(request.url.path)
-            return httpx.Response(200, json={})
-        if request.method == "POST" and request.url.path.endswith("/cleanup"):
-            cleanup_calls.append(request.url.path)
-            return httpx.Response(200, json={})
-        raise AssertionError(f"Unexpected request: {request.method} {request.url}")
-
-    client = JobRunnerClient(
-        "http://job_runner:8090",
-        client=httpx.Client(base_url="http://job_runner:8090", transport=httpx.MockTransport(handler)),
-    )
-    sr = ContainerStageRunner(client, stage_root=stage_root, policy=_default_policy(), poll_interval=5.0)
-
-    detach_ev = threading.Event()
-    timer = threading.Timer(0.05, detach_ev.set)
-    timer.start()
-    try:
-        with pytest.raises(ControlPlaneDetached):
-            sr.run_stage(
-                StageExecutionSpec(
-                    attempt_id=str(claim.attempt_id),
-                    stage_id="solve-r1",
-                    fencing_token=str(claim.lease_token),
-                    timeout_seconds=30.0,
-                ),
-                persist=lambda _r: None,
-                detach=detach_ev,
-            )
-    finally:
-        timer.cancel()
-
-    assert stop_calls == []
-    assert cleanup_calls == []
-
-    # Also verify runner.run_task translates ControlPlaneDetached -> "detached" without touching Attempt
-    def fake_dispatch(ctx: Any) -> tuple[dict, dict | None]:
-        assert ctx.detach_event is detach_ev
-        raise ControlPlaneDetached("detaching")
-
-    original_dispatch = runner.dispatch
-    runner.dispatch = fake_dispatch  # type: ignore[assignment]
-    try:
-        outcome = runner.run_task(factory, claim, worker_id="w-detach", detach_event=detach_ev)
-    finally:
-        runner.dispatch = original_dispatch  # type: ignore[assignment]
-
-    assert outcome == "detached"
-    with factory() as db:
-        reconcilable = worker_app.list_active_reconcilable_claims(db)
-        assert [c.attempt_id for c in reconcilable] == [claim.attempt_id]
 
 
 def test_embedded_scheduler_stop_never_blocks_past_timeout(
@@ -1061,7 +899,6 @@ def test_embedded_scheduler_stop_never_blocks_past_timeout(
     unblock_task = threading.Event()
 
     def stuck_run_task(_factory: Any, _claim: Any, **kwargs: Any) -> str:
-        assert isinstance(kwargs.get("detach_event"), threading.Event)
         task_entered.set()
         unblock_task.wait(timeout=10.0)
         return "completed"
@@ -1080,7 +917,6 @@ def test_embedded_scheduler_stop_never_blocks_past_timeout(
         start = time.monotonic()
         scheduler.stop(timeout=0.25)
         elapsed = time.monotonic() - start
-        assert scheduler.shutdown_event.is_set()
         assert elapsed < 1.0, f"scheduler.stop blocked past timeout: {elapsed:.2f}s"
     finally:
         unblock_task.set()
@@ -1182,7 +1018,7 @@ def test_adapt_result_uses_current_claim_attempt_id_when_reusing_older_receipt(
                     stage_execution_id=body["stage_execution_id"],
                     attempt_id=body["attempt_id"],
                     stage_id=body["stage_id"],
-                    fencing_token=body["fencing_token"],
+                    fencing_token=body.get("fencing_token", ""),
                     status="exited",
                     running=False,
                     exit_code=0,
@@ -1198,7 +1034,7 @@ def test_adapt_result_uses_current_claim_attempt_id_when_reusing_older_receipt(
                     stage_execution_id=seid,
                     attempt_id=seid.split("--", 1)[0],
                     stage_id=seid.split("--", 1)[-1],
-                    fencing_token=str(new_claim.lease_token),
+                    fencing_token="",
                     status="exited",
                     running=False,
                     exit_code=0,
@@ -1282,91 +1118,8 @@ def test_adapt_result_uses_current_claim_attempt_id_when_reusing_older_receipt(
     )
     assert evaluated["result_entry"]["attempt_id"] == str(new_claim.attempt_id)
     assert captured_start["attempt_id"] == str(new_claim.attempt_id)
-    assert captured_start["fencing_token"] == str(new_claim.lease_token)
     assert captured_start["stage_execution_id"].startswith(f"{new_claim.attempt_id}--eval-r1-0-")
     assert staged_receipt_attempt == [str(old_claim.attempt_id)]
-
-
-def test_stage_runner_cleanup_completed_stages_cleans_exact_and_prefix(tmp_path: Path) -> None:
-    stage_root = tmp_path / "stages"
-    for name in (
-        "42--generate-r1",
-        "42--predict-r1-0",
-        "42--predict-r1-1",
-        "42--predict-r1-2",
-        "42--predict-r10",
-    ):
-        (stage_root / name / "out").mkdir(parents=True, exist_ok=True)
-
-    cleaned_requests: list[str] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "GET" and request.url.path == "/v1/stages":
-            assert request.url.params.get("attempt_id") == "42"
-            return httpx.Response(
-                200,
-                json={
-                    "items": [
-                        _stage_payload(
-                            stage_execution_id="42--predict-r1-0",
-                            attempt_id="42",
-                            stage_id="predict-r1-0",
-                            fencing_token="tok-42",
-                            status="exited",
-                            running=False,
-                            exit_code=0,
-                            termination_reason="normal",
-                        ),
-                        _stage_payload(
-                            stage_execution_id="42--predict-r1-2",
-                            attempt_id="42",
-                            stage_id="predict-r1-2",
-                            fencing_token="tok-42",
-                            status="running",
-                            running=True,
-                            exit_code=None,
-                            termination_reason=None,
-                        ),
-                        _stage_payload(
-                            stage_execution_id="42--predict-r10",
-                            attempt_id="42",
-                            stage_id="predict-r10",
-                            fencing_token="tok-42",
-                            status="exited",
-                            running=False,
-                            exit_code=0,
-                            termination_reason="normal",
-                        ),
-                    ],
-                    "total": 3,
-                },
-            )
-        if request.method == "POST" and request.url.path.endswith("/cleanup"):
-            seid = request.url.path.split("/")[-2]
-            cleaned_requests.append(seid)
-            return httpx.Response(
-                200,
-                json={
-                    "stage_execution_id": seid,
-                    "status": "cleaned",
-                    "container_removed": True,
-                    "workspace_removed": True,
-                },
-            )
-        raise AssertionError(f"Unexpected request: {request.method} {request.url}")
-
-    client = JobRunnerClient(
-        "http://job_runner:8090",
-        client=httpx.Client(base_url="http://job_runner:8090", transport=httpx.MockTransport(handler)),
-    )
-    sr = ContainerStageRunner(client, stage_root=stage_root, policy=_default_policy(), poll_interval=0.01)
-
-    assert sr.cleanup_completed_stages(attempt_id="42", stage_id="generate-r1") == ["42--generate-r1"]
-    assert sr.cleanup_completed_stages(attempt_id="42", stage_id_prefix="predict-r1") == [
-        "42--predict-r1-0",
-        "42--predict-r1-1",
-    ]
-    assert cleaned_requests == ["42--generate-r1", "42--predict-r1-0", "42--predict-r1-1"]
 
 
 def test_runner_checkpoint_hits_cleanup_residual_stages_and_fresh_run_skips(
@@ -1515,14 +1268,7 @@ def test_runner_checkpoint_hits_cleanup_residual_stages_and_fresh_run_skips(
         )
         db.commit()
 
-    cleanup_calls: list[dict[str, Any]] = []
-
-    class RecordingStageRunner:
-        def cleanup_completed_stages(self, **kwargs: Any) -> list[str]:
-            cleanup_calls.append(kwargs)
-            return []
-
-    plane = SimpleNamespace(stage_runner=RecordingStageRunner())
+    plane = SimpleNamespace(stage_runner=SimpleNamespace())
     cfg_obj = CalculationConfig(
         mode="planning",
         predictions=(),
@@ -1543,9 +1289,6 @@ def test_runner_checkpoint_hits_cleanup_residual_stages_and_fresh_run_skips(
         lambda *_a, **_k: (SimpleNamespace(), {}, empty_set, SimpleNamespace(), cfg_obj, {}),
     )
     assert runner.run_task(factory, claim, worker_id="w-clean", compute=plane) == "completed"
-    assert cleanup_calls == [
-        {"attempt_id": str(claim.attempt_id), "stage_id": "algorithm-r1", "stage_id_prefix": None}
-    ]
 
     # Failed/timed-out algorithm checkpoint with solution_ref=None and outputs={} must not KeyError.
     with factory() as db:
@@ -1575,117 +1318,3 @@ def test_runner_checkpoint_hits_cleanup_residual_stages_and_fresh_run_skips(
         )
         db.commit()
     assert runner.run_task(factory, fail_claim, worker_id="w-clean-fail", compute=plane) == "failed"
-
-    # _predict_round / _solve_round checkpoint hit vs fresh miss
-    cleanup_calls.clear()
-    ctx = SimpleNamespace(
-        claim=SimpleNamespace(attempt_id=99, lease_token="tok-99"),
-        session_factory=factory,
-        task=SimpleNamespace(project_id=1),
-        prediction_artifacts={},
-        stop_reason=None,
-        detach_event=None,
-        checkpoint=lambda *_a, **_k: None,
-        progress=lambda *_a, **_k: None,
-        update_stage_resources=lambda *_a, **_k: None,
-    )
-    monkeypatch.setattr(
-        worker_app, "run_worker_transaction", lambda _sf, fn, *args, **_k: fn(*args)
-    )
-    monkeypatch.setattr(worker_app, "load_prediction_checkpoint", lambda _c, _n: ((), (), {}))
-    runner._predict_round(ctx, plane, snap)
-    assert cleanup_calls == [
-        {"attempt_id": "99", "stage_id": None, "stage_id_prefix": "predict-r1"},
-    ]
-
-    cleanup_calls.clear()
-    fake_receipt = SimpleNamespace(
-        receipt_id="rcpt-99",
-        status="succeeded",
-        resource_usage={},
-    )
-    saved_round = SimpleNamespace(
-        bundle=SimpleNamespace(),
-        generated_id="gen-99",
-        bundle_id="b-99",
-        files={"bundle_files": {}, "solution": {}},
-        receipt=fake_receipt,
-        outputs={},
-    )
-    fake_restored = {
-        "compute_result": SimpleNamespace(execution_status="completed", math_status="solved"),
-        "solution_ref": {"object_id": 1},
-    }
-    monkeypatch.setattr(worker_app, "restore_round", lambda _c, _n: saved_round)
-    monkeypatch.setattr(worker_app, "load_restoration_checkpoint", lambda _c, _n: fake_restored)
-    monkeypatch.setattr(worker_app, "business_outcome_for", lambda _r: "normal_completion")
-    solve_cfg = CalculationConfig(
-        mode="planning",
-        predictions=(),
-        generator="ies.generator.highs_milp@1.0.0",
-        solver="ies.solver.highs@1.7.2",
-        algorithm=None,
-        evaluators=(),
-        precision="medium",
-        time_limit_seconds=30,
-        options={"generator": {}, "solver": {}},
-        seed=None,
-        outputs=("solution",),
-    )
-    attempt_ctx = AttemptContext("99", "b-init", "a-1", "c-1")
-    runner._solve_round(
-        ctx,
-        plane,
-        snap,
-        SimpleNamespace(),
-        {},
-        empty_set,
-        SimpleNamespace(),
-        solve_cfg,
-        SimpleNamespace(),
-        attempt_ctx,
-        number=1,
-    )
-    assert cleanup_calls == [
-        {"attempt_id": "99", "stage_id": "generate-r1", "stage_id_prefix": None},
-        {"attempt_id": "99", "stage_id": "solve-r1", "stage_id_prefix": None},
-    ]
-
-    # Fresh miss path must NOT invoke checkpoint cleanup
-    cleanup_calls.clear()
-    miss_round = SimpleNamespace(
-        bundle=SimpleNamespace(),
-        generated_id="gen-99",
-        bundle_id="b-99",
-        files={"bundle_files": {}, "solution": {}},
-        receipt=None,
-        outputs={},
-    )
-    restore_calls = 0
-
-    def _restore_miss_then_bundle(_c: Any, _n: int) -> Any:
-        nonlocal restore_calls
-        restore_calls += 1
-        return None if restore_calls == 1 else miss_round
-
-    monkeypatch.setattr(worker_app, "restore_round", _restore_miss_then_bundle)
-    monkeypatch.setattr(worker_app, "generate_bundle", lambda *_a, **_k: (1, {}))
-    monkeypatch.setattr(
-        worker_app, "execute_saved_bundle", lambda **_k: (fake_receipt, {}, {})
-    )
-    monkeypatch.setattr(worker_app, "load_restoration_checkpoint", lambda _c, _n: None)
-    monkeypatch.setattr(worker_app, "restore_core_solution", lambda *_a, **_k: fake_restored)
-    runner._solve_round(
-        ctx,
-        plane,
-        snap,
-        SimpleNamespace(),
-        {},
-        empty_set,
-        SimpleNamespace(),
-        solve_cfg,
-        SimpleNamespace(),
-        attempt_ctx,
-        number=1,
-    )
-    assert cleanup_calls == []

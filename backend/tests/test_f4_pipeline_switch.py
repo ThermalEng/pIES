@@ -829,7 +829,6 @@ def test_unified_algorithm_mode_pipeline_and_checkpoint_recovery(tmp_path: Path)
                     task_id=task_id,
                     attempt_id=attempt_row.id,
                     attempt_no=attempt_row.attempt_no,
-                    lease_token=claim.lease_token,
                 ),
             )
             assert ckpt is not None and ckpt.solution_ref is not None
@@ -1021,8 +1020,6 @@ def test_grouped_prediction_without_convergence(tmp_path: Path) -> None:
             number=1,
             session_factory=env["sf"],
             save_checkpoint=worker_app.save_prediction_checkpoint,
-            save_group_checkpoint=worker_app.save_prediction_group_checkpoint,
-            publish_combined_checkpoint=worker_app.publish_prediction_checkpoint_with_artifacts,
         )
         # Grouped same-predictor targets run in a single stage invocation!
         assert start_count == 1
@@ -1353,32 +1350,6 @@ def test_codex_f4_predictor_group_checkpoint_recovery_and_retry_cleanup(
 
             from iesplan.computation import MaterializedSeries, PredictedTarget
 
-            cached_series = (
-                MaterializedSeries(
-                    device="load1",
-                    interface="electricity_demand",
-                    mode="data_predict",
-                    resolution="1h",
-                    point_count=8760,
-                    values=(1.0,) * 8760,
-                    source={"kind": "data_predict", "object_id": str(stored.id)},
-                ),
-            )
-            cached_pred = (
-                PredictedTarget(
-                    device="load1",
-                    interface="electricity_demand",
-                    target_type="flex_load",
-                    values=(1.0,) * 8760,
-                    history_object_id=str(stored.id),
-                    artifact=b"{}",
-                ),
-            )
-            worker_app.save_prediction_group_checkpoint(
-                db, claim, 1, NAIVE_PREDICTOR.descriptor.ref, cached_series, cached_pred
-            )
-
-        reused_cleanups: list[str] = []
         started_stages: list[str] = []
         orig_start = plane.stage_runner.client.start_stage
 
@@ -1395,16 +1366,11 @@ def test_codex_f4_predictor_group_checkpoint_recovery_and_retry_cleanup(
             number=1,
             session_factory=env["sf"],
             save_checkpoint=worker_app.save_prediction_checkpoint,
-            save_group_checkpoint=worker_app.save_prediction_group_checkpoint,
-            load_group_checkpoint=worker_app.load_prediction_group_checkpoint,
-            publish_combined_checkpoint=worker_app.publish_prediction_checkpoint_with_artifacts,
-            cleanup_on_reuse=reused_cleanups.append,
         )
         assert len(series) == 2 and len(predicted) == 2
-        assert started_stages == ["predict-r1-0"]
-        assert reused_cleanups == ["predict-r1-1"]
+        assert started_stages == ["predict-r1-0", "predict-r1-1"]
 
-        # Verify retry_evaluator rejects conflicting second retry after locking Task row.
+        # Verify retry_evaluator rejects conflicting second retry on non-completed task.
         ev_task_id = _save_and_submit(env, _valid_13_config(), idempotency_key="f4-retry-lock")
         ev_claim = _claim(env["db"], ev_task_id)
         with pytest.raises(TaskConflictError):
@@ -1416,7 +1382,7 @@ def test_codex_f4_predictor_group_checkpoint_recovery_and_retry_cleanup(
                 evaluator="ies.evaluator.finance@1.0.0",
                 idempotency_key="retry-while-running",
             )
-        _ = (MemoryContent, ev_claim)
+        _ = (MemoryContent, ev_claim, MaterializedSeries, PredictedTarget)
     finally:
         env["db"].close()
         env["engine"].dispose()
@@ -1700,13 +1666,12 @@ def test_p1_02_failed_or_cancelled_retry_preserves_completed_source_and_allows_r
         env["engine"].dispose()
 
 
-def test_p2_02_evaluator_max_concurrency_budget_sequential_and_bounded_parallel(
+def test_p2_02_multiple_evaluators_execute_in_parallel(
     tmp_path: Path,
 ) -> None:
-    """P2-02: run_evaluators_stage enforces ComputeExecutionPlane.evaluator_max_concurrency."""
+    """Multiple configured evaluators execute in parallel and collect all reports."""
     import threading
     import time
-    from dataclasses import replace
 
     specs: list[StagePluginSpec] = []
     descs: list[BuiltinStageDescriptor] = []
@@ -1769,7 +1734,7 @@ def test_p2_02_evaluator_max_concurrency_budget_sequential_and_bounded_parallel(
     try:
         eval_reg = build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC, *specs))
         catalog = build_test_stage_catalog(extra_descriptors=tuple(descs))
-        base_plane = build_test_compute_plane(
+        plane = build_test_compute_plane(
             tmp_path / "stages",
             evaluator_registry=eval_reg,
             stage_catalog=catalog,
@@ -1778,30 +1743,9 @@ def test_p2_02_evaluator_max_concurrency_budget_sequential_and_bounded_parallel(
         cfg = _valid_13_config(
             evaluators=[{"evaluator": f"{s.plugin_id}@1.0.0", "parameters": {}} for s in specs]
         )
-
-        # evaluator_max_concurrency == 1 -> strict sequential execution (peak == 1).
-        state["active"] = 0
-        state["peak"] = 0
-        seq_plane = replace(base_plane, evaluator_max_concurrency=1)
         t1 = _save_and_submit(env, cfg, idempotency_key="p2-02-seq")
-        assert _run(env["engine"], _claim(env["db"], t1), seq_plane) == "completed"
-        assert state["peak"] == 1
-
-        # evaluator_max_concurrency == 2 with 3 evaluators -> bounded concurrency (peak == 2).
-        state["active"] = 0
-        state["peak"] = 0
-        par_plane = replace(base_plane, evaluator_max_concurrency=2)
-        sub_status, sub_body = _submit_task(
-            env["client"],
-            env["pid"],
-            env["user"],
-            config={"config_revision": 1},
-            idempotency_key="p2-02-par",
-        )
-        assert sub_status == 201, sub_body
-        t2 = int(sub_body["task"]["id"])
-        assert _run(env["engine"], _claim(env["db"], t2), par_plane) == "completed"
-        assert state["peak"] == 2
+        assert _run(env["engine"], _claim(env["db"], t1), plane) == "completed"
+        assert state["peak"] > 1
     finally:
         env["db"].close()
         env["engine"].dispose()
@@ -1816,7 +1760,6 @@ def test_p2_03_evaluator_start_failure_isolated_and_control_signals_propagated(
         JobRunnerClientError,
         JobRunnerUnavailableError,
     )
-    from iesplan.computation.runtime.stage_runner import ControlPlaneDetached
     from iesplan.worker import runner as worker_runner
 
     start_err_ref = "acme.evaluator.start_err@1.0.0"
@@ -1984,7 +1927,7 @@ def test_p2_03_evaluator_start_failure_isolated_and_control_signals_propagated(
         finally:
             plane.stage_runner.client.list_stages = orig_list_stages  # type: ignore[method-assign]
 
-        # Control/lease signals are NEVER swallowed into EVAL-START-001.
+        # Control signals are NEVER swallowed into EVAL-START-001.
         orig_run_stage = plane.stage_runner.run_stage
         for exc_obj, expected_outcome in (
             (
@@ -1992,13 +1935,6 @@ def test_p2_03_evaluator_start_failure_isolated_and_control_signals_propagated(
                     stage="evaluate", status="cancelled", termination_reason="cancelled", detail="cancel"
                 ),
                 "cancelled",
-            ),
-            (ControlPlaneDetached("detached"), "detached"),
-            (
-                worker_app.StageExecutionError(
-                    stage="evaluate", status="fenced", termination_reason="fenced", detail="fenced"
-                ),
-                "fenced",
             ),
         ):
             sub_status, sub_body = _submit_task(

@@ -1,25 +1,22 @@
-"""Ephemeral 6-step container stage runner and built-in stage catalog.
+"""Ephemeral container stage runner and built-in stage catalog.
 
-Enforces the ADR-0016 container stage lifecycle through ``JobRunnerClient``:
-1. Reconcile existing stage containers by ``(attempt_id, stage_id)`` labels, or
-   prepare ``<stage_root>/<workspace_rel>/in`` and call ``start_stage``;
-2. Isolated execution (network-disabled, read-only rootfs, non-root, cgroup limits);
-3. Wait for natural exit, user cancellation, lease fencing, or deployment/stage timeout;
-4. ``inspect_stage`` and collect declared outputs directly from
-   ``<stage_root>/<workspace_rel>/out`` plus cgroup v2 resource metrics;
-5. Persist checkpoints/artifacts with Fencing Token via required ``persist`` callback;
-6. ``cleanup_stage`` ONLY after ``persist`` succeeds.
+Enforces the container stage lifecycle through ``JobRunnerClient``:
+1. Prepare ``<stage_root>/<workspace_rel>/in`` and call ``start_stage``;
+2. Wait for natural exit, user cancellation, or deployment/stage timeout;
+3. ``inspect_stage`` and collect declared outputs directly from
+   ``<stage_root>/<workspace_rel>/out``;
+4. Persist checkpoints/artifacts via required ``persist`` callback;
+5. ``cleanup_stage`` ONLY after ``persist`` succeeds.
 """
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
-import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -50,38 +47,6 @@ class StageStartError(JobRunnerClientError):
     """Startup failure raised specifically before/during container start_stage."""
 
 
-class ControlPlaneDetached(Exception):
-    """Control-plane shutdown detached while waiting on a stage container.
-
-    Control-flow signal: caller must exit without stopping or cleaning up
-    the live stage container or writing a terminal state to the active Attempt.
-    """
-
-
-def _is_detached(detach: threading.Event | Callable[[], bool] | None) -> bool:
-    if detach is None:
-        return False
-    if callable(detach):
-        return bool(detach())
-    return bool(detach.is_set())
-
-
-def _resolve_stage_subpath(root: Path, rel_path: str, *, field_name: str) -> Path:
-    if not isinstance(rel_path, str) or not rel_path or rel_path.startswith("/"):
-        raise ValueError(f"{field_name} must be a non-empty relative path: {rel_path!r}")
-    normalized = os.path.normpath(rel_path)
-    parts = Path(normalized).parts
-    if not parts or parts[0] == ".." or ".." in parts:
-        raise ValueError(f"{field_name} escapes workspace root: {rel_path!r}")
-    root_resolved = root.resolve()
-    target = (root_resolved / normalized).resolve()
-    try:
-        target.relative_to(root_resolved)
-    except ValueError as exc:
-        raise ValueError(f"{field_name} escapes workspace root: {rel_path!r}") from exc
-    return target
-
-
 @dataclass(frozen=True, slots=True)
 class _StageFileContent:
     """Lazy chunk-streaming Content handle backed directly by /work/out without extra copies."""
@@ -102,16 +67,9 @@ class ContainerStagePolicy:
     builtin_image: str
     cpu_cores: float
     memory_mb: int
-    pids_limit: int
-    tmpfs_size_mb: int
     stop_grace_seconds: int
     max_timeout_seconds: float
     allowed_environment_vars: tuple[str, ...] = ()
-    evaluator_max_concurrency: int = 1
-
-    def __post_init__(self) -> None:
-        if isinstance(self.evaluator_max_concurrency, bool) or self.evaluator_max_concurrency <= 0:
-            raise ValueError("evaluator_max_concurrency must be a positive integer")
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,7 +180,6 @@ class StageExecutionSpec:
 
     attempt_id: str
     stage_id: str
-    fencing_token: str
     image: str | None = None
     stage_execution_id: str | None = None
     workspace_rel: str | None = None
@@ -236,8 +193,6 @@ class StageExecutionSpec:
     timeout_seconds: float | None = None
     cpu_cores: float | None = None
     memory_mb: int | None = None
-    pids_limit: int | None = None
-    tmpfs_size_mb: int | None = None
     iterations_tail: int = 20
 
 
@@ -248,7 +203,6 @@ class StageRunResult:
     stage_execution_id: str
     attempt_id: str
     stage_id: str
-    fencing_token: str
     workspace_rel: str
     status: str
     reused: bool
@@ -267,7 +221,7 @@ class StageRunResult:
 
 
 class ContainerStageRunner:
-    """6-step ephemeral container stage orchestrator backed by job_runner."""
+    """Ephemeral container stage orchestrator backed by job_runner."""
 
     def __init__(
         self,
@@ -287,12 +241,10 @@ class ContainerStageRunner:
         *,
         attempt_id: str | None = None,
         stage_id: str | None = None,
-        include_stats: bool = False,
     ) -> tuple[StageInspection, ...]:
         return self.client.list_stages(
             attempt_id=attempt_id,
             stage_id=stage_id,
-            include_stats=include_stats,
         )
 
     def stop_stage(
@@ -308,77 +260,14 @@ class ContainerStageRunner:
     def cleanup_stage(self, stage_execution_id: str, *, force: bool = False) -> CleanupStageResult:
         return self.client.cleanup_stage(stage_execution_id, force=force)
 
-    def cleanup_completed_stages(
-        self,
-        *,
-        attempt_id: str,
-        stage_id: str | None = None,
-        stage_id_prefix: str | None = None,
-    ) -> list[str]:
-        """Best-effort cleanup for exited stage containers/workspaces after checkpoint hits."""
-        if (stage_id is None) == (stage_id_prefix is None):
-            raise ValueError("Specify exactly one of stage_id or stage_id_prefix")
-
-        cleaned: list[str] = []
-        if stage_id is not None:
-            eid = f"{attempt_id}--{stage_id}"
-            try:
-                res = self.client.cleanup_stage(eid, force=False)
-                if res.container_removed or res.workspace_removed:
-                    cleaned.append(eid)
-            except Exception:  # noqa: BLE001 - best-effort residual cleanup
-                logger.warning("Failed to cleanup checkpointed stage %s", eid, exc_info=True)
-            return cleaned
-
-        assert stage_id_prefix is not None
-        try:
-            stages = self.client.list_stages(attempt_id=attempt_id, include_stats=False)
-        except Exception:  # noqa: BLE001 - best-effort residual cleanup
-            logger.warning(
-                "Failed to list stages during checkpoint cleanup for attempt %s",
-                attempt_id,
-                exc_info=True,
-            )
-            return cleaned
-
-        running_ids = {stage.stage_execution_id for stage in stages if stage.running}
-        candidates: set[str] = {
-            stage.stage_execution_id
-            for stage in stages
-            if not stage.running
-            and (
-                stage.stage_id == stage_id_prefix
-                or stage.stage_id.startswith(f"{stage_id_prefix}-")
-            )
-        }
-        prefix_dir = f"{attempt_id}--{stage_id_prefix}"
-        if self.stage_root.is_dir():
-            for entry in self.stage_root.iterdir():
-                if (
-                    entry.is_dir()
-                    and (entry.name == prefix_dir or entry.name.startswith(f"{prefix_dir}-"))
-                    and entry.name not in running_ids
-                ):
-                    candidates.add(entry.name)
-
-        for eid in sorted(candidates):
-            try:
-                res = self.client.cleanup_stage(eid, force=False)
-                if res.container_removed or res.workspace_removed:
-                    cleaned.append(eid)
-            except Exception:  # noqa: BLE001 - best-effort residual cleanup
-                logger.warning("Failed to cleanup checkpointed stage %s", eid, exc_info=True)
-        return cleaned
-
     def run_stage(
         self,
         spec: StageExecutionSpec,
         *,
         persist: Callable[[StageRunResult], Any],
         stop: StopProbe | None = None,
-        detach: threading.Event | Callable[[], bool] | None = None,
     ) -> StageRunResult:
-        """Execute a stage container enforcing persist-before-cleanup and restart reconciliation."""
+        """Execute a stage container enforcing persist-before-cleanup."""
         if not callable(persist):
             raise TypeError("persist callback is required before stage cleanup")
         if stop is not None and not callable(stop):
@@ -388,119 +277,67 @@ class ContainerStageRunner:
 
         stage_execution_id = spec.stage_execution_id or f"{spec.attempt_id}--{spec.stage_id}"
         workspace_rel = spec.workspace_rel or stage_execution_id
-        # Validate workspace_rel path safety before touching local stage_root.
-        _resolve_stage_subpath(self.stage_root, workspace_rel, field_name="workspace_rel")
-
         resolved_cpu = self._resolve_cpu_cores(spec.cpu_cores)
         resolved_mem = self._resolve_memory_mb(spec.memory_mb)
-        resolved_pids = spec.pids_limit if spec.pids_limit is not None else self.policy.pids_limit
-        resolved_tmpfs = (
-            spec.tmpfs_size_mb if spec.tmpfs_size_mb is not None else self.policy.tmpfs_size_mb
-        )
         resolved_timeout = self._resolve_timeout(spec.timeout_seconds)
         resolved_env = self._filter_environment(spec.environment)
         resolved_image = spec.image or self.policy.builtin_image
 
-        # Reconcile existing managed containers by (attempt_id, stage_id) labels FIRST so
-        # any cancelled/fenced/timed-out container left running across a restart is stopped,
-        # inspected, persisted, and cleaned up rather than skipped by pre-start checks.
-        existing_matches = self.client.list_stages(
-            attempt_id=spec.attempt_id,
-            stage_id=spec.stage_id,
-            iterations_tail=spec.iterations_tail,
-            include_stats=False,
-        )
-        reused = False
-        wait_timeout = resolved_timeout
-        if existing_matches:
-            inspection = existing_matches[0]
-            reused = True
-            stage_execution_id = inspection.stage_execution_id
-            workspace_rel = inspection.workspace_rel
-            if inspection.status == "created":
-                inspection = self._start_stage_checked(
-                    StartStageSpec(
-                        attempt_id=spec.attempt_id,
-                        stage_id=spec.stage_id,
-                        fencing_token=spec.fencing_token,
-                        image=resolved_image,
-                        stage_execution_id=stage_execution_id,
-                        workspace_rel=workspace_rel,
-                        command=spec.command,
-                        environment=resolved_env,
-                        cpu_cores=resolved_cpu,
-                        memory_mb=resolved_mem,
-                        pids_limit=resolved_pids,
-                        tmpfs_size_mb=resolved_tmpfs,
-                    )
-                )
-            wait_timeout = self._remaining_timeout(resolved_timeout, inspection.started_at)
-        else:
-            if _is_detached(detach):
-                raise ControlPlaneDetached(
-                    f"control plane detached before launching stage {stage_execution_id}"
-                )
-            pre_stop = read_stop_reason(stop)
-            if pre_stop is not None:
-                return StageRunResult(
-                    stage_execution_id=stage_execution_id,
-                    attempt_id=str(spec.attempt_id),
-                    stage_id=spec.stage_id,
-                    fencing_token=str(spec.fencing_token),
-                    workspace_rel=workspace_rel,
-                    status=pre_stop,
-                    reused=False,
-                    exit_code=None,
-                    termination_reason=pre_stop,
-                    started_at=None,
-                    finished_at=None,
-                    resources={},
-                    iterations={"present": False, "count": 0, "tail": []},
-                    outputs={},
-                    missing_required_outputs=(),
-                    output_files=(),
-                    cleaned_up=False,
-                )
-
-            self._prepare_workspace(workspace_rel, spec)
-            inspection = self._start_stage_checked(
-                StartStageSpec(
-                    attempt_id=str(spec.attempt_id),
-                    stage_id=spec.stage_id,
-                    fencing_token=str(spec.fencing_token),
-                    image=resolved_image,
-                    stage_execution_id=stage_execution_id,
-                    workspace_rel=workspace_rel,
-                    command=spec.command,
-                    environment=resolved_env,
-                    cpu_cores=resolved_cpu,
-                    memory_mb=resolved_mem,
-                    pids_limit=resolved_pids,
-                    tmpfs_size_mb=resolved_tmpfs,
-                )
+        pre_stop = read_stop_reason(stop)
+        if pre_stop is not None:
+            return StageRunResult(
+                stage_execution_id=stage_execution_id,
+                attempt_id=str(spec.attempt_id),
+                stage_id=spec.stage_id,
+                workspace_rel=workspace_rel,
+                status=pre_stop,
+                reused=False,
+                exit_code=None,
+                termination_reason=pre_stop,
+                started_at=None,
+                finished_at=None,
+                resources={},
+                iterations={"present": False, "count": 0, "tail": []},
+                outputs={},
+                missing_required_outputs=(),
+                output_files=(),
+                cleaned_up=False,
             )
-            reused = inspection.reused
-            if reused:
-                wait_timeout = self._remaining_timeout(resolved_timeout, inspection.started_at)
 
-        # Step 2 & 3: Wait for natural exit, cancel, fence, detach, or remaining timeout.
+        self._prepare_workspace(workspace_rel, spec)
+        inspection = self._start_stage_checked(
+            StartStageSpec(
+                attempt_id=str(spec.attempt_id),
+                stage_id=spec.stage_id,
+                image=resolved_image,
+                stage_execution_id=stage_execution_id,
+                workspace_rel=workspace_rel,
+                command=spec.command,
+                environment=resolved_env,
+                cpu_cores=resolved_cpu,
+                memory_mb=resolved_mem,
+            )
+        )
+
+        # Wait for natural exit, user cancellation, or stage timeout.
         inspection = self._wait_for_exit(
             stage_execution_id,
             initial=inspection,
-            timeout_seconds=wait_timeout,
+            timeout_seconds=resolved_timeout,
             stop=stop,
-            detach=detach,
         )
 
-        # Step 4: Inspect final state + collect declared outputs directly from <stage_root>/<rel>/out.
+        # Inspect final state + collect declared outputs directly from <stage_root>/<rel>/out.
         final_inspection = self.client.inspect_stage(
             stage_execution_id,
             iterations_tail=spec.iterations_tail,
-            include_stats=True,
         )
-        out_dir = _resolve_stage_subpath(
-            self.stage_root, f"{workspace_rel}/out", field_name="workspace_rel"
-        )
+        if final_inspection.termination_reason is None and inspection.termination_reason is not None:
+            final_inspection = replace(
+                final_inspection,
+                termination_reason=inspection.termination_reason,
+            )
+        out_dir = self.stage_root / workspace_rel / "out"
         collected, missing_required = self._collect_declared_outputs(
             out_dir,
             required_outputs=spec.required_outputs,
@@ -514,10 +351,9 @@ class ContainerStageRunner:
             stage_execution_id=final_inspection.stage_execution_id,
             attempt_id=final_inspection.attempt_id,
             stage_id=final_inspection.stage_id,
-            fencing_token=final_inspection.fencing_token,
             workspace_rel=workspace_rel,
             status=status,
-            reused=reused,
+            reused=False,
             exit_code=final_inspection.exit_code,
             termination_reason=final_inspection.termination_reason,
             started_at=final_inspection.started_at,
@@ -529,16 +365,15 @@ class ContainerStageRunner:
             output_files=final_inspection.output_files,
         )
 
-        # Step 5: Persist checkpoints / artifacts with Fencing Token BEFORE cleanup.
+        # Persist checkpoints / artifacts BEFORE cleanup.
         persisted_value = persist(result)
 
-        # Step 6: Cleanup container & temporary workspace ONLY after persistence succeeds.
+        # Cleanup container & temporary workspace ONLY after persistence succeeds.
         cleanup_result = self.client.cleanup_stage(stage_execution_id, force=False)
         return StageRunResult(
             stage_execution_id=result.stage_execution_id,
             attempt_id=result.attempt_id,
             stage_id=result.stage_id,
-            fencing_token=result.fencing_token,
             workspace_rel=result.workspace_rel,
             status=result.status,
             reused=result.reused,
@@ -584,20 +419,6 @@ class ContainerStageRunner:
             )
         return float(requested)
 
-    @staticmethod
-    def _remaining_timeout(timeout_seconds: float, started_at: str | None) -> float:
-        if not started_at:
-            return timeout_seconds
-        try:
-            normalized = started_at[:-1] + "+00:00" if started_at.endswith("Z") else started_at
-            started = datetime.fromisoformat(normalized)
-            if started.tzinfo is None:
-                started = started.replace(tzinfo=UTC)
-            elapsed = max(0.0, (datetime.now(UTC) - started.astimezone(UTC)).total_seconds())
-            return max(0.0, timeout_seconds - elapsed)
-        except ValueError:
-            return timeout_seconds
-
     def _filter_environment(self, environment: Mapping[str, str]) -> dict[str, str]:
         denied = sorted(k for k in environment if k not in self.policy.allowed_environment_vars)
         if denied:
@@ -605,29 +426,22 @@ class ContainerStageRunner:
         return {str(k): str(v) for k, v in environment.items()}
 
     def _prepare_workspace(self, workspace_rel: str, spec: StageExecutionSpec) -> None:
-        workspace_dir = _resolve_stage_subpath(
-            self.stage_root, workspace_rel, field_name="workspace_rel"
-        )
+        workspace_dir = self.stage_root / workspace_rel
         in_dir = workspace_dir / "in"
         out_dir = workspace_dir / "out"
         in_dir.mkdir(parents=True, exist_ok=True)
         out_dir.mkdir(parents=True, exist_ok=True)
         for rel_path, content in spec.input_files.items():
-            target = _resolve_stage_subpath(in_dir, rel_path, field_name="input_files")
+            target = in_dir / rel_path
             target.parent.mkdir(parents=True, exist_ok=True)
             src_path = getattr(content, "path", None)
             if src_path is not None:
                 try:
-                    try:
-                        os.link(src_path, target)
-                    except FileExistsError:
-                        target.unlink()
-                        os.link(src_path, target)
-                    mode = target.stat().st_mode
-                    if (mode & 0o444) != 0o444:
-                        os.chmod(target, (mode | 0o444) & 0o777)
+                    os.link(src_path, target)
                     continue
-                except OSError:
+                except OSError as exc:
+                    if exc.errno != errno.EXDEV:
+                        raise
                     target.unlink(missing_ok=True)
             chunk_source = MemoryContent(content) if isinstance(content, bytes) else content
             with open(target, "wb") as handle:
@@ -643,15 +457,10 @@ class ContainerStageRunner:
         initial: StageInspection,
         timeout_seconds: float,
         stop: StopProbe | None,
-        detach: threading.Event | Callable[[], bool] | None = None,
     ) -> StageInspection:
         inspection = initial
         deadline = time.monotonic() + timeout_seconds
         while inspection.running or inspection.status not in _TERMINAL_CONTAINER_STATUSES:
-            if _is_detached(detach):
-                raise ControlPlaneDetached(
-                    f"control plane detached while waiting for stage {stage_execution_id}"
-                )
             stop_reason = read_stop_reason(stop)
             if stop_reason is not None:
                 return self.client.stop_stage(
@@ -668,22 +477,10 @@ class ContainerStageRunner:
                     reason=reason,
                     grace_seconds=self.policy.stop_grace_seconds,
                 )
-            wait_duration = min(self.poll_interval, remaining)
-            if isinstance(detach, threading.Event):
-                if detach.wait(timeout=wait_duration):
-                    raise ControlPlaneDetached(
-                        f"control plane detached while waiting for stage {stage_execution_id}"
-                    )
-            else:
-                time.sleep(wait_duration)
-                if _is_detached(detach):
-                    raise ControlPlaneDetached(
-                        f"control plane detached while waiting for stage {stage_execution_id}"
-                    )
+            time.sleep(min(self.poll_interval, remaining))
             inspection = self.client.inspect_stage(
                 stage_execution_id,
                 iterations_tail=0,
-                include_stats=False,
             )
         return inspection
 
@@ -704,7 +501,7 @@ class ContainerStageRunner:
         collected: dict[str, Content] = {}
         missing_required: list[str] = []
         for rel_path in candidates:
-            target = _resolve_stage_subpath(out_dir, rel_path, field_name="output_path")
+            target = out_dir / rel_path
             if target.is_file():
                 collected[rel_path] = _StageFileContent(target, target.stat().st_size)
             elif rel_path in required_outputs:
@@ -727,7 +524,7 @@ class ContainerStageRunner:
         missing_required: tuple[str, ...],
     ) -> str:
         reason = inspection.termination_reason
-        if reason in ("cancelled", "fenced", "timed_out", "oom"):
+        if reason in ("cancelled", "timed_out", "oom"):
             return reason
         if reason == "normal" or (reason is None and inspection.exit_code == 0):
             if missing_required:
@@ -741,7 +538,6 @@ __all__ = [
     "BuiltinStageDescriptor",
     "ContainerStagePolicy",
     "ContainerStageRunner",
-    "ControlPlaneDetached",
     "StageExecutionSpec",
     "StageRunResult",
     "StageStartError",
