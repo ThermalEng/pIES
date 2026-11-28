@@ -1433,22 +1433,15 @@ def run_algorithm_stage(
                 hourly_meta=hourly_meta,
                 planning_variables=planning_vars,
             )
-            files_map = saved_files if isinstance(saved_files, Mapping) else {}
+            solution_ref = saved_files.get("solution.json")
+            hourly_ref = saved_files.get("hourly/series.json")
             evaluated = EvaluatedStageOutput(
                 result=cr,
-                hourly_ref=(
-                    dict(files_map["hourly/series.json"])
-                    if "hourly/series.json" in files_map
-                    else None
-                ),
+                hourly_ref=dict(hourly_ref) if hourly_ref is not None else None,
                 hourly_meta=hourly_meta,
                 planning_variables=tuple(planning_vars),
                 resources=dict(stage_result.resources or {}),
-                solution_ref=(
-                    dict(files_map["solution.json"])
-                    if "solution.json" in files_map
-                    else None
-                ),
+                solution_ref=dict(solution_ref) if solution_ref is not None else None,
             )
             return evaluated
 
