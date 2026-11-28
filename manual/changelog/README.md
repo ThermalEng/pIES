@@ -7,7 +7,7 @@
 | 口径 | 当前状态 |
 | --- | --- |
 | 正式产品版本（`backend/pyproject.toml`） | `1.2.0` |
-| 最新正式发布版本 | `1.2.0`（2026-11-28 完成 `E1–E5b` 开放模型与算法插件生态、`pIES-Market`、无状态投稿网关与精选参考件交付） |
+| 最新正式发布版本 | `1.2.0`（2026-11-28 完成 `E1–E5b` 开放生态交付；2026-11-29 完成 `ADR-0018` 适度防御与架构收口 `C1–C8`） |
 | 通用建模与计算升级 | 声明式设备/系统方程、分月电价、自然月需量、嵌入式税务、单向并联评价流水线、开放插件与模型生态、参考件均已交付 |
 | 下一开发目标 | `1.3.0`（规划—运行闭环与场景分析） |
 | 小范围测试版本 | `1.2.0` |
@@ -16,6 +16,21 @@
 > 产品元数据（`backend/pyproject.toml`、`job_runner`、`sdk/pyproject.toml`、内置计算阶段镜像 `pies-builtin-stages:1.2.0` 与帮助中心清单）已于 2026-11-28 统一升级至 **`1.2.0`**。从 `1.1.5`/`1.1.6` 升级前须先收口在途任务，再运行数据库迁移将可编辑计算配置升级为 13 字段并建立开放生态目录表，历史冻结快照与证据严格只读保留。
 
 ## `1.2.0` — 2026-11-28 — 开放模型与算法插件生态（`E1–E5b`）与 `pIES Market`
+
+### 2026-11-29 — 工程科研定位与适度防御架构收口（`ADR-0018` / `C1–C8`）
+
+- **什么时候完成**：2026-11-29 完成依据 `ADR-0018` 与[架构宪法](../developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md)（`1.24.1`）规划的阶段二全仓收口（`C1–C8`），在 Docker CI、Ruff 与前后端回归验证后合入主线（产品版本保持 **`1.2.0`**）。
+- **更新了什么**：
+  - **单活动版本制品与模板生命周期（`C1`）**：移除插件/设备模型与模型模板发布中的 `expected_version` CAS、`stale_image_ref`/多接口重试清理状态、`409 ECO-UNINSTALL-IN-USE` 两步阻塞、重复本地 `expected_sha256`/同版本字节比对、`claim_template_publish` 三次幂等查重及冗余草稿 Blob 写入，保留单一活动版本与 `delete_plugin_image` best-effort 清理。
+  - **边界单点校验收敛（`C2`、`C6`）**：将 `market/pies_market/device_validate.py` 收缩为 Schema 结构与必填字段检查；`pies-sdk` 改用 `PyYAML` 并移除镜像式财务子表逐格复验及本地冗余文件系统拦截；`ResultAdapter` 保留极简 `spawn` 子进程还原并去除 `RLIMIT_AS` 探针与多级临时物化；移除 `finance/forward.py` 仿射区间与跨边界重复校验、`ies-highs-solver` 未加速路径纯 Python LP 复验（保留 `on_demand_mutex` 松弛内部核查），并清理提交期 CSV 全量回读、读库重验及 `api/wrapper_keys.py`、`computation/registry.py` 等零调用死代码。
+  - **单控制面调度与 `TaskAttempt` 收敛（`C3`）**：移除 `ControlPlaneDetached` 热重启接管、`task_leases`/`unlock_task_case`、双后端队列、`compute_slots` 锁表及多层回退状态机，收敛为单进程调度器 + `TaskAttempt` 唯一所有权，保留正常计算与多评价器并行、评价器单点重试及 `only_if_latest_owner_task_id` 索引保护。
+  - **`job_runner` 与本地存储简化（`C4`）**：移除流 socket 强杀、宿主机 cgroup/挂载自省与过度容器参数（`--read-only`/`cap_drop`/`pids_limit`/`tmpfs`），保留 `--network=none`、CPU/内存限额、`/work/in:ro` 与超时/取消强停；存储收敛为标准本地目录 + `os.link` + `EXDEV` 单一复制兜底与 `ObjectRef` 孤儿清理，移除 `reconcile`、`ref_count` 缓存修复与废弃 `[solver]` 白名单。
+  - **投稿网关与远端市场瘦身（`C5`）**：移除 `market_gateway/` 内存滑动窗口限流、请求体限制中间件、全包 `'@'`/邮箱正则扫描与 3 阶段 GitHub 分支树对账，保留 Token 保护、HMAC 发布者邮箱绑定、简单 OTP 冷却、ZipSlip 路径/总量上限及远端市场 `index.json` 单次 `sha256` 校验。
+  - **单主前后端、静态帮助中心与无启动触发器不可变约束（`C7`）**：移除单主项目 `expected_revision` 乐观锁/409 横幅/`WorkspaceCoord` 并发队列、`sessionActivity` 心跳、未启用 OIDC/PKCE、`auth_events` 与日常审计；帮助中心直接通过 React JSX 安全渲染构建期静态 `manual/` Markdown（禁用 `dangerouslySetInnerHTML`，不做多余消毒流水线）；取消 8 领域启动期 PostgreSQL 不可变触发器与 `pg_advisory_xact_lock`，改由 append-only Repository 接口与数据库唯一/外键约束保障。
+  - **CI 精简与旧测试清扫（`C8`）**：移除 `pg_concurrency` CI 任务与探测脚本、将 `cold_start` 3 轮矩阵收敛为单轮验证、`select_tests.py --self-test` 仅在选择器变更时运行，并清扫过时防御性测试及选择器失效路径、同步双语更新日志。
+- **解决了什么问题**：
+  - 消除面向大型互联网/高并发系统的过度防御状态、重复校验与死代码，在不削弱正常计算并行、容器断网隔离、外部输入边界、基础会话权限与结果追溯的前提下，大幅降低控制面、SDK、市场与 CI 的维护与运行开销。
+- **版本进展到哪里**：`1.2.0` 架构收口（`ADR-0018` `C1–C8`）全部完成并验证通过；下一里程碑仍按 [Roadmap](roadmap.md) 推进 **`1.3.0`**（规划—运行闭环与场景分析）。
 
 ### 2026-11-28 — 开放模型与算法插件生态、静态公共市场与工程参考件（`E1–E5b`）全量交付
 

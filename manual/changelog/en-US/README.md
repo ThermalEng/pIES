@@ -7,7 +7,7 @@ This page records only implemented and accepted changes in reverse chronological
 | Scope | Current Status |
 |---|---|
 | Official product version (`backend/pyproject.toml`) | `1.2.0` |
-| Latest released version | `1.2.0` (2026-11-28 delivered `E1–E5b` Open Models & Algorithms Ecosystem, `pIES-Market`, stateless submission gateway & reference artifacts) |
+| Latest released version | `1.2.0` (2026-11-28 delivered `E1–E5b` open ecosystem; 2026-11-29 completed `ADR-0018` proportionate-defense cleanup `C1–C8`) |
 | General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, and reference artifacts delivered |
 | Next development target | `1.3.0` (Planning–Operation Closed Loop and Scenario Analysis) |
 | Limited pilot release version | `1.2.0` |
@@ -17,7 +17,22 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `1.2.0` — 2026-11-28 — Open Model & Algorithm Plugin Ecosystem (`E1–E5b`) and `pIES Market`
 
-### 2026-11-28 — Open Ecosystem, Static Public Market & Reference Artifacts (`E1–E5b`) Delivery
+### 2026-11-29 — Scientific-Engineering Scope & Proportionate-Defense Cleanup (`ADR-0018` / `C1–C8`)
+
+- **When completed**: 2026-11-29, completing Stage 2 whole-repository cleanup (`C1–C8`) under `ADR-0018` and the [Architecture Constitution](../../developer-guide/en-US/ARCHITECTURE_CONSTITUTION.md) (`1.24.1`), merged after Docker CI, Ruff, and regression verification (product version remains **`1.2.0`**).
+- **What changed**:
+  - **Single-active-version plugin & template lifecycle (`C1`)**: Removed `expected_version` CAS, `stale_image_ref`/multi-endpoint retry cleanup state, two-step `409 ECO-UNINSTALL-IN-USE` blocks, duplicate local `expected_sha256`/on-disk byte comparisons, `claim_template_publish` triple-idempotency lookups, and redundant draft blobs, retaining the single-active-version policy and best-effort `delete_plugin_image` cleanup.
+  - **Boundary-only validation across market, SDK, finance, and solver (`C2`, `C6`)**: Slimmed `market/pies_market/device_validate.py` to Schema structure and required-field checks; switched `pies-sdk` to `PyYAML` and removed mirrored financial table checks and redundant local FS guards; kept `ResultAdapter`'s minimal `spawn` restoration subprocess without `RLIMIT_AS` probes or multi-stage temporary materialization; removed `finance/forward.py` affine-interval and cross-boundary re-checks plus unmodified-path LP re-verification in `ies-highs-solver` (preserving internal `on_demand_mutex` checks), and swept submit-time CSV re-reads, read-back re-validation, and dead modules (`api/wrapper_keys.py`, `computation/registry.py`, etc.).
+  - **Single-control-plane scheduler & `TaskAttempt` convergence (`C3`)**: Removed `ControlPlaneDetached` hot-restart takeover, `task_leases`/`unlock_task_case`, dual Redis/memory queues, `compute_slots` lock tables, and multi-tier fallback loops, converging on a single-process scheduler and unique `TaskAttempt` ownership while keeping parallel compute/evaluators, single-evaluator retry, and `only_if_latest_owner_task_id` index protection.
+  - **Simplified `job_runner` & local storage (`C4`)**: Removed stream-socket interruption hacks, host cgroup/mount probing, and redundant container hardening flags (`--read-only`/`cap_drop`/`pids_limit`/`tmpfs`) while keeping `--network=none`, CPU/memory limits, `/work/in:ro`, and timeout/cancel termination; converged storage on standard local FS + `os.link` + `EXDEV` copy fallback and `ObjectRef` orphan cleanup, removing `reconcile`, `ref_count` repair, and the deprecated `[solver]` allowlist.
+  - **Slimmed `market_gateway` & remote market proxy (`C5`)**: Removed in-memory sliding-window `rate_limit.py`, body-limit middleware, package-wide `'@'`/email regex sweeps, and 3-phase GitHub branch/tree reconciliation, retaining Token protection, HMAC publisher email binding, simple OTP cooldown, ZipSlip path/size limits, and single-pass `index.json` `sha256` checks on remote downloads.
+  - **Single-owner UI, static Help Center & append-only immutability without PG triggers (`C7`)**: Removed single-owner `expected_revision` optimistic locks/409 banners/`WorkspaceCoord` concurrency stacks, `sessionActivity` DOM heartbeats, unused OIDC/PKCE, `auth_events`, and drag/routine audit noise; Help Center renders build-time static `manual/` Markdown directly via React JSX (disabling `dangerouslySetInnerHTML`, without an untrusted-input sanitization pipeline); retired the 8-domain startup PostgreSQL immutability triggers and `pg_advisory_xact_lock`, enforcing append-only invariants via repository interfaces alongside DB uniqueness and foreign-key constraints.
+  - **CI simplification & obsolete test sweep (`C8`)**: Removed the `pg_concurrency` CI job and probe, reduced `cold_start` from 3 matrix rounds to 1 round, gated `select_tests.py --self-test` on selector changes, and removed obsolete defensive tests and stale selector paths alongside bilingual changelog updates.
+- **What problem it solved**:
+  - Eliminated over-defensive internet-scale state machines, duplicate cross-module validations, and dead code, sharply reducing control-plane, SDK, market, and CI maintenance overhead without weakening compute parallelism, `--network=none` container isolation, external boundary checks, basic auth/permissions, or frozen evidence traceability.
+- **Where the release stands**: `1.2.0` proportionate-defense cleanup (`ADR-0018` `C1–C8`) is complete and verified; next per [Roadmap](roadmap.md) remains **`1.3.0`** (Planning–Operation Closed Loop and Scenario Analysis).
+
+### 2026-11-28 — Open Model & Algorithm Plugin Ecosystem (`E1–E5b`) and `pIES Market`
 
 - **When completed**: 2026-11-28, completing all six `P1` slices (`E1`–`E5b`) merged after Docker CI and independent Herdr Codex reviews, releasing official product version **`1.2.0`** atop `1.1.6` (`P0 F1–F4/G0`).
 - **What changed**:
