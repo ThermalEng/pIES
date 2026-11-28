@@ -4,7 +4,7 @@
 端点与自助注册开关); 不导入 ORM(Session/Base)、领域 persistence、私有
 helper、私有测试 helper, 也不把同类依赖藏进 conftest(本目录 conftest 仅做
 环境变量与公开注册表初始化)。ORM 深入断言保留在 test_*_api 等集成测试中,
-不在本文件重复。包装键断言以 iesplan/api/wrapper_keys.py 登记为 oracle。
+不在本文件重复。
 
 运行(独立进程, 自带 Postgres; 不与整套 SQLite 测试同进程混跑):
   docker run -d --rm --name pies-contract-pg -p 5433:5432 \\

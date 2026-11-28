@@ -12,9 +12,9 @@
 
 from __future__ import annotations
 
-from iesplan.metrics.financial import IRRStatus
 from iesplan.metrics.validity import (
     FinancialValidity,
+    IRRStatus,
     OptimalityValidity,
     PhysicalValidity,
     ReliabilityStatus,

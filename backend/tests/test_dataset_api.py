@@ -535,7 +535,7 @@ def test_api_upload_valid_version(client: TestClient, session: Session, data_dir
     versions = session.query(DatasetVersion).all()
     assert len(versions) == 1
     files = session.query(DatasetFile).filter_by(dataset_version_id=versions[0].id).all()
-    assert len(files) == 2
+    assert len(files) == 1
     assert {f.object_id for f in files} == {f["object_id"] for f in detail.json()["files"]}
 
 
@@ -682,7 +682,7 @@ def test_api_list_and_detail(client: TestClient, session: Session) -> None:
     versions = resp.json()["versions"]
     assert len(versions) == 1
     assert versions[0]["quality_report"]["row_count"] == 8760
-    assert {f["file_kind"] for f in versions[0]["files"]} == {"data", "metadata"}
+    assert {f["file_kind"] for f in versions[0]["files"]} == {"data"}
 
 
 def test_api_version_metadata_no_data_content(client: TestClient, session: Session) -> None:

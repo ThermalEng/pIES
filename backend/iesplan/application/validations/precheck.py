@@ -58,8 +58,8 @@ from iesplan.core.diagnostics import (
 )
 from iesplan.core.errors import AppError, NotFoundError
 from iesplan.devices import DeviceModelDocument as DeviceTypeSpec
+from iesplan.devices import PropertySpec
 from iesplan.devices import get_device as get_device_type
-from iesplan.devices.contracts2 import PropertySpec
 from iesplan.identity.contracts import UserRecord
 from iesplan.project.contracts import ProjectRecord
 from iesplan.storage import add_ref, find_refs_by_owner, get_object, put_object
@@ -217,11 +217,12 @@ def validate_project(
         warning 不降级阻断。
     """
     project = project_domain.require_project(db, project_id)
+    content = _current_draft_content(db, project_id)
     diags: list[Diagnostic] = []
-    _check_model(db, project_id, diags, user_id=user_id)
+    _check_model(db, project_id, diags, user_id=user_id, content=content)
     _check_config(db, project_id, diags)
     if include_data:
-        _check_data(db, project, diags)
+        _check_data(db, project, diags, content=content)
     _check_readiness(project, diags)
     # 统一标记: 阻断错误保持阻断(与严重度一致), 警告不降级也不升级。
     # Diagnostic 为深度不可变类型, 上下文/阻断标记经 replace 生成新对象。
@@ -569,9 +570,11 @@ def _check_model(
     diags: list[Diagnostic],
     *,
     user_id: int | None = None,
+    content: dict | None = None,
 ) -> None:
     """模型完整性: 拓扑/设备参数 + 电网连接/负荷/载体供给(草稿内容 2.0 名键事实)。"""
-    content = _current_draft_content(db, project_id)
+    if content is None:
+        content = _current_draft_content(db, project_id)
     project = project_domain.require_project(db, project_id)
     devices, conns = _model_section(content)
     effective_user_id = user_id if user_id is not None else project.owner_id
@@ -672,14 +675,24 @@ def _check_config(db: Session, project_id: int, diags: list[Diagnostic]) -> None
 # ---------------------------------------------------------------------------
 
 
-def _check_data(db: Session, project: ProjectRecord, diags: list[Diagnostic]) -> None:
+def _check_data(
+    db: Session,
+    project: ProjectRecord,
+    diags: list[Diagnostic],
+    *,
+    content: dict | None = None,
+) -> None:
     """数据集: 当前草稿至少绑定一个版本; 绑定版本有效且属于本项目; UTC 偏移一致。
 
     绑定来源以当前草稿内容文档的 dataset_bindings 为权威(U03 dataset.bind),
     不推断"项目名下数据集的最新版本"——那可能与项目实际计算输入不一致。
     质量报告缺失/结构损坏一律按阻断处理(fail-closed), 不产生 500。
     """
-    bindings = _load_dataset_bindings(db, project.id)
+    if content is None:
+        bindings = _load_dataset_bindings(db, project.id)
+    else:
+        raw_bindings = content.get("dataset_bindings")
+        bindings = [b for b in raw_bindings if isinstance(b, dict)] if isinstance(raw_bindings, list) else []
     if not bindings:
         diags.append(
             make_diag(
@@ -841,18 +854,6 @@ def _check_readiness(project: ProjectRecord, diags: list[Diagnostic]) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _bad_assumptions(**params: Any) -> AppError:
-    """假设内容校验失败的应用错误(HTTP 400, 属客户端输入问题而非服务故障)。"""
-    err = AppError(
-        "",
-        code="VALID-FIN-003",
-        message_key="ies.diag.valid.bad_assumptions",
-        params=params,
-    )
-    err.http_status = 400
-    return err
-
-
 def _mark_baseline_confirmed(
     db: Session,
     project_id: int,
@@ -951,14 +952,8 @@ def get_latest_validation_report(db: Session, project_id: int) -> dict | None:
     refs = find_refs_by_owner(db, "report", project_id, ref_entity_type="project")
     if not refs:
         return None
-    try:
-        raw = get_object(db, int(refs[0]["object_id"]))
-    except Exception:
-        return None
-    try:
-        parsed = json.loads(raw)
-    except ValueError:
-        return None
+    raw = get_object(db, int(refs[0]["object_id"]))
+    parsed = json.loads(raw)
     return parsed if isinstance(parsed, dict) else None
 
 

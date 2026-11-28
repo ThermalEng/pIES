@@ -844,7 +844,7 @@ def test_tasks_finance_confirmation_exemption_is_exact(tmp_path: Path) -> None:
     for bad in (
         "from iesplan.finance import EvaluationInput, project_npv\n",
         "from iesplan.finance import evaluate_project_investment\n",
-        "from iesplan.finance.hourly import FinancialResult\n",
+        "from iesplan.finance.evaluation import evaluate_project_investment\n",
         "from iesplan.finance import *\n",
         "import iesplan.finance\n",
     ):

@@ -14,7 +14,6 @@ identity, storage} 域公开门面``；不导入 ORM、不导入其他域内部�
 
 from __future__ import annotations
 
-import json
 import math
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -30,7 +29,6 @@ from iesplan.application.projects import ensure_access
 from iesplan.core.diagnostics import (
     DATA_COL_UNIT_UNKNOWN,
     PARAM_RNG_OUT,
-    PARAM_UNIT_MISMATCH,
     RES_NUM_INVALID,
     SEVERITY_ERROR,
     Diagnostic,
@@ -79,7 +77,6 @@ from iesplan.storage import (
 
 #: 数据对象媒体类型
 DATA_MEDIA_TYPE: str = "text/csv; charset=utf-8"
-METADATA_MEDIA_TYPE: str = "application/json"
 
 # ---------------------------------------------------------------------------
 # 对象存储(薄封装, 委托 storage 公开门面)
@@ -234,11 +231,11 @@ def _build_fields_info(
             if unit and not unit_matches(unit, spec.unit):
                 diags.append(
                     make_diag(
-                        PARAM_UNIT_MISMATCH,
+                        DATA_COL_UNIT_UNKNOWN,
                         severity=SEVERITY_ERROR,
                         blocking=True,
-                        params={"field": col, "expected": spec.unit, "actual": unit},
-                        location=_field_location(col),
+                        params={"column": col, "unit": unit, "expected": spec.unit},
+                        location={"object_type": "time_series", "field": col},
                     )
                 )
             unit = unit or spec.unit
@@ -356,24 +353,6 @@ def _commit_version(
         license=license,
         created_reason=created_reason,
     )
-    metadata_json = json.dumps(
-        {
-            "dataset_id": dataset.id,
-            "dataset_version_id": version.id,
-            "version_no": version.version_no,
-            "resolution": axis.resolution,
-            "timeline": TIMELINE_MAP[axis.resolution],
-            "fixed_utc_offset_minutes": axis.utc_offset_minutes,
-            "row_count": n_rows,
-            "fields": fields_info,
-            "units": units,
-            "generated_at": datetime.now(UTC).isoformat(),
-        },
-        ensure_ascii=False,
-        indent=2,
-    ).encode("utf-8")
-    obj_meta = put_object(db, metadata_json, METADATA_MEDIA_TYPE, source_category=source_category)
-
     file_data = dataset_domain.add_file(
         db,
         dataset_version_id=version.id,
@@ -383,22 +362,9 @@ def _commit_version(
         row_count=n_rows,
         size_bytes=len(canonical_csv),
     )
-    file_meta = dataset_domain.add_file(
-        db,
-        dataset_version_id=version.id,
-        object_id=obj_meta.id,
-        file_kind="metadata",
-        format="json",
-        row_count=0,
-        size_bytes=len(metadata_json),
-    )
     add_object_ref(
         db, {"id": obj_data.id}, "dataset_file", "dataset_files", file_data.id,
         purpose="数据集版本数据本体",
-    )
-    add_object_ref(
-        db, {"id": obj_meta.id}, "dataset_file", "dataset_files", file_meta.id,
-        purpose="数据集版本元数据",
     )
     db.flush()
     return version
@@ -743,19 +709,6 @@ def _upload_dataset_version(
         frame, resolution, utc_offset_minutes
     )
     diags = [*parse_diags, *validation_diags]
-    for name, declaration in fields.items():
-        if name not in STANDARD_FIELDS or not isinstance(declaration, dict):
-            continue
-        declared_unit = declaration.get("unit")
-        expected_unit = STANDARD_FIELDS[name].unit
-        if isinstance(declared_unit, str) and not unit_matches(declared_unit, expected_unit):
-            diags.append(make_diag(
-                DATA_COL_UNIT_UNKNOWN,
-                severity=SEVERITY_ERROR,
-                blocking=True,
-                params={"column": name, "unit": declared_unit, "expected": expected_unit},
-                location={"object_type": "time_series", "field": name},
-            ))
     if any(d.blocking for d in diags):
         raise DataValidationError(diags)
     return _commit_version(
@@ -847,10 +800,7 @@ def get_dataset_version(
         )
     files: list[dict] = []
     for f in dataset_domain.list_files(db, version.id):
-        try:
-            obj = object_info(db, f.object_id)
-        except NotFoundError:
-            obj = None
+        obj = object_info(db, f.object_id)
         files.append(
             {
                 "id": f.id,
@@ -859,7 +809,7 @@ def get_dataset_version(
                 "format": f.format,
                 "row_count": f.row_count,
                 "size_bytes": f.size_bytes,
-                "media_type": obj["media_type"] if obj else None,
+                "media_type": obj["media_type"],
             }
         )
     data_file = next((f for f in files if f["file_kind"] == "data"), None)
@@ -1059,9 +1009,6 @@ def _create_builtin_sample(
     rows = _generate_sample_rows(axis, region, rng)
     df = pd.DataFrame(rows)
     _axis, normalized, diags = validate_dataset(df, resolution, axis.utc_offset_minutes)
-    if any(d.blocking for d in diags):
-        # 防御: 生成器本身不应产生阻断性诊断
-        raise DataValidationError(diags)
     dataset = _get_or_create_sample_dataset(db, project_id, region, resolution, dataset_id=dataset_id)
     provenance = {
         "source_category": "builtin_sample",
@@ -1109,7 +1056,6 @@ def create_builtin_sample(
 
 __all__ = [
     "DATA_MEDIA_TYPE",
-    "METADATA_MEDIA_TYPE",
     "DataValidationError",
     "add_object_ref",
     "create_builtin_sample",

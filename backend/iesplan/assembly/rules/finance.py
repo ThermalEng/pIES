@@ -21,7 +21,7 @@ from iesplan.assembly.diags import (
 )
 from iesplan.assembly.diags import make_asm_diag as make_diag
 from iesplan.core.diagnostics import Diagnostic
-from iesplan.core.units import dims_of
+from iesplan.core.units import UnitError, dims_of
 from iesplan.core.yamlmini import YamlParseError
 from iesplan.finance import (
     CostComponent,
@@ -479,8 +479,8 @@ def _check_driver_target(
         target_unit = ispec.unit
     try:
         driver_dims = driver_dimensions(target_unit, aggregation)
-    except Exception as exc:
-        _fail(
+    except UnitError as exc:
+        _cost_fail(
             diags, field, "driver_unit_unrecognized",
             {"instance": inst_id, "unit": target_unit, "detail": str(exc)},
             object_id=str(inst_id),
@@ -493,7 +493,7 @@ def _check_driver_target(
         try:
             rate_dims = dims_of(cost_unit)
             product = add_dimensions(driver_dims, rate_dims)
-        except Exception as exc:
+        except UnitError as exc:
             _cost_fail(
                 diags, field, "cost_unit_unrecognized",
                 {"instance": inst_id, "unit": cost_unit, "detail": str(exc)},

@@ -281,26 +281,16 @@ def _artifact() -> SimpleNamespace:
     }))
 
 
-def test_submit_coverage_checks_real_object_bytes(db, tmp_path) -> None:  # noqa: ANN001, ANN201
-    from iesplan.config import settings  # noqa: E402
-
-    settings.data_dir = tmp_path
-    raw = _price_bytes(_hourly_rows(["0.4", "0.45"], 8760))
-    oid = put_object(db, raw, "text/csv", "user_upload").oid
-    effective = _effective_with_price(oid, 8760)
+def test_submit_coverage_checks_declared_metadata(db, tmp_path) -> None:  # noqa: ANN001, ANN201
+    effective = _effective_with_price("frozen-price-1", 8760)
     _check_submit_coverage(
         db=db, artifact=_artifact(),
         evaluation={"operation_years": 1}, effective=effective,
     )
 
 
-def test_submit_coverage_blocks_short_object_017(db, tmp_path) -> None:  # noqa: ANN001, ANN201
-    from iesplan.config import settings  # noqa: E402
-
-    settings.data_dir = tmp_path
-    raw = _price_bytes(_hourly_rows(["0.4"], 100))
-    oid = put_object(db, raw, "text/csv", "user_upload").oid
-    effective = _effective_with_price(oid, 100)
+def test_submit_coverage_blocks_short_declared_017(db, tmp_path) -> None:  # noqa: ANN001, ANN201
+    effective = _effective_with_price("frozen-price-2", 100)
     with pytest.raises(InvalidRequestError) as exc_info:
         _check_submit_coverage(
             db=db, artifact=_artifact(),
@@ -308,19 +298,6 @@ def test_submit_coverage_blocks_short_object_017(db, tmp_path) -> None:  # noqa:
         )
     assert exc_info.value.code == "TASK-REQ-017"
     assert exc_info.value.params["expected_point_count"] == 8760
-
-
-def test_submit_coverage_blocks_missing_object_017(db, tmp_path) -> None:  # noqa: ANN001, ANN201
-    from iesplan.config import settings  # noqa: E402
-
-    settings.data_dir = tmp_path
-    effective = _effective_with_price("0" * 64, 8760)
-    with pytest.raises(InvalidRequestError) as exc_info:
-        _check_submit_coverage(
-            db=db, artifact=_artifact(),
-            evaluation={"operation_years": 1}, effective=effective,
-        )
-    assert exc_info.value.code == "TASK-REQ-017"
 
 
 # ---------------------------------------------------------------------------
@@ -579,19 +556,22 @@ def test_monthly_submit_and_worker_use_frozen_calendar_and_shared_refs(db, tmp_p
 @pytest.mark.parametrize("problem, reason", [
     ("short", "expected_point_count"),
     ("resolution", "project_resolution"),
-    ("unit", "source_unit"),
-    ("missing_oid", "reason"),
 ])
-def test_monthly_submit_rejects_bad_sources_with_017(db, tmp_path, problem: str, reason: str) -> None:
+def test_monthly_submit_rejects_bad_sources_with_017(db, problem: str, reason: str) -> None:
     if problem == "short":
-        oid = _daily_ref(db, tmp_path, "0.1", count=23)
-    elif problem == "resolution":
-        oid = _daily_ref(db, tmp_path, "0.1", count=48, resolution="30min")
-    elif problem == "unit":
-        oid = _daily_ref(db, tmp_path, "0.1", unit="USD/kWh")
+        payload = _monthly_effective({month: "frozen" for month in range(1, 13)})
+        # Override month 1 declared point count to short
+        m1 = payload.energy_prices["pv_export"].months["1"]
+        from dataclasses import replace
+
+        object.__setattr__(
+            payload.energy_prices["pv_export"].months["1"],
+            "series_meta",
+            replace(m1.series_meta, point_count=23),
+        )
+        effective = payload
     else:
-        oid = "0" * 64
-    effective = _monthly_effective({month: oid for month in range(1, 13)})
+        effective = _monthly_effective({month: "frozen" for month in range(1, 13)}, resolution="30min")
     with pytest.raises(InvalidRequestError) as exc_info:
         _check_submit_coverage(
             db=db, artifact=_artifact(), evaluation={"operation_years": 1}, effective=effective

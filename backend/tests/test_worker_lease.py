@@ -136,12 +136,22 @@ class TestAcquire:
         assert second is None
 
     def test_checkpoint_persists_bundle_ref(self, db, env):
-        from test_solver_runtime import _attempt, _bundle
+        from legacy_solve_testkit import make_minimal_highs_bundle
 
+        from iesplan.computation import AttemptContext
         from iesplan.storage import find_refs_by_owner
 
+        bundle = make_minimal_highs_bundle(
+            b"NAME tiny\nROWS\n N OBJ\nCOLUMNS\n x OBJ 1\nRHS\nBOUNDS\nENDATA\n"
+        )
+        attempt = AttemptContext(
+            attempt_id="attempt-ckpt",
+            bundle_id="bundle-ckpt",
+            assembly_id="asm-ckpt",
+            calculation_config_id="cfg-ckpt",
+        )
         claim = _claim(db, env)
-        identity, _files = worker_app.save_bundle_checkpoint(db, claim, 1, _bundle(), _attempt())
+        identity, _files = worker_app.save_bundle_checkpoint(db, claim, 1, bundle, attempt)
         assert find_refs_by_owner(
             db, "task_checkpoint", claim.attempt_id, "task_attempts",
         )[0]["object_id"] == identity
