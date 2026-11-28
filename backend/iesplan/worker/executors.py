@@ -27,6 +27,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from iesplan.application import worker as worker_app
+from iesplan.computation import thaw_json_value
 
 
 class TaskCancelled(Exception):
@@ -80,8 +81,10 @@ class RunContext:
     def update_stage_resources(self, resources: Mapping[str, Any] | None) -> None:
         """Record latest observed stage-container resource metadata."""
         if resources:
-            self.stage_resources.clear()
-            self.stage_resources.update(dict(resources))
+            thawed = thaw_json_value(resources)
+            if isinstance(thawed, Mapping):
+                self.stage_resources.clear()
+                self.stage_resources.update(thawed)
 
     def progress(self, percent: float, stage: str, detail: dict | None = None) -> None:
         """阶段化进度报告（PG 持久进度 + Redis 秒级进度，见 contracts §快照与异步契约）。"""
