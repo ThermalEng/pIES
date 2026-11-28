@@ -112,42 +112,10 @@ def test_storage_content_outlives_session_and_failed_write_publishes_nothing(tmp
     assert isinstance(failure.value.__cause__, OSError)
     assert str(failure.value.__cause__) == "actual write source failure"
     assert set((tmp_path / "objects").iterdir()) == before
-    assert not list((tmp_path / "objects/tmp").iterdir())
     # Exercise the real read error, not an integrity/size precheck.
     (tmp_path / "objects" / handle.oid).unlink()
     with pytest.raises(ObjectCorruptError):
         list(stored.iter_chunks())
-    engine.dispose()
-
-
-def test_storage_reconcile_uses_metadata_without_reading_content(tmp_path, monkeypatch):
-    from iesplan.bootstrap import collect_immutable_tables
-    from iesplan.storage import reconcile
-    from iesplan.storage.adapters.filesystem import FileSystemBlobStore
-
-    collect_immutable_tables()
-    monkeypatch.setattr(settings, "data_dir", tmp_path)
-    engine = sa.create_engine("sqlite://")
-    Base.metadata.create_all(engine)
-    with Session(engine) as db:
-        handle = put_content(db, GeneratedContent(lambda: iter((b"kept",))), "text/plain", "test")
-        db.commit()
-        # A sparse large orphan exercises metadata size without allocating its contents.
-        orphan = tmp_path / "objects" / ("a" * 64)
-        with orphan.open("wb") as target:
-            target.truncate(3 * 1024 ** 3)
-
-        def unreadable(*_args):
-            raise AssertionError("reconcile must not read object contents")
-
-        monkeypatch.setattr(FileSystemBlobStore, "get_content", unreadable)
-        report = reconcile(db, dry_run=True)
-        assert report["orphan_reported"] == [{"oid": orphan.name, "size_bytes": 3 * 1024 ** 3}]
-        assert report["corrupt_reported"] == []
-        assert reconcile(db, dry_run=False)["orphan_registered"] == [f"objects/{orphan.name}"]
-        (tmp_path / "objects" / handle.oid).unlink()
-        assert reconcile(db)["corrupt_reported"] == [
-            {"object_id": handle.id, "oid": handle.oid, "reason": "missing_file"}]
     engine.dispose()
 
 

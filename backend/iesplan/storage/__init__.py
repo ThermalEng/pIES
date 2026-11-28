@@ -38,7 +38,6 @@ from iesplan.storage.service import (
     object_info,
     put_content,
     put_object,
-    reconcile,
     remove_ref,
     safe_cleanup,
     storage_stats,
@@ -66,7 +65,6 @@ __all__ = [
     "put_object",
     "put_content",
     "remove_ref",
-    "reconcile",
     "safe_cleanup",
     "storage_stats",
 ]

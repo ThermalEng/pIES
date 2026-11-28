@@ -160,3 +160,83 @@ def test_job_runner_client_delete_plugin_image_contracts_and_errors() -> None:
     mode["case"] = "unavail"
     with pytest.raises(JobRunnerUnavailableError, match="unavailable"):
         client.delete_plugin_image("acme.algo", "1.0.0")
+
+
+def test_job_runner_client_start_inspect_stop() -> None:
+    from iesplan.computation.runtime.job_runner_client import StartStageSpec
+
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(
+            {
+                "method": request.method,
+                "path": request.url.path,
+                "body": json.loads(request.content.decode("utf-8")) if request.content else None,
+            }
+        )
+        base_resp = {
+            "stage_execution_id": "10--solver",
+            "attempt_id": "10",
+            "stage_id": "solver",
+            "container_id": "cid-1",
+            "container_name": "pies-stage-10--solver",
+            "image": "pies-builtin-stages:1.2.0",
+            "workspace_rel": "10--solver",
+            "reused": False,
+            "status": "running",
+            "running": True,
+            "exit_code": None,
+            "termination_reason": None,
+            "started_at": "2026-11-28T00:00:00Z",
+            "finished_at": None,
+            "resources": {
+                "source": "docker_attrs",
+                "memory_limit_bytes": 536870912,
+                "cpu_limit_cores": 2.0,
+                "oom_killed": False,
+            },
+            "iterations": {"present": False, "count": 0, "tail": []},
+            "output_files": [],
+        }
+        if request.url.path.endswith("/stop"):
+            base_resp["running"] = False
+            base_resp["status"] = "exited"
+            base_resp["exit_code"] = 143
+            base_resp["termination_reason"] = "cancelled"
+        return httpx.Response(200, json=base_resp)
+
+    client = JobRunnerClient(
+        "http://job_runner:8010",
+        client=httpx.Client(
+            base_url="http://job_runner:8010",
+            transport=httpx.MockTransport(handler),
+        ),
+    )
+
+    spec = StartStageSpec(
+        attempt_id="10",
+        stage_id="solver",
+        image="pies-builtin-stages:1.2.0",
+        cpu_cores=2.0,
+        memory_mb=512,
+    )
+    started = client.start_stage(spec)
+    assert started.container_id == "cid-1"
+    assert seen[0]["body"] == {
+        "attempt_id": "10",
+        "stage_id": "solver",
+        "image": "pies-builtin-stages:1.2.0",
+        "cpu_cores": 2.0,
+        "memory_mb": 512,
+        "environment": {},
+    }
+
+    stopped = client.stop_stage("10--solver", grace_seconds=3, reason="cancelled")
+    assert stopped.termination_reason == "cancelled"
+    assert stopped.resources == {
+        "source": "docker_attrs",
+        "memory_limit_bytes": 536870912,
+        "cpu_limit_cores": 2.0,
+        "oom_killed": False,
+    }

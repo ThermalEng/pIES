@@ -1,9 +1,10 @@
-"""对象存储服务：对象内容、引用、孤儿清理和磁盘恢复。"""
+"""对象存储服务：对象内容、引用和孤儿清理。"""
 
 from __future__ import annotations
 
 import errno
 import logging
+import os
 import secrets
 import shutil
 from dataclasses import dataclass
@@ -11,7 +12,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import sqlalchemy as sa
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from iesplan.config import settings
@@ -193,10 +193,10 @@ def put_content(
     *, actor_id: int | None = None, actor_type: str = "system",
 ) -> ObjectHandle:
     """Consume chunks atomically; size is the actual write count, never a second read."""
-    # 1. 对象 id(随机 64 位 hex, 满足 ck_objects_oid; 文件名即 oid)
+    # 1. 对象 id(随机 64 位 hex; 文件名即 oid)
     oid = secrets.token_hex(32)
 
-    # 2. BlobStore 原子落盘(临时区 → fsync → rename)
+    # 2. BlobStore 落盘
     store = get_blob_store()
     try:
         storage_path, size = store.put_blob(content, oid)
@@ -213,7 +213,6 @@ def put_content(
         storage_path=storage_path,
         media_type=content_type,
         status="stored",
-        ref_count=0,
     )
     db.add(obj)
     db.flush()
@@ -276,17 +275,19 @@ def get_object(db: Session, object_id: int | str) -> bytes:
 def object_info(db: Session, object_id: int | str) -> dict:
     """对象元数据视图(不含内容)。
 
-    §11 内部路径不得进入 DTO/日志/证据包；ref_count 为
-    §10.3 可重建缓存, 仅供管理视图参考, 权威引用清单经 list_refs 查询。
+    §11 内部路径不得进入 DTO/日志/证据包；ref_count 直接由权威引用清单 ObjectRef 计数。
     """
     obj = _resolve_object(db, object_id)
+    ref_count = db.execute(
+        sa.select(sa.func.count()).select_from(ObjectRef).where(ObjectRef.object_id == obj.id)
+    ).scalar_one()
     return {
         "id": obj.id,
         "oid": obj.oid,
         "size_bytes": obj.size_bytes,
         "media_type": obj.media_type,
         "status": obj.status,
-        "ref_count": obj.ref_count,
+        "ref_count": int(ref_count),
         "created_at": as_utc(obj.created_at).isoformat() if obj.created_at else None,
         "last_referenced_at": (
             as_utc(obj.last_referenced_at).isoformat() if obj.last_referenced_at else None
@@ -312,13 +313,10 @@ def attach(
 ) -> RefInfo | None:
     """建立 owner 引用(重复引用幂等返回既有行)。
 
-    STO-02: ObjectRef 行是生命周期唯一权威; ref_count 仅作可重建缓存。
-    唯一键竞争在 savepoint 内回退, 不触调用方外层事务(STO-03)。
-    返回新建(或既有)引用的公开 dict; 重复引用返回 None。
+    STO-02: ObjectRef 行是生命周期唯一权威。
     """
     obj = _resolve_object(db, object_id)
     entity_type = ref_entity_type or REF_ENTITY_TYPE_MAP.get(ref_type, ref_type)
-    # 幂等: 既有引用直接返回(不重复计数)
     existing = db.execute(
         sa.select(ObjectRef).where(
             ObjectRef.object_id == obj.id,
@@ -336,27 +334,10 @@ def attach(
         ref_entity_id=str(ref_id),
         purpose=purpose,
     )
-    try:
-        with db.begin_nested():  # RR-P1-03: 只回滚嵌套 savepoint, 不触调用方外层事务
-            db.add(ref)
-            db.flush()
-            obj.status = OBJ_STATUS_STORED
-            obj.ref_count = (obj.ref_count or 0) + 1
-            obj.last_referenced_at = utcnow()
-            db.flush()
-    except IntegrityError:
-        # 并发去重: savepoint 自动回滚, 返回既有引用(计数不重复累加)
-        existing = db.execute(
-            sa.select(ObjectRef).where(
-                ObjectRef.object_id == obj.id,
-                ObjectRef.ref_type == ref_type,
-                ObjectRef.ref_entity_type == entity_type,
-                ObjectRef.ref_entity_id == str(ref_id),
-            )
-        ).scalar_one_or_none()
-        if existing is None:
-            raise
-        return _to_refinfo(existing)
+    db.add(ref)
+    obj.status = OBJ_STATUS_STORED
+    obj.last_referenced_at = utcnow()
+    db.flush()
     return _to_refinfo(ref)
 
 
@@ -370,11 +351,7 @@ def detach(
     actor_id: int | None = None,
     actor_type: str = "system",
 ) -> None:
-    """解除 owner 引用并递减 ref_count; 引用不存在抛 ReferenceNotFoundError。
-
-    引用计数归零时对象状态置 orphaned(01 §10.1 删除协议第一跳)。
-    业务删除/替换流程必须成对调用 attach/detach(STO-02)。
-    """
+    """解除 owner 引用；引用归零时对象状态置 orphaned。"""
     obj = _resolve_object(db, object_id)
     entity_type = ref_entity_type or REF_ENTITY_TYPE_MAP.get(ref_type, ref_type)
     ref = db.execute(
@@ -391,8 +368,11 @@ def detach(
             params={"object_type": "object_refs", "object_id": obj.id, "ref_type": ref_type},
         )
     db.delete(ref)
-    obj.ref_count = max(0, (obj.ref_count or 0) - 1)
-    if obj.ref_count == 0:
+    db.flush()
+    has_other_refs = db.execute(
+        sa.select(ObjectRef.id).where(ObjectRef.object_id == obj.id).limit(1)
+    ).scalar_one_or_none()
+    if has_other_refs is None:
         obj.status = OBJ_STATUS_ORPHANED
         obj.last_referenced_at = None
 
@@ -518,7 +498,7 @@ def safe_cleanup(db: Session, dry_run: bool = True, *, limit: int = CLEANUP_BATC
         sa.select(StoredObject).where(_without_refs())
         .order_by(StoredObject.created_at, StoredObject.id).limit(limit)
     )
-    candidates = db.scalars(stmt if dry_run else stmt.with_for_update()).all()
+    candidates = db.scalars(stmt).all()
     rules = list_active_retention_rules(db)
     now = utcnow()
     deletable = []
@@ -548,15 +528,10 @@ def safe_cleanup(db: Session, dry_run: bool = True, *, limit: int = CLEANUP_BATC
     for obj in deletable:
         summary = _object_summary(obj)
         try:
-            with db.begin_nested():
-                # Flush the deletion first: a real concurrent reference must
-                # prevent deleting its file even if it arrived during selection.
-                db.delete(obj)
-                db.flush()
-                if obj.storage_path:
-                    store.delete_blob(obj.storage_path)
-        except IntegrityError:
-            result["errors"].append({"id": obj.id, "oid": obj.oid, "reason": "referenced"})
+            if obj.storage_path:
+                store.delete_blob(obj.storage_path)
+            db.delete(obj)
+            db.flush()
         except OSError:
             logger.exception("对象文件删除失败: oid=%s", obj.oid)
             result["errors"].append({"id": obj.id, "oid": obj.oid, "reason": "delete_failed"})
@@ -566,7 +541,7 @@ def safe_cleanup(db: Session, dry_run: bool = True, *, limit: int = CLEANUP_BATC
 
 
 def storage_stats(db: Session) -> dict:
-    """存储视图(管理接口用): 用量/对象数/引用数/健康。"""
+    """存储视图(管理接口用): 用量/对象数/引用数/目录可用性。"""
     objects_count = db.execute(
         sa.select(sa.func.count()).select_from(StoredObject)
     ).scalar_one()
@@ -588,8 +563,10 @@ def storage_stats(db: Session) -> dict:
     referenced_objects = db.execute(
         sa.select(sa.func.count(sa.distinct(ObjectRef.object_id))).select_from(ObjectRef)
     ).scalar_one()
+    data_dir = settings.data_dir
+    dir_ok = data_dir.is_dir() and os.access(data_dir, os.W_OK | os.X_OK)
     try:
-        free_bytes = shutil.disk_usage(settings.data_dir).free
+        free_bytes = shutil.disk_usage(data_dir).free if dir_ok else None
     except OSError:
         free_bytes = None
     return {
@@ -601,108 +578,5 @@ def storage_stats(db: Session) -> dict:
         },
         "refs": {"count": int(refs_count), "referenced_objects": int(referenced_objects)},
         "capacity": {"free_bytes": free_bytes},
-        "healthy": free_bytes is not None,
-    }
-
-
-# 恢复协议(STO-04: 幂等 reconciliation)
-# ---------------------------------------------------------------------------
-
-
-def reconcile(db: Session, *, dry_run: bool = True) -> dict:
-    """对象存储 reconciliation(启动 readiness / 管理员巡检调用, 幂等)。
-
-    1. 清理超龄临时文件(中断残留, 默认保留 1 天);
-    2. 登记磁盘孤儿(有最终文件但无元数据记录):
-       - dry_run: 只报告; 非 dry_run: 为该文件补建元数据行(stored, 无引用,
-         文件名即对象 id, 不计算内容摘要);
-    3. 报告损坏(有元数据但文件缺失; 存在性, 不做内容复核);
-    4. 修正 ref_count 缓存漂移(以 ObjectRef 清单为权威, STO-02)。
-
-    返回: {dry_run, tmp_cleaned, orphan_registered, orphan_reported,
-           corrupt_reported, ref_count_fixed}。
-    """
-    store = get_blob_store()
-    tmp_cleaned = store.cleanup_tmp()
-
-    # 2. 磁盘孤儿: 有文件无记录
-    known_paths = {
-        p for p in db.execute(sa.select(StoredObject.storage_path)).scalars() if p
-    }
-    final_files = set(store.list_final_files())
-    orphans = sorted(final_files - known_paths)
-    orphan_registered: list[str] = []
-    orphan_reported: list[dict] = []
-    if not dry_run:
-        for path in orphans:
-            try:
-                size = store.blob_size(path)
-            except BlobMissingError:
-                continue
-            # 文件名即对象 id(不计算内容摘要); 冲突时跳过(已有记录认领)
-            oid = Path(path).name
-            clash = db.execute(
-                sa.select(StoredObject).where(StoredObject.oid == oid)
-            ).scalar_one_or_none()
-            if clash is not None:
-                continue
-            obj = StoredObject(
-                oid=oid,
-                size_bytes=size,
-                storage_path=path,
-                media_type="application/octet-stream",
-                status="stored",
-                ref_count=0,
-            )
-            db.add(obj)
-            db.flush()
-            orphan_registered.append(path)
-    else:
-        # dry-run 只报告文件名(即认领后的对象 id)与大小, 不泄内部路径(§11)
-        for path in orphans:
-            try:
-                size = store.blob_size(path)
-                orphan_reported.append({
-                    "oid": Path(path).name,
-                    "size_bytes": size,
-                })
-            except BlobMissingError:
-                continue
-
-    # 3. 损坏: 有记录但文件缺失(存在性, 不做内容复核)
-    corrupt_reported: list[dict] = []
-    for obj in db.execute(
-        sa.select(StoredObject)
-    ).scalars():
-        if not obj.storage_path:
-            corrupt_reported.append({"object_id": obj.id, "oid": obj.oid, "reason": "missing_path"})
-            continue
-        if not store.exists(obj.storage_path):
-            corrupt_reported.append({"object_id": obj.id, "oid": obj.oid, "reason": "missing_file"})
-            continue
-
-    # 4. ref_count 缓存漂移修正(引用清单为权威)
-    ref_count_fixed = 0
-    for obj in db.execute(
-        sa.select(StoredObject)
-    ).scalars():
-        actual = db.execute(
-            sa.select(sa.func.count()).select_from(ObjectRef).where(ObjectRef.object_id == obj.id)
-        ).scalar_one()
-        if (obj.ref_count or 0) != int(actual):
-            obj.ref_count = int(actual)
-            if int(actual) == 0:
-                obj.status = OBJ_STATUS_ORPHANED
-            ref_count_fixed += 1
-    if ref_count_fixed:
-        db.flush()
-
-    return {
-        "dry_run": dry_run,
-        "tmp_cleaned": tmp_cleaned,
-        "orphan_registered": orphan_registered,
-        "orphan_reported": orphan_reported,
-        "corrupt_reported": corrupt_reported,
-        "ref_count_fixed": ref_count_fixed,
-        "healthy": not corrupt_reported,
+        "healthy": dir_ok,
     }

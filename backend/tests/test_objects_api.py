@@ -34,11 +34,10 @@ from iesplan.storage import (
     list_refs,
     object_info,
     put_object,
-    reconcile,
     remove_ref,
     safe_cleanup,
 )
-from iesplan.storage.persistence import ObjectRef, StoredObject
+from iesplan.storage.persistence import StoredObject
 
 ADMIN_PASSWORD = "Admin12345"
 USER_PASSWORD = "Alice12345"
@@ -183,10 +182,9 @@ def test_put_object_writes_file_and_record(session: Session, data_dir) -> None:
     # （存储路径敏感；引用计数为可重建缓存，经 object_info 查询，见 manual/developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md §10.3）
     assert not hasattr(obj, "storage_path")
     assert not hasattr(obj, "ref_count")
-    # 文件在最终位置(文件名即 oid), 临时区无残留(原子 rename)
+    # 文件在最终位置(文件名即 oid)
     path = data_dir / "objects" / obj.oid
     assert path.read_bytes() == content
-    assert list((data_dir / "objects" / "tmp").iterdir()) == []
     # 存储层不再记录对象创建审计(反向依赖已移除); 需要审计的公开业务用例
     # 在成功路径自行记录。
     # object_info 与行一致
@@ -387,6 +385,18 @@ def test_api_storage_view(client: TestClient, session: Session, data_dir) -> Non
     assert body["healthy"] is True
 
 
+def test_storage_stats_unhealthy_when_data_dir_missing(
+    session: Session, tmp_path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """健康检查依赖存储目录可用性，目录不可用时 healthy=False。"""
+    from iesplan.storage import storage_stats
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path / "missing-data-dir")
+    stats = storage_stats(session)
+    assert stats["healthy"] is False
+    assert stats["capacity"]["free_bytes"] is None
+
+
 def test_api_cleanup_preview_then_delete(client: TestClient, session: Session, data_dir) -> None:
     seed_admin(session)
     headers = login(client, "admin", ADMIN_PASSWORD)
@@ -449,61 +459,3 @@ class TestTransactionIsolation:
         assert handle.id == 2
         row2 = session.get(StoredObject, 1)
         assert row2.media_type == "text/plain"
-
-
-class TestReconcile:
-    """reconciliation 幂等恢复（临时文件清理/孤儿登记/损坏报告/计数修正，见 manual/developer-guide/zh-CN/modules/storage.md §失败语义）"""
-
-    def test_reconcile_reports_orphan_and_corrupt(self, session: Session, data_dir) -> None:
-        """dry_run: 报告磁盘孤儿(有文件无记录)与损坏(有记录无文件), 不修改。"""
-        # 孤儿: 直接落一个最终文件(绕过存储服务)
-        (data_dir / "objects").mkdir(parents=True, exist_ok=True)
-        orphan_path = data_dir / "objects" / ("ab" + "0" * 62)
-        orphan_path.write_bytes(b"orphan-bytes")
-
-        # 损坏: 记录存在但文件缺失
-        obj = _put(session, b"will-be-missing" * 2)
-        session.commit()
-        (data_dir / "objects" / obj.oid).unlink()
-
-        report = reconcile(session, dry_run=True)
-        assert report["dry_run"] is True
-        # 报告只含文件名(即认领后的对象 id), 不含内部路径(§11)
-        assert any("ab" in o["oid"] for o in report["orphan_reported"])
-        assert all("storage_path" not in o for o in report["orphan_reported"])
-        assert any(c["reason"] == "missing_file" for c in report["corrupt_reported"])
-        # dry_run 不登记孤儿、不删记录
-        assert report["orphan_registered"] == []
-
-    def test_reconcile_execute_registers_orphan(self, session: Session, data_dir) -> None:
-        """执行: 为孤儿文件补建元数据行(文件名即对象 id, 不计算内容摘要, 无引用)。"""
-        file_oid = "cd" + "1" * 62  # 文件名(手工构造, 即认领后的对象 id)
-        (data_dir / "objects").mkdir(parents=True, exist_ok=True)
-        (data_dir / "objects" / file_oid).write_bytes(b"orphan-content")
-        report = reconcile(session, dry_run=False)
-        assert report["orphan_registered"] == [f"objects/{file_oid}"]
-        # 登记行的 oid 即文件名(不做内容摘要); 存储层不再记录登记审计
-        # (反向依赖已移除, reconcile 执行无生产调用方, 仅巡检 dry-run 对外)。
-        row = session.execute(
-            sa.select(StoredObject).where(StoredObject.oid == file_oid)
-        ).scalar_one()
-        assert row.status == "stored" and row.ref_count == 0
-        # 幂等: 再次执行不再登记
-        report2 = reconcile(session, dry_run=False)
-        assert report2["orphan_registered"] == []
-
-    def test_reconcile_fixes_ref_count_drift(self, session: Session, data_dir) -> None:
-        """计数漂移修正: 引用清单为权威, ref_count 缓存不一致时修正并置孤儿状态。"""
-        obj = _put(session, b"drift-target" * 2)
-        add_ref(session, obj.id, "report", 5)
-        session.commit()
-        # 人为制造漂移: 引用清单为空但 ref_count 残留
-        session.execute(
-            sa.delete(ObjectRef).where(ObjectRef.object_id == obj.id)
-        )
-        session.flush()
-        report = reconcile(session, dry_run=False)
-        assert report["ref_count_fixed"] >= 1
-        info = object_info(session, obj.id)
-        assert info["ref_count"] == 0
-        assert info["status"] == "orphaned"

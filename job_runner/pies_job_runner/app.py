@@ -87,13 +87,11 @@ def create_app(
         attempt_id: str | None = Query(default=None),
         stage_id: str | None = Query(default=None),
         iterations_tail: int = Query(default=20, ge=0, le=500),
-        include_stats: bool = Query(default=False),
     ) -> StageListResponse:
         return svc.list_stages(
             attempt_id=attempt_id,
             stage_id=stage_id,
             iterations_tail=iterations_tail,
-            include_stats=include_stats,
         )
 
     @app.get("/v1/stages/{stage_execution_id}", response_model=StageInspectResponse)
@@ -101,12 +99,10 @@ def create_app(
         stage_execution_id: str,
         svc: ServiceDep,
         iterations_tail: int = Query(default=20, ge=0, le=500),
-        include_stats: bool = Query(default=True),
     ) -> StageInspectResponse:
         return svc.inspect_stage(
             stage_execution_id,
             iterations_tail=iterations_tail,
-            include_stats=include_stats,
         )
 
     @app.post("/v1/stages/{stage_execution_id}/stop", response_model=StageInspectResponse)
