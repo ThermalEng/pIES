@@ -43,6 +43,7 @@ from iesplan.devices import (
     DeviceModelDocument,
     canonical_bytes,
     canonical_receipt,
+    from_dict,
     parse_candidate_text,
     parse_device_model_v2,
     parse_template_inputs,
@@ -211,17 +212,6 @@ def _validate_device_id_match(yaml_device_id: str, expected_id: str) -> None:
         raise err
 
 
-def _put_json(db: Session, value: Any, category: str):
-    """经对象存储门面保存 JSON 字节, 返回 ObjectHandle。
-
-    支持 dict 与 list(diagnostic 列表等聚合结构)。
-    """
-    payload = json.dumps(dict(value) if isinstance(value, Mapping) else value,
-                         ensure_ascii=False, sort_keys=True,
-                         separators=(",", ":")).encode("utf-8")
-    return put_object(db, payload, TEMPLATE_MEDIA_TYPE, source_category=category)
-
-
 # ---------------------------------------------------------------------------
 # 模板解析与完整校验(纯校验, 不写对象/不产生 revision)
 # ---------------------------------------------------------------------------
@@ -306,6 +296,26 @@ def _build_summary(document: DeviceModelDocument) -> dict[str, Any]:
         "interface_count": len(document.interfaces),
         "equation_count": len(document.equations.relations) if document.equations else 0,
     }
+
+
+def _count_input_node_leaves(node: Any) -> int:
+    if not isinstance(node, Mapping):
+        return 0
+    if "type" not in node:
+        return sum(_count_input_node_leaves(sub) for sub in node.values())
+    if node.get("type") == "object":
+        fields = node.get("fields")
+        if isinstance(fields, Mapping):
+            return sum(_count_input_node_leaves(sub) for sub in fields.values())
+        return 0
+    return 1
+
+
+def _count_input_leaves(inputs_raw: Any) -> int:
+    """对已校验的草稿 inputs 做非校验叶子计数（与 parse_template_inputs.leaves 同口径）。"""
+    if not isinstance(inputs_raw, Mapping):
+        return 0
+    return sum(_count_input_node_leaves(node) for node in inputs_raw.values())
 
 
 # ---------------------------------------------------------------------------
@@ -501,7 +511,6 @@ def _save_draft(
         "draft_revision": new_revision,
         "draft_updated_at": datetime.now(UTC),
         "draft_diagnostics_object_id": None,
-        "current_draft_revision_id": None,
     }
     if description is not None:
         fields["description"] = description
@@ -668,12 +677,30 @@ def get_published_template(db: Session, user, template_id: str) -> dict[str, Any
             params={"template_id": template_id},
             location={"object_type": "model_template", "template_id": template_id},
         )
+    document = _read_template_document_mapping(db, row.yaml_object_id)
+    assert document is not None
+    doc = from_dict(document)
+    if row.receipt_object_id == row.yaml_object_id:
+        receipt = {
+            **canonical_receipt(doc),
+            "template_id": template.template_id,
+            "revision": row.revision,
+            "schema": SCHEMA_ID,
+            "schema_version": SCHEMA_VERSION,
+            "input_count": row.input_count,
+        }
+    else:
+        receipt = _read_json_object(db, row.receipt_object_id, expected_type=Mapping)
+    if row.summary_object_id == row.yaml_object_id:
+        summary = _build_summary(doc)
+    else:
+        summary = _read_json_object(db, row.summary_object_id, expected_type=Mapping)
     return {
         "template": _template_to_dict(template),
         "revision": _revision_to_dict(row),
-        "document": _read_template_document_mapping(db, row.yaml_object_id),
-        "receipt": _read_json_object(db, row.receipt_object_id, expected_type=Mapping),
-        "summary": _read_json_object(db, row.summary_object_id, expected_type=Mapping),
+        "document": document,
+        "receipt": receipt,
+        "summary": summary,
         "diagnostics": _load_diagnostics(db, row.diagnostics_object_id),
     }
 
@@ -707,14 +734,8 @@ def _publish(
     template_id: str,
     *,
     expected_revision: int | None,
-    idempotency_key: str | None,
 ) -> dict[str, Any]:
-    """发布草稿为不可变 revision。
-
-    - 校验失败 → 400 聚合诊断(不产生 revision);
-    - 幂等键重放返回同一逻辑结果(不新增 revision)，否则以 (template_id, revision) 幂等；
-    - 发布成功后模板 status → published, published_revision 推进。文本文件只校验字头。
-    """
+    """将已校验草稿直接发布为当前唯一发布 revision。"""
     template = _get_owned_template(db, user, template_id)
     # 未完成显式迁移的旧发布内容不得产生新的 publication（任务书 §三）
     if template.template_id and not is_valid_stable_id(template.template_id):
@@ -740,140 +761,34 @@ def _publish(
             params={"template_id": template_id},
             location={"object_type": "model_template", "template_id": template_id},
         )
-    # 发布必须核对 expected_revision（任务书 §四）
 
-    # 幂等键重放: 返回同一逻辑结果, 不新增 revision
-    if idempotency_key:
-        existing = model_domain.find_revision_by_idempotency(db, template.id, idempotency_key)
-        if existing is not None:
-            return {"revision": _revision_to_dict(existing), "duplicate": True}
+    # 草稿保存时已校验通过，发布直接信任并复用 draft_yaml_object_id
+    parsed_raw = _read_template_document_mapping(db, template.draft_yaml_object_id)
+    assert parsed_raw is not None
+    input_count = _count_input_leaves(parsed_raw.get("inputs"))
 
-    # 以草稿规范字节为权威内容(草稿保存时已完整校验); 规范字节为 JSON 文本
-    doc_text = _read_template_document(db, template.draft_yaml_object_id)
-    try:
-        parsed_raw = json.loads(doc_text)
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        raise AppError(
-            "模板草稿对象损坏",
-            code="SYS-STORE-001",
-            message_key="ies.diag.store.corrupt",
-            location={"object_type": "model_template",
-                      "object_id": str(template.draft_yaml_object_id)},
-        ) from None
-    if not isinstance(parsed_raw, Mapping):
-        raise AppError(
-            "模板草稿对象形态非法",
-            code="SYS-STORE-001",
-            message_key="ies.diag.store.corrupt",
-            location={"object_type": "model_template",
-                      "object_id": str(template.draft_yaml_object_id)},
-        ) from None
-    validation = validate_template_raw(parsed_raw)
-    if not validation.ok or validation.document is None:
-        raise TemplateValidationError(
-            "",
-            params={"diagnostics": [d.to_dict() for d in validation.diagnostics],
-                    "count": len(validation.diagnostics)},
-            location={"object_type": "model_template", "template_id": template_id},
-        )
-    document = validation.document
-    if document.device is None:
-        raise TemplateValidationError(
-            "", params={"diagnostics": [], "count": 0},
-            location={"object_type": "model_template", "template_id": template_id},
-        )
-
-    # 相同内容 + 已发布状态下幂等返回当前版本
     current_pub = model_domain.get_current_published_revision(db, template.id)
-    if (
-        current_pub is not None
-        and template.status == TEMPLATE_STATUS_PUBLISHED
-        and _read_template_document(db, current_pub.yaml_object_id) == validation.canonical_text
-    ):
-        return {"revision": _revision_to_dict(current_pub), "duplicate": True}
-
     next_revision = (
         max(template.published_revision, current_pub.revision) + 1
         if current_pub is not None
         else max(template.published_revision, 0) + 1
     )
 
-    # 发布内容对象: 规范 YAML + 校验回执 + 结构摘要(全部经对象存储门面)
-    yaml_handle = put_object(db, validation.canonical_text.encode("utf-8"),
-                             TEMPLATE_MEDIA_TYPE, source_category="model_template_revision")
-    receipt = validation.receipt or canonical_receipt(document)
-    receipt = {**dict(receipt), "template_id": template.template_id,
-               "revision": next_revision,
-               "schema": SCHEMA_ID, "schema_version": SCHEMA_VERSION,
-               "input_count": validation.input_count}
-    receipt_handle = _put_json(db, receipt, "model_template_receipt")
-    summary = _build_summary(document)
-    summary_handle = _put_json(db, summary, "model_template_summary")
-    diag_handle = _put_json(db, [], "model_template_diagnostics")
-
-    # 条件认领发布权限: 若并发请求已推进 draft_revision 或 published_revision，直接 409 拒绝
-    claimed = model_domain.claim_template_publish(
+    yaml_oid = template.draft_yaml_object_id
+    row, superseded_object_ids = model_domain.replace_published_revision(
         db,
-        template.id,
-        expected_draft_revision=template.draft_revision,
-        expected_published_revision=template.published_revision,
-        published_revision=next_revision,
-        published_at=datetime.now(UTC),
-        status=TEMPLATE_STATUS_PUBLISHED,
+        template_row_id=template.id,
+        revision=next_revision,
+        schema_version=SCHEMA_VERSION,
+        input_count=input_count,
+        yaml_object_id=yaml_oid,
+        receipt_object_id=yaml_oid,
+        summary_object_id=yaml_oid,
+        diagnostics_object_id=None,
+        published_by=user.id,
     )
-    if not claimed:
-        db.rollback()
-        if idempotency_key:
-            same = model_domain.find_revision_by_idempotency(db, template.id, idempotency_key)
-            if same is not None:
-                return {"revision": _revision_to_dict(same), "duplicate": True}
-        raise TemplateConflictError(
-            "模板草稿或发布版本已被并发修改，请刷新后重试",
-            params={
-                "template_id": template_id,
-                "expected_revision": expected_revision,
-                "current_revision": template.draft_revision,
-            },
-            location={"object_type": "model_template", "template_id": template_id},
-        )
 
-    try:
-        row, superseded_object_ids = model_domain.replace_published_revision(
-            db,
-            template_row_id=template.id,
-            revision=next_revision,
-            schema_version=SCHEMA_VERSION,
-            input_count=validation.input_count,
-            yaml_object_id=yaml_handle.id,
-            receipt_object_id=receipt_handle.id,
-            summary_object_id=summary_handle.id,
-            diagnostics_object_id=diag_handle.id,
-            idempotency_key=idempotency_key,
-            published_by=user.id,
-        )
-    except ModelConflictError as exc:
-        db.rollback()
-        if idempotency_key:
-            same = model_domain.find_revision_by_idempotency(db, template.id, idempotency_key)
-            if same is not None:
-                return {"revision": _revision_to_dict(same), "duplicate": True}
-        raise ConflictError(
-            "模板发布冲突(并发), 请重试",
-            params={"template_id": template_id},
-            location={"object_type": "model_template", "template_id": template_id},
-        ) from exc
-
-    for handle in (yaml_handle, receipt_handle, summary_handle, diag_handle):
-        attach(db, handle.id, TEMPLATE_OWNER_NAMESPACE, template.id,
-               ref_entity_type=TEMPLATE_OWNER_NAMESPACE, purpose="revision")
-    keep_ids: set[int] = {
-        yaml_handle.id,
-        receipt_handle.id,
-        summary_handle.id,
-        diag_handle.id,
-    }
-    if template.draft_yaml_object_id is not None:
-        keep_ids.add(template.draft_yaml_object_id)
+    keep_ids: set[int] = {yaml_oid}
     if template.draft_diagnostics_object_id is not None:
         keep_ids.add(template.draft_diagnostics_object_id)
     for old_obj_id in superseded_object_ids:
@@ -886,6 +801,9 @@ def _publish(
     template = model_domain.update_template(
         db,
         template.id,
+        status=TEMPLATE_STATUS_PUBLISHED,
+        published_revision=next_revision,
+        published_at=datetime.now(UTC),
         current_published_revision_id=row.id,
     )
     audit_domain.append_entry(
@@ -906,13 +824,10 @@ def publish_template(
     template_id: str,
     *,
     expected_revision: int | None,
-    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """事务型发布命令。"""
     try:
-        result = _publish(db, user, template_id,
-                          expected_revision=expected_revision,
-                          idempotency_key=idempotency_key)
+        result = _publish(db, user, template_id, expected_revision=expected_revision)
         db.commit()
         return result
     except Exception:

@@ -36,7 +36,6 @@ from iesplan.model.contracts import (
     ModelTemplateRecord,
     ModelTemplateRevisionRecord,
     ProjectModelRecord,
-    TemplateDraftRevisionRecord,
 )
 
 
@@ -66,7 +65,6 @@ def _row_to_template(row: ModelTemplate) -> ModelTemplateRecord:
         draft_has_inputs=row.draft_has_inputs,
         draft_revision=row.draft_revision,
         draft_updated_at=_iso(row.draft_updated_at),
-        current_draft_revision_id=row.current_draft_revision_id,
         current_published_revision_id=row.current_published_revision_id,
         published_revision=row.published_revision,
         published_at=_iso(row.published_at),
@@ -83,25 +81,11 @@ def _row_to_template_revision(row: ModelTemplateRevision) -> ModelTemplateRevisi
         schema_version=row.schema_version,
         input_count=row.input_count,
         diagnostics_object_id=row.diagnostics_object_id,
-        idempotency_key=row.idempotency_key,
         yaml_object_id=row.yaml_object_id,
         receipt_object_id=row.receipt_object_id,
         summary_object_id=row.summary_object_id,
         published_by=row.published_by,
         published_at=_iso(row.published_at),
-    )
-
-
-def _row_to_draft_revision(row: ModelTemplateDraftRevision) -> TemplateDraftRevisionRecord:
-    return TemplateDraftRevisionRecord(
-        id=row.id,
-        entry_id=row.entry_id,
-        revision=row.revision,
-        yaml_object_id=row.yaml_object_id,
-        source=row.source,
-        created_by=row.created_by,
-        created_at=_iso(row.created_at),
-        diagnostics_object_id=row.diagnostics_object_id,
     )
 
 
@@ -206,34 +190,6 @@ def create_template(
     return _row_to_template(row)
 
 
-def claim_template_publish(
-    db: Session,
-    template_row_id: int,
-    *,
-    expected_draft_revision: int,
-    expected_published_revision: int,
-    published_revision: int,
-    published_at: Any,
-    status: str,
-) -> bool:
-    """按期望草稿与发布 revision 条件认领发布，防止并发覆盖丢更新（只 flush）。"""
-    res = db.execute(
-        sa.update(ModelTemplate)
-        .where(
-            ModelTemplate.id == template_row_id,
-            ModelTemplate.draft_revision == expected_draft_revision,
-            ModelTemplate.published_revision == expected_published_revision,
-        )
-        .values(
-            published_revision=published_revision,
-            published_at=published_at,
-            status=status,
-        )
-    )
-    db.flush()
-    return (res.rowcount or 0) > 0
-
-
 def update_template(db: Session, template_row_id: int, **fields: Any) -> ModelTemplateRecord:
     """更新模板主表字段（仅提供字段）并返回新视图；缺失抛 ModelNotFoundError。"""
     row = db.get(ModelTemplate, template_row_id)
@@ -282,19 +238,6 @@ def get_current_published_revision(
     return _row_to_template_revision(row) if row is not None else None
 
 
-def find_revision_by_idempotency(
-    db: Session, template_row_id: int, idempotency_key: str
-) -> ModelTemplateRevisionRecord | None:
-    """按幂等键取发布 revision（重放用）；无返回 None。"""
-    row = db.execute(
-        select(ModelTemplateRevision).where(
-            ModelTemplateRevision.template_id == template_row_id,
-            ModelTemplateRevision.idempotency_key == idempotency_key,
-        )
-    ).scalar_one_or_none()
-    return _row_to_template_revision(row) if row is not None else None
-
-
 def replace_published_revision(
     db: Session,
     *,
@@ -306,7 +249,6 @@ def replace_published_revision(
     receipt_object_id: int,
     summary_object_id: int,
     diagnostics_object_id: int | None,
-    idempotency_key: str | None,
     published_by: int,
 ) -> tuple[ModelTemplateRevisionRecord, list[int]]:
     """覆盖更新当前唯一发布 revision 行，并返回被替换的对象 ID 列表。"""
@@ -339,7 +281,6 @@ def replace_published_revision(
         row.receipt_object_id = receipt_object_id
         row.summary_object_id = summary_object_id
         row.diagnostics_object_id = diagnostics_object_id
-        row.idempotency_key = idempotency_key
         row.published_by = published_by
         row.published_at = datetime.now(UTC)
         extra_ids = [r.id for r in existing_rows[1:]]
@@ -364,19 +305,11 @@ def replace_published_revision(
             receipt_object_id=receipt_object_id,
             summary_object_id=summary_object_id,
             diagnostics_object_id=diagnostics_object_id,
-            idempotency_key=idempotency_key,
             published_by=published_by,
         )
         db.add(row)
 
-    try:
-        with db.begin_nested():
-            db.flush()
-    except IntegrityError as exc:
-        raise ModelConflictError(
-            "模板发布冲突(并发)",
-            params={"template_row_id": template_row_id, "revision": revision},
-        ) from exc
+    db.flush()
     return _row_to_template_revision(row), superseded_object_ids
 
 
@@ -563,8 +496,6 @@ class ModelTemplate(Base):
     #: 草稿乐观锁修订(每次保存草稿 +1; 并发编辑以 expected_revision 拒绝)
     draft_revision: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=sa.text("0"))
     draft_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    #: 当前草稿 revision 行指针（不可变历史）
-    current_draft_revision_id: Mapped[int | None] = mapped_column(ForeignKey("model_template_draft_revisions.id"))
     #: 最新发布 revision 行指针
     current_published_revision_id: Mapped[int | None] = mapped_column(ForeignKey("model_template_revisions.id"))
     #: 最新已发布 revision(0 = 尚未发布)
@@ -608,8 +539,6 @@ class ModelTemplateRevision(Base):
     input_count: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=sa.text("0"))
     #: 校验诊断 JSON 对象引用(objects.id; 发布前最后校验的聚合诊断)
     diagnostics_object_id: Mapped[int | None] = mapped_column(ForeignKey("objects.id"))
-    #: 幂等键(发布重复提交返回同一逻辑结果; 同模板内唯一)
-    idempotency_key: Mapped[str | None] = mapped_column(Text)
     #: 规范 YAML 对象引用(objects.id)
     yaml_object_id: Mapped[int] = mapped_column(ForeignKey("objects.id"), nullable=False)
     #: 校验回执对象引用(objects.id)
@@ -626,52 +555,8 @@ class ModelTemplateRevision(Base):
         CheckConstraint("input_count >= 0", name="ck_model_template_revisions_input_count"),
 
         UniqueConstraint("template_id", "revision", name="uq_model_template_revisions_revision"),
-        #: 同内容幂等(重复发布相同规范内容返回同一 revision)
 
         Index("idx_mtr_template", "template_id"),
-        Index("idx_mtr_idem_key", "template_id", "idempotency_key"),
-    )
-
-
-# ---------------------------------------------------------------------------
-# ORM 表定义: Wave2A 由 iesplan.models.draft_revision 迁入, 表真相归本域所有。
-# ---------------------------------------------------------------------------
-
-class ModelTemplateDraftRevision(Base):
-    """不可变草稿 revision（每次保存草稿新增一行，永不覆盖）。
-
-    - entry_id：模板主表行
-    - revision：严格递增（1 开始）
-    - yaml_object_id：规范 YAML 对象引用（按对象 id 寻址）
-    - 规范文本与回执
-    - source：创建来源（form/yaml_editor/upload/derived/migration）
-    - created_by/created_at：创建者与时间
-    - diagnostics_object_id：校验报告/诊断对象引用
-    """
-
-    __tablename__ = "model_template_draft_revisions"
-
-    id: Mapped[int] = bigint_pk()
-    entry_id: Mapped[int] = mapped_column(ForeignKey("model_templates.id"), nullable=False)
-    revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    yaml_object_id: Mapped[int] = mapped_column(ForeignKey("objects.id"), nullable=False)
-
-    source: Mapped[str] = mapped_column(Text, nullable=False)
-    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=sa.func.now()
-    )
-    diagnostics_object_id: Mapped[int | None] = mapped_column(ForeignKey("objects.id"))
-
-    __table_args__ = (
-        CheckConstraint("revision >= 1", name="ck_mtdr_revision"),
-
-        CheckConstraint(
-            "source IN ('form','yaml_editor','upload','derived','migration')",
-            name="ck_mtdr_source",
-        ),
-        UniqueConstraint("entry_id", "revision", name="uq_mtdr_entry_revision"),
-        Index("idx_mtdr_entry", "entry_id"),
     )
 
 

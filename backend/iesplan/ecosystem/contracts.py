@@ -41,13 +41,6 @@ class EcosystemConflictError(ConflictError):
     message_key = "ies.diag.ecosystem.conflict"
 
 
-class EcosystemUninstallInUseError(ConflictError):
-    """仍有在途任务引用该精确版本，无状态拒绝物理清理镜像（HTTP 409）。"""
-
-    code = "ECO-UNINSTALL-IN-USE"
-    message_key = "ies.diag.ecosystem.uninstall_in_use"
-
-
 class EcosystemValidationError(AppError):
     """生态导入、清单或参数配置校验失败（HTTP 400）。"""
 
@@ -121,7 +114,6 @@ __all__ = [
     "EcosystemArtifactNotFoundError",
     "EcosystemConflictError",
     "EcosystemSettingsRecord",
-    "EcosystemUninstallInUseError",
     "EcosystemValidationError",
     "INSTALL_STATUSES",
     "LocalArtifactRecord",

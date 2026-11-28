@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import re
 import shutil
 import stat
@@ -21,15 +22,12 @@ from sqlalchemy.orm import Session
 
 from iesplan import audit as audit_domain
 from iesplan import ecosystem as ecosystem_domain
-from iesplan import tasks as tasks_domain
 from iesplan.application.ecosystem.common import (
     initial_approval_status,
     is_admin_user,
     require_admin,
     serialize_artifact,
     validate_artifact_stable_id,
-    validate_ingest_source_origin,
-    verify_external_sha256,
 )
 from iesplan.computation.contracts.common import check_finite_json, validate_parameters_schema
 from iesplan.computation.contracts.compatibility import (
@@ -43,7 +41,6 @@ from iesplan.computation.contracts.compatibility import (
 )
 from iesplan.computation.runtime.job_runner_client import (
     JobRunnerClientError,
-    JobRunnerConflictError,
     StartStageSpec,
 )
 from iesplan.config import settings as app_settings
@@ -51,14 +48,16 @@ from iesplan.core.errors import AppError
 from iesplan.core.yamlmini import load as _yaml_load
 from iesplan.ecosystem import (
     PLUGIN_KINDS,
+    SOURCE_ORIGINS,
     EcosystemArtifactNotFoundError,
     EcosystemConflictError,
-    EcosystemUninstallInUseError,
     EcosystemValidationError,
     LocalArtifactRecord,
 )
 from iesplan.identity.contracts import UserRecord
 from iesplan.storage import attach, detach, find_refs_by_owner, get_object, put_object
+
+logger = logging.getLogger(__name__)
 
 PLUGIN_ARCHIVE_MEDIA_TYPE = "application/zip"
 _MAX_ZIP_BYTES = 50 * 1024 * 1024
@@ -568,17 +567,13 @@ def _run_selftest_case_via_job_runner(
         attempt_id=f"selftest-{plugin_id}",
         stage_id=f"test-{case_id}",
         stage_execution_id=exec_id,
-        fencing_token=f"fence-{uuid.uuid4().hex[:12]}",
         image=image,
         command=("python", "-m", "pies_sdk.runner"),
         cpu_cores=1.0,
         memory_mb=512,
-        pids_limit=32,
-        tmpfs_size_mb=64,
     )
 
     started = False
-    primary_exc: BaseException | None = None
     try:
         job_runner_client.start_stage(spec)
         started = True
@@ -611,40 +606,23 @@ def _run_selftest_case_via_job_runner(
                     params={"case_id": case_id, "missing_output": rel_out},
                 )
             _compare_expected_bytes(candidate_path.read_bytes(), exp_bytes, rel_out)
-    except BaseException as exc:
-        primary_exc = exc
-        raise
     finally:
-        cleanup_errors: list[str] = []
         if started:
             try:
                 job_runner_client.cleanup_stage(exec_id, force=True)
             except Exception as exc:
-                cleanup_errors.append(f"cleanup_stage: {exc}")
+                logger.warning("插件断网自检清理容器失败 (%s): %s", case_id, exc)
         if work_dir.exists():
             try:
                 shutil.rmtree(work_dir)
             except Exception as exc:
-                cleanup_errors.append(f"rmtree({work_dir}): {exc}")
-        if cleanup_errors:
-            joined = "; ".join(cleanup_errors)
-            if primary_exc is None:
-                raise EcosystemValidationError(
-                    f"插件断网自检清理阶段失败 ({case_id!r}): {joined}",
-                    code="ECO-SELFTEST-CLEANUP",
-                    params={"case_id": case_id, "cleanup_error": joined},
-                )
-            raise EcosystemValidationError(
-                f"{primary_exc}（且清理阶段失败: {joined}）",
-                code="ECO-SELFTEST-CLEANUP",
-                params={"case_id": case_id, "cleanup_error": joined},
-            ) from primary_exc
+                logger.warning("插件断网自检清理工作目录失败 (%s): %s", work_dir, exc)
 
 
 def _attempt_delete_built_image(
     job_runner_client: Any, *, plugin_id: str, version: str, force: bool = True
 ) -> str | None:
-    """尝试删除构建镜像；成功返回 None，失败返回错误信息字符串（不吞异常）。"""
+    """best-effort 尝试删除构建镜像；成功返回 None，失败返回错误信息字符串。"""
     try:
         del_res = job_runner_client.delete_plugin_image(plugin_id, version, force=force)
         if not (del_res.deleted or del_res.status == "not_found"):
@@ -654,110 +632,10 @@ def _attempt_delete_built_image(
         return str(exc)
 
 
-def _stale_image_info(artifact: LocalArtifactRecord) -> tuple[str | None, str | None]:
-    """从制品 diagnostics 中提取未清理的残留旧镜像引用与对应版本。"""
-    diag = artifact.diagnostics
-    if not isinstance(diag, Mapping):
-        return None, None
-    stale_ref = diag.get("stale_image_ref")
-    if not isinstance(stale_ref, str) or not stale_ref:
-        return None, None
-    stale_ver = diag.get("stale_version")
-    if not isinstance(stale_ver, str) or not stale_ver:
-        _, _, stale_ver = stale_ref.rpartition(":")
-    return stale_ref, (stale_ver or None)
-
-
-def _clear_stale_diag(diag: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """移除 diagnostics 中的残留镜像清理重试标记。"""
-    if not isinstance(diag, Mapping):
-        return None
-    cleaned = {
-        k: v
-        for k, v in diag.items()
-        if k not in ("stale_image_ref", "stale_version", "cleanup_error", "cleanup_retryable")
-    }
-    return cleaned or None
-
-
-def _retry_stale_image_cleanup(
-    db: Session,
-    artifact: LocalArtifactRecord,
-    *,
-    job_runner_client: Any,
-    force: bool = True,
-) -> tuple[LocalArtifactRecord, bool, str | None]:
-    """若制品 diagnostics 存在 stale_image_ref，先重试清理残留旧镜像并在成功后清除标记。"""
-    stale_ref, stale_ver = _stale_image_info(artifact)
-    if not stale_ref or not stale_ver:
-        return artifact, False, None
-    if job_runner_client is None:
-        raise AppError("job_runner 未装配，无法清理残留旧版本镜像", code="ECO-JR-UNAVAILABLE")
-    try:
-        del_res = job_runner_client.delete_plugin_image(
-            artifact.stable_id, stale_ver, force=bool(force)
-        )
-    except JobRunnerConflictError as exc:
-        raise EcosystemUninstallInUseError(
-            "残留旧版本镜像正被运行容器使用，请待容器退出后再执行镜像清理",
-            params={"artifact_id": artifact.id, "image_ref": stale_ref, "detail": str(exc)},
-        ) from exc
-    except Exception as exc:
-        del_err: str | None = str(exc)
-        deleted = False
-        status_str: str | None = None
-    else:
-        deleted = bool(del_res.deleted)
-        status_str = str(del_res.status)
-        del_err = (
-            None
-            if (del_res.deleted or del_res.status == "not_found")
-            else f"delete_plugin_image 未完成清理 (status={del_res.status!r})"
-        )
-
-    if del_err is not None:
-        diag = dict(artifact.diagnostics or {})
-        diag.update(
-            {
-                "cleanup_error": del_err,
-                "cleanup_retryable": True,
-                "stale_image_ref": stale_ref,
-                "stale_version": stale_ver,
-            }
-        )
-        ecosystem_domain.update_artifact(
-            db,
-            artifact.id,
-            expected_version=artifact.version,
-            diagnostics=diag,
-        )
-        db.commit()
-        raise AppError(
-            f"残留旧版本插件镜像清理失败，已保留重试状态: {del_err}",
-            code="ECO-IMAGE-CLEANUP-FAILED",
-            params={
-                "artifact_id": artifact.id,
-                "image_ref": stale_ref,
-                "cleanup_error": del_err,
-            },
-        )
-
-    cleared = ecosystem_domain.update_artifact(
-        db,
-        artifact.id,
-        expected_version=artifact.version,
-        diagnostics=_clear_stale_diag(artifact.diagnostics),
-    )
-    assert cleared is not None
-    db.commit()
-    return cleared, deleted, status_str
-
-
 def _execute_plugin_build_and_selftest(
     *,
     session_factory: Callable[[], Session],
     artifact_id: int,
-    expected_version: str | None = None,
     zip_bytes: bytes | None,
     job_runner_client: Any,
     plugin_source_root: Path,
@@ -767,30 +645,23 @@ def _execute_plugin_build_and_selftest(
     metadata: Mapping[str, Any] | None = None,
     enable_for_user_id: int | None = None,
 ) -> LocalArtifactRecord:
-    """推进构建与断网自检门禁：绑定 expected_version，清理失败保留 image_ref 并传播目录异常。"""
+    """推进构建与断网自检门禁。"""
     with session_factory() as db:
         rec = ecosystem_domain.get_artifact(db, artifact_id)
         if rec is None:
             raise EcosystemArtifactNotFoundError("生态制品不存在", params={"artifact_id": artifact_id})
-        target_version = expected_version or rec.version
-        if (
-            rec.approval_status != "approved"
-            or rec.install_status != "building"
-            or rec.version != target_version
-        ):
+        if rec.approval_status != "approved" or rec.install_status != "building":
             raise EcosystemConflictError(
-                "制品当前状态或版本不允许继续构建（可能已下架、变更状态或被新版本覆盖）",
+                "制品当前状态不允许继续构建",
                 params={
                     "artifact_id": artifact_id,
-                    "expected_version": target_version,
-                    "current_version": rec.version,
                     "approval_status": rec.approval_status,
                     "install_status": rec.install_status,
                 },
             )
         meta = dict(metadata or rec.metadata_json)
         plugin_id = rec.stable_id
-        version = target_version
+        version = rec.version
         kind = rec.kind
 
     if preextracted is not None:
@@ -803,7 +674,6 @@ def _execute_plugin_build_and_selftest(
     produces = list(meta.get("produces") or ())
     build_dir: Path | None = None
     built_image: str | None = None
-    primary_exc: BaseException | None = None
 
     try:
         build_dir, source_rel = _stage_zip_to_build_dir(
@@ -819,40 +689,13 @@ def _execute_plugin_build_and_selftest(
         built_image = build_result.image
 
         with session_factory() as db:
-            current = ecosystem_domain.get_artifact(db, artifact_id)
-            updated_testing: LocalArtifactRecord | None = None
-            if (
-                current is not None
-                and current.approval_status == "approved"
-                and current.install_status == "building"
-                and current.version == version
-            ):
-                updated_testing = ecosystem_domain.update_artifact(
-                    db,
-                    artifact_id,
-                    expected_version=version,
-                    install_status="testing",
-                    image_ref=built_image,
-                    diagnostics={"build_logs": list(build_result.logs)},
-                )
-            if updated_testing is None:
-                del_err = _attempt_delete_built_image(
-                    job_runner_client, plugin_id=plugin_id, version=version
-                )
-                if current is not None and current.version == version and del_err is not None:
-                    ecosystem_domain.update_artifact(
-                        db,
-                        artifact_id,
-                        expected_version=version,
-                        image_ref=built_image,
-                        diagnostics={"cleanup_error": del_err, "cleanup_retryable": True},
-                    )
-                    db.commit()
-                raise EcosystemConflictError(
-                    "制品在构建期间已被下架、改变状态或覆盖为新版本，已中止发布"
-                    + (f"（镜像清理失败: {del_err}）" if del_err else ""),
-                    params={"artifact_id": artifact_id, "cleanup_error": del_err},
-                )
+            ecosystem_domain.update_artifact(
+                db,
+                artifact_id,
+                install_status="testing",
+                image_ref=built_image,
+                diagnostics={"build_logs": list(build_result.logs)},
+            )
             db.commit()
 
         for case in meta.get("tests") or ():
@@ -868,117 +711,57 @@ def _execute_plugin_build_and_selftest(
             )
 
         with session_factory() as db:
-            current = ecosystem_domain.get_artifact(db, artifact_id)
-            ready_rec: LocalArtifactRecord | None = None
-            if (
-                current is not None
-                and current.approval_status == "approved"
-                and current.install_status == "testing"
-                and current.version == version
-            ):
-                ready_rec = ecosystem_domain.update_artifact(
-                    db,
-                    artifact_id,
-                    expected_version=version,
-                    install_status="ready",
-                    image_ref=built_image,
-                    diagnostics={"build_logs": list(build_result.logs), "selftest": "passed"},
-                )
-            if ready_rec is None:
-                del_err = _attempt_delete_built_image(
-                    job_runner_client, plugin_id=plugin_id, version=version
-                )
-                if current is not None and current.version == version:
-                    ecosystem_domain.update_artifact(
-                        db,
-                        artifact_id,
-                        expected_version=version,
-                        image_ref=built_image if del_err is not None else None,
-                        diagnostics=(
-                            {"cleanup_error": del_err, "cleanup_retryable": True}
-                            if del_err is not None
-                            else {"stale_build_aborted": True}
-                        ),
-                    )
-                    db.commit()
-                raise EcosystemConflictError(
-                    "制品在自检期间已被下架、改变状态或覆盖为新版本，禁止回流为 ready"
-                    + (f"（镜像清理失败: {del_err}）" if del_err else ""),
-                    params={"artifact_id": artifact_id, "cleanup_error": del_err},
-                )
+            ready_rec = ecosystem_domain.update_artifact(
+                db,
+                artifact_id,
+                install_status="ready",
+                image_ref=built_image,
+                diagnostics={"build_logs": list(build_result.logs), "selftest": "passed"},
+            )
+            assert ready_rec is not None
             if enable_for_user_id is not None:
                 ecosystem_domain.upsert_member_install(
                     db, user_id=enable_for_user_id, artifact=ready_rec, enabled=True
                 )
             db.commit()
             return ready_rec
-    except EcosystemConflictError as exc:
-        primary_exc = exc
-        raise
     except Exception as exc:
-        del_err: str | None = None
         if built_image is not None:
             del_err = _attempt_delete_built_image(
                 job_runner_client, plugin_id=plugin_id, version=version
             )
-        image_ref_to_keep = built_image if del_err is not None else None
+            if del_err is not None:
+                logger.warning(
+                    "清理失败插件构建镜像告警 (%s@%s): %s", plugin_id, version, del_err
+                )
         hint = (
             f"插件 {plugin_id}@{version} 构建或依赖安装失败（{exc}）。请联系管理员安装或配置依赖源"
             if isinstance(exc, JobRunnerClientError)
             else f"插件 {plugin_id}@{version} 断网自检失败（{exc}）"
         )
         diag: dict[str, Any] = {"error": hint, "detail": str(exc)}
-        if del_err is not None:
-            diag["cleanup_error"] = del_err
-            diag["cleanup_retryable"] = True
         with session_factory() as db:
             cur = ecosystem_domain.get_artifact(db, artifact_id)
-            if cur is not None and cur.version == version:
-                next_status = "disabled" if cur.install_status == "disabled" else "build_failed"
-                updated_err = ecosystem_domain.update_artifact(
+            if cur is not None:
+                ecosystem_domain.update_artifact(
                     db,
                     artifact_id,
-                    expected_version=version,
-                    install_status=next_status,
-                    image_ref=image_ref_to_keep,
+                    install_status="build_failed",
+                    image_ref=None,
                     diagnostics=diag,
                 )
-                if updated_err is not None:
-                    db.commit()
-        if del_err is not None:
-            err = AppError(
-                f"{hint}；且构建镜像删除失败，已保留 image_ref 以便重试清理: {del_err}",
-                code="ECO-IMAGE-CLEANUP-FAILED",
-                params={"detail": str(exc), "cleanup_error": del_err, "image_ref": built_image},
-            )
-            primary_exc = err
-            raise err from exc
+                db.commit()
         if isinstance(exc, EcosystemValidationError):
-            primary_exc = exc
             raise
-        err2 = EcosystemValidationError(
+        raise EcosystemValidationError(
             hint, code="ECO-BUILD-001", params={"detail": str(exc)}
-        )
-        primary_exc = err2
-        raise err2 from exc
+        ) from exc
     finally:
-        cleanup_dir_error: str | None = None
         if build_dir is not None and build_dir.exists():
             try:
                 shutil.rmtree(build_dir)
             except Exception as exc:
-                cleanup_dir_error = str(exc)
-        if cleanup_dir_error is not None:
-            if primary_exc is None:
-                raise EcosystemValidationError(
-                    f"插件构建临时目录清理失败: {cleanup_dir_error}",
-                    code="ECO-BUILD-CLEANUP",
-                )
-            raise EcosystemValidationError(
-                f"{primary_exc}（且构建临时目录清理失败: {cleanup_dir_error}）",
-                code="ECO-BUILD-CLEANUP",
-                params={"cleanup_error": cleanup_dir_error},
-            ) from primary_exc
+                logger.warning("清理插件构建临时目录失败 (%s): %s", build_dir, exc)
 
 
 def upload_plugin_zip_case(
@@ -986,9 +769,7 @@ def upload_plugin_zip_case(
     user: UserRecord,
     *,
     zip_bytes: bytes,
-    expected_sha256: str | None = None,
     source_origin: str = "local_upload",
-    trusted_market: bool = False,
     scheduler: Any | None = None,
     job_runner_client: Any | None = None,
     session_factory: Callable[[], Session] | None = None,
@@ -996,10 +777,12 @@ def upload_plugin_zip_case(
     stage_root: Path | None = None,
     wait_for_build: bool = True,
 ) -> dict[str, Any]:
-    """上传算法插件 ZIP：外部核对、归档/清单全量校验、正交审批拦截、受控构建与断网自检。"""
-    validate_ingest_source_origin(source_origin, trusted_market=trusted_market)
+    """上传算法插件 ZIP：归档/清单校验、正交审批拦截、受控构建与断网自检。"""
+    if source_origin not in SOURCE_ORIGINS:
+        raise EcosystemValidationError(
+            f"source_origin 非法: {source_origin!r}", params={"source_origin": source_origin}
+        )
     raw_bytes = bytes(zip_bytes)
-    verify_external_sha256(raw_bytes, expected_sha256)
 
     manifest, files, dirs = _inspect_plugin_zip(raw_bytes)
     kind = str(manifest["kind"])
@@ -1009,107 +792,27 @@ def upload_plugin_zip_case(
 
     settings_rec = ecosystem_domain.get_settings(db)
     admin_flag = is_admin_user(db, user.id)
-    approval = initial_approval_status(
-        settings_rec,
-        is_admin=admin_flag,
-        source_origin=source_origin,
-        trusted_market=trusted_market,
+    approval = (
+        "approved"
+        if source_origin == "online_market"
+        else initial_approval_status(settings_rec, is_admin=admin_flag, source_origin=source_origin)
     )
     initial_install = "building" if approval == "approved" else "pending"
 
     prev_image_ref: str | None = None
     prev_version: str | None = None
-    artifact: LocalArtifactRecord | None = None
     existing = ecosystem_domain.get_artifact_by_stable_id(db, kind, stable_id)
-    if existing is not None and _stale_image_info(existing)[0] is not None:
-        if existing.version == version:
-            stored = get_object(db, existing.object_id)
-            if stored != raw_bytes:
-                raise EcosystemConflictError(
-                    "同稳定标识与精确版本的算法插件已存在且归档内容不一致，禁止静默覆盖",
-                    params={"kind": kind, "stable_id": stable_id, "version": version},
-                )
-        else:
-            inflight_prev = tasks_domain.count_inflight_artifact_refs(
-                db, kind=kind, stable_id=stable_id, version=existing.version
-            )
-            if inflight_prev > 0:
-                raise EcosystemUninstallInUseError(
-                    f"旧版本 {existing.version!r} 仍有 {inflight_prev} 个在途任务使用中，禁止覆盖升级",
-                    params={
-                        "artifact_id": existing.id,
-                        "kind": kind,
-                        "stable_id": stable_id,
-                        "version": existing.version,
-                        "inflight_count": inflight_prev,
-                    },
-                )
-        existing, _, _ = _retry_stale_image_cleanup(
-            db, existing, job_runner_client=job_runner_client
-        )
-        # 若此前仅因旧镜像清理失败导致新版本停留在 build_failed，清理成功后继续推进构建
-        if (
-            existing.version == version
-            and approval == "approved"
-            and existing.approval_status == "approved"
-            and existing.install_status == "build_failed"
-            and existing.image_ref is None
-        ):
-            rebuilt_row = ecosystem_domain.update_artifact(
-                db,
-                existing.id,
-                expected_version=version,
-                install_status="building",
-                diagnostics=None,
-            )
-            assert rebuilt_row is not None
-            db.commit()
-            artifact = rebuilt_row
-            existing = None
-
     if existing is not None:
         try:
             if existing.version == version:
-                stored = get_object(db, existing.object_id)
-                if stored != raw_bytes:
-                    raise EcosystemConflictError(
-                        "同稳定标识与精确版本的算法插件已存在且归档内容不一致，禁止静默覆盖",
-                        params={"kind": kind, "stable_id": stable_id, "version": version},
-                    )
-                install = ecosystem_domain.get_member_install(db, user.id, existing.id)
-                if existing.install_status == "ready" and install is None:
-                    install = ecosystem_domain.upsert_member_install(
-                        db, user_id=user.id, artifact=existing, enabled=True
-                    )
-                db.commit()
-                payload = serialize_artifact(existing, install=install)
-                payload["idempotent"] = True
-                payload["duplicate"] = True
-                return payload
+                raise EcosystemConflictError(
+                    "同稳定标识与精确版本的算法插件已存在，禁止静默覆盖",
+                    params={"kind": kind, "stable_id": stable_id, "version": version},
+                )
 
-            # 不同版本覆盖升级：先核对旧版本无在途 CalcSnapshot 引用，先落库提交替换后再清理旧镜像
+            # 不同版本覆盖升级：先落库提交替换再 best-effort 清理旧镜像
             prev_version = existing.version
             prev_image_ref = existing.image_ref
-            inflight = tasks_domain.count_inflight_artifact_refs(
-                db, kind=kind, stable_id=stable_id, version=prev_version
-            )
-            if inflight > 0:
-                raise EcosystemUninstallInUseError(
-                    f"旧版本 {prev_version!r} 仍有 {inflight} 个在途任务使用中，禁止覆盖升级",
-                    params={
-                        "artifact_id": existing.id,
-                        "kind": kind,
-                        "stable_id": stable_id,
-                        "version": prev_version,
-                        "inflight_count": inflight,
-                    },
-                )
-            if prev_image_ref and job_runner_client is None:
-                raise AppError(
-                    "job_runner 未装配，无法清理旧版本插件镜像",
-                    code="ECO-JR-UNAVAILABLE",
-                )
-
             stored_obj = put_object(
                 db,
                 raw_bytes,
@@ -1127,7 +830,6 @@ def upload_plugin_zip_case(
             artifact = ecosystem_domain.update_artifact(
                 db,
                 existing.id,
-                expected_version=prev_version,
                 version=version,
                 source_origin=source_origin,
                 uploaded_by=user.id,
@@ -1140,11 +842,7 @@ def upload_plugin_zip_case(
                 diagnostics=None,
                 metadata_json=meta,
             )
-            if artifact is None:
-                raise EcosystemConflictError(
-                    "制品在覆盖升级期间已被并发修改，请重试",
-                    params={"artifact_id": existing.id, "stable_id": stable_id},
-                )
+            assert artifact is not None
             attach(
                 db,
                 stored_obj.id,
@@ -1172,7 +870,7 @@ def upload_plugin_zip_case(
         except Exception:
             db.rollback()
             raise
-    elif artifact is None:
+    else:
         try:
             stored_obj = put_object(
                 db,
@@ -1222,32 +920,20 @@ def upload_plugin_zip_case(
             raise
 
     if prev_image_ref and prev_version is not None:
-        del_err = _attempt_delete_built_image(
-            job_runner_client, plugin_id=stable_id, version=prev_version
-        )
-        if del_err is not None:
-            ecosystem_domain.update_artifact(
-                db,
-                artifact.id,
-                expected_version=version,
-                install_status="build_failed" if initial_install == "building" else initial_install,
-                image_ref=None,
-                diagnostics={
-                    "cleanup_error": del_err,
-                    "cleanup_retryable": True,
-                    "stale_image_ref": prev_image_ref,
-                    "stale_version": prev_version,
-                },
+        if job_runner_client is not None:
+            del_err = _attempt_delete_built_image(
+                job_runner_client, plugin_id=stable_id, version=prev_version
             )
-            db.commit()
-            raise AppError(
-                f"旧版本插件镜像清理失败，已保留重试状态: {del_err}",
-                code="ECO-IMAGE-CLEANUP-FAILED",
-                params={
-                    "artifact_id": artifact.id,
-                    "image_ref": prev_image_ref,
-                    "cleanup_error": del_err,
-                },
+            if del_err is not None:
+                logger.warning(
+                    "升级覆盖清理旧版本插件镜像告警 (%s@%s): %s",
+                    stable_id,
+                    prev_version,
+                    del_err,
+                )
+        else:
+            logger.warning(
+                "job_runner 未装配，跳过清理旧版本插件镜像 (%s@%s)", stable_id, prev_version
             )
 
     if approval == "pending":
@@ -1267,7 +953,6 @@ def upload_plugin_zip_case(
         return _execute_plugin_build_and_selftest(
             session_factory=sf,
             artifact_id=artifact.id,
-            expected_version=artifact.version,
             zip_bytes=None,
             job_runner_client=job_runner_client,
             plugin_source_root=src_root,
@@ -1337,18 +1022,8 @@ def approve_artifact_case(
                 params={"artifact_id": artifact_id, "install_status": artifact.install_status},
             )
         if artifact.approval_status == "approved" and artifact.install_status == "ready":
-            if _stale_image_info(artifact)[0] is not None:
-                artifact, _, _ = _retry_stale_image_cleanup(
-                    db, artifact, job_runner_client=job_runner_client
-                )
-            else:
-                db.commit()
+            db.commit()
             return serialize_artifact(artifact)
-
-        if _stale_image_info(artifact)[0] is not None:
-            artifact, _, _ = _retry_stale_image_cleanup(
-                db, artifact, job_runner_client=job_runner_client
-            )
 
         settings_rec = ecosystem_domain.get_settings(db)
         next_install = "ready" if artifact.kind == "device_model" else "building"
@@ -1391,7 +1066,6 @@ def approve_artifact_case(
         return _execute_plugin_build_and_selftest(
             session_factory=sf,
             artifact_id=updated.id,
-            expected_version=updated.version,
             zip_bytes=raw_bytes,
             job_runner_client=job_runner_client,
             plugin_source_root=src_root,
@@ -1437,18 +1111,7 @@ def reject_artifact_case(
                     "install_status": artifact.install_status,
                 },
             )
-        reject_diag: dict[str, Any] = {}
-        stale_ref, stale_ver = _stale_image_info(artifact)
-        if stale_ref and stale_ver:
-            reject_diag.update(
-                {
-                    "stale_image_ref": stale_ref,
-                    "stale_version": stale_ver,
-                    "cleanup_retryable": True,
-                }
-            )
-        if reason:
-            reject_diag["rejected_reason"] = reason
+        reject_diag = {"rejected_reason": reason} if reason else None
         updated = ecosystem_domain.update_artifact(
             db,
             artifact_id,
@@ -1456,7 +1119,7 @@ def reject_artifact_case(
             install_status="disabled",
             approved_by=admin_user.id,
             approved_at=datetime.now(UTC),
-            diagnostics=reject_diag or None,
+            diagnostics=reject_diag,
         )
         assert updated is not None
         audit_domain.audit(
@@ -1483,80 +1146,53 @@ def uninstall_artifact_image_case(
     job_runner_client: Any | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
-    """两阶段无状态在途保护卸载：停用下架防新引用 + 核对非终态 CalcSnapshot + delete_plugin_image。"""
+    """直接停用下架并 best-effort 清理插件镜像（失败仅记录日志告警，不阻塞状态）。"""
     require_admin(db, admin_user.id)
-    try:
-        artifact = ecosystem_domain.get_artifact(db, artifact_id)
-        if artifact is None:
-            raise EcosystemArtifactNotFoundError(
-                "生态制品不存在", params={"artifact_id": artifact_id}
-            )
-        disabled = ecosystem_domain.update_artifact(db, artifact_id, install_status="disabled")
-        assert disabled is not None
-        inflight = tasks_domain.count_inflight_artifact_refs(
-            db,
-            kind=disabled.kind,
-            stable_id=disabled.stable_id,
-            version=disabled.version,
+    artifact = ecosystem_domain.get_artifact(db, artifact_id)
+    if artifact is None:
+        raise EcosystemArtifactNotFoundError(
+            "生态制品不存在", params={"artifact_id": artifact_id}
         )
-        if inflight > 0:
-            audit_domain.audit(
-                db,
-                admin_user.id,
-                "ecosystem.artifact_disabled_inflight",
-                "local_artifact",
-                artifact_id,
-                actor_type="admin",
-                result={"inflight_count": inflight},
-            )
-            db.commit()
-            raise EcosystemUninstallInUseError(
-                f"已下架阻止新任务，当前仍有 {inflight} 个在途任务使用中，请待任务结束后再执行镜像清理",
-                params={
-                    "artifact_id": artifact_id,
-                    "kind": disabled.kind,
-                    "stable_id": disabled.stable_id,
-                    "version": disabled.version,
-                    "inflight_count": inflight,
-                },
-            )
-        db.commit()
-    except EcosystemUninstallInUseError:
-        raise
-    except Exception:
-        db.rollback()
-        raise
 
     image_deleted = False
     image_status = "not_applicable"
-    if _stale_image_info(disabled)[0] is not None:
-        disabled, stale_deleted, stale_status = _retry_stale_image_cleanup(
-            db, disabled, job_runner_client=job_runner_client, force=bool(force)
-        )
-        image_deleted = stale_deleted
-        if stale_status is not None:
-            image_status = stale_status
-    if disabled.kind != "device_model" and disabled.image_ref:
+    if artifact.kind != "device_model" and artifact.image_ref:
         if job_runner_client is None:
-            raise AppError("job_runner 未装配，无法清理插件镜像", code="ECO-JR-UNAVAILABLE")
-        try:
-            del_res = job_runner_client.delete_plugin_image(
-                disabled.stable_id, disabled.version, force=bool(force)
+            logger.warning(
+                "job_runner 未装配，跳过清理插件镜像 (%s@%s)",
+                artifact.stable_id,
+                artifact.version,
             )
-        except JobRunnerConflictError as exc:
-            raise EcosystemUninstallInUseError(
-                "镜像正被运行容器使用，请待容器退出后再执行镜像清理",
-                params={"artifact_id": artifact_id, "detail": str(exc)},
-            ) from exc
-        image_deleted = bool(del_res.deleted) or image_deleted
-        image_status = str(del_res.status)
+            image_status = "cleanup_skipped"
+        else:
+            try:
+                del_res = job_runner_client.delete_plugin_image(
+                    artifact.stable_id, artifact.version, force=bool(force)
+                )
+                image_deleted = bool(del_res.deleted)
+                image_status = str(del_res.status)
+                if not (del_res.deleted or del_res.status == "not_found"):
+                    logger.warning(
+                        "卸载清理插件镜像未完成 (%s@%s): status=%s",
+                        artifact.stable_id,
+                        artifact.version,
+                        del_res.status,
+                    )
+            except Exception as exc:
+                logger.warning(
+                    "卸载清理插件镜像失败 (%s@%s): %s",
+                    artifact.stable_id,
+                    artifact.version,
+                    exc,
+                )
+                image_status = "cleanup_failed"
 
     try:
         final_rec = ecosystem_domain.update_artifact(
             db,
             artifact_id,
+            install_status="disabled",
             image_ref=None,
-            diagnostics=_clear_stale_diag(disabled.diagnostics),
         )
         assert final_rec is not None
         audit_domain.audit(
