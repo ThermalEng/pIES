@@ -300,6 +300,18 @@ def list_files(db: Session, version_id: int) -> list[DatasetFileRecord]:
     return [_row_to_file(row) for row in rows]
 
 
+def get_version_by_object_id(db: Session, object_id: int) -> DatasetVersionRecord | None:
+    """按对象 id 查归属数据集版本（仅 file_kind='data'，取最新版本）。"""
+    row = db.execute(
+        select(DatasetVersion)
+        .join(DatasetFile, DatasetFile.dataset_version_id == DatasetVersion.id)
+        .where(DatasetFile.object_id == object_id, DatasetFile.file_kind == "data")
+        .order_by(DatasetVersion.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    return _row_to_version(row) if row is not None else None
+
+
 # ---------------------------------------------------------------------------
 # ORM 表定义: Wave2A 由 iesplan.models.dataset 迁入, 表真相归本域所有。
 # ---------------------------------------------------------------------------

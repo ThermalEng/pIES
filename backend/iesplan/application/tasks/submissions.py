@@ -1516,16 +1516,17 @@ def _check_submit_coverage(
     evaluation: Mapping[str, Any],
     effective: EffectiveFinanceConfig,
 ) -> None:
-    """The unique horizon coverage validation at submit from frozen finance metadata.
+    """The unique horizon & source-metadata validation at submit.
 
     Only actually tariff-bound prices are consulted. Whole-term time_series
     requires the exact horizon; monthly_daily each source requires exactly one
-    complete day. Declared metadata on the frozen snapshot is trusted directly
-    without re-reading or re-parsing object CSV bytes.
+    complete day. Authoritative DB ingest metadata (`dataset_versions` /
+    `dataset_files`) is checked for each referenced object ID without re-reading
+    CSV bytes (falling back to object parse only for unregistered test objects).
     """
-    from iesplan.finance import DAY_POINTS
+    from iesplan.finance import DAY_POINTS, parse_price_series_file
+    from iesplan.storage.contracts import ObjectCorruptError
 
-    del db
     canonical = json.loads(artifact.canonical_text)
     baseline = canonical.get("project_baseline") or {}
     resolution = baseline["resolution"]
@@ -1548,37 +1549,103 @@ def _check_submit_coverage(
     expected_horizon = horizon_point_count(
         resolution, baseline["start_year"], evaluation["operation_years"],
     )
+    source_meta_by_oid: dict[str, tuple[int, str, str]] = {}
     for binding_id in sorted(bindings):
         price_id = bindings[binding_id]["price"]
         price = price_catalog.get(price_id)
         if price is None or price.kind == "constant":
             continue
         if price.kind == "time_series":
-            refs_meta = (("time_series", price.series_meta, expected_horizon),)
+            refs_meta = (("time_series", price.ref, price.series_meta, expected_horizon),)
         elif price.kind == "monthly_daily":
             refs_meta = tuple(
-                (str(month), price.months[str(month)].series_meta, DAY_POINTS[resolution])
+                (str(month), price.months[str(month)].ref,
+                 price.months[str(month)].series_meta, DAY_POINTS[resolution])
                 for month in range(1, 13)
             )
         else:
             continue
-        for month, declared, expected_points in refs_meta:
+        for month, oid, declared, expected_points in refs_meta:
             field = f"tariff_bindings.{binding_id}.price"
+            if oid not in source_meta_by_oid:
+                try:
+                    obj = object_info(db, oid)
+                except NotFoundError:
+                    raise InvalidRequestError(
+                        "价格来源对象不存在或不可读取",
+                        code="TASK-REQ-017",
+                        params={"binding_id": binding_id, "price": price_id,
+                                "month": month, "reason": "object_unavailable"},
+                        location={"object_type": "tariff_binding",
+                                  "object_id": str(binding_id), "field": field},
+                    ) from None
+                ver = dataset_domain.get_version_by_object_id(db, obj["id"])
+                if ver is not None:
+                    qr = ver.quality_report if isinstance(ver.quality_report, Mapping) else {}
+                    if qr.get("schema") != "ies.price-series" or qr.get("row_count") is None:
+                        raise InvalidRequestError(
+                            "价格来源对象内容不可解析",
+                            code="TASK-REQ-017",
+                            params={"binding_id": binding_id, "price": price_id,
+                                    "month": month, "reason": "object_unparsable"},
+                            location={"object_type": "tariff_binding",
+                                      "object_id": str(binding_id), "field": field},
+                        )
+                    source_meta_by_oid[oid] = (
+                        int(qr["row_count"]),
+                        str(qr.get("resolution") or ver.resolution or ""),
+                        str(qr.get("unit") or (ver.units or {}).get("price") or ""),
+                    )
+                else:
+                    try:
+                        raw = get_object(db, oid)
+                    except (NotFoundError, ObjectCorruptError):
+                        raise InvalidRequestError(
+                            "价格来源对象不存在或不可读取",
+                            code="TASK-REQ-017",
+                            params={"binding_id": binding_id, "price": price_id,
+                                    "month": month, "reason": "object_unavailable"},
+                            location={"object_type": "tariff_binding",
+                                      "object_id": str(binding_id), "field": field},
+                        ) from None
+                    parsed, diagnostics = parse_price_series_file(raw)
+                    if parsed is None or any(d.blocking for d in diagnostics):
+                        raise InvalidRequestError(
+                            "价格来源对象内容不可解析",
+                            code="TASK-REQ-017",
+                            params={"binding_id": binding_id, "price": price_id,
+                                    "month": month, "reason": "object_unparsable"},
+                            location={"object_type": "tariff_binding",
+                                      "object_id": str(binding_id), "field": field},
+                        )
+                    source_meta_by_oid[oid] = (
+                        len(parsed.values),
+                        parsed.meta.resolution,
+                        parsed.meta.unit,
+                    )
+            actual_count, actual_resolution, actual_unit = source_meta_by_oid[oid]
             if (
-                declared.point_count != expected_points
+                actual_count != expected_points
+                or declared.point_count != expected_points
                 or declared.resolution != resolution
+                or actual_resolution != declared.resolution
+                or actual_unit != declared.unit
             ):
                 raise InvalidRequestError(
-                    "价格来源长度或分辨率与项目基线或运营时轴不相容",
+                    "价格来源长度／分辨率／单位与冻结声明或运营时轴不相容",
                     code="TASK-REQ-017",
                     params={
                         "binding_id": binding_id,
                         "price": price_id,
                         "month": month,
+                        "actual_point_count": actual_count,
                         "declared_point_count": declared.point_count,
                         "expected_point_count": expected_points,
+                        "source_resolution": actual_resolution,
                         "declared_resolution": declared.resolution,
                         "project_resolution": resolution,
+                        "source_unit": actual_unit,
+                        "declared_unit": declared.unit,
                     },
                     location={"object_type": "tariff_binding",
                               "object_id": str(binding_id), "field": field},
@@ -1801,6 +1868,7 @@ def _dataset_contents_for(
                 "resolution": qr.get("resolution") or ver.resolution,
                 "row_count": qr.get("row_count", data_file.row_count),
                 "column_order": list(qr.get("column_order") or ()),
+                "column_bounds": dict(qr.get("column_bounds") or {}),
                 "units": dict(ver.units or {}),
             }
         else:

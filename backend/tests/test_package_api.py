@@ -544,6 +544,32 @@ def test_import_proposal_rejects_forbidden_sections(client: TestClient, db: Sess
     assert any("禁止内容" in r for r in exc.value.reasons)
 
 
+@pytest.mark.parametrize(
+    "objects_payload",
+    [
+        [None],
+        [{}],
+        [{"path": "missing.csv"}],
+        [{"path": "project.json"}, {"path": "project.json"}],
+    ],
+)
+def test_import_rejects_malformed_objects_entries(objects_payload: list) -> None:
+    """外部包 manifest.objects 结构损坏或指向缺失文件时，在 parse_package 边界抛出 ImportValidationError。"""
+    buf = io.BytesIO()
+    manifest = {
+        "format_version": package_domain.PACKAGE_FORMAT_VERSION,
+        "package_type": "project",
+        "files": {"project": "project.json", "draft": "draft.json"},
+        "objects": objects_payload,
+    }
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout:
+        zout.writestr("manifest.json", json.dumps(manifest).encode("utf-8"))
+        zout.writestr("project.json", b"{}")
+        zout.writestr("draft.json", b"{}")
+    with pytest.raises(package_domain.ImportValidationError):
+        package_domain.parse_package(buf.getvalue())
+
+
 # ---------------------------------------------------------------------------
 # 下载授权(短期单对象)
 # ---------------------------------------------------------------------------

@@ -47,6 +47,7 @@ from iesplan.computation.generators import (
     build_project_model,
     build_project_model_with_facts,
     build_registry,
+    generate_highs_bundle,
     iter_mps_chunks,
     write_mps,
 )
@@ -180,6 +181,7 @@ __all__ = [
     "check_relative_path",
     "collect_resource_ids",
     "export_bundle_files",
+    "generate_highs_bundle",
     "load_bundle_schema",
     "load_calculation_config_schema",
     "manifest_to_yaml_bytes",
