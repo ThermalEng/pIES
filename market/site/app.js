@@ -173,20 +173,6 @@
     return node;
   }
 
-  function resolveSafeRelativeUrl(rawPath) {
-    if (typeof rawPath !== 'string' || !rawPath) return null;
-    if (rawPath.startsWith('/') || rawPath.includes('\\')) return null;
-    const segments = rawPath.split('/');
-    if (segments.some((s) => s === '' || s === '.' || s === '..')) return null;
-    try {
-      const resolved = new URL(rawPath, window.location.href);
-      if (resolved.origin !== window.location.origin) return null;
-      return resolved.href;
-    } catch {
-      return null;
-    }
-  }
-
   function formatBytes(bytes) {
     if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '—';
     if (bytes < 1024) return `${bytes} B`;
@@ -221,8 +207,7 @@
   }
 
   function downloadFilename(item) {
-    const safeUrl = resolveSafeRelativeUrl(item.url);
-    if (!safeUrl) return `${item.id || 'artifact'}`;
+    if (typeof item.url !== 'string' || !item.url) return `${item.id || 'artifact'}`;
     const parts = item.url.split('/');
     return parts[parts.length - 1] || `${item.id}`;
   }
@@ -237,21 +222,6 @@
       }
     } catch {
       copied = false;
-    }
-    if (!copied) {
-      const ta = document.createElement('textarea');
-      ta.value = sha;
-      ta.setAttribute('readonly', '');
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      try {
-        copied = document.execCommand('copy');
-      } catch {
-        copied = false;
-      }
-      document.body.removeChild(ta);
     }
     if (copied && btn) {
       btn.textContent = msg('copiedSha');
@@ -370,11 +340,10 @@
     });
 
     const actions = el('div', { className: 'market-card__actions' }, [detailsBtn]);
-    const safeDownloadUrl = resolveSafeRelativeUrl(item.url);
-    if (safeDownloadUrl) {
+    if (typeof item.url === 'string' && item.url) {
       const dl = el('a', {
         className: 'market-btn market-btn--primary',
-        href: safeDownloadUrl,
+        href: item.url,
         download: downloadFilename(item),
         'data-action': 'download',
         textContent: msg('download'),
@@ -436,9 +405,8 @@
     dom.modalCopySha.textContent = msg('copySha');
     dom.modalCopySha.classList.remove('is-copied');
 
-    const safeDownloadUrl = resolveSafeRelativeUrl(item.url);
-    if (safeDownloadUrl) {
-      dom.modalDownload.href = safeDownloadUrl;
+    if (typeof item.url === 'string' && item.url) {
+      dom.modalDownload.href = item.url;
       dom.modalDownload.setAttribute('download', downloadFilename(item));
       dom.modalDownload.hidden = false;
       dom.modalDownload.textContent = msg('download');
@@ -460,14 +428,13 @@
     dom.modalReadmeError.hidden = true;
     dom.modalReadmeError.textContent = '';
 
-    const safeReadmeUrl = resolveSafeRelativeUrl(item.readme_url);
-    if (!safeReadmeUrl) {
+    if (typeof item.readme_url !== 'string' || !item.readme_url) {
       dom.modalReadmeBody.textContent = msg('readmeNone');
     } else {
       dom.modalReadmeBody.textContent = msg('readmeLoading');
       const controller = new AbortController();
       state.readmeAbort = controller;
-      fetch(safeReadmeUrl, { cache: 'no-store', signal: controller.signal })
+      fetch(item.readme_url, { cache: 'no-store', signal: controller.signal })
         .then(async (res) => {
           if (!res.ok) {
             throw new Error(`HTTP ${res.status}`);

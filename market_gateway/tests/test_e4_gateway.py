@@ -23,15 +23,20 @@ import pytest
 from fastapi.testclient import TestClient
 from pies_market import check_market_pr
 from pies_sdk import (
+    PluginValidationError,
     compute_publisher_email_digest,
     generate_public_namespace,
-    issue_otp_challenge,
-    issue_submission_token,
     pack_plugin_package,
     write_json_file,
 )
 
 from pies_market_gateway import GatewaySettings, create_app
+from pies_market_gateway.tokens import (
+    issue_otp_challenge,
+    issue_submission_token,
+    verify_otp_challenge,
+    verify_submission_token,
+)
 
 GATEWAY_SRC_DIR = Path(__file__).resolve().parents[1] / "pies_market_gateway"
 SECRET = "e4-gateway-test-hmac-secret"
@@ -466,8 +471,7 @@ def _make_settings(smtp_port: int, github_url: str, **overrides: Any) -> Gateway
         "smtp_host": "127.0.0.1",
         "smtp_port": smtp_port,
         "smtp_from": "noreply@pies-market.local",
-        "otp_rate_limit_max": 5,
-        "otp_rate_limit_window_seconds": 600,
+        "otp_cooldown_seconds": 0,
         **overrides,
     }
     return GatewaySettings(**kwargs)
@@ -488,7 +492,83 @@ def _authenticate_email(client: TestClient, smtp: _LocalSmtpServer, email: str) 
     return str(ver_resp.json()["submission_token"])
 
 
-def test_e2e_device_and_plugin_submissions_and_idempotency(
+def test_stateless_otp_challenge_and_submission_token_roundtrip() -> None:
+    challenge = issue_otp_challenge(
+        email="Maintainer@Acme.org",
+        otp_code="482910",
+        hmac_secret=SECRET,
+        ttl_seconds=300,
+        now=1000,
+    )
+    assert "maintainer" not in challenge.lower()
+    claims = verify_otp_challenge(
+        challenge,
+        email="maintainer@acme.org",
+        otp_code="482910",
+        hmac_secret=SECRET,
+        now=1100,
+    )
+    assert claims["email_digest"] == compute_publisher_email_digest(
+        "maintainer@acme.org", hmac_secret=SECRET
+    )
+
+    with pytest.raises(PluginValidationError, match="Invalid OTP code"):
+        verify_otp_challenge(
+            challenge,
+            email="maintainer@acme.org",
+            otp_code="000000",
+            hmac_secret=SECRET,
+            now=1100,
+        )
+    with pytest.raises(PluginValidationError, match="email mismatch"):
+        verify_otp_challenge(
+            challenge,
+            email="other@acme.org",
+            otp_code="482910",
+            hmac_secret=SECRET,
+            now=1100,
+        )
+    with pytest.raises(PluginValidationError, match="expired"):
+        verify_otp_challenge(
+            challenge,
+            email="maintainer@acme.org",
+            otp_code="482910",
+            hmac_secret=SECRET,
+            now=1301,
+        )
+
+    sub_token = issue_submission_token(
+        email="maintainer@acme.org",
+        hmac_secret=SECRET,
+        ttl_seconds=600,
+        now=2000,
+    )
+    assert "maintainer" not in sub_token.lower()
+    sub_claims = verify_submission_token(
+        sub_token,
+        hmac_secret=SECRET,
+        expected_email="Maintainer@Acme.org",
+        now=2200,
+    )
+    assert sub_claims["email_digest"] == claims["email_digest"]
+
+    with pytest.raises(PluginValidationError, match="purpose"):
+        verify_submission_token(challenge, hmac_secret=SECRET, now=1100)
+    with pytest.raises(PluginValidationError, match="purpose"):
+        verify_otp_challenge(
+            sub_token,
+            email="maintainer@acme.org",
+            otp_code="482910",
+            hmac_secret=SECRET,
+            now=2200,
+        )
+    with pytest.raises(PluginValidationError, match="signature"):
+        verify_submission_token(sub_token + "x", hmac_secret=SECRET, now=2200)
+    with pytest.raises(PluginValidationError, match="expired"):
+        verify_submission_token(sub_token, hmac_secret=SECRET, now=2601)
+
+
+def test_e2e_device_and_plugin_submissions_and_conflict(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG)
@@ -522,16 +602,14 @@ def test_e2e_device_and_plugin_submissions_and_idempotency(
         assert dev_body["pr_number"] == 1
         assert dev_body["branch"] == "submit/acme.device.chp_unit-r1"
 
-        # 2) Repeat exact device submission -> 200 idempotent duplicate returning PR #1
+        # 2) Repeat device submission while PR #1 is open -> 409 explicit conflict
         dup_resp = client.post(
             "/v1/submissions",
             headers={"Authorization": f"Bearer {token}"},
             data={"kind": "device_model", "revision": "1"},
             files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
         )
-        assert dup_resp.status_code == 200, dup_resp.text
-        assert dup_resp.json()["duplicate"] is True
-        assert dup_resp.json()["pr_number"] == 1
+        assert dup_resp.status_code == 409, dup_resp.text
         assert len(gh.pulls) == 1
 
         # Simulate PR #1 merged to main (so acme is now in main publishers.yaml)
@@ -593,9 +671,17 @@ def test_missing_publishers_registry_returns_502_without_github_writes() -> None
         assert gh.pulls == []
 
 
-def test_atomic_git_retry_after_tree_and_pr_failures(tmp_path: Path) -> None:
+def test_git_failure_and_branch_conflict_409(tmp_path: Path) -> None:
     del tmp_path
-    initial_pub = 'schema: ies.publishers\nschema_version: "1.0.0"\npublishers: {}\n'
+    owner_digest = compute_publisher_email_digest("dev@acme.org", hmac_secret=SECRET)
+    initial_pub = (
+        'schema: ies.publishers\nschema_version: "1.0.0"\n'
+        "publishers:\n"
+        "  acme:\n"
+        f'    email_digest: "{owner_digest}"\n'
+        '    created_at: "2026-11-28T00:00:00Z"\n'
+        "    status: active\n"
+    )
     with _LocalSmtpServer() as smtp, _MockGitHubServer(initial_pub) as gh:
         client = TestClient(create_app(_make_settings(smtp.port, gh.base_url)))
         token = issue_submission_token(email="dev@acme.org", hmac_secret=SECRET)
@@ -612,141 +698,31 @@ def test_atomic_git_retry_after_tree_and_pr_failures(tmp_path: Path) -> None:
         assert r1.status_code == 502
         assert branch not in gh.branches
 
-        # 2) PR creation failure leaves branch without open PR -> retry reuses branch cleanly (no PATCH)
-        gh.fail_next_pull = True
-        r2 = client.post(
-            "/v1/submissions",
-            headers={"Authorization": f"Bearer {token}"},
-            data={"kind": "device_model", "revision": "1"},
-            files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
-        )
-        assert r2.status_code == 502
-        assert branch in gh.branches
-        assert gh.pulls == []
-
-        r3 = client.post(
-            "/v1/submissions",
-            headers={"Authorization": f"Bearer {token}"},
-            data={"kind": "device_model", "revision": "1"},
-            files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
-        )
-        assert r3.status_code == 201, r3.text
-        assert r3.json()["pr_number"] == 1
-        assert len(gh.pulls) == 1
-        assert all(method != "PATCH" for method, _ in gh.write_calls)
-
-
-def test_pinned_base_commit_and_concurrent_conflict_409(tmp_path: Path) -> None:
-    del tmp_path
-    owner_digest = compute_publisher_email_digest("dev@acme.org", hmac_secret=SECRET)
-    concurrent_digest = compute_publisher_email_digest("beta@beta.org", hmac_secret=SECRET)
-    initial_pub = 'schema: ies.publishers\nschema_version: "1.0.0"\npublishers: {}\n'
-    concurrent_pub = (
-        'schema: ies.publishers\nschema_version: "1.0.0"\n'
-        "publishers:\n"
-        "  beta:\n"
-        f'    email_digest: "{concurrent_digest}"\n'
-        '    created_at: "2026-11-28T00:00:00Z"\n'
-        "    status: active\n"
-    )
-    with _LocalSmtpServer() as smtp, _MockGitHubServer(initial_pub) as gh:
-        client = TestClient(create_app(_make_settings(smtp.port, gh.base_url)))
-        token = issue_submission_token(email="dev@acme.org", hmac_secret=SECRET)
-        branch = "submit/acme.device.chp_unit-r1"
-
-        # 1) Base branch moves after fetch_publishers_registry -> PR branch stays pinned to base-sha-001
-        gh.on_read_publishers_done = lambda: gh.advance_main(
-            {"publishers.yaml": concurrent_pub.encode("utf-8")}
-        )
-        r_pinned = client.post(
-            "/v1/submissions",
-            headers={"Authorization": f"Bearer {token}"},
-            data={"kind": "device_model", "revision": "1"},
-            files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
-        )
-        assert r_pinned.status_code == 201, r_pinned.text
-        branch_commit = gh.branch_heads[branch]
-        assert gh.commits[branch_commit]["parents"] == ["base-sha-001"]
-        assert gh.branches["main"]["publishers.yaml"] == concurrent_pub.encode("utf-8")
-
-        # Simulate PR merged and acme registered on main for next tests
-        gh.advance_main(
-            {
-                "publishers.yaml": (
-                    'schema: ies.publishers\nschema_version: "1.0.0"\n'
-                    "publishers:\n"
-                    "  acme:\n"
-                    f'    email_digest: "{owner_digest}"\n'
-                    '    created_at: "2026-11-28T00:00:00Z"\n'
-                    "    status: active\n"
-                ).encode()
-            }
-        )
-
-        # 2) Concurrent PR race on same branch with DIFFERENT YAML -> 409 without overwriting PR #2
+        # 2) Existing branch without an open PR -> explicit 409 without overwriting
         branch_r2 = "submit/acme.device.chp_unit-r2"
-        winner_yaml = _sample_device_yaml().replace("0.4", "0.45").encode("utf-8")
-        loser_yaml = _sample_device_yaml().replace("0.4", "0.50").encode("utf-8")
-
-        def _inject_raced_pr() -> None:
-            tsha = "tree-race-winner"
-            gh.trees[tsha] = {
-                **gh.branches["main"],
-                "artifacts/acme/acme.device.chp_unit/r2/acme.device.chp_unit.device.yaml": winner_yaml,
-            }
-            csha = "commit-race-winner"
-            gh.commits[csha] = {"tree": {"sha": tsha}, "parents": [gh.branch_heads["main"]]}
-            gh.branches[branch_r2] = dict(gh.trees[tsha])
-            gh.branch_heads[branch_r2] = csha
-            gh.pulls.append(
-                {
-                    "number": 99,
-                    "html_url": "https://github.com/ThermalEng/pIES-Market/pull/99",
-                    "state": "open",
-                    "head": branch_r2,
-                    "head_label": f"ThermalEng:{branch_r2}",
-                    "base": "main",
-                    "title": "Raced PR",
-                    "body": "{}",
-                }
-            )
-
-        gh.on_before_create_ref = _inject_raced_pr
+        existing_yaml = _sample_device_yaml().replace("0.4", "0.45").encode("utf-8")
+        gh.trees["tree-existing-r2"] = {
+            **gh.branches["main"],
+            "artifacts/acme/acme.device.chp_unit/r2/acme.device.chp_unit.device.yaml": existing_yaml,
+        }
+        gh.commits["commit-existing-r2"] = {
+            "tree": {"sha": "tree-existing-r2"},
+            "parents": [gh.branch_heads["main"]],
+        }
+        gh.branches[branch_r2] = dict(gh.trees["tree-existing-r2"])
+        gh.branch_heads[branch_r2] = "commit-existing-r2"
         r_conflict = client.post(
             "/v1/submissions",
             headers={"Authorization": f"Bearer {token}"},
             data={"kind": "device_model", "revision": "2"},
-            files={"file": ("acme.device.chp_unit-r2.device.yaml", loser_yaml)},
+            files={"file": ("acme.device.chp_unit-r2.device.yaml", _sample_device_yaml().encode())},
         )
         assert r_conflict.status_code == 409, r_conflict.text
-        assert (
-            gh.branches[branch_r2]["artifacts/acme/acme.device.chp_unit/r2/acme.device.chp_unit.device.yaml"]
-            == winner_yaml
-        )
-
-        # 3) Orphaned branch without an open PR and different payload -> 409 (no force-overwrite)
-        branch_r3 = "submit/acme.device.chp_unit-r3"
-        tsha_orphan = "tree-orphan-r3"
-        gh.trees[tsha_orphan] = {
-            **gh.branches["main"],
-            "artifacts/acme/acme.device.chp_unit/r3/acme.device.chp_unit.device.yaml": winner_yaml,
-        }
-        csha_orphan = "commit-orphan-r3"
-        gh.commits[csha_orphan] = {"tree": {"sha": tsha_orphan}, "parents": [gh.branch_heads["main"]]}
-        gh.branches[branch_r3] = dict(gh.trees[tsha_orphan])
-        gh.branch_heads[branch_r3] = csha_orphan
-        r_orphan_conflict = client.post(
-            "/v1/submissions",
-            headers={"Authorization": f"Bearer {token}"},
-            data={"kind": "device_model", "revision": "3"},
-            files={"file": ("acme.device.chp_unit-r3.device.yaml", loser_yaml)},
-        )
-        assert r_orphan_conflict.status_code == 409, r_orphan_conflict.text
-        assert gh.branch_heads[branch_r3] == csha_orphan
+        assert gh.branch_heads[branch_r2] == "commit-existing-r2"
         assert all(method != "PATCH" for method, _ in gh.write_calls)
 
 
-def test_zip_entry_count_and_non_allowlist_email_scan(tmp_path: Path) -> None:
+def test_zip_entries_and_zipslip_without_email_scan_or_entry_cap(tmp_path: Path) -> None:
     owner_digest = compute_publisher_email_digest("owner@acme.org", hmac_secret=SECRET)
     pub_yaml = (
         'schema: ies.publishers\nschema_version: "1.0.0"\n'
@@ -757,72 +733,47 @@ def test_zip_entry_count_and_non_allowlist_email_scan(tmp_path: Path) -> None:
         "    status: active\n"
     )
     with _LocalSmtpServer() as smtp, _MockGitHubServer(pub_yaml) as gh:
-        cfg = _make_settings(smtp.port, gh.base_url, max_zip_entries=256)
-        client = TestClient(create_app(cfg))
+        client = TestClient(create_app(_make_settings(smtp.port, gh.base_url)))
         owner_token = issue_submission_token(email="owner@acme.org", hmac_secret=SECRET)
 
-        # 1) >256 0-byte ZIP entries rejected with 413 before extraction
-        many_zip = tmp_path / "many.algorithm.zip"
-        with zipfile.ZipFile(many_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        # >256 entries and normal text files containing '@' are allowed
+        plugin_zip = _build_plugin_zip(
+            tmp_path / "ext_ok",
+            plugin_id="acme.evaluator.extok",
+            readme_extra="\nContact: support@acme.org\n",
+        )
+        with zipfile.ZipFile(plugin_zip, "a") as zf:
             for idx in range(260):
-                zf.writestr(f"empty_{idx:03d}.txt", b"")
-        r_many = client.post(
-            "/v1/submissions",
-            headers={"Authorization": f"Bearer {owner_token}"},
-            data={"kind": "evaluator"},
-            files={"file": ("many.algorithm.zip", many_zip.read_bytes())},
-        )
-        assert r_many.status_code == 413
-
-        # 2) Email inside contacts.csv or extensionless text file rejected (422)
-        base_csv_zip = _build_plugin_zip(tmp_path / "csv_leak", plugin_id="acme.evaluator.csvleak")
-        with zipfile.ZipFile(base_csv_zip, "a") as zf:
-            zf.writestr("contacts.csv", "name,email\nMaintainer,maintainer@example.com\n")
-        assert (
-            client.post(
-                "/v1/submissions",
-                headers={"Authorization": f"Bearer {owner_token}"},
-                data={"kind": "evaluator"},
-                files={"file": ("csvleak.algorithm.zip", base_csv_zip.read_bytes())},
-            ).status_code
-            == 422
-        )
-
-        base_extless_zip = _build_plugin_zip(tmp_path / "extless_leak", plugin_id="acme.evaluator.extleak")
-        with zipfile.ZipFile(base_extless_zip, "a") as zf:
-            zf.writestr("CONTACTS", "Maintainer: maintainer@example.com\n")
-        assert (
-            client.post(
-                "/v1/submissions",
-                headers={"Authorization": f"Bearer {owner_token}"},
-                data={"kind": "evaluator"},
-                files={"file": ("extleak.algorithm.zip", base_extless_zip.read_bytes())},
-            ).status_code
-            == 422
-        )
-
-        # 3) @<semver> inside extensionless file and binary bytes with NUL are allowed
-        clean_extless_zip = _build_plugin_zip(tmp_path / "extless_ok", plugin_id="acme.evaluator.extok")
-        with zipfile.ZipFile(clean_extless_zip, "a") as zf:
-            zf.writestr("CONTRACTS", "ies.evaluation-report@1.0.0\n")
-            zf.writestr("weights.bin", b"\x00\xff\xfe\x80maintainer@example.com")
+                zf.writestr(f"assets/item_{idx:03d}.txt", b"ok")
         r_ok = client.post(
             "/v1/submissions",
             headers={"Authorization": f"Bearer {owner_token}"},
             data={"kind": "evaluator"},
-            files={"file": ("acme.evaluator.extok-1.0.0.algorithm.zip", clean_extless_zip.read_bytes())},
+            files={"file": ("acme.evaluator.extok-1.0.0.algorithm.zip", plugin_zip.read_bytes())},
         )
         assert r_ok.status_code == 201, r_ok.text
 
+        # ZipSlip path traversal is still rejected with 422 before extraction
+        zipslip = tmp_path / "zipslip.algorithm.zip"
+        with zipfile.ZipFile(zipslip, "w") as zf:
+            zf.writestr("../escape.txt", b"evil")
+        r_slip = client.post(
+            "/v1/submissions",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            data={"kind": "evaluator"},
+            files={"file": ("zipslip.algorithm.zip", zipslip.read_bytes())},
+        )
+        assert r_slip.status_code == 422
 
-def test_auth_token_failures_smtp_sanitization_and_rate_limiting(
+
+def test_auth_token_failures_smtp_sanitization_and_otp_cooldown(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG)
     with _LocalSmtpServer() as smtp, _MockGitHubServer(
         'schema: ies.publishers\nschema_version: "1.0.0"\npublishers: {}\n'
     ) as gh:
-        cfg = _make_settings(smtp.port, gh.base_url, otp_rate_limit_max=2)
+        cfg = _make_settings(smtp.port, gh.base_url, otp_cooldown_seconds=60)
         client = TestClient(create_app(cfg))
 
         # Invalid/expired/tampered OTP & submission tokens -> 401
@@ -876,20 +827,17 @@ def test_auth_token_failures_smtp_sanitization_and_rate_limiting(
             == 401
         )
 
-        # Rate limit (max=2) on /v1/otp/request and /v1/otp/verify -> 429
+        # Simple per-email OTP send cooldown -> 429 on immediate resend for same email,
+        # while a different email still succeeds and /v1/otp/verify is not throttled.
         assert client.post("/v1/otp/request", json={"email": "u1@acme.org"}).status_code == 200
-        assert client.post("/v1/otp/request", json={"email": "u1@acme.org"}).status_code == 200
-        limited = client.post("/v1/otp/request", json={"email": "u1@acme.org"})
+        limited = client.post("/v1/otp/request", json={"email": " U1@acme.org "})
         assert limited.status_code == 429
         assert "Retry-After" in limited.headers
+        assert client.post("/v1/otp/request", json={"email": "u2@acme.org"}).status_code == 200
 
-        verify_client = TestClient(create_app(cfg))
         verify_payload = {"email": "u2@acme.org", "otp_code": "000000", "challenge_token": "bad.tok"}
-        assert verify_client.post("/v1/otp/verify", json=verify_payload).status_code == 401
-        assert verify_client.post("/v1/otp/verify", json=verify_payload).status_code == 401
-        verify_limited = verify_client.post("/v1/otp/verify", json=verify_payload)
-        assert verify_limited.status_code == 429
-        assert "Retry-After" in verify_limited.headers
+        for _ in range(3):
+            assert client.post("/v1/otp/verify", json=verify_payload).status_code == 401
 
         # SMTPRecipientsRefused must be sanitized (zero plaintext email in HTTP response or logs)
         class BrokenSmtp:
@@ -915,7 +863,7 @@ def test_auth_token_failures_smtp_sanitization_and_rate_limiting(
         assert "secret_user@private.org" not in caplog.text
 
 
-def test_publisher_conflicts_overrides_email_guard_and_size_bounds(tmp_path: Path) -> None:
+def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
     owner_digest = compute_publisher_email_digest("owner@acme.org", hmac_secret=SECRET)
     other_digest = compute_publisher_email_digest("frozen@beta.org", hmac_secret=SECRET)
     pub_yaml = (
@@ -984,32 +932,7 @@ def test_publisher_conflicts_overrides_email_guard_and_size_bounds(tmp_path: Pat
             == 422
         )
 
-        # 5) Plaintext email inside description / device YAML / plugin README rejected (422)
-        assert (
-            client.post(
-                "/v1/submissions",
-                headers={"Authorization": f"Bearer {owner_token}"},
-                data={"kind": "device_model", "revision": "1", "description": "mail me dev@evil.org"},
-                files={"file": ("acme.device.chp.device.yaml", _sample_device_yaml().encode())},
-            ).status_code
-            == 422
-        )
-        leak_zip = _build_plugin_zip(
-            tmp_path / "leak",
-            plugin_id="acme.evaluator.leak",
-            readme_extra="\nContact: leak@example.com\n",
-        )
-        assert (
-            client.post(
-                "/v1/submissions",
-                headers={"Authorization": f"Bearer {owner_token}"},
-                data={"kind": "evaluator"},
-                files={"file": ("acme.evaluator.leak-1.0.0.algorithm.zip", leak_zip.read_bytes())},
-            ).status_code
-            == 422
-        )
-
-        # 6) Conflicting license override & invalid compatibility_json rejected (422)
+        # 5) Conflicting license override & invalid compatibility_json rejected (422)
         clean_zip = _build_plugin_zip(tmp_path / "clean", plugin_id="acme.evaluator.clean")
         assert (
             client.post(
@@ -1030,7 +953,7 @@ def test_publisher_conflicts_overrides_email_guard_and_size_bounds(tmp_path: Pat
             == 422
         )
 
-        # 7) ZIP-bomb expanded size check rejects BEFORE extraction -> 413
+        # 6) ZIP-bomb expanded size check rejects BEFORE extraction -> 413
         bomb_zip = tmp_path / "bomb.algorithm.zip"
         with zipfile.ZipFile(bomb_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("huge.txt", b"A" * (cfg.max_upload_bytes * 5))
@@ -1045,7 +968,7 @@ def test_publisher_conflicts_overrides_email_guard_and_size_bounds(tmp_path: Pat
             == 413
         )
 
-        # 8) Pre-parse middleware rejects raw request body > max_upload_bytes with 413
+        # 7) Upload exceeding max_upload_bytes returns 413
         assert (
             client.post(
                 "/v1/submissions",

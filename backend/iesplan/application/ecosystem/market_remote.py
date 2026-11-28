@@ -2,20 +2,15 @@
 
 核心规则：
 - ``local`` 模式下禁止任何在线公共市场或投稿网关出站请求（统一 403 ECO-MARKET-LOCAL-MODE）。
-- 远端下载严格遵循外部边界三分校验（``verify_external_sha256(..., required=True)``），入库标记
-  ``source_origin="online_market", trusted_market=True`` 自动免审批，
-  不影响 ``local_upload_requires_approval``。
+- 远端下载严格校验一次 ``index.json`` 声明的 ``sha256``（``verify_external_sha256(..., required=True)``）。
 - 无状态投稿代理绝不持久化、审计或打印任何明文邮箱。
 """
 
 from __future__ import annotations
 
-import io
 import json
 import re
-import zipfile
 from collections.abc import Mapping
-from datetime import datetime
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -23,10 +18,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from iesplan import ecosystem as ecosystem_domain
-from iesplan.application.ecosystem.common import (
-    validate_artifact_stable_id,
-    verify_external_sha256,
-)
+from iesplan.application.ecosystem.common import verify_external_sha256
 from iesplan.application.ecosystem.device_models import import_device_model_case
 from iesplan.application.ecosystem.integration import augment_stage_registries_for_user
 from iesplan.application.ecosystem.plugins import (
@@ -36,8 +28,6 @@ from iesplan.application.ecosystem.plugins import (
 from iesplan.computation.config import build_stage_plugin_map
 from iesplan.computation.protocols import thaw_json_value
 from iesplan.core.errors import AppError, ForbiddenError, http_error
-from iesplan.core.yamlmini import load as _yaml_load
-from iesplan.devices import parse_candidate_text, parse_device_model_v2
 from iesplan.ecosystem import (
     ARTIFACT_KINDS,
     PLUGIN_KINDS,
@@ -51,42 +41,6 @@ from iesplan.identity.contracts import UserRecord
 _MARKET_INDEX_SCHEMA = "ies.market-index"
 _MARKET_INDEX_VERSION = "1.0.0"
 _SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
-_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
-_CONTRACT_REF_RE = re.compile(r"^[a-z0-9_-]+(\.[a-z0-9_-]+)+@[0-9]+\.[0-9]+\.[0-9]+$")
-_COMPAT_CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|!=)?\s*(\d+\.\d+\.\d+)$")
-
-_DEVICE_REQUIRED_KEYS = frozenset(
-    {
-        "id",
-        "kind",
-        "revision",
-        "name",
-        "description",
-        "publisher",
-        "license",
-        "compatibility",
-        "url",
-        "sha256",
-        "size_bytes",
-    }
-)
-_DEVICE_ALLOWED_KEYS = _DEVICE_REQUIRED_KEYS | frozenset({"readme_url"})
-_PLUGIN_REQUIRED_KEYS = frozenset(
-    {
-        "id",
-        "kind",
-        "version",
-        "name",
-        "description",
-        "publisher",
-        "license",
-        "compatibility",
-        "url",
-        "sha256",
-        "size_bytes",
-    }
-)
-_PLUGIN_ALLOWED_KEYS = _PLUGIN_REQUIRED_KEYS | frozenset({"consumes", "produces", "readme_url"})
 
 _BUILTIN_STAGE_DESCRIPTIONS: dict[str, str] = {
     "ies.predictor.naive@1.0.0": "末值携载(全确定性, 种子只追溯不参与计算)",
@@ -99,36 +53,6 @@ _BUILTIN_STAGE_DESCRIPTIONS: dict[str, str] = {
 def build_http_client(*, timeout: float = 30.0) -> httpx.Client:
     """构建远端市场与投稿网关 HTTP 客户端（测试可注入替代）。"""
     return httpx.Client(timeout=timeout)
-
-
-def _reject_non_finite_json(token: str) -> Any:
-    raise EcosystemValidationError(f"远端市场 JSON 包含非法非有限常量: {token!r}")
-
-
-def _check_finite_json(value: Any, label: str = "payload") -> None:
-    if isinstance(value, float) and (value != value or value in (float("inf"), float("-inf"))):
-        raise EcosystemValidationError(f"{label} 禁止非有限浮点数: {value!r}")
-    if isinstance(value, Mapping):
-        for k, v in value.items():
-            if not isinstance(k, str):
-                raise EcosystemValidationError(f"{label} 键须为字符串")
-            _check_finite_json(v, f"{label}.{k}")
-    elif isinstance(value, list):
-        for idx, item in enumerate(value):
-            _check_finite_json(item, f"{label}[{idx}]")
-
-
-def _check_relative_path(path: Any, field_name: str) -> str:
-    if not isinstance(path, str) or not path:
-        raise EcosystemValidationError(f"{field_name} 须为非空相对路径")
-    if "\\" in path or path.startswith("/") or ".." in path.split("/"):
-        raise EcosystemValidationError(f"{field_name} 不允许路径越界或绝对路径: {path!r}")
-    parsed = urlsplit(path)
-    if parsed.scheme or parsed.netloc:
-        raise EcosystemValidationError(
-            f"{field_name} 仅允许相对路径，禁止协议或主机覆盖: {path!r}"
-        )
-    return path
 
 
 def _parse_semver_tuple(raw: Any, label: str) -> tuple[int, int, int]:
@@ -300,138 +224,42 @@ def get_stage_catalog_case(
     return buckets
 
 
-def _validate_localized_name(name: Any, idx: int) -> None:
-    if not isinstance(name, Mapping) or not name:
-        raise EcosystemValidationError(f"market index artifacts[{idx}].name 须为非空多语言映射")
-    unknown = set(name) - {"zh_cn", "en_us"}
-    if unknown:
-        raise EcosystemValidationError(f"market index artifacts[{idx}].name 存在非法键: {sorted(unknown)}")
-    for lang_key, val in name.items():
-        if not isinstance(val, str) or not val.strip():
-            raise EcosystemValidationError(f"market index artifacts[{idx}].name.{lang_key} 须为非空字符串")
-
-
-def _validate_compatibility(compat: Any, idx: int) -> None:
-    if not isinstance(compat, Mapping) or not compat:
-        raise EcosystemValidationError(f"market index artifacts[{idx}].compatibility 须为非空映射")
-    unknown = set(compat) - {"pies", "sdk"}
-    if unknown:
-        raise EcosystemValidationError(
-            f"market index artifacts[{idx}].compatibility 存在非法目标: {sorted(unknown)}"
-        )
-    for target, expr in compat.items():
-        if not isinstance(expr, str) or not expr.strip():
-            raise EcosystemValidationError(
-                f"market index artifacts[{idx}].compatibility.{target} 须为非空约束字符串"
-            )
-        for clause in (part.strip() for part in expr.split(",")):
-            match = _COMPAT_CLAUSE_RE.fullmatch(clause)
-            if not match:
-                raise EcosystemValidationError(
-                    f"market index artifacts[{idx}].compatibility.{target} 约束语法非法: {expr!r}"
-                )
-
-
 def _validate_market_index_payload(raw_data: Any) -> dict[str, Any]:
+    """仅校市场索引顶层结构、schema 标识与每个制品条目最小必需字段。"""
     if not isinstance(raw_data, Mapping):
         raise EcosystemValidationError("公共市场 index.json 顶层须为 JSON 对象")
-    _check_finite_json(raw_data, "market_index")
-    expected_top = {"schema", "schema_version", "generated_at", "artifacts"}
-    if set(raw_data) != expected_top:
-        raise EcosystemValidationError(
-            f"公共市场 index.json 顶层字段非法: {sorted(raw_data)!r}"
-        )
     if (
-        raw_data["schema"] != _MARKET_INDEX_SCHEMA
-        or raw_data["schema_version"] != _MARKET_INDEX_VERSION
+        raw_data.get("schema") != _MARKET_INDEX_SCHEMA
+        or raw_data.get("schema_version") != _MARKET_INDEX_VERSION
     ):
-        schema_val = raw_data.get("schema")
-        ver_val = raw_data.get("schema_version")
         raise EcosystemValidationError(
-            f"公共市场 index.json schema 不匹配: {schema_val!r}@{ver_val!r}"
+            f"公共市场 index.json schema 不匹配: "
+            f"{raw_data.get('schema')!r}@{raw_data.get('schema_version')!r}"
         )
-    gen_at = raw_data["generated_at"]
-    if not isinstance(gen_at, str) or "T" not in gen_at or not gen_at.endswith("Z"):
-        raise EcosystemValidationError(f"market index generated_at 须为 UTC ISO-8601 字符串: {gen_at!r}")
-    try:
-        datetime.fromisoformat(f"{gen_at[:-1]}+00:00")
-    except ValueError as exc:
-        raise EcosystemValidationError(f"market index generated_at 格式非法: {gen_at!r}") from exc
-
-    artifacts = raw_data["artifacts"]
+    artifacts = raw_data.get("artifacts")
     if not isinstance(artifacts, list):
         raise EcosystemValidationError("market index artifacts 须为数组")
 
-    seen_device_revs: set[tuple[str, int]] = set()
-    seen_plugin_vers: set[tuple[str, str]] = set()
     for idx, entry in enumerate(artifacts):
         if not isinstance(entry, Mapping):
             raise EcosystemValidationError(f"market index artifacts[{idx}] 须为对象")
         kind = entry.get("kind")
         if kind not in ARTIFACT_KINDS:
             raise EcosystemValidationError(f"market index artifacts[{idx}].kind 非法: {kind!r}")
+        if not isinstance(entry.get("id"), str) or not str(entry["id"]).strip():
+            raise EcosystemValidationError(f"market index artifacts[{idx}].id 须为非空字符串")
+        if not isinstance(entry.get("url"), str) or not str(entry["url"]).strip():
+            raise EcosystemValidationError(f"market index artifacts[{idx}].url 须为非空字符串")
+        if not isinstance(entry.get("sha256"), str) or not str(entry["sha256"]).strip():
+            raise EcosystemValidationError(f"market index artifacts[{idx}].sha256 须为非空字符串")
         if kind == "device_model":
-            missing = sorted(_DEVICE_REQUIRED_KEYS - set(entry))
-            extra = sorted(set(entry) - _DEVICE_ALLOWED_KEYS)
-        else:
-            missing = sorted(_PLUGIN_REQUIRED_KEYS - set(entry))
-            extra = sorted(set(entry) - _PLUGIN_ALLOWED_KEYS)
-        if missing or extra:
-            raise EcosystemValidationError(
-                f"market index artifacts[{idx}] 字段不满足契约 (missing={missing}, extra={extra})"
-            )
-        art_id = str(entry["id"])
-        if art_id.startswith("user."):
-            raise EcosystemValidationError(
-                f"公共市场 index.json 禁止包含私有 user.* 命名空间制品: {art_id!r}"
-            )
-        validate_artifact_stable_id(art_id, expected_kind=kind)
-        publisher = str(entry["publisher"])
-        if publisher != art_id.split(".", 1)[0]:
-            raise EcosystemValidationError(
-                f"market index artifacts[{idx}].publisher {publisher!r} 与 id {art_id!r} 不匹配"
-            )
-        for text_field in ("description", "license"):
-            if not isinstance(entry[text_field], str) or not entry[text_field].strip():
-                raise EcosystemValidationError(f"market index artifacts[{idx}].{text_field} 须为非空字符串")
-        _validate_localized_name(entry["name"], idx)
-        _validate_compatibility(entry["compatibility"], idx)
-        _check_relative_path(entry["url"], f"artifacts[{idx}].url")
-        if "readme_url" in entry and entry["readme_url"] is not None:
-            _check_relative_path(entry["readme_url"], f"artifacts[{idx}].readme_url")
-        sha = entry["sha256"]
-        if not isinstance(sha, str) or not _SHA256_HEX_RE.fullmatch(sha):
-            raise EcosystemValidationError(f"market index artifacts[{idx}].sha256 须为 64 位小写 hex")
-        size_bytes = entry["size_bytes"]
-        if isinstance(size_bytes, bool) or not isinstance(size_bytes, int) or size_bytes < 1:
-            raise EcosystemValidationError(f"market index artifacts[{idx}].size_bytes 须为正整数")
-
-        if kind == "device_model":
-            rev = entry["revision"]
+            rev = entry.get("revision")
             if isinstance(rev, bool) or not isinstance(rev, int) or rev < 1:
                 raise EcosystemValidationError(f"market index artifacts[{idx}].revision 须为正整数")
-            if (art_id, rev) in seen_device_revs:
-                raise EcosystemValidationError(f"market index 存在重复设备条目: ({art_id!r}, {rev})")
-            seen_device_revs.add((art_id, rev))
         else:
-            ver = entry["version"]
-            _parse_semver_tuple(ver, f"artifacts[{idx}].version")
-            for contract_field in ("consumes", "produces"):
-                if contract_field in entry and entry[contract_field] is not None:
-                    vals = entry[contract_field]
-                    if not isinstance(vals, list) or len(vals) != len(set(vals)):
-                        raise EcosystemValidationError(
-                            f"market index artifacts[{idx}].{contract_field} 须为去重字符串数组"
-                        )
-                    for item in vals:
-                        if not isinstance(item, str) or not _CONTRACT_REF_RE.fullmatch(item):
-                            raise EcosystemValidationError(
-                                f"market index artifacts[{idx}].{contract_field} 契约引用非法: {item!r}"
-                            )
-            if (art_id, ver) in seen_plugin_vers:
-                raise EcosystemValidationError(f"market index 存在重复插件条目: ({art_id!r}, {ver!r})")
-            seen_plugin_vers.add((art_id, ver))
-
+            ver = entry.get("version")
+            if not isinstance(ver, str) or not ver.strip():
+                raise EcosystemValidationError(f"market index artifacts[{idx}].version 须为非空字符串")
     return dict(raw_data)
 
 
@@ -453,9 +281,7 @@ def _fetch_market_index_doc(market_index_url: str, *, client: httpx.Client) -> d
             upstream_status=resp.status_code,
         )
     try:
-        raw_doc = json.loads(resp.content.decode("utf-8"), parse_constant=_reject_non_finite_json)
-    except EcosystemValidationError:
-        raise
+        raw_doc = json.loads(resp.content.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise EcosystemValidationError(f"公共市场 index.json 解析失败: {exc}") from exc
     return _validate_market_index_payload(raw_doc)
@@ -476,17 +302,14 @@ def _is_update_available(entry: Mapping[str, Any], local: LocalArtifactRecord | 
     return remote_t > local_t
 
 
-def _resolve_market_item_url(index_url: str, relative_path: str) -> str:
-    clean_rel = _check_relative_path(relative_path, "url")
-    resolved = urljoin(index_url, clean_rel)
-    base_parsed = urlsplit(index_url)
+def _resolve_market_item_url(index_url: str, raw_url: str) -> str:
+    candidate = raw_url.strip()
+    if not candidate:
+        raise EcosystemValidationError("远端制品下载地址不能为空")
+    resolved = urljoin(index_url, candidate)
     parsed = urlsplit(resolved)
-    if (
-        parsed.scheme.lower() not in ("http", "https")
-        or not parsed.netloc
-        or (parsed.scheme.lower(), parsed.netloc) != (base_parsed.scheme.lower(), base_parsed.netloc)
-    ):
-        raise EcosystemValidationError(f"远端制品下载地址非法或跨源越界: {resolved!r}")
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise EcosystemValidationError(f"远端制品下载地址须为合法 HTTP(S) URL: {resolved!r}")
     return resolved
 
 
@@ -496,7 +319,7 @@ def get_market_index_case(
     *,
     http_client: httpx.Client | None = None,
 ) -> dict[str, Any]:
-    """在线模式下拉取并校验远端公共市场 index.json，并叠加当前成员的三态视图。"""
+    """在线模式下拉取远端公共市场 index.json，并叠加当前成员的三态视图。"""
     settings_rec = _require_online_settings(db)
     index_url = _require_market_index_url(settings_rec)
 
@@ -527,21 +350,23 @@ def get_market_index_case(
         else:
             member_state = "remote"
         readme_rel = entry.get("readme_url")
+        raw_name = entry.get("name")
+        raw_compat = entry.get("compatibility")
         items.append(
             {
                 "id": art_id,
                 "kind": kind,
                 "version": str(entry["revision"]) if kind == "device_model" else str(entry["version"]),
                 "revision": int(entry["revision"]) if kind == "device_model" else None,
-                "name": dict(entry["name"]),
-                "description": str(entry["description"]),
-                "publisher": str(entry["publisher"]),
-                "license": str(entry["license"]),
-                "compatibility": dict(entry["compatibility"]),
+                "name": dict(raw_name) if isinstance(raw_name, Mapping) else {},
+                "description": str(entry.get("description") or ""),
+                "publisher": str(entry.get("publisher") or ""),
+                "license": str(entry.get("license") or ""),
+                "compatibility": dict(raw_compat) if isinstance(raw_compat, Mapping) else {},
                 "consumes": list(entry.get("consumes") or ()),
                 "produces": list(entry.get("produces") or ()),
                 "sha256": str(entry["sha256"]),
-                "size_bytes": int(entry["size_bytes"]),
+                "size_bytes": int(entry.get("size_bytes") or 0),
                 "readme_url": _resolve_market_item_url(index_url, str(readme_rel)) if readme_rel else None,
                 "member_state": member_state,
                 "local_artifact_id": local.id if local is not None else None,
@@ -552,7 +377,7 @@ def get_market_index_case(
 
     return {
         "items": items,
-        "generated_at": str(index_doc["generated_at"]),
+        "generated_at": str(index_doc.get("generated_at") or ""),
         "market_index_url": index_url,
     }
 
@@ -610,7 +435,7 @@ def install_from_market_case(
     wait_for_build: bool = True,
     http_client: httpx.Client | None = None,
 ) -> dict[str, Any]:
-    """从在线公共市场下载制品、强制校验权威 SHA-256 并以 trusted_market=True 免审批入库安装。"""
+    """从在线公共市场下载制品、校验一次权威 SHA-256 并免审批入库安装。"""
     settings_rec = _require_online_settings(db)
     index_url = _require_market_index_url(settings_rec)
     if kind not in ARTIFACT_KINDS:
@@ -659,19 +484,15 @@ def install_from_market_case(
             db,
             user,
             yaml_text=raw_bytes,
-            expected_sha256=None,
             revision=int(entry["revision"]),
             source_origin="online_market",
-            trusted_market=True,
         )
     else:
         artifact_payload = upload_plugin_zip_case(
             db,
             user,
             zip_bytes=raw_bytes,
-            expected_sha256=None,
             source_origin="online_market",
-            trusted_market=True,
             scheduler=scheduler,
             job_runner_client=job_runner_client,
             session_factory=session_factory,
@@ -798,82 +619,6 @@ def verify_market_otp_case(
     }
 
 
-def _reconcile_submission_package(
-    *,
-    kind: str,
-    file_bytes: bytes,
-    artifact_id: str | None,
-    version_or_revision: str | None,
-    publisher: str | None,
-) -> tuple[str, str | None]:
-    """解析上传包元信息并与表单声明的 kind/artifact_id/publisher/version_or_revision 严格对账（422）。"""
-
-    def _reject(msg: str) -> Any:
-        raise http_error(
-            422,
-            "ECO-SUBMIT-MISMATCH",
-            "ies.diag.ecosystem.submit_mismatch",
-            detail=msg,
-        )
-
-    if kind == "device_model":
-        try:
-            raw_text = file_bytes.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            _reject(f"device_model YAML 非合法 UTF-8: {exc}")
-        raw_mapping, failure = parse_candidate_text(raw_text)
-        if failure is not None or raw_mapping is None:
-            _reject("device_model YAML 解析失败")
-        parsed = parse_device_model_v2(raw_mapping)
-        if not parsed.ok or parsed.document is None:
-            _reject("device_model 不满足 ies.device-model@1.0.0 契约")
-        pkg_id = parsed.document.device.id
-        pkg_pub = pkg_id.split(".", 1)[0]
-        parsed_rev: str | None = None
-        if version_or_revision is not None and str(version_or_revision).strip():
-            raw_rev = str(version_or_revision).strip()
-            if raw_rev.startswith("r") and raw_rev[1:].isdigit():
-                raw_rev = raw_rev[1:]
-            if not raw_rev.isdigit() or int(raw_rev) < 1:
-                _reject(f"device_model revision 须为正整数: {version_or_revision!r}")
-            parsed_rev = str(int(raw_rev))
-    else:
-        try:
-            with zipfile.ZipFile(io.BytesIO(file_bytes), "r") as zf:
-                if "plugin.yaml" not in zf.namelist():
-                    _reject("插件 ZIP 缺少 plugin.yaml")
-                manifest = _yaml_load(zf.read("plugin.yaml").decode("utf-8"))
-        except (zipfile.BadZipFile, UnicodeDecodeError, ValueError) as exc:
-            _reject(f"插件包解析失败: {exc}")
-        if not isinstance(manifest, Mapping):
-            _reject("plugin.yaml 顶层须为对象")
-        pkg_kind = manifest.get("kind")
-        if pkg_kind != kind:
-            _reject(f"plugin.yaml kind={pkg_kind!r} 与表单 kind={kind!r} 不一致")
-        pkg_id = str(manifest.get("plugin_id") or "")
-        pkg_version = str(manifest.get("version") or "")
-        if not pkg_id or not pkg_version:
-            _reject("plugin.yaml 缺少 plugin_id 或 version")
-        pkg_pub = pkg_id.split(".", 1)[0]
-        if (
-            version_or_revision is not None
-            and version_or_revision.strip()
-            and version_or_revision.strip() != pkg_version
-        ):
-            _reject(
-                f"提交版本 {version_or_revision.strip()!r} 与 plugin.yaml version={pkg_version!r} 不一致"
-            )
-        parsed_rev = None
-
-    if pkg_id.startswith("user."):
-        _reject(f"公共市场投稿禁止使用私有命名空间 ID: {pkg_id!r}")
-    if artifact_id is not None and artifact_id.strip() and artifact_id.strip() != pkg_id:
-        _reject(f"提交 artifact_id={artifact_id.strip()!r} 与包内 ID={pkg_id!r} 不一致")
-    if publisher is not None and publisher.strip() and publisher.strip() != pkg_pub:
-        _reject(f"提交 publisher={publisher.strip()!r} 与包内发布者={pkg_pub!r} 不一致")
-    return pkg_id, parsed_rev
-
-
 def submit_to_market_case(
     db: Session,
     user: UserRecord,
@@ -891,7 +636,7 @@ def submit_to_market_case(
     http_client: httpx.Client | None = None,
 ) -> dict[str, Any]:
     """无状态代理：持 submission_token 向投稿网关转发制品包与元数据生成市场 PR。"""
-    del user
+    del user, publisher
     settings_rec = _require_online_settings(db)
     gateway_url = _require_gateway_url(settings_rec)
     if kind not in ARTIFACT_KINDS:
@@ -901,17 +646,12 @@ def submit_to_market_case(
     if not file_bytes:
         raise EcosystemValidationError("投稿制品文件不能为空", params={"field": "file"})
 
-    pkg_id, parsed_rev = _reconcile_submission_package(
-        kind=kind,
-        file_bytes=file_bytes,
-        artifact_id=artifact_id,
-        version_or_revision=version_or_revision,
-        publisher=publisher,
-    )
-
     form_data: dict[str, str] = {"kind": kind}
-    if kind == "device_model" and parsed_rev is not None:
-        form_data["revision"] = parsed_rev
+    if kind == "device_model" and version_or_revision is not None and str(version_or_revision).strip():
+        raw_rev = str(version_or_revision).strip()
+        if raw_rev.startswith("r") and raw_rev[1:].isdigit():
+            raw_rev = raw_rev[1:]
+        form_data["revision"] = raw_rev
     if description is not None and description.strip():
         form_data["description"] = description.strip()
     if license_name is not None and license_name.strip():
@@ -950,6 +690,6 @@ def submit_to_market_case(
         "pr_number": int(data["pr_number"]),
         "pr_url": str(data["pr_url"]),
         "branch": str(data["branch"]),
-        "artifact_id": str(data.get("artifact_id") or pkg_id),
+        "artifact_id": str(data.get("artifact_id") or (artifact_id or "")),
         "kind": kind,
     }
