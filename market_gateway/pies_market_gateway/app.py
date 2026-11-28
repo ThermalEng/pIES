@@ -5,9 +5,12 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import re
 import secrets
 import tempfile
+import threading
+import time
 import zipfile
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -16,8 +19,7 @@ from typing import Annotated, Any
 
 import uvicorn
 import yaml
-from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile, status
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile, status
 from pies_market import validate_device_model_mapping
 from pies_sdk import (
     MARKET_SUBMISSION_SCHEMA,
@@ -29,8 +31,6 @@ from pies_sdk import (
     PiesSdkError,
     PluginValidationError,
     compute_publisher_email_digest,
-    issue_otp_challenge,
-    issue_submission_token,
     load_plugin_manifest,
     load_safe_yaml,
     normalize_email,
@@ -39,8 +39,6 @@ from pies_sdk import (
     validate_market_submission,
     validate_plugin_package,
     validate_publishers_registry,
-    verify_otp_challenge,
-    verify_submission_token,
 )
 from pydantic import BaseModel, ConfigDict
 
@@ -51,77 +49,14 @@ from pies_market_gateway.github_client import (
     SubmissionConflictError,
 )
 from pies_market_gateway.mailer import MailerDeliveryError, send_otp_email
-from pies_market_gateway.rate_limit import RateLimitExceededError, SlidingWindowRateLimiter
+from pies_market_gateway.tokens import (
+    issue_otp_challenge,
+    issue_submission_token,
+    verify_otp_challenge,
+    verify_submission_token,
+)
 
 _COMPAT_CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|!=)?\s*(\d+\.\d+\.\d+)$")
-_EMAIL_ADDR_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-
-
-class _BodyLimitExceeded(Exception):
-    """Internal control-flow signal raised before multipart parsing finishes."""
-
-
-class _RequestBodyLimitMiddleware:
-    """ASGI middleware bounding raw request body bytes before multipart form parsing."""
-
-    def __init__(self, app: Any, *, max_body_bytes: int) -> None:
-        self.app = app
-        self.max_body_bytes = max_body_bytes
-
-    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-
-        headers = {k.lower(): v for k, v in scope.get("headers", [])}
-        raw_cl = headers.get(b"content-length")
-        if raw_cl is not None:
-            try:
-                if int(raw_cl.decode("ascii")) > self.max_body_bytes:
-                    await self._send_413(send)
-                    return
-            except ValueError:
-                pass
-
-        received = 0
-        response_started = False
-
-        async def bounded_receive() -> dict[str, Any]:
-            nonlocal received
-            message = await receive()
-            if message["type"] == "http.request":
-                received += len(message.get("body", b""))
-                if received > self.max_body_bytes:
-                    raise _BodyLimitExceeded()
-            return message
-
-        async def tracking_send(message: dict[str, Any]) -> None:
-            nonlocal response_started
-            if message["type"] == "http.response.start":
-                response_started = True
-            await send(message)
-
-        try:
-            await self.app(scope, bounded_receive, tracking_send)
-        except _BodyLimitExceeded:
-            if not response_started:
-                await self._send_413(send)
-
-    async def _send_413(self, send: Any) -> None:
-        payload = json.dumps(
-            {"detail": f"Upload exceeds MAX_UPLOAD_BYTES ({self.max_body_bytes})"}
-        ).encode("utf-8")
-        await send(
-            {
-                "type": "http.response.start",
-                "status": 413,
-                "headers": [
-                    (b"content-type", b"application/json"),
-                    (b"content-length", str(len(payload)).encode("ascii")),
-                ],
-            }
-        )
-        await send({"type": "http.response.body", "body": payload})
 
 
 class OtpRequestBody(BaseModel):
@@ -134,12 +69,6 @@ class OtpVerifyBody(BaseModel):
     email: str
     otp_code: str
     challenge_token: str
-
-
-def _client_ip(request: Request) -> str:
-    if request.client and request.client.host:
-        return request.client.host
-    return "unknown"
 
 
 def _extract_bearer_token(authorization: str | None) -> str:
@@ -164,15 +93,6 @@ def _device_localized_names(raw_names: Mapping[str, Any]) -> dict[str, str]:
         first = next(iter(raw_names.values()))
         out["en_us"] = str(first)
     return out
-
-
-def _assert_no_public_email(text: str, *, label: str) -> None:
-    lowered = text.lower()
-    if "mailto:" in lowered or _EMAIL_ADDR_RE.search(text):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Public {label} must not contain plaintext email addresses",
-        )
 
 
 def _validate_compat_override(raw_json: str) -> dict[str, str]:
@@ -213,23 +133,19 @@ def _validate_compat_override(raw_json: str) -> dict[str, str]:
     return out
 
 
-def _check_zip_bounds(
-    zip_path: Path,
-    *,
-    max_expanded_bytes: int,
-    max_entries: int = 256,
-) -> None:
+def _check_zip_bounds(zip_path: Path, *, max_expanded_bytes: int) -> None:
+    """Enforce ZipSlip path safety and total uncompressed size bounds before extraction."""
     try:
         with zipfile.ZipFile(zip_path, "r") as zf:
-            infos = zf.infolist()
-            if len(infos) > max_entries:
-                raise HTTPException(
-                    status_code=413,
-                    detail=f"ZIP entry count ({len(infos)}) exceeds limit ({max_entries})",
-                )
             total_uncompressed = 0
-            for info in infos:
-                if info.file_size < 0 or info.compress_size < 0:
+            for info in zf.infolist():
+                name = info.filename
+                if "\\" in name or name.startswith("/") or ".." in name.split("/"):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail=f"Unsafe path in plugin ZIP archive: {name!r}",
+                    )
+                if info.file_size < 0:
                     raise HTTPException(
                         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                         detail="ZIP entry has negative size metadata",
@@ -237,7 +153,7 @@ def _check_zip_bounds(
                 if info.file_size > max_expanded_bytes:
                     raise HTTPException(
                         status_code=413,
-                        detail=f"ZIP entry {info.filename!r} expanded size exceeds limit",
+                        detail=f"ZIP entry {name!r} expanded size exceeds limit",
                     )
                 total_uncompressed += info.file_size
                 if total_uncompressed > max_expanded_bytes:
@@ -245,12 +161,6 @@ def _check_zip_bounds(
                         status_code=413,
                         detail=f"ZIP total uncompressed size exceeds limit ({max_expanded_bytes})",
                     )
-                if info.compress_size > 0 and info.file_size > 1_000_000:
-                    if info.file_size / info.compress_size > 100:
-                        raise HTTPException(
-                            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                            detail="ZIP compression ratio exceeds safety threshold",
-                        )
     except zipfile.BadZipFile as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -260,17 +170,6 @@ def _check_zip_bounds(
 
 def _read_plugin_meta_from_zip(zip_path: Path) -> tuple[Any, bytes | None]:
     with zipfile.ZipFile(zip_path, "r") as zf:
-        for info in zf.infolist():
-            if info.is_dir():
-                continue
-            raw_bytes = zf.read(info)
-            if b"\x00" in raw_bytes:
-                continue
-            try:
-                raw_text = raw_bytes.decode("utf-8")
-            except UnicodeDecodeError:
-                continue
-            _assert_no_public_email(raw_text, label=f"plugin archive file {info.filename!r}")
         with tempfile.TemporaryDirectory(prefix="pies-gw-manifest-") as tmp_dir:
             zf.extract("plugin.yaml", tmp_dir)
             manifest = load_plugin_manifest(Path(tmp_dir) / "plugin.yaml", check_compat=True)
@@ -307,24 +206,17 @@ def create_app(
     """Create the stateless FastAPI submission gateway application."""
     cfg = settings or load_settings_from_env()
     gh = github_client or GitHubSubmissionClient(cfg)
-    otp_req_limiter = SlidingWindowRateLimiter(
-        max_requests=cfg.otp_rate_limit_max,
-        window_seconds=cfg.otp_rate_limit_window_seconds,
-    )
-    otp_verify_limiter = SlidingWindowRateLimiter(
-        max_requests=cfg.otp_rate_limit_max,
-        window_seconds=cfg.otp_rate_limit_window_seconds,
-    )
+    otp_last_sent: dict[str, float] = {}
+    otp_cooldown_lock = threading.Lock()
 
     app = FastAPI(title="pIES Market Submission Gateway", version="1.0.0")
-    app.add_middleware(_RequestBodyLimitMiddleware, max_body_bytes=cfg.max_upload_bytes)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
     @app.post("/v1/otp/request")
-    def request_otp(payload: OtpRequestBody, request: Request) -> dict[str, Any]:
+    def request_otp(payload: OtpRequestBody) -> dict[str, Any]:
         try:
             normalized = normalize_email(payload.email)
             email_digest = compute_publisher_email_digest(
@@ -334,15 +226,19 @@ def create_app(
         except PluginValidationError as exc:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
-        ip = _client_ip(request)
-        try:
-            otp_req_limiter.check_and_record(f"ip:{ip}", f"email:{email_digest}")
-        except RateLimitExceededError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=str(exc),
-                headers={"Retry-After": str(exc.retry_after_seconds)},
-            ) from exc
+        if cfg.otp_cooldown_seconds > 0:
+            now_mono = time.monotonic()
+            with otp_cooldown_lock:
+                last_sent = otp_last_sent.get(email_digest)
+                if last_sent is not None:
+                    remaining = cfg.otp_cooldown_seconds - (now_mono - last_sent)
+                    if remaining > 0:
+                        wait = max(1, math.ceil(remaining))
+                        raise HTTPException(
+                            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                            detail=f"OTP send cooldown active; retry after {wait}s",
+                            headers={"Retry-After": str(wait)},
+                        )
 
         otp_code = f"{secrets.randbelow(1_000_000):06d}"
         try:
@@ -358,6 +254,10 @@ def create_app(
                 detail="Verification email delivery failed",
             ) from exc
 
+        if cfg.otp_cooldown_seconds > 0:
+            with otp_cooldown_lock:
+                otp_last_sent[email_digest] = time.monotonic()
+
         challenge_token = issue_otp_challenge(
             email=normalized,
             otp_code=otp_code,
@@ -370,25 +270,11 @@ def create_app(
         }
 
     @app.post("/v1/otp/verify")
-    def verify_otp(payload: OtpVerifyBody, request: Request) -> dict[str, Any]:
+    def verify_otp(payload: OtpVerifyBody) -> dict[str, Any]:
         try:
             normalized = normalize_email(payload.email)
-            email_digest = compute_publisher_email_digest(
-                normalized,
-                hmac_secret=cfg.market_hmac_secret,
-            )
         except PluginValidationError as exc:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
-
-        ip = _client_ip(request)
-        try:
-            otp_verify_limiter.check_and_record(f"ip:{ip}", f"email:{email_digest}")
-        except RateLimitExceededError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=str(exc),
-                headers={"Retry-After": str(exc.retry_after_seconds)},
-            ) from exc
 
         try:
             verify_otp_challenge(
@@ -419,7 +305,6 @@ def create_app(
 
     @app.post("/v1/submissions", status_code=status.HTTP_201_CREATED)
     async def submit_artifact(
-        request: Request,
         kind: Annotated[str, Form()],
         file: Annotated[UploadFile, File()],
         authorization: Annotated[str | None, Header()] = None,
@@ -431,8 +316,7 @@ def create_app(
         compatibility_json: Annotated[str | None, Form()] = None,
         readme_markdown: Annotated[str | None, Form()] = None,
         notes: Annotated[str | None, Form()] = None,
-    ) -> Any:
-        del request
+    ) -> dict[str, Any]:
         claims = _require_submission_claims(authorization)
         submitter_digest = str(claims["email_digest"])
 
@@ -441,17 +325,6 @@ def create_app(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"Unsupported artifact kind: {kind!r}",
             )
-
-        for field_name, val in (
-            ("name_zh_cn", name_zh_cn),
-            ("name_en_us", name_en_us),
-            ("description", description),
-            ("license", license),
-            ("readme_markdown", readme_markdown),
-            ("notes", notes),
-        ):
-            if val:
-                _assert_no_public_email(val, label=field_name)
 
         raw_bytes = await file.read()
         if not raw_bytes:
@@ -478,7 +351,6 @@ def create_app(
                     )
                 try:
                     yaml_text = raw_bytes.decode("utf-8")
-                    _assert_no_public_email(yaml_text, label="device_model YAML")
                     raw_doc = load_safe_yaml(yaml_text)
                     device_doc = validate_device_model_mapping(raw_doc, allow_user_namespace=False)
                 except (UnicodeDecodeError, PiesSdkError) as exc:
@@ -548,11 +420,7 @@ def create_app(
                     )
                 zip_path = tmp_root / "submission.algorithm.zip"
                 zip_path.write_bytes(raw_bytes)
-                _check_zip_bounds(
-                    zip_path,
-                    max_expanded_bytes=cfg.max_upload_bytes * 4,
-                    max_entries=cfg.max_zip_entries,
-                )
+                _check_zip_bounds(zip_path, max_expanded_bytes=cfg.max_upload_bytes * 4)
                 try:
                     # Strictly read-only preflight: never import or execute plugin code in gateway.
                     validate_plugin_package(
@@ -641,19 +509,11 @@ def create_app(
         except PiesSdkError as exc:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
-        for rel_path, file_bytes in files_to_commit.items():
-            if not rel_path.endswith(".zip"):
-                _assert_no_public_email(
-                    file_bytes.decode("utf-8", errors="replace"),
-                    label=f"committed file {rel_path!r}",
-                )
-
         try:
-            registry_snapshot = gh.fetch_publishers_registry()
+            publishers_doc = gh.fetch_publishers_registry()
         except (GitHubGatewayError, PiesSdkError) as exc:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
-        publishers_doc = registry_snapshot.publishers_doc
         existing_pub = publishers_doc["publishers"].get(publisher)
         if existing_pub is not None:
             if existing_pub.get("status") != "active":
@@ -689,10 +549,6 @@ def create_app(
             pr_result = gh.create_submission_pr(
                 branch_name=branch_name,
                 files=files_to_commit,
-                base_commit_sha=registry_snapshot.base_commit_sha,
-                base_tree_sha=registry_snapshot.base_tree_sha,
-                publisher=publisher,
-                submission_prefix=f"{base_dir}/",
                 submission_metadata=validated_submission,
                 pr_title=f"market: submit {artifact_id} ({ver_label})",
                 commit_message=f"market: submit {artifact_id} {ver_label}",
@@ -702,8 +558,8 @@ def create_app(
         except GitHubGatewayError as exc:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
-        body = {
-            "duplicate": pr_result.duplicate,
+        return {
+            "duplicate": False,
             "pr_number": pr_result.pr_number,
             "pr_url": pr_result.pr_url,
             "branch": pr_result.branch,
@@ -711,9 +567,6 @@ def create_app(
             "publisher": publisher,
             "sha256": sha256,
         }
-        if pr_result.duplicate:
-            return JSONResponse(status_code=status.HTTP_200_OK, content=body)
-        return body
 
     return app
 

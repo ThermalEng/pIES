@@ -46,9 +46,7 @@ def update_ecosystem_settings_case(
             "local_upload_requires_approval 须为显式布尔值",
             params={"field": "local_upload_requires_approval"},
         )
-    clean_pip_url = validate_single_http_url(
-        pip_index_url, field_name="pip_index_url", reject_pip_flags=True
-    )
+    clean_pip_url = validate_single_http_url(pip_index_url, field_name="pip_index_url")
     clean_market_url = validate_single_http_url(market_index_url, field_name="market_index_url")
     clean_gateway_url = validate_single_http_url(
         submission_gateway_url, field_name="submission_gateway_url"

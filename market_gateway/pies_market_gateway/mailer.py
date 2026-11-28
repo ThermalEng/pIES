@@ -42,6 +42,5 @@ def send_otp_email(
             if settings.smtp_username:
                 smtp.login(settings.smtp_username, settings.smtp_password)
             smtp.send_message(msg)
-    except (smtplib.SMTPException, OSError):
-        # Suppress raw SMTP exception chain (SMTPRecipientsRefused embeds plaintext email).
-        raise MailerDeliveryError("Failed to deliver verification email via SMTP") from None
+    except (smtplib.SMTPException, OSError) as exc:
+        raise MailerDeliveryError("Failed to deliver verification email via SMTP") from exc

@@ -38,10 +38,8 @@ class GatewaySettings:
     smtp_from: str = "noreply@pies-market.local"
     otp_ttl_seconds: int = 600
     submission_token_ttl_seconds: int = 1800
-    otp_rate_limit_max: int = 5
-    otp_rate_limit_window_seconds: int = 600
+    otp_cooldown_seconds: int = 60
     max_upload_bytes: int = 20_000_000
-    max_zip_entries: int = 256
     http_timeout_seconds: float = 30.0
 
 
@@ -71,15 +69,9 @@ def load_settings_from_env() -> GatewaySettings:
         submission_token_ttl_seconds=_parse_int(
             os.environ.get("SUBMISSION_TOKEN_TTL_SECONDS"), default=1800, minimum=1
         ),
-        otp_rate_limit_max=_parse_int(os.environ.get("OTP_RATE_LIMIT_MAX"), default=5, minimum=1),
-        otp_rate_limit_window_seconds=_parse_int(
-            os.environ.get("OTP_RATE_LIMIT_WINDOW_SECONDS"), default=600, minimum=1
-        ),
+        otp_cooldown_seconds=_parse_int(os.environ.get("OTP_COOLDOWN_SECONDS"), default=60, minimum=0),
         max_upload_bytes=_parse_int(
             os.environ.get("MAX_UPLOAD_BYTES"), default=20_000_000, minimum=1
-        ),
-        max_zip_entries=_parse_int(
-            os.environ.get("MAX_ZIP_ENTRIES"), default=256, minimum=1
         ),
         http_timeout_seconds=float(os.environ.get("HTTP_TIMEOUT_SECONDS", "30.0")),
     )
