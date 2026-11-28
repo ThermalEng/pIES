@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 from iesplan.core.diagnostics import SEVERITY_ERROR
 from iesplan.core.errors import AppError, ConflictError, NotFoundError
@@ -78,7 +77,6 @@ class ModelTemplateRecord:
     draft_has_inputs: bool | None = None
     draft_revision: int = 0
     draft_updated_at: str | None = None
-    current_draft_revision_id: int | None = None
     current_published_revision_id: int | None = None
     published_revision: int = 0
     published_at: str | None = None
@@ -96,26 +94,11 @@ class ModelTemplateRevisionRecord:
     schema_version: str
     input_count: int = 0
     diagnostics_object_id: int | None = None
-    idempotency_key: str | None = None
     yaml_object_id: int = 0
     receipt_object_id: int = 0
     summary_object_id: int = 0
     published_by: int = 0
     published_at: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class TemplateDraftRevisionRecord:
-    """模板不可变草稿 revision（model_template_draft_revisions 表公开视图）。"""
-
-    id: int
-    entry_id: int
-    revision: int
-    yaml_object_id: int
-    source: str
-    created_by: int
-    created_at: str | None = None
-    diagnostics_object_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
