@@ -229,6 +229,7 @@ constraints:
   assertOtherErrors()
   await other.close()
   await page.reload()
+  await page.getByRole('button', { name: /完整 YAML 文档|Full YAML document/ }).click()
   await expect(page.locator('#planning-yaml')).toBeVisible()
   expect(await page.locator('#planning-yaml').inputValue()).toContain('850')
 

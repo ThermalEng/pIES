@@ -47,9 +47,11 @@ test('任务运行图标旋转、完成进度100%，保留共享资源观测', a
     expect(response.task.progress.stage).toBe('done')
     facts = response.task.progress.detail.worker_resources
   }).toPass({ timeout: 300_000, intervals: [2000] })
-  expect(facts.scope).toBe('worker_cgroup')
+  expect(facts.source).toBe('docker_attrs')
   if (process.env.E2E_WORKER_MEMORY_BYTES) {
-    expect(facts.memory_limit).toEqual({ status: 'limited', bytes: Number(process.env.E2E_WORKER_MEMORY_BYTES) })
+    expect(facts.memory_limit_bytes).toBe(Number(process.env.E2E_WORKER_MEMORY_BYTES))
+  } else {
+    expect(facts.memory_limit_bytes === null || typeof facts.memory_limit_bytes === 'number').toBe(true)
   }
   await expect(row.getByText('已完成', { exact: true })).toBeVisible()
   await expect(row.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100')
@@ -66,11 +68,11 @@ test('任务运行图标旋转、完成进度100%，保留共享资源观测', a
   await expect(resources).toContainText('不是任务独享额度')
   await expect(resources).toContainText('不代表本任务峰值')
   const memory = resources.locator('dt').filter({ hasText: '共享内存硬限额' }).locator('xpath=following-sibling::dd[1]')
-  if (facts.memory_limit.status === 'limited') {
-    const value = (facts.memory_limit.bytes / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 2 })
+  if (typeof facts.memory_limit_bytes === 'number') {
+    const value = (facts.memory_limit_bytes / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 2 })
     await expect(memory).toHaveText(`${value} GiB`)
   } else {
-    await expect(memory).toContainText(facts.memory_limit.status === 'unlimited' ? '未设置' : '未知')
+    await expect(memory).toContainText('未知')
   }
   await page.getByRole('button', { name: '语言', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Runtime resources (latest stage observation)' }))
