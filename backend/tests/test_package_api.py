@@ -432,17 +432,12 @@ def test_import_creates_new_identity_owner_and_evidence_source(
         db.execute(select(ObjectRef).where(ObjectRef.ref_type == "imported_evidence")).scalars().all()
     )
 
-    proposal = packages_uc.propose_import(
-        db, importer, zip_bytes, idempotency_key="idem-import-1"
-    )
+    proposal = packages_uc.propose_import(db, importer, zip_bytes)
     assert proposal.status == "proposed"
     assert proposal.review_summary["checks"]["zip_ok"] is True
     assert proposal.review_summary["checks"]["manifest_ok"] is True
     assert "integrity_ok" not in proposal.review_summary["checks"]
     assert "integrity_verified_objects" not in proposal.review_summary["checks"]
-    # 幂等: 相同源文件重复提案返回同一提案
-    again = packages_uc.propose_import(db, importer, zip_bytes, idempotency_key="idem-import-1")
-    assert again.id == proposal.id
 
     new_project = packages_uc.confirm_import(db, importer, proposal.id)
     db.commit()
@@ -678,9 +673,7 @@ def test_import_preserves_instance_data_source_binding(
         headers=_h(client, owner),
     ).content
 
-    proposal = packages_uc.propose_import(
-        db, importer, zip_bytes, idempotency_key="idem-bind-import"
-    )
+    proposal = packages_uc.propose_import(db, importer, zip_bytes)
     imported = packages_uc.confirm_import(db, importer, proposal.id)
     db.commit()
 

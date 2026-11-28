@@ -19,8 +19,6 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from iesplan import audit as audit_domain
-from iesplan import model as model_domain
-from iesplan import project as project_domain
 from iesplan.config import settings
 from iesplan.db import Base
 from iesplan.identity.persistence import User as _UserForDDL  # noqa: F401
@@ -90,7 +88,7 @@ def test_audit_domain_append_and_list(db: Session) -> None:
 
 def test_audit_service_envelope_and_serialization(db: Session) -> None:
     user = SimpleNamespace(id=7)
-    rec = audit_domain.audit_user_action(db, user, "task.submitted", "task", 9, result={"status": "ok"})
+    rec = audit_domain.audit(db, user.id, "task.submitted", "task", 9, result={"status": "ok"})
     assert rec.actor_id == 7 and rec.after == {"result": {"status": "ok"}}
 
     audit_domain.audit(db, None, "auth.login", "user", 7, actor_type="system")

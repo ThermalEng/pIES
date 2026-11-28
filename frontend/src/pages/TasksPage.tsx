@@ -32,12 +32,10 @@ import {
   getTaskInputs,
   hasSavedConfig,
   listTasks,
-  logicalSigOf,
   newSubmitNonce,
   parseEvaluation,
   retryTask,
   saveWorkingInputs,
-  serializeParams,
   workingOfForm,
   WorkerResourcesView,
 } from '../features/tasks'
@@ -224,7 +222,6 @@ export default function TasksPage() {
     draftLoadingTaskId,
     versions,
     refreshDetailed,
-    workspaceCoord,
   } = useWorkbench()
   const { setStatus: setAutosaveStatus } = useAutosave()
 
@@ -250,30 +247,18 @@ export default function TasksPage() {
   const [frozenError, setFrozenError] = useState<string | null>(null)
   const [frozenDatasetNames, setFrozenDatasetNames] = useState<string[]>([])
 
-  // 工作输入暂存(表单是草稿 task_working_inputs 的可编辑镜像):
-  // 脏标记 + 防抖保存; 保存互斥与切换序列归工作台共享协调(与选择载入
-  // 同序列, 同页/跨页有序, 旧值不得在载入后落地)。
+  // 工作输入暂存(表单是草稿 task_working_inputs 的可编辑镜像;
+  // 关闭/取消/提交时落定到草稿, 不做后台防抖与跨页互斥)。
   const [form, setForm] = useState<CreateForm>(DEFAULT_FORM)
   const formRef = useRef<CreateForm>(form)
   const dirtyRef = useRef(false)
-  const saveTimer = useRef<number | null>(null)
-  const saveSeqRef = useRef(0)
-  /** 切换待落定(任务 id + 载入返回的新草稿修订; 修订到达前不读旧草稿)。 */
-  const pendingSwitchRef = useRef<{ task: number; rev: number } | null>(null)
-  /** 上次与草稿一致的工作输入签名(防抖保存成功/水合时更新)。 */
-  const lastSyncedRef = useRef<string | null>(null)
-  /** 上次已应用到表单的草稿工作输入签名(避免重复水合)。 */
-  const lastAppliedRef = useRef<string | null>(null)
-  /** 工作输入是否已就绪(挂载水合/切换落定已应用，或用户已编辑)。
-   * 未就绪时表单仍是默认空态，提交必须禁用，避免在草稿读到前把空值
-   * 当成用户输入冻结；切换载入等待中同样禁用，避免冻结旧任务的值。 */
+  /** 工作输入是否已就绪(挂载水合已应用, 或用户已编辑)。 */
   const [workingReady, setWorkingReady] = useState(false)
   const [mountSynced, setMountSynced] = useState(false)
 
   // 提交表单
   const [createOpen, setCreateOpen] = useState(false)
-  /** 本次对话框对应的逻辑提交标识: 打开对话框即换新键; 同一提交的网络
-   * 重试/确认复用原键(状态不变), 关闭重开即视为新的逻辑提交。 */
+  /** 本次对话框对应的逻辑提交标识: 打开对话框即换新键。 */
   const [submitNonce, setSubmitNonce] = useState(() => newSubmitNonce())
   const [formError, setFormError] = useState<string | null>(null)
   const [evaluationAttempted, setEvaluationAttempted] = useState(false)
@@ -282,7 +267,6 @@ export default function TasksPage() {
   /** 校验门禁结果:提交前 validation.run 的阻断诊断(空数组 = 通过; null = 未检查/校验不可用)。 */
   const [blockers, setBlockers] = useState<Diagnostic[] | null>(null)
   const [checking, setChecking] = useState(false)
-  const [duplicate, setDuplicate] = useState<Task | null>(null)
   const [cancelTarget, setCancelTarget] = useState<Task | null>(null)
   const [retryTarget, setRetryTarget] = useState<Task | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -337,7 +321,7 @@ export default function TasksPage() {
   }, [projectId])
 
   // -------------------------------------------------------------------------
-  // 任务列表轮询(5s;页面隐藏时暂停)
+  // 任务列表加载与按需轮询(仅存在活跃任务时 5s 刷新; 页面隐藏时暂停)
   // -------------------------------------------------------------------------
   const loadList = useCallback(async () => {
     try {
@@ -349,8 +333,17 @@ export default function TasksPage() {
     }
   }, [projectId])
 
+  const hasActiveTasks = useMemo(
+    () => (tasks ?? []).some((tk) => ACTIVE_STATUSES.includes(tk.status)),
+    [tasks],
+  )
+
   useEffect(() => {
     void loadList()
+  }, [loadList])
+
+  useEffect(() => {
+    if (!hasActiveTasks) return
     const timer = setInterval(() => {
       if (!document.hidden) void loadList()
     }, POLL_MS)
@@ -362,41 +355,46 @@ export default function TasksPage() {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [loadList])
+  }, [hasActiveTasks, loadList])
 
   // -------------------------------------------------------------------------
-  // 详情轮询(5s)
+  // 详情加载与按需轮询(仅当前选中任务处于活跃态时 5s 刷新)
   // -------------------------------------------------------------------------
+  const loadDetail = useCallback(async () => {
+    if (!selectedId) return
+    setDetailLoading(true)
+    try {
+      const d = await getTaskDetail(projectId, selectedId)
+      setDetail(d)
+      setDetailError(null)
+    } catch (err) {
+      setDetailError(translateError(err as ApiError))
+    } finally {
+      setDetailLoading(false)
+    }
+  }, [projectId, selectedId])
+
   useEffect(() => {
     if (!selectedId) {
       setDetail(null)
       setDetailError(null)
       return
     }
-    let cancelled = false
-    const load = async () => {
-      setDetailLoading(true)
-      try {
-        const d = await getTaskDetail(projectId, selectedId)
-        if (!cancelled) {
-          setDetail(d)
-          setDetailError(null)
-        }
-      } catch (err) {
-        if (!cancelled) setDetailError(translateError(err as ApiError))
-      } finally {
-        if (!cancelled) setDetailLoading(false)
-      }
-    }
-    void load()
+    void loadDetail()
+  }, [selectedId, loadDetail])
+
+  const detailActive =
+    detail !== null && detail.id === selectedId && ACTIVE_STATUSES.includes(detail.status)
+
+  useEffect(() => {
+    if (!detailActive) return
     const timer = setInterval(() => {
-      if (!document.hidden) void load()
+      if (!document.hidden) void loadDetail()
     }, POLL_MS)
     return () => {
-      cancelled = true
       clearInterval(timer)
     }
-  }, [selectedId])
+  }, [detailActive, loadDetail])
 
   // -------------------------------------------------------------------------
   // 冻结输入视图(所选任务快照只读投影; 名称按冻结 id 解析, 缺失显精确引用)
@@ -460,27 +458,57 @@ export default function TasksPage() {
   }, [selectedId, projectId, datasets])
 
   // -------------------------------------------------------------------------
+  // 工作输入暂存与水合: 表单是草稿 task_working_inputs 的可编辑镜像
+  // -------------------------------------------------------------------------
+  const persistWorking = useCallback(
+    async (f: CreateForm): Promise<boolean> => {
+      setAutosaveStatus('saving')
+      try {
+        await saveWorkingInputs(projectId, workingOfForm(f))
+        dirtyRef.current = false
+        setAutosaveStatus('saved')
+        return true
+      } catch {
+        setAutosaveStatus('error')
+        return false
+      }
+    },
+    [projectId, setAutosaveStatus],
+  )
+
+  /** 表单写入口(本地即时 + 脏标记; 关闭对话框或提交时落定草稿)。 */
+  const updateForm = useCallback(
+    (next: CreateForm) => {
+      formRef.current = next
+      setForm(next)
+      setEvaluationServerError(null)
+      setFormError(null)
+      dirtyRef.current = true
+      setAutosaveStatus('dirty')
+    },
+    [setAutosaveStatus],
+  )
+
+  /** 脏输入落定(提交/关闭对话框时调用; 无脏即 true)。 */
+  const flushWorking = useCallback(async (): Promise<boolean> => {
+    if (!dirtyRef.current) return true
+    return persistWorking(formRef.current)
+  }, [persistWorking])
+
+  // -------------------------------------------------------------------------
   // 提交新任务(装配纯函数见 features/tasks/form.ts, 本页只做时序与提交动作)
   // -------------------------------------------------------------------------
 
   const submit = useCallback(
-    async (force: boolean) => {
+    async () => {
       // 提交即冻结当时工作区: 先把对话框工作输入落到草稿(失败则中止并可见,
       // 不冻结与草稿不一致的值), 再按表单值提交(与刚落定的草稿一致)。
-      // Capture and validate the submitted form before any asynchronous draft
-      // persistence or validation request. Otherwise an invalid click can build
-      // an input *without* evaluation, then later edits make the second check
-      // pass while the stale input is still submitted (TASK-REQ-015).
       const submittedForm = { ...formRef.current }
       setEvaluationAttempted(true)
       setEvaluationServerError(null)
       if (parseEvaluation(submittedForm) === null) {
         setFormError(t('ies.task.evaluation_invalid'))
         return
-      }
-      if (saveTimer.current !== null) {
-        window.clearTimeout(saveTimer.current)
-        saveTimer.current = null
       }
       if (dirtyRef.current) {
         const flushed = await persistWorking(submittedForm)
@@ -490,8 +518,7 @@ export default function TasksPage() {
         }
       }
       const input = buildInput(submittedForm, projectId, savedRevisionValue, submitNonce)
-      // 校验门禁:存在阻断问题禁止提交(与校验页一致; 否则任务提交后约 1 秒
-      // 会被 worker 以数据/配置缺失拒绝, 造成无效提交)
+      // 校验门禁:存在阻断问题禁止提交
       setChecking(true)
       setBlockers(null)
       try {
@@ -506,23 +533,6 @@ export default function TasksPage() {
         // 校验接口暂不可用:不拦截提交(后端受理时仍会兜底校验)
       } finally {
         setChecking(false)
-      }
-      if (!force && !submitting) {
-        // 重复提交提示: 逻辑签名相同的非终结任务(同类型 + 同 revision +
-        // 同参数指纹, 兼容旧键形态)。这只是 UX 提示, 不得误当幂等身份:
-        // 真正的幂等身份是完整幂等键(含一次性随机段), 由后端裁决; 用户
-        // 确认后仍以本次新键提交产生新任务。
-        const sig = logicalSigOf(submittedForm, savedRevisionValue)
-        const dup =
-          tasks?.find((tk) => {
-            // 幂等键可空: 历史 null 行永不命中签名(按缺席处理, 不伪造空串比较)。
-            const key = tk.idempotency_key ?? ''
-            return ACTIVE_STATUSES.includes(tk.status) && (key === sig || key.startsWith(`${sig}-`))
-          }) ?? null
-        if (dup) {
-          setDuplicate(dup)
-          return
-        }
       }
       setFormError(null)
       setSubmitting(true)
@@ -544,16 +554,10 @@ export default function TasksPage() {
         setSubmitting(false)
       }
     },
-    [tasks, loadList, projectId, submitting, t, savedRevisionValue, submitNonce],
+    [loadList, persistWorking, projectId, savedRevisionValue, setSelectedId, submitNonce, t],
   )
 
-  const confirmDuplicate = useCallback(() => {
-    setDuplicate(null)
-    void submit(true)
-  }, [submit])
-
-  // 提交对话框打开 = 一次新的逻辑提交: 先换新随机段(幂等键换新),
-  // 再预检一次校验门禁, 让用户提前看到阻断问题(不再等到点提交才发现)
+  // 提交对话框打开 = 一次新的逻辑提交: 换新随机段并预检校验门禁
   useEffect(() => {
     if (!createOpen) return
     setSubmitNonce(newSubmitNonce())
@@ -580,128 +584,6 @@ export default function TasksPage() {
     }
   }, [createOpen, projectId])
 
-  // -------------------------------------------------------------------------
-  // 工作输入暂存与水合: 表单是草稿 task_working_inputs 的可编辑镜像
-  // -------------------------------------------------------------------------
-  // - 编辑经 updateForm: 本地即时 + 脏标记 + 防抖落草稿(含未完成编辑态);
-  // - 挂载/重进/外部修订: 脏为 false 且草稿签名变化时整体替换(不覆盖编辑);
-  // - 任务切换: 服务端 load-draft 已整体替换工作输入, 此处待新修订到达后
-  //   整体替换(切换序列使挂起保存作废, 不覆盖新选择);
-  // - 切换/编辑/保存均不创建任务; 提交前先落定脏输入再冻结。
-  /** 当前表单工作输入签名(与已落定值比较, 决定落定后脏态去留)。 */
-  const keyOfCurrentForm = useCallback((): string => {
-    return serializeParams(workingOfForm(formRef.current))
-  }, [])
-  /**
-   * 按当前表单是否仍等于已同步值同步脏态/指示: 相等即已同步(清脏);
-   * 不等即排队/落定期间产生了新编辑, 保留其脏态与待落定。
-   */
-  const syncDirtyStatus = useCallback(
-    (syncedKey: string): void => {
-      const stillSynced = keyOfCurrentForm() === syncedKey
-      dirtyRef.current = !stillSynced
-      setAutosaveStatus(stillSynced ? 'saved' : 'dirty')
-    },
-    [keyOfCurrentForm, setAutosaveStatus],
-  )
-  const persistWorking = useCallback(
-    async (f: CreateForm, expectedRevision?: number): Promise<boolean> => {
-      // 同页保存串行: 等待在途保存落定后再执行, 本次 GET 即读到其推进后
-      // 的修订, 不与之自竞 409。锁自身永不拒绝, 无需捕获等待段。
-      // 互斥与切换序列归工作台共享: 先记序列再排队, 执行前复核——已被
-      // 切换超越的保存(旧任务表单值)在写前丢弃, 不得落地覆盖新载入。
-      const seq = workspaceCoord.switchSeq.current
-      const prev = workspaceCoord.saveMutex.current
-      let release!: () => void
-      workspaceCoord.saveMutex.current = new Promise<void>((res) => {
-        release = res
-      })
-      await prev
-      try {
-        // 写前复核在 try 内: 丢弃路径亦经 finally 释放互斥槽, 不得泄漏
-        // 槽位卡住其后排队者与选择载入的等待。
-        if (workspaceCoord.switchSeq.current !== seq) return false
-        const mySave = saveSeqRef.current + 1
-        saveSeqRef.current = mySave
-        setAutosaveStatus('saving')
-        try {
-          const working = workingOfForm(f)
-          // 排队期间已有完全相同值落定(防抖/关闭/卸载任一先落地):
-          // 去重不写, 脏清零, 视为已同步。值比较而非脏标记——往返编辑
-          // 回到已同步值时脏仍为 true, 但服务端已有该值, 不必再写;
-          // 值不同必写, 不丢编辑。互斥保证执行时此前保存均已落定,
-          // lastSynced 新鲜, 跳过不可能掩盖未落定的值。
-          if (serializeParams(working) === lastSyncedRef.current) {
-            // 去重不写: 脏态按当前表单是否仍等于实际已同步值决定——传已
-            // 知落定的 lastSynced(与所带 working 相等), 不得传当前表单
-            // (恒等于自身, 会清掉排队期间新编辑 f2 的脏态)。
-            syncDirtyStatus(lastSyncedRef.current)
-            return true
-          }
-          if (expectedRevision === undefined) {
-            await saveWorkingInputs(projectId, working)
-          } else {
-            await saveWorkingInputs(projectId, working, expectedRevision)
-          }
-          // 切换后落定的旧保存作废, 不碰新选择的状态; 但落定的值确已
-          // 写入服务端, lastSynced 按实际落定值更新(后续去重依据)。
-          const key = serializeParams(working)
-          lastSyncedRef.current = key
-          if (workspaceCoord.switchSeq.current !== seq || saveSeqRef.current !== mySave) return false
-          lastAppliedRef.current = key
-          // 脏态按当前表单是否仍等于本次落定值决定: 落定途中用户又编辑
-          // (f2) 时保留其脏态与待落定, 不得用旧值(f1)的落定清掉新编辑。
-          syncDirtyStatus(key)
-          return true
-        } catch {
-          if (workspaceCoord.switchSeq.current === seq && saveSeqRef.current === mySave) {
-            setAutosaveStatus('error')
-          }
-          return false
-        }
-      } finally {
-        release()
-      }
-    },
-    [projectId, setAutosaveStatus, workspaceCoord, keyOfCurrentForm, syncDirtyStatus],
-  )
-  const persistRef = useRef(persistWorking)
-  persistRef.current = persistWorking
-
-  const schedulePersist = useCallback(() => {
-    if (saveTimer.current !== null) window.clearTimeout(saveTimer.current)
-    const seq = workspaceCoord.switchSeq.current
-    saveTimer.current = window.setTimeout(() => {
-      saveTimer.current = null
-      if (workspaceCoord.switchSeq.current !== seq) return
-      void persistRef.current(formRef.current)
-    }, 700)
-  }, [workspaceCoord])
-
-  /** 表单唯一写入口(本地即时 + 脏标记 + 防抖落草稿)。 */
-  const updateForm = useCallback(
-    (next: CreateForm) => {
-      formRef.current = next
-      setForm(next)
-      setEvaluationServerError(null)
-      setFormError(null)
-      dirtyRef.current = true
-      setAutosaveStatus('dirty')
-      schedulePersist()
-    },
-    [schedulePersist, setAutosaveStatus],
-  )
-
-  /** 脏输入落定(提交/关闭对话框前调用; 无脏即 true)。 */
-  const flushWorking = useCallback(async (): Promise<boolean> => {
-    if (saveTimer.current !== null) {
-      window.clearTimeout(saveTimer.current)
-      saveTimer.current = null
-    }
-    if (!dirtyRef.current) return true
-    return persistRef.current(formRef.current)
-  }, [])
-
   // 将错误字段带入对话框滚动区域，提交后立即可见。
   useEffect(() => {
     if (!formError || !createOpen) return
@@ -726,66 +608,23 @@ export default function TasksPage() {
   const draftWorking = project?.draft?.task_working_inputs ?? null
   const draftRevision = project?.draft?.revision ?? 0
   useEffect(() => {
-    const pending = pendingSwitchRef.current
-    if (pending !== null) {
-      if (selectedId !== pending.task) {
-        pendingSwitchRef.current = null
-      } else if (draftRevision >= pending.rev) {
-        // 切换落定: 整体替换为新选择的工作输入(挂起保存作废, 脏标记清零)。
-        pendingSwitchRef.current = null
-        if (saveTimer.current !== null) {
-          window.clearTimeout(saveTimer.current)
-          saveTimer.current = null
-        }
-        dirtyRef.current = false
-        if (draftWorking !== null && typeof draftWorking === 'object' && !Array.isArray(draftWorking)) {
-          const working = draftWorking as Record<string, unknown>
-          const key = serializeParams(working)
-          lastSyncedRef.current = key
-          lastAppliedRef.current = key
-          const next = formFromWorking(working)
-          formRef.current = next
-          setForm(next)
-        }
-        setWorkingReady(true)
-      } else {
-        // 切换载入等待中: 表单仍是旧任务的值，不可提交。
-        setWorkingReady(false)
-      }
-      return
-    }
-    // 项目未载入或挂载重读尚未落定时，表单仍是旧快照/默认空态，不得提前水合或开闸。
     if (project === null || !mountSynced) {
       setWorkingReady(false)
       return
     }
-    // 用户已编辑：表单即用户值（水合会跳过脏表单），可以提交。
     if (dirtyRef.current) {
       setWorkingReady(true)
       return
     }
-    const key = serializeParams(
-      draftWorking !== null && typeof draftWorking === 'object' && !Array.isArray(draftWorking)
-        ? (draftWorking as Record<string, unknown>)
-        : {},
-    )
-    if (key === lastAppliedRef.current) {
-      setWorkingReady(true)
-      return
-    }
-    // 挂载/重进/外部修订: 非脏时整体替换(缺席即默认空态, 不沿用他任务值)。
-    lastAppliedRef.current = key
     if (draftWorking !== null && typeof draftWorking === 'object' && !Array.isArray(draftWorking)) {
-      lastSyncedRef.current = key
       const next = formFromWorking(draftWorking as Record<string, unknown>)
       formRef.current = next
       setForm(next)
     }
     setWorkingReady(true)
-  }, [project, selectedId, draftRevision, draftWorking, mountSynced])
+  }, [project, draftRevision, draftWorking, mountSynced])
 
-  // 挂载即重读项目视图(工作台 Provider 常驻, 子页重进不自动重读; 重读后
-  // 上方水合 effect 以最新草稿为准, 不读旧快照覆盖编辑)。
+  // 挂载即重读项目视图(工作台 Provider 常驻, 子页重进不自动重读)
   useEffect(() => {
     let active = true
     setMountSynced(false)
@@ -796,24 +635,6 @@ export default function TasksPage() {
       active = false
     }
   }, [refreshDetailed])
-
-  // 卸载兜底: 脏输入落定一次, 保住导航前最后一次编辑。执行时重读修订
-  // (与互斥串行, 不以调度时旧修订号写); 若卸载前已发生切换, 写前复核
-  // 序列即丢弃, 不覆盖新选择。结果页切换即走此路径。
-  // 入队时脏即排队, 执行时复核(见 persistWorking): 排队后已有同值落定
-  // (关闭落定/防抖先落地)则跳过, 值不同或从未落定必写, 不丢编辑。
-  useEffect(
-    () => () => {
-      if (saveTimer.current !== null) {
-        window.clearTimeout(saveTimer.current)
-        saveTimer.current = null
-      }
-      if (dirtyRef.current) {
-        void persistRef.current(formRef.current)
-      }
-    },
-    [],
-  )
 
   // -------------------------------------------------------------------------
   // 取消 / 重试
@@ -934,27 +755,13 @@ export default function TasksPage() {
                     clickable
                     className={selectedId === tk.id ? 'ies-table__row--active' : undefined}
                     onClick={() => {
-                      // 显式选择即把该任务冻结输入载入工作草稿(仅用户点击;
-                      // 初始化/重挂载不触发)。载入期间(忙态)或同任务重复
-                      // 点击一律忽略: 不得为此取消防抖计时器/清脏态, 否则
-                      // 待落定的编辑丢失; 共享边界同样会忽略此次调用。
-                      // 非忽略时: 选择经工作台同序列作废在途旧保存并等其
-                      // 落定后再载入; 新修订到达后表单整体替换(见水合 effect)。
                       if (draftLoadingTaskId !== null || tk.id === selectedId) return
                       setActionError(null)
-                      if (saveTimer.current !== null) {
-                        window.clearTimeout(saveTimer.current)
-                        saveTimer.current = null
-                      }
                       dirtyRef.current = false
                       void selectTaskWithDraft(tk.id).then((res) => {
                         if (res.error !== null) {
                           setActionError(res.error)
                         } else if (res.loaded) {
-                          pendingSwitchRef.current = {
-                            task: tk.id,
-                            rev: res.draftRevision ?? 0,
-                          }
                           setFlash(t('ies.task.draft_loaded', { task_id: tk.id }))
                         }
                       })
@@ -1200,7 +1007,7 @@ export default function TasksPage() {
               loading={submitting || checking}
               disabled={!hasSavedConfigValue || !workingReady}
               onClick={() => {
-                void submit(false)
+                void submit()
               }}
             >
               {t('ies.task.submit')}
@@ -1532,31 +1339,6 @@ export default function TasksPage() {
         {formError ? (
           <Alert variant="error" title={t('ies.task.create_failed_short', { reason: '' })}>
             {formError}
-          </Alert>
-        ) : null}
-      </Dialog>
-
-      {/* 重复提交确认 */}
-      <Dialog
-        open={duplicate !== null}
-        onClose={() => setDuplicate(null)}
-        title={t('ies.task.duplicate_warning')}
-        size="sm"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setDuplicate(null)}>
-              {t('ies.common.cancel')}
-            </Button>
-            <Button onClick={confirmDuplicate}>{t('ies.task.still_submit')}</Button>
-          </>
-        }
-      >
-        {duplicate ? (
-          <Alert variant="warning">
-            {t('ies.task.duplicate_desc', {
-              id: duplicate.id,
-              status: t(`ies.task.status_${duplicate.status}`),
-            })}
           </Alert>
         ) : null}
       </Dialog>

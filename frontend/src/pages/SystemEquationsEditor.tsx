@@ -38,7 +38,7 @@ export default function SystemEquationsEditor({ projectId }: { projectId: number
       const document = parseDocument(text, { uniqueKeys: true })
       if (document.errors.length) throw document.errors[0]
       const payload = document.toJS() as Record<string, unknown>
-      const result = await putDraftCommands(projectId, [{ type: 'assembly.set_system_equations', payload }], revision)
+      const result = await putDraftCommands(projectId, [{ type: 'assembly.set_system_equations', payload }])
       setRevision(result.revision)
       setSaved(true)
     } catch (err) { setError(errorMessage(err)) }

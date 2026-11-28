@@ -5,7 +5,7 @@ import { createSession, attachTab, uniqueName, strongPassword } from './fixtures
 import { createEngineer, loginToken, requestJson } from './setup/api'
 import { financeProfile } from './financial-scaffold'
 
-test('planning editor: new revision, readback, conflict keeps edits and reload is explicit', async ({ browser }) => {
+test('planning editor: new revision, readback, last-write-wins', async ({ browser }) => {
   const username = uniqueName('planning-ui')
   const password = strongPassword('Init')
   const projectName = uniqueName('Planning GUI acceptance')
@@ -95,35 +95,11 @@ test('planning editor: new revision, readback, conflict keeps edits and reload i
 
   await page.locator('[id^="planning-var-lower-"]').fill('60')
   await page.getByRole('button', { name: /保存规划配置|Save planning config/ }).click()
-  await expect(page.getByText(/当前编辑已保留|Your edits are preserved/)).toBeVisible()
+  await expect(page.getByText(/revision v3/).first()).toBeVisible()
+  await page.reload()
   await expect(page.locator('[id^="planning-var-lower-"]')).toHaveValue('60')
-  // Delay the real readback to verify reload also locks the form until response.
-  let releaseRead!: () => void
-  let readIntercepted!: () => void
-  const readGate = new Promise<void>((resolve) => { releaseRead = resolve })
-  const readStarted = new Promise<void>((resolve) => { readIntercepted = resolve })
-  await page.route(planningRoute, async (route) => {
-    if (route.request().method() === 'GET') {
-      readIntercepted()
-      await readGate
-    }
-    await route.continue()
-  })
-  await page.getByRole('button', { name: /重新加载最新规划|Reload latest planning/ }).click()
-  await readStarted
-  await expect(page.locator('#planning-expression')).toBeDisabled()
-  await expect(page.locator('[id^="planning-var-lower-"]')).toBeDisabled()
-  await expect(page.getByRole('button', { name: /添加规划变量|Add variable/ })).toBeDisabled()
-  releaseRead()
-  await expect(page.locator('[id^="planning-var-upper-"]')).toHaveValue('900')
-  await expect(page.locator('#planning-expression')).toBeEnabled()
-  await page.unroute(planningRoute)
-  await expect(page.locator('[id^="planning-var-lower-"]')).toHaveValue('50')
-  // The initial missing revision and intentional optimistic-lock conflict are
-  // the only expected browser HTTP errors. The second tab has none.
   assertMainErrors([
     { method: 'GET', path: planningPath, status: 404, times: 1 },
-    { method: 'PUT', path: planningPath, status: 409, times: 1 },
   ])
   assertSecondErrors()
   await context.close()

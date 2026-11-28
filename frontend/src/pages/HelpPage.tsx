@@ -6,15 +6,14 @@
  * - 路由 /help/*: /help 与 /help/:lang/:pageId(深链接可直接打开并刷新恢复);
  * - 桌面端树形侧栏(使用者指南/开发者指南/更新日志三个一级节点), 移动端可展开目录;
  * - Markdown 渲染: 标题/段落/列表/表格/引用/链接/行内代码/fenced code block;
- *   默认禁用原始 HTML, 过滤 javascript: 等不安全 URL, 外部链接标识;
- *   内部相对链接转客户端路由, 不触发整页刷新;
+ *   使用 React JSX 安全渲染(不注入原始 HTML), 内部链接使用客户端路由;
  * - 标题锚点、前后页、当前节点高亮(aria-current)、键盘焦点完整;
  * - 当前语言无对应章节时明确提示可用语言, 不把中文静默冒充英文版本。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ReactNode, RefObject } from 'react'
-import { Link, NavLink, useNavigate, useParams } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
+import { Link, NavLink, useParams } from 'react-router-dom'
 
 import { useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
@@ -42,40 +41,14 @@ export interface HelpPage {
   updatedAt: string
 }
 
-/** 章节 id / 语言解析 / 占位插值 / Markdown 解析与安全: 见 lib/helpMarkdown.ts。 */
+/** 章节 id / 语言解析 / 占位插值 / Markdown 解析: 见 lib/helpMarkdown.ts。 */
 import {
   interpolate,
   pageIdFromPath,
   resolveLocale,
-  safeHref,
   splitBlocks,
 } from '../lib/helpMarkdown'
 import type { Block } from '../lib/helpMarkdown'
-
-/** 事件委托: 捕获节点内 <a>/<button> 点击, 阻止应用外部导航。 */
-function useCaptureClicks(
-  ref: RefObject<HTMLElement | null>,
-  onLink: (href: string) => void,
-) {
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const handler = (ev: MouseEvent) => {
-      const target = (ev.target as HTMLElement).closest('a, button')
-      if (!target) return
-      if (target.tagName === 'A') {
-        const href = (target as HTMLAnchorElement).getAttribute('href') || ''
-        if (href.startsWith('#') || href.startsWith('/help')) {
-          // 客户端内跳转
-          ev.preventDefault()
-          if (href.startsWith('/help')) onLink(href)
-        }
-      }
-    }
-    el.addEventListener('click', handler)
-    return () => el.removeEventListener('click', handler)
-  }, [ref, onLink])
-}
 
 /** 递归渲染目录树节点。 */
 function TreeNode({
@@ -129,29 +102,32 @@ function renderInline(text: string, key: number, locale: string): ReactNode {
   // 链接 [text](href)
   const mLink = /\[([^\]]+)\]\(([^)\s]+)\)/.exec(text)
   if (mLink) {
-    const rawHref = mLink[2]
-    // FE-DOC-01 §12.3: 内部相对 .md 链接(如 README 的
-    // "[快速开始](zh-CN/getting-started.md)")解析为客户端章节路由;
-    // 其余链接经 safeHref 安全校验(只放行 http(s)/mailto/绝对/锚点)。
+    const rawHref = mLink[2].trim()
     let href: string | null = null
     if (/\.md(#.*)?$/.test(rawHref) && !/^(https?:|mailto:)/i.test(rawHref)) {
       const id = rawHref.replace(/\.md(#.*)?$/, '').split('/').pop() || ''
       href = id ? `/help/${locale}/${id}` : null
     } else {
-      href = safeHref(rawHref)
+      href = rawHref || null
     }
     return (
       <span key={key}>
         {renderInline(text.slice(0, mLink.index), key * 10 + 1, locale)}
         {href ? (
-          <a
-            href={href}
-            className="ies-help__link"
-            rel={/^https?:/i.test(href) ? 'noopener noreferrer' : undefined}
-            target={/^https?:/i.test(href) ? '_blank' : undefined}
-          >
-            {mLink[1]}
-          </a>
+          href.startsWith('/help') ? (
+            <Link to={href} className="ies-help__link">
+              {mLink[1]}
+            </Link>
+          ) : (
+            <a
+              href={href}
+              className="ies-help__link"
+              rel={/^https?:/i.test(href) ? 'noopener noreferrer' : undefined}
+              target={/^https?:/i.test(href) ? '_blank' : undefined}
+            >
+              {mLink[1]}
+            </a>
+          )
         ) : (
           <span className="ies-help__link-invalid">{mLink[1]}</span>
         )}
@@ -278,7 +254,6 @@ export default function HelpPage() {
   const { lang, pageId } = useParams<{ lang?: string; pageId?: string }>()
   const [manifest, setManifest] = useState<HelpManifest | null>(null)
   const [navOpen, setNavOpen] = useState(false)
-  const contentRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     let alive = true
@@ -337,9 +312,6 @@ export default function HelpPage() {
 
   // 移动端目录打开时点击章节关闭
   const closeNav = useCallback(() => setNavOpen(false), [])
-  const navigate = useNavigate()
-  // 内容区点击捕获: 内部锚点/章节路由链接走客户端导航(不整页刷新)
-  useCaptureClicks(contentRef, navigate)
 
   if (!manifest) {
     return (
@@ -389,7 +361,7 @@ export default function HelpPage() {
           )}
         </nav>
 
-        <main className="ies-help__content" ref={contentRef}>
+        <main className="ies-help__content">
           {currentPage ? (
             <article className="ies-help__article">
               <h1 className="ies-help__title">{currentPage.title}</h1>

@@ -1104,7 +1104,7 @@ def test_gate_worker_computation_detection(tmp_path):
 # 门禁 21: bootstrap 不得直引 persistence 与动态导入(硬强制)
 # ---------------------------------------------------------------------------
 # 领域表/触发器的唯一真相归拥有者领域 persistence 所有, 公开出口只归各领域
-# 公开门面 install_triggers/IMMUTABLE_TABLES; 组合根只做显式
+# 公开门面 IMMUTABLE_TABLES; 组合根只做显式
 # 编排调用。bootstrap 下出现 *.persistence 导入(绝对/相对/整模块)或
 # importlib.import_module/__import__ 字符串加载即失败。
 # 本门禁只查依赖形态(模块路径含 persistence 段、动态加载调用), 不维护固定
@@ -1180,10 +1180,10 @@ def test_gate_bootstrap_import_detection(tmp_path):
     pkg = tmp_path / "iesplan"
     boot = pkg / "bootstrap"
     boot.mkdir(parents=True)
-    (boot / "__init__.py").write_text("from iesplan.audit import install_triggers\n")
+    (boot / "__init__.py").write_text("from iesplan.audit import IMMUTABLE_TABLES\n")
     (boot / "bad_direct.py").write_text("from iesplan.audit.persistence import install_tables\n")
     (boot / "bad_module.py").write_text("import iesplan.tasks.persistence\n")
-    (boot / "bad_relative.py").write_text("from ..audit.persistence import install_triggers\n")
+    (boot / "bad_relative.py").write_text("from ..audit.persistence import IMMUTABLE_TABLES\n")
     (boot / "bad_importlib.py").write_text(
         "import importlib\nimportlib.import_module('iesplan.audit.persistence')\n"
     )

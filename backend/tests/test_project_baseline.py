@@ -323,20 +323,6 @@ def test_no_baseline_update_endpoint(client: TestClient, db_session: Session) ->
         assert "baseline" not in route.path
 
 
-def test_baseline_immutable_trigger_ddl_exists() -> None:
-    """Postgres 层不可变触发器 DDL 存在且覆盖基线四列(生产库经 db.init_db 部署)。"""
-    from iesplan.project.persistence import PROJECT_BASELINE_IMMUTABLE_TRIGGER_SQL
-
-    assert "tg_projects_baseline_immutable" in PROJECT_BASELINE_IMMUTABLE_TRIGGER_SQL
-    assert "tg_project_versions_baseline_immutable" in PROJECT_BASELINE_IMMUTABLE_TRIGGER_SQL
-    for column in (
-        "baseline_resolution",
-        "baseline_start_year",
-        "baseline_scenario_mode",
-    ):
-        assert column in PROJECT_BASELINE_IMMUTABLE_TRIGGER_SQL
-
-
 # ---------------------------------------------------------------------------
 # 空库建表: 项目计算基线列(未发布, 无版本化迁移)
 # ---------------------------------------------------------------------------

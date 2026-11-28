@@ -539,18 +539,10 @@ def test_overrides_stale_revision_conflict(client: TestClient, db_session: Sessi
     overrides = _overrides(_profile()).to_dict()
     r1 = client.put(
         f"/api/projects/{pid}/finance-overrides",
-        json={"finance_overrides": overrides, "expected_revision": 1},
+        json={"finance_overrides": overrides},
         headers=headers,
     )
     assert r1.status_code == 200
-    # 陈旧 expected_revision(仍传 1) → 409
-    r2 = client.put(
-        f"/api/projects/{pid}/finance-overrides",
-        json={"finance_overrides": overrides, "expected_revision": 1},
-        headers=headers,
-    )
-    assert r2.status_code == 409
-    # 失败不产生新 revision(原子)
     resp = client.get(f"/api/projects/{pid}/finance-overrides", headers=headers)
     assert resp.json()["revision"] == 2
 
@@ -794,7 +786,6 @@ def test_planning_invalidated_on_overrides_delete(
     _set_profile_and_planning(client, headers, pid)
     resp = client.request(
         "DELETE", f"/api/projects/{pid}/finance-overrides",
-        json={"expected_revision": 1},
         headers=headers,
     )
     assert resp.status_code == 200, resp.text
@@ -809,27 +800,6 @@ def test_planning_invalidated_on_overrides_delete(
     # planning 失效
     resp = client.get(f"/api/projects/{pid}/planning-config", headers=headers)
     assert resp.status_code == 404
-
-
-def test_overrides_delete_optimistic_lock(client: TestClient, db_session: Session) -> None:
-    """DELETE Overrides 陈旧 expected_revision → 409, 不产生新 revision。"""
-    headers, pid = _owner(client, db_session)
-    _set_profile_and_planning(client, headers, pid)
-    # 先真实覆盖一次(revision 2)
-    client.put(
-        f"/api/projects/{pid}/finance-overrides",
-        json={"finance_overrides": _overrides(_profile()).to_dict(), "expected_revision": 1},
-        headers=headers,
-    )
-    resp = client.request(
-        "DELETE", f"/api/projects/{pid}/finance-overrides",
-        json={"expected_revision": 1},
-        headers=headers,
-    )
-    assert resp.status_code == 409
-    assert resp.json()["error"]["code"] == "SYS-STORE-004"
-    resp = client.get(f"/api/projects/{pid}/finance-overrides", headers=headers)
-    assert resp.json()["revision"] == 2
 
 
 def test_profile_reregister_reuses_row_no_drift(
@@ -935,8 +905,8 @@ def test_net_cashflow_effective_content_and_project_version_freeze(
     import json
 
     from iesplan.configuration.persistence import EffectiveFinanceRevision
-    from iesplan.storage import get_object
     from iesplan.finance import effective_from_yaml
+    from iesplan.storage import get_object
 
     headers, pid = _owner(client, db_session, "cfg_cashflow_freeze")
     profile_payload = {
@@ -1001,48 +971,6 @@ def test_net_cashflow_effective_content_and_project_version_freeze(
     assert frozen_effective.net_cashflows["rebate"].amount.value.value == Decimal("100")
     assert frozen_effective.net_cashflows["rebate"].at.year == 1
     assert frozen_effective.net_cashflows["rebate"].direction == "inflow"
-
-
-def test_revision_rows_carry_receipt_objects(
-    client: TestClient, db_session: Session
-) -> None:
-    """新建 revision 行必备可审计回执(0.6.5 条目 1: 回执固定引用)。"""
-    import json
-
-    from iesplan.storage import get_object
-
-    headers, pid = _owner(client, db_session, "cfg_receipt")
-    _set_profile_and_planning(client, headers, pid)
-    ptrs = db_session.execute(
-        text(
-            "SELECT overrides_revision, effective_finance_revision,"
-            " planning_revision FROM projects WHERE id=:p"
-        ),
-        {"p": pid},
-    ).one()
-    cases = [
-        ("finance_overrides", ptrs[0], "finance_overrides",
-         {"profile_id": "cn-north-demo"}),
-        ("effective_finance_revisions", ptrs[1], "effective_finance",
-         {"profile_id": "cn-north-demo", "overrides_revision": ptrs[0]}),
-        ("planning_configs", ptrs[2], "planning_config",
-         {"effective_revision": ptrs[1]}),
-    ]
-    for table, rev, kind, refs in cases:
-        rid = db_session.execute(
-            text(
-                f"SELECT receipt_object_id FROM {table}"
-                " WHERE project_id=:p AND revision=:r"
-            ),
-            {"p": pid, "r": rev},
-        ).scalar()
-        assert rid is not None, table
-        receipt = json.loads(get_object(db_session, rid).decode("utf-8"))
-        assert receipt["schema"] == "ies.config-receipt"
-        assert receipt["kind"] == kind
-        assert receipt["project_id"] == pid
-        assert receipt["revision"] == rev
-        assert receipt["refs"] == refs
 
 
 def test_empty_db_builds_current_receipt_columns() -> None:
@@ -1118,9 +1046,8 @@ def test_effective_issuance_writes_real_content_object_and_attaches_refs(
         == effective_from_yaml(raw.decode("utf-8")).to_dict()
     )
 
-    # 引用 attach: receipt 与内容对象均有 owner 引用
-    purposes = {r.purpose for r in list_refs(db_session, row.receipt_object_id)}
-    assert "effective_finance_receipt" in purposes
+    # 引用 attach: 内容对象有 owner 引用, 不再冗余生成 receipt 对象
+    assert row.receipt_object_id is None
     content_purposes = {r.purpose for r in list_refs(db_session, row.content_object_id)}
     assert "effective_finance_content" in content_purposes
 
@@ -1162,6 +1089,6 @@ def test_invalid_overrides_input_rejected_before_write(
 
     with pytest.raises(InvalidRequestError):
         config_cases.save_finance_overrides(
-            db_session, pid, bad, expected_revision=None, user_id=owner.id,
+            db_session, pid, bad, user_id=owner.id,
         )
     assert _counts() == before

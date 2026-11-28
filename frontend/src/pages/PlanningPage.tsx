@@ -68,8 +68,6 @@ export default function PlanningPage() {
   const [view, setView] = useState<'form' | 'document'>('form')
   const [documentText, setDocumentText] = useState(planningToYaml(EMPTY_PLANNING))
   const [saving, setSaving] = useState(false)
-  const [reloading, setReloading] = useState(false)
-  const [conflict, setConflict] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [devices, setDevices] = useState<Array<{ ref: string; name: string }>>([])
@@ -80,7 +78,6 @@ export default function PlanningPage() {
     setDocumentText(planningToYaml(body ?? EMPTY_PLANNING))
     populateForm(body)
     setRevision(rev)
-    setConflict(false)
     setFormError(null)
     setNotice(null)
   }
@@ -199,7 +196,7 @@ export default function PlanningPage() {
   }
 
   function switchView(target: 'form' | 'document') {
-    if (target === view || saving || reloading) return
+    if (target === view || saving) return
     if (target === 'document') {
       setDocumentText(planningDraftToYaml(
         {
@@ -257,37 +254,14 @@ export default function PlanningPage() {
     }
     setSaving(true)
     setNotice(null)
-    setConflict(false)
     try {
-      const saved = await savePlanningConfig(projectId, body, revision)
+      const saved = await savePlanningConfig(projectId, body)
       applyConfig(saved.planning_config, saved.revision)
       setNotice(pt('ies.planning.saved', { revision: saved.revision }))
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
-        setConflict(true)
-        setFormError(pt('ies.planning.conflict'))
-      } else {
-        setFormError(errorMessage(err))
-      }
+      setFormError(errorMessage(err))
     } finally {
       setSaving(false)
-    }
-  }
-
-  async function handleReload() {
-    if (projectId === undefined) return
-    setReloading(true)
-    try {
-      const saved = await getPlanningConfig(projectId)
-      applyConfig(saved.planning_config, saved.revision)
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        applyConfig(null, null)
-      } else {
-        setFormError(errorMessage(err))
-      }
-    } finally {
-      setReloading(false)
     }
   }
 
@@ -304,28 +278,23 @@ export default function PlanningPage() {
             {revision === null ? pt('ies.planning.unsaved') : pt('ies.planning.revision', { revision })}
           </p>
         </div>
-        <Button onClick={() => void handleSave()} loading={saving} disabled={reloading}>
+        <Button onClick={() => void handleSave()} loading={saving}>
           {pt('ies.planning.save')}
         </Button>
       </div>
       <p>{pt('ies.planning.intro')}</p>
       <SystemEquationsEditor key={projectId} projectId={projectId} />
       <div className="ies-flex" role="group" aria-label={pt('ies.planning.view_label')}>
-        <Button variant={view === 'form' ? 'primary' : 'secondary'} disabled={saving || reloading}
+        <Button variant={view === 'form' ? 'primary' : 'secondary'} disabled={saving}
           onClick={() => switchView('form')}>{pt('ies.planning.form_tab')}</Button>
-        <Button variant={view === 'document' ? 'primary' : 'secondary'} disabled={saving || reloading}
+        <Button variant={view === 'document' ? 'primary' : 'secondary'} disabled={saving}
           onClick={() => switchView('document')}>{pt('ies.planning.document_tab')}</Button>
       </div>
       {notice && <Alert variant="success">{notice}</Alert>}
       {formError && <Alert variant="error">{formError}</Alert>}
-      {conflict && (
-        <Button variant="secondary" onClick={() => void handleReload()} loading={reloading} disabled={saving}>
-          {pt('ies.planning.reload')}
-        </Button>
-      )}
 
       {/* A saved/reloaded revision replaces the entire form. Prevent edits in flight. */}
-      <fieldset disabled={saving || reloading} className="ies-fieldset-reset">
+      <fieldset disabled={saving} className="ies-fieldset-reset">
       {view === 'document' ? (
         <Card title={pt('ies.planning.document_tab')}>
           <FormField label={pt('ies.planning.document_label')} htmlFor="planning-yaml"

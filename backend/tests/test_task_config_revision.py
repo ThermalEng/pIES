@@ -896,7 +896,7 @@ def test_step_relation_save_reopen_and_atomic_invalid_revision(
         "expression": "electric[t] <= 10 kW",
         "enabled": False,
     }
-    _, rev2 = config_uc.save_planning_config(db, pid, payload, 1, owner.id)
+    _, rev2 = config_uc.save_planning_config(db, pid, payload, owner.id)
     assert rev2 == 2
     loaded, loaded_rev, _ = config_uc.get_planning_config(db, pid)
     assert loaded_rev == 2
@@ -905,7 +905,7 @@ def test_step_relation_save_reopen_and_atomic_invalid_revision(
     bad = loaded.to_dict()
     bad["constraints"]["electric_limit"]["references"]["electric"]["interface"] = "unknown"
     with pytest.raises(revisions_uc.InvalidRequestError) as exc:
-        config_uc.save_planning_config(db, pid, bad, rev2, owner.id)
+        config_uc.save_planning_config(db, pid, bad, owner.id)
     assert exc.value.code == "PROJ-PLAN-003"
     assert "references.electric.interface" in str(exc.value.params)
     still, current_rev, _ = config_uc.get_planning_config(db, pid)
@@ -929,7 +929,7 @@ def test_step_relation_enabled_submits_with_supported_generator(
         "expression": "electric[t] <= 10 kW",
         "enabled": True,
     }
-    _, rev2 = config_uc.save_planning_config(db, pid, payload, rev, owner.id)
+    _, rev2 = config_uc.save_planning_config(db, pid, payload, owner.id)
     assert rev2 == 2
     # 项目版本冻结的是确定规划修订；调用现有版本用例，不直接改数据库。
     from iesplan import project as project_domain
@@ -971,7 +971,7 @@ def test_step_duration_shadow_rejected_on_public_planning_save(
         "enabled": False,
     }
     with pytest.raises(InvalidRequestError) as exc:
-        config_uc.save_planning_config(db, pid, payload, rev, owner.id)
+        config_uc.save_planning_config(db, pid, payload, owner.id)
     assert exc.value.code == "PROJ-PLAN-003"
     assert "variables.step_duration" in str(exc.value.params)
     restored, unchanged_rev, _ = config_uc.get_planning_config(db, pid)

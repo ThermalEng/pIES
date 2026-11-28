@@ -421,20 +421,6 @@ def test_projects_crud_keys_and_visibility(
     _assert_envelope(client.get("/api/projects/999999999", headers=owner), 404)
 
 
-def test_draft_revision_conflict_409_envelope(
-    client: TestClient, admin_headers: dict
-) -> None:
-    uid = _uid()
-    owner = _register_user(client, f"contract_drafter_{uid}")
-    pid = _make_project(client, owner, f"contract-draft-{uid}")
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={"expected_revision": 999999, "commands": [EXPLICIT_CALC_PATCH]},
-        headers=owner,
-    )
-    _assert_envelope(resp, 409)
-
-
 # ---------------------------------------------------------------------------
 # 数据
 # ---------------------------------------------------------------------------

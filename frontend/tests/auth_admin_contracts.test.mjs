@@ -112,11 +112,9 @@ function check(name, cond, detail = '') {
 
   const pubDto = {
     registration_enabled: true,
-    sso_enabled: false,
-    sso_provider_name: 'Keycloak',
   }
   const pub = mapPublicSettingsDtoToModel(pubDto)
-  check('mapPublicSettingsDtoToModel 开关与SSO', pub.registration_enabled === true && pub.sso_enabled === false && pub.sso_provider_name === 'Keycloak')
+  check('mapPublicSettingsDtoToModel 开关', pub.registration_enabled === true)
 }
 
 // ---------------------------------------------------------------------------
@@ -245,7 +243,7 @@ function check(name, cond, detail = '') {
     }
     if (method === 'GET' && text.endsWith('/api/auth/public-settings')) {
       return new Response(JSON.stringify({
-        registration_enabled: true, sso_enabled: false, sso_provider_name: '',
+        registration_enabled: true,
       }), { status: 200 })
     }
     return new Response('{"error":"unexpected"}', { status: 500 })

@@ -99,7 +99,6 @@ def test_public_surface_preserved() -> None:
         "set_app_setting",
         "registration_enabled",
         "set_registration_enabled",
-        "record_auth_event",
         "ensure_role",
         "user_roles",
         "has_role",
@@ -123,7 +122,6 @@ def test_public_surface_preserved() -> None:
         "extend_session",
         "expire_session",
         "revoke_session_after_credential_change",
-        "touch_session",
         "token_hash",
     ]
     missing = [name for name in expected if not hasattr(identity_uc, name)]

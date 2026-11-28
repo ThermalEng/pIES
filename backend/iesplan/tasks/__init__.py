@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from iesplan.tasks import persistence as _persistence  # noqa: F401 - 注册本域 ORM metadata
+
 #: persistence 延迟导出名: 本包 __init__ 不得在导入期装载 persistence
 #: (persistence 直连 models, eager 导入会与 ORM 初始化形成循环;
 #: 幂等键格式的唯一权威在 contracts, DDL 经本包引用)。
@@ -59,13 +61,6 @@ def __getattr__(name: str) -> object:
         from iesplan.tasks import persistence
         return getattr(persistence, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def install_triggers() -> tuple[str, ...]:
-    """公开生命周期钩子: 返回本域触发器部署语句(按执行序, 供组合根编排收集)。"""
-    from iesplan.tasks import persistence as _persistence
-
-    return _persistence.install_triggers()
 
 
 from iesplan.tasks import queue as _queue  # noqa: E402 - 保留上方惰性persistence导出顺序
@@ -190,5 +185,4 @@ __all__ = [
     "set_task_status",
     "upsert_progress",
     "IMMUTABLE_TABLES",
-    "install_triggers",
 ]

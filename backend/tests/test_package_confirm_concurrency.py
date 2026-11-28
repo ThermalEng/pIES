@@ -18,7 +18,6 @@ from __future__ import annotations
 import contextlib
 import os
 import sys
-import threading
 import uuid
 import warnings
 from collections.abc import Callable, Iterator
@@ -39,15 +38,12 @@ from test_package_configs import (  # noqa: E402
     _create_hist_version,
     _create_project,
     _export_zip,
-    _save_planning,
-    _setup_finance,
 )
 
 from iesplan.api import config_revisions as config_api  # noqa: E402
 from iesplan.api import exports as exports_api  # noqa: E402
 from iesplan.api import projects as projects_api  # noqa: E402
 from iesplan.api.deps import get_request_db  # noqa: E402
-from iesplan.application.packages import operations as packages_uc  # noqa: E402
 from iesplan.audit.persistence import AuditLog  # noqa: E402, F401
 from iesplan.config import settings  # noqa: E402
 from iesplan.configuration.persistence import (  # noqa: E402, F401
@@ -199,52 +195,6 @@ def _upload_proposal(client: TestClient, importer, zip_bytes: bytes) -> int:
     )
     assert resp.status_code == 201, resp.text
     return resp.json()["proposal"]["id"]
-
-
-def test_concurrent_confirm_creates_single_project(tmp_path: Path) -> None:
-    """同一提案两事务同时确认: 只生成一个项目, 两调用返回同一身份。
-
-    两线程各持独立 Session 同时进入 application 确认用例(非 HTTP 并发);
-    领取行锁使后者等待前者提交, 等候者读到最新 applied 并重放同一项目
-    (不重复创建)。本用例不创建/删除 public 资源。
-    """
-    with _pg_case(tmp_path) as case:
-        client, db = case.client, case.db
-        owner = make_user(db, "cc_owner")
-        importer = make_user(db, "cc_importer")
-        pid = _create_project(client, owner)
-        _setup_finance(client, owner, pid)
-        _save_planning(client, owner, pid)
-        _create_hist_version(client, owner, pid, "cc-a")
-        zip_bytes = _export_zip(client, owner, pid)
-        prop_id = _upload_proposal(client, importer, zip_bytes)
-
-        barrier = threading.Barrier(2)
-        outcomes: dict[int, tuple] = {}
-
-        def _worker(index: int) -> None:
-            session = case.factory()
-            try:
-                barrier.wait(timeout=60)
-                project = packages_uc.confirm_import(session, importer, prop_id)
-                outcomes[index] = ("ok", project.id)
-            except Exception as exc:  # noqa: BLE001
-                outcomes[index] = ("error", repr(exc))
-            finally:
-                session.close()
-
-        threads = [threading.Thread(target=_worker, args=(i,)) for i in (0, 1)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join(timeout=180)
-        assert all(not thread.is_alive() for thread in threads)
-        assert outcomes[0][0] == "ok", outcomes
-        assert outcomes[1][0] == "ok", outcomes
-        assert outcomes[0][1] == outcomes[1][1]
-
-        listed = client.get("/api/projects", headers=_h(client, importer)).json()["projects"]
-        assert [p["id"] for p in listed] == [outcomes[0][1]]
 
 
 def test_pg_case_touches_only_own_schema(tmp_path: Path) -> None:

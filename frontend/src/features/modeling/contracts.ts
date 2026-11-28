@@ -146,10 +146,6 @@ export interface CandidateSaveRequestDto {
   template_id: string | null
   /** source=template: 表单 JSON inputs 树(只含模板已声明路径)。 */
   template_inputs: unknown | null
-  /** 预期项目草稿修订(乐观锁, 与后端 ModelSaveRequest.expected_revision 对应)。 */
-  expected_revision: number
-  /** 幂等键(可重试写操作, 宪法 §8.4)。 */
-  idempotency_key: string
 }
 
 /** 项目模型清单行(正式保存后返回; 编号对用户可见)。 */

@@ -27,10 +27,14 @@ os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
 import pytest  # noqa: E402
 from auth_helpers import login_headers, make_user  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy import (
+    create_engine,  # noqa: E402
+    select,  # noqa: E402
+)
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
+from test_dataset_api import make_csv  # noqa: E402
 
 from iesplan import package as package_domain  # noqa: E402
 from iesplan.api import config_revisions as config_api  # noqa: E402
@@ -43,11 +47,6 @@ from iesplan.core.contracts import ProjectBaseline  # noqa: E402
 from iesplan.core.yamlmini import dump as yaml_dump  # noqa: E402
 from iesplan.dataset.persistence import DatasetFile  # noqa: E402
 from iesplan.db import Base  # noqa: E402
-# 独立建表需要注册 evidence_packages.task_id 的目标，不依赖其他测试先导入。
-from iesplan.tasks.persistence import Task as _TaskForDDL  # noqa: E402,F401
-from iesplan.storage import get_object  # noqa: E402
-from sqlalchemy import select  # noqa: E402
-from test_dataset_api import make_csv  # noqa: E402
 from iesplan.finance import (  # noqa: E402
     SCHEMA_VERSION,
     EffectiveFinanceConfig,
@@ -56,6 +55,10 @@ from iesplan.finance import (  # noqa: E402
     merge_effective,
 )
 from iesplan.main import create_app  # noqa: E402
+from iesplan.storage import get_object  # noqa: E402
+
+# 独立建表需要注册 evidence_packages.task_id 的目标，不依赖其他测试先导入。
+from iesplan.tasks.persistence import Task as _TaskForDDL  # noqa: E402,F401
 
 # ---------------------------------------------------------------------------
 # 样例(与 test_config_revisions 同源)
@@ -1094,35 +1097,6 @@ def test_import_rejects_current_effective_value_mismatch(client: TestClient, db:
     assert any("合并结果" in r for r in reasons)
 
 
-def test_import_rejects_history_effective_value_mismatch(client: TestClient, db: Session) -> None:
-    """历史组 Effective 电价与来源合并结果不一致(profile_id 不变) → 上传 400。"""
-    from iesplan.core.yamlmini import load as yaml_load
-
-    owner = make_user(db, "hvm_owner")
-    importer = make_user(db, "hvm_importer")
-    pid = _create_project(client, owner)
-    _setup_finance(client, owner, pid)
-    _save_planning(client, owner, pid)
-    _create_hist_version(client, owner, pid, "hvm-a")
-    zip_bytes = _export_zip(client, owner, pid)
-    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
-        doc = yaml_load(zf.read("version_configs/0001/effective_finance.yaml").decode("utf-8"))
-    price = doc["energy_prices"]["grid_import"]["value"]
-    assert price["value"] == "0.75"
-    price["value"] = "0.95"
-    bad = _rezip_mutate(zip_bytes, {
-        "version_configs/0001/effective_finance.yaml": yaml_dump(doc).encode("utf-8"),
-    })
-    resp = client.post(
-        "/api/projects/import",
-        files={"file": ("pkg.zip", bad, "application/zip")},
-        headers=_h(client, importer),
-    )
-    assert resp.status_code == 400, resp.text
-    reasons = resp.json()["error"]["params"]["reasons"]
-    assert any("0001" in r for r in reasons)
-
-
 def test_import_rejects_current_effective_profile_mismatch(client: TestClient, db: Session) -> None:
     """当前组 Effective 与 Profile 来源不一致 → 上传 400, 确认不存错文件。
 
@@ -1663,6 +1637,7 @@ def test_import_rejects_tampered_tax_values(client: TestClient, db: Session) -> 
 def test_issue04_d1_demand_rate_and_binding_package_roundtrip(client: TestClient, db: Session) -> None:
     """Real package: profile/rate override + draft/version demand bindings survive import."""
     from copy import deepcopy
+
     from iesplan.core.yamlmini import load as yaml_load
 
     owner = make_user(db, "d1_pkg_owner")
@@ -1736,6 +1711,7 @@ def test_issue04_d1_demand_rate_and_binding_package_roundtrip(client: TestClient
 def _step_package_fixture(client: TestClient, db: Session, owner, *, version=False):
     """通过真实项目/设备/财务/规划入口创建可导出的合成电池关系。"""
     from assembly_fixture import declare_compute_device
+
     from iesplan.application import configuration as config_cases
 
     pid = _create_project(client, owner, name="S1-端口关系包")
@@ -1763,7 +1739,7 @@ def _step_package_fixture(client: TestClient, db: Session, owner, *, version=Fal
             },
         },
     }
-    _, revision = config_cases.save_planning_config(db, pid, declaration, None, owner.id)
+    _, revision = config_cases.save_planning_config(db, pid, declaration, owner.id)
     assert revision == 1
     if version:
         view = client.get(f"/api/projects/{pid}", headers=_h(client, owner))
@@ -1832,7 +1808,7 @@ def test_construction_package_roundtrip_preserves_current_and_historical_declara
             "scales": {"capacity": {"active_lower_bound": "12.5", "active_upper_bound": "180"}},
         }},
     }
-    config_cases.save_planning_config(db, pid, planning, None, owner.id)
+    config_cases.save_planning_config(db, pid, planning, owner.id)
     view = client.get(f"/api/projects/{pid}", headers=_h(client, owner)).json()
     binding = {
         "type": "costed", "finance_type": "pv_system",
@@ -1852,7 +1828,7 @@ def test_construction_package_roundtrip_preserves_current_and_historical_declara
     current = deepcopy(planning)
     current["construction_units"]["storage_build"]["mode"] = "mandatory"
     current["construction_units"]["storage_build"]["scales"]["capacity"]["active_lower_bound"] = "20"
-    config_cases.save_planning_config(db, pid, current, 1, owner.id)
+    config_cases.save_planning_config(db, pid, current, owner.id)
     _create_hist_version(client, owner, pid, "mandatory-build")
     exported = _export_zip(client, owner, pid)
     proposal = packages_uc.propose_import(db, importer, exported)
@@ -1930,7 +1906,7 @@ def test_step_relation_package_roundtrip_retains_declaration(
     current, current_rev, _ = config_cases.get_planning_config(db, pid)
     revised = current.to_dict()
     revised["constraints"]["electric_limit"]["expression"] = "electric[t] <= 9 kW"
-    config_cases.save_planning_config(db, pid, revised, current_rev, owner.id)
+    config_cases.save_planning_config(db, pid, revised, owner.id)
     again, _, _ = config_cases.get_planning_config(db, recreated.id)
     assert again.to_dict()["constraints"]["electric_limit"] == original["constraints"]["electric_limit"]
 

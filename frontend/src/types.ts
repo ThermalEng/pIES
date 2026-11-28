@@ -129,8 +129,6 @@ export interface RegisterRequest {
 /** 登录页公开设置(无需认证; 不包含任何内部细节)。 */
 export interface PublicAuthSettings {
   registration_enabled: boolean
-  sso_enabled: boolean
-  sso_provider_name: string
 }
 
 // ---------------------------------------------------------------------------
@@ -285,12 +283,10 @@ export interface VersionRestoreResult {
   draftRevision: number
 }
 
-/** 应用方案输入(任务引用 + 解标识 + 确认时草稿修订; 参数与基线由服务端权威解析)。 */
+/** 应用方案输入(任务引用 + 解标识; 参数与基线由服务端权威解析)。 */
 export interface ApplySchemeInput {
   task_id: number
   solution_id: number
-  /** 打开确认框时捕获的当前草稿修订; 发送前不重读, 不符服务端 409。 */
-  expected_revision: number
 }
 
 /** 应用方案结果(与后端 apply-result 响应 {version, draft} 对应)。 */
@@ -524,10 +520,9 @@ export interface CalcConfig {
   revision: number
 }
 
-/** 计算配置保存输入( revision 为自有链乐观锁;首次保存为 null)。 */
+/** 计算配置保存输入。 */
 export interface CalcConfigInput {
   calculation_config: CalculationConfigBody
-  expected_revision: number | null
 }
 
 // ---------------------------------------------------------------------------

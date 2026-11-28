@@ -241,7 +241,6 @@ NEW_DIAG_CODES: dict[str, str] = {
     # 草稿保存/发布共用同一校验门禁; 生命周期操作以标准错误信封返回。
     "TPL-MDL-001": "模板 YAML 解析失败: {detail}",
     "TPL-MDL-002": "模板校验失败, 保存/发布被拒绝(不落盘、不产生 revision)",
-    "TPL-MDL-003": "模板草稿已被其他操作更新(期望 {expected_revision}, 当前 {current_revision})",
     "TPL-MDL-004": "模板或模板 revision 不存在",
     "TPL-MDL-005": "模板当前状态不允许该生命周期操作: {status}",
     "TPL-MDL-006": "模板没有可发布的草稿内容(需先保存草稿)",
@@ -366,7 +365,6 @@ DIAG_MESSAGE_KEYS: dict[str, str] = {
         for code, suffix in {
             "TPL-MDL-001": "template_yaml_parse",
             "TPL-MDL-002": "template_validation_failed",
-            "TPL-MDL-003": "template_revision_conflict",
             "TPL-MDL-004": "template_not_found",
             "TPL-MDL-005": "template_status_invalid",
             "TPL-MDL-006": "template_revision_required",
@@ -465,7 +463,6 @@ DIAG_FIX_HINT_KEYS: dict[str, str] = {
         code: "ies.fix.tpl.template"
         for code in ("TPL-MDL-001", "TPL-MDL-002")
     },
-    "TPL-MDL-003": "ies.fix.tpl.revision_conflict",
     "TPL-MDL-004": "ies.fix.tpl.not_found",
     "TPL-MDL-005": "ies.fix.tpl.status_invalid",
     "TPL-MDL-006": "ies.fix.tpl.revision_required",

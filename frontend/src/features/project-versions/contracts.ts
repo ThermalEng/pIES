@@ -76,9 +76,8 @@ export interface VersionLineageResponseDto {
   draft: VersionDraftPointerDto
 }
 
-/** 应用方案请求(只发送引用与确认时修订, 与后端 ApplyResultRequest 子集同形)。 */
+/** 应用方案请求(只发送引用, 与后端 ApplyResultRequest 同形)。 */
 export interface ApplySchemeRequestDto {
   task_id: number
   solution_id: number
-  expected_revision: number
 }
