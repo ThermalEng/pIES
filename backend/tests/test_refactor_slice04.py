@@ -405,11 +405,11 @@ def test_service_dataset_upload_and_version_detail(db: Session, data_dir: Path) 
     assert [v.version_no for v in versions] == [2, 1]
 
     summary = datasets_uc.version_files_summary(db, v2.id)
-    assert {f["file_kind"] for f in summary} == {"data", "metadata"}
+    assert {f["file_kind"] for f in summary} == {"data"}
 
     detail = datasets_uc.get_dataset_version(db, created.id, None)
     assert detail["version"].version_no == 2
-    assert {f["file_kind"] for f in detail["files"]} == {"data", "metadata"}
+    assert {f["file_kind"] for f in detail["files"]} == {"data"}
     assert detail["data"]["row_count"] == 8760
     detail_v1 = datasets_uc.get_dataset_version(db, created.id, 1)
     assert detail_v1["version"].id == v1.id

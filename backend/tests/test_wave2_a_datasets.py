@@ -98,7 +98,7 @@ def test_create_upload_commits(engine: Engine, db_session: Session) -> None:
         assert got["version"].version_no == 1
         assert got["data"]["row_count"] == 8760
         files = datasets_uc.version_files_summary(fresh, got["version"].id)
-        assert {f["file_kind"] for f in files} == {"data", "metadata"}
+        assert {f["file_kind"] for f in files} == {"data"}
 
 
 def test_builtin_sample(engine: Engine, db_session: Session) -> None:

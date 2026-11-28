@@ -4,7 +4,13 @@ from decimal import Decimal
 
 import pytest
 
-from iesplan.finance import IRRStatus, cashflow_irr, compute_payback, evaluate_project_investment
+from iesplan.finance import (
+    IRRStatus,
+    PaybackStatus,
+    cashflow_irr,
+    evaluate_payback,
+    evaluate_project_investment,
+)
 
 CNY = {"currency": "CNY", "price_basis": "tax_inclusive", "base_year": 2026}
 
@@ -47,7 +53,7 @@ def test_delayed_investment_keeps_the_original_year_axis():
     assert result.static_payback == pytest.approx(2 + 40 / 60)
     assert result.dynamic_payback == result.static_payback
     assert result.static_status == result.dynamic_status == "recovered"
-    assert compute_payback([0, 0, -100, 110]) == pytest.approx(2 + 100 / 110)
+    assert evaluate_payback([0, 0, -100, 110]) == (pytest.approx(2 + 100 / 110), PaybackStatus.recovered)
 
 
 def test_real_small_investment_is_not_discarded():
@@ -55,7 +61,7 @@ def test_real_small_investment_is_not_discarded():
     rate, status, _ = cashflow_irr(flows)
     assert rate == pytest.approx(0.1306623863)
     assert status == IRRStatus.unique
-    assert compute_payback(flows) == pytest.approx(1 + 4 / 6)
+    assert evaluate_payback(flows) == (pytest.approx(1 + 4 / 6), PaybackStatus.recovered)
 
 
 def test_relative_residue_does_not_introduce_an_extra_sign_change():
@@ -65,7 +71,7 @@ def test_relative_residue_does_not_introduce_an_extra_sign_change():
 
 
 def test_recovery_within_zero_tolerance_stays_inside_the_period():
-    assert compute_payback([-100, Decimal("99.9999995")]) == 1.0
+    assert evaluate_payback([-100, Decimal("99.9999995")]) == (1.0, PaybackStatus.recovered)
 
 
 def test_unrecovered_investment_is_distinct_from_not_applicable():

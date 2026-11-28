@@ -17,14 +17,23 @@ from __future__ import annotations
 from collections.abc import Sequence
 from enum import StrEnum
 
-from iesplan.metrics.financial import IRRStatus
+
+class IRRStatus(StrEnum):
+    """IRR 求解状态分类(6 种法定语义)。"""
+
+    unique = "unique"
+    none = "none"
+    multiple = "multiple"
+    degenerate = "degenerate"
+    out_of_domain = "out_of_domain"
+    numerical_failure = "numerical_failure"
 
 _DEFINITION_VERSION = "1.0.0"
 _REF_BASE = ["ARCHITECTURE_CONSTITUTION.md#12", "domain-model.md#快照任务结果", "contracts.md#快照与异步契约"]
 
 
 class ValidityLevel(StrEnum):
-    """有效性等级(物理/最优性/财务共用,通用别名;三个维度枚举见下)。"""
+    """有效性等级(物理/最优性/财务共用,通用别名)。"""
 
     passed = "passed"  # 通过
     restricted = "restricted"  # 受限:有保留地使用
@@ -33,34 +42,9 @@ class ValidityLevel(StrEnum):
     insufficient = "insufficient"  # 证据不足:无法完整评估
 
 
-class PhysicalValidity(StrEnum):
-    """物理可行性(供需平衡、潮流/热网)。"""
-
-    passed = "passed"
-    restricted = "restricted"
-    failed = "failed"
-    na = "na"
-    insufficient = "insufficient"
-
-
-class OptimalityValidity(StrEnum):
-    """最优性(求解间隙达标、多方案排序稳定)。"""
-
-    passed = "passed"
-    restricted = "restricted"
-    failed = "failed"
-    na = "na"
-    insufficient = "insufficient"
-
-
-class FinancialValidity(StrEnum):
-    """财务有效性(IRR/NPV 达标);irr_status 细分见 financial_validity_from_irr。"""
-
-    passed = "passed"
-    restricted = "restricted"
-    failed = "failed"
-    na = "na"
-    insufficient = "insufficient"
+PhysicalValidity = ValidityLevel
+OptimalityValidity = ValidityLevel
+FinancialValidity = ValidityLevel
 
 
 class ReliabilityStatus(StrEnum):
@@ -190,21 +174,14 @@ def summarize_four_dimensions(
     }
 
 
-_VALIDITY_ENUMS = (ValidityLevel, PhysicalValidity, OptimalityValidity, FinancialValidity)
-
-
 def _coerce(value: object, cls: type) -> ValidityLevel | ReliabilityStatus:
-    """把字符串/枚举统一转成目标枚举(非法值抛 ValueError 以免静默吞并)。
-
-    维度枚举(Physical/Optimality/Financial)与 ValidityLevel 按值等价
-    (str 混合枚举),统一归一化到 ValidityLevel 参与组合判定。
-    """
-    if isinstance(value, _VALIDITY_ENUMS) or isinstance(value, ReliabilityStatus):
+    """把字符串/枚举统一转成目标枚举(非法值抛 ValueError 以免静默吞并)。"""
+    if isinstance(value, (ValidityLevel, ReliabilityStatus)):
         if cls is ReliabilityStatus:
             if isinstance(value, ReliabilityStatus):
                 return value
             return cls(str(value.value))
-        return cls(value if isinstance(value, str) else value.value)
+        return cls(value.value)
     if isinstance(value, str):
         return cls(value)
     raise TypeError(f"无法把 {value!r} 转换为 {cls.__name__}")

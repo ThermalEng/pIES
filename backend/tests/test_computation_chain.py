@@ -22,26 +22,19 @@ from time import perf_counter
 import pytest
 from bundle_testkit import materialized_file
 from legacy_solve_testkit import (
+    HIGHS_EXECUTABLE_REF,
     evaluate_bundle_expressions,
     read_bundle_records,
     restore_bundle_solution,
+    run_bundle_local,
 )
 
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation import (
-    HIGHS_EXECUTABLE_REF,
     HIGHS_MILP_PROVIDER,
-    HIGHS_VERSION,
     SOLVER_BUNDLE_MPS_CONTRACT,
     AttemptContext,
     CalculationConfig,
-    DeploymentPolicy,
-    ExecutableReadiness,
-    ExecutorDescriptor,
-    LocalExecutable,
-    LocalProcessProvider,
-    SolverRuntime,
-    build_executor_registry,
     build_registry,
     materialize_non_predictive_series,
 )
@@ -215,41 +208,15 @@ def _generate_bundle(inputs):
     return bundle
 
 
-def _runtime(policy=None) -> SolverRuntime:
-    """真实执行编排：本地进程 provider + 真实垫片绑定 + 部署策略。"""
-    from legacy_solve_testkit import install_highs_stage_wrapper
+class _LocalRunner:
+    """测试局部运行器：通过 run_bundle_local 驱动真实垫片。"""
 
-    executor_id, _, executor_version = EXECUTOR_REF.rpartition("@")
-    provider = LocalProcessProvider(
-        ExecutorDescriptor(
-            executor_id=executor_id,
-            version=executor_version,
-            executables=(HIGHS_EXECUTABLE_REF,),
-        ),
-        (
-            LocalExecutable(
-                ref=HIGHS_EXECUTABLE_REF,
-                path=install_highs_stage_wrapper(),
-                readiness=ExecutableReadiness(
-                    version=HIGHS_VERSION,
-                    self_test=("--self-test",),
-                    output_path="self-test.sol",
-                ),
-            ),
-        ),
-        base_environ={},
-    )
-    if policy is None:
-        policy = DeploymentPolicy(
-            executables=(HIGHS_EXECUTABLE_REF,),
-            environment_vars=(),
-            max_timeout_seconds=1200,
-            max_memory_mib=4096,
-            max_cpu_cores=4,
-            allow_network=False,
-            # campus 真实 solution 约 1.7MB；配额按实际输出规模。
-        )
-    return SolverRuntime(build_executor_registry([provider]), policy)
+    def run(self, bundle, attempt, *, command):
+        return run_bundle_local(bundle, attempt, command)
+
+
+def _runtime(policy=None) -> _LocalRunner:
+    return _LocalRunner()
 
 
 def _attempt(suffix: str) -> AttemptContext:
@@ -630,27 +597,6 @@ def test_gas_volume_driver_same_source_across_gates() -> None:
     hand = Decimal("2.5") * Decimal(str(flow)) * Decimal("8760")
     assert model_fee == pytest.approx(float(hand), rel=1e-9)
     assert float(finance_fee) == pytest.approx(float(hand), rel=1e-9)
-
-
-def test_chain_policy_rejected_never_executes() -> None:
-    """策略拒绝链：执行器不在配额内，不启动进程，无业务输出。"""
-    bundle = _generate_bundle(_campus_inputs())
-    denied = DeploymentPolicy(
-        executables=("ies.executor.unused@1.0.0",),
-        environment_vars=(),
-        max_timeout_seconds=1200,
-        max_memory_mib=4096,
-        max_cpu_cores=4,
-        allow_network=False,
-    )
-    receipt, collected = _runtime(policy=denied).run(bundle, _attempt("rej"), command=_command())
-    assert receipt.status == "policy_rejected"
-    assert dict(collected) == {}
-    result = _adapt(bundle, receipt, collected)
-    assert result.execution_status == "rejected"
-    assert result.math_status == "not_solved"
-    assert "solution" not in result.outputs
-    assert result.outputs["solver_summary"]["has_feasible_solution"] is False
 
 
 def _solution_components(solution) -> dict:

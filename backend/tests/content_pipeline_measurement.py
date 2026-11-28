@@ -27,11 +27,10 @@ from iesplan.bootstrap import collect_immutable_tables
 from iesplan.computation import (
     HIGHS_MILP_PROVIDER,
     AttemptContext,
-    DeploymentPolicy,
     ExecutorDescriptor,
-    SolverRuntime,
-    build_executor_registry,
+    export_bundle_files,
 )
+from iesplan.core.content import read_content
 from iesplan.core.contracts import horizon_point_count
 from iesplan.db import Base
 
@@ -130,26 +129,25 @@ def main():
             with Session(engine) as restore_db:
                 saved = measured("restore", lambda: restore_round(restore_db, claim, 1))
             executor = PreparationExecutor()
-            policy = DeploymentPolicy(
-                executables=executor.descriptor.executables,
-                max_timeout_seconds=600,
-                max_memory_mib=8192, max_cpu_cores=2,
-            )
-            runtime = SolverRuntime(registry=build_executor_registry([executor]), policy=policy)
 
             def prepare():
-                try:
-                    runtime.run(
-                        saved.bundle,
-                        context,
-                        command={
-                            "executor": executor.ref,
-                            "executable": "ies.solver.highs@1.7.2",
-                            "timeout_seconds": 600,
-                        },
-                    )
-                except Prepared:
-                    return
+                with tempfile.TemporaryDirectory(prefix="pies-prepare-") as run_dir:
+                    workdir = Path(run_dir)
+                    for rel_path, content in export_bundle_files(saved.bundle).items():
+                        target = workdir / rel_path
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_bytes(read_content(content))
+                    try:
+                        executor.execute(
+                            {
+                                "executor": executor.ref,
+                                "executable": "ies.solver.highs@1.7.2",
+                                "timeout_seconds": 600,
+                            },
+                            workdir,
+                        )
+                    except Prepared:
+                        return
                 raise AssertionError("preparation-only executor was not called")
 
             measured("runtime_prepare", prepare)

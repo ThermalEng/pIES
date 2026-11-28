@@ -12,7 +12,6 @@ from typing import Any
 from bundle_testkit import materialized_file, mps_columns
 
 from iesplan.computation import (
-    HIGHS_ADAPTER_PATH,
     PRIMAL_SOLUTION_OUTPUT_PATH,
     SOLVER_BUNDLE_MPS_CONTRACT,
     ExecutionReceipt,
@@ -37,6 +36,10 @@ from iesplan.core.content import MemoryContent, read_content
 
 PROBLEM_PATH = "input/problem.mps"
 SOLUTION_PATH = "output/solution.sol"
+HIGHS_EXECUTABLE_REF = SOLVER_REF
+HIGHS_VERSION = SOLVER_REF.rsplit("@", 1)[1]
+HIGHS_ADAPTER_PATH = "/usr/local/bin/ies-highs-solver"
+LOCAL_EXECUTOR_REF = EXECUTOR_REF
 
 
 def parse_highs_solution(raw: bytes | str) -> dict[str, Any]:
@@ -488,14 +491,6 @@ from pathlib import Path
 
 mod_path = {HIGHS_ADAPTER_PATH!r}
 args = sys.argv[1:]
-if "--self-test" in args:
-    if len(args) != 2 or args[0] != "--self-test":
-        sys.exit(2)
-    out_dir = Path(args[1])
-    if not out_dir.is_dir():
-        sys.exit(2)
-    (out_dir / "self-test.sol").write_text("HIGHS_SOLUTION_V1\\n", encoding="utf-8")
-    sys.exit(0)
 if "--version" in args:
     mod = runpy.run_path(mod_path)
     sys.exit(mod["main"](args))
@@ -568,6 +563,74 @@ sys.exit(rc)
         wrapper.write_text(script, encoding="utf-8")
         wrapper.chmod(0o755)
     return str(wrapper)
+
+
+def run_bundle_local(
+    bundle: SolverBundle,
+    attempt: Any,
+    command: dict[str, Any],
+    *,
+    executable_path: str | None = None,
+) -> tuple[ExecutionReceipt, dict[str, MemoryContent]]:
+    """Execute a SolverBundle locally via subprocess for solver integration tests."""
+    import subprocess
+
+    from iesplan.computation import export_bundle_files
+
+    exe_path = executable_path or install_highs_stage_wrapper()
+    args = [str(a) for a in command.get("arguments", ())]
+    timeout = float(command.get("timeout_seconds", 600))
+    with tempfile.TemporaryDirectory(prefix="ies-test-run-") as tmp_dir:
+        workdir = Path(tmp_dir)
+        (workdir / "output").mkdir(parents=True, exist_ok=True)
+        for rel_path, content in export_bundle_files(bundle).items():
+            target = workdir / rel_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(read_content(content))
+        proc = subprocess.run(
+            [exe_path, *args],
+            cwd=workdir,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        outputs: dict[str, MemoryContent] = {}
+        receipt_outputs: list[dict[str, Any]] = []
+        primal_file = workdir / PRIMAL_SOLUTION_OUTPUT_PATH
+        if primal_file.is_file():
+            raw = primal_file.read_bytes()
+            outputs[PRIMAL_SOLUTION_OUTPUT_PATH] = MemoryContent(raw)
+            receipt_outputs.append(
+                {
+                    "path": PRIMAL_SOLUTION_OUTPUT_PATH,
+                    "media_type": "application/json",
+                    "size_bytes": len(raw),
+                    "required": True,
+                }
+            )
+        status = "succeeded" if proc.returncode == 0 else "non_zero_exit"
+        receipt = ExecutionReceipt(
+            receipt_id=f"receipt-{attempt.attempt_id}",
+            bundle_id=attempt.bundle_id,
+            assembly_id=attempt.assembly_id,
+            calculation_config_id=attempt.calculation_config_id,
+            attempt_id=attempt.attempt_id,
+            generator_ref=str(bundle.manifest.bundle["generator"]),
+            solver_ref=SOLVER_REF,
+            executor_ref=str(command.get("executor", EXECUTOR_REF)),
+            executable_ref=str(command.get("executable", SOLVER_REF)),
+            result_adapter_ref="ies.backend.result_adapter@1.0.0",
+            status=status,
+            exit_code=proc.returncode,
+            termination_reason="exited",
+            started_at="2026-11-25T10:00:00Z",
+            ended_at="2026-11-25T10:00:01Z",
+            outputs=tuple(receipt_outputs),
+            stdout=proc.stdout,
+            stderr=proc.stderr,
+        )
+        return receipt, outputs
 
 
 def evaluate_builder_forward_finance(

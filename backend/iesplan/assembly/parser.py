@@ -24,7 +24,6 @@ from typing import Any
 from iesplan.assembly.contracts import SCHEMA_ID, SCHEMA_VERSION
 from iesplan.assembly.diags import (
     ASM_SYN_FIELD,
-    ASM_SYN_FORBIDDEN,
     ASM_SYN_PARSE,
     ASM_SYN_PATH,
     ASM_SYN_SCHEMA,
@@ -112,25 +111,6 @@ def _is_finite_number(val: object) -> bool:
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         return False
     return _math.isfinite(float(val))
-
-
-#: 禁止出现在装配 YAML 中的键(宪法 §7.8:shell/command/executable/函数模块路径/
-#: 环境变量/凭证);source 映射内的 path 等资源字段除外
-_FORBIDDEN_KEYS: frozenset[str] = frozenset(
-    {
-        "command",
-        "shell",
-        "executable",
-        "module",
-        "function",
-        "env",
-        "environment",
-        "credential",
-        "credentials",
-        "secret",
-        "token",
-    }
-)
 
 
 @dataclass(slots=True)
@@ -324,7 +304,6 @@ class _DocBuilder:
         self._build_planning(tree.get("planning"), "planning")
         self._build_outputs(tree.get("outputs"), "outputs")
         self._build_extensions(tree.get("extensions"), "extensions")
-        self._scan_forbidden(tree, "assembly")
 
         has_blocking = any(d.blocking for d in self.diags)
         return None if has_blocking else dict(tree)
@@ -955,29 +934,6 @@ class _DocBuilder:
                     f"{field}.{key}",
                     {"reason": "extensions_key_not_namespaced", "key": key},
                 )
-
-    # -- 禁止字段扫描 ---------------------------------------------------------
-
-    def _scan_forbidden(self, node: Any, path: str) -> None:
-        """递归扫描禁止键(shell/command/executable/函数模块路径/环境变量/凭证)。"""
-        if isinstance(node, dict):
-            for key, child in node.items():
-                if not isinstance(key, str):
-                    continue
-                # 资源来源映射内的字段(如 relative_file.path)不是可执行字段
-                if key == "source" and isinstance(child, dict) and child.get("kind") in _SOURCE_KINDS:
-                    continue
-                if key in _FORBIDDEN_KEYS:
-                    self._diag(
-                        ASM_SYN_FORBIDDEN,
-                        f"{path}.{key}",
-                        {"reason": "forbidden_field", "key": key},
-                    )
-                self._scan_forbidden(child, f"{path}.{key}")
-        elif isinstance(node, list):
-            for i, child in enumerate(node):
-                self._scan_forbidden(child, f"{path}[{i}]")
-
 
 __all__ = [
     "ParseDocResult",

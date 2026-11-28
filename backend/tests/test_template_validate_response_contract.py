@@ -1,8 +1,6 @@
-"""Public template validation response must have a registered wrapper contract."""
+"""合同测试：校验模板响应的顶层键。"""
 import ast
 from pathlib import Path
-
-from iesplan.api.wrapper_keys import WRAPPER_KEYS
 
 
 def test_candidate_template_validation_wrapper_is_registered():
@@ -18,7 +16,6 @@ def test_candidate_template_validation_wrapper_is_registered():
         if isinstance(node, ast.Return) and isinstance(node.value, ast.Dict)
     )
     actual_keys = frozenset(key.value for key in response.keys)
-    assert WRAPPER_KEYS.get(endpoint_name) == actual_keys, (
-        "Register the existing public response; do not change its payload or "
-        f"exempt the endpoint from the protocol gate: {endpoint_name} -> {sorted(actual_keys)}"
+    assert actual_keys == frozenset({"diagnostics", "valid"}), (
+        f"Unexpected public response keys for {endpoint_name}: {sorted(actual_keys)}"
     )

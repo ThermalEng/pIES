@@ -9,8 +9,8 @@ import json
 import subprocess
 
 import pytest
+from legacy_solve_testkit import HIGHS_ADAPTER_PATH
 
-from iesplan.computation import HIGHS_ADAPTER_PATH
 from iesplan.computation.generators.compiler_ir import CompilerAnalysis
 from iesplan.computation.generators.linear import (
     LinearConstraint,

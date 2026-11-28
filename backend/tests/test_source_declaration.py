@@ -275,3 +275,121 @@ class TestGateAndMaterialize:
         assert series[0].values[0] == 48.0
         assert series[0].values[24] == 48.0
         assert series[0].source == {"kind": "data_repeat", "object_id": "obj-repeat-9"}
+
+    def test_db_meta_enforces_valid_range_via_column_bounds(self, devices) -> None:
+        """已入库 db_meta 路径经 column_bounds 校验 valid_range（不回读 CSV 字节）。"""
+        from test_assembly_artifact import (  # noqa: E402
+            _EXPORT_FINANCE,
+            _EXPORT_PLANNING,
+            _EXPORT_TARIFF,
+            _finance_snapshots,
+        )
+
+        from iesplan.application.datasets.lifecycle import _validate_device_data_upload  # noqa: E402
+
+        lines = [
+            "# schema: ies.device-data",
+            "# schema_version: 1.0.0",
+            "# dataset_id: load_repeat_neg",
+            "# device_id: ies.device.electric_load",
+            "# source_mode: data_repeat",
+            "# resolution: 1h",
+            "# unit.electricity_demand: kW",
+            "step,electricity_demand",
+            "0,-1.0",
+            *[f"{i},10.0" for i in range(1, 24)],
+        ]
+        raw = ("\n".join(lines) + "\n").encode("utf-8")
+        _canon, _fields, units_map, report, _diags, row_count = _validate_device_data_upload(raw, "1h")
+        assert report["column_bounds"] == {"electricity_demand": {"min": -1.0, "max": 10.0}}
+        contents = {
+            "data/ds9.data.csv": {
+                "object_id": "obj-neg-9",
+                "media_type": "text/csv",
+                "meta": {
+                    "device_id": report["device_id"],
+                    "source_mode": report["source_mode"],
+                    "resolution": report["resolution"],
+                    "row_count": row_count,
+                    "column_order": list(report["column_order"]),
+                    "column_bounds": dict(report["column_bounds"]),
+                    "units": dict(units_map),
+                },
+            }
+        }
+        content = {
+            "name": "decl_gate_neg",
+            "model": {
+                "devices": [
+                    {
+                        "name": "grid1",
+                        "device_type": "ies.device.grid_connection",
+                        "kind": "existing",
+                        "params": {"max_import_power_kw": 800, "max_export_power_kw": 200},
+                    },
+                    {
+                        "name": "hp1",
+                        "device_type": "ies.device.heat_pump",
+                        "kind": "new",
+                        "params": {"rated_heat_kw": 600, "cop": 3.5},
+                    },
+                    {
+                        "name": "load1",
+                        "device_type": "ies.device.electric_load",
+                        "kind": "new",
+                        "params": {
+                            "peak_power_kw": 100,
+                            "electricity_demand": {"mode": "data_repeat", "dataset_version_id": 9},
+                        },
+                    },
+                ],
+                "connections": [
+                    {
+                        "name": "c-grid-hp",
+                        "from_device": "grid1",
+                        "from_port": "electricity_import",
+                        "to_device": "hp1",
+                        "to_port": "electricity_in",
+                    },
+                    {
+                        "name": "c-grid-load",
+                        "from_device": "grid1",
+                        "from_port": "electricity_import",
+                        "to_device": "load1",
+                        "to_port": "electricity_in",
+                    },
+                ],
+            },
+            "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+        }
+        result = validate_project_export(
+            content,
+            finance=dict(_EXPORT_FINANCE),
+            finance_binding={
+                "instances": {
+                    "grid1": {"type": "none"},
+                    "hp1": {
+                        "type": "costed",
+                        "finance_type": "heat_pump_system",
+                        "drivers": {
+                            "heat_kw": {"property": "rated_heat_kw"},
+                            "consumed_kwh": {
+                                "interface": "electricity_in",
+                                "aggregation": "integrate_positive",
+                            },
+                        },
+                    },
+                    "load1": {"type": "none"},
+                }
+            },
+            tariff_bindings=dict(_EXPORT_TARIFF),
+            demand_bindings={},
+            finance_snapshots=_finance_snapshots(),
+            planning=dict(_EXPORT_PLANNING),
+            dataset_contents=contents,
+        )
+        assert not result.ok
+        assert any(
+            d.params.get("reason") == "csv_out_of_range" and d.params.get("value") == -1.0
+            for d in result.diagnostics
+        )

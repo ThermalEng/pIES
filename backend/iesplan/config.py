@@ -20,7 +20,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from pydantic import Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
@@ -34,41 +34,48 @@ DEPLOY_CONFIG_ENV_VAR = "IESPLAN_DEPLOY_CONFIG_FILE"
 #: 包内默认部署配置文件(仓库 backend/deploy/pies.toml，镜像 /app/deploy/pies.toml)。
 DEFAULT_DEPLOY_CONFIG_FILE = Path(__file__).resolve().parent.parent / "deploy" / "pies.toml"
 
-#: 允许的 TOML 节与键(未知节/键即非法输入，防拼写漂移)。
-_ALLOWED_DEPLOY_SECTIONS: dict[str, frozenset[str]] = {
-    "worker": frozenset({"compute_slots", "io_slots", "build_slots"}),
-    "session": frozenset({"ttl_minutes"}),
-    "solver": frozenset({
-        "max_timeout_seconds",
-        "max_memory_mib",
-        "max_cpu_cores",
-        "allowed_environment_vars",
-    }),
-    "calculation": frozenset({"time_limit_seconds"}),
-    "stage": frozenset({
-        "builtin_image",
-        "stop_grace_seconds",
-    }),
-}
-
-#: Settings 应用运行字段 ← (TOML 节, 键)。
-_APP_TOML_MAP: tuple[tuple[str, str, str], ...] = (
-    ("compute_slots", "worker", "compute_slots"),
-    ("io_slots", "worker", "io_slots"),
-    ("build_slots", "worker", "build_slots"),
-    ("session_ttl_minutes", "session", "ttl_minutes"),
-    ("solver_max_timeout_seconds", "solver", "max_timeout_seconds"),
-    ("solver_max_memory_mib", "solver", "max_memory_mib"),
-    ("solver_max_cpu_cores", "solver", "max_cpu_cores"),
-    ("solver_allowed_environment_vars", "solver", "allowed_environment_vars"),
-    ("calc_time_limit_seconds", "calculation", "time_limit_seconds"),
-    ("stage_builtin_image", "stage", "builtin_image"),
-    ("stage_stop_grace_seconds", "stage", "stop_grace_seconds"),
-)
+class _WorkerDeployConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    compute_slots: int = Field(gt=0)
+    io_slots: int = Field(gt=0)
+    build_slots: int = Field(gt=0)
 
 
-def _read_deploy_file(path: Path) -> dict[str, dict[str, Any]]:
-    """读取并做形状检查的部署 TOML（非法输入直接抛 ValueError）。"""
+class _SessionDeployConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ttl_minutes: int = Field(gt=0)
+
+
+class _SolverDeployConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    max_timeout_seconds: int = Field(gt=0)
+    max_memory_mib: int = Field(gt=0)
+    max_cpu_cores: int = Field(gt=0)
+    allowed_environment_vars: tuple[str, ...]
+
+
+class _CalculationDeployConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    time_limit_seconds: int = Field(gt=0)
+
+
+class _StageDeployConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    builtin_image: str = Field(min_length=1)
+    stop_grace_seconds: int = Field(ge=0, le=300)
+
+
+class _DeployConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    worker: _WorkerDeployConfig
+    session: _SessionDeployConfig
+    solver: _SolverDeployConfig
+    calculation: _CalculationDeployConfig
+    stage: _StageDeployConfig
+
+
+def _read_deploy_file(path: Path) -> _DeployConfig:
+    """读取并做结构校验的部署 TOML（非法输入直接抛 ValueError）。"""
     if not path.is_file():
         raise ValueError(
             f"部署配置文件缺失: {path}"
@@ -79,32 +86,10 @@ def _read_deploy_file(path: Path) -> dict[str, dict[str, Any]]:
             data = tomllib.load(handle)
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ValueError(f"部署配置文件无法解析: {path}: {exc}") from exc
-    unknown_sections = set(data) - set(_ALLOWED_DEPLOY_SECTIONS)
-    if unknown_sections:
-        raise ValueError(
-            f"部署配置文件 {path} 含未知节: {sorted(unknown_sections)}"
-        )
-    checked: dict[str, dict[str, Any]] = {}
-    for section, allowed in _ALLOWED_DEPLOY_SECTIONS.items():
-        node = data.get(section) or {}
-        if not isinstance(node, dict):
-            raise ValueError(f"部署配置文件 {path} 节 [{section}] 须为表")
-        unknown_keys = set(node) - set(allowed)
-        if unknown_keys:
-            raise ValueError(
-                f"部署配置文件 {path} 节 [{section}] 含未知键: {sorted(unknown_keys)}"
-            )
-        checked[section] = node
-    return checked
-
-
-def _required_deploy_value(
-    data: dict[str, dict[str, Any]], path: Path, section: str, key: str
-) -> Any:
-    """取必需部署项；缺失即启动失败，不补默认。"""
-    if key not in data[section]:
-        raise ValueError(f"部署配置文件 {path} 缺少必需项 [{section}] {key}")
-    return data[section][key]
+    try:
+        return _DeployConfig.model_validate(data)
+    except ValidationError as exc:
+        raise ValueError(f"部署配置文件非法: {path}: {exc}") from exc
 
 
 class Settings(BaseSettings):
@@ -115,8 +100,6 @@ class Settings(BaseSettings):
     # --- 环境层：编排 / 秘密 / 进程角色（可由部署环境提供）---
     #: 数据库连接串(SQLAlchemy URL, psycopg 驱动)
     db_url: str = "postgresql+psycopg://iesplan:iesplan_dev_password@localhost:5432/iesplan"
-    #: Redis 连接串(队列/心跳/可重建状态)
-    redis_url: str = "redis://localhost:6379/0"
     #: 对象存储根目录(对象落盘位置)
     data_dir: Path = Path("/data")
     #: 签名密钥(会话令牌、下载授权 HMAC 等; 生产必须通过 IESPLAN_SECRET_KEY
@@ -176,11 +159,20 @@ class Settings(BaseSettings):
         )
         path = Path(raw_path)
         values["deploy_config_file"] = path
-        file_values = _read_deploy_file(path)
-        for field_name, section, key in _APP_TOML_MAP:
-            values.setdefault(
-                field_name, _required_deploy_value(file_values, path, section, key)
-            )
+        deploy = _read_deploy_file(path)
+        values.setdefault("compute_slots", deploy.worker.compute_slots)
+        values.setdefault("io_slots", deploy.worker.io_slots)
+        values.setdefault("build_slots", deploy.worker.build_slots)
+        values.setdefault("session_ttl_minutes", deploy.session.ttl_minutes)
+        values.setdefault("solver_max_timeout_seconds", deploy.solver.max_timeout_seconds)
+        values.setdefault("solver_max_memory_mib", deploy.solver.max_memory_mib)
+        values.setdefault("solver_max_cpu_cores", deploy.solver.max_cpu_cores)
+        values.setdefault(
+            "solver_allowed_environment_vars", deploy.solver.allowed_environment_vars
+        )
+        values.setdefault("calc_time_limit_seconds", deploy.calculation.time_limit_seconds)
+        values.setdefault("stage_builtin_image", deploy.stage.builtin_image)
+        values.setdefault("stage_stop_grace_seconds", deploy.stage.stop_grace_seconds)
         try:
             super().__init__(**values)
         except ValidationError as exc:

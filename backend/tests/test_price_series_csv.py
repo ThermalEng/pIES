@@ -281,12 +281,31 @@ def _artifact() -> SimpleNamespace:
     }))
 
 
-def test_submit_coverage_checks_real_object_bytes(db, tmp_path) -> None:  # noqa: ANN001, ANN201
-    from iesplan.config import settings  # noqa: E402
+def _upload_price_oid(
+    client, db, rows: list[str], *, resolution: str = "1h", unit: str = "CNY/kWh", name: str = "price_series"
+) -> str:
+    user = make_user(db, f"{name}_owner")
+    pid = _create_project(client, user, f"{name}_proj")
+    ds_id = _make_dataset(client, pid, user, name=name)
+    meta = [
+        "# schema: ies.price-series",
+        "# schema_version: 1.0.0",
+        f"# resolution: {resolution}",
+        f"# unit: {unit}",
+    ]
+    status, resp = _upload(client, pid, user, ds_id, _price_bytes(rows, meta=meta), resolution=resolution)
+    assert status == 201, resp
+    return resp["quality_report"]["price_object_id"]
 
-    settings.data_dir = tmp_path
-    raw = _price_bytes(_hourly_rows(["0.4", "0.45"], 8760))
-    oid = put_object(db, raw, "text/csv", "user_upload").oid
+
+def test_submit_coverage_uses_db_ingest_metadata_without_csv_reread(client, db, monkeypatch) -> None:  # noqa: ANN001, ANN201
+    from iesplan.application.tasks import submissions as submissions_mod  # noqa: E402
+
+    oid = _upload_price_oid(client, db, _hourly_rows(["0.4", "0.45"], 8760), name="ts_ok")
+    monkeypatch.setattr(
+        submissions_mod, "get_object",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("must not re-read price CSV bytes")),
+    )
     effective = _effective_with_price(oid, 8760)
     _check_submit_coverage(
         db=db, artifact=_artifact(),
@@ -294,19 +313,23 @@ def test_submit_coverage_checks_real_object_bytes(db, tmp_path) -> None:  # noqa
     )
 
 
-def test_submit_coverage_blocks_short_object_017(db, tmp_path) -> None:  # noqa: ANN001, ANN201
-    from iesplan.config import settings  # noqa: E402
+def test_submit_coverage_blocks_spoofed_series_meta_via_db_ingest(client, db, monkeypatch) -> None:  # noqa: ANN001, ANN201
+    from iesplan.application.tasks import submissions as submissions_mod  # noqa: E402
 
-    settings.data_dir = tmp_path
-    raw = _price_bytes(_hourly_rows(["0.4"], 100))
-    oid = put_object(db, raw, "text/csv", "user_upload").oid
-    effective = _effective_with_price(oid, 100)
+    oid = _upload_price_oid(client, db, _hourly_rows(["0.4"], 100), name="ts_short")
+    monkeypatch.setattr(
+        submissions_mod, "get_object",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("must not re-read price CSV bytes")),
+    )
+    # Spoofed authored series_meta.point_count=8760 must not bypass DB ingest row_count=100.
+    effective = _effective_with_price(oid, 8760)
     with pytest.raises(InvalidRequestError) as exc_info:
         _check_submit_coverage(
             db=db, artifact=_artifact(),
             evaluation={"operation_years": 1}, effective=effective,
         )
     assert exc_info.value.code == "TASK-REQ-017"
+    assert exc_info.value.params["actual_point_count"] == 100
     assert exc_info.value.params["expected_point_count"] == 8760
 
 
@@ -321,6 +344,7 @@ def test_submit_coverage_blocks_missing_object_017(db, tmp_path) -> None:  # noq
             evaluation={"operation_years": 1}, effective=effective,
         )
     assert exc_info.value.code == "TASK-REQ-017"
+    assert exc_info.value.params["reason"] == "object_unavailable"
 
 
 # ---------------------------------------------------------------------------
@@ -578,20 +602,39 @@ def test_monthly_submit_and_worker_use_frozen_calendar_and_shared_refs(db, tmp_p
 
 @pytest.mark.parametrize("problem, reason", [
     ("short", "expected_point_count"),
+    ("spoofed_short", "actual_point_count"),
     ("resolution", "project_resolution"),
     ("unit", "source_unit"),
     ("missing_oid", "reason"),
 ])
-def test_monthly_submit_rejects_bad_sources_with_017(db, tmp_path, problem: str, reason: str) -> None:
+def test_monthly_submit_rejects_bad_sources_with_017(client, db, tmp_path, problem: str, reason: str) -> None:
     if problem == "short":
         oid = _daily_ref(db, tmp_path, "0.1", count=23)
+        effective = _monthly_effective({month: oid for month in range(1, 13)})
+        from dataclasses import replace
+
+        m1 = effective.energy_prices["pv_export"].months["1"]
+        object.__setattr__(
+            m1,
+            "series_meta",
+            replace(m1.series_meta, point_count=23),
+        )
+    elif problem == "spoofed_short":
+        oid = _upload_price_oid(client, db, _hourly_rows(["0.1"], 23), name="monthly_short")
+        # Authored series_meta claims 24 points, but DB quality_report has row_count=23.
+        effective = _monthly_effective({month: oid for month in range(1, 13)})
     elif problem == "resolution":
-        oid = _daily_ref(db, tmp_path, "0.1", count=48, resolution="30min")
+        oid = _upload_price_oid(
+            client, db, _hourly_rows(["0.1"], 48), resolution="30min", name="monthly_30m"
+        )
+        effective = _monthly_effective({month: oid for month in range(1, 13)}, resolution="30min")
     elif problem == "unit":
-        oid = _daily_ref(db, tmp_path, "0.1", unit="USD/kWh")
+        oid = _upload_price_oid(
+            client, db, _hourly_rows(["0.1"], 24), unit="USD/kWh", name="monthly_usd"
+        )
+        effective = _monthly_effective({month: oid for month in range(1, 13)})
     else:
-        oid = "0" * 64
-    effective = _monthly_effective({month: oid for month in range(1, 13)})
+        effective = _monthly_effective({month: "0" * 64 for month in range(1, 13)})
     with pytest.raises(InvalidRequestError) as exc_info:
         _check_submit_coverage(
             db=db, artifact=_artifact(), evaluation={"operation_years": 1}, effective=effective

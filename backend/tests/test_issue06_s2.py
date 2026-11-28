@@ -12,9 +12,9 @@ from types import SimpleNamespace
 
 import pytest
 from bundle_testkit import mps_columns as _mps_column_names
+from legacy_solve_testkit import HIGHS_ADAPTER_PATH
 from legacy_solve_testkit import parse_highs_solution as _parse_solution
 
-from iesplan.computation import HIGHS_ADAPTER_PATH
 from iesplan.computation.generators.linear import LoweringUnsupportedError
 from iesplan.computation.generators.mps import write_mps
 from iesplan.computation.generators.project import _ProjectBuilder

@@ -47,6 +47,7 @@ get_dataset = persistence.get_dataset
 get_latest_version = persistence.get_latest_version
 get_version = persistence.get_version
 get_version_by_no = persistence.get_version_by_no
+get_version_by_object_id = persistence.get_version_by_object_id
 list_dataset_ids = persistence.list_dataset_ids
 list_datasets = persistence.list_datasets
 list_files = persistence.list_files
