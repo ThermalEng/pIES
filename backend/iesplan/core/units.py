@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from typing import Final
 
@@ -242,7 +243,10 @@ UNITS: dict[str, UnitSpec] = {
         "ies.unit.pct", CATEGORY_DIMENSIONLESS, "百分比", "%", 0.01, aliases=("%", "百分比", "percent", "pct")
     ),
     # 时长增补(01 §2.2)
-    "d": _u("ies.unit.d", CATEGORY_DURATION, "天", "d", 86400.0, aliases=("d", "天", "日", "day"), precision=0),
+    "d": _u(
+        "ies.unit.d", CATEGORY_DURATION, "天", "d", 86400.0,
+        aliases=("d", "天", "日", "day"), precision=0,
+    ),
     "月": _u(
         "ies.unit.month",
         CATEGORY_DURATION,
@@ -464,7 +468,7 @@ def normalize_unit(unit: str) -> str:
     up = _unitparse()
     s = unit.strip()
     if not s:
-        raise UnitError(f"单位串为空", params={"unit": unit, "expected": "已注册单位"})
+        raise UnitError("单位串为空", params={"unit": unit, "expected": "已注册单位"})
     try:
         canon, _ = up.parse_unit_string(s)
         return canon
@@ -540,7 +544,7 @@ def from_si(si_value: float, unit: str) -> float:
     return si_value / factor
 
 
-def dims_of(unit: str) -> "Counter":
+def dims_of(unit: str) -> Counter:
     """注册单位(含复合)→ 量纲多重集(01 §4.2;无量纲返回空 Counter)。
 
     量纲键:energy/power/time/temperature/currency/angle/mass/volume/voltage/area
@@ -550,8 +554,6 @@ def dims_of(unit: str) -> "Counter":
         dims_of("kW") == {power:1}; dims_of("CNY/kWh") == {currency:1, energy:-1};
         dims_of("tCO2/万m³") == {mass:1, volume:-1}; dims_of("%") == {}。
     """
-    from collections import Counter
-
     up = _unitparse()
     canonical = normalize_unit(unit)
     try:
