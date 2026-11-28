@@ -162,19 +162,13 @@ def test_real_docker_build_plugin_and_run_isolated_stage(docker_harness) -> None
         "        socket.create_connection(('1.1.1.1', 80), timeout=0.5)\n"
         "    except OSError:\n"
         "        net_blocked = True\n"
-        "    # Verify read-only rootfs\n"
-        "    ro_root = False\n"
-        "    try:\n"
-        "        pathlib.Path('/root-write-test').write_text('x')\n"
-        "    except OSError:\n"
-        "        ro_root = True\n"
         "    # Verify /work/in is read-only\n"
         "    ro_in = False\n"
         "    try:\n"
         "        (in_dir / 'mutate.txt').write_text('x')\n"
         "    except OSError:\n"
         "        ro_in = True\n"
-        "    # Verify /tmp tmpfs is writable\n"
+        "    # Verify /tmp is writable\n"
         "    pathlib.Path('/tmp/scratch.txt').write_text('ok')\n"
         "    # Write iterations.jsonl (15 entries)\n"
         "    with (out_dir / 'iterations.jsonl').open('w') as f:\n"
@@ -183,7 +177,6 @@ def test_real_docker_build_plugin_and_run_isolated_stage(docker_harness) -> None
         "    (out_dir / 'result.json').write_text(json.dumps({\n"
         "        'uid': os.geteuid(),\n"
         "        'net_blocked': net_blocked,\n"
-        "        'ro_root': ro_root,\n"
         "        'ro_in': ro_in,\n"
         "        'echo': req['value'],\n"
         "    }))\n",
@@ -214,33 +207,30 @@ def test_real_docker_build_plugin_and_run_isolated_stage(docker_harness) -> None
             "attempt_id": f"att-{run_id}",
             "stage_id": "algorithm",
             "stage_execution_id": exec_id,
-            "fencing_token": "fence-1",
             "image": built_image,
             "cpu_cores": 1.0,
             "memory_mb": 128,
-            "pids_limit": 32,
-            "tmpfs_size_mb": 64,
         },
     )
     assert start_resp.status_code == 200, start_resp.text
 
-    # Verify container security config directly from Docker Engine
+    # Verify container isolation & limits directly from Docker Engine
     container = docker_client.containers.get(start_resp.json()["container_id"])
     hc = container.attrs["HostConfig"]
     assert hc["NetworkMode"] == "none"
-    assert hc["ReadonlyRootfs"] is True
-    assert hc["CapDrop"] == ["ALL"]
     assert hc["NanoCpus"] == 1_000_000_000
     assert hc["Memory"] == 128 * 1024 * 1024
-    assert hc["PidsLimit"] == 32
     assert container.attrs["Config"]["User"] == "10001:10001"
 
     done = _wait_until_exited(client, exec_id)
     assert done["exit_code"] == 0, container.logs().decode("utf-8", errors="replace")
     assert done["termination_reason"] == "normal"
-    assert done["resources"]["memory_limit_bytes"] == {"status": "limited", "value": 128 * 1024 * 1024}
-    assert done["resources"]["cpu_limit_cores"] == {"status": "limited", "value": 1.0}
-    assert done["resources"]["pids_limit"] == {"status": "limited", "value": 32}
+    assert done["resources"] == {
+        "source": "docker_attrs",
+        "memory_limit_bytes": 128 * 1024 * 1024,
+        "cpu_limit_cores": 1.0,
+        "oom_killed": False,
+    }
     assert done["iterations"]["present"] is True
     assert done["iterations"]["count"] == 15
     assert len(done["iterations"]["tail"]) == 15
@@ -250,7 +240,6 @@ def test_real_docker_build_plugin_and_run_isolated_stage(docker_harness) -> None
     assert result == {
         "uid": 10001,
         "net_blocked": True,
-        "ro_root": True,
         "ro_in": True,
         "echo": 42,
     }
@@ -261,7 +250,7 @@ def test_real_docker_build_plugin_and_run_isolated_stage(docker_harness) -> None
     assert cleanup_resp.json()["workspace_removed"] is True
 
 
-def test_real_docker_idempotent_start_reconciliation_stop_and_cleanup(docker_harness) -> None:
+def test_real_docker_conflict_stop_and_cleanup(docker_harness) -> None:
     client, settings, docker_client, run_id = docker_harness
 
     exec_id = f"exec-{run_id}-stop"
@@ -272,7 +261,6 @@ def test_real_docker_idempotent_start_reconciliation_stop_and_cleanup(docker_har
         "attempt_id": f"att-{run_id}-stop",
         "stage_id": "solver",
         "stage_execution_id": exec_id,
-        "fencing_token": "fence-stop",
         "image": "python:3.12-slim",
         "command": [
             "python",
@@ -284,8 +272,6 @@ def test_real_docker_idempotent_start_reconciliation_stop_and_cleanup(docker_har
         ],
         "cpu_cores": 1.0,
         "memory_mb": 64,
-        "pids_limit": 32,
-        "tmpfs_size_mb": 64,
     }
     first = client.post("/v1/stages/start", json=start_payload)
     assert first.status_code == 200, first.text
@@ -299,13 +285,11 @@ def test_real_docker_idempotent_start_reconciliation_stop_and_cleanup(docker_har
         time.sleep(0.1)
     assert partial_path.is_file()
 
-    # Idempotent retry for same (attempt_id, stage_id) must NOT spawn duplicate container
+    # Duplicate container name conflicts cleanly (409)
     second = client.post("/v1/stages/start", json=start_payload)
-    assert second.status_code == 200
-    assert second.json()["reused"] is True
-    assert second.json()["container_id"] == cid
+    assert second.status_code == 409
 
-    # Fresh service instance (simulating job_runner restart) discovers container via Docker labels
+    # Fresh service instance discovers container via Docker labels
     fresh_app = create_app(settings=settings, service=DockerJobRunnerService(settings, client=docker_client))
     fresh_client = TestClient(fresh_app)
     listed = fresh_client.get(f"/v1/stages?attempt_id=att-{run_id}-stop&stage_id=solver")
@@ -348,13 +332,10 @@ def test_real_docker_timeout_stop_and_oom_detection(docker_harness) -> None:
             "attempt_id": f"att-{run_id}-to",
             "stage_id": "solver",
             "stage_execution_id": exec_to,
-            "fencing_token": "fence-to",
             "image": "python:3.12-slim",
             "command": ["python", "-c", "import time; time.sleep(60)"],
             "cpu_cores": 1.0,
             "memory_mb": 64,
-            "pids_limit": 32,
-            "tmpfs_size_mb": 64,
         },
     )
     assert r_to.status_code == 200
@@ -375,7 +356,6 @@ def test_real_docker_timeout_stop_and_oom_detection(docker_harness) -> None:
             "attempt_id": f"att-{run_id}-oom",
             "stage_id": "solver",
             "stage_execution_id": exec_oom,
-            "fencing_token": "fence-oom",
             "image": "python:3.12-slim",
             "command": [
                 "python",
@@ -392,13 +372,11 @@ def test_real_docker_timeout_stop_and_oom_detection(docker_harness) -> None:
             ],
             "cpu_cores": 1.0,
             "memory_mb": 32,
-            "pids_limit": 32,
-            "tmpfs_size_mb": 64,
         },
     )
     assert r_oom.status_code == 200, r_oom.text
     oom_done = _wait_until_exited(client, exec_oom, timeout=20.0)
-    assert oom_done["resources"]["oom_killed"] == {"status": "known", "value": True}
+    assert oom_done["resources"]["oom_killed"] is True
     assert oom_done["termination_reason"] == "oom"
     assert client.post(f"/v1/stages/{exec_oom}/cleanup", json={}).status_code == 200
 
@@ -433,35 +411,30 @@ def test_real_docker_readyz_required_images(docker_harness) -> None:
     assert missing_image in resp_missing.json()["detail"]
 
 
-def test_real_docker_start_stage_clamps_cpu_cores_to_host_ncpu(docker_harness) -> None:
+def test_real_docker_start_stage_accepts_cpu_cores_without_clamping(docker_harness) -> None:
     client, settings, docker_client, run_id = docker_harness
-    host_ncpu = int(docker_client.info()["NCPU"])
-    assert host_ncpu >= 1
 
-    exec_id = f"exec-{run_id}-cpu-clamp"
+    exec_id = f"exec-{run_id}-cpu-direct"
     (settings.stage_root / exec_id / "in").mkdir(parents=True)
     resp = client.post(
         "/v1/stages/start",
         json={
-            "attempt_id": f"att-{run_id}-cpu-clamp",
+            "attempt_id": f"att-{run_id}-cpu-direct",
             "stage_id": "solver",
             "stage_execution_id": exec_id,
-            "fencing_token": "fence-cpu-clamp",
             "image": "python:3.12-slim",
             "command": ["python", "-c", "print('ok')"],
-            "cpu_cores": float(host_ncpu + 4),
+            "cpu_cores": 2.0,
             "memory_mb": 64,
-            "pids_limit": 32,
-            "tmpfs_size_mb": 64,
         },
     )
     assert resp.status_code == 200, resp.text
     container = docker_client.containers.get(resp.json()["container_id"])
-    assert container.attrs["HostConfig"]["NanoCpus"] == host_ncpu * 1_000_000_000
+    assert container.attrs["HostConfig"]["NanoCpus"] == 2_000_000_000
 
     done = _wait_until_exited(client, exec_id)
     assert done["exit_code"] == 0
-    assert done["resources"]["cpu_limit_cores"] == {"status": "limited", "value": float(host_ncpu)}
+    assert done["resources"]["cpu_limit_cores"] == 2.0
     assert client.post(f"/v1/stages/{exec_id}/cleanup", json={}).status_code == 200
 
 

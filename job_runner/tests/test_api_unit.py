@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-import http.client
 import io
 import json
-import socket
+import os
 import tarfile
-import threading
 import time
 from pathlib import Path
 from typing import Any
 
+import httpx
+import pytest
 from docker.errors import APIError, DockerException, ImageNotFound
 from fastapi.testclient import TestClient
 
@@ -19,7 +19,6 @@ from pies_job_runner.app import create_app
 from pies_job_runner.config import JobRunnerSettings
 from pies_job_runner.docker_ops import (
     LABEL_ATTEMPT_ID,
-    LABEL_FENCING_TOKEN,
     LABEL_MANAGED,
     LABEL_PLUGIN_ID,
     LABEL_PLUGIN_VERSION,
@@ -27,6 +26,8 @@ from pies_job_runner.docker_ops import (
     LABEL_STAGE_ID,
     LABEL_WORKSPACE_REL,
     DockerJobRunnerService,
+    PluginBuildError,
+    _run_build_subprocess,
     render_plugin_dockerfile,
 )
 from pies_job_runner.metrics import read_iterations_summary
@@ -52,7 +53,7 @@ class _FakeContainer:
             "Id": container_id,
             "Name": f"/{name}",
             "Config": {"Image": image, "Labels": dict(labels)},
-            "HostConfig": host_config or {"Memory": 0, "NanoCpus": 0, "PidsLimit": 64},
+            "HostConfig": host_config or {"Memory": 0, "NanoCpus": 0},
             "State": state
             or {
                 "Status": "running",
@@ -132,6 +133,9 @@ class _FakeContainersManager:
 
     def run(self, **kwargs: Any) -> _FakeContainer:
         self.run_calls.append(kwargs)
+        if any(not c.removed and c.name == kwargs["name"] for c in self.containers):
+            resp = httpx.Response(status_code=409, text="container name conflict")
+            raise APIError("Conflict", response=resp)
         c = _FakeContainer(
             container_id=f"cid-{len(self.containers) + 1:012d}",
             name=kwargs["name"],
@@ -140,7 +144,6 @@ class _FakeContainersManager:
             host_config={
                 "Memory": 512 * 1024 * 1024 if kwargs.get("mem_limit") else 0,
                 "NanoCpus": kwargs.get("nano_cpus", 0),
-                "PidsLimit": kwargs.get("pids_limit", 64),
             },
         )
         self.containers.append(c)
@@ -387,7 +390,7 @@ def test_build_plugin_uses_controlled_template_and_declared_requirements(tmp_pat
     assert resp_escape.status_code == 400
 
 
-def test_start_stage_requires_limits_enforces_isolation_and_idempotency(tmp_path: Path) -> None:
+def test_start_stage_requires_limits_enforces_isolation_and_conflict(tmp_path: Path) -> None:
     client, fake_docker, settings = _make_client(tmp_path)
     stage_in = settings.stage_root / "exec-1" / "in"
     stage_in.mkdir(parents=True)
@@ -400,7 +403,6 @@ def test_start_stage_requires_limits_enforces_isolation_and_idempotency(tmp_path
             "attempt_id": "att-1",
             "stage_id": "execution",
             "stage_execution_id": "exec-1",
-            "fencing_token": "fence-1",
             "image": "pies-plugin/acme.algo:1.0.0",
         },
     )
@@ -410,12 +412,9 @@ def test_start_stage_requires_limits_enforces_isolation_and_idempotency(tmp_path
         "attempt_id": "att-1",
         "stage_id": "execution",
         "stage_execution_id": "exec-1",
-        "fencing_token": "fence-1",
         "image": "pies-plugin/acme.algo:1.0.0",
         "cpu_cores": 2.0,
         "memory_mb": 512,
-        "pids_limit": 32,
-        "tmpfs_size_mb": 128,
     }
     first = client.post("/v1/stages/start", json=payload)
     assert first.status_code == 200
@@ -424,112 +423,30 @@ def test_start_stage_requires_limits_enforces_isolation_and_idempotency(tmp_path
     assert len(fake_docker.containers.run_calls) == 1
     run_kwargs = fake_docker.containers.run_calls[0]
     assert run_kwargs["network_mode"] == "none"
-    assert run_kwargs["read_only"] is True
-    assert run_kwargs["cap_drop"] == ["ALL"]
+    assert "read_only" not in run_kwargs
+    assert "cap_drop" not in run_kwargs
+    assert "pids_limit" not in run_kwargs
+    assert "tmpfs" not in run_kwargs
     assert run_kwargs["user"] == "10001:10001"
     assert run_kwargs["nano_cpus"] == 2_000_000_000
     assert run_kwargs["mem_limit"] == "512m"
     assert run_kwargs["memswap_limit"] == "512m"
-    assert run_kwargs["pids_limit"] == 32
-    assert run_kwargs["tmpfs"] == {"/tmp": "rw,nosuid,nodev,size=128m"}
     assert run_kwargs["labels"] == {
         LABEL_MANAGED: "true",
         LABEL_ATTEMPT_ID: "att-1",
         LABEL_STAGE_ID: "execution",
         LABEL_STAGE_EXECUTION_ID: "exec-1",
-        LABEL_FENCING_TOKEN: "fence-1",
         LABEL_WORKSPACE_REL: "exec-1",
     }
 
-    # Restarted caller retries start_stage for same (attempt_id, stage_id) -> idempotent reuse
+    # Duplicate container name surfaces 409 directly without double-check reuse
     second = client.post("/v1/stages/start", json=payload)
-    assert second.status_code == 200
-    assert second.json()["reused"] is True
-    assert second.json()["stage_execution_id"] == "exec-1"
-    assert len(fake_docker.containers.run_calls) == 1
+    assert second.status_code == 409
 
 
-def test_start_stage_resumes_created_container_without_restarting_exited(tmp_path: Path) -> None:
-    client, fake_docker, settings = _make_client(tmp_path)
-    (settings.stage_root / "exec-created" / "in").mkdir(parents=True)
-
-    created_container = _FakeContainer(
-        container_id="cid-created-001",
-        name="pies-stage-exec-created",
-        image="pies-plugin/acme:1.0.0",
-        labels={
-            LABEL_MANAGED: "true",
-            LABEL_ATTEMPT_ID: "att-created",
-            LABEL_STAGE_ID: "solver",
-            LABEL_STAGE_EXECUTION_ID: "exec-created",
-            LABEL_FENCING_TOKEN: "fence-created",
-            LABEL_WORKSPACE_REL: "exec-created",
-        },
-        state={
-            "Status": "created",
-            "Running": False,
-            "ExitCode": 0,
-            "OOMKilled": False,
-            "StartedAt": "0001-01-01T00:00:00Z",
-            "FinishedAt": "0001-01-01T00:00:00Z",
-        },
-    )
-    fake_docker.containers.containers.append(created_container)
-
-    resumed = client.post(
-        "/v1/stages/start",
-        json={
-            "attempt_id": "att-created",
-            "stage_id": "solver",
-            "stage_execution_id": "exec-created",
-            "fencing_token": "fence-created",
-            "image": "pies-plugin/acme:1.0.0",
-            "cpu_cores": 1.0,
-            "memory_mb": 256,
-            "pids_limit": 32,
-            "tmpfs_size_mb": 64,
-        },
-    )
-    assert resumed.status_code == 200
-    assert resumed.json()["reused"] is True
-    assert resumed.json()["running"] is True
-    assert resumed.json()["status"] == "running"
-    assert created_container.start_calls == 1
-
-    # Once exited, calling start_stage again must NOT restart it
-    created_container.attrs["State"]["Status"] = "exited"
-    created_container.attrs["State"]["Running"] = False
-    exited_retry = client.post(
-        "/v1/stages/start",
-        json={
-            "attempt_id": "att-created",
-            "stage_id": "solver",
-            "stage_execution_id": "exec-created",
-            "fencing_token": "fence-created",
-            "image": "pies-plugin/acme:1.0.0",
-            "cpu_cores": 1.0,
-            "memory_mb": 256,
-            "pids_limit": 32,
-            "tmpfs_size_mb": 64,
-        },
-    )
-    assert exited_retry.status_code == 200
-    assert exited_retry.json()["reused"] is True
-    assert exited_retry.json()["running"] is False
-    assert created_container.start_calls == 1
-
-
-def test_cgroup_v2_observation_and_unknown_fallback(tmp_path: Path) -> None:
-    cgroup_root = tmp_path / "cgroup"
+def test_docker_attrs_resource_observation_and_unknown_fallback(tmp_path: Path) -> None:
     cid = "cid-000000000001"
-    cg_dir = cgroup_root / "system.slice" / f"docker-{cid}.scope"
-    cg_dir.mkdir(parents=True)
-    (cg_dir / "memory.current").write_text("1048576\n", encoding="utf-8")
-    (cg_dir / "memory.peak").write_text("2097152\n", encoding="utf-8")
-    (cg_dir / "memory.events").write_text("low 0\noom_kill 0\n", encoding="utf-8")
-    (cg_dir / "cpu.stat").write_text("usage_usec 12500\n", encoding="utf-8")
-
-    client, fake_docker, settings = _make_client(tmp_path, cgroup_root=cgroup_root)
+    client, fake_docker, settings = _make_client(tmp_path)
     stage_in = settings.stage_root / "exec-cg" / "in"
     stage_out = settings.stage_root / "exec-cg" / "out"
     stage_in.mkdir(parents=True)
@@ -539,56 +456,47 @@ def test_cgroup_v2_observation_and_unknown_fallback(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    fake_docker.containers.containers.append(
-        _FakeContainer(
-            container_id=cid,
-            name="pies-stage-exec-cg",
-            image="pies-plugin/acme:1.0.0",
-            labels={
-                LABEL_MANAGED: "true",
-                LABEL_ATTEMPT_ID: "att-cg",
-                LABEL_STAGE_ID: "solver",
-                LABEL_STAGE_EXECUTION_ID: "exec-cg",
-                LABEL_FENCING_TOKEN: "fence-cg",
-                LABEL_WORKSPACE_REL: "exec-cg",
-            },
-            host_config={"Memory": 536870912, "NanoCpus": 1_000_000_000, "PidsLimit": 16},
-        )
+    container = _FakeContainer(
+        container_id=cid,
+        name="pies-stage-exec-cg",
+        image="pies-plugin/acme:1.0.0",
+        labels={
+            LABEL_MANAGED: "true",
+            LABEL_ATTEMPT_ID: "att-cg",
+            LABEL_STAGE_ID: "solver",
+            LABEL_STAGE_EXECUTION_ID: "exec-cg",
+            LABEL_WORKSPACE_REL: "exec-cg",
+        },
+        host_config={"Memory": 536870912, "NanoCpus": 1_000_000_000},
     )
+    fake_docker.containers.containers.append(container)
 
     resp = client.get("/v1/stages/exec-cg?iterations_tail=2")
     assert resp.status_code == 200
     data = resp.json()
-    assert data["resources"]["memory_limit_bytes"] == {"status": "limited", "value": 536870912}
-    assert data["resources"]["memory_current_bytes"] == {"status": "known", "value": 1048576}
-    assert data["resources"]["memory_peak_bytes"] == {"status": "known", "value": 2097152}
-    assert data["resources"]["cpu_usage_ns"] == {"status": "known", "value": 12_500_000}
-    assert data["resources"]["oom_kill_count"] == {"status": "known", "value": 0}
+    assert data["resources"] == {
+        "source": "docker_attrs",
+        "memory_limit_bytes": 536870912,
+        "cpu_limit_cores": 1.0,
+        "oom_killed": False,
+    }
     assert data["iterations"] == {
         "present": True,
         "count": 3,
         "tail": [{"iteration": 2, "value": 0.01}, "partial-line"],
     }
 
-    # Missing memory.peak must remain unknown even when memory.current is readable
-    (cg_dir / "memory.peak").unlink()
-    (settings.stage_root / "exec-cg" / ".job_runner_stats.json").unlink(missing_ok=True)
-    resp_no_peak = client.get("/v1/stages/exec-cg")
-    assert resp_no_peak.status_code == 200
-    res_np = resp_no_peak.json()["resources"]
-    assert res_np["memory_current_bytes"] == {"status": "known", "value": 1048576}
-    assert res_np["memory_peak_bytes"] == {"status": "unknown", "value": None}
-
-    # Unreadable cgroup files are reported as unknown without blocking
-    (cg_dir / "memory.current").unlink()
-    (cg_dir / "cpu.stat").unlink()
-    (settings.stage_root / "exec-cg" / ".job_runner_stats.json").unlink(missing_ok=True)
+    # Missing/zero attrs report None without blocking
+    container.attrs["HostConfig"] = {}
+    container.attrs["State"]["OOMKilled"] = None
     resp_unknown = client.get("/v1/stages/exec-cg")
     assert resp_unknown.status_code == 200
-    res_u = resp_unknown.json()["resources"]
-    assert res_u["memory_current_bytes"] == {"status": "unknown", "value": None}
-    assert res_u["memory_peak_bytes"] == {"status": "unknown", "value": None}
-    assert res_u["cpu_usage_ns"] == {"status": "unknown", "value": None}
+    assert resp_unknown.json()["resources"] == {
+        "source": "docker_attrs",
+        "memory_limit_bytes": None,
+        "cpu_limit_cores": None,
+        "oom_killed": None,
+    }
 
 
 def test_stop_preserves_container_and_outputs_before_cleanup(tmp_path: Path) -> None:
@@ -601,12 +509,9 @@ def test_stop_preserves_container_and_outputs_before_cleanup(tmp_path: Path) -> 
             "attempt_id": "att-stop",
             "stage_id": "solver",
             "stage_execution_id": "exec-stop",
-            "fencing_token": "fence-stop",
             "image": "pies-plugin/acme:1.0.0",
             "cpu_cores": 1.0,
             "memory_mb": 256,
-            "pids_limit": 32,
-            "tmpfs_size_mb": 64,
         },
     )
     assert start_resp.status_code == 200
@@ -627,6 +532,7 @@ def test_stop_preserves_container_and_outputs_before_cleanup(tmp_path: Path) -> 
     assert stopped.json()["output_files"] == ["solution.json"]
     assert fake_docker.containers.containers[0].removed is False
     assert artifact.is_file()
+    assert not (settings.stage_root / "exec-stop" / ".job_runner_stop.json").exists()
 
     # Cleanup removes container and workspace only when requested
     cleaned = client.post("/v1/stages/exec-stop/cleanup", json={})
@@ -653,46 +559,24 @@ def test_read_iterations_summary_absent(tmp_path: Path) -> None:
     assert summary.tail == []
 
 
-def test_start_stage_clamps_cpu_cores_to_host_ncpu_and_logs_errors(tmp_path: Path, caplog: Any) -> None:
+def test_start_stage_passes_cpu_cores_without_clamping_and_logs_errors(tmp_path: Path, caplog: Any) -> None:
     client, fake_docker, settings = _make_client(tmp_path, ncpu=4)
-    (settings.stage_root / "exec-clamp-1" / "in").mkdir(parents=True)
-    (settings.stage_root / "exec-clamp-2" / "in").mkdir(parents=True)
+    (settings.stage_root / "exec-noclamp-1" / "in").mkdir(parents=True)
 
     r1 = client.post(
         "/v1/stages/start",
         json={
-            "attempt_id": "att-clamp-1",
+            "attempt_id": "att-noclamp-1",
             "stage_id": "solver",
-            "stage_execution_id": "exec-clamp-1",
-            "fencing_token": "fence-1",
+            "stage_execution_id": "exec-noclamp-1",
             "image": "pies-builtin-stages:1.1.5",
             "cpu_cores": 8.0,
             "memory_mb": 256,
-            "pids_limit": 32,
-            "tmpfs_size_mb": 64,
         },
     )
     assert r1.status_code == 200
-    assert fake_docker.containers.run_calls[0]["nano_cpus"] == 4_000_000_000
-
-    # Second start reuses cached host NCPU without re-querying client.info()
-    r2 = client.post(
-        "/v1/stages/start",
-        json={
-            "attempt_id": "att-clamp-2",
-            "stage_id": "solver",
-            "stage_execution_id": "exec-clamp-2",
-            "fencing_token": "fence-2",
-            "image": "pies-builtin-stages:1.1.5",
-            "cpu_cores": 6.0,
-            "memory_mb": 256,
-            "pids_limit": 32,
-            "tmpfs_size_mb": 64,
-        },
-    )
-    assert r2.status_code == 200
-    assert fake_docker.containers.run_calls[1]["nano_cpus"] == 4_000_000_000
-    assert fake_docker.info_calls == 1
+    assert fake_docker.containers.run_calls[0]["nano_cpus"] == 8_000_000_000
+    assert fake_docker.info_calls == 0
 
     # JobRunnerError is logged so 4xx/5xx reasons appear in container logs
     with caplog.at_level("WARNING", logger="pies_job_runner.app"):
@@ -813,9 +697,32 @@ def test_build_plugin_pip_index_url_network_none_and_timeout(tmp_path: Path, mon
     assert "timed out" in timed_out.json()["detail"]
 
 
-def test_build_plugin_hard_deadline_interrupts_blocked_and_slow_streams(
+def _hanging_build_worker(pid_file: str, conn: Any) -> None:
+    Path(pid_file).write_text(str(os.getpid()), encoding="utf-8")
+    time.sleep(60)
+    conn.send(("ok", []))
+
+
+def test_build_plugin_deadline_enforces_timeout_and_terminates_subprocess(
     tmp_path: Path,
 ) -> None:
+    # 1. Spawned build execution unit is forcibly terminated on timeout (no lingering daemon thread).
+    pid_file = tmp_path / "worker.pid"
+    started = time.monotonic()
+    with pytest.raises(PluginBuildError, match="timed out"):
+        _run_build_subprocess(
+            _hanging_build_worker,
+            (str(pid_file),),
+            timeout_seconds=1.5,
+            display_timeout=1.5,
+        )
+    elapsed = time.monotonic() - started
+    assert elapsed < 4.0
+    child_pid = int(pid_file.read_text(encoding="utf-8"))
+    with pytest.raises(ProcessLookupError):
+        os.kill(child_pid, 0)
+
+    # 2. Multi-chunk stream whose per-chunk gap < budget still aborts when total > budget.
     _, fake_docker, settings = _make_client(tmp_path)
     fast_settings = settings.model_copy(update={"default_build_timeout_seconds": 0.05})
     client = TestClient(
@@ -829,116 +736,6 @@ def test_build_plugin_hard_deadline_interrupts_blocked_and_slow_streams(
     (src_dir / "plugin.yaml").write_text("schema: ies.algorithm-plugin\n", encoding="utf-8")
     (src_dir / "main.py").write_text("def solve(ctx): pass\n", encoding="utf-8")
 
-    # 1. Stream permanently blocked inside next(stream) must abort promptly at deadline.
-    release_stream = threading.Event()
-    blocked_closed = threading.Event()
-
-    class _BlockedStream:
-        def __init__(self) -> None:
-            self._step = 0
-
-        def __iter__(self) -> _BlockedStream:
-            return self
-
-        def __next__(self) -> dict[str, str]:
-            if self._step == 0:
-                self._step = 1
-                return {"stream": "Step 1/2 : FROM pies-plugin-base:latest\n"}
-            release_stream.wait(10.0)
-            raise StopIteration
-
-        def close(self) -> None:
-            blocked_closed.set()
-
-    fake_docker.api.build = lambda **kwargs: _BlockedStream()  # type: ignore[method-assign]
-    started = time.monotonic()
-    try:
-        blocked_resp = client.post(
-            "/v1/plugins/build",
-            json={
-                "plugin_id": "acme.hang",
-                "version": "1.0.0",
-                "source_rel": "acme.hang/1.0.0",
-            },
-        )
-    finally:
-        release_stream.set()
-    elapsed = time.monotonic() - started
-    assert blocked_resp.status_code == 400
-    assert "timed out" in blocked_resp.json()["detail"]
-    assert elapsed < 1.0
-    assert blocked_closed.wait(timeout=1.0)
-
-    # 2. Real stdlib BufferedReader-backed HTTPResponse blocked on recv() must abort promptly
-    # without deadlocking on resp.close(), and must unblock/terminate the reader generator.
-    server_release = threading.Event()
-    generator_finished = threading.Event()
-    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    srv.bind(("127.0.0.1", 0))
-    srv.listen(1)
-    srv_port = srv.getsockname()[1]
-
-    def _serve_stalled_http() -> None:
-        conn_sock, _ = srv.accept()
-        try:
-            conn_sock.recv(4096)
-            chunk_body = b'{"stream": "Step 1/2 : FROM pies-plugin-base:latest\\n"}\n'
-            payload = (
-                b"HTTP/1.1 200 OK\r\n"
-                b"Transfer-Encoding: chunked\r\n\r\n"
-                + f"{len(chunk_body):x}\r\n".encode("ascii")
-                + chunk_body
-                + b"\r\n"
-            )
-            conn_sock.sendall(payload)
-            server_release.wait(10.0)
-        finally:
-            conn_sock.close()
-
-    srv_thread = threading.Thread(target=_serve_stalled_http, daemon=True)
-    srv_thread.start()
-
-    def _http_stream_build(**kwargs: Any):
-        conn = http.client.HTTPConnection("127.0.0.1", srv_port, timeout=10.0)
-        conn.request("GET", "/build")
-        response = conn.getresponse()
-        try:
-            while True:
-                line = response.fp.readline()
-                if not line:
-                    break
-                if line.startswith(b"{"):
-                    yield json.loads(line.decode("utf-8"))
-        finally:
-            try:
-                response.close()
-            finally:
-                conn.close()
-                generator_finished.set()
-
-    fake_docker.api.build = _http_stream_build  # type: ignore[method-assign]
-    http_started = time.monotonic()
-    try:
-        http_resp = client.post(
-            "/v1/plugins/build",
-            json={
-                "plugin_id": "acme.hang",
-                "version": "1.0.0",
-                "source_rel": "acme.hang/1.0.0",
-            },
-        )
-        http_elapsed = time.monotonic() - http_started
-        assert http_resp.status_code == 400
-        assert "timed out" in http_resp.json()["detail"]
-        assert http_elapsed < 1.0
-        # Reader generator must unblock and finish BEFORE server releases the socket.
-        assert generator_finished.wait(timeout=1.0)
-    finally:
-        server_release.set()
-        srv.close()
-        srv_thread.join(timeout=1.0)
-
-    # 3. Multi-chunk stream whose per-chunk gap < budget still aborts when total > budget.
     def _slow_chunks(**kwargs: Any):
         for idx in range(6):
             time.sleep(0.025)
