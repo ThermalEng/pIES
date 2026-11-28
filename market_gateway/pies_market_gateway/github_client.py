@@ -20,23 +20,13 @@ class GitHubGatewayError(Exception):
 
 
 class SubmissionConflictError(Exception):
-    """Raised when a submission branch already exists with a conflicting payload."""
-
-
-@dataclass(frozen=True, slots=True)
-class BaseRegistrySnapshot:
-    """Snapshot of `publishers.yaml` pinned to one base commit and tree SHA."""
-
-    publishers_doc: dict[str, Any]
-    base_commit_sha: str
-    base_tree_sha: str
+    """Raised when an open PR or submission branch already exists."""
 
 
 @dataclass(frozen=True, slots=True)
 class PullRequestResult:
-    """Result of an idempotent market PR lookup or creation."""
+    """Result of market PR creation."""
 
-    duplicate: bool
     pr_number: int
     pr_url: str
     branch: str
@@ -90,135 +80,46 @@ class GitHubSubmissionClient:
         tree_sha = str(commit_resp.json()["tree"]["sha"])
         return commit_sha, tree_sha
 
-    def _read_blob_bytes(self, client: httpx.Client, blob_sha: str) -> bytes:
-        blob_resp = client.get(f"/repos/{self._owner}/{self._repo}/git/blobs/{blob_sha}")
-        if blob_resp.status_code >= 400:
-            raise GitHubGatewayError(
-                f"Failed to read git blob {blob_sha!r}: HTTP {blob_resp.status_code}"
-            )
-        return base64.b64decode(blob_resp.json()["content"])
-
     @staticmethod
     def _parse_publishers_bytes(raw_bytes: bytes) -> dict[str, Any]:
         try:
             raw_text = raw_bytes.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise GitHubGatewayError("Upstream publishers.yaml is not valid UTF-8") from exc
-        if "@" in raw_text:
-            raise GitHubGatewayError("Upstream publishers.yaml contains forbidden '@' character")
         try:
             parsed = yaml.safe_load(raw_text)
             return validate_publishers_registry(parsed)
         except (yaml.YAMLError, PiesSdkError) as exc:
             raise GitHubGatewayError(f"Invalid publishers.yaml payload: {exc}") from exc
 
-    def _assert_existing_branch_matches(
-        self,
-        client: httpx.Client,
-        *,
-        branch_name: str,
-        files: Mapping[str, bytes],
-        publisher: str,
-        submission_prefix: str,
-        created_blob_shas: Mapping[str, str] | None = None,
-    ) -> None:
-        _, tree_sha = self._resolve_branch_commit(client, branch_name)
-        tree_resp = client.get(
-            f"/repos/{self._owner}/{self._repo}/git/trees/{tree_sha}",
-            params={"recursive": "1"},
-        )
-        if tree_resp.status_code >= 400:
-            raise GitHubGatewayError(
-                f"Failed to inspect tree {tree_sha!r} for branch {branch_name!r}: "
-                f"HTTP {tree_resp.status_code}"
-            )
-        branch_blobs = {
-            str(entry["path"]): str(entry["sha"])
-            for entry in tree_resp.json().get("tree", [])
-            if entry.get("type") == "blob"
-        }
-
-        expected_artifact_paths = {p for p in files if p != "publishers.yaml"}
-        existing_artifact_paths = {p for p in branch_blobs if p.startswith(submission_prefix)}
-        if existing_artifact_paths != expected_artifact_paths:
-            raise SubmissionConflictError(
-                f"Submission branch {branch_name!r} already exists with a different file set"
-            )
-
-        for rel_path in sorted(expected_artifact_paths):
-            existing_sha = branch_blobs[rel_path]
-            if created_blob_shas is not None and created_blob_shas.get(rel_path) == existing_sha:
-                continue
-            existing_bytes = self._read_blob_bytes(client, existing_sha)
-            if existing_bytes != files[rel_path]:
-                raise SubmissionConflictError(
-                    f"Submission branch {branch_name!r} already exists with conflicting {rel_path!r}"
-                )
-
-        if "publishers.yaml" in files:
-            pub_sha = branch_blobs.get("publishers.yaml")
-            if pub_sha is None:
-                raise SubmissionConflictError(
-                    f"Submission branch {branch_name!r} is missing expected publishers.yaml"
-                )
-            existing_pub_doc = self._parse_publishers_bytes(self._read_blob_bytes(client, pub_sha))
-            expected_pub_doc = self._parse_publishers_bytes(files["publishers.yaml"])
-            existing_entry = existing_pub_doc["publishers"].get(publisher)
-            expected_entry = expected_pub_doc["publishers"].get(publisher)
-            if (
-                existing_entry is None
-                or expected_entry is None
-                or existing_entry["email_digest"] != expected_entry["email_digest"]
-                or existing_entry["status"] != expected_entry["status"]
-            ):
-                raise SubmissionConflictError(
-                    f"Submission branch {branch_name!r} conflicts on publisher {publisher!r} claim"
-                )
-
-    def fetch_publishers_registry(self) -> BaseRegistrySnapshot:
-        """Fetch `publishers.yaml` pinned to the resolved base commit and tree SHA."""
+    def fetch_publishers_registry(self) -> dict[str, Any]:
+        """Fetch and validate `publishers.yaml` from the configured base branch."""
         with self._client() as client:
-            base_commit_sha, base_tree_sha = self._resolve_branch_commit(
-                client, self._settings.market_base_branch
-            )
             url = f"/repos/{self._owner}/{self._repo}/contents/publishers.yaml"
-            resp = client.get(url, params={"ref": base_commit_sha})
+            resp = client.get(url, params={"ref": self._settings.market_base_branch})
             if resp.status_code >= 400:
                 raise GitHubGatewayError(
                     f"Failed to read publishers.yaml from GitHub: HTTP {resp.status_code}"
                 )
             body = resp.json()
         raw_bytes = base64.b64decode(body["content"])
-        validated = self._parse_publishers_bytes(raw_bytes)
-        return BaseRegistrySnapshot(
-            publishers_doc=validated,
-            base_commit_sha=base_commit_sha,
-            base_tree_sha=base_tree_sha,
-        )
+        return self._parse_publishers_bytes(raw_bytes)
 
-    def find_open_pr_for_branch(self, branch_name: str) -> PullRequestResult | None:
-        """Return existing open PR for deterministic `branch_name` if one exists."""
+    def _find_open_pr_for_branch(self, client: httpx.Client, branch_name: str) -> int | None:
         url = f"/repos/{self._owner}/{self._repo}/pulls"
-        with self._client() as client:
-            resp = client.get(
-                url,
-                params={
-                    "state": "open",
-                    "head": f"{self._owner}:{branch_name}",
-                    "base": self._settings.market_base_branch,
-                },
-            )
-            if resp.status_code >= 400:
-                raise GitHubGatewayError(f"Failed to list open PRs: HTTP {resp.status_code}")
-            pulls = resp.json()
+        resp = client.get(
+            url,
+            params={
+                "state": "open",
+                "head": f"{self._owner}:{branch_name}",
+                "base": self._settings.market_base_branch,
+            },
+        )
+        if resp.status_code >= 400:
+            raise GitHubGatewayError(f"Failed to list open PRs: HTTP {resp.status_code}")
+        pulls = resp.json()
         if isinstance(pulls, list) and pulls:
-            first = pulls[0]
-            return PullRequestResult(
-                duplicate=True,
-                pr_number=int(first["number"]),
-                pr_url=str(first["html_url"]),
-                branch=branch_name,
-            )
+            return int(pulls[0]["number"])
         return None
 
     def create_submission_pr(
@@ -226,28 +127,22 @@ class GitHubSubmissionClient:
         *,
         branch_name: str,
         files: Mapping[str, bytes],
-        base_commit_sha: str,
-        base_tree_sha: str,
-        publisher: str,
-        submission_prefix: str,
         submission_metadata: Mapping[str, Any],
         pr_title: str,
         commit_message: str,
     ) -> PullRequestResult:
-        """Atomically build blobs/tree/commit on a pinned base commit and open a PR without force-pushes."""
+        """Create a single Git Data API commit on a new submission branch and open a PR."""
         with self._client() as client:
-            existing = self.find_open_pr_for_branch(branch_name)
-            if existing is not None:
-                self._assert_existing_branch_matches(
-                    client,
-                    branch_name=branch_name,
-                    files=files,
-                    publisher=publisher,
-                    submission_prefix=submission_prefix,
+            existing_pr = self._find_open_pr_for_branch(client, branch_name)
+            if existing_pr is not None:
+                raise SubmissionConflictError(
+                    f"An open submission PR (#{existing_pr}) already exists for branch {branch_name!r}"
                 )
-                return existing
 
-            created_blob_shas: dict[str, str] = {}
+            base_commit_sha, base_tree_sha = self._resolve_branch_commit(
+                client, self._settings.market_base_branch
+            )
+
             tree_entries: list[dict[str, str]] = []
             for rel_path in sorted(files):
                 blob_resp = client.post(
@@ -261,14 +156,12 @@ class GitHubSubmissionClient:
                     raise GitHubGatewayError(
                         f"Failed to create blob for {rel_path!r}: HTTP {blob_resp.status_code}"
                     )
-                blob_sha = str(blob_resp.json()["sha"])
-                created_blob_shas[rel_path] = blob_sha
                 tree_entries.append(
                     {
                         "path": rel_path,
                         "mode": "100644",
                         "type": "blob",
-                        "sha": blob_sha,
+                        "sha": str(blob_resp.json()["sha"]),
                     }
                 )
 
@@ -297,19 +190,10 @@ class GitHubSubmissionClient:
                 json={"ref": f"refs/heads/{branch_name}", "sha": new_commit_sha},
             )
             if create_ref.status_code == 422:
-                self._assert_existing_branch_matches(
-                    client,
-                    branch_name=branch_name,
-                    files=files,
-                    publisher=publisher,
-                    submission_prefix=submission_prefix,
-                    created_blob_shas=created_blob_shas,
+                raise SubmissionConflictError(
+                    f"Submission branch {branch_name!r} already exists"
                 )
-                raced = self.find_open_pr_for_branch(branch_name)
-                if raced is not None:
-                    return raced
-                # Matching branch already exists without an open PR: reuse it without force-overwriting.
-            elif create_ref.status_code >= 400:
+            if create_ref.status_code >= 400:
                 raise GitHubGatewayError(
                     f"Failed to create branch {branch_name!r}: HTTP {create_ref.status_code}"
                 )
@@ -330,22 +214,11 @@ class GitHubSubmissionClient:
                 },
             )
             if pr_resp.status_code == 422:
-                raced = self.find_open_pr_for_branch(branch_name)
-                if raced is not None:
-                    self._assert_existing_branch_matches(
-                        client,
-                        branch_name=branch_name,
-                        files=files,
-                        publisher=publisher,
-                        submission_prefix=submission_prefix,
-                        created_blob_shas=created_blob_shas,
-                    )
-                    return raced
+                raise SubmissionConflictError(f"Pull request conflict for branch {branch_name!r}")
             if pr_resp.status_code >= 400:
                 raise GitHubGatewayError(f"Failed to create PR: HTTP {pr_resp.status_code}")
             pr_data = pr_resp.json()
             return PullRequestResult(
-                duplicate=False,
                 pr_number=int(pr_data["number"]),
                 pr_url=str(pr_data["html_url"]),
                 branch=branch_name,

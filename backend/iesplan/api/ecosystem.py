@@ -16,34 +16,8 @@ from starlette.concurrency import run_in_threadpool
 from iesplan.api.auth import CurrentAdmin, CurrentUser
 from iesplan.api.deps import get_request_db
 from iesplan.application import ecosystem as ecosystem_app
-from iesplan.core.errors import http_error
 
 router = APIRouter(prefix="/api/ecosystem", tags=["ecosystem"])
-_MAX_ECOSYSTEM_UPLOAD_BYTES = 50 * 1024 * 1024
-_UPLOAD_CHUNK_BYTES = 1024 * 1024
-
-
-async def _read_bounded_upload(
-    file: UploadFile, *, max_bytes: int | None = None
-) -> bytes:
-    """分块读取上传文件并硬限制体积上限（超出立即返回 413，防无界缓冲）。"""
-    limit = _MAX_ECOSYSTEM_UPLOAD_BYTES if max_bytes is None else max_bytes
-    chunks: list[bytes] = []
-    total = 0
-    while True:
-        chunk = await file.read(_UPLOAD_CHUNK_BYTES)
-        if not chunk:
-            break
-        total += len(chunk)
-        if total > limit:
-            raise http_error(
-                413,
-                "ECO-UPLOAD-TOO-LARGE",
-                "ies.diag.ecosystem.upload_too_large",
-                max_bytes=limit,
-            )
-        chunks.append(chunk)
-    return b"".join(chunks)
 
 
 class EcosystemSettingsUpdateRequest(BaseModel):
@@ -56,7 +30,6 @@ class EcosystemSettingsUpdateRequest(BaseModel):
 
 class DeviceModelImportRequest(BaseModel):
     yaml_text: str = Field(description="ies.device-model@1.0.0 YAML 文本")
-    expected_sha256: str | None = Field(default=None, description="可选外部期望 64 位 SHA-256")
     revision: int = Field(default=1, ge=1, description="发布正整数修订号")
     source_origin: Literal["local_upload", "offline_import"] = Field(
         default="local_upload",
@@ -164,7 +137,6 @@ def import_device_model_endpoint(
         db,
         user,
         yaml_text=body.yaml_text,
-        expected_sha256=body.expected_sha256,
         revision=body.revision,
         source_origin=body.source_origin,
     )
@@ -185,17 +157,15 @@ async def upload_plugin_endpoint(
     db: Annotated[Session, Depends(get_request_db)],
     user: CurrentUser,
     file: Annotated[UploadFile, File(...)],
-    expected_sha256: Annotated[str | None, Form()] = None,
     source_origin: Annotated[Literal["local_upload", "offline_import"], Form()] = "local_upload",
 ) -> dict[str, Any]:
-    zip_bytes = await _read_bounded_upload(file)
+    zip_bytes = await file.read()
     scheduler, job_runner_client, session_factory = _runtime_handles(request)
     return await run_in_threadpool(
         ecosystem_app.upload_plugin_zip_case,
         db,
         user,
         zip_bytes=zip_bytes,
-        expected_sha256=expected_sha256,
         source_origin=source_origin,
         scheduler=scheduler,
         job_runner_client=job_runner_client,
@@ -363,7 +333,7 @@ async def submit_to_market_endpoint(
     description: Annotated[str | None, Form()] = None,
     readme_markdown: Annotated[str | None, Form()] = None,
 ) -> dict[str, Any]:
-    file_bytes = await _read_bounded_upload(file)
+    file_bytes = await file.read()
     return await run_in_threadpool(
         ecosystem_app.submit_to_market_case,
         db,

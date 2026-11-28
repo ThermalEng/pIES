@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import re
 from typing import Any
 from urllib.parse import urlsplit
@@ -21,8 +20,6 @@ from iesplan.ecosystem import (
     LocalArtifactRecord,
     MemberArtifactInstallRecord,
 )
-
-LOCAL_SOURCE_ORIGINS: tuple[str, ...] = ("local_upload", "offline_import")
 
 _KIND_TO_TYPE_SEGMENT: dict[str, str] = {
     "device_model": "device",
@@ -52,9 +49,8 @@ def validate_single_http_url(
     raw: str | None,
     *,
     field_name: str,
-    reject_pip_flags: bool = False,
 ) -> str | None:
-    """校验单个 HTTP(S) URL；空串归一化为 None，禁止空白/控制字符及 pip 多源注入。"""
+    """校验单个 HTTP(S) URL；空串归一化为 None，禁止空白或控制字符。"""
     if raw is None:
         return None
     if not isinstance(raw, str):
@@ -64,11 +60,6 @@ def validate_single_http_url(
     if raw != raw.strip() or any(ch.isspace() or ord(ch) < 32 for ch in raw):
         raise EcosystemValidationError(
             f"{field_name} 不允许包含空白或控制字符",
-            params={"field": field_name},
-        )
-    if reject_pip_flags and ("--" in raw or "--extra-index-url" in raw):
-        raise EcosystemValidationError(
-            f"{field_name} 仅允许单个受信任 index URL，禁止附加 pip 参数或 --extra-index-url",
             params={"field": field_name},
         )
     parsed = urlsplit(raw)
@@ -108,7 +99,7 @@ def verify_external_sha256(
             params={"expected_sha256": expected_sha256},
         )
     actual = hashlib.sha256(raw_bytes).hexdigest().lower()
-    if not hmac.compare_digest(actual, candidate):
+    if actual != candidate:
         raise EcosystemValidationError(
             "外部制品字节与提供的 expected_sha256 不一致",
             code="ECO-SHA256-MISMATCH",
@@ -160,24 +151,9 @@ def validate_artifact_stable_id(stable_id: str, *, expected_kind: str) -> None:
         )
 
 
-def validate_ingest_source_origin(
-    source_origin: str,
-    *,
-    trusted_market: bool = False,
-) -> str:
-    """校验导入/上传来源；仅受信任的市场下载内部用例可使用 online_market，禁止用户自报绕过审批。"""
+def validate_ingest_source_origin(source_origin: str) -> str:
+    """校验导入/上传来源属于已知 SOURCE_ORIGINS。"""
     if source_origin not in SOURCE_ORIGINS:
-        raise EcosystemValidationError(
-            f"source_origin 非法: {source_origin!r}",
-            params={"source_origin": source_origin},
-        )
-    if source_origin == "online_market" and not trusted_market:
-        raise EcosystemValidationError(
-            "本地上传或离线导入入口不允许声明 source_origin='online_market'",
-            code="ECO-ORIGIN-FORBIDDEN",
-            params={"source_origin": source_origin},
-        )
-    if not trusted_market and source_origin not in LOCAL_SOURCE_ORIGINS:
         raise EcosystemValidationError(
             f"source_origin 非法: {source_origin!r}",
             params={"source_origin": source_origin},
@@ -190,10 +166,9 @@ def initial_approval_status(
     *,
     is_admin: bool,
     source_origin: str,
-    trusted_market: bool = False,
 ) -> str:
-    """正交审批判定：仅受信任的市场下载可免审批；本地/离线非管理员按开关强制 pending。"""
-    if trusted_market and source_origin == "online_market":
+    """正交审批判定：公共市场下载与管理员直通审批；非管理员本地/离线按开关决定。"""
+    if source_origin == "online_market":
         return "approved"
     if is_admin:
         return "approved"
