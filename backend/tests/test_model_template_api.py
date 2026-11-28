@@ -329,7 +329,7 @@ def test_update_draft_validation_failure_keeps_content(client: TestClient, db_se
 def test_publish_revision_immutable_and_idempotent(client: TestClient, db_session: Session) -> None:
     headers = _make_owner(client, db_session, "tpl_pub")
     tpl = _create(client, headers)
-    body = _publish(client, headers, tpl["template_id"], 1, key="pub-1")
+    body = _publish(client, headers, tpl["template_id"], 1)
     assert body["duplicate"] is False
     rev = body["revision"]
     assert rev["revision"] == 1
@@ -338,10 +338,6 @@ def test_publish_revision_immutable_and_idempotent(client: TestClient, db_sessio
     detail = client.get(f"/api/model-templates/{tpl['template_id']}", headers=headers).json()
     assert detail["template"]["status"] == "published"
     assert detail["template"]["published_revision"] == 1
-    # 同内容幂等: 再次发布(即使草稿未变)返回同一 revision
-    body2 = _publish(client, headers, tpl["template_id"], 1, key="pub-1")
-    assert body2["duplicate"] is True
-    assert body2["revision"]["revision"] == 1
     rows = db_session.execute(
         select(ModelTemplateRevision).where(
             ModelTemplateRevision.template_id == int(detail["template"]["id"])
@@ -391,22 +387,6 @@ def test_publish_after_update_replaces_single_published_revision(
         ).status_code
         == 404
     )
-
-
-def test_publish_idempotency_key_replay(client: TestClient, db_session: Session) -> None:
-    headers = _make_owner(client, db_session, "tpl_idem")
-    tpl = _create(client, headers)
-    body1 = _publish(client, headers, tpl["template_id"], 1, key="same-key")
-    # 更新草稿后使用同一幂等键 → 仍返回第一次发布的 revision(不新增)
-    yaml_v2_idem = _yaml_for_user(TEMPLATE_V2_YAML, "electric-load", headers)
-    client.put(
-        f"/api/model-templates/{tpl['template_id']}",
-        json={"model_yaml": yaml_v2_idem, "expected_revision": 1},
-        headers=headers,
-    )
-    body2 = _publish(client, headers, tpl["template_id"], 2, key="same-key")
-    assert body2["duplicate"] is True
-    assert body2["revision"]["revision"] == body1["revision"]["revision"]
 
 
 def test_publish_detail_endpoint(client: TestClient, db_session: Session) -> None:
@@ -595,63 +575,8 @@ def test_empty_db_builds_current_schema(tmp_path: Path) -> None:
             "SELECT name FROM sqlite_master WHERE type='table'")}
     assert "model_templates" in tables
     assert "model_template_revisions" in tables
-    assert "model_template_draft_revisions" in tables
+    assert "model_template_draft_revisions" not in tables
     assert "project_models" in tables
     assert "schema_migrations" not in tables
     fresh.dispose()
-
-
-def test_codex_r3_publish_rejects_concurrent_draft_or_publish_lost_update(
-    client: TestClient,
-    db_session: Session,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """并发草稿修改或并发发布推进后，旧 publish 必须 409 拒绝且不得覆盖新版本。"""
-    from iesplan import model as model_domain
-    from iesplan.application.model_templates import service as tpl_service
-    from iesplan.identity.persistence import User
-
-    headers = _make_owner(client, db_session, "tpl_r3_race")
-    tpl = _create(client, headers)
-    _publish(client, headers, tpl["template_id"], 1, key="r3-pub-1")
-    yaml_v2 = _yaml_for_user(TEMPLATE_V2_YAML, "electric-load", headers)
-    upd = client.put(
-        f"/api/model-templates/{tpl['template_id']}",
-        json={"model_yaml": yaml_v2, "expected_revision": 1},
-        headers=headers,
-    )
-    assert upd.status_code == 200
-    owner_user = db_session.execute(
-        select(User).where(User.username == "tpl_r3_race")
-    ).scalar_one()
-
-    # Simulate another transaction advancing published_revision before claim_template_publish
-    orig_validate = tpl_service.validate_template_raw
-    bumped = {"done": False}
-
-    def _interleaved_validate(raw):
-        res = orig_validate(raw)
-        if not bumped["done"]:
-            bumped["done"] = True
-            stored = model_domain.get_owned_template(db_session, owner_user.id, tpl["template_id"])
-            assert stored is not None
-            model_domain.update_template(db_session, stored.id, draft_revision=3)
-            db_session.commit()
-        return res
-
-    with monkeypatch.context() as mp:
-        mp.setattr(tpl_service, "validate_template_raw", _interleaved_validate)
-        with pytest.raises(tpl_service.TemplateConflictError) as conflict_err:
-            tpl_service.publish_template(
-                db_session,
-                owner_user,
-                tpl["template_id"],
-                expected_revision=2,
-            )
-    assert conflict_err.value.http_status == 409
-    pub_detail = client.get(
-        f"/api/model-templates/{tpl['template_id']}/published", headers=headers
-    )
-    assert pub_detail.status_code == 200
-    assert pub_detail.json()["revision"]["revision"] == 1
 

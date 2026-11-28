@@ -101,13 +101,9 @@ class TemplateDraftUpdateRequest(BaseModel):
 
 
 class TemplatePublishRequest(BaseModel):
-    """发布模板草稿为不可变 revision(可重试写操作携带幂等键)。"""
+    """发布模板草稿为不可变 revision。"""
 
     expected_revision: int = Field(ge=0, description="预期草稿修订(乐观锁)")
-    idempotency_key: str | None = Field(
-        default=None, min_length=1, max_length=128,
-        pattern=r"^[A-Za-z0-9._:-]{1,128}$", description="模板内幂等键",
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -229,7 +225,6 @@ def publish_template_endpoint(
     result = publish_template(
         db, user, template_id,
         expected_revision=payload.expected_revision,
-        idempotency_key=payload.idempotency_key,
     )
     return result
 

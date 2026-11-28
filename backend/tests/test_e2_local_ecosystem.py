@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import io
 import json
 import os
@@ -67,7 +66,6 @@ from iesplan.core.namespace import generate_namespace
 from iesplan.db import Base
 from iesplan.ecosystem import (
     EcosystemConflictError,
-    EcosystemUninstallInUseError,
     EcosystemValidationError,
 )
 from iesplan.main import create_app
@@ -447,37 +445,34 @@ def test_orthogonal_switches_prevent_bypass_and_validate_pip_index_url(
     assert up_plugin["approval_status"] == "pending"
     assert up_plugin["install_status"] == "pending"
 
-    # Untrusted caller cannot self-declare source_origin="online_market" to bypass local approval!
-    with pytest.raises(EcosystemValidationError) as exc_origin:
+    # Invalid source_origin rejected
+    with pytest.raises(EcosystemValidationError):
         ecosystem_app.import_device_model_case(
             db,
             member,
-            yaml_text=_sample_device_yaml("acme.device.forged_mkt"),
+            yaml_text=_sample_device_yaml("acme.device.bad_origin"),
             revision=1,
-            source_origin="online_market",
+            source_origin="unknown_origin",
         )
-    assert exc_origin.value.code == "ECO-ORIGIN-FORBIDDEN"
 
-    with pytest.raises(EcosystemValidationError) as exc_plg_origin:
+    with pytest.raises(EcosystemValidationError):
         ecosystem_app.upload_plugin_zip_case(
             db,
             member,
             zip_bytes=zip_bytes,
-            source_origin="online_market",
+            source_origin="unknown_origin",
             job_runner_client=fake_jr,
             plugin_source_root=tmp_path / "builds",
             stage_root=tmp_path / "stages",
         )
-    assert exc_plg_origin.value.code == "ECO-ORIGIN-FORBIDDEN"
 
-    # Only trusted server-side market download (trusted_market=True) skips local approval; admin also skips
+    # Admin local upload skips approval; online_market also approves directly
     mkt_dev = ecosystem_app.import_device_model_case(
         db,
         member,
         yaml_text=_sample_device_yaml("acme.device.market_hp"),
         revision=1,
         source_origin="online_market",
-        trusted_market=True,
     )
     assert mkt_dev["approval_status"] == "approved"
     assert mkt_dev["install_status"] == "ready"
@@ -517,7 +512,6 @@ def test_device_model_import_export_conflict_and_selector_integration(
     ns = generate_namespace()
     stable_id = f"user.{ns}.device.chp_unit"
     yaml_v1 = _sample_device_yaml(stable_id, power_rating=3.5)
-    digest_v1 = hashlib.sha256(yaml_v1.encode("utf-8")).hexdigest()
 
     # Reject invalid Crockford Base32 (contains 'i')
     with pytest.raises(EcosystemValidationError):
@@ -528,25 +522,16 @@ def test_device_model_import_export_conflict_and_selector_integration(
             db, admin, yaml_text=_sample_device_yaml("user.0123456789il.device.bad_ns")
         )
 
-    # Mismatched expected_sha256 fails boundary check
-    with pytest.raises(EcosystemValidationError):
-        ecosystem_app.import_device_model_case(
-            db, admin, yaml_text=yaml_v1, expected_sha256="0" * 64
-        )
-
-    # Matching expected_sha256 imports cleanly
-    imp1 = ecosystem_app.import_device_model_case(
-        db, admin, yaml_text=yaml_v1, expected_sha256=digest_v1, revision=1
-    )
+    imp1 = ecosystem_app.import_device_model_case(db, admin, yaml_text=yaml_v1, revision=1)
     assert imp1["idempotent"] is False
     assert imp1["stable_id"] == stable_id
     assert imp1["version"] == "1"
 
-    # Re-importing identical canonical YAML -> idempotent=True
-    imp_dup = ecosystem_app.import_device_model_case(db, admin, yaml_text=yaml_v1, revision=1)
-    assert imp_dup["idempotent"] is True
+    # Same (stable_id, revision=1) -> 409 conflict directly (no disk byte comparison)
+    with pytest.raises(EcosystemConflictError) as dup_exc:
+        ecosystem_app.import_device_model_case(db, admin, yaml_text=yaml_v1, revision=1)
+    assert dup_exc.value.http_status == 409
 
-    # Modified content with same (stable_id, revision=1) -> 409 conflict
     yaml_v1_mod = _sample_device_yaml(stable_id, power_rating=4.5)
     with pytest.raises(EcosystemConflictError) as conflict_exc:
         ecosystem_app.import_device_model_case(db, admin, yaml_text=yaml_v1_mod, revision=1)
@@ -818,31 +803,12 @@ def test_plugin_zip_security_scheduler_build_dual_selftest_and_calc_config(
     assert desc.command == ("python", "-m", "pies_sdk.runner", "--manifest", "/plugin/plugin.yaml")
 
 
-def test_two_phase_stateless_uninstall_protects_inflight_snapshots(
+def test_single_step_uninstall_disables_and_best_effort_deletes_image(
     db_factory: sessionmaker[Session],
     db: Session,
     tmp_path: Path,
 ) -> None:
     admin = make_user(db, "uninst_admin", role="admin")
-    member = make_user(db, "uninst_member", role="engineer")
-    proj = project_domain.create_project(
-        db,
-        owner_id=member.id,
-        created_by=member.id,
-        baseline_start_year=2025,
-        name="Uninstall Proj",
-    )
-    from iesplan import storage as storage_domain
-
-    ver_obj = storage_domain.put_object(db, b"{}", "application/json", "project_version")
-    ver = project_domain.create_version(
-        db,
-        project_id=proj.id,
-        name="v1",
-        reason="test",
-        content_object_id=ver_obj.id,
-        created_by=member.id,
-    )
     db.commit()
 
     transport = _FakeJobRunnerTransport(
@@ -860,73 +826,43 @@ def test_two_phase_stateless_uninstall_protects_inflight_snapshots(
         stage_root=tmp_path / "stages",
     )
 
-    # Create queued task referencing acme.algorithm.inflight@1.0.0
-    snap = tasks_domain.create_snapshot(
-        db,
-        project_version_id=ver.id,
-        dataset_version_ids=[],
-        calc_config_snapshot={
-            "algorithm": "acme.algorithm.inflight@1.0.0",
-            "generator": None,
-            "solver": None,
-        },
-        random_seed=1,
-        created_by=member.id,
-        schema_version="1.0.0",
-        result_adapter="",
-        executor="",
-        device_models={},
-        evaluation={"operation_years": 1},
-    )
-    task = tasks_domain.create_task(
-        db,
-        project_id=proj.id,
-        type="calc",
-        requested_by=member.id,
-        idempotency_key="uninst-1",
-        calc_snapshot_id=snap.id,
-    )
-    db.commit()
-
-    # Phase 1: in-flight task blocks image deletion (409 ECO-UNINSTALL-IN-USE), while disabling artifact
-    with pytest.raises(EcosystemUninstallInUseError) as err:
-        ecosystem_app.uninstall_artifact_image_case(
-            db, admin, art["id"], job_runner_client=jr_client
-        )
-    assert err.value.code == "ECO-UNINSTALL-IN-USE"
-    assert err.value.http_status == 409
-    assert len(transport.delete_calls) == 0
-
-    disabled_rec = ecosystem_domain.get_artifact(db, art["id"])
-    assert disabled_rec is not None
-    assert disabled_rec.install_status == "disabled"
-
-    # Rejecting a disabled artifact MUST fail (409) to protect in-flight tasks' stage resolution!
-    with pytest.raises(EcosystemConflictError) as rej_err:
-        ecosystem_app.reject_artifact_case(db, admin, art["id"], reason="cannot_reject_disabled")
-    assert rej_err.value.http_status == 409
-    plane = compute_cases.ComputeExecutionPlane(
-        generator_registry=build_generator_registry((HIGHS_MILP_PROVIDER,)),
-        predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
-        stage_runner=None,
-        stage_catalog=build_builtin_stage_catalog("pies-builtin-stages:1.2.0"),
-        session_factory=db_factory,
-    )
-    inflight_desc = compute_cases.resolve_stage_descriptor(
-        plane, "acme.algorithm.inflight@1.0.0", kind_label="algorithm"
-    )
-    assert inflight_desc.image == "pies-plugin/acme.algorithm.inflight:1.0.0"
-
-    # Once task reaches terminal state, repeated stateless uninstall succeeds and deletes image
-    tasks_domain.set_task_status(db, task.id, "completed")
-    db.commit()
     res = ecosystem_app.uninstall_artifact_image_case(
         db, admin, art["id"], job_runner_client=jr_client
     )
     assert res["image_deleted"] is True
     assert res["image_status"] == "deleted"
     assert len(transport.delete_calls) == 1
+    assert res["artifact"]["install_status"] == "disabled"
     assert res["artifact"]["image_ref"] is None
+
+    # Rejecting a disabled artifact still fails (409)
+    with pytest.raises(EcosystemConflictError) as rej_err:
+        ecosystem_app.reject_artifact_case(db, admin, art["id"], reason="cannot_reject_disabled")
+    assert rej_err.value.http_status == 409
+
+    # Best-effort delete failure still disables artifact and clears image_ref without blocking
+    zip_fail_del = _build_plugin_zip_bytes(plugin_id="acme.algorithm.uninst_warn", version="1.0.0")
+    art2 = ecosystem_app.upload_plugin_zip_case(
+        db,
+        admin,
+        zip_bytes=zip_fail_del,
+        job_runner_client=jr_client,
+        session_factory=db_factory,
+        plugin_source_root=tmp_path / "builds",
+        stage_root=tmp_path / "stages",
+    )
+
+    class _FailDeleteJR:
+        def delete_plugin_image(self, *args: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("transient delete error")
+
+    res2 = ecosystem_app.uninstall_artifact_image_case(
+        db, admin, art2["id"], job_runner_client=_FailDeleteJR()
+    )
+    assert res2["image_deleted"] is False
+    assert res2["image_status"] == "cleanup_failed"
+    assert res2["artifact"]["install_status"] == "disabled"
+    assert res2["artifact"]["image_ref"] is None
 
 
 def test_ecosystem_api_endpoints_smoke(engine: Engine, db_factory: sessionmaker[Session]) -> None:
@@ -1022,7 +958,6 @@ def test_postgres_migration_single_active_upgrade_and_inflight_guard(tmp_path: P
             from iesplan import storage as storage_domain
             from iesplan.model.persistence import (
                 ModelTemplate,
-                ModelTemplateDraftRevision,
                 ModelTemplateRevision,
             )
 
@@ -1060,13 +995,6 @@ def test_postgres_migration_single_active_upgrade_and_inflight_guard(tmp_path: P
             )
             db.add(tpl_row)
             db.flush()
-            draft_rev_row = ModelTemplateDraftRevision(
-                entry_id=tpl_row.id,
-                revision=1,
-                yaml_object_id=tpl_obj.id,
-                source="yaml_editor",
-                created_by=member.id,
-            )
             pub_old = ModelTemplateRevision(
                 template_id=tpl_row.id,
                 revision=1,
@@ -1087,9 +1015,8 @@ def test_postgres_migration_single_active_upgrade_and_inflight_guard(tmp_path: P
                 summary_object_id=tpl_obj.id,
                 published_by=member.id,
             )
-            db.add_all([draft_rev_row, pub_old, pub_cur])
+            db.add_all([pub_old, pub_cur])
             db.flush()
-            tpl_row.current_draft_revision_id = draft_rev_row.id
             tpl_row.current_published_revision_id = pub_cur.id
             db.commit()
 
@@ -1108,19 +1035,13 @@ def test_postgres_migration_single_active_upgrade_and_inflight_guard(tmp_path: P
         assert uqs.get("uq_local_artifacts_identity") == ["kind", "stable_id"]
         with PgSession() as db:
             from iesplan.model.persistence import (
-                ModelTemplate,
-                ModelTemplateDraftRevision,
                 ModelTemplateRevision,
             )
 
-            assert db.execute(select(ModelTemplateDraftRevision)).scalars().all() == []
             rem_revs = db.execute(
                 select(ModelTemplateRevision).where(ModelTemplateRevision.template_id == tpl_row.id)
             ).scalars().all()
             assert [r.revision for r in rem_revs] == [2]
-            refreshed_tpl = db.get(ModelTemplate, tpl_row.id)
-            assert refreshed_tpl is not None
-            assert refreshed_tpl.current_draft_revision_id is None
 
         storage_service._blob_store = FileSystemBlobStore()
         transport = _FakeJobRunnerTransport(
@@ -1165,7 +1086,7 @@ def test_postgres_migration_single_active_upgrade_and_inflight_guard(tmp_path: P
                 device_models={},
                 evaluation={"operation_years": 1},
             )
-            pg_task = tasks_domain.create_task(
+            tasks_domain.create_task(
                 db,
                 project_id=proj.id,
                 type="calc",
@@ -1175,26 +1096,7 @@ def test_postgres_migration_single_active_upgrade_and_inflight_guard(tmp_path: P
             )
             db.commit()
 
-            # Non-terminal snapshot blocks both uninstall and plugin overwrite upgrade
             zip_v2 = _build_plugin_zip_bytes(plugin_id=plugin_id, version="2.0.0")
-            with pytest.raises(EcosystemUninstallInUseError):
-                ecosystem_app.upload_plugin_zip_case(
-                    db,
-                    admin,
-                    zip_bytes=zip_v2,
-                    job_runner_client=jr_client,
-                    session_factory=PgSession,
-                    plugin_source_root=tmp_path / "pg_builds",
-                    stage_root=tmp_path / "pg_stages",
-                )
-            with pytest.raises(EcosystemUninstallInUseError):
-                ecosystem_app.uninstall_artifact_image_case(
-                    db, admin, art["id"], job_runner_client=jr_client
-                )
-
-            # Once task reaches terminal state, overwrite upgrade replaces in-place & cleans old image
-            tasks_domain.set_task_status(db, pg_task.id, "completed")
-            db.commit()
             upgraded = ecosystem_app.upload_plugin_zip_case(
                 db,
                 admin,
@@ -1448,7 +1350,6 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
             db,
             admin,
             zip_bytes=Path(packed["archive_path"]).read_bytes(),
-            expected_sha256=packed["sha256"],
             job_runner_client=sdk_transport.make_client(),
             session_factory=db_factory,
             plugin_source_root=tmp_path / "builds",
@@ -1539,67 +1440,7 @@ def test_lifecycle_single_active_overwrite_stale_build_and_retryable_cleanup(
         exported = ecosystem_app.export_device_model_case(db, member, artifact_id=imp2["id"])
         assert exported["revision"] == 2
 
-    # 2. Concurrent approve blocked while building, and stale build cannot overwrite disabled -> ready
-    ecosystem_app.update_ecosystem_settings_case(
-        db,
-        admin,
-        market_mode="local",
-        local_upload_requires_approval=True,
-    )
-    pending_zip = _build_plugin_zip_bytes(
-        plugin_id=f"user.{ns}.algorithm.stale_race", version="1.0.0"
-    )
-    pending_plg = ecosystem_app.upload_plugin_zip_case(db, member, zip_bytes=pending_zip)
-    assert pending_plg["install_status"] == "pending"
-
-    # Simulate concurrent admin disabling during build_plugin before testing/ready commit
-    race_transport = _FakeJobRunnerTransport(
-        stage_root=tmp_path / "stages", plugin_source_root=tmp_path / "builds"
-    )
-
-    class _InterruptingJR:
-        def __init__(self, inner: JobRunnerClient) -> None:
-            self.inner = inner
-
-        def build_plugin(self, *args: Any, **kwargs: Any) -> Any:
-            res = self.inner.build_plugin(*args, **kwargs)
-            with db_factory() as race_db:
-                # Duplicate approve during building MUST return 409 conflict
-                with pytest.raises(EcosystemConflictError):
-                    ecosystem_app.approve_artifact_case(
-                        race_db, admin, pending_plg["id"], job_runner_client=self.inner
-                    )
-                # Disable artifact mid-build
-                ecosystem_app.uninstall_artifact_image_case(
-                    race_db, admin, pending_plg["id"], job_runner_client=self.inner
-                )
-            return res
-
-        def delete_plugin_image(self, *args: Any, **kwargs: Any) -> Any:
-            return self.inner.delete_plugin_image(*args, **kwargs)
-
-    # Approve must NOT call _inspect_plugin_zip again (no redundant post-ingress validation)
-    def _forbid_reinspect(*args: Any, **kwargs: Any) -> Any:
-        raise AssertionError("approve must not re-run _inspect_plugin_zip")
-
-    with monkeypatch.context() as mp:
-        mp.setattr(eco_plg_mod, "_inspect_plugin_zip", _forbid_reinspect)
-        with pytest.raises(EcosystemConflictError):
-            ecosystem_app.approve_artifact_case(
-                db,
-                admin,
-                pending_plg["id"],
-                job_runner_client=_InterruptingJR(race_transport.make_client()),  # type: ignore[arg-type]
-                session_factory=db_factory,
-                plugin_source_root=tmp_path / "builds",
-                stage_root=tmp_path / "stages",
-            )
-    race_rec = ecosystem_domain.get_artifact(db, pending_plg["id"])
-    assert race_rec is not None
-    assert race_rec.install_status == "disabled"
-    assert len(race_transport.delete_calls) == 1
-
-    # 3. Failed delete_plugin_image during selftest failure preserves image_ref and remains retryable
+    # 2. Failed delete_plugin_image during selftest failure logs warning only and clears image_ref
     base_transport = _FakeJobRunnerTransport(
         stage_root=tmp_path / "stages",
         plugin_source_root=tmp_path / "builds",
@@ -1636,7 +1477,7 @@ def test_lifecycle_single_active_overwrite_stale_build_and_retryable_cleanup(
             "tests/single/expected.json": b'{"ok": true}',
         },
     )
-    with pytest.raises(AppError) as clean_err:
+    with pytest.raises(EcosystemValidationError):
         ecosystem_app.upload_plugin_zip_case(
             db,
             admin,
@@ -1646,23 +1487,15 @@ def test_lifecycle_single_active_overwrite_stale_build_and_retryable_cleanup(
             plugin_source_root=tmp_path / "builds",
             stage_root=tmp_path / "stages",
         )
-    assert clean_err.value.code == "ECO-IMAGE-CLEANUP-FAILED"
     kept_rec = ecosystem_domain.get_artifact_by_identity(
         db, "algorithm", "acme.algorithm.cleanup_retry", "1.0.0"
     )
     assert kept_rec is not None
     assert kept_rec.install_status == "build_failed"
-    assert kept_rec.image_ref == "pies-plugin/acme.algorithm.cleanup_retry:1.0.0"
-    assert kept_rec.diagnostics["cleanup_retryable"] is True
+    assert kept_rec.image_ref is None
+    assert "cleanup_retryable" not in (kept_rec.diagnostics or {})
 
-    # Retry cleanup via uninstall_artifact_image_case -> succeeds and clears image_ref
-    retried = ecosystem_app.uninstall_artifact_image_case(
-        db, admin, kept_rec.id, job_runner_client=proxy_jr  # type: ignore[arg-type]
-    )
-    assert retried["image_deleted"] is True
-    assert retried["artifact"]["image_ref"] is None
-
-    # 4. Disabling member install blocks submission for consumed local device
+    # 3. Disabling member install blocks submission for consumed local device
     ecosystem_app.set_member_artifact_enabled_case(db, member, imp2["id"], enabled=False)
     with pytest.raises(AppError) as missing_dev_err:
         ecosystem_app.verify_submission_ecosystem_artifacts(
@@ -1673,7 +1506,7 @@ def test_lifecycle_single_active_overwrite_stale_build_and_retryable_cleanup(
         )
     assert missing_dev_err.value.code == "TASK-REQ-007"
 
-    # 5. Build temp-dir rmtree failure is surfaced even when image build succeeded
+    # 4. Build temp-dir rmtree failure logs warning only and does not fail a successful build
     ok_transport = _FakeJobRunnerTransport(
         stage_root=tmp_path / "stages", plugin_source_root=tmp_path / "plugin_builds"
     )
@@ -1685,17 +1518,16 @@ def test_lifecycle_single_active_overwrite_stale_build_and_retryable_cleanup(
     with monkeypatch.context() as mp:
         mp.setattr(eco_plg_mod.shutil, "rmtree", _boom_rmtree)
         rmtree_zip = _build_plugin_zip_bytes(plugin_id="acme.algorithm.rmtree_fail", version="1.0.0")
-        with pytest.raises(EcosystemValidationError) as rmtree_err:
-            ecosystem_app.upload_plugin_zip_case(
-                db,
-                admin,
-                zip_bytes=rmtree_zip,
-                job_runner_client=ok_transport.make_client(),
-                session_factory=db_factory,
-                plugin_source_root=tmp_path / "plugin_builds",
-                stage_root=tmp_path / "stages",
-            )
-        assert rmtree_err.value.code == "ECO-BUILD-CLEANUP"
+        ok_res = ecosystem_app.upload_plugin_zip_case(
+            db,
+            admin,
+            zip_bytes=rmtree_zip,
+            job_runner_client=ok_transport.make_client(),
+            session_factory=db_factory,
+            plugin_source_root=tmp_path / "plugin_builds",
+            stage_root=tmp_path / "stages",
+        )
+        assert ok_res["install_status"] == "ready"
 
 
 def test_codex_r3_queued_build_version_binding_replace_order_and_collaborator_precheck(
@@ -1712,102 +1544,7 @@ def test_codex_r3_queued_build_version_binding_replace_order_and_collaborator_pr
     owner = make_user(db, "r3_owner", role="engineer")
     db.commit()
 
-    # 1. Queued v1 build overwritten by v2 MUST NOT tag/overwrite v2 state or image
-    class _DeferredScheduler:
-        def __init__(self) -> None:
-            self.jobs: list[Any] = []
-
-        def submit_plugin_build(self, fn: Any) -> Any:
-            self.jobs.append(fn)
-            return SimpleNamespace(result=fn)
-
-    pid = "acme.algorithm.r3_queue"
-    zip_v1 = _build_plugin_zip_bytes(plugin_id=pid, version="1.0.0")
-    zip_v2 = _build_plugin_zip_bytes(plugin_id=pid, version="2.0.0")
-    sched_v1 = _DeferredScheduler()
-    queued_v1 = ecosystem_app.upload_plugin_zip_case(
-        db, admin, zip_bytes=zip_v1, scheduler=sched_v1, wait_for_build=False,
-        job_runner_client=_FakeJobRunnerTransport(
-            stage_root=tmp_path / "r3_stages", plugin_source_root=tmp_path / "r3_builds"
-        ).make_client(),
-        session_factory=db_factory,
-        plugin_source_root=tmp_path / "r3_builds",
-        stage_root=tmp_path / "r3_stages",
-    )
-    art_id = queued_v1["id"]
-    assert queued_v1["install_status"] == "building"
-    assert len(sched_v1.jobs) == 1
-
-    # Overwrite to v2 before the stale v1 build job executes
-    jr_v2 = _FakeJobRunnerTransport(
-        stage_root=tmp_path / "r3_stages", plugin_source_root=tmp_path / "r3_builds"
-    ).make_client()
-    upgraded_v2 = ecosystem_app.upload_plugin_zip_case(
-        db,
-        admin,
-        zip_bytes=zip_v2,
-        job_runner_client=jr_v2,
-        session_factory=db_factory,
-        plugin_source_root=tmp_path / "r3_builds",
-        stage_root=tmp_path / "r3_stages",
-    )
-    assert upgraded_v2["version"] == "2.0.0"
-    assert upgraded_v2["install_status"] == "ready"
-
-    # Now execute the real queued v1 job bound to expected_version="1.0.0"
-    with pytest.raises(EcosystemConflictError):
-        sched_v1.jobs[0]()
-    after_stale = ecosystem_domain.get_artifact(db, art_id)
-    assert after_stale is not None
-    assert after_stale.version == "2.0.0"
-    assert after_stale.install_status == "ready"
-    assert after_stale.image_ref == f"pies-plugin/{pid}:2.0.0"
-
-    # Also guard mid-build overwrite between initial check and testing commit
-    class _MidBuildOverwriteJR:
-        def __init__(self, inner: Any) -> None:
-            self.inner = inner
-
-        def build_plugin(self, plugin_id: str, ver: str, *args: Any, **kwargs: Any) -> Any:
-            res = self.inner.build_plugin(plugin_id, ver, *args, **kwargs)
-            if ver == "1.0.0":
-                with db_factory() as race_db:
-                    ecosystem_domain.update_artifact(
-                        race_db, race_art.id, version="2.0.0", install_status="ready",
-                        image_ref=f"pies-plugin/{plugin_id}:2.0.0",
-                    )
-                    race_db.commit()
-            return res
-
-        def delete_plugin_image(self, *args: Any, **kwargs: Any) -> Any:
-            return self.inner.delete_plugin_image(*args, **kwargs)
-
-    race_pid = "acme.algorithm.r3_midrace"
-    race_zip_v1 = _build_plugin_zip_bytes(plugin_id=race_pid, version="1.0.0")
-    race_transport = _FakeJobRunnerTransport(
-        stage_root=tmp_path / "r3_stages", plugin_source_root=tmp_path / "r3_builds"
-    )
-    sched_race = _DeferredScheduler()
-    race_rec = ecosystem_app.upload_plugin_zip_case(
-        db, admin, zip_bytes=race_zip_v1, scheduler=sched_race, wait_for_build=False,
-        job_runner_client=_MidBuildOverwriteJR(race_transport.make_client()),
-        session_factory=db_factory,
-        plugin_source_root=tmp_path / "r3_builds",
-        stage_root=tmp_path / "r3_stages",
-    )
-    race_art = ecosystem_domain.get_artifact(db, race_rec["id"])
-    assert race_art is not None
-    assert race_art.install_status == "building"
-    with pytest.raises(EcosystemConflictError):
-        sched_race.jobs[0]()
-    assert any(c.get("version") == "1.0.0" for c in race_transport.delete_calls)
-    protected_v2 = ecosystem_domain.get_artifact(db, race_art.id)
-    assert protected_v2 is not None
-    assert protected_v2.version == "2.0.0"
-    assert protected_v2.install_status == "ready"
-    assert protected_v2.image_ref == f"pies-plugin/{race_pid}:2.0.0"
-
-    # 2. Replacement DB failure MUST NOT delete old ready image; post-commit delete fail preserves retry
+    # 1. Replacement DB failure MUST NOT delete old ready image; post-commit delete fail only warns
     ord_pid = "acme.algorithm.r3_order"
     ord_transport = _FakeJobRunnerTransport(
         stage_root=tmp_path / "r3_stages", plugin_source_root=tmp_path / "r3_builds"
@@ -1855,189 +1592,22 @@ def test_codex_r3_queued_build_version_binding_replace_order_and_collaborator_pr
         def delete_plugin_image(self, *args: Any, **kwargs: Any) -> Any:
             raise RuntimeError("docker rm timeout post-commit")
 
-    with pytest.raises(AppError) as post_del_err:
-        ecosystem_app.upload_plugin_zip_case(
-            db,
-            admin,
-            zip_bytes=_build_plugin_zip_bytes(plugin_id=ord_pid, version="2.0.0"),
-            job_runner_client=_FailOldDeleteJR(ord_transport.make_client()),  # type: ignore[arg-type]
-            session_factory=db_factory,
-            plugin_source_root=tmp_path / "r3_builds",
-            stage_root=tmp_path / "r3_stages",
-        )
-    assert post_del_err.value.code == "ECO-IMAGE-CLEANUP-FAILED"
-    post_rec = ecosystem_domain.get_artifact(db, ord_v1["id"])
-    assert post_rec is not None
-    assert post_rec.version == "2.0.0"
-    assert post_rec.install_status == "build_failed"
-    assert post_rec.diagnostics is not None
-    assert post_rec.diagnostics["cleanup_retryable"] is True
-    assert post_rec.diagnostics["stale_image_ref"] == f"pies-plugin/{ord_pid}:1.0.0"
-    assert post_rec.diagnostics["stale_version"] == "1.0.0"
-
-    # 2b. Retrying same-version upload cleans stale_image_ref, clears markers, and rebuilds v2 -> ready
-    ord_retry_transport = _FakeJobRunnerTransport(
-        stage_root=tmp_path / "r3_stages", plugin_source_root=tmp_path / "r3_builds"
-    )
-    recovered_v2 = ecosystem_app.upload_plugin_zip_case(
+    upgraded_v2 = ecosystem_app.upload_plugin_zip_case(
         db,
         admin,
         zip_bytes=_build_plugin_zip_bytes(plugin_id=ord_pid, version="2.0.0"),
-        job_runner_client=ord_retry_transport.make_client(),
+        job_runner_client=_FailOldDeleteJR(ord_transport.make_client()),  # type: ignore[arg-type]
         session_factory=db_factory,
         plugin_source_root=tmp_path / "r3_builds",
         stage_root=tmp_path / "r3_stages",
     )
-    assert recovered_v2["version"] == "2.0.0"
-    assert recovered_v2["install_status"] == "ready"
-    assert any(c.get("version") == "1.0.0" for c in ord_retry_transport.delete_calls)
-    recovered_rec = ecosystem_domain.get_artifact(db, ord_v1["id"])
-    assert recovered_rec is not None
-    assert "stale_image_ref" not in (recovered_rec.diagnostics or {})
+    assert upgraded_v2["version"] == "2.0.0"
+    assert upgraded_v2["install_status"] == "ready"
+    post_rec = ecosystem_domain.get_artifact(db, ord_v1["id"])
+    assert post_rec is not None
+    assert "stale_image_ref" not in (post_rec.diagnostics or {})
 
-    # 2c. Uninstall retries stale_image_ref even when image_ref is None
-    uninst_pid = "acme.algorithm.r4_uninst_stale"
-    uninst_transport = _FakeJobRunnerTransport(
-        stage_root=tmp_path / "r3_stages", plugin_source_root=tmp_path / "r3_builds"
-    )
-    uninst_v1 = ecosystem_app.upload_plugin_zip_case(
-        db,
-        admin,
-        zip_bytes=_build_plugin_zip_bytes(plugin_id=uninst_pid, version="1.0.0"),
-        job_runner_client=uninst_transport.make_client(),
-        session_factory=db_factory,
-        plugin_source_root=tmp_path / "r3_builds",
-        stage_root=tmp_path / "r3_stages",
-    )
-    with pytest.raises(AppError) as uninst_stale_err:
-        ecosystem_app.upload_plugin_zip_case(
-            db,
-            admin,
-            zip_bytes=_build_plugin_zip_bytes(plugin_id=uninst_pid, version="2.0.0"),
-            job_runner_client=_FailOldDeleteJR(uninst_transport.make_client()),  # type: ignore[arg-type]
-            session_factory=db_factory,
-            plugin_source_root=tmp_path / "r3_builds",
-            stage_root=tmp_path / "r3_stages",
-        )
-    assert uninst_stale_err.value.code == "ECO-IMAGE-CLEANUP-FAILED"
-    uninst_res = ecosystem_app.uninstall_artifact_image_case(
-        db, admin, uninst_v1["id"], job_runner_client=uninst_transport.make_client()
-    )
-    assert uninst_res["image_deleted"] is True
-    assert any(c.get("version") == "1.0.0" for c in uninst_transport.delete_calls)
-    uninst_rec = ecosystem_domain.get_artifact(db, uninst_v1["id"])
-    assert uninst_rec is not None
-    assert uninst_rec.install_status == "disabled"
-    assert uninst_rec.diagnostics is None
-
-    # 2d. Approval & v2->v3 overwrite also retry and clear stale_image_ref before clearing diagnostics
-    appr_pid = "acme.algorithm.r4_appr_stale"
-    appr_transport = _FakeJobRunnerTransport(
-        stage_root=tmp_path / "r3_stages", plugin_source_root=tmp_path / "r3_builds"
-    )
-    appr_v1 = ecosystem_app.upload_plugin_zip_case(
-        db,
-        admin,
-        zip_bytes=_build_plugin_zip_bytes(plugin_id=appr_pid, version="1.0.0"),
-        job_runner_client=appr_transport.make_client(),
-        session_factory=db_factory,
-        plugin_source_root=tmp_path / "r3_builds",
-        stage_root=tmp_path / "r3_stages",
-    )
-    ecosystem_app.update_ecosystem_settings_case(
-        db, admin, market_mode="local", local_upload_requires_approval=True
-    )
-    try:
-        with pytest.raises(AppError) as pend_err:
-            ecosystem_app.upload_plugin_zip_case(
-                db,
-                owner,
-                zip_bytes=_build_plugin_zip_bytes(plugin_id=appr_pid, version="2.0.0"),
-                job_runner_client=_FailOldDeleteJR(appr_transport.make_client()),  # type: ignore[arg-type]
-                session_factory=db_factory,
-                plugin_source_root=tmp_path / "r3_builds",
-                stage_root=tmp_path / "r3_stages",
-            )
-        assert pend_err.value.code == "ECO-IMAGE-CLEANUP-FAILED"
-        # First approve while delete still fails -> preserves pending & stale_image_ref
-        with pytest.raises(AppError) as appr_fail_err:
-            ecosystem_app.approve_artifact_case(
-                db,
-                admin,
-                appr_v1["id"],
-                job_runner_client=_FailOldDeleteJR(appr_transport.make_client()),  # type: ignore[arg-type]
-                session_factory=db_factory,
-                plugin_source_root=tmp_path / "r3_builds",
-                stage_root=tmp_path / "r3_stages",
-            )
-        assert appr_fail_err.value.code == "ECO-IMAGE-CLEANUP-FAILED"
-        still_pend = ecosystem_domain.get_artifact(db, appr_v1["id"])
-        assert still_pend is not None
-        assert still_pend.approval_status == "pending"
-        assert (still_pend.diagnostics or {}).get("stale_image_ref") == f"pies-plugin/{appr_pid}:1.0.0"
-
-        # Subsequent v2->v3 overwrite cleans v1 stale_image_ref before installing v3
-        v3_transport = _FakeJobRunnerTransport(
-            stage_root=tmp_path / "r3_stages", plugin_source_root=tmp_path / "r3_builds"
-        )
-        v3_res = ecosystem_app.upload_plugin_zip_case(
-            db,
-            admin,
-            zip_bytes=_build_plugin_zip_bytes(plugin_id=appr_pid, version="3.0.0"),
-            job_runner_client=v3_transport.make_client(),
-            session_factory=db_factory,
-            plugin_source_root=tmp_path / "r3_builds",
-            stage_root=tmp_path / "r3_stages",
-        )
-        assert v3_res["version"] == "3.0.0"
-        assert v3_res["install_status"] == "ready"
-        assert any(c.get("version") == "1.0.0" for c in v3_transport.delete_calls)
-
-        # Also test direct approve recovery on a pending stale record
-        appr_pid2 = "acme.algorithm.r4_appr_direct"
-        appr2_v1 = ecosystem_app.upload_plugin_zip_case(
-            db,
-            admin,
-            zip_bytes=_build_plugin_zip_bytes(plugin_id=appr_pid2, version="1.0.0"),
-            job_runner_client=appr_transport.make_client(),
-            session_factory=db_factory,
-            plugin_source_root=tmp_path / "r3_builds",
-            stage_root=tmp_path / "r3_stages",
-        )
-        with pytest.raises(AppError):
-            ecosystem_app.upload_plugin_zip_case(
-                db,
-                owner,
-                zip_bytes=_build_plugin_zip_bytes(plugin_id=appr_pid2, version="2.0.0"),
-                job_runner_client=_FailOldDeleteJR(appr_transport.make_client()),  # type: ignore[arg-type]
-                session_factory=db_factory,
-                plugin_source_root=tmp_path / "r3_builds",
-                stage_root=tmp_path / "r3_stages",
-            )
-        appr_ok_transport = _FakeJobRunnerTransport(
-            stage_root=tmp_path / "r3_stages", plugin_source_root=tmp_path / "r3_builds"
-        )
-        appr2_ok = ecosystem_app.approve_artifact_case(
-            db,
-            admin,
-            appr2_v1["id"],
-            job_runner_client=appr_ok_transport.make_client(),
-            session_factory=db_factory,
-            plugin_source_root=tmp_path / "r3_builds",
-            stage_root=tmp_path / "r3_stages",
-        )
-        assert appr2_ok["version"] == "2.0.0"
-        assert appr2_ok["install_status"] == "ready"
-        assert any(c.get("version") == "1.0.0" for c in appr_ok_transport.delete_calls)
-        appr2_rec = ecosystem_domain.get_artifact(db, appr2_v1["id"])
-        assert appr2_rec is not None
-        assert "stale_image_ref" not in (appr2_rec.diagnostics or {})
-    finally:
-        ecosystem_app.update_ecosystem_settings_case(
-            db, admin, market_mode="local", local_upload_requires_approval=False
-        )
-
-    # 3. Acting user precheck resolves acting user's enabled devices (not project.owner_id)
+    # 2. Acting user precheck resolves acting user's enabled devices (not project.owner_id)
     ns = generate_namespace()
     collab_dev_id = f"user.{ns}.device.collab_hp"
     imp_dev = ecosystem_app.import_device_model_case(

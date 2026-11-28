@@ -202,7 +202,7 @@ def test_template_lifecycle_reads_writes_via_model_repository(db_session: Sessio
     assert created["id"] == str(stored.id)
 
     published = publish_template(
-        db_session, user, template_id, expected_revision=1, idempotency_key="w1-k1"
+        db_session, user, template_id, expected_revision=1
     )
     assert published["duplicate"] is False
     rev = model_domain.get_current_published_revision(db_session, stored.id)
@@ -210,11 +210,6 @@ def test_template_lifecycle_reads_writes_via_model_repository(db_session: Sessio
     assert rev.yaml_object_id is not None
     assert published["revision"]["id"] == str(rev.id)
     assert get_published_template(db_session, user, template_id)["revision"]["id"] == str(rev.id)
-
-    replay = publish_template(
-        db_session, user, template_id, expected_revision=1, idempotency_key="w1-k1"
-    )
-    assert replay["duplicate"] is True
 
     actions = {
         entry.action: entry.after
