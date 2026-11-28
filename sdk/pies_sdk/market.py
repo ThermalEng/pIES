@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import re
 import secrets
@@ -180,7 +179,7 @@ def verify_external_sha256(
         raise TypeError(f"data must be bytes or Path, got {type(data).__name__}")
 
     actual = hasher.hexdigest()
-    if not hmac.compare_digest(actual, expected):
+    if actual != expected:
         raise PluginValidationError(
             f"External SHA-256 mismatch: expected {expected}, got {actual}"
         )

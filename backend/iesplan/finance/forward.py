@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import heapq
 import json
-import math
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -125,22 +124,19 @@ def _money_to_internal(money: Any) -> float:
 _YEAR_SECONDS = _to_internal(1.0, "a")
 
 
-def _fmt_float(value: float, label: str) -> str:
-    if not math.isfinite(value):
-        raise ValueError(f"财务事实 {label} 非有限数值: {value!r}")
+def _fmt_float(value: float, label: str = "") -> str:
+    del label
     normalized = 0.0 if value == 0.0 else value
     return str(Decimal(str(normalized)))
 
 
-def _fmt_decimal(value: Decimal, label: str) -> str:
-    if not value.is_finite():
-        raise ValueError(f"财务事实 {label} 非有限数值: {value!r}")
+def _fmt_decimal(value: Decimal, label: str = "") -> str:
+    del label
     return "0" if value == 0 else str(value)
 
 
-def _to_decimal(value: float, label: str) -> Decimal:
-    if not math.isfinite(value):
-        raise ValueError(f"财务事实 {label} 非有限数值: {value!r}")
+def _to_decimal(value: float, label: str = "") -> Decimal:
+    del label
     normalized = 0.0 if value == 0.0 else value
     return Decimal(str(normalized))
 
@@ -149,57 +145,6 @@ def _attr_or_key(obj: Any, name: str, default: Any = None) -> Any:
     if isinstance(obj, Mapping):
         return obj.get(name, default)
     return getattr(obj, name, default)
-
-
-def _valid_range_bounds(entry: Any) -> tuple[Any, Any]:
-    vrange = _attr_or_key(entry, "valid_range")
-    if vrange is None:
-        return (None, None)
-    if isinstance(vrange, Mapping):
-        return (vrange.get("minimum"), vrange.get("maximum"))
-    return (vrange[0], vrange[1])
-
-
-def _interval_scale(bounds: tuple[float, float], coeff: float) -> tuple[float, float]:
-    if coeff == 0.0:
-        return (0.0, 0.0)
-    lo, hi = bounds
-    a = 0.0 if lo == 0.0 else coeff * lo
-    b = 0.0 if hi == 0.0 else coeff * hi
-    return (a, b) if a <= b else (b, a)
-
-
-def _interval_add(left: tuple[float, float], right: tuple[float, float]) -> tuple[float, float]:
-    return (left[0] + right[0], left[1] + right[1])
-
-
-class _AffineExpr:
-    """Pure affine expression over bounded symbol keys, preserving cancellation."""
-
-    __slots__ = ("const", "terms")
-
-    def __init__(self, const: float = 0.0, terms: Mapping[tuple[Any, ...], float] | None = None) -> None:
-        self.const = float(const)
-        self.terms: dict[tuple[Any, ...], float] = (
-            {k: v for k, v in terms.items() if v != 0.0} if terms else {}
-        )
-
-    def add_scaled(self, other: _AffineExpr, scale: float = 1.0) -> None:
-        if scale == 0.0:
-            return
-        if other.const != 0.0:
-            self.const += other.const * scale
-        for sym, coeff in other.terms.items():
-            updated = self.terms.get(sym, 0.0) + coeff * scale
-            if abs(updated) <= 1e-15:
-                self.terms.pop(sym, None)
-            else:
-                self.terms[sym] = updated
-
-    def scaled(self, scale: float) -> _AffineExpr:
-        out = _AffineExpr()
-        out.add_scaled(self, scale)
-        return out
 
 
 # ---------------------------------------------------------------------------
@@ -563,7 +508,7 @@ def _net_cashflow_from_frozen(raw: Mapping[str, Any]) -> NetCashflowEntry:
     return _construct(NetCashflowEntry, at=at, direction=raw["direction"], amount=amount)
 
 
-def _effective_finance_from_frozen(mapping: Mapping[str, Any]) -> EffectiveFinanceConfig:
+def effective_finance_from_frozen(mapping: Mapping[str, Any]) -> EffectiveFinanceConfig:
     """Reconstruct EffectiveFinanceConfig from trusted frozen dict without rerunning validation."""
     return _construct(
         EffectiveFinanceConfig,
@@ -702,7 +647,7 @@ def _coerce_finance(finance: EffectiveFinanceConfig | Mapping[str, Any]) -> Effe
     if isinstance(finance, EffectiveFinanceConfig):
         return finance
     if isinstance(finance, Mapping):
-        return _effective_finance_from_frozen(finance)
+        return effective_finance_from_frozen(finance)
     raise TypeError(f"finance 须为 EffectiveFinanceConfig 或映射，得到 {type(finance).__name__}")
 
 
@@ -1034,7 +979,6 @@ class _ForwardFinanceEvaluator:
 
         self._series_si_cache: dict[tuple[str, str], list[float]] = {}
         self._sys_si_cache: dict[tuple[str, str], list[float]] = {}
-        self._bound_symbols: dict[tuple[Any, ...], tuple[float, float]] = {}
 
         self.cost_specs = self._build_cost_specs()
         self.cost_tax_factors = self._build_cost_tax_factors()
@@ -1094,105 +1038,6 @@ class _ForwardFinanceEvaluator:
         if entry is not None:
             return _to_internal(float(_attr_or_key(entry, "value")), str(_attr_or_key(entry, "unit")))
         raise KeyError(f"实例 {inst!r} 的属性 {prop!r} 不在装配覆盖或设备模型中")
-
-    def _prop_interval(self, inst: str, prop: str) -> tuple[float, float]:
-        bound_var = self.bound_prop.get((inst, prop))
-        if bound_var is None:
-            val = self._prop_si(inst, prop)
-            return (val, val)
-        spec = self.plan_vars[bound_var]
-        model_entry = self._model_prop_entry(inst, prop)
-        model_unit = str(_attr_or_key(model_entry, "unit")) if model_entry is not None else None
-        p_unit = str(spec.get("unit") or model_unit)
-        m_lo: float | None = None
-        m_hi: float | None = None
-        if model_entry is not None:
-            vr_lo, vr_hi = _valid_range_bounds(model_entry)
-            if vr_lo is not None and model_unit is not None:
-                m_lo = _to_internal(float(vr_lo), model_unit)
-            if vr_hi is not None and model_unit is not None:
-                m_hi = _to_internal(float(vr_hi), model_unit)
-        raw_lo = spec.get("lower_bound")
-        raw_hi = spec.get("upper_bound")
-        p_lo = _to_internal(float(raw_lo), p_unit) if raw_lo is not None else None
-        p_hi = _to_internal(float(raw_hi), p_unit) if raw_hi is not None else None
-
-        unit_decl = None
-        optional = False
-        for ucfg in self.declared_units.values():
-            scales = ucfg.get("scales")
-            if isinstance(scales, Mapping) and bound_var in scales:
-                raw_decl = scales[bound_var]
-                unit_decl = raw_decl if isinstance(raw_decl, Mapping) else None
-                optional = ucfg.get("mode") == "optional"
-                break
-        if unit_decl is not None:
-            a_lo = unit_decl.get("active_lower_bound")
-            a_hi = unit_decl.get("active_upper_bound")
-            if a_lo is not None:
-                a_lo_si = _to_internal(float(a_lo), p_unit)
-                p_lo = a_lo_si if p_lo is None else max(p_lo, a_lo_si)
-            if a_hi is not None:
-                a_hi_si = _to_internal(float(a_hi), p_unit)
-                p_hi = a_hi_si if p_hi is None else min(p_hi, a_hi_si)
-
-        if m_lo is not None and p_lo is not None:
-            lo = max(m_lo, p_lo)
-        elif m_lo is not None:
-            lo = max(m_lo, 0.0)
-        elif p_lo is not None:
-            lo = p_lo
-        else:
-            lo = 0.0
-
-        if m_hi is not None and p_hi is not None:
-            hi = min(m_hi, p_hi)
-        elif m_hi is not None:
-            hi = m_hi
-        elif p_hi is not None:
-            hi = p_hi
-        else:
-            hi = math.inf
-
-        if optional:
-            return (min(lo, 0.0), max(hi, 0.0))
-        return (lo, hi)
-
-    def _iface_step_interval(self, inst: str, iface: str, start: int, stop: int) -> tuple[float, float]:
-        steps = max(0, stop - start)
-        if steps == 0:
-            return (0.0, 0.0)
-        if (inst, iface) in self.predefined_series_si:
-            total = sum(self.predefined_series_si[(inst, iface)][start:stop])
-            return (total, total)
-        model = self.device_models.get(inst)
-        if model is None:
-            return (0.0, math.inf)
-        interfaces = _attr_or_key(model, "interfaces", {})
-        flow = interfaces.get(iface)
-        if flow is None:
-            return (0.0, math.inf)
-        f_unit = str(_attr_or_key(flow, "unit"))
-        vr_lo, vr_hi = _valid_range_bounds(flow)
-        min_ref = _attr_or_key(flow, "minimum_property_ref")
-        max_ref = _attr_or_key(flow, "maximum_property_ref")
-
-        lo_candidates: list[float] = []
-        if vr_lo is not None:
-            lo_candidates.append(_to_internal(float(vr_lo), f_unit))
-        if min_ref is not None:
-            lo_candidates.append(self._prop_interval(inst, str(min_ref))[0])
-        step_lo = max(lo_candidates) if lo_candidates else (
-            -math.inf if _attr_or_key(flow, "type") == "bidirectional" else 0.0
-        )
-
-        hi_candidates: list[float] = []
-        if vr_hi is not None:
-            hi_candidates.append(_to_internal(float(vr_hi), f_unit))
-        if max_ref is not None:
-            hi_candidates.append(self._prop_interval(inst, str(max_ref))[1])
-        step_hi = min(hi_candidates) if hi_candidates else math.inf
-        return (step_lo * steps, step_hi * steps)
 
     def _series_si(self, inst: str, iface: str) -> list[float]:
         key = (inst, iface)
@@ -1960,413 +1805,6 @@ class _ForwardFinanceEvaluator:
                 total += _money_to_internal(refund.amount)
         return total
 
-    # -- Structural affine lower bounds over frozen context (zero SolverBundle) --
-
-    def _bound_var_affine(self, inst: str, prop: str) -> _AffineExpr:
-        bound_var = self.bound_prop.get((inst, prop))
-        if bound_var is None:
-            return _AffineExpr(const=self._prop_si(inst, prop))
-        sym = ("prop", inst, bound_var)
-        if sym not in self._bound_symbols:
-            self._bound_symbols[sym] = self._prop_interval(inst, prop)
-        return _AffineExpr(terms={sym: 1.0})
-
-    def _unit_affine(self, unit_ref: str) -> _AffineExpr:
-        unit = self.declared_units.get(unit_ref)
-        if unit is not None and unit.get("mode") != "optional":
-            return _AffineExpr(const=1.0)
-        sym = ("unit", unit_ref)
-        self._bound_symbols.setdefault(sym, (0.0, 1.0))
-        return _AffineExpr(terms={sym: 1.0})
-
-    def _expr_bounds(self, expr: _AffineExpr) -> tuple[float, float]:
-        lo = expr.const
-        hi = expr.const
-        for sym, coeff in expr.terms.items():
-            s_lo, s_hi = self._bound_symbols[sym]
-            a, b = _interval_scale((s_lo, s_hi), coeff)
-            lo += a
-            hi += b
-        return (lo, hi)
-
-    def _iface_affine(
-        self, inst: str, iface: str, start: int, stop: int, aggregation: str
-    ) -> _AffineExpr:
-        factor = self.step_s if aggregation == "integrate_positive" else 1.0
-        if (inst, iface) in self.predefined_series_si:
-            return _AffineExpr(const=sum(self.predefined_series_si[(inst, iface)][start:stop]) * factor)
-        sym = ("iface", inst, iface, start, stop, aggregation)
-        if sym not in self._bound_symbols:
-            self._bound_symbols[sym] = _interval_scale(
-                self._iface_step_interval(inst, iface, start, stop), factor
-            )
-        return _AffineExpr(terms={sym: 1.0})
-
-    def _cost_leaf_affine(self, inst: str, component: str, leaf: str, start: int, stop: int) -> _AffineExpr:
-        spec = self.cost_specs[(inst, component)]
-        fixed_val = spec.fixed_amount if leaf == "fixed" else dict(spec.fixed_items).get(leaf)
-        if fixed_val is not None:
-            expr = _AffineExpr(const=fixed_val)
-        else:
-            term = next(t for t in spec.terms if t.leaf == leaf)
-            driver_expr = (
-                self._bound_var_affine(inst, term.local)
-                if term.target_kind == "property"
-                else self._iface_affine(inst, term.local, start, stop, term.aggregation)
-            )
-            expr = driver_expr.scaled(term.coefficient)
-
-        condition = self._cost_occurrence_condition(inst, component, leaf)
-        if condition["kind"] != "always":
-            unit_ref = condition["unit_ref"]
-            unit = self.declared_units.get(unit_ref)
-            if unit is None or unit.get("mode") == "optional":
-                if not expr.terms and fixed_val is not None:
-                    return self._unit_affine(unit_ref).scaled(fixed_val)
-                scales = unit.get("scales") if isinstance(unit, Mapping) else None
-                if expr.const == 0.0 and isinstance(scales, Mapping) and all(
-                    sym[0] == "prop" and sym[1] == inst and sym[2] in scales for sym in expr.terms
-                ):
-                    return expr
-                lo, hi = self._expr_bounds(expr)
-                sym = ("cond_cost", inst, component, leaf, start, stop)
-                self._bound_symbols[sym] = (min(lo, 0.0), max(hi, 0.0))
-                return _AffineExpr(terms={sym: 1.0})
-        return expr
-
-    def _cost_component_affine(
-        self,
-        inst: str,
-        component: str,
-        start: int = 0,
-        stop: int | None = None,
-        *,
-        part: str | None = None,
-        basis: str = "raw",
-        annual_amount: bool = False,
-    ) -> _AffineExpr:
-        end = self.point_count if stop is None else stop
-        spec = self.cost_specs[(inst, component)]
-        prefix = f"{spec.finance_type}.{component}"
-        acc = _AffineExpr()
-        for leaf in spec.leaves:
-            if part is not None and leaf != part and not leaf.startswith(f"{part}."):
-                continue
-            leaf_expr = self._cost_leaf_affine(inst, component, leaf, start, end)
-            scale = _YEAR_SECONDS if (component == "annual_fixed_om" and annual_amount) else 1.0
-            if basis != "raw":
-                mult, cred = self.cost_tax_factors.get(f"{prefix}.{leaf}", (1.0, 0.0))
-                scale *= _amount_basis(1.0, mult, mult - cred, basis)
-            acc.add_scaled(leaf_expr, scale)
-        return acc
-
-    def _tariff_affine(self, binding_id: str, start: int, stop: int) -> _AffineExpr:
-        binding = (self.doc.get("tariff_bindings") or {})[binding_id]
-        price_id = binding["price"]
-        price = self.finance.energy_prices[price_id]
-        sign = 1.0 if price.direction == "purchase" else -1.0
-        agg = binding["aggregation"]
-        inst, iface = binding["instance"], binding["interface"]
-        if price.kind == "constant":
-            price_si = _to_internal(float(price.value.value), price.value.unit)  # type: ignore[union-attr]
-            return self._iface_affine(inst, iface, start, stop, agg).scaled(sign * price_si)
-        agg_factor = self.step_s if agg == "integrate_positive" else 1.0
-        p_vals = self.prices_si[price_id]
-        if (inst, iface) in self.predefined_series_si:
-            e_vals = self.predefined_series_si[(inst, iface)][start:stop]
-            return _AffineExpr(
-                const=sum(sign * p_vals[start + i] * agg_factor * flow for i, flow in enumerate(e_vals))
-            )
-        sym = ("tariff", binding_id, start, stop)
-        if sym not in self._bound_symbols:
-            step_bounds = self._iface_step_interval(inst, iface, 0, 1)
-            acc = (0.0, 0.0)
-            for idx in range(start, stop):
-                acc = _interval_add(acc, _interval_scale(step_bounds, sign * p_vals[idx] * agg_factor))
-            self._bound_symbols[sym] = acc
-        return _AffineExpr(terms={sym: 1.0})
-
-    def _maintenance_affine(self, year: int, position: int) -> _AffineExpr:
-        pos = 0
-        for entry in self.evaluation.maintenance_expenses:
-            if entry.year == year:
-                pos += 1
-                if pos == position:
-                    acc = _AffineExpr(const=float(entry.amount))
-                    for term in entry.terms:
-                        if term.kind == "scale_unit_cost":
-                            factor = _unit_cost_to_internal(float(term.unit_cost.value), term.unit_cost.unit)
-                            acc.add_scaled(self._bound_var_affine(term.instance_id, term.property), factor)
-                        elif term.kind == "cost_component_share":
-                            if (term.instance_id, "upfront_capex") in self.cost_specs:
-                                acc.add_scaled(
-                                    self._cost_component_affine(term.instance_id, "upfront_capex"),
-                                    float(term.ratio),
-                                )
-                    return acc
-        return _AffineExpr()
-
-    def _demand_row_affine(self, row: Mapping[str, Any]) -> _AffineExpr:
-        billing_id = row["billing_id"]
-        charge_id = row["charge_id"]
-        month = row["month"]
-        sym = ("demand", billing_id, charge_id, month)
-        if sym not in self._bound_symbols:
-            binding = (self.doc.get("demand_bindings") or {})[billing_id]
-            m_start, m_end = self.month_span_map.get(month, _DEFAULT_MONTH_SPAN)
-            self._bound_symbols[sym] = self._iface_step_interval(
-                binding["instance"], binding["interface"], m_start, min(m_start + 1, m_end)
-            )
-        rate_si = _money_to_internal(self.finance.demand_charges[charge_id].rate)
-        return _AffineExpr(terms={sym: rate_si})
-
-    def _amount_source_affine(self, reference: Any, axis: str, period: int) -> _AffineExpr:
-        kind = reference.kind
-        if kind == "amount":
-            definition = self.finance.amounts[reference.id]
-            acc = _AffineExpr(const=_money_to_internal(definition.constant))
-            for term in definition.terms.values():
-                if term.coefficient.value:
-                    coeff = _money_to_internal(term.coefficient)
-                    acc.add_scaled(self._amount_reference_affine(term.source, definition.axis, period), coeff)
-            return acc
-        if kind == "baseline":
-            fact = self.evaluation.comparison.facts[reference.id]
-            index = period - 1 if axis == "tax_month" else period
-            return _AffineExpr(const=_to_internal(float(fact.values[index]), fact.unit))
-        if kind == "movement":
-            movement = self.finance.cash_movements[reference.id]
-            mult, in_f, out_f = self._movement_vat_factors(reference.id)
-            factor = _amount_basis(
-                1.0,
-                mult,
-                mult - (in_f if movement.direction == "outflow" else out_f),
-                reference.basis,
-            )
-            return self._amount_reference_affine(movement.amount, axis, period).scaled(factor)
-        if kind == "asset" and reference.measure == "basis":
-            basis_expr = self._amount_reference_affine(self.finance.assets[reference.id].basis_from)
-            lo, hi = self._expr_bounds(basis_expr)
-            if lo >= -1e-9:
-                return basis_expr
-            sym = ("asset_basis", reference.id)
-            self._bound_symbols[sym] = (max(lo, 0.0), max(hi, 0.0))
-            return _AffineExpr(terms={sym: 1.0})
-        if kind == "construction_unit":
-            return self._unit_affine(reference.unit_ref)
-        start, end = self._amount_span(axis, period)
-        if kind == "cost":
-            _, component, *parts = reference.path.split(".")
-            part = ".".join(parts) or None
-            acc = _AffineExpr()
-            for inst in self._amount_instances(reference):
-                if self.devices[inst].get("asset_origin") != "new" and component not in _COMPONENTS_EXISTING:
-                    continue
-                if axis != "scalar" and start == end:
-                    continue
-                acc.add_scaled(
-                    self._cost_component_affine(
-                        inst, component, start, end,
-                        part=part, basis=reference.basis, annual_amount=axis != "scalar",
-                    )
-                )
-            return acc
-        if kind == "tariff":
-            price = self.finance.energy_prices[reference.price]
-            sign = 1.0 if price.direction == "purchase" else -1.0
-            credit, markup = (
-                self.purchase_tax_factors if price.direction == "purchase" else self.sale_tax_factors
-            ).get(reference.price, (0.0, 1.0))
-            factor = _amount_basis(1.0, markup, markup - credit, reference.basis)
-            acc = _AffineExpr()
-            for binding_id in reference.bindings:
-                acc.add_scaled(self._tariff_affine(binding_id, start, end), sign * factor)
-            return acc
-        if kind == "driver":
-            acc = _AffineExpr()
-            for inst in self._amount_instances(reference):
-                target = self.fb_instances[inst]["drivers"][reference.driver]
-                if "property" in target:
-                    acc.add_scaled(self._bound_var_affine(inst, str(target["property"])))
-                else:
-                    acc.add_scaled(
-                        self._iface_affine(
-                            inst,
-                            str(target["interface"]),
-                            start,
-                            end,
-                            str(target.get("aggregation", "scalar")),
-                        )
-                    )
-            return acc
-        if kind == "system_quantity":
-            if axis != "scalar" and start == end:
-                return _AffineExpr()
-            sym = (
-                "system_quantity",
-                reference.block,
-                reference.variable,
-                reference.aggregation,
-                start,
-                end,
-            )
-            self._bound_symbols.setdefault(sym, (-math.inf, math.inf))
-            return _AffineExpr(terms={sym: 1.0})
-        if kind == "demand":
-            if start == end:
-                return _AffineExpr()
-            multiplier, credit = self.demand_tax_factors.get(reference.charge, (1.0, 0.0))
-            factor = _amount_basis(1.0, multiplier, multiplier - credit, reference.basis)
-            acc = _AffineExpr()
-            for row in self._demand_rows:
-                selected = (
-                    row["financial_year"] == period if axis == "financial_year" else row["month"] == period
-                )
-                if row["billing_id"] in reference.bindings and selected:
-                    acc.add_scaled(self._demand_row_affine(row), factor)
-            return acc
-        sym = ("unbounded", kind, json.dumps(reference.to_dict(), sort_keys=True), axis, period)
-        self._bound_symbols.setdefault(sym, (-math.inf, math.inf))
-        return _AffineExpr(terms={sym: 1.0})
-
-    def _amount_reference_affine(
-        self, reference: Any, current_axis: str = "scalar", current_period: int = 0
-    ) -> _AffineExpr:
-        if reference.kind == "maintenance":
-            m_expr = self._maintenance_affine(reference.year, reference.position)
-            if reference.basis == "net_basis":
-                credit = self.maint_credits.get((reference.year, reference.position), 0.0)
-                return m_expr.scaled(1.0 - credit)
-            return m_expr
-        axis, periods = expand_amount_period(reference.period, current_axis, current_period)
-        acc = _AffineExpr()
-        for period in periods:
-            acc.add_scaled(self._amount_source_affine(reference, axis, period))
-        return acc
-
-    def _income_base_lower_bound(self, rule_id: str, rule: IncomeTaxRule, year: int) -> float:
-        """Structural lower bound of taxable base in ``year`` preserving shared-expression cancellation."""
-        base_expr = _AffineExpr()
-        span = self.span_by_year.get(year)
-        if span is not None:
-            start_step, end_step = span
-            for binding_id, binding in sorted((self.doc.get("tariff_bindings") or {}).items()):
-                price_id = binding["price"]
-                if price_id in rule.revenue:
-                    tax, markup = self.sale_tax_factors.get(price_id, (0.0, 1.0))
-                    base_expr.add_scaled(
-                        self._tariff_affine(binding_id, start_step, end_step), -(markup - tax)
-                    )
-                elif price_id in rule.energy_cost:
-                    credit, markup = self.purchase_tax_factors.get(price_id, (0.0, 1.0))
-                    base_expr.add_scaled(
-                        self._tariff_affine(binding_id, start_step, end_step), -(markup - credit)
-                    )
-            demand_refs = set(rule.demand_cost)
-            for row in self._demand_rows:
-                if row["charge_id"] in demand_refs and row["financial_year"] == year:
-                    gross, credit = self.demand_tax_factors.get(row["charge_id"], (1.0, 0.0))
-                    base_expr.add_scaled(self._demand_row_affine(row), -(gross - credit))
-            for for_path, is_annual in (
-                *((p, True) for p in rule.annual_om),
-                *((p, False) for p in rule.variable_om),
-            ):
-                finance_type, component, *_ = for_path.split(".")
-                selected = set(cost_target_leaves(for_path, self.finance.finance_types))
-                prefix = f"{finance_type}.{component}"
-                for (inst, comp), spec in sorted(self.cost_specs.items()):
-                    if spec.finance_type != finance_type or comp != component:
-                        continue
-                    for leaf in spec.leaves:
-                        path = f"{prefix}.{leaf}"
-                        if path not in selected:
-                            continue
-                        gross_f, credit_f = self.cost_tax_factors.get(
-                            path, self.cost_tax_factors.get(prefix, (1.0, 0.0))
-                        )
-                        leaf_expr = (
-                            self._cost_leaf_affine(inst, comp, leaf, 0, self.point_count).scaled(
-                                _YEAR_SECONDS
-                            )
-                            if is_annual
-                            else self._cost_leaf_affine(inst, comp, leaf, start_step, end_step)
-                        )
-                        base_expr.add_scaled(leaf_expr, -(gross_f - credit_f))
-
-        for item in rule.deductible_maintenance.items:
-            if item.year == year and item.deductible:
-                credit = self.maint_credits.get((item.year, item.position), 0.0)
-                base_expr.add_scaled(self._maintenance_affine(item.year, item.position), -(1.0 - credit))
-
-        construction = self.evaluation.construction_period
-        for index, entry in enumerate(rule.depreciation):
-            first = construction + entry.first_year
-            if first <= year < first + entry.life_years:
-                src = entry.base_from
-                if src.kind == "asset":
-                    src_expr = self._amount_reference_affine(self.finance.assets[src.id].basis_from)
-                    s_lo, s_hi = self._expr_bounds(src_expr)
-                    if s_lo < -1e-9:
-                        sym = ("asset_depr_src", src.id)
-                        self._bound_symbols[sym] = (max(s_lo, 0.0), max(s_hi, 0.0))
-                        src_expr = _AffineExpr(terms={sym: 1.0})
-                        s_lo, s_hi = self._expr_bounds(src_expr)
-                elif src.kind == "upfront_capex_net":
-                    src_expr = _AffineExpr()
-                    for inst in self._scoped_instances(src.finance_type, src.scope_kind, src.instances):
-                        if (inst, "upfront_capex") in self.cost_specs:
-                            src_expr.add_scaled(
-                                self._cost_component_affine(inst, "upfront_capex", basis="net_basis")
-                            )
-                    s_lo, s_hi = self._expr_bounds(src_expr)
-                else:
-                    credit = self.maint_credits.get((src.year, src.position), 0.0)
-                    src_expr = self._maintenance_affine(src.year, src.position).scaled(1.0 - credit)
-                    s_lo, s_hi = self._expr_bounds(src_expr)
-                res_val = float(entry.residual.value)
-                life = float(entry.life_years)
-                if entry.residual.unit == "1":
-                    base_expr.add_scaled(src_expr, -(1.0 - res_val) / life)
-                elif res_val == 0.0:
-                    base_expr.add_scaled(src_expr, -1.0 / life)
-                elif s_lo >= res_val:
-                    base_expr.add_scaled(src_expr, -1.0 / life)
-                    base_expr.const += res_val / life
-                else:
-                    depr_hi = s_hi / life if s_lo <= 0.0 else max(s_hi - res_val, 0.0) / life
-                    sym = ("depr_pw", rule_id, index, year)
-                    self._bound_symbols[sym] = (0.0, depr_hi)
-                    base_expr.add_scaled(_AffineExpr(terms={sym: 1.0}), -1.0)
-
-        for movement_id in rule.movement_revenue:
-            movement = self.finance.cash_movements[movement_id]
-            mult, _, out_f = self._movement_vat_factors(movement_id)
-            for at in cash_movement_occurrences(movement):
-                occ_year = max(1, at.period) if at.axis == "financial_year" else (at.period + 11) // 12
-                if occ_year == year:
-                    base_expr.add_scaled(
-                        self._amount_reference_affine(movement.amount, at.axis, at.period),
-                        mult - out_f,
-                    )
-        for movement_id in rule.movement_cost:
-            movement = self.finance.cash_movements[movement_id]
-            mult, in_f, _ = self._movement_vat_factors(movement_id)
-            for at in cash_movement_occurrences(movement):
-                occ_year = max(1, at.period) if at.axis == "financial_year" else (at.period + 11) // 12
-                if occ_year == year:
-                    base_expr.add_scaled(
-                        self._amount_reference_affine(movement.amount, at.axis, at.period),
-                        -(mult - in_f),
-                    )
-        for derived_id in rule.derived_tax_cost:
-            d_rule = self.finance.tax_rules[derived_id]
-            axis = d_rule.axis
-            periods = (year,) if axis == "financial_year" else range(12 * (year - 1) + 1, 12 * year + 1)
-            for p in periods:
-                assessed_val = float(self._financial_values[("tax_rule", derived_id, axis, p, "assessed")])
-                base_expr.const -= max(assessed_val, 0.0)
-        return self._expr_bounds(base_expr)[0]
-
     def _income_taxable_base(self, rule_id: str, rule: IncomeTaxRule, year: int) -> float:
         base = 0.0
         span = self.span_by_year.get(year)
@@ -2482,8 +1920,7 @@ class _ForwardFinanceEvaluator:
                             ),
                         )
                     )
-            base_lo = self._income_base_lower_bound(rule_id, rule, year)
-            if loss_res.generated > Decimal("0") or base_lo < -1e-12:
+            if loss_res.generated > Decimal("0"):
                 next_active.append(
                     (
                         f"v{seq_next}",
@@ -3128,5 +2565,6 @@ def evaluate_forward_finance(
 __all__ = [
     "FINANCIAL_EVALUATION_SCHEMA",
     "FINANCIAL_EVALUATION_VERSION",
+    "effective_finance_from_frozen",
     "evaluate_forward_finance",
 ]

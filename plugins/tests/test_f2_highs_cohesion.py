@@ -84,7 +84,6 @@ def _write_bundle(
     *,
     mps_text: str,
     acceleration: dict[str, Any] | None = None,
-    epigraphs: dict[str, Any] | None = None,
 ) -> Path:
     bundle_dir = work_in / "bundle"
     input_dir = bundle_dir / "input"
@@ -95,9 +94,6 @@ def _write_bundle(
     if acceleration is not None:
         write_json_file(input_dir / "acceleration.json", acceleration)
         inputs.append({"path": "input/acceleration.json", "media_type": "application/json"})
-    if epigraphs is not None:
-        write_json_file(input_dir / "epigraphs.json", epigraphs)
-        inputs.append({"path": "input/epigraphs.json", "media_type": "application/json"})
 
     manifest = "\n".join(
         [
@@ -190,20 +186,10 @@ def _build_unbounded_mps() -> str:
         return tmp.read()
 
 
-def test_executable_tight_epigraph_and_default_v1_compat(tmp_path: Path) -> None:
+def test_executable_default_v1_compat(tmp_path: Path) -> None:
     mps_text = _build_epigraph_mps(peak_lb=0.0, peak_cost=0.5)
     mps_path = tmp_path / "tight.mps"
     mps_path.write_text(mps_text, encoding="utf-8")
-    epi_path = tmp_path / "epigraphs.json"
-    write_json_file(
-        epi_path,
-        {
-            "schema": "ies.solver-epigraph",
-            "schema_version": "1.0.0",
-            "num_columns": 3,
-            "epigraphs": [{"peak_col": 0, "flow_cols": [1, 2]}],
-        },
-    )
 
     sol_default = tmp_path / "default.sol"
     res_default = subprocess.run(
@@ -227,19 +213,17 @@ def test_executable_tight_epigraph_and_default_v1_compat(tmp_path: Path) -> None
     assert "epigraph_verified" not in facts_default
     assert "model_num_columns" not in facts_default
 
-    sol_epi = tmp_path / "epi.sol"
-    res_epi = subprocess.run(
+    sol_cols = tmp_path / "cols.sol"
+    res_cols = subprocess.run(
         [
             HIGHS_EXECUTABLE_PATH,
             "tight.mps",
             "--solution_file",
-            "epi.sol",
+            "cols.sol",
             "--time_limit",
             "30",
             "--random_seed",
             "0",
-            "--epigraph_file",
-            "epigraphs.json",
             "--report_model_columns",
             "true",
         ],
@@ -248,35 +232,17 @@ def test_executable_tight_epigraph_and_default_v1_compat(tmp_path: Path) -> None
         text=True,
         check=False,
     )
-    assert res_epi.returncode == 0, res_epi.stderr
-    facts_epi, primal_epi = _parse_v1(sol_epi)
-    assert facts_epi["model_status"] == "HighsModelStatus.kOptimal"
-    assert facts_epi["epigraph_verified"] == "true"
-    assert facts_epi.get("original_model_verified", "true") == "true"
-    assert facts_epi["model_num_columns"] == "3"
-    assert primal_epi[0] == pytest.approx(3.0, abs=1e-7)
-    assert primal_epi[1] == pytest.approx(2.0, abs=1e-7)
-    assert primal_epi[2] == pytest.approx(3.0, abs=1e-7)
+    assert res_cols.returncode == 0, res_cols.stderr
+    facts_cols, primal_cols = _parse_v1(sol_cols)
+    assert facts_cols["model_status"] == "HighsModelStatus.kOptimal"
+    assert facts_cols["model_num_columns"] == "3"
+    assert primal_cols[0] == pytest.approx(3.0, abs=1e-7)
+    assert primal_cols[1] == pytest.approx(2.0, abs=1e-7)
+    assert primal_cols[2] == pytest.approx(3.0, abs=1e-7)
 
 
-def test_solver_module_rejects_inflated_epigraph_and_lp_violation(tmp_path: Path) -> None:
-    solver_mod = _load_solver_module()
-    assert solver_mod.verify_epigraphs([3.0, 2.0, 3.0], [(0, [1, 2])]) is True
-    assert solver_mod.verify_epigraphs([3.5, 2.0, 3.0], [(0, [1, 2])]) is False
-    # Empty flow_cols group imposes no envelope constraint
-    assert solver_mod.verify_epigraphs([0.1, 2.0, 3.0], [(0, [])]) is True
-
-    h = highspy.Highs()
-    h.setOptionValue("output_flag", False)
-    h.addVar(0.0, 10.0)
-    h.addVar(0.0, 10.0)
-    h.addRow(0.0, 5.0, 2, [0, 1], [1.0, 1.0])
-    lp = h.getLp()
-    assert solver_mod.verify_primal_against_lp(lp, [2.0, 3.0]) is True
-    # Exceeds row upper bound 5.0 by 1e-4 (> feasibility tolerance 1e-7)
-    assert solver_mod.verify_primal_against_lp(lp, [2.0, 3.0001]) is False
-
-    # Verify kTimeLimit + unverified -> not_solved; kOptimal + unverified -> numeric_failure
+def test_stream_v1_unverified_and_restricted_status_mapping(tmp_path: Path) -> None:
+    # Verify kTimeLimit + unverified -> not_solved; restricted strips global dual bound & gap
     sol_tl = tmp_path / "tl_unverified.sol"
     sol_tl.write_text(
         "\n".join(
@@ -288,8 +254,7 @@ def test_solver_module_rejects_inflated_epigraph_and_lp_violation(tmp_path: Path
                 "best_bound: 5.0",
                 "relative_gap: 0.5",
                 "solve_domain: valid_relaxation",
-                "original_model_verified: true",
-                "epigraph_verified: false",
+                "original_model_verified: false",
                 "num_columns: 2",
                 "model_num_columns: 2",
                 "primal:",
@@ -352,57 +317,8 @@ def test_solver_module_rejects_inflated_epigraph_and_lp_violation(tmp_path: Path
     assert payload_rest.values == (1.0, 2.0)
 
 
-@pytest.mark.parametrize("use_acceleration", [False, True])
-def test_solve_stage_rejects_inflated_epigraph_in_real_solver(
-    tmp_path: Path, use_acceleration: bool
-) -> None:
-    mps_text = _build_epigraph_mps(peak_lb=10.0, peak_cost=0.0, include_mutex=use_acceleration)
-    work_in = tmp_path / "in"
-    work_out = tmp_path / "out"
-    work_out.mkdir(parents=True)
-    num_cols = 6 if use_acceleration else 3
-    acceleration = None
-    if use_acceleration:
-        acceleration = {
-            "schema": "ies.solver-acceleration",
-            "schema_version": "1.0.0",
-            "num_columns": num_cols,
-            "num_rows": 4,
-            "technical_mutex_pairs": [[5, 3, 4, 2, 3]],
-        }
-    _write_bundle(
-        work_in,
-        mps_text=mps_text,
-        acceleration=acceleration,
-        epigraphs={
-            "schema": "ies.solver-epigraph",
-            "schema_version": "1.0.0",
-            "num_columns": num_cols,
-            "epigraphs": [{"peak_col": 0, "flow_cols": [1, 2]}],
-        },
-    )
-    write_json_file(work_in / "request.json", {"time_limit_seconds": 30, "seed": 7})
-
-    solve_stage(
-        StageContext(
-            manifest=_SOLVER_MANIFEST,
-            work_in=work_in,
-            work_out=work_out,
-            parameters={"threads": 1},
-        )
-    )
-
-    assert sorted(p.name for p in work_out.iterdir()) == ["primal_solution.json"]
-    primal = read_primal_solution(work_out / "primal_solution.json")
-    assert primal.math_status == "numeric_failure"
-    assert primal.has_feasible_solution is False
-    assert primal.column_count == num_cols
-    assert primal.values == ()
-    assert primal.receipt["solver_diagnostics"]["epigraph_verified"] is False
-
-
 def test_solve_stage_statuses_and_accelerated_recovery(tmp_path: Path) -> None:
-    # 1) Solved with on_demand_mutex + tight epigraph in 0-based order
+    # 1) Solved with on_demand_mutex in 0-based order
     acc_in = tmp_path / "acc_in"
     acc_out = tmp_path / "acc_out"
     acc_out.mkdir()
@@ -415,12 +331,6 @@ def test_solve_stage_statuses_and_accelerated_recovery(tmp_path: Path) -> None:
             "num_columns": 6,
             "num_rows": 4,
             "technical_mutex_pairs": [[5, 3, 4, 2, 3]],
-        },
-        epigraphs={
-            "schema": "ies.solver-epigraph",
-            "schema_version": "1.0.0",
-            "num_columns": 6,
-            "epigraphs": [{"peak_col": 0, "flow_cols": [1, 2]}],
         },
     )
     solve_stage(
@@ -439,7 +349,6 @@ def test_solve_stage_statuses_and_accelerated_recovery(tmp_path: Path) -> None:
     assert acc_primal.values[4] == pytest.approx(5.0, abs=1e-7)
     assert acc_primal.receipt["solve_domain"] == "valid_relaxation"
     assert acc_primal.receipt["original_model_verified"] is True
-    assert acc_primal.receipt["solver_diagnostics"]["epigraph_verified"] is True
 
     # 2) Infeasible preserves original model column_count
     inf_in = tmp_path / "inf_in"
@@ -605,81 +514,8 @@ def test_generate_stage_and_solve_stage_campus_end_to_end(tmp_path: Path) -> Non
     assert len(primal.values) == vmap_header.column_count
 
 
-def test_original_lp_verified_without_epigraph_file_and_slot_to_solution_text(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    solver_mod = _load_solver_module()
-
-    # 1) VerifiedIncumbentSlot.to_solution_text serializes model_num_columns & epigraph_verified
-    slot = solver_mod.VerifiedIncumbentSlot(
-        sense="minimize",
-        epigraphs=[(0, [1, 2])],
-        model_num_columns=3,
-    )
-    recorded = slot.record(
-        objective_value=5.0,
-        primals=[3.0, 2.0, 3.0],
-        model_status="HighsModelStatus.kOptimal",
-        best_bound=5.0,
-        relative_gap=0.0,
-        solve_domain="valid_relaxation",
-        original_model_verified=True,
-    )
-    assert recorded is True
-    text = slot.to_solution_text()
-    assert "model_num_columns: 3\n" in text
-    assert "epigraph_verified: true\n" in text
-
-    # 2) _cmd_solve with --report_model_columns true (no --epigraph_file) verifies original LP
-    mps_path = tmp_path / "lp.mps"
-    mps_path.write_text(_build_epigraph_mps(peak_lb=0.0, peak_cost=0.5), encoding="utf-8")
-    sol_path = tmp_path / "violated.sol"
-
-    orig_extract = solver_mod._extract_solution_data
-
-    def _tampered_extract(handle: Any, status: Any):
-        feasible, obj, bound, gap, primals = orig_extract(handle, status)
-        # Violate row `peak - flow1 >= 0` (`0.0 - 3.0 = -3.0`) even though HiGHS returned kOptimal
-        bad = list(primals)
-        bad[0] = 0.0
-        return feasible, obj, bound, gap, bad
-
-    monkeypatch.setattr(solver_mod, "_extract_solution_data", _tampered_extract)
-    monkeypatch.chdir(tmp_path)
-    rc = solver_mod._cmd_solve(
-        [
-            "lp.mps",
-            "--solution_file",
-            "violated.sol",
-            "--time_limit",
-            "30",
-            "--random_seed",
-            "0",
-            "--report_model_columns",
-            "true",
-        ]
-    )
-    assert rc == 0
-    facts, primal = _parse_v1(sol_path)
-    assert facts["has_feasible_solution"] == "false"
-    assert facts["original_model_verified"] == "false"
-    assert facts["model_num_columns"] == "3"
-    assert "epigraph_verified" not in facts
-    assert primal == {}
-
-    primal_out = _stream_v1_solution_to_primal_json(
-        sol_path,
-        tmp_path / "primal_solution.json",
-        started_at="2026-01-01T00:00:00Z",
-        ended_at="2026-01-01T00:00:01Z",
-        elapsed_seconds=0.1,
-    )
-    payload = read_primal_solution(primal_out)
-    assert payload.math_status == "numeric_failure"
-    assert payload.has_feasible_solution is False
-    assert payload.column_count == 3
-
-    # 3) Non-finite primal values & truncated count still rejected at canonical streaming boundary
+def test_stream_v1_rejects_non_finite_primal_values(tmp_path: Path) -> None:
+    # Non-finite primal values & truncated count still rejected at canonical streaming boundary
     bad_sol = tmp_path / "nan.sol"
     bad_sol.write_text(
         "\n".join(

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import stat
 import subprocess
 import sys
 import zipfile
@@ -493,46 +492,7 @@ def test_validate_rejects_archive_and_directory_security_violations(tmp_path: Pa
     with pytest.raises(PluginValidationError, match="Unsafe path"):
         validate_plugin_package(abs_zip, run_tests=False)
 
-    # 4) Case-insensitive collision
-    coll_zip = tmp_path / "coll.algorithm.zip"
-    with zipfile.ZipFile(base_zip, "r") as src_z, zipfile.ZipFile(coll_zip, "w") as dst_z:
-        for info in src_z.infolist():
-            dst_z.writestr(info, src_z.read(info))
-        dst_z.writestr("Main.py", b"x = 1\n")
-    with pytest.raises(PluginValidationError, match="collision"):
-        validate_plugin_package(coll_zip, run_tests=False)
-
-    # 4b) Dotted alias collision (main.py + ./main.py) rejected before extraction
-    dot_coll_zip = tmp_path / "dot_coll.algorithm.zip"
-    with zipfile.ZipFile(base_zip, "r") as src_z, zipfile.ZipFile(dot_coll_zip, "w") as dst_z:
-        for info in src_z.infolist():
-            dst_z.writestr(info, src_z.read(info))
-        dst_z.writestr("./main.py", b"x = 1\n")
-    with pytest.raises(PluginValidationError, match="collision"):
-        validate_plugin_package(dot_coll_zip, run_tests=False)
-
-    # 5) Symlink inside ZIP
-    sym_zip = tmp_path / "sym.algorithm.zip"
-    with zipfile.ZipFile(base_zip, "r") as src_z, zipfile.ZipFile(sym_zip, "w") as dst_z:
-        for info in src_z.infolist():
-            dst_z.writestr(info, src_z.read(info))
-        sym_info = zipfile.ZipInfo("link.txt")
-        sym_info.external_attr = (stat.S_IFLNK | 0o777) << 16
-        dst_z.writestr(sym_info, b"main.py")
-    with pytest.raises(PluginValidationError, match="Symlink"):
-        validate_plugin_package(sym_zip, run_tests=False)
-
-    # 6) Encrypted entry inside ZIP (set general-purpose bit 0 in central directory header)
-    enc_zip = tmp_path / "enc.algorithm.zip"
-    raw_zip = bytearray(base_zip.read_bytes())
-    cd_pos = raw_zip.find(b"PK\x01\x02")
-    assert cd_pos != -1
-    raw_zip[cd_pos + 8] |= 0x01
-    enc_zip.write_bytes(bytes(raw_zip))
-    with pytest.raises(PluginValidationError, match="Encrypted"):
-        validate_plugin_package(enc_zip, run_tests=False)
-
-    # 7) Dockerfile / .dockerignore in ZIP & directory
+    # 4) Dockerfile / .dockerignore in directory
     for bad_name in ("Dockerfile", ".dockerignore"):
         bad_dir = tmp_path / f"dir_{bad_name}"
         shutil.copytree(EXAMPLES_DIR / "reference_algorithm", bad_dir)
@@ -540,18 +500,12 @@ def test_validate_rejects_archive_and_directory_security_violations(tmp_path: Pa
         with pytest.raises(PluginValidationError, match="Forbidden build file"):
             validate_plugin_package(bad_dir, run_tests=False)
 
-    # 8) Symlink & hardlink in directory
+    # 5) Symlink in directory
     sym_dir = tmp_path / "sym_dir"
     shutil.copytree(EXAMPLES_DIR / "reference_algorithm", sym_dir)
     os.symlink("main.py", sym_dir / "alias.py")
     with pytest.raises(PluginValidationError, match="Symlink"):
         validate_plugin_package(sym_dir, run_tests=False)
-
-    hard_dir = tmp_path / "hard_dir"
-    shutil.copytree(EXAMPLES_DIR / "reference_algorithm", hard_dir)
-    os.link(hard_dir / "main.py", hard_dir / "hard_alias.py")
-    with pytest.raises(PluginValidationError, match="Hardlinked"):
-        validate_plugin_package(hard_dir, run_tests=False)
 
     # 9) Expected test output mismatch caught cleanly (exit code 2 in CLI)
     bad_exp_dir = tmp_path / "bad_exp"

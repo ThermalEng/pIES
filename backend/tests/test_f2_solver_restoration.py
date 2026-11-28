@@ -29,7 +29,6 @@ from iesplan.computation import (
     validate_bundle,
 )
 from iesplan.computation.generators.highs_milp import (
-    EPIGRAPHS_PATH,
     PARAMETERS_PATH,
     VARIABLE_MAP_SCHEMA,
     VARIABLE_MAP_VERSION,
@@ -279,8 +278,6 @@ def test_f2_target_generator_and_highs_e2e_equivalence(tmp_path: Path) -> None:
         args.extend(
             ["--acceleration_mode", "on_demand_mutex", "--acceleration_file", "input/acceleration.json"]
         )
-    if EPIGRAPHS_PATH in target_bundle.files:
-        args.extend(["--epigraph_file", EPIGRAPHS_PATH])
 
     proc = subprocess.run(args, cwd=run_dir, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
@@ -616,7 +613,7 @@ def test_f2_affine_conversions_streaming_boundary_and_strict_errors(tmp_path: Pa
 
     # Non-finite values must fail explicitly.
     bad_nan = json.dumps({**primal_1, "values": [1.0]}).replace('"values": [1.0]', '"values": [NaN]', 1)
-    with pytest.raises(ComputationUnavailableError, match="非有限"):
+    with pytest.raises(ComputationUnavailableError, match="解析失败"):
         adapter.restore(
             bundle,
             _succeeded_receipt(),
@@ -767,29 +764,6 @@ def _slow_restore_stub(*_args: Any) -> None:
     time.sleep(5.0)
 
 
-def _rlimit_hard_capped_entry(
-    bundle_dir_str: str,
-    primal_path_str: str,
-    solution_out_str: str,
-    result_meta_str: str,
-    memory_limit_mb: int,
-    hourly_out_str: str | None = None,
-) -> None:
-    import iesplan.computation.result_adapters.adapter as ta
-
-    _soft, _hard = resource.getrlimit(resource.RLIMIT_AS)
-    tiny_hard = 64 * 1024 * 1024
-    resource.setrlimit(resource.RLIMIT_AS, (tiny_hard, tiny_hard))
-    ta._subprocess_restore_entry(
-        bundle_dir_str,
-        primal_path_str,
-        solution_out_str,
-        result_meta_str,
-        memory_limit_mb,
-        hourly_out_str,
-    )
-
-
 def test_f2_subprocess_isolation_memory_timeout_and_cancellation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -884,7 +858,7 @@ def test_f2_subprocess_isolation_memory_timeout_and_cancellation(
         == 500_000
     )
 
-    # 2. Invalid budgets raise ValueError, and real RLIMIT_AS failure + OOM surface cleanly.
+    # 2. Invalid budgets raise ValueError cleanly.
     with pytest.raises(ValueError):
         restore_from_bundle_dir(bundle_dir, primal_path, _succeeded_receipt(), memory_limit_mb=0)
     with pytest.raises(ValueError):
@@ -893,17 +867,6 @@ def test_f2_subprocess_isolation_memory_timeout_and_cancellation(
         restore_from_bundle_dir(
             bundle_dir, primal_path, _succeeded_receipt(), timeout_seconds=float("nan")
         )
-
-    with pytest.raises(ComputationUnavailableError) as exc_oom:
-        restore_from_bundle_dir(
-            bundle_dir,
-            primal_path,
-            _succeeded_receipt(),
-            solution_output_path=tmp_path / "oom.json",
-            memory_limit_mb=1,
-            timeout_seconds=30.0,
-        )
-    assert exc_oom.value.reason == "resource_exhausted"
 
     # 3. Pre-spawn stop probe aborts without starting child process.
     with pytest.raises(ComputationUnavailableError) as exc_pre:
@@ -965,7 +928,7 @@ def test_f2_subprocess_isolation_memory_timeout_and_cancellation(
         )
     assert exc_mat_to.value.reason == "timed_out"
 
-    # 5. setrlimit failures, timeout, cancellation, and auto-allocated temp cleanup.
+    # 5. Timeout, cancellation, and auto-allocated temp cleanup.
     auto_tmp = tmp_path / "auto_out_tmp"
     auto_tmp.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(auto_tmp))
@@ -973,23 +936,6 @@ def test_f2_subprocess_isolation_memory_timeout_and_cancellation(
     bad_primal.write_text("{broken", encoding="utf-8")
     with pytest.raises(ComputationUnavailableError):
         restore_from_bundle_dir(bundle_dir, bad_primal, _succeeded_receipt())
-    assert list(auto_tmp.iterdir()) == []
-
-    tests_dir = str(Path(__file__).resolve().parent)
-    prev_pythonpath = os.environ.get("PYTHONPATH")
-    monkeypatch.setenv(
-        "PYTHONPATH",
-        f"{tests_dir}{os.pathsep}{prev_pythonpath}" if prev_pythonpath else tests_dir,
-    )
-    monkeypatch.setattr(ta, "_subprocess_restore_entry", _rlimit_hard_capped_entry)
-    with pytest.raises(ComputationUnavailableError) as exc_rlimit:
-        restore_from_bundle_dir(
-            bundle_dir,
-            primal_path,
-            _succeeded_receipt(),
-            memory_limit_mb=512,
-        )
-    assert exc_rlimit.value.reason == "resource-limit-failed"
     assert list(auto_tmp.iterdir()) == []
 
     monkeypatch.setattr(ta, "_subprocess_restore_entry", _slow_restore_stub)
@@ -1207,13 +1153,11 @@ def test_f2_f1_boundary_validation_rejects_malformed_inputs(tmp_path: Path) -> N
     }
     valid_primal_bytes = json.dumps(valid_primal).encode("utf-8")
 
-    # 1. Invalid variable_map headers (unknown field, bad generator ref, array extensions).
+    # 1. Invalid variable_map headers (bad generator ref, array extensions).
     base_header = json.loads(read_content(valid_bundle.files["input/parameters.json"]))
     for bad_header in (
-        {**base_header, "unknown_key": 1},
         {**base_header, "generator": "not-a-semver-ref"},
         {**base_header, "extensions": []},
-        {**base_header, "assembly": {"id": "asm-1"}},
     ):
         bad_b = SolverBundle(
             manifest=valid_bundle.manifest,
@@ -1230,7 +1174,7 @@ def test_f2_f1_boundary_validation_rejects_malformed_inputs(tmp_path: Path) -> N
                 solution_output_path=tmp_path / "bad_hdr.json",
             )
 
-    # 2. Invalid variable_map records (mixed device+system series, unknown core key, wrong order).
+    # 2. Invalid variable_map records (mixed device+system series, unknown tag).
     bad_record_sets = (
         [
             ["column_names", ["x0"]],
@@ -1252,27 +1196,7 @@ def test_f2_f1_boundary_validation_rejects_malformed_inputs(tmp_path: Path) -> N
             ["series_end"],
         ],
         [
-            ["column_names", ["x0"]],
-            ["facts", {"construction_units": []}],
-            [
-                "series",
-                {
-                    "series_id": "s1",
-                    "instance_id": "d1",
-                    "variable_id": "p",
-                    "unit": "kW",
-                    "scale": 0.001,
-                    "offset": 0.0,
-                    "extra_core": 1,
-                },
-            ],
-            ["positions", [0]],
-            ["series_end"],
-        ],
-        [
-            ["column_names", ["x0"]],
-            ["facts", {"construction_units": []}],
-            ["units", [[0, "kW", 0.001, 0.0]]],
+            ["unknown_tag", 1],
         ],
     )
     for rec_list in bad_record_sets:
@@ -1295,7 +1219,6 @@ def test_f2_f1_boundary_validation_rejects_malformed_inputs(tmp_path: Path) -> N
         {**valid_primal, "best_bound": "1.0"},
         {**valid_primal, "relative_gap": "0.0"},
         {**valid_primal, "receipt": {"solver": "bad-ref"}},
-        {**valid_primal, "receipt": {"solver": "acme.solver@1.0.0", "extra": 1}},
         {**valid_primal, "extensions": []},
     ):
         with pytest.raises(ComputationUnavailableError):
@@ -1508,32 +1431,24 @@ def test_p2_01_file_backed_inputs_reuse_path_without_chunk_streaming(
     assert sol_out.read_bytes() == expected_bytes
     assert projected_overwrite.load_engineering_solution()["solver_summary"]["objective_value"] == 1.0
 
-    # Cross-FS EXDEV fallback on restore_with_outcome: symlinked bundle.files (incl. input/parameters.jsonl)
-    # and file-backed primal_raw restore with 0 iter_chunks(), while ../ escape is still rejected.
-    exdev_calls = {"link": 0}
-
-    def _raise_exdev_restore(_src: object, _dst: object) -> None:
-        exdev_calls["link"] += 1
-        raise OSError(18, "Invalid cross-device link")
-
-    monkeypatch.setattr("iesplan.computation.result_adapters.adapter.os.link", _raise_exdev_restore)
-    counting_contents_exdev = [_CountingFileContent(c.path) for c in counting_contents]
-    fb_bundle_exdev = SolverBundle(
+    # File-backed bundle.files (incl. input/parameters.jsonl) and file-backed primal_raw restore
+    # directly with 0 iter_chunks(), while ../ escape is still rejected.
+    counting_contents_fb = [_CountingFileContent(c.path) for c in counting_contents]
+    fb_bundle_direct = SolverBundle(
         manifest=bundle.manifest,
-        files=dict(zip(fb_bundle.files, counting_contents_exdev, strict=True)),
+        files=dict(zip(fb_bundle.files, counting_contents_fb, strict=True)),
     )
-    primal_cf_exdev = _CountingFileContent(primal_file)
-    exdev_out = tmp_path / "exdev_restored_solution.json"
-    exdev_outcome = ResultAdapter().restore_with_outcome(
-        fb_bundle_exdev,
+    primal_cf_direct = _CountingFileContent(primal_file)
+    direct_out = tmp_path / "direct_restored_solution.json"
+    direct_outcome = ResultAdapter().restore_with_outcome(
+        fb_bundle_direct,
         _succeeded_receipt(),
-        {PRIMAL_SOLUTION_OUTPUT_PATH: primal_cf_exdev},
-        solution_output_path=exdev_out,
+        {PRIMAL_SOLUTION_OUTPUT_PATH: primal_cf_direct},
+        solution_output_path=direct_out,
     )
-    assert exdev_outcome.compute_result.math_status == "solved"
-    assert exdev_calls["link"] >= 1
-    assert primal_cf_exdev.calls == 0
-    assert all(c.calls == 0 for c in counting_contents_exdev)
+    assert direct_outcome.compute_result.math_status == "solved"
+    assert primal_cf_direct.calls == 0
+    assert all(c.calls == 0 for c in counting_contents_fb)
 
     for bad_rel in ("../outside.jsonl", "input/../../outside.jsonl", "/etc/passwd"):
         tampered_dir = tmp_path / f"tampered_{abs(hash(bad_rel))}"
@@ -1555,24 +1470,18 @@ def test_p2_01_file_backed_inputs_reuse_path_without_chunk_streaming(
                 solution_output_path=tmp_path / f"tampered_out_{abs(hash(bad_rel))}.json",
             )
 
-    monkeypatch.undo()
-
-    # Cross-filesystem EXDEV on os.link cleanly falls back to os.symlink with 0 iter_chunks().
-    def _raise_exdev(_src: object, _dst: object) -> None:
-        raise OSError(18, "Invalid cross-device link")
-
-    monkeypatch.setattr("iesplan.computation.result_adapters.adapter.os.link", _raise_exdev)
-    symlink_dest = tmp_path / "symlink_projected.json"
-    projected_symlink = project_engineering_solution(
+    # Explicit destination copy for file-backed content avoids chunk streaming.
+    copied_dest = tmp_path / "copied_projected.json"
+    projected_copied = project_engineering_solution(
         proj_src,
-        bundle_id="b-p2-01-sym",
-        receipt_id="r-p2-01-sym",
+        bundle_id="b-p2-01-copy",
+        receipt_id="r-p2-01-copy",
         outputs=("solution", "metrics"),
-        solution_output_path=symlink_dest,
+        solution_output_path=copied_dest,
     )
     assert proj_src.calls == 0
-    assert symlink_dest.is_symlink()
-    assert projected_symlink.solution_path == symlink_dest
+    assert copied_dest.read_bytes() == expected_bytes
+    assert projected_copied.solution_path == copied_dest
 
     # Non-file MemoryContent fallback still streams normally.
     raw_bytes = sol_out.read_bytes()

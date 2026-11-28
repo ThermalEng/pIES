@@ -94,8 +94,6 @@ def v1_sol_to_primal_json(sol_text: str) -> dict[str, Any]:
     has_feasible = facts["has_feasible_solution"] == "true"
     solve_domain = facts.get("solve_domain", "original")
     verified = facts.get("original_model_verified", "true") == "true"
-    if facts.get("epigraph_verified") == "false":
-        verified = False
 
     if not verified:
         math_status = "numeric_failure" if status == "HighsModelStatus.kOptimal" else "not_solved"
@@ -490,7 +488,15 @@ from pathlib import Path
 
 mod_path = {HIGHS_ADAPTER_PATH!r}
 args = sys.argv[1:]
-if "--version" in args or "--self-test" in args:
+if "--self-test" in args:
+    if len(args) != 2 or args[0] != "--self-test":
+        sys.exit(2)
+    out_dir = Path(args[1])
+    if not out_dir.is_dir():
+        sys.exit(2)
+    (out_dir / "self-test.sol").write_text("HIGHS_SOLUTION_V1\\n", encoding="utf-8")
+    sys.exit(0)
+if "--version" in args:
     mod = runpy.run_path(mod_path)
     sys.exit(mod["main"](args))
 
@@ -518,8 +524,6 @@ if "--solution_file" in args:
             has_feas = facts["has_feasible_solution"] == "true"
             domain = facts.get("solve_domain", "original")
             verified = facts.get("original_model_verified", "true") == "true"
-            if facts.get("epigraph_verified") == "false":
-                verified = False
             if not verified:
                 ms = "numeric_failure" if status == "HighsModelStatus.kOptimal" else "not_solved"
                 tr, has_feas = "not_solved", False
