@@ -36,6 +36,7 @@ import tempfile
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -48,7 +49,7 @@ from iesplan.application.ecosystem import (
     resolve_local_evaluator_produces,
     resolve_local_stage_descriptor,
 )
-from iesplan.application.worker.lease_cases import Claim, LeaseRejectedError
+from iesplan.application.worker.lease_cases import Claim
 from iesplan.application.worker.transactions import run_worker_transaction
 from iesplan.assembly import ValidatedAssemblyArtifact, ValidationReceipt
 from iesplan.computation import (
@@ -178,7 +179,6 @@ class ComputeExecutionPlane:
     solver_registry: Any | None = None
     evaluator_registry: Any | None = None
     algorithm_registry: Any | None = None
-    evaluator_max_concurrency: int = 1
     session_factory: Any | None = None
     stage_descriptor_resolver: Callable[[str, str], Any] | None = None
 
@@ -449,27 +449,6 @@ def resolve_stage_descriptor(
 _stage_descriptor = resolve_stage_descriptor
 
 
-def _handle_non_succeeded_stage(
-    stage: str,
-    stage_result: Any,
-    claim: Claim,
-    number: int,
-    session_factory: Callable[[], Session],
-) -> int:
-    if stage_result.status == "fenced":
-        raise LeaseRejectedError("容器阶段执行期间租约已失效(fenced)")
-    from iesplan.application.worker.checkpoints import save_stage_outcome_checkpoint
-
-    return run_worker_transaction(
-        session_factory,
-        save_stage_outcome_checkpoint,
-        claim,
-        number,
-        stage,
-        stage_result,
-    )
-
-
 def _raise_stage_error(stage: str, stage_result: Any) -> None:
     raise StageExecutionError(
         stage=stage,
@@ -549,35 +528,9 @@ def predict_round_stage(
         [Session, Claim, int, tuple[MaterializedSeries, ...], tuple[PredictedTarget, ...]],
         dict[str, dict[str, object]],
     ],
-    save_group_checkpoint: Callable[
-        [Session, Claim, int, str, tuple[MaterializedSeries, ...], tuple[PredictedTarget, ...]],
-        dict[str, dict[str, object]],
-    ] | None = None,
-    load_group_checkpoint: Callable[
-        [Session, Claim, int, str],
-        tuple[
-            tuple[MaterializedSeries, ...],
-            tuple[PredictedTarget, ...],
-            dict[str, dict[str, object]],
-        ]
-        | None,
-    ] | None = None,
-    publish_combined_checkpoint: Callable[
-        [
-            Session,
-            Claim,
-            int,
-            tuple[MaterializedSeries, ...],
-            tuple[PredictedTarget, ...],
-            Mapping[str, Mapping[str, object]],
-        ],
-        dict[str, dict[str, object]],
-    ] | None = None,
     entries: tuple[Mapping[str, object], ...] | None = None,
     stop: StopProbe | None = None,
-    detach: Any = None,
     on_stage_resources: Callable[[Mapping[str, Any]], None] | None = None,
-    cleanup_on_reuse: Callable[[str], None] | None = None,
 ) -> tuple[
     tuple[MaterializedSeries, ...],
     tuple[PredictedTarget, ...],
@@ -620,15 +573,6 @@ def predict_round_stage(
             descriptor = _stage_descriptor(
                 plane, algo_ref, kind_label="predictor", session_factory=session_factory
             )
-            try:
-                plane.predictor_registry.get(algo_ref)
-            except ComputationUnavailableError:
-                if descriptor.image == getattr(
-                    getattr(plane.stage_catalog, "get_by_kind", lambda _k: None)("predictor"),
-                    "image",
-                    None,
-                ):
-                    raise
             object_id = str(binding["content"]["object_id"])
             if object_id not in resources:
                 raise ValueError(
@@ -651,21 +595,12 @@ def predict_round_stage(
     saved_artifacts: dict[str, dict[str, object]] = {}
     sorted_algos = sorted(grouped)
 
+    def _target_sort_key(entry: Any) -> tuple[str, str]:
+        return (entry.device, entry.interface)
+
     for idx, algo_ref in enumerate(sorted_algos):
         descriptor, group_targets = grouped[algo_ref]
         stage_id = f"predict-r{number}" if len(sorted_algos) == 1 else f"predict-r{number}-{idx}"
-        if len(sorted_algos) > 1 and load_group_checkpoint is not None:
-            cached_group = run_worker_transaction(
-                session_factory, load_group_checkpoint, claim, number, algo_ref,
-            )
-            if cached_group is not None:
-                if cleanup_on_reuse is not None:
-                    cleanup_on_reuse(stage_id)
-                all_series.extend(cached_group[0])
-                all_predicted.extend(cached_group[1])
-                saved_artifacts.update(cached_group[2])
-                continue
-
         input_files: dict[str, Content | bytes] = {
             "request.json": _json_bytes(
                 {
@@ -683,13 +618,16 @@ def predict_round_stage(
 
         group_series: list[MaterializedSeries] = []
         group_predicted: list[PredictedTarget] = []
+        is_last_group = idx == len(sorted_algos) - 1
 
-        def _persist(stage_result: Any, *, group_key: str = algo_ref) -> Any:
+        def _persist(
+            stage_result: Any,
+            *,
+            is_final: bool = is_last_group,
+        ) -> Any:
             nonlocal group_series, group_predicted, saved_artifacts
             if stage_result.status != "succeeded":
-                return _handle_non_succeeded_stage(
-                    "predict", stage_result, claim, number, session_factory
-                )
+                return None
             payload = json.loads(read_content(stage_result.outputs["prediction.json"]).decode("utf-8"))
             parsed_series: list[MaterializedSeries] = []
             parsed_predicted: list[PredictedTarget] = []
@@ -724,59 +662,34 @@ def predict_round_stage(
                 )
             group_series = parsed_series
             group_predicted = parsed_predicted
-            sorted_pair_p = tuple(
-                sorted(parsed_predicted, key=lambda target: (target.device, target.interface))
-            )
-            sorted_pair_s = tuple(
-                sorted(parsed_series, key=lambda target: (target.device, target.interface))
-            )
-            if len(sorted_algos) == 1:
+            if is_final:
+                combined_series = tuple(sorted(all_series + parsed_series, key=_target_sort_key))
+                combined_predicted = tuple(
+                    sorted(all_predicted + parsed_predicted, key=_target_sort_key)
+                )
                 saved_artifacts = run_worker_transaction(
                     session_factory,
                     save_checkpoint,
                     claim,
                     number,
-                    sorted_pair_s,
-                    sorted_pair_p,
+                    combined_series,
+                    combined_predicted,
                 )
-            else:
-                if save_group_checkpoint is None:
-                    raise RuntimeError("save_group_checkpoint is required for multi-algorithm prediction")
-                group_artifacts = run_worker_transaction(
-                    session_factory,
-                    save_group_checkpoint,
-                    claim,
-                    number,
-                    group_key,
-                    sorted_pair_s,
-                    sorted_pair_p,
-                )
-                saved_artifacts.update(group_artifacts)
             return True
 
-        try:
-            stage_result = plane.stage_runner.run_stage(
-                StageExecutionSpec(
-                    attempt_id=str(claim.attempt_id),
-                    stage_id=stage_id,
-                    fencing_token=str(claim.lease_token),
-                    image=descriptor.image,
-                    command=descriptor.command,
-                    input_files=input_files,
-                    required_outputs=("prediction.json",),
-                    collect_all_outputs=True,
-                ),
-                persist=_persist,
-                stop=stop,
-                **({"detach": detach} if detach is not None else {}),
-            )
-        except LeaseRejectedError:
-            raise StageExecutionError(
-                stage="predict",
-                status="fenced",
-                termination_reason="fenced",
-                detail="预测阶段租约已失效(fenced)",
-            ) from None
+        stage_result = plane.stage_runner.run_stage(
+            StageExecutionSpec(
+                attempt_id=str(claim.attempt_id),
+                stage_id=stage_id,
+                image=descriptor.image,
+                command=descriptor.command,
+                input_files=input_files,
+                required_outputs=("prediction.json",),
+                collect_all_outputs=True,
+            ),
+            persist=_persist,
+            stop=stop,
+        )
         if on_stage_resources is not None and stage_result.resources:
             on_stage_resources(stage_result.resources)
         if stage_result.status != "succeeded":
@@ -786,20 +699,6 @@ def predict_round_stage(
 
     final_series = tuple(sorted(all_series, key=lambda item: (item.device, item.interface)))
     final_predicted = tuple(sorted(all_predicted, key=lambda item: (item.device, item.interface)))
-    if len(sorted_algos) > 1:
-        if publish_combined_checkpoint is None:
-            raise RuntimeError(
-                "publish_combined_checkpoint is required for multi-algorithm prediction"
-            )
-        saved_artifacts = run_worker_transaction(
-            session_factory,
-            publish_combined_checkpoint,
-            claim,
-            number,
-            final_series,
-            final_predicted,
-            saved_artifacts,
-        )
     return final_series, final_predicted, saved_artifacts
 
 
@@ -822,20 +721,16 @@ def generate_bundle(
         tuple[int, dict[str, Any]],
     ],
     stop: StopProbe | None = None,
-    detach: Any = None,
     on_stage_resources: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> tuple[int, dict[str, dict[str, object]]]:
-    """经生成器阶段容器生成 1.2.0 契约解耦 SolverBundle，并在 cleanup 前带 Fencing Token 持久化。"""
+    """经生成器阶段容器生成 1.2.0 契约解耦 SolverBundle，并在 cleanup 前持久化。"""
     del models, evaluation
     if config.generator is None or config.solver is None:
         raise ValueError("generate_bundle requires config.generator and config.solver")
     gen_stage = _stage_descriptor(
         plane, config.generator, kind_label="generator", session_factory=session_factory
     )
-    try:
-        gen_ref = plane.generator_registry.get(config.generator).ref
-    except ComputationUnavailableError:
-        gen_ref = config.generator
+    gen_ref = config.generator
     _stage_descriptor(plane, config.solver, kind_label="solver", session_factory=session_factory)
     for ev in config.evaluators:
         _stage_descriptor(
@@ -862,9 +757,7 @@ def generate_bundle(
     def _persist(stage_result: Any) -> Any:
         nonlocal saved_info
         if stage_result.status != "succeeded":
-            return _handle_non_succeeded_stage(
-                "generate", stage_result, claim, number, session_factory
-            )
+            return None
         manifest_raw = _yaml_load(
             read_content(stage_result.outputs["bundle/bundle.yaml"]).decode("utf-8")
         )
@@ -891,29 +784,19 @@ def generate_bundle(
         )
         return saved_info
 
-    try:
-        stage_result = plane.stage_runner.run_stage(
-            StageExecutionSpec(
-                attempt_id=attempt.attempt_id,
-                stage_id=f"generate-r{number}",
-                fencing_token=str(claim.lease_token),
-                image=gen_stage.image,
-                command=gen_stage.command,
-                input_files=input_files,
-                required_outputs=("bundle/bundle.yaml",),
-                collect_all_outputs=True,
-            ),
-            persist=_persist,
-            stop=stop,
-            **({"detach": detach} if detach is not None else {}),
-        )
-    except LeaseRejectedError:
-        raise StageExecutionError(
-            stage="generate",
-            status="fenced",
-            termination_reason="fenced",
-            detail="生成阶段租约已失效(fenced)",
-        ) from None
+    stage_result = plane.stage_runner.run_stage(
+        StageExecutionSpec(
+            attempt_id=attempt.attempt_id,
+            stage_id=f"generate-r{number}",
+            image=gen_stage.image,
+            command=gen_stage.command,
+            input_files=input_files,
+            required_outputs=("bundle/bundle.yaml",),
+            collect_all_outputs=True,
+        ),
+        persist=_persist,
+        stop=stop,
+    )
 
     if on_stage_resources is not None and stage_result.resources:
         on_stage_resources(stage_result.resources)
@@ -1038,9 +921,6 @@ def _build_evaluator_input_files(
     return input_files
 
 
-_UNSET = object()
-
-
 def _reject_eval_json_constant(token: str) -> Any:
     raise ValueError(f"评价器输出包含非有限 JSON 常量: {token!r}")
 
@@ -1074,7 +954,7 @@ def _parse_evaluator_outputs(
     raise ValueError(f"评价器 {evaluator_ref!r} 未声明受支持的输出契约: {declared_produces!r}")
 
 
-def _persist_isolated_evaluator_checkpoint(
+def _save_evaluator_outcome(
     *,
     session_factory: Callable[[], Session],
     save_checkpoint: Callable[..., int],
@@ -1084,26 +964,9 @@ def _persist_isolated_evaluator_checkpoint(
     result_entry: Mapping[str, Any],
     report_doc: Mapping[str, Any] | None,
     fin_eval: Mapping[str, Any] | None,
-    db_lock: threading.Lock | None,
+    db_lock: threading.Lock | None = None,
 ) -> dict[str, Any]:
-    payload_doc = {
-        "result_entry": dict(result_entry),
-        "report": dict(report_doc) if report_doc is not None else None,
-        "financial_evaluation": dict(fin_eval) if fin_eval is not None else None,
-    }
-    if db_lock is not None:
-        with db_lock:
-            run_worker_transaction(
-                session_factory,
-                save_checkpoint,
-                claim,
-                number,
-                idx,
-                result_entry=result_entry,
-                report=report_doc,
-                financial_evaluation=fin_eval,
-            )
-    else:
+    with db_lock or nullcontext():
         run_worker_transaction(
             session_factory,
             save_checkpoint,
@@ -1114,7 +977,11 @@ def _persist_isolated_evaluator_checkpoint(
             report=report_doc,
             financial_evaluation=fin_eval,
         )
-    return payload_doc
+    return {
+        "result_entry": dict(result_entry),
+        "report": dict(report_doc) if report_doc is not None else None,
+        "financial_evaluation": dict(fin_eval) if fin_eval is not None else None,
+    }
 
 
 def _execute_one_evaluator(
@@ -1136,43 +1003,26 @@ def _execute_one_evaluator(
     load_checkpoint: Callable[[Session, Claim, int, int], dict[str, Any] | None],
     save_checkpoint: Callable[..., int],
     stop: StopProbe | None = None,
-    detach: Any = None,
-    cleanup_on_reuse: Callable[[str], None] | None = None,
-    preloaded_cached: Any = _UNSET,
-    preloaded_sol_content: Any = _UNSET,
     db_lock: threading.Lock | None = None,
 ) -> dict[str, Any]:
     """Run one evaluator container stage with checkpoint reuse and isolated error capture."""
-    cached = (
-        run_worker_transaction(session_factory, load_checkpoint, claim, number, idx)
-        if preloaded_cached is _UNSET
-        else preloaded_cached
-    )
+    with db_lock or nullcontext():
+        cached = run_worker_transaction(session_factory, load_checkpoint, claim, number, idx)
     stage_id = f"eval-r{number}-{idx}-{_slugify_stage_id(evaluator_ref)}"
     if cached is not None:
-        if cleanup_on_reuse is not None:
-            cleanup_on_reuse(stage_id)
         return cached
 
-    sol_content = (
-        run_worker_transaction(
+    with db_lock or nullcontext():
+        sol_content = run_worker_transaction(
             session_factory, get_object_content, int(solution_ref["object_id"])
         )
-        if preloaded_sol_content is _UNSET
-        else preloaded_sol_content
-    )
-
-    outcome_box: list[dict[str, Any]] = []
-    stage_result: Any = None
 
     def _fail_start(exc: BaseException) -> dict[str, Any]:
-        if isinstance(exc, ComputationUnavailableError) and exc.reason in ("cancelled", "fenced"):
+        if isinstance(exc, ComputationUnavailableError) and exc.reason == "cancelled":
             raise exc
-        if detach is not None and detach.is_set():
+        if read_stop_reason(stop) == "cancelled":
             raise exc
-        if read_stop_reason(stop) in ("cancelled", "fenced"):
-            raise exc
-        return _persist_isolated_evaluator_checkpoint(
+        return _save_evaluator_outcome(
             session_factory=session_factory,
             save_checkpoint=save_checkpoint,
             claim=claim,
@@ -1199,19 +1049,20 @@ def _execute_one_evaluator(
         )
 
     try:
-        eval_stage = _stage_descriptor(
-            plane, evaluator_ref, kind_label="evaluator", session_factory=session_factory
-        )
-        declared_produces: tuple[str, ...] = ()
-        if plane.evaluator_registry is not None:
-            try:
-                declared_produces = tuple(plane.evaluator_registry.get(evaluator_ref).produces)
-            except ComputationUnavailableError:
-                with session_factory() as db:
-                    local_prod = resolve_local_evaluator_produces(db, evaluator_ref)
-                if local_prod is None:
-                    raise
-                declared_produces = local_prod
+        with db_lock or nullcontext():
+            eval_stage = _stage_descriptor(
+                plane, evaluator_ref, kind_label="evaluator", session_factory=session_factory
+            )
+            declared_produces: tuple[str, ...] = ()
+            if plane.evaluator_registry is not None:
+                try:
+                    declared_produces = tuple(plane.evaluator_registry.get(evaluator_ref).produces)
+                except ComputationUnavailableError:
+                    with session_factory() as db:
+                        local_prod = resolve_local_evaluator_produces(db, evaluator_ref)
+                    if local_prod is None:
+                        raise
+                    declared_produces = local_prod
         input_files = _build_evaluator_input_files(
             engineering_solution=sol_content,
             snapshot=snapshot,
@@ -1227,8 +1078,6 @@ def _execute_one_evaluator(
         return _fail_start(exc)
 
     def _persist(stage_res: Any) -> Any:
-        if stage_res.status == "fenced":
-            raise LeaseRejectedError("评价器阶段租约已失效(fenced)")
         if stage_res.status == "cancelled":
             raise StageExecutionError(
                 stage="evaluate",
@@ -1291,7 +1140,7 @@ def _execute_one_evaluator(
                 "attempt_id": attempt.attempt_id,
                 "finished_at": stage_res.finished_at,
             }
-        payload_doc = _persist_isolated_evaluator_checkpoint(
+        return _save_evaluator_outcome(
             session_factory=session_factory,
             save_checkpoint=save_checkpoint,
             claim=claim,
@@ -1302,15 +1151,12 @@ def _execute_one_evaluator(
             fin_eval=fin_eval,
             db_lock=db_lock,
         )
-        outcome_box.append(payload_doc)
-        return payload_doc
 
     try:
         stage_result = plane.stage_runner.run_stage(
             StageExecutionSpec(
                 attempt_id=attempt.attempt_id,
                 stage_id=stage_id,
-                fencing_token=str(claim.lease_token),
                 image=eval_stage.image,
                 command=eval_stage.command,
                 input_files=input_files,
@@ -1319,56 +1165,48 @@ def _execute_one_evaluator(
             ),
             persist=_persist,
             stop=stop,
-            **({"detach": detach} if detach is not None else {}),
         )
-    except LeaseRejectedError:
-        raise StageExecutionError(
-            stage="evaluate",
-            status="fenced",
-            termination_reason="fenced",
-            detail=f"评价器阶段 {evaluator_ref!r} 租约已失效(fenced)",
-        ) from None
     except StageStartError as exc:
         return _fail_start(exc)
 
-    if not outcome_box:
-        if stage_result.status == "cancelled":
-            raise StageExecutionError(
-                stage="evaluate",
-                status="cancelled",
-                termination_reason=stage_result.termination_reason or "cancelled",
-                detail=f"评价器阶段 {evaluator_ref!r} 已取消",
-            )
-        mapped_status = "timed_out" if stage_result.status == "timed_out" else "failed"
-        return _persist_isolated_evaluator_checkpoint(
-            session_factory=session_factory,
-            save_checkpoint=save_checkpoint,
-            claim=claim,
-            number=number,
-            idx=idx,
-            result_entry={
-                "evaluator": evaluator_ref,
-                "status": mapped_status,
-                "contract": None,
-                "error": {
-                    "code": f"EVAL-{str(stage_result.status).upper()}",
-                    "message": (
-                        f"评价器阶段 {evaluator_ref!r} 未产出有效检查点 "
-                        f"(status={stage_result.status})"
-                    ),
-                    "detail": {
-                        "termination_reason": stage_result.termination_reason,
-                        "exit_code": stage_result.exit_code,
-                    },
-                },
-                "attempt_id": attempt.attempt_id,
-                "finished_at": stage_result.finished_at,
-            },
-            report_doc=None,
-            fin_eval=None,
-            db_lock=db_lock,
+    if stage_result.persisted_result is not None:
+        return stage_result.persisted_result
+    if stage_result.status == "cancelled":
+        raise StageExecutionError(
+            stage="evaluate",
+            status="cancelled",
+            termination_reason=stage_result.termination_reason or "cancelled",
+            detail=f"评价器阶段 {evaluator_ref!r} 已取消",
         )
-    return outcome_box[0]
+    mapped_status = "timed_out" if stage_result.status == "timed_out" else "failed"
+    return _save_evaluator_outcome(
+        session_factory=session_factory,
+        save_checkpoint=save_checkpoint,
+        claim=claim,
+        number=number,
+        idx=idx,
+        result_entry={
+            "evaluator": evaluator_ref,
+            "status": mapped_status,
+            "contract": None,
+            "error": {
+                "code": f"EVAL-{str(stage_result.status).upper()}",
+                "message": (
+                    f"评价器阶段 {evaluator_ref!r} 未产出有效检查点 "
+                    f"(status={stage_result.status})"
+                ),
+                "detail": {
+                    "termination_reason": stage_result.termination_reason,
+                    "exit_code": stage_result.exit_code,
+                },
+            },
+            "attempt_id": attempt.attempt_id,
+            "finished_at": stage_result.finished_at,
+        },
+        report_doc=None,
+        fin_eval=None,
+        db_lock=db_lock,
+    )
 
 
 def run_evaluators_stage(
@@ -1389,8 +1227,6 @@ def run_evaluators_stage(
     load_checkpoint: Callable[[Session, Claim, int, int], dict[str, Any] | None],
     save_checkpoint: Callable[..., int],
     stop: StopProbe | None = None,
-    detach: Any = None,
-    cleanup_on_reuse: Callable[[str], None] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None]:
     """Execute configured ``evaluators[]`` in parallel or mark skipped when core solution is infeasible."""
     evaluators = tuple(config.evaluators or ())
@@ -1410,16 +1246,7 @@ def run_evaluators_stage(
         ]
         return skipped, [], None
 
-    # Preload checkpoints and sealed solution on the caller thread so parallel container
-    # threads never contend on a shared SQLite StaticPool connection.
-    preloaded_checkpoints = {
-        idx: run_worker_transaction(session_factory, load_checkpoint, claim, number, idx)
-        for idx in range(len(evaluators))
-    }
-    sol_content = run_worker_transaction(
-        session_factory, get_object_content, int(solution_ref["object_id"])
-    )
-    db_lock = threading.Lock()
+    db_lock = threading.Lock() if len(evaluators) > 1 else None
 
     def _run_idx(idx_and_ev: tuple[int, Mapping[str, object]]) -> dict[str, Any]:
         idx, ev = idx_and_ev
@@ -1441,30 +1268,15 @@ def run_evaluators_stage(
             load_checkpoint=load_checkpoint,
             save_checkpoint=save_checkpoint,
             stop=stop,
-            detach=detach,
-            cleanup_on_reuse=cleanup_on_reuse,
-            preloaded_cached=preloaded_checkpoints[idx],
-            preloaded_sol_content=sol_content,
             db_lock=db_lock,
         )
 
     items = list(enumerate(evaluators))
-    concurrency = int(plane.evaluator_max_concurrency)
-    if concurrency <= 0:
-        raise ValueError(f"evaluator_max_concurrency must be positive, got {concurrency}")
-    if len(items) == 1 or concurrency == 1:
-        raw_outcomes = [_run_idx(item) for item in items]
+    if len(items) == 1:
+        raw_outcomes = [_run_idx(items[0])]
     else:
-        with ThreadPoolExecutor(max_workers=min(len(items), concurrency)) as pool:
-            futures = [pool.submit(_run_idx, item) for item in items]
-            raw_outcomes = []
-            for future in futures:
-                try:
-                    raw_outcomes.append(future.result())
-                except BaseException:
-                    for pending in futures:
-                        pending.cancel()
-                    raise
+        with ThreadPoolExecutor(max_workers=len(items)) as pool:
+            raw_outcomes = list(pool.map(_run_idx, items))
 
     evaluator_results: list[dict[str, Any]] = []
     evaluation_reports: list[dict[str, Any]] = []
@@ -1496,8 +1308,6 @@ def run_single_evaluator(
     load_checkpoint: Callable[[Session, Claim, int, int], dict[str, Any] | None],
     save_checkpoint: Callable[..., int],
     stop: StopProbe | None = None,
-    detach: Any = None,
-    cleanup_on_reuse: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Execute one targeted evaluator during a single-evaluator retry attempt."""
     return _execute_one_evaluator(
@@ -1518,8 +1328,6 @@ def run_single_evaluator(
         load_checkpoint=load_checkpoint,
         save_checkpoint=save_checkpoint,
         stop=stop,
-        detach=detach,
-        cleanup_on_reuse=cleanup_on_reuse,
     )
 
 
@@ -1536,7 +1344,6 @@ def run_algorithm_stage(
     session_factory: Callable[[], Session],
     save_checkpoint: Callable[..., int],
     stop: StopProbe | None = None,
-    detach: Any = None,
 ) -> EvaluatedStageOutput:
     """一体化 algorithm 模式容器化执行，消费标准 ``solution.json`` 并在 cleanup 前持久化检查点。"""
     if config.algorithm is None:
@@ -1544,12 +1351,6 @@ def run_algorithm_stage(
     algo_stage = _stage_descriptor(
         plane, config.algorithm, kind_label="algorithm", session_factory=session_factory
     )
-    if plane.algorithm_registry is not None:
-        try:
-            plane.algorithm_registry.get(config.algorithm)
-        except ComputationUnavailableError:
-            if algo_stage is None:
-                raise
 
     request_payload: dict[str, Any] = {
         "artifact": {
@@ -1579,9 +1380,7 @@ def run_algorithm_stage(
     def _persist(stage_result: Any) -> Any:
         nonlocal evaluated
         if stage_result.status != "succeeded":
-            return _handle_non_succeeded_stage(
-                "algorithm", stage_result, claim, 1, session_factory
-            )
+            return None
         include_solution = "solution" in config.outputs
         with tempfile.TemporaryDirectory(prefix="ies-algo-project-") as tmp_dir:
             sol_path = Path(tmp_dir) / "solution.json"
@@ -1629,7 +1428,7 @@ def run_algorithm_stage(
                 planning_variables=tuple(planning_vars),
                 resources=dict(stage_result.resources or {}),
             )
-            # Durably persist container algorithm payload with Fencing Token BEFORE cleanup_stage.
+            # Durably persist container algorithm payload BEFORE cleanup_stage.
             run_worker_transaction(
                 session_factory,
                 save_checkpoint,
@@ -1642,29 +1441,19 @@ def run_algorithm_stage(
             )
             return evaluated
 
-    try:
-        stage_result = plane.stage_runner.run_stage(
-            StageExecutionSpec(
-                attempt_id=attempt.attempt_id,
-                stage_id="algorithm-r1",
-                fencing_token=str(claim.lease_token),
-                image=algo_stage.image,
-                command=algo_stage.command,
-                input_files=input_files,
-                required_outputs=("solution.json",),
-                collect_all_outputs=True,
-            ),
-            persist=_persist,
-            stop=stop,
-            **({"detach": detach} if detach is not None else {}),
-        )
-    except LeaseRejectedError:
-        raise StageExecutionError(
-            stage="algorithm",
-            status="fenced",
-            termination_reason="fenced",
-            detail="一体化算法阶段租约已失效(fenced)",
-        ) from None
+    stage_result = plane.stage_runner.run_stage(
+        StageExecutionSpec(
+            attempt_id=attempt.attempt_id,
+            stage_id="algorithm-r1",
+            image=algo_stage.image,
+            command=algo_stage.command,
+            input_files=input_files,
+            required_outputs=("solution.json",),
+            collect_all_outputs=True,
+        ),
+        persist=_persist,
+        stop=stop,
+    )
 
     if stage_result.status != "succeeded":
         _raise_stage_error("algorithm", stage_result)

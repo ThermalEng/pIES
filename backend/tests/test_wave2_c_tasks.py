@@ -13,7 +13,6 @@ import os
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
-from uuid import UUID
 
 # 单文件运行时的安全网: 固定 SQLite + 内存队列, 避免误连部署 Postgres/Redis
 os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
@@ -32,6 +31,7 @@ from iesplan import tasks as tasks_domain  # noqa: E402
 from iesplan.api import projects as projects_api  # noqa: E402
 from iesplan.api.deps import get_request_db  # noqa: E402
 from iesplan.application import tasks as tasks_uc  # noqa: E402
+from iesplan.application import worker as worker_app  # noqa: E402
 from iesplan.config import settings  # noqa: E402
 from iesplan.core.diagnostics import SEVERITY_ERROR, TASK_DATA_SNAPSHOT_MISSING, TASK_SOLVE_FAILED  # noqa: E402
 from iesplan.core.errors import NotFoundError  # noqa: E402
@@ -659,12 +659,11 @@ def test_cancel_queued_and_running_flows(client: TestClient, db: Session, engine
         assert tasks_domain.get_task(fresh, t1.id).status == "cancelled"
 
     t2, _ = tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="w2c-c2")
-    claim = tasks_uc.claim_task(db, t2.id, "w2c-worker-1")
+    claim = worker_app.acquire_attempt(db, t2.id, "w2c-worker-1")
     assert claim is not None
     cancelling = tasks_uc.cancel_task(db, t2.id)
     assert cancelling.status == "cancelling"
-    done = tasks_uc.acknowledge_cancel(db, t2.id)
-    assert done.status == "cancelled"
+    worker_app.cancel_attempt(db, claim)
     with _fresh_db(engine) as fresh:
         assert tasks_domain.get_task(fresh, t2.id).status == "cancelled"
 
@@ -717,10 +716,6 @@ def _fail_task(db: Session, task_id: int, *, code: str | None = None, message: s
     finished_attempt_id = attempt.id if attempt is not None else None
     if attempt is not None:
         tasks_domain.finish_attempt(db, attempt.id, "failed", stop_reason=code or "error")
-        lease = tasks_domain.get_active_lease_for_attempt(db, attempt.id)
-        if lease is not None:
-            tasks_domain.release_lease(db, attempt.id, lease.lease_token, status="revoked")
-        tasks_domain.release_slot(db, attempt.id)
     tasks_domain.set_task_status(db, task.id, "failed", business_outcome=outcome)
     tasks_domain.append_diagnostic(
         db, task_id=task.id, level=SEVERITY_ERROR, message=message,
@@ -731,7 +726,7 @@ def _fail_task(db: Session, task_id: int, *, code: str | None = None, message: s
 
 def _fail(db: Session, task_id: int) -> None:
     """新用例领取 → 经 tasks 域门面将任务置终态(failed), 供重试对照。"""
-    claim = tasks_uc.claim_task(db, task_id, "w2c-fail-exec")
+    claim = worker_app.acquire_attempt(db, task_id, "w2c-fail-exec")
     assert claim is not None
     _fail_task(db, task_id, code="TASK-SOLVE-001", message="w2c fail")
     db.commit()
@@ -787,28 +782,3 @@ def test_retry_terminal_task_consistent(client: TestClient, db: Session, engine:
         tasks_uc.retry_task(db, owner, t3.id)
     assert e2.value.code == "TASK-STATE-001"
     db.rollback()
-
-
-def test_claim_task_lease_shape(client: TestClient, db: Session, engine: Engine) -> None:
-    """租约: 领取建尝试+租约+running(已提交); 重复领取 None。"""
-    owner = _user(db, "w2c_owner_claim")
-    pid = _project(client, owner, "w2c-proj-claim")
-
-    t1, _ = tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="w2c-k1")
-    claim = tasks_uc.claim_task(db, t1.id, "w2c-worker-1")
-    assert claim is not None
-    assert claim.task_id == t1.id and claim.attempt_no == 1
-    assert isinstance(claim.lease_token, UUID)
-    assert tasks_uc.claim_task(db, t1.id, "w2c-worker-2") is None
-    with _fresh_db(engine) as fresh:
-        got = tasks_domain.get_task(fresh, t1.id)
-        assert got.status == "running"
-        lease = tasks_domain.get_active_lease_for_task(fresh, t1.id)
-        assert lease is not None and lease.attempt_id == claim.attempt_id
-
-    t2, _ = tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="w2c-k2")
-    old_claim = tasks_uc.claim_task(db, t2.id, "w2c-worker-1")
-    assert old_claim is not None
-    assert (old_claim.task_id, old_claim.attempt_no) == (t2.id, 1)
-    assert isinstance(old_claim.lease_token, UUID)
-    assert tasks_domain.get_task(db, t2.id).status == "running"

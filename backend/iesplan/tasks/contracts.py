@@ -599,18 +599,6 @@ class TaskAttemptRecord:
 
 
 @dataclass(frozen=True, slots=True)
-class TaskLeaseRecord:
-    """任务租约（task_leases 表公开视图；token 为不透明字符串）。"""
-
-    id: int
-    attempt_id: int
-    lease_token: str
-    status: str
-    acquired_by: str | None = None
-    acquired_at: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
 class TaskProgressRecord:
     """任务进度（task_progress 表公开视图，每尝试至多一行）。"""
 
@@ -635,18 +623,6 @@ class TaskDiagnosticRecord:
     stack_trace: str | None = None
     context: dict[str, Any] | None = None
     created_at: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class ComputeSlotRecord:
-    """计算并发槽（compute_slots 表公开视图）。"""
-
-    id: int
-    pool_name: str
-    status: str
-    capacity: int
-    in_use: int
-    current_attempt_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

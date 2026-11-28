@@ -27,14 +27,12 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from iesplan.api.auth import CurrentAdmin
 from iesplan.api.deps import get_request_db
 from iesplan.application.audits import query_audit
-from iesplan.application.tasks import get_diagnostics, unlock_task_case
-from iesplan.core.errors import ConflictError, NotFoundError
+from iesplan.application.tasks import get_diagnostics
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -73,49 +71,3 @@ def diagnostics_endpoint(
 ) -> dict:
     """运维诊断视图: 任务/队列/存储/保留策略/维护记录/最近失败任务。"""
     return get_diagnostics(db)
-
-
-# ---------------------------------------------------------------------------
-# 路由: 管理员维护操作(解锁)
-# ---------------------------------------------------------------------------
-
-
-class UnlockTaskRequest(BaseModel):
-    task_id: int
-
-
-@router.post("/unlock-task", summary="管理员解锁任务")
-def unlock_task_endpoint(
-    payload: UnlockTaskRequest,
-    db: Annotated[Session, Depends(get_request_db)],
-    admin: CurrentAdmin,
-) -> dict:
-    """管理员解锁卡死任务(宪法 §16 + domain-model §身份权限审计 维护入口)。
-
-    适用范围: running/cancelling 状态且租约已失活的任务; 执行: 吊销租约、
-    释放并发槽、终止当前尝试, 任务回到 queued 重新排队。全程审计
-    (audit_log + admin_maintenance_actions)。
-
-    本端点只做请求 DTO 与错误/响应映射: 一次转交完整用例
-    ``unlock_task_case``(存在性 → 状态规则 → 解锁执行归用例)。
-    """
-    decision = unlock_task_case(
-        db, task_id=payload.task_id, admin_id=admin.id
-    )
-    if decision.outcome == "not_found":
-        raise NotFoundError(
-            "任务不存在", params={"task_id": payload.task_id},
-            location={"object_type": "task", "object_id": payload.task_id},
-        )
-    if decision.outcome == "terminal":
-        raise ConflictError(
-            "终态任务无需解锁(可手动重试)",
-            params={"task_id": decision.task_id, "status": decision.status},
-            location={"object_type": "task", "object_id": decision.task_id},
-        )
-    if decision.outcome == "already_queued":
-        return {
-            "task_id": decision.task_id, "unlocked": False, "status": "queued",
-            "message": "任务已在排队",
-        }
-    return {"task_id": decision.task_id, "unlocked": True, "status": "queued"}

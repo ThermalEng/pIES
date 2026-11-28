@@ -5,10 +5,8 @@ containers (ADR-0016):
 - Isolates HTTP request threads from background scheduling, compute execution,
   large-file I/O, and plugin image builds via separate bounded executors;
 - Enforces ``compute_slots``, ``io_slots``, and ``build_slots`` from ``pies.toml``;
-- Reconciles in-flight ``job_runner`` stage containers on startup (and retries
-  reconciliation on transient failures) via existing ``TaskAttempt``,
-  ``Fencing Token``, and container labels without creating a second task state
-  machine or launching duplicate stage containers.
+- Sweeps leftover ``job_runner`` containers and marks any interrupted running
+  attempts from a previous control-plane process as failed on startup.
 """
 
 from __future__ import annotations
@@ -22,7 +20,6 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import wait as wait_futures
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Any
 
 from iesplan.application import worker as worker_app
@@ -37,7 +34,6 @@ class _ActiveTask:
     pool: str
     future: Future[str]
     cancel_event: threading.Event
-    fence_event: threading.Event
 
 
 class EmbeddedScheduler:
@@ -54,7 +50,6 @@ class EmbeddedScheduler:
         stage_runner: Any = None,
         worker_id: str | None = None,
         poll_interval: float = 0.5,
-        heartbeat_interval: float = 5.0,
     ) -> None:
         if session_factory is None:
             raise TypeError("EmbeddedScheduler 缺少必需的 session_factory(由组合根装配显式传入)")
@@ -66,7 +61,6 @@ class EmbeddedScheduler:
         self.stage_runner = stage_runner
         self.worker_id = worker_id or f"backend-{socket.gethostname()}-{os.getpid()}"
         self.poll_interval = float(poll_interval)
-        self.heartbeat_interval = float(heartbeat_interval)
 
         self._compute_executor = ThreadPoolExecutor(
             max_workers=self.compute_slots,
@@ -83,17 +77,10 @@ class EmbeddedScheduler:
         self._lock = threading.Lock()
         self._active: dict[int, _ActiveTask] = {}
         self._stop = threading.Event()
-        self._shutdown_event = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
-        self._last_heartbeat = 0.0
         self._started = False
         self._reconciled = False
-
-    @property
-    def shutdown_event(self) -> threading.Event:
-        """Control-plane shutdown event propagated as detach signal to active stage waits."""
-        return self._shutdown_event
 
     @property
     def is_running(self) -> bool:
@@ -120,7 +107,6 @@ class EmbeddedScheduler:
     def start(self) -> None:
         if self._started:
             return
-        self._shutdown_event.clear()
         self._stop.clear()
         if not self._reconciled:
             self.reconcile_on_startup()
@@ -140,7 +126,6 @@ class EmbeddedScheduler:
         )
 
     def stop(self, *, timeout: float = 10.0) -> None:
-        self._shutdown_event.set()
         self._stop.set()
         self._wake.set()
         deadline = time.monotonic() + max(0.0, float(timeout))
@@ -154,10 +139,6 @@ class EmbeddedScheduler:
             if active_futures:
                 remaining = max(0.0, deadline - time.monotonic())
                 wait_futures(active_futures, timeout=remaining)
-            try:
-                worker_app.publish_heartbeat(self.worker_id, {}, ttl=1)
-            except Exception:  # noqa: BLE001 - best-effort cleanup on shutdown
-                logger.debug("Failed to clear scheduler heartbeat on shutdown", exc_info=True)
             self._started = False
         self._shutdown_executors()
         logger.info("EmbeddedScheduler stopped: id=%s", self.worker_id)
@@ -167,88 +148,46 @@ class EmbeddedScheduler:
             executor.shutdown(wait=False, cancel_futures=True)
 
     def reconcile_on_startup(self) -> list[str]:
-        """Reconcile managed job_runner containers and authoritative active DB claims."""
+        """Clean up leftover job_runner containers and mark interrupted attempts failed."""
         actions: list[str] = []
         stages: tuple[Any, ...] = ()
         if self.stage_runner is not None:
             try:
-                stages = tuple(self.stage_runner.list_stages(include_stats=False))
-            except Exception:  # noqa: BLE001 - retry on subsequent ticks until job_runner responds
+                stages = tuple(self.stage_runner.list_stages())
+            except Exception:  # noqa: BLE001 - best-effort container sweep on startup
                 logger.warning(
-                    "Startup stage reconciliation could not list job_runner stages",
+                    "Startup stage cleanup could not list job_runner stages",
                     exc_info=True,
                 )
-                return actions
-
-        with self.session_factory() as db:
-            active_claims = worker_app.list_active_reconcilable_claims(db)
-            claim_pools = {
-                claim.attempt_id: worker_app.get_task_pool(db, claim.task_id)
-                for claim in active_claims
-            }
-
-        active_by_key = {
-            (str(claim.attempt_id), str(claim.lease_token)): claim
-            for claim in active_claims
-        }
-        adopted_attempts: set[int] = set()
-
-        # (a) Clean up any job_runner container whose (attempt_id, fencing_token)
-        # does not match any active DB claim; adopt matched container attempts.
         for stage in stages:
-            matched_claim = active_by_key.get(
-                (str(stage.attempt_id), str(stage.fencing_token))
-            )
-            if matched_claim is None:
-                if stage.running or stage.status in ("created", "running", "paused", "restarting"):
-                    try:
-                        self.stage_runner.stop_stage(stage.stage_execution_id, reason="fenced")
-                    except Exception:  # noqa: BLE001
-                        logger.warning(
-                            "Failed to stop orphaned stage %s",
-                            stage.stage_execution_id,
-                            exc_info=True,
-                        )
+            if stage.running or stage.status in ("created", "running", "paused", "restarting"):
                 try:
-                    self.stage_runner.cleanup_stage(stage.stage_execution_id, force=False)
-                    actions.append(f"cleaned:{stage.stage_execution_id}")
+                    self.stage_runner.stop_stage(stage.stage_execution_id, reason="startup_cleanup")
                 except Exception:  # noqa: BLE001
                     logger.warning(
-                        "Failed to cleanup orphaned stage %s",
+                        "Failed to stop leftover stage %s",
                         stage.stage_execution_id,
                         exc_info=True,
                     )
-                continue
+            try:
+                self.stage_runner.cleanup_stage(stage.stage_execution_id, force=False)
+                actions.append(f"cleaned:{stage.stage_execution_id}")
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "Failed to cleanup leftover stage %s",
+                    stage.stage_execution_id,
+                    exc_info=True,
+                )
 
-            pool = claim_pools[matched_claim.attempt_id]
-            if (
-                (pool != "compute" or self.compute is not None)
-                and matched_claim.attempt_id not in adopted_attempts
-                and self._can_adopt_attempt(matched_claim.attempt_id)
-            ):
-                adopted_attempts.add(matched_claim.attempt_id)
-                self._launch_claimed_task(matched_claim, pool=pool)
-                actions.append(f"adopted:{stage.stage_execution_id}")
-
-        # (b) Launch recovery for EVERY remaining active DB claim even if job_runner
-        # has zero containers for that attempt (pre-Stage-1, inter-stage, post-cleanup).
-        for claim in active_claims:
-            if claim.attempt_id in adopted_attempts:
-                continue
-            pool = claim_pools[claim.attempt_id]
-            if pool == "compute" and self.compute is None:
-                continue
-            if self._can_adopt_attempt(claim.attempt_id):
-                adopted_attempts.add(claim.attempt_id)
-                self._launch_claimed_task(claim, pool=pool)
-                actions.append(f"adopted:attempt-{claim.attempt_id}")
+        interrupted = worker_app.run_worker_transaction(
+            self.session_factory,
+            worker_app.fail_interrupted_attempts,
+        )
+        for task_id in interrupted:
+            actions.append(f"failed_interrupted:{task_id}")
 
         self._reconciled = True
         return actions
-
-    def _can_adopt_attempt(self, attempt_id: int) -> bool:
-        with self._lock:
-            return attempt_id not in self._active
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -260,17 +199,10 @@ class EmbeddedScheduler:
             self._wake.clear()
 
     def tick_once(self) -> None:
-        """Execute one scheduler cycle: reconcile if needed, reap, control check, heartbeat, claim."""
-        if self.stage_runner is not None and not self._reconciled:
+        """Execute one scheduler cycle: reconcile once if needed, reap finished, claim."""
+        if not self._reconciled:
             self.reconcile_on_startup()
-            if not self._reconciled:
-                return
         self._reap_finished()
-        now = time.monotonic()
-        if now - self._last_heartbeat >= self.heartbeat_interval:
-            self._publish_heartbeat()
-            self._check_controls()
-            self._last_heartbeat = now
         if self._stop.is_set():
             return
         if self.compute is not None:
@@ -292,53 +224,11 @@ class EmbeddedScheduler:
                     item.pool,
                 )
 
-    def _publish_heartbeat(self) -> None:
-        with self._lock:
-            running_attempts = [
-                {"task_id": item.claim.task_id, "attempt_id": item.claim.attempt_id, "pool": item.pool}
-                for item in self._active.values()
-            ]
-        payload = {
-            "worker_id": self.worker_id,
-            "host": socket.gethostname(),
-            "pid": os.getpid(),
-            "pool": "backend",
-            "alive_at": datetime.now(UTC).isoformat(),
-            "running_attempts": running_attempts,
-            "load": {
-                "compute_active": self.active_compute_count,
-                "compute_slots": self.compute_slots,
-                "io_active": self.active_io_count,
-                "io_slots": self.io_slots,
-            },
-        }
-        worker_app.publish_heartbeat(
-            self.worker_id, payload, ttl=max(5, int(self.heartbeat_interval * 3))
-        )
-
-    def _check_controls(self) -> None:
-        with self._lock:
-            items = list(self._active.values())
-        for item in items:
-            try:
-                with self.session_factory() as db:
-                    reason = worker_app.attempt_stop_reason(db, item.claim)
-            except Exception:  # noqa: BLE001
-                logger.debug("Control probe failed for attempt=%s", item.claim.attempt_id, exc_info=True)
-                continue
-            if reason == "fenced":
-                item.fence_event.set()
-            elif reason == "cancelled":
-                item.cancel_event.set()
-
     def _fill_pool(self, pool: str, capacity: int) -> None:
         while not self._stop.is_set():
             current = self.active_compute_count if pool == "compute" else self.active_io_count
             if current >= capacity:
                 return
-            with self.session_factory() as db:
-                if not worker_app.slot_available(db, pool):
-                    return
             task_id = worker_app.dequeue_task(pool)
             if task_id is None:
                 with self.session_factory() as db:
@@ -353,7 +243,6 @@ class EmbeddedScheduler:
 
     def _launch_claimed_task(self, claim: worker_app.Claim, *, pool: str) -> None:
         cancel_event = threading.Event()
-        fence_event = threading.Event()
         executor = self._compute_executor if pool == "compute" else self._io_executor
         compute_arg = self.compute if pool == "compute" else None
         future = executor.submit(
@@ -361,9 +250,7 @@ class EmbeddedScheduler:
             self.session_factory,
             claim,
             worker_id=self.worker_id,
-            stop_event=fence_event,
             cancel_event=cancel_event,
-            detach_event=self._shutdown_event,
             compute=compute_arg,
         )
         with self._lock:
@@ -372,7 +259,6 @@ class EmbeddedScheduler:
                 pool=pool,
                 future=future,
                 cancel_event=cancel_event,
-                fence_event=fence_event,
             )
 
 

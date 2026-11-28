@@ -27,7 +27,6 @@ submit_attempt_result / fail_attempt / cancel_attempt 带 token 完成
 from __future__ import annotations
 
 import logging
-import time
 import traceback
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -45,9 +44,7 @@ from iesplan.core.diagnostics import (
 from iesplan.core.errors import AppError
 from iesplan.worker import executors
 from iesplan.worker.executors import (
-    ControlPlaneDetached,
     EngineRunError,
-    LeaseFenced,
     ResourceExhaustedError,
     RunContext,
     TaskCancelled,
@@ -86,29 +83,10 @@ def _stop_probe(ctx: RunContext):
     return ctx.stop_reason
 
 
-def _cleanup_checkpointed_stage(
-    plane: Any,
-    attempt_id: int | str,
-    *,
-    stage_id: str | None = None,
-    stage_id_prefix: str | None = None,
-) -> None:
-    stage_runner = getattr(plane, "stage_runner", None)
-    cleanup = getattr(stage_runner, "cleanup_completed_stages", None)
-    if cleanup is not None:
-        cleanup(attempt_id=str(attempt_id), stage_id=stage_id, stage_id_prefix=stage_id_prefix)
-
-
 def _raise_for_receipt_status(receipt: Any) -> None:
-    """回执分流：取消、超时、隔离各自独立；成功直接通过。
-
-    租约隔离（fenced）绝不能走取消路径：不得报告取消，不得写终态。
-    其他非成功回执走 EngineRunError（结构化失败，不伪装成功）。
-    """
+    """回执分流：取消、超时各自独立；成功直接通过。"""
     if receipt.status == "cancelled":
         raise TaskCancelled("solve")
-    if receipt.status == "fenced":
-        raise LeaseFenced()
     if receipt.status == "timed_out":
         raise TaskTimedOut(
             f"求解执行超时(receipt={receipt.receipt_id}): {receipt.error}"
@@ -131,7 +109,6 @@ def _predict_round(
         ctx.claim, 1,
     )
     if saved is not None:
-        _cleanup_checkpointed_stage(plane, ctx.claim.attempt_id, stage_id_prefix="predict-r1")
         ctx.prediction_artifacts[1] = saved[2]
         return saved[:2]
     series, predicted, artifacts = worker_app.predict_round_stage(
@@ -142,15 +119,8 @@ def _predict_round(
         number=1,
         session_factory=ctx.session_factory,
         save_checkpoint=worker_app.save_prediction_checkpoint,
-        save_group_checkpoint=worker_app.save_prediction_group_checkpoint,
-        load_group_checkpoint=worker_app.load_prediction_group_checkpoint,
-        publish_combined_checkpoint=worker_app.publish_prediction_checkpoint_with_artifacts,
         stop=_stop_probe(ctx),
-        detach=ctx.detach_event,
         on_stage_resources=ctx.update_stage_resources,
-        cleanup_on_reuse=lambda sid: _cleanup_checkpointed_stage(
-            plane, ctx.claim.attempt_id, stage_id=sid
-        ),
     )
     ctx.prediction_artifacts[1] = artifacts
     return series, predicted
@@ -174,22 +144,18 @@ def _solve_round(
             session_factory=ctx.session_factory,
             save_checkpoint=worker_app.save_bundle_checkpoint,
             stop=_stop_probe(ctx),
-            detach=ctx.detach_event,
             on_stage_resources=ctx.update_stage_resources,
         )
         saved = worker_app.run_worker_transaction(
             ctx.session_factory, worker_app.restore_round,
             ctx.claim, number,
         )
-    else:
-        _cleanup_checkpointed_stage(plane, ctx.claim.attempt_id, stage_id=f"generate-r{number}")
     bundle = saved.bundle
     generated_id = saved.generated_id
     bundle_refs = saved.files["bundle_files"]
     attempt = replace(attempt, bundle_id=saved.bundle_id)
     ctx.progress(40.0, "generate", None)
     if saved.receipt is not None:
-        _cleanup_checkpointed_stage(plane, ctx.claim.attempt_id, stage_id=f"solve-r{number}")
         receipt, collected = saved.receipt, saved.outputs
         solution_refs = saved.files["solution"]
     else:
@@ -207,7 +173,6 @@ def _solve_round(
             generated_id=generated_id,
             session_factory=ctx.session_factory,
             stop=_stop_probe(ctx),
-            detach=ctx.detach_event,
         )
     ctx.update_stage_resources(receipt.resource_usage)
     _raise_for_receipt_status(receipt)
@@ -313,10 +278,6 @@ def _execute_evaluator_retry(ctx: RunContext, retry_req: Mapping[str, Any]) -> t
         load_checkpoint=worker_app.load_evaluator_checkpoint,
         save_checkpoint=worker_app.save_evaluator_checkpoint,
         stop=_stop_probe(ctx),
-        detach=ctx.detach_event,
-        cleanup_on_reuse=lambda sid: _cleanup_checkpointed_stage(
-            plane, ctx.claim.attempt_id, stage_id=sid
-        ),
     )
 
     new_entry = dict(ev_out["result_entry"])
@@ -398,16 +359,7 @@ def _execute_compute(ctx: RunContext) -> tuple[dict, dict | None]:
                 session_factory=ctx.session_factory,
                 save_checkpoint=worker_app.save_algorithm_checkpoint,
                 stop=_stop_probe(ctx),
-                detach=ctx.detach_event,
             )
-            if evaluated.solution_ref is None:
-                loaded_algo = worker_app.run_worker_transaction(
-                    ctx.session_factory, worker_app.load_algorithm_checkpoint, ctx.claim,
-                )
-                if loaded_algo is not None and loaded_algo.solution_ref is not None:
-                    evaluated = loaded_algo
-        else:
-            _cleanup_checkpointed_stage(plane, ctx.claim.attempt_id, stage_id="algorithm-r1")
         ctx.update_stage_resources(evaluated.resources)
         result = evaluated.result
         outcome = worker_app.business_outcome_for(result)
@@ -443,10 +395,6 @@ def _execute_compute(ctx: RunContext) -> tuple[dict, dict | None]:
             load_checkpoint=worker_app.load_evaluator_checkpoint,
             save_checkpoint=worker_app.save_evaluator_checkpoint,
             stop=_stop_probe(ctx),
-            detach=ctx.detach_event,
-            cleanup_on_reuse=lambda sid: _cleanup_checkpointed_stage(
-                plane, ctx.claim.attempt_id, stage_id=sid
-            ),
         )
         payload: dict[str, Any] = {
             "outcome": outcome,
@@ -485,10 +433,6 @@ def _execute_compute(ctx: RunContext) -> tuple[dict, dict | None]:
         load_checkpoint=worker_app.load_evaluator_checkpoint,
         save_checkpoint=worker_app.save_evaluator_checkpoint,
         stop=_stop_probe(ctx),
-        detach=ctx.detach_event,
-        cleanup_on_reuse=lambda sid: _cleanup_checkpointed_stage(
-            plane, ctx.claim.attempt_id, stage_id=sid
-        ),
     )
 
     ctx.sealed_output_files.update(sealed)
@@ -572,30 +516,15 @@ def run_task(
     claim: worker_app.Claim,
     *,
     worker_id: str = "",
-    stop_event: Any = None,
     cancel_event: Any = None,
-    detach_event: Any = None,
     compute: Any = None,
 ) -> str:
-    """执行已领取的任务并落终态(带 fencing 提交/失败/取消收拢)。
+    """执行已领取的任务并落终态。
 
-    参数:
-        session_factory: 会话工厂(Worker 持有的唯一会话来源; 各阶段按需
-            开短会话, 本函数不持有跨阶段的 Session)。
-        claim: acquire_attempt 的领取结果(尝试 + 租约 + token)。
-        stop_event: 取消/优雅退出事件(透传给执行器检查点与隔离子进程)。
-        compute: 计算执行面(组合根装配; 计算任务必需, 缺失即明确不可用)。
-    返回:
-        终态状态: completed / failed / cancelled / lease_rejected / fenced。
-        fenced 表示回执证明租约已失效：本次执行结果被丢弃，不写任何终态、
-        不报取消。
     事务边界: 本函数不调用 commit/rollback, 不持有跨阶段的 Session, 不写
     ORM; 任务/快照读完即关闭读取会话, 求解/分析/导出在无数据库事务状态
     下运行, 领取/进度/评估写入/提交/失败/取消各自的新短会话短事务
-    由 application.worker 用例拥有并提交(领取已在执行前提交, 故执行期
-    回滚不会丢失租约; 失败收拢不再误判为 lease_rejected)。计算阶段产物
-    经公开网关分段保存；最终提交复用已有对象并封存新输出，证据/评价/
-    索引/终态同事务发布，失败不撤销先前检查点。本函数只编排和传参。
+    由 application.worker 用例拥有并提交。
     """
     factory = session_factory
 
@@ -621,18 +550,16 @@ def run_task(
         accepted = worker_app.run_worker_transaction(
             factory,
             lambda db: worker_app.report_attempt_progress(
-                db, claim.attempt_id, claim.lease_token, task.id, percent, stage,
+                db, claim.attempt_id, task.id, percent, stage,
                 payload_detail or None,
             ),
         )
         if not accepted:
-            raise worker_app.LeaseRejectedError(
-                "进度上报遭租约拒绝", params={"attempt_id": claim.attempt_id},
-            )
+            raise EngineRunError(f"尝试已非运行态，进度上报中止(attempt_id={claim.attempt_id})")
 
     ctx = RunContext(
         task=task, claim=claim, session_factory=factory, worker_id=worker_id,
-        stop_event=stop_event, cancel_event=cancel_event, detach_event=detach_event,
+        cancel_event=cancel_event,
         snapshot=snapshot, progress_fn=_report_progress, compute=compute,
     )
     try:
@@ -640,8 +567,6 @@ def run_task(
         ctx.progress(0, "start")
         payload, output_files = dispatch(ctx)
         ctx.checkpoint("submit")
-        # 完成路径要求显式合法 outcome: 缺字段默认成功已删除, 缺失/非法
-        # 即确定性失败, 绝不落成功(合法集合归 tasks 域所有)。
         outcome = payload.get("outcome")
         if outcome not in worker_app.BUSINESS_OUTCOMES:
             raise EngineRunError(f"执行器未返回显式合法 outcome: {outcome!r}")
@@ -655,79 +580,41 @@ def run_task(
             ),
         )
         return "completed"
-    except ControlPlaneDetached:
-        logger.info(
-            "控制面关闭分离，保留活跃尝试与容器待重启接管: task=%s attempt=%s",
-            task.id,
-            claim.attempt_id,
-        )
-        return "detached"
-    except LeaseFenced:
-        logger.warning("租约隔离，丢弃本次执行结果: task=%s", task.id)
-        return "fenced"
     except TaskCancelled as exc:
         return _handle_cancel(factory, ctx, claim, exc.stage)
     except TaskTimedOut as exc:
-        message = str(exc)
-        try:
-            worker_app.run_worker_transaction(
-                factory, worker_app.timeout_attempt, claim, message=message,
-            )
-        except worker_app.LeaseRejectedError:
-            return "lease_rejected"
+        worker_app.run_worker_transaction(
+            factory, worker_app.timeout_attempt, claim, message=str(exc),
+        )
         return "timed_out"
     except worker_app.ComputationUnavailableError as exc:
         if exc.reason == "cancelled":
             return _handle_cancel(factory, ctx, claim, "generate")
-        if exc.reason == "fenced":
-            return "fenced"
         return _handle_failure(factory, ctx, claim, exc)
     except worker_app.StageExecutionError as exc:
         if exc.status == "cancelled":
             return _handle_cancel(factory, ctx, claim, exc.stage)
-        if exc.status == "fenced":
-            logger.warning("阶段租约隔离，丢弃本次执行结果: task=%s stage=%s", task.id, exc.stage)
-            return "fenced"
         if exc.status == "timed_out":
-            try:
-                worker_app.run_worker_transaction(
-                    factory, worker_app.timeout_attempt, claim, message=exc.detail,
-                )
-            except worker_app.LeaseRejectedError:
-                return "lease_rejected"
+            worker_app.run_worker_transaction(
+                factory, worker_app.timeout_attempt, claim, message=exc.detail,
+            )
             return "timed_out"
         if exc.status == "oom":
-            try:
-                worker_app.run_worker_transaction(
-                    factory, worker_app.fail_resource_attempt, claim,
-                    cause=exc.detail,
-                    resources=executors.normalize_worker_resources(
-                        exc.resources or ctx.stage_resources
-                    ),
-                )
-            except worker_app.LeaseRejectedError:
-                return "lease_rejected"
-            return "failed"
-        return _handle_failure(factory, ctx, claim, EngineRunError(exc.detail))
-    except (
-        worker_app.LeaseRejectedError, SnapshotInputError, EngineRunError,
-        AppError,
-    ) as exc:
-        return _handle_failure(factory, ctx, claim, exc)
-    except (MemoryError, ResourceExhaustedError) as exc:
-        try:
-            resources = (
-                executors.normalize_worker_resources(ctx.stage_resources)
-                if ctx.stage_resources
-                else worker_app.observe_local_resources().to_dict()
-            )
             worker_app.run_worker_transaction(
                 factory, worker_app.fail_resource_attempt, claim,
-                cause=type(exc).__name__ + (f": {exc}" if str(exc) else ""),
-                resources=resources,
+                cause=exc.detail,
+                resources=dict(exc.resources or ctx.stage_resources or {}),
             )
-        except worker_app.LeaseRejectedError:
-            return "lease_rejected"
+            return "failed"
+        return _handle_failure(factory, ctx, claim, EngineRunError(exc.detail))
+    except (SnapshotInputError, EngineRunError, AppError) as exc:
+        return _handle_failure(factory, ctx, claim, exc)
+    except (MemoryError, ResourceExhaustedError) as exc:
+        worker_app.run_worker_transaction(
+            factory, worker_app.fail_resource_attempt, claim,
+            cause=type(exc).__name__ + (f": {exc}" if str(exc) else ""),
+            resources=dict(ctx.stage_resources or {}),
+        )
         return "failed"
     except Exception as exc:  # noqa: BLE001 - 尝试边界: 任何未预期异常落确定性失败
         logger.exception("任务执行内部错误: task=%s", task.id)
@@ -737,11 +624,7 @@ def run_task(
 def _handle_cancel(
     factory: Callable[[], Session], ctx: RunContext, claim: worker_app.Claim, stage: str,
 ) -> str:
-    """取消收拢(03 §6.1): 部分完成的批量子任务 → partial_batch。
-
-    样本计数读与取消收拢写各自新短会话; 收拢事务由 application.worker
-    用例提交, 本函数不调用 commit/rollback。
-    """
+    """取消收拢(03 §6.1): 部分完成的批量子任务 → partial_batch。"""
     task = ctx.task
     logger.info("任务取消: task=%s stage=%s", task.id, stage)
     outcome = None
@@ -752,90 +635,53 @@ def _handle_cancel(
         )
         if completed > 0:
             outcome = "partial_batch"
-    for retry in range(6):
-        try:
-            worker_app.run_worker_transaction(
-                factory, worker_app.cancel_attempt, claim, outcome=outcome,
-            )
-            return "cancelled"
-        except worker_app.LeaseRejectedError:
-            logger.warning("取消收拢遭租约隔离，停止写回: task=%s", task.id)
-            return "lease_rejected"
-        except AppError as exc:
-            # 只有权威终态才可认定取消/完成竞态已落定；不得看到 Redis
-            # 信号便返回 cancelled 而遗留 running attempt 与占用的槽位。
-            latest = worker_app.run_worker_transaction(
-                factory, worker_app.get_task_record, task.id,
-            )
-            if latest is not None and latest.status in (
-                "completed", "failed", "cancelled", "timed_out",
-            ):
-                logger.info("取消与终态竞态: task=%s status=%s", task.id, latest.status)
-                return latest.status
-            if retry < 5:
-                time.sleep(0.05)  # 仅异常路径短暂等候并发状态事务提交
-                continue
-            logger.error(
-                "取消信号与权威任务状态不一致: task=%s status=%s error=%s",
-                task.id, latest.status if latest is not None else "missing", exc,
-            )
-            return _handle_failure(
-                factory, ctx, claim,
-                EngineRunError("停止信号与权威取消状态不一致，执行已停止"),
-            )
-    raise AssertionError("取消收拢循环未返回")
+    try:
+        worker_app.run_worker_transaction(
+            factory, worker_app.cancel_attempt, claim, outcome=outcome,
+        )
+        return "cancelled"
+    except AppError as exc:
+        latest = worker_app.run_worker_transaction(
+            factory, worker_app.get_task_record, task.id,
+        )
+        if latest is not None and latest.status in (
+            "completed", "failed", "cancelled", "timed_out",
+        ):
+            logger.info("取消与终态竞态: task=%s status=%s", task.id, latest.status)
+            return latest.status
+        logger.error(
+            "取消信号与权威任务状态不一致: task=%s status=%s error=%s",
+            task.id, latest.status if latest is not None else "missing", exc,
+        )
+        return _handle_failure(
+            factory, ctx, claim,
+            EngineRunError("停止信号与权威取消状态不一致，执行已停止"),
+        )
 
 
 def _handle_failure(
     factory: Callable[[], Session], ctx: RunContext, claim: worker_app.Claim, exc: Exception,
 ) -> str:
-    """失败收拢(03 §6.3): 快照/输入问题 → blocking insufficient_evidence。
-
-    每次收拢写各自新短会话; 收拢事务由 application.worker 用例提交, 本函数
-    不调用 commit/rollback。返回失败终态; 真正的租约失效类错误不写终态
-    执行失败按实际错误收拢。
-    已提交的进度/评估不受本次收拢回滚影响(各短事务互不包揽)。
-    """
-    if isinstance(exc, worker_app.LeaseRejectedError):
-        logger.warning("租约失效, 停止一切写回: task=%s (%s)", claim.task_id, exc)
-        return "lease_rejected"
+    """失败收拢(03 §6.3): 快照/输入问题 → blocking insufficient_evidence。"""
     if isinstance(exc, worker_app.ComputationUnavailableError):
-        # 计算阶段网关结构化 unavailable(无可用 provider/能力延期):
-        # 错误类型经 application.worker 门面消费(门禁 20: Worker 不直引
-        # computation), 失败语义与 computation 边界同源。
-        # 确定性失败落 failed + TASK-SOLVE-001, 保留原始原因(含 reason),
-        # 不得包成"内部错误", 更不得误判为 lease_rejected。
-        try:
-            worker_app.run_worker_transaction(
-                factory, worker_app.fail_attempt, claim, code=TASK_SOLVE_FAILED,
-                message=f"{exc} (reason={exc.reason})",
-                level=SEVERITY_ERROR,
-                model_source=exc.model_source,
-                stack_trace=traceback.format_exc(limit=10),
-            )
-        except worker_app.LeaseRejectedError:
-            return "lease_rejected"
-        return "failed"
-    if isinstance(exc, SnapshotInputError):
-        try:
-            worker_app.run_worker_transaction(
-                factory, worker_app.fail_attempt, claim,
-                code=exc.code, message=str(exc), level=exc.severity,
-                outcome="insufficient_evidence",
-            )
-        except worker_app.LeaseRejectedError:
-            return "lease_rejected"
-        return "failed"
-    # 计算不可用/执行不可用/引擎/内部失败: 确定性失败落 failed, 不自动重试。
-    # 错误码取结构化错误自带码(计算入口显式不可用为 TASK-SOLVE-001,
-    # 未实现 I/O 执行入口为 TASK-EXEC-001), 未预期异常沿用 TASK-SOLVE-001
-    # 包络; 原始原因保留在 message 中。
-    code = exc.code if isinstance(exc, AppError) else TASK_SOLVE_FAILED
-    try:
         worker_app.run_worker_transaction(
-            factory, worker_app.fail_attempt, claim, code=code, message=str(exc),
+            factory, worker_app.fail_attempt, claim, code=TASK_SOLVE_FAILED,
+            message=f"{exc} (reason={exc.reason})",
+            level=SEVERITY_ERROR,
+            model_source=exc.model_source,
             stack_trace=traceback.format_exc(limit=10),
         )
-    except worker_app.LeaseRejectedError:
-        return "lease_rejected"
+        return "failed"
+    if isinstance(exc, SnapshotInputError):
+        worker_app.run_worker_transaction(
+            factory, worker_app.fail_attempt, claim,
+            code=exc.code, message=str(exc), level=exc.severity,
+            outcome="insufficient_evidence",
+        )
+        return "failed"
+    code = exc.code if isinstance(exc, AppError) else TASK_SOLVE_FAILED
+    worker_app.run_worker_transaction(
+        factory, worker_app.fail_attempt, claim, code=code, message=str(exc),
+        stack_trace=traceback.format_exc(limit=10),
+    )
     return "failed"

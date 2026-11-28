@@ -69,15 +69,11 @@ def test_assemble_container_execution_plane_and_scheduler(monkeypatch) -> None:
     assert policy.max_timeout_seconds == settings.solver_max_timeout_seconds
     assert policy.memory_mb == settings.solver_max_memory_mib
     assert policy.cpu_cores == settings.solver_max_cpu_cores
-    assert policy.pids_limit == settings.stage_pids_limit
-    assert policy.tmpfs_size_mb == settings.stage_tmpfs_size_mb
     assert policy.stop_grace_seconds == settings.stage_stop_grace_seconds
-    assert policy.evaluator_max_concurrency == settings.stage_evaluator_max_concurrency
     plane = api.compute_execution_plane()
     assert plane is not None
     assert plane.stage_runner is api.stage_runner
     assert plane.stage_catalog is api.builtin_stage_catalog
-    assert plane.evaluator_max_concurrency == settings.stage_evaluator_max_concurrency
     assert "job_runner" in api.health()
 
     scheduler = assemble_embedded_scheduler(api)
@@ -95,18 +91,6 @@ def test_assemble_container_execution_plane_and_scheduler(monkeypatch) -> None:
     broken = ApplicationContext(session_factory=api.session_factory)
     with pytest.raises(RuntimeError, match="compute execution plane"):
         assemble_embedded_scheduler(broken)
-
-
-def test_assemble_configures_queue_mode_from_environment(monkeypatch) -> None:
-    """组合根是队列选型的唯一环境解释点: 任务队列接收解析后的配置。"""
-    from iesplan.tasks import queue as queue_module
-
-    monkeypatch.setenv("IESPLAN_QUEUE", "memory")
-    try:
-        assemble_api()
-        assert queue_module._resolve_queue_mode() == "memory"
-    finally:
-        queue_module.configure_queue_mode(None)
 
 
 def test_public_facades_register_domain_metadata() -> None:

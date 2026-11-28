@@ -25,16 +25,13 @@ application.audits, storage}``；不导入 ORM、不导入领域内部模块。
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any
 
 from sqlalchemy.orm import Session
 
 from iesplan import audit as audit_domain
 from iesplan import project as project_domain
 from iesplan import tasks as tasks_domain
-from iesplan.application.audits import record_unlock_audit
-from iesplan.core.diagnostics import SEVERITY_INFO
 from iesplan.storage import storage_stats as _storage_stats
 
 
@@ -96,88 +93,14 @@ def get_diagnostics(db: Session) -> dict[str, Any]:
              "params": row.params, "result": row.result}
             for row in actions
         ],
-        # 队列为可重建视图(PG 为权威事实), 降级只提示不影响健康判定
-        "healthy": storage["healthy"] and not queue_view["degraded"],
+        "healthy": storage["healthy"],
     }
 
 
-def _unlock_task(db: Session, *, task_id: int, admin_id: int) -> dict[str, Any]:
-    """解锁步骤(只 flush，不提交；事务由 ``unlock_task`` 拥有)。"""
-    # 吊销租约 + 终止运行尝试 + 释放并发槽(running/cancelling → queued)
-    attempts = tasks_domain.list_attempts(db, task_id)
-    attempt_ids = [a.id for a in attempts]
-    if attempt_ids:
-        tasks_domain.revoke_leases_for_attempts(db, attempt_ids)
-    for attempt in attempts:
-        if attempt.status == "running":
-            tasks_domain.finish_attempt(db, attempt.id, "stopped", stop_reason="admin_unlock")
-    for attempt in attempts:
-        tasks_domain.release_slot(db, attempt.id)
-
-    record = tasks_domain.set_task_status(db, task_id, "queued", business_outcome=None)
-    tasks_domain.append_diagnostic(
-        db, task_id=task_id, level=SEVERITY_INFO, code="TASK-ADMIN-001",
-        message="管理员解锁, 任务重新排队",
-        context={"unlocked_by": admin_id},
-    )
-    clear_task_cancel(task_id)
-    enqueue_task(
-        task_id, tasks_domain.POOL_BY_TYPE.get(record.type, "compute"),
-        task_type=record.type, snapshot_id=record.calc_snapshot_id,
-    )
-    project_domain.record_maintenance_action(
-        db,
-        action_type="user_override",
-        performed_by=admin_id,
-        status="succeeded",
-        params={"task_id": task_id, "task_type": record.type, "from": "running/cancelling"},
-        result={"to": "queued"},
-    )
-    record_unlock_audit(db, admin_id=admin_id, task_id=task_id, task_type=record.type)
-    return {"task_id": task_id, "unlocked": True, "status": "queued"}
-
-
-#: 解锁预检与执行结局: not_found/terminal 由 API 映射为
-#: 404/409 错误, already_queued/unlocked 映射为 200 响应
-UnlockOutcome = Literal["not_found", "terminal", "already_queued", "unlocked"]
-
-
-@dataclass(frozen=True)
-class UnlockDecision:
-    """解锁完整用例结果(与 HTTP 无关): 状态规则由本层拥有, 错误/响应映射归 API。"""
-
-    outcome: UnlockOutcome
-    task_id: int
-    status: str | None = None
-
-
-def unlock_task_case(
-    db: Session, *, task_id: int, admin_id: int
-) -> UnlockDecision:
-    """管理员解锁卡死任务并按原快照重新排队。"""
-    task = tasks_domain.get_task(db, task_id)
-    if task is None:
-        return UnlockDecision("not_found", task_id)
-    if task.status in tasks_domain.TERMINAL_STATUSES:
-        return UnlockDecision("terminal", task.id, task.status)
-    if task.status == "queued":
-        return UnlockDecision("already_queued", task.id, "queued")
-    try:
-        _unlock_task(db, task_id=task.id, admin_id=admin_id)
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
-    return UnlockDecision("unlocked", task.id, "queued")
-
-
 __all__ = [
-    "UnlockDecision",
-    "UnlockOutcome",
     "clear_task_cancel",
     "enqueue_task",
     "get_diagnostics",
     "queue_status",
     "storage_stats",
-    "unlock_task_case",
 ]

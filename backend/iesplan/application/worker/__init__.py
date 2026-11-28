@@ -39,15 +39,14 @@ from iesplan.application.worker.attempt_cases import (
     acquire_attempt,
     cancel_attempt,
     fail_attempt,
+    fail_interrupted_attempts,
     fail_resource_attempt,
     report_attempt_progress,
-    report_task_process_exit,
     submit_attempt_result,
     timeout_attempt,
 )
 from iesplan.application.worker.checkpoints import (
     execute_saved_bundle,
-    find_active_evaluator_retry_for_source,
     list_evaluator_retry_requests,
     load_algorithm_checkpoint,
     load_evaluator_checkpoint,
@@ -55,18 +54,14 @@ from iesplan.application.worker.checkpoints import (
     load_pending_evaluator_retry,
     load_prediction_checkpoint,
     load_prediction_checkpoint_for_task,
-    load_prediction_group_checkpoint,
     load_restoration_checkpoint,
-    publish_prediction_checkpoint_with_artifacts,
     restore_round,
     save_algorithm_checkpoint,
     save_bundle_checkpoint,
     save_evaluator_checkpoint,
     save_evaluator_retry_request,
     save_prediction_checkpoint,
-    save_prediction_group_checkpoint,
     save_restoration_checkpoint,
-    save_stage_outcome_checkpoint,
 )
 from iesplan.application.worker.compute_cases import (
     HOURLY_OBJECT_PATH,
@@ -102,16 +97,10 @@ from iesplan.application.worker.evidence_cases import (
 from iesplan.application.worker.lease_cases import (
     CalcSnapshotRecord,
     Claim,
-    LeaseRejectedError,
     TaskRecord,
-    attempt_stop_reason,
     dequeue_task,
-    get_reconcilable_claim,
     get_task_pool,
-    list_active_reconcilable_claims,
-    publish_heartbeat,
-    slot_available,
-    verify_lease,
+    list_running_attempts,
 )
 from iesplan.application.worker.report_cases import (
     ReportCheckResult,
@@ -130,30 +119,25 @@ from iesplan.application.worker.runner_cases import (
     parse_dataset_csv,
 )
 from iesplan.application.worker.transactions import run_worker_transaction
-from iesplan.computation import ComputationUnavailableError, observe_local_resources
-from iesplan.computation.runtime.stage_runner import ControlPlaneDetached
+from iesplan.computation import ComputationUnavailableError
 from iesplan.tasks import (
     BUSINESS_OUTCOMES,
     ExecutionUnavailableError,
 )
 
 __all__ = [
-    "ControlPlaneDetached",
     "FrozenSeriesInputs",
     "get_task_pool",
-    "find_active_evaluator_retry_for_source",
-    "list_active_reconcilable_claims",
     "list_evaluator_retry_requests",
+    "list_running_attempts",
     "load_algorithm_checkpoint",
     "load_evaluator_checkpoint",
     "load_evaluator_retry_directive",
     "load_pending_evaluator_retry",
-    "load_prediction_group_checkpoint",
     "load_restoration_checkpoint",
     "run_worker_transaction",
-    "observe_local_resources",
+    "fail_interrupted_attempts",
     "fail_resource_attempt",
-    "report_task_process_exit",
     "find_queued_task",
     "BUSINESS_OUTCOMES",
     "CalcSnapshotRecord",
@@ -163,7 +147,6 @@ __all__ = [
     "EvaluatedStageOutput",
     "ExecutionUnavailableError",
     "HOURLY_OBJECT_PATH",
-    "LeaseRejectedError",
     "ReportCheckResult",
     "StageExecutionError",
     "SubmitReceipt",
@@ -186,13 +169,10 @@ __all__ = [
     "get_evidence_record",
     "get_latest_evidence_for_project",
     "get_latest_evidence_for_task",
-    "get_reconcilable_claim",
     "load_prediction_checkpoint",
     "load_prediction_checkpoint_for_task",
-    "load_prediction_group_checkpoint",
     "load_retry_base_evidence",
     "point_result_assessment",
-    "publish_prediction_checkpoint_with_artifacts",
     "record_sample_value",
     "restore_core_solution",
     "restore_round",
@@ -201,9 +181,7 @@ __all__ = [
     "save_evaluator_checkpoint",
     "save_evaluator_retry_request",
     "save_prediction_checkpoint",
-    "save_prediction_group_checkpoint",
     "save_restoration_checkpoint",
-    "save_stage_outcome_checkpoint",
     "fail_attempt",
     "generate_bundle",
     "get_dataset_data_object",
@@ -220,14 +198,10 @@ __all__ = [
     "run_algorithm_stage",
     "run_evaluators_stage",
     "run_single_evaluator",
-    "publish_heartbeat",
     "report_attempt_progress",
     "seal_output_objects",
-    "attempt_stop_reason",
-    "slot_available",
     "submit_attempt_result",
     "timeout_attempt",
-    "verify_lease",
 ]
 
 

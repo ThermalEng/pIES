@@ -96,11 +96,6 @@ class ApplicationContext:
             evaluator_registry=self.evaluator_registry,
             algorithm_registry=self.algorithm_registry,
             session_factory=self.session_factory,
-            evaluator_max_concurrency=int(
-                self.container_stage_policy.evaluator_max_concurrency
-                if self.container_stage_policy is not None
-                else 1
-            ),
         )
 
     def health(self) -> dict[str, str]:
@@ -218,27 +213,10 @@ def _container_stage_policy_from_settings() -> Any:
         builtin_image=settings.stage_builtin_image,
         cpu_cores=float(settings.solver_max_cpu_cores),
         memory_mb=int(settings.solver_max_memory_mib),
-        pids_limit=int(settings.stage_pids_limit),
-        tmpfs_size_mb=int(settings.stage_tmpfs_size_mb),
         stop_grace_seconds=int(settings.stage_stop_grace_seconds),
         max_timeout_seconds=float(settings.solver_max_timeout_seconds),
         allowed_environment_vars=tuple(settings.solver_allowed_environment_vars),
-        evaluator_max_concurrency=int(settings.stage_evaluator_max_concurrency),
     )
-
-
-def _resolve_queue_mode() -> str:
-    """解析队列模式: 组合根唯一读取 IESPLAN_QUEUE 的位置(默认 auto)。"""
-    import os
-
-    return os.environ.get("IESPLAN_QUEUE", "auto").lower()
-
-
-def _configure_queue_mode(mode: str) -> None:
-    """配置任务队列模式。"""
-    from iesplan.tasks import queue as queue_module
-
-    queue_module.configure_queue_mode(mode)
 
 
 def collect_trigger_statements() -> tuple[str, ...]:
@@ -303,9 +281,6 @@ def _assemble(
     """
     from iesplan import db as db_module
 
-    # 0. 队列后端选型(组合根唯一环境解释点): 一次解析部署环境,
-    #    扇出给各接收模块; 业务模块只接收传入配置, 不再自行解释环境选型。
-    _configure_queue_mode(_resolve_queue_mode())
     # 1. 存储适配能力(公开句柄)
     storage: Any | None = None
     if with_storage:
