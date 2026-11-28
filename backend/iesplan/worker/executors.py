@@ -20,14 +20,22 @@ TASK-EXEC-001），不得借用 TASK-SOLVE-001 充数，更不伪造成功。
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from iesplan.application import worker as worker_app
-from iesplan.computation import thaw_json_value
+
+
+def _thaw_json(value: object) -> object:
+    """Recursively convert frozen mappings and sequences into plain dicts/lists."""
+    if isinstance(value, Mapping):
+        return {str(key): _thaw_json(item) for key, item in value.items()}
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        return [_thaw_json(item) for item in value]
+    return value
 
 
 class TaskCancelled(Exception):
@@ -81,7 +89,7 @@ class RunContext:
     def update_stage_resources(self, resources: Mapping[str, Any] | None) -> None:
         """Record latest observed stage-container resource metadata."""
         if resources:
-            thawed = thaw_json_value(resources)
+            thawed = _thaw_json(resources)
             if isinstance(thawed, Mapping):
                 self.stage_resources.clear()
                 self.stage_resources.update(thawed)

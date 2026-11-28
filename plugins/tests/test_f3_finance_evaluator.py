@@ -15,7 +15,6 @@ from typing import Any
 import pytest
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation import (
-    HIGHS_EXECUTABLE_REF,
     PRIMAL_SOLUTION_OUTPUT_PATH,
     CalculationConfig,
     ExecutionReceipt,
@@ -23,7 +22,7 @@ from iesplan.computation import (
     generate_highs_bundle,
     materialize_non_predictive_series,
 )
-from iesplan.computation.generators.highs_milp import EXECUTOR_REF
+from iesplan.computation.generators.highs_milp import EXECUTOR_REF, SOLVER_REF
 from iesplan.computation.result_adapters import ResultAdapter
 from iesplan.devices import init_registry, list_devices
 from iesplan.finance import EvaluationInput, effective_from_yaml, evaluate_forward_finance
@@ -338,7 +337,7 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
         generator_ref="ies.generator.highs_milp@1.0.0",
         solver_ref="ies.solver.highs@1.7.2",
         executor_ref=EXECUTOR_REF,
-        executable_ref=HIGHS_EXECUTABLE_REF,
+        executable_ref=SOLVER_REF,
         result_adapter_ref=None,
         status="succeeded",
         exit_code=0,
