@@ -746,7 +746,19 @@ assert spec is not None
 mod = importlib.util.module_from_spec(spec)
 loader.exec_module(mod)
 
-is_solve = len(sys.argv) == 8 and sys.argv[1] not in ("--version", "--self-test")
+if "--self-test" in sys.argv[1:]:
+    sargs = sys.argv[1:]
+    if len(sargs) != 2 or sargs[0] != "--self-test":
+        sys.exit(2)
+    from pathlib import Path
+
+    out_dir = Path(sargs[1])
+    if not out_dir.is_dir():
+        sys.exit(2)
+    (out_dir / "self-test.sol").write_text("HIGHS_SOLUTION_V1\\n", encoding="utf-8")
+    sys.exit(0)
+
+is_solve = len(sys.argv) == 8 and sys.argv[1] != "--version"
 if is_solve:
     real_highs = highspy.Highs
     orig_solution_text = mod._solution_text

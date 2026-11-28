@@ -52,7 +52,6 @@ from iesplan.computation import (
 from iesplan.computation.bundle import export_bundle_files
 from iesplan.computation.contracts.outputs import validate_evaluation_report_doc
 from iesplan.computation.generators.acceleration import ACCELERATION_PATH
-from iesplan.computation.generators.highs_milp import EPIGRAPHS_PATH
 from iesplan.computation.result_adapters import (
     PRIMAL_SOLUTION_SCHEMA,
     PRIMAL_SOLUTION_VERSION,
@@ -447,8 +446,6 @@ def _run_builtin_highs(bundle: Any, run_dir: Path, *, seed: int = 7) -> dict[str
     ]
     if ACCELERATION_PATH in bundle.files:
         args.extend(["--acceleration_mode", "on_demand_mutex", "--acceleration_file", ACCELERATION_PATH])
-    if EPIGRAPHS_PATH in bundle.files:
-        args.extend(["--epigraph_file", EPIGRAPHS_PATH])
     proc = subprocess.run(args, cwd=run_dir, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
     sol_text = (run_dir / "output" / "solution.sol").read_text(encoding="utf-8")

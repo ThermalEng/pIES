@@ -57,6 +57,73 @@ from iesplan.computation.generators.mps import write_mps
 from iesplan.core.content import read_content
 
 
+def _assert_lp_feasible(handle, primals: Sequence[float], tol: float = 1e-7) -> None:
+    """Test-only helper checking variable bounds, binary integrality, and row bounds."""
+    import highspy
+
+    lp = handle.getLp()
+    num_col = int(lp.num_col_)
+    num_row = int(lp.num_row_)
+    assert len(primals) == num_col
+    xs = [float(v) for v in primals]
+    assert all(math.isfinite(v) for v in xs)
+    col_lower = lp.col_lower_
+    col_upper = lp.col_upper_
+    integrality = lp.integrality_
+    row_lower = lp.row_lower_
+    row_upper = lp.row_upper_
+    has_integrality = len(integrality) == num_col
+    for col in range(num_col):
+        val = xs[col]
+        lo = float(col_lower[col])
+        hi = float(col_upper[col])
+        if lo > -math.inf:
+            assert val >= lo - (tol + 1e-12 * abs(lo))
+        if hi < math.inf:
+            assert val <= hi + (tol + 1e-12 * abs(hi))
+        if has_integrality and integrality[col] == highspy.HighsVarType.kInteger:
+            assert abs(val - round(val)) <= 1e-6
+
+    m = lp.a_matrix_
+    starts = m.start_
+    p_end = m.p_end_
+    indices = m.index_
+    values = m.value_
+    row_terms: list[list[float]] = [[] for _ in range(num_row)]
+    if m.format_ == highspy.MatrixFormat.kColwise:
+        for col in range(num_col):
+            x_val = xs[col]
+            if x_val == 0.0:
+                continue
+            begin = int(starts[col])
+            end = (
+                int(p_end[col])
+                if len(p_end) > col
+                else (int(starts[col + 1]) if col + 1 < len(starts) else len(indices))
+            )
+            for pos in range(begin, end):
+                row_terms[int(indices[pos])].append(float(values[pos]) * x_val)
+    else:
+        for r in range(num_row):
+            begin = int(starts[r])
+            end = (
+                int(p_end[r])
+                if len(p_end) > r
+                else (int(starts[r + 1]) if r + 1 < len(starts) else len(indices))
+            )
+            for pos in range(begin, end):
+                row_terms[r].append(float(values[pos]) * xs[int(indices[pos])])
+    for r in range(num_row):
+        act = math.fsum(row_terms[r])
+        row_scale = math.fsum(abs(t) for t in row_terms[r])
+        lo = float(row_lower[r])
+        hi = float(row_upper[r])
+        if lo > -math.inf:
+            assert act >= lo - (tol + 1e-12 * max(row_scale, abs(lo)))
+        if hi < math.inf:
+            assert act <= hi + (tol + 1e-12 * max(row_scale, abs(hi)))
+
+
 def _parameters(*, unit_map=None, offset: float = 0.0):
     from iesplan.computation.generators.highs_milp import VARIABLE_MAP_SCHEMA, VARIABLE_MAP_VERSION
 
@@ -358,7 +425,7 @@ def test_zero_conflict_one_round_lossless_convergence(
     h_orig = real_highs()
     h_orig.setOptionValue("output_flag", False)
     assert h_orig.readModel(str(tmp_path / "problem.mps")) == highspy.HighsStatus.kOk
-    assert mod.verify_primal_against_lp(h_orig.getLp(), facts["primals"])
+    _assert_lp_feasible(h_orig, facts["primals"])
 
     # Verify ResultAdapter maps valid_relaxation + kOptimal + verified -> solved
     bundle_files = fixture_files(
@@ -450,7 +517,7 @@ def test_multi_round_double_positive_conflict_recovery(
     h_orig = real_highs()
     h_orig.setOptionValue("output_flag", False)
     assert h_orig.readModel(str(tmp_path / "problem.mps")) == highspy.HighsStatus.kOk
-    assert mod.verify_primal_against_lp(h_orig.getLp(), facts["primals"])
+    _assert_lp_feasible(h_orig, facts["primals"])
 
     bundle_files = fixture_files(
         {
@@ -497,7 +564,7 @@ def test_bailout_and_inplace_fallback_to_original_milp(
     monkeypatch.setattr(highspy, "Highs", _ReadSpy)
     capsys.readouterr()
     sol_maxr = tmp_path / "maxr.sol"
-    handle, status, slot = mod._run_accelerated_solve(
+    handle, status, state = mod._run_accelerated_solve(
         str(mps3),
         str(sol_maxr),
         30.0,
@@ -508,9 +575,10 @@ def test_bailout_and_inplace_fallback_to_original_milp(
     )
     assert read_calls == 1
     assert status == highspy.HighsModelStatus.kOptimal
-    assert slot.incumbent is not None
-    assert slot.incumbent.objective_value == pytest.approx(70.0)
-    assert slot.incumbent.solve_domain == "original"
+    assert state.written
+    assert state.best_obj == pytest.approx(70.0)
+    facts_maxr = _parse_solution(sol_maxr.read_text(encoding="utf-8"))
+    assert facts_maxr.get("solve_domain", "original") == "original"
     lp_after = handle.getLp()
     for bin_col, _, _, _, _ in pairs3:
         assert lp_after.integrality_[bin_col] == highspy.HighsVarType.kInteger
@@ -537,7 +605,7 @@ def test_bailout_and_inplace_fallback_to_original_milp(
     sol_nonconv = tmp_path / "nonconv.sol"
     read_calls = 0
     capsys.readouterr()
-    handle4, status4, slot4 = mod._run_accelerated_solve(
+    handle4, status4, state4 = mod._run_accelerated_solve(
         str(mps4),
         str(sol_nonconv),
         30.0,
@@ -548,9 +616,10 @@ def test_bailout_and_inplace_fallback_to_original_milp(
     )
     assert read_calls == 1
     assert status4 == highspy.HighsModelStatus.kOptimal
-    assert slot4.incumbent is not None
-    assert slot4.incumbent.objective_value == pytest.approx(75.0)
-    assert slot4.incumbent.solve_domain == "original"
+    assert state4.written
+    assert state4.best_obj == pytest.approx(75.0)
+    facts_nonconv = _parse_solution(sol_nonconv.read_text(encoding="utf-8"))
+    assert facts_nonconv.get("solve_domain", "original") == "original"
     lp_after4 = handle4.getLp()
     for bin_col, _, _, _, _ in pairs4:
         assert lp_after4.integrality_[bin_col] == highspy.HighsVarType.kInteger
@@ -569,7 +638,7 @@ def test_bailout_and_inplace_fallback_to_original_milp(
     )
     capsys.readouterr()
     sol100 = tmp_path / "m100.sol"
-    _, status100, slot100 = mod._run_accelerated_solve(
+    _, status100, state100 = mod._run_accelerated_solve(
         str(mps100),
         str(sol100),
         30.0,
@@ -579,9 +648,10 @@ def test_bailout_and_inplace_fallback_to_original_milp(
         max_rounds=5,
     )
     assert status100 == highspy.HighsModelStatus.kOptimal
-    assert slot100.incumbent is not None
-    assert slot100.incumbent.solve_domain == "original"
-    assert slot100.incumbent.objective_value == pytest.approx(5200.0)
+    assert state100.written
+    assert state100.best_obj == pytest.approx(5200.0)
+    facts100 = _parse_solution(sol100.read_text(encoding="utf-8"))
+    assert facts100.get("solve_domain", "original") == "original"
     stderr3 = capsys.readouterr().err
     assert "round=0,conflicts=" in stderr3
     assert "rounds=1,restored=100" in stderr3
@@ -622,7 +692,7 @@ def test_budget_exhaustion_mid_recovery_preserves_verified_incumbent(
     monkeypatch.setattr(highspy, "Highs", _ExhaustAfterRound0)
     capsys.readouterr()
     sol_a = tmp_path / "exhaust_a.sol"
-    _, status_a, slot_a = mod._run_accelerated_solve(
+    _, status_a, state_a = mod._run_accelerated_solve(
         str(mps_path),
         str(sol_a),
         10.0,
@@ -632,7 +702,7 @@ def test_budget_exhaustion_mid_recovery_preserves_verified_incumbent(
     )
     assert run_calls_a == 1
     assert status_a == highspy.HighsModelStatus.kTimeLimit
-    assert slot_a.incumbent is None
+    assert not state_a.written
     facts_a = _parse_solution(sol_a.read_text(encoding="utf-8"))
     assert facts_a["model_status"] == "HighsModelStatus.kTimeLimit"
     assert facts_a["has_feasible_solution"] == "false"
@@ -664,25 +734,20 @@ def test_budget_exhaustion_mid_recovery_preserves_verified_incumbent(
     h_pre = real_highs()
     h_pre.setOptionValue("output_flag", False)
     assert h_pre.readModel(str(mps_path)) == highspy.HighsStatus.kOk
-    orig_lp = h_pre.getLp()
     assert h_pre.run() == highspy.HighsStatus.kOk
     sol_b = tmp_path / "preserve_b.sol"
-    slot_b = mod.VerifiedIncumbentSlot(sense="minimize", sol_path=str(sol_b))
-    assert slot_b.record_from_handle(
+    state_b = mod._SolveState(sense="minimize", sol_path=str(sol_b))
+    assert state_b.record_from_handle(
         h_pre,
         highspy.HighsModelStatus.kTimeLimit,
         original_model_verified=True,
-        original_lp=orig_lp,
         solve_domain="valid_relaxation",
     )
     saved_bytes = sol_b.read_bytes()
 
     h_b = _ExhaustBeforeRound0()
     assert h_b.readModel(str(mps_path)) == highspy.HighsStatus.kOk
-    lp_b = h_b.getLp()
-    row_bounds = mod._validate_and_snapshot_mutex_pairs(lp_b, pairs)
-    assert row_bounds is not None
-    del lp_b
+    row_bounds = mod._snapshot_mutex_row_bounds(h_b, pairs)
     capsys.readouterr()
     mod._run_on_demand_mutex_recovery(
         h_b,
@@ -691,7 +756,7 @@ def test_budget_exhaustion_mid_recovery_preserves_verified_incumbent(
         "on_demand_mutex",
         pairs,
         row_bounds,
-        slot_b,
+        state_b,
         min_guard=0.05,
         io_margin=0.05,
         max_rounds=5,
@@ -835,12 +900,11 @@ def test_cli_subprocess_and_campus_model_integration(tmp_path: Path) -> None:
         rel=1e-6,
     )
 
-    mod = _load_solver_module()
     h_campus = highspy.Highs()
     h_campus.setOptionValue("output_flag", False)
     assert h_campus.readModel(str(campus_dir / "input" / "problem.mps")) == highspy.HighsStatus.kOk
     on_facts = _parse_solution(on_bytes.decode("utf-8"))
-    assert mod.verify_primal_against_lp(h_campus.getLp(), on_facts["primals"])
+    _assert_lp_feasible(h_campus, on_facts["primals"])
 
 
 def test_metadata_validation_fallback_infeasible_and_simplex_refine(
@@ -906,7 +970,7 @@ def test_metadata_validation_fallback_infeasible_and_simplex_refine(
                 str(p), expected_num_col=len(model.variables), expected_num_row=len(model.constraints)
             )
 
-    # 3. Empty pairs safely falls back to original solve (applied=none)
+    # 3. Empty pairs solves directly on original model without relaxing
     empty_accel = tmp_path / "empty_accel.json"
     empty_accel.write_text(
         json.dumps(
@@ -920,51 +984,30 @@ def test_metadata_validation_fallback_infeasible_and_simplex_refine(
         ),
         encoding="utf-8",
     )
-    capsys.readouterr()
-    _, st_empty, slot_empty = mod._run_accelerated_solve(
+    sol_empty = tmp_path / "empty.sol"
+    _, st_empty, state_empty = mod._run_accelerated_solve(
         str(mps_path),
-        str(tmp_path / "empty.sol"),
+        str(sol_empty),
         20.0,
         0,
         acceleration_mode="on_demand_mutex",
         acceleration_file=str(empty_accel),
     )
     assert st_empty == highspy.HighsModelStatus.kOptimal
-    assert slot_empty.incumbent is not None
-    assert slot_empty.incumbent.solve_domain == "original"
-    assert (
-        "stage=acceleration event=fallback status=requested=on_demand_mutex,applied=none"
-        in capsys.readouterr().err
-    )
+    assert state_empty.written
+    facts_empty = _parse_solution(sol_empty.read_text(encoding="utf-8"))
+    assert facts_empty.get("solve_domain", "original") == "original"
 
-    # 4. Non-zero bin_col cost fails pre-relaxation LP check -> safely falls back to original solve
-    nonzero_model = LinearModel(
-        variables=model.variables,
-        constraints=model.constraints,
-        objective=LinearExpression(
-            terms=(*model.objective.terms, ((pair_names[0][0], 0), 2.5))
-        ),
-        sense="minimize",
-    )
-    mps_nz, accel_nz, _, _ = _write_mps_and_accel(
-        tmp_path, nonzero_model, pair_names, mps_name="nz.mps", accel_name="nz.json"
-    )
-    capsys.readouterr()
-    _, st_nz, slot_nz = mod._run_accelerated_solve(
-        str(mps_nz),
-        str(tmp_path / "nz.sol"),
-        20.0,
-        0,
-        acceleration_mode="on_demand_mutex",
-        acceleration_file=str(accel_nz),
-    )
-    assert st_nz == highspy.HighsModelStatus.kOptimal
-    assert slot_nz.incumbent is not None
-    assert slot_nz.incumbent.solve_domain == "original"
-    assert (
-        "stage=acceleration event=fallback status=requested=on_demand_mutex,applied=none"
-        in capsys.readouterr().err
-    )
+    # 4. Missing --acceleration_file under on_demand_mutex fails explicitly (no silent fallback)
+    with pytest.raises(ValueError, match="--acceleration_file"):
+        mod._run_accelerated_solve(
+            str(mps_path),
+            str(tmp_path / "missing_acc.sol"),
+            20.0,
+            0,
+            acceleration_mode="on_demand_mutex",
+            acceleration_file=None,
+        )
 
     # 5. Relaxation infeasibility proves original infeasibility
     infeas_model = LinearModel(
@@ -985,7 +1028,7 @@ def test_metadata_validation_fallback_infeasible_and_simplex_refine(
         tmp_path, infeas_model, pair_names, mps_name="infeas.mps", accel_name="infeas.json"
     )
     sol_inf = tmp_path / "infeas.sol"
-    _, st_inf, slot_inf = mod._run_accelerated_solve(
+    _, st_inf, state_inf = mod._run_accelerated_solve(
         str(mps_inf),
         str(sol_inf),
         20.0,
@@ -994,7 +1037,7 @@ def test_metadata_validation_fallback_infeasible_and_simplex_refine(
         acceleration_file=str(accel_inf),
     )
     assert st_inf == highspy.HighsModelStatus.kInfeasible
-    assert slot_inf.incumbent is None
+    assert not state_inf.written
     inf_bytes = sol_inf.read_bytes()
     inf_facts = _parse_solution(inf_bytes.decode("utf-8"))
     assert inf_facts["model_status"] == "HighsModelStatus.kInfeasible"
@@ -1012,7 +1055,7 @@ def test_metadata_validation_fallback_infeasible_and_simplex_refine(
 
     # 6. Verification failure on first check triggers Simplex refinement in same handle and succeeds
     verify_calls = 0
-    orig_verify = mod.verify_primal_against_lp
+    orig_verify = mod._verify_relaxed_mutex_pairs
     solver_options_seen: list[object] = []
     presolve_options_seen: list[object] = []
     real_set_opt = mod._set_highs_option
@@ -1031,10 +1074,10 @@ def test_metadata_validation_fallback_infeasible_and_simplex_refine(
             return False
         return orig_verify(*args, **kwargs)
 
-    monkeypatch.setattr(mod, "verify_primal_against_lp", _fail_first_verify)
+    monkeypatch.setattr(mod, "_verify_relaxed_mutex_pairs", _fail_first_verify)
     monkeypatch.setattr(mod, "_set_highs_option", _spy_set_opt)
     sol_ref = tmp_path / "refine.sol"
-    _, st_ref, slot_ref = mod._run_accelerated_solve(
+    _, st_ref, state_ref = mod._run_accelerated_solve(
         str(mps_path),
         str(sol_ref),
         20.0,
@@ -1046,56 +1089,48 @@ def test_metadata_validation_fallback_infeasible_and_simplex_refine(
     assert verify_calls == 2
     assert solver_options_seen == ["simplex", "choose"]
     assert presolve_options_seen == ["off", "choose"]
-    assert slot_ref.incumbent is not None
-    assert slot_ref.incumbent.objective_value == pytest.approx(3.0)
-    assert slot_ref.incumbent.solve_domain == "valid_relaxation"
+    assert state_ref.written
+    assert state_ref.best_obj == pytest.approx(3.0)
+    assert _parse_solution(sol_ref.read_text(encoding="utf-8"))["solve_domain"] == "valid_relaxation"
 
 
-def test_verify_primal_against_lp_scale_aware_si_joule_tolerance() -> None:
-    """高量级 SI 焦耳等式与变量边界允许 0.5-ULP 舍入残差，同时拒绝真实违背与单位尺度超差。"""
+def test_verify_relaxed_mutex_pairs_scale_aware_si_joule_tolerance() -> None:
+    """被松弛互斥行核查在高量级 SI 焦耳下允许 0.5-ULP 舍入残差，同时拒绝真实违背与双正冲突。"""
     mod = _load_solver_module()
+    h = highspy.Highs()
+    h.setOptionValue("output_flag", False)
+    inf = highspy.kHighsInf
+    # cols: 0=bin_z, 1=x, 2=y, 3=prev_e, 4=next_e
+    h.addVar(0.0, 1.0)
+    h.addVar(0.0, 1e5)
+    h.addVar(0.0, 1.5e9)
+    h.addVar(0.0, 1.5e9)
+    h.addVar(0.0, 1.5e9)
+    # row 0: -3420*x - prev_e + next_e == 0  (SI Joule balance)
+    # row 1: y <= 10 (y mutex row)
+    h.addRow(0.0, 0.0, 3, [1, 3, 4], [-3420.0, -1.0, 1.0])
+    h.addRow(-inf, 10.0, 2, [2, 0], [1.0, 10.0])
+    pairs = ((0, 1, 2, 0, 1),)
+    row_bounds = {0: (0.0, 0.0), 1: (-inf, 10.0)}
 
-    def _build_lp(rowwise: bool):
-        lp = highspy.HighsLp()
-        lp.num_col_ = 4
-        lp.num_row_ = 2
-        lp.col_lower_ = [0.0, 0.0, 0.0, 0.0]
-        lp.col_upper_ = [1e5, 1.5e9, 1.5e9, 10.0]
-        lp.row_lower_ = [0.0, 1.0]
-        lp.row_upper_ = [0.0, 1.0]
-        lp.a_matrix_.format_ = (
-            highspy.MatrixFormat.kRowwise if rowwise else highspy.MatrixFormat.kColwise
-        )
-        if rowwise:
-            lp.a_matrix_.start_ = [0, 3, 4]
-            lp.a_matrix_.index_ = [0, 1, 2, 3]
-            lp.a_matrix_.value_ = [-3420.0, -1.0, 1.0, 1.0]
-        else:
-            lp.a_matrix_.start_ = [0, 1, 2, 3, 4]
-            lp.a_matrix_.index_ = [0, 0, 0, 1]
-            lp.a_matrix_.value_ = [-3420.0, -1.0, 1.0, 1.0]
-        return lp
-
-    # Mirror campus_5y_bat_on SI Joule magnitudes where exact math.fsum
-    # residual is float64 0.5 ULP (2**-23 > 1e-7)
     charge = 41267.90403340236
     prev_energy = 1154863768.2057638
     next_energy = 1296000000.0
     half_ulp = 2.0**-23
     assert abs(math.fsum((-3420.0 * charge, -prev_energy, next_energy)) - half_ulp) == 0.0
 
-    for rowwise in (False, True):
-        lp = _build_lp(rowwise)
-        # 1. Accept 0.5-ULP row residual on ~1.296e9 row and 0.5-ULP rounding on 1.5e9 col bound
-        assert mod.verify_primal_against_lp(lp, [charge, prev_energy, next_energy, 1.0])
-        assert mod.verify_primal_against_lp(lp, [0.0, 1.5e9 + half_ulp, 1.5e9 + half_ulp, 1.0])
-        # 2. Reject genuine violation (~1e-2) on high-magnitude row and column bound
-        assert not mod.verify_primal_against_lp(lp, [charge, prev_energy, next_energy + 1e-2, 1.0])
-        assert not mod.verify_primal_against_lp(lp, [0.0, 1.5e9 + 1e-2, 1.5e9 + 1e-2, 1.0])
-        # 3. Reject 2e-7 violation on unit-scale row
-        assert not mod.verify_primal_against_lp(
-            lp, [charge, prev_energy, next_energy, 1.0 + 2e-7]
-        )
+    # 1. Accept 0.5-ULP row residual on ~1.296e9 row
+    assert mod._verify_relaxed_mutex_pairs(
+        h, [1.0, charge, 0.0, prev_energy, next_energy], pairs, [0], row_bounds
+    )
+    # 2. Reject genuine violation (~1e-2) on high-magnitude row
+    assert not mod._verify_relaxed_mutex_pairs(
+        h, [1.0, charge, 0.0, prev_energy, next_energy + 1e-2], pairs, [0], row_bounds
+    )
+    # 3. Reject 2e-7 violation on unit/small row
+    assert not mod._verify_relaxed_mutex_pairs(
+        h, [0.0, 0.0, 10.0 + 2e-7, 0.0, 0.0], pairs, [0], row_bounds
+    )
 
 
 def test_set_highs_time_limit_accounts_cumulative_runtime() -> None:
@@ -1161,10 +1196,7 @@ def test_degenerate_lp_conflict_tiebreak_minimize_and_maximize(
         h = highspy.Highs()
         h.setOptionValue("output_flag", False)
         assert h.readModel(str(mps_path)) == highspy.HighsStatus.kOk
-        lp0 = h.getLp()
-        row_bounds = mod._validate_and_snapshot_mutex_pairs(lp0, pairs)
-        assert row_bounds is not None
-        del lp0
+        row_bounds = mod._snapshot_mutex_row_bounds(h, pairs)
         mod._relax_mutex_pairs_in_place(h, pairs, row_bounds)
 
         # Force optimal basis with degenerate double-positive x_0=5, y_0=5, then restore zero costs
@@ -1180,7 +1212,7 @@ def test_degenerate_lp_conflict_tiebreak_minimize_and_maximize(
         z_star = float(h.getObjectiveValue())
 
         sol_path = tmp_path / f"deg_{sense}.sol"
-        slot = mod.VerifiedIncumbentSlot(sense=sense, sol_path=str(sol_path))
+        state = mod._SolveState(sense=sense, sol_path=str(sol_path))
         capsys.readouterr()
         outcome = mod._resolve_degenerate_lp_conflicts(
             h,
@@ -1195,7 +1227,7 @@ def test_degenerate_lp_conflict_tiebreak_minimize_and_maximize(
             io_margin=0.05,
             tol=1e-7,
             sol_path=str(sol_path),
-            slot=slot,
+            state=state,
             round_idx=0,
             round_elapsed=0.01,
             acceleration_mode="on_demand_mutex",
@@ -1204,11 +1236,12 @@ def test_degenerate_lp_conflict_tiebreak_minimize_and_maximize(
         assert outcome is not None
         assert outcome[0] == "resolved"
         assert outcome[1] == highspy.HighsModelStatus.kOptimal
-        assert slot.incumbent is not None
-        assert slot.incumbent.original_model_verified is True
-        assert slot.incumbent.solve_domain == "valid_relaxation"
-        assert slot.incumbent.objective_value == pytest.approx(z_star)
-        assert slot.incumbent.primals[x_col] <= 1e-7 or slot.incumbent.primals[y_col] <= 1e-7
+        assert state.written
+        assert state.best_obj == pytest.approx(z_star)
+        facts_deg = _parse_solution(sol_path.read_text(encoding="utf-8"))
+        assert facts_deg["original_model_verified"] == "true"
+        assert facts_deg["solve_domain"] == "valid_relaxation"
+        assert facts_deg["primals"][x_col] <= 1e-7 or facts_deg["primals"][y_col] <= 1e-7
 
         # Verify original costs & options restored
         lp_after = h.getLp()
@@ -1226,14 +1259,14 @@ def test_degenerate_lp_conflict_tiebreak_minimize_and_maximize(
         h_orig = highspy.Highs()
         h_orig.setOptionValue("output_flag", False)
         assert h_orig.readModel(str(mps_path)) == highspy.HighsStatus.kOk
-        assert mod.verify_primal_against_lp(h_orig.getLp(), slot.incumbent.primals)
+        _assert_lp_feasible(h_orig, facts_deg["primals"])
 
 
-def test_verification_failure_never_publishes_unverified_primals(
+def test_relaxed_pair_verification_failure_falls_back_to_original_milp(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    """原模型校验失败时，回退与加速出口均不得泄露未校验主解或伪造 solved/feasible。"""
+    """被松弛互斥对轻量校验失败时回退原 MILP 求解；原 MILP 解不运行纯 Python 复验直接发布。"""
     mod = _load_solver_module()
     model, pair_names = _build_chain_mutex_model([(1.0, 2.0)], cap=5.0, demand=3.0)
     mps_path, accel_path, mps_bytes, _ = _write_mps_and_accel(tmp_path, model, pair_names)
@@ -1244,11 +1277,10 @@ def test_verification_failure_never_publishes_unverified_primals(
         }
     )
 
-    monkeypatch.setattr(mod, "verify_primal_against_lp", lambda *args, **kwargs: False)
+    monkeypatch.setattr(mod, "_verify_relaxed_mutex_pairs", lambda *args, **kwargs: False)
 
-    # 1. Fallback path after relaxation verification failure
-    sol_fb = tmp_path / "unverified_fb.sol"
-    _, st_fb, slot_fb = mod._run_accelerated_solve(
+    sol_fb = tmp_path / "fallback_from_verify.sol"
+    _, st_fb, state_fb = mod._run_accelerated_solve(
         str(mps_path),
         str(sol_fb),
         20.0,
@@ -1257,42 +1289,15 @@ def test_verification_failure_never_publishes_unverified_primals(
         acceleration_file=str(accel_path),
     )
     assert st_fb == highspy.HighsModelStatus.kOptimal
-    assert slot_fb.incumbent is None
+    assert state_fb.written
     raw_fb = sol_fb.read_bytes()
     facts_fb = _parse_solution(raw_fb.decode("utf-8"))
-    assert facts_fb["has_feasible_solution"] == "false"
-    assert facts_fb["original_model_verified"] == "false"
-    assert facts_fb["objective_value"] == "none"
-    assert facts_fb["primals"] == []
+    assert facts_fb["has_feasible_solution"] == "true"
 
     res_fb = _adapt(bundle_files, _receipt(), raw_fb)
     assert res_fb.execution_status == "completed"
-    assert res_fb.math_status == "numeric_failure"
-    assert res_fb.outputs["solver_summary"]["has_feasible_solution"] is False
-    assert res_fb.outputs["solver_summary"]["objective_value"] is None
-    assert res_fb.outputs["solver_summary"]["solver_diagnostics"]["original_model_verified"] is False
-
-    # 2. Direct accelerated stage path (acceleration_file=None) when verification rejects incumbent
-    sol_direct = tmp_path / "unverified_direct.sol"
-    _, st_direct, slot_direct = mod._run_accelerated_solve(
-        str(mps_path),
-        str(sol_direct),
-        20.0,
-        0,
-        acceleration_mode="on_demand_mutex",
-        acceleration_file=None,
-    )
-    assert st_direct == highspy.HighsModelStatus.kOptimal
-    assert slot_direct.incumbent is None
-    raw_direct = sol_direct.read_bytes()
-    facts_direct = _parse_solution(raw_direct.decode("utf-8"))
-    assert facts_direct["has_feasible_solution"] == "false"
-    assert facts_direct["original_model_verified"] == "false"
-    assert facts_direct["primals"] == []
-
-    res_direct = _adapt(bundle_files, _receipt(), raw_direct)
-    assert res_direct.execution_status == "completed"
-    assert res_direct.math_status == "numeric_failure"
+    assert res_fb.math_status == "solved"
+    assert res_fb.outputs["solver_summary"]["has_feasible_solution"] is True
 
 
 def test_unbounded_relaxation_falls_back_to_bounded_original_milp(
@@ -1335,8 +1340,7 @@ def test_unbounded_relaxation_falls_back_to_bounded_original_milp(
     h_chk = highspy.Highs()
     h_chk.setOptionValue("output_flag", False)
     assert h_chk.readModel(str(mps_path)) == highspy.HighsStatus.kOk
-    rb_chk = mod._validate_and_snapshot_mutex_pairs(h_chk.getLp(), pairs)
-    assert rb_chk is not None
+    rb_chk = mod._snapshot_mutex_row_bounds(h_chk, pairs)
     mod._relax_mutex_pairs_in_place(h_chk, pairs, rb_chk)
     assert h_chk.run() == highspy.HighsStatus.kOk
     assert h_chk.getModelStatus() in (
@@ -1362,7 +1366,7 @@ def test_unbounded_relaxation_falls_back_to_bounded_original_milp(
     monkeypatch.setattr(highspy, "Highs", _ReadSpy)
     capsys.readouterr()
     sol_path = tmp_path / "unb_fallback.sol"
-    _, status, slot = mod._run_accelerated_solve(
+    _, status, state = mod._run_accelerated_solve(
         str(mps_path),
         str(sol_path),
         20.0,
@@ -1372,9 +1376,9 @@ def test_unbounded_relaxation_falls_back_to_bounded_original_milp(
     )
     assert read_calls == 1
     assert status == highspy.HighsModelStatus.kOptimal
-    assert slot.incumbent is not None
-    assert slot.incumbent.solve_domain == "original"
-    assert slot.incumbent.objective_value == pytest.approx(-5.0)
+    assert state.written
+    assert state.best_obj == pytest.approx(-5.0)
+    assert _parse_solution(sol_path.read_text(encoding="utf-8")).get("solve_domain", "original") == "original"
     stderr = capsys.readouterr().err
     assert "reason=relaxation_unbounded" in stderr
 
@@ -1417,7 +1421,7 @@ def test_ipm_infeasible_relaxation_preserves_infeasible_status(
     sol_inf = tmp_path / "ipm_inf.sol"
 
     monkeypatch.setattr(mod, "_IPM_LP_MIN_COLS", 1)
-    handle, st_inf, slot_inf = mod._run_accelerated_solve(
+    handle, st_inf, state_inf = mod._run_accelerated_solve(
         str(mps_inf),
         str(sol_inf),
         20.0,
@@ -1427,7 +1431,7 @@ def test_ipm_infeasible_relaxation_preserves_infeasible_status(
     )
 
     assert st_inf == highspy.HighsModelStatus.kInfeasible
-    assert slot_inf.incumbent is None
+    assert not state_inf.written
     assert handle.getOptionValue("solver")[1] == "choose"
 
     sol_bytes = sol_inf.read_bytes()

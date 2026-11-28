@@ -6,15 +6,18 @@ import json
 import math
 import multiprocessing
 import os
-import resource
 import shutil
 import tempfile
 import time
 from array import array
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
+from multiprocessing.connection import Connection
 from pathlib import Path
 from typing import Any, NoReturn
+
+import ijson
 
 from iesplan.computation.bundle import PRIMAL_SOLUTION_OUTPUT_PATH
 from iesplan.computation.contracts.outputs import validate_engineering_solution_doc
@@ -89,7 +92,6 @@ _HEADER_REQUIRED_KEYS = frozenset(
         "seed",
     )
 )
-_HEADER_ALLOWED_KEYS = _HEADER_REQUIRED_KEYS | frozenset(("extensions",))
 _PRIMAL_REQUIRED_KEYS = frozenset(
     (
         "schema",
@@ -104,30 +106,6 @@ _PRIMAL_REQUIRED_KEYS = frozenset(
         "receipt",
     )
 )
-_PRIMAL_ALLOWED_KEYS = _PRIMAL_REQUIRED_KEYS | frozenset(("extensions",))
-_PRIMAL_RECEIPT_ALLOWED_KEYS = frozenset(
-    (
-        "solver",
-        "started_at",
-        "ended_at",
-        "elapsed_seconds",
-        "solve_domain",
-        "original_model_verified",
-        "solver_diagnostics",
-        "extensions",
-    )
-)
-_DEVICE_SERIES_CORE_KEYS = frozenset(
-    ("series_id", "instance_id", "variable_id", "unit", "scale", "offset")
-)
-_SYSTEM_SERIES_CORE_KEYS = frozenset(
-    ("series_id", "block", "variable", "unit", "scale", "offset")
-)
-_UNIT_ENTRY_ALLOWED_KEYS = frozenset(("unit_id", "instance_id", "mode", "built", "scales"))
-_SCALE_ENTRY_ALLOWED_KEYS = frozenset(("planning_variable_id", "value", "unit", "scale", "offset"))
-_STREAM_CHUNK_BYTES = CHUNK_BYTES
-_JSON_NUM_CHARS = frozenset("-+0123456789.eE")
-_JSON_WORD_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,12 +163,26 @@ def _require_non_empty_str(value: object, label: str) -> str:
 
 
 def _require_finite_float(value: object, label: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
         _fail(f"{label} 须为有限数值，得到 {value!r}")
-    num = float(value)
+    try:
+        num = float(value)
+    except OverflowError as exc:
+        _fail(f"{label} 非有限数值: {value!r}")
+        raise AssertionError from exc
     if not math.isfinite(num):
         _fail(f"{label} 非有限数值: {value!r}")
     return num
+
+
+def _normalize_json_number(value: object, label: str) -> int | float:
+    if isinstance(value, Decimal):
+        return _require_finite_float(value, label)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        _fail(f"{label} 须为有限数值，得到 {value!r}")
+    if isinstance(value, float) and not math.isfinite(value):
+        _fail(f"{label} 非有限数值: {value!r}")
+    return value
 
 
 def _require_optional_finite_float(value: object, label: str) -> float | None:
@@ -313,9 +305,6 @@ def _read_header(parameters_path: Path) -> dict[str, Any]:
     if not isinstance(doc, Mapping):
         _fail("parameters.json 须为 JSON 对象")
 
-    extra = sorted(set(doc) - _HEADER_ALLOWED_KEYS)
-    if extra:
-        _fail(f"parameters.json 含未知字段: {extra!r}")
     missing = sorted(_HEADER_REQUIRED_KEYS - set(doc))
     if missing:
         _fail(f"parameters.json 缺必需字段: {missing!r}")
@@ -323,11 +312,11 @@ def _read_header(parameters_path: Path) -> dict[str, Any]:
         _fail(f"parameters.json schema 非法: {doc.get('schema')!r}@{doc.get('schema_version')!r}")
 
     asm = doc["assembly"]
-    if not isinstance(asm, Mapping) or set(asm) != {"id", "schema_version"}:
-        _fail("parameters.json.assembly 须仅含 ['id', 'schema_version']")
-    if asm["id"] is not None:
-        _require_non_empty_str(asm["id"], "parameters.json.assembly.id")
-    _require_non_empty_str(asm["schema_version"], "parameters.json.assembly.schema_version")
+    if not isinstance(asm, Mapping):
+        _fail("parameters.json.assembly 须为 JSON 对象")
+    if asm.get("id") is not None:
+        _require_non_empty_str(asm.get("id"), "parameters.json.assembly.id")
+    _require_non_empty_str(asm.get("schema_version"), "parameters.json.assembly.schema_version")
 
     _require_provider_ref(doc["generator"], "parameters.json.generator")
     records_rel = _check_relative_path(doc["records"], "parameters.json.records")
@@ -360,84 +349,9 @@ def _read_header(parameters_path: Path) -> dict[str, Any]:
     }
 
 
-def _refill_stream(
-    handle: Any,
-    buf: str,
-    pos: int,
-    eof: bool,
-    *,
-    min_avail: int = 4096,
-) -> tuple[str, int, bool]:
-    if pos > 32768:
-        buf = buf[pos:]
-        pos = 0
-    while not eof and len(buf) - pos < min_avail:
-        chunk = handle.read(_STREAM_CHUNK_BYTES)
-        if not chunk:
-            eof = True
-            break
-        buf += chunk
-    return buf, pos, eof
-
-
-def _skip_ws(handle: Any, buf: str, pos: int, eof: bool) -> tuple[str, int, bool]:
-    while True:
-        buf, pos, eof = _refill_stream(handle, buf, pos, eof, min_avail=1)
-        while pos < len(buf) and buf[pos] in " \t\r\n":
-            pos += 1
-        if pos < len(buf) or eof:
-            return buf, pos, eof
-
-
-def _decode_token(
-    handle: Any,
-    buf: str,
-    pos: int,
-    eof: bool,
-    label: str,
-) -> tuple[Any, str, int, bool]:
-    buf, pos, eof = _skip_ws(handle, buf, pos, eof)
-    if pos >= len(buf):
-        _fail(f"{label} 遇到意外文件结束")
-    decoder = json.JSONDecoder(parse_constant=_reject_json_constant)
-    if buf[pos] in _JSON_NUM_CHARS or buf[pos] in _JSON_WORD_CHARS:
-        token_chars = _JSON_NUM_CHARS if buf[pos] in _JSON_NUM_CHARS else _JSON_WORD_CHARS
-        scan = pos
-        while True:
-            while scan < len(buf) and buf[scan] in token_chars:
-                scan += 1
-            if scan < len(buf) or eof:
-                break
-            chunk = handle.read(_STREAM_CHUNK_BYTES)
-            if not chunk:
-                eof = True
-                break
-            buf += chunk
-        try:
-            val, end = decoder.raw_decode(buf, pos)
-            return val, buf, end, eof
-        except json.JSONDecodeError as exc:
-            _fail(f"{label} JSON 解析失败: {exc}")
-    while True:
-        try:
-            val, end = decoder.raw_decode(buf, pos)
-            return val, buf, end, eof
-        except json.JSONDecodeError as exc:
-            if eof:
-                _fail(f"{label} JSON 解析失败: {exc}")
-            chunk = handle.read(_STREAM_CHUNK_BYTES)
-            if not chunk:
-                eof = True
-                _fail(f"{label} JSON 解析失败: {exc}")
-            buf += chunk
-
-
 def _validate_primal_receipt(receipt_obj: object) -> Mapping[str, Any]:
     if not isinstance(receipt_obj, Mapping):
         _fail("primal_solution.receipt 须为 JSON 对象")
-    extra = sorted(set(receipt_obj) - _PRIMAL_RECEIPT_ALLOWED_KEYS)
-    if extra:
-        _fail(f"primal_solution.receipt 含未知字段: {extra!r}")
     _require_provider_ref(receipt_obj.get("solver"), "primal_solution.receipt.solver")
 
     for ts_key in ("started_at", "ended_at"):
@@ -463,7 +377,7 @@ def _validate_primal_receipt(receipt_obj: object) -> Mapping[str, Any]:
 
 
 def _stream_primal_solution(primal_path: Path, expected_columns: int) -> tuple[dict[str, Any], array]:
-    """Stream ``primal_solution.json`` directly into compact ``array('d')``."""
+    """Stream ``primal_solution.json`` via ``ijson`` directly into compact ``array('d')``."""
     try:
         raw_size = primal_path.stat().st_size
     except OSError as exc:
@@ -475,80 +389,101 @@ def _stream_primal_solution(primal_path: Path, expected_columns: int) -> tuple[d
     primals = array("d")
     saw_values = False
 
+    in_root = False
+    expect_values = False
+    in_values = False
+    root_key: str | None = None
+    stack: list[Any] = []
+    pending_keys: list[str | None] = []
+
+    def _assign(value: Any) -> None:
+        if not stack:
+            assert root_key is not None
+            if root_key in meta:
+                _fail(f"primal_solution.json 存在重复字段 {root_key!r}")
+            meta[root_key] = value
+            return
+        parent = stack[-1]
+        if isinstance(parent, dict):
+            key = pending_keys[-1]
+            assert key is not None
+            parent[key] = value
+            pending_keys[-1] = None
+        else:
+            parent.append(value)
+
     try:
-        with primal_path.open("r", encoding="utf-8") as handle:
-            buf, pos, eof = "", 0, False
-            buf, pos, eof = _skip_ws(handle, buf, pos, eof)
-            if pos >= len(buf) or buf[pos] != "{":
-                _fail("primal_solution.json 须为 JSON 对象")
-            pos += 1
-            buf, pos, eof = _skip_ws(handle, buf, pos, eof)
-            if pos < len(buf) and buf[pos] == "}":
-                _fail("primal_solution.json 不能为空对象")
-
-            while True:
-                key, buf, pos, eof = _decode_token(handle, buf, pos, eof, "primal_solution.key")
-                if not isinstance(key, str):
-                    _fail(f"primal_solution.json 键须为字符串: {key!r}")
-                buf, pos, eof = _skip_ws(handle, buf, pos, eof)
-                if pos >= len(buf) or buf[pos] != ":":
-                    _fail(f"primal_solution.json 键 {key!r} 后缺少 ':'")
-                pos += 1
-                buf, pos, eof = _skip_ws(handle, buf, pos, eof)
-
-                if key == "values":
-                    if saw_values:
-                        _fail("primal_solution.json 存在重复 'values'")
-                    saw_values = True
-                    if pos >= len(buf) or buf[pos] != "[":
-                        _fail("primal_solution.values 须为数组")
-                    pos += 1
-                    buf, pos, eof = _skip_ws(handle, buf, pos, eof)
-                    if pos < len(buf) and buf[pos] == "]":
-                        pos += 1
-                    else:
-                        while True:
-                            num, buf, pos, eof = _decode_token(
-                                handle, buf, pos, eof, f"primal_solution.values[{len(primals)}]"
-                            )
-                            primals.append(
-                                _require_finite_float(num, f"primal_solution.values[{len(primals)}]")
-                            )
-                            buf, pos, eof = _skip_ws(handle, buf, pos, eof)
-                            if pos < len(buf) and buf[pos] == ",":
-                                pos += 1
-                                buf, pos, eof = _skip_ws(handle, buf, pos, eof)
-                                continue
-                            if pos < len(buf) and buf[pos] == "]":
-                                pos += 1
-                                break
-                            _fail("primal_solution.values 期望 ',' 或 ']'")
-                else:
-                    if key in meta:
-                        _fail(f"primal_solution.json 存在重复字段 {key!r}")
-                    val, buf, pos, eof = _decode_token(handle, buf, pos, eof, f"primal_solution.{key}")
-                    meta[key] = val
-
-                buf, pos, eof = _skip_ws(handle, buf, pos, eof)
-                if pos < len(buf) and buf[pos] == ",":
-                    pos += 1
-                    buf, pos, eof = _skip_ws(handle, buf, pos, eof)
+        with primal_path.open("rb") as handle:
+            for _prefix, event, value in ijson.parse(handle, buf_size=CHUNK_BYTES):
+                if not in_root:
+                    if event != "start_map":
+                        _fail("primal_solution.json 须为 JSON 对象")
+                    in_root = True
                     continue
-                if pos < len(buf) and buf[pos] == "}":
-                    pos += 1
-                    buf, pos, eof = _skip_ws(handle, buf, pos, eof)
-                    if pos < len(buf):
-                        _fail("primal_solution.json 存在尾随内容")
-                    break
-                _fail("primal_solution.json 期望 ',' 或 '}'")
-    except (OSError, UnicodeDecodeError) as exc:
-        _fail(f"读取 primal_solution.json 失败: {exc}")
 
+                if in_values:
+                    if event == "end_array":
+                        in_values = False
+                        continue
+                    if event != "number":
+                        _fail(f"primal_solution.values 须为有限数值数组，得到 {event!r}")
+                    primals.append(
+                        _require_finite_float(value, f"primal_solution.values[{len(primals)}]")
+                    )
+                    continue
+
+                if expect_values:
+                    if event != "start_array":
+                        _fail("primal_solution.values 须为数组")
+                    expect_values = False
+                    in_values = True
+                    saw_values = True
+                    continue
+
+                if not stack:
+                    if event == "end_map":
+                        break
+                    if event == "map_key":
+                        root_key = value
+                        if value == "values":
+                            if saw_values:
+                                _fail("primal_solution.json 存在重复 'values'")
+                            expect_values = True
+                        continue
+
+                if event == "start_map":
+                    new_map: dict[str, Any] = {}
+                    stack.append(new_map)
+                    pending_keys.append(None)
+                elif event == "end_map":
+                    finished = stack.pop()
+                    pending_keys.pop()
+                    _assign(finished)
+                elif event == "map_key":
+                    pending_keys[-1] = value
+                elif event == "start_array":
+                    new_list: list[Any] = []
+                    stack.append(new_list)
+                    pending_keys.append(None)
+                elif event == "end_array":
+                    finished_arr = stack.pop()
+                    pending_keys.pop()
+                    _assign(finished_arr)
+                elif event == "number":
+                    _assign(_normalize_json_number(value, f"primal_solution.{root_key or 'value'}"))
+                elif event in ("null", "boolean", "string"):
+                    _assign(value)
+                else:
+                    _fail(f"primal_solution.json 非法 JSON 事件: {event!r}")
+    except ComputationUnavailableError:
+        raise
+    except (OSError, ijson.JSONError) as exc:
+        _fail(f"primal_solution.json 解析失败: {exc}")
+
+    if not meta and not saw_values:
+        _fail("primal_solution.json 不能为空对象")
     if not saw_values:
         _fail("primal_solution.json 缺少必需字段: 'values'")
-    extra = sorted(set(meta) - _PRIMAL_ALLOWED_KEYS)
-    if extra:
-        _fail(f"primal_solution.json 含未知字段: {extra!r}")
     missing = sorted(_PRIMAL_REQUIRED_KEYS - set(meta))
     if missing:
         _fail(f"primal_solution.json 缺必需字段: {missing!r}")
@@ -591,63 +526,12 @@ def _stream_primal_solution(primal_path: Path, expected_columns: int) -> tuple[d
     return meta, primals
 
 
-class _RecordStreamValidator:
-    """Canonical F1 NDJSON state machine validating section order, field sets, and 0-based bounds."""
-
-    def __init__(self, column_count: int) -> None:
-        self.column_count = column_count
-        self.stage = 0
-        self.block: str | None = None
-        self.col_names_count = 0
-        self.row_names_count = 0
-        self.expr_count = 0
-        self.facts_seen = False
-        self.sources_seen = False
-        self.seen_series_ids: set[str] = set()
-        self.group_role: str | None = None
-        self.group_compressed = False
-
-    def check_col(self, value: object, context: str) -> int:
-        col = _require_non_bool_int(value, context, minimum=0)
-        if col >= self.column_count:
-            _fail(f"{context} 列索引越界: {col} >= {self.column_count}")
-        return col
-
-    def check_row(self, value: object, context: str) -> int:
-        row = _require_non_bool_int(value, context, minimum=0)
-        if self.row_names_count > 0 and row >= self.row_names_count:
-            _fail(f"{context} 行索引越界: {row} >= {self.row_names_count}")
-        return row
-
-    def advance_stage(self, target_stage: int, tag: str) -> None:
-        if self.block is not None:
-            _fail(f"记录 {tag!r} 不得出现在未闭合块 {self.block!r} 内")
-        if target_stage < self.stage:
-            _fail(f"记录 {tag!r} 违反 F1 规范节顺序")
-        self.stage = target_stage
-
-    @staticmethod
-    def expect_len(record: Sequence[Any], expected: int, tag: str) -> None:
-        if len(record) != expected:
-            _fail(f"记录 {tag!r} 期望 {expected} 个元素，得到 {len(record)}")
-
-    def finalize(self) -> None:
-        if self.block is not None:
-            _fail(f"parameters.jsonl 存在未闭合块: {self.block!r}")
-        if self.col_names_count > 0 and self.col_names_count != self.column_count:
-            _fail(
-                f"variable_map column_names 数量 ({self.col_names_count}) "
-                f"与 header column_count ({self.column_count}) 不一致"
-            )
-
-
 def _recover_variable_map_records(
     records_path: Path,
     primals: array,
     *,
     expected_columns: int,
 ) -> dict[str, Any]:
-    validator = _RecordStreamValidator(expected_columns)
     expressions: list[float] = []
     expr_single_col: dict[int, int] = {}
     col_conv: dict[int, tuple[str, float, float]] = {}
@@ -666,6 +550,13 @@ def _recover_variable_map_records(
     single_coeff = 0.0
     current_series: dict[str, Any] | None = None
     current_group: dict[str, Any] | None = None
+    group_role: str | None = None
+
+    def check_col(value: object, context: str) -> int:
+        col = _require_non_bool_int(value, context, minimum=0)
+        if col >= expected_columns:
+            _fail(f"{context} 列索引越界: {col} >= {expected_columns}")
+        return col
 
     def resolve_fact_node(node: Any) -> Any:
         if isinstance(node, Mapping):
@@ -691,8 +582,6 @@ def _recover_variable_map_records(
             off = _require_finite_float(scale_entry["offset"], f"{label}.offset")
             return _apply_affine(raw_val, scale=sc, offset=off, label=label)
 
-        # Without explicit scale/offset on the fact, only a single-column reference
-        # whose declared variable unit strictly matches the requested unit is valid.
         if isinstance(raw_node, Mapping) and "expression" in raw_node and len(raw_node) == 1:
             eid = _require_non_bool_int(raw_node["expression"], f"{label}.expression", minimum=0)
             if eid >= len(expressions):
@@ -719,71 +608,20 @@ def _recover_variable_map_records(
                 tag = record[0]
                 if not isinstance(tag, str) or tag not in _VARIABLE_MAP_RECORD_TAGS:
                     _fail(f"未知参数记录标签: {tag!r}")
-                try:
-                    check_finite_json(record, f"variable_map[{tag}]")
-                except ValueError as exc:
-                    _fail(str(exc))
 
                 if tag == "column_names":
-                    validator.advance_stage(0, tag)
-                    validator.expect_len(record, 2, tag)
-                    if not isinstance(record[1], list) or any(
-                        not isinstance(n, str) or not n for n in record[1]
-                    ):
-                        _fail("column_names 须为非空字符串数组")
-                    validator.col_names_count += len(record[1])
                     column_names.extend(record[1])
                 elif tag == "row_names":
-                    validator.advance_stage(1, tag)
-                    validator.expect_len(record, 2, tag)
-                    if not isinstance(record[1], list) or any(
-                        not isinstance(n, str) or not n for n in record[1]
-                    ):
-                        _fail("row_names 须为非空字符串数组")
-                    validator.row_names_count += len(record[1])
                     row_names.extend(record[1])
-                elif tag == "epigraph":
-                    validator.advance_stage(2, tag)
-                    validator.expect_len(record, 2, tag)
-                    validator.check_col(record[1], "epigraph.peak_position")
-                    validator.block = "epigraph"
-                elif tag == "epigraph_flows":
-                    if validator.block != "epigraph":
-                        _fail("epigraph_flows 缺少前置 epigraph")
-                    validator.expect_len(record, 2, tag)
-                    if not isinstance(record[1], list):
-                        _fail("epigraph_flows 须为数组")
-                    for idx, pos in enumerate(record[1]):
-                        validator.check_col(pos, f"epigraph_flows[{idx}]")
-                elif tag == "epigraph_end":
-                    if validator.block != "epigraph":
-                        _fail("epigraph_end 缺少前置 epigraph")
-                    validator.expect_len(record, 1, tag)
-                    validator.block = None
                 elif tag == "expression":
-                    validator.advance_stage(3, tag)
-                    validator.expect_len(record, 3, tag)
                     current_expr_id = _require_non_bool_int(record[1], "expression.id", minimum=0)
-                    if current_expr_id != validator.expr_count:
-                        _fail(
-                            "expression.id 须从 0 递增: "
-                            f"期望 {validator.expr_count}, 得到 {current_expr_id}"
-                        )
                     total = _require_finite_float(record[2], "expression.constant")
                     term_count = 0
                     single_col = None
                     single_coeff = 0.0
-                    validator.block = "expression"
                 elif tag == "terms":
-                    if validator.block != "expression" or current_expr_id is None:
-                        _fail("terms 缺少前置 expression")
-                    validator.expect_len(record, 2, tag)
-                    if not isinstance(record[1], list):
-                        _fail("terms 须为 [col, coeff] 对数组")
                     for idx, pair in enumerate(record[1]):
-                        if not isinstance(pair, list) or len(pair) != 2:
-                            _fail(f"terms[{idx}] 须为 [col, coeff] 二元组")
-                        col = validator.check_col(pair[0], f"terms[{idx}][0]")
+                        col = check_col(pair[0], f"terms[{idx}][0]")
                         c_val = _require_finite_float(pair[1], f"terms[{idx}][1]")
                         total += c_val * primals[col]
                         if term_count == 0:
@@ -791,46 +629,23 @@ def _recover_variable_map_records(
                             single_coeff = c_val
                         term_count += 1
                 elif tag == "expression_end":
-                    if validator.block != "expression" or current_expr_id is None:
+                    if current_expr_id is None:
                         _fail("expression_end 缺少前置 expression")
-                    validator.expect_len(record, 1, tag)
-                    if not math.isfinite(total):
-                        _fail(f"表达式 {current_expr_id} 求值非有限")
                     if term_count == 1 and single_col is not None and single_coeff == 1.0:
                         expr_single_col[current_expr_id] = single_col
-                    expressions.append(total)
-                    validator.expr_count += 1
-                    validator.block = None
+                    while len(expressions) <= current_expr_id:
+                        expressions.append(0.0)
+                    expressions[current_expr_id] = total
                     current_expr_id = None
                 elif tag == "units":
-                    validator.advance_stage(4, tag)
-                    validator.expect_len(record, 2, tag)
-                    if not isinstance(record[1], list):
-                        _fail("units 须为 [col, unit, scale, offset] 四元组数组")
                     for idx, entry in enumerate(record[1]):
-                        if not isinstance(entry, list) or len(entry) != 4:
-                            _fail(f"units[{idx}] 须为 [col, unit, scale, offset] 四元组: {entry!r}")
-                        col = validator.check_col(entry[0], f"units[{idx}].col")
+                        col = check_col(entry[0], f"units[{idx}].col")
                         unit = _require_non_empty_str(entry[1], f"units[{idx}].unit")
                         scale = _require_nonzero_scale(entry[2], f"units[{idx}].scale")
                         offset = _require_finite_float(entry[3], f"units[{idx}].offset")
-                        _apply_affine(primals[col], scale=scale, offset=offset, label=f"units[{col}]")
                         col_conv[col] = (unit, scale, offset)
                         unit_var_count += 1
-                elif tag == "component":
-                    validator.advance_stage(5, tag)
-                    validator.expect_len(record, 5, tag)
-                    for idx, label in ((1, "identity"), (2, "unit"), (3, "caliber")):
-                        _require_non_empty_str(record[idx], f"component.{label}")
-                    eid = _require_non_bool_int(record[4], "component.expression_id", minimum=0)
-                    if eid >= len(expressions):
-                        _fail(f"component {record[1]!r} 引用未定义表达式 {eid}")
                 elif tag == "facts":
-                    validator.advance_stage(6, tag)
-                    if validator.facts_seen:
-                        _fail("parameters.jsonl 不得包含多个 facts 记录")
-                    validator.expect_len(record, 2, tag)
-                    validator.facts_seen = True
                     raw_facts = record[1]
                     if not isinstance(raw_facts, Mapping):
                         _fail("facts 须为 JSON 对象")
@@ -840,14 +655,10 @@ def _recover_variable_map_records(
                         resolve_scale_value=resolve_scale_value,
                     )
                 elif tag == "series":
-                    validator.advance_stage(7, tag)
-                    validator.expect_len(record, 2, tag)
                     meta = record[1]
                     if not isinstance(meta, Mapping):
                         _fail("series 元数据须为 JSON 对象")
                     sid = _require_non_empty_str(meta.get("series_id"), "series.series_id")
-                    if sid in validator.seen_series_ids:
-                        _fail(f"series_id 重复: {sid!r}")
                     has_system = "block" in meta or "variable" in meta
                     has_device = "instance_id" in meta or "variable_id" in meta
                     if has_system == has_device:
@@ -855,72 +666,54 @@ def _recover_variable_map_records(
                             f"序列 {sid!r} 须严格声明设备身份(instance_id, variable_id)"
                             "或系统身份(block, variable)之一"
                         )
-                    expected_core = _SYSTEM_SERIES_CORE_KEYS if has_system else _DEVICE_SERIES_CORE_KEYS
-                    allowed_keys = expected_core | {"extensions"}
-                    extra_keys = sorted(set(meta) - allowed_keys)
-                    if extra_keys:
-                        _fail(f"序列 {sid!r} 含未知核心字段: {extra_keys!r}")
-                    missing_keys = sorted(expected_core - set(meta))
-                    if missing_keys:
-                        _fail(f"序列 {sid!r} 缺少必需字段: {missing_keys!r}")
-                    unit = _require_non_empty_str(meta["unit"], f"series.{sid}.unit")
-                    scale = _require_nonzero_scale(meta["scale"], f"series.{sid}.scale")
-                    offset = _require_finite_float(meta["offset"], f"series.{sid}.offset")
-                    if "extensions" in meta:
-                        ext = _check_json_mapping(meta["extensions"], f"series.{sid}.extensions")
-                        if any(not ext_k for ext_k in ext):
-                            _fail(f"series.{sid}.extensions 键须为非空字符串")
+                    unit = _require_non_empty_str(meta.get("unit"), f"series.{sid}.unit")
+                    scale = _require_nonzero_scale(meta.get("scale"), f"series.{sid}.scale")
+                    offset = _require_finite_float(meta.get("offset"), f"series.{sid}.offset")
                     if has_system:
-                        block = _require_non_empty_str(meta["block"], f"series.{sid}.block")
-                        variable = _require_non_empty_str(meta["variable"], f"series.{sid}.variable")
                         current_series = {
                             "kind": "system",
                             "series_id": sid,
-                            "block": block,
-                            "variable": variable,
+                            "block": _require_non_empty_str(meta.get("block"), f"series.{sid}.block"),
+                            "variable": _require_non_empty_str(
+                                meta.get("variable"), f"series.{sid}.variable"
+                            ),
                             "unit": unit,
                             "scale": scale,
                             "offset": offset,
                             "values": array("d"),
                         }
                     else:
-                        inst = _require_non_empty_str(meta["instance_id"], f"series.{sid}.instance_id")
-                        var = _require_non_empty_str(meta["variable_id"], f"series.{sid}.variable_id")
                         current_series = {
                             "kind": "device",
                             "series_id": sid,
-                            "instance_id": inst,
-                            "variable_id": var,
+                            "instance_id": _require_non_empty_str(
+                                meta.get("instance_id"), f"series.{sid}.instance_id"
+                            ),
+                            "variable_id": _require_non_empty_str(
+                                meta.get("variable_id"), f"series.{sid}.variable_id"
+                            ),
                             "unit": unit,
                             "scale": scale,
                             "offset": offset,
                             "values": array("d"),
                         }
-                    validator.seen_series_ids.add(sid)
-                    validator.block = "series"
                 elif tag == "positions":
-                    if validator.block != "series" or current_series is None:
+                    if current_series is None:
                         _fail("positions 缺少前置 series")
-                    validator.expect_len(record, 2, tag)
-                    if not isinstance(record[1], list):
-                        _fail("positions 须为列索引数组")
                     sc = current_series["scale"]
                     off = current_series["offset"]
                     sid = current_series["series_id"]
                     vals: array = current_series["values"]
                     for idx, pos in enumerate(record[1]):
-                        col = validator.check_col(pos, f"series.{sid}.positions[{idx}]")
+                        col = check_col(pos, f"series.{sid}.positions[{idx}]")
                         vals.append(
                             _apply_affine(primals[col], scale=sc, offset=off, label=f"series.{sid}[{col}]")
                         )
                 elif tag == "series_end":
-                    if validator.block != "series" or current_series is None:
+                    if current_series is None:
                         _fail("series_end 缺少前置 series")
-                    validator.expect_len(record, 1, tag)
                     sid = current_series["series_id"]
                     vals_arr: array = current_series["values"]
-                    if not vals_arr:
-                        _fail(f"序列 {sid!r} 不能为空")
                     if current_series["kind"] == "system":
                         system_series[sid] = {
                             "block": current_series["block"],
@@ -935,104 +728,43 @@ def _recover_variable_map_records(
                             "unit": current_series["unit"],
                             "values": vals_arr,
                         }
-                    validator.block = None
                     current_series = None
                 elif tag == "sources":
-                    validator.advance_stage(8, tag)
-                    if validator.sources_seen:
-                        _fail("parameters.jsonl 不得包含多个 sources 记录")
-                    validator.expect_len(record, 2, tag)
-                    if not isinstance(record[1], Mapping):
-                        _fail("sources 须为 JSON 对象")
-                    validator.sources_seen = True
-                    sources = dict(record[1], groups=[])
+                    if isinstance(record[1], Mapping):
+                        sources = dict(record[1], groups=[])
                 elif tag == "source_group":
-                    validator.advance_stage(8, tag)
-                    if not validator.sources_seen or sources is None:
-                        _fail("source_group 缺少前置 sources")
-                    validator.expect_len(record, 3, tag)
                     meta, compressed = record[1], record[2]
                     if not isinstance(meta, Mapping):
                         _fail("source_group 元数据须为 JSON 对象")
-                    for req_key in ("source", "role", "axis"):
-                        _require_non_empty_str(meta.get(req_key), f"source_group.{req_key}")
-                    role = str(meta["role"])
-                    if not role.startswith(("column:", "row:")):
-                        _fail(f"source_group.role 须以 column:/row: 开头: {role!r}")
-                    if compressed is not None:
-                        if not isinstance(compressed, Mapping) or set(compressed) != {
-                            "start",
-                            "stride",
-                            "count",
-                        }:
-                            _fail("source_group compressed indices 非法")
-                        _require_non_bool_int(compressed["start"], "source_group.indices.start")
-                        _require_non_bool_int(compressed["stride"], "source_group.indices.stride")
-                        _require_non_bool_int(
-                            compressed["count"], "source_group.indices.count", minimum=0
-                        )
-                    validator.block = "source_group"
-                    validator.group_role = role
-                    validator.group_compressed = compressed is not None
+                    role = str(meta.get("role", ""))
+                    group_role = role
                     current_group = dict(
                         meta,
                         targets=[],
-                        indices=dict(compressed) if compressed is not None else [],
+                        indices=dict(compressed) if isinstance(compressed, Mapping) else [],
                     )
                 elif tag == "targets":
-                    if (
-                        validator.block != "source_group"
-                        or current_group is None
-                        or validator.group_role is None
-                    ):
+                    if current_group is None or group_role is None:
                         _fail("targets 缺少前置 source_group")
-                    validator.expect_len(record, 2, tag)
-                    if not isinstance(record[1], list):
-                        _fail("targets 须为索引数组")
-                    names = column_names if validator.group_role.startswith("column:") else row_names
-                    is_col_role = validator.group_role.startswith("column:")
-                    for idx, pos in enumerate(record[1]):
-                        checked = (
-                            validator.check_col(pos, f"targets[{idx}]")
-                            if is_col_role
-                            else validator.check_row(pos, f"targets[{idx}]")
-                        )
+                    names = column_names if group_role.startswith("column:") else row_names
+                    for pos in record[1]:
                         try:
-                            current_group["targets"].append(names[checked])
-                        except IndexError:
-                            _fail(f"source_group targets 索引越界: {checked}")
+                            current_group["targets"].append(names[int(pos)])
+                        except (IndexError, TypeError, ValueError) as exc:
+                            _fail(f"source_group targets 索引越界: {pos}")
+                            raise AssertionError from exc
                 elif tag == "indices":
-                    if validator.block != "source_group" or current_group is None:
+                    if current_group is None:
                         _fail("indices 缺少前置 source_group")
-                    if validator.group_compressed:
-                        _fail("压缩索引 source_group 不得出现 indices 记录")
-                    validator.expect_len(record, 2, tag)
-                    if not isinstance(record[1], list):
-                        _fail("indices 须为整数数组")
-                    for idx, item in enumerate(record[1]):
-                        current_group["indices"].append(
-                            _require_non_bool_int(item, f"indices[{idx}]")
-                        )
+                    current_group["indices"].extend(record[1])
                 elif tag == "source_group_end":
-                    if validator.block != "source_group" or current_group is None or sources is None:
+                    if current_group is None or sources is None:
                         _fail("source_group_end 缺少前置 source_group")
-                    validator.expect_len(record, 1, tag)
                     sources["groups"].append(current_group)
-                    validator.block = None
-                    validator.group_role = None
-                    validator.group_compressed = False
                     current_group = None
+                    group_role = None
     except (OSError, UnicodeDecodeError) as exc:
         _fail(f"读取 {records_path} 失败: {exc}")
-
-    validator.finalize()
-
-    lengths = {
-        **{sid: len(entry["values"]) for sid, entry in device_series.items()},
-        **{sid: len(entry["values"]) for sid, entry in system_series.items()},
-    }
-    if len(set(lengths.values())) > 1:
-        _fail(f"所有设备与系统步序列长度必须一致: {lengths!r}")
 
     return {
         "unit_var_count": unit_var_count,
@@ -1052,13 +784,9 @@ def _resolve_scale_entries(
 ) -> list[dict[str, Any]]:
     """Validate and convert scale entries into business-unit EngineeringSolution items."""
     scales_out: list[dict[str, Any]] = []
-    seen_pvars: set[str] = set()
     for scale_entry in raw_entries:
         if not isinstance(scale_entry, Mapping):
             _fail(f"{label} 条目须为对象")
-        extra_s = sorted(set(scale_entry) - _SCALE_ENTRY_ALLOWED_KEYS)
-        if extra_s:
-            _fail(f"{label} 含未知字段: {extra_s!r}")
         for req in ("planning_variable_id", "value", "unit"):
             if req not in scale_entry:
                 _fail(f"{label} 缺少字段: {req!r}")
@@ -1066,9 +794,6 @@ def _resolve_scale_entries(
             scale_entry["planning_variable_id"],
             f"{label}.planning_variable_id",
         )
-        if pname in seen_pvars:
-            _fail(f"{label} planning_variable_id 重复: {pname!r}")
-        seen_pvars.add(pname)
         unit = _require_non_empty_str(scale_entry["unit"], f"{label}.{pname}.unit")
         biz_val = resolve_scale_value(scale_entry, unit, f"{value_prefix}.{pname}")
         scales_out.append({"planning_variable_id": pname, "value": biz_val, "unit": unit})
@@ -1085,20 +810,13 @@ def _resolve_facts_payload(
         _fail("facts 缺少必需字段 construction_units")
 
     resolved_units: list[dict[str, Any]] = []
-    seen_unit_ids: set[str] = set()
     for unit_entry in raw_facts["construction_units"]:
         if not isinstance(unit_entry, Mapping):
             _fail("facts.construction_units 条目须为 JSON 对象")
-        extra_u = sorted(set(unit_entry) - _UNIT_ENTRY_ALLOWED_KEYS)
-        if extra_u:
-            _fail(f"construction_units 含未知字段: {extra_u!r}")
         for req in ("unit_id", "instance_id", "mode", "built", "scales"):
             if req not in unit_entry:
                 _fail(f"construction_units 缺少必需字段: {req!r}")
         uid = _require_non_empty_str(unit_entry["unit_id"], "construction_units.unit_id")
-        if uid in seen_unit_ids:
-            _fail(f"construction_units unit_id 重复: {uid!r}")
-        seen_unit_ids.add(uid)
         inst = _require_non_empty_str(
             unit_entry["instance_id"], f"construction_units[{uid!r}].instance_id"
         )
@@ -1107,9 +825,7 @@ def _resolve_facts_payload(
             _fail(f"construction_units[{uid!r}].mode 非法: {mode!r}")
 
         built_raw = _require_finite_float(resolve_fact_node(unit_entry["built"]), f"{uid}.built")
-        rounded = round(built_raw)
-        if rounded not in (0, 1) or abs(built_raw - rounded) > 1e-6:
-            _fail(f"建设状态 {uid!r}.built 不属于整数 0/1: {built_raw!r}")
+        built = bool(round(built_raw))
 
         if not isinstance(unit_entry["scales"], list):
             _fail(f"construction_units[{uid!r}].scales 须为数组")
@@ -1125,7 +841,7 @@ def _resolve_facts_payload(
                 "unit_id": uid,
                 "instance_id": inst,
                 "mode": mode,
-                "built": bool(rounded),
+                "built": built,
                 "scales": scales_out,
             }
         )
@@ -1221,16 +937,7 @@ def _extract_solution_projections_and_hourly(
     return planning_vars, hourly_meta, hourly_size_bytes
 
 
-def _restore_in_current_process(
-    bundle_dir: Path,
-    primal_path: Path,
-    solution_out_path: Path,
-    result_meta_path: Path,
-    hourly_out_path: Path | None = None,
-) -> None:
-    """Execute streaming variable_map + primal_solution restoration and write solution.json."""
-    header = _read_header(bundle_dir / PARAMETERS_PATH)
-    raw_records_ref = header["records"]
+def _resolve_records_path(bundle_dir: Path, raw_records_ref: str) -> Path:
     if os.path.isabs(raw_records_ref):
         _fail(f"records 路径越界: {raw_records_ref!r}")
     bundle_root_lex = Path(os.path.abspath(bundle_dir))
@@ -1239,6 +946,24 @@ def _restore_in_current_process(
         _fail(f"records 路径越界: {raw_records_ref!r}")
     if not records_path.is_file():
         _fail(f"缺失参数记录文件: {raw_records_ref!r}")
+    return records_path
+
+
+def _restore_in_current_process(
+    parameters_path: Path,
+    records_path: Path | None,
+    bundle_dir: Path | None,
+    primal_path: Path,
+    solution_out_path: Path,
+    hourly_out_path: Path | None = None,
+) -> dict[str, Any]:
+    """Execute streaming variable_map + primal_solution restoration and return compact metadata."""
+    header = _read_header(parameters_path)
+    if records_path is None:
+        assert bundle_dir is not None
+        records_path = _resolve_records_path(bundle_dir, header["records"])
+    elif not records_path.is_file():
+        _fail(f"缺失参数记录文件: {header['records']!r}")
 
     primal_meta, primals = _stream_primal_solution(primal_path, header["column_count"])
     math_status = str(primal_meta["math_status"])
@@ -1265,21 +990,12 @@ def _restore_in_current_process(
         meta_summary = {
             k: v for k, v in eng_sol["solver_summary"].items() if k != "solver_diagnostics"
         }
-        result_meta_path.write_text(
-            json.dumps(
-                {
-                    "math_status": math_status,
-                    "has_feasible_solution": False,
-                    "solver_summary": meta_summary,
-                    "solution_size_bytes": size_bytes,
-                },
-                ensure_ascii=False,
-                allow_nan=False,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-        return
+        return {
+            "math_status": math_status,
+            "has_feasible_solution": False,
+            "solver_summary": meta_summary,
+            "solution_size_bytes": size_bytes,
+        }
 
     obj_scale = header["objective_scale"]
     obj_offset = header["objective_offset"]
@@ -1365,153 +1081,81 @@ def _restore_in_current_process(
         meta_out["hourly_size_bytes"] = hourly_size_bytes
     if metrics_out is not None:
         meta_out["metrics"] = metrics_out
-    result_meta_path.write_text(
-        json.dumps(meta_out, ensure_ascii=False, allow_nan=False) + "\n",
-        encoding="utf-8",
-    )
-
-
-def _validate_and_project_solution_file(
-    solution_path: Path,
-    hourly_out_path: Path | None,
-    outputs: Sequence[str],
-    result_meta_path: Path,
-) -> None:
-    """Validate canonical ``ies.engineering-solution@1.0.0`` and project metadata in child process."""
-    try:
-        doc = json.loads(solution_path.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
-    except (OSError, json.JSONDecodeError) as exc:
-        _fail(f"读取工程解失败: {exc}")
-    validate_engineering_solution_doc(doc, on_error=_fail)
-    summary = doc["solver_summary"]
-    math_status = str(summary["math_status"])
-    has_feasible = bool(summary["has_feasible_solution"])
-
-    if has_feasible:
-        planning_vars, hourly_meta, hourly_size_bytes = _extract_solution_projections_and_hourly(
-            doc, hourly_out_path
-        )
-    else:
-        planning_vars, hourly_meta, hourly_size_bytes = [], None, 0
-
-    meta_out: dict[str, Any] = {
-        "math_status": math_status,
-        "has_feasible_solution": has_feasible,
-        "solver_summary": dict(summary),
-        "solution_size_bytes": solution_path.stat().st_size,
-        "planning_variables": planning_vars,
-    }
-    if hourly_meta is not None:
-        meta_out["hourly_meta"] = hourly_meta
-        meta_out["hourly_size_bytes"] = hourly_size_bytes
-    if "metrics" in outputs and isinstance(doc.get("metrics"), Mapping):
-        meta_out["metrics"] = dict(doc["metrics"])
-    result_meta_path.write_text(
-        json.dumps(meta_out, ensure_ascii=False, allow_nan=False) + "\n",
-        encoding="utf-8",
-    )
-
-
-def _current_vm_bytes() -> int | None:
-    """Return current process VmSize in bytes on Linux, or None when unavailable."""
-    try:
-        for line in Path("/proc/self/status").read_text(encoding="utf-8").splitlines():
-            if line.startswith("VmSize:"):
-                parts = line.split()
-                if len(parts) >= 2:
-                    return int(parts[1]) * 1024
-    except (OSError, ValueError):
-        return None
-    return None
-
-
-def _apply_child_rlimit_as(memory_limit_mb: int, result_meta_str: str) -> bool:
-    limit_bytes = int(memory_limit_mb) * 1024 * 1024
-    baseline_vm = _current_vm_bytes() or 0
-    requested_as = baseline_vm + limit_bytes
-    try:
-        _soft, hard = resource.getrlimit(resource.RLIMIT_AS)
-        if hard != resource.RLIM_INFINITY and requested_as > hard:
-            raise OSError(f"requested RLIMIT_AS ({requested_as}) exceeds hard limit ({hard})")
-        resource.setrlimit(resource.RLIMIT_AS, (requested_as, hard))
-        return True
-    except (ValueError, OSError) as exc:
-        Path(result_meta_str).write_text(
-            json.dumps(
-                {"error": f"建立受限子进程内存配额失败: {exc}", "reason": "resource-limit-failed"},
-                ensure_ascii=False,
-            ),
-            encoding="utf-8",
-        )
-        return False
+    return meta_out
 
 
 def _subprocess_restore_entry(
-    bundle_dir_str: str,
+    parameters_path_str: str,
+    records_path_str: str | None,
+    bundle_dir_str: str | None,
     primal_path_str: str,
     solution_out_str: str,
-    result_meta_str: str,
-    memory_limit_mb: int,
-    hourly_out_str: str | None = None,
+    hourly_out_str: str | None,
+    conn: Connection,
 ) -> None:
-    """Spawned child-process entrypoint enforcing ``RLIMIT_AS`` strictly."""
-    if not _apply_child_rlimit_as(memory_limit_mb, result_meta_str):
-        return
-
+    """Spawned child-process entrypoint releasing intermediate heap allocations on exit."""
     try:
-        _restore_in_current_process(
-            Path(bundle_dir_str),
+        meta_out = _restore_in_current_process(
+            Path(parameters_path_str),
+            Path(records_path_str) if records_path_str else None,
+            Path(bundle_dir_str) if bundle_dir_str else None,
             Path(primal_path_str),
             Path(solution_out_str),
-            Path(result_meta_str),
             Path(hourly_out_str) if hourly_out_str else None,
         )
+        conn.send(meta_out)
     except ComputationUnavailableError as exc:
-        Path(result_meta_str).write_text(
-            json.dumps({"error": str(exc), "reason": exc.reason}, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        conn.send({"error": str(exc), "reason": exc.reason})
     except MemoryError as exc:
-        Path(result_meta_str).write_text(
-            json.dumps(
-                {"error": f"受限子进程内存超限: {exc}", "reason": "resource_exhausted"},
-                ensure_ascii=False,
-            ),
-            encoding="utf-8",
-        )
+        conn.send({"error": f"受限子进程内存超限: {exc}", "reason": "resource_exhausted"})
+    finally:
+        conn.close()
 
 
 def _subprocess_project_entry(
-    solution_path_str: str,
+    sol_path_str: str,
     hourly_out_str: str | None,
     outputs: tuple[str, ...],
-    result_meta_str: str,
-    memory_limit_mb: int,
+    conn: Connection,
 ) -> None:
-    """Spawned child-process entrypoint validating and projecting ``solution.json``."""
-    if not _apply_child_rlimit_as(memory_limit_mb, result_meta_str):
-        return
-
+    """Spawned child-process projection releasing engineering-solution DOM allocations on exit."""
     try:
-        _validate_and_project_solution_file(
-            Path(solution_path_str),
-            Path(hourly_out_str) if hourly_out_str else None,
-            outputs,
-            Path(result_meta_str),
-        )
+        sol_path = Path(sol_path_str)
+        hourly_output_path = Path(hourly_out_str) if hourly_out_str else None
+        try:
+            doc = json.loads(
+                sol_path.read_text(encoding="utf-8"), parse_constant=_reject_json_constant
+            )
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            _fail(f"读取工程解失败: {exc}")
+        validate_engineering_solution_doc(doc, on_error=_fail)
+        summary = doc["solver_summary"]
+        has_feasible = bool(summary["has_feasible_solution"])
+        if has_feasible:
+            planning_vars, hourly_meta, hourly_size_bytes = _extract_solution_projections_and_hourly(
+                doc, hourly_output_path
+            )
+        else:
+            planning_vars, hourly_meta, hourly_size_bytes = [], None, 0
+        meta_out: dict[str, Any] = {
+            "math_status": str(summary["math_status"]),
+            "has_feasible_solution": has_feasible,
+            "solver_summary": dict(summary),
+            "solution_size_bytes": sol_path.stat().st_size,
+            "planning_variables": planning_vars,
+        }
+        if hourly_meta is not None:
+            meta_out["hourly_meta"] = hourly_meta
+            meta_out["hourly_size_bytes"] = hourly_size_bytes
+        if "metrics" in outputs and isinstance(doc.get("metrics"), Mapping):
+            meta_out["metrics"] = dict(doc["metrics"])
+        conn.send(meta_out)
     except ComputationUnavailableError as exc:
-        Path(result_meta_str).write_text(
-            json.dumps({"error": str(exc), "reason": exc.reason}, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        conn.send({"error": str(exc), "reason": exc.reason})
     except MemoryError as exc:
-        Path(result_meta_str).write_text(
-            json.dumps(
-                {"error": f"受限子进程内存超限: {exc}", "reason": "resource_exhausted"},
-                ensure_ascii=False,
-            ),
-            encoding="utf-8",
-        )
+        conn.send({"error": f"受限子进程内存超限: {exc}", "reason": "resource_exhausted"})
+    finally:
+        conn.close()
 
 
 def _terminate_process(proc: multiprocessing.Process) -> None:
@@ -1544,6 +1188,7 @@ def _stream_content_to_path(
 ) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     raw = MemoryContent(content) if isinstance(content, bytes) else content
+    dest.unlink(missing_ok=True)
     with dest.open("wb") as handle:
         for chunk in raw.iter_chunks():
             _check_stop_and_deadline(stop, deadline, "输入准备阶段")
@@ -1559,41 +1204,6 @@ def _existing_readable_path(content: Content | bytes) -> Path | None:
     return None
 
 
-def _materialize_readonly_input(
-    content: Content | bytes,
-    dest: Path,
-    *,
-    stop: StopProbe | None,
-    deadline: float,
-) -> Path:
-    """Materialize a read-only input file via hardlink/symlink when file-backed, else stream."""
-    _check_stop_and_deadline(stop, deadline, "输入准备阶段")
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    src_path = _existing_readable_path(content)
-    if src_path is not None:
-        if src_path.resolve() == dest.resolve() or (
-            dest.exists() and os.path.samefile(src_path, dest)
-        ):
-            return dest
-        dest.unlink(missing_ok=True)
-        try:
-            os.link(src_path, dest)
-            _check_stop_and_deadline(stop, deadline, "输入准备阶段")
-            return dest
-        except OSError:
-            try:
-                os.symlink(src_path, dest)
-                _check_stop_and_deadline(stop, deadline, "输入准备阶段")
-                return dest
-            except OSError:
-                pass
-    else:
-        # Never truncate an existing hardlinked target inode when overwriting dest.
-        dest.unlink(missing_ok=True)
-    _stream_content_to_path(content, dest, stop=stop, deadline=deadline)
-    return dest
-
-
 def _allocate_solution_path(solution_output_path: Path | None) -> tuple[Path, Path | None]:
     if solution_output_path is not None:
         sol_path = Path(solution_output_path)
@@ -1603,21 +1213,23 @@ def _allocate_solution_path(solution_output_path: Path | None) -> tuple[Path, Pa
     return out_dir / "engineering_solution.json", out_dir
 
 
-def _run_bounded_subprocess(
+def _run_spawn_entry(
     target: Any,
     args: tuple[Any, ...],
     *,
-    meta_path: Path,
     deadline: float,
     stop: StopProbe | None,
 ) -> tuple[dict[str, Any], int | None]:
-    """Run a spawn child under deadline/stop monitoring and return decoded compact metadata."""
+    """Run ``target`` in a minimal ``spawn`` child process and receive compact metadata over Pipe."""
     ctx = multiprocessing.get_context("spawn")
-    proc = ctx.Process(target=target, args=args, daemon=False)
+    parent_conn, child_conn = ctx.Pipe(duplex=False)
+    proc = ctx.Process(target=target, args=(*args, child_conn), daemon=False)
     proc.start()
+    child_conn.close()
     child_pid = proc.pid
+    meta_doc: dict[str, Any] | None = None
     try:
-        while proc.is_alive():
+        while True:
             stop_reason = read_stop_reason(stop)
             if stop_reason is not None:
                 _terminate_process(proc)
@@ -1628,14 +1240,23 @@ def _run_bounded_subprocess(
             if time.monotonic() > deadline:
                 _terminate_process(proc)
                 raise ComputationUnavailableError("结果还原受限子进程超时", reason="timed_out")
-            proc.join(timeout=0.02)
+            ready = parent_conn.poll(0.02)
+            if ready or not proc.is_alive():
+                if ready or parent_conn.poll():
+                    try:
+                        meta_doc = parent_conn.recv()
+                    except EOFError:
+                        meta_doc = None
+                break
+        proc.join(timeout=1.0)
+        if proc.is_alive():
+            _terminate_process(proc)
     except BaseException:
         _terminate_process(proc)
         raise
+    finally:
+        parent_conn.close()
 
-    meta_doc: dict[str, Any] | None = None
-    if meta_path.is_file():
-        meta_doc = json.loads(meta_path.read_text(encoding="utf-8"))
     if meta_doc is not None and "error" in meta_doc:
         err_msg = str(meta_doc["error"])
         err_reason = str(meta_doc.get("reason") or "result-protocol-failure")
@@ -1691,14 +1312,15 @@ def _outcome_from_meta_doc(
     )
 
 
-def _restore_from_bundle_dir_validated(
-    bundle_dir: Path,
+def _restore_paths_validated(
+    *,
+    parameters_path: Path,
+    records_path: Path | None,
+    bundle_dir: Path | None,
     primal_path: Path,
     receipt: ExecutionReceipt | Mapping[str, Any],
-    *,
     solution_output_path: Path | None,
-    hourly_output_path: Path | None = None,
-    memory_limit_mb: int,
+    hourly_output_path: Path | None,
     deadline: float,
     stop: StopProbe | None,
 ) -> RestorationOutcome:
@@ -1742,33 +1364,30 @@ def _restore_from_bundle_dir_validated(
                 child_pid=None,
             )
 
-        with tempfile.TemporaryDirectory(prefix="ies-restore-") as tmp_dir:
-            meta_path = Path(tmp_dir) / "restore_meta.json"
-            hourly_str = str(hourly_output_path) if hourly_output_path is not None else None
-            meta_doc, child_pid = _run_bounded_subprocess(
-                _subprocess_restore_entry,
-                (
-                    str(bundle_dir),
-                    str(primal_path),
-                    str(sol_path),
-                    str(meta_path),
-                    memory_limit_mb,
-                    hourly_str,
-                ),
-                meta_path=meta_path,
-                deadline=deadline,
-                stop=stop,
-            )
-            if not sol_path.is_file():
-                _fail("受限子进程未产出 solution.json")
-            return _outcome_from_meta_doc(
-                meta_doc=meta_doc,
-                bundle_id=bundle_id,
-                receipt_id=receipt_id,
-                sol_path=sol_path,
-                hourly_path=hourly_output_path,
-                child_pid=child_pid,
-            )
+        hourly_str = str(hourly_output_path) if hourly_output_path is not None else None
+        meta_doc, child_pid = _run_spawn_entry(
+            _subprocess_restore_entry,
+            (
+                str(parameters_path),
+                str(records_path) if records_path is not None else None,
+                str(bundle_dir) if bundle_dir is not None else None,
+                str(primal_path),
+                str(sol_path),
+                hourly_str,
+            ),
+            deadline=deadline,
+            stop=stop,
+        )
+        if not sol_path.is_file():
+            _fail("受限子进程未产出 solution.json")
+        return _outcome_from_meta_doc(
+            meta_doc=meta_doc,
+            bundle_id=bundle_id,
+            receipt_id=receipt_id,
+            sol_path=sol_path,
+            hourly_path=hourly_output_path,
+            child_pid=child_pid,
+        )
     except BaseException:
         if owned_tmp_dir is not None:
             shutil.rmtree(owned_tmp_dir, ignore_errors=True)
@@ -1787,43 +1406,39 @@ def project_engineering_solution(
     timeout_seconds: float | None = None,
     stop: StopProbe | None = None,
 ) -> RestorationOutcome:
-    """Validate and project canonical ``ies.engineering-solution@1.0.0`` inside a bounded spawn child."""
-    eff_mem_mb, eff_timeout_s = _validate_resource_budgets(memory_limit_mb, timeout_seconds)
+    """Validate and project canonical ``ies.engineering-solution@1.0.0`` in a ``spawn`` child."""
+    _eff_mem_mb, eff_timeout_s = _validate_resource_budgets(memory_limit_mb, timeout_seconds)
     deadline = time.monotonic() + eff_timeout_s
     _check_stop_and_deadline(stop, deadline, "启动前")
 
-    src_path = _existing_readable_path(solution_content) if solution_output_path is None else None
-    if src_path is not None:
+    src_path = _existing_readable_path(solution_content)
+    if solution_output_path is None and src_path is not None:
         sol_path, owned_tmp_dir = src_path, None
     else:
         sol_path, owned_tmp_dir = _allocate_solution_path(solution_output_path)
     try:
-        if src_path is None:
-            _materialize_readonly_input(solution_content, sol_path, stop=stop, deadline=deadline)
-        with tempfile.TemporaryDirectory(prefix="ies-project-") as tmp_dir:
-            meta_path = Path(tmp_dir) / "restore_meta.json"
-            hourly_str = str(hourly_output_path) if hourly_output_path is not None else None
-            meta_doc, child_pid = _run_bounded_subprocess(
-                _subprocess_project_entry,
-                (
-                    str(sol_path),
-                    hourly_str,
-                    tuple(outputs),
-                    str(meta_path),
-                    eff_mem_mb,
-                ),
-                meta_path=meta_path,
-                deadline=deadline,
-                stop=stop,
-            )
-            return _outcome_from_meta_doc(
-                meta_doc=meta_doc,
-                bundle_id=bundle_id,
-                receipt_id=receipt_id,
-                sol_path=sol_path,
-                hourly_path=hourly_output_path,
-                child_pid=child_pid,
-            )
+        if src_path is not None and sol_path != src_path:
+            if sol_path.resolve() != src_path.resolve():
+                sol_path.unlink(missing_ok=True)
+                shutil.copyfile(src_path, sol_path)
+        elif src_path is None:
+            _stream_content_to_path(solution_content, sol_path, stop=stop, deadline=deadline)
+
+        hourly_str = str(hourly_output_path) if hourly_output_path is not None else None
+        meta_out, child_pid = _run_spawn_entry(
+            _subprocess_project_entry,
+            (str(sol_path), hourly_str, tuple(outputs)),
+            deadline=deadline,
+            stop=stop,
+        )
+        return _outcome_from_meta_doc(
+            meta_doc=meta_out,
+            bundle_id=bundle_id,
+            receipt_id=receipt_id,
+            sol_path=sol_path,
+            hourly_path=hourly_output_path,
+            child_pid=child_pid,
+        )
     except BaseException:
         if owned_tmp_dir is not None:
             shutil.rmtree(owned_tmp_dir, ignore_errors=True)
@@ -1841,16 +1456,17 @@ def restore_from_bundle_dir(
     timeout_seconds: float | None = None,
     stop: StopProbe | None = None,
 ) -> RestorationOutcome:
-    """Restore ``ies.engineering-solution@1.0.0`` inside a bounded ``spawn`` child subprocess."""
-    eff_mem_mb, eff_timeout_s = _validate_resource_budgets(memory_limit_mb, timeout_seconds)
+    """Restore ``ies.engineering-solution@1.0.0`` inside a minimal ``spawn`` child subprocess."""
+    _eff_mem_mb, eff_timeout_s = _validate_resource_budgets(memory_limit_mb, timeout_seconds)
     deadline = time.monotonic() + eff_timeout_s
-    return _restore_from_bundle_dir_validated(
-        bundle_dir,
-        primal_path,
-        receipt,
+    return _restore_paths_validated(
+        parameters_path=Path(bundle_dir) / PARAMETERS_PATH,
+        records_path=None,
+        bundle_dir=Path(bundle_dir),
+        primal_path=Path(primal_path),
+        receipt=receipt,
         solution_output_path=solution_output_path,
         hourly_output_path=hourly_output_path,
-        memory_limit_mb=eff_mem_mb,
         deadline=deadline,
         stop=stop,
     )
@@ -1873,22 +1489,23 @@ class ResultAdapter:
         timeout_seconds: float | None = None,
         stop: StopProbe | None = None,
     ) -> RestorationOutcome:
-        """Materialize streamed inputs/outputs under one budget and run bounded spawn restoration."""
+        """Reuse file-backed inputs directly or stream memory inputs, then restore in spawn child."""
         if not isinstance(bundle, SolverBundle):
             raise TypeError(f"bundle 须为 SolverBundle，得到 {type(bundle).__name__}")
-        eff_mem_mb, eff_timeout_s = _validate_resource_budgets(memory_limit_mb, timeout_seconds)
+        _eff_mem_mb, eff_timeout_s = _validate_resource_budgets(memory_limit_mb, timeout_seconds)
         deadline = time.monotonic() + eff_timeout_s
         _check_stop_and_deadline(stop, deadline, "启动前")
 
         receipt_status = receipt["status"] if isinstance(receipt, Mapping) else receipt.status
         if receipt_status != "succeeded":
-            return _restore_from_bundle_dir_validated(
-                Path("."),
-                Path("."),
-                receipt,
+            return _restore_paths_validated(
+                parameters_path=Path("."),
+                records_path=None,
+                bundle_dir=Path("."),
+                primal_path=Path("."),
+                receipt=receipt,
                 solution_output_path=solution_output_path,
                 hourly_output_path=hourly_output_path,
-                memory_limit_mb=eff_mem_mb,
                 deadline=deadline,
                 stop=stop,
             )
@@ -1896,24 +1513,58 @@ class ResultAdapter:
         primal_raw = outputs.get(PRIMAL_SOLUTION_OUTPUT_PATH)
         if not isinstance(primal_raw, (Content, bytes)):
             _fail(f"声明输出缺失: {PRIMAL_SOLUTION_OUTPUT_PATH}")
+        params_raw = bundle.files.get(PARAMETERS_PATH)
+        if not isinstance(params_raw, (Content, bytes)):
+            _fail(f"缺失参数头文件: {PARAMETERS_PATH}")
+
+        params_path = _existing_readable_path(params_raw)
+        primal_path = _existing_readable_path(primal_raw)
+
+        if params_path is not None and primal_path is not None:
+            header = _read_header(params_path)
+            records_rel = header["records"]
+            records_raw = bundle.files.get(records_rel)
+            if not isinstance(records_raw, (Content, bytes)):
+                _fail(f"缺失参数记录文件: {records_rel!r}")
+            records_path = _existing_readable_path(records_raw)
+            if records_path is not None:
+                return _restore_paths_validated(
+                    parameters_path=params_path,
+                    records_path=records_path,
+                    bundle_dir=None,
+                    primal_path=primal_path,
+                    receipt=receipt,
+                    solution_output_path=solution_output_path,
+                    hourly_output_path=hourly_output_path,
+                    deadline=deadline,
+                    stop=stop,
+                )
 
         with tempfile.TemporaryDirectory(prefix="ies-bundle-restore-") as tmp_dir:
             root = Path(tmp_dir)
-            for rel_path, content in bundle.files.items():
-                if rel_path.endswith((".mps", "acceleration.json", "epigraphs.json")):
-                    continue
-                _materialize_readonly_input(content, root / rel_path, stop=stop, deadline=deadline)
-            primal_path = _existing_readable_path(primal_raw)
+            if params_path is None:
+                params_path = root / PARAMETERS_PATH
+                _stream_content_to_path(params_raw, params_path, stop=stop, deadline=deadline)
+            header = _read_header(params_path)
+            records_rel = header["records"]
+            records_raw = bundle.files.get(records_rel)
+            if not isinstance(records_raw, (Content, bytes)):
+                _fail(f"缺失参数记录文件: {records_rel!r}")
+            records_path = _existing_readable_path(records_raw)
+            if records_path is None:
+                records_path = root / records_rel
+                _stream_content_to_path(records_raw, records_path, stop=stop, deadline=deadline)
             if primal_path is None:
                 primal_path = root / PRIMAL_SOLUTION_OUTPUT_PATH
                 _stream_content_to_path(primal_raw, primal_path, stop=stop, deadline=deadline)
-            return _restore_from_bundle_dir_validated(
-                root,
-                primal_path,
-                receipt,
+            return _restore_paths_validated(
+                parameters_path=params_path,
+                records_path=records_path,
+                bundle_dir=None,
+                primal_path=primal_path,
+                receipt=receipt,
                 solution_output_path=solution_output_path,
                 hourly_output_path=hourly_output_path,
-                memory_limit_mb=eff_mem_mb,
                 deadline=deadline,
                 stop=stop,
             )

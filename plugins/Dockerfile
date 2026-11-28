@@ -14,6 +14,7 @@ WORKDIR /app
 # Cache pure domain dependencies independently of source changes (no DB/Redis/FastAPI).
 RUN pip install --no-cache-dir --retries 10 --timeout 120 \
     "setuptools>=77" \
+    "PyYAML>=6.0" \
     "jsonschema>=4.0" \
     "numpy>=1.26" \
     "ijson>=3.3,<4" \
