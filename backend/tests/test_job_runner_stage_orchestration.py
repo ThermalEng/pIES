@@ -1196,6 +1196,8 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
         ],
     }
     assert algo_eval.hourly_meta == expected_hourly_meta
+    assert algo_eval.solution_ref is not None
+    assert algo_eval.hourly_ref is not None
     with factory() as db:
         loaded_algo = worker_app.load_algorithm_checkpoint(db, claim)
         assert loaded_algo is not None
