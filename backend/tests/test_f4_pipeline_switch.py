@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1911,20 +1912,28 @@ def test_p2_03_evaluator_start_failure_isolated_and_control_signals_propagated(
             t_ctrl = int(sub_body["task"]["id"])
             c_ctrl = _claim(env["db"], t_ctrl)
 
+            cancel_lock = threading.Lock()
+            cancel_state = {"sent": False}
+
             def _raise_ctrl(
                 spec: Any,
                 _exc: BaseException = exc_obj,
                 _tid: int = t_ctrl,
                 _expected: str = expected_outcome,
+                _lock: threading.Lock = cancel_lock,
+                _state: dict[str, bool] = cancel_state,
                 **kwargs: Any,
             ) -> Any:
                 if str(spec.stage_id).startswith("eval-"):
                     if _expected == "cancelled":
-                        cancel_resp = env["client"].post(
-                            f"/api/projects/{env['pid']}/tasks/{_tid}/cancel",
-                            headers=headers,
-                        )
-                        assert cancel_resp.status_code == 200, cancel_resp.text
+                        with _lock:
+                            if not _state["sent"]:
+                                cancel_resp = env["client"].post(
+                                    f"/api/projects/{env['pid']}/tasks/{_tid}/cancel",
+                                    headers=headers,
+                                )
+                                assert cancel_resp.status_code == 200, cancel_resp.text
+                                _state["sent"] = True
                     raise _exc
                 return orig_run_stage(spec, **kwargs)
 
