@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import io
 import json
+import multiprocessing
 import os
 import shutil
 import tarfile
-import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic as _monotonic
@@ -155,6 +155,82 @@ def _build_plugin_tar_context(source_dir: Path, dockerfile_content: str) -> io.B
 
     buf.seek(0)
     return buf
+
+
+def _build_plugin_worker(
+    docker_host: str | None,
+    tar_bytes: bytes,
+    build_kwargs: dict[str, Any],
+    conn: Any,
+) -> None:
+    """Execute a Docker plugin image build in an isolated child process."""
+    logs: list[str] = []
+    try:
+        client = docker.DockerClient(base_url=docker_host) if docker_host else docker.from_env()
+        try:
+            stream = client.api.build(fileobj=io.BytesIO(tar_bytes), **build_kwargs)
+            try:
+                for payload in stream:
+                    if "error" in payload:
+                        conn.send(("build_error", f"plugin image build failed: {payload['error']}"))
+                        return
+                    line = payload.get("stream")
+                    if isinstance(line, str) and line.strip():
+                        logs.append(line.strip())
+            finally:
+                close = getattr(stream, "close", None)
+                if callable(close):
+                    close()
+            conn.send(("ok", logs[-50:]))
+        finally:
+            client.close()
+    except TimeoutError as exc:
+        conn.send(("timeout", str(exc)))
+    except Exception as exc:  # noqa: BLE001
+        conn.send(("docker_error", str(exc)))
+    finally:
+        conn.close()
+
+
+def _run_build_subprocess(
+    target: Any,
+    args: tuple[Any, ...],
+    *,
+    timeout_seconds: float,
+    display_timeout: int | float,
+) -> list[str]:
+    """Run ``target(*args, conn)`` in a spawned child process and terminate it on timeout."""
+    ctx = multiprocessing.get_context("spawn")
+    recv_conn, send_conn = ctx.Pipe(duplex=False)
+    proc = ctx.Process(target=target, args=(*args, send_conn), daemon=True)
+    proc.start()
+    send_conn.close()
+    try:
+        if not recv_conn.poll(timeout_seconds):
+            proc.terminate()
+            proc.join(timeout=2.0)
+            if proc.is_alive():
+                proc.kill()
+                proc.join(timeout=1.0)
+            raise PluginBuildError(f"plugin image build timed out after {display_timeout}s")
+        try:
+            kind, payload = recv_conn.recv()
+        except EOFError as exc:
+            proc.join(timeout=2.0)
+            raise DockerUnavailableError("docker build worker exited unexpectedly") from exc
+        proc.join(timeout=2.0)
+        if kind == "ok":
+            return list(payload)
+        if kind == "timeout":
+            raise PluginBuildError(f"plugin image build timed out after {display_timeout}s")
+        if kind == "build_error":
+            raise PluginBuildError(str(payload))
+        raise DockerUnavailableError(f"docker build failed: {payload}")
+    finally:
+        recv_conn.close()
+        if proc.is_alive():
+            proc.kill()
+            proc.join(timeout=1.0)
 
 
 class DockerJobRunnerService:
@@ -362,12 +438,11 @@ class DockerJobRunnerService:
             runtime_user=self.settings.container_user,
         )
         tar_ctx = _build_plugin_tar_context(source_dir, dockerfile_content)
+        tar_bytes = tar_ctx.getvalue()
         image_tag = f"{self.settings.plugin_image_prefix}/{request.plugin_id}:{request.version}"
 
         client = self._get_client()
-        logs: list[str] = []
         build_kwargs: dict[str, Any] = {
-            "fileobj": tar_ctx,
             "custom_context": True,
             "tag": image_tag,
             "rm": True,
@@ -379,66 +454,63 @@ class DockerJobRunnerService:
         if requirements_rel is None:
             build_kwargs["network_mode"] = "none"
 
-        deadline = _monotonic() + float(effective_timeout)
-        error_box: list[BaseException] = []
-        done_event = threading.Event()
-
-        def _run_build() -> None:
-            try:
-                stream = client.api.build(**build_kwargs)
-                try:
-                    for payload in stream:
-                        if _monotonic() > deadline:
-                            error_box.append(
-                                PluginBuildError(
-                                    f"plugin image build timed out after {effective_timeout}s"
-                                )
-                            )
-                            return
-                        if "error" in payload:
-                            error_box.append(
-                                PluginBuildError(f"plugin image build failed: {payload['error']}")
-                            )
-                            return
-                        line = payload.get("stream")
-                        if isinstance(line, str) and line.strip():
-                            logs.append(line.strip())
-                finally:
-                    close = getattr(stream, "close", None)
-                    if callable(close):
-                        close()
-            except TimeoutError as exc:
-                err = PluginBuildError(f"plugin image build timed out after {effective_timeout}s")
-                err.__cause__ = exc
-                error_box.append(err)
-            except DockerException as exc:
-                err = DockerUnavailableError(f"docker build failed: {exc}")
-                err.__cause__ = exc
-                error_box.append(err)
-            except BaseException as exc:
-                error_box.append(exc)
-            finally:
-                done_event.set()
-
-        worker = threading.Thread(
-            target=_run_build,
-            name=f"pies-build-{request.plugin_id}",
-            daemon=True,
-        )
-        worker.start()
-        remaining = deadline - _monotonic()
-        if remaining <= 0 or not done_event.wait(timeout=remaining):
-            raise PluginBuildError(f"plugin image build timed out after {effective_timeout}s")
-        if error_box:
-            raise error_box[0]
+        if self._client is None or isinstance(self._client, docker.DockerClient):
+            logs = _run_build_subprocess(
+                _build_plugin_worker,
+                (self.settings.docker_host, tar_bytes, build_kwargs),
+                timeout_seconds=float(effective_timeout),
+                display_timeout=effective_timeout,
+            )
+        else:
+            logs = self._build_plugin_mock(
+                client,
+                tar_bytes=tar_bytes,
+                build_kwargs=build_kwargs,
+                effective_timeout=effective_timeout,
+            )
 
         return BuildPluginResponse(
             image=image_tag,
             plugin_id=request.plugin_id,
             version=request.version,
             built_at=_utc_now_iso(),
-            logs=logs[-50:],
+            logs=logs,
         )
+
+    @staticmethod
+    def _build_plugin_mock(
+        client: Any,
+        *,
+        tar_bytes: bytes,
+        build_kwargs: dict[str, Any],
+        effective_timeout: int | float,
+    ) -> list[str]:
+        deadline = _monotonic() + float(effective_timeout)
+        logs: list[str] = []
+        try:
+            stream = client.api.build(fileobj=io.BytesIO(tar_bytes), **build_kwargs)
+            try:
+                for payload in stream:
+                    if _monotonic() > deadline:
+                        raise PluginBuildError(
+                            f"plugin image build timed out after {effective_timeout}s"
+                        )
+                    if "error" in payload:
+                        raise PluginBuildError(f"plugin image build failed: {payload['error']}")
+                    line = payload.get("stream")
+                    if isinstance(line, str) and line.strip():
+                        logs.append(line.strip())
+            finally:
+                close = getattr(stream, "close", None)
+                if callable(close):
+                    close()
+        except TimeoutError as exc:
+            raise PluginBuildError(
+                f"plugin image build timed out after {effective_timeout}s"
+            ) from exc
+        except DockerException as exc:
+            raise DockerUnavailableError(f"docker build failed: {exc}") from exc
+        return logs[-50:]
 
     def delete_plugin_image(self, request: DeletePluginImageRequest) -> DeletePluginImageResponse:
         """Delete a managed plugin image strictly matching prefix and managed labels."""
