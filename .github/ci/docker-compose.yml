@@ -1,6 +1,8 @@
 # Isolated CI only. Do not alter local/production bind-mounted data.
 services:
   job_runner:
+    environment:
+      PIES_JOB_RUNNER_HOST_STAGE_ROOT: "${CI_TEST_DATA_DIR:?Set CI_TEST_DATA_DIR to an isolated absolute path}/stages"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - "${CI_TEST_DATA_DIR:?Set CI_TEST_DATA_DIR to a disposable absolute path}:/data"

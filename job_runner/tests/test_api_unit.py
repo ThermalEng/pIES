@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import tarfile
-import threading
 import time
 from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 from docker.errors import APIError, DockerException, ImageNotFound
 from fastapi.testclient import TestClient
 
@@ -25,6 +26,8 @@ from pies_job_runner.docker_ops import (
     LABEL_STAGE_ID,
     LABEL_WORKSPACE_REL,
     DockerJobRunnerService,
+    PluginBuildError,
+    _run_build_subprocess,
     render_plugin_dockerfile,
 )
 from pies_job_runner.metrics import read_iterations_summary
@@ -694,9 +697,32 @@ def test_build_plugin_pip_index_url_network_none_and_timeout(tmp_path: Path, mon
     assert "timed out" in timed_out.json()["detail"]
 
 
-def test_build_plugin_deadline_enforces_timeout_on_blocked_and_slow_streams(
+def _hanging_build_worker(pid_file: str, conn: Any) -> None:
+    Path(pid_file).write_text(str(os.getpid()), encoding="utf-8")
+    time.sleep(60)
+    conn.send(("ok", []))
+
+
+def test_build_plugin_deadline_enforces_timeout_and_terminates_subprocess(
     tmp_path: Path,
 ) -> None:
+    # 1. Spawned build execution unit is forcibly terminated on timeout (no lingering daemon thread).
+    pid_file = tmp_path / "worker.pid"
+    started = time.monotonic()
+    with pytest.raises(PluginBuildError, match="timed out"):
+        _run_build_subprocess(
+            _hanging_build_worker,
+            (str(pid_file),),
+            timeout_seconds=1.5,
+            display_timeout=1.5,
+        )
+    elapsed = time.monotonic() - started
+    assert elapsed < 4.0
+    child_pid = int(pid_file.read_text(encoding="utf-8"))
+    with pytest.raises(ProcessLookupError):
+        os.kill(child_pid, 0)
+
+    # 2. Multi-chunk stream whose per-chunk gap < budget still aborts when total > budget.
     _, fake_docker, settings = _make_client(tmp_path)
     fast_settings = settings.model_copy(update={"default_build_timeout_seconds": 0.05})
     client = TestClient(
@@ -710,42 +736,6 @@ def test_build_plugin_deadline_enforces_timeout_on_blocked_and_slow_streams(
     (src_dir / "plugin.yaml").write_text("schema: ies.algorithm-plugin\n", encoding="utf-8")
     (src_dir / "main.py").write_text("def solve(ctx): pass\n", encoding="utf-8")
 
-    # 1. Stream blocked inside next(stream) aborts promptly at deadline without blocking HTTP caller.
-    release_stream = threading.Event()
-
-    class _BlockedStream:
-        def __init__(self) -> None:
-            self._step = 0
-
-        def __iter__(self) -> _BlockedStream:
-            return self
-
-        def __next__(self) -> dict[str, str]:
-            if self._step == 0:
-                self._step = 1
-                return {"stream": "Step 1/2 : FROM pies-plugin-base:latest\n"}
-            release_stream.wait(10.0)
-            raise StopIteration
-
-    fake_docker.api.build = lambda **kwargs: _BlockedStream()  # type: ignore[method-assign]
-    started = time.monotonic()
-    try:
-        blocked_resp = client.post(
-            "/v1/plugins/build",
-            json={
-                "plugin_id": "acme.hang",
-                "version": "1.0.0",
-                "source_rel": "acme.hang/1.0.0",
-            },
-        )
-    finally:
-        release_stream.set()
-    elapsed = time.monotonic() - started
-    assert blocked_resp.status_code == 400
-    assert "timed out" in blocked_resp.json()["detail"]
-    assert elapsed < 1.0
-
-    # 2. Multi-chunk stream whose per-chunk gap < budget still aborts when total > budget.
     def _slow_chunks(**kwargs: Any):
         for idx in range(6):
             time.sleep(0.025)
