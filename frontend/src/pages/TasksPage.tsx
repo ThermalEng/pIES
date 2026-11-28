@@ -641,31 +641,39 @@ export default function TasksPage() {
   // -------------------------------------------------------------------------
   const doCancel = useCallback(async () => {
     if (!cancelTarget) return
+    const targetId = cancelTarget.id
     setActionError(null)
     try {
-      await cancelTask(projectId, cancelTarget.id)
+      await cancelTask(projectId, targetId)
       setCancelTarget(null)
-      setFlash(t('ies.task.cancel_ok', { task_id: cancelTarget.id }))
-      await loadList()
+      setFlash(t('ies.task.cancel_ok', { task_id: targetId }))
+      await Promise.all([
+        loadList(),
+        targetId === selectedId ? loadDetail() : Promise.resolve(),
+      ])
     } catch (err) {
       setActionError(translateError(err as ApiError))
       setCancelTarget(null)
     }
-  }, [cancelTarget, loadList, t])
+  }, [cancelTarget, loadDetail, loadList, projectId, selectedId, t])
 
   const doRetry = useCallback(async () => {
     if (!retryTarget) return
+    const targetId = retryTarget.id
     setActionError(null)
     try {
-      await retryTask(projectId, retryTarget.id)
+      await retryTask(projectId, targetId)
       setRetryTarget(null)
       setFlash(t('ies.task.retry_ok'))
-      await loadList()
+      await Promise.all([
+        loadList(),
+        targetId === selectedId ? loadDetail() : Promise.resolve(),
+      ])
     } catch (err) {
       setActionError(translateError(err as ApiError))
       setRetryTarget(null)
     }
-  }, [retryTarget, loadList, t])
+  }, [loadDetail, loadList, projectId, retryTarget, selectedId, t])
 
   // -------------------------------------------------------------------------
   // 派生数据
