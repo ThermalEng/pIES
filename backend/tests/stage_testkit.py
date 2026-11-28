@@ -442,8 +442,6 @@ class MockJobRunnerBackend:
                     "--acceleration_file",
                     "input/acceleration.json",
                 ])
-            if (bundle_dir / "input" / "epigraphs.json").is_file():
-                argv.extend(["--epigraph_file", "input/epigraphs.json"])
 
         run_dir = Path(tempfile.mkdtemp(prefix="ies-test-solve-"))
         started_at = _utc_now()

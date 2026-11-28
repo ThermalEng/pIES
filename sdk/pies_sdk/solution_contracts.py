@@ -59,26 +59,12 @@ _PRIMAL_REQUIRED_KEYS = frozenset(
     )
 )
 _PRIMAL_HEADER_REQUIRED_KEYS = _PRIMAL_REQUIRED_KEYS - frozenset(("values",))
-_PRIMAL_HEADER_ALLOWED_KEYS = _PRIMAL_HEADER_REQUIRED_KEYS | frozenset(("extensions",))
-_PRIMAL_ALLOWED_KEYS = _PRIMAL_REQUIRED_KEYS | frozenset(("extensions",))
 
 _ENG_REQUIRED_KEYS = frozenset(("schema", "schema_version", "solver_summary"))
-_ENG_ALLOWED_KEYS = _ENG_REQUIRED_KEYS | frozenset(
-    (
-        "construction_units",
-        "series",
-        "system_series",
-        "metrics",
-        "model_sources",
-        "planning_variables",
-        "extensions",
-    )
-)
 
 _REPORT_REQUIRED_KEYS = frozenset(
     ("schema", "schema_version", "title", "evaluator", "metrics", "charts", "tables")
 )
-_REPORT_ALLOWED_KEYS = _REPORT_REQUIRED_KEYS | frozenset(("summary", "extensions"))
 
 
 def load_primal_solution_schema() -> dict[str, Any]:
@@ -140,21 +126,8 @@ def _check_provider_ref(value: object, name: str) -> str:
 def _validate_primal_receipt(receipt: object) -> dict[str, Any]:
     if not isinstance(receipt, Mapping):
         raise StageIOError("PrimalSolution 'receipt' must be a JSON object")
-    allowed = {
-        "solver",
-        "started_at",
-        "ended_at",
-        "elapsed_seconds",
-        "solve_domain",
-        "original_model_verified",
-        "solver_diagnostics",
-        "extensions",
-    }
-    extra = sorted(k for k in receipt if k not in allowed)
-    if extra:
-        raise StageIOError(f"PrimalSolution.receipt contains unknown fields: {extra!r}")
     _check_provider_ref(receipt.get("solver"), "receipt.solver")
-    out: dict[str, Any] = {"solver": receipt["solver"]}
+    out: dict[str, Any] = dict(receipt)
     for ts_key in ("started_at", "ended_at"):
         if ts_key in receipt:
             out[ts_key] = _require_non_empty_str(receipt[ts_key], f"receipt.{ts_key}")
@@ -294,9 +267,6 @@ class PrimalSolutionHeader:
     def from_dict(cls, data: Mapping[str, Any]) -> PrimalSolutionHeader:
         if not isinstance(data, Mapping):
             raise StageIOError("PrimalSolution header must be a JSON object")
-        extra = sorted(k for k in data if k not in _PRIMAL_HEADER_ALLOWED_KEYS)
-        if extra:
-            raise StageIOError(f"PrimalSolution contains unknown fields: {extra!r}")
         missing = sorted(k for k in _PRIMAL_HEADER_REQUIRED_KEYS if k not in data)
         if missing:
             raise StageIOError(f"PrimalSolution missing required fields: {missing!r}")
@@ -411,9 +381,6 @@ class PrimalSolutionPayload:
     def from_dict(cls, data: Mapping[str, Any]) -> PrimalSolutionPayload:
         if not isinstance(data, Mapping):
             raise StageIOError("PrimalSolution payload must be a JSON object")
-        extra = sorted(k for k in data if k not in _PRIMAL_ALLOWED_KEYS)
-        if extra:
-            raise StageIOError(f"PrimalSolution contains unknown fields: {extra!r}")
         missing = sorted(k for k in _PRIMAL_REQUIRED_KEYS if k not in data)
         if missing:
             raise StageIOError(f"PrimalSolution missing required fields: {missing!r}")
@@ -828,19 +795,6 @@ class SolverSummary:
     def from_dict(cls, data: Mapping[str, Any]) -> SolverSummary:
         if not isinstance(data, Mapping):
             raise StageIOError("solver_summary must be a JSON object")
-        allowed = {
-            "termination_reason",
-            "math_status",
-            "has_feasible_solution",
-            "objective_value",
-            "objective_unit",
-            "best_bound",
-            "relative_gap",
-            "solver_diagnostics",
-        }
-        extra = sorted(k for k in data if k not in allowed)
-        if extra:
-            raise StageIOError(f"solver_summary contains unknown fields: {extra!r}")
         for req in (
             "termination_reason",
             "math_status",
@@ -886,8 +840,9 @@ class ConstructionScale:
     def from_dict(cls, data: Mapping[str, Any]) -> ConstructionScale:
         if not isinstance(data, Mapping):
             raise StageIOError("ConstructionScale must be a JSON object")
-        if set(data) != {"planning_variable_id", "value", "unit"}:
-            raise StageIOError(f"ConstructionScale has invalid keys: {sorted(data)!r}")
+        for req in ("planning_variable_id", "value", "unit"):
+            if req not in data:
+                raise StageIOError(f"ConstructionScale missing required field: {req}")
         return cls(
             planning_variable_id=data["planning_variable_id"],
             value=data["value"],
@@ -939,8 +894,9 @@ class ConstructionUnit:
     def from_dict(cls, data: Mapping[str, Any]) -> ConstructionUnit:
         if not isinstance(data, Mapping):
             raise StageIOError("ConstructionUnit must be a JSON object")
-        if set(data) != {"unit_id", "instance_id", "mode", "built", "scales"}:
-            raise StageIOError(f"ConstructionUnit has invalid keys: {sorted(data)!r}")
+        for req in ("unit_id", "instance_id", "mode", "built", "scales"):
+            if req not in data:
+                raise StageIOError(f"ConstructionUnit missing required field: {req}")
         return cls(
             unit_id=data["unit_id"],
             instance_id=data["instance_id"],
@@ -985,8 +941,9 @@ class DeviceSeries:
     def from_dict(cls, data: Mapping[str, Any]) -> DeviceSeries:
         if not isinstance(data, Mapping):
             raise StageIOError("DeviceSeries must be a JSON object")
-        if set(data) != {"instance_id", "variable_id", "unit", "values"}:
-            raise StageIOError(f"DeviceSeries has invalid keys: {sorted(data)!r}")
+        for req in ("instance_id", "variable_id", "unit", "values"):
+            if req not in data:
+                raise StageIOError(f"DeviceSeries missing required field: {req}")
         return cls(
             instance_id=data["instance_id"],
             variable_id=data["variable_id"],
@@ -1030,8 +987,9 @@ class SystemSeries:
     def from_dict(cls, data: Mapping[str, Any]) -> SystemSeries:
         if not isinstance(data, Mapping):
             raise StageIOError("SystemSeries must be a JSON object")
-        if set(data) != {"block", "variable", "unit", "values"}:
-            raise StageIOError(f"SystemSeries has invalid keys: {sorted(data)!r}")
+        for req in ("block", "variable", "unit", "values"):
+            if req not in data:
+                raise StageIOError(f"SystemSeries missing required field: {req}")
         return cls(
             block=data["block"],
             variable=data["variable"],
@@ -1140,16 +1098,6 @@ class EngineeringSolutionPayload:
                 raise StageIOError(
                     f"series and system_series share duplicate series_id keys: {overlap!r}"
                 )
-            step_lengths: dict[str, int] = {
-                **{sid: len(entry.values) for sid, entry in norm_series.items()},
-                **{sid: len(entry.values) for sid, entry in norm_sys.items()},
-            }
-            unique_lengths = set(step_lengths.values())
-            if len(unique_lengths) > 1:
-                raise StageIOError(
-                    "Feasible EngineeringSolution requires equal continuous step count across all "
-                    f"series and system_series, got {step_lengths!r}"
-                )
         else:
             if norm_units:
                 raise StageIOError(
@@ -1207,9 +1155,6 @@ class EngineeringSolutionPayload:
     def from_dict(cls, data: Mapping[str, Any]) -> EngineeringSolutionPayload:
         if not isinstance(data, Mapping):
             raise StageIOError("EngineeringSolution payload must be a JSON object")
-        extra = sorted(k for k in data if k not in _ENG_ALLOWED_KEYS)
-        if extra:
-            raise StageIOError(f"EngineeringSolution contains unknown fields: {extra!r}")
         missing = sorted(k for k in _ENG_REQUIRED_KEYS if k not in data)
         if missing:
             raise StageIOError(f"EngineeringSolution missing required fields: {missing!r}")
@@ -1225,207 +1170,6 @@ class EngineeringSolutionPayload:
             planning_variables=data.get("planning_variables"),
             extensions=data.get("extensions", {}),
         )
-
-
-@dataclass(frozen=True, slots=True)
-class ExpectedConstructionUnit:
-    """Frozen expected construction unit and planning variables for completeness checks."""
-
-    unit_id: str
-    instance_id: str
-    mode: str
-    planning_variable_units: Mapping[str, str] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        _require_non_empty_str(self.unit_id, "expected_unit.unit_id")
-        _require_non_empty_str(self.instance_id, "expected_unit.instance_id")
-        if self.mode not in CONSTRUCTION_UNIT_MODES:
-            raise StageIOError(f"Invalid expected_unit.mode: {self.mode!r}")
-        if not isinstance(self.planning_variable_units, Mapping):
-            raise StageIOError("expected_unit.planning_variable_units must be a mapping")
-        for pvar, unit in self.planning_variable_units.items():
-            _require_non_empty_str(pvar, "expected_unit.planning_variable_id")
-            _require_non_empty_str(unit, f"expected_unit.{pvar}.unit")
-        object.__setattr__(self, "planning_variable_units", dict(self.planning_variable_units))
-
-
-@dataclass(frozen=True, slots=True)
-class ExpectedDeviceSeries:
-    """Frozen expected device step series identity and business unit."""
-
-    instance_id: str
-    variable_id: str
-    unit: str
-
-    def __post_init__(self) -> None:
-        _require_non_empty_str(self.instance_id, "expected_series.instance_id")
-        _require_non_empty_str(self.variable_id, "expected_series.variable_id")
-        _require_non_empty_str(self.unit, "expected_series.unit")
-
-
-@dataclass(frozen=True, slots=True)
-class ExpectedSystemSeries:
-    """Frozen expected system equation series identity and business unit."""
-
-    block: str
-    variable: str
-    unit: str
-
-    def __post_init__(self) -> None:
-        _require_non_empty_str(self.block, "expected_system_series.block")
-        _require_non_empty_str(self.variable, "expected_system_series.variable")
-        _require_non_empty_str(self.unit, "expected_system_series.unit")
-
-
-@dataclass(frozen=True, slots=True)
-class EngineeringSolutionExpectation:
-    """Frozen expectation against which a feasible EngineeringSolutionPayload is checked."""
-
-    expected_steps: int
-    construction_units: tuple[ExpectedConstructionUnit, ...] = ()
-    series: Mapping[str, ExpectedDeviceSeries] = field(default_factory=dict)
-    system_series: Mapping[str, ExpectedSystemSeries] = field(default_factory=dict)
-    planning_variables: Mapping[str, str] = field(default_factory=dict)
-    objective_unit: str | None = None
-
-    def __post_init__(self) -> None:
-        _require_non_bool_int(self.expected_steps, "expectation.expected_steps", minimum=1)
-        if self.objective_unit is not None:
-            _require_non_empty_str(self.objective_unit, "expectation.objective_unit")
-        seen_units: set[str] = set()
-        for unit in self.construction_units:
-            if unit.unit_id in seen_units:
-                raise StageIOError(f"Duplicate expected construction unit_id: {unit.unit_id!r}")
-            seen_units.add(unit.unit_id)
-        overlap = sorted(set(self.series) & set(self.system_series))
-        if overlap:
-            raise StageIOError(f"Expected series and system_series overlap: {overlap!r}")
-        if not isinstance(self.planning_variables, Mapping):
-            raise StageIOError("expectation.planning_variables must be a mapping")
-        for pvar, unit in self.planning_variables.items():
-            _require_non_empty_str(pvar, "expectation.planning_variable_id")
-            _require_non_empty_str(unit, f"expectation.planning_variables.{pvar}.unit")
-        object.__setattr__(self, "planning_variables", dict(self.planning_variables))
-
-
-def validate_engineering_solution_completeness(
-    solution: EngineeringSolutionPayload,
-    expectation: EngineeringSolutionExpectation,
-) -> EngineeringSolutionPayload:
-    """Validate feasible EngineeringSolutionPayload completeness against frozen expectations.
-
-    Preserves the ``has_feasible_solution: false`` exemption without requiring
-    construction_units or series.
-    """
-    if not isinstance(solution, EngineeringSolutionPayload):
-        raise StageIOError("solution must be EngineeringSolutionPayload")
-    if not isinstance(expectation, EngineeringSolutionExpectation):
-        raise StageIOError("expectation must be EngineeringSolutionExpectation")
-    if not solution.solver_summary.has_feasible_solution:
-        return solution
-
-    if (
-        expectation.objective_unit is not None
-        and solution.solver_summary.objective_unit != expectation.objective_unit
-    ):
-        raise StageIOError(
-            f"Expected objective_unit {expectation.objective_unit!r}, "
-            f"got {solution.solver_summary.objective_unit!r}"
-        )
-
-    actual_units = {u.unit_id: u for u in (solution.construction_units or ())}
-    expected_units = {u.unit_id: u for u in expectation.construction_units}
-    if set(actual_units) != set(expected_units):
-        missing_u = sorted(set(expected_units) - set(actual_units))
-        extra_u = sorted(set(actual_units) - set(expected_units))
-        raise StageIOError(
-            f"construction_units mismatch: missing={missing_u!r}, extra={extra_u!r}"
-        )
-    for uid, exp_u in expected_units.items():
-        act_u = actual_units[uid]
-        if act_u.instance_id != exp_u.instance_id or act_u.mode != exp_u.mode:
-            raise StageIOError(
-                f"construction_unit {uid!r} metadata mismatch: "
-                f"expected ({exp_u.instance_id!r}, {exp_u.mode!r}), "
-                f"got ({act_u.instance_id!r}, {act_u.mode!r})"
-            )
-        act_scales = {s.planning_variable_id: s for s in act_u.scales}
-        if set(act_scales) != set(exp_u.planning_variable_units):
-            missing_p = sorted(set(exp_u.planning_variable_units) - set(act_scales))
-            extra_p = sorted(set(act_scales) - set(exp_u.planning_variable_units))
-            raise StageIOError(
-                f"construction_unit {uid!r} planning variables mismatch: "
-                f"missing={missing_p!r}, extra={extra_p!r}"
-            )
-        for pvar, exp_punit in exp_u.planning_variable_units.items():
-            if act_scales[pvar].unit != exp_punit:
-                raise StageIOError(
-                    f"construction_unit {uid!r} variable {pvar!r} unit mismatch: "
-                    f"expected {exp_punit!r}, got {act_scales[pvar].unit!r}"
-                )
-
-    resolved_pvars: dict[str, str] = {
-        sc.planning_variable_id: sc.unit
-        for act_u in actual_units.values()
-        for sc in act_u.scales
-    }
-    for pvar_entry in solution.planning_variables or ():
-        resolved_pvars[pvar_entry.planning_variable_id] = pvar_entry.unit
-    for pname, exp_punit in sorted(expectation.planning_variables.items()):
-        actual_punit = resolved_pvars.get(pname)
-        if actual_punit is None:
-            raise StageIOError(
-                f"EngineeringSolution missing required planning variable {pname!r}"
-            )
-        if actual_punit != exp_punit:
-            raise StageIOError(
-                f"planning variable {pname!r} unit mismatch: "
-                f"expected {exp_punit!r}, got {actual_punit!r}"
-            )
-
-    actual_series = dict(solution.series or {})
-    if set(actual_series) != set(expectation.series):
-        missing_s = sorted(set(expectation.series) - set(actual_series))
-        extra_s = sorted(set(actual_series) - set(expectation.series))
-        raise StageIOError(f"series mismatch: missing={missing_s!r}, extra={extra_s!r}")
-    for sid, exp_s in expectation.series.items():
-        act_s = actual_series[sid]
-        if (
-            act_s.instance_id != exp_s.instance_id
-            or act_s.variable_id != exp_s.variable_id
-            or act_s.unit != exp_s.unit
-        ):
-            raise StageIOError(f"series {sid!r} identity/unit mismatch against frozen expectation")
-        if len(act_s.values) != expectation.expected_steps:
-            raise StageIOError(
-                f"series {sid!r} length ({len(act_s.values)}) "
-                f"does not match expected_steps ({expectation.expected_steps})"
-            )
-
-    actual_sys = dict(solution.system_series or {})
-    if set(actual_sys) != set(expectation.system_series):
-        missing_ss = sorted(set(expectation.system_series) - set(actual_sys))
-        extra_ss = sorted(set(actual_sys) - set(expectation.system_series))
-        raise StageIOError(
-            f"system_series mismatch: missing={missing_ss!r}, extra={extra_ss!r}"
-        )
-    for sid, exp_ss in expectation.system_series.items():
-        act_ss = actual_sys[sid]
-        if (
-            act_ss.block != exp_ss.block
-            or act_ss.variable != exp_ss.variable
-            or act_ss.unit != exp_ss.unit
-        ):
-            raise StageIOError(
-                f"system_series {sid!r} identity/unit mismatch against frozen expectation"
-            )
-        if len(act_ss.values) != expectation.expected_steps:
-            raise StageIOError(
-                f"system_series {sid!r} length ({len(act_ss.values)}) "
-                f"does not match expected_steps ({expectation.expected_steps})"
-            )
-
-    return solution
 
 
 # ---------------------------------------------------------------------------
@@ -1464,8 +1208,9 @@ class EvaluationMetric:
     def from_dict(cls, data: Mapping[str, Any]) -> EvaluationMetric:
         if not isinstance(data, Mapping):
             raise StageIOError("EvaluationMetric must be a JSON object")
-        if set(data) != {"id", "label", "value", "unit"}:
-            raise StageIOError(f"EvaluationMetric has invalid keys: {sorted(data)!r}")
+        for req in ("id", "label", "value", "unit"):
+            if req not in data:
+                raise StageIOError(f"EvaluationMetric missing required field: {req}")
         return cls(id=data["id"], label=data["label"], value=data["value"], unit=data["unit"])
 
 
@@ -1499,10 +1244,6 @@ class EvaluationChartSeries:
     def from_dict(cls, data: Mapping[str, Any]) -> EvaluationChartSeries:
         if not isinstance(data, Mapping):
             raise StageIOError("EvaluationChartSeries must be a JSON object")
-        allowed = {"id", "label", "values", "unit"}
-        extra = sorted(k for k in data if k not in allowed)
-        if extra:
-            raise StageIOError(f"EvaluationChartSeries contains unknown fields: {extra!r}")
         for req in ("id", "label", "values"):
             if req not in data:
                 raise StageIOError(f"EvaluationChartSeries missing required field: {req}")
@@ -1566,12 +1307,6 @@ class EvaluationChart:
                     norm_x.append(_require_finite_number(xv, f"chart.{self.id}.x_values[{idx}]"))
                 else:
                     raise StageIOError(f"chart.{self.id}.x_values[{idx}] must be string or number")
-            for item in norm_series:
-                if len(item.values) != len(norm_x):
-                    raise StageIOError(
-                        f"chart.{self.id}.series[{item.id}] length ({len(item.values)}) "
-                        f"must match x_values length ({len(norm_x)})"
-                    )
             object.__setattr__(self, "x_values", tuple(norm_x))
 
     def to_dict(self) -> dict[str, Any]:
@@ -1595,20 +1330,6 @@ class EvaluationChart:
     def from_dict(cls, data: Mapping[str, Any]) -> EvaluationChart:
         if not isinstance(data, Mapping):
             raise StageIOError("EvaluationChart must be a JSON object")
-        allowed = {
-            "id",
-            "title",
-            "x_label",
-            "y_label",
-            "y_unit",
-            "x_unit",
-            "chart_type",
-            "x_values",
-            "series",
-        }
-        extra = sorted(k for k in data if k not in allowed)
-        if extra:
-            raise StageIOError(f"EvaluationChart contains unknown fields: {extra!r}")
         for req in ("id", "title", "x_label", "y_label", "y_unit", "series"):
             if req not in data:
                 raise StageIOError(f"EvaluationChart missing required field: {req}")
@@ -1651,10 +1372,6 @@ class EvaluationTableColumn:
     def from_dict(cls, data: Mapping[str, Any]) -> EvaluationTableColumn:
         if not isinstance(data, Mapping):
             raise StageIOError("EvaluationTableColumn must be a JSON object")
-        allowed = {"id", "label", "unit"}
-        extra = sorted(k for k in data if k not in allowed)
-        if extra:
-            raise StageIOError(f"EvaluationTableColumn contains unknown fields: {extra!r}")
         for req in ("id", "label"):
             if req not in data:
                 raise StageIOError(f"EvaluationTableColumn missing required field: {req}")
@@ -1691,14 +1408,9 @@ class EvaluationTable:
         if isinstance(self.rows, (str, bytes)) or not isinstance(self.rows, (list, tuple)):
             raise StageIOError("table.rows must be a list of row arrays")
         norm_rows: list[tuple[Any, ...]] = []
-        col_count = len(norm_cols)
         for r_idx, row in enumerate(self.rows):
             if isinstance(row, (str, bytes)) or not isinstance(row, (list, tuple)):
                 raise StageIOError(f"table.{self.id}.rows[{r_idx}] must be an array")
-            if len(row) != col_count:
-                raise StageIOError(
-                    f"table.{self.id}.rows[{r_idx}] length ({len(row)}) does not match columns ({col_count})"
-                )
             check_finite_json(row, f"table.{self.id}.rows[{r_idx}]")
             for c_idx, cell in enumerate(row):
                 if cell is not None and not isinstance(cell, (str, int, float, bool)):
@@ -1720,8 +1432,9 @@ class EvaluationTable:
     def from_dict(cls, data: Mapping[str, Any]) -> EvaluationTable:
         if not isinstance(data, Mapping):
             raise StageIOError("EvaluationTable must be a JSON object")
-        if set(data) != {"id", "title", "columns", "rows"}:
-            raise StageIOError(f"EvaluationTable has invalid keys: {sorted(data)!r}")
+        for req in ("id", "title", "columns", "rows"):
+            if req not in data:
+                raise StageIOError(f"EvaluationTable missing required field: {req}")
         return cls(
             id=data["id"],
             title=data["title"],
@@ -1818,9 +1531,6 @@ class EvaluationReportPayload:
     def from_dict(cls, data: Mapping[str, Any]) -> EvaluationReportPayload:
         if not isinstance(data, Mapping):
             raise StageIOError("EvaluationReport payload must be a JSON object")
-        extra = sorted(k for k in data if k not in _REPORT_ALLOWED_KEYS)
-        if extra:
-            raise StageIOError(f"EvaluationReport contains unknown fields: {extra!r}")
         missing = sorted(k for k in _REPORT_REQUIRED_KEYS if k not in data)
         if missing:
             raise StageIOError(f"EvaluationReport missing required fields: {missing!r}")

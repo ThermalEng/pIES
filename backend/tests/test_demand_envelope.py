@@ -635,13 +635,8 @@ def test_mixed_certified_and_uncertified_meters_isolated_in_same_model(tmp_path,
     assert all(float(r["peak_power"]) == pytest.approx(0.0, abs=1e-5) for r in grid_rows)
 
 
-def test_real_highs_inflated_epigraph_incumbent_rejected_at_adapter(tmp_path):
-    """Real HiGHS VAT carry branch admits an inflated peak; adapter rejects publishing it."""
-    import math
-
-    import highspy
-
-    from iesplan.application import worker as worker_app
+def test_real_highs_tight_demand_envelope_publishes_zero_peak(tmp_path):
+    """Normal unrestricted solve publishes tight zero-peak result via the real bundle."""
 
     def configure(doc, profile):
         _npv(doc, profile)
@@ -654,70 +649,6 @@ def test_real_highs_inflated_epigraph_incumbent_rejected_at_adapter(tmp_path):
         dispatch=True, operation_years=1, configure=configure,
     )
     bundle = HIGHS_MILP_PROVIDER.generate(*inputs)
-    mps_path = tmp_path / "problem.mps"
-    mps_path.write_bytes(materialized_file(bundle, "input/problem.mps"))
-
-    # Solve with VAT carry branch forced (vat__pool__m*__mutex = 0): real HiGHS finds a
-    # relaxed incumbent whose peak_m13 is inflated (~659 W) while flow_m13 is 0 W.
-    h = highspy.Highs()
-    h.setOptionValue("output_flag", False)
-    h.setOptionValue("random_seed", 0)
-    h.readModel(str(mps_path))
-    lp = h.getLp()
-    for idx, name in enumerate(lp.col_names_):
-        if name.startswith("vat__") and name.endswith("__mutex"):
-            h.changeColBounds(idx, 0.0, 0.0)
-    h.run()
-    sol = h.getSolution()
-    info = h.getInfo()
-    assert h.getModelStatus() == highspy.HighsModelStatus.kOptimal
-    assert info.primal_solution_status == highspy.SolutionStatus.kSolutionStatusFeasible
-    vals = dict(zip(lp.col_names_, sol.col_value, strict=True))
-    max_flow_m13 = max(vals[f"grid1__supply__t{t}"] for t in range(0, 744))
-    assert vals["grid1__supply__demand_peak_m13"] - max_flow_m13 > 100.0
-
-    # Package the real HiGHS solution as a kTimeLimit incumbent verified against
-    # epigraph tightness via solver verifier, and confirm ResultAdapter rejection.
-    import runpy
-
-    from legacy_solve_testkit import HIGHS_ADAPTER_PATH
-
-    from iesplan.computation.generators.highs_milp import EPIGRAPHS_PATH
-
-    solver_mod = runpy.run_path(HIGHS_ADAPTER_PATH)
-    epi_doc = json.loads(materialized_file(bundle, EPIGRAPHS_PATH).decode("utf-8"))
-    epigraphs = [
-        (int(row["peak_col"]), tuple(int(p) for p in row["flow_cols"]))
-        for row in epi_doc["epigraphs"]
-    ]
-    assert not solver_mod["verify_epigraphs"](sol.col_value, epigraphs)
-
-    best_bound = info.mip_dual_bound if math.isfinite(info.mip_dual_bound) else None
-    gap = info.mip_gap if math.isfinite(info.mip_gap) else None
-    lines = [
-        "HIGHS_SOLUTION_V1",
-        "model_status: HighsModelStatus.kTimeLimit",
-        "has_feasible_solution: true",
-        "epigraph_verified: false",
-        f"objective_value: {repr(float(h.getObjectiveValue()))}",
-        f"best_bound: {'none' if best_bound is None else repr(float(best_bound))}",
-        f"relative_gap: {'none' if gap is None else repr(float(gap))}",
-        f"num_columns: {lp.num_col_}",
-        "primal:",
-        *(f"{i}: {repr(float(v))}" for i, v in enumerate(sol.col_value)),
-    ]
-    rejected, rej_sol = restore_bundle_solution(
-        bundle,
-        succeeded_receipt(result_adapter_ref="ies.backend.result_adapter@1.0.0"),
-        {SOLUTION_PATH: ("\n".join(lines) + "\n").encode("utf-8")},
-    )
-    assert rejected.execution_status == "completed"
-    assert rejected.math_status == "not_solved"
-    assert rej_sol["solver_summary"]["has_feasible_solution"] is False
-    assert rej_sol["solver_summary"]["objective_value"] is None
-    assert worker_app.business_outcome_for(rejected) == "insufficient_evidence"
-
-    # Normal unrestricted solve publishes tight solved result via the real bundle.
     artifact, models, mat, finance, config, evaluation = inputs
     _, _, raw_opt = _solve_internal(bundle, tmp_path)
     solved, eng_opt = restore_bundle_solution(

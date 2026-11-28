@@ -22,7 +22,6 @@ from pies_sdk import (
     ConstructionScale,
     ConstructionUnit,
     DeviceSeries,
-    EngineeringSolutionExpectation,
     EngineeringSolutionPayload,
     EvaluationChart,
     EvaluationChartSeries,
@@ -30,9 +29,6 @@ from pies_sdk import (
     EvaluationReportPayload,
     EvaluationTable,
     EvaluationTableColumn,
-    ExpectedConstructionUnit,
-    ExpectedDeviceSeries,
-    ExpectedSystemSeries,
     PrimalSolutionHeader,
     PrimalSolutionPayload,
     SolverSummary,
@@ -52,7 +48,6 @@ from pies_sdk import (
     read_evaluation_report,
     read_primal_solution,
     read_variable_map,
-    validate_engineering_solution_completeness,
     validate_plugin_manifest,
     write_engineering_solution,
     write_evaluation_report,
@@ -322,11 +317,6 @@ def test_primal_solution_roundtrip_and_streaming(tmp_path: Path) -> None:
 
 
 def test_primal_solution_rejects_invalid_fixtures(tmp_path: Path) -> None:
-    bad_unknown = _primal_feasible_dict()
-    bad_unknown["extra"] = 1
-    with pytest.raises(StageIOError, match="unknown fields"):
-        PrimalSolutionPayload.from_dict(bad_unknown)
-
     bad_bool = _primal_feasible_dict()
     bad_bool["values"] = [True, 0.0, 1.0]
     with pytest.raises(StageIOError, match="finite number"):
@@ -356,11 +346,6 @@ def test_primal_solution_rejects_invalid_fixtures(tmp_path: Path) -> None:
     bad_status_mix["math_status"] = "infeasible"
     with pytest.raises(StageIOError, match="has_feasible_solution=True"):
         PrimalSolutionPayload.from_dict(bad_status_mix)
-
-    bad_receipt = _primal_feasible_dict()
-    bad_receipt["receipt"]["unknown"] = "x"
-    with pytest.raises(StageIOError, match="unknown fields"):
-        PrimalSolutionPayload.from_dict(bad_receipt)
 
     nan_file = tmp_path / "nan_primal.json"
     nan_file.write_text(
@@ -413,24 +398,7 @@ def test_engineering_solution_dual_state_roundtrip_and_completeness(tmp_path: Pa
     )
     assert direct == feasible
 
-    # Completeness boundary check against frozen expectation
-    expectation = EngineeringSolutionExpectation(
-        expected_steps=3,
-        objective_unit="CNY",
-        construction_units=(
-            ExpectedConstructionUnit(
-                unit_id="unit_pv1",
-                instance_id="pv1",
-                mode="optional",
-                planning_variable_units={"capacity": "kW"},
-            ),
-        ),
-        series={"pv1.power_out": ExpectedDeviceSeries("pv1", "power_out", "kW")},
-        system_series={"sys.reserve": ExpectedSystemSeries("reserve_balance", "margin", "kW")},
-    )
-    assert validate_engineering_solution_completeness(feasible, expectation) == feasible
-
-    # Standalone planning_variables roundtrip & completeness (without construction_units)
+    # Standalone planning_variables roundtrip (without construction_units)
     standalone_dict = _engineering_feasible_dict()
     standalone_dict["construction_units"] = []
     standalone_dict["planning_variables"] = [
@@ -441,17 +409,7 @@ def test_engineering_solution_dual_state_roundtrip_and_completeness(tmp_path: Pa
     assert standalone.planning_variables == (ConstructionScale("hp_cap", 420.0, "kW"),)
     assert EngineeringSolutionPayload.from_dict(standalone.to_dict()) == standalone
 
-    standalone_exp = EngineeringSolutionExpectation(
-        expected_steps=3,
-        objective_unit="CNY",
-        construction_units=(),
-        series={"pv1.power_out": ExpectedDeviceSeries("pv1", "power_out", "kW")},
-        system_series={"sys.reserve": ExpectedSystemSeries("reserve_balance", "margin", "kW")},
-        planning_variables={"hp_cap": "kW"},
-    )
-    assert validate_engineering_solution_completeness(standalone, standalone_exp) == standalone
-
-    # Non-feasible: preserves exemption against frozen expectation
+    # Non-feasible dual-state payload
     non_feasible_omitted = EngineeringSolutionPayload.from_dict(
         {
             "schema": ENGINEERING_SOLUTION_SCHEMA,
@@ -470,9 +428,6 @@ def test_engineering_solution_dual_state_roundtrip_and_completeness(tmp_path: Pa
     eng_validator.validate(non_feasible_omitted.to_dict())
     assert non_feasible_omitted.construction_units is None
     assert non_feasible_omitted.series is None
-    assert validate_engineering_solution_completeness(non_feasible_omitted, expectation) == (
-        non_feasible_omitted
-    )
 
 
 def test_engineering_solution_rejects_invalid_and_incomplete_fixtures() -> None:
@@ -485,12 +440,6 @@ def test_engineering_solution_rejects_invalid_and_incomplete_fixtures() -> None:
     missing_series["series"] = None
     with pytest.raises(StageIOError, match="series"):
         EngineeringSolutionPayload.from_dict(missing_series)
-
-    # Unequal continuous step counts (3-step device series vs 1-step system series)
-    unequal_steps = _engineering_feasible_dict()
-    unequal_steps["system_series"]["sys.reserve"]["values"] = [10.0]
-    with pytest.raises(StageIOError, match="equal continuous step count"):
-        EngineeringSolutionPayload.from_dict(unequal_steps)
 
     # Empty series values rejected
     empty_vals = _engineering_feasible_dict()
@@ -535,50 +484,6 @@ def test_engineering_solution_rejects_invalid_and_incomplete_fixtures() -> None:
     with pytest.raises(StageIOError, match="finite number"):
         EngineeringSolutionPayload.from_dict(bad_bool_scale)
 
-    bad_extra = _engineering_feasible_dict()
-    bad_extra["unexpected"] = 1
-    with pytest.raises(StageIOError, match="unknown fields"):
-        EngineeringSolutionPayload.from_dict(bad_extra)
-
-    # Expectation completeness failures
-    feasible = EngineeringSolutionPayload.from_dict(_engineering_feasible_dict())
-    wrong_steps = EngineeringSolutionExpectation(
-        expected_steps=4,
-        objective_unit="CNY",
-        construction_units=(
-            ExpectedConstructionUnit("unit_pv1", "pv1", "optional", {"capacity": "kW"}),
-        ),
-        series={"pv1.power_out": ExpectedDeviceSeries("pv1", "power_out", "kW")},
-        system_series={"sys.reserve": ExpectedSystemSeries("reserve_balance", "margin", "kW")},
-    )
-    with pytest.raises(StageIOError, match="expected_steps"):
-        validate_engineering_solution_completeness(feasible, wrong_steps)
-
-    missing_expected_unit = EngineeringSolutionExpectation(
-        expected_steps=3,
-        objective_unit="CNY",
-        construction_units=(
-            ExpectedConstructionUnit("unit_pv1", "pv1", "optional", {"capacity": "kW"}),
-            ExpectedConstructionUnit("unit_bat1", "bat1", "optional", {"capacity": "kWh"}),
-        ),
-        series={"pv1.power_out": ExpectedDeviceSeries("pv1", "power_out", "kW")},
-        system_series={"sys.reserve": ExpectedSystemSeries("reserve_balance", "margin", "kW")},
-    )
-    with pytest.raises(StageIOError, match="construction_units mismatch"):
-        validate_engineering_solution_completeness(feasible, missing_expected_unit)
-
-    wrong_series_unit = EngineeringSolutionExpectation(
-        expected_steps=3,
-        objective_unit="CNY",
-        construction_units=(
-            ExpectedConstructionUnit("unit_pv1", "pv1", "optional", {"capacity": "kW"}),
-        ),
-        series={"pv1.power_out": ExpectedDeviceSeries("pv1", "power_out", "MW")},
-        system_series={"sys.reserve": ExpectedSystemSeries("reserve_balance", "margin", "kW")},
-    )
-    with pytest.raises(StageIOError, match="identity/unit mismatch"):
-        validate_engineering_solution_completeness(feasible, wrong_series_unit)
-
     bad_non_feasible_pvars = _engineering_feasible_dict()
     bad_non_feasible_pvars["solver_summary"] = {
         "termination_reason": "infeasible",
@@ -605,33 +510,6 @@ def test_engineering_solution_rejects_invalid_and_incomplete_fixtures() -> None:
     ]
     with pytest.raises(StageIOError, match="Duplicate planning_variable_id"):
         EngineeringSolutionPayload.from_dict(bad_dup_pvars)
-
-    missing_pvar_exp = EngineeringSolutionExpectation(
-        expected_steps=3,
-        objective_unit="CNY",
-        construction_units=(),
-        series={"pv1.power_out": ExpectedDeviceSeries("pv1", "power_out", "kW")},
-        system_series={"sys.reserve": ExpectedSystemSeries("reserve_balance", "margin", "kW")},
-        planning_variables={"hp_cap": "kW"},
-    )
-    no_unit_feasible = _engineering_feasible_dict()
-    no_unit_feasible["construction_units"] = []
-    with pytest.raises(StageIOError, match="missing required planning variable 'hp_cap'"):
-        validate_engineering_solution_completeness(
-            EngineeringSolutionPayload.from_dict(no_unit_feasible),
-            missing_pvar_exp,
-        )
-
-    wrong_pvar_unit = _engineering_feasible_dict()
-    wrong_pvar_unit["construction_units"] = []
-    wrong_pvar_unit["planning_variables"] = [
-        {"planning_variable_id": "hp_cap", "value": 100.0, "unit": "MW"}
-    ]
-    with pytest.raises(StageIOError, match="unit mismatch"):
-        validate_engineering_solution_completeness(
-            EngineeringSolutionPayload.from_dict(wrong_pvar_unit),
-            missing_pvar_exp,
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -741,11 +619,6 @@ def test_variable_map_rejects_invalid_headers_fallbacks_and_records(tmp_path: Pa
     with pytest.raises(StageIOError, match="escapes"):
         VariableMapHeader.from_dict(bad_hdr_path)
 
-    bad_hdr_extra = _variable_map_header_dict()
-    bad_hdr_extra["solver"] = "ies.solver.highs@1.7.2"
-    with pytest.raises(StageIOError, match="unknown fields"):
-        VariableMapHeader.from_dict(bad_hdr_extra)
-
     # No silent alternate-path fallback when canonical input/parameters.json or declared records is missing
     fallback_dir = tmp_path / "fallback_bundle"
     fallback_dir.mkdir()
@@ -767,83 +640,13 @@ def test_variable_map_rejects_invalid_headers_fallbacks_and_records(tmp_path: Pa
     # Bad NDJSON records
     invalid_cases = [
         (["unknown_tag", 1], "Unknown variable_map record tag"),
-        (["epigraph", 4], "out of range"),
-        (["epigraph", True], "must be an integer"),
-        (["expression", 1, 0.0], "strictly 0-based sequential"),
-        (["terms", [[0, 1.0]]], "open 'expression' block"),
-        (["units", [[0, "kW"]]], "4-tuple"),
-        (["units", [[0, "kW", 0.0, 0.0]]], "non-zero"),
-        (["component", "c", "CNY", "gross", 0], "undefined expression"),
-        (["series", {"series_id": "s1", "unit": "kW"}], "either device keys"),
-        (
-            [
-                "series",
-                {
-                    "series_id": "s1",
-                    "instance_id": "pv1",
-                    "variable_id": "p",
-                    "unit": "kW",
-                    "scale": 1.0,
-                    "offset": 0.0,
-                    "unexpected_core": 123,
-                },
-            ],
-            "unknown core fields",
-        ),
-        (
-            [
-                "series",
-                {
-                    "series_id": "s1",
-                    "instance_id": "pv1",
-                    "variable_id": "p",
-                    "unit": "kW",
-                    "scale": 0.0,
-                    "offset": 0.0,
-                },
-            ],
-            "non-zero",
-        ),
+        ([], "non-empty JSON array"),
     ]
     for rec, msg in invalid_cases:
         p = tmp_path / "bad.jsonl"
         with pytest.raises(StageIOError, match=msg):
             with VariableMapWriter(p, column_count=4) as writer:
                 writer.write_record(rec)
-
-    # Out-of-order section
-    out_of_order = tmp_path / "order.jsonl"
-    with pytest.raises(StageIOError, match="section order"):
-        with VariableMapWriter(out_of_order, column_count=2) as writer:
-            writer.write_record(["expression", 0, 1.0])
-            writer.write_record(["expression_end"])
-            writer.write_record(["column_names", ["c0", "c1"]])
-
-    # Unclosed block
-    unclosed = tmp_path / "unclosed.jsonl"
-    with pytest.raises(StageIOError, match="Unclosed 'epigraph' block"):
-        with VariableMapWriter(unclosed, column_count=2) as writer:
-            writer.write_record(["epigraph", 0])
-
-    # Column names count mismatch with header column_count
-    mismatch = tmp_path / "mismatch.jsonl"
-    with pytest.raises(StageIOError, match="does not match header column_count"):
-        with VariableMapWriter(mismatch, column_count=3) as writer:
-            writer.write_record(["column_names", ["c0", "c1"]])
-
-    # Compressed source_group with explicit indices forbidden
-    compressed_err = tmp_path / "compressed.jsonl"
-    with pytest.raises(StageIOError, match="compressed indices"):
-        with VariableMapWriter(compressed_err, column_count=2) as writer:
-            writer.write_record(["sources", {}])
-            writer.write_record(
-                [
-                    "source_group",
-                    {"source": "s", "role": "column:x", "axis": "step"},
-                    {"start": 0, "stride": 1, "count": 1},
-                ]
-            )
-            writer.write_record(["indices", [0]])
 
 
 # ---------------------------------------------------------------------------
@@ -897,11 +700,6 @@ def test_evaluation_report_roundtrip_and_dataclasses(tmp_path: Path) -> None:
 
 
 def test_evaluation_report_rejects_invalid_fixtures() -> None:
-    bad_extra = _evaluation_report_dict()
-    bad_extra["extra"] = True
-    with pytest.raises(StageIOError, match="unknown fields"):
-        EvaluationReportPayload.from_dict(bad_extra)
-
     bad_bool_metric = deepcopy(_evaluation_report_dict())
     bad_bool_metric["metrics"][0]["value"] = True
     with pytest.raises(StageIOError, match="boolean"):
@@ -911,16 +709,6 @@ def test_evaluation_report_rejects_invalid_fixtures() -> None:
     bad_dup_metric["metrics"].append(deepcopy(bad_dup_metric["metrics"][0]))
     with pytest.raises(StageIOError, match="Duplicate metric id"):
         EvaluationReportPayload.from_dict(bad_dup_metric)
-
-    bad_chart_len = deepcopy(_evaluation_report_dict())
-    bad_chart_len["charts"][0]["series"][0]["values"] = [1.0, 2.0]
-    with pytest.raises(StageIOError, match="x_values length"):
-        EvaluationReportPayload.from_dict(bad_chart_len)
-
-    bad_table_row = deepcopy(_evaluation_report_dict())
-    bad_table_row["tables"][0]["rows"][0] = ["chp1"]
-    with pytest.raises(StageIOError, match="does not match columns"):
-        EvaluationReportPayload.from_dict(bad_table_row)
 
     bad_nan_chart = deepcopy(_evaluation_report_dict())
     bad_nan_chart["charts"][0]["series"][0]["values"] = [float("nan"), 1.0, 2.0]

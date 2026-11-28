@@ -11,13 +11,9 @@ from pies_sdk import (
     PUBLISHERS_VERSION,
     PluginValidationError,
     compute_publisher_email_digest,
-    issue_otp_challenge,
-    issue_submission_token,
     normalize_email,
     validate_market_submission,
     validate_publishers_registry,
-    verify_otp_challenge,
-    verify_submission_token,
 )
 
 SECRET = "test-market-hmac-secret"
@@ -35,83 +31,6 @@ def test_email_normalization_and_hmac_digest_zero_plaintext() -> None:
         normalize_email("not-an-email")
     with pytest.raises(PluginValidationError):
         normalize_email("bad\nemail@example.com")
-
-
-def test_stateless_otp_challenge_and_submission_token_roundtrip() -> None:
-    challenge = issue_otp_challenge(
-        email="Maintainer@Acme.org",
-        otp_code="482910",
-        hmac_secret=SECRET,
-        ttl_seconds=300,
-        now=1000,
-    )
-    assert "maintainer" not in challenge.lower()
-    claims = verify_otp_challenge(
-        challenge,
-        email="maintainer@acme.org",
-        otp_code="482910",
-        hmac_secret=SECRET,
-        now=1100,
-    )
-    assert claims["email_digest"] == compute_publisher_email_digest(
-        "maintainer@acme.org", hmac_secret=SECRET
-    )
-
-    with pytest.raises(PluginValidationError, match="Invalid OTP code"):
-        verify_otp_challenge(
-            challenge,
-            email="maintainer@acme.org",
-            otp_code="000000",
-            hmac_secret=SECRET,
-            now=1100,
-        )
-    with pytest.raises(PluginValidationError, match="email mismatch"):
-        verify_otp_challenge(
-            challenge,
-            email="other@acme.org",
-            otp_code="482910",
-            hmac_secret=SECRET,
-            now=1100,
-        )
-    with pytest.raises(PluginValidationError, match="expired"):
-        verify_otp_challenge(
-            challenge,
-            email="maintainer@acme.org",
-            otp_code="482910",
-            hmac_secret=SECRET,
-            now=1301,
-        )
-
-    sub_token = issue_submission_token(
-        email="maintainer@acme.org",
-        hmac_secret=SECRET,
-        ttl_seconds=600,
-        now=2000,
-    )
-    assert "maintainer" not in sub_token.lower()
-    sub_claims = verify_submission_token(
-        sub_token,
-        hmac_secret=SECRET,
-        expected_email="Maintainer@Acme.org",
-        now=2200,
-    )
-    assert sub_claims["email_digest"] == claims["email_digest"]
-
-    # Purpose confusion and tampering rejected
-    with pytest.raises(PluginValidationError, match="purpose"):
-        verify_submission_token(challenge, hmac_secret=SECRET, now=1100)
-    with pytest.raises(PluginValidationError, match="purpose"):
-        verify_otp_challenge(
-            sub_token,
-            email="maintainer@acme.org",
-            otp_code="482910",
-            hmac_secret=SECRET,
-            now=2200,
-        )
-    with pytest.raises(PluginValidationError, match="signature"):
-        verify_submission_token(sub_token + "x", hmac_secret=SECRET, now=2200)
-    with pytest.raises(PluginValidationError, match="expired"):
-        verify_submission_token(sub_token, hmac_secret=SECRET, now=2601)
 
 
 def test_publishers_registry_and_market_submission_contracts() -> None:

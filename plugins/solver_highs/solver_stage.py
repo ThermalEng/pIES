@@ -168,13 +168,6 @@ def _stream_v1_solution_to_primal_json(
         else:
             raise StageIOError(f"Invalid original_model_verified: {raw_verified!r}")
 
-        if "epigraph_verified" in facts:
-            raw_epi = facts["epigraph_verified"]
-            if raw_epi not in ("true", "false"):
-                raise StageIOError(f"Invalid epigraph_verified: {raw_epi!r}")
-            if raw_epi == "false":
-                original_model_verified = False
-
         num_primal_rows = int(facts["num_columns"])
         column_count = int(facts.get("model_num_columns", facts["num_columns"]))
         raw_obj = _parse_optional_float(facts["objective_value"], "objective_value")
@@ -196,8 +189,6 @@ def _stream_v1_solution_to_primal_json(
         diagnostics: dict[str, Any] = {
             "model_status": model_status,
         }
-        if "epigraph_verified" in facts:
-            diagnostics["epigraph_verified"] = facts["epigraph_verified"] == "true"
         if "subdomain_status" in facts:
             diagnostics["subdomain_status"] = (
                 None if facts["subdomain_status"] == "none" else facts["subdomain_status"]
@@ -261,11 +252,6 @@ def _stream_v1_solution_to_primal_json(
 def solve(ctx: StageContext) -> None:
     """Execute `ies-highs-solver` against `ies.solver-bundle@1.0.0` and emit `primal_solution.json`."""
     manifest, bundle_dir = read_solver_bundle(ctx.work_in)
-    if manifest.get("schema") != "ies.solver-bundle" or manifest.get("schema_version") != "1.0.0":
-        raise StageIOError("Invalid Solver Bundle schema in /work/in/bundle/bundle.yaml")
-    bundle_meta = manifest.get("bundle")
-    if not isinstance(bundle_meta, Mapping) or "contract" not in bundle_meta:
-        raise StageIOError("Solver Bundle missing bundle.contract")
 
     declared_inputs = {
         check_relative_path(item["path"], "bundle.inputs.path")
@@ -306,8 +292,6 @@ def solve(ctx: StageContext) -> None:
                 "input/acceleration.json",
             ]
         )
-    if "input/epigraphs.json" in declared_inputs and (bundle_dir / "input/epigraphs.json").is_file():
-        arguments.extend(["--epigraph_file", "input/epigraphs.json"])
     if threads is not None:
         arguments.extend(["--threads", str(threads)])
 

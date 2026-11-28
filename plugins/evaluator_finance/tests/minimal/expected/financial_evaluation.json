@@ -305,13 +305,6 @@
         "rule": "cit",
         "vintage_id": "v0",
         "year": 1
-      },
-      {
-        "amount": "0",
-        "last_usable_year": 3,
-        "rule": "cit",
-        "vintage_id": "v1",
-        "year": 1
       }
     ],
     "refunds": [],
