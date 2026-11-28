@@ -196,11 +196,26 @@ def parse_package(data: bytes) -> tuple[dict, dict[str, bytes]]:
     if forbidden:
         reasons.append(f"包包含禁止内容({', '.join(sorted(forbidden))}), 拒绝导入")
 
-    # 结构: files 为路径/元数据映射(传递编排按映射消费)
+    # 结构: files 为路径/元数据映射; objects 为对象条目清单
     if not isinstance(manifest.get("files"), dict):
         reasons.append("清单缺少 files 文件映射")
-    if not isinstance(manifest.get("objects"), list):
+    objects_manifest = manifest.get("objects")
+    if not isinstance(objects_manifest, list):
         reasons.append("清单缺少 objects 对象清单")
+    else:
+        seen_paths: set[str] = set()
+        for entry in objects_manifest:
+            if not isinstance(entry, dict):
+                reasons.append("对象清单条目非法")
+                continue
+            path = entry.get("path")
+            if not isinstance(path, str) or path not in entries:
+                reasons.append(f"对象清单条目缺失文件: {path}")
+                continue
+            if path in seen_paths:
+                reasons.append(f"对象清单重复条目: {path}")
+                continue
+            seen_paths.add(path)
 
     for required in REQUIRED_PACKAGE_FILES:
         if required not in entries:

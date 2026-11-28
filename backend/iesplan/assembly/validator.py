@@ -699,6 +699,27 @@ def _check_csv_binding(
                 {"unit": unit, "expected": iface.unit},
             )
             return False
+        column_bounds = db_meta.get("column_bounds")
+        if isinstance(column_bounds, Mapping):
+            bounds = column_bounds.get(col)
+            if not isinstance(bounds, Mapping):
+                bounds = column_bounds.get(iface_id)
+            if isinstance(bounds, Mapping):
+                minimum, maximum = iface.valid_range or (None, None)
+                bmin = bounds.get("min")
+                bmax = bounds.get("max")
+                if minimum is not None and bmin is not None and float(bmin) < minimum:
+                    _bind_fail(
+                        diags, dev_id, iface_id, "csv_out_of_range",
+                        {"value": float(bmin), "min": minimum, "max": maximum},
+                    )
+                    return False
+                if maximum is not None and bmax is not None and float(bmax) > maximum:
+                    _bind_fail(
+                        diags, dev_id, iface_id, "csv_out_of_range",
+                        {"value": float(bmax), "min": minimum, "max": maximum},
+                    )
+                    return False
         n_rows = int(db_meta.get("row_count", 0))
         if mode == "data_repeat":
             day, week, year = repeat_cycle_lengths(str(resolution), start_year=int(start_year))

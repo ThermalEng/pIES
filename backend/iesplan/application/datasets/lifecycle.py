@@ -488,11 +488,17 @@ def _validate_device_data_upload(
             "type": "float", "unit": meta.units[name],
             "description_zh": name, "description_en": name,
         }
+    column_bounds: dict[str, dict[str, float]] = {}
+    if numeric_rows:
+        for name in columns:
+            vals = [row[name] for row in numeric_rows]
+            column_bounds[name] = {"min": min(vals), "max": max(vals)}
     report = build_data_quality_report_v2(DeviceData2Result(
         meta=meta, column_order=tuple(["step", *columns]), rows=numeric_rows,
         steps=steps, transformations=("upload-canonical",),
         diagnostics=[d for d in diags if not d.blocking],
     ))
+    report["column_bounds"] = column_bounds
     return canonical, fields_info, units_map, report, diags, len(numeric_rows)
 
 

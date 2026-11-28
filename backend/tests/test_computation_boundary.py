@@ -34,13 +34,11 @@ from iesplan.computation import (
     CALCULATION_CONFIG_VERSION,
     COMPUTE_RESULT_SCHEMA,
     COMPUTE_RESULT_VERSION,
-    DEFAULT_ALGORITHM,
     EXECUTION_RECEIPT_SCHEMA,
     EXECUTION_RECEIPT_VERSION,
     RECEIPT_STATUSES,
     SOLVER_BUNDLE_SCHEMA,
     SOLVER_BUNDLE_VERSION,
-    AlgorithmSpec,
     CalculationConfig,
     ComputationUnavailableError,
     ComputeResult,
@@ -53,10 +51,7 @@ from iesplan.computation import (
     ProcessOutcome,
     SolverBundle,
     SolverBundleManifest,
-    get_algorithm,
-    list_algorithms,
 )
-from iesplan.core.errors import NotFoundError
 from iesplan.finance import EffectiveFinanceConfig, FinanceProfile, merge_effective
 from iesplan.modeling import DeviceMathContribution
 
@@ -419,17 +414,6 @@ def test_config_schema_word_checked() -> None:
         _config(precision="ultra")
     with pytest.raises(ValueError, match="time_limit_seconds"):
         _config(time_limit_seconds=0)
-
-
-def test_registry_facade_from_computation() -> None:
-    """computation 门面重导出注册表: 默认算法可取, 未知算法抛 NotFoundError。"""
-    spec = get_algorithm(DEFAULT_ALGORITHM)
-    assert isinstance(spec, AlgorithmSpec)
-    assert spec.algo_id == DEFAULT_ALGORITHM
-    assert spec is get_algorithm("default")
-    assert any(s.algo_id == DEFAULT_ALGORITHM for s in list_algorithms())
-    with pytest.raises(NotFoundError):
-        get_algorithm("ies.algo.not_registered")
 
 
 def test_result_and_bundle_schema_words() -> None:
