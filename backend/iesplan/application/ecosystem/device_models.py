@@ -15,8 +15,6 @@ from iesplan.application.ecosystem.common import (
     is_admin_user,
     serialize_artifact,
     validate_artifact_stable_id,
-    validate_ingest_source_origin,
-    verify_external_sha256,
 )
 from iesplan.core.yamlmini import dump as _yaml_dump
 from iesplan.devices import (
@@ -29,6 +27,7 @@ from iesplan.devices import (
     to_dict,
 )
 from iesplan.ecosystem import (
+    SOURCE_ORIGINS,
     EcosystemArtifactNotFoundError,
     EcosystemConflictError,
     EcosystemValidationError,
@@ -39,30 +38,21 @@ from iesplan.storage import attach, detach, find_refs_by_owner, get_object, put_
 DEVICE_MODEL_MEDIA_TYPE = "application/json"
 
 
-def _parse_revision(revision: int) -> int:
-    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
-        raise EcosystemValidationError(
-            f"设备模型 revision 须为正整数: {revision!r}",
-            params={"field": "revision", "value": revision},
-        )
-    return revision
-
-
 def import_device_model_case(
     db: Session,
     user: UserRecord,
     *,
     yaml_text: str | bytes,
-    expected_sha256: str | None = None,
     revision: int = 1,
     source_origin: str = "local_upload",
-    trusted_market: bool = False,
 ) -> dict[str, Any]:
-    """导入/上传 ies.device-model@1.0.0：边界核对可选摘要、严格保留 ID 与 revision、409 防覆盖。"""
-    rev = _parse_revision(revision)
-    validate_ingest_source_origin(source_origin, trusted_market=trusted_market)
+    """导入/上传 ies.device-model@1.0.0：严格保留 ID 与 revision，同版本 409 拒绝，异版本覆盖升级。"""
+    if source_origin not in SOURCE_ORIGINS:
+        raise EcosystemValidationError(
+            f"source_origin 非法: {source_origin!r}", params={"source_origin": source_origin}
+        )
+    rev = int(revision)
     raw_bytes = yaml_text.encode("utf-8") if isinstance(yaml_text, str) else bytes(yaml_text)
-    verify_external_sha256(raw_bytes, expected_sha256)
 
     try:
         text_str = raw_bytes.decode("utf-8")
@@ -102,11 +92,10 @@ def import_device_model_case(
 
     settings_rec = ecosystem_domain.get_settings(db)
     admin_flag = is_admin_user(db, user.id)
-    approval = initial_approval_status(
-        settings_rec,
-        is_admin=admin_flag,
-        source_origin=source_origin,
-        trusted_market=trusted_market,
+    approval = (
+        "approved"
+        if source_origin == "online_market"
+        else initial_approval_status(settings_rec, is_admin=admin_flag, source_origin=source_origin)
     )
     install_status = "ready" if approval == "approved" else "pending"
 
@@ -114,22 +103,10 @@ def import_device_model_case(
         existing = ecosystem_domain.get_artifact_by_stable_id(db, "device_model", stable_id)
         if existing is not None:
             if existing.version == version_str:
-                stored = get_object(db, existing.object_id)
-                if stored != canon_bytes:
-                    raise EcosystemConflictError(
-                        "同稳定标识与修订号的设备模型已存在且内容不一致，禁止静默覆盖",
-                        params={"stable_id": stable_id, "revision": rev},
-                    )
-                install = ecosystem_domain.get_member_install(db, user.id, existing.id)
-                if existing.install_status == "ready" and install is None:
-                    install = ecosystem_domain.upsert_member_install(
-                        db, user_id=user.id, artifact=existing, enabled=True
-                    )
-                db.commit()
-                payload = serialize_artifact(existing, install=install)
-                payload["idempotent"] = True
-                payload["duplicate"] = True
-                return payload
+                raise EcosystemConflictError(
+                    "同稳定标识与修订号的设备模型已存在，禁止静默覆盖",
+                    params={"stable_id": stable_id, "revision": rev},
+                )
 
             # 不同版本覆盖升级：原地替换为唯一当前生效版本
             prev_version = existing.version
@@ -264,7 +241,7 @@ def export_device_model_case(
         if record is not None and record.kind != "device_model":
             record = None
     elif stable_id is not None:
-        ver_str = str(_parse_revision(revision if revision is not None else 1))
+        ver_str = str(revision if revision is not None else 1)
         record = ecosystem_domain.get_artifact_by_identity(
             db, "device_model", stable_id, ver_str
         )
