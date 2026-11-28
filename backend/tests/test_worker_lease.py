@@ -20,15 +20,14 @@ from sqlalchemy import create_engine, select  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
-from test_slot_pg_concurrency import _assert_isolated  # noqa: E402
 from worker_testkit import setup_environment  # noqa: E402
 
 from iesplan.application import worker as worker_app  # noqa: E402
 from iesplan.core.diagnostics import TASK_TIMEOUT  # noqa: E402
 from iesplan.db import Base  # noqa: E402
 from iesplan.results.persistence import EvidencePackage, ResultAssessment, ResultIndex  # noqa: E402
-from iesplan.tasks import queue  # noqa: E402
-from iesplan.tasks.persistence import ComputeSlot, Task, TaskAttempt, TaskDiagnostic, TaskLease  # noqa: E402
+from iesplan.tasks import TaskStateError, queue  # noqa: E402
+from iesplan.tasks.persistence import Task, TaskAttempt, TaskDiagnostic  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # 测试环境
@@ -90,31 +89,6 @@ def _claim_task(db: Session, task_id: int, worker_id: str = "cw-test") -> worker
     return claim
 
 
-def _lease_row(db: Session, claim: worker_app.Claim) -> TaskLease:
-    row = db.execute(
-        select(TaskLease).where(TaskLease.attempt_id == claim.attempt_id)
-    ).scalars().first()
-    assert row is not None
-    return row
-
-
-def _slot(db: Session, claim: worker_app.Claim) -> ComputeSlot:
-    """当前绑定尝试的槽(领取后未释放时使用)。"""
-    row = db.execute(
-        select(ComputeSlot).where(ComputeSlot.current_attempt_id == claim.attempt_id)
-    ).scalars().first()
-    assert row is not None
-    return row
-
-
-def _slots_used(db: Session, pool: str = "compute") -> int:
-    """池内已用槽数(释放后断言用, 03 §5.2 in_use 归零)。"""
-    rows = db.execute(
-        select(ComputeSlot).where(ComputeSlot.pool_name == pool)
-    ).scalars().all()
-    return sum(row.in_use for row in rows)
-
-
 def _payload(outcome: str = "normal_completion") -> dict:
     """最小结果 payload(四维评估完整, 供证据包/评估落库)。"""
     return {
@@ -141,89 +115,36 @@ def _payload(outcome: str = "normal_completion") -> dict:
 
 
 class TestAcquire:
-    """领取协议: 03 §4.1 ①(尝试/租约/token/槽/任务状态同事务)。"""
+    """领取协议: 尝试/任务状态同事务。"""
 
-    def test_claim_creates_attempt_lease_and_slot(self, db: Session, env: dict[str, Any]):
+    def test_claim_creates_attempt(self, db: Session, env: dict[str, Any]):
         claim = _claim(db, env)
         assert claim.attempt_no == 1
-        # 尝试 running
         attempt = db.get(TaskAttempt, claim.attempt_id)
         assert attempt is not None and attempt.status == "running"
         assert attempt.worker_id == "cw-test"
-        # 租约 active + token 匹配
-        lease_row = _lease_row(db, claim)
-        assert lease_row.status == "active"
-        assert lease_row.lease_token == claim.lease_token
-        assert lease_row.acquired_by == "cw-test"
-        # 任务 running + attempt_count +1
         task = db.get(Task, env["task"].id)
         assert task.status == "running"
         assert task.attempt_count == 1
-        # 槽占用
-        slot = _slot(db, claim)
-        assert slot.in_use == 1
-        # 出队(可重建视图)
         assert queue.dequeue("compute") is None
 
     def test_double_claim_rejected(self, db: Session, env: dict[str, Any]):
-        """双 Worker 竞争同一任务: 仅第一个领取成功(03 §1.3 一任务一租约一 token)。"""
+        """双 Worker 竞争同一任务: 仅第一个领取成功。"""
         first = _claim(db, env, worker_id="cw-01")
         assert first is not None
         second = worker_app.acquire_attempt(db, env["task"].id, "cw-02")
-        assert second is None  # 任务已 running, 第二个 Worker 领不到
-        # 第一个 Worker 的租约仍有效
-        assert worker_app.verify_lease(db, first.attempt_id, first.lease_token) is not None
+        assert second is None
 
-    @pytest.mark.parametrize("revoke_during_write", [False, True])
-    def test_checkpoint_fences_after_file_write_before_publication(
-        self, db, env, monkeypatch, revoke_during_write,
-    ):
+    def test_checkpoint_persists_bundle_ref(self, db, env):
         from test_solver_runtime import _attempt, _bundle
 
-        from iesplan.application.worker import checkpoints
         from iesplan.storage import find_refs_by_owner
-        from iesplan.storage.persistence import StoredObject
 
         claim = _claim(db, env)
-        original_seal = checkpoints.seal_output_objects
-        original_verify = checkpoints.verify_lease
-        order = []
-        before = db.query(StoredObject).count()
-
-        def seal(*args, **kwargs):
-            order.append("write_files")
-            if revoke_during_write:
-                _lease_row(db, claim).status = "revoked"
-                db.commit()
-            return original_seal(*args, **kwargs)
-
-        def verify(*args):
-            order.append("fence_publication")
-            return original_verify(*args)
-
-        monkeypatch.setattr(checkpoints, "seal_output_objects", seal)
-        monkeypatch.setattr(checkpoints, "verify_lease", verify)
-        if revoke_during_write:
-            with pytest.raises(worker_app.LeaseRejectedError):
-                worker_app.save_bundle_checkpoint(db, claim, 1, _bundle(), _attempt())
-            assert db.query(StoredObject).count() == before
-            assert not find_refs_by_owner(db, "task_checkpoint", claim.attempt_id, "task_attempts")
-        else:
-            identity, _files = worker_app.save_bundle_checkpoint(db, claim, 1, _bundle(), _attempt())
-            assert find_refs_by_owner(
-                db, "task_checkpoint", claim.attempt_id, "task_attempts",
-            )[0]["object_id"] == identity
-        assert order == ["write_files", "fence_publication"]
-
-    def test_claim_when_slots_full(self, db: Session, env: dict[str, Any], tmp_path: Path):
-        """槽满: 第三个任务保持 queued(03 §5.2 排队等待)。"""
-        env2 = setup_environment(db, tmp_path, task_type="calc", config={"tag": "two"})
-        env3 = setup_environment(db, tmp_path, task_type="calc", config={"tag": "three"})
-        c1 = _claim(db, env)
-        c2 = _claim(db, env2)
-        assert c1 and c2  # 默认 2 个计算槽
-        assert worker_app.acquire_attempt(db, env3["task"].id, "cw-03") is None
-        assert db.get(Task, env3["task"].id).status == "queued"
+        identity, _files = worker_app.save_bundle_checkpoint(db, claim, 1, _bundle(), _attempt())
+        assert find_refs_by_owner(
+            db, "task_checkpoint", claim.attempt_id, "task_attempts",
+        )[0]["object_id"] == identity
 
     def test_claim_non_queued_returns_none(self, db: Session, env: dict[str, Any]):
         task = env["task"]
@@ -231,148 +152,26 @@ class TestAcquire:
         db.commit()
         assert worker_app.acquire_attempt(db, task.id, "cw-01") is None
 
-    def test_slot_gate(self, db: Session, env: dict[str, Any]):
-        assert worker_app.slot_available(db, "compute") is True
-        _claim(db, env)
-        assert worker_app.slot_available(db, "compute") is True  # 2 槽, 用 1 仍可领取
-        assert worker_app.slot_available(db, "io") is True
 
-    def test_slot_shrink_blocks_new_acquire_until_total_below_capacity(self, db: Session):
-        """缩容总量语义：全池 in_use 总量 >= 新上限时不得新领，低于上限才可领。
-
-        反例覆盖：3 行全占用 → 降为 1 → 只释放 id 最小行（总量 2 ≥ 1）
-        仍不得新领；继续释放到总量仍 ≥ 上限仍拒绝；调大额度后总量低于
-        上限才可领。高 id 占用行始终不中断。
-        行级 in_use 归零模拟占用释放（release_slot 的尝试绑定路径另有覆盖）；
-        断言真实有效槽数，不只断言 Settings 值。
-        """
-        from sqlalchemy import func, select
-
-        from iesplan.tasks import persistence as slot_store
-
-        def total_in_use(pool: str) -> int:
-            return int(
-                db.execute(
-                    select(func.coalesce(func.sum(ComputeSlot.in_use), 0)).where(
-                        ComputeSlot.pool_name == pool
-                    )
-                ).scalar()
-                or 0
-            )
-
-        def release(row_id: int) -> None:
-            row = db.get(ComputeSlot, row_id)
-            assert row is not None
-            row.in_use = 0
-            db.flush()
-
-        slot_store.ensure_slots(db, {"compute": 3})
-        first = slot_store.acquire_slot(db, "compute", 3)
-        second = slot_store.acquire_slot(db, "compute", 3)
-        third = slot_store.acquire_slot(db, "compute", 3)
-        assert first is not None and second is not None and third is not None
-        assert first.id < second.id < third.id
-        assert slot_store.acquire_slot(db, "compute", 3) is None
-        # 调大额度只增发行
-        slot_store.ensure_slots(db, {"compute": 5})
-        assert (
-            db.execute(
-                select(func.count(ComputeSlot.id)).where(ComputeSlot.pool_name == "compute")
-            ).scalar()
-            == 5
-        )
-        # 缩容到 1：总量 3 ≥ 1，新领被拒，已占用不中断
-        assert total_in_use("compute") == 3
-        assert slot_store.acquire_slot(db, "compute", 1) is None
-        assert slot_store.pool_has_free_slot(db, "compute", 1) is False
-        # 反例：只释放 id 最小行 → 总量 2 仍 ≥ 1，仍不得新领
-        release(first.id)
-        assert total_in_use("compute") == 2
-        assert slot_store.pool_has_free_slot(db, "compute", 1) is False
-        assert slot_store.acquire_slot(db, "compute", 1) is None
-        # 高 id 占用行不受影响
-        assert db.get(ComputeSlot, second.id).in_use == 1
-        assert db.get(ComputeSlot, third.id).in_use == 1
-        # 继续释放但总量仍 ≥ 上限（1 ≥ 1）：仍拒绝
-        release(second.id)
-        assert total_in_use("compute") == 1
-        assert slot_store.pool_has_free_slot(db, "compute", 1) is False
-        assert slot_store.acquire_slot(db, "compute", 1) is None
-        assert db.get(ComputeSlot, third.id).in_use == 1
-        # 调大到 2：总量 1 < 2，可领一行（取最低空闲行），回满后再次拒绝
-        assert slot_store.pool_has_free_slot(db, "compute", 2) is True
-        refilled = slot_store.acquire_slot(db, "compute", 2)
-        assert refilled is not None
-        assert refilled.id == first.id
-        assert total_in_use("compute") == 2
-        assert slot_store.acquire_slot(db, "compute", 2) is None
-        assert slot_store.pool_has_free_slot(db, "compute", 2) is False
-        # io 池独立：compute 占满不影响 io
-        slot_store.ensure_slots(db, {"io": 2})
-        assert slot_store.acquire_slot(db, "io", 2) is not None
-        assert slot_store.acquire_slot(db, "io", 2) is not None
-        assert slot_store.acquire_slot(db, "io", 2) is None
-        assert slot_store.pool_has_free_slot(db, "io", 2) is False
-
-    def test_pg_guard_refuses_non_isolated_db(self) -> None:
-        """PG 守卫（sqlite 版，默认套件可跑）：空库/空用户表放行；用户表有行拒绝。
-
-        覆盖 test_slot_pg_concurrency._assert_isolated 的判定逻辑本身。
-        """
-        from sqlalchemy import text
-        empty = create_engine("sqlite+pysqlite://")
-        _assert_isolated(empty)
-        with empty.begin() as conn:
-            conn.execute(text("CREATE TABLE users (id INTEGER PRIMARY KEY)"))
-        _assert_isolated(empty)
-        with empty.begin() as conn:
-            conn.execute(text("INSERT INTO users (id) VALUES (1)"))
-        with pytest.raises(pytest.fail.Exception):
-            _assert_isolated(empty)
-        foreign = create_engine("sqlite+pysqlite://")
-        ComputeSlot.__table__.create(foreign)
-        with Session(foreign) as db:
-            db.add(
-                ComputeSlot(
-                    pool_name="compute", slot_no=0, status="busy", capacity=1, in_use=1
-                )
-            )
-            db.commit()
-        with pytest.raises(pytest.fail.Exception):
-            _assert_isolated(foreign)
-
-
-# ---------------------------------------------------------------------------
-# 续租与过期判定
-# ---------------------------------------------------------------------------
-
-
-class TestFencing:
-    def test_verify_lease_invalid(self, db: Session, env: dict[str, Any]):
+class TestProgress:
+    def test_report_progress_stops_after_terminal(self, db: Session, env: dict[str, Any]):
         claim = _claim(db, env)
-        from uuid import uuid4
-
-        assert worker_app.verify_lease(db, claim.attempt_id, claim.lease_token) is not None
-        assert worker_app.verify_lease(db, claim.attempt_id, uuid4()) is None
-
-    def test_report_progress_fenced(self, db: Session, env: dict[str, Any]):
-        claim = _claim(db, env)
-        assert worker_app.report_attempt_progress(db, claim.attempt_id, claim.lease_token,
-                                     env["task"].id, 45.0, "solve", {"it": 1}) is True
-        # 错误 token: 拒绝写进度
-        from uuid import uuid4
-
-        assert worker_app.report_attempt_progress(db, claim.attempt_id, uuid4(),
-                                     env["task"].id, 50.0, "solve") is False
+        assert worker_app.report_attempt_progress(
+            db, claim.attempt_id, env["task"].id, 45.0, "solve", {"it": 1}
+        ) is True
+        worker_app.fail_attempt(db, claim, code="TASK-SOLVE-001", message="done")
+        assert worker_app.report_attempt_progress(
+            db, claim.attempt_id, env["task"].id, 50.0, "solve"
+        ) is False
 
 
 # ---------------------------------------------------------------------------
-# 提交(证据包 + 四维评估 + 结果索引)与迟到拒绝
+# 提交(证据包 + 四维评估 + 结果索引)与终态保护
 # ---------------------------------------------------------------------------
 
 
 class TestSubmit:
-    """提交协议: 03 §4.1 ③ / §11.4(仅租约持有者可提交)。"""
+    """提交协议: 同事务发布证据包 + 评估 + 索引。"""
 
     def test_submit_completes_task_with_evidence(self, db: Session, env: dict[str, Any]):
         claim = _claim(db, env)
@@ -382,17 +181,12 @@ class TestSubmit:
         assert receipt.evidence_package_id is not None
         assert receipt.assessment_id is not None
         assert receipt.result_index_id is not None
-        # 任务完成 + 业务结局(正交保存)
         task = db.get(Task, env["task"].id)
         assert task.status == "completed"
         assert task.business_outcome == "normal_completion"
-        # 尝试 succeeded + 租约 released + 槽释放
         attempt = db.get(TaskAttempt, claim.attempt_id)
         assert attempt.status == "succeeded"
         assert attempt.finished_at is not None
-        assert _lease_row(db, claim).status == "released"
-        assert _slots_used(db) == 0  # 槽已释放
-        # 证据包 + 评估 + 结果索引
         package = db.get(EvidencePackage, receipt.evidence_package_id)
         assert package is not None
         assert package.task_id == env["task"].id
@@ -418,7 +212,7 @@ class TestSubmit:
         assert task.business_outcome == "restricted_results"
 
     def test_completion_wins_race_after_cancel_request(self, db: Session, env: dict[str, Any]):
-        """提交事务已开始时取消竞态：完成获胜，信号清除且资源仅释放一次。"""
+        """提交事务已开始时取消竞态：完成获胜，信号清除。"""
         claim = _claim(db, env)
         env["task"].status = "cancelling"
         queue.set_cancel(env["task"].id, "race")
@@ -427,28 +221,14 @@ class TestSubmit:
         db.expire_all()
         assert db.get(Task, env["task"].id).status == "completed"
         assert db.get(TaskAttempt, claim.attempt_id).status == "succeeded"
-        assert _lease_row(db, claim).status == "released"
-        assert _slots_used(db) == 0
         assert queue.get_cancel(env["task"].id) is None
 
-    def test_late_submit_after_revocation_rejected(self, db: Session, env: dict[str, Any]):
-        """迟到尝试拒绝(03 §4.3): 租约撤销后提交 → 整笔拒绝, 结果不入权威库。"""
-        claim = _claim(db, env)
-        lease_row = _lease_row(db, claim)
-        lease_row.status = "revoked"
-        db.commit()
-        with pytest.raises(worker_app.LeaseRejectedError):
-            worker_app.submit_attempt_result(db, claim, payload=_payload(), outcome="normal_completion")
-        task = db.get(Task, env["task"].id)
-        assert task.status == "running"  # 状态未被篡改
-        assert db.execute(select(EvidencePackage)).scalars().first() is None
-
     def test_double_submit_rejected(self, db: Session, env: dict[str, Any]):
-        """提交后租约已 released: 同一 token 再次提交 → 拒绝(0 行回滚)。"""
+        """提交后尝试已非 running: 再次提交 → TaskStateError。"""
         claim = _claim(db, env)
         worker_app.submit_attempt_result(db, claim, payload=_payload(), outcome="normal_completion")
         db.commit()
-        with pytest.raises(worker_app.LeaseRejectedError):
+        with pytest.raises(TaskStateError):
             worker_app.submit_attempt_result(db, claim, payload=_payload(), outcome="normal_completion")
 
     def test_new_result_flips_old_latest(self, db: Session, env: dict[str, Any]):
@@ -503,8 +283,6 @@ class TestTerminal:
         attempt = db.get(TaskAttempt, claim.attempt_id)
         assert attempt.status == "failed"
         assert attempt.stop_reason == "TASK-SOLVE-001"
-        assert _lease_row(db, claim).status == "revoked"
-        assert _slots_used(db) == 0  # 槽已释放
 
     def test_fail_snapshot_missing_outcome(self, db: Session, env: dict[str, Any]):
         """快照/数据校验失败 → insufficient_evidence(03 §3.2 表)。"""
@@ -528,39 +306,22 @@ class TestTerminal:
         attempt = db.get(TaskAttempt, claim.attempt_id)
         assert attempt.status == "stopped"
         assert attempt.stop_reason == "cancelled"
-        assert _lease_row(db, claim).status == "revoked"
         assert queue.get_cancel(task.id) is None  # 取消信号已清除
 
     def test_cancel_denied_when_running(self, db: Session, env: dict[str, Any]):
         """取消竞态: 任务未进入 cancelling 时收拢 → TaskStateError(以终态为准)。"""
         claim = _claim(db, env)
-        from iesplan.tasks import TaskStateError
-
         with pytest.raises(TaskStateError):
             worker_app.cancel_attempt(db, claim)
 
-    def test_timeout_has_independent_terminal_and_releases_slot(self, db: Session, env: dict[str, Any]):
+    def test_timeout_has_independent_terminal(self, db: Session, env: dict[str, Any]):
         claim = _claim(db, env)
         worker_app.timeout_attempt(db, claim, message="受控进程超时")
         db.expire_all()
         assert db.get(Task, env["task"].id).status == "timed_out"
         assert db.get(TaskAttempt, claim.attempt_id).status == "stopped"
         assert db.get(TaskAttempt, claim.attempt_id).stop_reason == "timeout"
-        assert _lease_row(db, claim).status == "revoked"
-        assert _slots_used(db) == 0
-        assert worker_app.slot_available(db, "compute")
         diagnostics = db.execute(
             select(TaskDiagnostic).where(TaskDiagnostic.task_id == env["task"].id)
         ).scalars().all()
         assert any(item.code == TASK_TIMEOUT for item in diagnostics)
-
-    def test_timeout_fenced_by_lease_does_not_write_terminal(self, db: Session, env: dict[str, Any]):
-        claim = _claim(db, env)
-        _lease_row(db, claim).status = "revoked"
-        db.commit()
-        with pytest.raises(worker_app.LeaseRejectedError):
-            worker_app.timeout_attempt(db, claim, message="late-timeout")
-        db.expire_all()
-        assert db.get(Task, env["task"].id).status == "running"
-        assert db.get(TaskAttempt, claim.attempt_id).status == "running"
-        assert _lease_row(db, claim).status == "revoked"

@@ -43,7 +43,7 @@ from iesplan.api import tasks as tasks_api  # noqa: E402
 from iesplan.api.config import config_router  # noqa: E402
 from iesplan.api.deps import get_request_db  # noqa: E402
 from iesplan.application import results as results_uc  # noqa: E402
-from iesplan.application import tasks as tasks_uc  # noqa: E402
+from iesplan.application import worker as worker_app  # noqa: E402
 from iesplan.audit.persistence import AuditLog  # noqa: E402
 from iesplan.config import settings  # noqa: E402
 from iesplan.core.diagnostics import SEVERITY_INFO, TASK_QUEUED  # noqa: E402
@@ -279,19 +279,14 @@ def _submit_task(
 
 
 def _claim(db: Session, task_id: int, worker_id: str = "fake-exec-1") -> Any:
-    """假执行器: 领取任务(占槽 + 建尝试 + 建租约 + running), 返回 Claim(token)。"""
-    claim = tasks_uc.claim_task(db, task_id, worker_id)
+    """假执行器: 领取任务(建尝试 + running)。"""
+    claim = worker_app.acquire_attempt(db, task_id, worker_id)
     assert claim is not None
-    db.commit()
     return claim
 
 
 def _complete_task(db: Session, task_id: int, *, outcome: str) -> Any:
-    """假执行器完成: running → completed(幂等), 结局正交保存(经 tasks 域门面)。
-
-    只推进任务/尝试/租约/槽与诊断, 不写证据包·评估·索引(结果域断言以
-    _submit_evidence 显式提交的证据包为准)。
-    """
+    """假执行器完成: running → completed(幂等), 结局正交保存(经 tasks 域门面)。"""
     if outcome not in tasks_domain.BUSINESS_OUTCOMES:
         raise tasks_domain.InvalidRequestError(
             "任务完成缺少显式合法 outcome",
@@ -313,10 +308,6 @@ def _complete_task(db: Session, task_id: int, *, outcome: str) -> Any:
     finished_attempt_id = attempt.id if attempt is not None else None
     if attempt is not None:
         tasks_domain.finish_attempt(db, attempt.id, "succeeded", stop_reason=None)
-        lease = tasks_domain.get_active_lease_for_attempt(db, attempt.id)
-        if lease is not None:
-            tasks_domain.release_lease(db, attempt.id, lease.lease_token, status="released")
-        tasks_domain.release_slot(db, attempt.id)
     task = tasks_domain.set_task_status(db, task.id, "completed", business_outcome=outcome)
     tasks_domain.clear_cancel(task.id)
     tasks_domain.append_diagnostic(

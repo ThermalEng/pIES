@@ -21,9 +21,7 @@ import json
 import os
 import zipfile
 from collections.abc import Iterator
-from datetime import UTC, datetime
 from pathlib import Path
-from uuid import uuid4
 
 # 单文件运行时的安全网: 固定 SQLite + 内存队列, 避免误连部署 Postgres/Redis
 os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
@@ -53,14 +51,11 @@ from iesplan.db import Base  # noqa: E402
 from iesplan.identity.persistence import User  # noqa: E402
 from iesplan.main import create_app  # noqa: E402
 from iesplan.package.persistence import ImportProposal
-from iesplan.project.persistence import (  # noqa: E402
-    AdminMaintenanceAction,
-    Project,
-)
+from iesplan.project.persistence import Project  # noqa: E402
 from iesplan.results.persistence import EvidencePackage, ResultAssessment, ResultIndex  # noqa: E402
 from iesplan.storage import put_object
 from iesplan.storage.persistence import ObjectRef  # noqa: E402
-from iesplan.tasks.persistence import CalcSnapshot, ComputeSlot, Task, TaskAttempt, TaskLease  # noqa: E402
+from iesplan.tasks.persistence import CalcSnapshot, Task  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # 测试环境
@@ -628,59 +623,6 @@ def test_admin_health_storage_and_audit(client: TestClient, db: Session) -> None
 
     resp = client.get("/api/admin/audit", params={"action": "project.exported"}, headers=_h(client, admin))
     assert resp.status_code == 200 and resp.json()["items"] == []
-
-
-def test_admin_unlock_task(client: TestClient, db: Session) -> None:
-    """管理员解锁卡死任务: running → queued, 租约吊销, 槽释放, 全程审计。"""
-    admin = make_user(db, "admin1", role="admin")
-    owner = make_user(db, "owner")
-    pid = _create_project(client, owner)
-    now = datetime.now(UTC)
-    task = Task(project_id=pid, type="calc", status="running", requested_by=owner.id)
-    db.add(task)
-    db.flush()
-    attempt = TaskAttempt(task_id=task.id, attempt_no=1, worker_id="w1",
-                          status="running", started_at=now)
-    db.add(attempt)
-    db.flush()
-    db.add(TaskLease(attempt_id=attempt.id, lease_token=uuid4(), acquired_by="w1",
-                     acquired_at=now, status="active"))
-    db.add(ComputeSlot(pool_name="compute", slot_no=0, status="busy", capacity=1, in_use=1,
-                       current_attempt_id=attempt.id))
-    db.commit()
-
-    # 管理员直接解锁
-    resp = client.post(
-        "/api/admin/unlock-task", json={"task_id": task.id},
-        headers=_h(client, admin),
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["unlocked"] is True
-    db.refresh(task)
-    assert task.status == "queued"
-    db.refresh(attempt)
-    assert attempt.status == "stopped" and attempt.stop_reason == "admin_unlock"
-    lease = db.execute(select(TaskLease).where(TaskLease.attempt_id == attempt.id)).scalar_one()
-    assert lease.status == "revoked"
-    slot = db.execute(select(ComputeSlot).where(ComputeSlot.pool_name == "compute")).scalar_one()
-    assert slot.in_use == 0 and slot.current_attempt_id is None
-
-    # 审计 + 维护记录
-    audit = db.execute(
-        select(AuditLog).where(AuditLog.action == "maintenance.unlock_task")
-    ).scalar_one()
-    assert audit.actor_id == admin.id and audit.actor_type == "admin"
-    maintenance = db.execute(select(AdminMaintenanceAction)).scalar_one()
-    assert maintenance.action_type == "user_override"
-
-    # 终态任务不可解锁
-    task.status = "completed"
-    db.commit()
-    resp = client.post(
-        "/api/admin/unlock-task", json={"task_id": task.id},
-        headers=_h(client, admin),
-    )
-    assert resp.status_code == 409
 
 
 def test_import_preserves_instance_data_source_binding(

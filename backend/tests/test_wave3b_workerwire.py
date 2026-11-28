@@ -81,53 +81,6 @@ def test_lifespan_skips_embedded_scheduler_when_disabled(
 
 
 # ---------------------------------------------------------------------------
-# 队列模式收敛: bootstrap 传入配置优先, 默认行为不变
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture()
-def _clean_queue_state():
-    from iesplan.tasks import queue
-
-    saved = (queue._backend, queue._degraded, queue._queue_mode_override)
-    queue._backend = None
-    queue._degraded = False
-    queue._queue_mode_override = None
-    try:
-        yield queue
-    finally:
-        queue._backend, queue._degraded, queue._queue_mode_override = saved
-
-
-def test_queue_bootstrap_override_selects_memory(
-    _clean_queue_state: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """bootstrap 传入 memory 时即便环境变量指向外部也走内存后端。"""
-    from iesplan.tasks.queue import _get_backend, _MemoryBackend, configure_queue_mode
-
-    monkeypatch.setenv("IESPLAN_QUEUE", "redis")
-    configure_queue_mode("memory")
-    assert isinstance(_get_backend(), _MemoryBackend)
-
-
-def test_queue_default_still_env_driven(
-    _clean_queue_state: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """未配置时默认行为不变: 仍由 IESPLAN_QUEUE 环境变量驱动。"""
-    from iesplan.tasks.queue import (
-        _get_backend,
-        _MemoryBackend,
-        _resolve_queue_mode,
-        configure_queue_mode,
-    )
-
-    configure_queue_mode(None)
-    monkeypatch.setenv("IESPLAN_QUEUE", "memory")
-    assert _resolve_queue_mode() == "memory"
-    assert isinstance(_get_backend(), _MemoryBackend)
-
-
-# ---------------------------------------------------------------------------
 # 启动/readiness 行为: 存活独立于就绪, 缺依赖 503
 # ---------------------------------------------------------------------------
 

@@ -13,7 +13,6 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy import (
@@ -27,13 +26,10 @@ from sqlalchemy import (
     SmallInteger,
     Text,
     UniqueConstraint,
-    Uuid,
     func,
     select,
     update,
 )
-from sqlalchemy.dialects.postgresql import insert as postgresql_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
@@ -50,13 +46,11 @@ from iesplan.tasks.contracts import (
     IDEMPOTENCY_KEY_RE,
     POOL_BY_TYPE,
     CalcSnapshotRecord,
-    ComputeSlotRecord,
     SampleRecordRecord,
     SampleTaskRecord,
     TaskAttemptRecord,
     TaskConflictError,
     TaskDiagnosticRecord,
-    TaskLeaseRecord,
     TaskNotFoundError,
     TaskProgressRecord,
     TaskRecord,
@@ -127,17 +121,6 @@ def _row_to_attempt(row: TaskAttempt) -> TaskAttemptRecord:
     )
 
 
-def _row_to_lease(row: TaskLease) -> TaskLeaseRecord:
-    return TaskLeaseRecord(
-        id=row.id,
-        attempt_id=row.attempt_id,
-        lease_token=str(row.lease_token),
-        status=row.status,
-        acquired_by=row.acquired_by,
-        acquired_at=_iso(row.acquired_at),
-    )
-
-
 def _row_to_progress(row: TaskProgress) -> TaskProgressRecord:
     return TaskProgressRecord(
         id=row.id,
@@ -160,17 +143,6 @@ def _row_to_diagnostic(row: TaskDiagnostic) -> TaskDiagnosticRecord:
         stack_trace=row.stack_trace,
         context=row.context,
         created_at=_iso(row.created_at),
-    )
-
-
-def _row_to_slot(row: ComputeSlot) -> ComputeSlotRecord:
-    return ComputeSlotRecord(
-        id=row.id,
-        pool_name=row.pool_name,
-        status=row.status,
-        capacity=row.capacity,
-        in_use=row.in_use,
-        current_attempt_id=row.current_attempt_id,
     )
 
 
@@ -387,12 +359,6 @@ def get_task(db: Session, task_id: int) -> TaskRecord | None:
     return _row_to_task(row) if row is not None else None
 
 
-def get_task_for_update(db: Session, task_id: int) -> TaskRecord | None:
-    row = db.execute(select(Task).where(Task.id == task_id).with_for_update()
-                     .execution_options(populate_existing=True)).scalar_one_or_none()
-    return _row_to_task(row) if row is not None else None
-
-
 def find_queued_task(db: Session, pool: str) -> int | None:
     types = [kind for kind, owner in POOL_BY_TYPE.items() if owner == pool]
     return db.execute(select(Task.id).where(Task.status == "queued", Task.type.in_(types))
@@ -580,17 +546,16 @@ def list_attempts(db: Session, task_id: int) -> list[TaskAttemptRecord]:
     return [_row_to_attempt(row) for row in rows]
 
 
-def list_active_attempts_with_leases(
-    db: Session,
-) -> list[tuple[TaskAttemptRecord, TaskLeaseRecord]]:
-    """List all running attempts holding an active lease, ordered by attempt id."""
-    rows = db.execute(
-        select(TaskAttempt, TaskLease)
-        .join(TaskLease, TaskLease.attempt_id == TaskAttempt.id)
-        .where(TaskAttempt.status == "running", TaskLease.status == "active")
-        .order_by(TaskAttempt.id)
-    ).all()
-    return [(_row_to_attempt(attempt), _row_to_lease(lease)) for attempt, lease in rows]
+def list_running_attempts(db: Session) -> list[TaskAttemptRecord]:
+    """列出所有仍处于 running 状态的尝试（启动期中断收口用）。"""
+    rows = (
+        db.execute(
+            select(TaskAttempt).where(TaskAttempt.status == "running").order_by(TaskAttempt.id)
+        )
+        .scalars()
+        .all()
+    )
+    return [_row_to_attempt(row) for row in rows]
 
 
 def latest_finished_at_for_tasks(db: Session, task_ids: Collection[int]) -> dict[int, str | None]:
@@ -609,169 +574,6 @@ def latest_finished_at_for_tasks(db: Session, task_ids: Collection[int]) -> dict
         )
     ).all()
     return {task_id: _iso(finished) for task_id, finished in rows}
-
-
-# ---------------------------------------------------------------------------
-# 租约
-# ---------------------------------------------------------------------------
-
-
-def acquire_lease(
-    db: Session,
-    *,
-    attempt_id: int,
-    lease_token: str,
-    acquired_by: str | None = None,
-) -> TaskLeaseRecord:
-    """领取租约；同 attempt 已有 active 租约抛 TaskConflictError。"""
-    existing = db.execute(
-        select(TaskLease).where(TaskLease.attempt_id == attempt_id, TaskLease.status == "active")
-    ).scalar_one_or_none()
-    if existing is not None:
-        raise TaskConflictError("尝试已有 active 租约", params={"attempt_id": attempt_id})
-    now = _now()
-    row = TaskLease(
-        attempt_id=attempt_id,
-        lease_token=UUID(str(lease_token)),
-        acquired_by=acquired_by,
-        acquired_at=now,
-        status="active",
-    )
-    db.add(row)
-    db.flush()
-    return _row_to_lease(row)
-
-
-def release_lease(
-    db: Session, attempt_id: int, lease_token: str, *, status: str = "released"
-) -> TaskLeaseRecord:
-    """释放租约；token 失配或非 active 抛 TaskConflictError。"""
-    row = db.execute(
-        select(TaskLease).where(TaskLease.attempt_id == attempt_id, TaskLease.status == "active")
-    ).scalar_one_or_none()
-    if row is None or str(row.lease_token) != str(lease_token):
-        raise TaskConflictError("租约 token 不符或租约非 active", params={"attempt_id": attempt_id})
-    row.status = status
-    db.flush()
-    return _row_to_lease(row)
-
-
-def get_active_lease_for_attempt(db: Session, attempt_id: int) -> TaskLeaseRecord | None:
-    """取尝试的 active 租约；无返回 None。"""
-    row = db.execute(
-        select(TaskLease).where(TaskLease.attempt_id == attempt_id, TaskLease.status == "active")
-    ).scalar_one_or_none()
-    return _row_to_lease(row) if row is not None else None
-
-
-def get_active_lease_for_task(db: Session, task_id: int) -> TaskLeaseRecord | None:
-    """取任务各尝试中最新的 active 租约；无返回 None。"""
-    row = db.execute(
-        select(TaskLease)
-        .join(TaskAttempt, TaskAttempt.id == TaskLease.attempt_id)
-        .where(TaskAttempt.task_id == task_id, TaskLease.status == "active")
-        .order_by(TaskLease.id.desc())
-        .limit(1)
-    ).scalar_one_or_none()
-    return _row_to_lease(row) if row is not None else None
-
-
-def get_lease_by_token(db: Session, lease_token: str) -> TaskLeaseRecord | None:
-    """按 token 取租约（fencing 校验用）；非法 token 或无匹配返回 None。"""
-    try:
-        token = lease_token if isinstance(lease_token, UUID) else UUID(str(lease_token))
-    except (ValueError, TypeError):
-        return None
-    row = db.execute(select(TaskLease).where(TaskLease.lease_token == token)).scalar_one_or_none()
-    return _row_to_lease(row) if row is not None else None
-
-
-# ---------------------------------------------------------------------------
-# 槽位
-# ---------------------------------------------------------------------------
-
-
-def ensure_slots(db: Session, pools: Mapping[str, int]) -> None:
-    """惰性初始化槽表（每池按并发额度建 capacity 行，幂等）。
-
-    只增建不删除：调小额度由领取侧总量判定（``acquire_slot`` /
-    ``pool_has_free_slot`` 的 ``capacity`` 参数）即时生效，已占用槽不受影响。
-    增建以 (pool_name, slot_no) 唯一键 + upsert 串行并发创建者：先到的事务
-    插入缺失序号，后到的冲突行直接跳过（单语句原子，不抛唯一冲突，
-    不毒化调用方事务）；PostgreSQL 与 SQLite 同语义。
-    """
-    for pool, capacity in pools.items():
-        existing = (
-            db.execute(select(func.count(ComputeSlot.id)).where(ComputeSlot.pool_name == pool)).scalar() or 0
-        )
-        missing = [
-            {"pool_name": pool, "status": "free", "capacity": 1, "in_use": 0, "slot_no": no}
-            for no in range(existing, capacity)
-        ]
-        if not missing:
-            continue
-        dialect = db.get_bind().dialect.name
-        arbiter = ["pool_name", "slot_no"]
-        if dialect == "postgresql":
-            stmt = postgresql_insert(ComputeSlot).values(missing).on_conflict_do_nothing(
-                index_elements=arbiter
-            )
-        elif dialect == "sqlite":
-            stmt = sqlite_insert(ComputeSlot).values(missing).on_conflict_do_nothing(
-                index_elements=arbiter
-            )
-        else:
-            raise ValueError(f"不支持的数据库方言: {dialect}")
-        db.execute(stmt)
-    db.flush()
-
-
-def acquire_slot(db: Session, pool_name: str, capacity: int) -> ComputeSlotRecord | None:
-    """取可用槽位并标记占用（行锁，in_use+1，不绑定尝试）；无可用返回 None。
-
-    缩容不取消已有运行：全池当前 in_use 总量 >= ``capacity`` 时不得新领，
-    只有总量低于额度才可在空闲行领取。总量判定与占槽在同一行锁事务内
-    原子完成（全池行锁串行并发领取者）；门禁判断见 ``pool_has_free_slot``。
-    """
-    slots = (
-        db.execute(
-            select(ComputeSlot)
-            .where(ComputeSlot.pool_name == pool_name, ComputeSlot.status.in_(("free", "busy")))
-            .order_by(ComputeSlot.id)
-            .with_for_update()
-        )
-        .scalars()
-        .all()
-    )
-    if sum(slot.in_use for slot in slots) >= capacity:
-        return None
-    for slot in slots:
-        if slot.in_use < slot.capacity:
-            slot.in_use += 1
-            db.flush()
-            return _row_to_slot(slot)
-    return None
-
-
-def bind_slot_attempt(db: Session, slot_id: int, attempt_id: int) -> ComputeSlotRecord:
-    """槽绑定尝试（领取成功后）；缺失抛 TaskNotFoundError。"""
-    row = db.get(ComputeSlot, slot_id)
-    if row is None:
-        raise TaskNotFoundError("槽位不存在", params={"slot_id": slot_id})
-    row.current_attempt_id = attempt_id
-    db.flush()
-    return _row_to_slot(row)
-
-
-def release_slot(db: Session, attempt_id: int) -> None:
-    """释放尝试绑定的槽。"""
-    row = db.execute(
-        select(ComputeSlot).where(ComputeSlot.current_attempt_id == attempt_id)
-    ).scalar_one_or_none()
-    if row is not None:
-        row.in_use = max(row.in_use - 1, 0)
-        row.current_attempt_id = None
-        db.flush()
 
 
 # ---------------------------------------------------------------------------
@@ -1015,77 +817,6 @@ def list_recent_failed_tasks(db: Session, limit: int = 5) -> list[TaskRecord]:
     return [_row_to_task(row) for row in rows]
 
 
-def revoke_leases_for_attempts(db: Session, attempt_ids: Collection[int]) -> int:
-    """吊销尝试清单上全部 active 租约（管理员解锁用；返回吊销行数）。"""
-    ids = list(attempt_ids)
-    if not ids:
-        return 0
-    result = db.execute(
-        update(TaskLease)
-        .where(TaskLease.attempt_id.in_(ids), TaskLease.status == "active")
-        .values(status="revoked")
-    )
-    db.flush()
-    return int(result.rowcount or 0)
-
-
-def pool_has_free_slot(db: Session, pool_name: str, capacity: int) -> bool:
-    """槽门禁：全池 in_use 总量 < 额度且存在空闲行（领取前确认；槽行未初始化视为有空位）。
-
-    与 ``acquire_slot`` 同一判定谓词（无锁预检查，原子保证在领取侧行锁事务内）。
-    """
-    rows = (
-        db.execute(
-            select(ComputeSlot)
-            .where(
-                ComputeSlot.pool_name == pool_name,
-                ComputeSlot.status.in_(("free", "busy")),
-            )
-            .order_by(ComputeSlot.id)
-        )
-        .scalars()
-        .all()
-    )
-    if not rows:
-        return True
-    if sum(row.in_use for row in rows) >= capacity:
-        return False
-    return any(row.in_use < row.capacity for row in rows)
-
-
-def get_valid_lease(
-    db: Session, attempt_id: int, lease_token: UUID | str
-) -> TaskLeaseRecord | None:
-    """取得并锁定当前尝试的写入资格，与撤销在同一租约行上串行。"""
-    row = db.execute(
-        select(TaskLease).where(
-            TaskLease.attempt_id == attempt_id,
-            TaskLease.lease_token == UUID(str(lease_token)),
-            TaskLease.status == "active",
-        ).with_for_update()
-    ).scalar_one_or_none()
-    return _row_to_lease(row) if row is not None else None
-
-
-def fence_release_lease(
-    db: Session, attempt_id: int, lease_token: UUID | str, *, status: str
-) -> int:
-    """带 fencing 的租约收尾（0 行表示租约不匹配；返回影响行数）。"""
-    token = lease_token if isinstance(lease_token, UUID) else UUID(str(lease_token))
-    return int(
-        db.execute(
-            update(TaskLease)
-            .where(
-                TaskLease.attempt_id == attempt_id,
-                TaskLease.lease_token == token,
-                TaskLease.status == "active",
-            )
-            .values(status=status)
-        ).rowcount
-        or 0
-    )
-
-
 # ---------------------------------------------------------------------------
 # ORM 表定义: Wave2A 由 iesplan.models.calc(任务侧) 迁入, 表真相归本域所有。
 # ---------------------------------------------------------------------------
@@ -1221,36 +952,6 @@ class TaskAttempt(Base):
     )
 
 
-class TaskLease(Base):
-    """任务租约(fencing token, 01 §7.4)。"""
-
-    __tablename__ = "task_leases"
-
-    id: Mapped[int] = bigint_pk()
-    attempt_id: Mapped[int] = mapped_column(ForeignKey("task_attempts.id"), nullable=False)
-    lease_token: Mapped[UUID] = mapped_column(Uuid, nullable=False)
-    acquired_by: Mapped[str | None] = mapped_column(Text)
-    acquired_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=sa.func.now()
-    )
-    status: Mapped[str] = mapped_column(Text, nullable=False)
-
-    __table_args__ = (
-        CheckConstraint(
-            "status IN ('active','released','revoked')", name="ck_task_leases_status"
-        ),
-        UniqueConstraint("lease_token", name="uq_task_leases_token"),
-        Index(
-            "uq_task_leases_one_active",
-            "attempt_id",
-            unique=True,
-            postgresql_where=sa.text("status = 'active'"),
-            sqlite_where=sa.text("status = 'active'"),
-        ),
-        Index("idx_task_leases_token", "lease_token"),
-    )
-
-
 class TaskProgress(Base):
     """任务进度(PG 持久进度, 每尝试至多一行, 01 §7.5)。"""
 
@@ -1297,45 +998,6 @@ class TaskDiagnostic(Base):
         ),
         Index("idx_task_diagnostics_task", "task_id", "created_at"),
         Index("idx_task_diagnostics_level", "level", "created_at"),
-    )
-
-
-class ComputeSlot(Base):
-    """计算并发槽(01 §7.7)。
-
-    ``slot_no`` 为池内序号(0 起逐池 dense)：``ensure_slots`` 增建的并发
-    串行锚点，(pool_name, slot_no) 唯一。
-    """
-
-    __tablename__ = "compute_slots"
-
-    id: Mapped[int] = bigint_pk()
-    pool_name: Mapped[str] = mapped_column(Text, nullable=False)
-    slot_no: Mapped[int] = mapped_column(Integer, nullable=False)
-    status: Mapped[str] = mapped_column(Text, nullable=False)
-    capacity: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa.text("1"))
-    in_use: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa.text("0"))
-    current_attempt_id: Mapped[int | None] = mapped_column(ForeignKey("task_attempts.id"))
-    last_heartbeat_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=sa.func.now()
-    )
-
-    __table_args__ = (
-        CheckConstraint(
-            "status IN ('free','busy','draining','offline')", name="ck_compute_slots_status"
-        ),
-        CheckConstraint("capacity >= 1", name="ck_compute_slots_capacity"),
-        CheckConstraint("in_use >= 0", name="ck_compute_slots_in_use"),
-        CheckConstraint("in_use <= capacity", name="ck_compute_slots_capacity_bound"),
-        UniqueConstraint("pool_name", "slot_no", name="uq_compute_slots_pool_no"),
-        Index(
-            "uq_compute_slots_attempt",
-            "current_attempt_id",
-            unique=True,
-            postgresql_where=sa.text("current_attempt_id IS NOT NULL"),
-            sqlite_where=sa.text("current_attempt_id IS NOT NULL"),
-        ),
-        Index("idx_compute_slots_pool", "pool_name", "status"),
     )
 
 

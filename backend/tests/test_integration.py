@@ -695,11 +695,11 @@ def test_task_submit_snapshot_preguard(client: TestClient, db: Session) -> None:
     assert task["status"] == "queued"
     assert task["calc_snapshot_id"] is not None  # 快照已固化
 
-    # 领取: 租约/尝试状态先行可见(领取事务已提交), 任务 running
+    # 领取: 尝试状态先行可见(领取事务已提交), 任务 running
     claim = _acquire_task(db, task_id)
     task = _get_task(client, eng_id, ctx["project_id"], task_id)
     assert task["status"] == "running", task
-    assert worker_app.verify_lease(db, claim.attempt_id, claim.lease_token) is not None
+    assert claim.attempt_id > 0
 
 
 # ---------------------------------------------------------------------------
