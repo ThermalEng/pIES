@@ -17,7 +17,7 @@ import os
 import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from iesplan.computation.protocols import StopProbe, check_provider_ref, read_stop_reason
@@ -368,8 +368,19 @@ class ContainerStageRunner:
         # Persist checkpoints / artifacts BEFORE cleanup.
         persisted_value = persist(result)
 
-        # Cleanup container & temporary workspace ONLY after persistence succeeds.
-        cleanup_result = self.client.cleanup_stage(stage_execution_id, force=False)
+        # Cleanup container & temporary workspace ONLY after persistence succeeds;
+        # cleanup errors warn cleanly and never alter or fail the persisted business result.
+        cleaned_up = False
+        cleanup_result = None
+        try:
+            cleanup_result = self.client.cleanup_stage(stage_execution_id, force=False)
+            cleaned_up = True
+        except Exception as exc:
+            logger.warning(
+                "阶段容器清理失败（不影响已持久化业务结果）: stage_execution_id=%s error=%s",
+                stage_execution_id,
+                exc,
+            )
         return StageRunResult(
             stage_execution_id=result.stage_execution_id,
             attempt_id=result.attempt_id,
@@ -386,7 +397,7 @@ class ContainerStageRunner:
             outputs=result.outputs,
             missing_required_outputs=result.missing_required_outputs,
             output_files=result.output_files,
-            cleaned_up=True,
+            cleaned_up=cleaned_up,
             cleanup_result=cleanup_result,
             persisted_result=persisted_value,
         )
@@ -486,7 +497,30 @@ class ContainerStageRunner:
         return inspection
 
     @staticmethod
+    def _safe_output_file(out_dir: Path, rel_path: str) -> Path | None:
+        """Resolve an untrusted container output path strictly inside ``out_dir`` without symlinks."""
+        if not isinstance(rel_path, str) or not rel_path or "\\" in rel_path or rel_path.startswith("/"):
+            return None
+        posix = PurePosixPath(rel_path)
+        if posix.is_absolute() or any(part in ("", ".", "..") for part in posix.parts):
+            return None
+        cur = out_dir
+        for part in posix.parts:
+            cur = cur / part
+            if cur.is_symlink():
+                return None
+        try:
+            resolved_root = out_dir.resolve()
+            resolved_target = cur.resolve()
+            if not resolved_target.is_relative_to(resolved_root):
+                return None
+        except OSError:
+            return None
+        return cur if cur.is_file() else None
+
+    @classmethod
     def _collect_declared_outputs(
+        cls,
         out_dir: Path,
         *,
         required_outputs: tuple[str, ...],
@@ -502,8 +536,8 @@ class ContainerStageRunner:
         collected: dict[str, Content] = {}
         missing_required: list[str] = []
         for rel_path in candidates:
-            target = out_dir / rel_path
-            if target.is_file():
+            target = cls._safe_output_file(out_dir, rel_path)
+            if target is not None:
                 collected[rel_path] = _StageFileContent(target, target.stat().st_size)
             elif rel_path in required_outputs:
                 missing_required.append(rel_path)

@@ -839,3 +839,33 @@ def test_delete_plugin_image_whitelist_labels_and_conflicts(tmp_path: Path) -> N
         json={"plugin_id": "acme.algo", "version": "1.0.0"},
     )
     assert r_prefix.status_code == 400
+
+
+def test_inspect_stage_and_iterations_ignore_escaping_symlinks(tmp_path: Path) -> None:
+    client, fake_docker, settings = _make_client(tmp_path, ncpu=4)
+    out_dir = settings.stage_root / "exec-sym" / "out"
+    (settings.stage_root / "exec-sym" / "in").mkdir(parents=True)
+    out_dir.mkdir(parents=True)
+    secret = tmp_path / "host_secret.txt"
+    secret.write_text('{"iteration": 999}\n', encoding="utf-8")
+    (out_dir / "real.json").write_text("{}", encoding="utf-8")
+    (out_dir / "leak.json").symlink_to(secret)
+    (out_dir / "iterations.jsonl").symlink_to(secret)
+
+    r_start = client.post(
+        "/v1/stages/start",
+        json={
+            "attempt_id": "att-sym",
+            "stage_id": "eval",
+            "stage_execution_id": "exec-sym",
+            "image": "pies-builtin-stages:1.2.0",
+            "cpu_cores": 1.0,
+            "memory_mb": 256,
+        },
+    )
+    assert r_start.status_code == 200
+    insp = client.get("/v1/stages/exec-sym")
+    assert insp.status_code == 200
+    body = insp.json()
+    assert body["output_files"] == ["real.json"]
+    assert body["iterations"]["present"] is False

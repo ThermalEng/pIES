@@ -38,7 +38,16 @@ def collect_stage_resources(attrs: dict[str, Any]) -> StageResources:
 def read_iterations_summary(out_dir: Path, tail_limit: int = 20) -> IterationsSummary:
     """Read line count and tail entries from ``/work/out/iterations.jsonl`` if present."""
     iterations_path = out_dir / "iterations.jsonl"
-    if not iterations_path.is_file():
+    try:
+        resolved_root = out_dir.resolve()
+        if (
+            out_dir.is_symlink()
+            or iterations_path.is_symlink()
+            or not iterations_path.resolve().is_relative_to(resolved_root)
+            or not iterations_path.is_file()
+        ):
+            return IterationsSummary(present=False, count=0, tail=[])
+    except OSError:
         return IterationsSummary(present=False, count=0, tail=[])
 
     count = 0

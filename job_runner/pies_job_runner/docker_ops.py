@@ -368,13 +368,18 @@ class DockerJobRunnerService:
             else:
                 termination_reason = "failed"
 
-        if out_dir is not None and out_dir.is_dir():
+        if out_dir is not None and out_dir.is_dir() and not out_dir.is_symlink():
             iterations = read_iterations_summary(out_dir, tail_limit=iterations_tail)
-            output_files = sorted(
-                p.relative_to(out_dir).as_posix()
-                for p in out_dir.rglob("*")
-                if p.is_file()
-            )
+            resolved_out = out_dir.resolve()
+            discovered: list[str] = []
+            for root_str, dirnames, filenames in os.walk(out_dir, followlinks=False):
+                root_path = Path(root_str)
+                dirnames[:] = [d for d in dirnames if not (root_path / d).is_symlink()]
+                for fname in filenames:
+                    fp = root_path / fname
+                    if not fp.is_symlink() and fp.is_file() and fp.resolve().is_relative_to(resolved_out):
+                        discovered.append(fp.relative_to(out_dir).as_posix())
+            output_files = sorted(discovered)
         else:
             iterations = read_iterations_summary(Path("/nonexistent-out-dir"), tail_limit=0)
             output_files = []
