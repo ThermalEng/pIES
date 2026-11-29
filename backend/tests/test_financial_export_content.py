@@ -29,7 +29,13 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures_t3_export"
 def _load_fixtures():
     sealed = json.loads((FIXTURES / "t3-sealed.json").read_text(encoding="utf-8"))
     wb = load_workbook(FIXTURES / "t3-report.xlsx", read_only=True, data_only=True)
-    return sealed, extract_pairs(wb["财务摘要"])
+    # 历史检入 t3-report.xlsx 产自 C7 删除 _excel_safe 之前，负值文本单元格带前导单引号；
+    # 仅在此处归一化该历史样例，不改写二进制样例文件，也不放宽 xlsx_content_check 校验。
+    pairs = [
+        (label, value[1:] if isinstance(value, str) and value.startswith("'-") else value)
+        for label, value in extract_pairs(wb["财务摘要"])
+    ]
+    return sealed, pairs
 
 
 def test_downloaded_xlsx_matches_sealed_facts_exactly():

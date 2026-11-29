@@ -1338,3 +1338,28 @@ def test_build_receipt_from_stage_does_not_fabricate_missing_execution_facts() -
     assert sig_receipt.termination_reason == "signaled"
     assert sig_receipt.signal_number == 11
     assert sig_receipt.exit_code is None
+
+
+def test_resolve_cpu_cores_caps_at_host_cpu_count(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Host CPU ceiling must cap stage requests even when policy permits more cores."""
+    stage_root = tmp_path / "stages"
+    stage_root.mkdir()
+    runner = ContainerStageRunner(
+        JobRunnerClient(base_url="http://job-runner.test"),
+        stage_root=stage_root,
+        policy=ContainerStagePolicy(
+            builtin_image="pies-builtin-stages:1.2.0",
+            cpu_cores=8.0,
+            memory_mb=512,
+            stop_grace_seconds=3,
+            max_timeout_seconds=60.0,
+        ),
+        poll_interval=0.01,
+    )
+    monkeypatch.setattr("iesplan.computation.runtime.stage_runner.os.cpu_count", lambda: 4)
+
+    assert runner._resolve_cpu_cores(None) == 4.0
+    assert runner._resolve_cpu_cores(6.0) == 4.0
+    assert runner._resolve_cpu_cores(2.0) == 2.0
+    with pytest.raises(ValueError, match="exceeds policy limit"):
+        runner._resolve_cpu_cores(10.0)

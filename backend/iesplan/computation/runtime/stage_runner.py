@@ -392,13 +392,14 @@ class ContainerStageRunner:
         )
 
     def _resolve_cpu_cores(self, requested: float | None) -> float:
+        host_cpus = float(os.cpu_count() or 1)
         if requested is None:
-            return self.policy.cpu_cores
+            return min(self.policy.cpu_cores, host_cpus)
         if requested <= 0 or requested > self.policy.cpu_cores:
             raise ValueError(
                 f"cpu_cores={requested!r} exceeds policy limit {self.policy.cpu_cores!r}"
             )
-        return float(requested)
+        return min(float(requested), host_cpus)
 
     def _resolve_memory_mb(self, requested: int | None) -> int:
         if requested is None:
