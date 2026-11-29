@@ -226,11 +226,6 @@ export function serializeParams(params: Record<string, unknown> | undefined): st
   return JSON.stringify(sorted)
 }
 
-/** 新逻辑提交的一次性随机段(幂等键允许字符集内; 时间 + 随机, 碰撞可忽略)。 */
-export function newSubmitNonce(): string {
-  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
-}
-
 /** 表单任务附加参数装配(不确定性/批量分析; 其余类型无附加参数)。 */
 export function buildParams(f: CreateForm): Record<string, unknown> | undefined {
   if (f.type === 'uncertainty') {
@@ -348,17 +343,14 @@ export function buildInput(
   f: CreateForm,
   projectId: number,
   savedRevision: number | null,
-  submitNonce: string,
 ): TaskCreateInput {
   const params = buildParams(f)
-  const idemKey = `submit-${f.type}-${submitNonce}`
   const evaluation = parseEvaluation(f)
   return {
     project_id: projectId,
     type: f.type,
     ...(savedRevision !== null ? { config_revision: savedRevision } : {}),
     ...(evaluation ? { evaluation } : {}),
-    idempotency_key: idemKey,
     ...(params ? { params } : {}),
   }
 }

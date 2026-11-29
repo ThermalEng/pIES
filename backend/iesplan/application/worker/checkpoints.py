@@ -721,7 +721,7 @@ def save_evaluator_retry_request(
     source_task_id: int,
     evaluator: str,
     base_evidence_id: int,
-    idempotency_key: str,
+    idempotency_key: str | None = None,
 ) -> int:
     """Persist durable single-evaluator retry directive linked to retry task and source task (flush-only)."""
     document = {

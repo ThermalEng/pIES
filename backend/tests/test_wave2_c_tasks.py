@@ -781,3 +781,23 @@ def test_retry_terminal_task_consistent(client: TestClient, db: Session, engine:
         tasks_uc.retry_task(db, owner, t3.id)
     assert e2.value.code == "TASK-STATE-001"
     db.rollback()
+
+
+def test_submit_task_without_idempotency_key_creates_distinct_tasks(
+    client: TestClient, db: Session
+) -> None:
+    """P2-01: 提交任务不传 idempotency_key 时直接创建独立新任务（idempotency_key=None）。"""
+    owner = _user(db, "w2c_owner_nokey")
+    pid = _project(client, owner, "w2c-proj-nokey")
+    headers = _h(client, owner)
+
+    r1 = client.post(f"/api/projects/{pid}/tasks", json={"task_type": "report"}, headers=headers)
+    assert r1.status_code == 201, r1.text
+    r2 = client.post(f"/api/projects/{pid}/tasks", json={"task_type": "report"}, headers=headers)
+    assert r2.status_code == 201, r2.text
+
+    b1, b2 = r1.json(), r2.json()
+    assert b1["replayed"] is False and b2["replayed"] is False
+    assert b1["task"]["id"] != b2["task"]["id"]
+    assert b1["task"]["idempotency_key"] is None
+    assert b2["task"]["idempotency_key"] is None

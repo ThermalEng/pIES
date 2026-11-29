@@ -23,7 +23,6 @@ export {
   formFromWorking,
   evaluationFieldErrors,
   hasSavedConfig,
-  newSubmitNonce,
   parseEvaluation,
   serializeParams,
   SUBMITTABLE_TYPES,

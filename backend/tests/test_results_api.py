@@ -922,18 +922,20 @@ def test_hourly_pagination(client: TestClient, db: Session) -> None:
 
 
 def test_run_check_task(client: TestClient, db: Session) -> None:
-    """检查任务: 幂等键必填; 新键新任务; 同键复用; 无证据包 → 404。"""
+    """检查任务: 幂等键可选; 缺键直接建任务; 同键复用; 无证据包 → 404。"""
     owner = make_user(db, "owner_check")
     pid, task_id, _claim_ok, pkg, _objs = _prepare_task_with_evidence(client, db, owner)
     url = f"/api/projects/{pid}/tasks/{task_id}/result/check"
 
-    # 缺键拒绝(422): 空体与仅带证据包均拒绝
-    resp = client.post(url, json={}, headers=_h(client, owner))
-    assert resp.status_code == 422
-    resp = client.post(
-        url, json={"evidence_package_id": pkg.id}, headers=_h(client, owner)
-    )
-    assert resp.status_code == 422
+    # 非法幂等键仍拒绝(422)
+    bad = client.post(url, json={"idempotency_key": "bad key!"}, headers=_h(client, owner))
+    assert bad.status_code == 422
+
+    # 缺键直接创建检查任务(201, idempotency_key=None)
+    no_key_resp = client.post(url, json={}, headers=_h(client, owner))
+    assert no_key_resp.status_code == 201, no_key_resp.text
+    assert no_key_resp.json()["task"]["idempotency_key"] is None
+    assert no_key_resp.json()["replayed"] is False
 
     # 新键 → 201 新检查任务
     resp = client.post(url, json={"idempotency_key": "chk-1"}, headers=_h(client, owner))

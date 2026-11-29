@@ -56,12 +56,12 @@ class SelectRequest(BaseModel):
 
 
 class CheckRequest(BaseModel):
-    """检查任务请求体(evidence_package_id 缺省取任务最新证据包; 幂等键必填)。"""
+    """检查任务请求体(evidence_package_id 缺省取任务最新证据包; 幂等键可选)。"""
 
     evidence_package_id: int | None = Field(default=None, description="要检查的证据包 id")
-    idempotency_key: str = Field(
-        min_length=1, max_length=128, pattern=IDEMPOTENCY_KEY_RE,
-        description="幂等键(必填, 项目作用域; 同键重试返回同一检查任务)",
+    idempotency_key: str | None = Field(
+        default=None, min_length=1, max_length=128, pattern=IDEMPOTENCY_KEY_RE,
+        description="幂等键(可选, 项目作用域; 同键重试返回同一检查任务)",
     )
 
 
@@ -69,9 +69,9 @@ class RetryEvaluatorRequest(BaseModel):
     """单项评价器重试请求体。"""
 
     evaluator: str = Field(min_length=1, description="要重试的评价器精确引用")
-    idempotency_key: str = Field(
-        min_length=1, max_length=128, pattern=IDEMPOTENCY_KEY_RE,
-        description="幂等键(必填, 同键重试返回同一任务摘要)",
+    idempotency_key: str | None = Field(
+        default=None, min_length=1, max_length=128, pattern=IDEMPOTENCY_KEY_RE,
+        description="幂等键(可选, 同键重试返回同一任务摘要)",
     )
 
 

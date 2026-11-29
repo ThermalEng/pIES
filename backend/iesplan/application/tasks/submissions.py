@@ -1937,7 +1937,7 @@ def _submit_task(
     task_type: str,
     config: dict[str, Any] | None = None,
     *,
-    idempotency_key: str,
+    idempotency_key: str | None = None,
     parent_task_id: int | None = None,
     generator_registry: Any | None = None,
     predictor_registry: Any | None = None,
@@ -1946,9 +1946,9 @@ def _submit_task(
     algorithm_registry: Any | None = None,
     evaluation: Mapping[str, Any] | None = None,
 ) -> tuple[TaskRecord, dict[str, bool]]:
-    """创建任务(幂等检查 → 门禁 → 快照 → INSERT → 入队)。
+    """创建任务(可选幂等检查 → 门禁 → 快照 → INSERT → 入队)。
 
-    幂等键必填(项目作用域, 宪法 §5.5); 缺失或格式非法直接拒绝。
+    幂等键可选(项目作用域, 宪法 §5.5); 传入时须匹配格式, 缺失时直接创建新任务。
     计算类任务的评价确认走顶层任务输入 ``evaluation``(类型化解析唯一
     来源, 不从宽泛任务参数字典读取): 缺失/形态非法 → 400 TASK-REQ-015。
     返回 (任务记录, 标记): 标记仅含 replay。内部步骤只 flush,
@@ -1972,9 +1972,11 @@ def _submit_task(
                 "analysis 任务缺少扫描规格(sweeps)",
                 params={"task_type": task_type, "expected": "task_config.sweeps 非空数组"},
             )
-    if not idempotency_key or not re.fullmatch(_IDEMPOTENCY_KEY_RE, idempotency_key):
+    if idempotency_key is not None and (
+        not idempotency_key or not re.fullmatch(_IDEMPOTENCY_KEY_RE, idempotency_key)
+    ):
         raise InvalidRequestError(
-            "任务提交必须提供幂等键(项目作用域, 须匹配 ^[A-Za-z0-9._:-]{1,128}$)",
+            "任务幂等键格式非法(项目作用域, 须匹配 ^[A-Za-z0-9._:-]{1,128}$)",
             code="TASK-REQ-003",
             params={"idempotency_key": idempotency_key},
         )
@@ -1988,9 +1990,10 @@ def _submit_task(
             )
 
     # 1) 幂等命中(限定项目范围; 同键返回同一任务, 不再解析 revision)
-    existing = tasks_domain.get_task_by_idempotency(db, project_id, idempotency_key)
-    if existing is not None:
-        return existing, {"replay": True}
+    if idempotency_key is not None:
+        existing = tasks_domain.get_task_by_idempotency(db, project_id, idempotency_key)
+        if existing is not None:
+            return existing, {"replay": True}
 
     snapshot: CalcSnapshotRecord | None = None
     if task_type in COMPUTE_TYPES:
@@ -2083,7 +2086,7 @@ def submit_task(
     task_type: str,
     config: dict[str, Any] | None = None,
     *,
-    idempotency_key: str,
+    idempotency_key: str | None = None,
     parent_task_id: int | None = None,
     generator_registry: Any | None = None,
     predictor_registry: Any | None = None,
@@ -2092,7 +2095,7 @@ def submit_task(
     algorithm_registry: Any | None = None,
     evaluation: Mapping[str, Any] | None = None,
 ) -> tuple[TaskRecord, dict[str, bool]]:
-    """提交任务用例(幂等键必填, 计算类任务另需顶层评价确认输入); 本层拥有事务提交/回滚。"""
+    """提交任务用例(幂等键可选, 计算类任务另需顶层评价确认输入); 本层拥有事务提交/回滚。"""
     try:
         result = _submit_task(
             db, user, project_id, task_type,

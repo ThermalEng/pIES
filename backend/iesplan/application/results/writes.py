@@ -804,12 +804,12 @@ def run_check_task(
     task_id: int,
     evidence_package_id: int | None = None,
     *,
-    idempotency_key: str,
+    idempotency_key: str | None = None,
 ) -> tuple[TaskRecord, dict[str, bool]]:
     """对已有证据包创建检查任务(report 类型, io 池)。
 
     evidence_package_id 缺省取该任务最新证据包; 检查任务配置携带证据包引用,
-    io Worker 消费后执行四维复查(本阶段仅创建任务)。幂等键必填(调用方提供),
+    io Worker 消费后执行四维复查(本阶段仅创建任务)。幂等键可选,
     同键重试返回同一逻辑任务。提交由任务提交用例拥有。
     """
     ensure_task_belongs(db, project_id, task_id)

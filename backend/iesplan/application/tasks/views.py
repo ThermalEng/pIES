@@ -354,7 +354,7 @@ def submit_task_case(
     task_type: str,
     config: dict[str, Any] | None = None,
     *,
-    idempotency_key: str,
+    idempotency_key: str | None = None,
     parent_task_id: int | None = None,
     generator_registry: Any | None = None,
     predictor_registry: Any | None = None,

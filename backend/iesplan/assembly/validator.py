@@ -636,6 +636,26 @@ def _bind_fail(
     )
 
 
+def _convert_bound_to_iface_unit(
+    val: float, from_unit: str, to_unit: str, resolution: object
+) -> float:
+    from iesplan.assembly.context import unit_category
+    from iesplan.core.units import UnitError, convert
+
+    if from_unit.strip() == to_unit.strip():
+        return val
+    try:
+        return convert(val, from_unit, to_unit)
+    except UnitError:
+        step_h = {"15min": 0.25, "30min": 0.5, "1h": 1.0}.get(str(resolution))
+        cats = (unit_category(from_unit), unit_category(to_unit))
+        if step_h is not None and cats == ("energy", "power"):
+            return convert(convert(val, from_unit, "kWh") / step_h, "kW", to_unit)
+        if step_h is not None and cats == ("power", "energy"):
+            return convert(convert(val, from_unit, "kW") * step_h, "kWh", to_unit)
+        return val
+
+
 def _check_csv_binding(
     dev_id: str,
     type_id: str,
@@ -708,18 +728,31 @@ def _check_csv_binding(
                 minimum, maximum = iface.valid_range or (None, None)
                 bmin = bounds.get("min")
                 bmax = bounds.get("max")
-                if minimum is not None and bmin is not None and float(bmin) < minimum:
-                    _bind_fail(
-                        diags, dev_id, iface_id, "csv_out_of_range",
-                        {"value": float(bmin), "min": minimum, "max": maximum},
+                if bmin is not None or bmax is not None:
+                    cmin = (
+                        _convert_bound_to_iface_unit(float(bmin), unit, iface.unit, resolution)
+                        if bmin is not None
+                        else None
                     )
-                    return False
-                if maximum is not None and bmax is not None and float(bmax) > maximum:
-                    _bind_fail(
-                        diags, dev_id, iface_id, "csv_out_of_range",
-                        {"value": float(bmax), "min": minimum, "max": maximum},
+                    cmax = (
+                        _convert_bound_to_iface_unit(float(bmax), unit, iface.unit, resolution)
+                        if bmax is not None
+                        else None
                     )
-                    return False
+                    if cmin is not None and cmax is not None and cmin > cmax:
+                        cmin, cmax = cmax, cmin
+                    if minimum is not None and cmin is not None and cmin < minimum:
+                        _bind_fail(
+                            diags, dev_id, iface_id, "csv_out_of_range",
+                            {"value": cmin, "min": minimum, "max": maximum},
+                        )
+                        return False
+                    if maximum is not None and cmax is not None and cmax > maximum:
+                        _bind_fail(
+                            diags, dev_id, iface_id, "csv_out_of_range",
+                            {"value": cmax, "min": minimum, "max": maximum},
+                        )
+                        return False
         n_rows = int(db_meta.get("row_count", 0))
         if mode == "data_repeat":
             day, week, year = repeat_cycle_lengths(str(resolution), start_year=int(start_year))

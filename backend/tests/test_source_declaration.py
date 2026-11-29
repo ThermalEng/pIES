@@ -393,3 +393,60 @@ class TestGateAndMaterialize:
             d.params.get("reason") == "csv_out_of_range" and d.params.get("value") == -1.0
             for d in result.diagnostics
         )
+
+    def test_db_meta_converts_column_bounds_across_compatible_units(self, devices) -> None:
+        """P2-05: column_bounds 与接口声明单位不一致但量纲相容时，应换算后再校验 valid_range。"""
+        from iesplan.assembly.validator import _check_csv_binding
+        from iesplan.devices.contracts2 import InterfaceSpec
+
+        iface = InterfaceSpec(
+            id="electricity_demand",
+            type="in",
+            carrier="electricity",
+            unit="kW",
+            valid_range=(0.0, 1000.0),
+        )
+
+        def _payload(min_mw: float, max_mw: float) -> dict[str, object]:
+            return {
+                "meta": {
+                    "device_id": "ies.device.electric_load",
+                    "source_mode": "data_repeat",
+                    "resolution": "1h",
+                    "row_count": 24,
+                    "column_order": ["electricity_demand"],
+                    "column_bounds": {"electricity_demand": {"min": min_mw, "max": max_mw}},
+                    "units": {"electricity_demand": "MW"},
+                }
+            }
+
+        ok_diags: list[object] = []
+        assert _check_csv_binding(
+            "load1",
+            "ies.device.electric_load",
+            "electricity_demand",
+            iface,
+            {"mode": "data_repeat"},
+            _payload(0.1, 0.5),
+            "1h",
+            2026,
+            ok_diags,
+        )
+        assert ok_diags == []
+
+        bad_diags: list[object] = []
+        assert not _check_csv_binding(
+            "load1",
+            "ies.device.electric_load",
+            "electricity_demand",
+            iface,
+            {"mode": "data_repeat"},
+            _payload(0.1, 2.0),
+            "1h",
+            2026,
+            bad_diags,
+        )
+        assert any(
+            d.params.get("reason") == "csv_out_of_range" and d.params.get("value") == 2000.0
+            for d in bad_diags
+        )

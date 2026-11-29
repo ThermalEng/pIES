@@ -32,7 +32,6 @@ import {
   getTaskInputs,
   hasSavedConfig,
   listTasks,
-  newSubmitNonce,
   parseEvaluation,
   retryTask,
   saveWorkingInputs,
@@ -258,8 +257,6 @@ export default function TasksPage() {
 
   // 提交表单
   const [createOpen, setCreateOpen] = useState(false)
-  /** 本次对话框对应的逻辑提交标识: 打开对话框即换新键。 */
-  const [submitNonce, setSubmitNonce] = useState(() => newSubmitNonce())
   const [formError, setFormError] = useState<string | null>(null)
   const [evaluationAttempted, setEvaluationAttempted] = useState(false)
   const [evaluationServerError, setEvaluationServerError] = useState<{ field: string; message: string } | null>(null)
@@ -517,7 +514,7 @@ export default function TasksPage() {
           return
         }
       }
-      const input = buildInput(submittedForm, projectId, savedRevisionValue, submitNonce)
+      const input = buildInput(submittedForm, projectId, savedRevisionValue)
       // 校验门禁:存在阻断问题禁止提交
       setChecking(true)
       setBlockers(null)
@@ -554,13 +551,12 @@ export default function TasksPage() {
         setSubmitting(false)
       }
     },
-    [loadList, persistWorking, projectId, savedRevisionValue, setSelectedId, submitNonce, t],
+    [loadList, persistWorking, projectId, savedRevisionValue, setSelectedId, t],
   )
 
-  // 提交对话框打开 = 一次新的逻辑提交: 换新随机段并预检校验门禁
+  // 打开提交对话框时预检校验门禁
   useEffect(() => {
     if (!createOpen) return
-    setSubmitNonce(newSubmitNonce())
     setEvaluationAttempted(false)
     setEvaluationServerError(null)
     let cancelled = false

@@ -75,22 +75,14 @@ Before going live in production, verify:
 4. Enable HTTPS at a trusted reverse proxy and restrict external access to Postgres, Redis, object storage, `job_runner`, and internal admin ports;
 5. Establish data directory, volume sizing, backup cadence, and restore drill ownership.
 
-## `1.1.5 / 1.1.6 → 1.2.0` Upgrade & Migration Playbook
+## Pre-Release Database & Deployment Evolution Policy
 
-Follow these steps in order when upgrading from `1.1.5` or `1.1.6` to `1.2.0`—never mutate frozen historical records in place:
+Prior to formal product release, architectural simplifications (such as removing standalone `task_leases` tables and startup database triggers) do not maintain dual schemas or legacy upgrade compatibility layers:
 
-1. **Drain / pause work & perform full backup**:
-   - Before upgrading, wait for or cancel active tasks and back up the PostgreSQL database, managed object storage directory, `backend/deploy/pies.toml`, and environment secrets together.
-2. **Run idempotent versioned database migrations**:
-   - With the updated `backend` image, run `python -m iesplan.migrations` (or let the single startup instance execute `apply_migrations()`), applying both migrations idempotently in `schema_migrations`:
-     - `v1_2_0_calc_config` (version ID `20261126_120_calc_config`): converts editable saved project `CalculationConfig` revisions in one pass to the 13-field `1.2.0` contract (removing `convergence`, mapping `evaluator` to parallel `evaluators[]`, and slotting `options` under `options.generator` / `options.algorithm`); historical `CalcSnapshot` and `Evidence` records remain strictly read-only.
-     - `v1_2_0_ecosystem` (version ID `20261127_120_ecosystem`): creates `ecosystem_settings`, `local_artifacts`, and `member_artifact_installs` tables with single-active-version constraints and seeds default Local Mode settings (`market_mode="local"`, `local_upload_requires_approval=True`).
-3. **Build the plugin base image and start the Docker Compose stack**:
-   - First build the plugin base image from the repository root with `docker build -f sdk/Dockerfile.base -t pies-plugin-base:latest sdk`; then run `docker compose up -d --build` to update the core services and execute the one-shot `builtin_stages` service building `pies-builtin-stages:1.2.0`.
-4. **Optional standalone `market/` & `market_gateway/` services**:
-   - Deploy `market/` (static `index.json` + artifact tree hosted as static assets / GitHub Pages) and `market_gateway/` (stateless OTP + GitHub PR gateway configured with `MARKET_HMAC_SECRET`, SMTP, and GitHub App credentials) independently if online browsing or contributor submissions are desired; then configure `market_mode = "online"`, `market_index_url`, `submission_gateway_url`, and optional single-source `pip_index_url` under `/admin/ecosystem`.
-5. **Single-active-version upgrade policy**:
-   - `1.2.0` retains **only 1 current active version** per `(kind, stable_id)` without platform-side cross-version compatibility shims or multi-version pin switchers. Plugin upgrades and uninstallation replace or disable the active entry directly and clean up old plugin images on a best-effort basis; backward input handling is solely the responsibility of the newer model/plugin itself.
+1. **Rebuild development databases cleanly**: When schema models change before release, stop containers, clear obsolete development database volumes/directories, and let a single `backend` control-plane cold start initialize tables, migrations, and built-in identities cleanly.
+2. **Build the plugin base image and start the Docker Compose stack**: First build `docker build -f sdk/Dockerfile.base -t pies-plugin-base:latest sdk` from the repository root; then run `docker compose up -d --build` to start core services and execute the one-shot `builtin_stages` build of `pies-builtin-stages:1.2.0`.
+3. **Optional standalone `market/` & `market_gateway/` services**: Deploy static `market/` assets and stateless `market_gateway/` independently when online browsing or submissions are needed, then set `market_mode = "online"` under `/admin/ecosystem`.
+4. **Single-active-version upgrade policy**: Only **1 current active version** is retained per `(kind, stable_id)` without platform cross-version compatibility shims; upgrades/uninstallations replace or disable the active entry directly and clean up old images on a best-effort basis without guaranteeing completion of queued/in-flight stages whose required image was removed.
 
 ## Health Checks, Backup, and Recovery
 

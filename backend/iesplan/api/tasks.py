@@ -65,9 +65,9 @@ class TaskCreateRequest(BaseModel):
     task_type: Literal["calc", "optimization", "uncertainty", "analysis", "report"]
     config: dict[str, Any] | None = Field(default=None, description="任务级参数")
     evaluation: dict[str, Any] | None = Field(default=None, description="评价确认输入(计算类任务必填)")
-    idempotency_key: str = Field(
-        min_length=1, max_length=128, pattern=IDEMPOTENCY_KEY_RE,
-        description="幂等键(必填, 项目作用域; 命中返回既有任务)",
+    idempotency_key: str | None = Field(
+        default=None, min_length=1, max_length=128, pattern=IDEMPOTENCY_KEY_RE,
+        description="幂等键(可选, 项目作用域; 命中返回既有任务)",
     )
     parent_task_id: int | None = Field(default=None, description="批量父任务 id")
 
@@ -98,7 +98,7 @@ def create_task_endpoint(
     user: CurrentUser,
     request: Request,
 ) -> dict[str, Any]:
-    """提交任务(规格 2.2): 幂等键必填, 命中返回既有任务并附标记。
+    """提交任务(规格 2.2): 幂等键可选, 传入并命中则返回既有任务并附标记。
 
     幂等命中 → 200(附 replayed 标记与提示); 新建 → 201。
     本端点一次转交 ``submit_task_case`` 完整用例; 状态码与中文提示映射归本层。
