@@ -78,6 +78,10 @@ schema_inline: {"type":"object","additionalProperties":false,"items":["\u4e2d\u6
         ("a: .nan\n", "Non-finite"),
         ("a: .inf\n", "Non-finite"),
         ("a: -.inf\n", "Non-finite"),
+        ("a: 1\na: 2\n", "Duplicate"),
+        ("a: &x 1\n", "anchor"),
+        ("a: 1\nb: *x\n", "alias"),
+        ("a: {x: 1}\n<<: {y: 2}\n", "merge"),
     ],
 )
 def test_rejects_unsafe_yaml_constructs(bad_yaml: str, match: str) -> None:

@@ -191,6 +191,12 @@ def load_market_index_schema() -> dict[str, Any]:
     return json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
 
 
+def load_device_model_schema() -> dict[str, Any]:
+    """Load the canonical Draft 2020-12 JSON Schema for ies.device-model@1.0.0."""
+    schema_path = Path(__file__).resolve().parent / "schema" / "device-model-1.0.0.schema.json"
+    return json.loads(schema_path.read_text(encoding="utf-8"))
+
+
 def _validate_compatibility_syntax(compat: Mapping[str, Any]) -> None:
     for target, raw_expr in compat.items():
         clauses = [part.strip() for part in str(raw_expr).split(",")]

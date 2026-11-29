@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from array import array
 from collections.abc import Callable, Mapping
 from typing import Any, NoReturn
 
@@ -54,23 +55,63 @@ def _require_str(value: object, label: str, fail: Callable[[str], NoReturn]) -> 
     return value
 
 
-def _require_opt_finite_num(
-    value: object, label: str, fail: Callable[[str], NoReturn]
-) -> float | None:
+def _require_opt_str(value: object, label: str, fail: Callable[[str], NoReturn]) -> str | None:
     if value is None:
         return None
+    return _require_str(value, label, fail)
+
+
+def _require_finite_num(value: object, label: str, fail: Callable[[str], NoReturn]) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        fail(f"{label} 须为有限数字或 null，得到 {value!r}")
+        fail(f"{label} 须为有限数字，得到 {value!r}")
     num = float(value)
     if not math.isfinite(num):
         fail(f"{label} 禁止 NaN/Inf")
     return num
 
 
+def _require_opt_finite_num(
+    value: object, label: str, fail: Callable[[str], NoReturn]
+) -> float | None:
+    if value is None:
+        return None
+    return _require_finite_num(value, label, fail)
+
+
+def _require_amount_or_num(
+    value: object, label: str, fail: Callable[[str], NoReturn], *, allow_none: bool = False
+) -> str | float | None:
+    if value is None and allow_none:
+        return None
+    if isinstance(value, str) and value:
+        return value
+    if not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(float(value)):
+        return float(value)
+    fail(f"{label} 须为非空字符串或有限数字，得到 {value!r}")
+
+
 def _require_list(value: object, label: str, fail: Callable[[str], NoReturn]) -> list[Any]:
     if not isinstance(value, list):
         fail(f"{label} 须为列表")
     return value
+
+
+def _validate_scale_entry(entry: Any, label: str, fail: Callable[[str], NoReturn]) -> None:
+    if not isinstance(entry, Mapping):
+        fail(f"{label} 须为 JSON 对象")
+    _require_keys(entry, ("planning_variable_id", "value", "unit"), label, fail)
+    _require_str(entry["planning_variable_id"], f"{label}.planning_variable_id", fail)
+    _require_finite_num(entry["value"], f"{label}.value", fail)
+    _require_str(entry["unit"], f"{label}.unit", fail)
+
+
+def _validate_numeric_series(values: Any, label: str, fail: Callable[[str], NoReturn]) -> None:
+    if not isinstance(values, (list, array)):
+        fail(f"{label} 须为数组")
+    if not values:
+        fail(f"{label} 不能为空数组")
+    for idx, item in enumerate(values):
+        _require_finite_num(item, f"{label}[{idx}]", fail)
 
 
 def _require_keys(
@@ -161,13 +202,16 @@ def validate_engineering_solution_doc(
                 fail(f"construction_units[{idx}].mode 非法: {unit['mode']!r}")
             if not isinstance(unit["built"], bool):
                 fail(f"construction_units[{idx}].built 须为布尔值")
-            _require_list(unit["scales"], f"construction_units[{idx}].scales", fail)
+            raw_scales = _require_list(unit["scales"], f"construction_units[{idx}].scales", fail)
+            for s_idx, scale in enumerate(raw_scales):
+                _validate_scale_entry(scale, f"construction_units[{idx}].scales[{s_idx}]", fail)
 
     raw_series = data.get("series")
     if raw_series is not None:
         if not isinstance(raw_series, Mapping):
             fail("solution.series 须为 JSON 对象或 null")
         for sid, entry in raw_series.items():
+            _require_str(sid, "solution.series key", fail)
             if not isinstance(entry, Mapping):
                 fail(f"solution.series[{sid!r}] 须为 JSON 对象")
             _require_keys(
@@ -176,12 +220,17 @@ def validate_engineering_solution_doc(
                 f"solution.series[{sid!r}]",
                 fail,
             )
+            _require_str(entry["instance_id"], f"solution.series[{sid!r}].instance_id", fail)
+            _require_str(entry["variable_id"], f"solution.series[{sid!r}].variable_id", fail)
+            _require_str(entry["unit"], f"solution.series[{sid!r}].unit", fail)
+            _validate_numeric_series(entry["values"], f"solution.series[{sid!r}].values", fail)
 
     raw_sys = data.get("system_series")
     if raw_sys is not None:
         if not isinstance(raw_sys, Mapping):
             fail("solution.system_series 须为 JSON 对象或 null")
         for sid, entry in raw_sys.items():
+            _require_str(sid, "solution.system_series key", fail)
             if not isinstance(entry, Mapping):
                 fail(f"solution.system_series[{sid!r}] 须为 JSON 对象")
             _require_keys(
@@ -190,10 +239,15 @@ def validate_engineering_solution_doc(
                 f"solution.system_series[{sid!r}]",
                 fail,
             )
+            _require_str(entry["block"], f"solution.system_series[{sid!r}].block", fail)
+            _require_str(entry["variable"], f"solution.system_series[{sid!r}].variable", fail)
+            _require_str(entry["unit"], f"solution.system_series[{sid!r}].unit", fail)
+            _validate_numeric_series(entry["values"], f"solution.system_series[{sid!r}].values", fail)
 
     raw_pvars = data.get("planning_variables")
     if raw_pvars is not None:
-        _require_list(raw_pvars, "solution.planning_variables", fail)
+        for idx, entry in enumerate(_require_list(raw_pvars, "solution.planning_variables", fail)):
+            _validate_scale_entry(entry, f"solution.planning_variables[{idx}]", fail)
 
     if has_feasible:
         if raw_units is None or raw_series is None or raw_sys is None:
@@ -237,29 +291,82 @@ def validate_evaluation_report_doc(
         fail("evaluation_report.extensions 须为 JSON 对象")
 
     for idx, metric in enumerate(_require_list(data["metrics"], "evaluation_report.metrics", fail)):
+        m_label = f"evaluation_report.metrics[{idx}]"
         if not isinstance(metric, Mapping):
-            fail(f"evaluation_report.metrics[{idx}] 须为 JSON 对象")
-        _require_keys(metric, ("id", "label", "value", "unit"), f"evaluation_report.metrics[{idx}]", fail)
+            fail(f"{m_label} 须为 JSON 对象")
+        _require_keys(metric, ("id", "label", "value", "unit"), m_label, fail)
+        _require_str(metric["id"], f"{m_label}.id", fail)
+        _require_str(metric["label"], f"{m_label}.label", fail)
+        _require_str(metric["unit"], f"{m_label}.unit", fail)
+        _require_amount_or_num(metric["value"], f"{m_label}.value", fail, allow_none=True)
 
     for idx, chart in enumerate(_require_list(data["charts"], "evaluation_report.charts", fail)):
+        c_label = f"evaluation_report.charts[{idx}]"
         if not isinstance(chart, Mapping):
-            fail(f"evaluation_report.charts[{idx}] 须为 JSON 对象")
+            fail(f"{c_label} 须为 JSON 对象")
         _require_keys(
             chart,
             ("id", "title", "x_label", "y_label", "y_unit", "series"),
-            f"evaluation_report.charts[{idx}]",
+            c_label,
             fail,
         )
+        _require_str(chart["id"], f"{c_label}.id", fail)
+        _require_str(chart["title"], f"{c_label}.title", fail)
+        _require_str(chart["x_label"], f"{c_label}.x_label", fail)
+        _require_str(chart["y_label"], f"{c_label}.y_label", fail)
+        _require_str(chart["y_unit"], f"{c_label}.y_unit", fail)
+        if "x_unit" in chart:
+            _require_opt_str(chart["x_unit"], f"{c_label}.x_unit", fail)
+        if "chart_type" in chart and chart["chart_type"] not in ("line", "bar", "area", "scatter"):
+            fail(f"{c_label}.chart_type 非法: {chart['chart_type']!r}")
+        if "x_values" in chart:
+            x_vals = _require_list(chart["x_values"], f"{c_label}.x_values", fail)
+            for x_idx, xv in enumerate(x_vals):
+                if not isinstance(xv, str):
+                    _require_finite_num(xv, f"{c_label}.x_values[{x_idx}]", fail)
+        series_list = _require_list(chart["series"], f"{c_label}.series", fail)
+        if not series_list:
+            fail(f"{c_label}.series 不能为空")
+        for s_idx, series_item in enumerate(series_list):
+            s_label = f"{c_label}.series[{s_idx}]"
+            if not isinstance(series_item, Mapping):
+                fail(f"{s_label} 须为 JSON 对象")
+            _require_keys(series_item, ("id", "label", "values"), s_label, fail)
+            _require_str(series_item["id"], f"{s_label}.id", fail)
+            _require_str(series_item["label"], f"{s_label}.label", fail)
+            if "unit" in series_item:
+                _require_opt_str(series_item["unit"], f"{s_label}.unit", fail)
+            for v_idx, sv in enumerate(_require_list(series_item["values"], f"{s_label}.values", fail)):
+                _require_opt_finite_num(sv, f"{s_label}.values[{v_idx}]", fail)
 
     for idx, table in enumerate(_require_list(data["tables"], "evaluation_report.tables", fail)):
+        t_label = f"evaluation_report.tables[{idx}]"
         if not isinstance(table, Mapping):
-            fail(f"evaluation_report.tables[{idx}] 须为 JSON 对象")
-        _require_keys(
-            table,
-            ("id", "title", "columns", "rows"),
-            f"evaluation_report.tables[{idx}]",
-            fail,
-        )
+            fail(f"{t_label} 须为 JSON 对象")
+        _require_keys(table, ("id", "title", "columns", "rows"), t_label, fail)
+        _require_str(table["id"], f"{t_label}.id", fail)
+        _require_str(table["title"], f"{t_label}.title", fail)
+        columns = _require_list(table["columns"], f"{t_label}.columns", fail)
+        if not columns:
+            fail(f"{t_label}.columns 不能为空")
+        for col_idx, col in enumerate(columns):
+            col_label = f"{t_label}.columns[{col_idx}]"
+            if not isinstance(col, Mapping):
+                fail(f"{col_label} 须为 JSON 对象")
+            _require_keys(col, ("id", "label"), col_label, fail)
+            _require_str(col["id"], f"{col_label}.id", fail)
+            _require_str(col["label"], f"{col_label}.label", fail)
+            if "unit" in col:
+                _require_opt_str(col["unit"], f"{col_label}.unit", fail)
+        rows = _require_list(table["rows"], f"{t_label}.rows", fail)
+        for r_idx, row in enumerate(rows):
+            r_cells = _require_list(row, f"{t_label}.rows[{r_idx}]", fail)
+            for c_idx, cell in enumerate(r_cells):
+                if cell is None or isinstance(cell, (str, bool, int)):
+                    continue
+                if isinstance(cell, float) and math.isfinite(cell):
+                    continue
+                fail(f"{t_label}.rows[{r_idx}][{c_idx}] 须为有效标量")
 
     return dict(data)
 
@@ -327,7 +434,14 @@ def validate_financial_evaluation_doc(data: Any) -> dict[str, Any]:
     ):
         fail(f"financial_evaluation.discount_rate 须为有限数值，得到 {discount_rate!r}")
     for key in _FIN_EVAL_LIST_FIELDS:
-        _require_list(data.get(key), f"financial_evaluation.{key}", fail)
+        items = _require_list(data.get(key), f"financial_evaluation.{key}", fail)
+        if key == "annual_net_flows":
+            for idx, item in enumerate(items):
+                _require_amount_or_num(item, f"financial_evaluation.annual_net_flows[{idx}]", fail)
+        else:
+            for idx, item in enumerate(items):
+                if not isinstance(item, Mapping):
+                    fail(f"financial_evaluation.{key}[{idx}] 须为 JSON 对象")
 
     comparison = data.get("comparison")
     if (
@@ -341,22 +455,51 @@ def validate_financial_evaluation_doc(data: Any) -> dict[str, Any]:
     if not isinstance(tax_cash, Mapping):
         fail("financial_evaluation.tax_cash 须为 JSON 对象")
     for key in _FIN_EVAL_TAX_LIST_FIELDS:
-        _require_list(tax_cash.get(key), f"financial_evaluation.tax_cash.{key}", fail)
+        subitems = _require_list(tax_cash.get(key), f"financial_evaluation.tax_cash.{key}", fail)
+        for idx, item in enumerate(subitems):
+            if not isinstance(item, Mapping):
+                fail(f"financial_evaluation.tax_cash.{key}[{idx}] 须为 JSON 对象")
 
     evaluation = data.get("evaluation")
     if not isinstance(evaluation, Mapping):
         fail("financial_evaluation.evaluation 须为 JSON 对象")
-    _require_list(evaluation.get("rows"), "financial_evaluation.evaluation.rows", fail)
-    npv = evaluation.get("npv")
-    if (
-        isinstance(npv, bool)
-        or not (
-            (isinstance(npv, str) and bool(npv))
-            or (isinstance(npv, (int, float)) and math.isfinite(float(npv)))
+    ev_rows = _require_list(evaluation.get("rows"), "financial_evaluation.evaluation.rows", fail)
+    for idx, row in enumerate(ev_rows):
+        r_label = f"financial_evaluation.evaluation.rows[{idx}]"
+        if not isinstance(row, Mapping):
+            fail(f"{r_label} 须为 JSON 对象")
+        _require_keys(
+            row, ("year", "net", "discounted", "cumulative", "cumulative_discounted"), r_label, fail
         )
-    ):
-        fail("financial_evaluation.evaluation 须包含有效 npv")
+        yr = row["year"]
+        if isinstance(yr, bool) or not isinstance(yr, int):
+            fail(f"{r_label}.year 须为整数")
+        for col in ("net", "discounted", "cumulative", "cumulative_discounted"):
+            _require_amount_or_num(row[col], f"{r_label}.{col}", fail)
+    _require_amount_or_num(evaluation.get("npv"), "financial_evaluation.evaluation.npv", fail)
+    _require_str(evaluation.get("npv_unit"), "financial_evaluation.evaluation.npv_unit", fail)
+    _require_amount_or_num(
+        evaluation.get("irr"), "financial_evaluation.evaluation.irr", fail, allow_none=True
+    )
     _require_str(evaluation.get("irr_status"), "financial_evaluation.evaluation.irr_status", fail)
+    for prefix in ("static", "dynamic"):
+        _require_str(
+            evaluation.get(f"{prefix}_status"),
+            f"financial_evaluation.evaluation.{prefix}_status",
+            fail,
+        )
+        pb_val = _require_amount_or_num(
+            evaluation.get(f"{prefix}_payback"),
+            f"financial_evaluation.evaluation.{prefix}_payback",
+            fail,
+            allow_none=True,
+        )
+        if pb_val is not None:
+            _require_str(
+                evaluation.get(f"{prefix}_payback_unit"),
+                f"financial_evaluation.evaluation.{prefix}_payback_unit",
+                fail,
+            )
     return dict(data)
 
 

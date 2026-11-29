@@ -18,10 +18,53 @@ _YAML12_FLOAT_RE = re.compile(
 _YAML12_NULL_RE = re.compile(r"^(?:~|null|Null|NULL|)$")
 
 
+def _extract_mark_line(mark: Any) -> int | None:
+    line = getattr(mark, "line", None)
+    return int(line) + 1 if isinstance(line, int) else None
+
+
 class _Yaml12SafeLoader(yaml.SafeLoader):
-    """SafeLoader configured with YAML 1.2 Core scalar resolution."""
+    """SafeLoader configured with YAML 1.2 Core scalars and safe-subset restrictions."""
 
     yaml_implicit_resolvers: dict[str, list[tuple[str, re.Pattern[str]]]] = {}
+
+    def compose_node(self, parent: yaml.Node | None, index: Any) -> yaml.Node:
+        event = self.peek_event()
+        if isinstance(event, yaml.AliasEvent):
+            raise SafeYamlError("YAML aliases are forbidden", line=_extract_mark_line(event.start_mark))
+        if getattr(event, "anchor", None) is not None:
+            raise SafeYamlError("YAML anchors are forbidden", line=_extract_mark_line(event.start_mark))
+        return super().compose_node(parent, index)
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        if not isinstance(node, yaml.MappingNode):
+            raise yaml.constructor.ConstructorError(
+                None, None, f"expected a mapping node, but found {node.id}", node.start_mark
+            )
+        seen_keys: set[Any] = set()
+        for key_node, _ in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge" or (
+                isinstance(key_node, yaml.ScalarNode) and key_node.style is None and key_node.value == "<<"
+            ):
+                raise SafeYamlError(
+                    "YAML merge key '<<' is forbidden",
+                    line=_extract_mark_line(key_node.start_mark),
+                )
+            key = self.construct_object(key_node, deep=deep)
+            try:
+                is_dup = key in seen_keys
+            except TypeError as exc:
+                raise SafeYamlError(
+                    f"Unhashable YAML mapping key: {key!r}",
+                    line=_extract_mark_line(key_node.start_mark),
+                ) from exc
+            if is_dup:
+                raise SafeYamlError(
+                    f"Duplicate YAML key: {key!r}",
+                    line=_extract_mark_line(key_node.start_mark),
+                )
+            seen_keys.add(key)
+        return super().construct_mapping(node, deep=deep)
 
 
 _Yaml12SafeLoader.add_implicit_resolver(
