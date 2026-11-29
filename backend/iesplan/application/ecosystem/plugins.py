@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import os
 import re
 import shutil
 import stat
@@ -14,7 +15,7 @@ import zipfile
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from jsonschema import Draft202012Validator
@@ -594,13 +595,38 @@ def _run_selftest_case_via_job_runner(
                 f"插件断网自检用例 {case_id!r} 退出码非零 ({inspection.exit_code})",
                 params={"case_id": case_id, "exit_code": inspection.exit_code},
             )
+        resolved_out = out_dir.resolve()
         for rel_out, exp_bytes in sorted(expected_map.items()):
-            candidate_path = out_dir / rel_out
-            if not candidate_path.is_file() and not is_dir_mode:
-                json_candidates = sorted(p for p in out_dir.rglob("*.json") if p.is_file())
+            rel_posix = PurePosixPath(rel_out)
+            candidate_path: Path | None = None
+            if (
+                not rel_posix.is_absolute()
+                and "\\" not in rel_out
+                and not any(part in ("", ".", "..") for part in rel_posix.parts)
+            ):
+                cur = out_dir
+                safe = True
+                for part in rel_posix.parts:
+                    cur = cur / part
+                    if cur.is_symlink():
+                        safe = False
+                        break
+                if safe and cur.is_file() and cur.resolve().is_relative_to(resolved_out):
+                    candidate_path = cur
+            if candidate_path is None and not is_dir_mode:
+                json_candidates: list[Path] = []
+                for root_str, dirnames, filenames in os.walk(out_dir, followlinks=False):
+                    root_path = Path(root_str)
+                    dirnames[:] = [d for d in sorted(dirnames) if not (root_path / d).is_symlink()]
+                    for fname in sorted(filenames):
+                        if not fname.endswith(".json"):
+                            continue
+                        fp = root_path / fname
+                        if not fp.is_symlink() and fp.resolve().is_relative_to(resolved_out):
+                            json_candidates.append(fp)
                 if len(json_candidates) == 1:
                     candidate_path = json_candidates[0]
-            if not candidate_path.is_file():
+            if candidate_path is None or not candidate_path.is_file():
                 raise EcosystemValidationError(
                     f"插件断网自检缺少预期输出文件 {rel_out!r} (用例 {case_id!r})",
                     params={"case_id": case_id, "missing_output": rel_out},

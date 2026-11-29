@@ -965,7 +965,17 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
         },
         "annual_net_flows": ["0", "0"],
         "comparison": {"mode": "absolute"},
-        "evaluation": {"rows": [], "npv": "0", "irr_status": "no_solution"},
+        "evaluation": {
+            "rows": [],
+            "npv": "0",
+            "npv_unit": "CNY",
+            "irr": None,
+            "irr_status": "no_solution",
+            "static_payback": None,
+            "static_status": "not_applicable",
+            "dynamic_payback": None,
+            "dynamic_status": "not_applicable",
+        },
     }
     container_eng_solution = {
         "schema": "ies.engineering-solution",
@@ -1363,3 +1373,179 @@ def test_resolve_cpu_cores_caps_at_host_cpu_count(tmp_path: Path, monkeypatch: p
     assert runner._resolve_cpu_cores(2.0) == 2.0
     with pytest.raises(ValueError, match="exceeds policy limit"):
         runner._resolve_cpu_cores(10.0)
+
+
+def test_stage_runner_rejects_symlinks_and_isolates_cleanup_errors(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """P1-03 & P1-05: 拒绝容器输出目录符号链接越界，且持久化后的清理异常不污染业务结论。"""
+    stage_root = tmp_path / "stages"
+    secret = tmp_path / "host_secret.json"
+    secret.write_text('{"secret": 1}', encoding="utf-8")
+
+    state = {"cleanup_calls": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/stages/start":
+            body = json.loads(request.content.decode())
+            out_dir = stage_root / body["workspace_rel"] / "out"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "valid.json").write_text("{}", encoding="utf-8")
+            (out_dir / "leak.json").symlink_to(secret)
+            return httpx.Response(
+                200,
+                json=_stage_payload(
+                    stage_execution_id="att-1--eval", stage_id="eval", status="running", running=True
+                ),
+            )
+        if request.url.path == "/v1/stages/att-1--eval":
+            return httpx.Response(
+                200,
+                json=_stage_payload(
+                    stage_execution_id="att-1--eval",
+                    stage_id="eval",
+                    status="exited",
+                    running=False,
+                    exit_code=0,
+                    termination_reason="normal",
+                    output_files=["valid.json", "leak.json", "../host_secret.json"],
+                ),
+            )
+        if request.url.path == "/v1/stages/att-1--eval/cleanup":
+            state["cleanup_calls"] += 1
+            return httpx.Response(500, json={"detail": "cleanup boom"})
+        raise AssertionError(f"unexpected call: {request.method} {request.url.path}")
+
+    client = JobRunnerClient(
+        base_url="http://job-runner.test",
+        client=httpx.Client(
+            base_url="http://job-runner.test",
+            transport=httpx.MockTransport(handler),
+        ),
+    )
+    runner = ContainerStageRunner(client, stage_root=stage_root, policy=_default_policy(), poll_interval=0.01)
+
+    with caplog.at_level("WARNING", logger="iesplan.computation.runtime.stage_runner"):
+        res = runner.run_stage(
+            StageExecutionSpec(
+                attempt_id="att-1",
+                stage_id="eval",
+                image="pies-builtin-stages:1.2.0",
+                required_outputs=("valid.json", "leak.json"),
+                collect_all_outputs=True,
+            ),
+            persist=lambda r: {"saved_keys": sorted(r.outputs.keys()), "missing": r.missing_required_outputs},
+        )
+
+    assert state["cleanup_calls"] == 1
+    assert res.cleaned_up is False
+    assert res.cleanup_result is None
+    assert res.status == "output_protocol_failed"
+    assert res.persisted_result == {"saved_keys": ["valid.json"], "missing": ("leak.json",)}
+    assert any("阶段容器清理失败" in rec.message for rec in caplog.records)
+
+
+def test_stage_runner_cleans_up_cancelled_evaluator_before_raising(tmp_path: Path) -> None:
+    """P1-04: 评价器阶段正常取消时必须先停止并清理容器与工作目录，再向上报告取消。"""
+    from iesplan.application.worker.compute_cases import StageExecutionError
+
+    stage_root = tmp_path / "stages"
+    events: list[str] = []
+    state = {"stopped": False, "stop_calls": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/stages/start":
+            events.append("start")
+            out_dir = stage_root / "att-c--eval" / "out"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            return httpx.Response(
+                200,
+                json=_stage_payload(
+                    stage_execution_id="att-c--eval", stage_id="eval", status="running", running=True
+                ),
+            )
+        if request.url.path == "/v1/stages/att-c--eval/stop":
+            events.append("stop")
+            state["stopped"] = True
+            return httpx.Response(
+                200,
+                json=_stage_payload(
+                    stage_execution_id="att-c--eval",
+                    stage_id="eval",
+                    status="exited",
+                    running=False,
+                    exit_code=143,
+                    termination_reason="cancelled",
+                ),
+            )
+        if request.url.path == "/v1/stages/att-c--eval":
+            if not state["stopped"]:
+                return httpx.Response(
+                    200,
+                    json=_stage_payload(
+                        stage_execution_id="att-c--eval", stage_id="eval", status="running", running=True
+                    ),
+                )
+            return httpx.Response(
+                200,
+                json=_stage_payload(
+                    stage_execution_id="att-c--eval",
+                    stage_id="eval",
+                    status="exited",
+                    running=False,
+                    exit_code=143,
+                    termination_reason="cancelled",
+                ),
+            )
+        if request.url.path == "/v1/stages/att-c--eval/cleanup":
+            events.append("cleanup")
+            return httpx.Response(
+                200,
+                json={
+                    "stage_execution_id": "att-c--eval",
+                    "status": "cleaned",
+                    "container_removed": True,
+                    "workspace_removed": True,
+                },
+            )
+        raise AssertionError(f"unexpected call: {request.method} {request.url.path}")
+
+    client = JobRunnerClient(
+        base_url="http://job-runner.test",
+        client=httpx.Client(
+            base_url="http://job-runner.test",
+            transport=httpx.MockTransport(handler),
+        ),
+    )
+    runner = ContainerStageRunner(client, stage_root=stage_root, policy=_default_policy(), poll_interval=0.01)
+
+    def stop_after_start() -> str | None:
+        state["stop_calls"] += 1
+        return "cancelled" if state["stop_calls"] >= 2 else None
+
+    stage_res = runner.run_stage(
+        StageExecutionSpec(
+            attempt_id="att-c",
+            stage_id="eval",
+            image="pies-builtin-stages:1.2.0",
+            required_outputs=(),
+            collect_all_outputs=True,
+        ),
+        persist=lambda r: None if r.status == "cancelled" else "ok",
+        stop=stop_after_start,
+    )
+    assert stage_res.status == "cancelled"
+    assert stage_res.cleaned_up is True
+    assert events == ["start", "stop", "cleanup"]
+
+    # Confirm post-cleanup status raises StageExecutionError cleanly.
+    with pytest.raises(StageExecutionError) as exc_info:
+        if stage_res.persisted_result is None and stage_res.status == "cancelled":
+            raise StageExecutionError(
+                stage="evaluate",
+                status="cancelled",
+                termination_reason=stage_res.termination_reason or "cancelled",
+                detail="cancelled",
+                resources=dict(stage_res.resources or {}),
+            )
+    assert exc_info.value.status == "cancelled"

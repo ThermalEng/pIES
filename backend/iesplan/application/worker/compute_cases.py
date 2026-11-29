@@ -1079,13 +1079,7 @@ def _execute_one_evaluator(
 
     def _persist(stage_res: Any) -> Any:
         if stage_res.status == "cancelled":
-            raise StageExecutionError(
-                stage="evaluate",
-                status="cancelled",
-                termination_reason=stage_res.termination_reason,
-                detail=f"评价器阶段 {evaluator_ref!r} 已取消",
-                resources=dict(stage_res.resources or {}),
-            )
+            return None
 
         report_doc: dict[str, Any] | None = None
         fin_eval: dict[str, Any] | None = None
@@ -1177,6 +1171,7 @@ def _execute_one_evaluator(
             status="cancelled",
             termination_reason=stage_result.termination_reason or "cancelled",
             detail=f"评价器阶段 {evaluator_ref!r} 已取消",
+            resources=dict(stage_result.resources or {}),
         )
     mapped_status = "timed_out" if stage_result.status == "timed_out" else "failed"
     return _save_evaluator_outcome(
