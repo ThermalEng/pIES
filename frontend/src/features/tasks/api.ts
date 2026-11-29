@@ -76,7 +76,7 @@ export async function createTask(input: TaskCreateInput): Promise<Task> {
     config: Object.keys(config).length > 0 ? config : null,
     // 评价确认是顶层类型化任务输入, 不混入 config。
     ...(input.evaluation !== undefined ? { evaluation: input.evaluation as Record<string, unknown> } : {}),
-    idempotency_key: input.idempotency_key ?? null,
+    ...(input.idempotency_key !== undefined ? { idempotency_key: input.idempotency_key } : {}),
     parent_task_id: null,
   }
   const res = await request<TaskCreateResponseDto>(`/projects/${input.project_id}/tasks`, {

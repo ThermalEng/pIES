@@ -10,7 +10,7 @@ import io
 import json
 import re
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -1798,9 +1798,26 @@ def _section_rows(section: Any) -> list[tuple[str, Any]]:
     return rows
 
 
+def _excel_cell(ws, value: Any) -> Any:
+    """Force string values to Excel string cell type so leading '=' never parses as a formula."""
+    if isinstance(value, str):
+        cell = WriteOnlyCell(ws, value=value)
+        cell.data_type = "s"
+        return cell
+    return value
+
+
+def _append_row(ws, values: Sequence[Any]) -> None:
+    if not values:
+        ws.append(())
+        return
+    ws.append(tuple(_excel_cell(ws, v) for v in values))
+
+
 def _set_sheet_title(ws, title_zh: str, title_en: str) -> None:
     """写入双语节标题(加粗)。"""
     cell = WriteOnlyCell(ws, value=f"{title_zh} / {title_en}")
+    cell.data_type = "s"
     cell.font = Font(bold=True)
     ws.append((cell,))
 
@@ -1814,7 +1831,7 @@ def _write_kv(ws, rows: list[tuple[str, Any]], *, blank_row: bool = True) -> Non
             value = "—"
         elif isinstance(value, (dict, list)):
             value = json.dumps(value, ensure_ascii=False)[:500]
-        ws.append((str(key), value))
+        _append_row(ws, (str(key), value))
 
 
 def _is_sealed_evaluation(section: Any) -> bool:
@@ -2019,16 +2036,16 @@ def _write_sealed_construction_units(ws, fin: dict[str, Any]) -> None:
         "建设单元 / Unit ID", "实例 / Instance ID", "建设方式 / Mode",
         "建设状态 / Built", "规划变量 / Planning variable", "规模 / Value", "单位 / Unit",
     )
-    ws.append(headers)
+    _append_row(ws, headers)
     if not fin["construction_units"]:
-        ws.append(("未声明建设单元 / No construction units declared",))
+        _append_row(ws, ("未声明建设单元 / No construction units declared",))
     for unit in fin["construction_units"]:
         for scale in unit["scales"]:
             values = (
                 unit["unit_id"], unit["instance_id"], unit["mode"], unit["built"],
                 scale["planning_variable_id"], scale["value"], scale["unit"],
             )
-            ws.append(values)
+            _append_row(ws, values)
 
 
 def _write_sealed_monthly_demand(ws, fin: dict[str, Any]) -> None:
@@ -2040,9 +2057,9 @@ def _write_sealed_monthly_demand(ws, fin: dict[str, Any]) -> None:
         "月峰值 / Peak", "峰值单位 / Peak unit", "费率 / Rate",
         "费率单位 / Rate unit", "月费用 / Charge", "币种 / Currency",
     )
-    ws.append(headers)
+    _append_row(ws, headers)
     if not fin["monthly_demand"]:
-        ws.append(("无计量绑定 / No demand meter bindings",))
+        _append_row(ws, ("无计量绑定 / No demand meter bindings",))
     for item in fin["monthly_demand"]:
         values = (
             item["billing_id"], item["charge_id"], item["calendar_year"],
@@ -2050,7 +2067,7 @@ def _write_sealed_monthly_demand(ws, fin: dict[str, Any]) -> None:
             item["peak_unit"], item["rate"]["value"], item["rate"]["unit"],
             item["charge"], fin["currency"],
         )
-        ws.append(values)
+        _append_row(ws, values)
 
 
 def _write_sealed_cost_items(ws, fin: dict[str, Any]) -> None:
@@ -2061,15 +2078,15 @@ def _write_sealed_cost_items(ws, fin: dict[str, Any]) -> None:
         "明细 / Item ID", "期间轴 / Axis", "期间 / Period", "原额 / Raw",
         "含税额 / Gross", "可抵进项 / Deductible input", "净基础 / Net basis", "单位 / Unit",
     )
-    ws.append(headers)
+    _append_row(ws, headers)
     if not fin["cost_items"]:
-        ws.append(("无适用命名成本项 / No applicable named cost items",))
+        _append_row(ws, ("无适用命名成本项 / No applicable named cost items",))
     fields = (
         "instance_id", "finance_type", "component", "item_id", "axis", "period",
         "raw", "gross", "deductible_input", "net_basis", "unit",
     )
     for item in fin["cost_items"]:
-        ws.append(tuple(item[field] for field in fields))
+        _append_row(ws, tuple(item[field] for field in fields))
 
 
 def _write_sealed_amounts(ws, fin: dict[str, Any]) -> None:
@@ -2078,22 +2095,22 @@ def _write_sealed_amounts(ws, fin: dict[str, Any]) -> None:
     headers = (
         "金额 / Amount ID", "期间轴 / Axis", "期间 / Period", "金额 / Value", "单位 / Unit",
     )
-    ws.append(headers)
+    _append_row(ws, headers)
     if not fin["amounts"]:
-        ws.append(("无适用命名金额 / No applicable named amounts",))
+        _append_row(ws, ("无适用命名金额 / No applicable named amounts",))
     for item in fin["amounts"]:
         for period in item["values"]:
             values = (item["id"], item["axis"], period["period"], period["value"], item["unit"])
-            ws.append(values)
+            _append_row(ws, values)
 
 
 def _write_frozen_relation_table(ws, headers: tuple[str, ...], rows: list[tuple[Any, ...]]) -> None:
     """Display each frozen row verbatim; no amount parsing, totals or tax inference."""
-    ws.append(headers)
+    _append_row(ws, headers)
     if not rows:
-        ws.append(("无适用项 / No applicable items",))
+        _append_row(ws, ("无适用项 / No applicable items",))
     for values in rows:
-        ws.append(values)
+        _append_row(ws, values)
 
 
 _SHEET_ILLEGAL_CHARS_RE = re.compile(r"[\\/:*?\[\]]")
@@ -2198,20 +2215,22 @@ def _write_non_financial_evaluator_sheets(wb: Workbook, evidence_content: Mappin
         if isinstance(metrics, list) and metrics:
             ws.append(())
             m_title = WriteOnlyCell(ws, value="指标明细 / Metrics")
+            m_title.data_type = "s"
             m_title.font = Font(bold=True)
             ws.append((m_title,))
-            ws.append(("指标 ID / ID", "指标 / Metric", "值 / Value", "单位 / Unit"))
+            _append_row(ws, ("指标 ID / ID", "指标 / Metric", "值 / Value", "单位 / Unit"))
             for m in metrics:
                 if not isinstance(m, Mapping):
                     continue
                 mval = m["value"]
-                ws.append(
+                _append_row(
+                    ws,
                     (
                         str(m["id"]),
                         str(m["label"]),
                         "—" if mval is None else mval,
                         str(m["unit"]),
-                    )
+                    ),
                 )
 
         tables = item.get("tables")
@@ -2232,12 +2251,13 @@ def _write_non_financial_evaluator_sheets(wb: Workbook, evidence_content: Mappin
                 ws.append(())
                 raw_title = str(tbl.get("title") or tbl.get("id") or "Table")
                 t_title = WriteOnlyCell(ws, value=raw_title)
+                t_title.data_type = "s"
                 t_title.font = Font(bold=True)
                 ws.append((t_title,))
-                ws.append(tuple(headers))
+                _append_row(ws, tuple(headers))
                 for row in tbl.get("rows") or ():
                     if isinstance(row, (list, tuple)):
-                        ws.append(tuple(row))
+                        _append_row(ws, tuple(row))
 
 
 def _write_sealed_transactions(wb, fin: dict[str, Any]) -> None:
@@ -2397,10 +2417,11 @@ def export_excel(
         ])
     # 固定标题: 中英双语(默认简体中文在前)
     title = WriteOnlyCell(ws, value="pIES 项目结果报告 / pIES Project Result Report")
+    title.data_type = "s"
     title.font = Font(bold=True, size=14)
     ws.append((title,))
     lang_label = "简体中文" if lang != "en" else "English"
-    ws.append((f"生成语言: {lang_label} / Language: {lang}",))
+    _append_row(ws, (f"生成语言: {lang_label} / Language: {lang}",))
 
     overview: list[tuple[str, Any]] = []
     overview.append(("项目名称 / Project name", project.name))
@@ -2446,6 +2467,7 @@ def export_excel(
     applicability = _first_section(evidence_content, "applicability", "scope", "适用")
     ws.append(())
     title = WriteOnlyCell(ws, value="适用范围与限制 / Applicability and limitations")
+    title.data_type = "s"
     title.font = Font(bold=True)
     ws.append((title,))
     _write_kv(ws, _section_rows(applicability) or [("适用范围", "—")], blank_row=False)
@@ -2454,10 +2476,11 @@ def export_excel(
         value="本报告固定引用证据包与结果评估, 导出时不重新求解 / "
         "This report references a fixed evidence package and assessment; no re-solve on export.",
     )
+    note.data_type = "s"
     note.font = Font(italic=True)
     ws.append((note,))
-    ws.append(("适用单位 / Units: 指标单位以各摘要表注记为准(如 kWh、MW、°C、元/kWh、kgCO₂/kWh)。",))
-    ws.append(("数据来源 / Data sources: "
+    _append_row(ws, ("适用单位 / Units: 指标单位以各摘要表注记为准(如 kWh、MW、°C、元/kWh、kgCO₂/kWh)。",))
+    _append_row(ws, ("数据来源 / Data sources: "
         + (
             "; ".join(
                 f"{d['dataset']} v{d['version_no']}({d['resolution']}, 许可证 {d['license'] or '—'})"
@@ -2472,31 +2495,39 @@ def export_excel(
     _set_sheet_title(kp_sheet, "主要指标表", "Key Metrics Table")
     kp_rows = kpis if isinstance(kpis, list) else _section_rows(kpis)
     if kp_rows:
-        kp_sheet.append(("指标 / Metric", "值 / Value", "单位 / Unit"))
+        _append_row(kp_sheet, ("指标 / Metric", "值 / Value", "单位 / Unit"))
         for item in kp_rows:
             if isinstance(item, dict):
-                kp_sheet.append((str(item.get("name") or item.get("key") or ""),
-                                 item.get("value"), item.get("unit") or ""))
+                _append_row(
+                    kp_sheet,
+                    (
+                        str(item.get("name") or item.get("key") or ""),
+                        item.get("value"),
+                        item.get("unit") or "",
+                    ),
+                )
             elif isinstance(item, tuple) and len(item) >= 2:
-                kp_sheet.append((str(item[0]), item[1]))
+                _append_row(kp_sheet, (str(item[0]), item[1]))
     else:
         kp_sheet.append(())
-        kp_sheet.append(("无指标数据 / No metric data",))
+        _append_row(kp_sheet, ("无指标数据 / No metric data",))
 
     # 设备配置(来自版本内容模型, 只展示不重算, REQ-RESULT-002)
     dev_sheet = wb.create_sheet("设备配置")
     _set_sheet_title(dev_sheet, "设备配置", "Equipment Configuration")
     devices = version_content.get("model", {}).get("devices", [])
     if devices:
-        dev_sheet.append(("名称 / Name", "类型 / Type", "参数 / Parameters"))
+        _append_row(dev_sheet, ("名称 / Name", "类型 / Type", "参数 / Parameters"))
         for dev in devices:
             params = dev.get("params") or {}
             type_name = dev.get("device_type") or "—"
-            dev_sheet.append((str(dev.get("name") or ""), str(type_name),
-                              json.dumps(params, ensure_ascii=False)[:300]))
+            _append_row(
+                dev_sheet,
+                (str(dev.get("name") or ""), str(type_name), json.dumps(params, ensure_ascii=False)[:300]),
+            )
     else:
         dev_sheet.append(())
-        dev_sheet.append(("无设备配置 / No equipment",))
+        _append_row(dev_sheet, ("无设备配置 / No equipment",))
 
     # 财务/环境/工程摘要(证据包内容, 固定引用, 不重新求解)
     for sheet_name, title_zh, title_en, section in (

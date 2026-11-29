@@ -59,7 +59,6 @@ import {
   select,
   TaxDetailsTabView,
 } from '../features/results'
-import { newSubmitNonce } from '../features/tasks'
 import type { HourlySeriesMeta, ResultDetail, ResultTab } from '../features/results'
 import { exportTaskReport, isNoAssessmentError } from '../application/exportTaskReport'
 import { translateError, useI18n } from '../i18n'
@@ -622,10 +621,8 @@ export default function ResultsPage() {
       setEvalRetryError(null)
       setRetryingEvaluator(evaluatorRef)
       try {
-        const key = `eval-retry-${pickedTaskId}-${newSubmitNonce()}`
         const res = await retryEvaluator(projectId, pickedTaskId, {
           evaluator: evaluatorRef,
-          idempotency_key: key,
         })
         setEvalRetryOk(res.hint ?? t('ies.result.evaluator_retry_ok', { evaluator: evaluatorRef }))
       } catch (err) {

@@ -75,22 +75,14 @@ docker compose up -d --build
 4. 在可信反向代理层启用 HTTPS，并限制数据库、Redis、对象存储、`job_runner` 及管理端口的外部访问；
 5. 制定数据目录、卷容量、备份周期与恢复演练责任机制。
 
-## `1.1.5 / 1.1.6 → 1.2.0` 升级与迁移手册
+## 开发阶段数据库与架构更新策略
 
-从 `1.1.5` 或 `1.1.6` 升级至 `1.2.0` 时按以下顺序执行，严禁对历史冻结数据做原地改写：
+项目正式发布前，架构精简（如移除独立 `task_leases` 租约表与启动期数据库触发器）不建设两套数据模型并存或旧库自动改造兼容层：
 
-1. **停机与全量备份**：
-   - 升级前建议先等待或取消在途任务，备份 PostgreSQL 数据库、受管对象存储目录、`backend/deploy/pies.toml` 及环境密钥。
-2. **执行幂等版本化数据库迁移**：
-   - 升级 `backend` 镜像后执行 `python -m iesplan.migrations`（或由单实例启动触发 `apply_migrations()`），按序幂等应用两项迁移并登记至 `schema_migrations`：
-     - `v1_2_0_calc_config`（版本 ID `20261126_120_calc_config`）：将项目已保存的可编辑 `CalculationConfig` 修订一次性转为 `1.2.0` 13 字段结构（移除 `convergence`、将 `evaluator` 映射为并联 `evaluators[]`、按分槽迁入 `options.generator` / `options.algorithm`）；已完成的历史 `CalcSnapshot` 与 `Evidence` 保持只读不变。
-     - `v1_2_0_ecosystem`（版本 ID `20261127_120_ecosystem`）：创建 `ecosystem_settings`、`local_artifacts`、`member_artifact_installs` 表及单当前生效版本索引，并播种默认离线设置行（`market_mode="local"`、`local_upload_requires_approval=True`）。
-3. **构建插件基础镜像并拉起容器栈（含内置镜像）**：
-   - 先在仓库根目录构建插件基础镜像 `docker build -f sdk/Dockerfile.base -t pies-plugin-base:latest sdk`；再执行 `docker compose up -d --build`，随同拉起核心服务并由一次性 `builtin_stages` 服务构建 `pies-builtin-stages:1.2.0`。
-4. **可选独立公共市场与无状态投稿网关**：
-   - 若需联网生态或自建团队市场，可单独部署静态市场目录（`market/` 产物与 `index.json`，推荐静态站点/GitHub Pages 托管）及独立无状态投稿网关（`market_gateway/`，配置 `MARKET_HMAC_SECRET` 与 SMTP/GitHub App 凭证）；随后由管理员在 `/admin/ecosystem` 切换 `market_mode = "online"` 并配置 `market_index_url`、`submission_gateway_url` 与可选单源 `pip_index_url`。
-5. **单当前生效版本升级策略**：
-   - `1.2.0` 按 `(kind, stable_id)` 仅保留 **1 个当前生效版本**，不建设平台级跨版本兼容层或历史版本多选切换器。升级或停用下架直接替换生效条目并尽最大努力清理旧镜像；新版本是否兼容既有项目输入完全由高版本模型/插件自身实现决定。
+1. **开发库直接按当前 Schema 重建**：变更表结构后建议先 `docker compose down` 清理旧开发环境卷/库目录，再由单 `backend` 控制面实例冷启动完成建表、迁移与内置身份播种。
+2. **构建插件基础镜像并拉起容器栈（含内置镜像）**：先在仓库根目录构建插件基础镜像 `docker build -f sdk/Dockerfile.base -t pies-plugin-base:latest sdk`；再执行 `docker compose up -d --build`，随同拉起核心服务并由一次性 `builtin_stages` 服务构建 `pies-builtin-stages:1.2.0`。
+3. **可选独立公共市场与无状态投稿网关**：若需联网生态或自建团队市场，可单独部署静态市场目录（`market/`）及独立无状态投稿网关（`market_gateway/`）；随后由管理员在 `/admin/ecosystem` 切换 `market_mode = "online"`。
+4. **单当前生效版本升级策略**：按 `(kind, stable_id)` 仅保留 **1 个当前生效版本**，升级或停用下架直接替换生效条目并尽最大努力清理旧镜像；平台不保证制品变更后尚未执行相关计算阶段的在途任务能够继续完成。
 
 ## 健康检查、备份与恢复
 

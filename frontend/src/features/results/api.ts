@@ -152,7 +152,7 @@ export async function readHourly(
 export async function retryEvaluator(
   projectId: number,
   taskId: number,
-  input: { evaluator: string; idempotency_key: string },
+  input: { evaluator: string; idempotency_key?: string | null },
 ): Promise<{
   task: Task
   source_task_id: number
@@ -162,7 +162,7 @@ export async function retryEvaluator(
 }> {
   const body: RetryEvaluatorRequestDto = {
     evaluator: input.evaluator,
-    idempotency_key: input.idempotency_key,
+    ...(input.idempotency_key !== undefined ? { idempotency_key: input.idempotency_key } : {}),
   }
   const res = await request<RetryEvaluatorResponseDto>(
     `/projects/${projectId}/tasks/${taskId}/result/evaluators/retry`,

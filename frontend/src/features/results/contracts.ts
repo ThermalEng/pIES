@@ -148,7 +148,7 @@ export interface TaskResultViewDto {
 /** 单评价器重试请求体(POST .../result/evaluators/retry)。 */
 export interface RetryEvaluatorRequestDto {
   evaluator: string
-  idempotency_key: string
+  idempotency_key?: string | null
 }
 
 /** 单评价器重试响应 DTO(POST .../result/evaluators/retry)。 */

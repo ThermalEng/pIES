@@ -198,7 +198,7 @@ test.describe('空值门禁(非画布 GUI)', () => {
       maintenance_expenses: [],
     })
     expect(submitBody.config).not.toHaveProperty('evaluation')
-    expect(submitBody.idempotency_key).toMatch(/^[A-Za-z0-9._:-]{1,128}$/)
+    expect(submitBody.idempotency_key ?? null).toBeNull()
     expect(submitResponse.status()).toBe(201)
     await expect(page.locator('.ies-table__row').first()).toBeVisible({ timeout: 15_000 })
 
@@ -227,8 +227,7 @@ test.describe('空值门禁(非画布 GUI)', () => {
       construction_payments: [{ t: 0, ratio: 0.6 }, { t: 1, ratio: 0.4 }],
       maintenance_expenses: [{ year: 3, amount: '1000.00', currency: 'CNY' }],
     })
-    expect(submitBody2.idempotency_key).toMatch(/^[A-Za-z0-9._:-]{1,128}$/)
-    expect(submitBody2.idempotency_key).not.toBe(submitBody.idempotency_key)
+    expect(submitBody2.idempotency_key ?? null).toBeNull()
     expect(submitResponse2.status()).toBe(201)
     await expect(page.locator('.ies-table__row').nth(1)).toBeVisible({ timeout: 15_000 })
 
@@ -257,13 +256,11 @@ test.describe('空值门禁(非画布 GUI)', () => {
       construction_payments: [{ t: 0, ratio: 0.6 }, { t: 1, ratio: 0.4 }],
       maintenance_expenses: [],
     })
-    const key3 = submitBody3.idempotency_key as string
-    expect(key3).toMatch(/^[A-Za-z0-9._:-]{1,128}$/)
-    expect(key3.length).toBeLessThanOrEqual(128)
+    expect(submitBody3.idempotency_key ?? null).toBeNull()
     expect(submitResponse3.status()).toBe(201)
     await expect(page.locator('.ies-table__row').nth(2)).toBeVisible({ timeout: 15_000 })
 
-    // 重开对话框填完全相同输入 → 直接以新幂等键提交 201（C7 已移除重复任务拦截弹窗）。
+    // 重开对话框填完全相同输入 → 未提供幂等键时直接创建独立新任务 201。
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click()
     const dialog4 = page.getByRole('dialog')
     await dialog4.locator('#task-construction-period').fill('1')
@@ -278,7 +275,7 @@ test.describe('空值门禁(非画布 GUI)', () => {
       dialog4.getByRole('button', { name: /^提交任务$|^Submit task$/i }).click(),
     ])
     const submitBody4 = submitResponse4.request().postDataJSON() as Record<string, unknown>
-    expect(submitBody4.idempotency_key).not.toBe(key3)
+    expect(submitBody4.idempotency_key ?? null).toBeNull()
     expect(submitResponse4.status()).toBe(201)
     await expect(page.getByText('检测到相同任务')).toHaveCount(0)
     await expect(page.locator('.ies-table__row').nth(3)).toBeVisible({ timeout: 15_000 })

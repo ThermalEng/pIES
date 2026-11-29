@@ -1074,11 +1074,18 @@ def test_excel_export_renders_independent_evaluator_sheets_and_preserves_financi
     assert "分月排放清单" in carbon_text
     assert "2026-01" in carbon_text and "38.2" in carbon_text
 
-    # Colliding/long/unsafe titles were sanitized & deduplicated
+    # Colliding/long/unsafe titles were sanitized & deduplicated; '=...' stays string cell
     rel_sheets = [s for s in wb.sheetnames if s.startswith("Carbon_2026__Eval")]
     assert len(rel_sheets) == 2
-    rel_a_text = "\n".join(str(c.value) for row in wb[rel_sheets[0]].iter_rows() for c in row)
-    assert "=CMD('calc')" in rel_a_text
+    wb_raw = load_workbook(io.BytesIO(excel_bytes), data_only=False)
+    cmd_cells = [
+        c
+        for row in wb_raw[rel_sheets[0]].iter_rows()
+        for c in row
+        if c.value == "=CMD('calc')"
+    ]
+    assert len(cmd_cells) == 1
+    assert cmd_cells[0].data_type == "s"
     rel_b_text = "\n".join(str(c.value) for row in wb[rel_sheets[1]].iter_rows() for c in row)
     assert "acme.evaluator.reliability_b@1.0.0" in rel_b_text
 
@@ -1259,3 +1266,94 @@ def test_market_index_allows_extensible_fields_and_cross_origin_urls(
     res = ecosystem_app.get_market_index_case(db, member, http_client=client_mock)
     assert len(res["items"]) == 1
     assert res["items"][0]["readme_url"] == "https://docs.example.test/README.md"
+
+
+def test_market_install_rejects_identity_mismatch_despite_valid_sha256(
+    db: Session,
+    db_factory: sessionmaker,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P2-02: SHA-256 与索引一致但包内身份三元组与所选条目不符时必须明确拒绝，不入库。"""
+    admin = make_user(db, "e5a_id_admin", role="admin")
+    member = make_user(db, "e5a_id_member", role="engineer")
+    db.commit()
+
+    ecosystem_app.update_ecosystem_settings_case(
+        db,
+        admin,
+        market_mode="online",
+        local_upload_requires_approval=True,
+        market_index_url="https://market.example.test/index.json",
+    )
+    wrong_zip = _build_plugin_zip_bytes(
+        plugin_id="acme.evaluator.other",
+        version="1.0.0",
+        kind="evaluator",
+    )
+    wrong_yaml = _sample_device_yaml("acme.device.other").encode("utf-8")
+    index_doc = {
+        "schema": "ies.market-index",
+        "schema_version": "1.0.0",
+        "generated_at": "2026-11-28T00:00:00Z",
+        "artifacts": [
+            {
+                "id": "acme.evaluator.selected",
+                "kind": "evaluator",
+                "version": "1.0.0",
+                "url": "https://cdn.example.test/eval.zip",
+                "sha256": hashlib.sha256(wrong_zip).hexdigest(),
+                "size_bytes": len(wrong_zip),
+            },
+            {
+                "id": "acme.device.selected",
+                "kind": "device_model",
+                "revision": 1,
+                "url": "https://cdn.example.test/dev.yaml",
+                "sha256": hashlib.sha256(wrong_yaml).hexdigest(),
+                "size_bytes": len(wrong_yaml),
+            },
+        ],
+    }
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/index.json":
+            return httpx.Response(200, json=index_doc)
+        if req.url.path.endswith("/eval.zip"):
+            return httpx.Response(200, content=wrong_zip)
+        if req.url.path.endswith("/dev.yaml"):
+            return httpx.Response(200, content=wrong_yaml)
+        return httpx.Response(404)
+
+    monkeypatch.setattr(
+        market_remote,
+        "build_http_client",
+        lambda *, timeout=30.0: httpx.Client(transport=httpx.MockTransport(handler), timeout=timeout),
+    )
+
+    from iesplan.ecosystem import EcosystemValidationError
+
+    jr_client = _FakeJobRunnerTransport(stage_root=tmp_path / "stages").make_client()
+    with pytest.raises(EcosystemValidationError) as plug_exc:
+        ecosystem_app.install_from_market_case(
+            db,
+            member,
+            artifact_id="acme.evaluator.selected",
+            kind="evaluator",
+            job_runner_client=jr_client,
+            session_factory=db_factory,
+            plugin_source_root=tmp_path / "builds",
+            stage_root=tmp_path / "stages",
+        )
+    assert plug_exc.value.code == "ECO-MARKET-IDENTITY-MISMATCH"
+    assert ecosystem_domain.get_artifact_by_stable_id(db, "evaluator", "acme.evaluator.other") is None
+
+    with pytest.raises(EcosystemValidationError) as dev_exc:
+        ecosystem_app.install_from_market_case(
+            db,
+            member,
+            artifact_id="acme.device.selected",
+            kind="device_model",
+        )
+    assert dev_exc.value.code == "ECO-MARKET-IDENTITY-MISMATCH"
+    assert ecosystem_domain.get_artifact_by_stable_id(db, "device_model", "acme.device.other") is None

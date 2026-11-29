@@ -269,21 +269,20 @@ const PAYMENTS = JSON.stringify([{ t: 0, ratio: '0.6' }, { t: 1, ratio: '0.4' }]
 // 13. 提交装配
 {
   const f = { ...tk.DEFAULT_FORM, constructionPeriod: '1', operationYears: '1', discountRate: '0.08', constructionPayments: PAYMENTS, maintenanceExpenses: '[]' }
-  const input = tk.buildInput(f, 4, 2, 'nonce1')
+  const input = tk.buildInput(f, 4, 2)
   check('提交顶层 evaluation', input.evaluation !== undefined && input.evaluation.evaluation_years === 2)
   check('提交 config_revision', input.config_revision === 2)
   check('calc 无 params', input.params === undefined)
-  check('幂等键形态', typeof input.idempotency_key === 'string' && input.idempotency_key.includes('nonce1'))
-  const noCfg = tk.buildInput(f, 4, null, 'nonce1')
+  check('默认人工提交不强制生成幂等键', input.idempotency_key === undefined)
+  const noCfg = tk.buildInput(f, 4, null)
   check('无配置不带 revision', noCfg.config_revision === undefined)
   const u = { ...f, type: 'uncertainty', seed: '42' }
-  const ui = tk.buildInput(u, 4, 2, 'nonce1')
+  const ui = tk.buildInput(u, 4, 2)
   check('不确定性 params', ui.params !== undefined && ui.params.mode === 'fixed_reliability' && ui.params.seed === 42)
 }
-// 14. 参数序列化与提交 nonce
+// 14. 参数序列化
 {
   check('serializeParams 键排序', tk.serializeParams({ b: 1, a: 2 }) === '{"a":2,"b":1}')
-  check('nonce 形态', /^[a-z0-9]+$/.test(tk.newSubmitNonce()))
 }
 // 15. 冻结摘要
 {

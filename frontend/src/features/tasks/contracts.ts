@@ -179,7 +179,7 @@ export interface TaskCreateRequestDto {
   task_type: TaskType
   config: Record<string, unknown> | null
   evaluation?: Record<string, unknown>
-  idempotency_key: string | null
+  idempotency_key?: string | null
   parent_task_id: number | null
 }
 

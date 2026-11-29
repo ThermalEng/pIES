@@ -176,7 +176,7 @@ def create_check_task_case(
     task_id: int,
     evidence_package_id: int | None = None,
     *,
-    idempotency_key: str,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """创建检查任务完整用例(路由原顺序: 创建检查任务 → 跨包任务摘要)。
 
@@ -212,7 +212,7 @@ def retry_evaluator_case(
     task_id: int,
     *,
     evaluator: str,
-    idempotency_key: str,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """单项评价器重试用例：保留已完成源任务状态不变，派生独立 analysis 子任务重试单个评价器。"""
     from iesplan.application.worker import save_evaluator_retry_request
@@ -226,14 +226,15 @@ def retry_evaluator_case(
                 params={"task_id": task_id, "project_id": project_id},
                 location={"object_type": "task", "object_id": task_id},
             )
-        existing_task = tasks_domain.get_task_by_idempotency(db, project_id, idempotency_key)
-        if existing_task is not None:
-            return {
-                "task": task_summary(db, existing_task),
-                "source_task_id": source_task.id,
-                "evaluator": evaluator,
-                "replayed": True,
-            }
+        if idempotency_key is not None:
+            existing_task = tasks_domain.get_task_by_idempotency(db, project_id, idempotency_key)
+            if existing_task is not None:
+                return {
+                    "task": task_summary(db, existing_task),
+                    "source_task_id": source_task.id,
+                    "evaluator": evaluator,
+                    "replayed": True,
+                }
 
         if source_task.status != "completed":
             raise TaskConflictError(
