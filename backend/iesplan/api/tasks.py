@@ -2,7 +2,7 @@
 
 路由清单:
 - POST   /api/projects/{id}/tasks               提交任务(方案评价/规划/不确定性/检查;
-                                                幂等键必填, 命中 → 200)
+                                                幂等键可选, 传入并命中 → 200)
 - GET    /api/projects/{id}/tasks               任务列表(状态/结局/进度摘要, 游标分页)
 - GET    /api/projects/{id}/tasks/{task_id}     任务详情(进度/尝试/租约/诊断/快照)
 - GET    /api/projects/{id}/tasks/{task_id}/inputs  任务冻结输入(快照投影 + 版本钉选引用)
@@ -58,7 +58,7 @@ class TaskCreateRequest(BaseModel):
         revision/项目身份), 缺失或形态非法 → 400 TASK-REQ-006, 查无
         (未保存/超出现有/跨项目号码) → 404, 不回退草稿/默认/空字典;
         task_params 保留任务级参数, 不覆盖配置正文;
-    idempotency_key: 必填, 客户端重试去重(格式 ^[A-Za-z0-9._:-]{1,128}$, 规格 2.2);
+    idempotency_key: 可选, 客户端重试去重(格式 ^[A-Za-z0-9._:-]{1,128}$, 规格 2.2);
     parent_task_id: 批量父任务(uncertainty 样本子任务, 规格 5.4)。
     """
 
