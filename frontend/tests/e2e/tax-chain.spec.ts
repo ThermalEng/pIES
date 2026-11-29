@@ -531,7 +531,7 @@ function expectedExcelFinancialPairs(fin: SealedEvaluation): Array<[string, stri
       value !== null ? `${value} ${unit} / ${status}` : `— / ${status}`,
     ])
   }
-  return rows.map(([label, value]) => [label, typeof value === 'string' && /^[=+\-@]/.test(value) ? `'${value}` : value])
+  return rows
 }
 
 test.describe('D3: 税务主链(财务页→提交→求解→税额→评估→Excel)', () => {

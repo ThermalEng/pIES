@@ -498,6 +498,19 @@ def test_docker_attrs_resource_observation_and_unknown_fallback(tmp_path: Path) 
         "oom_killed": None,
     }
 
+    # Explicit Docker State.OOMKilled=True classifies termination_reason="oom"
+    container.attrs["State"] = {
+        "Status": "exited",
+        "Running": False,
+        "ExitCode": 137,
+        "OOMKilled": True,
+    }
+    resp_oom = client.get("/v1/stages/exec-cg")
+    assert resp_oom.status_code == 200
+    oom_body = resp_oom.json()
+    assert oom_body["resources"]["oom_killed"] is True
+    assert oom_body["termination_reason"] == "oom"
+
 
 def test_stop_preserves_container_and_outputs_before_cleanup(tmp_path: Path) -> None:
     client, fake_docker, settings = _make_client(tmp_path)

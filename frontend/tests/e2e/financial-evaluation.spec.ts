@@ -545,20 +545,19 @@ test.describe('T3: K1N2 财务评价确认/求解/结果/导出', () => {
       unit.scales.map((scale) => [unit.unit_id, unit.instance_id, unit.mode, unit.built,
         scale.planning_variable_id, scale.value, scale.unit]),
     ))
-    const excelText = (value: string) => (/^[=+\-@]/.test(value) ? `'${value}` : value)
     expect(workbook.get('运营年第 2 年(t=3) / Year 2')).toBe(
       `能源 ${op3.energy_net} − 可变 ${op3.variable_om} ` +
       `− 固定 ${op3.fixed_om} − 维护 ${op3.maintenance} ` +
       `− 需量 ${op3.demand_charge} = 净额 ${op3.net} ${finBefore.currency}`,
     )
     expect(workbook.get('税后现金流 CF[t=3] / After-tax CF[t=3]')).toBe(
-      excelText(`${finBefore.annual_net_flows[3]} ${finBefore.currency}`),
+      `${finBefore.annual_net_flows[3]} ${finBefore.currency}`,
     )
     expect(workbook.get('CF[t=3] 净额 / Net')).toBe(
-      excelText(`${finBefore.evaluation.rows[3].net} ${finBefore.currency}`),
+      `${finBefore.evaluation.rows[3].net} ${finBefore.currency}`,
     )
     expect(workbook.get('净现值 NPV / NPV')).toBe(
-      excelText(`${finBefore.evaluation.npv} ${finBefore.evaluation.npv_unit}`),
+      `${finBefore.evaluation.npv} ${finBefore.evaluation.npv_unit}`,
     )
 
     // 当前草稿变化未生成新任务，仍指向原任务的同一证据包。
