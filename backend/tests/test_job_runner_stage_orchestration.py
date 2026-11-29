@@ -1549,3 +1549,90 @@ def test_stage_runner_cleans_up_cancelled_evaluator_before_raising(tmp_path: Pat
                 resources=dict(stage_res.resources or {}),
             )
     assert exc_info.value.status == "cancelled"
+
+
+@pytest.mark.parametrize("mode", ["cancelled", "timed_out"])
+def test_stage_runner_preserves_stop_reason_when_followup_inspect_reports_failed(
+    tmp_path: Path, mode: str
+) -> None:
+    """Closeout P1-01: stop_stage 返回 cancelled/timed_out 时不被后续 inspect_stage 的 failed 覆盖。"""
+    stage_root = tmp_path / "stages"
+    state = {"stopped": False, "stop_calls": 0}
+    stage_exec_id = f"att-stop-{mode}--solver"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/stages/start":
+            (stage_root / stage_exec_id / "out").mkdir(parents=True, exist_ok=True)
+            return httpx.Response(
+                200,
+                json=_stage_payload(
+                    stage_execution_id=stage_exec_id, stage_id="solver", status="running", running=True
+                ),
+            )
+        if request.url.path == f"/v1/stages/{stage_exec_id}/stop":
+            state["stopped"] = True
+            return httpx.Response(
+                200,
+                json=_stage_payload(
+                    stage_execution_id=stage_exec_id,
+                    stage_id="solver",
+                    status="exited",
+                    running=False,
+                    exit_code=143,
+                    termination_reason=mode,
+                ),
+            )
+        if request.url.path == f"/v1/stages/{stage_exec_id}":
+            if not state["stopped"]:
+                return httpx.Response(
+                    200,
+                    json=_stage_payload(
+                        stage_execution_id=stage_exec_id, stage_id="solver", status="running", running=True
+                    ),
+                )
+            # Simulate real job_runner: post-stop inspect derives "failed" from exit_code=143.
+            return httpx.Response(
+                200,
+                json=_stage_payload(
+                    stage_execution_id=stage_exec_id,
+                    stage_id="solver",
+                    status="exited",
+                    running=False,
+                    exit_code=143,
+                    termination_reason="failed",
+                ),
+            )
+        if request.url.path == f"/v1/stages/{stage_exec_id}/cleanup":
+            return httpx.Response(
+                200,
+                json={
+                    "stage_execution_id": stage_exec_id,
+                    "status": "cleaned",
+                    "container_removed": True,
+                    "workspace_removed": True,
+                },
+            )
+        raise AssertionError(f"unexpected call: {request.method} {request.url.path}")
+
+    client = JobRunnerClient(
+        base_url="http://job-runner.test",
+        client=httpx.Client(base_url="http://job-runner.test", transport=httpx.MockTransport(handler)),
+    )
+    runner = ContainerStageRunner(client, stage_root=stage_root, policy=_default_policy(), poll_interval=0.01)
+
+    def stop_on_second_poll() -> str | None:
+        state["stop_calls"] += 1
+        return "cancelled" if state["stop_calls"] >= 2 else None
+
+    stage_res = runner.run_stage(
+        StageExecutionSpec(
+            attempt_id=f"att-stop-{mode}",
+            stage_id="solver",
+            timeout_seconds=0.02 if mode == "timed_out" else 10.0,
+        ),
+        persist=lambda r: r.status,
+        stop=stop_on_second_poll if mode == "cancelled" else None,
+    )
+    assert stage_res.termination_reason == mode
+    assert stage_res.status == mode
+    assert stage_res.cleaned_up is True

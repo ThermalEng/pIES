@@ -332,7 +332,10 @@ class ContainerStageRunner:
             stage_execution_id,
             iterations_tail=spec.iterations_tail,
         )
-        if final_inspection.termination_reason is None and inspection.termination_reason is not None:
+        if inspection.termination_reason in ("cancelled", "timed_out") or (
+            final_inspection.termination_reason is None
+            and inspection.termination_reason is not None
+        ):
             final_inspection = replace(
                 final_inspection,
                 termination_reason=inspection.termination_reason,
