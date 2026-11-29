@@ -802,6 +802,7 @@ def upload_plugin_zip_case(
     plugin_source_root: Path | None = None,
     stage_root: Path | None = None,
     wait_for_build: bool = True,
+    expected_identity: tuple[str, str, str] | None = None,
 ) -> dict[str, Any]:
     """上传算法插件 ZIP：归档/清单校验、正交审批拦截、受控构建与断网自检。"""
     if source_origin not in SOURCE_ORIGINS:
@@ -814,6 +815,14 @@ def upload_plugin_zip_case(
     kind = str(manifest["kind"])
     stable_id = str(manifest["plugin_id"])
     version = str(manifest["version"])
+    if expected_identity is not None:
+        actual_triplet = (stable_id, kind, version)
+        if actual_triplet != expected_identity:
+            raise EcosystemValidationError(
+                f"下载的插件身份 {actual_triplet!r} 与所选市场条目 {expected_identity!r} 不一致",
+                code="ECO-MARKET-IDENTITY-MISMATCH",
+                params={"expected": expected_identity, "actual": actual_triplet},
+            )
     meta = _extract_metadata_from_manifest(manifest)
 
     settings_rec = ecosystem_domain.get_settings(db)

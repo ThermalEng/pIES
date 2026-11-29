@@ -646,14 +646,14 @@ def _convert_bound_to_iface_unit(
         return val
     try:
         return convert(val, from_unit, to_unit)
-    except UnitError:
+    except UnitError as exc:
         step_h = {"15min": 0.25, "30min": 0.5, "1h": 1.0}.get(str(resolution))
         cats = (unit_category(from_unit), unit_category(to_unit))
         if step_h is not None and cats == ("energy", "power"):
             return convert(convert(val, from_unit, "kWh") / step_h, "kW", to_unit)
         if step_h is not None and cats == ("power", "energy"):
             return convert(convert(val, from_unit, "kW") * step_h, "kWh", to_unit)
-        return val
+        raise UnitError(f"无法将单位 {from_unit!r} 换算为 {to_unit!r}") from exc
 
 
 def _check_csv_binding(
@@ -672,6 +672,7 @@ def _check_csv_binding(
 ) -> bool:
     """绑定 CSV 内容或已入库元数据确认(device_id/mode/分辨率/列/单位/覆盖长度)。"""
     from iesplan.core.contracts import horizon_point_count
+    from iesplan.core.units import UnitError
     from iesplan.devices import parse_data_file_v2, repeat_cycle_lengths
 
     mode = binding.get("mode")
@@ -729,16 +730,23 @@ def _check_csv_binding(
                 bmin = bounds.get("min")
                 bmax = bounds.get("max")
                 if bmin is not None or bmax is not None:
-                    cmin = (
-                        _convert_bound_to_iface_unit(float(bmin), unit, iface.unit, resolution)
-                        if bmin is not None
-                        else None
-                    )
-                    cmax = (
-                        _convert_bound_to_iface_unit(float(bmax), unit, iface.unit, resolution)
-                        if bmax is not None
-                        else None
-                    )
+                    try:
+                        cmin = (
+                            _convert_bound_to_iface_unit(float(bmin), unit, iface.unit, resolution)
+                            if bmin is not None
+                            else None
+                        )
+                        cmax = (
+                            _convert_bound_to_iface_unit(float(bmax), unit, iface.unit, resolution)
+                            if bmax is not None
+                            else None
+                        )
+                    except UnitError:
+                        _bind_fail(
+                            diags, dev_id, iface_id, "csv_unit_mismatch",
+                            {"unit": unit, "expected": iface.unit},
+                        )
+                        return False
                     if cmin is not None and cmax is not None and cmin > cmax:
                         cmin, cmax = cmax, cmin
                     if minimum is not None and cmin is not None and cmin < minimum:
@@ -810,6 +818,17 @@ def _check_csv_binding(
         )
         return False
     col_idx = header.index(col)
+    unit = meta.units.get(iface_id, meta.units.get(col, ""))
+    if not unit:
+        _bind_fail(diags, dev_id, iface_id, "csv_unit_missing", {"column": iface_id})
+        return False
+    if not units_compatible(unit, iface.unit):
+        _bind_fail(
+            diags, dev_id, iface_id, "csv_unit_mismatch",
+            {"unit": unit, "expected": iface.unit},
+        )
+        return False
+    minimum, maximum = iface.valid_range or (None, None)
     steps: list[int] = []
     for row_no, row in enumerate(parsed.rows):
         cell = row[0].strip() if len(row) > 0 else ""
@@ -849,23 +868,23 @@ def _check_csv_binding(
                 {"row": row_no + 1, "value": raw_val, "detail": "non_finite"},
             )
             return False
-        minimum, maximum = iface.valid_range or (None, None)
-        if (minimum is not None and number < minimum) or (maximum is not None and number > maximum):
+        try:
+            converted_number = _convert_bound_to_iface_unit(number, unit, iface.unit, resolution)
+        except UnitError:
             _bind_fail(
-                diags, dev_id, iface_id, "csv_out_of_range",
-                {"row": row_no + 1, "value": number, "min": minimum, "max": maximum},
+                diags, dev_id, iface_id, "csv_unit_mismatch",
+                {"unit": unit, "expected": iface.unit},
             )
             return False
-    unit = meta.units.get(iface_id, meta.units.get(col, ""))
-    if not unit:
-        _bind_fail(diags, dev_id, iface_id, "csv_unit_missing", {"column": iface_id})
-        return False
-    if not units_compatible(unit, iface.unit):
-        _bind_fail(
-            diags, dev_id, iface_id, "csv_unit_mismatch",
-            {"unit": unit, "expected": iface.unit},
-        )
-        return False
+        if (
+            (minimum is not None and converted_number < minimum)
+            or (maximum is not None and converted_number > maximum)
+        ):
+            _bind_fail(
+                diags, dev_id, iface_id, "csv_out_of_range",
+                {"row": row_no + 1, "value": converted_number, "min": minimum, "max": maximum},
+            )
+            return False
     if mode == "data_repeat":
         day, week, year = repeat_cycle_lengths(str(resolution), start_year=int(start_year))
         if len(steps) not in (day, week, year):

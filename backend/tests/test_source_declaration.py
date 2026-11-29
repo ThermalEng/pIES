@@ -450,3 +450,64 @@ class TestGateAndMaterialize:
             d.params.get("reason") == "csv_out_of_range" and d.params.get("value") == 2000.0
             for d in bad_diags
         )
+
+    def test_direct_csv_converts_values_across_compatible_units(self, devices) -> None:
+        """Closeout P2-02: 直接读取 CSV 路径应先换算单位再校验 valid_range，失败时明确报错。"""
+        from iesplan.assembly.validator import _check_csv_binding, _convert_bound_to_iface_unit
+        from iesplan.core.units import UnitError
+        from iesplan.devices.contracts2 import InterfaceSpec
+
+        iface = InterfaceSpec(
+            id="electricity_demand",
+            type="in",
+            carrier="electricity",
+            unit="kW",
+            valid_range=(0.0, 500.0),
+        )
+
+        def _csv_bytes(value_mw: float) -> bytes:
+            rows = [
+                "# schema: ies.device-data",
+                "# schema_version: 1.0.0",
+                "# dataset_id: load_repeat_mw",
+                "# device_id: ies.device.electric_load",
+                "# source_mode: data_repeat",
+                "# resolution: 1h",
+                "# unit.electricity_demand: MW",
+                "step,electricity_demand",
+            ] + [f"{step},{value_mw}" for step in range(24)]
+            return ("\n".join(rows) + "\n").encode("utf-8")
+
+        ok_diags: list[object] = []
+        assert _check_csv_binding(
+            "load1",
+            "ies.device.electric_load",
+            "electricity_demand",
+            iface,
+            {"mode": "data_repeat"},
+            {"data": _csv_bytes(0.4)},
+            "1h",
+            2026,
+            ok_diags,
+        )
+        assert ok_diags == []
+
+        bad_diags: list[object] = []
+        assert not _check_csv_binding(
+            "load1",
+            "ies.device.electric_load",
+            "electricity_demand",
+            iface,
+            {"mode": "data_repeat"},
+            {"data": _csv_bytes(0.6)},
+            "1h",
+            2026,
+            bad_diags,
+        )
+        assert any(
+            d.params.get("reason") == "csv_out_of_range" and d.params.get("value") == 600.0
+            for d in bad_diags
+        )
+
+        with pytest.raises(UnitError):
+            _convert_bound_to_iface_unit(10.0, "kg", "kW", "1h")

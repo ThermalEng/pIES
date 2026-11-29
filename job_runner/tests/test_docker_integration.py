@@ -361,22 +361,18 @@ def test_real_docker_timeout_stop_and_oom_detection(docker_harness) -> None:
                 "python",
                 "-c",
                 (
-                    "chunks = []\n"
-                    "size = 2 * 1024 * 1024\n"
-                    "while True:\n"
-                    "    try:\n"
-                    "        chunks.append(bytearray(b'x' * size))\n"
-                    "    except MemoryError:\n"
-                    "        size = max(256 * 1024, size // 2)\n"
+                    "b = bytearray(128 * 1024 * 1024)\n"
+                    "for off in range(0, len(b), 4096):\n"
+                    "    b[off] = 1\n"
                 ),
             ],
             "cpu_cores": 1.0,
-            "memory_mb": 32,
+            "memory_mb": 64,
         },
     )
     assert r_oom.status_code == 200, r_oom.text
     oom_done = _wait_until_exited(client, exec_oom, timeout=20.0)
-    assert oom_done["resources"]["oom_killed"] is True
+    assert oom_done["resources"]["oom_killed"] is True, f"oom_done={oom_done!r}"
     assert oom_done["termination_reason"] == "oom"
     assert client.post(f"/v1/stages/{exec_oom}/cleanup", json={}).status_code == 200
 

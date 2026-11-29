@@ -22,14 +22,12 @@ from iesplan.application.ecosystem.common import verify_external_sha256
 from iesplan.application.ecosystem.device_models import import_device_model_case
 from iesplan.application.ecosystem.integration import augment_stage_registries_for_user
 from iesplan.application.ecosystem.plugins import (
-    inspect_plugin_zip,
     install_artifact_for_user_case,
     upload_plugin_zip_case,
 )
 from iesplan.computation.config import build_stage_plugin_map
 from iesplan.computation.protocols import thaw_json_value
 from iesplan.core.errors import AppError, ForbiddenError, http_error
-from iesplan.devices import parse_candidate_text, parse_device_model_v2
 from iesplan.ecosystem import (
     ARTIFACT_KINDS,
     PLUGIN_KINDS,
@@ -483,49 +481,15 @@ def install_from_market_case(
 
     selected_id = str(entry["id"])
     if kind == "device_model":
-        try:
-            text_str = raw_bytes.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise EcosystemValidationError(f"下载的设备模型 YAML 非合法 UTF-8 文本: {exc}") from exc
-        raw_mapping, failure = parse_candidate_text(text_str)
-        if failure is not None or raw_mapping is None:
-            raise EcosystemValidationError(
-                "下载的设备模型 YAML 解析失败",
-                params={"detail": getattr(failure, "detail", "YAML 解析失败")},
-            )
-        parsed = parse_device_model_v2(raw_mapping)
-        if not parsed.ok or parsed.document is None:
-            raise EcosystemValidationError(
-                "下载的设备模型不满足 ies.device-model@1.0.0 契约",
-                params={"diagnostics": [d.to_dict() for d in parsed.diagnostics]},
-            )
-        actual_id = parsed.document.device.id
-        if actual_id != selected_id:
-            raise EcosystemValidationError(
-                f"下载的设备模型身份 {actual_id!r} 与所选市场条目 {selected_id!r} 不一致",
-                code="ECO-MARKET-IDENTITY-MISMATCH",
-                params={"expected_id": selected_id, "actual_id": actual_id, "kind": kind},
-            )
         artifact_payload = import_device_model_case(
             db,
             user,
             yaml_text=raw_bytes,
             revision=int(entry["revision"]),
             source_origin="online_market",
+            expected_device_id=selected_id,
         )
     else:
-        manifest, _, _ = inspect_plugin_zip(raw_bytes)
-        actual_triplet = (str(manifest["plugin_id"]), str(manifest["kind"]), str(manifest["version"]))
-        expected_triplet = (selected_id, kind, str(entry["version"]))
-        if actual_triplet != expected_triplet:
-            raise EcosystemValidationError(
-                f"下载的插件身份 {actual_triplet!r} 与所选市场条目 {expected_triplet!r} 不一致",
-                code="ECO-MARKET-IDENTITY-MISMATCH",
-                params={
-                    "expected": expected_triplet,
-                    "actual": actual_triplet,
-                },
-            )
         artifact_payload = upload_plugin_zip_case(
             db,
             user,
@@ -537,6 +501,7 @@ def install_from_market_case(
             plugin_source_root=plugin_source_root,
             stage_root=stage_root,
             wait_for_build=wait_for_build,
+            expected_identity=(selected_id, kind, str(entry["version"])),
         )
         if artifact_payload.get("install_status") == "ready" and not artifact_payload.get("enabled"):
             artifact_payload = install_artifact_for_user_case(
