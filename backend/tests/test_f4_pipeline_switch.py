@@ -2187,14 +2187,42 @@ def test_r1_strict_output_contracts_and_variable_map_stream_invariants(tmp_path:
         validate_financial_evaluation_doc(missing_irr)
 
     for field, bad_item in (
+        ("net_cashflows", {}),
         ("annual_operation", {"financial_year": 1}),
         ("monthly_demand", {"billing_id": "b1"}),
         ("cost_items", {"instance_id": "hp1"}),
         ("amounts", {"id": "a1"}),
+        ("cash_movements", {}),
+        ("assets", {}),
     ):
         bad_list_fin = dict(bad_fin, evaluation=valid_eval, **{field: [bad_item]})
         with pytest.raises(ValueError, match="缺少必填字段"):
             validate_financial_evaluation_doc(bad_list_fin)
+
+    for tax_key in ("vat", "depreciation"):
+        bad_tax = dict(bad_fin["tax_cash"], **{tax_key: [{}]})
+        with pytest.raises(ValueError, match="缺少必填字段"):
+            validate_financial_evaluation_doc(dict(bad_fin, evaluation=valid_eval, tax_cash=bad_tax))
+
+    with pytest.raises(ValueError, match="baseline_source"):
+        validate_financial_evaluation_doc(
+            dict(bad_fin, evaluation=valid_eval, comparison={"mode": "difference"})
+        )
+    with pytest.raises(ValueError, match="长度须一致"):
+        validate_financial_evaluation_doc(
+            dict(
+                bad_fin,
+                evaluation=valid_eval,
+                comparison={
+                    "mode": "difference",
+                    "baseline_source": {"kind": "declared"},
+                    "comparability": {},
+                    "facts": {},
+                    "baseline_net_flows": ["0"],
+                    "evaluation_net_flows": ["0", "1"],
+                },
+            )
+        )
 
     baselines_dir = Path(__file__).resolve().parent / "fixtures" / "f3_legacy_115_baselines"
     baseline_files = sorted(baselines_dir.glob("*.json"))

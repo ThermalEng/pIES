@@ -423,6 +423,7 @@ _FIN_EVAL_TAX_LIST_FIELDS = (
 
 
 _FIN_LIST_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = {
+    "net_cashflows": (("id", "direction"), ("t",), ("amount",)),
     "payments_applied": ((), ("t",), ("ratio", "amount")),
     "annual_operation": (
         (),
@@ -435,6 +436,43 @@ _FIN_LIST_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ..
         ("raw", "gross", "deductible_input", "net_basis"),
     ),
 }
+_FIN_TAX_LIST_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = {
+    "vat": (("pool",), ("month",), ("paid", "refund_claimed", "refund_arrived", "carry", "receivable")),
+    "vat_rules": (("rule", "pool"), ("month",), ("output_tax", "deductible_input")),
+    "refunds": (("pool",), ("period", "arrival_period"), ("amount",)),
+    "income": (
+        ("rule",),
+        ("year",),
+        ("taxable_base", "loss_used", "loss_generated", "loss_expired", "assessed", "tax"),
+    ),
+    "loss_balances": (("rule", "vintage_id"), ("year", "last_usable_year"), ("amount",)),
+    "derived": (("rule", "axis"), ("period", "payment_period"), ("assessed", "paid")),
+}
+
+
+def _validate_fin_spec_row(
+    obj: Mapping[str, Any],
+    spec: tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]],
+    label: str,
+    fail: Callable[[str], NoReturn],
+) -> None:
+    str_keys, int_keys, num_keys = spec
+    _require_keys(obj, str_keys + int_keys + num_keys, label, fail)
+    for k in str_keys:
+        _require_str(obj[k], f"{label}.{k}", fail)
+    for k in int_keys:
+        _require_int(obj[k], f"{label}.{k}", fail)
+    for k in num_keys:
+        _require_amount_or_num(obj[k], f"{label}.{k}", fail)
+
+
+def _validate_fin_time_point(at: Any, label: str, fail: Callable[[str], NoReturn]) -> None:
+    at_map = _require_mapping(at, label, fail)
+    kind = _require_str(at_map.get("kind"), f"{label}.kind", fail)
+    p_key = "year" if kind == "financial_year" else "month"
+    if p_key not in at_map:
+        fail(f"{label} 缺少必填字段: {[p_key]!r}")
+    _require_int(at_map[p_key], f"{label}.{p_key}", fail)
 
 
 def _validate_fin_construction_unit(
@@ -499,26 +537,129 @@ def _validate_fin_amount(
         _require_amount_or_num(v_map["value"], f"{v_label}.value", fail)
 
 
+def _validate_fin_cash_movement(
+    item: Mapping[str, Any], label: str, fail: Callable[[str], NoReturn]
+) -> None:
+    str_keys = ("id", "axis", "direction", "price_basis")
+    num_keys = (
+        "raw",
+        "gross",
+        "deductible_input",
+        "net_basis",
+        "output_tax",
+        "net_revenue",
+        "end_unpaid",
+    )
+    _require_keys(item, (*str_keys, "period", *num_keys, "payments"), label, fail)
+    for k in str_keys:
+        _require_str(item[k], f"{label}.{k}", fail)
+    _require_int(item["period"], f"{label}.period", fail)
+    for k in num_keys:
+        _require_amount_or_num(item[k], f"{label}.{k}", fail)
+    for p_idx, payment in enumerate(_require_list(item["payments"], f"{label}.payments", fail)):
+        p_label = f"{label}.payments[{p_idx}]"
+        p_map = _require_mapping(payment, p_label, fail)
+        _require_keys(p_map, ("at", "ratio", "amount"), p_label, fail)
+        _validate_fin_time_point(p_map["at"], f"{p_label}.at", fail)
+        _require_amount_or_num(p_map["ratio"], f"{p_label}.ratio", fail)
+        _require_amount_or_num(p_map["amount"], f"{p_label}.amount", fail)
+
+
+def _validate_fin_asset(
+    item: Mapping[str, Any], label: str, fail: Callable[[str], NoReturn]
+) -> None:
+    _require_keys(item, ("id", "basis", "capitalized_at", "available_from", "book_values"), label, fail)
+    _require_str(item["id"], f"{label}.id", fail)
+    _require_amount_or_num(item["basis"], f"{label}.basis", fail)
+    _validate_fin_time_point(item["capitalized_at"], f"{label}.capitalized_at", fail)
+    _require_int(item["available_from"], f"{label}.available_from", fail)
+    for b_idx, bv in enumerate(_require_list(item["book_values"], f"{label}.book_values", fail)):
+        b_label = f"{label}.book_values[{b_idx}]"
+        b_map = _require_mapping(bv, b_label, fail)
+        _require_keys(b_map, ("year", "value"), b_label, fail)
+        _require_int(b_map["year"], f"{b_label}.year", fail)
+        _require_amount_or_num(b_map["value"], f"{b_label}.value", fail)
+
+
+def _validate_fin_depreciation(
+    item: Mapping[str, Any], label: str, fail: Callable[[str], NoReturn]
+) -> None:
+    _require_keys(item, ("rule", "year", "amount", "base_from"), label, fail)
+    _require_str(item["rule"], f"{label}.rule", fail)
+    _require_int(item["year"], f"{label}.year", fail)
+    _require_amount_or_num(item["amount"], f"{label}.amount", fail)
+    src = _require_mapping(item["base_from"], f"{label}.base_from", fail)
+    kind = _require_str(src.get("kind"), f"{label}.base_from.kind", fail)
+    if kind == "upfront_capex_net":
+        _require_str(src.get("finance_type"), f"{label}.base_from.finance_type", fail)
+    elif kind == "asset":
+        _require_str(src.get("id"), f"{label}.base_from.id", fail)
+    else:
+        _require_keys(src, ("year", "position"), f"{label}.base_from", fail)
+        _require_int(src["year"], f"{label}.base_from.year", fail)
+        _require_int(src["position"], f"{label}.base_from.position", fail)
+
+
+def _validate_fin_comparison(
+    comparison: Any, fail: Callable[[str], NoReturn]
+) -> None:
+    comp = _require_mapping(comparison, "financial_evaluation.comparison", fail)
+    mode = _require_str(comp.get("mode"), "financial_evaluation.comparison.mode", fail)
+    if mode == "absolute":
+        return
+    _require_keys(
+        comp, ("baseline_source", "comparability", "facts"), "financial_evaluation.comparison", fail
+    )
+    bs = _require_mapping(comp["baseline_source"], "financial_evaluation.comparison.baseline_source", fail)
+    _require_str(bs.get("kind"), "financial_evaluation.comparison.baseline_source.kind", fail)
+    _require_mapping(comp["comparability"], "financial_evaluation.comparison.comparability", fail)
+    facts = _require_mapping(comp["facts"], "financial_evaluation.comparison.facts", fail)
+    for alias, fact in facts.items():
+        f_label = f"financial_evaluation.comparison.facts[{alias!r}]"
+        f_map = _require_mapping(fact, f_label, fail)
+        _require_keys(f_map, ("axis", "unit", "values"), f_label, fail)
+        _require_str(f_map["axis"], f"{f_label}.axis", fail)
+        _require_str(f_map["unit"], f"{f_label}.unit", fail)
+        for v_idx, val in enumerate(_require_list(f_map["values"], f"{f_label}.values", fail)):
+            _require_amount_or_num(val, f"{f_label}.values[{v_idx}]", fail)
+    if mode == "difference":
+        _require_keys(
+            comp,
+            ("baseline_net_flows", "evaluation_net_flows"),
+            "financial_evaluation.comparison",
+            fail,
+        )
+        base_flows = _require_list(
+            comp["baseline_net_flows"], "financial_evaluation.comparison.baseline_net_flows", fail
+        )
+        eval_flows = _require_list(
+            comp["evaluation_net_flows"], "financial_evaluation.comparison.evaluation_net_flows", fail
+        )
+        for idx, val in enumerate(base_flows):
+            _require_amount_or_num(val, f"financial_evaluation.comparison.baseline_net_flows[{idx}]", fail)
+        for idx, val in enumerate(eval_flows):
+            _require_amount_or_num(val, f"financial_evaluation.comparison.evaluation_net_flows[{idx}]", fail)
+        if len(base_flows) != len(eval_flows):
+            fail("financial_evaluation.comparison baseline_net_flows 与 evaluation_net_flows 长度须一致")
+
+
 def _validate_fin_list_item(
     key: str, item: Any, idx: int, fail: Callable[[str], NoReturn]
 ) -> None:
     label = f"financial_evaluation.{key}[{idx}]"
     obj = _require_mapping(item, label, fail)
     if key in _FIN_LIST_SPECS:
-        str_keys, int_keys, num_keys = _FIN_LIST_SPECS[key]
-        _require_keys(obj, str_keys + int_keys + num_keys, label, fail)
-        for k in str_keys:
-            _require_str(obj[k], f"{label}.{k}", fail)
-        for k in int_keys:
-            _require_int(obj[k], f"{label}.{k}", fail)
-        for k in num_keys:
-            _require_amount_or_num(obj[k], f"{label}.{k}", fail)
+        _validate_fin_spec_row(obj, _FIN_LIST_SPECS[key], label, fail)
     elif key == "construction_units":
         _validate_fin_construction_unit(obj, label, fail)
     elif key == "monthly_demand":
         _validate_fin_monthly_demand(obj, label, fail)
     elif key == "amounts":
         _validate_fin_amount(obj, label, fail)
+    elif key == "cash_movements":
+        _validate_fin_cash_movement(obj, label, fail)
+    elif key == "assets":
+        _validate_fin_asset(obj, label, fail)
 
 
 def validate_financial_evaluation_doc(data: Any) -> dict[str, Any]:
@@ -555,19 +696,18 @@ def validate_financial_evaluation_doc(data: Any) -> dict[str, Any]:
             for idx, item in enumerate(items):
                 _validate_fin_list_item(key, item, idx, fail)
 
-    comparison = data.get("comparison")
-    if (
-        not isinstance(comparison, Mapping)
-        or not isinstance(comparison.get("mode"), str)
-        or not comparison["mode"]
-    ):
-        fail("financial_evaluation.comparison 须包含非空字符串 mode")
+    _validate_fin_comparison(data.get("comparison"), fail)
 
     tax_cash = _require_mapping(data.get("tax_cash"), "financial_evaluation.tax_cash", fail)
     for key in _FIN_EVAL_TAX_LIST_FIELDS:
         subitems = _require_list(tax_cash.get(key), f"financial_evaluation.tax_cash.{key}", fail)
         for idx, item in enumerate(subitems):
-            _require_mapping(item, f"financial_evaluation.tax_cash.{key}[{idx}]", fail)
+            t_label = f"financial_evaluation.tax_cash.{key}[{idx}]"
+            t_map = _require_mapping(item, t_label, fail)
+            if key == "depreciation":
+                _validate_fin_depreciation(t_map, t_label, fail)
+            else:
+                _validate_fin_spec_row(t_map, _FIN_TAX_LIST_SPECS[key], t_label, fail)
 
     evaluation = _require_mapping(data.get("evaluation"), "financial_evaluation.evaluation", fail)
     _require_keys(
