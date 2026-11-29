@@ -46,6 +46,13 @@ BACKEND_GROUPS = {
              "test_diagnostics.py", "test_protocol_baseline.py"),
     "api": ("test_http_contract.py", "test_api_request_deps.py", "test_protocol_baseline.py"),
     "bootstrap": ("test_bootstrap.py", "test_highs_readiness.py"),
+    "ecosystem": (
+        "test_e2_local_ecosystem.py",
+        "test_e5a_product_integration.py",
+        "test_e5b_reference_artifacts.py",
+        "test_architecture_gates.py",
+        "test_job_runner_stage_orchestration.py",
+    ),
 }
 BROWSER_GROUPS = {
     "auth": ("auth-navigation-model.spec.ts", "logout-failure.spec.ts"),
@@ -72,6 +79,7 @@ BROWSER_GROUPS = {
     "core": ("error-envelope.spec.ts",),
     "api": ("error-envelope.spec.ts",),
     "bootstrap": (),
+    "ecosystem": ("e5a-open-ecosystem.spec.ts",),
     "ui": ("page-loading.spec.ts",),
 }
 
@@ -96,6 +104,7 @@ ALIASES = {
     "storage": "storage", "core": "core", "bootstrap": "bootstrap",
     "main": "bootstrap", "deployment": "bootstrap", "deps": "api",
     "health": "bootstrap", "wrapper_keys": "api", "validation": "assembly",
+    "ecosystem": "ecosystem",
 }
 
 
@@ -197,6 +206,7 @@ FRONTEND_GROUPS = {
     "core": ("error-envelope.test.mjs",),
     "api": ("error-envelope.test.mjs", "auth_admin_contracts.test.mjs"),
     "bootstrap": (),
+    "ecosystem": ("e5a_ecosystem_mappers.test.mjs",),
     "ui": (),
 }
 PAGE_LOGIC = {
@@ -252,24 +262,38 @@ def find_area(path: str, prefix: str) -> str | None:
 # timed-out lane 3's live per-node completion logs. No tests are excluded.
 # Unknown file cost remains an estimate, never a claim of measured runtime.
 BACKEND_SECONDS = {
-    "test_full_horizon_solve.py": 536,
-    "test_prediction_capability.py": 422,
-    "test_highs_readiness.py": 397,
-    "test_evaluation_cashflow_chain.py": 425,
-    "test_financial_facts.py": 160,
-    "test_vat_monthly.py": 95,
-    "test_issue04_d2.py": 91,
-    "test_package_configs.py": 45,
-    "test_config_revisions.py": 27,
-    "test_npv_objective.py": 60,
+    "test_p1_s3_multiscale.py": 450,
+    "test_demand_envelope.py": 420,
+    "test_evaluation_cashflow_chain.py": 400,
+    "test_highs_milp_provider.py": 350,
+    "test_p1_s3_templates.py": 300,
+    "test_step_relations_s2.py": 260,
+    "test_worker_compute_chain.py": 260,
+    "test_f4_pipeline_switch.py": 240,
+    "test_financial_facts.py": 220,
+    "test_full_horizon_solve.py": 220,
+    "test_vat_monthly.py": 180,
+    "test_s2_generator_mutex_export.py": 160,
+    "test_p3_f3_nf_integration.py": 150,
+    "test_prediction_capability.py": 150,
+    "test_highs_readiness.py": 120,
+    "test_p3_system_equations.py": 100,
+    "test_issue04_d2.py": 95,
+    "test_p1_compiler_s1.py": 80,
+    "test_s2_on_demand_mutex_solver.py": 70,
+    "test_npv_objective.py": 70,
+    "test_p1_s4_sources.py": 65,
+    "test_f2_solver_restoration.py": 60,
+    "test_campus_project_chain.py": 60,
     "test_income_annual.py": 55,  # partitioned by function in four-lane runs
     "test_auth_api.py": 51,
+    "test_package_configs.py": 45,
     "test_package_project_models.py": 40,
     "test_project_api.py": 35,
     "test_device_data_upload.py": 33,
+    "test_config_revisions.py": 27,
     "test_model_template_api.py": 25,
     "test_dataset_api.py": 20,
-    "test_campus_project_chain.py": 140,
 }
 
 # The computation-chain file alone consumed ~35 minutes in the fourth-lane
@@ -277,11 +301,11 @@ BACKEND_SECONDS = {
 # first success 14m08s / components 7m11s / two solves + evaluation 13m43s.
 # Keep both solver invocations, real devices, all assertions and negative cases.
 COMPUTATION_CHAIN_NODE_SECONDS = {
-    "test_chain_success_reports_business_result": 850,
-    "test_chain_success_reports_declared_components": 433,
-    "test_chain_two_solves_feed_yearly_evaluation": 825,
-    "test_chain_infeasible_model_reports_math_status": 8,
-    "test_gas_volume_driver_same_source_across_gates": 7,
+    "test_chain_success_reports_business_result": 55,
+    "test_chain_success_reports_declared_components": 30,
+    "test_chain_two_solves_feed_yearly_evaluation": 90,
+    "test_chain_infeasible_model_reports_math_status": 30,
+    "test_gas_volume_driver_same_source_across_gates": 10,
 }
 # Docker CI 41279935541 after sparse bound inference repair: heavy income
 # cases now complete in roughly 5-8s. These are scheduling estimates, not
@@ -1071,6 +1095,17 @@ def self_test() -> None:
     assert pick(["backend/iesplan/core/units.py"])["plugins_run"] == "true"
     assert pick(["backend/iesplan/__init__.py"])["plugins_run"] == "true"
     assert pick(["backend/solver-executables/ies-highs-solver"])["plugins_run"] == "true"
+    eco = pick(["backend/iesplan/application/ecosystem/plugins.py"])
+    assert eco["backend_run"] == "true"
+    eco_tests = set(eco["backend_tests"].split())
+    assert {
+        "tests/test_e2_local_ecosystem.py",
+        "tests/test_e5a_product_integration.py",
+        "tests/test_architecture_gates.py",
+    } <= eco_tests
+    assert len(eco_tests) < 15
+    assert "e5a-open-ecosystem.spec.ts" in eco["browser_specs"].split()
+    assert "e5a_ecosystem_mappers.test.mjs" in eco["frontend_tests"].split()
     doc_sel = pick(["docs/readme.md"])
     assert (
         doc_sel["sdk_run"] == "false"
