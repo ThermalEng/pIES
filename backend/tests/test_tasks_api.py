@@ -438,7 +438,7 @@ def _run_task(
 
 
 def test_idempotent_create_and_snapshot_dedup(client: TestClient, db: Session) -> None:
-    """同幂等键返回同一任务; 无键提交拒绝(422); 不同输入生成新快照。"""
+    """同幂等键返回同一任务; 无键提交建新任务; 空键拒绝(422); 不同输入生成新快照。"""
     owner = make_user(db, "owner_idem")
     pid = _prepare_project(client, db, owner)
     rev = _save_config(client, pid, owner)
@@ -464,9 +464,16 @@ def test_idempotent_create_and_snapshot_dedup(client: TestClient, db: Session) -
     assert body["task"]["id"] == task_a["id"]
     assert body["task"]["calc_snapshot_id"] == snapshot_a
 
-    # 3) 无键提交 → 422(宪法 §5.5: Task 请求必须携带幂等键)
-    status, body = _submit_task(client, pid, owner)
+    # 3) 非法空键拒绝(422); 合法无键提交 → 201 新建任务并复用已有同内容快照
+    status, _ = _submit_task(
+        client, pid, owner, config={"config_revision": rev}, idempotency_key=""
+    )
     assert status == 422
+    status, body = _submit_task(client, pid, owner, config={"config_revision": rev})
+    assert status == 201
+    assert body["replayed"] is False
+    assert body["task"]["id"] != task_a["id"]
+    assert body["task"]["calc_snapshot_id"] == snapshot_a
 
     # 4) 不同输入(config 不同 → 快照输入不同, 带新键) → 201 新任务新快照
     status, body = _submit_task(
@@ -497,11 +504,11 @@ def test_idempotent_create_and_snapshot_dedup(client: TestClient, db: Session) -
     assert isinstance(receipt["diagnostics"], list)
     assert all(not item.get("blocking", False) for item in receipt["diagnostics"])
 
-    # 6) 列表可见 2 个任务(步骤 2/3 均为既有任务复用; 含摘要与排队位次)
+    # 6) 列表可见 3 个任务(步骤 3 无键提交建第 2 个任务并复用快照 1; 含摘要与排队位次)
     resp = client.get(f"/api/projects/{pid}/tasks", headers=_h(client, owner))
     assert resp.status_code == 200
     items = resp.json()["items"]
-    assert len(items) == 2
+    assert len(items) == 3
     first = items[0]
     assert first["summary"]["queue_position"] is not None
     assert first["summary"]["percent"] == 0.0

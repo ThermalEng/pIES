@@ -804,23 +804,34 @@ def test_project_semantics(client: TestClient, db: Session) -> None:
 
 
 def test_task_semantics(client: TestClient, db: Session) -> None:
-    """无键提交 → 422; 幂等键命中 → 200 replayed; 不同键同输入建新任务; 任务可取消。"""
+    """空幂等键 → 422; 无键提交 → 201; 幂等命中 → 200 replayed; 不同键同输入建新任务; 可取消。"""
     eng_id = _seed_engineer_direct(client, db)
     ctx = _prepare_project(client, db, eng_id)
 
-    # 无键提交直接拒绝(宪法 §5.5)
+    # 非法空幂等键直接拒绝(422)
     resp = client.post(
         f"/api/projects/{ctx['project_id']}/tasks",
-        json={"task_type": "calc", "config": {"horizon_years": 1}},
+        json={
+            "task_type": "calc",
+            "config": {"config_revision": ctx["config_revision"]},
+            "idempotency_key": "",
+        },
         headers=_h(client, eng_id),
     )
     assert resp.status_code == 422
+
+    # 无键提交 → 201 正常创建任务
+    task_no_key, status_no_key = _submit_calc_task(
+        client, eng_id, ctx["project_id"], idempotency_key=None,
+        config_revision=ctx["config_revision"],
+    )
+    assert status_no_key == 201
 
     task_id, status_code = _submit_calc_task(
         client, eng_id, ctx["project_id"], idempotency_key="it-sem-0",
         config_revision=ctx["config_revision"],
     )
-    assert status_code == 201
+    assert status_code == 201 and task_id != task_no_key
 
     # 不同键、同输入 → 新任务(不再有快照级去重)
     task_id2, status_code2 = _submit_calc_task(

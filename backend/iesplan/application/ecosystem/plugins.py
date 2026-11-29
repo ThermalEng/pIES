@@ -138,7 +138,7 @@ def _extract_zip_entries_unchecked(zip_bytes: bytes) -> tuple[dict[str, bytes], 
     return files, dirs
 
 
-def _inspect_plugin_zip(zip_bytes: bytes) -> tuple[dict[str, Any], dict[str, bytes], set[str]]:
+def inspect_plugin_zip(zip_bytes: bytes) -> tuple[dict[str, Any], dict[str, bytes], set[str]]:
     """入口唯一安全解压检查与完整 ies.algorithm-plugin@1.0.0 清单校验。"""
     if not zip_bytes:
         raise EcosystemValidationError("插件 ZIP 文件为空")
@@ -810,7 +810,7 @@ def upload_plugin_zip_case(
         )
     raw_bytes = bytes(zip_bytes)
 
-    manifest, files, dirs = _inspect_plugin_zip(raw_bytes)
+    manifest, files, dirs = inspect_plugin_zip(raw_bytes)
     kind = str(manifest["kind"])
     stable_id = str(manifest["plugin_id"])
     version = str(manifest["version"])

@@ -22,7 +22,7 @@ from iesplan.application.ecosystem.common import verify_external_sha256
 from iesplan.application.ecosystem.device_models import import_device_model_case
 from iesplan.application.ecosystem.integration import augment_stage_registries_for_user
 from iesplan.application.ecosystem.plugins import (
-    _inspect_plugin_zip,
+    inspect_plugin_zip,
     install_artifact_for_user_case,
     upload_plugin_zip_case,
 )
@@ -514,7 +514,7 @@ def install_from_market_case(
             source_origin="online_market",
         )
     else:
-        manifest, _, _ = _inspect_plugin_zip(raw_bytes)
+        manifest, _, _ = inspect_plugin_zip(raw_bytes)
         actual_triplet = (str(manifest["plugin_id"]), str(manifest["kind"]), str(manifest["version"]))
         expected_triplet = (selected_id, kind, str(entry["version"]))
         if actual_triplet != expected_triplet:
