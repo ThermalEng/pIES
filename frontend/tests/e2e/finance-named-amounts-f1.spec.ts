@@ -200,7 +200,7 @@ test('F1 document -> form -> same-solve named facts -> exact Excel and frozen hi
   const expectedCosts = fin.cost_items.map(item => [item.instance_id, item.finance_type, item.component, item.item_id, item.axis, item.period,
     item.raw, item.gross, item.deductible_input, item.net_basis, item.unit])
   const expectedAmounts = fin.amounts.flatMap(amount => amount.values.map(value => [amount.id, amount.axis, value.period,
-    /^[=+@-]/.test(value.value) ? "'" + value.value : value.value, amount.unit]))
+    value.value, amount.unit]))
   expect(excelRows(file, '命名成本明细')).toEqual(expectedCosts)
   expect(excelRows(file, '命名金额')).toEqual(expectedAmounts)
   expect(path.extname(download.suggestedFilename())).toBe('.xlsx')

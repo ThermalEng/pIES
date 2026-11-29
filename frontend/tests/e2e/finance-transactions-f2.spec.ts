@@ -223,16 +223,15 @@ test('F2 documents -> same-solve payment/asset/tax facts -> Excel and frozen his
   const download = await downloadPromise
   const file = testInfo.outputPath('f2-frozen-report.xlsx')
   await download.saveAs(file)
-  const safe = (text: string) => /^[=+@-]/.test(text) ? "'" + text : text
   expect(workbookRows(file, '收付发生项')).toEqual(fin.cash_movements.map(row => [row.id, row.axis, row.period, row.direction, row.price_basis,
-    row.raw, row.gross, row.deductible_input, row.net_basis, row.output_tax, row.net_revenue, row.end_unpaid, fin.currency].map(v => typeof v === 'string' ? safe(v) : v)))
+    row.raw, row.gross, row.deductible_input, row.net_basis, row.output_tax, row.net_revenue, row.end_unpaid, fin.currency]))
   expect(workbookRows(file, '收付支付计划')).toEqual(fin.cash_movements.flatMap(row => row.payments.map((p, index) => [row.id, row.axis, row.period,
-    index + 1, p.at.kind, p.at.kind === 'financial_year' ? p.at.year : p.at.month, p.ratio, safe(p.amount), fin.currency])))
+    index + 1, p.at.kind, p.at.kind === 'financial_year' ? p.at.year : p.at.month, p.ratio, p.amount, fin.currency])))
   expect(workbookRows(file, '资产基础')).toEqual(fin.assets.map(a => [a.id, a.basis, a.capitalized_at.kind,
     a.capitalized_at.kind === 'financial_year' ? a.capitalized_at.year : a.capitalized_at.month, a.available_from, fin.currency]))
   expect(workbookRows(file, '资产账面值')).toEqual(fin.assets.flatMap(a => a.book_values.map(v => [a.id, v.year, v.value, fin.currency])))
-  expect(workbookRows(file, '规则级增值税')).toEqual(fin.tax_cash.vat_rules.map(r => [r.rule, r.pool, r.month, safe(r.output_tax), safe(r.deductible_input), fin.currency]))
-  expect(workbookRows(file, '派生税费')).toEqual(fin.tax_cash.derived.map(r => [r.rule, r.axis, r.period, safe(r.assessed), r.payment_period, safe(r.paid), fin.currency]))
+  expect(workbookRows(file, '规则级增值税')).toEqual(fin.tax_cash.vat_rules.map(r => [r.rule, r.pool, r.month, r.output_tax, r.deductible_input, fin.currency]))
+  expect(workbookRows(file, '派生税费')).toEqual(fin.tax_cash.derived.map(r => [r.rule, r.axis, r.period, r.assessed, r.payment_period, r.paid, fin.currency]))
   expect((await fetchResult()).result.financial_evaluation).toEqual(fin)
   session.assertNoErrors([
     { method: 'GET', path: `/api/projects/${pid}/planning-config`, status: 404, times: 1 },
