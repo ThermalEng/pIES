@@ -2168,6 +2168,41 @@ def test_r1_strict_output_contracts_and_variable_map_stream_invariants(tmp_path:
     with pytest.raises(ValueError, match="npv_unit"):
         validate_financial_evaluation_doc(bad_fin)
 
+    # Closeout P1-01: explicit key presence for nullable evaluation metrics & structured list items
+    from pathlib import Path
+
+    valid_eval = {
+        "rows": [],
+        "npv": "10",
+        "npv_unit": "CNY",
+        "irr": None,
+        "irr_status": "no_solution",
+        "static_payback": None,
+        "static_status": "not_applicable",
+        "dynamic_payback": None,
+        "dynamic_status": "not_applicable",
+    }
+    missing_irr = dict(bad_fin, evaluation={k: v for k, v in valid_eval.items() if k != "irr"})
+    with pytest.raises(ValueError, match="irr"):
+        validate_financial_evaluation_doc(missing_irr)
+
+    for field, bad_item in (
+        ("annual_operation", {"financial_year": 1}),
+        ("monthly_demand", {"billing_id": "b1"}),
+        ("cost_items", {"instance_id": "hp1"}),
+        ("amounts", {"id": "a1"}),
+    ):
+        bad_list_fin = dict(bad_fin, evaluation=valid_eval, **{field: [bad_item]})
+        with pytest.raises(ValueError, match="缺少必填字段"):
+            validate_financial_evaluation_doc(bad_list_fin)
+
+    baselines_dir = Path(__file__).resolve().parent / "fixtures" / "f3_legacy_115_baselines"
+    baseline_files = sorted(baselines_dir.glob("*.json"))
+    assert baseline_files
+    for bf in baseline_files:
+        doc = json.loads(bf.read_text(encoding="utf-8"))["financial_evaluation"]
+        validate_financial_evaluation_doc(doc)
+
     # P1-02: Variable Map gap expression ID must fail, duplicate series_id & unclosed group fail
     primals = array("d", [5.0])
     gap_rec = tmp_path / "gap.jsonl"

@@ -45,6 +45,7 @@ def import_device_model_case(
     yaml_text: str | bytes,
     revision: int = 1,
     source_origin: str = "local_upload",
+    expected_device_id: str | None = None,
 ) -> dict[str, Any]:
     """导入/上传 ies.device-model@1.0.0：严格保留 ID 与 revision，同版本 409 拒绝，异版本覆盖升级。"""
     if source_origin not in SOURCE_ORIGINS:
@@ -75,6 +76,12 @@ def import_device_model_case(
 
     doc = parsed.document
     stable_id = doc.device.id
+    if expected_device_id is not None and stable_id != expected_device_id:
+        raise EcosystemValidationError(
+            f"下载的设备模型身份 {stable_id!r} 与所选市场条目 {expected_device_id!r} 不一致",
+            code="ECO-MARKET-IDENTITY-MISMATCH",
+            params={"expected_id": expected_device_id, "actual_id": stable_id, "kind": "device_model"},
+        )
     validate_artifact_stable_id(stable_id, expected_kind="device_model")
     canon_bytes = canonical_bytes(doc)
     version_str = str(rev)

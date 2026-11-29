@@ -1459,3 +1459,21 @@ def test_legacy_standalone_worker_daemon_retired() -> None:
     retired = {"assemble_compute_worker", "assemble_io_worker", "assemble_task_runtime"}
     leaked = sorted(retired & defined_funcs)
     assert not leaked, f"bootstrap 中仍残留已退场的旧 Worker 装配函数: {leaked}"
+
+
+def test_device_model_schema_identical_between_backend_and_sdk() -> None:
+    """架构门禁 27 (P3-01): Backend 与 SDK 公开分发的新版设备模型 JSON Schema 保持字节一致。"""
+    import pytest
+
+    repo_root = _find_repo_root()
+    if repo_root is None:
+        pytest.skip("sdk/pies_sdk not mounted in backend-only container context")
+    backend_schema = (
+        repo_root / "backend" / "iesplan" / "devices" / "schema" / "device-model-1.0.0.schema.json"
+    )
+    sdk_schema = (
+        repo_root / "sdk" / "pies_sdk" / "schema" / "device-model-1.0.0.schema.json"
+    )
+    assert backend_schema.read_bytes() == sdk_schema.read_bytes(), (
+        "backend 与 sdk 的 device-model-1.0.0.schema.json 已发生漂移"
+    )

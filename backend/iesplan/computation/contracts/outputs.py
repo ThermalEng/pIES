@@ -96,6 +96,20 @@ def _require_list(value: object, label: str, fail: Callable[[str], NoReturn]) ->
     return value
 
 
+def _require_int(value: object, label: str, fail: Callable[[str], NoReturn]) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        fail(f"{label} 须为整数，得到 {value!r}")
+    return value
+
+
+def _require_mapping(
+    value: object, label: str, fail: Callable[[str], NoReturn]
+) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        fail(f"{label} 须为 JSON 对象")
+    return value
+
+
 def _validate_scale_entry(entry: Any, label: str, fail: Callable[[str], NoReturn]) -> None:
     if not isinstance(entry, Mapping):
         fail(f"{label} 须为 JSON 对象")
@@ -408,8 +422,107 @@ _FIN_EVAL_TAX_LIST_FIELDS = (
 )
 
 
+_FIN_LIST_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = {
+    "payments_applied": ((), ("t",), ("ratio", "amount")),
+    "annual_operation": (
+        (),
+        ("financial_year",),
+        ("energy_net", "variable_om", "fixed_om", "maintenance", "demand_charge", "net"),
+    ),
+    "cost_items": (
+        ("instance_id", "finance_type", "component", "item_id", "axis", "unit"),
+        ("period",),
+        ("raw", "gross", "deductible_input", "net_basis"),
+    ),
+}
+
+
+def _validate_fin_construction_unit(
+    item: Mapping[str, Any], label: str, fail: Callable[[str], NoReturn]
+) -> None:
+    _require_keys(item, ("unit_id", "instance_id", "mode", "built", "scales"), label, fail)
+    for k in ("unit_id", "instance_id", "mode"):
+        _require_str(item[k], f"{label}.{k}", fail)
+    if not isinstance(item["built"], bool):
+        fail(f"{label}.built 须为布尔值")
+    for s_idx, scale in enumerate(_require_list(item["scales"], f"{label}.scales", fail)):
+        s_label = f"{label}.scales[{s_idx}]"
+        s_map = _require_mapping(scale, s_label, fail)
+        _require_keys(s_map, ("planning_variable_id", "value", "unit"), s_label, fail)
+        _require_str(s_map["planning_variable_id"], f"{s_label}.planning_variable_id", fail)
+        _require_amount_or_num(s_map["value"], f"{s_label}.value", fail)
+        _require_str(s_map["unit"], f"{s_label}.unit", fail)
+
+
+def _validate_fin_monthly_demand(
+    item: Mapping[str, Any], label: str, fail: Callable[[str], NoReturn]
+) -> None:
+    _require_keys(
+        item,
+        (
+            "billing_id",
+            "charge_id",
+            "calendar_year",
+            "calendar_month",
+            "financial_year",
+            "peak_power",
+            "peak_unit",
+            "rate",
+            "charge",
+        ),
+        label,
+        fail,
+    )
+    for k in ("billing_id", "charge_id", "peak_unit"):
+        _require_str(item[k], f"{label}.{k}", fail)
+    for k in ("calendar_year", "calendar_month", "financial_year"):
+        _require_int(item[k], f"{label}.{k}", fail)
+    for k in ("peak_power", "charge"):
+        _require_amount_or_num(item[k], f"{label}.{k}", fail)
+    rate = _require_mapping(item["rate"], f"{label}.rate", fail)
+    _require_keys(rate, ("value", "unit"), f"{label}.rate", fail)
+    _require_amount_or_num(rate["value"], f"{label}.rate.value", fail)
+    _require_str(rate["unit"], f"{label}.rate.unit", fail)
+
+
+def _validate_fin_amount(
+    item: Mapping[str, Any], label: str, fail: Callable[[str], NoReturn]
+) -> None:
+    _require_keys(item, ("id", "axis", "unit", "values"), label, fail)
+    for k in ("id", "axis", "unit"):
+        _require_str(item[k], f"{label}.{k}", fail)
+    for v_idx, entry in enumerate(_require_list(item["values"], f"{label}.values", fail)):
+        v_label = f"{label}.values[{v_idx}]"
+        v_map = _require_mapping(entry, v_label, fail)
+        _require_keys(v_map, ("period", "value"), v_label, fail)
+        _require_int(v_map["period"], f"{v_label}.period", fail)
+        _require_amount_or_num(v_map["value"], f"{v_label}.value", fail)
+
+
+def _validate_fin_list_item(
+    key: str, item: Any, idx: int, fail: Callable[[str], NoReturn]
+) -> None:
+    label = f"financial_evaluation.{key}[{idx}]"
+    obj = _require_mapping(item, label, fail)
+    if key in _FIN_LIST_SPECS:
+        str_keys, int_keys, num_keys = _FIN_LIST_SPECS[key]
+        _require_keys(obj, str_keys + int_keys + num_keys, label, fail)
+        for k in str_keys:
+            _require_str(obj[k], f"{label}.{k}", fail)
+        for k in int_keys:
+            _require_int(obj[k], f"{label}.{k}", fail)
+        for k in num_keys:
+            _require_amount_or_num(obj[k], f"{label}.{k}", fail)
+    elif key == "construction_units":
+        _validate_fin_construction_unit(obj, label, fail)
+    elif key == "monthly_demand":
+        _validate_fin_monthly_demand(obj, label, fail)
+    elif key == "amounts":
+        _validate_fin_amount(obj, label, fail)
+
+
 def validate_financial_evaluation_doc(data: Any) -> dict[str, Any]:
-    """Validate canonical ``ies.financial-evaluation@1.0.0`` top-level structure & required fields."""
+    """Validate canonical ``ies.financial-evaluation@1.0.0`` structure & required fields."""
     fail = _default_raise
     if not isinstance(data, Mapping):
         fail("financial_evaluation.json 须为 JSON 对象")
@@ -423,8 +536,8 @@ def validate_financial_evaluation_doc(data: Any) -> dict[str, Any]:
     if not isinstance(data.get("profile_id"), str):
         fail("financial_evaluation.profile_id 须为字符串")
     for key, minimum in _FIN_EVAL_INT_MINS:
-        val = data.get(key)
-        if isinstance(val, bool) or not isinstance(val, int) or val < minimum:
+        val = _require_int(data.get(key), f"financial_evaluation.{key}", fail)
+        if val < minimum:
             fail(f"financial_evaluation.{key} 须为 >= {minimum} 的整数，得到 {val!r}")
     discount_rate = data.get("discount_rate")
     if (
@@ -440,8 +553,7 @@ def validate_financial_evaluation_doc(data: Any) -> dict[str, Any]:
                 _require_amount_or_num(item, f"financial_evaluation.annual_net_flows[{idx}]", fail)
         else:
             for idx, item in enumerate(items):
-                if not isinstance(item, Mapping):
-                    fail(f"financial_evaluation.{key}[{idx}] 须为 JSON 对象")
+                _validate_fin_list_item(key, item, idx, fail)
 
     comparison = data.get("comparison")
     if (
@@ -451,45 +563,53 @@ def validate_financial_evaluation_doc(data: Any) -> dict[str, Any]:
     ):
         fail("financial_evaluation.comparison 须包含非空字符串 mode")
 
-    tax_cash = data.get("tax_cash")
-    if not isinstance(tax_cash, Mapping):
-        fail("financial_evaluation.tax_cash 须为 JSON 对象")
+    tax_cash = _require_mapping(data.get("tax_cash"), "financial_evaluation.tax_cash", fail)
     for key in _FIN_EVAL_TAX_LIST_FIELDS:
         subitems = _require_list(tax_cash.get(key), f"financial_evaluation.tax_cash.{key}", fail)
         for idx, item in enumerate(subitems):
-            if not isinstance(item, Mapping):
-                fail(f"financial_evaluation.tax_cash.{key}[{idx}] 须为 JSON 对象")
+            _require_mapping(item, f"financial_evaluation.tax_cash.{key}[{idx}]", fail)
 
-    evaluation = data.get("evaluation")
-    if not isinstance(evaluation, Mapping):
-        fail("financial_evaluation.evaluation 须为 JSON 对象")
-    ev_rows = _require_list(evaluation.get("rows"), "financial_evaluation.evaluation.rows", fail)
+    evaluation = _require_mapping(data.get("evaluation"), "financial_evaluation.evaluation", fail)
+    _require_keys(
+        evaluation,
+        (
+            "rows",
+            "npv",
+            "npv_unit",
+            "irr",
+            "irr_status",
+            "static_payback",
+            "static_status",
+            "dynamic_payback",
+            "dynamic_status",
+        ),
+        "financial_evaluation.evaluation",
+        fail,
+    )
+    ev_rows = _require_list(evaluation["rows"], "financial_evaluation.evaluation.rows", fail)
     for idx, row in enumerate(ev_rows):
         r_label = f"financial_evaluation.evaluation.rows[{idx}]"
-        if not isinstance(row, Mapping):
-            fail(f"{r_label} 须为 JSON 对象")
+        row_map = _require_mapping(row, r_label, fail)
         _require_keys(
-            row, ("year", "net", "discounted", "cumulative", "cumulative_discounted"), r_label, fail
+            row_map, ("year", "net", "discounted", "cumulative", "cumulative_discounted"), r_label, fail
         )
-        yr = row["year"]
-        if isinstance(yr, bool) or not isinstance(yr, int):
-            fail(f"{r_label}.year 须为整数")
+        _require_int(row_map["year"], f"{r_label}.year", fail)
         for col in ("net", "discounted", "cumulative", "cumulative_discounted"):
-            _require_amount_or_num(row[col], f"{r_label}.{col}", fail)
-    _require_amount_or_num(evaluation.get("npv"), "financial_evaluation.evaluation.npv", fail)
-    _require_str(evaluation.get("npv_unit"), "financial_evaluation.evaluation.npv_unit", fail)
+            _require_amount_or_num(row_map[col], f"{r_label}.{col}", fail)
+    _require_amount_or_num(evaluation["npv"], "financial_evaluation.evaluation.npv", fail)
+    _require_str(evaluation["npv_unit"], "financial_evaluation.evaluation.npv_unit", fail)
     _require_amount_or_num(
-        evaluation.get("irr"), "financial_evaluation.evaluation.irr", fail, allow_none=True
+        evaluation["irr"], "financial_evaluation.evaluation.irr", fail, allow_none=True
     )
-    _require_str(evaluation.get("irr_status"), "financial_evaluation.evaluation.irr_status", fail)
+    _require_str(evaluation["irr_status"], "financial_evaluation.evaluation.irr_status", fail)
     for prefix in ("static", "dynamic"):
         _require_str(
-            evaluation.get(f"{prefix}_status"),
+            evaluation[f"{prefix}_status"],
             f"financial_evaluation.evaluation.{prefix}_status",
             fail,
         )
         pb_val = _require_amount_or_num(
-            evaluation.get(f"{prefix}_payback"),
+            evaluation[f"{prefix}_payback"],
             f"financial_evaluation.evaluation.{prefix}_payback",
             fail,
             allow_none=True,
