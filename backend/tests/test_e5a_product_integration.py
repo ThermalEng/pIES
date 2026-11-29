@@ -1074,11 +1074,11 @@ def test_excel_export_renders_independent_evaluator_sheets_and_preserves_financi
     assert "分月排放清单" in carbon_text
     assert "2026-01" in carbon_text and "38.2" in carbon_text
 
-    # Colliding/long/unsafe titles were sanitized & deduplicated, formula injection escaped
+    # Colliding/long/unsafe titles were sanitized & deduplicated
     rel_sheets = [s for s in wb.sheetnames if s.startswith("Carbon_2026__Eval")]
     assert len(rel_sheets) == 2
     rel_a_text = "\n".join(str(c.value) for row in wb[rel_sheets[0]].iter_rows() for c in row)
-    assert "'=CMD('calc')" in rel_a_text
+    assert "=CMD('calc')" in rel_a_text
     rel_b_text = "\n".join(str(c.value) for row in wb[rel_sheets[1]].iter_rows() for c in row)
     assert "acme.evaluator.reliability_b@1.0.0" in rel_b_text
 

@@ -231,7 +231,6 @@ def test_package_keeps_frozen_comparison_without_forging_local_tasks(client, db)
         db,
         importer,
         get_object(db, exported.object_id),
-        idempotency_key="f3-import",
     )
     imported = packages_uc.confirm_import(db, importer, proposal.id)
     draft = load_content_object(db, get_draft(db, imported.current_draft_id).content_object_id)

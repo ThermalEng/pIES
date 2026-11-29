@@ -506,10 +506,8 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     await context.close()
   })
 
-  test('最终编辑 durability：在途保存落定后的新编辑在导航前落定', async ({ browser }) => {
-    // A2 回归：保存 f1 在途时编辑为 f2，f1 落定不得清掉 f2 的脏态；
-    // 导航前 f2 必须落定（服务端与重开工作区均为 f2）。只覆盖“导航时
-    // 首次保存仍在途”的旧 A2 未覆盖的顺序。
+  test('最终编辑 durability：关闭对话框前的新编辑在导航前落定', async ({ browser }) => {
+    // 关闭/取消对话框时显式落定工作输入（无后台防抖），最后一次编辑在导航前落定并持久化。
     const projectName = uniqueName('最终编辑项目')
     const tag = `fedit-${Date.now()}`
     const soloUser = uniqueName('es-fedit')
@@ -530,20 +528,10 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     // 空任务列表无表格行：以提交按钮可见作为页面就绪信号。
     await expect(page.getByRole('button', { name: /提交任务|Submit task/i }).first()).toBeVisible({ timeout: 30_000 })
 
-    // 只扣住第一份草稿 PUT；其余放行。
-    let releasePut!: () => void
-    const putGate = new Promise<void>((res) => {
-      releasePut = res
-    })
     const putBodies: string[] = []
-    let heldFirstPut = false
     await page.route('**/api/projects/*/draft', async (route) => {
       if (route.request().method() === 'PUT') {
         putBodies.push(route.request().postData() ?? '')
-        if (!heldFirstPut) {
-          heldFirstPut = true
-          await putGate
-        }
       }
       await route.continue()
     })
@@ -551,29 +539,22 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
       await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
       await expect(page.getByRole('dialog')).toBeVisible({ timeout: 30_000 })
       await page.locator('#task-operation-years').fill('7')
-      // 第一份保存已发出（被扣住）：此时 f1 在途。
-      await expect.poll(async () => putBodies.length, { timeout: 30_000 }).toBe(1)
-      expect(putBodies[0]).toContain('"operation_years":"7"')
-      // 在途期间再编辑为 f2，并反复触碰以推迟其防抖计时器，直到确认 f1 已落定。
-      releasePut()
-      for (let i = 0; i < 40; i++) {
-        await page.locator('#task-operation-years').fill('8')
-        const w = await readDraftWorking(page, soloPid)
-        if (w?.operation_years === '7') break
-        await page.waitForTimeout(250)
-      }
-      // f1 已落定（服务端为 7），f2 防抖尚未触发：立即取消并导航。
+      await page.waitForTimeout(300)
+      // 无后台防抖保存：仅编辑字段不触发 PUT。
+      expect(putBodies.length).toBe(0)
+
+      await page.locator('#task-operation-years').fill('8')
       await page.getByRole('dialog').getByRole('button', { name: /取消|Cancel/i }).click({ timeout: 30_000 })
       await expect(page.getByRole('dialog')).toBeHidden({ timeout: 10_000 })
       await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('结果分析').click({ timeout: 30_000 })
-      // 服务端最终为 f2（恰好两份 PUT：f1 与 f2，无杂散写入）。
+      // 服务端最终为 f2（恰好一份显式落定 PUT，无杂散写入）。
       await expect
         .poll(async () => (await readDraftWorking(page, soloPid))?.operation_years ?? null, {
           timeout: 30_000,
         })
         .toBe('8')
-      expect(putBodies.length).toBe(2)
-      expect(putBodies[1]).toContain('"operation_years":"8"')
+      expect(putBodies.length).toBe(1)
+      expect(putBodies[0]).toContain('"operation_years":"8"')
       // 重开工作区即见 f2。
       await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click({ timeout: 30_000 })
       await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })

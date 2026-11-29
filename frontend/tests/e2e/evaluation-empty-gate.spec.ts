@@ -263,8 +263,7 @@ test.describe('空值门禁(非画布 GUI)', () => {
     expect(submitResponse3.status()).toBe(201)
     await expect(page.locator('.ies-table__row').nth(2)).toBeVisible({ timeout: 15_000 })
 
-    // 签名稳定性: 重开对话框填完全相同输入 → 重复提交提示出现(同签名);
-    // 确认后新键提交 201。改一个字段(费率) → 无提示直接提交(签名区分)。
+    // 重开对话框填完全相同输入 → 直接以新幂等键提交 201（C7 已移除重复任务拦截弹窗）。
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click()
     const dialog4 = page.getByRole('dialog')
     await dialog4.locator('#task-construction-period').fill('1')
@@ -272,15 +271,16 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await dialog4.locator('#task-discount-rate').fill('0.08')
     await dialog4.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
     await dialog4.locator('#task-maintenance-expenses').fill('[]')
-    await dialog4.getByRole('button', { name: /^提交任务$|^Submit task$/i }).click()
-    await expect(page.getByText('检测到相同任务')).toBeVisible({ timeout: 10_000 })
     const [submitResponse4] = await Promise.all([
       page.waitForResponse(
         (res) => res.url().includes(`/api/projects/${projectId}/tasks`) && res.request().method() === 'POST',
       ),
-      page.getByRole('button', { name: '仍然提交' }).click(),
+      dialog4.getByRole('button', { name: /^提交任务$|^Submit task$/i }).click(),
     ])
+    const submitBody4 = submitResponse4.request().postDataJSON() as Record<string, unknown>
+    expect(submitBody4.idempotency_key).not.toBe(key3)
     expect(submitResponse4.status()).toBe(201)
+    await expect(page.getByText('检测到相同任务')).toHaveCount(0)
     await expect(page.locator('.ies-table__row').nth(3)).toBeVisible({ timeout: 15_000 })
 
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click()
