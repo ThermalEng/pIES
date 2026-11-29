@@ -1807,8 +1807,8 @@ def test_p2_03_evaluator_start_failure_isolated_and_control_signals_propagated(
         assert by_eval[start_err_ref]["status"] == "failed"
         assert by_eval[start_err_ref]["error"]["code"] == "EVAL-START-001"
 
-        # Post-persist cleanup_stage JobRunnerClientError is NOT swallowed as EVAL-START-001,
-        # and does NOT clobber the already-persisted evaluator checkpoint.
+        # Post-persist cleanup_stage error warns without clobbering the completed outcome
+        # or the already-persisted evaluator checkpoint.
         plane.stage_runner.client.start_stage = orig_start  # type: ignore[method-assign]
         orig_cleanup = plane.stage_runner.client.cleanup_stage
 
@@ -1829,7 +1829,7 @@ def test_p2_03_evaluator_start_failure_isolated_and_control_signals_propagated(
         t_cleanup = int(sub_c_body["task"]["id"])
         c_cleanup = _claim(env["db"], t_cleanup)
         try:
-            assert worker_runner.run_task(env["sf"], c_cleanup, worker_id="t", compute=plane) == "failed"
+            assert worker_runner.run_task(env["sf"], c_cleanup, worker_id="t", compute=plane) == "completed"
             with env["sf"]() as check_db:
                 ev_ckpt = worker_app.load_evaluator_checkpoint(check_db, c_cleanup, 1, 1)
                 assert ev_ckpt is not None
@@ -2068,3 +2068,157 @@ def test_evaluator_retry_preserves_newer_version_latest_result_index(tmp_path: P
     finally:
         env["db"].close()
         env["engine"].dispose()
+
+
+def test_r1_strict_output_contracts_and_variable_map_stream_invariants(tmp_path: Path) -> None:
+    """P1-01 & P1-02: 公开输出契约严格校验字段/类型，Variable Map 拒绝缺失表达式/重复序列/未闭合记录。"""
+    from array import array
+
+    from iesplan.computation import ComputationUnavailableError
+    from iesplan.computation.contracts.outputs import (
+        validate_engineering_solution_doc,
+        validate_evaluation_report_doc,
+        validate_financial_evaluation_doc,
+    )
+    from iesplan.computation.result_adapters.adapter import _recover_variable_map_records
+
+    # P1-01: engineering_solution series.values / scales / planning_variables types
+    bad_sol = {
+        "schema": "ies.engineering-solution",
+        "schema_version": "1.0.0",
+        "solver_summary": {
+            "termination_reason": "optimal",
+            "math_status": "solved",
+            "has_feasible_solution": True,
+            "objective_value": 100.0,
+            "objective_unit": "CNY",
+            "best_bound": 100.0,
+            "relative_gap": 0.0,
+        },
+        "construction_units": [],
+        "series": {
+            "s1": {"instance_id": "hp1", "variable_id": "heat", "unit": "kW", "values": ["bad"]}
+        },
+        "system_series": {},
+        "planning_variables": [{"planning_variable_id": "p", "value": "bad", "unit": "kW"}],
+    }
+    with pytest.raises(ValueError):
+        validate_engineering_solution_doc(bad_sol)
+
+    # P1-01: evaluation_report non-list chart.series rejected
+    bad_rep = {
+        "schema": "ies.evaluation-report",
+        "schema_version": "1.0.0",
+        "title": "Report",
+        "evaluator": "acme.evaluator.bad@1.0.0",
+        "metrics": [],
+        "charts": [
+            {
+                "id": "c1",
+                "title": "C1",
+                "x_label": "t",
+                "y_label": "y",
+                "y_unit": "kW",
+                "series": {"not": "a list"},
+            }
+        ],
+        "tables": [],
+    }
+    with pytest.raises(ValueError, match="series"):
+        validate_evaluation_report_doc(bad_rep, expected_evaluator="acme.evaluator.bad@1.0.0")
+
+    # P1-01: financial_evaluation requires npv_unit & static/dynamic status
+    bad_fin = {
+        "schema": "ies.financial-evaluation",
+        "schema_version": "1.0.0",
+        "status": "evaluated",
+        "evaluation_years": 1,
+        "operation_years": 1,
+        "construction_period": 0,
+        "base_year": 2026,
+        "profile_id": "p1",
+        "currency": "CNY",
+        "price_basis": "constant",
+        "discount_rate": 0.08,
+        "construction_total": "100",
+        "construction_total_unit": "CNY",
+        "annual_fixed_om": "10",
+        "construction_units": [],
+        "payments_applied": [],
+        "net_cashflows": [],
+        "cost_items": [],
+        "amounts": [],
+        "cash_movements": [],
+        "assets": [],
+        "annual_operation": [],
+        "monthly_demand": [],
+        "annual_net_flows": ["10"],
+        "comparison": {"mode": "absolute"},
+        "tax_cash": {
+            "vat": [],
+            "vat_rules": [],
+            "refunds": [],
+            "income": [],
+            "depreciation": [],
+            "loss_balances": [],
+            "derived": [],
+        },
+        "evaluation": {"rows": [], "npv": "10", "irr_status": "normal"},
+    }
+    with pytest.raises(ValueError, match="npv_unit"):
+        validate_financial_evaluation_doc(bad_fin)
+
+    # P1-02: Variable Map gap expression ID must fail, duplicate series_id & unclosed group fail
+    primals = array("d", [5.0])
+    gap_rec = tmp_path / "gap.jsonl"
+    gap_rec.write_text(
+        "\n".join(
+            [
+                json.dumps(["expression", 1, 0.0]),
+                json.dumps(["terms", [[0, 1.0]]]),
+                json.dumps(["expression_end"]),
+                json.dumps(
+                    [
+                        "facts",
+                        {
+                            "construction_units": [
+                                {
+                                    "unit_id": "u1",
+                                    "instance_id": "hp1",
+                                    "mode": "mandatory",
+                                    "built": {"expression": 0},
+                                    "scales": [],
+                                }
+                            ]
+                        },
+                    ]
+                ),
+            ]
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ComputationUnavailableError, match="未定义表达式 ID"):
+        _recover_variable_map_records(gap_rec, primals, expected_columns=1)
+
+    dup_series = tmp_path / "dup_series.jsonl"
+    s1_meta = {"series_id": "s1", "instance_id": "hp1", "variable_id": "p", "unit": "kW"}
+    s1_dup_meta = {"series_id": "s1", "instance_id": "hp1", "variable_id": "q", "unit": "kW"}
+    dup_series.write_text(
+        "\n".join(
+            [
+                json.dumps(["series", {**s1_meta, "scale": 1.0, "offset": 0.0}]),
+                json.dumps(["positions", [0]]),
+                json.dumps(["series_end"]),
+                json.dumps(["series", {**s1_dup_meta, "scale": 1.0, "offset": 0.0}]),
+                json.dumps(["series_end"]),
+            ]
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ComputationUnavailableError, match="重复的 series_id"):
+        _recover_variable_map_records(dup_series, primals, expected_columns=1)
+
+    unclosed_rec = tmp_path / "unclosed.jsonl"
+    unclosed_rec.write_text(json.dumps(["expression", 0, 1.0]) + "\n", encoding="utf-8")
+    with pytest.raises(ComputationUnavailableError, match="未闭合"):
+        _recover_variable_map_records(unclosed_rec, primals, expected_columns=1)

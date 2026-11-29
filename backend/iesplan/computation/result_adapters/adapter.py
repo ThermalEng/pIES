@@ -532,7 +532,7 @@ def _recover_variable_map_records(
     *,
     expected_columns: int,
 ) -> dict[str, Any]:
-    expressions: list[float] = []
+    expressions: dict[int, float] = {}
     expr_single_col: dict[int, int] = {}
     col_conv: dict[int, tuple[str, float, float]] = {}
     unit_var_count = 0
@@ -562,7 +562,7 @@ def _recover_variable_map_records(
         if isinstance(node, Mapping):
             if "expression" in node and len(node) == 1:
                 eid = _require_non_bool_int(node["expression"], "facts.expression", minimum=0)
-                if eid >= len(expressions):
+                if eid not in expressions:
                     _fail(f"facts 引用未定义表达式 ID: {eid}")
                 return expressions[eid]
             return {key: resolve_fact_node(val) for key, val in node.items()}
@@ -584,7 +584,7 @@ def _recover_variable_map_records(
 
         if isinstance(raw_node, Mapping) and "expression" in raw_node and len(raw_node) == 1:
             eid = _require_non_bool_int(raw_node["expression"], f"{label}.expression", minimum=0)
-            if eid >= len(expressions):
+            if eid not in expressions:
                 _fail(f"{label} 引用未定义表达式 ID: {eid}")
             col = expr_single_col.get(eid)
             if col is not None and col in col_conv and col_conv[col][0] == unit:
@@ -610,17 +610,34 @@ def _recover_variable_map_records(
                     _fail(f"未知参数记录标签: {tag!r}")
 
                 if tag == "column_names":
-                    column_names.extend(record[1])
+                    if len(record) < 2 or not isinstance(record[1], list):
+                        _fail("column_names 记录须包含字符串列表")
+                    column_names.extend(_require_non_empty_str(name, "column_names[]") for name in record[1])
                 elif tag == "row_names":
-                    row_names.extend(record[1])
+                    if len(record) < 2 or not isinstance(record[1], list):
+                        _fail("row_names 记录须包含字符串列表")
+                    row_names.extend(_require_non_empty_str(name, "row_names[]") for name in record[1])
                 elif tag == "expression":
-                    current_expr_id = _require_non_bool_int(record[1], "expression.id", minimum=0)
+                    if current_expr_id is not None:
+                        _fail(f"expression {current_expr_id} 未闭合即开始新 expression")
+                    if len(record) < 3:
+                        _fail("expression 记录缺少 id 或 constant")
+                    eid = _require_non_bool_int(record[1], "expression.id", minimum=0)
+                    if eid in expressions:
+                        _fail(f"重复的 expression ID: {eid}")
+                    current_expr_id = eid
                     total = _require_finite_float(record[2], "expression.constant")
                     term_count = 0
                     single_col = None
                     single_coeff = 0.0
                 elif tag == "terms":
+                    if current_expr_id is None:
+                        _fail("terms 缺少前置 expression")
+                    if len(record) < 2 or not isinstance(record[1], list):
+                        _fail("terms 记录须包含项列表")
                     for idx, pair in enumerate(record[1]):
+                        if not isinstance(pair, list) or len(pair) != 2:
+                            _fail(f"terms[{idx}] 须为二元数组")
                         col = check_col(pair[0], f"terms[{idx}][0]")
                         c_val = _require_finite_float(pair[1], f"terms[{idx}][1]")
                         total += c_val * primals[col]
@@ -633,12 +650,14 @@ def _recover_variable_map_records(
                         _fail("expression_end 缺少前置 expression")
                     if term_count == 1 and single_col is not None and single_coeff == 1.0:
                         expr_single_col[current_expr_id] = single_col
-                    while len(expressions) <= current_expr_id:
-                        expressions.append(0.0)
                     expressions[current_expr_id] = total
                     current_expr_id = None
                 elif tag == "units":
+                    if len(record) < 2 or not isinstance(record[1], list):
+                        _fail("units 记录须包含条目列表")
                     for idx, entry in enumerate(record[1]):
+                        if not isinstance(entry, list) or len(entry) < 4:
+                            _fail(f"units[{idx}] 须包含 [col, unit, scale, offset]")
                         col = check_col(entry[0], f"units[{idx}].col")
                         unit = _require_non_empty_str(entry[1], f"units[{idx}].unit")
                         scale = _require_nonzero_scale(entry[2], f"units[{idx}].scale")
@@ -646,6 +665,8 @@ def _recover_variable_map_records(
                         col_conv[col] = (unit, scale, offset)
                         unit_var_count += 1
                 elif tag == "facts":
+                    if len(record) < 2:
+                        _fail("facts 记录缺少负载")
                     raw_facts = record[1]
                     if not isinstance(raw_facts, Mapping):
                         _fail("facts 须为 JSON 对象")
@@ -655,10 +676,16 @@ def _recover_variable_map_records(
                         resolve_scale_value=resolve_scale_value,
                     )
                 elif tag == "series":
+                    if current_series is not None:
+                        _fail(f"series {current_series['series_id']!r} 未闭合即开始新 series")
+                    if len(record) < 2:
+                        _fail("series 记录缺少元数据")
                     meta = record[1]
                     if not isinstance(meta, Mapping):
                         _fail("series 元数据须为 JSON 对象")
                     sid = _require_non_empty_str(meta.get("series_id"), "series.series_id")
+                    if sid in device_series or sid in system_series:
+                        _fail(f"重复的 series_id: {sid!r}")
                     has_system = "block" in meta or "variable" in meta
                     has_device = "instance_id" in meta or "variable_id" in meta
                     if has_system == has_device:
@@ -700,6 +727,8 @@ def _recover_variable_map_records(
                 elif tag == "positions":
                     if current_series is None:
                         _fail("positions 缺少前置 series")
+                    if len(record) < 2 or not isinstance(record[1], list):
+                        _fail("positions 记录须包含列索引列表")
                     sc = current_series["scale"]
                     off = current_series["offset"]
                     sid = current_series["series_id"]
@@ -730,9 +759,16 @@ def _recover_variable_map_records(
                         }
                     current_series = None
                 elif tag == "sources":
-                    if isinstance(record[1], Mapping):
-                        sources = dict(record[1], groups=[])
+                    if len(record) < 2 or not isinstance(record[1], Mapping):
+                        _fail("sources 记录须包含 JSON 对象")
+                    sources = dict(record[1], groups=[])
                 elif tag == "source_group":
+                    if current_group is not None:
+                        _fail("source_group 未闭合即开始新 source_group")
+                    if sources is None:
+                        _fail("source_group 缺少前置 sources")
+                    if len(record) < 3:
+                        _fail("source_group 记录缺少元数据或索引")
                     meta, compressed = record[1], record[2]
                     if not isinstance(meta, Mapping):
                         _fail("source_group 元数据须为 JSON 对象")
@@ -746,6 +782,8 @@ def _recover_variable_map_records(
                 elif tag == "targets":
                     if current_group is None or group_role is None:
                         _fail("targets 缺少前置 source_group")
+                    if len(record) < 2 or not isinstance(record[1], list):
+                        _fail("targets 记录须包含位置列表")
                     names = column_names if group_role.startswith("column:") else row_names
                     for pos in record[1]:
                         try:
@@ -756,6 +794,10 @@ def _recover_variable_map_records(
                 elif tag == "indices":
                     if current_group is None:
                         _fail("indices 缺少前置 source_group")
+                    if len(record) < 2 or not isinstance(record[1], list):
+                        _fail("indices 记录须包含索引列表")
+                    if not isinstance(current_group["indices"], list):
+                        _fail("source_group indices 非列表，无法追加")
                     current_group["indices"].extend(record[1])
                 elif tag == "source_group_end":
                     if current_group is None or sources is None:
@@ -765,6 +807,13 @@ def _recover_variable_map_records(
                     group_role = None
     except (OSError, UnicodeDecodeError) as exc:
         _fail(f"读取 {records_path} 失败: {exc}")
+
+    if current_expr_id is not None:
+        _fail(f"记录流结束时存在未闭合的 expression: {current_expr_id}")
+    if current_series is not None:
+        _fail(f"记录流结束时存在未闭合的 series: {current_series['series_id']!r}")
+    if current_group is not None:
+        _fail("记录流结束时存在未闭合的 source_group")
 
     return {
         "unit_var_count": unit_var_count,

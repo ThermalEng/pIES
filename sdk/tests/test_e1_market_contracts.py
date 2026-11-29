@@ -229,3 +229,12 @@ def test_verify_external_sha256_three_way_boundary(tmp_path: Path) -> None:
     with pytest.raises(PluginValidationError, match="required"):
         verify_external_sha256(pkg, None, required=True)
     assert verify_external_sha256(pkg, digest, required=True) == digest
+
+
+def test_load_device_model_schema_returns_canonical_contract() -> None:
+    from pies_sdk import load_device_model_schema
+
+    schema = load_device_model_schema()
+    assert schema["title"] == "ies.device-model"
+    assert schema["properties"]["schema_version"]["const"] == "1.0.0"
+    assert "valid_range" in schema["properties"]["properties"]["additionalProperties"]["properties"]

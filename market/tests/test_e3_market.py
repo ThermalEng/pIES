@@ -334,6 +334,19 @@ def test_device_validator_ast_equations_and_forbidden_fields() -> None:
     with pytest.raises(MarketValidationError, match="minimum"):
         validate_device_model_mapping(bad_range_doc)
 
+    # Shared canonical schema permits null property valid_range and enforces equation initial oneOf.
+    from copy import deepcopy
+
+    null_prop_range = deepcopy(parsed)
+    first_prop = next(iter(null_prop_range["properties"].values()))
+    first_prop["valid_range"] = None
+    assert validate_device_model_mapping(null_prop_range)["device"]["id"] == parsed["device"]["id"]
+
+    bad_initial = deepcopy(storage_doc)
+    bad_initial["equations"]["variables"]["stored_energy"]["initial"] = {"foo": "bar"}
+    with pytest.raises(MarketValidationError):
+        validate_device_model_mapping(bad_initial)
+
 
 def test_docker_selftest_builds_requirements_sets_limits_and_cleans_on_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
