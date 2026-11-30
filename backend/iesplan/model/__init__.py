@@ -27,6 +27,7 @@ from iesplan.model.contracts import (
     ProjectModelRecord,
 )
 
+advance_project_model_suffix = persistence.advance_project_model_suffix
 allocate_project_model_suffix = persistence.allocate_project_model_suffix
 create_project_model = persistence.create_project_model
 create_template = persistence.create_template
@@ -61,6 +62,7 @@ __all__ = [
     "TEMPLATE_STATUS_DISABLED",
     "TEMPLATE_STATUS_DRAFT",
     "TEMPLATE_STATUS_PUBLISHED",
+    "advance_project_model_suffix",
     "allocate_project_model_suffix",
     "create_project_model",
     "create_template",

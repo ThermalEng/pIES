@@ -342,3 +342,11 @@ export function saveLayout(projectId: number, layout: Record<string, { x: number
     // 隐私模式忽略
   }
 }
+
+/** 轻量项目克隆时将源项目的本地画布节点坐标复制到新项目。 */
+export function copyLayout(sourceProjectId: number, targetProjectId: number): void {
+  const layout = loadLayout(sourceProjectId)
+  if (Object.keys(layout).length > 0) {
+    saveLayout(targetProjectId, layout)
+  }
+}

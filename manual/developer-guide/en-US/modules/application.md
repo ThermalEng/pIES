@@ -28,7 +28,7 @@ Repositories perform `flush` or local `savepoint` only and MUST NOT override the
 | Family | Summary of Responsibilities |
 |---|---|
 | `identity` | Authentication, multi-session & idle renewal, password changes, roles, admin account management |
-| `projects` | Project creation, draft reads/writes, manual version sealing/restore, archiving, confirmed deletion |
+| `projects` | Project creation, lightweight clone, draft reads/writes, manual version sealing/restore, archiving, confirmed deletion |
 | `datasets` | Device dataset & price CSV upload validation, quality diagnostics, version history, project binding |
 | `modeling` | Project device instances, property overrides, topology edges, candidate model validation/saving & atomic ID assignment |
 | `planning` / `finance` / `calculation` | Planning config, finance triplet merge & effective snapshot refs, calculation config revision management |
@@ -40,5 +40,6 @@ Repositories perform `flush` or local `savepoint` only and MUST NOT override the
 ## Key Cross-Module Invariants
 
 - **Project model save consistency**: Candidate model bytes pass to `devices` for parsing and validation; within the same transaction, an incrementing non-reused suffix is allocated atomically alongside storing canonical YAML, validation receipt, and catalog entry—any failure rolls back cleanly without consuming an ID.
+- **Lightweight project clone boundary (`POST /api/projects/{project_id}/clone`)**: Restricted to the project owner (`403` for non-owners and admins, `401` when unauthenticated, `404` when missing or deleted; archived projects may be cloned into a new `active` project), returning `201 Created` with `{project, my_role}`. Accepts optional `name` and `description` (omitting `name` lets the server generate a unique default within the 200-character limit; explicit duplicate names return `409`). Within one transaction it clones the current editable draft, project-local custom models, current finance/planning/calculation configurations, and current dataset version metadata while sharing immutable `StoredObject` blobs via independent `ObjectRef` attachments (no physical file copy, no `.zip` package round-trip), and excludes historical tasks, project versions, and result evidence.
 - **Computation submission and queue reliability**: Submission use cases validate assembly, freeze `CalcSnapshot`, insert the `Task` (deduplicating when an idempotency key is supplied), and attach snapshot object references within one transaction; queue messages publish after commit, and even if a queue message is lost the scheduler still rediscovers queued tasks from the authoritative task table.
 - **Visible cross-store failures**: Operations spanning the database and object storage MUST NOT masquerade as single ACID transactions or build explicit operation-ID idempotent retry recovery protocols; write failures report explicitly for user retry or later admin orphan cleanup via reference manifests.

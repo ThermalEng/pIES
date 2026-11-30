@@ -253,6 +253,13 @@ export const messagesEn: Record<string, string> = {
   'ies.project.name_required': 'Project name is required',
   'ies.project.archive_ok': 'Project archived',
   'ies.project.delete_ok': 'Project deleted',
+  'ies.project.clone': 'Clone',
+  'ies.project.clone_title': 'Clone project',
+  'ies.project.clone_hint': 'Copies model & topology, finance/planning/calculation configs, and current dataset version references. Task history and results are not copied.',
+  'ies.project.clone_default_name': '{name} (Copy)',
+  'ies.project.clone_confirm_btn': 'Clone',
+  'ies.project.clone_and_open': 'Clone & open',
+  'ies.project.clone_ok': 'Cloned project "{name}"',
 
   // -------------------------------------------------------------------------
   // Modeling

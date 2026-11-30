@@ -1,0 +1,717 @@
+"""轻量项目克隆（1.3.0 Slice 4a）后端用例与 API 定向测试。
+
+覆盖范围：
+1. 模型与拓扑、布局、经济/计费/需量绑定、系统方程、财务配置、规划配置、计算配置完整复制；
+2. 克隆后独立可编辑：修改克隆项目的草稿/财务/规划/计算配置与数据集绝不影响原项目；
+3. 数据集当前版本引用复制且底层不可变 StoredObject 共享（ObjectRef 独立挂载，不物理拷贝）；
+4. 项目自定义模型（project_models）复制、对象共享与后续后缀递增不冲突；
+5. 历史任务、计算快照、历史项目版本、历史结果/报告与 imported_evidence 均不复制；
+6. 默认名称 "<原名> (副本)" / "<原名> (副本 2)"、自定义名称、显式重名 409、空白名 400；
+7. 归档项目可克隆为 active 新项目；
+8. 权限与边界：非所有者 403、管理员 403、不存在/已删项目 404、未认证 401；
+9. 审计日志记录 project.cloned。
+"""
+
+from __future__ import annotations
+
+import copy
+import os
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
+
+import pytest  # noqa: E402
+from auth_helpers import login_headers, make_user  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import create_engine, select  # noqa: E402
+from sqlalchemy.engine import Engine  # noqa: E402
+from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
+from sqlalchemy.pool import StaticPool  # noqa: E402
+from test_config_revisions import PROFILE_PAYLOAD  # noqa: E402
+from test_project_model_save import HEAT_PUMP_YAML  # noqa: E402
+
+from iesplan import configuration as configuration_domain  # noqa: E402
+from iesplan import dataset as dataset_domain  # noqa: E402
+from iesplan import model as model_domain  # noqa: E402
+from iesplan import project as project_domain  # noqa: E402
+from iesplan import tasks as tasks_domain  # noqa: E402
+from iesplan.api import projects as projects_api  # noqa: E402
+from iesplan.api.deps import get_request_db  # noqa: E402
+from iesplan.application.configuration import (  # noqa: E402
+    register_finance_profile,
+    save_finance_overrides,
+    save_planning_config,
+    set_project_finance_profile,
+)
+from iesplan.application.datasets import (  # noqa: E402
+    create_dataset,
+    upload_dataset_version,
+)
+from iesplan.application.models import save_project_model  # noqa: E402
+from iesplan.application.projects import (  # noqa: E402
+    create_version,
+    get_current_draft_content,
+)
+from iesplan.application.projects.content_objects import store_content_object  # noqa: E402
+from iesplan.audit.persistence import AuditLog  # noqa: E402
+from iesplan.config import settings  # noqa: E402
+from iesplan.db import Base  # noqa: E402
+from iesplan.identity.persistence import User as _UserForDDL  # noqa: E402,F401
+from iesplan.main import create_app  # noqa: E402
+from iesplan.results.persistence import EvidencePackage, ResultIndex  # noqa: E402
+from iesplan.storage import list_refs, put_object  # noqa: E402
+from iesplan.storage.persistence import StoredObject  # noqa: E402
+from iesplan.tasks.persistence import CalcSnapshot, Task  # noqa: E402
+
+CALC_CONFIG_SAMPLE: dict[str, Any] = {
+    "schema": "ies.calculation-config",
+    "schema_version": "1.0.0",
+    "mode": "planning",
+    "precision": "medium",
+    "generator": "ies.generator.highs_milp@1.0.0",
+    "solver": "ies.solver.highs@1.7.2",
+    "algorithm": None,
+    "predictions": [],
+    "evaluators": [],
+    "options": {"time_limit_s": 300, "mip_gap": 0.01},
+    "outputs": ["solution"],
+}
+
+
+@pytest.fixture(scope="session")
+def engine() -> Iterator[Engine]:
+    eng = create_engine(
+        "sqlite+pysqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(eng)
+    yield eng
+    eng.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _clean_tables(engine: Engine) -> Iterator[None]:
+    yield
+    with engine.begin() as conn:
+        for table in reversed(Base.metadata.sorted_tables):
+            conn.execute(table.delete())
+
+
+@pytest.fixture()
+def db_session(engine: Engine) -> Iterator[Session]:
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    with factory() as session:
+        yield session
+
+
+@pytest.fixture()
+def client(engine: Engine, db_session: Session, tmp_path: Path) -> Iterator[TestClient]:
+    settings.data_dir = tmp_path
+    app = create_app()
+    app.include_router(projects_api.router)
+
+    def _override_request_db() -> Iterator[Session]:
+        yield db_session
+
+    app.dependency_overrides[get_request_db] = _override_request_db
+    with TestClient(app, raise_server_exceptions=False) as test_client:
+        yield test_client
+
+
+def _h(client: TestClient, user) -> dict[str, str]:
+    return login_headers(client, user)
+
+
+def _create_project(client: TestClient, user, name: str, **kw: Any) -> int:
+    body = {
+        "name": name,
+        "description": "源项目描述",
+        "currency": "CNY",
+        "baseline_resolution": "1h",
+        "baseline_start_year": 2026,
+        "baseline_scenario_mode": "single",
+        **kw,
+    }
+    resp = client.post("/api/projects", json=body, headers=_h(client, user))
+    assert resp.status_code == 201, resp.text
+    return resp.json()["project"]["id"]
+
+
+def _make_dataset_csv() -> bytes:
+    from test_dataset_api import make_csv
+
+    return make_csv("1h", 480)
+
+
+def _seed_rich_project(
+    client: TestClient,
+    db_session: Session,
+    owner,
+    name: str = "园区冷热电联供",
+) -> dict[str, Any]:
+    """构建带拓扑、绑定、数据集、财务/规划/计算配置、自定义模型、版本与历史任务的源项目。"""
+    pid = _create_project(client, owner, name)
+    headers = _h(client, owner)
+
+    # 1. 数据集 + 上传两个版本（v1 与 v2），仅绑定 v2（同时构造另一数据集绑定 v1 但存在 v2）
+    csv_bytes = _make_dataset_csv()
+    ds = create_dataset(db_session, pid, "园区负荷数据", user_id=owner.id)
+    v1 = upload_dataset_version(
+        db_session, ds.id, "1h", 480, {}, csv_bytes, {}, user_id=owner.id
+    )
+    v2 = upload_dataset_version(
+        db_session, ds.id, "1h", 480, {}, csv_bytes, {}, user_id=owner.id
+    )
+    ds2 = create_dataset(db_session, pid, "气象辐照数据", user_id=owner.id)
+    ds2_v1 = upload_dataset_version(
+        db_session, ds2.id, "1h", 480, {}, csv_bytes, {}, user_id=owner.id
+    )
+    ds2_v2 = upload_dataset_version(
+        db_session, ds2.id, "1h", 480, {}, csv_bytes, {}, user_id=owner.id
+    )
+
+    # 2. 保存项目自定义设备模型
+    saved_model = save_project_model(
+        db_session,
+        owner,
+        pid,
+        model_yaml=HEAT_PUMP_YAML,
+    )["project_model"]
+    custom_device_id = saved_model["device_id"]
+
+    # 3. 更新草稿：拓扑、布局、绑定、数据集引用、工作输入
+    commands = [
+        {
+            "id": "c1",
+            "unit": "model",
+            "type": "model.upsert_device",
+            "payload": {
+                "name": "热泵1",
+                "device_type": "ies.device.heat_pump",
+                "kind": "new",
+                "params": {
+                    "cop": 3.6,
+                    "load_profile": {"mode": "data_repeat", "dataset_version_id": ds2_v1.id},
+                },
+                "position": {"x": 120, "y": 80},
+            },
+        },
+        {
+            "id": "c2",
+            "unit": "model",
+            "type": "model.upsert_device",
+            "payload": {
+                "name": "电锅炉1",
+                "device_type": custom_device_id,
+                "kind": "existing",
+                "params": {"rated_power": 250},
+                "position": {"x": 360, "y": 80},
+            },
+        },
+        {
+            "id": "c3",
+            "unit": "model",
+            "type": "model.upsert_connection",
+            "payload": {
+                "name": "conn_1",
+                "from_device": "热泵1",
+                "from_port": "heat_out",
+                "to_device": "电锅炉1",
+                "to_port": "heat_out",
+            },
+        },
+        {
+            "id": "c4",
+            "unit": "dataset",
+            "type": "dataset.bind",
+            "payload": {"dataset_version_id": v2.id, "dataset_id": ds.id, "role": "load"},
+        },
+        {
+            "id": "c5",
+            "unit": "dataset",
+            "type": "dataset.bind",
+            "payload": {"dataset_version_id": ds2_v1.id, "dataset_id": ds2.id, "role": "weather"},
+        },
+        {
+            "id": "c6",
+            "unit": "assembly",
+            "type": "assembly.set_finance_binding",
+            "payload": {"instances": {"热泵1": {"type": "none"}}},
+        },
+        {
+            "id": "c7",
+            "unit": "assembly",
+            "type": "assembly.set_tariff_bindings",
+            "payload": {
+                "bindings": {
+                    "grid_buy": {
+                        "price": "grid_import",
+                        "instance": "热泵1",
+                        "interface": "elec_in",
+                        "aggregation": "integrate_positive",
+                    }
+                }
+            },
+        },
+        {
+            "id": "c8",
+            "unit": "task",
+            "type": "task.set_working_inputs",
+            "payload": {"working": {"task_type": "planning", "operation_years": 15}},
+        },
+    ]
+    put_resp = client.put(f"/api/projects/{pid}/draft", json={"commands": commands}, headers=headers)
+    assert put_resp.status_code == 200, put_resp.text
+
+    # 4. 财务三件套（Profile + Overrides + Effective）与规划配置
+    profile_row, profile = register_finance_profile(db_session, PROFILE_PAYLOAD, owner.id)
+    set_project_finance_profile(db_session, pid, profile.profile_id, owner.id)
+    overrides_payload = {
+        "schema": "ies.finance-overrides",
+        "schema_version": "1.0.0",
+        "profile_ref": {"id": profile.profile_id},
+        "energy_prices": {
+            "grid_import": {
+                "kind": "constant",
+                "value": {"value": "0.85", "unit": "CNY/kWh"},
+            }
+        },
+    }
+    save_finance_overrides(db_session, pid, overrides_payload, owner.id)
+    planning_payload = {
+        "objective": {"sense": "minimize", "expression": "system.total_financial_cost"},
+        "variables": {
+            "hp_cap": {
+                "device_ref": "heat_pump_1",
+                "parameter": "capacity",
+                "lower_bound": "0",
+                "upper_bound": "1000",
+                "unit": "kW",
+            },
+        },
+        "constraints": {},
+    }
+    save_planning_config(db_session, pid, planning_payload, owner.id)
+
+    # 5. 计算配置
+    configuration_domain.create_calculation_config(
+        db_session,
+        project_id=pid,
+        content=copy.deepcopy(CALC_CONFIG_SAMPLE),
+        created_by=owner.id,
+    )
+    db_session.commit()
+
+    # 6. 注入 imported_evidence 到源草稿（验证克隆后被剥离）
+    src_proj = project_domain.require_project(db_session, pid)
+    src_draft = project_domain.require_current_draft(db_session, src_proj)
+    src_content = get_current_draft_content(db_session, pid)
+    src_content["imported_evidence"] = [{"package_id": 999, "objects": []}]
+    project_domain.create_draft(
+        db_session,
+        project_id=pid,
+        content_object_id=store_content_object(db_session, src_content),
+        updated_by=owner.id,
+    )
+    db_session.commit()
+
+    # 7. 创建历史项目版本 + 历史计算快照/任务 + 历史证据包/结果索引（验证均不复制）
+    ver = create_version(db_session, owner, pid, "v1 基线", "历史版本")
+    snap = CalcSnapshot(
+        project_version_id=ver.id,
+        dataset_version_ids=[v2.id],
+        calc_config_snapshot=copy.deepcopy(CALC_CONFIG_SAMPLE),
+        schema_version="1.0.0",
+        result_adapter="ies.result-adapter@1.0.0",
+        executor="ies.solver.highs@1.7.2",
+        random_seed=42,
+        device_models={},
+        evaluation={"operation_years": 15},
+        created_by=owner.id,
+    )
+    db_session.add(snap)
+    db_session.flush()
+    task = Task(
+        project_id=pid,
+        type="calc",
+        status="completed",
+        calc_snapshot_id=snap.id,
+        requested_by=owner.id,
+    )
+    db_session.add(task)
+    db_session.flush()
+    ev_obj = put_object(db_session, b"{}", "application/json", source_category="evidence")
+    ev_pkg = EvidencePackage(
+        task_id=task.id,
+        calc_snapshot_id=snap.id,
+        object_id=ev_obj.id,
+        status="complete",
+        created_by=owner.id,
+    )
+    db_session.add(ev_pkg)
+    db_session.flush()
+    db_session.add(
+        ResultIndex(
+            project_id=pid,
+            project_version_id=ver.id,
+            evidence_package_id=ev_pkg.id,
+            is_latest=True,
+        )
+    )
+    db_session.commit()
+
+    return {
+        "project_id": pid,
+        "dataset_id": ds.id,
+        "ds_v1_id": v1.id,
+        "ds_v2_id": v2.id,
+        "ds2_id": ds2.id,
+        "ds2_v1_id": ds2_v1.id,
+        "ds2_v2_id": ds2_v2.id,
+        "profile_id": profile_row.id,
+        "custom_model_id": int(saved_model["id"]),
+        "custom_device_id": custom_device_id,
+        "source_version_id": ver.id,
+        "source_task_id": task.id,
+        "source_draft_id": src_draft.id,
+    }
+
+
+def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
+    client: TestClient, db_session: Session
+) -> None:
+    """核心克隆验收：工作状态完整复制、ObjectRef 共享、编辑完全隔离、历史不复制。"""
+    owner = make_user(db_session, "clone_owner")
+    seeded = _seed_rich_project(client, db_session, owner)
+    pid = seeded["project_id"]
+    headers = _h(client, owner)
+
+    # 记录克隆前数据文件 object_id 与 StoredObject 总数
+    src_v2_files = dataset_domain.list_files(db_session, seeded["ds_v2_id"])
+    src_ds2_v1_files = dataset_domain.list_files(db_session, seeded["ds2_v1_id"])
+    src_ds2_v2_files = dataset_domain.list_files(db_session, seeded["ds2_v2_id"])
+    assert len(src_v2_files) == 1
+    src_v2_obj_id = src_v2_files[0].object_id
+    src_ds2_v1_obj_id = src_ds2_v1_files[0].object_id
+    src_ds2_v2_obj_id = src_ds2_v2_files[0].object_id
+    src_proj_before = project_domain.require_project(db_session, pid)
+    src_eff = configuration_domain.get_effective_revision(
+        db_session, pid, src_proj_before.effective_finance_revision
+    )
+    assert src_eff is not None
+    src_pm = model_domain.get_project_model(db_session, seeded["custom_model_id"])
+    assert src_pm is not None
+
+    csv_objects_before = (
+        db_session.execute(
+            select(StoredObject).where(StoredObject.media_type.like("text/csv%"))
+        )
+        .scalars()
+        .all()
+    )
+
+    # 执行克隆（指定名称）
+    resp = client.post(
+        f"/api/projects/{pid}/clone",
+        json={"name": "园区冷热电联供-方案B"},
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    cloned_id = body["project"]["id"]
+    assert cloned_id != pid
+    assert body["project"]["name"] == "园区冷热电联供-方案B"
+    assert body["project"]["description"] == "源项目描述"
+    assert body["project"]["status"] == "active"
+    assert body["project"]["currency"] == "CNY"
+    assert body["project"]["project_baseline"] == {
+        "resolution": "1h",
+        "start_year": 2026,
+        "scenario_mode": "single",
+    }
+    assert body["project"]["current_version_id"] is None
+    assert body["my_role"] == "owner"
+
+    # 1. 历史任务、历史版本、历史结果、imported_evidence 均不复制
+    assert project_domain.list_versions(db_session, cloned_id) == []
+    assert tasks_domain.list_tasks(db_session, cloned_id) == []
+    cloned_results = (
+        db_session.execute(select(ResultIndex).where(ResultIndex.project_id == cloned_id))
+        .scalars()
+        .all()
+    )
+    assert cloned_results == []
+
+    # 2. 草稿内容复制、历史证据剥离、数据集引用重映射到克隆项目
+    cloned_view = client.get(f"/api/projects/{cloned_id}", headers=headers).json()
+    assert cloned_view["versions"] == []
+    cloned_content = cloned_view["draft"]["content"]
+    assert "imported_evidence" not in cloned_content
+    assert [d["name"] for d in cloned_content["model"]["devices"]] == ["热泵1", "电锅炉1"]
+    assert len(cloned_content["model"]["connections"]) == 1
+    assert cloned_content["layout"]["positions"]["热泵1"] == {"x": 120, "y": 80}
+    assert cloned_content["finance_binding"] == {"instances": {"热泵1": {"type": "none"}}}
+    assert "grid_buy" in cloned_content["tariff_bindings"]
+    assert cloned_content["task_working_inputs"] == {"task_type": "planning", "operation_years": 15}
+
+    # 3. 数据集当前版本引用复制且底层 CSV StoredObject 零物理拷贝（ObjectRef 共享）
+    csv_objects_after = (
+        db_session.execute(
+            select(StoredObject).where(StoredObject.media_type.like("text/csv%"))
+        )
+        .scalars()
+        .all()
+    )
+    assert len(csv_objects_after) == len(csv_objects_before)
+
+    cloned_datasets = [
+        ds for ds in dataset_domain.list_datasets(db_session, cloned_id) if ds.project_id == cloned_id
+    ]
+    by_name = {ds.name: ds for ds in cloned_datasets}
+    assert set(by_name) == {"园区负荷数据", "气象辐照数据"}
+
+    # ds1 仅复制最新/已绑定的 v2（不复制未被引用的旧 v1）
+    cloned_ds1_versions = dataset_domain.list_versions(db_session, by_name["园区负荷数据"].id)
+    assert len(cloned_ds1_versions) == 1
+    cloned_ds1_files = dataset_domain.list_files(db_session, cloned_ds1_versions[0].id)
+    assert len(cloned_ds1_files) == 1
+    assert cloned_ds1_files[0].object_id == src_v2_obj_id
+    refs_v2 = list_refs(db_session, src_v2_obj_id)
+    ref_entity_ids = {int(r.ref_entity_id) for r in refs_v2 if r.ref_type == "dataset_file"}
+    assert {src_v2_files[0].id, cloned_ds1_files[0].id}.issubset(ref_entity_ids)
+
+    # ds2 同时保留被草稿绑定的 v1 与最新的 v2，两者均共享原 StoredObject
+    cloned_ds2_versions = list(reversed(dataset_domain.list_versions(db_session, by_name["气象辐照数据"].id)))
+    assert len(cloned_ds2_versions) == 2
+    assert dataset_domain.list_files(db_session, cloned_ds2_versions[0].id)[0].object_id == src_ds2_v1_obj_id
+    assert dataset_domain.list_files(db_session, cloned_ds2_versions[1].id)[0].object_id == src_ds2_v2_obj_id
+
+    # 草稿 dataset_bindings 与设备 params.load_profile.dataset_version_id 均已重映射到克隆项目
+    bound_vids = {b["dataset_version_id"] for b in cloned_content["dataset_bindings"]}
+    assert bound_vids == {cloned_ds1_versions[0].id, cloned_ds2_versions[0].id}
+    assert seeded["ds_v2_id"] not in bound_vids
+    assert seeded["ds2_v1_id"] not in bound_vids
+    hp_dev = next(d for d in cloned_content["model"]["devices"] if d["name"] == "热泵1")
+    assert hp_dev["params"]["load_profile"]["dataset_version_id"] == cloned_ds2_versions[0].id
+
+    # 4. 项目自定义模型复制、共享 model_object_id、后续新增模型后缀不冲突
+    cloned_pms = model_domain.list_project_models(db_session, cloned_id)
+    assert len(cloned_pms) == 1
+    assert cloned_pms[0].id != src_pm.id
+    assert cloned_pms[0].device_id == src_pm.device_id
+    assert cloned_pms[0].model_object_id == src_pm.model_object_id
+    assert cloned_content["project_models"][0]["id"] == str(cloned_pms[0].id)
+    extra_pm = save_project_model(
+        db_session, owner, cloned_id, model_yaml=HEAT_PUMP_YAML
+    )["project_model"]
+    assert extra_pm["suffix"] == src_pm.suffix + 1
+
+    # 5. 财务配置、规划配置、计算配置复制且 Effective 内容对象共享
+    cloned_proj = project_domain.require_project(db_session, cloned_id)
+    assert cloned_proj.finance_profile_id == seeded["profile_id"]
+    assert cloned_proj.overrides_revision == 1
+    assert cloned_proj.effective_finance_revision == 1
+    assert cloned_proj.planning_revision == 1
+
+    cloned_ovr = configuration_domain.get_overrides_revision(db_session, cloned_id, 1)
+    assert cloned_ovr is not None
+    assert cloned_ovr.content["energy_prices"]["grid_import"]["value"]["value"] == "0.85"
+
+    cloned_eff = configuration_domain.get_effective_revision(db_session, cloned_id, 1)
+    assert cloned_eff is not None
+    assert cloned_eff.content_object_id == src_eff.content_object_id
+    eff_refs = list_refs(db_session, src_eff.content_object_id)
+    eff_ref_ids = {int(r.ref_entity_id) for r in eff_refs if r.ref_type == "effective_finance_revision"}
+    assert {src_eff.id, cloned_eff.id}.issubset(eff_ref_ids)
+
+    cloned_plan = configuration_domain.get_planning_revision(db_session, cloned_id, 1)
+    assert cloned_plan is not None
+    assert cloned_plan.content["objective"]["expression"] == "system.total_financial_cost"
+
+    cloned_calc = configuration_domain.get_latest_calculation_config(db_session, cloned_id)
+    assert cloned_calc is not None
+    assert cloned_calc.version == 1
+    assert cloned_calc.content["options"]["time_limit_s"] == 300
+
+    # 6. 独立可编辑：修改克隆项目草稿、财务、计算配置与数据集，绝不影响原项目
+    edit_resp = client.put(
+        f"/api/projects/{cloned_id}/draft",
+        json={
+            "commands": [
+                {
+                    "id": "clone-edit-1",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "热泵1",
+                        "params": {"cop": 4.8},
+                    },
+                },
+                {
+                    "id": "clone-edit-2",
+                    "unit": "dataset",
+                    "type": "dataset.unbind",
+                    "payload": {"dataset_version_id": cloned_ds1_versions[0].id},
+                },
+            ]
+        },
+        headers=headers,
+    )
+    assert edit_resp.status_code == 200, edit_resp.text
+
+    save_finance_overrides(
+        db_session,
+        cloned_id,
+        {
+            "schema": "ies.finance-overrides",
+            "schema_version": "1.0.0",
+            "profile_ref": {"id": PROFILE_PAYLOAD["profile"]["id"]},
+            "energy_prices": {
+                "grid_import": {
+                    "kind": "constant",
+                    "value": {"value": "1.25", "unit": "CNY/kWh"},
+                }
+            },
+        },
+        owner.id,
+    )
+    configuration_domain.create_calculation_config(
+        db_session,
+        project_id=cloned_id,
+        content={**CALC_CONFIG_SAMPLE, "options": {"time_limit_s": 999, "mip_gap": 0.005}},
+        created_by=owner.id,
+    )
+    db_session.commit()
+
+    # 原项目保持原样
+    src_after_view = client.get(f"/api/projects/{pid}", headers=headers).json()
+    src_hp = next(d for d in src_after_view["draft"]["content"]["model"]["devices"] if d["name"] == "热泵1")
+    assert src_hp["params"]["cop"] == 3.6
+    assert len(src_after_view["draft"]["content"]["dataset_bindings"]) == 2
+    assert len(src_after_view["versions"]) == 1
+    assert len(tasks_domain.list_tasks(db_session, pid)) == 1
+    src_ovr_after = configuration_domain.get_overrides_revision(
+        db_session, pid, project_domain.require_project(db_session, pid).overrides_revision
+    )
+    assert src_ovr_after is not None
+    assert src_ovr_after.content["energy_prices"]["grid_import"]["value"]["value"] == "0.85"
+    src_calc_after = configuration_domain.get_latest_calculation_config(db_session, pid)
+    assert src_calc_after is not None
+    assert src_calc_after.content["options"]["time_limit_s"] == 300
+
+    # 7. 审计记录
+    audit_row = db_session.execute(
+        select(AuditLog).where(
+            AuditLog.entity_type == "project",
+            AuditLog.entity_id == cloned_id,
+            AuditLog.action == "project.cloned",
+        )
+    ).scalar_one_or_none()
+    assert audit_row is not None
+    assert audit_row.after["source_project_id"] == pid
+
+
+def test_clone_default_naming_duplicate_and_archived_project(
+    client: TestClient, db_session: Session
+) -> None:
+    """默认命名去重、显式重名 409、空白名 400、归档项目可克隆为 active。"""
+    owner = make_user(db_session, "clone_name_owner")
+    headers = _h(client, owner)
+    pid = _create_project(client, owner, "基线项目")
+
+    # 1. 不传请求体 → "<原名> (副本)"
+    r1 = client.post(f"/api/projects/{pid}/clone", headers=headers)
+    assert r1.status_code == 201, r1.text
+    assert r1.json()["project"]["name"] == "基线项目 (副本)"
+
+    # 2. 传空对象 {} → 自动递增 "<原名> (副本 2)"
+    r2 = client.post(f"/api/projects/{pid}/clone", json={}, headers=headers)
+    assert r2.status_code == 201, r2.text
+    assert r2.json()["project"]["name"] == "基线项目 (副本 2)"
+
+    # 3. 显式重名 → 409
+    r_dup = client.post(
+        f"/api/projects/{pid}/clone",
+        json={"name": "基线项目 (副本)"},
+        headers=headers,
+    )
+    assert r_dup.status_code == 409
+
+    # 4. 空白名称 → 400
+    r_blank = client.post(
+        f"/api/projects/{pid}/clone",
+        json={"name": "   "},
+        headers=headers,
+    )
+    assert r_blank.status_code == 400
+
+    # 5. 归档源项目仍可被所有者克隆为 active 新项目
+    arch = client.post(f"/api/projects/{pid}/archive", headers=headers)
+    assert arch.status_code == 200
+    r_arch_clone = client.post(
+        f"/api/projects/{pid}/clone",
+        json={"name": "从归档派生的新方案"},
+        headers=headers,
+    )
+    assert r_arch_clone.status_code == 201, r_arch_clone.text
+    assert r_arch_clone.json()["project"]["status"] == "active"
+
+    # 6. 接近 200 字符上限的合法源项目名，省略 name 时由服务端截断并递增去重
+    long_name = "L" * 200
+    long_pid = _create_project(client, owner, long_name)
+    r_long_1 = client.post(f"/api/projects/{long_pid}/clone", json={}, headers=headers)
+    assert r_long_1.status_code == 201, r_long_1.text
+    n1 = r_long_1.json()["project"]["name"]
+    assert len(n1) <= 200 and n1.endswith(" (副本)")
+    r_long_2 = client.post(f"/api/projects/{long_pid}/clone", json={}, headers=headers)
+    assert r_long_2.status_code == 201, r_long_2.text
+    n2 = r_long_2.json()["project"]["name"]
+    assert len(n2) <= 200 and n2.endswith(" (副本 2)") and n2 != n1
+
+
+def test_clone_authorization_and_not_found(client: TestClient, db_session: Session) -> None:
+    """越权拒绝（非所有者 403、管理员 403、未登录 401）与不存在/已删除 404。"""
+    owner = make_user(db_session, "auth_owner")
+    stranger = make_user(db_session, "auth_stranger")
+    admin = make_user(db_session, "auth_admin", role="admin")
+    pid = _create_project(client, owner, "私有工程")
+
+    # 未登录 → 401（清除 TestClient 上一步登录留下的会话 Cookie）
+    client.cookies.clear()
+    assert client.post(f"/api/projects/{pid}/clone", json={"name": "未登录克隆"}).status_code == 401
+
+    # 非所有者 → 403
+    r_stranger = client.post(
+        f"/api/projects/{pid}/clone",
+        json={"name": "越权克隆"},
+        headers=_h(client, stranger),
+    )
+    assert r_stranger.status_code == 403
+
+    # 管理员 → 403（管理员不持有业务项目，不可编辑/克隆）
+    r_admin = client.post(
+        f"/api/projects/{pid}/clone",
+        json={"name": "管理员克隆"},
+        headers=_h(client, admin),
+    )
+    assert r_admin.status_code == 403
+
+    # 不存在 → 404
+    r_missing = client.post(
+        "/api/projects/999999/clone",
+        json={"name": "不存在"},
+        headers=_h(client, owner),
+    )
+    assert r_missing.status_code == 404
+
+    # 已软删项目 → 404
+    assert client.delete(f"/api/projects/{pid}", headers=_h(client, owner)).status_code == 204
+    r_deleted = client.post(
+        f"/api/projects/{pid}/clone",
+        json={"name": "克隆已删除"},
+        headers=_h(client, owner),
+    )
+    assert r_deleted.status_code == 404

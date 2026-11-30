@@ -13,6 +13,7 @@
 - GET    /api/projects/{id}/versions/{vid}     版本详情
 - POST   /api/projects/{id}/versions/{vid}/restore   恢复版本(新版本+新草稿)
 - POST   /api/projects/{id}/apply-result       应用方案(任务引用+解标识+确认时修订→来源版本基线派生新版本)
+- POST   /api/projects/{id}/clone              轻量克隆项目(复制可编辑工作状态与数据集版本引用)
 - POST   /api/projects/{id}/archive|unarchive  归档/撤销归档
 - DELETE /api/projects/{id}                    删除项目（仅所有者）
 """
@@ -56,6 +57,15 @@ class ProjectCreateRequest(BaseModel):
     baseline_resolution: Literal["15min", "30min", "1h"]
     baseline_start_year: int
     baseline_scenario_mode: Literal["single"]
+    description: str | None = Field(default=None, max_length=2000)
+
+
+class ProjectCloneRequest(BaseModel):
+    """轻量项目克隆请求体（名称可选，省略时默认 "<原名> (副本)"）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, max_length=200)
     description: str | None = Field(default=None, max_length=2000)
 
 
@@ -243,6 +253,23 @@ def apply_result_endpoint(
         description=payload.description,
     )
     return result
+
+
+@router.post("/{project_id}/clone", status_code=201, summary="轻量克隆项目")
+def clone_project_endpoint(
+    project_id: int,
+    db: Annotated[Session, Depends(get_request_db)],
+    user: CurrentUser,
+    payload: ProjectCloneRequest | None = None,
+) -> dict:
+    """轻量克隆项目：直接复制可编辑工作状态与当前数据集版本引用，不复制历史任务与结果证据。"""
+    return project_ops.clone_project_case(
+        db,
+        user,
+        project_id,
+        name=payload.name if payload else None,
+        description=payload.description if payload else None,
+    )
 
 
 @router.post("/{project_id}/archive", summary="归档项目")

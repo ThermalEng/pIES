@@ -263,6 +263,13 @@ export const messagesZh: Record<string, string> = {
   'ies.project.name_required': '项目名称不能为空',
   'ies.project.archive_ok': '项目已归档',
   'ies.project.delete_ok': '项目已删除',
+  'ies.project.clone': '克隆',
+  'ies.project.clone_title': '克隆项目',
+  'ies.project.clone_hint': '将复制模型与拓扑、财务/规划/计算配置及当前数据集版本引用，不复制历史任务与计算结果。',
+  'ies.project.clone_default_name': '{name} (副本)',
+  'ies.project.clone_confirm_btn': '确认克隆',
+  'ies.project.clone_and_open': '克隆并打开',
+  'ies.project.clone_ok': '已克隆项目「{name}」',
 
   // -------------------------------------------------------------------------
   // 系统建模
