@@ -6,6 +6,7 @@
  *   POST   /api/projects                          创建项目 {project, my_role}
  *   GET    /api/projects/{pid}                    项目视图 {project, draft, versions, my_role}
  *   PUT    /api/projects/{pid}/draft              草稿语义命令 {commands} → {revision}
+ *   POST   /api/projects/{id}/clone               轻量克隆项目 {project, my_role}
  *   POST   /api/projects/{id}/archive             归档 {project, my_role}
  *   POST   /api/projects/{id}/unarchive           撤销归档 {project, my_role}
  *   DELETE /api/projects/{id}                     删除(须 name 精确匹配)
@@ -63,6 +64,12 @@ export interface ProjectCreateRequestDto {
   baseline_resolution: string
   baseline_start_year: number
   baseline_scenario_mode: string
+}
+
+/** 克隆请求(与后端 ProjectCloneRequest 同形)。 */
+export interface ProjectCloneRequestDto {
+  name?: string | null
+  description?: string | null
 }
 
 /** 创建/归档响应: {project, my_role}。 */

@@ -7,6 +7,7 @@
 
 export {
   archiveProject,
+  cloneProject,
   createProject,
   deleteProject,
   getProject,
@@ -15,13 +16,17 @@ export {
   sendDraftCommand,
   unarchiveProject,
 } from './api'
+export { CloneProjectDialog } from './CloneProjectDialog'
+export type { CloneProjectDialogProps } from './CloneProjectDialog'
 export {
+  cloneRequestFromInput,
   createRequestFromInput,
   draftFromView,
   projectFromDto,
   projectFromMutation,
   projectFromView,
   projectListFromServer,
+  resolveCloneSubmitInput,
 } from './mappers'
 export type {
   DraftBindingDto,
@@ -39,6 +44,7 @@ export type {
   DraftUpdateResponseDto,
   DraftViewDto,
   ProjectBaselineDto,
+  ProjectCloneRequestDto,
   ProjectCreateRequestDto,
   ProjectDto,
   ProjectListItemDto,

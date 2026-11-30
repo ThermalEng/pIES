@@ -11,6 +11,15 @@ Inside the project workbench, the top header consistently displays the project n
 - **Archive / Unarchive**: Sets a finished project to read-only while preserving all versions, tasks, and results. Click **Archive** in the project list or project settings and confirm; to resume editing, open the **Archived** list and click **Unarchive**.
 - **Delete project**: Deletion is permanent and cannot be undone. Back up by exporting a project package or report beforehand. Click **Delete project**, verify the project name in the confirmation dialog, and confirm.
 
+## Lightweight Project Clone
+
+To derive a new scenario from an existing project without round-tripping through a full `.zip` project package export/import, use **Project Clone** directly in the workbench:
+
+- **Entry points**: Click **Clone** in a project row on the **Projects** page (choose **Clone** to refresh the list or **Clone & open** to open the new project immediately), or click **Clone project** in the workbench top header to clone and open directly.
+- **Naming**: The dialog pre-fills a default copy name; leaving the default unmodified delegates naming to the server, which enforces the 200-character limit and appends an incrementing suffix on duplicates. You may also enter any custom unique name.
+- **What is copied**: The current editable working state—system model and topology, canvas layout, project-local custom device models, current finance/planning/calculation configurations, and current dataset version references (underlying immutable data blobs are shared by reference without duplicating files). **Historical tasks, project versions, and result evidence are not copied.**
+- **Independence and status**: The cloned project belongs to the caller with **Active** status and edits independently of the source project. Owners can also clone an **Archived** project into a new editable active project.
+
 ## Project Package Sharing and Import
 
 A project package (`.zip`) transfers or shares a complete project (including models, working draft, historical versions, datasets, and historical result evidence, excluding accounts and permissions):

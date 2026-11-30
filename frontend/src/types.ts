@@ -174,6 +174,11 @@ export interface ProjectCreateInput {
   baseline_scenario_mode: 'single'
 }
 
+export interface ProjectCloneInput {
+  name?: string
+  description?: string
+}
+
 export interface ProjectDraft {
   id: EntityId
   project_id: EntityId

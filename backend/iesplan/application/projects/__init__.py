@@ -8,6 +8,10 @@
 from iesplan.application.projects.authorization import (
     ensure_access,
 )
+from iesplan.application.projects.clone import (
+    clone_project,
+    clone_project_case,
+)
 from iesplan.application.projects.content_objects import (
     load_content_object,
     store_content_object,
@@ -40,6 +44,8 @@ from iesplan.application.projects.versions import (
 __all__ = [
     "apply_scheme",
     "archive_project_case",
+    "clone_project",
+    "clone_project_case",
     "create_project",
     "create_version",
     "current_version_matches_draft",
