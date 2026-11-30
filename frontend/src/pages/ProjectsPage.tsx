@@ -27,6 +27,7 @@ import { ImportProposalDialog } from '../features/project-import'
 import { listTasks } from '../features/tasks'
 import { translateError, useI18n } from '../i18n'
 import { formatDateTime, formatRelativeTime } from '../lib/format'
+import { copyLayout } from './model/canvasModel'
 import {
   Alert,
   Badge,
@@ -602,15 +603,17 @@ export default function ProjectsPage() {
         </Alert>
       </Dialog>
 
-      {/* 轻量克隆项目(复制可编辑工作状态与当前数据集引用) */}
+      {/* 轻量克隆项目(复制可编辑工作状态、本地画布布局与当前数据集引用) */}
       <CloneProjectDialog
         project={cloneTarget}
         onClose={() => setCloneTarget(null)}
-        onCloned={async (cloned) => {
+        onCloned={async (cloned, sourceProjectId) => {
+          copyLayout(sourceProjectId, cloned.id)
           setNotice({ kind: 'success', text: t('ies.project.clone_ok', { name: cloned.name }) })
           await loadProjects(false, true)
         }}
-        onOpenProject={(projectId) => {
+        onOpenProject={(projectId, sourceProjectId) => {
+          copyLayout(sourceProjectId, projectId)
           setCloneTarget(null)
           void navigate(`/projects/${projectId}`)
         }}

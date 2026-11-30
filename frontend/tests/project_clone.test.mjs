@@ -8,7 +8,9 @@
 import {
   cloneProject,
   cloneRequestFromInput,
+  resolveCloneSubmitInput,
 } from '../src/features/projects/index.ts'
+import { copyLayout, layoutStorageKey, loadLayout, saveLayout } from '../src/pages/model/canvasModel.ts'
 import { messagesZh } from '../src/i18n/messages_zh.ts'
 import { messagesEn } from '../src/i18n/messages_en.ts'
 import { ApiError } from '../src/types.ts'
@@ -34,6 +36,18 @@ function check(name, cond, detail = '') {
   check(
     'cloneRequestFromInput: 同时透传 name 与 description',
     both.name === '方案 C' && both.description === '说明',
+  )
+
+  const longSrc = 'A'.repeat(200)
+  const longPrefill = `${longSrc} (副本)`
+  check(
+    'resolveCloneSubmitInput: 未修改默认预填名(含200字符长名)返回 undefined 交由后端命名',
+    resolveCloneSubmitInput(longPrefill, longPrefill) === undefined,
+  )
+  const custom = resolveCloneSubmitInput('  自定义方案名  ', '原项目 (副本)')
+  check(
+    'resolveCloneSubmitInput: 显式修改名称透传裁剪后的 name',
+    custom?.name === '自定义方案名',
   )
 }
 
@@ -110,6 +124,41 @@ globalThis.fetch = async (url, init = {}) => {
     caught = err
   }
   check('cloneProject: 重名 409 原样抛出 ApiError', caught instanceof ApiError && caught.status === 409)
+}
+
+{
+  const clonedDefault = await cloneProject(42, resolveCloneSubmitInput('原项目 (副本)', '原项目 (副本)'))
+  check(
+    'cloneProject: 默认未改名时请求体省略 name 键',
+    lastRequest.method === 'POST'
+      && lastRequest.url.endsWith('/projects/42/clone')
+      && !('name' in lastRequest.body)
+      && clonedDefault.id === 99,
+  )
+}
+
+// 2b. 画布本地布局复制(copyLayout)
+{
+  const store = new Map()
+  globalThis.window = {
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => { store.set(k, String(v)) },
+    },
+  }
+  saveLayout(42, { '热泵1': { x: 412, y: 268 } })
+  copyLayout(42, 99)
+  const copied = loadLayout(99)
+  check(
+    'copyLayout: 将源项目画布节点坐标复制到克隆项目',
+    copied['热泵1']?.x === 412 && copied['热泵1']?.y === 268,
+  )
+  // 源项目无布局时不写入空记录
+  copyLayout(404, 405)
+  check(
+    'copyLayout: 源项目无保存布局时不写入目标 key',
+    !store.has(layoutStorageKey(405)),
+  )
 }
 
 // 3. 中英文 i18n 键完整同步

@@ -12,14 +12,15 @@ import { translateError, useI18n } from '../../i18n'
 import { ApiError } from '../../types'
 import type { Project } from '../../types'
 import { cloneProject } from './api'
+import { resolveCloneSubmitInput } from './mappers'
 
 export interface CloneProjectDialogProps {
   project: Pick<Project, 'id' | 'name'> | null
   onClose: () => void
-  /** 仅克隆(不立即跳转)成功后的回调, 通常用于刷新列表与提示。 */
-  onCloned?: (cloned: Project) => Promise<void> | void
+  /** 仅克隆(不立即跳转)成功后的回调, 通常用于复制本地布局、刷新列表与提示。 */
+  onCloned?: (cloned: Project, sourceProjectId: number) => Promise<void> | void
   /** 克隆并打开新项目时的回调。 */
-  onOpenProject?: (projectId: number) => void
+  onOpenProject?: (projectId: number, sourceProjectId: number) => void
 }
 
 export function CloneProjectDialog({
@@ -30,13 +31,16 @@ export function CloneProjectDialog({
 }: CloneProjectDialogProps) {
   const { t } = useI18n()
   const [name, setName] = useState('')
+  const [defaultName, setDefaultName] = useState('')
   const [nameError, setNameError] = useState<string | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState<'stay' | 'open' | null>(null)
 
   useEffect(() => {
     if (!project) return
-    setName(t('ies.project.clone_default_name', { name: project.name }))
+    const prefill = t('ies.project.clone_default_name', { name: project.name })
+    setDefaultName(prefill)
+    setName(prefill)
     setNameError(null)
     setSubmitError(null)
     setSubmitting(null)
@@ -53,12 +57,14 @@ export function CloneProjectDialog({
     setSubmitError(null)
     setSubmitting(openAfter ? 'open' : 'stay')
     try {
-      const cloned = await cloneProject(project.id, { name: trimmed })
+      const sourceProjectId = project.id
+      const input = resolveCloneSubmitInput(trimmed, defaultName)
+      const cloned = await cloneProject(sourceProjectId, input)
       if (openAfter && onOpenProject) {
-        onOpenProject(cloned.id)
+        onOpenProject(cloned.id, sourceProjectId)
       } else {
         onClose()
-        await onCloned?.(cloned)
+        await onCloned?.(cloned, sourceProjectId)
       }
     } catch (err) {
       setSubmitError(translateError(err as ApiError))

@@ -26,6 +26,7 @@ export {
   projectFromMutation,
   projectFromView,
   projectListFromServer,
+  resolveCloneSubmitInput,
 } from './mappers'
 export type {
   DraftBindingDto,

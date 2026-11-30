@@ -16,6 +16,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { Button, Icon, Spinner } from '../components/ui'
 import { CloneProjectDialog } from '../features/projects'
 import { useI18n } from '../i18n'
+import { copyLayout } from './model/canvasModel'
 import { useWorkbench } from './workbench'
 import type { AutosaveStatus } from './workbench'
 import './workbench.css'
@@ -225,7 +226,8 @@ export default function ProjectPage() {
       <CloneProjectDialog
         project={cloneOpen && project ? project : null}
         onClose={() => setCloneOpen(false)}
-        onOpenProject={(clonedId) => {
+        onOpenProject={(clonedId, sourceProjectId) => {
+          copyLayout(sourceProjectId, clonedId)
           setCloneOpen(false)
           void navigate(`/projects/${clonedId}`)
         }}

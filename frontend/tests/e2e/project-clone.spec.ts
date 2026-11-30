@@ -16,7 +16,6 @@ test.describe('Slice 4a: 轻量项目克隆', () => {
     const password = strongPassword('Init')
     const sourceName = uniqueName('克隆源项目')
     const clonedName = uniqueName('克隆副本项目')
-    const workbenchCloneName = uniqueName('工作台再克隆项目')
 
     // 脚手架：创建工程师账号与源项目（带一条计算配置与一个模型设备）
     const apiCtx = await browser.newContext({ baseURL: APP })
@@ -74,6 +73,14 @@ test.describe('Slice 4a: 轻量项目克隆', () => {
     const sourceRow = page.locator('.ies-table__body .ies-table__row', { hasText: sourceName })
     await expect(sourceRow).toBeVisible({ timeout: 30_000 })
 
+    // 模拟用户在建模页拖动节点后写入本地画布布局
+    await page.evaluate((pid) => {
+      window.localStorage.setItem(
+        `iesplan.model.layout.${pid}`,
+        JSON.stringify({ '源热泵': { x: 420, y: 260 } }),
+      )
+    }, sourceId)
+
     // 2. 点击行内"克隆"按钮 -> 校验默认名称预填
     await sourceRow.getByRole('button', { name: /^克隆$|^Clone$/i }).click()
     const dialog = page.getByRole('dialog')
@@ -111,6 +118,13 @@ test.describe('Slice 4a: 轻量项目克隆', () => {
     const clonedId = Number(page.url().match(/\/projects\/(\d+)/)![1])
     expect(clonedId).not.toBe(sourceId)
 
+    // 校验本地画布节点坐标已随克隆复制到新项目
+    const clonedLayout = await page.evaluate((pid) => {
+      const raw = window.localStorage.getItem(`iesplan.model.layout.${pid}`)
+      return raw ? JSON.parse(raw) : null
+    }, clonedId)
+    expect(clonedLayout).toEqual({ '源热泵': { x: 420, y: 260 } })
+
     await page.getByRole('navigation', { name: /工作台|Workspace/i })
       .getByText('计算配置', { exact: true }).click()
     await expect(page.locator('#calc-time-limit')).toHaveValue('3600', { timeout: 30_000 })
@@ -127,14 +141,25 @@ test.describe('Slice 4a: 轻量项目克隆', () => {
     const srcCfg = await requestJson(apiCtx.request, 'GET', `/api/projects/${sourceId}/config`, undefined, token2)
     expect(srcCfg.calculation_config.time_limit_seconds).toBe(3600)
 
-    // 6. 工作台顶栏"克隆项目"按钮 -> 克隆并直达新项目
+    // 6. 工作台顶栏"克隆项目"按钮 -> 保留默认预填名(验证省略 name 交由后端命名)并克隆直达新项目
     await page.getByRole('button', { name: /克隆项目|Clone project/i }).click()
     const wbDialog = page.getByRole('dialog')
     await expect(wbDialog).toBeVisible({ timeout: 10_000 })
-    await wbDialog.locator('#pp-clone-name').fill(workbenchCloneName)
+    const wbCloneReq = page.waitForRequest(
+      (r) => r.method() === 'POST'
+        && new URL(r.url()).pathname === `/api/projects/${clonedId}/clone`,
+    )
     await wbDialog.getByRole('button', { name: /克隆并打开|Clone & open/i }).click()
+    const wbBody = (await wbCloneReq).postDataJSON() as Record<string, unknown>
+    expect('name' in wbBody).toBe(false)
     await expect(page).toHaveURL(new RegExp(`/projects/(?!${clonedId}\\b)\\d+`), { timeout: 30_000 })
-    await expect(page.locator('.wb-header__title')).toHaveText(workbenchCloneName, { timeout: 30_000 })
+    const wbClonedId = Number(page.url().match(/\/projects\/(\d+)/)![1])
+    await expect(page.locator('.wb-header__title')).toHaveText(`${clonedName} (副本)`, { timeout: 30_000 })
+    const wbClonedLayout = await page.evaluate((pid) => {
+      const raw = window.localStorage.getItem(`iesplan.model.layout.${pid}`)
+      return raw ? JSON.parse(raw) : null
+    }, wbClonedId)
+    expect(wbClonedLayout).toEqual({ '源热泵': { x: 420, y: 260 } })
 
     await apiCtx.close()
     session.assertNoErrors([

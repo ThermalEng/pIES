@@ -17,6 +17,15 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `1.2.0` — 2026-11-28 — Open Model & Algorithm Plugin Ecosystem (`E1–E5b`) and `pIES Market`
 
+### 2026-11-30 — Lightweight Workbench Project Clone (`1.3.0` Slice 4a)
+
+- **When completed**: 2026-11-30, completing `1.3.0` Slice 4a (lightweight workbench project clone) verified with Docker backend/frontend test suites and real-browser Playwright acceptance (official product version remains **`1.2.0`** while `1.3.0` slices land incrementally).
+- **What changed**:
+  - **Backend clone API**: Added `POST /api/projects/{project_id}/clone` (`201 Created`) with optional `name`/`description` and server-side default deduplicating naming; copies editable working state (model/topology, project-local custom models, current finance/planning/calculation configurations, and current dataset version metadata) in one transaction while sharing immutable `StoredObject` blobs via independent `ObjectRef` rows and excluding historical tasks, versions, and result evidence. Archived projects may be cloned by their owner into a new `active` project.
+  - **Workbench & project list UI**: Added a row-level **Clone** action on **Projects** (supporting list refresh or immediate open) and a **Clone project** action in the workbench header, copying local canvas node layout alongside bilingual i18n and formal documentation updates.
+- **What problem it solved**: Engineers can branch scenarios directly inside the workbench without round-tripping through full `.zip` project package export/import or duplicating large time-series CSV blobs, while keeping cloned projects fully independent for editing.
+- **Where the release stands**: `1.3.0` lightweight project clone is delivered; remaining `1.3.0` slices continue per [Roadmap](roadmap.md).
+
 ### 2026-11-30 — `1.3.0` Slice 1: Manifest Capabilities, Plugin Base Image & Primary Financial Contract Decoupling
 
 - **When completed**: 2026-11-30, completing `1.3.0` Slice 1 (public manifest capability declarations, `pies-plugin-base` with three-stage network isolation, and primary financial evaluator contract decoupling with explicit `perspective`) verified in Docker tests and Playwright checks (product version remains **`1.2.0`** until all `1.3.0` slices land).

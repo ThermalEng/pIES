@@ -659,6 +659,18 @@ def test_clone_default_naming_duplicate_and_archived_project(
     assert r_arch_clone.status_code == 201, r_arch_clone.text
     assert r_arch_clone.json()["project"]["status"] == "active"
 
+    # 6. 接近 200 字符上限的合法源项目名，省略 name 时由服务端截断并递增去重
+    long_name = "L" * 200
+    long_pid = _create_project(client, owner, long_name)
+    r_long_1 = client.post(f"/api/projects/{long_pid}/clone", json={}, headers=headers)
+    assert r_long_1.status_code == 201, r_long_1.text
+    n1 = r_long_1.json()["project"]["name"]
+    assert len(n1) <= 200 and n1.endswith(" (副本)")
+    r_long_2 = client.post(f"/api/projects/{long_pid}/clone", json={}, headers=headers)
+    assert r_long_2.status_code == 201, r_long_2.text
+    n2 = r_long_2.json()["project"]["name"]
+    assert len(n2) <= 200 and n2.endswith(" (副本 2)") and n2 != n1
+
 
 def test_clone_authorization_and_not_found(client: TestClient, db_session: Session) -> None:
     """越权拒绝（非所有者 403、管理员 403、未登录 401）与不存在/已删除 404。"""
