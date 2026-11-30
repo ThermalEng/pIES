@@ -310,17 +310,6 @@ class _ForwardFinanceEvaluator:
         self._sys_si_cache[key] = cached
         return cached
 
-    def _vat_gross_factor(self, rate: Any) -> float:
-        value = float(rate.value)
-        if self.finance.price_basis == "tax_exclusive":
-            return value
-        return value / (1.0 + value)
-
-    @staticmethod
-    def _vat_gross_split_factor(rate: Any) -> float:
-        value = float(rate.value)
-        return value / (1.0 + value)
-
     def _build_cost_specs(self) -> dict[tuple[str, str], _CostSpec]:
         specs: dict[tuple[str, str], _CostSpec] = {}
         for inst in sorted(self.devices):

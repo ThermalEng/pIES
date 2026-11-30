@@ -97,8 +97,7 @@ def _command(*, time_limit: int = 5, timeout_seconds: int = 10, arguments=None) 
         "success_exit_codes": [0],
     }
 
-HERE = Path(__file__).resolve().parent
-BACKEND_ROOT = HERE.parent
+BACKEND_ROOT = Path(__file__).resolve().parents[3] / "backend"
 SAMPLES = BACKEND_ROOT / "iesplan" / "assembly" / "samples"
 
 

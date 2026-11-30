@@ -17,6 +17,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
+import conftest as _official_bridge  # noqa: F401
 import sqlalchemy as sa
 from iesplan.application.worker import restore_round, save_bundle_checkpoint
 from iesplan.bootstrap import collect_immutable_tables

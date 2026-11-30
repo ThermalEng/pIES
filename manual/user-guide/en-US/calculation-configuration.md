@@ -60,15 +60,15 @@ Open **Calc Config** to configure solver execution options for the run (**this p
 
 ### Stage Plugin Catalog and Form Composer
 
-The top panel loads `/api/ecosystem/stage-catalog`, listing built-in capabilities alongside ready installed third-party plugins:
+The top panel loads `/api/ecosystem/stage-catalog`, uniformly listing ready algorithm plugins installed and enabled for the current account (official suite plugins and third-party plugins are treated with full parity):
 
 - **Staged (`generator` + `solver`) or Unified (`algorithm`)**: Mutually exclusive execution modes; picking a plugin renders schema-driven parameter inputs from `parameters_schema` synced directly into slotted `options` (`{"generator": {...}, "solver": {...}}` or `{"algorithm": {...}}`).
 - **Pre-solve predictions (`predictions[]`)**: Pick a `predictor` plugin and enter target `{instance, interface}` identifiers (deduplicated per target and grouped per plugin into joint multi-target prediction runs).
 - **Parallel evaluators (`evaluators[]`)**: Compose `0..N` post-solve evaluation plugins (at most **1** primary financial evaluator producing `ies.financial-evaluation@1.0.0` per task—such as official `ies.evaluator.finance@1.0.0` or a third-party financial evaluator—while generic `ies.evaluation-report@1.0.0` evaluators are unlimited; `[]` skips evaluation and delivers engineering solution & curves directly), each with per-evaluator `parameters`.
 
-### `1.2.0` Official Replaceable Reference Python Plugins
+### Official Core & Replaceable Reference Plugins
 
-Alongside built-in stages (`ies.generator.highs_milp@1.0.0`, `ies.solver.highs@1.7.2`, `ies.evaluator.finance@1.0.0`), `1.2.0` provides four replaceable reference plugins:
+Alongside the four official baseline plugins installed offline on first cold start (`ies.predictor.naive@1.0.0`, `ies.generator.highs_milp@1.0.0`, `ies.solver.highs@1.7.2`, `ies.evaluator.finance@1.0.0`), you can install four official replaceable reference plugins from the market or locally:
 
 - `ies.predictor.seasonal_joint` (`predictor`): Joint multi-target seasonal moving-average forecasting;
 - `ies.solver.highspy_ref` (`solver`): External reference `.mps` Solver Bundle consumer packaged with `requirements.txt` (`highspy==1.7.2`);

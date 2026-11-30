@@ -269,6 +269,9 @@ def _prepare_project(
     dataset_size: int = 0, name: str = "任务测试项目", freeze: bool = True,
 ) -> int:
     """准备可提交计算任务的项目: 建项目 + 显式财务/装配/计算声明 + 可选数据集 + 绑定 + 固化。"""
+    from stage_testkit import seed_official_stage_plugins
+
+    seed_official_stage_plugins(db, [user])
     pid = _create_project(client, user, name)
     _declare_finance(db, user, pid)
     device_ref, revision = _declare_device_and_planning(client, db, user, pid)

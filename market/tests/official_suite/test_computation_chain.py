@@ -52,8 +52,8 @@ from legacy_solve_testkit import (
     run_bundle_local,
 )
 
-HERE = Path(__file__).resolve().parent
-SAMPLES = HERE.parent / "iesplan" / "assembly" / "samples"
+BACKEND_ROOT = Path(__file__).resolve().parents[3] / "backend"
+SAMPLES = BACKEND_ROOT / "iesplan" / "assembly" / "samples"
 
 PROBLEM_PATH = "input/problem.mps"
 PARAMETERS_PATH = "input/parameters.json"

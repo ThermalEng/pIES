@@ -322,27 +322,43 @@ jobs:
           rm -rf "$RUNNER_TEMP/pies-jr-${{ github.run_id }}" || true
 
   plugins_tests:
-    name: Official Suite Tests (Docker)
+    name: Official Suite Tests lane ${{ matrix.shard }}/4 (Docker)
     needs: select
     if: needs.select.outputs.plugins_run == 'true'
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Build backend test image and run official suite tests in Docker
+      - name: Build backend test image and run official suite shard in Docker
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_TOTAL: "4"
         run: |
-          docker build -f backend/Dockerfile -t "pies-official-suite-ci:${{ github.run_id }}" .
+          docker build -f backend/Dockerfile -t "pies-official-suite-ci:${{ github.run_id }}-${SHARD_INDEX}" .
           docker run --rm \
             -v "$PWD:/repo:ro" \
             -v "$PWD/manual:/manual:ro" \
             -e PIES_REPO_ROOT=/repo \
+            -e SHARD_INDEX="$SHARD_INDEX" \
+            -e SHARD_TOTAL="$SHARD_TOTAL" \
             -e PYTHONPATH="/repo/sdk:/repo/market:/repo/backend:/repo/backend/tests:/repo/market/tests/official_suite" \
             -w /repo/market \
-            "pies-official-suite-ci:${{ github.run_id }}" \
-            sh -c 'ruff check --no-cache official_shared artifacts/ies tests/official_suite && pytest -vv -ra -p no:cacheprovider tests/official_suite'
+            "pies-official-suite-ci:${{ github.run_id }}-${SHARD_INDEX}" \
+            sh -c '
+              set -euo pipefail
+              if [ "$SHARD_INDEX" = "1" ]; then
+                ruff check --no-cache official_shared artifacts/ies tests/official_suite
+              fi
+              python -c "import os, subprocess; from pathlib import Path; idx=int(os.environ[\"SHARD_INDEX\"])-1; total=int(os.environ[\"SHARD_TOTAL\"]); files=sorted(str(p.relative_to(Path(\".\"))) for p in Path(\"tests/official_suite\").rglob(\"test_*.py\")); sel=[f for i,f in enumerate(files) if i%total==idx]; print(f\"Official suite shard {idx+1}/{total}: {len(sel)} files: {sel}\"); raise SystemExit(subprocess.call([\"pytest\", \"-vv\", \"-ra\", \"-p\", \"no:cacheprovider\", *sel]) if sel else 0)"
+            '
       - name: Remove official suite CI test image
         if: always()
-        run: docker rmi -f "pies-official-suite-ci:${{ github.run_id }}" || true
+        run: docker rmi -f "pies-official-suite-ci:${{ github.run_id }}-${{ matrix.shard }}" || true
 
   market_tests:
     name: Market Tests (Docker)

@@ -98,7 +98,10 @@ def client(engine: Engine, db: Session, tmp_path: Path) -> Iterator[TestClient]:
 
 
 def _setup(client: TestClient, db: Session, tag: str) -> tuple[int, int, Any]:
+    from stage_testkit import seed_official_stage_plugins
+
     owner = make_user(db, f"owner_loaddraft_{tag}")
+    seed_official_stage_plugins(db, [owner])
     pid = _prepare_project(client, db, owner)
     rev = _save_config(client, pid, owner)
     status, body = _submit_task(
@@ -506,7 +509,7 @@ def test_task_list_completion_fields(client: TestClient, db: Session) -> None:
         params: dict[str, Any] = {"limit": 5}
         if cursor is not None:
             params["cursor"] = cursor
-        resp = client.get("/api/projects/%d/tasks" % pid, headers=_h(client, owner), params=params)
+        resp = client.get(f"/api/projects/{pid}/tasks", headers=_h(client, owner), params=params)
         assert resp.status_code == 200, resp.text
         page = resp.json()
         for item in page["items"]:

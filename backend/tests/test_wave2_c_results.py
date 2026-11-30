@@ -94,7 +94,10 @@ def _h(client: TestClient, user) -> dict[str, str]:
 
 
 def _user(db: Session, name: str):
+    from stage_testkit import seed_official_stage_plugins
+
     ns = make_user(db, name)
+    seed_official_stage_plugins(db, [ns])
     db.commit()
     rec = identity_domain.get_user(db, ns.id)
     assert rec is not None
@@ -283,7 +286,10 @@ _CONFIG_BODY: dict = {
 def _prepare_running(
     client: TestClient, db: Session, user, name: str, key: str
 ) -> tuple[int, int, Any, int]:
-    """项目 → 显式计算声明 → 保存配置 → 新用例提交计算任务(绑定 revision) → 新用例领取。返回 (pid, task_id, claim, snapshot_id)。"""
+    """项目 → 显式计算声明 → 保存配置 → 新用例提交计算任务(绑定 revision) → 新用例领取。
+
+    返回 (pid, task_id, claim, snapshot_id)。
+    """
     from iesplan.application import worker as worker_app
     from iesplan.application.configuration.calc_config import save_calculation_config_case
 

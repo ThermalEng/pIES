@@ -131,7 +131,7 @@
 **单步停用与镜像清理**：
 
 - 管理员停用/卸载本地制品时，直接将目录条目标记为 `disabled` 阻止新任务选择，并尽最大努力经 `job_runner` `delete_plugin_image` 清理带 `pies.managed="true"` 标签的 `pies-plugin/*` 镜像（严禁触碰 `pies-plugin-base`；镜像删除失败仅记录告警并清空状态引用，不维护后台重试或阻断状态机）；
-- **官方基础套件与第三方平等机制**：四大官方核心计算插件（`ies.predictor.naive@1.0.0`、`ies.generator.highs_milp@1.0.0`、`ies.solver.highs@1.7.2`、`ies.evaluator.finance@1.0.0`）维护于 `market/artifacts/ies/`，无任何后端内置特权镜像或硬编码分支；`backend` 镜像内附构建期离线打包的 `/app/official-suite/`（由 `IESPLAN_OFFICIAL_SUITE_DIR` 指向），仅在首次冷启动空库时通过与第三方完全一致的 `build_plugin` + `--network=none` 自检链路导入并安装为本地 `approved + ready` 制品，管理员可自由禁用、升级或卸载；跨官方插件复用的纯计算规则统一维护于仓内单一源码 `market/official_shared/ies_official_compute/`，由打包器按 `official_inject.yaml` 注入官方包，并通过 `pies_market.export_official` 单向导出为独立 `pIES-Market` 自包含插件源码；
+- **官方基础套件与第三方平等机制**：四大官方核心计算插件（`ies.predictor.naive@1.0.0`、`ies.generator.highs_milp@1.0.0`、`ies.solver.highs@1.7.2`、`ies.evaluator.finance@1.0.0`）维护于 `market/artifacts/ies/`，无任何后端内置特权镜像或硬编码分支；`backend` 镜像内附构建期离线打包的 `/app/official-suite/`（由 `IESPLAN_OFFICIAL_SUITE_DIR` 指向），仅在首次冷启动空库时通过与第三方完全一致的 `build_plugin` + `--network=none` 自检链路导入并安装为本地 `approved + ready` 制品，并写入 `app_settings["official_suite_initialized"]` 单次标记；新创建成员默认启用当前处于 `approved + ready` 状态的官方套件，而已完成初始化的实例在普通重启时不会重新安装或强制恢复已被管理员停用/卸载的制品；跨官方插件复用的纯计算规则统一维护于仓内单一源码 `market/official_shared/ies_official_compute/`，由打包器按 `official_inject.yaml` 注入官方包，并通过 `pies_market.export_official` 单向导出为独立 `pIES-Market` 自包含插件源码；
 - **对象引用保护**：仍被历史项目版本、任务快照或证据引用的对象存储包受 `ObjectOwner` 保护不得物理删除。
 
 ## 外部交付自检清单

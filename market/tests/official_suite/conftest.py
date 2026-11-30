@@ -85,6 +85,7 @@ def _convert_ast_node(node: Any) -> Any:
             shared_ast.UnaryNode,
             shared_ast.BinaryNode,
             shared_ast.RelationAst,
+            shared_ast.MathRelation,
             shared_ast.TimeIndexedRef,
         ),
     ):
@@ -113,6 +114,13 @@ def _convert_ast_node(node: Any) -> Any:
             lhs_refs=tuple(_convert_ast_node(r) for r in node.lhs_refs),
             rhs_refs=tuple(_convert_ast_node(r) for r in node.rhs_refs),
         )
+    if cls_name == "MathRelation":
+        return shared_ast.MathRelation(
+            id=node.id,
+            output=node.output,
+            ast=_convert_ast_node(node.ast),
+            is_state_transition=bool(getattr(node, "is_state_transition", False)),
+        )
     return node
 
 
@@ -120,7 +128,7 @@ def _convert_contribution(contrib: Any) -> Any:
     from _ies_shared.modeling_ast import DeviceMathContribution as SharedContrib
     from _ies_shared.modeling_ast import contribution_from_dict as shared_from_dict
 
-    if isinstance(contrib, SharedContrib):
+    if isinstance(contrib, SharedContrib) or not hasattr(contrib, "contract_schema_id"):
         return contrib
     from iesplan.modeling import contribution_to_dict
 
@@ -386,8 +394,8 @@ def _install_official_suite_test_bridge() -> None:
     tmpl = submods["templates"]
     _orig_compile_tech = tmpl.compile_technical
 
-    def _bridged_compile_technical(contrib: Any, *args: Any, **kwargs: Any) -> Any:
-        return _orig_compile_tech(_convert_contribution(contrib), *args, **kwargs)
+    def _bridged_compile_technical(relation: Any, *args: Any, **kwargs: Any) -> Any:
+        return _orig_compile_tech(_convert_ast_node(relation), *args, **kwargs)
 
     tmpl_proxy = _wrap_bridge_module(tmpl)
     tmpl_proxy.compile_technical = _bridged_compile_technical  # type: ignore[attr-defined]
@@ -479,14 +487,13 @@ def _install_official_suite_test_bridge() -> None:
             **kwargs,
         )
 
-    proj_proxy = _wrap_bridge_module(proj)
-    proj_proxy.build_project_model = _bridged_build_project_model  # type: ignore[attr-defined]
-    proj_proxy.build_project_model_with_facts = _bridged_build_project_model_with_facts  # type: ignore[attr-defined]
-    proj_proxy.build_project_model_package = _bridged_build_project_model_package  # type: ignore[attr-defined]
-    proj_proxy._new_builder = _bridged_new_builder  # type: ignore[attr-defined]
-    proj_proxy._ProjectBuilder = _BridgedProjectBuilder  # type: ignore[attr-defined]
-    proj_proxy.step_series_declarations = _bridged_step_series_declarations  # type: ignore[attr-defined]
-    submods["project"] = proj_proxy
+    proj.build_project_model = _bridged_build_project_model  # type: ignore[attr-defined]
+    proj.build_project_model_with_facts = _bridged_build_project_model_with_facts  # type: ignore[attr-defined]
+    proj.build_project_model_package = _bridged_build_project_model_package  # type: ignore[attr-defined]
+    proj._new_builder = _bridged_new_builder  # type: ignore[attr-defined]
+    proj._ProjectBuilder = _BridgedProjectBuilder  # type: ignore[attr-defined]
+    proj.step_series_declarations = _bridged_step_series_declarations  # type: ignore[attr-defined]
+    submods["project"] = proj
 
     # Wrap demand.monotone_demand_meters to accept backend EffectiveFinanceConfig
     dem = submods["demand"]

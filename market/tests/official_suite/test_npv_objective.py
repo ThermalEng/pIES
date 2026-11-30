@@ -34,8 +34,7 @@ from iesplan.finance import (
 from iesplan.modeling import build_math_contribution
 from legacy_solve_testkit import HIGHS_ADAPTER_PATH
 
-HERE = Path(__file__).resolve().parent
-BACKEND_ROOT = HERE.parent
+BACKEND_ROOT = Path(__file__).resolve().parents[3] / "backend"
 SAMPLES = BACKEND_ROOT / "iesplan" / "assembly" / "samples"
 
 NPV_MARKER = "system.after_tax_npv"

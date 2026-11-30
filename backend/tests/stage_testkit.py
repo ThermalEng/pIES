@@ -25,9 +25,10 @@ import threading
 import types
 import zipfile
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -141,21 +142,6 @@ def _ensure_pies_sdk_for_tests() -> None:
         )
 
     @dataclass(frozen=True)
-    class _PredictionTarget:
-        instance: str
-        interface: str
-        target_type: str
-        history_csv_rel: str
-        history_object_id: str
-        parameters: Mapping[str, Any]
-
-    @dataclass(frozen=True)
-    class _PredictorRequest:
-        point_count: int
-        seed: int | None
-        targets: tuple[_PredictionTarget, ...]
-
-    @dataclass(frozen=True)
     class PredictionOutputPayload:
         predictions: tuple[Mapping[str, Any], ...]
         artifacts: tuple[str, ...] = ()
@@ -168,27 +154,78 @@ def _ensure_pies_sdk_for_tests() -> None:
                 "artifacts": list(self.artifacts),
             }
 
-    def read_predictor_request(work_in: Path) -> _PredictorRequest:
-        req = read_json_file(Path(work_in) / "request.json")
-        targets = tuple(
-            _PredictionTarget(
-                instance=str(t["instance"]),
-                interface=str(t["interface"]),
-                target_type=str(t["target_type"]),
-                history_csv_rel=str(t["history_csv_rel"]),
-                history_object_id=str(t.get("history_object_id") or ""),
-                parameters=dict(t.get("parameters") or {}),
-            )
-            for t in req["targets"]
-        )
-        return _PredictorRequest(
-            point_count=int(req["point_count"]),
-            seed=req.get("seed"),
-            targets=targets,
-        )
+    @dataclass(frozen=True)
+    class PrimalSolutionHeader:
+        math_status: str
+        termination_reason: str
+        has_feasible_solution: bool
+        column_count: int
+        objective_value: float | None
+        best_bound: float | None
+        relative_gap: float | None
+        receipt: Mapping[str, Any]
+        schema: str = "ies.primal-solution"
+        schema_version: str = "1.0.0"
+        extensions: Mapping[str, Any] = field(default_factory=dict)
 
-    def read_engineering_solution(work_in: Path) -> dict[str, Any]:
-        return read_json_file(Path(work_in) / "solution.json")
+        def to_metadata_dict(self) -> dict[str, Any]:
+            out: dict[str, Any] = {
+                "schema": self.schema,
+                "schema_version": self.schema_version,
+                "math_status": self.math_status,
+                "termination_reason": self.termination_reason,
+                "has_feasible_solution": self.has_feasible_solution,
+                "column_count": self.column_count,
+                "objective_value": self.objective_value,
+                "best_bound": self.best_bound,
+                "relative_gap": self.relative_gap,
+                "receipt": dict(self.receipt),
+            }
+            if self.extensions:
+                out["extensions"] = dict(self.extensions)
+            return out
+
+    class _EngineeringSolutionView:
+        def __init__(self, raw: dict[str, Any]) -> None:
+            self._raw = raw
+            self.solver_summary = SimpleNamespace(**dict(raw.get("solver_summary") or {}))
+
+        def to_dict(self) -> dict[str, Any]:
+            return dict(self._raw)
+
+    def read_predictor_request(work_in: Path) -> dict[str, Any]:
+        req = read_json_file(Path(work_in) / "request.json")
+        if not isinstance(req, dict):
+            raise StageIOError("predictor /work/in/request.json must be a JSON object")
+        return req
+
+    def read_solver_bundle(work_in: Path) -> tuple[dict[str, Any], Path]:
+        bundle_dir = Path(work_in) / "bundle"
+        manifest_path = bundle_dir / "bundle.yaml"
+        if not manifest_path.is_file():
+            raise StageIOError(f"Solver Bundle missing bundle.yaml: {manifest_path}")
+        manifest = load_safe_yaml(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict):
+            raise StageIOError("bundle.yaml must be a YAML mapping")
+        return manifest, bundle_dir
+
+    def write_primal_solution_streaming(
+        out_path: Path, header: PrimalSolutionHeader, values: Any
+    ) -> Path:
+        dest = Path(out_path)
+        payload = header.to_metadata_dict()
+        payload["values"] = [float(v) for v in values]
+        write_json_file(dest, payload)
+        return dest
+
+    def read_engineering_solution(path: Path) -> _EngineeringSolutionView:
+        target = Path(path)
+        if target.is_dir():
+            target = target / "solution.json"
+        raw = read_json_file(target)
+        if not isinstance(raw, dict):
+            raise StageIOError("engineering solution must be a JSON object")
+        return _EngineeringSolutionView(raw)
 
     class StageContext:
         def __init__(
@@ -214,8 +251,22 @@ def _ensure_pies_sdk_for_tests() -> None:
             dest.write_bytes(data)
             return dest
 
-        def write_prediction_output(self, payload: PredictionOutputPayload) -> Path:
-            return self.write_json("prediction.json", payload.to_dict())
+        def write_prediction(self, payload: Any) -> Path:
+            data = payload.to_dict() if hasattr(payload, "to_dict") else dict(payload)
+            return self.write_json("prediction.json", data)
+
+        def write_prediction_output(self, payload: Any) -> Path:
+            return self.write_prediction(payload)
+
+        def write_financial_evaluation(self, payload: Mapping[str, Any]) -> Path:
+            return self.write_json("financial_evaluation.json", dict(payload))
+
+        def write_evaluation_report(self, payload: Any) -> Path:
+            data = payload.to_dict() if hasattr(payload, "to_dict") else dict(payload)
+            return self.write_json("evaluation_report.json", data)
+
+        def read_engineering_solution(self) -> Any:
+            return read_engineering_solution(self.work_in / "solution.json")
 
     mod.StageIOError = StageIOError  # type: ignore[attr-defined]
     mod.check_relative_path = check_relative_path  # type: ignore[attr-defined]
@@ -224,7 +275,10 @@ def _ensure_pies_sdk_for_tests() -> None:
     mod.read_json_file = read_json_file  # type: ignore[attr-defined]
     mod.write_json_file = write_json_file  # type: ignore[attr-defined]
     mod.PredictionOutputPayload = PredictionOutputPayload  # type: ignore[attr-defined]
+    mod.PrimalSolutionHeader = PrimalSolutionHeader  # type: ignore[attr-defined]
     mod.read_predictor_request = read_predictor_request  # type: ignore[attr-defined]
+    mod.read_solver_bundle = read_solver_bundle  # type: ignore[attr-defined]
+    mod.write_primal_solution_streaming = write_primal_solution_streaming  # type: ignore[attr-defined]
     mod.read_engineering_solution = read_engineering_solution  # type: ignore[attr-defined]
     mod.StageContext = StageContext  # type: ignore[attr-defined]
     sys.modules["pies_sdk"] = mod

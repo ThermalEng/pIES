@@ -13,9 +13,10 @@ SCRIPT = Path(__file__).with_name("content_pipeline_measurement.py")
 
 @pytest.fixture
 def measurement_env():
-    # A script starts with tests/, not the checkout root, on sys.path. Use the
-    # reviewed source rather than the wheel installed in the dependency image.
-    return {**os.environ, "PYTHONPATH": str(SCRIPT.parent.parent)}
+    existing = os.environ.get("PYTHONPATH", "")
+    suite_dir = str(SCRIPT.parent)
+    py_path = f"{suite_dir}:{existing}" if existing else suite_dir
+    return {**os.environ, "PYTHONPATH": py_path}
 
 
 @pytest.mark.parametrize("source", [("--years", "1"), ("--snapshot-id", "1")])

@@ -91,7 +91,10 @@ def client(engine: Engine, db: Session, tmp_path: Path) -> Iterator[TestClient]:
 
 
 def _submit(client: TestClient, db: Session, tag: str) -> tuple[int, int, Any]:
+    from stage_testkit import seed_official_stage_plugins
+
     owner = make_user(db, f"owner_inputs_{tag}")
+    seed_official_stage_plugins(db, [owner])
     pid = _prepare_project(client, db, owner)
     rev = _save_config(client, pid, owner)
     status, body = _submit_task(

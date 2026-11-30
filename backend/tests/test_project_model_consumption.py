@@ -198,7 +198,10 @@ def _h(client: TestClient, user) -> dict[str, str]:
 
 def _user(db: Session, name: str):
     """真实 UserRecord(供用例直接调用)。"""
+    from stage_testkit import seed_official_stage_plugins
+
     ns = make_user(db, name)
+    seed_official_stage_plugins(db, [ns])
     db.commit()
     rec = identity_domain.get_user(db, ns.id)
     assert rec is not None

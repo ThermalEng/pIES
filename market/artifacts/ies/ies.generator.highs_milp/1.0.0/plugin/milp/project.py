@@ -38,7 +38,6 @@ import math
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping
-from datetime import datetime, timedelta
 from types import MappingProxyType
 from typing import Any
 
@@ -49,7 +48,12 @@ from _ies_shared.assembly_graph import (
     financial_dependency_graph,
 )
 from _ies_shared.errors import ComputationUnavailableError
-from _ies_shared.finance_rules import annual_boundaries
+from _ies_shared.finance_rules import (
+    annual_boundaries,
+    vat_gross_factor,
+    vat_gross_split_factor,
+    vat_month_spans,
+)
 from _ies_shared.finance_rules import (
     unit_cost_to_internal as _unit_cost_to_internal,
 )
@@ -3833,33 +3837,18 @@ class _ProjectBuilder:
     # -- VAT 月度精确关系（3.2.0；无规则无池时整段跳过）--
 
     def _vat_month_spans(self) -> list[tuple[int, int, int]]:
-        """税务月 → 求解步半开区间（仅经营月有步，公历月界，含闰年）。
-
-        步按运行起始年/分辨率映射公历月，再平移建设期（首运营月为
-        ``12K+1``）。步数由已确认运营年限生成，映射恒落
-        ``12K+1..12E``，此处不重复核对时域。
-        """
+        """税务月 → 求解步半开区间（仅经营月有步，公历月界，含闰年，带实例级缓存）。"""
         if self._month_spans_cache is not None:
             return self._month_spans_cache
         baseline = self.doc["project_baseline"]
-        start_year = baseline["start_year"]
-        step_hours = self.step_s / 3600.0
-        construction = self.evaluation.construction_period
-        origin = datetime(start_year, 1, 1)
-        spans: dict[int, list[int]] = {}
-        for step in range(self.point_count):
-            moment = origin + timedelta(hours=step * step_hours)
-            month = (
-                12 * construction
-                + (moment.year - start_year) * 12
-                + moment.month
+        self._month_spans_cache = list(
+            vat_month_spans(
+                baseline["start_year"],
+                self.step_s / 3600.0,
+                self.evaluation.construction_period,
+                self.point_count,
             )
-            slot = spans.setdefault(month, [step, step])
-            slot[1] = step
-        self._month_spans_cache = [
-            (month, bounds[0], bounds[1] + 1)
-            for month, bounds in sorted(spans.items())
-        ]
+        )
         return self._month_spans_cache
 
     def _vat_grouped_rules(self) -> dict[str, dict[str, list]] | None:
@@ -3897,17 +3886,13 @@ class _ProjectBuilder:
         return grouped
 
     def _vat_gross_factor(self, rate: Any) -> float:
-        """含税/不含税总额 → 税额系数（税率已知，先合并金额系数）。"""
-        value = float(rate.value)
-        if self.finance.price_basis == "tax_exclusive":
-            return value
-        return value / (1.0 + value)
+        """含税/不含税总额 → 税额系数（委托单源共享规则）。"""
+        return vat_gross_factor(self.finance.price_basis, rate)
 
     @staticmethod
     def _vat_gross_split_factor(rate: Any) -> float:
-        """实际含税付款 → 税额拆分系数（维护金额口径，不随文件 basis 改变）。"""
-        value = float(rate.value)
-        return value / (1.0 + value)
+        """实际含税付款 → 税额拆分系数（委托单源共享规则）。"""
+        return vat_gross_split_factor("tax_inclusive", rate)
 
     def _financial_amount_term_affine(
         self, term: FinancialAmountTerm,

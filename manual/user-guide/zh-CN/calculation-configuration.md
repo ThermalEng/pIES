@@ -60,15 +60,15 @@
 
 ### 阶段插件目录与表单编排
 
-页面顶部自动加载 `/api/ecosystem/stage-catalog`，汇集内置能力与已安装就绪的第三方插件：
+页面顶部自动加载 `/api/ecosystem/stage-catalog`，统一展示当前账号已安装并启用的就绪算法插件（官方套件插件与第三方插件完全平权）：
 
 - **分步模式（`generator` + `solver`）或一体化模式（`algorithm`）**：二选一互斥；选定插件后，下方会按其声明的 `parameters_schema` 自动渲染参数表单并双向同步至 `options`（分槽结构为 `{"generator": {...}, "solver": {...}}` 或 `{"algorithm": {...}}`）。
 - **前置预测（`predictions[]`）**：选择 `predictor` 插件并填写目标 `{instance, interface}` 添加预测条目（系统自动去重同一目标并按插件同层分组联合预测）。
 - **并联评价器（`evaluators[]`）**：可添加 `0..N` 个后置评价插件（其中产出主财务契约 `ies.financial-evaluation@1.0.0` 的主财务评价器单次任务最多启用 **1** 个，如官方财务评价 `ies.evaluator.finance@1.0.0` 或第三方主财务评价器；通用 `ies.evaluation-report@1.0.0` 评价器数量不限；空数组 `[]` 表示跳过评价直接交付标准工程解与步曲线），每项独立配置 `parameters`。
 
-### `1.2.0` 官方可替换参考 Python 插件
+### 官方核心插件与可替换参考插件
 
-除内置计算链（`ies.generator.highs_milp@1.0.0`、`ies.solver.highs@1.7.2`、`ies.evaluator.finance@1.0.0`）外，可在市场或本地引入四款 `1.2.0` 参考插件：
+除首次冷启动默认离线安装的四大官方基础插件（`ies.predictor.naive@1.0.0`、`ies.generator.highs_milp@1.0.0`、`ies.solver.highs@1.7.2`、`ies.evaluator.finance@1.0.0`）外，可在市场或本地引入四款官方可替换参考插件：
 
 - `ies.predictor.seasonal_joint`（`predictor`）：支持多目标联合季节移动平均预测；
 - `ies.solver.highspy_ref`（`solver`）：基于 `requirements.txt`（`highspy==1.7.2`）直接消费标准 `.mps` Solver Bundle 的外部参考求解器；
