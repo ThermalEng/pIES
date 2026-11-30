@@ -456,7 +456,7 @@ class DockerJobRunnerService:
             "decode": True,
             "timeout": effective_timeout,
         }
-        if requirements_rel is None:
+        if not requirements_rel:
             build_kwargs["network_mode"] = "none"
 
         if self._client is None or isinstance(self._client, docker.DockerClient):

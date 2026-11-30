@@ -155,6 +155,7 @@ class GeneratorDescriptor:
             parameters_schema=self.options_schema,
             consumes=self.consumes,
             produces=self.produces,
+            capabilities=self.capabilities,
             modes=self.modes,
             precisions=self.precisions,
             outputs=self.outputs,

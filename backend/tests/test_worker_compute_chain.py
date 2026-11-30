@@ -476,9 +476,10 @@ class TestComputeChainEndToEnd:
         fin = sealed["financial_evaluation"]
         assert fin["schema"] == "ies.financial-evaluation"
         assert fin["schema_version"] == "1.0.0"
+        assert fin["perspective"] == "project"
         assert fin["currency"] == "CNY"
         assert set(fin) == {
-            "schema", "schema_version", "status", "evaluation_years",
+            "schema", "schema_version", "status", "perspective", "evaluation_years",
             "construction_period", "operation_years", "currency", "price_basis",
             "base_year", "profile_id", "discount_rate", "construction_total",
             "construction_total_unit", "annual_fixed_om", "payments_applied", "net_cashflows",

@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ies.financial-evaluation/1.0.0",
+  "title": "ies.financial-evaluation 1.0.0 Contract",
+  "description": "Primary financial evaluation contract emitted by financial evaluator plugins (at most one per task), declaring explicit evaluation perspective.",
+  "type": "object",
+  "required": [
+    "schema",
+    "schema_version",
+    "status",
+    "perspective",
+    "evaluation_years",
+    "construction_period",
+    "operation_years",
+    "currency",
+    "price_basis",
+    "base_year",
+    "profile_id",
+    "discount_rate",
+    "construction_total",
+    "construction_total_unit",
+    "annual_fixed_om",
+    "payments_applied",
+    "net_cashflows",
+    "cost_items",
+    "amounts",
+    "cash_movements",
+    "assets",
+    "construction_units",
+    "annual_operation",
+    "monthly_demand",
+    "tax_cash",
+    "annual_net_flows",
+    "comparison",
+    "evaluation"
+  ],
+  "properties": {
+    "schema": { "const": "ies.financial-evaluation" },
+    "schema_version": { "const": "1.0.0" },
+    "status": { "type": "string", "minLength": 1 },
+    "perspective": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Explicit financial evaluation perspective (e.g. 'project' for whole-project investment, 'equity' for levered equity, or plugin-declared perspective identifier)."
+    },
+    "perspective_description": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "Optional human-readable explanation of the evaluation perspective."
+    },
+    "evaluation_years": { "type": "integer", "minimum": 1 },
+    "construction_period": { "type": "integer", "minimum": 0 },
+    "operation_years": { "type": "integer", "minimum": 1 },
+    "currency": { "type": "string", "minLength": 1 },
+    "price_basis": { "type": "string", "minLength": 1 },
+    "base_year": { "type": "integer", "minimum": 1 },
+    "profile_id": { "type": "string" },
+    "discount_rate": { "type": "number" },
+    "construction_total": { "type": "string", "minLength": 1 },
+    "construction_total_unit": { "type": "string", "minLength": 1 },
+    "annual_fixed_om": { "type": "string", "minLength": 1 },
+    "payments_applied": { "type": "array" },
+    "net_cashflows": { "type": "array" },
+    "cost_items": { "type": "array" },
+    "amounts": { "type": "array" },
+    "cash_movements": { "type": "array" },
+    "assets": { "type": "array" },
+    "construction_units": { "type": "array" },
+    "annual_operation": { "type": "array" },
+    "monthly_demand": { "type": "array" },
+    "annual_net_flows": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/amount" }
+    },
+    "comparison": {
+      "type": "object",
+      "required": ["mode"],
+      "properties": {
+        "mode": { "type": "string", "minLength": 1 }
+      }
+    },
+    "tax_cash": {
+      "type": "object",
+      "required": [
+        "vat",
+        "vat_rules",
+        "refunds",
+        "income",
+        "depreciation",
+        "loss_balances",
+        "derived"
+      ],
+      "properties": {
+        "vat": { "type": "array" },
+        "vat_rules": { "type": "array" },
+        "refunds": { "type": "array" },
+        "income": { "type": "array" },
+        "depreciation": { "type": "array" },
+        "loss_balances": { "type": "array" },
+        "derived": { "type": "array" }
+      }
+    },
+    "evaluation": {
+      "type": "object",
+      "required": [
+        "rows",
+        "npv",
+        "npv_unit",
+        "irr",
+        "irr_status",
+        "static_payback",
+        "static_status",
+        "dynamic_payback",
+        "dynamic_status"
+      ],
+      "properties": {
+        "rows": { "type": "array" },
+        "npv": { "$ref": "#/$defs/amount" },
+        "npv_unit": { "type": "string", "minLength": 1 },
+        "irr": { "type": ["number", "string", "null"], "minLength": 1 },
+        "irr_status": { "type": "string", "minLength": 1 },
+        "static_payback": { "type": ["number", "string", "null"], "minLength": 1 },
+        "static_payback_unit": { "type": ["string", "null"], "minLength": 1 },
+        "static_status": { "type": "string", "minLength": 1 },
+        "dynamic_payback": { "type": ["number", "string", "null"], "minLength": 1 },
+        "dynamic_payback_unit": { "type": ["string", "null"], "minLength": 1 },
+        "dynamic_status": { "type": "string", "minLength": 1 }
+      }
+    },
+    "extensions": { "type": "object" }
+  },
+  "$defs": {
+    "amount": {
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        { "type": "number" }
+      ]
+    }
+  }
+}

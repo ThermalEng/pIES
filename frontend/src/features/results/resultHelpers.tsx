@@ -130,6 +130,33 @@ export function MetricGroup({
   )
 }
 
+/** 格式化封存财务评价视角（原样尊重插件声明，不写死为“项目投资收益”）。 */
+export function formatFinancialPerspective(
+  perspective: string | null | undefined,
+  description: string | null | undefined,
+  t: (key: string) => string,
+): string {
+  if (!perspective) return '—'
+  const base =
+    perspective === 'project'
+      ? `${t('ies.result.fin_perspective_project')} (project)`
+      : perspective === 'equity'
+        ? `${t('ies.result.fin_perspective_equity')} (equity)`
+        : perspective
+  return description ? `${base} — ${description}` : base
+}
+
+/** 按声明评价视角生成 IRR 指标标签（project/equity/插件自定义视角）。 */
+export function financialIrrLabel(
+  perspective: string | null | undefined,
+  t: (key: string) => string,
+): string {
+  if (perspective === 'project') return t('ies.result.irr_project')
+  if (perspective === 'equity') return t('ies.result.irr_equity')
+  if (perspective) return `${perspective} IRR`
+  return t('ies.result.irr_generic')
+}
+
 /** 已封存财务评价头与核心四指标（保持 direct <dt>/<dd> DOM 结构）。 */
 export function SealedFinancialCore({ fin }: { fin: FinancialEvaluationBlock }) {
   const { t } = useI18n()
@@ -138,10 +165,22 @@ export function SealedFinancialCore({ fin }: { fin: FinancialEvaluationBlock }) 
   const irrKey = irrStatusToKey(ev.irr_status)
   const staticPb = { value: ev.static_payback, status: ev.static_status }
   const dynamicPb = { value: ev.dynamic_payback, status: ev.dynamic_status }
+  const perspectiveLabel = formatFinancialPerspective(
+    fin.perspective,
+    fin.perspective_description,
+    t,
+  )
+  const irrLabel = financialIrrLabel(fin.perspective, t)
 
   return (
     <>
       <dl className="ies-kv">
+        {fin.perspective ? (
+          <>
+            <dt>{t('ies.result.fin_perspective')}</dt>
+            <dd>{perspectiveLabel}</dd>
+          </>
+        ) : null}
         <dt>{t('ies.result.fin_e')}</dt>
         <dd>{fin.evaluation_years}</dd>
         <dt>{t('ies.result.fin_k')}</dt>
@@ -171,7 +210,7 @@ export function SealedFinancialCore({ fin }: { fin: FinancialEvaluationBlock }) 
           <dd>
             {ev.npv} {ev.npv_unit}
           </dd>
-          <dt>{t('ies.result.irr')}</dt>
+          <dt>{irrLabel}</dt>
           <dd>{ev.irr ?? '—'}</dd>
           <dt>{t('ies.result.irr_status')}</dt>
           <dd>

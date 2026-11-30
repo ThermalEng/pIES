@@ -1953,6 +1953,25 @@ def _sealed_tax_rows(fin: dict[str, Any], ccy: str) -> list[tuple[str, Any]]:
     return rows
 
 
+_PERSPECTIVE_LABELS: dict[str, tuple[str, str]] = {
+    "project": ("项目全投资", "Project investment"),
+    "equity": ("资本金投资", "Equity investment"),
+}
+
+
+def _format_perspective(fin: Mapping[str, Any]) -> str:
+    """将封存财务评价的 perspective 原样格式化为中英双语展示文本。"""
+    raw = fin.get("perspective")
+    if not isinstance(raw, str) or not raw:
+        return "—"
+    pair = _PERSPECTIVE_LABELS.get(raw)
+    base = f"{pair[0]} ({raw}) / {pair[1]}" if pair else raw
+    desc = fin.get("perspective_description")
+    if isinstance(desc, str) and desc:
+        return f"{base} — {desc}"
+    return base
+
+
 def _sealed_evaluation_rows(fin: dict[str, Any]) -> list[tuple[str, Any]]:
     """已封存评价块 → 展示行(纯展示格式化, 不重算、不读最新配置)。
 
@@ -1964,17 +1983,23 @@ def _sealed_evaluation_rows(fin: dict[str, Any]) -> list[tuple[str, Any]]:
     ccy = fin["currency"]
     rows: list[tuple[str, Any]] = [
         ("评价年限 E / Evaluation years", fin["evaluation_years"]),
-        ("建设期 K(财务时点 t=0..K) / Construction period", fin["construction_period"]),
-        ("运营年限 N(第 j 年落 t=K+j) / Operation years", fin["operation_years"]),
-        ("币种 / Currency", ccy),
-        ("价格口径 / Price basis", fin["price_basis"]),
-        ("基年 / Base year", fin["base_year"]),
-        ("折现率(冻结) / Discount rate", fin["discount_rate"]),
-        (
-            "建设总额 C / Construction total",
-            f"{fin['construction_total']} {fin['construction_total_unit']}",
-        ),
     ]
+    if fin.get("perspective"):
+        rows.append(("评价视角 / Evaluation perspective", _format_perspective(fin)))
+    rows.extend(
+        [
+            ("建设期 K(财务时点 t=0..K) / Construction period", fin["construction_period"]),
+            ("运营年限 N(第 j 年落 t=K+j) / Operation years", fin["operation_years"]),
+            ("币种 / Currency", ccy),
+            ("价格口径 / Price basis", fin["price_basis"]),
+            ("基年 / Base year", fin["base_year"]),
+            ("折现率(冻结) / Discount rate", fin["discount_rate"]),
+            (
+                "建设总额 C / Construction total",
+                f"{fin['construction_total']} {fin['construction_total_unit']}",
+            ),
+        ]
+    )
     for item in fin["payments_applied"]:
         rows.append(
             (
@@ -2114,7 +2139,6 @@ def _write_frozen_relation_table(ws, headers: tuple[str, ...], rows: list[tuple[
 
 
 _SHEET_ILLEGAL_CHARS_RE = re.compile(r"[\\/:*?\[\]]")
-_FINANCIAL_EVALUATOR_REF = "ies.evaluator.finance@1.0.0"
 _FINANCIAL_CONTRACT_REF = "ies.financial-evaluation@1.0.0"
 
 
@@ -2136,7 +2160,7 @@ def _make_unique_sheet_name(raw_title: str, used_lower: set[str]) -> str:
 
 
 def _extract_evaluator_sheet_items(evidence_content: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """收集非财务后置评价器结果（仅消费规范 evaluation_reports 与 evaluator_results 状态）。"""
+    """收集非财务后置评价器结果（按产出契约过滤主财务评价器，禁止硬编码插件 ID）。"""
     reports_by_eval: dict[str, Mapping[str, Any]] = {}
     for rep in evidence_content.get("evaluation_reports") or ():
         if isinstance(rep, Mapping) and isinstance(rep.get("evaluator"), str):
@@ -2148,7 +2172,10 @@ def _extract_evaluator_sheet_items(evidence_content: Mapping[str, Any]) -> list[
             continue
         evaluator_ref = str(entry.get("evaluator") or "")
         contract = entry.get("contract")
-        if evaluator_ref == _FINANCIAL_EVALUATOR_REF or contract == _FINANCIAL_CONTRACT_REF:
+        produces = entry.get("produces") or ()
+        if contract == _FINANCIAL_CONTRACT_REF or (
+            isinstance(produces, (list, tuple)) and _FINANCIAL_CONTRACT_REF in produces
+        ):
             reports_by_eval.pop(evaluator_ref, None)
             continue
         report = reports_by_eval.pop(evaluator_ref, None)
@@ -2170,8 +2197,6 @@ def _extract_evaluator_sheet_items(evidence_content: Mapping[str, Any]) -> list[
         )
 
     for evaluator_ref, report in reports_by_eval.items():
-        if evaluator_ref == _FINANCIAL_EVALUATOR_REF:
-            continue
         items.append(
             {
                 "evaluator": evaluator_ref,

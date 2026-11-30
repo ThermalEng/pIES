@@ -133,6 +133,11 @@ class PluginManifest:
     license: str | None = None
     consumes: tuple[str, ...] = ()
     produces: tuple[str, ...] = ()
+    capabilities: tuple[str, ...] = ()
+    modes: tuple[str, ...] = ()
+    precisions: tuple[str, ...] = ()
+    outputs: tuple[str, ...] = ()
+    composition: Mapping[str, Any] | None = None
     advanced: Mapping[str, Any] | None = None
     iteration: IterationSpec | None = None
     tests: tuple[PluginTestSpec, ...] = ()
@@ -142,6 +147,33 @@ class PluginManifest:
     def ref(self) -> str:
         """Canonical '<plugin_id>@<version>' plugin reference."""
         return f"{self.plugin_id}@{self.version}"
+
+    @property
+    def effective_modes(self) -> tuple[str, ...]:
+        """Declared calculation modes (top-level `modes` preferred over `advanced.supported_modes`)."""
+        if self.modes:
+            return self.modes
+        if isinstance(self.advanced, Mapping) and self.advanced.get("supported_modes"):
+            return tuple(self.advanced["supported_modes"])
+        return ()
+
+    @property
+    def effective_precisions(self) -> tuple[str, ...]:
+        """Declared precisions (top-level `precisions` preferred over `advanced.supported_precisions`)."""
+        if self.precisions:
+            return self.precisions
+        if isinstance(self.advanced, Mapping) and self.advanced.get("supported_precisions"):
+            return tuple(self.advanced["supported_precisions"])
+        return ()
+
+    @property
+    def effective_companions(self) -> dict[str, str]:
+        """Declared companion constraints (`composition.companions` preferred over `advanced.companions`)."""
+        if isinstance(self.composition, Mapping) and self.composition.get("companions"):
+            return dict(self.composition["companions"])
+        if isinstance(self.advanced, Mapping) and self.advanced.get("companions"):
+            return dict(self.advanced["companions"])
+        return {}
 
     def validate_parameters(self, parameters: Mapping[str, Any] | None) -> dict[str, Any]:
         """Validate parameter payload against parameters_schema (Draft 2020-12)."""
@@ -181,6 +213,16 @@ class PluginManifest:
             out["consumes"] = list(self.consumes)
         if self.produces:
             out["produces"] = list(self.produces)
+        if self.capabilities:
+            out["capabilities"] = list(self.capabilities)
+        if self.modes:
+            out["modes"] = list(self.modes)
+        if self.precisions:
+            out["precisions"] = list(self.precisions)
+        if self.outputs:
+            out["outputs"] = list(self.outputs)
+        if self.composition is not None:
+            out["composition"] = dict(self.composition)
         if self.advanced is not None:
             out["advanced"] = dict(self.advanced)
         if self.iteration is not None:
@@ -417,6 +459,32 @@ def validate_plugin_manifest(
             )
     tests = tuple(parsed_tests)
 
+    raw_advanced = data.get("advanced")
+    raw_composition = data.get("composition")
+    top_modes = tuple(data.get("modes", ()))
+    top_precisions = tuple(data.get("precisions", ()))
+    if isinstance(raw_advanced, Mapping):
+        if top_modes and "supported_modes" in raw_advanced:
+            if top_modes != tuple(raw_advanced["supported_modes"]):
+                raise PluginValidationError(
+                    "Conflicting declarations between top-level 'modes' and 'advanced.supported_modes'"
+                )
+        if top_precisions and "supported_precisions" in raw_advanced:
+            if top_precisions != tuple(raw_advanced["supported_precisions"]):
+                raise PluginValidationError(
+                    "Conflicting declarations between top-level 'precisions' and "
+                    "'advanced.supported_precisions'"
+                )
+        if (
+            isinstance(raw_composition, Mapping)
+            and "companions" in raw_composition
+            and "companions" in raw_advanced
+            and dict(raw_composition["companions"]) != dict(raw_advanced["companions"])
+        ):
+            raise PluginValidationError(
+                "Conflicting declarations between 'composition.companions' and 'advanced.companions'"
+            )
+
     manifest = PluginManifest(
         schema=data["schema"],
         schema_version=data["schema_version"],
@@ -429,11 +497,16 @@ def validate_plugin_manifest(
         compatibility=dict(data["compatibility"]),
         consumes=tuple(data.get("consumes", ())),
         produces=tuple(data.get("produces", ())),
+        capabilities=tuple(data.get("capabilities", ())),
+        modes=top_modes,
+        precisions=top_precisions,
+        outputs=tuple(data.get("outputs", ())),
+        composition=dict(raw_composition) if raw_composition is not None else None,
         runtime=runtime,
         entrypoint=data["entrypoint"],
         parameters_schema=dict(params_schema),
         resources=ResourcesConfig(default=default_res, maximum=max_res),
-        advanced=dict(data["advanced"]) if "advanced" in data else None,
+        advanced=dict(raw_advanced) if raw_advanced is not None else None,
         iteration=iteration,
         tests=tests,
         extensions=dict(data.get("extensions", {})),

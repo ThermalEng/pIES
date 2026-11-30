@@ -265,6 +265,7 @@
       "t": 0
     }
   ],
+  "perspective": "project",
   "price_basis": "tax_inclusive",
   "profile_id": "pure-fwd",
   "schema": "ies.financial-evaluation",

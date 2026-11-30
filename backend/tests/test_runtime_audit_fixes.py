@@ -967,6 +967,7 @@ def test_adapt_result_uses_current_claim_attempt_id_when_reusing_older_receipt(
         "schema": "ies.financial-evaluation",
         "schema_version": "1.0.0",
         "status": "evaluated",
+        "perspective": "project",
         "evaluation_years": 1,
         "construction_period": 0,
         "operation_years": 1,

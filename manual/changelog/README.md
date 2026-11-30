@@ -17,6 +17,17 @@
 
 ## `1.2.0` — 2026-11-28 — 开放模型与算法插件生态（`E1–E5b`）与 `pIES Market`
 
+### 2026-11-30 — `1.3.0` 切片 1：插件清单能力声明、基础镜像与主财务契约解耦
+
+- **什么时候完成**：2026-11-30 完成 `1.3.0` 切片 1（公共清单能力声明、基础镜像与三阶段网络隔离、主财务评价器契约解耦与显式 `perspective`），在 Docker 测试与前端验收通过后推进合入（产品版本暂保持 **`1.2.0`**，待 `1.3.0` 全部切片完成统一升版）。
+- **更新了什么**：
+  - **公开插件清单能力声明**：扩展 `plugin-1.0.0.schema.json` 与 `pies_sdk.manifest`，正式承载顶层 `capabilities`、`modes`、`precisions`、`outputs` 及 `composition`（含 `solvers`/`evaluators`/`companions` 等约束）；后端描述符、兼容性校验与基准对比门禁统一消费清单声明，不再按插件 ID 推断能力，并严格区分插件自身版本与契约版本。
+  - **基础镜像与三阶段网络隔离**：在 `sdk/Dockerfile.base`（`pies-plugin-base:latest`）预装 `numpy` 与 `highspy==1.7.2`（不含任何 `iesplan` 领域代码）；在 `docker-compose.yml` 中接入一次性 `plugin_base` 服务随栈自动构建；在 `job_runner` 落实无 `requirements.txt` 插件镜像强制 `--network=none` 构建。
+  - **主财务评价契约解耦与显式 `perspective`**：移除写结果、评价器单点重试与 Excel 导出对 `"ies.evaluator.finance@1.0.0"` 的硬编码，改按 `produces` 包含 `"ies.financial-evaluation@1.0.0"` 识别并约束单次任务最多启用 1 个主财务评价器（通用 `ies.evaluation-report@1.0.0` 不限）；在 `ies.financial-evaluation@1.0.0` 契约、Excel 财务摘要与前端结果页增加显式 `perspective` / `perspective_description` 展示。
+- **解决了什么问题**：
+  - 消除核心代码对特定插件 ID、硬编码能力表及单一“项目投资”视角的隐式绑定，为后续移除内置默认计算链与接入第三方财务/求解插件扫清契约障碍，同时简化开发与部署期基础镜像构建流程。
+- **版本进展到哪里**：`1.3.0` 切片 1 已交付，后续按 [Roadmap](roadmap.md) 继续推进内置插件迁出、预装默认生态包与开箱引导。
+
 ### 2026-11-29 — 工程科研定位与适度防御架构收口（`ADR-0018` / `C1–C8`）
 
 - **什么时候完成**：2026-11-29 完成依据 `ADR-0018` 与[架构宪法](../developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md)（`1.24.1`）规划的阶段二全仓收口（`C1–C8`），在 Docker CI、Ruff 与前后端回归验证后合入主线（产品版本保持 **`1.2.0`**）。

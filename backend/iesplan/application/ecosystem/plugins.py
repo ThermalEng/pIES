@@ -444,6 +444,7 @@ def _extract_metadata_from_manifest(manifest: Mapping[str, Any]) -> dict[str, An
         "compatibility": dict(manifest["compatibility"]),
         "consumes": list(manifest["consumes"]),
         "produces": list(manifest["produces"]),
+        "capabilities": list(manifest.get("capabilities") or ()),
         "runtime": runtime,
         "entrypoint": str(manifest["entrypoint"]),
         "parameters_schema": dict(manifest["parameters_schema"]),
@@ -453,6 +454,14 @@ def _extract_metadata_from_manifest(manifest: Mapping[str, Any]) -> dict[str, An
         "advanced": dict(manifest.get("advanced") or {}),
         "extensions": dict(manifest.get("extensions") or {}),
     }
+    if manifest.get("modes") is not None:
+        meta["modes"] = list(manifest["modes"])
+    if manifest.get("precisions") is not None:
+        meta["precisions"] = list(manifest["precisions"])
+    if manifest.get("outputs") is not None:
+        meta["outputs"] = list(manifest["outputs"])
+    if manifest.get("composition") is not None:
+        meta["composition"] = dict(manifest["composition"])
     if manifest.get("license") is not None:
         meta["license"] = str(manifest["license"])
     if manifest.get("iteration") is not None:
@@ -710,7 +719,7 @@ def _execute_plugin_build_and_selftest(
             version,
             source_rel,
             requirements_rel=req_rel,
-            pip_index_url=pip_index_url,
+            pip_index_url=pip_index_url if req_rel else None,
         )
         built_image = build_result.image
 

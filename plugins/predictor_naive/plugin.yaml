@@ -15,6 +15,14 @@ consumes:
   - ies.stage-input@1.0.0
 produces:
   - ies.prediction-output@1.0.0
+capabilities:
+  - prediction.independent
+  - prediction.any_target_type
+  - prediction.requires_history
+composition:
+  depends_on_solve_result: false
+  accepts_any_target_type: true
+  needs_history: true
 runtime:
   language: python
   python: "3.12"

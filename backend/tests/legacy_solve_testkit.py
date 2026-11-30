@@ -830,6 +830,7 @@ def build_financial_evaluation(
         "schema": "ies.financial-evaluation",
         "schema_version": "1.0.0",
         "status": "evaluated",
+        "perspective": "project",
         "evaluation_years": years,
         "construction_period": period,
         "operation_years": operation,

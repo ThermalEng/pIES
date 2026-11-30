@@ -83,6 +83,12 @@ def load_evaluation_report_schema() -> dict[str, Any]:
     )
 
 
+def load_financial_evaluation_schema() -> dict[str, Any]:
+    return json.loads(
+        (_SCHEMA_DIR / "financial-evaluation-1.0.0.schema.json").read_text(encoding="utf-8")
+    )
+
+
 def _reject_json_constant(token: str) -> NoReturn:
     raise StageIOError(f"Non-finite JSON constant is forbidden: {token!r}")
 

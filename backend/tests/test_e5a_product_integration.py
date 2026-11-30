@@ -830,6 +830,7 @@ def test_excel_export_renders_independent_evaluator_sheets_and_preserves_financi
         "schema": "ies.financial-evaluation",
         "schema_version": "1.0.0",
         "status": "evaluated",
+        "perspective": "project",
         "evaluation_years": 2,
         "construction_period": 1,
         "operation_years": 1,

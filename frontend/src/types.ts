@@ -1085,6 +1085,8 @@ export type FinancialComparison =
 
 export interface FinancialEvaluationBlock {
   status: string
+  perspective?: string
+  perspective_description?: string | null
   evaluation_years: number
   construction_period: number
   operation_years: number

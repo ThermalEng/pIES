@@ -64,7 +64,7 @@ The top panel loads `/api/ecosystem/stage-catalog`, listing built-in capabilitie
 
 - **Staged (`generator` + `solver`) or Unified (`algorithm`)**: Mutually exclusive execution modes; picking a plugin renders schema-driven parameter inputs from `parameters_schema` synced directly into slotted `options` (`{"generator": {...}, "solver": {...}}` or `{"algorithm": {...}}`).
 - **Pre-solve predictions (`predictions[]`)**: Pick a `predictor` plugin and enter target `{instance, interface}` identifiers (deduplicated per target and grouped per plugin into joint multi-target prediction runs).
-- **Parallel evaluators (`evaluators[]`)**: Compose `0..N` post-solve evaluation plugins (such as official `ies.evaluator.finance@1.0.0` alongside third-party evaluators, or `[]` to skip evaluation and deliver engineering solution & curves directly), each with per-evaluator `parameters`.
+- **Parallel evaluators (`evaluators[]`)**: Compose `0..N` post-solve evaluation plugins (at most **1** primary financial evaluator producing `ies.financial-evaluation@1.0.0` per task—such as official `ies.evaluator.finance@1.0.0` or a third-party financial evaluator—while generic `ies.evaluation-report@1.0.0` evaluators are unlimited; `[]` skips evaluation and delivers engineering solution & curves directly), each with per-evaluator `parameters`.
 
 ### `1.2.0` Official Replaceable Reference Python Plugins
 
@@ -84,7 +84,7 @@ Alongside built-in stages (`ies.generator.highs_milp@1.0.0`, `ies.solver.highs@1
 | Seed (`seed`) | Leave empty (`null`) or enter an integer seed |
 | Outputs (`outputs`) | Required JSON array (e.g., `["solution", "metrics"]`) |
 | Predictions (`predictions`) | JSON array (may be `[]`) of `{target: {instance, interface}, algorithm, parameters}` entries |
-| Evaluators (`evaluators`) | JSON array (may be `[]`) of `{evaluator, parameters}` entries executed in parallel |
+| Evaluators (`evaluators`) | JSON array (may be `[]`) of `{evaluator, parameters}` entries executed in parallel (at most 1 primary `ies.financial-evaluation@1.0.0` evaluator; generic report evaluators unlimited) |
 | Slotted options (`options`) | Optional JSON object partitioned by stage slot (`{"generator": {...}, "solver": {...}}` or `{"algorithm": {...}}`) |
 
 Click **Save calculation config** when finished; the page displays the latest revision (e.g., `v1`). If a version conflict (`409`) occurs because another session saved first, the page preserves your current edits so you can choose **Reload latest config** or adjust and retry. Until Calculation Config is saved, project validation reports a blocking diagnostic and task submission remains disabled.

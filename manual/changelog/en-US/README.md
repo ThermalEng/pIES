@@ -17,6 +17,17 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `1.2.0` — 2026-11-28 — Open Model & Algorithm Plugin Ecosystem (`E1–E5b`) and `pIES Market`
 
+### 2026-11-30 — `1.3.0` Slice 1: Manifest Capabilities, Plugin Base Image & Primary Financial Contract Decoupling
+
+- **When completed**: 2026-11-30, completing `1.3.0` Slice 1 (public manifest capability declarations, `pies-plugin-base` with three-stage network isolation, and primary financial evaluator contract decoupling with explicit `perspective`) verified in Docker tests and Playwright checks (product version remains **`1.2.0`** until all `1.3.0` slices land).
+- **What changed**:
+  - **Public plugin manifest capabilities**: Extended `plugin-1.0.0.schema.json` and `pies_sdk.manifest` with top-level `capabilities`, `modes`, `precisions`, `outputs`, and `composition` (`solvers`, `evaluators`, `companions`, etc.); backend descriptors, compatibility validation (including `composition.solvers`), and baseline comparison gates read declared manifest fields rather than inferring capabilities from plugin IDs, strictly separating plugin version from contract version.
+  - **Plugin base image & three-stage network isolation**: Pre-installed `numpy` and `highspy==1.7.2` into `sdk/Dockerfile.base` (`pies-plugin-base:latest`, zero `iesplan` domain code); wired one-shot `plugin_base` auto-build into `docker-compose.yml`; enforced `--network=none` in `job_runner` when building plugins without `requirements.txt`.
+  - **Primary financial contract decoupling & explicit `perspective`**: Removed `"ies.evaluator.finance@1.0.0"` hardcoding from result writes, evaluator retry, and Excel export in favor of matching `produces` containing `"ies.financial-evaluation@1.0.0"`, enforcing at most 1 primary financial evaluator per task (unlimited `ies.evaluation-report@1.0.0`); added explicit `perspective` / `perspective_description` to `ies.financial-evaluation@1.0.0`, Excel financial summary, and frontend financial views.
+- **What problem it solved**:
+  - Eliminated implicit core couplings to hardcoded plugin IDs, built-in capability tables, and a fixed whole-project investment label—unblocking future built-in stage removal and third-party financial/solver plugins while removing manual base-image pre-build steps.
+- **Where the release stands**: `1.3.0` Slice 1 is delivered; subsequent slices continue per [Roadmap](roadmap.md) with built-in migration, bundled default packages, and out-of-the-box onboarding.
+
 ### 2026-11-29 — Scientific-Engineering Scope & Proportionate-Defense Cleanup (`ADR-0018` / `C1–C8`)
 
 - **When completed**: 2026-11-29, completing Stage 2 whole-repository cleanup (`C1–C8`) under `ADR-0018` and the [Architecture Constitution](../../developer-guide/en-US/ARCHITECTURE_CONSTITUTION.md) (`1.24.1`), merged after Docker CI, Ruff, and regression verification (product version remains **`1.2.0`**).

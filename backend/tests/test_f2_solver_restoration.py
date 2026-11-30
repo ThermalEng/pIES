@@ -1534,6 +1534,7 @@ def test_p2_01_file_backed_inputs_reuse_path_without_chunk_streaming(
                 "schema": "ies.financial-evaluation",
                 "schema_version": "1.0.0",
                 "status": "evaluated",
+                "perspective": "project",
                 "currency": "CNY",
                 "evaluation": {},
             }

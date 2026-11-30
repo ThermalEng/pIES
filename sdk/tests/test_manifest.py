@@ -284,3 +284,61 @@ def test_rejects_invalid_consumes_produces_and_tests() -> None:
     ]
     with pytest.raises(PluginValidationError, match="Duplicate plugin test id"):
         validate_plugin_manifest(dup_test_id)
+
+
+def test_top_level_capabilities_modes_precisions_outputs_and_composition() -> None:
+    from pies_sdk import load_financial_evaluation_schema
+
+    fin_schema = load_financial_evaluation_schema()
+    assert fin_schema["$id"] == "ies.financial-evaluation/1.0.0"
+    assert "perspective" in fin_schema["required"]
+    assert fin_schema["properties"]["construction_total"] == {
+        "type": "string",
+        "minLength": 1,
+    }
+    assert fin_schema["properties"]["annual_fixed_om"] == {
+        "type": "string",
+        "minLength": 1,
+    }
+
+    data = _base_manifest("generator")
+    data["version"] = "2.4.1"
+    data["consumes"] = ["ies.stage-input@1.0.0"]
+    data["produces"] = ["ies.solver-bundle.mps@1.0.0"]
+    data["capabilities"] = [
+        "affine",
+        "mutex_bigm",
+        "finance.vat",
+        "finance.frozen_baseline",
+        "finance.cashflow_difference",
+        "finance.amount_constraints",
+    ]
+    data["modes"] = ["planning"]
+    data["precisions"] = ["medium", "high"]
+    data["outputs"] = ["solution", "metrics"]
+    data["composition"] = {
+        "companions": {"solver": "ies.solver.highs@1.7.2"},
+        "solvers": ["ies.solver.highs@1.7.2"],
+        "evaluators": ["ies.evaluator.finance@1.0.0"],
+    }
+    manifest = validate_plugin_manifest(data)
+    assert manifest.version == "2.4.1"
+    assert manifest.schema_version == "1.0.0"
+    assert manifest.capabilities == tuple(data["capabilities"])
+    assert manifest.effective_modes == ("planning",)
+    assert manifest.effective_precisions == ("medium", "high")
+    assert manifest.outputs == ("solution", "metrics")
+    assert manifest.effective_companions == {"solver": "ies.solver.highs@1.7.2"}
+    assert validate_plugin_manifest(manifest.to_dict()) == manifest
+
+    # Duplicate capability rejected by schema uniqueItems
+    dup_cap = deepcopy(data)
+    dup_cap["capabilities"] = ["affine", "affine"]
+    with pytest.raises(PluginValidationError):
+        validate_plugin_manifest(dup_cap)
+
+    # Conflicting top-level modes vs advanced.supported_modes rejected explicitly
+    conflict = deepcopy(data)
+    conflict["advanced"] = {"supported_modes": ["operation"]}
+    with pytest.raises(PluginValidationError, match="Conflicting declarations"):
+        validate_plugin_manifest(conflict)

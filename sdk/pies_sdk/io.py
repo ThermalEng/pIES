@@ -325,6 +325,7 @@ def read_algorithm_request(work_in: Path = DEFAULT_WORK_IN) -> dict[str, Any]:
 
 _FIN_EVAL_STR_FIELDS = (
     "status",
+    "perspective",
     "currency",
     "price_basis",
     "construction_total",
@@ -373,6 +374,12 @@ def _validate_financial_evaluation_mapping(data: Mapping[str, Any]) -> dict[str,
         val = data.get(key)
         if not isinstance(val, str) or not val:
             raise StageIOError(f"FinancialEvaluation requires non-empty string {key!r}")
+    if "perspective_description" in data and data["perspective_description"] is not None:
+        desc = data["perspective_description"]
+        if not isinstance(desc, str) or not desc:
+            raise StageIOError(
+                "FinancialEvaluation 'perspective_description' must be a non-empty string or null"
+            )
     if not isinstance(data.get("profile_id"), str):
         raise StageIOError("FinancialEvaluation requires string 'profile_id'")
     for key, minimum in _FIN_EVAL_INT_MINS:

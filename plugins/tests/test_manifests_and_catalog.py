@@ -98,6 +98,14 @@ def test_all_four_builtin_manifests_validate_with_pies_sdk() -> None:
         assert manifest.entrypoint == desc.entrypoint
         assert manifest.parameters_schema["additionalProperties"] is False
         assert desc.capabilities
+        assert manifest.capabilities == desc.capabilities
+        if desc.kind == "generator":
+            assert manifest.effective_modes == ("planning",)
+            assert manifest.effective_precisions == ("medium",)
+            assert manifest.outputs == ("solution", "metrics")
+        if desc.plugin_id == "ies.solver.highs":
+            assert manifest.version == "1.7.2"
+            assert manifest.schema_version == "1.0.0"
 
         as_dict = desc.to_dict()
         assert as_dict["container_manifest_path"].startswith("/app/plugins/")

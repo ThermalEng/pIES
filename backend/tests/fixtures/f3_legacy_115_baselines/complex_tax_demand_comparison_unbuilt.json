@@ -733,6 +733,7 @@
         "t": 1
       }
     ],
+    "perspective": "project",
     "price_basis": "tax_exclusive",
     "profile_id": "complex-f3",
     "schema": "ies.financial-evaluation",
