@@ -292,6 +292,14 @@ def test_top_level_capabilities_modes_precisions_outputs_and_composition() -> No
     fin_schema = load_financial_evaluation_schema()
     assert fin_schema["$id"] == "ies.financial-evaluation/1.0.0"
     assert "perspective" in fin_schema["required"]
+    assert fin_schema["properties"]["construction_total"] == {
+        "type": "string",
+        "minLength": 1,
+    }
+    assert fin_schema["properties"]["annual_fixed_om"] == {
+        "type": "string",
+        "minLength": 1,
+    }
 
     data = _base_manifest("generator")
     data["version"] = "2.4.1"

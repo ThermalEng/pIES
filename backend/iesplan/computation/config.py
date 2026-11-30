@@ -106,6 +106,16 @@ def validate_config_capabilities(
             f"{ref_label}不支持所选计算精度: {ref!r} x {config.precision!r}",
             reason="incompatible-precision",
         )
+    declared_solvers = tuple(getattr(descriptor, "solvers", ()) or ())
+    if (
+        declared_solvers
+        and config.solver is not None
+        and config.solver not in declared_solvers
+    ):
+        raise ComputationUnavailableError(
+            f"{ref_label}不兼容所选求解器: {ref!r} x {config.solver!r}",
+            reason="incompatible-solver",
+        )
     declared_evaluators = tuple(getattr(descriptor, "evaluators", ()) or ())
     if declared_evaluators:
         for ev in config.evaluators:

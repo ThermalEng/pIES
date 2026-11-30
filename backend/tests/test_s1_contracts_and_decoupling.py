@@ -183,6 +183,53 @@ def test_manifest_capabilities_and_composition_drive_descriptors_without_id_infe
     assert gen_desc.capabilities == tuple(manifest["capabilities"])
     assert gen_desc.solvers == ("acme.solver.custom@3.4.5",)
 
+    # Generator composition.solvers allowlist is enforced by validate_config_capabilities.
+    from iesplan.computation.config import validate_config_capabilities
+
+    allowed_cfg = CalculationConfig(
+        mode="planning",
+        predictions=(),
+        generator="acme.generator.custom_milp@2.3.4",
+        solver="acme.solver.custom@3.4.5",
+        algorithm=None,
+        evaluators=(),
+        precision="medium",
+        time_limit_seconds=60,
+        options={"generator": {}, "solver": {}},
+        seed=None,
+        outputs=("solution", "metrics"),
+    )
+    validate_config_capabilities(gen_desc, allowed_cfg, ref_label="生成器")
+
+    disallowed_cfg = CalculationConfig(
+        mode="planning",
+        predictions=(),
+        generator="acme.generator.custom_milp@2.3.4",
+        solver="ies.solver.highs@1.7.2",
+        algorithm=None,
+        evaluators=(),
+        precision="medium",
+        time_limit_seconds=60,
+        options={"generator": {}, "solver": {}},
+        seed=None,
+        outputs=("solution", "metrics"),
+    )
+    with pytest.raises(ComputationUnavailableError) as solver_exc:
+        validate_config_capabilities(gen_desc, disallowed_cfg, ref_label="生成器")
+    assert solver_exc.value.reason == "incompatible-solver"
+
+    # Empty composition.solvers imposes no solver allowlist restriction.
+    unrestricted_meta = dict(meta, composition={"companions": {}})
+    unrestricted_desc = _generator_descriptor_from_artifact(
+        _make_record(
+            stable_id="acme.generator.open",
+            version="1.0.0",
+            kind="generator",
+            metadata_json=unrestricted_meta,
+        )
+    )
+    validate_config_capabilities(unrestricted_desc, disallowed_cfg, ref_label="生成器")
+
     # Comparison gate consumes declared capabilities only (not plugin ID).
     artifact = SimpleNamespace(canonical_text=json.dumps({"planning": {"constraints": {}}, "devices": {}}))
     finance = SimpleNamespace(
