@@ -19,6 +19,12 @@ from unittest.mock import patch
 import pytest
 from bundle_testkit import materialized_file
 from bundle_testkit import mps_columns as _mps_column_names
+from iesplan.assembly.contracts import ValidatedAssemblyArtifact, ValidationReceipt
+from iesplan.computation import MaterializedSet, build_registry, write_mps
+from iesplan.computation.generators import highs_milp as generator
+from iesplan.computation.generators import project
+from iesplan.computation.sequences import materialize_non_predictive_series
+from iesplan.finance import IncomeTaxRule
 from legacy_solve_testkit import (
     SOLUTION_PATH,
     evaluate_bundle_expressions,
@@ -30,13 +36,6 @@ from legacy_solve_testkit import (
 )
 from test_highs_milp_provider import _campus_inputs
 from test_project_model import HEATER_YAML, POINTS, _contribution, _inputs
-
-from iesplan.assembly.contracts import ValidatedAssemblyArtifact, ValidationReceipt
-from iesplan.computation import MaterializedSet, build_registry, write_mps
-from iesplan.computation.generators import highs_milp as generator
-from iesplan.computation.generators import project
-from iesplan.computation.sequences import materialize_non_predictive_series
-from iesplan.finance import IncomeTaxRule
 
 
 @pytest.fixture(scope="module")

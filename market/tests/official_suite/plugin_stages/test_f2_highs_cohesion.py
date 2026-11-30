@@ -13,6 +13,7 @@ from typing import Any
 
 import highspy
 import pytest
+from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation import materialize_non_predictive_series
 from iesplan.computation.protocols import CalculationConfig
@@ -30,7 +31,6 @@ from pies_sdk import (
 )
 from pies_sdk.runner import resolve_entrypoint
 
-from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
 PLUGINS_ROOT = OFFICIAL_PLUGIN_DIRS["solver_highs"].parent
 IESPLAN_SAMPLES = REPO_ROOT / "backend" / "iesplan" / "assembly" / "samples"
 HIGHS_EXECUTABLE_SRC = OFFICIAL_PLUGIN_DIRS["solver_highs"] / "ies_highs_solver.py"

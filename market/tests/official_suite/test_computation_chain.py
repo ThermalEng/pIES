@@ -21,14 +21,6 @@ from time import perf_counter
 
 import pytest
 from bundle_testkit import materialized_file
-from legacy_solve_testkit import (
-    HIGHS_EXECUTABLE_REF,
-    evaluate_bundle_expressions,
-    read_bundle_records,
-    restore_bundle_solution,
-    run_bundle_local,
-)
-
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation import (
     HIGHS_MILP_PROVIDER,
@@ -52,6 +44,13 @@ from iesplan.finance import (
     evaluate_project_investment,
 )
 from iesplan.modeling import build_math_contribution
+from legacy_solve_testkit import (
+    HIGHS_EXECUTABLE_REF,
+    evaluate_bundle_expressions,
+    read_bundle_records,
+    restore_bundle_solution,
+    run_bundle_local,
+)
 
 HERE = Path(__file__).resolve().parent
 SAMPLES = HERE.parent / "iesplan" / "assembly" / "samples"

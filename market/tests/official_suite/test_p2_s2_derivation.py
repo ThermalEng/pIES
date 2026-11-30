@@ -14,7 +14,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from iesplan.computation.generators.bound_inference import BoundInferenceEngine
 from iesplan.computation.generators.compiler_ir import (
     BoundFact,
@@ -384,6 +383,7 @@ def test_deterministic_stopping_on_cyclic_relations() -> None:
 def test_state_lag_keeps_actual_step_and_initial_boundary() -> None:
     """s[0]=1, s[1]=2, s[2]=3; no indexed bound poisons another step."""
     from dataclasses import replace
+
     from iesplan.computation.generators.templates import compile_technical
     inv = CompilerInventory()
     inst = "m"
@@ -485,6 +485,7 @@ def test_existing_bus_balance_propagates_to_actual_time_slots() -> None:
 def test_state_lag_across_blocks_and_year_with_changing_known_coefficient() -> None:
     """P1 coefficient binding honors the 256-step block and annual boundary."""
     from dataclasses import replace
+
     from iesplan.computation.generators.templates import compile_technical
     n = 8761  # hourly year plus the first step of the next year
     inv = CompilerInventory()

@@ -1,14 +1,13 @@
 """Small diagnostic arithmetic tests; no annual benchmark on pytest import."""
 import json
 
-from stage_d_measurement import matrix_summary, public_inputs
-
 from iesplan.computation.generators.linear import (
     LinearConstraint,
     LinearExpression,
     LinearModel,
     LinearVariable,
 )
+from stage_d_measurement import matrix_summary, public_inputs
 
 
 def test_matrix_counts_and_explicit_sources_do_not_imply_zero_cost_binary_removal():

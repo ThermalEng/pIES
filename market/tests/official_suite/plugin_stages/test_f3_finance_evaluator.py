@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import importlib.metadata
 import json
 import math
 import shutil
@@ -13,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation import (
     PRIMAL_SOLUTION_OUTPUT_PATH,
@@ -39,7 +39,6 @@ from pies_sdk import (
 )
 from pies_sdk.runner import run_plugin
 
-from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
 PLUGINS_ROOT = OFFICIAL_PLUGIN_DIRS["solver_highs"].parent
 IESPLAN_SAMPLES = REPO_ROOT / "backend" / "iesplan" / "assembly" / "samples"
 EVAL_FINANCE_DIR = PLUGINS_ROOT / "evaluator_finance"
@@ -355,7 +354,13 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
     )
     assert outcome.compute_result.math_status == "solved"
     baseline = read_json_file(
-        REPO_ROOT / "backend" / "tests" / "fixtures" / "f3_legacy_115_baselines" / "campus.json"
+        REPO_ROOT
+        / "market"
+        / "tests"
+        / "official_suite"
+        / "fixtures"
+        / "f3_legacy_115_baselines"
+        / "campus.json"
     )
     assert baseline["case"] == "campus"
     assert baseline["source_commit"] == "b490989e7ec3cd3746e548e9ee85bf8a8214c5c8"

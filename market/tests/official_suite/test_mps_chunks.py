@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import pytest
-from test_compact_final_matrix import EXPECTED_MPS, _public_model
-
 from iesplan.computation import iter_mps_chunks
 from iesplan.computation.errors import ComputationUnavailableError
 from iesplan.computation.generators import mps
@@ -15,6 +13,7 @@ from iesplan.computation.generators.linear import (
     LinearVariable,
 )
 from iesplan.computation.generators.matrix import SparseModel
+from test_compact_final_matrix import EXPECTED_MPS, _public_model
 
 
 @pytest.mark.parametrize("sparse", [False, True])

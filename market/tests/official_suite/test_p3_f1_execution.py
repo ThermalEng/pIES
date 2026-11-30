@@ -11,6 +11,10 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
+from iesplan.computation.generators.highs_milp import linear_conversion_for_unit
+from iesplan.computation.generators.mps import write_mps
+from iesplan.computation.generators.project import _ProjectBuilder
+from iesplan.finance import evaluate_forward_finance
 from legacy_solve_testkit import (
     build_financial_evaluation,
     evaluate_builder_forward_finance,
@@ -19,11 +23,6 @@ from legacy_solve_testkit import (
 )
 from test_finance_s2_execution import _income, _money, _vat_labels
 from test_issue06_s2 import _amount, _builder, _collect_only, _tiny_solve
-
-from iesplan.computation.generators.highs_milp import linear_conversion_for_unit
-from iesplan.computation.generators.mps import write_mps
-from iesplan.computation.generators.project import _ProjectBuilder
-from iesplan.finance import evaluate_forward_finance
 
 
 def _rebuild(base, mutate=None):
@@ -295,14 +294,13 @@ def test_named_amount_ordering_is_deterministic_and_idle_definitions_do_not_pay(
 
 def test_monthly_system_tariff_demand_and_conditional_cost_share_the_main_solution(tmp_path):
     """Real time-step sources, no exported-system-series prerequisite or second cash."""
+    from iesplan.computation.generators.highs_milp import HIGHS_MILP_PROVIDER
+    from iesplan.computation.generators.project import _new_builder
+    from iesplan.finance import EffectiveFinanceConfig
     from test_p3_network_boundaries import _case, _solve
     from test_p3_port_network import SOURCE
     from test_p3_system_equations import _attach, _block
     from test_project_model import LOAD_YAML
-
-    from iesplan.computation.generators.highs_milp import HIGHS_MILP_PROVIDER
-    from iesplan.computation.generators.project import _new_builder
-    from iesplan.finance import EffectiveFinanceConfig
 
     inputs, doc, documents = _case(
         {"source": SOURCE, "load": LOAD_YAML.replace("heat", "electricity")},
@@ -430,12 +428,11 @@ def test_monthly_system_tariff_demand_and_conditional_cost_share_the_main_soluti
     (None, False),
 ])
 def test_system_positive_measurement_uses_proved_bounds_and_precise_source(expression, accepted):
-    from test_p3_network_boundaries import BOUNDARIES, _case
-    from test_p3_system_equations import _attach, _block
-
     from iesplan.computation.generators.linear import LoweringUnsupportedError
     from iesplan.computation.generators.project import _new_builder
     from iesplan.finance import EffectiveFinanceConfig
+    from test_p3_network_boundaries import BOUNDARIES, _case
+    from test_p3_system_equations import _attach, _block
 
     inputs, doc, documents = _case(
         {"unit": BOUNDARIES}, {}, {"unit": {"signal": {"mode": "constant", "value": 1}}},

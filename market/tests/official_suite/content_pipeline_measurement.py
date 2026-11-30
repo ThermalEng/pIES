@@ -18,10 +18,6 @@ from dataclasses import replace
 from pathlib import Path
 
 import sqlalchemy as sa
-from sqlalchemy.orm import Session
-from test_highs_milp_provider import _campus_inputs
-from worker_testkit import claim_for_direct_run, setup_environment
-
 from iesplan.application.worker import restore_round, save_bundle_checkpoint
 from iesplan.bootstrap import collect_immutable_tables
 from iesplan.computation import (
@@ -33,6 +29,9 @@ from iesplan.computation import (
 from iesplan.core.content import read_content
 from iesplan.core.contracts import horizon_point_count
 from iesplan.db import Base
+from sqlalchemy.orm import Session
+from test_highs_milp_provider import _campus_inputs
+from worker_testkit import claim_for_direct_run, setup_environment
 
 
 class Prepared(Exception):

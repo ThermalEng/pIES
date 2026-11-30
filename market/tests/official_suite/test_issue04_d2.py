@@ -6,6 +6,24 @@ HiGHS primal, paired adapter and worker sealing function; no mock peak values.
 from __future__ import annotations
 
 import pytest
+from iesplan.assembly import validate_assembly_doc
+from iesplan.computation import (
+    HIGHS_MILP_PROVIDER,
+    CalculationConfig,
+    materialize_non_predictive_series,
+)
+from iesplan.computation.generators.highs_milp import GENERATOR_REF
+from iesplan.computation.generators.linear import LoweringUnsupportedError
+from iesplan.core.yamlmini import load as yaml_load
+from iesplan.devices import init_registry
+from iesplan.devices.parser2 import parse_device_model_v2
+from iesplan.finance import (
+    ConstructionPayment,
+    EvaluationInput,
+    FinanceProfile,
+    evaluate_forward_finance,
+    merge_effective,
+)
 from legacy_solve_testkit import (
     SOLUTION_PATH,
     read_bundle_records,
@@ -26,25 +44,6 @@ from test_vat_monthly import (
     _doc,
     _finance_payload,
     _solve_internal,
-)
-
-from iesplan.assembly import validate_assembly_doc
-from iesplan.computation import (
-    HIGHS_MILP_PROVIDER,
-    CalculationConfig,
-    materialize_non_predictive_series,
-)
-from iesplan.computation.generators.highs_milp import GENERATOR_REF
-from iesplan.computation.generators.linear import LoweringUnsupportedError
-from iesplan.core.yamlmini import load as yaml_load
-from iesplan.devices import init_registry
-from iesplan.devices.parser2 import parse_device_model_v2
-from iesplan.finance import (
-    ConstructionPayment,
-    EvaluationInput,
-    FinanceProfile,
-    evaluate_forward_finance,
-    merge_effective,
 )
 
 METER_RATE = {"rate": {"value": "12", "unit": "CNY/kW"}}

@@ -12,7 +12,6 @@ import json
 from pathlib import Path
 
 import pytest  # type: ignore[import-untyped]
-
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation import (
     CalculationConfig,

@@ -6,11 +6,10 @@ import gc
 import weakref
 
 import pytest
-from test_compact_final_matrix import _public_model
-
 from iesplan.computation.errors import ComputationUnavailableError
 from iesplan.computation.generators.matrix import SparseModel
 from iesplan.computation.generators.parameters import parameter_chunks, parameter_records
+from test_compact_final_matrix import _public_model
 
 
 def test_parameter_records_keep_solver_positions_identity_and_sum_order():

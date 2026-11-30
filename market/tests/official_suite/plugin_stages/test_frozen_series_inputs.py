@@ -11,6 +11,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _ies_shared.stage_io import (
+    complete_materialized,
+    safe_work_in_subpath,
+)
+from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation import (
     HIGHS_MILP_PROVIDER,
@@ -46,15 +51,9 @@ from pies_sdk import (
 )
 from pies_sdk.runner import run_plugin
 
-from _ies_shared.stage_io import (
-    complete_materialized,
-    safe_work_in_subpath,
-)
-
-from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
 PLUGINS_ROOT = OFFICIAL_PLUGIN_DIRS["solver_highs"].parent
 IESPLAN_SAMPLES = REPO_ROOT / "backend" / "iesplan" / "assembly" / "samples"
-BUILTIN_STAGE_IMAGE = "pies-builtin-stages:1.2.0"
+PLUGIN_BASE_IMAGE = "pies-plugin-base:latest"
 
 
 def _collect_resources(doc: dict[str, Any], samples_dir: Path) -> dict[str, bytes]:
@@ -133,7 +132,7 @@ def _docker_available() -> bool:
     if shutil.which("docker") is None:
         return False
     probe = subprocess.run(
-        ["docker", "image", "inspect", BUILTIN_STAGE_IMAGE],
+        ["docker", "image", "inspect", PLUGIN_BASE_IMAGE],
         capture_output=True,
         text=True,
         check=False,
@@ -217,8 +216,8 @@ def test_frozen_series_inputs_docker_equivalence(tmp_path: Path) -> None:
     force_docker = os.environ.get("PIES_RUN_DOCKER_TESTS") == "1"
     if not _docker_available():
         if force_docker:
-            pytest.fail(f"Docker daemon or image {BUILTIN_STAGE_IMAGE!r} unavailable")
-        pytest.skip(f"Docker daemon or image {BUILTIN_STAGE_IMAGE!r} unavailable")
+            pytest.fail(f"Docker daemon or image {PLUGIN_BASE_IMAGE!r} unavailable")
+        pytest.skip(f"Docker daemon or image {PLUGIN_BASE_IMAGE!r} unavailable")
 
     artifact, models, resources, finance, evaluation, tou_csv = _campus_with_tou_and_predict(tmp_path)
     tou_price = finance.energy_prices["grid_import_tou"]
@@ -326,16 +325,20 @@ def test_frozen_series_inputs_docker_equivalence(tmp_path: Path) -> None:
             "--cap-drop=ALL",
             "--tmpfs",
             "/tmp:rw,noexec,nosuid,size=64m",
+            "-e",
+            "PYTHONPATH=/plugin",
+            "-v",
+            f"{_host_bind_path(OFFICIAL_PLUGIN_DIRS['generator_highs_milp'])}:/plugin:ro",
             "-v",
             f"{_host_bind_path(gen_in)}:/work/in:ro",
             "-v",
             f"{_host_bind_path(gen_out)}:/work/out:rw",
-            BUILTIN_STAGE_IMAGE,
+            PLUGIN_BASE_IMAGE,
             "python",
             "-m",
             "pies_sdk.runner",
             "--manifest",
-            "/app/plugins/generator_highs_milp/plugin.yaml",
+            "/plugin/plugin.yaml",
             "--work-in",
             "/work/in",
             "--work-out",

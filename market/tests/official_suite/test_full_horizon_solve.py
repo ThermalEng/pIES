@@ -31,27 +31,6 @@ from assembly_fixture import declare_compute_device  # noqa: E402
 from auth_helpers import make_user  # noqa: E402
 from bundle_testkit import materialized_file
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import create_engine  # noqa: E402
-from sqlalchemy.engine import Engine  # noqa: E402
-from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
-from sqlalchemy.pool import StaticPool  # noqa: E402
-from test_assembly_artifact import (  # noqa: E402
-    _EXPORT_FINANCE,
-    _EXPORT_PLANNING,
-    _EXPORT_TARIFF,
-    _finance_snapshots,
-)
-from test_tasks_api import (  # noqa: E402
-    _CONFIG_BODY,
-    _bind_and_freeze,
-    _declare_assembly_sections,
-    _declare_finance,
-    _h,
-    _set_explicit_calc,
-    _submit_task,
-)
-from worker_testkit import claim_for_direct_run  # noqa: E402
-
 from iesplan.api import projects as projects_api  # noqa: E402
 from iesplan.api import tasks as tasks_api  # noqa: E402
 from iesplan.api.config import config_router  # noqa: E402
@@ -76,6 +55,26 @@ from iesplan.storage import get_object, put_object  # noqa: E402
 from iesplan.tasks import queue  # noqa: E402
 from iesplan.tasks.persistence import Task  # noqa: E402
 from iesplan.worker import runner  # noqa: E402
+from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy.engine import Engine  # noqa: E402
+from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
+from sqlalchemy.pool import StaticPool  # noqa: E402
+from test_assembly_artifact import (  # noqa: E402
+    _EXPORT_FINANCE,
+    _EXPORT_PLANNING,
+    _EXPORT_TARIFF,
+    _finance_snapshots,
+)
+from test_tasks_api import (  # noqa: E402
+    _CONFIG_BODY,
+    _bind_and_freeze,
+    _declare_assembly_sections,
+    _declare_finance,
+    _h,
+    _set_explicit_calc,
+    _submit_task,
+)
+from worker_testkit import claim_for_direct_run  # noqa: E402
 
 START_YEAR = 2023
 YEARS = 2
@@ -266,9 +265,8 @@ def _clean_state(engine: Engine) -> Iterator[None]:
 
 @pytest.fixture()
 def db(engine: Engine, tmp_path: Path) -> Iterator[Session]:
-    from stage_testkit import seed_official_stage_plugins
-
     from iesplan.config import settings  # noqa: E402
+    from stage_testkit import seed_official_stage_plugins
 
     settings.data_dir = tmp_path
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
@@ -348,9 +346,8 @@ def _create_dated_project(client: TestClient, user, name: str, start_year: int) 
 
 def _prepare_full_project(client: TestClient, db: Session, user, raw: bytes) -> int:
     """准备 N=2 全期项目：grid1 + data_full 负荷，购电费最小化目标。"""
-    from test_worker_compute_chain import PLANNING_BODY  # noqa: E402
-
     from iesplan.application import configuration as config_cases  # noqa: E402
+    from test_worker_compute_chain import PLANNING_BODY  # noqa: E402
 
     pid = _create_dated_project(client, user, "全期求解测试项目", START_YEAR)
     _declare_finance(db, user, pid)
@@ -717,14 +714,13 @@ def _prepare_predict_n2(client: TestClient, db: Session, user) -> int:
 
     复用预测能力测试的域级版本 crafting 与装配流程，只改起始年。
     """
+    from iesplan.application import configuration as config_cases  # noqa: E402
     from test_prediction_capability import (  # noqa: E402
         _craft_history_version,
         _draft_put,
         _predict_history_csv,
     )
     from test_worker_compute_chain import PLANNING_BODY  # noqa: E402
-
-    from iesplan.application import configuration as config_cases  # noqa: E402
 
     pid = _create_dated_project(client, user, "预测多轮全期测试项目", START_YEAR)
     _declare_finance(db, user, pid)
@@ -882,9 +878,8 @@ class TestGeneratorEmptySeriesHorizon:
         ASM-REF-002 阻断未注册 definition，已探针取证），artifact 以
         规范 canonical 直写、未经公开闸门签发；此处不断言提交/求解链。
         """
-        from test_project_model import _contribution, _finance_payload  # noqa: E402
-
         from iesplan.finance import FinanceProfile, merge_effective  # noqa: E402
+        from test_project_model import _contribution, _finance_payload  # noqa: E402
 
         artifact = ValidatedAssemblyArtifact(
             canonical_text=json.dumps(_store_doc()), receipt=ValidationReceipt(),
@@ -946,13 +941,12 @@ class TestShortPredictionRejected:
         拒绝来自权威全期点数与序列自身长度不变式（非新增校验）；
         失败收拢为 failed 终态，不落成功。
         """
-        from sqlalchemy import select  # noqa: E402
-        from test_prediction_capability import _save_calc_case  # noqa: E402
-
         from iesplan.application.tasks.submissions import submit_task  # noqa: E402
         from iesplan.computation.predictors import (  # noqa: E402
             build_predictor_registry,
         )
+        from sqlalchemy import select  # noqa: E402
+        from test_prediction_capability import _save_calc_case  # noqa: E402
 
         user = make_user(db, "predict_short_owner")
         from stage_testkit import seed_test_stage_plugin
@@ -1024,9 +1018,8 @@ def _tou_price_bytes() -> bytes:
 
 def _declare_tou_finance(db: Session, user, pid: int, price_oid: str) -> None:
     """登记购电时变 Profile：grid_import 改 time_series（ref=真实 oid）。"""
-    from test_config_revisions import PROFILE_PAYLOAD  # noqa: E402
-
     from iesplan.application import configuration as config_cases  # noqa: E402
+    from test_config_revisions import PROFILE_PAYLOAD  # noqa: E402
 
     payload = json.loads(json.dumps(PROFILE_PAYLOAD))
     payload["energy_prices"]["grid_import"] = {
@@ -1055,10 +1048,9 @@ def _prepare_tou_project(client: TestClient, db: Session, user, raw: bytes) -> t
     接口无电源：负荷母线平衡与进出口互斥把 export 钉在 0，无虚假收益。
     返回（项目 id，价格对象 oid）。
     """
+    from iesplan.application import configuration as config_cases  # noqa: E402
     from test_device_data_upload import _make_dataset, _upload  # noqa: E402
     from test_worker_compute_chain import PLANNING_BODY  # noqa: E402
-
-    from iesplan.application import configuration as config_cases  # noqa: E402
 
     pid = _create_dated_project(client, user, "时变价格测试项目", START_YEAR)
     ds_id = _make_dataset(client, pid, user, name="购电时变价格")
@@ -1181,9 +1173,8 @@ class TestTimeVaryingPriceTrueSolve:
         平均价、单年价或总量先聚合，总目标必偏离手算：
         0.7*E1+0.35*E2。分年能量 E1/E2 取自解变量独立计量。
         """
-        from sqlalchemy import select  # noqa: E402
-
         from iesplan.storage import list_refs  # noqa: E402
+        from sqlalchemy import select  # noqa: E402
 
         user = make_user(db, "tou_owner_1")
         raw = _full_csv(YEAR1_STEPS, YEAR1_KW, YEAR2_STEPS, YEAR2_KW)
@@ -1896,9 +1887,8 @@ class TestConstructionPeriodSubmitFreeze:
     """
 
     def test_k1n2_freeze(self, client, db, engine) -> None:
-        from sqlalchemy import select  # noqa: E402
-
         from iesplan.tasks import persistence as task_store  # noqa: E402
+        from sqlalchemy import select  # noqa: E402
 
         user = make_user(db, "k1n2_owner")
         pid = _prepare_build_project(client, db, user)

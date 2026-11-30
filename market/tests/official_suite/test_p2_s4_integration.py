@@ -11,12 +11,6 @@ from __future__ import annotations
 
 import pytest
 from bundle_testkit import materialized_file
-from p2_mutex_measurement import evaluate_mutex_strategies
-from test_project_model import (
-    _gen_inputs,
-    _island_inputs,
-)
-
 from iesplan.computation.generators.compiler_ir import (
     BoundFact,
     CompilerAnalysis,
@@ -29,6 +23,11 @@ from iesplan.computation.generators.compiler_ir import (
 from iesplan.computation.generators.highs_milp import HIGHS_MILP_PROVIDER
 from iesplan.computation.generators.linear import LoweringUnsupportedError
 from iesplan.computation.generators.project import _new_builder
+from p2_mutex_measurement import evaluate_mutex_strategies
+from test_project_model import (
+    _gen_inputs,
+    _island_inputs,
+)
 
 
 def test_unified_bound_consumption_by_all_converters() -> None:

@@ -11,14 +11,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_f2_solver_restoration import (
-    HIGHS_EXECUTABLE,
-    _succeeded_receipt,
-    _target_campus_config,
-    _v1_sol_to_primal_json,
-)
-from test_highs_milp_provider import _campus_inputs
-
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation import (
     PRIMAL_SOLUTION_OUTPUT_PATH,
@@ -50,6 +42,13 @@ from iesplan.finance import (
     parse_comparison,
 )
 from iesplan.modeling import build_math_contribution, contribution_to_dict
+from test_f2_solver_restoration import (
+    HIGHS_EXECUTABLE,
+    _succeeded_receipt,
+    _target_campus_config,
+    _v1_sol_to_primal_json,
+)
+from test_highs_milp_provider import _campus_inputs
 
 _MONEY_TOL = 1e-6
 

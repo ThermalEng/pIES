@@ -19,12 +19,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import pytest
-from openpyxl import load_workbook
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
-from sqlalchemy.pool import StaticPool
-
 import iesplan
 import iesplan.audit.persistence  # noqa: F401
 import iesplan.configuration.persistence  # noqa: F401
@@ -37,6 +31,7 @@ import iesplan.project.persistence  # noqa: F401
 import iesplan.results.persistence  # noqa: F401
 import iesplan.storage.persistence  # noqa: F401
 import iesplan.tasks.persistence  # noqa: F401
+import pytest
 from iesplan import identity as identity_domain
 from iesplan import project as project_domain
 from iesplan.application.packages.transfers import export_excel
@@ -72,6 +67,10 @@ from iesplan.storage import put_object
 from iesplan.storage import service as storage_service
 from iesplan.storage.adapters.filesystem import FileSystemBlobStore
 from iesplan.tasks.persistence import CalcSnapshot, Task
+from openpyxl import load_workbook
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 HIGHS_EXECUTABLE = Path(os.environ["PIES_OFFICIAL_HIGHS_SOLVER"])
 

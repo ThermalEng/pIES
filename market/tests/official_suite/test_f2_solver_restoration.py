@@ -14,9 +14,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from jsonschema import Draft202012Validator
-from test_highs_milp_provider import _campus_inputs
-
 from iesplan.computation import (
     PRIMAL_SOLUTION_OUTPUT_PATH,
     SOLVER_BUNDLE_MPS_CONTRACT,
@@ -43,6 +40,8 @@ from iesplan.computation.result_adapters import (
     restore_from_bundle_dir,
 )
 from iesplan.core.content import Content, GeneratedContent, MemoryContent, read_content
+from jsonschema import Draft202012Validator
+from test_highs_milp_provider import _campus_inputs
 
 
 def _read_restored(res: Any) -> dict[str, Any]:
@@ -1551,14 +1550,9 @@ def test_p2_01_file_backed_inputs_reuse_path_without_chunk_streaming(
     assert bad_utf8_exc.value.reason == "result-protocol-failure"
 
     # Spawn child EOF without metadata (e.g. SIGKILL / OOMKilled) classifies via exitcode.
+    from conftest import _sigkill_spawn_child
     from iesplan.computation.result_adapters.adapter import _run_spawn_entry
 
     with pytest.raises(ComputationUnavailableError, match="exitcode=-9") as eof_exc:
         _run_spawn_entry(_sigkill_spawn_child, (), deadline=time.monotonic() + 5.0, stop=None)
     assert eof_exc.value.reason == "resource_exhausted"
-
-
-def _sigkill_spawn_child(conn: Any) -> None:
-    """Test helper simulating abrupt child termination (e.g. OOM SIGKILL) before pipe send."""
-    conn.close()
-    os.kill(os.getpid(), 9)

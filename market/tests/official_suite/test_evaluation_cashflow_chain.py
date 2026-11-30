@@ -19,6 +19,18 @@ from pathlib import Path
 import pytest  # type: ignore[import-untyped]
 from auth_helpers import make_user  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from iesplan.api import projects as projects_api  # noqa: E402
+from iesplan.api import tasks as tasks_api  # noqa: E402
+from iesplan.api.config import config_router  # noqa: E402
+from iesplan.api.deps import get_request_db  # noqa: E402
+from iesplan.application import worker as worker_app  # noqa: E402
+from iesplan.db import Base  # noqa: E402
+from iesplan.main import create_app  # noqa: E402
+from iesplan.results import persistence as results_store  # noqa: E402
+from iesplan.storage import get_object  # noqa: E402
+from iesplan.tasks import queue  # noqa: E402
+from iesplan.tasks.persistence import Task  # noqa: E402
+from iesplan.worker import runner  # noqa: E402
 from sqlalchemy import create_engine, select  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
@@ -38,19 +50,6 @@ from test_tasks_api import (  # noqa: E402
     _submit_task,
 )
 from worker_testkit import claim_for_direct_run  # noqa: E402
-
-from iesplan.api import projects as projects_api  # noqa: E402
-from iesplan.api import tasks as tasks_api  # noqa: E402
-from iesplan.api.config import config_router  # noqa: E402
-from iesplan.api.deps import get_request_db  # noqa: E402
-from iesplan.application import worker as worker_app  # noqa: E402
-from iesplan.db import Base  # noqa: E402
-from iesplan.main import create_app  # noqa: E402
-from iesplan.results import persistence as results_store  # noqa: E402
-from iesplan.storage import get_object  # noqa: E402
-from iesplan.tasks import queue  # noqa: E402
-from iesplan.tasks.persistence import Task  # noqa: E402
-from iesplan.worker import runner  # noqa: E402
 
 RATE = 0.08
 PRICE = 0.7
@@ -167,9 +166,8 @@ def _prepare_t2_project(
     ``with_existing_hp`` 另加一台存量计费热泵 hp_old(静态 600kW, 其
     FinanceType 含年固定费): 按公开资产口径只计可变费与能源, 不计沉
     没建设及固定 O&M, 运行必须成功。"""
-    from test_tasks_api import _declare_finance  # noqa: E402
-
     from iesplan.application import configuration as config_cases  # noqa: E402
+    from test_tasks_api import _declare_finance  # noqa: E402
 
     pid = _create_dated_project(client, user, "T2 现金流测试项目", start_year)
     if profile is None:
@@ -555,9 +553,8 @@ def _clean_state(engine: Engine) -> Iterator[None]:
 
 @pytest.fixture()
 def db(engine: Engine, tmp_path: Path) -> Iterator[Session]:
-    from stage_testkit import seed_official_stage_plugins
-
     from iesplan.config import settings  # noqa: E402
+    from stage_testkit import seed_official_stage_plugins
 
     settings.data_dir = tmp_path
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)

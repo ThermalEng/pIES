@@ -7,19 +7,19 @@ resource tests live in the existing Docker integration lanes.
 from __future__ import annotations
 
 import pytest
-
 from iesplan.computation.generators.compiler_ir import (
     BoundRequest,
     CompilerAnalysis,
     CompilerInventory,
+    IncomeTaxOperation,
     IndexDomain,
     SemanticRelation,
     SourceLocation,
     VatPoolOperation,
-    IncomeTaxOperation,
 )
 from iesplan.computation.generators.linear import (
-    LinearVariable, LoweringUnsupportedError,
+    LinearVariable,
+    LoweringUnsupportedError,
 )
 from iesplan.computation.generators.project import _AffineAcc
 

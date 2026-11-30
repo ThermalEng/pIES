@@ -6,12 +6,10 @@ original, explicitly constructed model. Report status and evidence, not a policy
 from __future__ import annotations
 
 import os
-
-from dataclasses import dataclass
-import math
-from pathlib import Path
 import subprocess
 import time
+from dataclasses import dataclass
+from pathlib import Path
 
 from iesplan.computation import write_mps
 from iesplan.computation.generators.linear import LinearModel
@@ -69,8 +67,11 @@ def _read_solution(content: bytes, variable_names: tuple[str, ...]) -> dict:
         raise ValueError("HiGHS solution columns do not match model")
     status = facts["model_status"]
     objective = float(facts["objective_value"]) if status == _OPTIMAL else None
-    return {"status": status, "objective": objective,
-            "primal": dict(zip(variable_names, values)) if status == _OPTIMAL else {}}
+    return {
+        "status": status,
+        "objective": objective,
+        "primal": dict(zip(variable_names, values, strict=False)) if status == _OPTIMAL else {},
+    }
 
 
 def _solve(model: LinearModel, directory: Path, iteration: int) -> tuple[dict, int]:
@@ -102,13 +103,13 @@ def _mutex_groups(model: LinearModel) -> dict[str, tuple[object, object, object,
         left, right = rows.get(var.name + "_x"), rows.get(var.name + "_y")
         if left is None or right is None:
             raise ValueError(f"incomplete mutex rows for {var.name}")
-        def factor(row) -> str:
+        def factor(row, mutex_name: str) -> str:
             others = {key[0] for key, value in row.expression.terms
-                      if value and key[0] != var.name}
+                      if value and key[0] != mutex_name}
             if len(others) != 1:
                 raise ValueError(f"not a simple P2 binary mutex: {row.name}")
             return next(iter(others))
-        groups[var.name] = (var, left, right, factor(left), factor(right))
+        groups[var.name] = (var, left, right, factor(left, var.name), factor(right, var.name))
     return groups
 
 
@@ -116,7 +117,7 @@ def compare_mutex_model(full_model: LinearModel, tmp_path: Path) -> MutexStrateg
     """Solve full MILP, then relax and add ONLY genuinely violated mutexes."""
     groups = _mutex_groups(full_model)
     omitted = {name for name in groups}
-    row_names = {row.name for _, l, r, _, _ in groups.values() for row in (l, r)}
+    row_names = {row.name for _, left_row, right_row, _, _ in groups.values() for row in (left_row, right_row)}
     base_vars = [var for var in full_model.variables if var.name not in omitted]
     base_rows = [row for row in full_model.constraints if row.name not in row_names]
     if any(name in omitted for (name, _), coeff in full_model.objective.terms if coeff):

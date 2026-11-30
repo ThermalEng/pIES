@@ -1,24 +1,29 @@
 """Independent PR38 counterexamples; desired invariants, not production edits."""
-import json
 from dataclasses import replace
 
-from iesplan.core.contracts.planning_config import PlanningVariable
 from iesplan.computation.generators.compiler_ir import (
-    BoundFact, CompilerAnalysis, CompilerInventory, IndexDomain, PlanningRule,
-    SemanticRelation, SourceLocation,
+    BoundFact,
+    CompilerAnalysis,
+    CompilerInventory,
+    IndexDomain,
+    PlanningRule,
+    SemanticRelation,
+    SourceLocation,
 )
 from iesplan.computation.generators.linear import (
-    LinearConstraint, LinearExpression, LinearVariable,
+    LinearConstraint,
+    LinearExpression,
+    LinearVariable,
 )
 from iesplan.computation.generators.project import build_project_model
 from iesplan.modeling import BinaryNode, NumberNode, RefNode
 from test_p2_s2_derivation import _make_family
-from test_project_model import GEN_YAML, _contribution, _gen_inputs, _finance_payload
+from test_project_model import GEN_YAML, _contribution, _finance_payload, _gen_inputs
 
 
 def test_activation_reaches_public_planning_contract():
-    from iesplan.core.contracts.planning_config import PlanningConfig, PlanningConfigError
     import pytest
+    from iesplan.core.contracts.planning_config import PlanningConfig, PlanningConfigError
     valid = {
         "objective": {"sense": "minimize", "expression": "gen_cap"},
         "variables": {"gen_cap": {
@@ -98,8 +103,8 @@ def test_planning_inequality_supplies_requested_bound():
 
 
 def test_optional_fixed_residual_uses_real_source_identity():
-    from test_p2_s3_activation import _activation_inputs
     from iesplan.finance import FinanceProfile, merge_effective
+    from test_p2_s3_activation import _activation_inputs
     args = list(_activation_inputs(optional=True, fixed_fee=50000.0, lower_kw=0.0))
     p = _finance_payload()
     p["finance_types"]["tank_sys"]["upfront_capex"] = {

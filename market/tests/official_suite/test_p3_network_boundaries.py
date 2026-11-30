@@ -2,22 +2,12 @@
 from __future__ import annotations
 
 import os
-
 import subprocess
 from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
 from bundle_testkit import content_bytes, materialized_file
-from legacy_solve_testkit import (
-    SOLUTION_PATH,
-    read_bundle_records,
-    restore_bundle_solution,
-    succeeded_receipt,
-)
-from test_p3_port_network import SOURCE
-from test_project_model import HEATER_YAML, LOAD_YAML, _evaluation_n, _finance_payload, _island_doc
-
 from iesplan.application.tasks.submissions import _check_network_capability
 from iesplan.assembly import build_port_network, validate_assembly_doc
 from iesplan.assembly.context import CheckContext
@@ -31,6 +21,14 @@ from iesplan.devices.parser2 import parse_device_model_v2
 from iesplan.finance import FinanceProfile, merge_effective
 from iesplan.modeling import build_math_contribution, contribution_to_dict
 from iesplan.tasks.contracts import InvalidRequestError
+from legacy_solve_testkit import (
+    SOLUTION_PATH,
+    read_bundle_records,
+    restore_bundle_solution,
+    succeeded_receipt,
+)
+from test_p3_port_network import SOURCE
+from test_project_model import HEATER_YAML, LOAD_YAML, _evaluation_n, _finance_payload, _island_doc
 
 BOUNDARIES = """
 schema: ies.device-model

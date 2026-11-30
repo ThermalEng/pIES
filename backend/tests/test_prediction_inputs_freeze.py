@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import pytest
-
 from stage_testkit import (
     OFFICIAL_NAIVE_PREDICTOR as NAIVE_PREDICTOR,
 )

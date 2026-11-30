@@ -18,21 +18,6 @@ from pathlib import Path
 
 import pytest
 from bundle_testkit import materialized_file
-from legacy_solve_testkit import (
-    HIGHS_ADAPTER_PATH,
-    HIGHS_EXECUTABLE_REF,
-    HIGHS_VERSION,
-    LOCAL_EXECUTOR_REF,
-    PROBLEM_PATH,
-    SOLUTION_PATH,
-    make_minimal_highs_bundle,
-    restore_bundle_solution,
-    run_bundle_local,
-)
-from legacy_solve_testkit import (
-    succeeded_receipt as _synthetic_ok_receipt,
-)
-
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation import (
     HIGHS_MILP_PROVIDER,
@@ -59,6 +44,20 @@ from iesplan.core.content import read_content
 from iesplan.devices import init_registry, list_devices
 from iesplan.finance import effective_from_yaml
 from iesplan.modeling import build_math_contribution
+from legacy_solve_testkit import (
+    HIGHS_ADAPTER_PATH,
+    HIGHS_EXECUTABLE_REF,
+    HIGHS_VERSION,
+    LOCAL_EXECUTOR_REF,
+    PROBLEM_PATH,
+    SOLUTION_PATH,
+    make_minimal_highs_bundle,
+    restore_bundle_solution,
+    run_bundle_local,
+)
+from legacy_solve_testkit import (
+    succeeded_receipt as _synthetic_ok_receipt,
+)
 
 ADAPTER_REF = "ies.backend.result_adapter@1.0.0"
 PROCESS_IO_GRACE_SECONDS = 600

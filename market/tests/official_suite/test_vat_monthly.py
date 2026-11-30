@@ -13,19 +13,6 @@ from decimal import Decimal
 
 import pytest
 from bundle_testkit import materialized_file
-from legacy_solve_testkit import (
-    HIGHS_ADAPTER_PATH,
-    SOLUTION_PATH,
-    evaluate_bundle_expressions,
-    restore_bundle_solution,
-)
-from legacy_solve_testkit import (
-    parse_highs_solution as _parse_solution,
-)
-from legacy_solve_testkit import (
-    succeeded_receipt as _receipt,
-)
-
 from iesplan.assembly import validate_assembly_doc
 from iesplan.computation import (
     HIGHS_MILP_PROVIDER,
@@ -47,6 +34,18 @@ from iesplan.finance import (
     FinanceProfile,
     MaintenanceExpense,
     merge_effective,
+)
+from legacy_solve_testkit import (
+    HIGHS_ADAPTER_PATH,
+    SOLUTION_PATH,
+    evaluate_bundle_expressions,
+    restore_bundle_solution,
+)
+from legacy_solve_testkit import (
+    parse_highs_solution as _parse_solution,
+)
+from legacy_solve_testkit import (
+    succeeded_receipt as _receipt,
 )
 
 NPV_MARKER = "system.after_tax_npv"

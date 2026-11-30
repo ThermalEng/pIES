@@ -603,3 +603,9 @@ def _install_official_suite_test_bridge() -> None:
 
 
 _install_official_suite_test_bridge()
+
+
+def _sigkill_spawn_child(conn: Any) -> None:
+    """Test helper simulating abrupt child termination (e.g. OOM SIGKILL) before pipe send."""
+    conn.close()
+    os.kill(os.getpid(), 9)

@@ -4,6 +4,10 @@ from __future__ import annotations
 from copy import deepcopy
 
 import pytest
+from iesplan.assembly import parse_assembly_doc, validate_assembly_doc
+from iesplan.computation.generators.highs_milp import HIGHS_MILP_PROVIDER
+from iesplan.computation.generators.mps import write_mps
+from iesplan.computation.generators.project import build_project_model_package
 from test_computation_chain import (
     SAMPLES,
     _adapt,
@@ -12,11 +16,6 @@ from test_computation_chain import (
     _command,
     _runtime,
 )
-
-from iesplan.assembly import parse_assembly_doc, validate_assembly_doc
-from iesplan.computation.generators.highs_milp import HIGHS_MILP_PROVIDER
-from iesplan.computation.generators.mps import write_mps
-from iesplan.computation.generators.project import build_project_model_package
 
 
 @pytest.fixture(scope="module")

@@ -11,7 +11,6 @@ import json
 from pathlib import Path
 
 import pytest  # type: ignore[import-untyped]
-
 from iesplan.assembly.contracts import ValidatedAssemblyArtifact, ValidationReceipt
 from iesplan.computation import (
     CalculationConfig,

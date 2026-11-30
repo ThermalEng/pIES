@@ -24,6 +24,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
+from stage_testkit import seed_official_stage_plugins
 
 import iesplan.audit.persistence  # noqa: F401
 import iesplan.configuration.persistence  # noqa: F401
@@ -36,8 +37,6 @@ import iesplan.project.persistence  # noqa: F401
 import iesplan.results.persistence  # noqa: F401
 import iesplan.storage.persistence  # noqa: F401
 import iesplan.tasks.persistence  # noqa: F401
-from stage_testkit import seed_official_stage_plugins
-
 from iesplan import ecosystem as ecosystem_domain
 from iesplan import identity as identity_domain
 from iesplan.api.deps import get_request_db

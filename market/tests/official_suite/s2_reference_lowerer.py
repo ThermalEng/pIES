@@ -10,11 +10,20 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 
-from iesplan.modeling import BinaryNode, MathRelation, NumberNode, RefNode, UnaryNode
 from iesplan.computation.generators.linear import (
-    LinearConstraint, LinearExpression, LoweredRelation, LoweringUnsupportedError,
-    _Affine, _check_number, _check_symbols, _resolve_symbol, lower_mutex,
+    LinearConstraint,
+    LinearExpression,
+    LoweredRelation,
+    LoweringUnsupportedError,
+    SymbolEntry,
+    _Affine,
+    _check_number,
+    _check_symbols,
+    _resolve_symbol,
+    lower_mutex,
 )
+from iesplan.modeling import BinaryNode, MathRelation, NumberNode, RefNode, UnaryNode
+
 
 def _modeling_ref(
     name: str,

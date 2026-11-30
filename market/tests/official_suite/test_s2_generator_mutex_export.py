@@ -6,8 +6,6 @@ import json
 from typing import Any
 
 from bundle_testkit import content_bytes, materialized_file
-from test_highs_milp_provider import _campus_inputs
-
 from iesplan.computation import (
     HIGHS_MILP_PROVIDER,
     CalculationConfig,
@@ -29,6 +27,7 @@ from iesplan.computation.generators.linear import (
 )
 from iesplan.computation.generators.matrix import SparseModel
 from iesplan.computation.generators.project import build_project_model_package
+from test_highs_milp_provider import _campus_inputs
 
 
 def _config_with_options(options: dict[str, Any]) -> CalculationConfig:

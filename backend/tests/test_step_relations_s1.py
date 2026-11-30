@@ -2,18 +2,19 @@
 from __future__ import annotations
 
 import json
-from copy import deepcopy
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
+from stage_testkit import get_official_generator_descriptor
 
+from iesplan.application.tasks.submissions import (
+    InvalidRequestError,
+    _check_step_constraint_capability,
+)
 from iesplan.assembly import parse_assembly_doc, validate_assembly_doc
 from iesplan.core.contracts import Constraint, PlanningConfig, PlanningConfigError
-from iesplan.core.yamlmini import dump as yaml_dump, load as yaml_load
-from iesplan.application.tasks.submissions import _check_step_constraint_capability
-from iesplan.application.tasks.submissions import InvalidRequestError
-from stage_testkit import get_official_generator_descriptor
+from iesplan.core.yamlmini import dump as yaml_dump
+from iesplan.core.yamlmini import load as yaml_load
 
 DESCRIPTOR = get_official_generator_descriptor()
 
@@ -71,7 +72,11 @@ def test_valid_assembly_canonical_roundtrip(doc):
     restored = json.loads(result.artifact.canonical_text)
     assert restored["schema_version"] == "1.0.0"
     assert restored["planning"]["constraints"]["port_limit"] == _relation()
-    assert result.artifact.receipt.canonical_algorithm == "ies.assembly.canonical@6.0.0" if hasattr(result.artifact.receipt, "canonical_algorithm") else True
+    assert (
+        result.artifact.receipt.canonical_algorithm == "ies.assembly.canonical@6.0.0"
+        if hasattr(result.artifact.receipt, "canonical_algorithm")
+        else True
+    )
     cfg = PlanningConfig.from_dict(restored["planning"])
     plain = cfg.to_dict()
     assert PlanningConfig.from_dict(yaml_load(yaml_dump(plain))).to_dict() == plain
@@ -88,7 +93,10 @@ def test_bad_endpoint_rejected_in_public_assembly(doc, field, value, reason):
     rel["references"]["supply"][field] = value
     result = _validate(_insert(doc, rel))
     assert result.artifact is None
-    assert any(d.params.get("reason") == reason and "references.supply" in str(d.location) for d in result.diagnostics)
+    assert any(
+        d.params.get("reason") == reason and "references.supply" in str(d.location)
+        for d in result.diagnostics
+    )
 
 
 @pytest.mark.parametrize(("expression", "reason"), [
@@ -104,7 +112,9 @@ def test_invalid_expression_rejected(doc, expression, reason):
     rel["expression"] = expression
     result = _validate(_insert(doc, rel))
     assert result.artifact is None
-    assert any(d.params.get("reason") == reason for d in result.diagnostics), [d.to_dict() for d in result.diagnostics]
+    assert any(d.params.get("reason") == reason for d in result.diagnostics), [
+        d.to_dict() for d in result.diagnostics
+    ]
 
 
 @pytest.mark.parametrize("alias", ["pv_cap", "step_duration", "qconst1"])

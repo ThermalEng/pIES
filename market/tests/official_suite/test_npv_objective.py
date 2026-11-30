@@ -13,8 +13,6 @@ from pathlib import Path
 
 import pytest
 from bundle_testkit import materialized_file
-from legacy_solve_testkit import HIGHS_ADAPTER_PATH
-
 from iesplan.assembly import parse_assembly_doc, validate_assembly_doc
 from iesplan.computation import (
     HIGHS_MILP_PROVIDER,
@@ -34,6 +32,7 @@ from iesplan.finance import (
     merge_effective,
 )
 from iesplan.modeling import build_math_contribution
+from legacy_solve_testkit import HIGHS_ADAPTER_PATH
 
 HERE = Path(__file__).resolve().parent
 BACKEND_ROOT = HERE.parent

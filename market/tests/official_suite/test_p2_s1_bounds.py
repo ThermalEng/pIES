@@ -9,14 +9,12 @@ Requirements verified:
 """
 from __future__ import annotations
 
-from dataclasses import replace
 import json
-import pytest
+from dataclasses import replace
 
-from iesplan.computation import build_registry
+import pytest
 from iesplan.computation.generators.compiler_ir import (
     BoundFact,
-    BoundRequest,
     CompilerAnalysis,
     CompilerInventory,
     IndexDomain,
@@ -30,14 +28,9 @@ from iesplan.computation.generators.linear import (
 )
 from iesplan.computation.generators.project import (
     _AffineAcc,
-    build_project_model,
 )
-
 from test_project_model import (
     _gen_inputs,
-    _island_doc,
-    _island_inputs,
-    _finance_payload,
 )
 
 

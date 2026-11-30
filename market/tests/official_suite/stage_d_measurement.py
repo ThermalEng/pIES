@@ -14,11 +14,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from bundle_testkit import materialized_file
-from test_highs_milp_provider import SAMPLES, _campus_inputs
-
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation.generators import bound_inference, highs_milp, project
 from iesplan.computation.generators.linear import LinearModel
+from test_highs_milp_provider import SAMPLES, _campus_inputs
 
 
 def public_inputs(years: int, purchase_budget_factor: int = 1):

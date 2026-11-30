@@ -5,7 +5,6 @@ import gc
 from array import array
 
 import pytest
-
 from iesplan.computation.generators.bound_inference import BoundInferenceEngine
 from iesplan.computation.generators.compiler_ir import (
     BoundFact,

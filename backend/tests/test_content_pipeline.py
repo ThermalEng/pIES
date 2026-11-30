@@ -1,7 +1,6 @@
 """M3/M4: bounded content, positional records and no full-result copies."""
 from __future__ import annotations
 
-import gc
 import io
 import json
 import weakref

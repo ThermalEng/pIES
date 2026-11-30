@@ -18,9 +18,8 @@ import tracemalloc
 from iesplan.computation.generators.mps import write_mps
 from iesplan.computation.generators.project import _ProjectBuilder
 from iesplan.finance import EvaluationInput, FinanceProfile, merge_effective
-
-from test_p1_s3_templates import _S2ReferenceBuilder
 from test_linear_lowering import SOC_YAML
+from test_p1_s3_templates import _S2ReferenceBuilder
 from test_project_model import _contribution, _finance_payload
 
 

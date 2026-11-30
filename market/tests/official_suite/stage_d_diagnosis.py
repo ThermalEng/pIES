@@ -11,10 +11,9 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from unittest.mock import patch
 
-from stage_d_measurement import measure, public_inputs
-
 from iesplan.computation.generators import highs_milp
 from iesplan.computation.generators.linear import LinearModel
+from stage_d_measurement import measure, public_inputs
 
 
 def technical_mutex_pairs(model: LinearModel, sources: dict) -> list[dict]:

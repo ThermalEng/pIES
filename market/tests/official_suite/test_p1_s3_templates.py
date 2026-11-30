@@ -13,19 +13,6 @@ import tracemalloc
 
 import pytest
 from bundle_testkit import materialized_file
-from s2_reference_lowerer import lower_relation_s2
-from test_battery_planning import _rows
-from test_battery_planning import battery as battery
-from test_linear_lowering import (
-    BILINEAR_YAML,
-    HEATER_YAML,
-    MUTEX_YAML,
-    SOC_YAML,
-    _relation,
-)
-from test_p1_compiler_s1 import measured_generate as measured_generate
-from test_project_model import _contribution
-
 from iesplan.computation.generators.compiler_ir import CompilerAnalysis
 from iesplan.computation.generators.linear import (
     LinearConstraint,
@@ -38,6 +25,18 @@ from iesplan.computation.generators.linear import (
 from iesplan.computation.generators.mps import write_mps
 from iesplan.computation.generators.project import _ProjectBuilder
 from iesplan.computation.generators.templates import bind_technical, compile_technical
+from s2_reference_lowerer import lower_relation_s2
+from test_battery_planning import _rows
+from test_battery_planning import battery as battery
+from test_linear_lowering import (
+    BILINEAR_YAML,
+    HEATER_YAML,
+    MUTEX_YAML,
+    SOC_YAML,
+    _relation,
+)
+from test_p1_compiler_s1 import measured_generate as measured_generate
+from test_project_model import _contribution
 
 
 def _compiled(relation, symbols, *, step, initial=None):
@@ -285,9 +284,8 @@ def _reference_technical_benchmark(builder):
     Docker process, tracemalloc methodology and step count. Both exclude final
     row allocation / MPS. Never mislabel this as an S2 full-build benchmark.
     """
-    from s2_reference_lowerer import lower_relation_s2
-
     from iesplan.core.contracts.baseline import TIMELINE_STEP_DURATION_VAR
+    from s2_reference_lowerer import lower_relation_s2
 
     inputs = []
     for inst in sorted(builder.models):
@@ -331,7 +329,7 @@ def _reference_technical_benchmark(builder):
             t0 = time.perf_counter()
             rows = 0
             aux = 0
-            for inst, model, static, known, series, initial, bounds in inputs:
+            for inst, _model, static, known, series, initial, bounds in inputs:
                 for step in range(builder.point_count):
                     if kind == "legacy":
                         values = dict(static)

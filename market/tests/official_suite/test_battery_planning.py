@@ -9,8 +9,6 @@ import json
 import subprocess
 
 import pytest
-from legacy_solve_testkit import HIGHS_ADAPTER_PATH
-
 from iesplan.computation.generators.compiler_ir import CompilerAnalysis
 from iesplan.computation.generators.linear import (
     LinearConstraint,
@@ -24,6 +22,7 @@ from iesplan.devices.contracts2 import canonical_bytes, from_dict, to_dict
 from iesplan.devices.parser2 import parse_device_model_v2
 from iesplan.modeling import build_math_contribution
 from iesplan.modeling.contract2 import contribution_from_dict, contribution_to_dict
+from legacy_solve_testkit import HIGHS_ADAPTER_PATH
 
 
 @pytest.fixture(scope="module")
@@ -250,9 +249,8 @@ def test_saved_model_fixed_power_limits_are_instance_values(battery, tmp_path):
 
 def test_cost_and_annual_maintenance_use_the_same_planned_size(battery):
     # Financial quantities must use the same capacity variable as energy constraints.
-    from test_npv_objective import _finance_payload
-
     from iesplan.finance import FinanceProfile, merge_effective
+    from test_npv_objective import _finance_payload
 
     payload = _finance_payload()
     profile = payload["finance_types"]["sys1"]
@@ -359,8 +357,6 @@ def test_planned_capacity_capex_and_dated_maintenance_recover_from_one_solution(
     # 同一真实 HiGHS 主解 C=10 kWh → CAPEX=500 CNY；
     # 第 2 年维护 = 20 CNY 固定 + 3 CNY/kWh×10 kWh + 10%×CAPEX = 100 CNY。
     # 第 3 年未安排维护：不能把年度固定 O&M 误充 maintenance_expenses。
-    from test_npv_objective import _finance_payload
-
     from iesplan.finance import (
         ConstructionPayment,
         CostComponentShareTerm,
@@ -372,6 +368,7 @@ def test_planned_capacity_capex_and_dated_maintenance_recover_from_one_solution(
         evaluate_forward_finance,
         merge_effective,
     )
+    from test_npv_objective import _finance_payload
 
     payload = _finance_payload()
     profile = payload["finance_types"]["sys1"]

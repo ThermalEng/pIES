@@ -1,22 +1,12 @@
 """P3-N1: actual port boundaries, shared assembly/generation and real solves."""
 from __future__ import annotations
 
-import os
-
 import json
+import os
 import subprocess
 
 import pytest
 from bundle_testkit import materialized_file
-from legacy_solve_testkit import (
-    SOLUTION_PATH,
-    evaluate_bundle_expressions,
-    read_bundle_records,
-    restore_bundle_solution,
-    succeeded_receipt,
-)
-from test_project_model import LOAD_YAML, _evaluation_n, _finance_payload, _island_doc
-
 from iesplan.assembly import build_port_buses, validate_assembly_doc
 from iesplan.assembly.context import CheckContext
 from iesplan.assembly.rules.solvability import build_buses, run_phase_d
@@ -28,6 +18,14 @@ from iesplan.devices import list_devices
 from iesplan.devices.parser2 import parse_device_model_v2
 from iesplan.finance import FinanceProfile, merge_effective
 from iesplan.modeling import build_math_contribution
+from legacy_solve_testkit import (
+    SOLUTION_PATH,
+    evaluate_bundle_expressions,
+    read_bundle_records,
+    restore_bundle_solution,
+    succeeded_receipt,
+)
+from test_project_model import LOAD_YAML, _evaluation_n, _finance_payload, _island_doc
 
 SOURCE = """
 schema: ies.device-model

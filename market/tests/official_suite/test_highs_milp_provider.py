@@ -26,7 +26,6 @@ from types import MappingProxyType
 
 import pytest
 from bundle_testkit import content_bytes, materialized_file
-
 from iesplan.assembly import ValidatedAssemblyArtifact, ValidationReceipt, validate_assembly_text
 from iesplan.computation import (
     HIGHS_MILP_PROVIDER,

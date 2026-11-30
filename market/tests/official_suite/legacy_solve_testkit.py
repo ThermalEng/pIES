@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 from array import array
 from collections.abc import Mapping
@@ -10,7 +11,6 @@ from pathlib import Path
 from typing import Any
 
 from bundle_testkit import materialized_file, mps_columns
-
 from iesplan.computation import (
     PRIMAL_SOLUTION_OUTPUT_PATH,
     SOLVER_BUNDLE_MPS_CONTRACT,
@@ -33,8 +33,6 @@ from iesplan.computation.result_adapters import (
     ResultAdapter,
 )
 from iesplan.core.content import MemoryContent, read_content
-
-import os
 
 PROBLEM_PATH = "input/problem.mps"
 SOLUTION_PATH = "output/solution.sol"

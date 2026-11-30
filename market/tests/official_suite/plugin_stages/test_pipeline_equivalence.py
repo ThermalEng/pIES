@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _ies_shared.stage_io import effective_finance_from_frozen
+from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation import (
     HIGHS_MILP_PROVIDER,
@@ -40,9 +42,6 @@ from pies_sdk import (
 )
 from pies_sdk.runner import run_plugin
 
-from _ies_shared.stage_io import effective_finance_from_frozen
-
-from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
 PLUGINS_ROOT = OFFICIAL_PLUGIN_DIRS["solver_highs"].parent
 IESPLAN_SAMPLES = REPO_ROOT / "backend" / "iesplan" / "assembly" / "samples"
 

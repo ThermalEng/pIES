@@ -11,22 +11,6 @@ from decimal import Decimal
 
 import pytest
 from bundle_testkit import materialized_file
-from test_npv_objective import GEN_YAML, RATE, _contribution
-from test_vat_monthly import (
-    ELEC_KW,
-    GROSS_FACTOR,
-    HOURS_2026,
-    HOURS_2027,
-    _collection_builder,
-    _finance_payload,
-    _hand_chain,
-    _hand_monthly,
-    _hand_npv_with_vat,
-    _inputs,
-    _price_values,
-    _solve_internal,
-)
-
 from iesplan.assembly import validate_assembly_doc
 from iesplan.computation import (
     HIGHS_MILP_PROVIDER,
@@ -46,6 +30,21 @@ from iesplan.finance import (
     merge_effective,
 )
 from iesplan.finance.tax import LossBalance, income_tax_payable, use_losses
+from test_npv_objective import GEN_YAML, RATE, _contribution
+from test_vat_monthly import (
+    ELEC_KW,
+    GROSS_FACTOR,
+    HOURS_2026,
+    HOURS_2027,
+    _collection_builder,
+    _finance_payload,
+    _hand_chain,
+    _hand_monthly,
+    _hand_npv_with_vat,
+    _inputs,
+    _price_values,
+    _solve_internal,
+)
 
 NPV_MARKER = "system.after_tax_npv"
 

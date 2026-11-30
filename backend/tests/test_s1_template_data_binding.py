@@ -494,12 +494,12 @@ def test_data_predict_binding_with_explicit_target_passes_assembly() -> None:
 def test_template_prediction_created_then_confirmed_and_submitted(client, db_session):
     import json
 
+    from stage_testkit import OFFICIAL_NAIVE_PREDICTOR_REF as NAIVE_PREDICTOR_REF
     from test_prediction_capability import _prepare_predict_project, _save_calc
     from test_tasks_api import _CONFIG_BODY, _submit_task
 
     from iesplan import dataset as dataset_domain
     from iesplan import tasks as tasks_domain
-    from stage_testkit import OFFICIAL_NAIVE_PREDICTOR_REF as NAIVE_PREDICTOR_REF
     from iesplan.identity.persistence import User
     from iesplan.storage import get_object
 

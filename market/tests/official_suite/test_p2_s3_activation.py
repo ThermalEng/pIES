@@ -12,20 +12,13 @@ Requirements verified:
 """
 from __future__ import annotations
 
-import os
-
 import json
+import os
 from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 from bundle_testkit import materialized_file
-from test_project_model import (
-    _evaluation_n,
-    _finance_payload,
-    _gen_inputs,
-)
-
 from iesplan.assembly.contracts import ValidatedAssemblyArtifact, ValidationReceipt
 from iesplan.computation.generators.linear import (
     LinearVariable,
@@ -41,6 +34,11 @@ from iesplan.finance import (
     ConstructionPayment,
     FinanceProfile,
     merge_effective,
+)
+from test_project_model import (
+    _evaluation_n,
+    _finance_payload,
+    _gen_inputs,
 )
 
 
@@ -323,10 +321,9 @@ def test_highs_solve_optional_construction_zero_and_active(tmp_path) -> None:
     """真实 HiGHS 求解并经 ResultAdapter 恢复封存选建状态、规模与金额。"""
     import subprocess
 
-    from legacy_solve_testkit import SOLUTION_PATH, restore_bundle_solution, succeeded_receipt
-
     from iesplan.computation.generators.highs_milp import HIGHS_MILP_PROVIDER
     from iesplan.finance import evaluate_forward_finance
+    from legacy_solve_testkit import SOLUTION_PATH, restore_bundle_solution, succeeded_receipt
 
     # Case A: 无负荷收入，明确支付全额建设费 => 税后最优为零建设。
     artifact, models, materialized, finance, config, evaluation = _activation_inputs(

@@ -1,4 +1,3 @@
-import os
 """P3 exit: one public two-year network, finance, tax and baseline chain.
 
 Both alternatives are explicitly and independently solved. The candidate
@@ -7,25 +6,13 @@ solve. Expected values below are hand accounts, not a second tax engine.
 """
 
 import json
+import os
 from dataclasses import replace
 from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
 from bundle_testkit import materialized_file
-from legacy_solve_testkit import (
-    SOLUTION_PATH,
-    evaluate_bundle_expressions,
-    read_bundle_records,
-    restore_bundle_solution,
-    succeeded_receipt,
-    with_planning_variable_units,
-)
-from test_finance_s2_execution import _money
-from test_p3_f2_execution import _relations
-from test_p3_port_network import _inputs
-from test_project_model import _finance_payload
-
 from iesplan.application.tasks.baselines import check_comparison_inputs
 from iesplan.application.tasks.finance_relations import check_financial_relation_inputs
 from iesplan.assembly import validate_assembly_doc
@@ -40,6 +27,18 @@ from iesplan.finance import (
     parse_comparison,
 )
 from iesplan.tasks import parse_evaluation_input
+from legacy_solve_testkit import (
+    SOLUTION_PATH,
+    evaluate_bundle_expressions,
+    read_bundle_records,
+    restore_bundle_solution,
+    succeeded_receipt,
+    with_planning_variable_units,
+)
+from test_finance_s2_execution import _money
+from test_p3_f2_execution import _relations
+from test_p3_port_network import _inputs
+from test_project_model import _finance_payload
 
 
 def _case(efficiency, unit_price, comparison=None):

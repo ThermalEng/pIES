@@ -6,8 +6,6 @@ import weakref
 from array import array
 
 import pytest
-from test_compact_bound_storage import _chain
-
 from iesplan.computation.errors import ComputationUnavailableError
 from iesplan.computation.generators import SparseModel
 from iesplan.computation.generators.bound_inference import BoundInferenceEngine
@@ -22,6 +20,7 @@ from iesplan.computation.generators.matrix import ColumnEntries, MatrixColumns, 
 from iesplan.computation.generators.mps import write_mps
 from iesplan.computation.generators.relation_storage import AffineRows, BoundTable
 from iesplan.computation.generators.sources import SourceTrace
+from test_compact_bound_storage import _chain
 
 
 def _public_model():
@@ -136,9 +135,8 @@ def test_analysis_rows_are_reused_without_per_slot_final_objects():
 
 
 def test_real_project_does_not_recover_per_step_analysis_dtos(monkeypatch):
-    from test_highs_milp_provider import _campus_inputs
-
     from iesplan.computation.generators.project import build_project_model
+    from test_highs_milp_provider import _campus_inputs
 
     def no_dto(*args):
         raise AssertionError("project generation must reuse numeric analysis rows")

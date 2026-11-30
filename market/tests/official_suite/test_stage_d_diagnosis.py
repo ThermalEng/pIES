@@ -3,8 +3,6 @@ import multiprocessing
 from concurrent.futures import ProcessPoolExecutor
 
 import pytest
-from stage_d_diagnosis import check_original, solve_diagnostic, technical_mutex_pairs
-
 from iesplan.computation import write_mps
 from iesplan.computation.generators.linear import (
     LinearConstraint as Row,
@@ -18,6 +16,7 @@ from iesplan.computation.generators.linear import (
 from iesplan.computation.generators.linear import (
     LinearVariable as Var,
 )
+from stage_d_diagnosis import check_original, solve_diagnostic, technical_mutex_pairs
 
 
 def expression(**terms):

@@ -6,13 +6,12 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
-from stage_d_diagnosis import diagnose
-from test_p3_f3_nf_integration import _case
-from test_p3_port_network import _inputs
-
 from iesplan.assembly import validate_assembly_doc
 from iesplan.devices import init_registry
 from iesplan.finance import EffectiveFinanceConfig
+from stage_d_diagnosis import diagnose
+from test_p3_f3_nf_integration import _case
+from test_p3_port_network import _inputs
 
 CASES = ("no_tax", "full_tax", "opening_loss")
 

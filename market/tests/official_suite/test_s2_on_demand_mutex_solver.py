@@ -28,17 +28,6 @@ from pathlib import Path
 import highspy
 import pytest
 from bundle_testkit import fixture_files
-from legacy_solve_testkit import (
-    HIGHS_ADAPTER_PATH,
-    PROBLEM_PATH,
-    make_minimal_highs_bundle,
-    restore_bundle_solution,
-)
-from legacy_solve_testkit import (
-    succeeded_receipt as _receipt,
-)
-from test_highs_milp_provider import _campus_inputs
-
 from iesplan.computation import (
     SOLVER_BUNDLE_MPS_CONTRACT,
     SolverBundle,
@@ -55,6 +44,16 @@ from iesplan.computation.generators.linear import (
 from iesplan.computation.generators.matrix import SparseModel
 from iesplan.computation.generators.mps import write_mps
 from iesplan.core.content import read_content
+from legacy_solve_testkit import (
+    HIGHS_ADAPTER_PATH,
+    PROBLEM_PATH,
+    make_minimal_highs_bundle,
+    restore_bundle_solution,
+)
+from legacy_solve_testkit import (
+    succeeded_receipt as _receipt,
+)
+from test_highs_milp_provider import _campus_inputs
 
 
 def _assert_lp_feasible(handle, primals: Sequence[float], tol: float = 1e-7) -> None:

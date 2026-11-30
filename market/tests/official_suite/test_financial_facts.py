@@ -13,6 +13,10 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+from iesplan.computation import HIGHS_MILP_PROVIDER
+from iesplan.computation.protocols import ComputeResult
+from iesplan.finance import evaluate_forward_finance
+from iesplan.finance.tax import income_tax_payable, use_losses
 from legacy_solve_testkit import (
     SOLUTION_PATH,
     build_financial_evaluation,
@@ -39,11 +43,6 @@ from test_vat_monthly import (
     _inputs,
     _solve_internal,
 )
-
-from iesplan.computation import HIGHS_MILP_PROVIDER
-from iesplan.computation.protocols import ComputeResult
-from iesplan.finance import evaluate_forward_finance
-from iesplan.finance.tax import income_tax_payable, use_losses
 
 SOLVER_FILES = ("input/problem.mps", "input/parameters.json")
 # 与所得税链测试一致：近零货币金额用绝对误差比较，不舍入主解或封存事实。

@@ -5,15 +5,14 @@ from dataclasses import replace
 
 import pytest
 from bundle_testkit import content_bytes, materialized_file
-from test_highs_milp_provider import _campus_inputs
-from test_project_model import TANK_YAML, _contribution, _inputs
-
 from iesplan.computation import HIGHS_MILP_PROVIDER, ComputationUnavailableError
 from iesplan.computation.generators.linear import LoweringUnsupportedError
 from iesplan.computation.generators.project import _ProjectBuilder, build_project_model_package
 from iesplan.computation.generators.sources import SourceTrace
 from iesplan.core.content import json_chunks
 from iesplan.finance import ConstructionPayment
+from test_highs_milp_provider import _campus_inputs
+from test_project_model import TANK_YAML, _contribution, _inputs
 
 
 @pytest.fixture(scope="module")
@@ -168,9 +167,8 @@ def test_stop_during_source_serialization_does_not_publish_bundle(monkeypatch, r
 
 @pytest.mark.parametrize("phase", ["collection", "propagation"])
 def test_stop_during_analysis_never_enters_output_expansion(monkeypatch, phase):
-    from test_project_model import _gen_inputs
-
     from iesplan.computation.generators.bound_inference import BoundInferenceEngine
+    from test_project_model import _gen_inputs
 
     stopped = False
     original_add = BoundInferenceEngine._add_affine

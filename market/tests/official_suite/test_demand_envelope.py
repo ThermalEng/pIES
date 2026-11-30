@@ -10,6 +10,13 @@ from types import SimpleNamespace
 
 import pytest
 from bundle_testkit import materialized_file
+from iesplan.computation import HIGHS_MILP_PROVIDER
+from iesplan.computation.generators import project
+from iesplan.computation.generators.demand import monotone_demand_meters
+from iesplan.computation.generators.parameters import RECORDS_PATH
+from iesplan.computation.protocols import ComputeResult
+from iesplan.core.content import text_lines
+from iesplan.finance import evaluate_forward_finance
 from legacy_solve_testkit import (
     SOLUTION_PATH,
     build_financial_evaluation,
@@ -19,14 +26,6 @@ from legacy_solve_testkit import (
 from test_issue04_d2 import POWER_KW, _inputs
 from test_p3_f1_contract import _amount, _money
 from test_vat_monthly import _solve_internal
-
-from iesplan.computation import HIGHS_MILP_PROVIDER
-from iesplan.computation.generators import project
-from iesplan.computation.generators.demand import monotone_demand_meters
-from iesplan.computation.generators.parameters import RECORDS_PATH
-from iesplan.computation.protocols import ComputeResult
-from iesplan.core.content import text_lines
-from iesplan.finance import evaluate_forward_finance
 
 
 @pytest.mark.parametrize(("vat", "income"), [(False, False), (True, False), (False, True), (True, True)])

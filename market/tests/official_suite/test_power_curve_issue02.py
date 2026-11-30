@@ -11,8 +11,6 @@ from pathlib import Path
 
 import pytest
 from bundle_testkit import materialized_file
-from legacy_solve_testkit import HIGHS_ADAPTER_PATH
-
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation import (
     HIGHS_MILP_PROVIDER,
@@ -32,6 +30,7 @@ from iesplan.devices import (
 )
 from iesplan.finance import EffectiveFinanceConfig, EvaluationInput
 from iesplan.modeling import build_math_contribution
+from legacy_solve_testkit import HIGHS_ADAPTER_PATH
 
 CATALOG = Path(__file__).resolve().parents[3] / "backend" / "iesplan" / "devices" / "catalog"
 CURVE_ID = "ies.device.power_curve"

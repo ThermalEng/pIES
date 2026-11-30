@@ -9,7 +9,6 @@ from __future__ import annotations
 from collections import Counter
 
 import pytest  # type: ignore[import-untyped]
-
 from iesplan.computation.generators.linear import (
     LoweringUnsupportedError,
     lower_expression,
