@@ -20,7 +20,15 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
-from stage_testkit import build_test_compute_plane
+from stage_testkit import (
+    OFFICIAL_EVALUATOR_FINANCE_REF,
+    OFFICIAL_HIGHS_MILP_PROVIDER,
+    OFFICIAL_NAIVE_PREDICTOR,
+    OFFICIAL_SOLVER_REF,
+    build_test_compute_plane,
+    build_test_stage_descriptor_resolver,
+    get_official_stage_specs,
+)
 
 from iesplan import project as project_domain
 from iesplan import tasks as tasks_domain
@@ -34,7 +42,6 @@ from iesplan.application.worker.checkpoints import (
 )
 from iesplan.bootstrap import collect_immutable_tables
 from iesplan.computation import (
-    NAIVE_PREDICTOR,
     AttemptContext,
     CalculationConfig,
     ExecutionReceipt,
@@ -44,19 +51,13 @@ from iesplan.computation import (
     build_predictor_registry,
     build_solver_registry,
 )
-from iesplan.computation.config import (
-    BUILTIN_EVALUATOR_FINANCE_SPEC,
-    BUILTIN_SOLVER_HIGHS_SPEC,
-)
-from iesplan.computation.generators import HIGHS_MILP_PROVIDER, build_registry
+from iesplan.computation.generators import build_registry
 from iesplan.computation.runtime.job_runner_client import JobRunnerClient
 from iesplan.computation.runtime.stage_runner import (
-    BuiltinStageCatalog,
-    BuiltinStageDescriptor,
     ContainerStagePolicy,
     ContainerStageRunner,
+    StageContainerDescriptor,
     StageExecutionSpec,
-    build_builtin_stage_catalog,
 )
 from iesplan.config import settings
 from iesplan.core.content import MemoryContent
@@ -122,7 +123,6 @@ def _stage_payload(
 
 def _default_policy() -> ContainerStagePolicy:
     return ContainerStagePolicy(
-        builtin_image="pies-builtin-stages:1.2.0",
         cpu_cores=2.0,
         memory_mb=512,
         stop_grace_seconds=3,
@@ -460,6 +460,7 @@ def test_stage_runner_prepare_workspace_hardlinks_and_falls_back_on_oserror(
     spec = StageExecutionSpec(
         attempt_id="10",
         stage_id="gen",
+        image="pies-plugin/ies.generator.highs_milp:1.0.0",
         input_files={
             f"objects/{handle.id}": content,
             "inline.txt": MemoryContent(b"hello"),
@@ -672,10 +673,10 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
             )
 
     plane = worker_app.ComputeExecutionPlane(
-        generator_registry=build_registry((HIGHS_MILP_PROVIDER,)),
-        predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
+        generator_registry=build_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
+        predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
         stage_runner=CaptureStageRunner(tmp_path / "stages"),
-        stage_catalog=build_builtin_stage_catalog("pies-builtin-stages:1.2.0"),
+        stage_descriptor_resolver=build_test_stage_descriptor_resolver(),
     )
     attempt = AttemptContext(
         attempt_id=str(claim.attempt_id),
@@ -810,32 +811,21 @@ def test_result_json_boundary_requires_valid_schema_and_version(
         client=httpx.Client(base_url="http://job_runner:8090", transport=httpx.MockTransport(handler)),
     )
     sr = ContainerStageRunner(client, stage_root=stage_root, policy=_default_policy(), poll_interval=0.01)
-    base_descs = list(build_builtin_stage_catalog("pies-builtin-stages:1.2.0").snapshot())
-    base_descs.append(
-        BuiltinStageDescriptor(
-            plugin_id="acme.algorithm.demo",
-            version="1.0.0",
-            kind="algorithm",
-            image="pies-plugin/acme:1.0.0",
-            entrypoint="algo:run",
-        )
+    algo_desc = StageContainerDescriptor(
+        plugin_id="acme.algorithm.demo",
+        version="1.0.0",
+        kind="algorithm",
+        image="pies-plugin/acme:1.0.0",
+        entrypoint="algo:run",
     )
-    from iesplan.computation import (
-        build_evaluator_registry,
-        build_solver_registry,
-    )
-    from iesplan.computation.config import (
-        BUILTIN_EVALUATOR_FINANCE_SPEC,
-        BUILTIN_SOLVER_HIGHS_SPEC,
-    )
-
+    specs = get_official_stage_specs()
     plane = worker_app.ComputeExecutionPlane(
-        generator_registry=build_registry((HIGHS_MILP_PROVIDER,)),
-        predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
-        solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
-        evaluator_registry=build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC,)),
+        generator_registry=build_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
+        predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
+        solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
+        evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
         stage_runner=sr,
-        stage_catalog=BuiltinStageCatalog(tuple(base_descs)),
+        stage_descriptor_resolver=build_test_stage_descriptor_resolver(extra_descriptors=(algo_desc,)),
     )
     fake_finance = SimpleNamespace(to_dict=lambda: {"profile_id": "p"})
     fake_snapshot = SimpleNamespace(
@@ -1062,15 +1052,14 @@ def test_adapt_result_uses_current_claim_attempt_id_when_reusing_older_receipt(
         client=httpx.Client(base_url="http://job_runner:8090", transport=httpx.MockTransport(handler)),
     )
     sr = ContainerStageRunner(client, stage_root=stage_root, policy=_default_policy(), poll_interval=0.01)
+    specs = get_official_stage_specs()
     plane = worker_app.ComputeExecutionPlane(
-        generator_registry=build_registry((HIGHS_MILP_PROVIDER,)),
-        predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
-        solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
-        evaluator_registry=build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC,)),
+        generator_registry=build_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
+        predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
+        solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
+        evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
         stage_runner=sr,
-        stage_catalog=BuiltinStageCatalog(
-            tuple(build_builtin_stage_catalog("pies-builtin-stages:1.2.0").snapshot())
-        ),
+        stage_descriptor_resolver=build_test_stage_descriptor_resolver(),
     )
     old_receipt = ExecutionReceipt(
         receipt_id="r-old",

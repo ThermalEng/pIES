@@ -21,6 +21,13 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from stage_testkit import (
+    OFFICIAL_EVALUATOR_FINANCE_REF,
+    OFFICIAL_HIGHS_MILP_PROVIDER,
+    OFFICIAL_SOLVER_REF,
+    get_official_stage_specs,
+)
+
 from iesplan.api.auth import router as auth_router
 from iesplan.api.config import config_router
 from iesplan.api.deps import get_request_db
@@ -32,11 +39,7 @@ from iesplan.computation import (
     build_evaluator_registry,
     build_solver_registry,
 )
-from iesplan.computation.config import (
-    BUILTIN_EVALUATOR_FINANCE_SPEC,
-    BUILTIN_SOLVER_HIGHS_SPEC,
-)
-from iesplan.computation.generators import HIGHS_MILP_PROVIDER, build_registry
+from iesplan.computation.generators import build_registry
 from iesplan.computation.generators.descriptor import GeneratorDescriptor
 from iesplan.db import Base
 from iesplan.identity.persistence import User
@@ -99,11 +102,12 @@ def make_app(db: Session) -> FastAPI:
     application = FastAPI(title="pIES Config API Test")
     application.include_router(auth_router)
     application.include_router(config_router)
+    specs = get_official_stage_specs()
     application.state.bootstrap_context = SimpleNamespace(
-        generator_registry=build_registry((HIGHS_MILP_PROVIDER,)),
+        generator_registry=build_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
         predictor_registry=None,
-        solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
-        evaluator_registry=build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC,)),
+        solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
+        evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
         algorithm_registry=None,
     )
     _register_exception_handlers(application)

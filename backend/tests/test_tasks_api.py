@@ -91,10 +91,14 @@ def _clean_state(engine: Engine, db: Session) -> Iterator[None]:
 
 
 @pytest.fixture()
-def db(engine: Engine) -> Iterator[Session]:
+def db(engine: Engine, tmp_path: Path) -> Iterator[Session]:
     """函数级共享会话(服务与测试共用, 端点内 commit)。"""
+    from stage_testkit import seed_official_stage_plugins
+
+    settings.data_dir = tmp_path
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with factory() as session:
+        seed_official_stage_plugins(session)
         yield session
 
 
@@ -724,17 +728,19 @@ def test_submit_rejects_tax_rules_without_provider_capabilities(
     from types import SimpleNamespace
 
     from assembly_fixture import save_compute_planning
+    from stage_testkit import (
+        OFFICIAL_EVALUATOR_FINANCE_REF,
+        OFFICIAL_SOLVER_REF,
+        get_official_stage_specs,
+    )
     from test_config_revisions import _tax_profile_payload
 
     from iesplan.application import configuration as config_cases
     from iesplan.computation import build_evaluator_registry, build_solver_registry
-    from iesplan.computation.config import (
-        BUILTIN_EVALUATOR_FINANCE_SPEC,
-        BUILTIN_SOLVER_HIGHS_SPEC,
-    )
     from iesplan.computation.generators.descriptor import GeneratorDescriptor
     from iesplan.computation.generators.registry import GeneratorRegistry
 
+    specs = get_official_stage_specs()
     stub_ref = "ies.generator.stub@1.0.0"
     stub_descriptor = GeneratorDescriptor(
         generator_id="ies.generator.stub",
@@ -761,15 +767,43 @@ def test_submit_rejects_tax_rules_without_provider_capabilities(
         yield db
 
     app.dependency_overrides[get_request_db] = _override_request_db
+    class _StubGen:
+        def __init__(self, desc):
+            self.descriptor = desc
+
+        @property
+        def ref(self) -> str:
+            return self.descriptor.ref
+
+        def available(self) -> bool:
+            return True
+
+        def generate(self, *args, **kwargs):
+            raise NotImplementedError
+
     with TestClient(app, raise_server_exceptions=False) as stub_client:
         app.state.bootstrap_context = SimpleNamespace(
-            generator_registry=GeneratorRegistry({stub_ref: SimpleNamespace(descriptor=stub_descriptor)}),
+            generator_registry=GeneratorRegistry({stub_ref: _StubGen(stub_descriptor)}),
             predictor_registry=None,
-            solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
-            evaluator_registry=build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC,)),
+            solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
+            evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
             algorithm_registry=None,
         )
         owner = make_user(db, "owner_stubgate")
+        from stage_testkit import seed_test_stage_plugin
+
+        seed_test_stage_plugin(
+            db,
+            [owner],
+            kind="generator",
+            plugin_id="ies.generator.stub",
+            version="1.0.0",
+            modes=("planning",),
+            precisions=("medium",),
+            outputs=("solution",),
+            solvers=("ies.solver.highs@1.7.2",),
+            parameters_schema={"type": "object", "additionalProperties": False},
+        )
         pid = _create_project(stub_client, owner, "任务测试项目")
         _declare_finance(db, owner, pid)
         device_ref, revision = _declare_device_and_planning(stub_client, db, owner, pid)
@@ -818,6 +852,12 @@ def test_submit_construction_capabilities_from_selected_descriptor(client, db, m
     from dataclasses import replace
     from types import SimpleNamespace
 
+    from stage_testkit import (
+        OFFICIAL_EVALUATOR_FINANCE_REF,
+        OFFICIAL_SOLVER_REF,
+        get_official_generator_descriptor,
+        get_official_stage_specs,
+    )
     from test_config_revisions import PROFILE_PAYLOAD
 
     from iesplan.application import configuration as config_cases
@@ -825,13 +865,10 @@ def test_submit_construction_capabilities_from_selected_descriptor(client, db, m
         build_evaluator_registry,
         build_solver_registry,
     )
-    from iesplan.computation.config import (
-        BUILTIN_EVALUATOR_FINANCE_SPEC,
-        BUILTIN_SOLVER_HIGHS_SPEC,
-    )
-    from iesplan.computation.generators.highs_milp import DESCRIPTOR
     from iesplan.computation.generators.registry import GeneratorRegistry
 
+    DESCRIPTOR = get_official_generator_descriptor()
+    specs = get_official_stage_specs()
     markers = {
         "planning.construction_activation", "finance.cost_occurrence",
         "finance.scoped_amount_sources", "finance.financial_facts",
@@ -844,14 +881,43 @@ def test_submit_construction_capabilities_from_selected_descriptor(client, db, m
         DESCRIPTOR, generator_id="test.generator.construction", capabilities=caps,
         options_schema=DESCRIPTOR.to_dict()["options_schema"],
     )
+    class _StubGen:
+        def __init__(self, desc):
+            self.descriptor = desc
+
+        @property
+        def ref(self) -> str:
+            return self.descriptor.ref
+
+        def available(self) -> bool:
+            return True
+
+        def generate(self, *args, **kwargs):
+            raise NotImplementedError
+
     client.app.state.bootstrap_context = SimpleNamespace(
-        generator_registry=GeneratorRegistry({descriptor.ref: SimpleNamespace(descriptor=descriptor)}),
+        generator_registry=GeneratorRegistry({descriptor.ref: _StubGen(descriptor)}),
         predictor_registry=None,
-        solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
-        evaluator_registry=build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC,)),
+        solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
+        evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
         algorithm_registry=None,
     )
     owner = make_user(db, "construction_gate_owner")
+    from stage_testkit import seed_test_stage_plugin
+
+    seed_test_stage_plugin(
+        db,
+        [owner],
+        kind="generator",
+        plugin_id=descriptor.generator_id,
+        version=descriptor.version,
+        capabilities=descriptor.capabilities,
+        modes=descriptor.modes,
+        precisions=descriptor.precisions,
+        outputs=descriptor.outputs,
+        solvers=descriptor.solvers,
+        parameters_schema=descriptor.to_dict()["options_schema"],
+    )
     pid = _create_project(client, owner, "能力闸门合成项目")
     payload = deepcopy(PROFILE_PAYLOAD)
     payload["finance_types"] = {

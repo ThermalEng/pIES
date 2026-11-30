@@ -578,7 +578,7 @@ def _run_selftest_case_via_job_runner(
         stage_id=f"test-{case_id}",
         stage_execution_id=exec_id,
         image=image,
-        command=("python", "-m", "pies_sdk.runner"),
+        command=("--manifest", "/plugin/plugin.yaml"),
         cpu_cores=1.0,
         memory_mb=512,
     )

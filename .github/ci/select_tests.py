@@ -32,12 +32,10 @@ BACKEND_GROUPS = {
     ),
     "modeling": ("test_modeling_contract2.py", "test_equation_grammar.py", "test_expression.py"),
     "assembly": ("test_assembly_*.py", "test_wave1_assembly.py"),
-    "finance": ("test_finance*.py", "test_financial*.py", "test_p3_f*.py", "test_evaluation_cashflow*.py",
-                "test_vat_monthly.py", "test_income_annual.py"),
-    "planning": ("test_planning_*.py", "test_linear_lowering.py", "test_npv_objective.py"),
+    "finance": ("test_finance*.py", "test_financial*.py"),
+    "planning": ("test_planning_*.py",),
     "analysis": ("test_financial_display.py",),
-    "computation": ("test_computation_boundary.py", "test_generator_registry.py",
-                    "test_highs_milp_provider.py"),
+    "computation": ("test_computation_boundary.py", "test_generator_registry.py"),
     "results": ("test_results_api.py",),
     "tasks": ("test_tasks_api.py", "test_task_inputs_api.py", "test_worker_outcome.py"),
     "worker": ("test_worker_lease.py", "test_worker_outcome.py", "test_worker_compute_chain.py"),
@@ -45,11 +43,11 @@ BACKEND_GROUPS = {
     "core": ("test_units.py", "test_stdunits.py", "test_timeaxis.py",
              "test_diagnostics.py", "test_protocol_baseline.py"),
     "api": ("test_http_contract.py", "test_api_request_deps.py", "test_protocol_baseline.py"),
-    "bootstrap": ("test_bootstrap.py", "test_highs_readiness.py"),
+    "bootstrap": ("test_bootstrap.py", "test_bootstrap_official_suite.py"),
     "ecosystem": (
         "test_e2_local_ecosystem.py",
         "test_e5a_product_integration.py",
-        "test_e5b_reference_artifacts.py",
+        "test_bootstrap_official_suite.py",
         "test_architecture_gates.py",
         "test_job_runner_stage_orchestration.py",
     ),
@@ -144,41 +142,6 @@ PAGE_SPECS = {
     "workbench.tsx": ("auth-navigation-model.spec.ts", "page-loading.spec.ts"),
 }
 
-# A single source file can feed multiple subsystems. Keep these real consumers
-# targeted instead of widening every computation change to the full suite.
-GENERATOR_PROJECT_CONSUMERS = (
-    "test_project_model.py",
-    "test_battery_planning.py",
-    "test_step_relations_s2.py",
-    "test_finance_s2_execution.py",
-    "test_issue06_s2.py",
-    "test_p1_compiler_s1.py",
-    "test_p1_s2_relation_analysis.py",
-    "test_p1_s3_templates.py",
-    "test_p1_s3_multiscale.py",
-    "test_p1_s4_sources.py",
-    "test_p2_s1_bounds.py",
-    "test_p2_s2_derivation.py",
-    "test_p2_s3_activation.py",
-    "test_p2_s4_integration.py",
-    "test_p3_port_network.py",
-    "test_p3_network_boundaries.py",
-    "test_p3_system_equations.py",
-    "test_p3_f1_contract.py",
-    "test_p3_f1_boundaries.py",
-    "test_p3_f1_execution.py",
-    "test_p3_f3_nf_integration.py",
-    "test_pr38_review_probes.py",
-    "test_linear_lowering.py",
-    "test_issue04_d2.py",
-    "test_vat_monthly.py",
-    "test_income_annual.py",
-    "test_npv_objective.py",
-    "test_planning_build.py",
-    "test_full_horizon_solve.py",
-)
-
-
 # Tests that exercise frontend logic without opening Chromium. They run with
 # one Docker entrypoint and never duplicate the business assertions in E2E.
 FRONTEND_GROUPS = {
@@ -262,30 +225,9 @@ def find_area(path: str, prefix: str) -> str | None:
 # timed-out lane 3's live per-node completion logs. No tests are excluded.
 # Unknown file cost remains an estimate, never a claim of measured runtime.
 BACKEND_SECONDS = {
-    "test_p1_s3_multiscale.py": 450,
-    "test_demand_envelope.py": 420,
-    "test_evaluation_cashflow_chain.py": 400,
-    "test_highs_milp_provider.py": 350,
-    "test_p1_s3_templates.py": 300,
-    "test_step_relations_s2.py": 260,
     "test_worker_compute_chain.py": 260,
     "test_f4_pipeline_switch.py": 240,
-    "test_financial_facts.py": 220,
-    "test_full_horizon_solve.py": 220,
-    "test_vat_monthly.py": 180,
-    "test_s2_generator_mutex_export.py": 160,
-    "test_p3_f3_nf_integration.py": 150,
     "test_prediction_capability.py": 150,
-    "test_highs_readiness.py": 120,
-    "test_p3_system_equations.py": 100,
-    "test_issue04_d2.py": 95,
-    "test_p1_compiler_s1.py": 80,
-    "test_s2_on_demand_mutex_solver.py": 70,
-    "test_npv_objective.py": 70,
-    "test_p1_s4_sources.py": 65,
-    "test_f2_solver_restoration.py": 60,
-    "test_campus_project_chain.py": 60,
-    "test_income_annual.py": 55,  # partitioned by function in four-lane runs
     "test_auth_api.py": 51,
     "test_package_configs.py": 45,
     "test_package_project_models.py": 40,
@@ -294,38 +236,6 @@ BACKEND_SECONDS = {
     "test_config_revisions.py": 27,
     "test_model_template_api.py": 25,
     "test_dataset_api.py": 20,
-}
-
-# The computation-chain file alone consumed ~35 minutes in the fourth-lane
-# full run (40164581356). Per-node timings from *completed* real-solver tests:
-# first success 14m08s / components 7m11s / two solves + evaluation 13m43s.
-# Keep both solver invocations, real devices, all assertions and negative cases.
-COMPUTATION_CHAIN_NODE_SECONDS = {
-    "test_chain_success_reports_business_result": 55,
-    "test_chain_success_reports_declared_components": 30,
-    "test_chain_two_solves_feed_yearly_evaluation": 90,
-    "test_chain_infeasible_model_reports_math_status": 30,
-    "test_gas_volume_driver_same_source_across_gates": 10,
-}
-# Docker CI 41279935541 after sparse bound inference repair: heavy income
-# cases now complete in roughly 5-8s. These are scheduling estimates, not
-# runtime guarantees; keep every real solver and negative assertion.
-INCOME_ANNUAL_NODE_SECONDS = {
-    "test_pre_lowering_income_years_and_loss_claims_are_explicit": 5,
-    "test_income_reversal_selects_post_tax_optimum": 7,  # 6.85s observed
-    "test_income_reversal_pretax_prefers_build": 12,
-    "test_income_loss_expiry_and_order": 7,  # 6.83s observed
-    "test_income_same_expiry_input_order": 7,  # 6.77s observed
-    "test_income_generated_loss_expires_without_carry": 6,  # 5.17s observed
-    "test_income_non_npv_objective_keeps_exact_balances": 6,  # 5.42s observed
-    "test_income_vat_mix_matches_hand_and_b0": 15,  # 12.79s observed
-    "test_income_vat_mix_exclusive_matches_hand_and_b0": 15,  # 10.44s observed
-    "test_income_equivalent_gross_net_statement_matches": 25,  # 20.82s observed
-    "test_income_depreciation_zero_build_no_fictitious_income": 8,  # 7.49s observed
-    "test_income_depreciation_variable_capacity_positive_residual_solves_exactly": 25,
-    "test_income_depreciation_static_residual_matches_hand": 15,  # 10.47s observed
-    "test_income_depreciation_excess_residual_rejected": 10,
-    "test_income_depreciation_skipped_without_new_asset": 10,
 }
 BROWSER_SECONDS = {
     "hourly-steps.spec.ts": 345, "task-draft-load.spec.ts": 220,
@@ -336,56 +246,10 @@ BROWSER_SECONDS = {
 }
 
 
-def _file_test_nodes(filename: str) -> set[str]:
-    """Enumerate all static pytest nodes; dynamic collection falls back to file.
-
-    A function node selects all parametrizations of that test. No manual
-    selection list may silently omit a new negative or real-solver test.
-    """
-    source = BACKEND_DIR / filename
-    tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
-    nodes: set[str] = set()
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if node.name == "pytest_generate_tests":
-                return set()
-            if node.name.startswith("test_"):
-                nodes.add(f"{filename}::{node.name}")
-        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
-            for case in node.body:
-                if isinstance(case, (ast.FunctionDef, ast.AsyncFunctionDef)) and case.name.startswith(
-                    "test_"
-                ):
-                    nodes.add(f"{filename}::{node.name}::{case.name}")
-        elif isinstance(node, ast.ImportFrom) and any(
-            item.name.startswith("test_") or item.name == "*" for item in node.names
-        ):
-            return set()
-    return nodes
-
-
-def computation_chain_nodes() -> set[str]:
-    return _file_test_nodes("test_computation_chain.py")
-
-
-def income_annual_nodes() -> set[str]:
-    return _file_test_nodes("test_income_annual.py")
-
-
 def backend_test_units(files: set[str], lane_count: int) -> set[str]:
-    """Partition expensive static files across any multi-lane CI of >=4."""
-    result = set(files)
-    if lane_count >= 4:
-        for filename, nodes in (
-            ("test_computation_chain.py", computation_chain_nodes),
-            ("test_income_annual.py", income_annual_nodes),
-        ):
-            if filename in result:
-                selected = nodes()
-                if selected:
-                    result.remove(filename)
-                    result.update(selected)
-    return result
+    """Return backend test units for shard partitioning."""
+    _ = lane_count
+    return set(files)
 
 
 def assert_backend_coverage(files: set[str], groups: list[dict[str, str | int]]) -> None:
@@ -395,16 +259,7 @@ def assert_backend_coverage(files: set[str], groups: list[dict[str, str | int]])
     assert {item.split("::")[0] for item in items} == files, "backend test file missing"
     for filename in files:
         selection = [item for item in items if item.split("::")[0] == filename]
-        partitioned = {
-            "test_computation_chain.py": computation_chain_nodes,
-            "test_income_annual.py": income_annual_nodes,
-        }
-        if filename in partitioned and len(selection) > 1:
-            assert set(selection) == partitioned[filename](), (
-                f"missing or duplicated pytest node: {filename}"
-            )
-        else:
-            assert selection == [filename], f"partial test file: {filename}"
+        assert selection == [filename], f"partial test file: {filename}"
 
 
 
@@ -510,6 +365,18 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
         elif path.startswith("market/"):
             market_run = True
             gateway_run = True
+            if path.startswith(
+                (
+                    "market/artifacts/ies/",
+                    "market/official_shared/",
+                    "market/tests/official_suite/",
+                )
+            ):
+                plugins_run = True
+                if path.startswith(("market/artifacts/ies/", "market/official_shared/")):
+                    backend.update((SMOKE_BACKEND, "test_bootstrap.py", "test_bootstrap_official_suite.py"))
+                    browser.add(SMOKE_BROWSER)
+                    startup = True
         elif path.startswith("market_gateway/"):
             gateway_run = True
         elif path.startswith("job_runner/"):
@@ -517,26 +384,16 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
             backend.update((SMOKE_BACKEND, "test_bootstrap.py", "test_runtime_audit_fixes.py"))
             browser.add(SMOKE_BROWSER)
             startup = True
-        elif path.startswith("plugins/"):
-            plugins_run = True
-            backend.update((SMOKE_BACKEND, "test_bootstrap.py"))
-            browser.add(SMOKE_BROWSER)
-            startup = True
         elif path in ("docker-compose.yml", "backend/Dockerfile", "backend/pyproject.toml"):
-            backend.update((SMOKE_BACKEND, "test_bootstrap.py"))
+            backend.update((SMOKE_BACKEND, "test_bootstrap.py", "test_bootstrap_official_suite.py"))
             browser.add(SMOKE_BROWSER)
             startup = True
-            if path == "docker-compose.yml":
+            if path in ("docker-compose.yml", "backend/Dockerfile"):
                 job_runner_run = True
                 plugins_run = True
         elif path.startswith("backend/tests/"):
             name = path.rsplit("/", 1)[-1]
-            if name == "p2_mutex_measurement.py":
-                # Test-only experiment helper; evaluate it with real solver
-                # checks rather than treating it as a production subsystem.
-                backend.update((SMOKE_BACKEND, "test_p2_mutex_measurement.py",
-                                "test_p2_s4_integration.py", "test_pr38_review_probes.py"))
-            elif name == "conftest.py":
+            if name == "conftest.py":
                 backend_all = True
             elif name in backend_available:
                 backend.add(name)
@@ -580,22 +437,6 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
                 browser.update(BROWSER_GROUPS.get(area, ()))
                 browser.add(SMOKE_BROWSER)
                 frontend.update(FRONTEND_GROUPS.get(area, ()))
-            if path in (
-                "backend/iesplan/computation/generators/project.py",
-                "backend/iesplan/computation/generators/templates.py",
-                "backend/iesplan/computation/generators/sources.py",
-                "backend/iesplan/computation/generators/compiler_ir.py",
-                "backend/iesplan/computation/generators/bound_inference.py",
-            ):
-                backend.update(GENERATOR_PROJECT_CONSUMERS)
-                browser.update(
-                    ("tax-chain.spec.ts", "result-planning-solution.spec.ts", "system-equations.spec.ts")
-                )
-        elif path.startswith("backend/solver-executables/"):
-            plugins_run = True
-            backend.update((SMOKE_BACKEND, "test_bootstrap.py", "test_highs_readiness.py"))
-            browser.add(SMOKE_BROWSER)
-            startup = True
         elif path in ("frontend/Dockerfile", "frontend/package.json", "frontend/package-lock.json"):
             browser.update((SMOKE_BROWSER, "page-loading.spec.ts", *BASIC_SPECS))
             frontend_all = True
@@ -720,16 +561,7 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
     backend_count = (4 if len(backend) >= 16
                      else 2 if len(backend) >= 7 else 1)
     backend_units = backend_test_units(backend, backend_count)
-    case_weights = {f"test_computation_chain.py::{name}": seconds
-                    for name, seconds in COMPUTATION_CHAIN_NODE_SECONDS.items()}
-    income_weights = {
-        f"test_income_annual.py::{name}": seconds
-        for name, seconds in INCOME_ANNUAL_NODE_SECONDS.items()
-    }
-    backend_groups = balanced_shards(
-        backend_units, backend_count,
-        {**BACKEND_SECONDS, **case_weights, **income_weights}, "tests/",
-    )
+    backend_groups = balanced_shards(backend_units, backend_count, BACKEND_SECONDS, "tests/")
     assert_backend_coverage(backend, backend_groups)
     browser_count = 4 if len(browser) >= 20 else 2 if len(browser) >= 2 else 1
     browser_groups = balanced_shards(browser, browser_count, BROWSER_SECONDS)
@@ -824,50 +656,6 @@ def self_test() -> None:
             else:
                 assert sorted(picked) == sorted(partitioned)
                 assert len(partitioned) == len(set(partitioned))
-    chain_nodes = computation_chain_nodes()
-    assert len(chain_nodes) >= 5
-    assert set(COMPUTATION_CHAIN_NODE_SECONDS) <= {
-        node.rsplit("::", 1)[-1] for node in chain_nodes
-    }
-    full_units = {unit.removeprefix("tests/") for group in json.loads(all_specs["backend_shards"])
-                  for unit in group["tests"].split()}
-    assert chain_nodes <= full_units
-    assert "test_computation_chain.py" not in full_units
-    income_nodes = income_annual_nodes()
-    assert {name.rsplit("::", 1)[-1] for name in income_nodes} == set(
-        INCOME_ANNUAL_NODE_SECONDS
-    ), "income tests added/removed: update time weights without dropping any node"
-    assert income_nodes <= full_units
-    assert "test_income_annual.py" not in full_units
-    income_only = pick(["backend/tests/test_income_annual.py"])
-    assert len(json.loads(income_only["backend_shards"])) == 1
-    assert_backend_coverage(
-        {"test_income_annual.py", SMOKE_BACKEND},
-        json.loads(income_only["backend_shards"]),
-    )
-    # The previously slow tax cases must all remain selected; their post-fix
-    # weights no longer justify artificial separation into eight lanes.
-    time_critical = {
-        "test_income_reversal_selects_post_tax_optimum",
-        "test_income_loss_expiry_and_order",
-        "test_income_generated_loss_expires_without_carry",
-        "test_income_depreciation_zero_build_no_fictitious_income",
-    }
-    # A small targeted run has one/two lanes and deliberately selects the
-    # entire file. Only the four-lane full suite partitions pytest nodes.
-    income_selected = {token
-                       for lane in json.loads(income_only["backend_shards"])
-                       for token in lane["tests"].split()}
-    assert "tests/test_income_annual.py" in income_selected
-    full_selected = {token.rsplit("::", 1)[-1]
-                     for lane in json.loads(all_specs["backend_shards"])
-                     for token in lane["tests"].split()
-                     if token.startswith("tests/test_income_annual.py::")}
-    assert time_critical <= full_selected
-    assert backend_test_units({"test_income_annual.py"}, 1) == {
-        "test_income_annual.py"
-    }
-    assert backend_test_units({"test_computation_chain.py"}, 1) == {"test_computation_chain.py"}
     docs = pick(["docs/reviews/style.md"])
     assert docs["browser_run"] == "false" and docs["browser_total"] == "1"
     ext = pick(["frontend/tests/e2e/device-yaml-extension.spec.ts"])
@@ -884,11 +672,11 @@ def self_test() -> None:
             SMOKE_BROWSER} <= set(common_api["browser_specs"].split())
     assert len(common_api["browser_specs"].split()) <= len(inventory()[1]) - 1
     assert len(pick(["frontend/tests/e2e/global-setup.ts"])["browser_specs"].split()) > 40
-    heavy = balanced_shards({"test_full_horizon_solve.py",
-                              "test_evaluation_cashflow_chain.py", "test_smoke.py"}, 2,
+    heavy = balanced_shards({"test_worker_compute_chain.py",
+                              "test_f4_pipeline_switch.py", "test_smoke.py"}, 2,
                              BACKEND_SECONDS)
-    assert all("test_full_horizon_solve.py" not in part["tests"] or
-               "test_evaluation_cashflow_chain.py" not in part["tests"]
+    assert all("test_worker_compute_chain.py" not in part["tests"] or
+               "test_f4_pipeline_switch.py" not in part["tests"]
                for part in heavy)
     assert pick([".github/workflows/docker-ci.yml"])["backend_tests"] == "tests/test_smoke.py"
     assert pick([".github/workflows/docker-ci.yml"])["browser_specs"] == "infra.spec.ts"
@@ -917,44 +705,9 @@ def self_test() -> None:
     assert "device-data-upload.spec.ts" in data["browser_specs"]
     assert "economic-bindings-issue03.spec.ts" not in data["browser_specs"]
     assert "page-loading.spec.ts" not in economic["browser_specs"]
-    generator = pick(["backend/iesplan/computation/generators/project.py"])
-    assert all("tests/" + test in generator["backend_tests"].split() for test in GENERATOR_PROJECT_CONSUMERS)
-    # Protect the battery optimization/zero-capacity tests from future silent
-    # omission when the shared project generator is refactored.
-    inference = pick(["backend/iesplan/computation/generators/bound_inference.py"])
-    assert all("tests/" + test in inference["backend_tests"].split()
-               for test in GENERATOR_PROJECT_CONSUMERS)
-    assert "tax-chain.spec.ts" in inference["browser_specs"]
-    measurement = pick(["backend/tests/p2_mutex_measurement.py"])
-    assert "tests/test_p2_mutex_measurement.py" in measurement["backend_tests"].split()
-    assert "tests/test_pr38_review_probes.py" in measurement["backend_tests"].split()
-    assert "tests/test_battery_planning.py" in generator["backend_tests"].split()
-    assert "tests/test_step_relations_s2.py" in generator["backend_tests"].split()
-    assert "tests/test_finance_s2_execution.py" in generator["backend_tests"].split()
-    assert "tests/test_p1_s2_relation_analysis.py" in generator["backend_tests"].split()
-    assert "tests/test_p1_s3_templates.py" in generator["backend_tests"].split()
-    assert "tests/test_p1_s3_multiscale.py" in generator["backend_tests"].split()
-    assert "tests/test_linear_lowering.py" in generator["backend_tests"].split()
-    assert "tests/test_issue04_d2.py" in generator["backend_tests"].split()
-    compiled_template = pick(["backend/iesplan/computation/generators/templates.py"])
-    assert all(
-        "tests/" + test in compiled_template["backend_tests"].split()
-        for test in GENERATOR_PROJECT_CONSUMERS
-    )
-    assert "tax-chain.spec.ts" in compiled_template["browser_specs"]
-    assert "tests/test_battery_planning.py" not in pick([
-        "backend/iesplan/computation/generators/mps.py"
-    ])["backend_tests"].split()
-    assert "tax-chain.spec.ts" in generator["browser_specs"]
-    expected_generator = (set(GENERATOR_PROJECT_CONSUMERS)
-                          | expand("computation", inventory()[0]) | {SMOKE_BACKEND})
-    assert set(generator["backend_tests"].split()) == {"tests/" + name for name in expected_generator}
-    assert "system-equations.spec.ts" in generator["browser_specs"].split()
     assert "system-equations.spec.ts" in pick([
         "frontend/src/pages/SystemEquationsEditor.tsx"
     ])["browser_specs"].split()
-    ordinary = pick(["backend/iesplan/computation/generators/mps.py"])
-    assert "tests/test_vat_monthly.py" not in ordinary["backend_tests"].split()
     assert len(pick(["frontend/src/pages/NewUnmappedPage.tsx"])["browser_specs"].split()) > 40
     assert "tests/test_task_draft_load.py" in pick(["backend/tests/test_task_draft_load.py"])["backend_tests"]
     assert pick(["docs/reviews/notes.md"])["backend_run"] == "false"
@@ -965,7 +718,7 @@ def self_test() -> None:
     assert en_readme_only["frontend_run"] == "false"
     assert pick(["frontend/tests/e2e/device-yaml-extension.spec.ts"])["special_device"] == "true"
     assert len(pick(["frontend/src/features/new-subsystem/Feature.tsx"])["browser_specs"].split()) > 40
-    assert len(pick(["backend/iesplan/new_module/file.py"])["backend_tests"].split()) > 80
+    assert len(pick(["backend/iesplan/new_module/file.py"])["backend_tests"].split()) > 50
     assert len(pick([".github/ci/select_tests.py"], full=True)["browser_specs"].split()) > 40
     assert (
         len(pick([".github/ci/select_tests.py"], full=True)["frontend_tests"].split())
@@ -1066,9 +819,11 @@ def self_test() -> None:
         and jr_sel["sdk_run"] == "false"
         and jr_sel["plugins_run"] == "false"
     )
-    plg_sel = pick(["plugins/solver_highs/solver_stage.py"])
+    plg_sel = pick(["market/artifacts/ies/ies.solver.highs/1.7.2/plugin/solver_stage.py"])
     assert (
         plg_sel["plugins_run"] == "true"
+        and plg_sel["market_run"] == "true"
+        and plg_sel["startup_run"] == "true"
         and plg_sel["sdk_run"] == "false"
         and plg_sel["job_runner_run"] == "false"
     )
@@ -1094,7 +849,7 @@ def self_test() -> None:
     )
     assert pick(["backend/iesplan/core/units.py"])["plugins_run"] == "true"
     assert pick(["backend/iesplan/__init__.py"])["plugins_run"] == "true"
-    assert pick(["backend/solver-executables/ies-highs-solver"])["plugins_run"] == "true"
+    assert pick(["market/official_shared/ies_official_compute/tax_rules.py"])["plugins_run"] == "true"
     eco = pick(["backend/iesplan/application/ecosystem/plugins.py"])
     assert eco["backend_run"] == "true"
     eco_tests = set(eco["backend_tests"].split())

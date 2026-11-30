@@ -175,7 +175,6 @@ class ComputeExecutionPlane:
     generator_registry: GeneratorRegistry
     predictor_registry: PredictorRegistry
     stage_runner: Any
-    stage_catalog: Any
     solver_registry: Any | None = None
     evaluator_registry: Any | None = None
     algorithm_registry: Any | None = None
@@ -425,25 +424,22 @@ def resolve_stage_descriptor(
     kind_label: str,
     session_factory: Callable[[], Session] | None = None,
 ) -> Any:
-    """解析计算阶段容器描述符：先查内置 stage_catalog，未命中再查已审批本地生态插件镜像。"""
-    try:
-        return plane.stage_catalog.get_by_ref(ref)
-    except KeyError:
-        resolver = getattr(plane, "stage_descriptor_resolver", None)
-        if resolver is not None:
-            resolved = resolver(ref, kind_label)
+    """解析计算阶段容器描述符：统一查询已审批本地生态插件镜像（无内置特权旁路）。"""
+    resolver = getattr(plane, "stage_descriptor_resolver", None)
+    if resolver is not None:
+        resolved = resolver(ref, kind_label)
+        if resolved is not None:
+            return resolved
+    sf = session_factory or getattr(plane, "session_factory", None)
+    if sf is not None:
+        with sf() as db:
+            resolved = resolve_local_stage_descriptor(db, ref, kind_label=kind_label)
             if resolved is not None:
                 return resolved
-        sf = session_factory or getattr(plane, "session_factory", None)
-        if sf is not None:
-            with sf() as db:
-                resolved = resolve_local_stage_descriptor(db, ref, kind_label=kind_label)
-                if resolved is not None:
-                    return resolved
-        raise ComputationUnavailableError(
-            f"{kind_label}阶段容器未发布: {ref!r}",
-            reason="no-provider",
-        ) from None
+    raise ComputationUnavailableError(
+        f"{kind_label}阶段容器未发布: {ref!r}",
+        reason="no-provider",
+    )
 
 
 _stage_descriptor = resolve_stage_descriptor

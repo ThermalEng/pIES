@@ -62,6 +62,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """
     logger.info("pIES API 启动, 版本=%s", __version__)
     context = assemble_api()
+    if context.job_runner_client is not None and settings.official_suite_dir is not None:
+        from iesplan.application.ecosystem import bootstrap_official_suite
+
+        await anyio.to_thread.run_sync(
+            lambda: bootstrap_official_suite(
+                context.session_factory,
+                job_runner_client=context.job_runner_client,
+                official_suite_dir=settings.official_suite_dir,
+                stage_root=settings.stage_root,
+            )
+        )
     app.state.bootstrap_context = context
     scheduler = None
     if settings.embedded_scheduler:
@@ -117,10 +128,6 @@ def _build_health_router() -> APIRouter:
                 {"service": "modeling_registry", "detail": "unavailable"},
             ),
         ]
-        if "stages" in health:
-            required.append(
-                ("stages", "API-RZ-005", "ies.error.stages_unavailable", {"service": "stages"})
-            )
         if "job_runner" in health:
             required.append(
                 (
@@ -147,8 +154,6 @@ def _build_health_router() -> APIRouter:
             "storage": "ok",
             "registry": "ok",
         }
-        if "stages" in health:
-            ready_body["stages"] = "ok"
         if "job_runner" in health:
             ready_body["job_runner"] = "ok"
         return JSONResponse(status_code=200, content=ready_body)

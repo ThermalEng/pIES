@@ -1313,15 +1313,16 @@ def _parse_compose_services(compose_text: str) -> dict[str, dict[str, object]]:
 def _assert_compose_topology(services: dict[str, dict[str, object]]) -> None:
     assert "io_worker" not in services
     assert "compute_worker" not in services
+    assert "builtin_stages" not in services, "1.3.0 已退役 builtin_stages 一次性镜像服务"
     persistent = {
         name
         for name, cfg in services.items()
         if not cfg["profiles"] and cfg.get("restart") != "no"  # type: ignore[truthy-bool]
     }
     assert persistent == {"postgres", "redis", "job_runner", "backend", "web"}
-    if "builtin_stages" in services:
-        assert services["builtin_stages"].get("restart") == "no"
-        assert services["builtin_stages"].get("image") == "pies-builtin-stages:1.2.0"
+    if "plugin_base" in services:
+        assert services["plugin_base"].get("restart") == "no"
+        assert services["plugin_base"].get("image") == "pies-plugin-base:latest"
     assert "e2e" in services and services["e2e"]["profiles"] == ["e2e"]
 
     sock_services = [
@@ -1363,8 +1364,8 @@ def test_compose_five_container_topology_and_docker_sock_isolation() -> None:
     _assert_compose_topology(services)
 
 
-def test_compose_topology_gate_allows_oneshot_builtin_stages_only() -> None:
-    """门禁 24 自校验: 仅允许 restart='no' 的 builtin_stages 一次性服务，禁止第 6 个常驻服务。"""
+def test_compose_topology_gate_allows_oneshot_plugin_base_and_forbids_builtin_stages() -> None:
+    """门禁 24 自校验: 仅允许 restart='no' 的 plugin_base，禁止 builtin_stages 或第 6 个常驻服务。"""
     import pytest
 
     valid = """\
@@ -1375,8 +1376,8 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-  builtin_stages:
-    image: pies-builtin-stages:1.2.0
+  plugin_base:
+    image: pies-plugin-base:latest
     command: ["python", "-c", "pass"]
     restart: "no"
   job_runner:
@@ -1386,7 +1387,9 @@ services:
       - ./data:/data
     restart: unless-stopped
   backend:
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     environment:
       IESPLAN_JOB_RUNNER_URL: http://job_runner:8090
       IESPLAN_STAGE_ROOT: /data/stages
@@ -1404,16 +1407,22 @@ services:
 """
     _assert_compose_topology(_parse_compose_services(valid))
 
-    persistent_builtin = valid.replace('restart: "no"', "restart: unless-stopped")
+    persistent_base = valid.replace('restart: "no"', "restart: unless-stopped")
     with pytest.raises(AssertionError):
-        _assert_compose_topology(_parse_compose_services(persistent_builtin))
+        _assert_compose_topology(_parse_compose_services(persistent_base))
 
-    sock_builtin = valid.replace(
+    with_builtin = valid.replace("plugin_base:", "builtin_stages:").replace(
+        "pies-plugin-base:latest", "pies-builtin-stages:1.2.0"
+    )
+    with pytest.raises(AssertionError):
+        _assert_compose_topology(_parse_compose_services(with_builtin))
+
+    sock_base = valid.replace(
         '    restart: "no"',
         '    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n    restart: "no"',
     )
     with pytest.raises(AssertionError):
-        _assert_compose_topology(_parse_compose_services(sock_builtin))
+        _assert_compose_topology(_parse_compose_services(sock_base))
 
 
 def test_sdk_zero_backend_dependencies() -> None:
@@ -1477,3 +1486,55 @@ def test_device_model_schema_identical_between_backend_and_sdk() -> None:
     assert backend_schema.read_bytes() == sdk_schema.read_bytes(), (
         "backend 与 sdk 的 device-model-1.0.0.schema.json 已发生漂移"
     )
+
+
+def test_builtin_stage_privileges_and_embedded_solver_retired() -> None:
+    """架构门禁 28 (1.3.0 Slice 2): 彻底退役内置阶段特权、内嵌 MILP/HiGHS 与根部 plugins/。"""
+    assert not (_BACKEND_DIR / "solver-executables").exists(), (
+        "backend/solver-executables 应已迁入 market/artifacts/ies/ies.solver.highs"
+    )
+    assert not (_PKG_ROOT / "finance" / "forward.py").exists(), (
+        "backend/iesplan/finance/forward.py 应已迁入 market/artifacts/ies/ies.evaluator.finance"
+    )
+    gen_files = sorted(
+        p.name for p in (_PKG_ROOT / "computation" / "generators").glob("*.py")
+    )
+    assert gen_files == ["__init__.py", "descriptor.py", "registry.py"], (
+        f"backend/iesplan/computation/generators 仅允许保留协议与注册表，发现残留: {gen_files}"
+    )
+
+    forbidden_imports = frozenset({"highspy", "pies_sdk", "pies_market"})
+    forbidden_tokens = (
+        "BuiltinStageCatalog",
+        "BUILTIN_GENERATOR_HIGHS_MILP_SPEC",
+        "BUILTIN_SOLVER_HIGHS_SPEC",
+        "BUILTIN_EVALUATOR_FINANCE_SPEC",
+        "BUILTIN_PREDICTOR_NAIVE_SPEC",
+        "pies-builtin-stages",
+    )
+    import_hits: list[tuple[str, int, str]] = []
+    token_hits: list[tuple[str, str]] = []
+    for py_file in sorted(_PKG_ROOT.rglob("*.py")):
+        rel = py_file.relative_to(_PKG_ROOT).as_posix()
+        text = py_file.read_text(encoding="utf-8")
+        for tok in forbidden_tokens:
+            if tok in text:
+                token_hits.append((rel, tok))
+        tree = ast.parse(text)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    if a.name.split(".")[0] in forbidden_imports:
+                        import_hits.append((rel, node.lineno, a.name))
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                if node.module.split(".")[0] in forbidden_imports:
+                    import_hits.append((rel, node.lineno, node.module))
+
+    assert not import_hits, f"backend/iesplan 禁止导入求解器/插件包: {import_hits}"
+    assert not token_hits, f"backend/iesplan 仍残留已退役内置特权引用: {token_hits}"
+
+    repo_root = _find_repo_root()
+    if repo_root is not None:
+        assert not (repo_root / "plugins").exists(), (
+            "仓库根目录 plugins/ 应已彻底删除，官方核心插件统一归口 market/artifacts/ies/"
+        )

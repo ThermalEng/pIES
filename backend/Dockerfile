@@ -1,33 +1,50 @@
-# pIES 后端镜像 (API + Worker 共用)
-FROM python:3.12-slim
+# pIES 后端镜像 (控制面 API + 调度器 + 离线官方基础套件)
+# 构建上下文为仓库根目录 (docker build -f backend/Dockerfile .)
+
+FROM python:3.12-slim AS official-suite-builder
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1
 
+WORKDIR /src
+RUN pip install --no-cache-dir "PyYAML>=6.0" "jsonschema>=4.0"
+COPY sdk ./sdk
+COPY market ./market
+RUN PYTHONPATH="/src/sdk:/src/market" \
+    python -m pies_market.official_suite \
+      --market-root /src/market \
+      --out-dir /app/official-suite
+
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    IESPLAN_OFFICIAL_SUITE_DIR=/app/official-suite
+
 WORKDIR /app
 
-# 系统依赖 (psycopg 二进制编译需要)
+# 系统依赖 (psycopg 二进制运行依赖)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq5 \
     && rm -rf /var/lib/apt/lists/*
 
 # Cache Python dependencies independently of application source changes.
 # Still install the real package wheel with bundled catalogs and schemas.
-COPY pyproject.toml LICENSE ./
+COPY backend/pyproject.toml backend/LICENSE ./
 RUN python -c "import tomllib; p=tomllib.load(open('pyproject.toml','rb')); open('/tmp/pies-deps.txt','w').write('\n'.join(p['project']['dependencies']+p['project']['optional-dependencies']['dev']))" \
     && pip install --upgrade pip \
     && pip install -r /tmp/pies-deps.txt
-COPY iesplan ./iesplan
+COPY backend/iesplan ./iesplan
 # 统一部署配置默认值（可被挂载文件通过 IESPLAN_DEPLOY_CONFIG_FILE 覆盖）
-COPY deploy ./deploy
+COPY backend/deploy ./deploy
 RUN pip install --no-deps .
 
-# 0.9-E: HiGHS 适配 executable 固定安装到绝对路径（shebang 指向镜像 python）
-COPY solver-executables/ies-highs-solver /usr/local/bin/ies-highs-solver
-RUN chmod 755 /usr/local/bin/ies-highs-solver
+# 离线官方基础套件包（冷启动首启由标准生态链路构建并断网自检）
+COPY --from=official-suite-builder /app/official-suite /app/official-suite
 
-COPY tests ./tests
+COPY backend/tests ./tests
 
 EXPOSE 8000
 

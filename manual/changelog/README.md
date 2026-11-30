@@ -17,6 +17,16 @@
 
 ## `1.2.0` — 2026-11-28 — 开放模型与算法插件生态（`E1–E5b`）与 `pIES Market`
 
+### 2026-11-30 — `1.3.0` 切片 2：四大核心计算插件迁入 Market 与内置特权彻底退役
+
+- **什么时候完成**：2026-11-30 完成 `1.3.0` 切片 2（四大核心计算插件迁入 `market/artifacts/ies/`、内置阶段特权与 `pies-builtin-stages` 镜像彻底退役、首次冷启动离线装配及单向 `pIES-Market` 导出），经 Docker 后端/市场/官方套件测试、真实 5 容器冷启动与 Chromium Playwright 端到端验收（产品版本暂保持 **`1.2.0`**，待 `1.3.0` 全部切片完成后统一升版）。
+- **更新了什么**：
+  - **四大核心插件迁入统一生态路径**：将 `ies.predictor.naive@1.0.0`、`ies.generator.highs_milp@1.0.0`（含 13 个 MILP 编译器模块）、`ies.solver.highs@1.7.2`（含 `ies_highs_solver.py`）与 `ies.evaluator.finance@1.0.0`（含独立前向财务评估器）完整迁入 `market/artifacts/ies/`；提炼仓内单一共享纯计算源码 `market/official_shared/ies_official_compute/`（零 `iesplan` 导入），由 `market/pies_market/official_suite.py` 在打包与自检时按 `official_inject.yaml` 确定性注入，并提供 `pies_market.export_official` 单向导出独立 `pIES-Market` 制品目录。
+  - **彻底退役内置特权与镜像**：删除根部 `plugins/`、`backend/solver-executables/`、`backend/iesplan/finance/forward.py` 及 `backend/iesplan/computation/generators/` 下 MILP 内嵌实现；移除 `pies-builtin-stages` 镜像/服务、`BuiltinStageCatalog`、`BUILTIN_*_SPEC`、静态默认阶段注册表、前后端 `source="builtin"` 分支与 `backend` 生产依赖中的 `highspy`；修复容器阶段调用 `ENTRYPOINT + CMD` 重复传参问题。
+  - **首次冷启动离线装配**：`backend/Dockerfile` 两阶段离线打包 `/app/official-suite/`，首次启动由 `bootstrap_official_suite` 经统一生态构建/断网自检通道自动安装并启用 4 个官方插件，通过 `app_settings["official_suite_initialized"]` 单次保护确保管理员停用/卸载后重启永不复活；新增 `backend/tests/test_architecture_gates.py` Gate 28 与 `market/tests/official_suite/` 独立套件测试（含 `1.1.5` 黄金基线回归）。
+- **解决了什么问题**：彻底消除官方插件与第三方插件的架构特权差异，使核心后端与所有具体求解/建模/财务算法完全解耦，官方与社区插件统一经 `pies-plugin-base`、`job_runner` 断网自检与生态表平权运行。
+- **版本进展到哪里**：`1.3.0` 切片 2 已交付，后续按 [Roadmap](roadmap.md) 继续推进设备模型全量平权迁入（切片 3）与开箱体验收口。
+
 ### 2026-11-30 — 工作台轻量项目克隆（`1.3.0` Slice 4a）
 
 - **什么时候完成**：2026-11-30 完成 `1.3.0` 切片 4a（工作台轻量项目克隆），经后端/前端 Docker 定向验证与 Playwright 真浏览器验收（产品版本保持 **`1.2.0`**，按切片逐步推进 `1.3.0`）。

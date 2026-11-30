@@ -29,6 +29,12 @@ from sqlalchemy import create_engine, select  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
+from stage_testkit import (  # noqa: E402
+    OFFICIAL_NAIVE_PREDICTOR as NAIVE_PREDICTOR,
+)
+from stage_testkit import (  # noqa: E402
+    OFFICIAL_NAIVE_PREDICTOR_REF as NAIVE_PREDICTOR_REF,
+)
 from test_tasks_api import (  # noqa: E402
     _CONFIG_BODY,
     _bind_and_freeze,
@@ -50,8 +56,6 @@ from iesplan.application.tasks.submissions import (  # noqa: E402
 )
 from iesplan.assembly.contracts import ValidatedAssemblyArtifact, ValidationReceipt  # noqa: E402
 from iesplan.computation import (  # noqa: E402
-    NAIVE_PREDICTOR,
-    NAIVE_PREDICTOR_REF,
     ComputationUnavailableError,
     PredictedTarget,
     PredictorDescriptor,
@@ -91,9 +95,15 @@ def _clean_state(engine: Engine) -> Iterator[None]:
 
 
 @pytest.fixture()
-def db(engine: Engine) -> Iterator[Session]:
+def db(engine: Engine, tmp_path: Path) -> Iterator[Session]:
+    from stage_testkit import seed_official_stage_plugins
+
+    from iesplan.config import settings  # noqa: E402
+
+    settings.data_dir = tmp_path
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with factory() as session:
+        seed_official_stage_plugins(session)
         yield session
 
 
@@ -220,7 +230,7 @@ class TestNaivePredictor:
             assert len(out.values) == 24
 
     def test_empty_history_rejected(self) -> None:
-        with pytest.raises(ValueError, match="无历史可携"):
+        with pytest.raises(ValueError, match="non-empty history|无历史可携"):
             NAIVE_PREDICTOR.predict(
                 device="d", interface="i", target_type="load",
                 history=(), history_object_id="obj-h", parameters={},
@@ -621,22 +631,27 @@ def _save_calc(client: TestClient, pid: int, user, body: dict) -> int:
 
 
 def _generator_registry():
-    from iesplan.computation.generators import HIGHS_MILP_PROVIDER, build_registry
+    from stage_testkit import OFFICIAL_HIGHS_MILP_PROVIDER
 
-    return build_registry((HIGHS_MILP_PROVIDER,))
+    from iesplan.computation.generators import build_registry
+
+    return build_registry((OFFICIAL_HIGHS_MILP_PROVIDER,))
 
 
 def _registry_kwargs() -> dict:
-    from iesplan.computation import build_evaluator_registry, build_solver_registry
-    from iesplan.computation.config import (
-        BUILTIN_EVALUATOR_FINANCE_SPEC,
-        BUILTIN_SOLVER_HIGHS_SPEC,
+    from stage_testkit import (
+        OFFICIAL_EVALUATOR_FINANCE_REF,
+        OFFICIAL_SOLVER_REF,
+        get_official_stage_specs,
     )
 
+    from iesplan.computation import build_evaluator_registry, build_solver_registry
+
+    specs = get_official_stage_specs()
     return {
         "generator_registry": _generator_registry(),
-        "solver_registry": build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
-        "evaluator_registry": build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC,)),
+        "solver_registry": build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
+        "evaluator_registry": build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
     }
 
 

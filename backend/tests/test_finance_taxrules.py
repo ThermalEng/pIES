@@ -485,7 +485,9 @@ def test_submission_gate_rejects_without_capabilities() -> None:
 
 def test_submission_gate_passes_with_highs_capabilities() -> None:
     """HiGHS 3.4.0 描述符能力 + 非空规则/池 → 放行（不同名猜测）。"""
-    from iesplan.computation.generators.highs_milp import DESCRIPTOR as HIGHS_DESCRIPTOR
+    from stage_testkit import get_official_generator_descriptor
+
+    HIGHS_DESCRIPTOR = get_official_generator_descriptor()
 
     profile = FinanceProfile.from_dict(_base_profile())
     effective = merge_effective(profile, None)

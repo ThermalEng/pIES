@@ -13,7 +13,9 @@ from iesplan.core.contracts import Constraint, PlanningConfig, PlanningConfigErr
 from iesplan.core.yamlmini import dump as yaml_dump, load as yaml_load
 from iesplan.application.tasks.submissions import _check_step_constraint_capability
 from iesplan.application.tasks.submissions import InvalidRequestError
-from iesplan.computation.generators.highs_milp import DESCRIPTOR
+from stage_testkit import get_official_generator_descriptor
+
+DESCRIPTOR = get_official_generator_descriptor()
 
 SAMPLES = Path(__file__).resolve().parents[1] / "iesplan" / "assembly" / "samples"
 VALID = SAMPLES / "valid" / "campus.assembly.yaml"

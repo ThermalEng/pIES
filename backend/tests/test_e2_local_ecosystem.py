@@ -29,6 +29,13 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
+from stage_testkit import (
+    OFFICIAL_EVALUATOR_FINANCE_REF,
+    OFFICIAL_HIGHS_MILP_PROVIDER,
+    OFFICIAL_NAIVE_PREDICTOR,
+    OFFICIAL_SOLVER_REF,
+    get_official_stage_specs,
+)
 
 import iesplan.audit.persistence  # noqa: F401
 import iesplan.configuration.persistence  # noqa: F401
@@ -49,17 +56,13 @@ from iesplan.application import ecosystem as ecosystem_app
 from iesplan.application import models as models_app
 from iesplan.application.worker import compute_cases
 from iesplan.computation.config import (
-    BUILTIN_EVALUATOR_FINANCE_SPEC,
-    BUILTIN_SOLVER_HIGHS_SPEC,
     build_algorithm_registry,
     build_evaluator_registry,
     build_solver_registry,
 )
-from iesplan.computation.generators import HIGHS_MILP_PROVIDER
 from iesplan.computation.generators import build_registry as build_generator_registry
-from iesplan.computation.predictors import NAIVE_PREDICTOR, build_predictor_registry
+from iesplan.computation.predictors import build_predictor_registry
 from iesplan.computation.runtime.job_runner_client import JobRunnerClient
-from iesplan.computation.runtime.stage_runner import build_builtin_stage_catalog
 from iesplan.config import settings as app_settings
 from iesplan.core.errors import AppError
 from iesplan.core.namespace import generate_namespace
@@ -772,32 +775,32 @@ def test_plugin_zip_security_scheduler_build_dual_selftest_and_calc_config(
         "seed": 42,
         "outputs": ["solution"],
     }
+    specs = get_official_stage_specs()
     saved = config_app.save_calculation_config_case(
         db,
         member,
         proj.id,
         calc_cfg,
-        predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
-        generator_registry=build_generator_registry((HIGHS_MILP_PROVIDER,)),
-        solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
-        evaluator_registry=build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC,)),
+        predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
+        generator_registry=build_generator_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
+        solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
+        evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
         algorithm_registry=build_algorithm_registry(()),
     )
     assert saved["revision"] == 1
 
     # 5. Worker resolve_stage_descriptor resolves local plugin container image
     plane = compute_cases.ComputeExecutionPlane(
-        generator_registry=build_generator_registry((HIGHS_MILP_PROVIDER,)),
-        predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
+        generator_registry=build_generator_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
+        predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
         stage_runner=None,
-        stage_catalog=build_builtin_stage_catalog("pies-builtin-stages:1.2.0"),
         session_factory=db_factory,
     )
     desc = compute_cases.resolve_stage_descriptor(
         plane, "acme.algorithm.custom_opt@1.0.0", kind_label="algorithm"
     )
     assert desc.image == "pies-plugin/acme.algorithm.custom_opt:1.0.0"
-    assert desc.command == ("python", "-m", "pies_sdk.runner", "--manifest", "/plugin/plugin.yaml")
+    assert desc.command == ("--manifest", "/plugin/plugin.yaml")
 
 
 def test_single_step_uninstall_disables_and_best_effort_deletes_image(
@@ -1256,16 +1259,17 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
         "seed": 42,
         "outputs": ["solution"],
     }
+    specs = get_official_stage_specs()
     with pytest.raises(AppError):
         config_app.save_calculation_config_case(
             db,
             member,
             proj.id,
             bad_cfg,
-            predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
-            generator_registry=build_generator_registry((HIGHS_MILP_PROVIDER,)),
-            solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
-            evaluator_registry=build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC,)),
+            predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
+            generator_registry=build_generator_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
+            solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
+            evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
             algorithm_registry=build_algorithm_registry(()),
         )
 
@@ -1275,10 +1279,10 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
         member,
         proj.id,
         ok_cfg,
-        predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
-        generator_registry=build_generator_registry((HIGHS_MILP_PROVIDER,)),
-        solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
-        evaluator_registry=build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC,)),
+        predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
+        generator_registry=build_generator_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
+        solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
+        evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
         algorithm_registry=build_algorithm_registry(()),
     )
     assert saved_gen_cfg["revision"] == 1

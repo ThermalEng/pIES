@@ -31,6 +31,7 @@ from pies_sdk import (
 
 from pies_market._common import MarketValidationError, load_strict_yaml
 from pies_market.device_validate import validate_device_model_file
+from pies_market.official_suite import assemble_official_plugin, has_official_inject
 
 META_SCHEMA = "ies.market-artifact-meta"
 META_VERSION = "1.0.0"
@@ -236,7 +237,12 @@ def _build_requirements_image(
             )
 
 
-def _run_docker_plugin_selftest(entry: MarketArtifactEntry, *, docker_image: str) -> int:
+def _run_docker_plugin_selftest(
+    entry: MarketArtifactEntry,
+    *,
+    docker_image: str,
+    market_root: Path,
+) -> int:
     container_shared = os.environ.get("PIES_TEST_CONTAINER_ROOT")
     host_shared = os.environ.get("PIES_TEST_HOST_ROOT")
     run_id = uuid.uuid4().hex[:8]
@@ -255,7 +261,10 @@ def _run_docker_plugin_selftest(entry: MarketArtifactEntry, *, docker_image: str
         plugin_dir = container_run_dir / "plugin"
         host_plugin_dir = host_run_dir / "plugin"
         if entry.source_path.is_dir():
-            shutil.copytree(entry.source_path, plugin_dir)
+            if has_official_inject(entry.artifact_dir):
+                assemble_official_plugin(entry.artifact_dir, plugin_dir, market_root=market_root)
+            else:
+                shutil.copytree(entry.source_path, plugin_dir)
         else:
             plugin_dir.mkdir(parents=True, exist_ok=True)
             with zipfile.ZipFile(entry.source_path, "r") as zf:
@@ -524,12 +533,29 @@ def scan_and_validate_artifacts(
                     )
                 else:
                     assert version is not None
-                    source_path = _resolve_plugin_source(ver_dir, art_id, version)
-                    pkg_info = validate_plugin_package(
-                        source_path,
-                        run_tests=False,
-                        require_market_fields=True,
-                    )
+                    if has_official_inject(ver_dir):
+                        if parsed.scope != "official":
+                            raise MarketValidationError(
+                                "official_inject.yaml is only permitted for official ies.* "
+                                f"artifacts: {ver_dir}"
+                            )
+                        source_path = _resolve_plugin_source(ver_dir, art_id, version)
+                        with tempfile.TemporaryDirectory(prefix="pies-mkt-val-") as tmp_val:
+                            assembled = assemble_official_plugin(
+                                ver_dir, Path(tmp_val) / "plugin", market_root=market_root
+                            )
+                            pkg_info = validate_plugin_package(
+                                assembled,
+                                run_tests=False,
+                                require_market_fields=True,
+                            )
+                    else:
+                        source_path = _resolve_plugin_source(ver_dir, art_id, version)
+                        pkg_info = validate_plugin_package(
+                            source_path,
+                            run_tests=False,
+                            require_market_fields=True,
+                        )
                     if source_path.is_dir():
                         readme_candidate = (
                             ver_dir / "README.md"
@@ -597,7 +623,9 @@ def check_market_pr(
     if docker_selftest:
         for entry in entries:
             if entry.kind != "device_model" and not entry.delisted:
-                docker_tests_run += _run_docker_plugin_selftest(entry, docker_image=resolved_image)
+                docker_tests_run += _run_docker_plugin_selftest(
+                    entry, docker_image=resolved_image, market_root=root
+                )
 
     return {
         "ok": True,

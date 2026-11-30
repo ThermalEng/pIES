@@ -20,7 +20,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
@@ -61,7 +61,6 @@ class _CalculationDeployConfig(BaseModel):
 
 class _StageDeployConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    builtin_image: str = Field(min_length=1)
     stop_grace_seconds: int = Field(ge=0, le=300)
 
 
@@ -123,6 +122,15 @@ class Settings(BaseSettings):
     job_runner_url: str = ""
     #: 临时计算容器共享 stage 工作根目录(与 job_runner PIES_JOB_RUNNER_STAGE_ROOT 对齐)
     stage_root: Path = Path("/data/stages")
+    #: 离线官方基础套件目录(冷启动首启导入并安装官方插件, 未设置或不存在时跳过)
+    official_suite_dir: Path | None = None
+
+    @field_validator("official_suite_dir", mode="before")
+    @classmethod
+    def _empty_official_suite_dir_is_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
     #: 是否在 backend lifespan 中启停嵌入式后台任务调度器
     embedded_scheduler: bool = False
 
@@ -146,8 +154,6 @@ class Settings(BaseSettings):
     solver_allowed_environment_vars: tuple[str, ...] = Field(exclude=True)
     #: 新建计算配置表单 time_limit_seconds 初值(秒)；保存后属项目 revision
     calc_time_limit_seconds: int = Field(exclude=True, gt=0)
-    #: 内置计算阶段容器镜像精确引用
-    stage_builtin_image: str = Field(exclude=True, min_length=1)
     #: 停止/取消临时容器宽限(秒)
     stage_stop_grace_seconds: int = Field(exclude=True, ge=0, le=300)
 
@@ -171,7 +177,6 @@ class Settings(BaseSettings):
             "solver_allowed_environment_vars", deploy.solver.allowed_environment_vars
         )
         values.setdefault("calc_time_limit_seconds", deploy.calculation.time_limit_seconds)
-        values.setdefault("stage_builtin_image", deploy.stage.builtin_image)
         values.setdefault("stage_stop_grace_seconds", deploy.stage.stop_grace_seconds)
         try:
             super().__init__(**values)

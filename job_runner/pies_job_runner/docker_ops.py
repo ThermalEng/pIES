@@ -520,7 +520,7 @@ class DockerJobRunnerService:
     def delete_plugin_image(self, request: DeletePluginImageRequest) -> DeletePluginImageResponse:
         """Delete a managed plugin image strictly matching prefix and managed labels."""
         prefix = self.settings.plugin_image_prefix.strip("/")
-        if not prefix or prefix.startswith(("pies-builtin-stages", "pies-plugin-base")):
+        if not prefix or prefix.startswith("pies-plugin-base"):
             raise BadRequestError(f"invalid plugin image prefix: {self.settings.plugin_image_prefix!r}")
         image_tag = f"{prefix}/{request.plugin_id}:{request.version}"
 

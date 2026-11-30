@@ -499,7 +499,7 @@ def test_template_prediction_created_then_confirmed_and_submitted(client, db_ses
 
     from iesplan import dataset as dataset_domain
     from iesplan import tasks as tasks_domain
-    from iesplan.computation import NAIVE_PREDICTOR_REF
+    from stage_testkit import OFFICIAL_NAIVE_PREDICTOR_REF as NAIVE_PREDICTOR_REF
     from iesplan.identity.persistence import User
     from iesplan.storage import get_object
 

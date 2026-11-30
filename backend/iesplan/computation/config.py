@@ -259,127 +259,6 @@ def build_evaluator_registry(candidates: Iterable[StagePluginSpec]) -> Evaluator
     return _build_stage_registry(candidates, registry_cls=EvaluatorRegistry)
 
 
-BUILTIN_PREDICTOR_NAIVE_SPEC = StagePluginSpec(
-    plugin_id="ies.predictor.naive",
-    version="1.0.0",
-    kind="predictor",
-    consumes=("ies.stage-input@1.0.0",),
-    produces=("ies.prediction-output@1.0.0",),
-    capabilities=(
-        "prediction.independent",
-        "prediction.any_target_type",
-        "prediction.requires_history",
-    ),
-    parameters_schema={"type": "object", "additionalProperties": False, "properties": {}},
-)
-
-BUILTIN_GENERATOR_HIGHS_MILP_SPEC = StagePluginSpec(
-    plugin_id="ies.generator.highs_milp",
-    version="1.0.0",
-    kind="generator",
-    consumes=("ies.stage-input@1.0.0",),
-    produces=("ies.solver-bundle.mps@1.0.0",),
-    capabilities=(
-        "affine",
-        "mutex_bigm",
-        "finance.vat",
-        "finance.construction_input_vat",
-        "finance.income_tax",
-        "finance.credit_pools",
-        "finance.financial_facts",
-        "finance.frozen_baseline",
-        "finance.cashflow_difference",
-        "finance.cash_movements",
-        "finance.assets",
-        "finance.derived_tax",
-        "finance.monthly_demand",
-        "finance.affine_maintenance",
-        "finance.monthly_daily_prices",
-        "finance.affine_annual_om",
-        "finance.subcomponent_vat",
-        "finance.maintenance_depreciation",
-        "finance.ratio_residual",
-        "finance.net_cashflows",
-        "technical.step_constraints",
-        "network.closed_ports",
-        "modeling.system_equations",
-        "outputs.system_series",
-        "planning.construction_activation",
-        "finance.cost_occurrence",
-        "finance.scoped_amount_sources",
-        "finance.named_items",
-        "finance.amount_references",
-        "finance.amount_constraints",
-    ),
-    modes=("planning",),
-    precisions=("medium",),
-    outputs=("solution", "metrics"),
-    parameters_schema={
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "additionalProperties": False,
-        "properties": {
-            "acceleration": {
-                "type": "object",
-                "additionalProperties": False,
-                "properties": {
-                    "mode": {
-                        "type": "string",
-                        "enum": ["off", "on_demand_mutex"],
-                        "default": "on_demand_mutex",
-                    }
-                },
-            }
-        },
-    },
-)
-
-BUILTIN_SOLVER_HIGHS_SPEC = StagePluginSpec(
-    plugin_id="ies.solver.highs",
-    version="1.7.2",
-    kind="solver",
-    consumes=("ies.solver-bundle.mps@1.0.0",),
-    produces=("ies.primal-solution@1.0.0",),
-    capabilities=(
-        "solver.milp",
-        "solver.lp",
-        "solver.primal_solution",
-        "solver.on_demand_mutex",
-    ),
-    parameters_schema={
-        "type": "object",
-        "additionalProperties": False,
-        "properties": {"threads": {"type": "integer", "minimum": 1}},
-    },
-)
-
-BUILTIN_EVALUATOR_FINANCE_SPEC = StagePluginSpec(
-    plugin_id="ies.evaluator.finance",
-    version="1.0.0",
-    kind="evaluator",
-    consumes=("ies.engineering-solution@1.0.0",),
-    produces=("ies.financial-evaluation@1.0.0",),
-    capabilities=(
-        "evaluator.engineering_solution",
-        "evaluator.financial_evaluation",
-        "evaluator.project_investment",
-    ),
-    outputs=("solution", "metrics"),
-    parameters_schema={"type": "object", "additionalProperties": False, "properties": {}},
-)
-
-
-def builtin_stage_plugin_specs() -> dict[str, StagePluginSpec]:
-    """返回内置四阶段标准契约描述符字典。"""
-    specs = (
-        BUILTIN_PREDICTOR_NAIVE_SPEC,
-        BUILTIN_GENERATOR_HIGHS_MILP_SPEC,
-        BUILTIN_SOLVER_HIGHS_SPEC,
-        BUILTIN_EVALUATOR_FINANCE_SPEC,
-    )
-    return {spec.ref: spec for spec in specs}
-
-
 def build_stage_plugin_map(
     *,
     predictor_registry: Any | None = None,
@@ -396,8 +275,6 @@ def build_stage_plugin_map(
             custom_spec = getattr(provider, "stage_spec", None)
             if isinstance(custom_spec, StagePluginSpec):
                 specs[desc.ref] = custom_spec
-            elif desc.ref == BUILTIN_PREDICTOR_NAIVE_SPEC.ref:
-                specs[desc.ref] = BUILTIN_PREDICTOR_NAIVE_SPEC
             else:
                 pid, ver = desc.ref.split("@", 1)
                 specs[desc.ref] = StagePluginSpec(
@@ -619,10 +496,6 @@ def build_algorithm_registry(
 
 
 __all__ = [
-    "BUILTIN_EVALUATOR_FINANCE_SPEC",
-    "BUILTIN_GENERATOR_HIGHS_MILP_SPEC",
-    "BUILTIN_PREDICTOR_NAIVE_SPEC",
-    "BUILTIN_SOLVER_HIGHS_SPEC",
     "AlgorithmDescriptor",
     "AlgorithmProvider",
     "AlgorithmRegistry",
@@ -633,7 +506,6 @@ __all__ = [
     "build_evaluator_registry",
     "build_solver_registry",
     "build_stage_plugin_map",
-    "builtin_stage_plugin_specs",
     "check_descriptor_options",
     "load_calculation_config_schema",
     "parse_calculation_config_json",

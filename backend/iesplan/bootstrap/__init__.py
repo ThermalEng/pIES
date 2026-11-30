@@ -56,11 +56,9 @@ class ApplicationContext:
     storage: Any | None = None
     #: devices 2.0 注册状态对象(未装配该能力时为 None)
     device_registry: Any | None = None
-    #: 已发布的生成器目录(未装配该能力时为 None; 内置真实 provider
-    #: 由组合根显式注册，未知引用选择时即明确不可用)
+    #: 已发布的生成器目录(未装配该能力时为 None; 插件通过生态目录按成员动态聚合)
     generator_registry: Any | None = None
-    #: 已发布的预测算法目录(未装配该能力时为 None; 内置朴素 predictor
-    #: 由组合根显式注册，未知引用选择时即明确不可用)
+    #: 已发布的预测算法目录(未装配该能力时为 None; 插件通过生态目录按成员动态聚合)
     predictor_registry: Any | None = None
     #: 已发布的求解器目录(未装配该能力时为 None)
     solver_registry: Any | None = None
@@ -68,8 +66,6 @@ class ApplicationContext:
     evaluator_registry: Any | None = None
     #: 已发布的一体化算法目录(未装配该能力时为 None)
     algorithm_registry: Any | None = None
-    #: 内置计算阶段容器描述符目录
-    builtin_stage_catalog: Any | None = None
     #: 临时计算容器执行策略(来自 pies.toml)
     container_stage_policy: Any | None = None
     #: job_runner 代理客户端(仅配置 IESPLAN_JOB_RUNNER_URL 时装配)
@@ -78,11 +74,10 @@ class ApplicationContext:
     stage_runner: Any | None = None
 
     def compute_execution_plane(self) -> Any | None:
-        """容器计算执行面句柄：生成器/预测目录与容器阶段目录/执行器齐备才装配。"""
+        """容器计算执行面句柄：生成器/预测目录与容器阶段执行器齐备才装配。"""
         if (
             self.generator_registry is None
             or self.predictor_registry is None
-            or self.builtin_stage_catalog is None
             or self.stage_runner is None
         ):
             return None
@@ -92,7 +87,6 @@ class ApplicationContext:
             generator_registry=self.generator_registry,
             predictor_registry=self.predictor_registry,
             stage_runner=self.stage_runner,
-            stage_catalog=self.builtin_stage_catalog,
             solver_registry=self.solver_registry,
             evaluator_registry=self.evaluator_registry,
             algorithm_registry=self.algorithm_registry,
@@ -110,10 +104,6 @@ class ApplicationContext:
         if self.generator_registry is not None:
             result["generators"] = (
                 "ok" if _check_generator_registry(self.generator_registry) else "unavailable"
-            )
-        if self.builtin_stage_catalog is not None:
-            result["stages"] = (
-                "ok" if _check_stage_catalog(self.builtin_stage_catalog) else "unavailable"
             )
         if self.job_runner_client is not None:
             result["job_runner"] = (
@@ -186,15 +176,6 @@ def _check_generator_registry(registry: Any) -> bool:
         return False
 
 
-def _check_stage_catalog(catalog: Any) -> bool:
-    """内置容器阶段目录检查: 至少包含四个内置阶段描述符。"""
-    try:
-        return len(catalog.snapshot()) >= 4
-    except Exception:
-        logger.exception("组合根内置阶段目录探活失败")
-        return False
-
-
 def _check_job_runner(client: Any) -> bool:
     """job_runner 代理可达性检查: 失败如实返回 False, 绝不伪造 ok。"""
     try:
@@ -211,7 +192,6 @@ def _container_stage_policy_from_settings() -> Any:
     from iesplan.config import settings
 
     return ContainerStagePolicy(
-        builtin_image=settings.stage_builtin_image,
         cpu_cores=float(settings.solver_max_cpu_cores),
         memory_mb=int(settings.solver_max_memory_mib),
         stop_grace_seconds=int(settings.stage_stop_grace_seconds),
@@ -271,8 +251,7 @@ def _assemble(
         from iesplan.devices import init_registry
 
         device_registry = init_registry()
-    # 3. 生成器目录(原子发布; 显式注册内置真实 provider, 不做任何
-    #    动态发现或扫描; 任一候选不符即整体失败, 不发布半表)
+    # 3. 阶段插件基线空目录(全部计算插件——含官方基础套件——统一经本地生态表按成员动态聚合)
     generator_registry: Any | None = None
     predictor_registry: Any | None = None
     solver_registry: Any | None = None
@@ -280,41 +259,28 @@ def _assemble(
     algorithm_registry: Any | None = None
     if with_generators:
         from iesplan.computation.config import (
-            BUILTIN_EVALUATOR_FINANCE_SPEC,
-            BUILTIN_SOLVER_HIGHS_SPEC,
             build_algorithm_registry,
             build_evaluator_registry,
             build_solver_registry,
         )
-        from iesplan.computation.generators import (
-            HIGHS_MILP_PROVIDER,
-            build_registry,
-        )
-        from iesplan.computation.predictors import (
-            NAIVE_PREDICTOR,
-            build_predictor_registry,
-        )
+        from iesplan.computation.generators import build_registry
+        from iesplan.computation.predictors import build_predictor_registry
 
-        generator_registry = build_registry((HIGHS_MILP_PROVIDER,))
-        predictor_registry = build_predictor_registry((NAIVE_PREDICTOR,))
-        solver_registry = build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,))
-        evaluator_registry = build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC,))
+        generator_registry = build_registry(())
+        predictor_registry = build_predictor_registry(())
+        solver_registry = build_solver_registry(())
+        evaluator_registry = build_evaluator_registry(())
         algorithm_registry = build_algorithm_registry(())
-    # 4. 容器化阶段目录与 job_runner 客户端(所有计算通过 job_runner 临时容器执行)
-    builtin_stage_catalog: Any | None = None
+    # 4. 容器阶段执行策略与 job_runner 客户端(所有计算通过 job_runner 临时容器执行)
     container_stage_policy: Any | None = None
     job_runner_client: Any | None = None
     stage_runner: Any | None = None
     if with_generators or with_execution_plane:
         from iesplan.computation.runtime.job_runner_client import JobRunnerClient
-        from iesplan.computation.runtime.stage_runner import (
-            ContainerStageRunner,
-            build_builtin_stage_catalog,
-        )
+        from iesplan.computation.runtime.stage_runner import ContainerStageRunner
         from iesplan.config import settings
 
         container_stage_policy = _container_stage_policy_from_settings()
-        builtin_stage_catalog = build_builtin_stage_catalog(settings.stage_builtin_image)
         if settings.job_runner_url.strip():
             job_runner_client = JobRunnerClient(settings.job_runner_url.strip())
             stage_runner = ContainerStageRunner(
@@ -331,7 +297,6 @@ def _assemble(
         solver_registry=solver_registry,
         evaluator_registry=evaluator_registry,
         algorithm_registry=algorithm_registry,
-        builtin_stage_catalog=builtin_stage_catalog,
         container_stage_policy=container_stage_policy,
         job_runner_client=job_runner_client,
         stage_runner=stage_runner,

@@ -1,0 +1,19 @@
+schema: ies.official-inject
+schema_version: "1.0.0"
+target_package: _ies_shared
+source_root: official_shared/ies_official_compute
+modules:
+  - __init__.py
+  - errors.py
+  - unitparse.py
+  - units.py
+  - timeaxis.py
+  - expression.py
+  - equation_grammar.py
+  - planning_expression.py
+  - modeling_ast.py
+  - finance_types.py
+  - metrics.py
+  - finance_rules.py
+  - assembly_graph.py
+  - stage_io.py

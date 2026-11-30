@@ -1,7 +1,7 @@
 """本地生态模型与插件集成辅助：选择器、配置校验、提交锁互斥及容器阶段解析。
 
 backend 进程永不 import 用户 Python 源码；仅解析冻结或已批准的元数据，
-通过统一契约（DeviceModelDocument / StagePluginSpec / BuiltinStageDescriptor）参与校验与容器执行。
+通过统一契约（DeviceModelDocument / StagePluginSpec / StageContainerDescriptor）参与校验与容器执行。
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from iesplan.computation.predictors import (
     PredictorRegistry,
     build_predictor_registry,
 )
-from iesplan.computation.runtime.stage_runner import BuiltinStageDescriptor
+from iesplan.computation.runtime.stage_runner import StageContainerDescriptor
 from iesplan.devices import DeviceModelDocument, from_dict
 from iesplan.ecosystem import PLUGIN_KINDS, LocalArtifactRecord
 from iesplan.storage import get_object
@@ -165,8 +165,6 @@ def _generator_descriptor_from_artifact(record: LocalArtifactRecord) -> Generato
         or meta.get("solvers")
         or ()
     )
-    if "solver" in companions and companions["solver"] not in solvers:
-        solvers.append(companions["solver"])
     evaluators = list(
         composition.get("evaluators")
         or extensions.get("evaluators")
@@ -174,8 +172,6 @@ def _generator_descriptor_from_artifact(record: LocalArtifactRecord) -> Generato
         or meta.get("evaluators")
         or ()
     )
-    if "evaluator" in companions and companions["evaluator"] not in evaluators:
-        evaluators.append(companions["evaluator"])
 
     return GeneratorDescriptor(
         generator_id=record.stable_id,
@@ -187,7 +183,7 @@ def _generator_descriptor_from_artifact(record: LocalArtifactRecord) -> Generato
         precisions=spec.precisions,
         capabilities=spec.capabilities,
         solvers=tuple(solvers),
-        executors=tuple(extensions.get("executors") or (record.ref,)),
+        executors=tuple(extensions.get("executors") or ("ies.executor.container@1.0.0",)),
         equation_contracts=tuple(extensions.get("equation_contracts") or ()),
         evaluators=tuple(evaluators),
         deterministic=bool(extensions.get("deterministic", True)),
@@ -221,8 +217,6 @@ def _algorithm_descriptor_from_artifact(record: LocalArtifactRecord) -> Algorith
         or meta.get("evaluators")
         or ()
     )
-    if "evaluator" in companions and companions["evaluator"] not in evaluators:
-        evaluators.append(companions["evaluator"])
 
     return AlgorithmDescriptor(
         algorithm_id=record.stable_id,
@@ -365,7 +359,7 @@ def augment_stage_registries_for_user(
         existing_gens = [
             generator_registry.get(desc.ref) for desc in generator_registry.snapshot()
         ]
-        existing_refs = {g.ref for g in existing_gens}
+        existing_refs = {getattr(g, "ref", g.descriptor.ref) for g in existing_gens}
         for rec in by_kind["generator"]:
             if rec.ref not in existing_refs:
                 existing_gens.append(
@@ -451,18 +445,20 @@ def verify_submission_ecosystem_artifacts(
 
     for kind, stable_id, version in plugin_identities:
         rec = ecosystem_domain.get_artifact_by_stable_id(db, kind, stable_id)
-        if rec is None:
-            continue  # 内置插件不在 local_artifacts
         if (
-            rec.version != version
+            rec is None
+            or rec.version != version
             or rec.approval_status != "approved"
             or rec.install_status != "ready"
             or rec.id not in user_installs
         ):
             raise InvalidRequestError(
-                f"引用的生态插件 {stable_id}@{version} 已下架、版本已变更或未启用，无法提交计算任务",
+                f"引用的生态插件 {stable_id}@{version} 未安装、已下架、版本已变更或未启用，无法提交计算任务",
                 code="TASK-REQ-007",
-                params={"ref": f"{stable_id}@{version}", "install_status": rec.install_status},
+                params={
+                    "ref": f"{stable_id}@{version}",
+                    "install_status": rec.install_status if rec is not None else "not_installed",
+                },
             )
 
     frozen_dev_versions: dict[str, str] = {}
@@ -491,7 +487,7 @@ def resolve_local_stage_descriptor(
     ref: str,
     *,
     kind_label: str | None = None,
-) -> BuiltinStageDescriptor | None:
+) -> StageContainerDescriptor | None:
     """Worker 解析已审批本地插件容器描述符（不限当前 install_status，保障在途快照不被打断）。"""
     parts = _split_ref(ref)
     if parts is None:
@@ -502,7 +498,7 @@ def resolve_local_stage_descriptor(
         rec = ecosystem_domain.get_artifact_by_identity(db, kind, stable_id, version)
         if rec is not None and rec.approval_status == "approved" and rec.image_ref:
             entrypoint = str(rec.metadata_json.get("entrypoint") or "")
-            return BuiltinStageDescriptor(
+            return StageContainerDescriptor(
                 plugin_id=rec.stable_id,
                 version=rec.version,
                 kind=rec.kind,

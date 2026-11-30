@@ -299,31 +299,31 @@ def test_healthz_and_readyz(tmp_path: Path, monkeypatch: Any) -> None:
     # Required images present -> 200 with required_images status
     client_img_ok, fake_ok, _ = _make_client(
         tmp_path,
-        required_images="pies-builtin-stages:1.1.5, pies-plugin-base:latest, pies-builtin-stages:1.1.5",
-        present_images={"pies-builtin-stages:1.1.5", "pies-plugin-base:latest"},
+        required_images="pies-plugin-base:latest, custom-stage:1.0.0, pies-plugin-base:latest",
+        present_images={"pies-plugin-base:latest", "custom-stage:1.0.0"},
     )
     ready_img_ok = client_img_ok.get("/readyz")
     assert ready_img_ok.status_code == 200
     assert ready_img_ok.json()["required_images"] == {
-        "pies-builtin-stages:1.1.5": "ok",
         "pies-plugin-base:latest": "ok",
+        "custom-stage:1.0.0": "ok",
     }
-    assert fake_ok.images.get_calls == ["pies-builtin-stages:1.1.5", "pies-plugin-base:latest"]
+    assert fake_ok.images.get_calls == ["pies-plugin-base:latest", "custom-stage:1.0.0"]
 
     # Missing required image -> 503
     client_img_missing, _, _ = _make_client(
         tmp_path,
-        required_images="pies-builtin-stages:1.1.5, missing-stage:1.0.0",
-        present_images={"pies-builtin-stages:1.1.5"},
+        required_images="pies-plugin-base:latest, missing-stage:1.0.0",
+        present_images={"pies-plugin-base:latest"},
     )
     ready_img_missing = client_img_missing.get("/readyz")
     assert ready_img_missing.status_code == 503
     assert "missing-stage:1.0.0" in ready_img_missing.json()["detail"]
 
     # Env var PIES_JOB_RUNNER_REQUIRED_IMAGES is parsed as comma-separated list
-    monkeypatch.setenv("PIES_JOB_RUNNER_REQUIRED_IMAGES", " pies-builtin-stages:1.1.5 , , extra:2 ")
+    monkeypatch.setenv("PIES_JOB_RUNNER_REQUIRED_IMAGES", " pies-plugin-base:latest , , extra:2 ")
     env_settings = JobRunnerSettings()
-    assert env_settings.parsed_required_images() == ("pies-builtin-stages:1.1.5", "extra:2")
+    assert env_settings.parsed_required_images() == ("pies-plugin-base:latest", "extra:2")
 
 
 def test_build_plugin_uses_controlled_template_and_declared_requirements(tmp_path: Path) -> None:
@@ -582,7 +582,7 @@ def test_start_stage_passes_cpu_cores_without_clamping_and_logs_errors(tmp_path:
             "attempt_id": "att-noclamp-1",
             "stage_id": "solver",
             "stage_execution_id": "exec-noclamp-1",
-            "image": "pies-builtin-stages:1.1.5",
+            "image": "pies-plugin/ies.solver.highs:1.7.2",
             "cpu_cores": 8.0,
             "memory_mb": 256,
         },
@@ -839,8 +839,8 @@ def test_delete_plugin_image_whitelist_labels_and_conflicts(tmp_path: Path) -> N
     assert r_force.status_code == 200
     assert r_force.json()["deleted"] is True
 
-    # Prefix tampering toward builtin/base images is blocked.
-    bad_settings = settings.model_copy(update={"plugin_image_prefix": "pies-builtin-stages"})
+    # Prefix tampering toward base images is blocked.
+    bad_settings = settings.model_copy(update={"plugin_image_prefix": "pies-plugin-base"})
     bad_client = TestClient(
         create_app(
             settings=bad_settings,
@@ -871,7 +871,7 @@ def test_inspect_stage_and_iterations_ignore_escaping_symlinks(tmp_path: Path) -
             "attempt_id": "att-sym",
             "stage_id": "eval",
             "stage_execution_id": "exec-sym",
-            "image": "pies-builtin-stages:1.2.0",
+            "image": "pies-plugin/ies.evaluator.finance:1.0.0",
             "cpu_cores": 1.0,
             "memory_mb": 256,
         },

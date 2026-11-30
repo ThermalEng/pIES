@@ -1,0 +1,402 @@
+"""1.3.0 Slice 2 tests: offline official suite cold-start bootstrap & default member enablement."""
+
+from __future__ import annotations
+
+import json
+import zipfile
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+import iesplan.audit.persistence  # noqa: F401
+import iesplan.configuration.persistence  # noqa: F401
+import iesplan.dataset.persistence  # noqa: F401
+import iesplan.ecosystem.persistence  # noqa: F401
+import iesplan.identity.persistence  # noqa: F401
+import iesplan.model.persistence  # noqa: F401
+import iesplan.package.persistence  # noqa: F401
+import iesplan.project.persistence  # noqa: F401
+import iesplan.results.persistence  # noqa: F401
+import iesplan.storage.persistence  # noqa: F401
+import iesplan.tasks.persistence  # noqa: F401
+from iesplan import ecosystem as ecosystem_domain
+from iesplan.application import ecosystem as ecosystem_app
+from iesplan.application import identity as identity_app
+from iesplan.application.ecosystem.bootstrap_suite import (
+    KEY_OFFICIAL_SUITE_INITIALIZED,
+    OFFICIAL_STAGE_PLUGIN_IDS,
+    bootstrap_official_suite,
+)
+from iesplan.computation.runtime.job_runner_client import JobRunnerClient
+from iesplan.config import settings as app_settings
+from iesplan.db import Base
+from iesplan.storage import service as storage_service
+from iesplan.storage.adapters.filesystem import FileSystemBlobStore
+
+
+@pytest.fixture(scope="module")
+def engine() -> Iterator[Engine]:
+    eng = create_engine(
+        "sqlite+pysqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(eng)
+    yield eng
+    eng.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _clean_state(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    monkeypatch.setattr(app_settings, "data_dir", tmp_path / "data")
+    monkeypatch.setattr(app_settings, "stage_root", tmp_path / "stages")
+    storage_service._blob_store = FileSystemBlobStore()
+    yield
+    with engine.begin() as conn:
+        for table in reversed(Base.metadata.sorted_tables):
+            conn.execute(table.delete())
+
+
+def _make_minimal_plugin_zip(
+    plugin_id: str,
+    version: str,
+    kind: str,
+    *,
+    consumes: list[str],
+    produces: list[str],
+    expected_filename: str,
+    expected_payload: dict[str, Any],
+) -> bytes:
+    import io
+
+    buf = io.BytesIO()
+    yaml_text = "\n".join(
+        [
+            "schema: ies.algorithm-plugin",
+            'schema_version: "1.0.0"',
+            f"plugin_id: {plugin_id}",
+            f'version: "{version}"',
+            f"kind: {kind}",
+            "name:",
+            f'  en_us: "{plugin_id}"',
+            f'  zh_cn: "{plugin_id}"',
+            f'description: "Official test plugin {plugin_id}"',
+            'license: "MPL-2.0"',
+            "entrypoint: stage:run",
+            "runtime:",
+            "  language: python",
+            '  python: "3.12"',
+            "compatibility:",
+            '  sdk: ">=1.2.0,<2.0.0"',
+            '  pies: ">=1.2.0,<2.0.0"',
+            "consumes:",
+            *[f"  - {c}" for c in consumes],
+            "produces:",
+            *[f"  - {p}" for p in produces],
+            "parameters_schema:",
+            "  type: object",
+            "  additionalProperties: false",
+            "  properties: {}",
+            "resources:",
+            "  default:",
+            "    cpu: 1",
+            "    memory_mb: 256",
+            "    timeout_seconds: 30",
+            "    process_limit: 16",
+            "  maximum:",
+            "    cpu: 2",
+            "    memory_mb: 512",
+            "    timeout_seconds: 60",
+            "    process_limit: 32",
+            "tests:",
+            "  - id: minimal",
+            "    in: tests/minimal/in",
+            "    expected: tests/minimal/expected",
+            "",
+        ]
+    )
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("plugin.yaml", yaml_text)
+        zf.writestr("README.md", f"# {plugin_id}\n")
+        zf.writestr("LICENSE", "MPL-2.0\n")
+        zf.writestr("stage.py", "def run(ctx):\n    pass\n")
+        zf.writestr("tests/minimal/in/request.json", json.dumps({"ok": True}))
+        zf.writestr(
+            f"tests/minimal/expected/{expected_filename}",
+            json.dumps(expected_payload, sort_keys=True),
+        )
+    return buf.getvalue()
+
+
+def _create_fake_suite_dir(suite_dir: Path) -> tuple[Path, dict[str, tuple[str, dict[str, Any]]]]:
+    suite_dir.mkdir(parents=True, exist_ok=True)
+    specs = [
+        (
+            "predictor",
+            "ies.predictor.naive",
+            "1.0.0",
+            ["ies.stage-input@1.0.0"],
+            ["ies.prediction-output@1.0.0"],
+            "prediction.json",
+            {
+                "schema": "ies.prediction-output",
+                "schema_version": "1.0.0",
+                "predictions": [],
+                "artifacts": [],
+            },
+        ),
+        (
+            "generator",
+            "ies.generator.highs_milp",
+            "1.0.0",
+            ["ies.stage-input@1.0.0"],
+            ["ies.solver-bundle.mps@1.0.0"],
+            "bundle/bundle.yaml",
+            {"schema": "ies.solver-bundle"},
+        ),
+        (
+            "solver",
+            "ies.solver.highs",
+            "1.7.2",
+            ["ies.solver-bundle.mps@1.0.0"],
+            ["ies.primal-solution@1.0.0"],
+            "primal_solution.json",
+            {"schema": "ies.primal-solution", "schema_version": "1.0.0", "math_status": "solved"},
+        ),
+        (
+            "evaluator",
+            "ies.evaluator.finance",
+            "1.0.0",
+            ["ies.engineering-solution@1.0.0"],
+            ["ies.financial-evaluation@1.0.0"],
+            "financial_evaluation.json",
+            {"schema": "ies.financial-evaluation", "schema_version": "1.0.0", "perspective": "project"},
+        ),
+    ]
+    manifest_entries = []
+    expected_by_image: dict[str, tuple[str, dict[str, Any]]] = {}
+    for kind, pid, ver, consumes, produces, exp_rel, exp_body in specs:
+        filename = f"{pid}-{ver}.algorithm.zip"
+        zbytes = _make_minimal_plugin_zip(
+            pid,
+            ver,
+            kind,
+            consumes=consumes,
+            produces=produces,
+            expected_filename=exp_rel,
+            expected_payload=exp_body,
+        )
+        (suite_dir / filename).write_bytes(zbytes)
+        manifest_entries.append({"kind": kind, "id": pid, "version": ver, "file": filename})
+        expected_by_image[f"pies-plugin/{pid}:{ver}"] = (exp_rel, exp_body)
+
+    (suite_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "schema": "ies.official-suite",
+                "schema_version": "1.0.0",
+                "artifacts": manifest_entries,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return suite_dir, expected_by_image
+
+
+def _make_fake_job_runner(
+    stage_root: Path,
+    expected_by_image: dict[str, tuple[str, dict[str, Any]]],
+    build_calls: list[str],
+) -> JobRunnerClient:
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/v1/plugins/build":
+            body = json.loads(request.content.decode("utf-8"))
+            img = f"pies-plugin/{body['plugin_id']}:{body['version']}"
+            build_calls.append(img)
+            return httpx.Response(
+                200,
+                json={
+                    "image": img,
+                    "plugin_id": body["plugin_id"],
+                    "version": body["version"],
+                    "built_at": "2026-11-30T00:00:00Z",
+                    "logs": ["ok"],
+                },
+            )
+        if path == "/v1/stages/start":
+            body = json.loads(request.content.decode("utf-8"))
+            exec_id = body["stage_execution_id"]
+            img = body["image"]
+            rel, payload = expected_by_image[img]
+            ws_rel = body.get("workspace_rel") or exec_id
+            out_file = stage_root / ws_rel / "out" / rel
+            out_file.parent.mkdir(parents=True, exist_ok=True)
+            out_file.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+            return httpx.Response(
+                200,
+                json={
+                    "stage_execution_id": exec_id,
+                    "container_id": f"cid-{exec_id}",
+                    "container_name": f"pies-stage-{exec_id}",
+                    "attempt_id": body["attempt_id"],
+                    "stage_id": body["stage_id"],
+                    "image": img,
+                    "workspace_rel": ws_rel,
+                    "reused": False,
+                    "running": False,
+                    "status": "exited",
+                    "exit_code": 0,
+                    "termination_reason": "normal",
+                    "started_at": "2026-11-30T00:00:00Z",
+                    "finished_at": "2026-11-30T00:00:01Z",
+                    "resources": {},
+                    "iterations": {},
+                    "output_files": [rel],
+                },
+            )
+        if path.startswith("/v1/stages/") and request.method == "GET":
+            exec_id = path.rsplit("/", 1)[-1]
+            return httpx.Response(
+                200,
+                json={
+                    "stage_execution_id": exec_id,
+                    "container_id": f"cid-{exec_id}",
+                    "container_name": f"pies-stage-{exec_id}",
+                    "attempt_id": "selftest",
+                    "stage_id": "test",
+                    "image": "pies-plugin/test:1.0.0",
+                    "workspace_rel": exec_id,
+                    "reused": False,
+                    "running": False,
+                    "status": "exited",
+                    "exit_code": 0,
+                    "termination_reason": "normal",
+                    "started_at": "2026-11-30T00:00:00Z",
+                    "finished_at": "2026-11-30T00:00:01Z",
+                    "resources": {},
+                    "iterations": {},
+                    "output_files": [],
+                },
+            )
+        if path.endswith("/cleanup"):
+            exec_id = path.split("/")[-2]
+            return httpx.Response(
+                200,
+                json={
+                    "stage_execution_id": exec_id,
+                    "status": "cleaned",
+                    "container_removed": True,
+                    "workspace_removed": True,
+                },
+            )
+        if path == "/v1/plugins/images/delete":
+            body = json.loads(request.content.decode("utf-8"))
+            return httpx.Response(200, json={"image": body.get("image", ""), "deleted": True})
+        return httpx.Response(404, json={"detail": f"unexpected {path}"})
+
+    return JobRunnerClient(
+        "http://job_runner.test:8090",
+        client=httpx.Client(
+            base_url="http://job_runner.test:8090",
+            transport=httpx.MockTransport(handler),
+        ),
+    )
+
+
+def test_bootstrap_official_suite_cold_start_restart_and_new_user_enablement(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sf = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    stage_root = tmp_path / "stages"
+    plugin_src_root = tmp_path / "plugin_builds"
+    suite_dir, expected_by_image = _create_fake_suite_dir(tmp_path / "official-suite")
+    monkeypatch.setattr(app_settings, "official_suite_dir", suite_dir)
+
+    with sf() as db:
+        identity_app.seed_builtin_admin(db)
+
+    # 1. Missing job_runner_client skips cleanly WITHOUT setting official_suite_initialized=True
+    skipped = bootstrap_official_suite(
+        sf,
+        job_runner_client=None,
+        official_suite_dir=suite_dir,
+        stage_root=stage_root,
+        plugin_source_root=plugin_src_root,
+    )
+    assert skipped["status"] == "skipped"
+    with sf() as db:
+        assert identity_app.get_app_setting(db, KEY_OFFICIAL_SUITE_INITIALIZED, False) is False
+
+    # 2. First real cold start installs all 4 official plugins via standard ecosystem pipeline
+    build_calls: list[str] = []
+    jr = _make_fake_job_runner(stage_root, expected_by_image, build_calls)
+    res = bootstrap_official_suite(
+        sf,
+        job_runner_client=jr,
+        official_suite_dir=suite_dir,
+        stage_root=stage_root,
+        plugin_source_root=plugin_src_root,
+    )
+    assert res["status"] == "initialized"
+    assert len(res["installed"]) == 4
+    assert len(build_calls) == 4
+
+    with sf() as db:
+        assert identity_app.get_app_setting(db, KEY_OFFICIAL_SUITE_INITIALIZED, False) is True
+        admin = identity_app.get_user_by_username(db, "admin")
+        assert admin is not None
+        enabled = ecosystem_domain.list_enabled_artifacts_for_user(db, admin.id)
+        assert {a.stable_id for a in enabled} == set(OFFICIAL_STAGE_PLUGIN_IDS)
+        assert all(a.source_origin == "offline_import" for a in enabled)
+
+        # Admin disables one official plugin for themselves
+        naive = next(a for a in enabled if a.stable_id == "ies.predictor.naive")
+        ecosystem_app.set_member_artifact_enabled_case(db, admin, naive.id, enabled=False)
+
+    # 3. Normal restart must NEVER re-build or re-enable disabled official plugin
+    res2 = bootstrap_official_suite(
+        sf,
+        job_runner_client=jr,
+        official_suite_dir=suite_dir,
+        stage_root=stage_root,
+        plugin_source_root=plugin_src_root,
+    )
+    assert res2["status"] == "already_initialized"
+    assert len(build_calls) == 4  # No extra builds!
+    with sf() as db:
+        admin = identity_app.get_user_by_username(db, "admin")
+        assert admin is not None
+        enabled_after = ecosystem_domain.list_enabled_artifacts_for_user(db, admin.id)
+        assert "ies.predictor.naive" not in {a.stable_id for a in enabled_after}
+
+        # 4. Newly created user automatically receives all approved+ready official suite artifacts
+        eng = identity_app.create_user(
+            db, "alice_eng", "AlicePass123!", role="engineer", force_password_change=False
+        )
+        eng_enabled = ecosystem_domain.list_enabled_artifacts_for_user(db, eng.id)
+        assert {a.stable_id for a in eng_enabled} == set(OFFICIAL_STAGE_PLUGIN_IDS)
+
+        # 5. If admin globally uninstalls/disables an official plugin (install_status='disabled'),
+        #    subsequent new users do NOT receive that disabled plugin.
+        solver = ecosystem_domain.get_artifact_by_stable_id(db, "solver", "ies.solver.highs")
+        assert solver is not None
+        ecosystem_domain.update_artifact(db, solver.id, install_status="disabled")
+        db.commit()
+
+        eng2 = identity_app.create_user(
+            db, "bob_eng", "BobPass1234!", role="engineer", force_password_change=False
+        )
+        eng2_enabled = ecosystem_domain.list_enabled_artifacts_for_user(db, eng2.id)
+        assert {a.stable_id for a in eng2_enabled} == set(OFFICIAL_STAGE_PLUGIN_IDS) - {
+            "ies.solver.highs"
+        }

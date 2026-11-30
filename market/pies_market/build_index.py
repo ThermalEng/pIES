@@ -7,6 +7,7 @@ import hashlib
 import json
 import shutil
 import sys
+import tempfile
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,6 +23,7 @@ from pies_sdk import (
 
 from pies_market._common import MarketValidationError
 from pies_market.check_pr import _load_and_check_publishers, scan_and_validate_artifacts
+from pies_market.official_suite import assemble_official_plugin, has_official_inject
 
 
 def _extract_readme_from_zip(archive: Path, dest: Path) -> bool:
@@ -99,12 +101,24 @@ def build_market_index(
             rel_pkg = f"artifacts/{entry.id}-{entry.version}.algorithm.zip"
             dest_pkg = output_root / rel_pkg
             if entry.source_path.is_dir():
-                packed = pack_plugin_package(
-                    entry.source_path,
-                    output_path=dest_pkg,
-                    run_validate=False,
-                    require_market_fields=True,
-                )
+                if has_official_inject(entry.artifact_dir):
+                    with tempfile.TemporaryDirectory(prefix="pies-mkt-pack-") as tmp_pack:
+                        assembled = assemble_official_plugin(
+                            entry.artifact_dir, Path(tmp_pack) / "plugin", market_root=root
+                        )
+                        packed = pack_plugin_package(
+                            assembled,
+                            output_path=dest_pkg,
+                            run_validate=False,
+                            require_market_fields=True,
+                        )
+                else:
+                    packed = pack_plugin_package(
+                        entry.source_path,
+                        output_path=dest_pkg,
+                        run_validate=False,
+                        require_market_fields=True,
+                    )
                 digest = packed["sha256"]
                 size_bytes = packed["size_bytes"]
             else:

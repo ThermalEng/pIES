@@ -1,0 +1,1 @@
+{"algorithm":"ies.predictor.naive@1.0.0","history":{"object_id":"obj_hist_1","points":3},"learned":{"last_value":15.0,"method":"naive_carry"},"parameters":{},"schema":"ies.prediction-artifact","seed":0,"target":{"device":"load_1","interface":"electricity_demand","target_type":"load"}}

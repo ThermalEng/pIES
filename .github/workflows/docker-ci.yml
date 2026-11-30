@@ -322,24 +322,27 @@ jobs:
           rm -rf "$RUNNER_TEMP/pies-jr-${{ github.run_id }}" || true
 
   plugins_tests:
-    name: Built-in Stage Plugins Tests (Docker)
+    name: Official Suite Tests (Docker)
     needs: select
     if: needs.select.outputs.plugins_run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Build builtin stages image and run plugins tests in Docker
+      - name: Build backend test image and run official suite tests in Docker
         run: |
-          docker build -f plugins/Dockerfile -t "pies-builtin-stages-ci:${{ github.run_id }}" .
-          docker run --rm -u 0 \
+          docker build -f backend/Dockerfile -t "pies-official-suite-ci:${{ github.run_id }}" .
+          docker run --rm \
             -v "$PWD:/repo:ro" \
-            -w /repo/plugins \
-            "pies-builtin-stages-ci:${{ github.run_id }}" \
-            sh -c 'pip install --no-cache-dir "pytest>=8.2" "ruff>=0.5" && ruff check --no-cache . && pytest -vv -ra -p no:cacheprovider tests'
-      - name: Remove plugins CI test image
+            -v "$PWD/manual:/manual:ro" \
+            -e PIES_REPO_ROOT=/repo \
+            -e PYTHONPATH="/repo/sdk:/repo/market:/repo/backend:/repo/backend/tests:/repo/market/tests/official_suite" \
+            -w /repo/market \
+            "pies-official-suite-ci:${{ github.run_id }}" \
+            sh -c 'ruff check --no-cache official_shared artifacts/ies tests/official_suite && pytest -vv -ra -p no:cacheprovider tests/official_suite'
+      - name: Remove official suite CI test image
         if: always()
-        run: docker rmi -f "pies-builtin-stages-ci:${{ github.run_id }}" || true
+        run: docker rmi -f "pies-official-suite-ci:${{ github.run_id }}" || true
 
   market_tests:
     name: Market Tests (Docker)
@@ -368,7 +371,7 @@ jobs:
             -e PIES_TEST_HOST_ROOT="$MKT_WORK" \
             -e PIES_RUN_DOCKER_TESTS=1 \
             python:3.12-slim \
-            sh -c 'cp -a /src/sdk /tmp/sdk && cp -a /src/market /tmp/market && cd /tmp/market && pip install --no-cache-dir -e /tmp/sdk -e ".[dev]" && ruff check . && pytest -vv -ra tests && python -m pies_market.build_index --market-root /tmp/market --out-dir /dist --json'
+            sh -c 'cp -a /src/sdk /tmp/sdk && cp -a /src/market /tmp/market && cd /tmp/market && pip install --no-cache-dir -e /tmp/sdk -e ".[dev]" && ruff check . && pytest -vv -ra --ignore=tests/official_suite tests && python -m pies_market.build_index --market-root /tmp/market --out-dir /dist --json'
           docker run --rm \
             --ipc=host \
             -v "$PWD/market:/src/market:ro" \

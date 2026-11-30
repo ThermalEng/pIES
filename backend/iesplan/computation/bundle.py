@@ -29,6 +29,9 @@ RESERVED_MANIFEST_PATHS = frozenset({"bundle.yaml"})
 INPUT_PATH_PREFIX = "input/"
 OUTPUT_PATH_PREFIX = "output/"
 PRIMAL_SOLUTION_OUTPUT_PATH = "output/primal_solution.json"
+PARAMETERS_PATH = "input/parameters.json"
+VARIABLE_MAP_SCHEMA = "ies.variable-map"
+VARIABLE_MAP_VERSION = "1.0.0"
 
 
 def load_bundle_schema() -> dict[str, Any]:

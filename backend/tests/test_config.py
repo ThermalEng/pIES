@@ -55,10 +55,11 @@ def test_defaults_from_deploy_file() -> None:
     assert s.solver_max_cpu_cores == 8
     assert tuple(s.solver_allowed_environment_vars) == ()
     assert s.calc_time_limit_seconds == 43200
-    assert s.stage_builtin_image == "pies-builtin-stages:1.2.0"
+    assert not hasattr(s, "stage_builtin_image")
     assert s.stage_stop_grace_seconds == 5
     assert s.job_runner_url == ""
     assert s.stage_root == Path("/data/stages")
+    assert s.official_suite_dir is None
     assert s.embedded_scheduler is False
     assert not hasattr(s, "task_timeout_hours")
 

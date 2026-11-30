@@ -17,6 +17,16 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `1.2.0` — 2026-11-28 — Open Model & Algorithm Plugin Ecosystem (`E1–E5b`) and `pIES Market`
 
+### 2026-11-30 — `1.3.0` Slice 2: Core Stage Plugins Migrated to Market & Built-in Privileges Retired
+
+- **When completed**: 2026-11-30, completing `1.3.0` Slice 2 (migrating the 4 core stage plugins into `market/artifacts/ies/`, retiring built-in stage privileges and `pies-builtin-stages`, offline cold-start bootstrap, and one-way `pIES-Market` export), verified via Docker backend/market/official-suite tests, 5-container cold-start checks, and real Chromium Playwright E2E acceptance (official product version remains **`1.2.0`** until all `1.3.0` slices land).
+- **What changed**:
+  - **Four core plugins migrated to unified ecosystem paths**: Moved `ies.predictor.naive@1.0.0`, `ies.generator.highs_milp@1.0.0` (including the 13 MILP compiler modules), `ies.solver.highs@1.7.2` (including `ies_highs_solver.py`), and `ies.evaluator.finance@1.0.0` (including the standalone forward financial evaluator) into `market/artifacts/ies/`; extracted single-source pure computation helpers under `market/official_shared/ies_official_compute/` (zero `iesplan` imports) injected deterministically via `official_inject.yaml` by `market/pies_market/official_suite.py`, alongside one-way `pies_market.export_official` export for standalone `pIES-Market`.
+  - **Complete retirement of built-in privileges**: Deleted root `plugins/`, `backend/solver-executables/`, `backend/iesplan/finance/forward.py`, and in-process MILP generator modules; removed the `pies-builtin-stages` image/service, `BuiltinStageCatalog`, `BUILTIN_*_SPEC`, static default stage registries, frontend/backend `source="builtin"` branches, and `highspy` from backend production dependencies; fixed stage container `ENTRYPOINT + CMD` argument duplication in `stage_runner.py` and `plugins.py`.
+  - **Offline cold-start bootstrap**: Baked `/app/official-suite/` during the multi-stage `backend/Dockerfile` build and wired one-time `bootstrap_official_suite` (guarded by `app_settings["official_suite_initialized"]`) to install and enable the 4 official plugins through the standard build + offline selftest pipeline without ever resurrecting admin-disabled artifacts on restart; added Architecture Gate 28 and migrated official solver/finance math tests (including `1.1.5` golden baselines) to `market/tests/official_suite/`.
+- **What problem it solved**: Eliminated all architectural privilege differences between official and third-party algorithm plugins, decoupling core backend code from concrete solver/generator/finance implementations so every stage plugin runs identically atop `pies-plugin-base` and `job_runner`.
+- **Where the release stands**: `1.3.0` Slice 2 is delivered; subsequent slices continue per [Roadmap](roadmap.md) with full device model parity (Slice 3) and out-of-the-box onboarding.
+
 ### 2026-11-30 — Lightweight Workbench Project Clone (`1.3.0` Slice 4a)
 
 - **When completed**: 2026-11-30, completing `1.3.0` Slice 4a (lightweight workbench project clone) verified with Docker backend/frontend test suites and real-browser Playwright acceptance (official product version remains **`1.2.0`** while `1.3.0` slices land incrementally).

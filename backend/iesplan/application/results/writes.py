@@ -669,7 +669,6 @@ def read_hourly(
 def _is_financial_evaluator_entry(entry: Mapping[str, Any], db: Session | None) -> bool:
     """按 produces/contract 契约识别主财务评价器，禁止硬编码插件 ID。"""
     from iesplan.application.ecosystem import resolve_local_evaluator_produces
-    from iesplan.computation.config import builtin_stage_plugin_specs
     from iesplan.computation.contracts.compatibility import FINANCIAL_EVALUATION_CONTRACT
 
     contract = entry.get("contract")
@@ -687,8 +686,7 @@ def _is_financial_evaluator_entry(entry: Mapping[str, Any], db: Session | None) 
         local_produces = resolve_local_evaluator_produces(db, evaluator_ref)
         if local_produces is not None:
             return FINANCIAL_EVALUATION_CONTRACT in local_produces
-    builtin_spec = builtin_stage_plugin_specs().get(evaluator_ref)
-    return builtin_spec is not None and FINANCIAL_EVALUATION_CONTRACT in builtin_spec.produces
+    return False
 
 
 def _financial_absence(
