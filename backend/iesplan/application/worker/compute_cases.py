@@ -984,6 +984,27 @@ def _save_evaluator_outcome(
     }
 
 
+def _resolve_evaluator_produces(
+    plane: ComputeExecutionPlane,
+    evaluator_ref: str,
+    session_factory: Callable[[], Session],
+) -> tuple[str, ...]:
+    """Resolve declared ``produces`` contracts for an evaluator without hardcoding plugin IDs."""
+    if plane.evaluator_registry is not None:
+        try:
+            return tuple(plane.evaluator_registry.get(evaluator_ref).produces)
+        except ComputationUnavailableError:
+            pass
+    with session_factory() as db:
+        local_prod = resolve_local_evaluator_produces(db, evaluator_ref)
+    if local_prod is not None:
+        return local_prod
+    if plane.evaluator_registry is not None:
+        # Raise canonical ComputationUnavailableError when missing from both registries and local DB.
+        plane.evaluator_registry.get(evaluator_ref)
+    return ()
+
+
 def _execute_one_evaluator(
     *,
     plane: ComputeExecutionPlane,
@@ -1017,6 +1038,8 @@ def _execute_one_evaluator(
             session_factory, get_object_content, int(solution_ref["object_id"])
         )
 
+    declared_produces: tuple[str, ...] = ()
+
     def _fail_start(exc: BaseException) -> dict[str, Any]:
         if isinstance(exc, ComputationUnavailableError) and exc.reason == "cancelled":
             raise exc
@@ -1032,6 +1055,7 @@ def _execute_one_evaluator(
                 "evaluator": evaluator_ref,
                 "status": "failed",
                 "contract": None,
+                "produces": list(declared_produces),
                 "error": {
                     "code": "EVAL-START-001",
                     "message": f"评价器 {evaluator_ref} 启动失败: {exc}",
@@ -1050,19 +1074,10 @@ def _execute_one_evaluator(
 
     try:
         with db_lock or nullcontext():
+            declared_produces = _resolve_evaluator_produces(plane, evaluator_ref, session_factory)
             eval_stage = _stage_descriptor(
                 plane, evaluator_ref, kind_label="evaluator", session_factory=session_factory
             )
-            declared_produces: tuple[str, ...] = ()
-            if plane.evaluator_registry is not None:
-                try:
-                    declared_produces = tuple(plane.evaluator_registry.get(evaluator_ref).produces)
-                except ComputationUnavailableError:
-                    with session_factory() as db:
-                        local_prod = resolve_local_evaluator_produces(db, evaluator_ref)
-                    if local_prod is None:
-                        raise
-                    declared_produces = local_prod
         input_files = _build_evaluator_input_files(
             engineering_solution=sol_content,
             snapshot=snapshot,
@@ -1095,6 +1110,7 @@ def _execute_one_evaluator(
                     "evaluator": evaluator_ref,
                     "status": "succeeded",
                     "contract": contract,
+                    "produces": list(declared_produces),
                     "error": None,
                     "attempt_id": attempt.attempt_id,
                     "finished_at": stage_res.finished_at,
@@ -1106,6 +1122,7 @@ def _execute_one_evaluator(
                     "evaluator": evaluator_ref,
                     "status": "failed",
                     "contract": None,
+                    "produces": list(declared_produces),
                     "error": {
                         "code": "EVAL-PROTOCOL-001",
                         "message": f"评价器 {evaluator_ref} 输出协议校验失败: {exc}",
@@ -1120,6 +1137,7 @@ def _execute_one_evaluator(
                 "evaluator": evaluator_ref,
                 "status": mapped_status,
                 "contract": None,
+                "produces": list(declared_produces),
                 "error": {
                     "code": f"EVAL-{str(stage_res.status).upper()}",
                     "message": (
@@ -1184,6 +1202,7 @@ def _execute_one_evaluator(
             "evaluator": evaluator_ref,
             "status": mapped_status,
             "contract": None,
+            "produces": list(declared_produces),
             "error": {
                 "code": f"EVAL-{str(stage_result.status).upper()}",
                 "message": (
@@ -1228,17 +1247,24 @@ def run_evaluators_stage(
     if not evaluators:
         return [], [], None
     if not has_feasible_solution or solution_ref is None:
-        skipped = [
-            {
-                "evaluator": str(ev["evaluator"]),
-                "status": "skipped",
-                "contract": None,
-                "error": None,
-                "attempt_id": attempt.attempt_id,
-                "finished_at": None,
-            }
-            for ev in evaluators
-        ]
+        skipped: list[dict[str, Any]] = []
+        for ev in evaluators:
+            ev_ref = str(ev["evaluator"])
+            try:
+                ev_produces = list(_resolve_evaluator_produces(plane, ev_ref, session_factory))
+            except ComputationUnavailableError:
+                ev_produces = []
+            skipped.append(
+                {
+                    "evaluator": ev_ref,
+                    "status": "skipped",
+                    "contract": None,
+                    "produces": ev_produces,
+                    "error": None,
+                    "attempt_id": attempt.attempt_id,
+                    "finished_at": None,
+                }
+            )
         return skipped, [], None
 
     db_lock = threading.Lock() if len(evaluators) > 1 else None

@@ -934,6 +934,7 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
         "schema": "ies.financial-evaluation",
         "schema_version": "1.0.0",
         "status": "evaluated",
+        "perspective": "project",
         "evaluation_years": 1,
         "construction_period": 0,
         "operation_years": 1,

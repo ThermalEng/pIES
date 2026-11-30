@@ -64,7 +64,7 @@
 
 - **分步模式（`generator` + `solver`）或一体化模式（`algorithm`）**：二选一互斥；选定插件后，下方会按其声明的 `parameters_schema` 自动渲染参数表单并双向同步至 `options`（分槽结构为 `{"generator": {...}, "solver": {...}}` 或 `{"algorithm": {...}}`）。
 - **前置预测（`predictions[]`）**：选择 `predictor` 插件并填写目标 `{instance, interface}` 添加预测条目（系统自动去重同一目标并按插件同层分组联合预测）。
-- **并联评价器（`evaluators[]`）**：可添加 `0..N` 个后置评价插件（如官方财务评价 `ies.evaluator.finance@1.0.0` 及第三方评价器，空数组 `[]` 表示跳过评价直接交付标准工程解与步曲线），每项独立配置 `parameters`。
+- **并联评价器（`evaluators[]`）**：可添加 `0..N` 个后置评价插件（其中产出主财务契约 `ies.financial-evaluation@1.0.0` 的主财务评价器单次任务最多启用 **1** 个，如官方财务评价 `ies.evaluator.finance@1.0.0` 或第三方主财务评价器；通用 `ies.evaluation-report@1.0.0` 评价器数量不限；空数组 `[]` 表示跳过评价直接交付标准工程解与步曲线），每项独立配置 `parameters`。
 
 ### `1.2.0` 官方可替换参考 Python 插件
 
@@ -84,7 +84,7 @@
 | 随机种子（`seed`） | 可留空（提交 `null`）或填整数 |
 | 输出请求（`outputs`） | 必填 JSON 数组（如 `["solution", "metrics"]`） |
 | 前置预测（`predictions`） | JSON 数组（可为 `[]`），每项 `{target: {instance, interface}, algorithm, parameters}` |
-| 并联评价器（`evaluators`） | JSON 数组（可为 `[]`），每项 `{evaluator, parameters}` |
+| 并联评价器（`evaluators`） | JSON 数组（可为 `[]`），每项 `{evaluator, parameters}`；单次任务最多 1 个主财务评价器（`ies.financial-evaluation@1.0.0`），通用评价报告插件不限 |
 | 分槽选项（`options`） | 可选 JSON 对象，分步模式按 `{"generator": {...}, "solver": {...}}`、一体化模式按 `{"algorithm": {...}}` 分槽传递 |
 
 填写完成后点击“保存计算配置”，界面会显示当前最新修订号（例如 `v1`）。如遇到他人先保存造成的版本冲突（`409`），页面会保留你正在编辑的内容，可按需选择“重新加载最新配置”或修改后重新保存。若计算配置尚未保存，后续项目校验将会提示阻断错误，且无法提交计算任务。

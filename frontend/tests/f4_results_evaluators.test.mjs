@@ -20,7 +20,9 @@ const {
   buildAnnualOperationChartData,
   buildCashflowChartData,
   buildVatPoolChartData,
+  financialIrrLabel,
   formatEvaluatorDetail,
+  formatFinancialPerspective,
 } = await import('../src/features/results/index.ts')
 const { I18nProvider } = await import('../src/i18n/index.ts')
 const { messagesEn } = await import('../src/i18n/messages_en.ts')
@@ -376,6 +378,91 @@ assert.equal(
   assert.ok(reportHtml.includes('Unsupported chart_type: radar'))
   assert.ok(reportHtml.includes('<table'), 'self-describing table must render HTML table')
   assert.ok(reportHtml.includes('Grid Electricity'))
+}
+
+// 7. Slice 1: financial perspective display & IRR label adapt to declared perspective
+{
+  for (const key of [
+    'ies.result.fin_perspective',
+    'ies.result.fin_perspective_project',
+    'ies.result.fin_perspective_equity',
+    'ies.result.irr_project',
+    'ies.result.irr_equity',
+    'ies.result.irr_generic',
+  ]) {
+    assert.ok(messagesZh[key], `missing zh key ${key}`)
+    assert.ok(messagesEn[key], `missing en key ${key}`)
+  }
+
+  const tZh = (key) => messagesZh[key] ?? key
+  assert.equal(financialIrrLabel('project', tZh), '项目投资 IRR')
+  assert.equal(financialIrrLabel('equity', tZh), '资本金 IRR')
+  assert.equal(financialIrrLabel('lender', tZh), 'lender IRR')
+  assert.equal(financialIrrLabel(undefined, tZh), '内部收益率 IRR')
+  assert.equal(
+    formatFinancialPerspective('equity', 'Levered 70% debt', tZh),
+    '资本金 (equity) — Levered 70% debt',
+  )
+
+  const baseEval = {
+    rows: [],
+    npv: '1000',
+    npv_unit: 'CNY',
+    irr: 0.12,
+    irr_status: 'normal',
+    static_payback: 5,
+    static_status: 'recovered',
+    dynamic_payback: 6,
+    dynamic_status: 'recovered',
+  }
+  const equityHtml = renderToStaticMarkup(
+    createElement(
+      I18nProvider,
+      null,
+      createElement(SealedFinancialCore, {
+        fin: {
+          status: 'evaluated',
+          perspective: 'equity',
+          perspective_description: '股东资本金现金流视角',
+          evaluation_years: 10,
+          construction_period: 1,
+          operation_years: 9,
+          currency: 'CNY',
+          price_basis: 'tax_inclusive',
+          base_year: 2026,
+          discount_rate: 0.08,
+          construction_total: '10000',
+          construction_total_unit: 'CNY',
+          annual_fixed_om: '100',
+          payments_applied: [],
+          net_cashflows: [],
+          construction_units: [],
+          cost_items: [],
+          amounts: [],
+          cash_movements: [],
+          assets: [],
+          annual_operation: [],
+          monthly_demand: [],
+          tax_cash: {
+            vat: [],
+            vat_rules: [],
+            refunds: [],
+            income: [],
+            depreciation: [],
+            loss_balances: [],
+            derived: [],
+          },
+          annual_net_flows: [],
+          comparison: { mode: 'absolute' },
+          evaluation: baseEval,
+        },
+      }),
+    ),
+  )
+  assert.ok(equityHtml.includes('评价视角'))
+  assert.ok(equityHtml.includes('资本金 (equity) — 股东资本金现金流视角'))
+  assert.ok(equityHtml.includes('资本金 IRR'))
+  assert.ok(!equityHtml.includes('项目投资 IRR'))
 }
 
 console.log('ALL F4 RESULTS/EVALUATOR CHECKS PASSED')

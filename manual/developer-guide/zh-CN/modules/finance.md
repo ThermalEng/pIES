@@ -73,15 +73,16 @@ maximize NPV_after_tax(x) = Σ(t=0..H) CF[t](x) / (1 + r)^t
 
 启用 `demand_bindings` 后，按各运营自然月（由项目基线与公历推导，含闰年）绑定受电 `out` 功率接口的月最大瞬时功率乘以 `demand_charges` 费率逐月计费，纳入同一次优化并按运营年汇入年度净额。零费率绑定仍记录真实月峰值与零费用；无绑定则不产生月账单。
 
-### 封存评价块 `financial_evaluation`
+### 封存评价块 `financial_evaluation` 与评价视角（`perspective`）
 
-Worker 在求解获得可用解后执行一次同次评价，以 `schema: ies.financial-evaluation`（`schema_version: "1.0.0"`）随结果证据封存：
+求解获得可用解后，任务中启用了产出 `ies.financial-evaluation@1.0.0` 的主财务评价器（单次任务最多启用 1 个，按 `produces` 契约识别而非按插件 ID 绑定）时，结果以 `schema: ies.financial-evaluation`（`schema_version: "1.0.0"`）随证据封存：
 
 | 核心字段 | 内容说明 |
 |---|---|
+| 评价视角声明 | `perspective`（必填非空字符串，如 `"project"` 表示项目全投资视角、`"equity"` 表示资本金视角，或插件自定义视角标识；官方财务评价器输出 `"project"`）及可选 `perspective_description`（视角说明） |
 | 冻结输入回显 | `evaluation_years`、`construction_period`、`operation_years`、`currency`、`price_basis`、`base_year`、`profile_id`、`discount_rate` |
 | 建设与现金组成 | `construction_total`（及单位）、`annual_fixed_om`、`construction_units`、`payments_applied`、`net_cashflows` |
 | 运营与税务明细 | `annual_operation`（含 `energy_net` / `variable_om` / `fixed_om` / `maintenance` / `demand_charge` / `net`）、`monthly_demand`、`tax_cash`、`annual_net_flows` |
 | 比较与评价指标 | `comparison`（含冻结来源与差额流）、`evaluation`（逐年 `rows`、`npv`、`irr`/`irr_status`、`static_payback`/`dynamic_payback` 及 `_unit`/`_status`） |
 
-所有金额均以十进制字符串保留原精度，页面展示与 Excel 导出直接投影该封存块。
+生成器优化目标与后置财务评价器视角允许不同（例如按项目全投资税后 NPV 寻优后，由资本金评价器核算股东收益）；平台在前端财务结果页与 Excel 报表中按声明视角原样展示双方事实，不作复算，也不为另一视角下的“全局最优性”背书。所有金额均以十进制字符串保留原精度。

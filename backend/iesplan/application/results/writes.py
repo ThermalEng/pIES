@@ -666,6 +666,31 @@ def read_hourly(
     }
 
 
+def _is_financial_evaluator_entry(entry: Mapping[str, Any], db: Session | None) -> bool:
+    """按 produces/contract 契约识别主财务评价器，禁止硬编码插件 ID。"""
+    from iesplan.application.ecosystem import resolve_local_evaluator_produces
+    from iesplan.computation.config import builtin_stage_plugin_specs
+    from iesplan.computation.contracts.compatibility import FINANCIAL_EVALUATION_CONTRACT
+
+    contract = entry.get("contract")
+    if contract == FINANCIAL_EVALUATION_CONTRACT:
+        return True
+    produces = entry.get("produces")
+    if isinstance(produces, (list, tuple)) and FINANCIAL_EVALUATION_CONTRACT in produces:
+        return True
+    if contract is not None:
+        return False
+    evaluator_ref = entry.get("evaluator")
+    if not isinstance(evaluator_ref, str) or not evaluator_ref:
+        return False
+    if db is not None:
+        local_produces = resolve_local_evaluator_produces(db, evaluator_ref)
+        if local_produces is not None:
+            return FINANCIAL_EVALUATION_CONTRACT in local_produces
+    builtin_spec = builtin_stage_plugin_specs().get(evaluator_ref)
+    return builtin_spec is not None and FINANCIAL_EVALUATION_CONTRACT in builtin_spec.produces
+
+
 def _financial_absence(
     business_outcome: str | None,
     financial: Any,
@@ -686,7 +711,7 @@ def _financial_absence(
         return "solution_not_requested"
     if isinstance(evaluator_results, list):
         finance_entry = next(
-            (e for e in evaluator_results if isinstance(e, Mapping) and e.get("evaluator") == "ies.evaluator.finance@1.0.0"),
+            (e for e in evaluator_results if isinstance(e, Mapping) and _is_financial_evaluator_entry(e, db)),
             None,
         )
         if finance_entry is None:

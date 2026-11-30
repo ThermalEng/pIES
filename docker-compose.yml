@@ -36,6 +36,14 @@ services:
       retries: 20
     restart: unless-stopped
 
+  plugin_base:
+    image: pies-plugin-base:latest
+    build:
+      context: ./sdk
+      dockerfile: Dockerfile.base
+    command: ["python", "-c", "pass"]
+    restart: "no"
+
   builtin_stages:
     image: pies-builtin-stages:1.2.0
     build:
@@ -51,7 +59,7 @@ services:
       PIES_JOB_RUNNER_STAGE_ROOT: /data/stages
       PIES_JOB_RUNNER_HOST_STAGE_ROOT: ${PIES_JOB_RUNNER_HOST_STAGE_ROOT:-${PWD}/data/stages}
       PIES_JOB_RUNNER_PLUGIN_SOURCE_ROOT: /data/plugin_builds
-      PIES_JOB_RUNNER_REQUIRED_IMAGES: pies-builtin-stages:1.2.0
+      PIES_JOB_RUNNER_REQUIRED_IMAGES: pies-builtin-stages:1.2.0,pies-plugin-base:latest
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./data:/data
@@ -62,6 +70,8 @@ services:
       retries: 20
       start_period: 10s
     depends_on:
+      plugin_base:
+        condition: service_completed_successfully
       builtin_stages:
         condition: service_completed_successfully
     restart: unless-stopped

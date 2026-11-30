@@ -106,6 +106,16 @@ def validate_config_capabilities(
             f"{ref_label}不支持所选计算精度: {ref!r} x {config.precision!r}",
             reason="incompatible-precision",
         )
+    declared_solvers = tuple(getattr(descriptor, "solvers", ()) or ())
+    if (
+        declared_solvers
+        and config.solver is not None
+        and config.solver not in declared_solvers
+    ):
+        raise ComputationUnavailableError(
+            f"{ref_label}不兼容所选求解器: {ref!r} x {config.solver!r}",
+            reason="incompatible-solver",
+        )
     declared_evaluators = tuple(getattr(descriptor, "evaluators", ()) or ())
     if declared_evaluators:
         for ev in config.evaluators:
@@ -168,6 +178,7 @@ class _BaseStageSpecRegistry:
                     "kind": spec.kind,
                     "consumes": list(spec.consumes),
                     "produces": list(spec.produces),
+                    "capabilities": list(spec.capabilities),
                     "modes": list(spec.modes),
                     "precisions": list(spec.precisions),
                     "outputs": list(spec.outputs),
@@ -254,6 +265,11 @@ BUILTIN_PREDICTOR_NAIVE_SPEC = StagePluginSpec(
     kind="predictor",
     consumes=("ies.stage-input@1.0.0",),
     produces=("ies.prediction-output@1.0.0",),
+    capabilities=(
+        "prediction.independent",
+        "prediction.any_target_type",
+        "prediction.requires_history",
+    ),
     parameters_schema={"type": "object", "additionalProperties": False, "properties": {}},
 )
 
@@ -263,6 +279,38 @@ BUILTIN_GENERATOR_HIGHS_MILP_SPEC = StagePluginSpec(
     kind="generator",
     consumes=("ies.stage-input@1.0.0",),
     produces=("ies.solver-bundle.mps@1.0.0",),
+    capabilities=(
+        "affine",
+        "mutex_bigm",
+        "finance.vat",
+        "finance.construction_input_vat",
+        "finance.income_tax",
+        "finance.credit_pools",
+        "finance.financial_facts",
+        "finance.frozen_baseline",
+        "finance.cashflow_difference",
+        "finance.cash_movements",
+        "finance.assets",
+        "finance.derived_tax",
+        "finance.monthly_demand",
+        "finance.affine_maintenance",
+        "finance.monthly_daily_prices",
+        "finance.affine_annual_om",
+        "finance.subcomponent_vat",
+        "finance.maintenance_depreciation",
+        "finance.ratio_residual",
+        "finance.net_cashflows",
+        "technical.step_constraints",
+        "network.closed_ports",
+        "modeling.system_equations",
+        "outputs.system_series",
+        "planning.construction_activation",
+        "finance.cost_occurrence",
+        "finance.scoped_amount_sources",
+        "finance.named_items",
+        "finance.amount_references",
+        "finance.amount_constraints",
+    ),
     modes=("planning",),
     precisions=("medium",),
     outputs=("solution", "metrics"),
@@ -292,6 +340,12 @@ BUILTIN_SOLVER_HIGHS_SPEC = StagePluginSpec(
     kind="solver",
     consumes=("ies.solver-bundle.mps@1.0.0",),
     produces=("ies.primal-solution@1.0.0",),
+    capabilities=(
+        "solver.milp",
+        "solver.lp",
+        "solver.primal_solution",
+        "solver.on_demand_mutex",
+    ),
     parameters_schema={
         "type": "object",
         "additionalProperties": False,
@@ -305,6 +359,11 @@ BUILTIN_EVALUATOR_FINANCE_SPEC = StagePluginSpec(
     kind="evaluator",
     consumes=("ies.engineering-solution@1.0.0",),
     produces=("ies.financial-evaluation@1.0.0",),
+    capabilities=(
+        "evaluator.engineering_solution",
+        "evaluator.financial_evaluation",
+        "evaluator.project_investment",
+    ),
     outputs=("solution", "metrics"),
     parameters_schema={"type": "object", "additionalProperties": False, "properties": {}},
 )
@@ -446,6 +505,7 @@ class AlgorithmDescriptor:
             parameters_schema=self.parameters_schema,
             consumes=self.consumes,
             produces=self.produces,
+            capabilities=self.capabilities,
             modes=self.modes,
             precisions=self.precisions,
             outputs=self.outputs,

@@ -140,6 +140,8 @@ def test_generator_solver_evaluator_stage_io(tmp_path: Path) -> None:
         "schema": "ies.financial-evaluation",
         "schema_version": "1.0.0",
         "status": "evaluated",
+        "perspective": "project",
+        "perspective_description": "Whole-project after-tax investment view",
         "evaluation_years": 1,
         "construction_period": 0,
         "operation_years": 1,
@@ -185,7 +187,17 @@ def test_generator_solver_evaluator_stage_io(tmp_path: Path) -> None:
         eval_out,
         produces=("ies.financial-evaluation@1.0.0",),
     )
-    assert read_financial_evaluation(eval_out / "financial_evaluation.json")["status"] == "evaluated"
+    loaded_fin = read_financial_evaluation(eval_out / "financial_evaluation.json")
+    assert loaded_fin["status"] == "evaluated"
+    assert loaded_fin["perspective"] == "project"
+
+    missing_persp = {k: v for k, v in sample_fin_eval.items() if k != "perspective"}
+    with pytest.raises(StageIOError, match="perspective"):
+        write_financial_evaluation(tmp_path / "missing_persp" / "financial_evaluation.json", missing_persp)
+
+    bad_persp_desc = dict(sample_fin_eval, perspective_description="")
+    with pytest.raises(StageIOError, match="perspective_description"):
+        write_financial_evaluation(tmp_path / "bad_desc" / "financial_evaluation.json", bad_persp_desc)
 
     bare_fin_out = tmp_path / "bare_fin_out"
     write_json_file(

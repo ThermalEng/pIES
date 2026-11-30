@@ -68,6 +68,54 @@
       "items": { "$ref": "#/$defs/contract_ref" },
       "uniqueItems": true
     },
+    "capabilities": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/capability_id" },
+      "uniqueItems": true
+    },
+    "modes": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    },
+    "precisions": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "enum": ["low", "medium", "high"] },
+      "uniqueItems": true
+    },
+    "outputs": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    },
+    "composition": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "companions": { "$ref": "#/$defs/companions_spec" },
+        "solvers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/provider_ref" },
+          "uniqueItems": true
+        },
+        "evaluators": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/provider_ref" },
+          "uniqueItems": true
+        },
+        "depends_on_solve_result": { "type": "boolean" },
+        "accepts_any_target_type": { "type": "boolean" },
+        "target_types": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        },
+        "needs_history": { "type": "boolean" }
+      }
+    },
     "runtime": {
       "type": "object",
       "required": ["language", "python"],
@@ -131,16 +179,7 @@
             }
           }
         },
-        "companions": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "predictor": { "$ref": "#/$defs/provider_ref" },
-            "generator": { "$ref": "#/$defs/provider_ref" },
-            "solver": { "$ref": "#/$defs/provider_ref" },
-            "evaluator": { "$ref": "#/$defs/provider_ref" }
-          }
-        },
+        "companions": { "$ref": "#/$defs/companions_spec" },
         "extensions": { "type": "object" }
       }
     },
@@ -191,6 +230,10 @@
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
     },
+    "capability_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9_-]+(\\.[a-z0-9_-]+)*$"
+    },
     "contract_ref": {
       "type": "string",
       "pattern": "^[a-z0-9_-]+(\\.[a-z0-9_-]+)+@[0-9]+\\.[0-9]+\\.[0-9]+$"
@@ -198,6 +241,16 @@
     "provider_ref": {
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*@[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "companions_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "predictor": { "$ref": "#/$defs/provider_ref" },
+        "generator": { "$ref": "#/$defs/provider_ref" },
+        "solver": { "$ref": "#/$defs/provider_ref" },
+        "evaluator": { "$ref": "#/$defs/provider_ref" }
+      }
     },
     "relative_path": {
       "type": "string",

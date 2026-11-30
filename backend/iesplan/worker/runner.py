@@ -303,7 +303,15 @@ def _execute_evaluator_retry(ctx: RunContext, retry_req: Mapping[str, Any]) -> t
     merged_payload = dict(base_payload)
     merged_payload["evaluator_results"] = existing_results
     merged_payload["evaluation_reports"] = existing_reports
-    if target_ref == "ies.evaluator.finance@1.0.0":
+    retried_produces = new_entry.get("produces") or ()
+    is_financial_evaluator = (
+        new_entry.get("contract") == worker_app.FINANCIAL_EVALUATION_CONTRACT
+        or (
+            isinstance(retried_produces, (list, tuple))
+            and worker_app.FINANCIAL_EVALUATION_CONTRACT in retried_produces
+        )
+    )
+    if is_financial_evaluator:
         if ev_out.get("financial_evaluation") is not None:
             merged_payload["financial_evaluation"] = dict(ev_out["financial_evaluation"])
         else:

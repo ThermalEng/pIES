@@ -15,6 +15,11 @@ consumes:
   - ies.solver-bundle.mps@1.0.0
 produces:
   - ies.primal-solution@1.0.0
+capabilities:
+  - solver.milp
+  - solver.lp
+  - solver.primal_solution
+  - solver.on_demand_mutex
 runtime:
   language: python
   python: "3.12"

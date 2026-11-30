@@ -119,13 +119,14 @@ from iesplan.application.worker.runner_cases import (
     parse_dataset_csv,
 )
 from iesplan.application.worker.transactions import run_worker_transaction
-from iesplan.computation import ComputationUnavailableError
+from iesplan.computation import FINANCIAL_EVALUATION_CONTRACT, ComputationUnavailableError
 from iesplan.tasks import (
     BUSINESS_OUTCOMES,
     ExecutionUnavailableError,
 )
 
 __all__ = [
+    "FINANCIAL_EVALUATION_CONTRACT",
     "FrozenSeriesInputs",
     "get_task_pool",
     "list_evaluator_retry_requests",

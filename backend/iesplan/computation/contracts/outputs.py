@@ -387,6 +387,7 @@ def validate_evaluation_report_doc(
 
 _FIN_EVAL_STR_FIELDS = (
     "status",
+    "perspective",
     "currency",
     "price_basis",
     "construction_total",
@@ -674,6 +675,10 @@ def validate_financial_evaluation_doc(data: Any) -> dict[str, Any]:
 
     for key in _FIN_EVAL_STR_FIELDS:
         _require_str(data.get(key), f"financial_evaluation.{key}", fail)
+    if "perspective_description" in data:
+        _require_opt_str(
+            data["perspective_description"], "financial_evaluation.perspective_description", fail
+        )
     if not isinstance(data.get("profile_id"), str):
         fail("financial_evaluation.profile_id 须为字符串")
     for key, minimum in _FIN_EVAL_INT_MINS:
