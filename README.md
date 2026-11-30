@@ -104,7 +104,7 @@ flowchart TB
 
     subgraph BE["Backend · Python 3.12 + FastAPI + Embedded Scheduler"]
         direction LR
-        API["api / scheduler<br/><sub>HTTP 传输 · 租约调度</sub>"] --> App["application<br/><sub>跨模块用例与事务边界</sub>"] --> Domain["domain modules<br/><sub>devices · modeling · assembly<br/>computation · finance · analysis</sub>"] --> Core["core<br/><sub>无状态量纲 · 诊断 · 契约</sub>"]
+        API["api / scheduler<br/><sub>HTTP 传输 · 单控制面调度</sub>"] --> App["application<br/><sub>跨模块用例与事务边界</sub>"] --> Domain["domain modules<br/><sub>devices · modeling · assembly<br/>computation · finance · analysis</sub>"] --> Core["core<br/><sub>无状态量纲 · 诊断 · 契约</sub>"]
     end
 
     subgraph Pipe["Computation 3-Stage Boundary"]
@@ -112,12 +112,12 @@ flowchart TB
         Art["ValidatedAssemblyArtifact<br/>+ EffectiveFinanceConfig"] --> Gen["GeneratorProvider<br/><sub>单位换算 · Solver Bundle</sub>"] --> Run["SolverRuntime / job_runner<br/><sub>断网临时容器 · HiGHS 1.7.2</sub>"] --> Adp["ResultAdapter<br/><sub>封存 ComputeResult</sub>"]
     end
 
-    FE -- "OpenAPI / snake_case DTO + 乐观锁 revision" --> API
+    FE -- "OpenAPI / snake_case DTO" --> API
     Domain -. "强制校验" .-> Pipe
 ```
 
 - **声明式约束与方程扩展**：通过 `system_equations`、`step_relation`（跨步储能/爬坡/蓄热耦合）和 `amount_relation`（财务分量与目标约束）表达复杂工艺与规则，无需修改通用调度或求解运行时。
-- **零信任猜测边界**：后端统一校验设备 YAML、装配 YAML、财务 JSON 与计算配置；前端只维护展示状态与未提交草稿，409 并发冲突与 422 字段级诊断均保留现场输入。
+- **零信任猜测边界**：后端统一校验设备 YAML、装配 YAML、财务 JSON 与计算配置；前端只维护展示状态与未提交草稿，状态冲突（409）与字段级诊断（422）均保留现场输入。
 - **开箱即用的自动化质量门禁**：
   - 后端 [test_architecture_gates.py](backend/tests/test_architecture_gates.py)：通过纯 Python AST 静态扫描强制锁死 `core`、领域层、`application`、`api` 与 `worker` 间的所有跨层穿透；
   - 前端 27 组纯逻辑单元测试（[frontend/tests/](frontend/tests/)）与帮助中心静态清单构建校验。

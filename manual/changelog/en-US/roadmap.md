@@ -22,48 +22,35 @@ Third-Party Attack Surface & Public Boundaries (0.2–0.4)
   → Solver-Embedded Structural Acceleration & Large-Scale Optimization (1.1.0)
   → Ephemeral Container Computation Pipeline, Unified Plugin Contract & Backend Convergence (1.1.5)
   → Unidirectional Computation Pipeline, Bounded Subprocess Restoration & Parallel Evaluators (1.1.6 / F1–F4 & G0)
-  → Open Model & Algorithm Plugin Ecosystem, pIES Market & Reference Artifacts (1.2.0 / E1–E5b)
+  → Open Model & Algorithm Plugin Ecosystem, pIES Market, Reference Artifacts & Proportionate-Defense Cleanup (1.2.0 / E1–E5b & ADR-0018)
 ```
 
 *(Note: `0.2.0` through `1.2.0` have been delivered and recorded in the [Changelog](README.md).)*
 
-### `1.2.0` Delivered Milestones (`F1`–`F4` / `G0` & `E1`–`E5b`)
-
-- [x] **`P0` Computation Core Refactoring & `G0` Gate (`1.1.6`)**: Finalized 13-field `CalculationConfig` (removing `convergence`, adding slotted `options` and parallel `evaluators[]`), `SolverBundle`, and `pies-sdk` (`1.2.0`); delivered `backend` bounded-subprocess restoration (`ResultAdapter`), shared-truth forward financial evaluator (`ies.evaluator.finance@1.0.0`), unidirectional hardlink pipeline, independent retryable evaluators, and one-pass `1.1.5 → 1.2.0` config migration.
-- [x] **`E1`–`E2` Public Contracts, Single Active Version (Plan B) & Local Governance**: Delivered `pies-sdk validate/pack`, `ies.market-index@1.0.0` / `ies.submission@1.0.0` contracts, Plan B single active version policy (no multi-version pinning/switching and zero cross-version migration layers), controlled `--network=none` / single-`--index-url` builds & self-tests, row-locked uninstall (`409 ECO-UNINSTALL-IN-USE`), and the three-way SHA-256 verification boundary.
-- [x] **`E3`–`E4` Decoupled Static Market & Stateless Submission Gateway**: Delivered `pIES-Market` static index/site repo (read-only `--network=none` PR CI) and `market_gateway/` stateless OTP + HMAC PR proxy with zero plaintext email persistence.
-- [x] **`E5a` Full-Stack Product Integration**: Delivered `/custom` dual tabs, `/admin/ecosystem` orthogonal governance, `ConfigPage` dynamic stage catalog & schema-driven forms, and `ResultsPage` self-describing evaluation report rendering plus sanitized Excel sheets.
-- [x] **`E5b` Curated Reference Artifacts & `1.2.0` Release**: Delivered 4 reference device models (`CHP`, `thermal_storage`, `absorption_chiller`, `wind_turbine`) and 4 replaceable reference plugins (`seasonal_joint` predictor, `highspy_ref` `.mps` solver, `economic_dispatch` algorithm, `carbon_reliability` evaluator) alongside bilingual manual updates.
-
 ## Post-`1.2.0` `1.x` Evolution Plan
 
-### `1.3.0` — Planning–Operation Closed Loop and Scenario Analysis
+### `1.3.0` — Full Plugin & Device Parity and Out-of-the-Box Experience
 
-- Typical-day capacity sizing with full-year operational verification;
-- Multi-scenario project computation baselines and controlled baseline migration;
-- Sensitivity computation, batch parameter sweeps, uncertainty analysis, and multi-objective candidate comparison;
-- Expand baseline financial metrics with LCOE and standalone equity evaluation models.
+- **De-privileged stage algorithm plugins**: Migrate the 4 built-in stage plugins (`ies.predictor.naive`, `ies.generator.highs_milp`, `ies.solver.highs`, `ies.evaluator.finance`) into standalone packages under `market/artifacts/ies/` relying solely on public `pies-sdk` contracts and self-contained code; retire the root `plugins/` directory, the privileged `pies-builtin-stages` image, hardcoded `BuiltinStageCatalog`, `source="builtin"` dual-track branches, and redundant backend-embedded stage implementations;
+- **Unified device model governance**: Migrate the 11 built-in device models under `backend/iesplan/devices/catalog/` into `market/artifacts/ies/`, keeping only the `ies.device-model@1.0.0` parser and validator in `backend` while governing all device models and stage plugins uniformly through the `ecosystem` catalog;
+- **Contract-driven primary financial evaluation & export**: Decouple result persistence, single-evaluator retry, and official financial Excel export from hardcoded `ies.evaluator.finance@1.0.0` checks, matching by output contract `produces: [ies.financial-evaluation@1.0.0]` instead (allowing at most 1 primary financial-contract evaluator per task alongside any number of generic `ies.evaluation-report@1.0.0` evaluators);
+- **Shared scientific base image & zero-privilege cold start**: Pre-install domain-neutral numerical dependencies (`numpy`, `highspy==1.7.2`) in `pies-plugin-base` (`sdk/Dockerfile.base`) built automatically via `docker-compose.yml`; seed fresh databases or restore the official starter bundle exclusively through the standard artifact import and `--network=none` self-test build pipeline with zero runtime privilege branches;
+- **Starter project packages & project cloning**: Ship 2–3 ready-to-run benchmark project packages (`.zip`, e.g., commercial & industrial PV-storage, multi-energy CCHP campus) alongside one-click project cloning (`Clone`).
 
-### `1.4.0` — MCP Integration and AI-Assisted Data Preparation
+### `1.4.0` — Parameter Metadata Dictionary, Dataset Profiling, and AI Collaborative Workflow
 
-- Expose project operations to external AI clients over MCP with revocable connection credentials issued on a dedicated sign-in page, supporting concurrent multi-client connections and draft conflict alerts;
-- Provide a confirmation screen for candidate configurations so AI-assisted inputs always require human review before freezing into tasks.
+- **Single-source parameter metadata & on-demand field guidance**: Establish a unified metadata dictionary for engineering parameters carrying physical units, calculation conventions, sign directions, and tax/financial rules (without attaching mechanical help icons to self-explanatory plain text fields), simultaneously driving frontend hover/click popovers (with full keyboard and ARIA accessibility) and MCP tool parameter schemas;
+- **Time-series dataset statistical profiling & curve preview**: Add read-only dataset quality profiles (totals, peak/valley/mean, load factor, zero/anomaly counts), monthly summary bars, and typical week/day curve previews on the Datasets page (without in-browser spreadsheet cell editing) for rapid verification after manual upload or AI import;
+- **Lightweight MCP integration**: Provide revocable MCP Token management on the existing user Settings page (no separate sign-in portal and, per `ADR-0018`, no multi-client concurrent conflict state machine); expose draft read/write, full-project validation, and read-only evidence query tools while prohibiting MCP from directly submitting frozen calculation tasks—human review and submission remain on the existing workbench without a parallel candidate-approval state machine;
+- **AI-assisted Excel data standardization**: Provide authoritative dataset schemas, MCP import with actionable quality diagnostics, formula-injection protection, and optional dataset `conversion_note` provenance metadata, paired with official AI Skills/Prompts to clean non-standard Excel workbooks externally (without building a heuristic Excel parser inside `backend`);
+- **One-click traceable planning report generation**: Export or collaboratively generate traceable full planning reports from frozen project snapshots and structured computation evidence (structured to accommodate multi-scenario comparison lists), preserving version provenance and human confirmation records.
 
-### `1.5.0` — Excel Data Standardization
+### `1.5.0` — Planning–Operation Closed Loop, Multi-Scenario Comparison, and Market Evaluation Plugins
 
-- Assist external AI via MCP in converting non-standard Excel workbooks into contract-compliant datasets with transformation notes, quality diagnostics, and formula-injection protection.
-
-### `1.6.0` — One-Click Full Planning Report Generation
-
-- Generate traceable planning reports from frozen project snapshots and structured computation evidence while preserving version provenance and human confirmation logs.
-
-### `1.7.0` — Comprehensive Input Field Guidance and Format Help
-
-- Provide a unified help button on every input control (form inputs, selectors, numeric boxes, and text areas);
-- Support extended hover (`hover`) and click inspection;
-- Popovers clearly document business meaning, calculation basis, units/dimensions, valid ranges, and formatting conventions;
-- Provide full keyboard accessibility and ARIA support without obstructing native input or shortcuts.
+- **Typical-condition sizing & full-year operational verification**: Support solving optimal capacities on typical days/weeks, locking capacities back into a revision in one click, and running full-year 8760-hour (or sub-hourly) operational verification;
+- **Deterministic batch sweeps & multi-scenario side-by-side comparison workbench**: Support deterministic sensitivity sweeps and scenario-matrix runs via lightweight project/config cloning plus parameter overrides (no automated "controlled baseline merge migration", and no stochastic or complex multi-objective solvers inside the core MILP engine); add a cross-task / cross-topology side-by-side comparison workbench (installed capacities, CAPEX, annual OPEX, NPV/IRR/payback, carbon emissions, etc.) with table export and integration into planning reports and MCP queries;
+- **Market specialized evaluation & infeasibility diagnostic plugins**: Building on `1.3.0` plugin parity, deliver standard `pIES-Market` plugins for LCOE / unit-energy cost evaluation, standalone equity / debt-financing tax-shield financial evaluation (emitting `ies.financial-evaluation@1.0.0` without coupling into the MILP solver), and high-penalty slack infeasibility (`Infeasible`) diagnostics pinpointing violated time steps and energy-deficit nodes.
 
 ## `2.0.0`
 
-First general public release. Requires freezing public boundaries, establishing compatibility and data migration policies, documenting rollback playbooks, and passing public release acceptance.
+First general public release. Requires freezing public contract boundaries, establishing version compatibility and data upgrade migration policies, delivering officially verified one-command backup and restore scripts for single-host deployments (`PostgreSQL` + local object storage directory) alongside rollback playbooks, and passing public release acceptance.

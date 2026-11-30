@@ -9,7 +9,7 @@ This page records only implemented and accepted changes in reverse chronological
 | Official product version (`backend/pyproject.toml`) | `1.2.0` |
 | Latest released version | `1.2.0` (2026-11-28 delivered `E1–E5b` open ecosystem; 2026-11-29 completed `ADR-0018` proportionate-defense cleanup `C1–C8`) |
 | General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, and reference artifacts delivered |
-| Next development target | `1.3.0` (Planning–Operation Closed Loop and Scenario Analysis) |
+| Next development target | `1.3.0` (Full Plugin & Device Parity and Out-of-the-Box Experience) |
 | Limited pilot release version | `1.2.0` |
 | First general public release version | `2.0.0` |
 
@@ -30,7 +30,7 @@ This page records only implemented and accepted changes in reverse chronological
   - **CI simplification & obsolete test sweep (`C8`)**: Removed the `pg_concurrency` CI job and probe, reduced `cold_start` from 3 matrix rounds to 1 round, gated `select_tests.py --self-test` on selector changes, and removed obsolete defensive tests and stale selector paths alongside bilingual changelog updates.
 - **What problem it solved**:
   - Eliminated over-defensive internet-scale state machines, duplicate cross-module validations, and dead code, sharply reducing control-plane, SDK, market, and CI maintenance overhead without weakening compute parallelism, `--network=none` container isolation, external boundary checks, basic auth/permissions, or frozen evidence traceability.
-- **Where the release stands**: `1.2.0` proportionate-defense cleanup (`ADR-0018` `C1–C8`) is complete and verified; next per [Roadmap](roadmap.md) remains **`1.3.0`** (Planning–Operation Closed Loop and Scenario Analysis).
+- **Where the release stands**: `1.2.0` proportionate-defense cleanup (`ADR-0018` `C1–C8`) is complete and verified; next per [Roadmap](roadmap.md) is **`1.3.0`** (Full Plugin & Device Parity and Out-of-the-Box Experience).
 
 ### 2026-11-28 — Open Model & Algorithm Plugin Ecosystem (`E1–E5b`) and `pIES Market`
 
