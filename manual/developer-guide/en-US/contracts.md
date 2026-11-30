@@ -90,7 +90,7 @@ The paginated series endpoint `GET /api/projects/{project_id}/tasks/{task_id}/re
 At computation task submission, `CalcSnapshot@1.0.0` freezes the following independent facts:
 
 1. Validated canonical assembly artifact, per-instance frozen device math contributions, bound datasets, and price object references;
-2. Selected saved calculation config revision and exact versions of referenced `Generator`, `Solver`, `Executor`, and `ResultAdapter`;
+2. Selected saved calculation config revision and exact versions of referenced predictor, generator, solver (or unified algorithm), and parallel evaluator plugins;
 3. **Explicit evaluation confirmation `evaluation`**: Top-level structured submission payload with no defaults on any field:
 
 | Field | Type and Constraints |

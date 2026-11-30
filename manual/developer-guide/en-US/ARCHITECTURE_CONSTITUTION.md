@@ -1,9 +1,9 @@
 # pIES Architecture Constitution
 
 > Status: Effective
-> Version: 1.24.1
+> Version: 1.24.2
 > Effective Date: 2026-08-20
-> Last Updated: 2026-11-28
+> Last Updated: 2026-11-30
 > Scope: Repository root entry points, `manual/`, `docs/`, `backend/`, `frontend/`, database, object storage, Worker, tests, and subsequent plugins
 > Basis: 2026-08-20 Special Architecture Review, ADR-0001 through ADR-0008, 2026-09-07 Regional FinanceProfile Triplet Specification, User-Approved Embedded Tax Computation Ruling on 2026-10-19 (ADR-0011), User-Approved Direct Evaluation Confirmation Transmission Ruling on 2026-10-20 (ADR-0012), ADR-0013 through ADR-0015, User-Approved Unified Backend Orchestration & Ephemeral Computation Container Pipeline Ruling on 2026-11-24 (ADR-0016), User-Approved Single-Chain Stage Handoff & Single-Pass Joint Prediction Ruling on 2026-11-25 (ADR-0017), User-Approved Scientific Engineering Software Positioning & Proportionate Defense Ruling on 2026-11-28 (ADR-0018)
 
@@ -41,7 +41,7 @@ Before formal product release, legacy field aliases, legacy module forwarding, l
 
 Prior to the public `2.0` release, proprietary contract identifiers are uniformly fixed at `1.0.0`, and only the current contract set is maintained at all times; `1.0` is reserved for small-scale testing. Development directly updates current fields, semantics, implementations, samples, and tests without incremental version bumping, legacy parsers, compatibility matrices, automatic migrations, or multi-version dispatch systems. Incompatible inputs MUST fail with concrete errors citing the current structure, references, units, and business rules. Format markers do not substitute for content validation; submitted identities and frozen inputs/results are preserved for traceability without promising that the current program will reinterpret historical formats.
 
-Built-in generators, result adapters, and other proprietary protocols ship alongside the application so users never need to coordinate differing contract versions; capability selection still follows public capability declarations. Product versions, third-party software versions, and user content revisions MUST NOT be rewritten into contract versions. Formal compatibility and migration rules will be established prior to the `2.0` public release. This clause overrides any conflicting independent contract-bumping requirements elsewhere in this document or other manuals.
+Official base artifacts, platform result restoration, and other proprietary contracts ship alongside the application so users never need to coordinate differing contract versions; capability selection still follows public capability declarations. Product versions, third-party software versions, and user content revisions MUST NOT be rewritten into contract versions. Formal compatibility and migration rules will be established prior to the `2.0` public release. This clause overrides any conflicting independent contract-bumping requirements elsewhere in this document or other manuals.
 
 Invalid inputs, unregistered plugins, missing or unreadable objects, and internal exceptions MUST be visible; falling back to legacy logic, static mappings, default interfaces, empty arrays, or forged success results is strictly prohibited.
 
