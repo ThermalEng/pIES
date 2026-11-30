@@ -20,6 +20,7 @@ import {
 import type { ResultDetail } from './chartMappers'
 import {
   FinancialAbsenceAlert,
+  financialIrrLabel,
   irrStatusToKey,
   MetricGroup,
   MetricTable,
@@ -261,7 +262,7 @@ export function FinancialTabView({
             metrics={finMetrics}
             currency={currency}
             labels={{
-              irr: t('ies.result.irr'),
+              irr: financialIrrLabel(fin?.perspective, t),
               irrStatus: t('ies.result.irr_status'),
             }}
             irrKey={irrKey}

@@ -85,6 +85,7 @@
     "net_cashflows": [],
     "operation_years": 1,
     "payments_applied": [],
+    "perspective": "project",
     "price_basis": "tax_inclusive",
     "profile_id": "cn-north-demo",
     "schema": "ies.financial-evaluation",

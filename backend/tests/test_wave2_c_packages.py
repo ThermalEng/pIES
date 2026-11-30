@@ -307,6 +307,7 @@ def _sealed_k1n2() -> dict:
         "schema": "ies.financial-evaluation",
         "schema_version": "1.0.0",
         "status": "evaluated",
+        "perspective": "project",
         "evaluation_years": 3,
         "construction_period": 1,
         "operation_years": 2,

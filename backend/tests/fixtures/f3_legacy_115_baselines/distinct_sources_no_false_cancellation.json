@@ -168,6 +168,7 @@
         "t": 0
       }
     ],
+    "perspective": "project",
     "price_basis": "tax_exclusive",
     "profile_id": "distinct-no-cancel",
     "schema": "ies.financial-evaluation",

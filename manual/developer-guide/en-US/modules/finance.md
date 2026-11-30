@@ -73,15 +73,16 @@ Maintenance and equipment replacement expenses are declared explicitly in `maint
 
 When `demand_bindings` are configured, each bound outbound `out` electricity power interface multiplies its measured monthly peak power across each operating calendar month (derived from project baseline and Gregorian calendar including leap years) by its `demand_charges` rate inside the same optimization and rolls into yearly net cash flows. Zero-rate bindings retain true monthly peaks with zero charge; unbound cases emit no monthly demand bills.
 
-### Sealed Evaluation Block (`financial_evaluation`)
+### Sealed Evaluation Block (`financial_evaluation`) and Perspective (`perspective`)
 
-Once a usable primal solution is available, the Worker executes one same-solve evaluation and seals `schema: ies.financial-evaluation` (`schema_version: "1.0.0"`) inside result evidence:
+Once a usable solution is produced and a primary financial evaluator declaring `produces: [ies.financial-evaluation@1.0.0]` is enabled (at most one per task, identified strictly by its `produces` contract rather than plugin ID), its output seals inside result evidence under `schema: ies.financial-evaluation` (`schema_version: "1.0.0"`):
 
 | Core Section | Fields Included |
 |---|---|
+| Evaluation perspective | `perspective` (required non-empty string such as `"project"` for whole-project investment, `"equity"` for levered equity, or a plugin-declared perspective identifier; the official financial evaluator emits `"project"`) plus optional `perspective_description` |
 | Echoed frozen inputs | `evaluation_years`, `construction_period`, `operation_years`, `currency`, `price_basis`, `base_year`, `profile_id`, `discount_rate` |
 | Construction & cash items | `construction_total` (and unit), `annual_fixed_om`, `construction_units`, `payments_applied`, `net_cashflows` |
 | Operations & tax schedules | `annual_operation` (`energy_net` / `variable_om` / `fixed_om` / `maintenance` / `demand_charge` / `net`), `monthly_demand`, `tax_cash`, `annual_net_flows` |
 | Comparison & metrics | `comparison` (frozen sources & difference stream), `evaluation` (yearly `rows`, `npv`, `irr`/`irr_status`, `static_payback`/`dynamic_payback` with `_unit`/`_status`) |
 
-All monetary values preserve full precision as decimal fixed-point strings; UI displays and Excel exports project directly from this sealed block.
+The generator's optimization objective and the post-solve evaluator's perspective MAY differ (for example, optimizing whole-project after-tax NPV and then evaluating levered equity returns); UI tabs and Excel reports display the declared perspective verbatim without recomputing or endorsing global optimality under another perspective. All monetary values preserve full precision as decimal fixed-point strings.

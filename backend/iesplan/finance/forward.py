@@ -2401,6 +2401,7 @@ class _ForwardFinanceEvaluator:
             "schema": FINANCIAL_EVALUATION_SCHEMA,
             "schema_version": FINANCIAL_EVALUATION_VERSION,
             "status": "evaluated",
+            "perspective": "project",
             "evaluation_years": years,
             "construction_period": self.evaluation.construction_period,
             "operation_years": self.evaluation.operation_years,

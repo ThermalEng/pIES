@@ -46,6 +46,7 @@ class StagePluginSpec:
     parameters_schema: Mapping[str, object]
     consumes: tuple[str, ...] = ()
     produces: tuple[str, ...] = ()
+    capabilities: tuple[str, ...] = ()
     modes: tuple[str, ...] = ()
     precisions: tuple[str, ...] = ()
     outputs: tuple[str, ...] = ()
@@ -62,6 +63,12 @@ class StagePluginSpec:
         )
         object.__setattr__(self, "consumes", _freeze_contract_list(self.consumes, "consumes"))
         object.__setattr__(self, "produces", _freeze_contract_list(self.produces, "produces"))
+        capabilities = tuple(self.capabilities)
+        if any(not isinstance(item, str) or not item for item in capabilities):
+            raise ValueError("capabilities 条目须为非空字符串")
+        if len(set(capabilities)) != len(capabilities):
+            raise ValueError(f"capabilities 条目不得重复: {list(capabilities)!r}")
+        object.__setattr__(self, "capabilities", capabilities)
         for attr in ("modes", "outputs"):
             raw = tuple(getattr(self, attr))
             if any(not isinstance(item, str) or not item for item in raw):
@@ -91,9 +98,41 @@ class StagePluginSpec:
         advanced = manifest.get("advanced") or {}
         if not isinstance(advanced, Mapping):
             raise TypeError("manifest.advanced 须为 Mapping")
+        advanced_ext = advanced.get("extensions") or {}
+        if not isinstance(advanced_ext, Mapping):
+            raise TypeError("manifest.advanced.extensions 须为 Mapping")
+        composition = manifest.get("composition") or {}
+        if not isinstance(composition, Mapping):
+            raise TypeError("manifest.composition 须为 Mapping")
         extensions = manifest.get("extensions") or {}
         if not isinstance(extensions, Mapping):
             raise TypeError("manifest.extensions 须为 Mapping")
+
+        top_modes = tuple(manifest.get("modes") or ())
+        adv_modes = tuple(advanced.get("supported_modes") or ())
+        if top_modes and adv_modes and top_modes != adv_modes:
+            raise ValueError("manifest.modes 与 manifest.advanced.supported_modes 声明冲突")
+
+        top_precisions = tuple(manifest.get("precisions") or ())
+        adv_precisions = tuple(advanced.get("supported_precisions") or ())
+        if top_precisions and adv_precisions and top_precisions != adv_precisions:
+            raise ValueError("manifest.precisions 与 manifest.advanced.supported_precisions 声明冲突")
+
+        comp_companions = dict(composition.get("companions") or {})
+        adv_companions = dict(advanced.get("companions") or {})
+        if comp_companions and adv_companions and comp_companions != adv_companions:
+            raise ValueError("manifest.composition.companions 与 manifest.advanced.companions 声明冲突")
+
+        raw_capabilities = (
+            manifest.get("capabilities")
+            if "capabilities" in manifest
+            else extensions.get("capabilities") or advanced_ext.get("capabilities") or ()
+        )
+        raw_outputs = (
+            manifest.get("outputs")
+            if "outputs" in manifest
+            else extensions.get("supported_outputs") or ()
+        )
         return cls(
             plugin_id=manifest["plugin_id"],
             version=manifest["version"],
@@ -101,10 +140,11 @@ class StagePluginSpec:
             parameters_schema=manifest["parameters_schema"],
             consumes=tuple(manifest.get("consumes") or ()),
             produces=tuple(manifest.get("produces") or ()),
-            modes=tuple(advanced.get("supported_modes") or ()),
-            precisions=tuple(advanced.get("supported_precisions") or ()),
-            outputs=tuple(extensions.get("supported_outputs") or ()),
-            companions=dict(advanced.get("companions") or {}),
+            capabilities=tuple(raw_capabilities or ()),
+            modes=top_modes or adv_modes,
+            precisions=top_precisions or adv_precisions,
+            outputs=tuple(raw_outputs or ()),
+            companions=comp_companions or adv_companions,
         )
 
 
@@ -307,6 +347,7 @@ def validate_stage_compatibility(
 
     # 3. Resolve parallel evaluators and validate consumes/produces & parameters_schema.
     eval_specs: list[StagePluginSpec] = []
+    financial_eval_refs: list[str] = []
     for idx, ev in enumerate(config.evaluators):
         ev_ref = str(ev["evaluator"])
         ev_spec = _resolve_plugin(plugins, ev_ref, "evaluator")
@@ -326,10 +367,19 @@ def validate_stage_compatibility(
                 f"不支持标准评价输出契约 ({sorted(SUPPORTED_EVALUATOR_OUTPUT_CONTRACTS)!r})",
                 reason="incompatible-contracts",
             )
+        if FINANCIAL_EVALUATION_CONTRACT in ev_spec.produces:
+            financial_eval_refs.append(ev_spec.ref)
         check_parameters_against_schema(
             ev_spec.parameters_schema,
             ev["parameters"],  # type: ignore[arg-type]
             location_label=f"evaluators/{idx}/parameters",
+        )
+
+    if len(financial_eval_refs) > 1:
+        raise ComputationUnavailableError(
+            f"单次任务最多启用 1 个产出 {FINANCIAL_EVALUATION_CONTRACT!r} 的主财务评价器，"
+            f"当前启用了 {len(financial_eval_refs)} 个: {financial_eval_refs!r}",
+            reason="incompatible-evaluator",
         )
 
     # 4. Check explicit mode, precision, outputs, and optional companions constraints.

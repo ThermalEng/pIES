@@ -2132,6 +2132,7 @@ def test_r1_strict_output_contracts_and_variable_map_stream_invariants(tmp_path:
         "schema": "ies.financial-evaluation",
         "schema_version": "1.0.0",
         "status": "evaluated",
+        "perspective": "project",
         "evaluation_years": 1,
         "operation_years": 1,
         "construction_period": 0,
