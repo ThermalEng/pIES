@@ -9,12 +9,14 @@
 
 import type {
   Project,
+  ProjectCloneInput,
   ProjectCreateInput,
   ProjectDraft,
   ProjectListParams,
 } from '../../types'
 import type {
   DraftViewDto,
+  ProjectCloneRequestDto,
   ProjectCreateRequestDto,
   ProjectDto,
   ProjectListResponseDto,
@@ -87,7 +89,15 @@ export function createRequestFromInput(input: ProjectCreateInput): ProjectCreate
   }
 }
 
-/** 创建/归档响应 {project, my_role} → 前端 Project。 */
+/** 克隆输入 → 后端请求体(仅透传显式提供的字段)。 */
+export function cloneRequestFromInput(input?: ProjectCloneInput): ProjectCloneRequestDto {
+  const out: ProjectCloneRequestDto = {}
+  if (input?.name !== undefined) out.name = input.name
+  if (input?.description !== undefined) out.description = input.description
+  return out
+}
+
+/** 创建/克隆/归档响应 {project, my_role} → 前端 Project。 */
 export function projectFromMutation(res: ProjectMutationResponseDto): Project {
   return projectFromDto(res.project, res.my_role)
 }

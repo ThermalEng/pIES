@@ -12,6 +12,7 @@
 import type {
   PageResult,
   Project,
+  ProjectCloneInput,
   ProjectCreateInput,
   ProjectListParams,
 } from '../../types'
@@ -25,6 +26,7 @@ import type {
   ProjectViewResponseDto,
 } from './contracts'
 import {
+  cloneRequestFromInput,
   createRequestFromInput,
   projectFromMutation,
   projectFromView,
@@ -51,6 +53,15 @@ export async function createProject(input: ProjectCreateInput): Promise<Project>
 export async function getProject(id: number): Promise<Project> {
   const body = await request<ProjectViewResponseDto>(`/projects/${id}`)
   return projectFromView(body)
+}
+
+/** 轻量克隆项目(请求体与后端 ProjectCloneRequest 同形; 响应 {project, my_role})。 */
+export async function cloneProject(id: number, input?: ProjectCloneInput): Promise<Project> {
+  const body = await request<ProjectMutationResponseDto>(`/projects/${id}/clone`, {
+    method: 'POST',
+    body: cloneRequestFromInput(input),
+  })
+  return projectFromMutation(body)
 }
 
 /** 归档项目(响应 {project, my_role})。 */

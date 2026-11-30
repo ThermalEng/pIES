@@ -431,6 +431,31 @@ def allocate_project_model_suffix(db: Session, project_id: int) -> int:
     return 1
 
 
+def advance_project_model_suffix(db: Session, project_id: int, next_suffix: int) -> None:
+    """将项目的下一个 _N 编号至少推进到 next_suffix（用于项目克隆保留既有模型后缀）。"""
+    row = db.execute(
+        text("SELECT next_suffix FROM project_model_sequences WHERE project_id = :pid"),
+        {"pid": project_id},
+    ).first()
+    if row is None:
+        db.execute(
+            text(
+                "INSERT INTO project_model_sequences (project_id, next_suffix) "
+                "VALUES (:pid, :next_suffix)"
+            ),
+            {"pid": project_id, "next_suffix": next_suffix},
+        )
+    elif int(row[0]) < next_suffix:
+        db.execute(
+            text(
+                "UPDATE project_model_sequences SET next_suffix = :next_suffix "
+                "WHERE project_id = :pid"
+            ),
+            {"pid": project_id, "next_suffix": next_suffix},
+        )
+    db.flush()
+
+
 # ORM 表定义: Wave2A 由 iesplan.models.model_template 迁入, 表真相归本域所有。
 # ---------------------------------------------------------------------------
 

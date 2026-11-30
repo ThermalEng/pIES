@@ -16,6 +16,7 @@ import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent
 import { useNavigate, useOutletContext } from 'react-router-dom'
 
 import {
+  CloneProjectDialog,
   archiveProject,
   createProject,
   deleteProject,
@@ -88,9 +89,10 @@ export default function ProjectsPage() {
   const [createNameError, setCreateNameError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
 
-  // 归档 / 删除确认对话框
+  // 归档 / 删除 / 克隆确认对话框
   const [archiveTarget, setArchiveTarget] = useState<Project | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Project | null>(null)
+  const [cloneTarget, setCloneTarget] = useState<Project | null>(null)
 
   // 项目包导入对话框(打开即全新流程; 确认成功后刷新列表)
   const [importOpen, setImportOpen] = useState(false)
@@ -425,6 +427,14 @@ export default function ProjectsPage() {
                       <Button size="sm" variant="secondary" onClick={() => openProject(project)}>
                         {t('ies.project.open')}
                       </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={rowBusy}
+                        onClick={() => setCloneTarget(project)}
+                      >
+                        {t('ies.project.clone')}
+                      </Button>
                       {archived ? (
                         <Button
                           size="sm"
@@ -591,6 +601,20 @@ export default function ProjectsPage() {
           {t('ies.project.delete_confirm', { name: deleteTarget?.name ?? '' })}
         </Alert>
       </Dialog>
+
+      {/* 轻量克隆项目(复制可编辑工作状态与当前数据集引用) */}
+      <CloneProjectDialog
+        project={cloneTarget}
+        onClose={() => setCloneTarget(null)}
+        onCloned={async (cloned) => {
+          setNotice({ kind: 'success', text: t('ies.project.clone_ok', { name: cloned.name }) })
+          await loadProjects(false, true)
+        }}
+        onOpenProject={(projectId) => {
+          setCloneTarget(null)
+          void navigate(`/projects/${projectId}`)
+        }}
+      />
 
       {/* 项目包导入(确认成功后刷新列表, 结果只决定对话框 done.refresh 展示;
           打开新项目与关闭统一重置对话框本地状态) */}

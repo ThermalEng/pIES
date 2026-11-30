@@ -9,10 +9,12 @@
  * 路由挂载见 WorkbenchPage.tsx(子页面均为其嵌套路由)。
  */
 
+import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { NavLink, Outlet } from 'react-router-dom'
+import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 
-import { Icon, Spinner } from '../components/ui'
+import { Button, Icon, Spinner } from '../components/ui'
+import { CloneProjectDialog } from '../features/projects'
 import { useI18n } from '../i18n'
 import { useWorkbench } from './workbench'
 import type { AutosaveStatus } from './workbench'
@@ -166,7 +168,9 @@ function AutosaveIndicator({ status }: { status: AutosaveStatus }) {
  */
 export default function ProjectPage() {
   const { t } = useI18n()
+  const navigate = useNavigate()
   const { projectId, project, currentVersion, autosave } = useWorkbench()
+  const [cloneOpen, setCloneOpen] = useState(false)
 
   const projectName = project?.name ?? t('ies.nav.workbench')
 
@@ -206,6 +210,11 @@ export default function ProjectPage() {
             ) : null}
           </div>
           <div className="wb-header__status">
+            {project && project.role === 'owner' ? (
+              <Button size="sm" variant="secondary" onClick={() => setCloneOpen(true)}>
+                {t('ies.project.clone_title')}
+              </Button>
+            ) : null}
             <AutosaveIndicator status={autosave} />
           </div>
         </header>
@@ -213,6 +222,14 @@ export default function ProjectPage() {
           <Outlet />
         </main>
       </div>
+      <CloneProjectDialog
+        project={cloneOpen && project ? project : null}
+        onClose={() => setCloneOpen(false)}
+        onOpenProject={(clonedId) => {
+          setCloneOpen(false)
+          void navigate(`/projects/${clonedId}`)
+        }}
+      />
     </div>
   )
 }
