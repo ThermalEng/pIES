@@ -488,8 +488,22 @@ def test_runner_evaluator_retry_decoupled_from_official_finance_id(
     assert merged["evaluator_results"][0]["status"] == "succeeded"
 
 
+def _find_repo_root() -> Path | None:
+    import os
+
+    env_root = os.environ.get("PIES_REPO_ROOT")
+    candidates = [Path(env_root)] if env_root else []
+    candidates.extend([Path(__file__).resolve().parents[2], Path("/repo")])
+    for candidate in candidates:
+        if (candidate / "docker-compose.yml").is_file() and (candidate / "sdk" / "Dockerfile.base").is_file():
+            return candidate
+    return None
+
+
 def test_base_dockerfile_and_compose_invariants() -> None:
-    repo_root = Path(__file__).resolve().parents[2]
+    repo_root = _find_repo_root()
+    if repo_root is None:
+        pytest.skip("Repository root not mounted inside isolated backend image")
     base_df = (repo_root / "sdk" / "Dockerfile.base").read_text(encoding="utf-8")
     assert "numpy" in base_df
     assert "highspy==1.7.2" in base_df
