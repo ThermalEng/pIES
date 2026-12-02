@@ -78,11 +78,14 @@ class ImportValidationError(AppError):
     severity = SEVERITY_ERROR
     message_key = "ies.diag.pkg.invalid"
 
-    def __init__(self, reasons: list[str], message: str = "") -> None:
+    def __init__(
+        self, reasons: list[str], message: str = "", *, message_key: str | None = None
+    ) -> None:
         self.reasons = list(reasons)
         super().__init__(
             message or f"项目包校验失败: {'; '.join(reasons)}",
             params={"reasons": list(reasons)},
+            message_key=message_key,
         )
 
 

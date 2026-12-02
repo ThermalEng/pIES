@@ -147,6 +147,7 @@ export const messagesEn: Record<string, string> = {
   'ies.import.pick_another': 'Choose another file',
   'ies.import.uploading': 'Uploading {file}…',
   'ies.import.upload_failed': 'Upload failed ({file})',
+  'ies.import.missing_dependencies': 'This project package requires the following device models or calculation plugins. Install and enable them in the Customization Center, then upload the package again.',
   'ies.import.proposal_hint': 'The server accepted this package; confirming creates an independent new project (no existing project is overwritten).',
   'ies.import.snapshot_name': 'Project name in package',
   'ies.import.snapshot_currency': 'Currency',

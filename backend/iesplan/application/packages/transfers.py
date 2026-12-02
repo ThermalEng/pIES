@@ -23,6 +23,7 @@ from iesplan import __version__
 from iesplan import audit as audit_domain
 from iesplan import configuration as configuration_domain
 from iesplan import dataset as dataset_domain
+from iesplan import ecosystem as ecosystem_domain
 from iesplan import model as model_domain
 from iesplan import project as project_domain
 from iesplan import results as results_domain
@@ -38,6 +39,10 @@ from iesplan.application.configuration import (
 )
 from iesplan.application.configuration import (
     publish_accepted_finance_state as _publish_accepted_finance_state,
+)
+from iesplan.application.ecosystem import (
+    configured_plugin_identities,
+    list_user_enabled_device_documents,
 )
 from iesplan.application.models import (
     MODEL_MEDIA_TYPE as _MODEL_MEDIA_TYPE,
@@ -57,6 +62,7 @@ from iesplan.application.projects import (
     store_content_object as _store_content_object,
 )
 from iesplan.application.results import evidence_content as read_evidence_content
+from iesplan.computation import parse_calculation_config_json
 from iesplan.core.content import Content
 from iesplan.core.contracts import (
     PlanningConfig,
@@ -323,6 +329,13 @@ def _build_package_zip(
             _add("planning_config.yaml", planning_raw, "application/yaml")
             zf.writestr("planning_config.yaml", planning_raw)
             configs_meta["planning_config"] = "planning_config.yaml"
+        calculation = configuration_domain.get_latest_calculation_config(db, project.id)
+        if calculation is not None:
+            path = "calculation_config.json"
+            calculation_raw = json.dumps(calculation.content, ensure_ascii=False, indent=2).encode("utf-8")
+            _add(path, calculation_raw, "application/json")
+            zf.writestr(path, calculation_raw)
+            configs_meta["calculation_config"] = path
         if configs_meta:
             files_meta["configs"] = configs_meta
 
@@ -648,10 +661,11 @@ def _unique_project_name(db: Session, base: str) -> str:
 
 
 def parse_config_files(entries: dict[str, bytes], manifest: dict) -> dict:
-    """解析包内财务三件套/规划配置 YAML(0.6.5 条目 1-2), 严格校验。
+    """解析包内财务、规划和可选计算配置，严格校验公开契约。
 
     返回 {"profile": FinanceProfile, "overrides": FinanceOverrides,
-          "effective": EffectiveFinanceConfig, "planning": PlanningConfig | None};
+          "effective": EffectiveFinanceConfig, "planning": PlanningConfig,
+          "calculation": CalculationConfig};
     包未携带配置时返回 {}(导入后项目无配置, 不静默默认)。
 
     校验(任一失败 → ImportValidationError, 拒绝整个导入):
@@ -683,9 +697,10 @@ def parse_config_files(entries: dict[str, bytes], manifest: dict) -> dict:
         "finance_overrides": overrides_path,
         "effective_finance": effective_path,
     }
-    for field, path in required.items():
-        if path is None:
-            reasons.append(f"清单 files.configs 缺少 {field} 条目")
+    if planning_path is not None or any(field in configs_meta for field in required):
+        for field, path in required.items():
+            if path is None:
+                reasons.append(f"清单 files.configs 缺少 {field} 条目")
     if planning_path is not None and profile_path is None:
         reasons.append("包内携带规划配置但缺少财务三件套(规划必须引用已生成的有效财务快照)")
     if reasons:
@@ -694,6 +709,14 @@ def parse_config_files(entries: dict[str, bytes], manifest: dict) -> dict:
     group = _parse_triplet_group(
         entries, profile_path, overrides_path, effective_path, planning_path, label="包内",
     )
+    if "calculation_config" in configs_meta:
+        path = configs_meta["calculation_config"]
+        if not isinstance(path, str) or path not in entries:
+            raise ImportValidationError(["清单 files.configs.calculation_config 指向的包内文件缺失"])
+        try:
+            group["calculation"] = parse_calculation_config_json(entries[path])
+        except (ValueError, TypeError) as exc:
+            raise ImportValidationError([f"包内计算配置 {path} 无效: {exc}"]) from exc
     if "effective" in group and "profile" in group:
         if group["effective"].profile_id != group["profile"].profile_id:
             raise ImportValidationError(["包内 Effective 与 Profile 来源不一致"])
@@ -853,7 +876,7 @@ def _is_carried_model_document(raw: bytes) -> bool:
     return isinstance(doc, dict) and isinstance(doc.get("device"), dict)
 
 
-def _check_content_structures(entries: dict[str, bytes], manifest: dict) -> set[str]:
+def _check_content_structures(docs: list[tuple[str, dict]]) -> set[str]:
     """内容文档消费结构校验 + 引用集合收集(上传入口, 先于其他内容消费者)。
 
     返回内容声明的 ``project_models`` 引用集合; 以下结构被后续校验与导入
@@ -870,12 +893,41 @@ def _check_content_structures(entries: dict[str, bytes], manifest: dict) -> set[
     """
     reasons: list[str] = []
     referenced: set[str] = set()
-    for label, content in _package_content_docs(entries, manifest):
+    for label, content in docs:
         referenced |= _content_model_ref_ids(content, label, reasons)
         _check_model_section(content, label, reasons)
     if reasons:
         raise ImportValidationError(reasons)
     return referenced
+
+
+def _check_ecosystem_dependencies(
+    db: Session,
+    user_id: int,
+    contents: list[tuple[str, dict]],
+    carried_models: set[str],
+    device_documents: Mapping[str, Any],
+    calculation: dict[str, Any] | None,
+) -> None:
+    """项目包依赖目标成员已启用的实例制品。项目模型文本已随包携带。"""
+    required_devices = {
+        device["device_type"]
+        for _, content in contents
+        for device in content["model"]["devices"]
+        if isinstance(device.get("device_type"), str) and device["device_type"]
+    }
+    missing = required_devices - carried_models - device_documents.keys()
+    if calculation is not None:
+        required_plugins = set(configured_plugin_identities(calculation))
+        available_plugins = {
+            (record.kind, record.stable_id, record.version)
+            for record in ecosystem_domain.list_enabled_artifacts_for_user(db, user_id)
+        }
+        missing.update(
+            f"{stable_id}@{version}" for _, stable_id, version in required_plugins - available_plugins
+        )
+    if missing:
+        raise ImportValidationError(sorted(missing), message_key="ies.import.missing_dependencies")
 
 
 def _check_model_section(content: dict, label: str, reasons: list[str]) -> None:
@@ -1129,25 +1181,7 @@ def import_proposal(
     - 确认导入见 confirm_import(确认时才创建新项目身份, 导入者成为所有者)。
     """
     manifest, entries = _parse_package(file_bytes)
-    # 1) 暂存对象: 包内全部对象按对象 id 落盘(每次写入新对象, 无内容去重)
-    staged: dict[str, dict] = {}  # path → 元数据 dict(公开门面)
-    for entry in manifest.get("objects", []):
-        path = entry["path"]
-        staged[path] = put_object(
-            db,
-            entries[path],
-            entry.get("media_type") or "application/octet-stream",
-            source_category="project_package_import",
-        )
-    # 源包落盘为新对象(每次提案新建对象行; 仅此一次, 结果记入提案)
-    source_obj = put_object(
-        db,
-        file_bytes,
-        PACKAGE_MEDIA_TYPE,
-        source_category="import_package_source",
-    )
-
-    # 2) 拟创建项目快照: 只做命名/币种/基线的输入校验与快照记录, 不创建
+    # 拟创建项目快照: 只做命名/币种/基线的输入校验与快照记录, 不创建
     # 普通项目(确认时才创建新项目身份, 导入者成为所有者, 原授权不迁移)。
     project_meta = manifest.get("project") or {}
     name = str(project_meta.get("name") or "导入项目")
@@ -1159,27 +1193,36 @@ def import_proposal(
         baseline = ProjectBaseline.from_dict(project_meta.get("project_baseline"))
     except ProjectBaselineError as exc:
         raise ImportValidationError([f"包内项目计算基线非法: {exc}"]) from exc
-    # 1b) 内容文档消费结构 + 引用集合(先于历史配置依赖消费内容)
-    referenced = _check_content_structures(entries, manifest)
-    # 1c) 先核对所有携带设备模型的完整性，再按各版本精确上下文核对关系。
+    content_docs = _package_content_docs(entries, manifest)
+    referenced = _check_content_structures(content_docs)
     _check_model_dependencies(entries, manifest, referenced)
-    # 1d) 历史依赖校验包括各历史规划对应的端口关系；禁止借用当前草稿。
-    from iesplan.application.ecosystem import list_user_enabled_device_documents
-
+    package_configs = parse_config_files(entries, manifest)
     device_documents = {
         record.stable_id: doc for record, doc in list_user_enabled_device_documents(db, user.id)
     }
+    calculation = package_configs.get("calculation")
+    _check_ecosystem_dependencies(
+        db, user.id, content_docs, referenced, device_documents,
+        calculation.to_dict() if calculation is not None else None,
+    )
+    # 历史规划按对应版本核对端口；当前规划只引用当前草稿。
     _check_version_dependencies(entries, manifest, baseline, device_documents)
-    # 当前规划来自包内当前配置，其端口必须引用包内当前草稿的实例。
-    package_configs = parse_config_files(entries, manifest)
     if "planning" in package_configs:
-        draft_doc = json.loads(entries["draft.json"].decode("utf-8"))
         _check_package_step_relations(
-            package_configs["planning"],
-            draft_doc.get("content") or {},
+            package_configs["planning"], content_docs[0][1],
             entries, manifest, device_documents, label="当前规划",
         )
     schema_version = int(project_meta.get("schema_version", 1) or 1)
+
+    # 校验通过后写入暂存对象及源包。
+    staged: dict[str, dict] = {}
+    for entry in manifest.get("objects", []):
+        path = entry["path"]
+        staged[path] = put_object(
+            db, entries[path], entry.get("media_type") or "application/octet-stream",
+            source_category="project_package_import",
+        )
+    source_obj = put_object(db, file_bytes, PACKAGE_MEDIA_TYPE, source_category="import_package_source")
 
     # 3) 导入提案(校验报告 + 分区提交内容, 01 §10.4)
     # 不再写 source_path(该列可空且无任何消费点) —— storage_path 属
@@ -1240,6 +1283,9 @@ def import_proposal(
                 # 只陈述包内容有无; 导入确认时服务层生成 revision(测试头注)。
                 "planning": {
                     "present": "planning" in package_configs,
+                },
+                "calculation": {
+                    "present": calculation is not None,
                 },
             },
             "staging": {
@@ -1731,6 +1777,10 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
             raise ImportValidationError(
                 [f"包内配置在确认阶段发布失败: {getattr(exc, 'code', 'PKG-IMP-001')} {exc}"]
             ) from exc
+    if calculation_path := configs_meta.get("calculation_config"):
+        configuration_domain.create_calculation_config(
+            db, project_id=project.id, content=json.loads(entries[calculation_path]), created_by=user.id,
+        )
 
     # 7) 提案收尾 + 审计(提案状态经 package 域状态机推进, 写入新项目关联)
     _set_proposal_review(

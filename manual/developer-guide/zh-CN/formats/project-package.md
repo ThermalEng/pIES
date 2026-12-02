@@ -2,7 +2,7 @@
 
 > 契约标识：`ies.project-package`；目标 `format_version`：`"1.0.0"`；文件格式：`*.zip`（根含 `manifest.json`）
 
-项目包是项目的离线交换与归档载体，完整包含当前工作状态、包内历史版本及其恢复所需的财务配置、规划配置、数据集版本、项目模型与历史结果证据。包内不包含账号、密码、会话、权限或宿主机路径；源库内部 ID 仅作为包内映射键，导入确认时统一在目标库重新分配身份。
+项目包是项目的离线交换与归档载体，包含当前工作状态、历史版本、财务与规划配置、当前计算配置、数据集版本、项目模型与历史结果证据。包内不包含账号、密码、会话、权限或宿主机路径。源库内部 ID 仅作为包内映射键，导入确认时在目标库分配新身份。
 
 ## ZIP 目录布局
 
@@ -14,6 +14,7 @@ finance_profile.yaml            # 当前工作状态财务 Profile
 finance_overrides.yaml          # 当前工作状态财务 Overrides（无覆盖时为空覆盖文档）
 effective_finance.yaml          # 当前工作状态 Effective 快照（由来源合并验证）
 planning_config.yaml            # 当前工作状态规划配置（当前无规划时缺席）
+calculation_config.json        # 当前计算配置（已保存时携带）
 versions/0001.json …            # 包内历史版本快照
 datasets/{dataset_id}/v{version_no}/dataset.json    # 数据版本元数据
 datasets/{dataset_id}/v{version_no}/{file_kind}.csv # 对应版本数据 CSV
@@ -69,6 +70,12 @@ models/{来源 device_id}.json     # 草稿与历史版本引用的项目模型�
 
 - 必须精确携带当前草稿及包内全部历史版本内容引用的所有项目模型规范 JSON 文本（按来源编号升序），携带集合与引用集合必须完全相等（缺少引用模型或包含未引用模型均拒绝导入）；仅出现于历史结果证据的设备类型字符串不纳入此集合。
 - 每项提供 `{device_id, base_device_id, model_text}`：确认导入时按 `base_device_id` 经正式模型保存入口在目标项目重新校验、分配本项目新 `_N` 编号与生成校验回执，并将草稿与历史版本中的模型引用和实例 `device_type` 映射为新 ID。
+
+### 当前计算配置与生态依赖
+
+- `files.configs.calculation_config` 可指向包内 `calculation_config.json`，正文遵循 `ies.calculation-config@1.0.0`。确认导入后成为新项目的首个计算配置修订。未携带此文件的旧包仍可导入，计算配置留空。
+- 上传时核对草稿与历史版本所用的实例设备模型，以及当前计算配置选择的确切插件版本。目标成员需要提前安装并启用这些制品。缺少依赖时，`params.reasons` 列出设备稳定 ID 或插件 `ID@版本`，并提示到定制中心处理后重新上传。
+- 项目自定义设备模型按 `files.models` 随包迁移。实例设备模型和插件制品由目标实例管理。仅存在于历史结果证据中的引用无需安装。
 
 ## 两阶段导入语义
 

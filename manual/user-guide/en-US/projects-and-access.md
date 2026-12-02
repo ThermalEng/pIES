@@ -28,6 +28,15 @@ A project package (`.zip`) transfers or shares a complete project (including mod
 2. **Upload Proposal**: On the **Projects** page, the recipient clicks **Import project package** and selects the `.zip` file. The system parses it and displays a proposal preview (original project name, currency, and number of staged objects).
 3. **Confirm import**: Confirming creates a standalone new project owned by the importing user without overwriting the original or any existing project; cancelling aborts the import. If confirmation succeeds on the server while refreshing the project list times out, click the refresh button instead of confirming again.
 
+If upload reports missing device models or calculation plugins, install and enable the listed IDs and versions in the **Customization Center**, then select the same package again. The official offline suite installs on first startup and is enabled by default for new members.
+
+### Offline demo projects
+
+- [Campus Heat Pump (ZIP)](/examples/campus-heat-pump.zip) includes a grid connection, electric demand, and a heat pump. It demonstrates heat-pump capacity planning.
+- [Campus PV and Gas Heating (ZIP)](/examples/campus-pv-gas.zip) includes grid-connected PV, a gas boiler, and heat demand. It demonstrates PV capacity planning and financial evaluation.
+
+Download a ZIP from the Help Center and import it using the steps above. You can clone it from the Projects list before submitting a calculation. Both demos include a calculation config and hourly data. For a trial run, use a construction period of 0 years, 1 operating year, a 1-year evaluation, an 8% discount rate, construction payments `[{"t":0,"ratio":1}]`, and maintenance expenses `[]`.
+
 ## Project Versions and Historical Restore
 
 The workbench continuously autosaves your working draft, **but autosave does not create permanent versions**. Use **Versions** in the left navigation to explicitly seal and restore project states:
