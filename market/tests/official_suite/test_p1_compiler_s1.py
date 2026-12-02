@@ -17,12 +17,11 @@ from dataclasses import replace
 from unittest.mock import patch
 
 import pytest
+from _compiler_testkit import HIGHS_MILP_PROVIDER, make_project_builder
 from bundle_testkit import materialized_file
 from bundle_testkit import mps_columns as _mps_column_names
 from iesplan.assembly.contracts import ValidatedAssemblyArtifact, ValidationReceipt
-from iesplan.computation import MaterializedSet, build_registry, write_mps
-from iesplan.computation.generators import highs_milp as generator
-from iesplan.computation.generators import project
+from iesplan.computation import MaterializedSet, build_registry
 from iesplan.computation.sequences import materialize_non_predictive_series
 from iesplan.finance import IncomeTaxRule
 from legacy_solve_testkit import (
@@ -34,6 +33,9 @@ from legacy_solve_testkit import (
 from legacy_solve_testkit import (
     succeeded_receipt as _receipt,
 )
+from milp import highs_milp as generator
+from milp import project
+from milp.mps import write_mps
 from test_highs_milp_provider import _campus_inputs
 from test_project_model import HEATER_YAML, POINTS, _contribution, _inputs
 
@@ -48,8 +50,8 @@ def measured_generate():
     # high water. Preserve each interval high water before every reset and
     # aggregate them to cover the *entire* generate call.
     memory_peaks = {"whole_generate": 0}
-    original_new = project._new_builder
-    original_build = generator.build_project_model_package
+    original_new = project._new_builder_from_normalized
+    original_build = generator.build_project_model_package_from_normalized
     original_metadata = generator._variable_map_header_bytes
 
     def capture_builder(*args, **kwargs):
@@ -101,13 +103,13 @@ def measured_generate():
     try:
         start = time.perf_counter()
         with (
-            patch.object(project, "_new_builder", capture_builder),
-            patch.object(generator, "build_project_model_package",
+            patch.object(project, "_new_builder_from_normalized", capture_builder),
+            patch.object(generator, "build_project_model_package_from_normalized",
                          measure("model_and_recovery_declarations", original_build)),
             patch.object(generator, "_variable_map_header_bytes",
                          measure("metadata_serialization", original_metadata)),
         ):
-            bundle = generator.HIGHS_MILP_PROVIDER.generate(*inputs)
+            bundle = HIGHS_MILP_PROVIDER.generate(*inputs)
             sizes = {}
             for path, content in bundle.files.items():
                 label = "mps_write" if path == generator.PROBLEM_PATH else "parameter_records"
@@ -316,7 +318,7 @@ def test_two_instances_planned_initial_and_varying_steps():
         )
 
     art, series = setup(doc)
-    builder = project._new_builder(art, models, series, finance, evaluation)
+    builder = make_project_builder(art, models, series, finance, evaluation)
     model, _units, _objective_unit = builder.build()
     rows = {row.name: row for row in model.constraints}
     def coefficients(row):
@@ -343,7 +345,7 @@ def test_two_instances_planned_initial_and_varying_steps():
     # The reordered case also uses the same PUBLIC provider generate boundary,
     # not a second/private runtime model or an adapter-side reconstruction.
     public_config = replace(config, generator=generator.GENERATOR_REF)
-    provider = build_registry((generator.HIGHS_MILP_PROVIDER,)).resolve(public_config)
+    provider = build_registry((HIGHS_MILP_PROVIDER,)).resolve(public_config)
     bundle = provider.generate(
         reversed_art, dict(reversed(tuple(models.items()))), reversed_series,
         finance, public_config, evaluation,

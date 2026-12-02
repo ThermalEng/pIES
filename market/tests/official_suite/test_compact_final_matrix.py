@@ -6,20 +6,14 @@ import weakref
 from array import array
 
 import pytest
-from iesplan.computation.errors import ComputationUnavailableError
-from iesplan.computation.generators import SparseModel
-from iesplan.computation.generators.bound_inference import BoundInferenceEngine
-from iesplan.computation.generators.compiler_ir import CompilerAnalysis, IndexDomain, SourceLocation
-from iesplan.computation.generators.linear import (
-    LinearConstraint,
-    LinearExpression,
-    LinearModel,
-    LinearVariable,
-)
-from iesplan.computation.generators.matrix import ColumnEntries, MatrixColumns, MatrixRows
-from iesplan.computation.generators.mps import write_mps
-from iesplan.computation.generators.relation_storage import AffineRows, BoundTable
-from iesplan.computation.generators.sources import SourceTrace
+from milp.bound_inference import BoundInferenceEngine
+from milp.compiler_ir import CompilerAnalysis, IndexDomain, SourceLocation
+from milp.linear import LinearConstraint, LinearExpression, LinearModel, LinearVariable
+from milp.matrix import ColumnEntries, MatrixColumns, MatrixRows, SparseModel
+from milp.mps import write_mps
+from milp.normalized_input import ComputationUnavailableError
+from milp.relation_storage import AffineRows, BoundTable
+from milp.sources import SourceTrace
 from test_compact_bound_storage import _chain
 
 
@@ -135,7 +129,7 @@ def test_analysis_rows_are_reused_without_per_slot_final_objects():
 
 
 def test_real_project_does_not_recover_per_step_analysis_dtos(monkeypatch):
-    from iesplan.computation.generators.project import build_project_model
+    from _compiler_testkit import build_project_model
     from test_highs_milp_provider import _campus_inputs
 
     def no_dto(*args):

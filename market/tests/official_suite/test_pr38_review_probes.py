@@ -1,7 +1,8 @@
 """Independent PR38 counterexamples; desired invariants, not production edits."""
 from dataclasses import replace
 
-from iesplan.computation.generators.compiler_ir import (
+from _compiler_testkit import build_project_model
+from milp.compiler_ir import (
     BoundFact,
     CompilerAnalysis,
     CompilerInventory,
@@ -10,13 +11,8 @@ from iesplan.computation.generators.compiler_ir import (
     SemanticRelation,
     SourceLocation,
 )
-from iesplan.computation.generators.linear import (
-    LinearConstraint,
-    LinearExpression,
-    LinearVariable,
-)
-from iesplan.computation.generators.project import build_project_model
-from iesplan.modeling import BinaryNode, NumberNode, RefNode
+from milp.linear import LinearConstraint, LinearExpression, LinearVariable
+from milp.normalized_input import BinaryNode, NumberNode, RefNode
 from test_p2_s2_derivation import _make_family
 from test_project_model import GEN_YAML, _contribution, _finance_payload, _gen_inputs
 

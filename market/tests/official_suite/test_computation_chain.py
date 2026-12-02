@@ -20,29 +20,24 @@ from pathlib import Path
 from time import perf_counter
 
 import pytest
+from _compiler_testkit import HIGHS_MILP_PROVIDER
 from bundle_testkit import materialized_file
+from ies_official_compute.finance_rules import (
+    IRREvaluationStatus,
+    PaybackStatus,
+    evaluate_project_investment,
+)
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation import (
-    HIGHS_MILP_PROVIDER,
     SOLVER_BUNDLE_MPS_CONTRACT,
     AttemptContext,
     CalculationConfig,
     build_registry,
     materialize_non_predictive_series,
 )
-from iesplan.computation.generators.highs_milp import (
-    EXECUTOR_REF,
-    GENERATOR_REF,
-    SOLVER_REF,
-)
 from iesplan.core.content import read_content
 from iesplan.devices import init_registry, list_devices
-from iesplan.finance import (
-    IRREvaluationStatus,
-    PaybackStatus,
-    effective_from_yaml,
-    evaluate_project_investment,
-)
+from iesplan.finance import effective_from_yaml
 from iesplan.modeling import build_math_contribution
 from legacy_solve_testkit import (
     HIGHS_EXECUTABLE_REF,
@@ -51,6 +46,7 @@ from legacy_solve_testkit import (
     restore_bundle_solution,
     run_bundle_local,
 )
+from milp.highs_milp import EXECUTOR_REF, GENERATOR_REF, SOLVER_REF
 
 BACKEND_ROOT = Path(__file__).resolve().parents[3] / "backend"
 SAMPLES = BACKEND_ROOT / "iesplan" / "assembly" / "samples"
@@ -443,7 +439,7 @@ def test_gas_volume_driver_same_source_across_gates() -> None:
     """
     from decimal import Decimal
 
-    from iesplan.computation.generators.project import build_project_model
+    from _compiler_testkit import build_project_model
     from iesplan.core.units import to_si
     from iesplan.finance import effective_from_yaml as _effective_from_yaml
 

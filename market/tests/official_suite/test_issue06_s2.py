@@ -7,18 +7,20 @@
 from __future__ import annotations
 
 import subprocess
+from dataclasses import replace
 from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+from _compiler_testkit import make_synthetic_builder
 from bundle_testkit import mps_columns as _mps_column_names
-from iesplan.computation.generators.linear import LoweringUnsupportedError
-from iesplan.computation.generators.mps import write_mps
-from iesplan.computation.generators.project import _ProjectBuilder
-from iesplan.finance import FinanceProfile, merge_effective
+from iesplan.finance import FinanceProfile, freeze_comparison, merge_effective, parse_comparison
 from iesplan.tasks.contracts import parse_evaluation_input
 from legacy_solve_testkit import HIGHS_ADAPTER_PATH
 from legacy_solve_testkit import parse_highs_solution as _parse_solution
+from milp.linear import LoweringUnsupportedError
+from milp.mps import write_mps
+from milp.project import _ProjectBuilder
 
 
 def _scale(inst: str, value: str) -> dict:
@@ -39,12 +41,12 @@ def _expense(amount: str, *terms: dict) -> dict:
     return {"year": 1, "amount": amount, "currency": "CNY", "terms": list(terms)}
 
 
-def _builder(
+def _maintenance_inputs(
     expenses: list[dict], *, taxes: bool = False, second_planned: bool = False,
     same_category: bool = True, upper: str | None = "10", fixed_capacity: bool = False,
     currency: str = "CNY",
-    finance_patch=None, evaluation_patch=None,
-) -> _ProjectBuilder:
+    finance_patch=None, evaluation_patch=None, doc_patch=None, comparison=None,
+):
     """S1 已冻结的形态直接进入生产 builder：设备仅含标量 property。"""
     vat_rule = {
         "kind": "vat", "label_ref": "vat_tag", "settlement": "monthly",
@@ -159,9 +161,24 @@ def _builder(
     if evaluation_patch is not None:
         evaluation_patch(evaluation_data)
     evaluation = parse_evaluation_input(evaluation_data)
-    return _ProjectBuilder(
-        doc=doc, devices=doc["devices"], models={name: contribution for name in doc["devices"]},
-        series=(), finance=finance, evaluation=evaluation, point_count=0, step_s=3600.0,
+    if doc_patch is not None:
+        doc_patch(doc)
+    if comparison is not None:
+        years = evaluation.evaluation_years
+        frozen = freeze_comparison(parse_comparison(comparison, years=years), years=years, currency=currency)
+        evaluation = replace(evaluation, comparison=frozen)
+    return doc, {name: contribution for name in doc["devices"]}, finance, evaluation
+
+
+def _builder(expenses, **kwargs) -> _ProjectBuilder:
+    return _compile_maintenance(_maintenance_inputs(expenses, **kwargs))
+
+
+def _compile_maintenance(inputs) -> _ProjectBuilder:
+    doc, models, finance, evaluation = inputs
+    return make_synthetic_builder(
+        doc=doc, devices=doc["devices"], models=models, series=(),
+        finance=finance, evaluation=evaluation, point_count=0, step_s=3600.0,
     )
 
 
@@ -379,44 +396,39 @@ def test_s3_scoped_fixed_residual_is_invariant_to_binding_order(tmp_path) -> Non
         }]
 
     def make(reverse: bool) -> _ProjectBuilder:
-        builder = _builder([_expense("0"), _expense("0")], taxes=True,
-                           second_planned=True, finance_patch=patch)
-        doc = builder.doc
-        doc["planning"]["variables"]["cap_a"]["upper_bound"] = "0"
-        doc["planning"]["variables"]["cap_b"]["lower_bound"] = "5"
-        doc["planning"]["variables"]["cap_b"]["upper_bound"] = "5"
-        doc["planning"]["constraints"] = {}
-        doc["planning"]["construction_units"] = {
-            "a_unit": {
-                "device_ref": "a", "mode": "optional",
-                "scales": {"cap_a": {
-                    "active_lower_bound": "1", "active_upper_bound": "10",
-                }},
-            },
-            "b_unit": {
-                "device_ref": "b", "mode": "mandatory",
-                "scales": {"cap_b": {
-                    "active_lower_bound": "5", "active_upper_bound": "5",
-                }},
-            },
-        }
-        bindings = doc["finance_binding"]["instances"]
-        for inst_id, unit_id in (("a", "a_unit"), ("b", "b_unit")):
-            bindings[inst_id]["cost_occurrence"] = {
-                "upfront_capex": {
-                    "kind": "construction_unit", "unit_ref": unit_id,
+        def adjust_document(doc):
+            doc["planning"]["variables"]["cap_a"]["upper_bound"] = "0"
+            doc["planning"]["variables"]["cap_b"]["lower_bound"] = "5"
+            doc["planning"]["variables"]["cap_b"]["upper_bound"] = "5"
+            doc["planning"]["constraints"] = {}
+            doc["planning"]["construction_units"] = {
+                "a_unit": {
+                    "device_ref": "a", "mode": "optional",
+                    "scales": {"cap_a": {
+                        "active_lower_bound": "1", "active_upper_bound": "10",
+                    }},
+                },
+                "b_unit": {
+                    "device_ref": "b", "mode": "mandatory",
+                    "scales": {"cap_b": {
+                        "active_lower_bound": "5", "active_upper_bound": "5",
+                    }},
                 },
             }
-        order = ("b", "a", "old") if reverse else ("a", "b", "old")
-        doc["finance_binding"]["instances"] = OrderedDict(
-            (name, bindings[name]) for name in order
-        )
-        # The builder references this planning mapping, and no additional
-        # planning variable is created; only its declared bounds change.
-        return _ProjectBuilder(
-            doc=doc, devices=doc["devices"], models=builder.models,
-            series=(), finance=builder.finance, evaluation=builder.evaluation,
-            point_count=0, step_s=3600.0,
+            bindings = doc["finance_binding"]["instances"]
+            for inst_id, unit_id in (("a", "a_unit"), ("b", "b_unit")):
+                bindings[inst_id]["cost_occurrence"] = {
+                    "upfront_capex": {
+                        "kind": "construction_unit", "unit_ref": unit_id,
+                    },
+                }
+            order = ("b", "a", "old") if reverse else ("a", "b", "old")
+            doc["finance_binding"]["instances"] = OrderedDict(
+                (name, bindings[name]) for name in order
+            )
+        return _builder(
+            [_expense("0"), _expense("0")],
+            taxes=True, second_planned=True, finance_patch=patch, doc_patch=adjust_document,
         )
 
     outcomes = []

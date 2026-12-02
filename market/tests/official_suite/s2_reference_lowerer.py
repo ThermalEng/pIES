@@ -10,7 +10,8 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 
-from iesplan.computation.generators.linear import (
+from _compiler_testkit import _relation
+from milp.linear import (
     LinearConstraint,
     LinearExpression,
     LoweredRelation,
@@ -22,7 +23,7 @@ from iesplan.computation.generators.linear import (
     _resolve_symbol,
     lower_mutex,
 )
-from iesplan.modeling import BinaryNode, MathRelation, NumberNode, RefNode, UnaryNode
+from milp.normalized_input import BinaryNode, MathRelation, NumberNode, RefNode, UnaryNode
 
 
 def _modeling_ref(
@@ -224,8 +225,7 @@ def lower_relation_s2(
     ``X * Y`` 单积（常数因子允许）时按互斥 Big-M 处理。恒真
     （``0 == 0``）返回空行；恒假即明确不支持。
     """
-    if not isinstance(relation, MathRelation):
-        raise TypeError("relation 须为 MathRelation")
+    relation = _relation(relation)
     if not isinstance(step, int) or isinstance(step, bool) or step < 0:
         raise TypeError(f"step 须为非负整数: {step!r}")
     checked = _check_symbols(symbols)

@@ -4,13 +4,14 @@ import json
 from dataclasses import replace
 
 import pytest
+from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model_package
 from bundle_testkit import content_bytes, materialized_file
-from iesplan.computation import HIGHS_MILP_PROVIDER, ComputationUnavailableError
-from iesplan.computation.generators.linear import LoweringUnsupportedError
-from iesplan.computation.generators.project import _ProjectBuilder, build_project_model_package
-from iesplan.computation.generators.sources import SourceTrace
 from iesplan.core.content import json_chunks
 from iesplan.finance import ConstructionPayment
+from milp.linear import LoweringUnsupportedError
+from milp.normalized_input import ComputationUnavailableError
+from milp.project import _ProjectBuilder
+from milp.sources import SourceTrace
 from test_highs_milp_provider import _campus_inputs
 from test_project_model import TANK_YAML, _contribution, _inputs
 
@@ -148,7 +149,7 @@ def test_same_model_instances_and_cross_year_state_have_separate_origins():
 
 @pytest.mark.parametrize("reason", ["cancelled", "fenced"])
 def test_stop_during_source_serialization_does_not_publish_bundle(monkeypatch, reason):
-    from iesplan.computation.generators import highs_milp as hm_mod
+    from milp import highs_milp as hm_mod
 
     stopped = False
     original = hm_mod._variable_map_header_bytes
@@ -167,7 +168,7 @@ def test_stop_during_source_serialization_does_not_publish_bundle(monkeypatch, r
 
 @pytest.mark.parametrize("phase", ["collection", "propagation"])
 def test_stop_during_analysis_never_enters_output_expansion(monkeypatch, phase):
-    from iesplan.computation.generators.bound_inference import BoundInferenceEngine
+    from milp.bound_inference import BoundInferenceEngine
     from test_project_model import _gen_inputs
 
     stopped = False

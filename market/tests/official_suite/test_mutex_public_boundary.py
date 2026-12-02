@@ -1,6 +1,6 @@
 """The shared mutex lowering is public and retains finite-bound semantics."""
 
-from iesplan.computation.generators import lower_mutex
+from milp.linear import lower_mutex
 
 
 def test_public_mutex_lowering_uses_each_actual_finite_bound() -> None:

@@ -4,15 +4,15 @@ import json
 from copy import deepcopy
 
 import pytest
+from _compiler_testkit import HIGHS_MILP_PROVIDER
+from _compiler_testkit import make_project_builder as _new_builder
 from bundle_testkit import content_bytes
 from iesplan.application.worker.compute_cases import build_hourly_files
 from iesplan.assembly import validate_assembly_doc
 from iesplan.computation import materialize_non_predictive_series
-from iesplan.computation.generators.highs_milp import HIGHS_MILP_PROVIDER
-from iesplan.computation.generators.linear import LoweringUnsupportedError
-from iesplan.computation.generators.project import _new_builder
 from iesplan.core.content import read_content
 from legacy_solve_testkit import read_bundle_records
+from milp.linear import LoweringUnsupportedError
 from test_p3_network_boundaries import BOUNDARIES, _case, _solve
 from test_p3_port_network import SOURCE, _inputs
 from test_project_model import LOAD_YAML, _evaluation_n

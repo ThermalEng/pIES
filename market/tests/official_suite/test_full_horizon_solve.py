@@ -27,6 +27,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest  # type: ignore[import-untyped]
+from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model  # noqa: E402
 from assembly_fixture import declare_compute_device  # noqa: E402
 from auth_helpers import make_user  # noqa: E402
 from bundle_testkit import materialized_file
@@ -40,11 +41,7 @@ from iesplan.assembly.contracts import (  # noqa: E402
     ValidationReceipt,
 )
 from iesplan.assembly.validator import validate_project_export  # noqa: E402
-from iesplan.computation import (  # noqa: E402
-    HIGHS_MILP_PROVIDER,
-    CalculationConfig,
-    build_project_model,
-)
+from iesplan.computation import CalculationConfig  # noqa: E402
 from iesplan.computation.sequences import (  # noqa: E402
     materialize_non_predictive_series,
 )
@@ -646,7 +643,7 @@ class _RecordingGenerator:
     """
 
     def __init__(self) -> None:
-        from iesplan.computation import HIGHS_MILP_PROVIDER as _inner  # noqa: E402
+        from _compiler_testkit import HIGHS_MILP_PROVIDER as _inner  # noqa: E402
 
         self._inner = _inner
         self.calls: list[dict] = []

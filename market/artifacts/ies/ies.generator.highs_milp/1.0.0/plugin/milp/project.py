@@ -2092,9 +2092,7 @@ class _ProjectBuilder:
                            or statics["symbols"][name][0] == "const" else "var")
                     for name in family.referenced_symbols
                 }
-                cache_key = (
-                    id(family.relation.ast), tuple(sorted(roles.items())),
-                )
+                cache_key = (family.relation.ast, tuple(sorted(roles.items())))
                 template = shared_technical.get(cache_key)
                 if template is None:
                     template = compile_technical(family.relation, roles)
@@ -2679,9 +2677,8 @@ class _ProjectBuilder:
     ) -> None:
         """Compile each shared AST/role structure once after S2 collection.
 
-        The identity key is in-memory AST object identity, not a source hash.
-        Different planned-vs-fixed property roles cannot share a template;
-        same model instances with distinct actual values may share safely.
+        The file contract reconstructs each instance's AST independently.
+        Equal ASTs can share a template when their property roles match.
         """
         if not self.inventory.sealed or self.analysis is None:
             raise RuntimeError("compile templates only after complete collection")
@@ -2698,7 +2695,7 @@ class _ProjectBuilder:
                     ) else "var")
                     for name in family.referenced_symbols
                 }
-                key = (id(family.relation.ast), tuple(sorted(roles.items())))
+                key = (family.relation.ast, tuple(sorted(roles.items())))
                 template = self._technical_templates.get(family.identity)
                 if template is None:
                     template = compiled.get(key)

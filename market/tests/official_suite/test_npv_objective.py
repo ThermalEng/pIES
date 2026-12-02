@@ -12,15 +12,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model
 from bundle_testkit import materialized_file
 from iesplan.assembly import parse_assembly_doc, validate_assembly_doc
-from iesplan.computation import (
-    HIGHS_MILP_PROVIDER,
-    CalculationConfig,
-    build_project_model,
-    materialize_non_predictive_series,
-)
-from iesplan.computation.generators.highs_milp import GENERATOR_REF
+from iesplan.computation import CalculationConfig, materialize_non_predictive_series
 from iesplan.core.yamlmini import load as yaml_load
 from iesplan.devices import init_registry
 from iesplan.devices.parser2 import parse_device_model_v2
@@ -33,6 +28,7 @@ from iesplan.finance import (
 )
 from iesplan.modeling import build_math_contribution
 from legacy_solve_testkit import HIGHS_ADAPTER_PATH
+from milp.highs_milp import GENERATOR_REF
 
 BACKEND_ROOT = Path(__file__).resolve().parents[3] / "backend"
 SAMPLES = BACKEND_ROOT / "iesplan" / "assembly" / "samples"
@@ -549,7 +545,7 @@ def test_npv_payment_timing_moves_value() -> None:
 
 def test_generate_rejects_unsupported_tax_relations() -> None:
     """未知税则类型在唯一建模能力边界明确拒绝，不按税前生成。"""
-    from iesplan.computation.generators.linear import LoweringUnsupportedError
+    from milp.linear import LoweringUnsupportedError
 
     artifact, models, materialized, finance, config, evaluation = _inputs()
     taxed = replace(finance, tax_rules={"rule1": object()})

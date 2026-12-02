@@ -3,16 +3,11 @@
 from __future__ import annotations
 
 import pytest
-from iesplan.computation import iter_mps_chunks
-from iesplan.computation.errors import ComputationUnavailableError
-from iesplan.computation.generators import mps
-from iesplan.computation.generators.linear import (
-    LinearConstraint,
-    LinearExpression,
-    LinearModel,
-    LinearVariable,
-)
-from iesplan.computation.generators.matrix import SparseModel
+from milp import mps
+from milp.linear import LinearConstraint, LinearExpression, LinearModel, LinearVariable
+from milp.matrix import SparseModel
+from milp.mps import iter_mps_chunks
+from milp.normalized_input import ComputationUnavailableError
 from test_compact_final_matrix import EXPECTED_MPS, _public_model
 
 

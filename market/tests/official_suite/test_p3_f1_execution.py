@@ -7,32 +7,19 @@ solution, not a second solver or a separate financial calculation.
 from __future__ import annotations
 
 import json
-from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
-from iesplan.computation.generators.highs_milp import linear_conversion_for_unit
-from iesplan.computation.generators.mps import write_mps
-from iesplan.computation.generators.project import _ProjectBuilder
-from iesplan.finance import evaluate_forward_finance
+from _compiler_testkit import evaluate_forward_finance, linear_conversion_for_unit
 from legacy_solve_testkit import (
     build_financial_evaluation,
     evaluate_builder_forward_finance,
     mps_columns,
     parse_highs_solution,
 )
+from milp.mps import write_mps
 from test_finance_s2_execution import _income, _money, _vat_labels
 from test_issue06_s2 import _amount, _builder, _collect_only, _tiny_solve
-
-
-def _rebuild(base, mutate=None):
-    doc = deepcopy(base.doc)
-    if mutate:
-        mutate(doc)
-    return _ProjectBuilder(
-        doc=doc, devices=doc["devices"], models=base.models, series=(), finance=base.finance,
-        evaluation=base.evaluation, point_count=0, step_s=3600.0,
-    )
 
 
 def _fix_capacity(doc, q="3", *, b_existing=True):
@@ -99,7 +86,7 @@ def _named_values(facts):
 
 
 def test_two_named_items_same_driver_have_separate_tax_and_31_year_fee(tmp_path):
-    builder = _rebuild(_builder([], finance_patch=_items), _fix_capacity)
+    builder = _builder([], finance_patch=_items, doc_patch=_fix_capacity)
     solved, facts, model = _tiny_solve(builder, tmp_path, with_model=True)
     assert solved["cap_a"] == pytest.approx(3000)
     assert _amount(facts["annual_fixed_om"], **solved) == pytest.approx(31)
@@ -132,7 +119,7 @@ def test_two_instances_same_category_keep_named_item_identity_and_vat_separate(t
         _fix_capacity(doc, b_existing=False)
         doc["devices"]["b"]["properties"]["cap_kw"]["value"] = 4
 
-    builder = _rebuild(_builder([], finance_patch=_items), two)
+    builder = _builder([], finance_patch=_items, doc_patch=two)
     solved, facts, model = _tiny_solve(builder, tmp_path, with_model=True)
     recovered = _adapt(builder, model, facts, tmp_path).outputs["financial_facts"]
     items = {(row["instance_id"], row["item_id"]): row for row in recovered["cost_items"]}
@@ -166,7 +153,7 @@ def test_conditional_named_fixed_and_linear_use_same_state_not_always_cost(tmp_p
             "upfront_capex.items.conditional": {"kind": "construction_unit", "unit_ref": "build_a"},
         }
 
-    builder = _rebuild(_builder([], finance_patch=patch), activation)
+    builder = _builder([], finance_patch=patch, doc_patch=activation)
     solved, facts, model = _tiny_solve(builder, tmp_path, with_model=True)
     assert solved["built__build_a"] == pytest.approx(float(built))
     assert solved["cap_a"] == pytest.approx(3000 if built else 0)
@@ -217,13 +204,13 @@ def _capacity_income(profile):
 
 def test_amount_constraint_changes_capacity_and_is_visible_before_exact_conversion(tmp_path):
     def constrained():
-        return _rebuild(_builder([], finance_patch=_capacity_income), _amount_limit)
+        return _builder([], finance_patch=_capacity_income, doc_patch=_amount_limit)
     analyzed = _collect_only(constrained())
     assert analyzed.analysis.variable_bounds("cap_a")[1] == pytest.approx(3000)
     relation = analyzed.analysis.operation("planning.amount.limit")
     assert relation.payload.bound is not None
     assert relation.source.field_path == "planning.constraints.limit"
-    unconstrained = _rebuild(_builder([], finance_patch=_capacity_income))
+    unconstrained = _builder([], finance_patch=_capacity_income)
     full, _ = _tiny_solve(unconstrained, tmp_path / "unconstrained")
     limited_builder = constrained()
     limited, facts, model = _tiny_solve(limited_builder, tmp_path / "limited", with_model=True)
@@ -263,7 +250,7 @@ def test_year_rate_current_and_explicit_range_keep_period_and_unit(tmp_path):
             "expression": "fee * 1 year <= 31 CNY",
         }
 
-    builder = _rebuild(_builder([], finance_patch=patch), document)
+    builder = _builder([], finance_patch=patch, doc_patch=document)
     _, facts, model = _tiny_solve(builder, tmp_path, with_model=True)
     recovered = _adapt(builder, model, facts, tmp_path).outputs["financial_facts"]
     assert _named_values(recovered) == pytest.approx({
@@ -277,14 +264,14 @@ def test_year_rate_current_and_explicit_range_keep_period_and_unit(tmp_path):
 
 
 def test_named_amount_ordering_is_deterministic_and_idle_definitions_do_not_pay(tmp_path):
-    first = _rebuild(_builder([], finance_patch=_capacity_income), _amount_limit)
+    first = _builder([], finance_patch=_capacity_income, doc_patch=_amount_limit)
 
     def reversed_profile(profile):
         _capacity_income(profile)
         profile["amounts"] = dict(reversed(tuple(profile["amounts"].items())))
         profile["finance_types"] = dict(reversed(tuple(profile["finance_types"].items())))
 
-    second = _rebuild(_builder([], finance_patch=reversed_profile), _amount_limit)
+    second = _builder([], finance_patch=reversed_profile, doc_patch=_amount_limit)
     _, facts1, model1 = _tiny_solve(first, tmp_path / "first", with_model=True)
     _, facts2, model2 = _tiny_solve(second, tmp_path / "second", with_model=True)
     assert write_mps(model1) == write_mps(model2)
@@ -294,8 +281,8 @@ def test_named_amount_ordering_is_deterministic_and_idle_definitions_do_not_pay(
 
 def test_monthly_system_tariff_demand_and_conditional_cost_share_the_main_solution(tmp_path):
     """Real time-step sources, no exported-system-series prerequisite or second cash."""
-    from iesplan.computation.generators.highs_milp import HIGHS_MILP_PROVIDER
-    from iesplan.computation.generators.project import _new_builder
+    from _compiler_testkit import HIGHS_MILP_PROVIDER
+    from _compiler_testkit import make_project_builder as _new_builder
     from iesplan.finance import EffectiveFinanceConfig
     from test_p3_network_boundaries import _case, _solve
     from test_p3_port_network import SOURCE
@@ -428,9 +415,9 @@ def test_monthly_system_tariff_demand_and_conditional_cost_share_the_main_soluti
     (None, False),
 ])
 def test_system_positive_measurement_uses_proved_bounds_and_precise_source(expression, accepted):
-    from iesplan.computation.generators.linear import LoweringUnsupportedError
-    from iesplan.computation.generators.project import _new_builder
+    from _compiler_testkit import make_project_builder as _new_builder
     from iesplan.finance import EffectiveFinanceConfig
+    from milp.linear import LoweringUnsupportedError
     from test_p3_network_boundaries import BOUNDARIES, _case
     from test_p3_system_equations import _attach, _block
 

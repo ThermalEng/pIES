@@ -12,19 +12,16 @@ import subprocess
 from decimal import Decimal
 
 import pytest
+from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model
+from _compiler_testkit import make_project_builder as _new_builder
 from bundle_testkit import materialized_file
 from iesplan.assembly import validate_assembly_doc
 from iesplan.computation import (
-    HIGHS_MILP_PROVIDER,
     CalculationConfig,
     MaterializedPriceSeries,
     MaterializedSet,
-    build_project_model,
     materialize_non_predictive_series,
 )
-from iesplan.computation.generators.highs_milp import GENERATOR_REF
-from iesplan.computation.generators.linear import LoweringUnsupportedError
-from iesplan.computation.generators.project import _new_builder
 from iesplan.core.yamlmini import load as yaml_load
 from iesplan.devices import init_registry
 from iesplan.devices.parser2 import parse_device_model_v2
@@ -47,6 +44,8 @@ from legacy_solve_testkit import (
 from legacy_solve_testkit import (
     succeeded_receipt as _receipt,
 )
+from milp.highs_milp import GENERATOR_REF
+from milp.linear import LoweringUnsupportedError
 
 NPV_MARKER = "system.after_tax_npv"
 
@@ -906,7 +905,7 @@ def test_vat_construction_only_exclusive_pays_declared_tax(tmp_path) -> None:
     同值陈述 6000、付款 0.6/0.4：NPV 差 = -(3600×0.13 + 2400×0.13/1.08)，
     与独立手算基线一致（无销项，实缴恒零，无 VAT 现金干扰）。
     """
-    from iesplan.computation.generators.project import build_project_model
+    from _compiler_testkit import build_project_model
 
     artifact, models, materialized, finance, config, evaluation = _inputs(rules="construction_only")
     model, _, _ = build_project_model(artifact, models, materialized, finance, config, evaluation)

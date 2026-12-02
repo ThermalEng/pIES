@@ -12,16 +12,13 @@ import json
 from pathlib import Path
 
 import pytest  # type: ignore[import-untyped]
+from _compiler_testkit import build_project_model
 from iesplan.assembly import validate_assembly_text
-from iesplan.computation import (
-    CalculationConfig,
-    build_project_model,
-    materialize_non_predictive_series,
-    write_mps,
-)
+from iesplan.computation import CalculationConfig, materialize_non_predictive_series
 from iesplan.devices import init_registry, list_devices
 from iesplan.finance import effective_from_yaml
 from iesplan.modeling import build_math_contribution
+from milp.mps import write_mps
 
 SAMPLES = Path(__file__).resolve().parents[3] / "backend" / "iesplan" / "assembly" / "samples"
 

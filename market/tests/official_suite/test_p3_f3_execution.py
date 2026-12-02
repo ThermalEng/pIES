@@ -1,48 +1,23 @@
 """One real HiGHS primal for baseline references, constraints and evaluation."""
 
-from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from _compiler_testkit import DESCRIPTOR
 from iesplan.application.tasks.baselines import check_comparison_inputs
-from iesplan.computation.generators.highs_milp import DESCRIPTOR
 from iesplan.core.jsonutil import canonical_json
-from iesplan.finance import freeze_comparison, parse_comparison
 from iesplan.tasks import InvalidRequestError
 from legacy_solve_testkit import build_financial_evaluation
 from test_finance_s2_execution import _income, _money, _vat_labels
-from test_issue06_s2 import _builder, _tiny_solve
-from test_p3_f1_execution import _adapt, _rebuild
+from test_issue06_s2 import _builder, _compile_maintenance, _maintenance_inputs, _tiny_solve
+from test_p3_f1_execution import _adapt
 from test_p3_f3_comparison import declared
 
 
-def _freeze(builder, raw):
-    import json
-
-    from conftest import _normalize_inputs
-
-    builder.evaluation = replace(
-        builder.evaluation,
-        comparison=freeze_comparison(parse_comparison(raw, years=2), years=2, currency="CNY"),
-    )
-    if hasattr(builder, "_planning_compiled"):
-        artifact = SimpleNamespace(
-            canonical_text=json.dumps(builder.doc),
-            receipt=SimpleNamespace(
-                to_dict=lambda: {"system_equations": builder.doc.get("system_equations") or {}}
-            ),
-        )
-        mat = SimpleNamespace(
-            operation_years=builder.evaluation.operation_years,
-            series=(),
-            prices=(),
-            pending_predict=(),
-        )
-        req = _normalize_inputs(
-            artifact, builder.models, mat, builder.finance, None, builder.evaluation
-        )
-        builder._planning_compiled = req["planning_compiled"]
-    return builder
+def _check_submission(inputs, generator="test", capabilities=DESCRIPTOR.capabilities):
+    doc, _, finance, evaluation = inputs
+    artifact = SimpleNamespace(canonical_text=canonical_json(doc))
+    check_comparison_inputs(evaluation, artifact, finance, generator, capabilities)
 
 
 def _seal(builder, result):
@@ -61,7 +36,7 @@ def _seal(builder, result):
 
 
 def test_difference_objective_adapter_and_metrics_select_same_cashflow(tmp_path):
-    builder = _freeze(_builder([], fixed_capacity=True), declared())
+    builder = _builder([], fixed_capacity=True, comparison=declared())
     _, declaration, model = _tiny_solve(builder, tmp_path, with_model=True)
     result = _adapt(builder, model, declaration, tmp_path)
     fin = _seal(builder, result)
@@ -99,8 +74,6 @@ def _budget(profile):
 
 
 def test_frozen_budget_binds_directly_into_constraint_with_units_and_provenance(tmp_path):
-    base = _builder([], finance_patch=_budget)
-
     def mutate(doc):
         doc["devices"]["b"]["asset_origin"] = "existing"
         doc["planning"]["objective"]["expression"] = "cap_a"
@@ -115,12 +88,11 @@ def test_frozen_budget_binds_directly_into_constraint_with_units_and_provenance(
             }
         }
 
-    builder = _rebuild(base, mutate)
     raw = declared("reference")
     raw["baseline"]["facts"]["budget"] = {"axis": "scalar", "unit": "CNY", "values": ["600"]}
-    _freeze(builder, raw)
-    artifact = SimpleNamespace(canonical_text=canonical_json(builder.doc))
-    check_comparison_inputs(builder.evaluation, artifact, builder.finance, "test", DESCRIPTOR.capabilities)
+    inputs = _maintenance_inputs([], finance_patch=_budget, doc_patch=mutate, comparison=raw)
+    _check_submission(inputs)
+    builder = _compile_maintenance(inputs)
     _, declaration, model = _tiny_solve(builder, tmp_path, with_model=True)
     result = _adapt(builder, model, declaration, tmp_path)
     capacity = next(row for row in result.outputs["solution"]["variables"] if row["name"] == "cap_a")
@@ -158,10 +130,9 @@ def test_difference_subtracts_after_separate_tax_not_tax_of_difference(tmp_path,
             "cit": {**_income([]), "rate": _money("0.2", "1"), "movement_cost": ["operating"]}
         }
 
-    builder = _builder([], finance_patch=profile_patch)
     raw = declared()
     raw["baseline"]["annual_net_flows"] = ["0", "-" + baseline, "0"]
-    _freeze(builder, raw)
+    builder = _builder([], finance_patch=profile_patch, comparison=raw)
     _, declaration, model = _tiny_solve(builder, tmp_path, with_model=True)
     result = _adapt(builder, model, declaration, tmp_path)
     sealed = _seal(builder, result)
@@ -171,10 +142,9 @@ def test_difference_subtracts_after_separate_tax_not_tax_of_difference(tmp_path,
 
 
 def test_capability_gate_and_baseline_period_errors_at_submission():
-    builder = _freeze(_builder([]), declared())
-    artifact = SimpleNamespace(canonical_text=canonical_json(builder.doc))
+    inputs = _maintenance_inputs([], comparison=declared())
     with pytest.raises(InvalidRequestError) as error:
-        check_comparison_inputs(builder.evaluation, artifact, builder.finance, "custom", ())
+        _check_submission(inputs, "custom", ())
     assert error.value.code == "TASK-REQ-007"
     assert error.value.params["missing_capabilities"] == [
         "finance.cashflow_difference",
@@ -210,9 +180,9 @@ def test_period_indexed_baseline_amount_participates_in_cash_without_automatic_s
             }
         }
 
-    builder = _freeze(_builder([], finance_patch=patch), declared("reference"))
-    artifact = SimpleNamespace(canonical_text=canonical_json(builder.doc))
-    check_comparison_inputs(builder.evaluation, artifact, builder.finance, "test", DESCRIPTOR.capabilities)
+    inputs = _maintenance_inputs([], finance_patch=patch, comparison=declared("reference"))
+    _check_submission(inputs)
+    builder = _compile_maintenance(inputs)
     _, declaration, model = _tiny_solve(builder, tmp_path, with_model=True)
     result = _adapt(builder, model, declaration, tmp_path)
     fin = _seal(builder, result)
@@ -270,22 +240,18 @@ def test_usd_baseline_amount_and_rate_keep_project_currency(tmp_path, unit):
             }
         }
 
-    builder = _rebuild(_builder([], finance_patch=patch, currency="USD"), mutate)
-    builder.evaluation = replace(
-        builder.evaluation,
-        comparison=freeze_comparison(
-            parse_comparison(_usd_declared(unit), years=2), years=2, currency="USD"
-        ),
+    inputs = _maintenance_inputs(
+        [], finance_patch=patch, doc_patch=mutate, currency="USD", comparison=_usd_declared(unit),
     )
-    artifact = SimpleNamespace(canonical_text=canonical_json(builder.doc))
-    check_comparison_inputs(builder.evaluation, artifact, builder.finance, "test", DESCRIPTOR.capabilities)
+    _check_submission(inputs)
+    builder = _compile_maintenance(inputs)
     _, declaration, model = _tiny_solve(builder, tmp_path, with_model=True)
     result = _adapt(builder, model, declaration, tmp_path)
     capacity = next(row for row in result.outputs["solution"]["variables"] if row["name"] == "cap_a")
     assert float(capacity["value"]) == pytest.approx(3)
 
 
-def _tax_month_baseline(first, last, recognition_at):
+def _tax_month_baseline(recognition_at):
     def patch(profile):
         for entry in profile["finance_types"].values():
             entry["upfront_capex"]["linear"]["cap"]["unit_cost"] = _money("0", "CNY/kW")
@@ -321,22 +287,16 @@ def _tax_month_baseline(first, last, recognition_at):
         "monthly": {"unit": "CNY", "axis": "tax_month", "values": [str(i) for i in range(1, 25)]}
     }
     raw["facts"] = {"monthly": {"kind": "declared_fact", "id": "monthly"}}
-    return _freeze(_builder([], finance_patch=patch), raw)
+    return _maintenance_inputs([], finance_patch=patch, comparison=raw)
 
 
 def test_baseline_current_months_are_checked_for_every_consumed_period():
     each = {"kind": "each", "axis": "financial_year", "first": 1, "last": 2}
-    builder = _tax_month_baseline(1, 2, each)
-    artifact = SimpleNamespace(canonical_text=canonical_json(builder.doc))
-    check_comparison_inputs(builder.evaluation, artifact, builder.finance, "test", DESCRIPTOR.capabilities)
+    _check_submission(_tax_month_baseline(each))
 
     initial = {"kind": "at", "at": {"kind": "financial_year", "year": 0}}
-    builder = _tax_month_baseline(0, 0, initial)
-    artifact = SimpleNamespace(canonical_text=canonical_json(builder.doc))
     with pytest.raises(InvalidRequestError) as error:
-        check_comparison_inputs(
-            builder.evaluation, artifact, builder.finance, "test", DESCRIPTOR.capabilities,
-        )
+        _check_submission(_tax_month_baseline(initial))
     assert error.value.code == "TASK-REQ-015"
     assert error.value.location["field"] == (
         "effective_finance.amounts.revenue.terms.base.source.period"

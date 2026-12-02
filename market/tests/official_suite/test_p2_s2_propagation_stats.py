@@ -1,14 +1,8 @@
 """P2 bound-propagation work counters and small convergence probes."""
 from __future__ import annotations
 
-from iesplan.computation.generators.bound_inference import (
-    BoundInferenceEngine,
-    PropagationStats,
-)
-from iesplan.computation.generators.compiler_ir import (
-    BoundFact,
-    CompilerInventory,
-)
+from milp.bound_inference import BoundInferenceEngine, PropagationStats
+from milp.compiler_ir import BoundFact, CompilerInventory
 
 
 def _engine_with_bound(symbol: str, lower: float | None, upper: float | None) -> BoundInferenceEngine:

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _compiler_testkit import HIGHS_MILP_PROVIDER
 from _plugin_testkit import (
     StageIOError,
     dump_safe_yaml,
@@ -25,9 +26,6 @@ from _plugin_testkit import (
 from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation import (
-    HIGHS_MILP_PROVIDER,
-    NAIVE_PREDICTOR,
-    NAIVE_PREDICTOR_REF,
     CalculationConfig,
     MaterializedPriceSeries,
     MaterializedSeries,
@@ -36,7 +34,6 @@ from iesplan.computation import (
     materialize_predicted_series,
 )
 from iesplan.computation.bundle import export_bundle_files
-from iesplan.computation.generators.highs_milp import GENERATOR_REF, SOLVER_REF
 from iesplan.core.content import read_content
 from iesplan.devices import init_registry, list_devices
 from iesplan.finance import (
@@ -48,6 +45,13 @@ from iesplan.finance import (
     read_trusted_price_values,
 )
 from iesplan.modeling import build_math_contribution, contribution_to_dict
+from milp.highs_milp import GENERATOR_REF, SOLVER_REF
+from stage_testkit import (
+    OFFICIAL_NAIVE_PREDICTOR as NAIVE_PREDICTOR,
+)
+from stage_testkit import (
+    OFFICIAL_NAIVE_PREDICTOR_REF as NAIVE_PREDICTOR_REF,
+)
 
 PLUGINS_ROOT = OFFICIAL_PLUGIN_DIRS["solver_highs"].parent
 IESPLAN_SAMPLES = REPO_ROOT / "backend" / "iesplan" / "assembly" / "samples"

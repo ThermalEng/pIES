@@ -19,14 +19,10 @@ from pathlib import Path
 
 import conftest as _official_bridge  # noqa: F401
 import sqlalchemy as sa
+from _compiler_testkit import HIGHS_MILP_PROVIDER
 from iesplan.application.worker import restore_round, save_bundle_checkpoint
 from iesplan.bootstrap import collect_immutable_tables
-from iesplan.computation import (
-    HIGHS_MILP_PROVIDER,
-    AttemptContext,
-    ExecutorDescriptor,
-    export_bundle_files,
-)
+from iesplan.computation import AttemptContext, ExecutorDescriptor, export_bundle_files
 from iesplan.core.content import read_content
 from iesplan.core.contracts import horizon_point_count
 from iesplan.db import Base

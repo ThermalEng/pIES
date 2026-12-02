@@ -14,10 +14,13 @@ import logging
 import statistics
 import time
 import tracemalloc
+from unittest.mock import patch
 
-from iesplan.computation.generators.mps import write_mps
-from iesplan.computation.generators.project import _ProjectBuilder
+from _compiler_testkit import make_synthetic_builder
 from iesplan.finance import EvaluationInput, FinanceProfile, merge_effective
+from milp import project
+from milp.mps import write_mps
+from milp.project import _ProjectBuilder
 from test_linear_lowering import SOC_YAML
 from test_p1_s3_templates import _S2ReferenceBuilder
 from test_project_model import _contribution, _finance_payload
@@ -72,11 +75,12 @@ def _full_two_year_builder(builder_type, *, block_size: int):
         evaluation_years=2, construction_period=0, operation_years=2,
         discount_rate=0.0, construction_payments=(), maintenance_expenses=(),
     )
-    builder = builder_type(
-        doc=doc, devices=devices, models=models, series=(),
-        finance=finance, evaluation=evaluation, point_count=17520,
-        step_s=3600.0,
-    )
+    with patch.object(project, "_ProjectBuilder", builder_type):
+        builder = make_synthetic_builder(
+            doc=doc, devices=devices, models=models, series=(),
+            finance=finance, evaluation=evaluation, point_count=17520,
+            step_s=3600.0,
+        )
     builder.template_block_size = block_size
     return builder
 
@@ -231,8 +235,8 @@ class _S3PriorLocalRowEmitter(_ProjectBuilder):
     """
 
     def _build_relations(self, inst, statics):
-        from iesplan.computation.generators.templates import bind_technical
         from iesplan.core.contracts.baseline import TIMELINE_STEP_DURATION_VAR
+        from milp.templates import bind_technical
 
         families = self._instance_relations[inst]
         if not families:

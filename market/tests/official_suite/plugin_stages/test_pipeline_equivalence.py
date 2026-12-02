@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 import yaml
+from _compiler_testkit import HIGHS_MILP_PROVIDER, evaluate_forward_finance
 from _plugin_testkit import (
     StageIOError,
     read_engineering_solution,
@@ -24,9 +25,6 @@ from _plugin_testkit import (
 from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation import (
-    HIGHS_MILP_PROVIDER,
-    NAIVE_PREDICTOR,
-    NAIVE_PREDICTOR_REF,
     PRIMAL_SOLUTION_OUTPUT_PATH,
     CalculationConfig,
     ExecutionReceipt,
@@ -36,16 +34,18 @@ from iesplan.computation import (
     materialize_predicted_series,
 )
 from iesplan.computation.bundle import export_bundle_files
-from iesplan.computation.generators.highs_milp import EXECUTOR_REF, GENERATOR_REF, SOLVER_REF
 from iesplan.computation.result_adapters import ResultAdapter
 from iesplan.core.content import read_content
 from iesplan.devices import init_registry, list_devices
-from iesplan.finance import (
-    EvaluationInput,
-    effective_from_yaml,
-    evaluate_forward_finance,
-)
+from iesplan.finance import EvaluationInput, effective_from_yaml
 from iesplan.modeling import build_math_contribution
+from milp.highs_milp import EXECUTOR_REF, GENERATOR_REF, SOLVER_REF
+from stage_testkit import (
+    OFFICIAL_NAIVE_PREDICTOR as NAIVE_PREDICTOR,
+)
+from stage_testkit import (
+    OFFICIAL_NAIVE_PREDICTOR_REF as NAIVE_PREDICTOR_REF,
+)
 
 PLUGINS_ROOT = OFFICIAL_PLUGIN_DIRS["solver_highs"].parent
 IESPLAN_SAMPLES = REPO_ROOT / "backend" / "iesplan" / "assembly" / "samples"

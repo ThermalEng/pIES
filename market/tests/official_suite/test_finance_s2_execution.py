@@ -289,7 +289,7 @@ def test_same_currency_annual_fixed_and_linear_end_to_end(tmp_path, currency):
         float(coef) * float(solved[name]) for (name, _), coef in model.objective.terms
     )
     assert objective == pytest.approx(-29500.0)
-    from iesplan.computation.generators.highs_milp import linear_conversion_for_unit
+    from _compiler_testkit import linear_conversion_for_unit
 
     comp_defs = builder.finance_components()
     components = evaluate_fact_expressions(comp_defs, solved)

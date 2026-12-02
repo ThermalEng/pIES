@@ -3,19 +3,11 @@ import multiprocessing
 from concurrent.futures import ProcessPoolExecutor
 
 import pytest
-from iesplan.computation import write_mps
-from iesplan.computation.generators.linear import (
-    LinearConstraint as Row,
-)
-from iesplan.computation.generators.linear import (
-    LinearExpression as Expr,
-)
-from iesplan.computation.generators.linear import (
-    LinearModel as Model,
-)
-from iesplan.computation.generators.linear import (
-    LinearVariable as Var,
-)
+from milp.linear import LinearConstraint as Row
+from milp.linear import LinearExpression as Expr
+from milp.linear import LinearModel as Model
+from milp.linear import LinearVariable as Var
+from milp.mps import write_mps
 from stage_d_diagnosis import check_original, solve_diagnostic, technical_mutex_pairs
 
 

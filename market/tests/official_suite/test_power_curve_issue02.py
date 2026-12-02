@@ -10,16 +10,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model
 from bundle_testkit import materialized_file
 from iesplan.assembly import validate_assembly_text
-from iesplan.computation import (
-    HIGHS_MILP_PROVIDER,
-    CalculationConfig,
-    build_project_model,
-    build_registry,
-    materialize_non_predictive_series,
-)
-from iesplan.computation.generators.highs_milp import GENERATOR_REF, SOLVER_REF
+from iesplan.computation import CalculationConfig, build_registry, materialize_non_predictive_series
 from iesplan.core.yamlmini import load as yaml_load
 from iesplan.devices import (
     get_device,
@@ -31,6 +25,7 @@ from iesplan.devices import (
 from iesplan.finance import EffectiveFinanceConfig, EvaluationInput
 from iesplan.modeling import build_math_contribution
 from legacy_solve_testkit import HIGHS_ADAPTER_PATH
+from milp.highs_milp import GENERATOR_REF, SOLVER_REF
 
 CATALOG = Path(__file__).resolve().parents[3] / "backend" / "iesplan" / "devices" / "catalog"
 CURVE_ID = "ies.device.power_curve"

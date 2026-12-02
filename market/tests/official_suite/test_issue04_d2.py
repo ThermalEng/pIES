@@ -6,24 +6,13 @@ HiGHS primal, paired adapter and worker sealing function; no mock peak values.
 from __future__ import annotations
 
 import pytest
+from _compiler_testkit import HIGHS_MILP_PROVIDER, evaluate_forward_finance
 from iesplan.assembly import validate_assembly_doc
-from iesplan.computation import (
-    HIGHS_MILP_PROVIDER,
-    CalculationConfig,
-    materialize_non_predictive_series,
-)
-from iesplan.computation.generators.highs_milp import GENERATOR_REF
-from iesplan.computation.generators.linear import LoweringUnsupportedError
+from iesplan.computation import CalculationConfig, materialize_non_predictive_series
 from iesplan.core.yamlmini import load as yaml_load
 from iesplan.devices import init_registry
 from iesplan.devices.parser2 import parse_device_model_v2
-from iesplan.finance import (
-    ConstructionPayment,
-    EvaluationInput,
-    FinanceProfile,
-    evaluate_forward_finance,
-    merge_effective,
-)
+from iesplan.finance import ConstructionPayment, EvaluationInput, FinanceProfile, merge_effective
 from legacy_solve_testkit import (
     SOLUTION_PATH,
     read_bundle_records,
@@ -32,6 +21,8 @@ from legacy_solve_testkit import (
 from legacy_solve_testkit import (
     succeeded_receipt as _receipt,
 )
+from milp.highs_milp import GENERATOR_REF
+from milp.linear import LoweringUnsupportedError
 from test_vat_monthly import (
     GRID_YAML,
     HEATER_UNBOUNDED_YAML,

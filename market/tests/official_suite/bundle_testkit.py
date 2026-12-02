@@ -5,8 +5,8 @@ import json
 from collections.abc import Mapping
 from types import SimpleNamespace
 
-from iesplan.computation.generators.parameters import RECORDS_PATH, parameter_chunks
 from iesplan.core.content import MemoryContent, read_content, text_lines
+from milp.parameters import RECORDS_PATH, parameter_chunks
 
 
 def content_bytes(files):

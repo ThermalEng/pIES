@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _compiler_testkit import generate_highs_bundle
 from iesplan.computation import (
     PRIMAL_SOLUTION_OUTPUT_PATH,
     SOLVER_BUNDLE_MPS_CONTRACT,
@@ -22,13 +23,7 @@ from iesplan.computation import (
     ExecutionReceipt,
     SolverBundle,
     SolverBundleManifest,
-    generate_highs_bundle,
     validate_bundle,
-)
-from iesplan.computation.generators.highs_milp import (
-    PARAMETERS_PATH,
-    VARIABLE_MAP_SCHEMA,
-    VARIABLE_MAP_VERSION,
 )
 from iesplan.computation.result_adapters import (
     ENGINEERING_SOLUTION_SCHEMA,
@@ -41,6 +36,7 @@ from iesplan.computation.result_adapters import (
 )
 from iesplan.core.content import Content, GeneratedContent, MemoryContent, read_content
 from jsonschema import Draft202012Validator
+from milp.highs_milp import PARAMETERS_PATH, VARIABLE_MAP_SCHEMA, VARIABLE_MAP_VERSION
 from test_highs_milp_provider import _campus_inputs
 
 
@@ -315,9 +311,9 @@ def test_f2_target_generator_and_highs_e2e_equivalence(tmp_path: Path) -> None:
 
 def test_f2_epigraphs_emitted_when_monthly_demand_present() -> None:
     """When demand epigraphs exist, input/epigraphs.json is emitted cleanly."""
-    from iesplan.computation.generators.highs_milp import epigraphs_bytes
-    from iesplan.computation.generators.linear import LinearExpression, LinearModel, LinearVariable
-    from iesplan.computation.generators.matrix import SparseModel
+    from milp.highs_milp import epigraphs_bytes
+    from milp.linear import LinearExpression, LinearModel, LinearVariable
+    from milp.matrix import SparseModel
 
     lin = LinearModel(
         variables=(
@@ -962,11 +958,11 @@ def test_f2_subprocess_isolation_memory_timeout_and_cancellation(
 
 def test_f2_planning_scale_explicit_conversions_and_no_unit_label_guessing(tmp_path: Path) -> None:
     """Planning scales require explicit or unit-matched conversions; never infer from unit labels."""
-    from iesplan.computation.generators.highs_milp import target_parameter_records
-    from iesplan.computation.generators.linear import LinearExpression, LinearModel, LinearVariable
-    from iesplan.computation.generators.matrix import SparseModel
-    from iesplan.computation.generators.normalized_input import UnitTable
     from iesplan.computation.stage_inputs import resolve_unit_spec
+    from milp.highs_milp import target_parameter_records
+    from milp.linear import LinearExpression, LinearModel, LinearVariable
+    from milp.matrix import SparseModel
+    from milp.normalized_input import UnitTable
 
     # 1. target_parameter_records attaches explicit scale/offset on every construction_units[*].scales[*].
     lin = LinearModel(

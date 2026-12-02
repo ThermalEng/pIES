@@ -11,9 +11,9 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from iesplan.computation import write_mps
-from iesplan.computation.generators.linear import LinearModel
-from iesplan.computation.generators.project import build_project_model
+from _compiler_testkit import build_project_model
+from milp.linear import LinearModel
+from milp.mps import write_mps
 
 HIGHS_EXECUTABLE = os.environ["PIES_OFFICIAL_HIGHS_SOLVER"]
 _OPTIMAL = "HighsModelStatus.kOptimal"

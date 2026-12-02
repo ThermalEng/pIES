@@ -14,8 +14,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from iesplan.computation.generators.bound_inference import BoundInferenceEngine
-from iesplan.computation.generators.compiler_ir import (
+from milp.bound_inference import BoundInferenceEngine
+from milp.compiler_ir import (
     BoundFact,
     CapacityLimit,
     CompilerAnalysis,
@@ -28,21 +28,21 @@ from iesplan.computation.generators.compiler_ir import (
     SourceLocation,
     StateInitial,
 )
-from iesplan.computation.generators.linear import (
+from milp.linear import (
     BoundConflictError,
     LinearConstraint,
     LinearExpression,
     LinearVariable,
     LoweringUnsupportedError,
 )
-from iesplan.computation.generators.project import _AffineAcc
-from iesplan.modeling import (
+from milp.normalized_input import (
     BinaryNode,
     MathRelation,
     NumberNode,
     RefNode,
     RelationAst,
 )
+from milp.project import _AffineAcc
 
 
 def _make_family(
@@ -347,7 +347,7 @@ def test_state_initial_propagation_from_planning_symbol() -> None:
     # cap in [0, 1000] kWh = [0, 3.6e9] J
     inventory.register_bound_fact(BoundFact("cap", lower=0.0, upper=3.6e9))
     # initial state = 0.5 * cap
-    from iesplan.computation.generators.linear import LinearExpression
+    from milp.linear import LinearExpression
     expr = LinearExpression(terms=((("cap", 0), 0.5),), constant=0.0)
     state_init = SemanticRelation(
         "init", "initial", IndexDomain("scalar"),
@@ -384,7 +384,7 @@ def test_state_lag_keeps_actual_step_and_initial_boundary() -> None:
     """s[0]=1, s[1]=2, s[2]=3; no indexed bound poisons another step."""
     from dataclasses import replace
 
-    from iesplan.computation.generators.templates import compile_technical
+    from _compiler_testkit import compile_technical
     inv = CompilerInventory()
     inst = "m"
     inv.step_columns[(inst, "s")] = tuple(f"state_step_{i}" for i in range(3))
@@ -411,7 +411,7 @@ def test_state_conflict_preserves_triggering_step_not_conflicting_symbol() -> No
     """The step=2 row conflicts on the prior state; neither its name nor slot is the row index."""
     from dataclasses import replace
 
-    from iesplan.computation.generators.templates import compile_technical
+    from _compiler_testkit import compile_technical
 
     inv = CompilerInventory()
     inv.step_columns[("m", "s")] = ("alpha", "beta", "gamma")
@@ -464,7 +464,7 @@ def test_near_proportional_inequality_retains_large_witness() -> None:
 
 def test_existing_bus_balance_propagates_to_actual_time_slots() -> None:
     """The old m.out=n.in bus and n.in<=7 bound every actual m.out column."""
-    from iesplan.computation.generators.compiler_ir import BusBalance
+    from milp.compiler_ir import BusBalance
     inv = CompilerInventory()
     inv.step_columns[("m", "out")] = ("m_out_0", "m_out_1")
     inv.step_columns[("n", "in")] = ("n_in_0", "n_in_1")
@@ -486,7 +486,7 @@ def test_state_lag_across_blocks_and_year_with_changing_known_coefficient() -> N
     """P1 coefficient binding honors the 256-step block and annual boundary."""
     from dataclasses import replace
 
-    from iesplan.computation.generators.templates import compile_technical
+    from _compiler_testkit import compile_technical
     n = 8761  # hourly year plus the first step of the next year
     inv = CompilerInventory()
     inv.step_columns[("m", "s")] = tuple(f"s_{i}" for i in range(n))

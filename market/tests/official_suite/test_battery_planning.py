@@ -9,20 +9,16 @@ import json
 import subprocess
 
 import pytest
-from iesplan.computation.generators.compiler_ir import CompilerAnalysis
-from iesplan.computation.generators.linear import (
-    LinearConstraint,
-    LinearExpression,
-    LinearModel,
-)
-from iesplan.computation.generators.mps import write_mps
-from iesplan.computation.generators.project import _ProjectBuilder
+from _compiler_testkit import make_synthetic_builder
 from iesplan.devices import init_registry, list_devices
 from iesplan.devices.contracts2 import canonical_bytes, from_dict, to_dict
 from iesplan.devices.parser2 import parse_device_model_v2
 from iesplan.modeling import build_math_contribution
 from iesplan.modeling.contract2 import contribution_from_dict, contribution_to_dict
 from legacy_solve_testkit import HIGHS_ADAPTER_PATH
+from milp.compiler_ir import CompilerAnalysis
+from milp.linear import LinearConstraint, LinearExpression, LinearModel
+from milp.mps import write_mps
 
 
 @pytest.fixture(scope="module")
@@ -79,7 +75,7 @@ def _rows(battery, *, capacity=None, power=None, soc=0.5, minimum=0.1,
             "device_ref": "cell", "parameter": "rated_power_kw",
             "lower_bound": "0", "upper_bound": "6", "unit": "kW",
         }
-    builder = _ProjectBuilder(
+    builder = make_synthetic_builder(
         doc=doc,
         devices={"cell": {"definition": {"id": battery.device_id},
                           "asset_origin": "new", "properties": {
@@ -357,6 +353,7 @@ def test_planned_capacity_capex_and_dated_maintenance_recover_from_one_solution(
     # 同一真实 HiGHS 主解 C=10 kWh → CAPEX=500 CNY；
     # 第 2 年维护 = 20 CNY 固定 + 3 CNY/kWh×10 kWh + 10%×CAPEX = 100 CNY。
     # 第 3 年未安排维护：不能把年度固定 O&M 误充 maintenance_expenses。
+    from _compiler_testkit import evaluate_forward_finance
     from iesplan.finance import (
         ConstructionPayment,
         CostComponentShareTerm,
@@ -365,7 +362,6 @@ def test_planned_capacity_capex_and_dated_maintenance_recover_from_one_solution(
         MaintenanceExpense,
         MaintenanceUnitCost,
         ScaleUnitCostTerm,
-        evaluate_forward_finance,
         merge_effective,
     )
     from test_npv_objective import _finance_payload
@@ -400,9 +396,10 @@ def test_planned_capacity_capex_and_dated_maintenance_recover_from_one_solution(
             ),
         ),
     )
+    finance = merge_effective(FinanceProfile.from_dict(payload), None)
     b = _rows(
         battery, discharge_efficiency=1, power=6,
-        finance=merge_effective(FinanceProfile.from_dict(payload), None),
+        finance=finance,
         finance_binding={
             "type": "costed", "finance_type": "sys1",
             "drivers": {"cap": {"property": "capacity_kwh"}},
@@ -457,9 +454,9 @@ def test_planned_capacity_capex_and_dated_maintenance_recover_from_one_solution(
     restored = evaluate_forward_finance(
         eng_sol,
         artifact={"canonical_text": json.dumps(doc_payload)},
-        finance=b.finance,
+        finance=finance,
         evaluation=evaluation,
-        device_models=b.models,
+        device_models={"cell": battery},
     )
     assert restored["currency"] == "CNY"
     assert float(restored["construction_total"]) == pytest.approx(500, abs=1e-5)

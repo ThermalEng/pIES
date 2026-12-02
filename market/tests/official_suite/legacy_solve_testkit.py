@@ -18,7 +18,13 @@ from iesplan.computation import (
     SolverBundle,
     SolverBundleManifest,
 )
-from iesplan.computation.generators.highs_milp import (
+from iesplan.computation.result_adapters import (
+    PRIMAL_SOLUTION_SCHEMA,
+    PRIMAL_SOLUTION_VERSION,
+    ResultAdapter,
+)
+from iesplan.core.content import MemoryContent, read_content
+from milp.highs_milp import (
     EXECUTOR_REF,
     GENERATOR_REF,
     PARAMETERS_PATH,
@@ -26,13 +32,7 @@ from iesplan.computation.generators.highs_milp import (
     VARIABLE_MAP_SCHEMA,
     VARIABLE_MAP_VERSION,
 )
-from iesplan.computation.generators.parameters import RECORDS_PATH
-from iesplan.computation.result_adapters import (
-    PRIMAL_SOLUTION_SCHEMA,
-    PRIMAL_SOLUTION_VERSION,
-    ResultAdapter,
-)
-from iesplan.core.content import MemoryContent, read_content
+from milp.parameters import RECORDS_PATH
 
 PROBLEM_PATH = "input/problem.mps"
 SOLUTION_PATH = "output/solution.sol"
@@ -641,8 +641,7 @@ def evaluate_builder_forward_finance(
     objective_value: float | None = None,
 ) -> dict[str, Any]:
     """Run real 1.2.0 ``evaluate_forward_finance`` directly on a ``_ProjectBuilder`` solution."""
-    from iesplan.computation.generators.highs_milp import linear_conversion_for_unit
-    from iesplan.finance import evaluate_forward_finance
+    from _compiler_testkit import evaluate_forward_finance, linear_conversion_for_unit
 
     doc_payload = dict(builder.doc)
     doc_payload.setdefault("devices", builder.devices)
@@ -799,8 +798,8 @@ def build_financial_evaluation(
     """Test-only helper assembling ``ies.financial-evaluation@1.0.0`` from precomputed facts."""
     from decimal import Decimal
 
+    from ies_official_compute.finance_rules import evaluate_project_investment
     from iesplan.computation import thaw_json_value
-    from iesplan.finance import evaluate_project_investment
 
     if result.math_status not in ("solved", "feasible"):
         return None

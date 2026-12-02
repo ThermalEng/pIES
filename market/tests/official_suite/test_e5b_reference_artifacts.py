@@ -32,6 +32,7 @@ import iesplan.results.persistence  # noqa: F401
 import iesplan.storage.persistence  # noqa: F401
 import iesplan.tasks.persistence  # noqa: F401
 import pytest
+from _compiler_testkit import generate_highs_bundle
 from _plugin_testkit import read_prediction_output, run_plugin
 from iesplan import identity as identity_domain
 from iesplan import project as project_domain
@@ -41,12 +42,10 @@ from iesplan.computation import (
     PRIMAL_SOLUTION_OUTPUT_PATH,
     CalculationConfig,
     MaterializedSet,
-    generate_highs_bundle,
     materialize_non_predictive_series,
 )
 from iesplan.computation.bundle import export_bundle_files
 from iesplan.computation.contracts.outputs import validate_evaluation_report_doc
-from iesplan.computation.generators.acceleration import ACCELERATION_PATH
 from iesplan.computation.result_adapters import (
     PRIMAL_SOLUTION_SCHEMA,
     PRIMAL_SOLUTION_VERSION,
@@ -67,6 +66,7 @@ from iesplan.storage import put_object
 from iesplan.storage import service as storage_service
 from iesplan.storage.adapters.filesystem import FileSystemBlobStore
 from iesplan.tasks.persistence import CalcSnapshot, Task
+from milp.acceleration import ACCELERATION_PATH
 from openpyxl import load_workbook
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session

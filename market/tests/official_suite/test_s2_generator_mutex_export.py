@@ -5,28 +5,18 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model_package
 from bundle_testkit import content_bytes, materialized_file
-from iesplan.computation import (
-    HIGHS_MILP_PROVIDER,
-    CalculationConfig,
-    build_registry,
-    export_bundle_files,
-)
-from iesplan.computation.generators.acceleration import (
+from iesplan.computation import CalculationConfig, build_registry, export_bundle_files
+from milp.acceleration import (
     ACCELERATION_PATH,
     ACCELERATION_SCHEMA,
     ACCELERATION_SCHEMA_VERSION,
     extract_verified_technical_mutexes,
 )
-from iesplan.computation.generators.highs_milp import GENERATOR_REF, SOLVER_REF
-from iesplan.computation.generators.linear import (
-    LinearConstraint,
-    LinearExpression,
-    LinearModel,
-    LinearVariable,
-)
-from iesplan.computation.generators.matrix import SparseModel
-from iesplan.computation.generators.project import build_project_model_package
+from milp.highs_milp import GENERATOR_REF, SOLVER_REF
+from milp.linear import LinearConstraint, LinearExpression, LinearModel, LinearVariable
+from milp.matrix import SparseModel
 from test_highs_milp_provider import _campus_inputs
 
 

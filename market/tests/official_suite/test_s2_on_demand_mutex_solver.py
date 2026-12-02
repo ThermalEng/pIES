@@ -33,16 +33,6 @@ from iesplan.computation import (
     SolverBundle,
     SolverBundleManifest,
 )
-from iesplan.computation.generators.highs_milp import GENERATOR_REF, PARAMETERS_PATH
-from iesplan.computation.generators.linear import (
-    LinearConstraint,
-    LinearExpression,
-    LinearModel,
-    LinearVariable,
-    lower_mutex,
-)
-from iesplan.computation.generators.matrix import SparseModel
-from iesplan.computation.generators.mps import write_mps
 from iesplan.core.content import read_content
 from legacy_solve_testkit import (
     HIGHS_ADAPTER_PATH,
@@ -53,6 +43,10 @@ from legacy_solve_testkit import (
 from legacy_solve_testkit import (
     succeeded_receipt as _receipt,
 )
+from milp.highs_milp import GENERATOR_REF, PARAMETERS_PATH
+from milp.linear import LinearConstraint, LinearExpression, LinearModel, LinearVariable, lower_mutex
+from milp.matrix import SparseModel
+from milp.mps import write_mps
 from test_highs_milp_provider import _campus_inputs
 
 
@@ -124,7 +118,7 @@ def _assert_lp_feasible(handle, primals: Sequence[float], tol: float = 1e-7) -> 
 
 
 def _parameters(*, unit_map=None, offset: float = 0.0):
-    from iesplan.computation.generators.highs_milp import VARIABLE_MAP_SCHEMA, VARIABLE_MAP_VERSION
+    from milp.highs_milp import VARIABLE_MAP_SCHEMA, VARIABLE_MAP_VERSION
 
     return json.dumps({
         "schema": VARIABLE_MAP_SCHEMA,
@@ -803,7 +797,7 @@ def test_cli_subprocess_and_campus_model_integration(tmp_path: Path) -> None:
     assert float(chain_facts["objective_value"]) == pytest.approx(70.0)
 
     # 2. Real pIES campus fixture via HighsMilpProvider: off vs on_demand_mutex + ResultAdapter
-    from iesplan.computation.generators import HIGHS_MILP_PROVIDER
+    from _compiler_testkit import HIGHS_MILP_PROVIDER
 
     artifact, models, materialized, finance, base_config, evaluation = _campus_inputs(seed=0)
     config_off = replace(

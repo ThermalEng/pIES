@@ -1,12 +1,7 @@
 """Small diagnostic arithmetic tests; no annual benchmark on pytest import."""
 import json
 
-from iesplan.computation.generators.linear import (
-    LinearConstraint,
-    LinearExpression,
-    LinearModel,
-    LinearVariable,
-)
+from milp.linear import LinearConstraint, LinearExpression, LinearModel, LinearVariable
 from stage_d_measurement import matrix_summary, public_inputs
 
 

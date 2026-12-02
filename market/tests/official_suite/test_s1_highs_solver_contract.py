@@ -23,19 +23,14 @@ from pathlib import Path
 import highspy
 import numpy as np
 import pytest
-from iesplan.computation.generators.linear import (
-    LinearConstraint,
-    LinearExpression,
-    LinearModel,
-    LinearVariable,
-)
-from iesplan.computation.generators.mps import write_mps
 from legacy_solve_testkit import (
     HIGHS_ADAPTER_PATH,
     make_minimal_highs_bundle,
     restore_bundle_solution,
     succeeded_receipt,
 )
+from milp.linear import LinearConstraint, LinearExpression, LinearModel, LinearVariable
+from milp.mps import write_mps
 
 TINY_MPS = (
     "NAME          TINY\n"

@@ -9,14 +9,8 @@ from __future__ import annotations
 from collections import Counter
 
 import pytest  # type: ignore[import-untyped]
-from iesplan.computation.generators.linear import (
-    LoweringUnsupportedError,
-    lower_expression,
-    lower_planning_constraint,
-    lower_planning_expression,
-    lower_relation,
-)
-from iesplan.core.contracts import compile_planning_expression
+from _compiler_testkit import compile_test_planning_expression as compile_planning_expression
+from _compiler_testkit import lower_expression, lower_relation
 from iesplan.core.yamlmini import load as yaml_load
 from iesplan.devices.parser2 import parse_device_model_v2
 from iesplan.modeling import (
@@ -27,6 +21,7 @@ from iesplan.modeling import (
     RelationAst,
     build_math_contribution,
 )
+from milp.linear import LoweringUnsupportedError, lower_planning_constraint, lower_planning_expression
 
 HEATER_YAML = """
 schema: ies.device-model

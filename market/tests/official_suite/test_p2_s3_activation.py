@@ -18,23 +18,17 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from _compiler_testkit import build_project_model, finance_component_declarations
 from bundle_testkit import materialized_file
 from iesplan.assembly.contracts import ValidatedAssemblyArtifact, ValidationReceipt
-from iesplan.computation.generators.linear import (
-    LinearVariable,
-)
-from iesplan.computation.generators.project import (
-    _AffineAcc,
-    _ProjectBuilder,
-    build_project_model,
-    finance_component_declarations,
-)
 from iesplan.computation.sequences import materialize_non_predictive_series
 from iesplan.finance import (
     ConstructionPayment,
     FinanceProfile,
     merge_effective,
 )
+from milp.linear import LinearVariable
+from milp.project import _AffineAcc, _ProjectBuilder
 from test_project_model import (
     _evaluation_n,
     _finance_payload,
@@ -182,7 +176,7 @@ def test_fixed_residual_zero_basis_does_not_request_a_lower_bound() -> None:
 
 def test_fixed_residual_formed_basis_uses_only_its_proven_lower_side() -> None:
     """B=50000+3500q, q>=0, R=100 needs no finite capacity upper bound."""
-    from iesplan.computation.generators.compiler_ir import CompilerAnalysis, CompilerInventory
+    from milp.compiler_ir import CompilerAnalysis, CompilerInventory
 
     inventory = CompilerInventory()
     inventory.seal()
@@ -305,7 +299,7 @@ def test_zero_construction_produces_zero_costs_and_facts() -> None:
     artifact, models, materialized, finance, config, evaluation = _activation_inputs(
         optional=True, fixed_fee=100000.0, lower_kw=0.0,
     )
-    from iesplan.computation.generators.project import _new_builder
+    from _compiler_testkit import make_project_builder as _new_builder
     builder = _new_builder(artifact, models, materialized, finance, evaluation)
     model, _, _ = builder.build()
     facts = builder.financial_facts()
@@ -321,8 +315,7 @@ def test_highs_solve_optional_construction_zero_and_active(tmp_path) -> None:
     """真实 HiGHS 求解并经 ResultAdapter 恢复封存选建状态、规模与金额。"""
     import subprocess
 
-    from iesplan.computation.generators.highs_milp import HIGHS_MILP_PROVIDER
-    from iesplan.finance import evaluate_forward_finance
+    from _compiler_testkit import HIGHS_MILP_PROVIDER, evaluate_forward_finance
     from legacy_solve_testkit import SOLUTION_PATH, restore_bundle_solution, succeeded_receipt
 
     # Case A: 无负荷收入，明确支付全额建设费 => 税后最优为零建设。

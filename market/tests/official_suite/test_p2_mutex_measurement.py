@@ -2,12 +2,7 @@
 from __future__ import annotations
 
 import pytest
-from iesplan.computation.generators.linear import (
-    LinearConstraint,
-    LinearExpression,
-    LinearModel,
-    LinearVariable,
-)
+from milp.linear import LinearConstraint, LinearExpression, LinearModel, LinearVariable
 from p2_mutex_measurement import compare_mutex_model
 
 

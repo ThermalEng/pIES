@@ -11,8 +11,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from unittest.mock import patch
 
-from iesplan.computation.generators import highs_milp
-from iesplan.computation.generators.linear import LinearModel
+from milp import highs_milp
+from milp.linear import LinearModel
 from stage_d_measurement import measure, public_inputs
 
 
@@ -161,22 +161,22 @@ def diagnose(years: int, factor: int, mode: str, seconds: int, log_path: Path,
              fixture="public campus; repeated input only, independent state trajectory",
              lp_solver: str = "choose") -> dict:
     captured = {}
-    build, write = highs_milp.build_project_model_package, highs_milp.write_mps
+    build, write = highs_milp.build_project_model_package_from_normalized, highs_milp.iter_mps_chunks
 
     def capture_build(*args, **kwargs):
         package = build(*args, **kwargs)
         captured["model"], captured["sources"] = package[0], package[-1]
         captured["financial_declarations"] = package[3]
-        captured["tax_rules"] = len(args[3].tax_rules)
+        captured["tax_rules"] = len(args[0]["finance"]["tax_rules"])
         return package
 
     def capture_mps(*args, **kwargs):
-        result = write(*args, **kwargs)
-        captured["mps"] = result[0].encode("utf-8")
-        return result
+        chunks = list(write(*args, **kwargs))
+        captured["mps"] = b"".join(chunks)
+        yield from chunks
 
-    with (patch.object(highs_milp, "build_project_model_package", capture_build),
-          patch.object(highs_milp, "write_mps", capture_mps)):
+    with (patch.object(highs_milp, "build_project_model_package_from_normalized", capture_build),
+          patch.object(highs_milp, "iter_mps_chunks", capture_mps)):
         generation = measure(years, purchase_budget_factor=factor,
                              inputs_factory=inputs_factory, fixture=fixture)
     native = solve_diagnostic(captured["model"], captured["mps"], captured["sources"],

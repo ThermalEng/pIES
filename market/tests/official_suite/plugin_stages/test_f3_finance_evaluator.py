@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _compiler_testkit import evaluate_forward_finance, generate_highs_bundle
 from _plugin_testkit import (
     StageIOError,
     check_compatibility,
@@ -30,14 +31,13 @@ from iesplan.computation import (
     CalculationConfig,
     ExecutionReceipt,
     SolverBundle,
-    generate_highs_bundle,
     materialize_non_predictive_series,
 )
-from iesplan.computation.generators.highs_milp import EXECUTOR_REF, SOLVER_REF
 from iesplan.computation.result_adapters import ResultAdapter
 from iesplan.devices import init_registry, list_devices
-from iesplan.finance import EvaluationInput, effective_from_yaml, evaluate_forward_finance
+from iesplan.finance import EvaluationInput, effective_from_yaml
 from iesplan.modeling import build_math_contribution, contribution_to_dict
+from milp.highs_milp import EXECUTOR_REF, SOLVER_REF
 
 PLUGINS_ROOT = OFFICIAL_PLUGIN_DIRS["solver_highs"].parent
 IESPLAN_SAMPLES = REPO_ROOT / "backend" / "iesplan" / "assembly" / "samples"

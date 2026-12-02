@@ -10,17 +10,16 @@ from __future__ import annotations
 from decimal import Decimal
 
 import pytest
+from _compiler_testkit import HIGHS_MILP_PROVIDER
 from bundle_testkit import materialized_file
 from ies_official_compute.finance_rules import LossBalance, income_tax_payable, use_losses
 from iesplan.assembly import validate_assembly_doc
 from iesplan.computation import (
-    HIGHS_MILP_PROVIDER,
     CalculationConfig,
     MaterializedPriceSeries,
     MaterializedSet,
     materialize_non_predictive_series,
 )
-from iesplan.computation.generators.highs_milp import GENERATOR_REF
 from iesplan.core.yamlmini import load as yaml_load
 from iesplan.devices import init_registry
 from iesplan.devices.parser2 import parse_device_model_v2
@@ -30,6 +29,7 @@ from iesplan.finance import (
     FinanceProfile,
     merge_effective,
 )
+from milp.highs_milp import GENERATOR_REF
 from test_npv_objective import GEN_YAML, RATE, _contribution
 from test_vat_monthly import (
     ELEC_KW,
@@ -349,7 +349,7 @@ def _gen_solve(inputs, tmp_path):
     from time import perf_counter
     from unittest.mock import patch
 
-    from iesplan.computation.generators.bound_inference import BoundInferenceEngine
+    from milp.bound_inference import BoundInferenceEngine
 
     original = BoundInferenceEngine.bound_affine
     bound_calls = 0

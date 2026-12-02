@@ -12,19 +12,19 @@ import time
 import tracemalloc
 
 import pytest
-from bundle_testkit import materialized_file
-from iesplan.computation.generators.compiler_ir import CompilerAnalysis
-from iesplan.computation.generators.linear import (
-    LinearConstraint,
-    LinearExpression,
-    LinearModel,
-    LoweringUnsupportedError,
+from _compiler_testkit import (
+    compile_technical,
     lower_expression,
     lower_relation,
+    make_project_builder,
+    make_synthetic_builder,
 )
-from iesplan.computation.generators.mps import write_mps
-from iesplan.computation.generators.project import _ProjectBuilder
-from iesplan.computation.generators.templates import bind_technical, compile_technical
+from bundle_testkit import materialized_file
+from milp.compiler_ir import CompilerAnalysis
+from milp.linear import LinearConstraint, LinearExpression, LinearModel, LoweringUnsupportedError
+from milp.mps import write_mps
+from milp.project import _ProjectBuilder
+from milp.templates import bind_technical
 from s2_reference_lowerer import lower_relation_s2
 from test_battery_planning import _rows
 from test_battery_planning import battery as battery
@@ -243,7 +243,7 @@ def test_two_instances_share_structure_not_values_and_cross_calendar_year():
                }}
         for inst, initial, factor in (("a", 0.2, 1.0), ("b", 0.7, 0.5))
     }
-    builder = _ProjectBuilder(
+    builder = make_synthetic_builder(
         doc=doc, devices=devices, models={"a": tank, "b": tank},
         series=(), finance=None, evaluation=None,
         point_count=steps, step_s=3600,
@@ -400,7 +400,7 @@ class _S2ReferenceBuilder(_ProjectBuilder):
                 self._emit_lowered(inst, family.relation.id, step, lowered)
 
     def _build_step_relations(self):
-        from iesplan.computation.generators.project import _AffineAcc
+        from milp.project import _AffineAcc
         for operation in self.analysis.relations("planning_step"):
             spec = operation.payload
             template = spec.template
@@ -446,7 +446,7 @@ def test_same_docker_s2_s3_full_campus_build_and_exact_mps(tmp_path):
     from test_highs_milp_provider import _campus_inputs
 
     artifact, models, materialized, finance, config, evaluation = _campus_inputs()
-    from iesplan.computation.generators import project
+    from milp import project
     def build_once(builder_type):
         gc.collect()
         # Use the public builder factory without changing inputs or horizon.
@@ -456,7 +456,7 @@ def test_same_docker_s2_s3_full_campus_build_and_exact_mps(tmp_path):
             tracemalloc.start()
             try:
                 start = time.perf_counter()
-                builder = project._new_builder(
+                builder = make_project_builder(
                     artifact, models, materialized, finance, evaluation,
                 )
                 model, units, objective_unit = builder.build()

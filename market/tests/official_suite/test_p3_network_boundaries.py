@@ -7,6 +7,8 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
+from _compiler_testkit import DESCRIPTOR, HIGHS_MILP_PROVIDER
+from _compiler_testkit import make_project_builder as _new_builder
 from bundle_testkit import content_bytes, materialized_file
 from iesplan.application.tasks.submissions import _check_network_capability
 from iesplan.assembly import build_port_network, validate_assembly_doc
@@ -14,8 +16,6 @@ from iesplan.assembly.context import CheckContext
 from iesplan.assembly.rules.solvability import run_phase_d
 from iesplan.assembly.schema import AssemblyDevice, AssemblyEdge, AssemblySpec
 from iesplan.computation import CalculationConfig, materialize_non_predictive_series
-from iesplan.computation.generators.highs_milp import DESCRIPTOR, HIGHS_MILP_PROVIDER
-from iesplan.computation.generators.project import _new_builder
 from iesplan.core.yamlmini import load as yaml_load
 from iesplan.devices.parser2 import parse_device_model_v2
 from iesplan.finance import FinanceProfile, merge_effective

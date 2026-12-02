@@ -13,7 +13,7 @@ import json
 from dataclasses import replace
 
 import pytest
-from iesplan.computation.generators.compiler_ir import (
+from milp.compiler_ir import (
     BoundFact,
     CompilerAnalysis,
     CompilerInventory,
@@ -22,13 +22,8 @@ from iesplan.computation.generators.compiler_ir import (
     SourceLocation,
     VatPoolOperation,
 )
-from iesplan.computation.generators.linear import (
-    LinearVariable,
-    LoweringUnsupportedError,
-)
-from iesplan.computation.generators.project import (
-    _AffineAcc,
-)
+from milp.linear import LinearVariable, LoweringUnsupportedError
+from milp.project import _AffineAcc
 from test_project_model import (
     _gen_inputs,
 )
@@ -49,7 +44,7 @@ def test_effective_domain_intersection_and_sources() -> None:
     doc["planning"]["variables"]["gen_floor"]["lower_bound"] = "1"
     doc["planning"]["variables"]["gen_floor"]["upper_bound"] = "5"
     new_art = replace(artifact, canonical_text=json.dumps(doc))
-    from iesplan.computation.generators.project import _new_builder
+    from _compiler_testkit import make_project_builder as _new_builder
     builder = _new_builder(new_art, models, materialized, finance, evaluation)
     model, _, _ = builder.build()
 
@@ -93,7 +88,7 @@ def test_planning_takeover_retains_model_domain_when_unspecified() -> None:
     doc["planning"]["variables"]["gen_cap"]["lower_bound"] = "2"
     doc["planning"]["variables"]["gen_cap"]["upper_bound"] = None
     new_art = replace(artifact, canonical_text=json.dumps(doc))
-    from iesplan.computation.generators.project import _new_builder
+    from _compiler_testkit import make_project_builder as _new_builder
     builder = _new_builder(new_art, models, materialized, finance, evaluation)
     model, _, _ = builder.build()
 
@@ -114,7 +109,7 @@ def test_reference_to_planning_var_retained_as_relation() -> None:
     artifact, models, materialized, finance, config, evaluation = _gen_inputs()
     doc = json.loads(artifact.canonical_text)
     new_art = replace(artifact, canonical_text=json.dumps(doc))
-    from iesplan.computation.generators.project import _new_builder
+    from _compiler_testkit import make_project_builder as _new_builder
     builder = _new_builder(new_art, models, materialized, finance, evaluation)
     model, _, _ = builder.build()
 
@@ -161,7 +156,7 @@ def test_disjoint_domain_conflict_reports_locatable_error() -> None:
     doc["planning"]["variables"]["gen_cap"]["lower_bound"] = "15"
     doc["planning"]["variables"]["gen_cap"]["upper_bound"] = "20"
     new_art = replace(artifact, canonical_text=json.dumps(doc))
-    from iesplan.computation.generators.project import _new_builder
+    from _compiler_testkit import make_project_builder as _new_builder
     builder = _new_builder(new_art, models, materialized, finance, evaluation)
     with pytest.raises(LoweringUnsupportedError, match="有效域冲突") as exc_info:
         builder.build()
@@ -185,7 +180,7 @@ def test_unit_equivalent_domain_intersection() -> None:
     doc["planning"]["variables"]["gen_cap"]["upper_bound"] = "2.0"
     doc["planning"]["variables"]["gen_cap"]["unit"] = "MW"
     new_art = replace(artifact, canonical_text=json.dumps(doc))
-    from iesplan.computation.generators.project import _new_builder
+    from _compiler_testkit import make_project_builder as _new_builder
     builder = _new_builder(new_art, models, materialized, finance, evaluation)
     model, _, _ = builder.build()
 

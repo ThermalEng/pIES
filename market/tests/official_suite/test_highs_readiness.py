@@ -17,10 +17,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _compiler_testkit import HIGHS_MILP_PROVIDER
 from bundle_testkit import materialized_file
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation import (
-    HIGHS_MILP_PROVIDER,
     SOLVER_BUNDLE_MPS_CONTRACT,
     AttemptContext,
     CalculationConfig,
@@ -29,17 +29,6 @@ from iesplan.computation import (
     build_registry,
     materialize_non_predictive_series,
 )
-from iesplan.computation.generators.highs_milp import (
-    GENERATOR_REF,
-    SOLVER_REF,
-)
-from iesplan.computation.generators.linear import (
-    LinearConstraint,
-    LinearExpression,
-    LinearModel,
-    LinearVariable,
-)
-from iesplan.computation.generators.mps import write_mps
 from iesplan.core.content import read_content
 from iesplan.devices import init_registry, list_devices
 from iesplan.finance import effective_from_yaml
@@ -58,6 +47,9 @@ from legacy_solve_testkit import (
 from legacy_solve_testkit import (
     succeeded_receipt as _synthetic_ok_receipt,
 )
+from milp.highs_milp import GENERATOR_REF, SOLVER_REF
+from milp.linear import LinearConstraint, LinearExpression, LinearModel, LinearVariable
+from milp.mps import write_mps
 
 ADAPTER_REF = "ies.backend.result_adapter@1.0.0"
 PROCESS_IO_GRACE_SECONDS = 600
@@ -449,7 +441,7 @@ def test_real_highs_zero_export_with_unbounded_opposite(tmp_path) -> None:
     The balance row remains independent of the tautological mutual exclusion.
     Docker CI provides the real pinned HiGHS executable.
     """
-    from iesplan.computation.generators.linear import lower_mutex
+    from milp.linear import lower_mutex
 
     zero_mutex = lower_mutex(
         "no_simultaneous_flow", ("export", 0), ("import", 0),
@@ -496,7 +488,7 @@ def test_real_highs_zero_export_with_unbounded_opposite(tmp_path) -> None:
 )
 def test_catalog_grid_mutex_preserves_both_directions(tmp_path, purchased, sold, status):
     """Real catalog + lowerer + HiGHS: retain export, import and exclusion."""
-    from iesplan.computation.generators import lower_relation
+    from _compiler_testkit import lower_relation
 
     document = next(d for d in list_devices() if d.device.id == "ies.device.grid_connection")
     built = build_math_contribution(document)

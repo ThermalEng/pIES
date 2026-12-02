@@ -10,8 +10,10 @@ Requirements verified:
 from __future__ import annotations
 
 import pytest
+from _compiler_testkit import HIGHS_MILP_PROVIDER
+from _compiler_testkit import make_project_builder as _new_builder
 from bundle_testkit import materialized_file
-from iesplan.computation.generators.compiler_ir import (
+from milp.compiler_ir import (
     BoundFact,
     CompilerAnalysis,
     CompilerInventory,
@@ -20,9 +22,7 @@ from iesplan.computation.generators.compiler_ir import (
     SourceLocation,
     VatPoolOperation,
 )
-from iesplan.computation.generators.highs_milp import HIGHS_MILP_PROVIDER
-from iesplan.computation.generators.linear import LoweringUnsupportedError
-from iesplan.computation.generators.project import _new_builder
+from milp.linear import LoweringUnsupportedError
 from p2_mutex_measurement import evaluate_mutex_strategies
 from test_project_model import (
     _gen_inputs,
@@ -96,7 +96,7 @@ def test_generation_determinism() -> None:
 
 def test_cooperative_cancellation_probe() -> None:
     """生成阶段响应取消探针，及时中断并不产生半成品 Bundle。"""
-    from iesplan.computation.errors import ComputationUnavailableError
+    from milp.normalized_input import ComputationUnavailableError
     artifact, models, materialized, finance, config, evaluation = _gen_inputs()
 
     with pytest.raises(ComputationUnavailableError) as exc_info:

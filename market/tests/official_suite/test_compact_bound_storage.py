@@ -5,8 +5,9 @@ import gc
 from array import array
 
 import pytest
-from iesplan.computation.generators.bound_inference import BoundInferenceEngine
-from iesplan.computation.generators.compiler_ir import (
+from _compiler_testkit import compile_technical
+from milp.bound_inference import BoundInferenceEngine
+from milp.compiler_ir import (
     BoundFact,
     CompilerAnalysis,
     CompilerInventory,
@@ -14,10 +15,10 @@ from iesplan.computation.generators.compiler_ir import (
     RelationFamily,
     SourceLocation,
 )
-from iesplan.computation.generators.linear import LinearVariable
-from iesplan.computation.generators.relation_storage import numeric_bytes
-from iesplan.computation.generators.templates import bind_technical, compile_technical
-from iesplan.modeling import BinaryNode, MathRelation, RefNode, RelationAst
+from milp.linear import LinearVariable
+from milp.normalized_input import BinaryNode, MathRelation, RefNode, RelationAst
+from milp.relation_storage import numeric_bytes
+from milp.templates import bind_technical
 
 
 def _chain(

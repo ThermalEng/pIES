@@ -7,7 +7,7 @@ resource tests live in the existing Docker integration lanes.
 from __future__ import annotations
 
 import pytest
-from iesplan.computation.generators.compiler_ir import (
+from milp.compiler_ir import (
     BoundRequest,
     CompilerAnalysis,
     CompilerInventory,
@@ -17,11 +17,8 @@ from iesplan.computation.generators.compiler_ir import (
     SourceLocation,
     VatPoolOperation,
 )
-from iesplan.computation.generators.linear import (
-    LinearVariable,
-    LoweringUnsupportedError,
-)
-from iesplan.computation.generators.project import _AffineAcc
+from milp.linear import LinearVariable, LoweringUnsupportedError
+from milp.project import _AffineAcc
 
 
 def test_shared_interval_hand_arithmetic_and_exact_mutex() -> None:

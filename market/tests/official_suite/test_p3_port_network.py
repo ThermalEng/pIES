@@ -6,13 +6,13 @@ import os
 import subprocess
 
 import pytest
+from _compiler_testkit import HIGHS_MILP_PROVIDER
 from bundle_testkit import materialized_file
 from iesplan.assembly import build_port_buses, validate_assembly_doc
 from iesplan.assembly.context import CheckContext
 from iesplan.assembly.rules.solvability import build_buses, run_phase_d
 from iesplan.assembly.schema import AssemblyDevice, AssemblyEdge, AssemblySpec
 from iesplan.computation import CalculationConfig, materialize_non_predictive_series
-from iesplan.computation.generators.highs_milp import HIGHS_MILP_PROVIDER
 from iesplan.core.yamlmini import load as yaml_load
 from iesplan.devices import list_devices
 from iesplan.devices.parser2 import parse_device_model_v2
@@ -213,7 +213,7 @@ def test_self_consumption_does_not_require_an_export_port(export_capacity) -> No
 
 
 def test_assembly_and_generation_share_actual_port_membership() -> None:
-    from iesplan.computation.generators.project import _new_builder
+    from _compiler_testkit import make_project_builder as _new_builder
 
     inputs, documents = _inputs()
     artifact, models, series, finance, _config, evaluation = inputs

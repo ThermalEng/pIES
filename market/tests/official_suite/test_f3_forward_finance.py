@@ -11,11 +11,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _compiler_testkit import evaluate_forward_finance, generate_highs_bundle
+from forward_evaluator import FINANCIAL_EVALUATION_SCHEMA, FINANCIAL_EVALUATION_VERSION
 from iesplan.assembly import validate_assembly_text
-from iesplan.computation import (
-    PRIMAL_SOLUTION_OUTPUT_PATH,
-    generate_highs_bundle,
-)
+from iesplan.computation import PRIMAL_SOLUTION_OUTPUT_PATH
 from iesplan.computation.result_adapters import ResultAdapter
 from iesplan.computation.sequences import (
     MaterializedPriceSeries,
@@ -25,8 +24,6 @@ from iesplan.computation.sequences import (
 from iesplan.core.content import read_content
 from iesplan.devices import init_registry, list_devices
 from iesplan.finance import (
-    FINANCIAL_EVALUATION_SCHEMA,
-    FINANCIAL_EVALUATION_VERSION,
     ConstructionPayment,
     CostComponentShareTerm,
     EffectiveFinanceConfig,
@@ -36,7 +33,6 @@ from iesplan.finance import (
     MaintenanceExpense,
     MaintenanceUnitCost,
     ScaleUnitCostTerm,
-    evaluate_forward_finance,
     freeze_comparison,
     merge_effective,
     parse_comparison,

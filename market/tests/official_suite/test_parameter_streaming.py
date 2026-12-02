@@ -6,9 +6,9 @@ import gc
 import weakref
 
 import pytest
-from iesplan.computation.errors import ComputationUnavailableError
-from iesplan.computation.generators.matrix import SparseModel
-from iesplan.computation.generators.parameters import parameter_chunks, parameter_records
+from milp.matrix import SparseModel
+from milp.normalized_input import ComputationUnavailableError
+from milp.parameters import parameter_chunks, parameter_records
 from test_compact_final_matrix import _public_model
 
 

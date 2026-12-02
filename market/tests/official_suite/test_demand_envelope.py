@@ -9,20 +9,23 @@ from collections.abc import Mapping, Sequence
 from types import SimpleNamespace
 
 import pytest
+from _compiler_testkit import (
+    HIGHS_MILP_PROVIDER,
+    evaluate_forward_finance,
+    make_project_builder,
+    monotone_demand_meters,
+)
 from bundle_testkit import materialized_file
-from iesplan.computation import HIGHS_MILP_PROVIDER
-from iesplan.computation.generators import project
-from iesplan.computation.generators.demand import monotone_demand_meters
-from iesplan.computation.generators.parameters import RECORDS_PATH
 from iesplan.computation.protocols import ComputeResult
 from iesplan.core.content import text_lines
-from iesplan.finance import evaluate_forward_finance
 from legacy_solve_testkit import (
     SOLUTION_PATH,
     build_financial_evaluation,
     restore_bundle_solution,
     succeeded_receipt,
 )
+from milp import project
+from milp.parameters import RECORDS_PATH
 from test_issue04_d2 import POWER_KW, _inputs
 from test_p3_f1_contract import _amount, _money
 from test_vat_monthly import _solve_internal
@@ -31,14 +34,14 @@ from test_vat_monthly import _solve_internal
 @pytest.mark.parametrize(("vat", "income"), [(False, False), (True, False), (False, True), (True, True)])
 def test_generation_releases_builder_before_streaming_without_cyclic_gc(monkeypatch, vat, income):
     builder_refs = []
-    new_builder = project._new_builder
+    new_builder = project._new_builder_from_normalized
 
     def observe_builder(*args, **kwargs):
         builder = new_builder(*args, **kwargs)
         builder_refs.append(weakref.ref(builder))
         return builder
 
-    monkeypatch.setattr(project, "_new_builder", observe_builder)
+    monkeypatch.setattr(project, "_new_builder_from_normalized", observe_builder)
     inputs = _inputs(vat=vat, income=income)
     was_enabled = gc.isenabled()
     gc.disable()
@@ -118,7 +121,7 @@ def _shape(bundle):
 
 def _certificate(inputs):
     artifact, models, materialized, finance, _config, evaluation = inputs
-    builder = project._new_builder(artifact, models, materialized, finance, evaluation)
+    builder = make_project_builder(artifact, models, materialized, finance, evaluation)
     builder._declare_global_symbols()
     builder._collect_semantic_relations(builder._compute_buses(), builder._bind_technical_scopes())
     return monotone_demand_meters(builder.doc, finance, builder.analysis, builder._financial_graph)

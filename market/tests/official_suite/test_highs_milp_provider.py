@@ -25,31 +25,27 @@ from pathlib import Path
 from types import MappingProxyType
 
 import pytest
+from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model
 from bundle_testkit import content_bytes, materialized_file
 from iesplan.assembly import ValidatedAssemblyArtifact, ValidationReceipt, validate_assembly_text
 from iesplan.computation import (
-    HIGHS_MILP_PROVIDER,
     CalculationConfig,
-    ComputationUnavailableError,
     GeneratorProvider,
     MaterializedPriceSeries,
     MaterializedSet,
     SolverBundle,
     SolverBundleManifest,
-    build_project_model,
     build_registry,
     export_bundle_files,
     materialize_non_predictive_series,
-    write_mps,
-)
-from iesplan.computation.generators.highs_milp import (
-    GENERATOR_REF,
-    SOLVER_REF,
 )
 from iesplan.core.yamlmini import load as load_yaml
 from iesplan.devices import init_registry, list_devices
 from iesplan.finance import effective_from_yaml
 from iesplan.modeling import build_math_contribution
+from milp.highs_milp import GENERATOR_REF, SOLVER_REF
+from milp.mps import write_mps
+from milp.normalized_input import ComputationUnavailableError
 
 SAMPLES = Path(__file__).resolve().parents[3] / "backend" / "iesplan" / "assembly" / "samples"
 
@@ -443,7 +439,7 @@ def test_step_series_declared_from_variable_path() -> None:
     generate 写入 parameters.json 的声明与直接声明一致；
     manifest/元数据引用同步到 3.0.0。
     """
-    from iesplan.computation.generators.project import step_series_declarations  # noqa: E402
+    from _compiler_testkit import step_series_declarations  # noqa: E402
 
     bundle, inputs = _resolved_generate()
     artifact, models, materialized, finance, config, evaluation = inputs

@@ -13,10 +13,11 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 
+from _compiler_testkit import generate_highs_bundle
 from bundle_testkit import materialized_file
 from iesplan.assembly import validate_assembly_text
-from iesplan.computation.generators import bound_inference, highs_milp, project
-from iesplan.computation.generators.linear import LinearModel
+from milp import bound_inference, highs_milp, project
+from milp.linear import LinearModel
 from test_highs_milp_provider import SAMPLES, _campus_inputs
 
 
@@ -138,13 +139,13 @@ def measure(years: int, *, solve_seconds: int = 0, profile_path: str | None = No
             return result
         return wrapped
 
-    original_new = project._new_builder
+    original_new = project._new_builder_from_normalized
 
     def capture_builder(*args, **kwargs):
         captured["builder"] = original_new(*args, **kwargs)
         return captured["builder"]
 
-    original_build = highs_milp.build_project_model_package
+    original_build = highs_milp.build_project_model_package_from_normalized
 
     def capture_package(*args, **kwargs):
         package = original_build(*args, **kwargs)
@@ -154,19 +155,19 @@ def measure(years: int, *, solve_seconds: int = 0, profile_path: str | None = No
     profile = cProfile.Profile() if profile_path else None
     start = time.perf_counter()
     with (
-        patch.object(project, "_new_builder", capture_builder),
+        patch.object(project, "_new_builder_from_normalized", capture_builder),
         patch.object(project, "CompilerAnalysis",
                      timed("analysis_including_binding", project.CompilerAnalysis)),
         patch.object(bound_inference.BoundInferenceEngine, "_propagate",
                      timed("bound_propagation", bound_inference.BoundInferenceEngine._propagate)),
-        patch.object(highs_milp, "build_project_model_package",
+        patch.object(highs_milp, "build_project_model_package_from_normalized",
                      timed("model_and_declarations", capture_package)),
-        patch.object(highs_milp.HighsMilpProvider, "_metadata",
-                     timed("metadata_serialization", highs_milp.HighsMilpProvider._metadata)),
+        patch.object(highs_milp, "_variable_map_header_bytes",
+                     timed("metadata_serialization", highs_milp._variable_map_header_bytes)),
     ):
         if profile:
             profile.enable()
-        bundle = highs_milp.HIGHS_MILP_PROVIDER.generate(*inputs)
+        bundle = generate_highs_bundle(*inputs)
         sizes = {}
         for path, content in bundle.files.items():
             label = "mps_write" if path == highs_milp.PROBLEM_PATH else "parameter_records"
