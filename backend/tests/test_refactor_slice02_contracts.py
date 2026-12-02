@@ -248,7 +248,7 @@ def test_approved_cross_domain_contract_imports_are_narrow() -> None:
                     "from iesplan.metrics import PhysicalValidity, summarize_four_dimensions")
     for source in (
         "from iesplan.finance import EvaluationInput, project_npv",
-        "from iesplan.finance.tax import EvaluationInput",
+        "from iesplan.finance.triplet import EvaluationInput",
         "from iesplan.finance import *",
         "import iesplan.finance",
     ):

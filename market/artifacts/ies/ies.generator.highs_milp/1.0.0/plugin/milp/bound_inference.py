@@ -17,8 +17,6 @@ from dataclasses import asdict, dataclass
 from fractions import Fraction
 from typing import Any
 
-from _ies_shared.modeling_ast import BinaryNode, RefNode, UnaryNode
-
 from .compiler_ir import (
     AmountConstraintRule,
     BusBalance,
@@ -36,6 +34,7 @@ from .linear import (
     LinearVariable,
     LoweringUnsupportedError,
 )
+from .normalized_input import BinaryNode, RefNode, UnaryNode
 from .relation_storage import (
     AffineRows,
     BoundSources,

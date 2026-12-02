@@ -9,9 +9,9 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /src
 RUN pip install --no-cache-dir "PyYAML>=6.0" "jsonschema>=4.0"
-COPY sdk ./sdk
+COPY contracts ./contracts
 COPY market ./market
-RUN PYTHONPATH="/src/sdk:/src/market" \
+RUN PYTHONPATH="/src/market" \
     python -m pies_market.official_suite \
       --market-root /src/market \
       --out-dir /app/official-suite
@@ -40,6 +40,9 @@ COPY backend/iesplan ./iesplan
 # 统一部署配置默认值（可被挂载文件通过 IESPLAN_DEPLOY_CONFIG_FILE 覆盖）
 COPY backend/deploy ./deploy
 RUN pip install --no-deps .
+
+# 单源契约 JSON Schema（contracts/schemas/）
+COPY contracts/schemas ./contracts/schemas
 
 # 离线官方基础套件包（冷启动首启由标准生态链路构建并断网自检）
 COPY --from=official-suite-builder /app/official-suite /app/official-suite

@@ -1,7 +1,8 @@
-"""Official `ies.solver.highs@1.7.2` stage plugin entrypoint emitting `ies.primal-solution@1.0.0`."""
+"""Official `ies.solver.highs@1.7.2` stage plugin CLI emitting `ies.primal-solution@1.0.0`."""
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import shutil
@@ -9,18 +10,10 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Iterator, Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
-from pies_sdk import (
-    PrimalSolutionHeader,
-    StageContext,
-    StageIOError,
-    check_relative_path,
-    read_json_file,
-    read_solver_bundle,
-    write_primal_solution_streaming,
-)
+import yaml
 
 HIGHS_SOLVER_SCRIPT = Path(__file__).resolve().with_name("ies_highs_solver.py")
 SOLVER_REF = "ies.solver.highs@1.7.2"
@@ -29,39 +22,74 @@ _DEFAULT_TIME_LIMIT = 3600
 _DEFAULT_SEED = 0
 
 
-def _extract_runtime_options(ctx: StageContext) -> tuple[float, int, int | None]:
-    """Read time_limit_seconds, seed, and threads from /work/in request or config."""
+def _check_relative_path(raw: object, field_name: str) -> str:
+    if not isinstance(raw, str) or not raw.strip() or "\\" in raw:
+        raise ValueError(f"{field_name} must be a safe relative POSIX path: {raw!r}")
+    p = PurePosixPath(raw)
+    if p.is_absolute() or any(part in ("", ".", "..") for part in p.parts):
+        raise ValueError(f"{field_name} must not escape workspace: {raw!r}")
+    return p.as_posix()
+
+
+def _read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _read_solver_bundle(work_in: Path) -> tuple[dict[str, Any], Path]:
+    bundle_dir = work_in / "bundle"
+    if not (bundle_dir / "bundle.yaml").is_file() and (work_in / "bundle.yaml").is_file():
+        bundle_dir = work_in
+    manifest_path = bundle_dir / "bundle.yaml"
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"Solver Bundle manifest not found under {work_in}")
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise ValueError("bundle.yaml must parse to a YAML mapping")
+    return manifest, bundle_dir
+
+
+def _extract_runtime_options(work_in: Path) -> tuple[float, int, int | None]:
+    """Read time_limit_seconds, seed, and threads from /work/in request/parameters/config."""
     time_limit: float = float(_DEFAULT_TIME_LIMIT)
     seed: int = _DEFAULT_SEED
+    params: dict[str, Any] = {}
 
-    req_path = ctx.work_in / "request.json"
+    req_path = work_in / "request.json"
     if req_path.is_file():
-        req = read_json_file(req_path)
+        req = _read_json(req_path)
         if isinstance(req, Mapping):
             if req.get("time_limit_seconds") is not None:
                 time_limit = float(req["time_limit_seconds"])
             if req.get("seed") is not None:
                 seed = int(req["seed"])
+            if isinstance(req.get("parameters"), Mapping):
+                params.update(req["parameters"])
 
-    cfg_path = ctx.work_in / "calculation_config.json"
+    cfg_path = work_in / "calculation_config.json"
     if cfg_path.is_file():
-        cfg = read_json_file(cfg_path)
+        cfg = _read_json(cfg_path)
         if isinstance(cfg, Mapping):
             if cfg.get("time_limit_seconds") is not None:
                 time_limit = float(cfg["time_limit_seconds"])
             if cfg.get("seed") is not None:
                 seed = int(cfg["seed"])
 
-    if not math.isfinite(time_limit) or time_limit <= 0:
-        raise StageIOError(f"Invalid solver time_limit_seconds: {time_limit!r}")
-    if seed < 0:
-        raise StageIOError(f"Invalid solver seed: {seed!r}")
+    params_path = work_in / "parameters.json"
+    if params_path.is_file():
+        loaded_params = _read_json(params_path)
+        if isinstance(loaded_params, Mapping):
+            params.update(loaded_params)
 
-    threads_raw = ctx.parameters.get("threads")
+    if not math.isfinite(time_limit) or time_limit <= 0:
+        raise ValueError(f"Invalid solver time_limit_seconds: {time_limit!r}")
+    if seed < 0:
+        raise ValueError(f"Invalid solver seed: {seed!r}")
+
+    threads_raw = params.get("threads")
     threads: int | None = None
     if threads_raw is not None:
         if isinstance(threads_raw, bool) or not isinstance(threads_raw, int) or threads_raw < 1:
-            raise StageIOError(f"Invalid solver threads parameter: {threads_raw!r}")
+            raise ValueError(f"Invalid solver threads parameter: {threads_raw!r}")
         threads = threads_raw
     return time_limit, seed, threads
 
@@ -71,7 +99,7 @@ def _parse_optional_float(raw: str, name: str) -> float | None:
         return None
     val = float(raw)
     if not math.isfinite(val):
-        raise StageIOError(f"Non-finite {name} in HIGHS_SOLUTION_V1: {raw!r}")
+        raise ValueError(f"Non-finite {name} in HIGHS_SOLUTION_V1: {raw!r}")
     return val
 
 
@@ -108,6 +136,34 @@ def _map_math_status(
     return "not_solved", "not_solved"
 
 
+def _write_primal_solution_streaming(
+    out_path: Path,
+    header_fields: Mapping[str, Any],
+    primals: Iterator[float],
+) -> Path:
+    """Stream `ies.primal-solution@1.0.0` JSON without buffering all primal values in RAM."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("w", encoding="utf-8") as handle:
+        handle.write("{")
+        first = True
+        for key, value in header_fields.items():
+            if not first:
+                handle.write(",")
+            first = False
+            handle.write(json.dumps(key, ensure_ascii=False))
+            handle.write(":")
+            handle.write(json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
+        handle.write(',"values":[')
+        for idx, val in enumerate(primals):
+            if not math.isfinite(val):
+                raise ValueError(f"Non-finite primal value at column {idx}: {val!r}")
+            if idx:
+                handle.write(",")
+            handle.write(repr(0.0 if val == 0.0 else float(val)))
+        handle.write("]}\n")
+    return out_path
+
+
 def _stream_v1_solution_to_primal_json(
     sol_path: Path,
     out_path: Path,
@@ -120,7 +176,7 @@ def _stream_v1_solution_to_primal_json(
     with sol_path.open("r", encoding="utf-8") as handle:
         first = handle.readline().rstrip("\r\n")
         if first != "HIGHS_SOLUTION_V1":
-            raise StageIOError(f"Expected HIGHS_SOLUTION_V1 header, got {first!r}")
+            raise ValueError(f"Expected HIGHS_SOLUTION_V1 header, got {first!r}")
 
         facts: dict[str, str] = {}
         for line in handle:
@@ -129,10 +185,10 @@ def _stream_v1_solution_to_primal_json(
                 break
             key, sep, value = stripped.partition(":")
             if not sep or not key.strip():
-                raise StageIOError(f"Malformed HIGHS_SOLUTION_V1 header line: {stripped!r}")
+                raise ValueError(f"Malformed HIGHS_SOLUTION_V1 header line: {stripped!r}")
             facts[key.strip()] = value.strip()
         else:
-            raise StageIOError("HIGHS_SOLUTION_V1 missing 'primal:' section")
+            raise ValueError("HIGHS_SOLUTION_V1 missing 'primal:' section")
 
         for req in (
             "model_status",
@@ -143,17 +199,17 @@ def _stream_v1_solution_to_primal_json(
             "num_columns",
         ):
             if req not in facts:
-                raise StageIOError(f"HIGHS_SOLUTION_V1 missing required header {req!r}")
+                raise ValueError(f"HIGHS_SOLUTION_V1 missing required header {req!r}")
 
         model_status = facts["model_status"]
         raw_feasible = facts["has_feasible_solution"]
         if raw_feasible not in ("true", "false"):
-            raise StageIOError(f"Invalid has_feasible_solution: {raw_feasible!r}")
+            raise ValueError(f"Invalid has_feasible_solution: {raw_feasible!r}")
         raw_has_feasible = raw_feasible == "true"
 
         solve_domain = facts.get("solve_domain", "original")
         if solve_domain not in _SOLVE_DOMAINS:
-            raise StageIOError(f"Invalid solve_domain: {solve_domain!r}")
+            raise ValueError(f"Invalid solve_domain: {solve_domain!r}")
 
         raw_verified = facts.get("original_model_verified")
         if raw_verified is None:
@@ -161,7 +217,7 @@ def _stream_v1_solution_to_primal_json(
         elif raw_verified in ("true", "false"):
             original_model_verified = raw_verified == "true"
         else:
-            raise StageIOError(f"Invalid original_model_verified: {raw_verified!r}")
+            raise ValueError(f"Invalid original_model_verified: {raw_verified!r}")
 
         num_primal_rows = int(facts["num_columns"])
         column_count = int(facts.get("model_num_columns", facts["num_columns"]))
@@ -177,7 +233,7 @@ def _stream_v1_solution_to_primal_json(
         )
         publish_feasible = math_status in ("solved", "feasible") and original_model_verified
         if publish_feasible and num_primal_rows != column_count:
-            raise StageIOError(
+            raise ValueError(
                 f"HIGHS_SOLUTION_V1 primal count ({num_primal_rows}) != model column_count ({column_count})"
             )
 
@@ -210,20 +266,22 @@ def _stream_v1_solution_to_primal_json(
         if elapsed_seconds is not None:
             receipt["elapsed_seconds"] = elapsed_seconds
 
-        header = PrimalSolutionHeader(
-            math_status=math_status,
-            termination_reason=termination_reason,
-            has_feasible_solution=publish_feasible,
-            column_count=column_count,
-            objective_value=raw_obj if publish_feasible else None,
-            best_bound=None if solve_domain == "restricted" else raw_bound,
-            relative_gap=(
+        header_fields: dict[str, Any] = {
+            "schema": "ies.primal-solution",
+            "schema_version": "1.0.0",
+            "math_status": math_status,
+            "termination_reason": termination_reason,
+            "has_feasible_solution": publish_feasible,
+            "column_count": column_count,
+            "objective_value": raw_obj if publish_feasible else None,
+            "best_bound": None if solve_domain == "restricted" else raw_bound,
+            "relative_gap": (
                 None
                 if (not publish_feasible or solve_domain == "restricted")
                 else raw_gap
             ),
-            receipt=receipt,
-        )
+            "receipt": receipt,
+        }
 
         def _iter_primals() -> Iterator[float]:
             if not publish_feasible:
@@ -235,37 +293,37 @@ def _stream_v1_solution_to_primal_json(
                     continue
                 idx_str, sep, val_str = stripped.partition(":")
                 if not sep:
-                    raise StageIOError(f"Malformed primal line in HIGHS_SOLUTION_V1: {stripped!r}")
+                    raise ValueError(f"Malformed primal line in HIGHS_SOLUTION_V1: {stripped!r}")
                 pos = int(idx_str.strip())
                 if pos != expected_idx:
-                    raise StageIOError(
+                    raise ValueError(
                         f"Non-sequential 0-based primal index: expected {expected_idx}, got {pos}"
                     )
                 expected_idx += 1
                 yield float(val_str.strip())
 
-        return write_primal_solution_streaming(out_path, header, _iter_primals())
+        return _write_primal_solution_streaming(out_path, header_fields, _iter_primals())
 
 
-def solve(ctx: StageContext) -> None:
+def run(work_in: Path, work_out: Path) -> None:
     """Execute bundled `ies_highs_solver.py` against `ies.solver-bundle@1.0.0` and emit `primal_solution.json`."""
-    manifest, bundle_dir = read_solver_bundle(ctx.work_in)
+    manifest, bundle_dir = _read_solver_bundle(work_in)
 
     declared_inputs = {
-        check_relative_path(item["path"], "bundle.inputs.path")
+        _check_relative_path(item["path"], "bundle.inputs.path")
         for item in manifest.get("inputs", [])
     }
     if "input/problem.mps" not in declared_inputs or not (bundle_dir / "input/problem.mps").is_file():
-        raise StageIOError("Solver Bundle missing required input/problem.mps")
+        raise ValueError("Solver Bundle missing required input/problem.mps")
 
     declared_outputs = {
-        check_relative_path(item["path"], "bundle.outputs.path")
+        _check_relative_path(item["path"], "bundle.outputs.path")
         for item in manifest.get("outputs", [])
     }
     if "output/primal_solution.json" not in declared_outputs:
-        raise StageIOError("Solver Bundle outputs must declare output/primal_solution.json")
+        raise ValueError("Solver Bundle outputs must declare output/primal_solution.json")
 
-    time_limit, seed, threads = _extract_runtime_options(ctx)
+    time_limit, seed, threads = _extract_runtime_options(work_in)
 
     arguments = [
         "input/problem.mps",
@@ -315,11 +373,22 @@ def solve(ctx: StageContext) -> None:
 
         sol_path = tmp_out / "solution.sol"
         if not sol_path.is_file():
-            raise StageIOError("ies-highs-solver exited 0 without writing temporary solution file")
+            raise ValueError("ies-highs-solver exited 0 without writing temporary solution file")
 
         _stream_v1_solution_to_primal_json(
             sol_path,
-            ctx.work_out / "primal_solution.json",
+            work_out / "primal_solution.json",
         )
     finally:
         shutil.rmtree(run_dir, ignore_errors=True)
+
+
+def main() -> None:
+    work_in = Path(os.environ.get("PIES_WORK_IN", "/work/in"))
+    work_out = Path(os.environ.get("PIES_WORK_OUT", "/work/out"))
+    work_out.mkdir(parents=True, exist_ok=True)
+    run(work_in, work_out)
+
+
+if __name__ == "__main__":
+    main()

@@ -704,20 +704,14 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
 
     assert len(seen_specs) == 1
     spec = seen_specs[0]
-    assert f"objects/{csv_handle.id}" in spec.input_files
-    assert f"objects/{price_handle.oid}" in spec.input_files
+    assert "series/devices/load1__e_load.csv" in spec.input_files
+    assert "parameters.json" in spec.input_files
     req_doc = json.loads(spec.input_files["request.json"].decode("utf-8"))
     assert "materialized" not in req_doc
-    assert req_doc["frozen_series_inputs"] == {
-        "fixed_resources": {
-            str(csv_handle.id): f"objects/{csv_handle.id}",
-            price_handle.oid: f"objects/{price_handle.oid}",
-        },
-        "predicted_series": [pred_series[0].to_dict()],
-    }
+    assert "frozen_series_inputs" not in req_doc
+    assert len(req_doc["series_manifest"]["devices"]) == 2
     in_dir = tmp_path / "stages" / f"{claim.attempt_id}--generate-r1" / "in"
-    assert (in_dir / "objects" / str(csv_handle.id)).is_file()
-    assert (in_dir / "objects" / price_handle.oid).is_file()
+    assert (in_dir / "series" / "devices" / "load1__e_load.csv").is_file()
 
 
 # ---------------------------------------------------------------------------
@@ -816,7 +810,7 @@ def test_result_json_boundary_requires_valid_schema_and_version(
         version="1.0.0",
         kind="algorithm",
         image="pies-plugin/acme:1.0.0",
-        entrypoint="algo:run",
+        entrypoint=("python3", "algo.py"),
     )
     specs = get_official_stage_specs()
     plane = worker_app.ComputeExecutionPlane(

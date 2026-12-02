@@ -497,14 +497,22 @@ def resolve_local_stage_descriptor(
     for kind in kinds:
         rec = ecosystem_domain.get_artifact_by_identity(db, kind, stable_id, version)
         if rec is not None and rec.approval_status == "approved" and rec.image_ref:
-            entrypoint = str(rec.metadata_json.get("entrypoint") or "")
+            raw_entrypoint = (
+                rec.metadata_json.get("entrypoint")
+                or (rec.metadata_json.get("runtime") or {}).get("entrypoint")
+                or ()
+            )
+            entrypoint = (
+                tuple(str(tok) for tok in raw_entrypoint)
+                if isinstance(raw_entrypoint, (list, tuple))
+                else ()
+            )
             return StageContainerDescriptor(
                 plugin_id=rec.stable_id,
                 version=rec.version,
                 kind=rec.kind,
                 image=rec.image_ref,
                 entrypoint=entrypoint,
-                manifest_path="/plugin/plugin.yaml",
             )
     return None
 

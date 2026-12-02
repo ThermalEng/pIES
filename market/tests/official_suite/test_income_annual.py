@@ -11,6 +11,7 @@ from decimal import Decimal
 
 import pytest
 from bundle_testkit import materialized_file
+from ies_official_compute.finance_rules import LossBalance, income_tax_payable, use_losses
 from iesplan.assembly import validate_assembly_doc
 from iesplan.computation import (
     HIGHS_MILP_PROVIDER,
@@ -29,7 +30,6 @@ from iesplan.finance import (
     FinanceProfile,
     merge_effective,
 )
-from iesplan.finance.tax import LossBalance, income_tax_payable, use_losses
 from test_npv_objective import GEN_YAML, RATE, _contribution
 from test_vat_monthly import (
     ELEC_KW,

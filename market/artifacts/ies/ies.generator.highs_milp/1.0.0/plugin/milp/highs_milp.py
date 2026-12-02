@@ -1,8 +1,9 @@
-"""首个真实 GeneratorProvider：``ies.generator.highs_milp@1.0.0`` (1.2.0 契约解耦版)。
+"""Official GeneratorProvider: ``ies.generator.highs_milp@1.0.0`` (1.3.0 zero-SDK).
 
-纯内存确定性转换：直接输入（装配产物、设备数学贡献、物化序列、
-有效财务快照、13 字段计算配置、冻结评价确认）→ ``SolverBundle`` 完整聚合
-(解耦 manifest ``ies.solver-bundle@1.0.0`` + ``ies.variable-map@1.0.0`` + MPS + 分块参数)。
+Consumes normalized flat `/work/in/request.json` + flat numeric `series/*.csv`
+prepared by `backend/iesplan/computation/stage_inputs.py` and emits a complete
+`ies.solver-bundle@1.0.0` (`bundle.yaml`, `problem.mps`, `parameters.json`,
+`parameters.jsonl`, optional `epigraphs.json` & `acceleration.json`).
 """
 
 from __future__ import annotations
@@ -12,31 +13,27 @@ import math
 from collections.abc import Iterator, Mapping, Sequence
 from functools import partial
 from itertools import islice
+from pathlib import Path
 from typing import Any
-
-from _ies_shared.assembly_graph import ValidatedAssemblyArtifact
-from _ies_shared.errors import ComputationUnavailableError
-from _ies_shared.finance_types import EffectiveFinanceConfig, EvaluationInput
-from _ies_shared.modeling_ast import DeviceMathContribution
-from _ies_shared.stage_io import (
-    PRIMAL_SOLUTION_OUTPUT_PATH,
-    SOLVER_BUNDLE_MPS_CONTRACT,
-    CalculationConfig,
-    GeneratedContent,
-    MaterializedSet,
-    MemoryContent,
-    SolverBundle,
-    SolverBundleManifest,
-    StopProbe,
-    read_stop_reason,
-)
-from _ies_shared.units import AFFINE_UNITS, UnitError, dims_of, lookup, normalize_unit, unit_meta
 
 from .acceleration import ACCELERATION_PATH, acceleration_bytes
 from .matrix import SparseModel
 from .mps import iter_mps_chunks
+from .normalized_input import (
+    PRIMAL_SOLUTION_OUTPUT_PATH,
+    SOLVER_BUNDLE_MPS_CONTRACT,
+    ComputationUnavailableError,
+    GeneratedContent,
+    MemoryContent,
+    SolverBundle,
+    SolverBundleManifest,
+    StopProbe,
+    UnitTable,
+    load_artifact_doc_and_receipt,
+    read_stop_reason,
+)
 from .parameters import RECORD_ITEMS, RECORDS_PATH
-from .project import build_project_model_package
+from .project import build_project_model_package_from_normalized
 
 GENERATOR_ID = "ies.generator.highs_milp"
 GENERATOR_VERSION = "1.0.0"
@@ -46,10 +43,7 @@ EXECUTOR_REF = "ies.executor.container@1.0.0"
 EVALUATOR_FINANCE_REF = "ies.evaluator.finance@1.0.0"
 ASSEMBLY_SCHEMA_VERSION = "1.0.0"
 
-#: seed 为 null 时 descriptor 明示的固定种子。
 FIXED_SEED = 0
-
-#: 本 provider 支持的输出请求。
 SUPPORTED_OUTPUTS = ("solution", "metrics")
 
 PROBLEM_PATH = "input/problem.mps"
@@ -62,49 +56,6 @@ VARIABLE_MAP_VERSION = "1.0.0"
 
 SOLVER_EPIGRAPH_SCHEMA = "ies.solver-epigraph"
 SOLVER_EPIGRAPH_VERSION = "1.0.0"
-
-_OPTIONS_SCHEMA: dict[str, Any] = {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-        "acceleration": {
-            "type": "object",
-            "properties": {
-                "mode": {
-                    "type": "string",
-                    "enum": ["off", "on_demand_mutex"],
-                    "default": DEFAULT_ACCELERATION_MODE,
-                },
-            },
-            "additionalProperties": False,
-        },
-    },
-    "additionalProperties": False,
-}
-
-
-
-def linear_conversion_for_unit(unit: str) -> tuple[float, float]:
-    """Return explicit affine conversion ``(scale, offset)`` from internal SI/currency to ``unit``."""
-    if not isinstance(unit, str) or not unit:
-        raise ComputationUnavailableError(f"变量单位非法: {unit!r}", reason="bad-unit")
-    try:
-        dims = dims_of(unit)
-        if dims.get("currency") == 1:
-            factor = float(unit_meta(unit)["to_si"])
-            return 1.0 / factor, 0.0
-        canonical = normalize_unit(unit)
-        if canonical in AFFINE_UNITS:
-            spec = lookup(canonical)
-            to_si_val = float(spec.to_si)
-            return 1.0 / to_si_val, -float(spec.offset) / to_si_val
-        factor = float(unit_meta(canonical)["to_si"])
-        return 1.0 / factor, 0.0
-    except (UnitError, ZeroDivisionError, ValueError) as exc:
-        raise ComputationUnavailableError(
-            f"无法构建单位 {unit!r} 的线性换算系数: {exc}",
-            reason="bad-unit",
-        ) from exc
 
 
 def _batches(values: Any) -> Iterator[list[Any]]:
@@ -123,18 +74,17 @@ def _expression_refs(node: object, register_expr: Any) -> object:
     return node
 
 
-def _attach_scale_entry_conversions(entries: Sequence[dict[str, Any]]) -> None:
-    """Attach linear unit scale and offset metadata to scale entries in place."""
+def _attach_scale_entry_conversions(entries: Sequence[dict[str, Any]], units: UnitTable) -> None:
     for sc_entry in entries:
-        sc_val, off_val = linear_conversion_for_unit(sc_entry["unit"])
+        sc_val, off_val = units.linear_conversion(sc_entry["unit"])
         sc_entry["scale"] = sc_val
         sc_entry["offset"] = off_val
 
 
-def _attach_scale_conversions(fact_refs: dict[str, Any]) -> dict[str, Any]:
+def _attach_scale_conversions(fact_refs: dict[str, Any], units: UnitTable) -> dict[str, Any]:
     for unit_entry in fact_refs.get("construction_units", ()):
-        _attach_scale_entry_conversions(unit_entry["scales"])
-    _attach_scale_entry_conversions(fact_refs.get("planning_variables", ()))
+        _attach_scale_entry_conversions(unit_entry["scales"], units)
+    _attach_scale_entry_conversions(fact_refs.get("planning_variables", ()), units)
     return fact_refs
 
 
@@ -145,6 +95,7 @@ def target_parameter_records(
     series: Sequence[Mapping[str, Any]],
     facts: Mapping[str, Any],
     sources: Mapping[str, Any],
+    units: UnitTable,
     epigraphs: Sequence[tuple[str, tuple[str, ...]]] = (),
 ) -> Iterator[list[Any]]:
     """Yield ordered ``ies.variable-map@1.0.0`` NDJSON records with 0-based column positions."""
@@ -172,7 +123,7 @@ def target_parameter_records(
         (name, decl["unit"], decl["caliber"], register_expr(decl))
         for name, decl in sorted(components.items())
     ]
-    fact_refs = _attach_scale_conversions(_expression_refs(facts, register_expr))  # type: ignore[arg-type]
+    fact_refs = _attach_scale_conversions(_expression_refs(facts, register_expr), units)  # type: ignore[arg-type]
     for number, node in enumerate(expressions):
         yield ["expression", number, float(node["constant"])]
         for batch in _batches(node["terms"].items()):
@@ -180,7 +131,7 @@ def target_parameter_records(
         yield ["expression_end"]
 
     unit_entries = (
-        [model.column_position(name), unit, *linear_conversion_for_unit(unit)]
+        [model.column_position(name), unit, *units.linear_conversion(unit)]
         for name, unit in sorted(unit_map.items())
     )
     for batch in _batches(unit_entries):
@@ -191,7 +142,7 @@ def target_parameter_records(
     yield ["facts", fact_refs]
 
     for entry in series:
-        scale, offset = linear_conversion_for_unit(str(entry["unit"]))
+        scale, offset = units.linear_conversion(str(entry["unit"]))
         meta = {key: value for key, value in entry.items() if key != "columns"}
         meta["scale"] = scale
         meta["offset"] = offset
@@ -223,13 +174,14 @@ def target_parameter_chunks(
     series: Sequence[Mapping[str, Any]],
     facts: Mapping[str, Any],
     sources: Mapping[str, Any],
+    units: UnitTable,
     epigraphs: Sequence[tuple[str, tuple[str, ...]]] = (),
     *,
     stop: StopProbe | None = None,
 ) -> Iterator[bytes]:
     """Stream deterministic NDJSON bytes for ``input/parameters.jsonl``."""
     for record in target_parameter_records(
-        model, unit_map, components, series, facts, sources, epigraphs=epigraphs
+        model, unit_map, components, series, facts, sources, units, epigraphs=epigraphs
     ):
         reason = read_stop_reason(stop)
         if reason is not None:
@@ -264,12 +216,12 @@ def epigraphs_bytes(
     )
 
 
-def _check_tariffs(artifact: ValidatedAssemblyArtifact, finance: EffectiveFinanceConfig) -> None:
-    doc = json.loads(artifact.canonical_text)
+def _check_tariffs(doc: Mapping[str, Any], finance_raw: Mapping[str, Any]) -> None:
     bindings = doc.get("tariff_bindings") or {}
+    prices = finance_raw.get("energy_prices") or {}
     for binding_id in sorted(bindings):
         price_id = bindings[binding_id]["price"]
-        kind = finance.energy_prices[price_id].kind
+        kind = prices[price_id]["kind"]
         if kind not in ("constant", "time_series", "monthly_daily"):
             raise ComputationUnavailableError(
                 f"本 provider 只支持 constant/time_series/monthly_daily 计费价格，计费绑定 "
@@ -286,17 +238,17 @@ def _check_stop(stop: StopProbe | None) -> None:
 
 def _variable_map_header_bytes(
     *,
-    artifact: ValidatedAssemblyArtifact,
+    doc: Mapping[str, Any],
     generator_ref: str,
     raw_offset: float,
     objective_unit: str,
+    units: UnitTable,
     seed: int,
-    config: CalculationConfig,
+    config_raw: Mapping[str, Any],
     column_count: int,
 ) -> bytes:
-    doc = json.loads(artifact.canonical_text)
     assembly = doc.get("assembly") or {}
-    obj_scale, obj_const_offset = linear_conversion_for_unit(objective_unit)
+    obj_scale, obj_const_offset = units.linear_conversion(objective_unit)
     objective_offset = obj_scale * float(raw_offset) + obj_const_offset
     if not math.isfinite(obj_scale) or not math.isfinite(objective_offset):
         raise ComputationUnavailableError("目标换算参数非有限", reason="bad-unit")
@@ -313,8 +265,8 @@ def _variable_map_header_bytes(
         "objective_offset": objective_offset,
         "objective_scale": obj_scale,
         "objective_unit": objective_unit,
-        "outputs": list(config.outputs),
-        "precision": config.precision,
+        "outputs": list(config_raw.get("outputs") or SUPPORTED_OUTPUTS),
+        "precision": str(config_raw.get("precision") or "medium"),
         "seed": seed,
     }
     return (
@@ -323,47 +275,46 @@ def _variable_map_header_bytes(
     )
 
 
-def generate_highs_bundle(
-    artifact: ValidatedAssemblyArtifact,
-    models: Mapping[str, DeviceMathContribution],
-    materialized: MaterializedSet,
-    finance: EffectiveFinanceConfig,
-    config: CalculationConfig,
-    evaluation: EvaluationInput,
+def generate_highs_bundle_from_normalized(
+    stage_input: Mapping[str, Any],
     *,
+    work_in: Path | None = None,
+    parameters: Mapping[str, Any] | None = None,
     generator_ref: str = GENERATOR_REF,
     bundle_contract: str = SOLVER_BUNDLE_MPS_CONTRACT,
     stop: StopProbe | None = None,
 ) -> SolverBundle:
-    """Compile frozen stage inputs into a contract-decoupled 1.2.0 ``SolverBundle``."""
-    if not isinstance(config, CalculationConfig):
-        raise TypeError(f"config 须为 CalculationConfig，得到 {type(config).__name__}")
-    _check_tariffs(artifact, finance)
+    """Compile normalized flat stage input into a 1.3.0 ``SolverBundle``."""
+    doc, _ = load_artifact_doc_and_receipt(stage_input["artifact"])
+    _check_tariffs(doc, stage_input["finance"])
     _check_stop(stop)
 
-    seed = config.seed if config.seed is not None else FIXED_SEED
+    config_raw = stage_input.get("calculation_config") or {}
+    raw_seed = config_raw.get("seed")
+    seed = int(raw_seed) if raw_seed is not None else FIXED_SEED
+
+    units = UnitTable(stage_input["unit_conversions"])
     epigraphs: list[tuple[str, tuple[str, ...]]] = []
-    model, unit_map, objective_unit, facts, components, series, sources = build_project_model_package(
-        artifact,
-        models,
-        materialized,
-        finance,
-        config,  # type: ignore[arg-type]
-        evaluation,
-        stop=stop,
-        epigraphs=epigraphs,
+    model, unit_map, objective_unit, facts, components, series, sources = (
+        build_project_model_package_from_normalized(
+            stage_input,
+            work_in=work_in,
+            stop=stop,
+            epigraphs=epigraphs,
+        )
     )
     _check_stop(stop)
 
     mps_content = GeneratedContent(partial(iter_mps_chunks, model, stop=stop))
     raw_offset = float(model.objective.constant)
     header_bytes = _variable_map_header_bytes(
-        artifact=artifact,
+        doc=doc,
         generator_ref=generator_ref,
         raw_offset=raw_offset,
         objective_unit=objective_unit,
+        units=units,
         seed=seed,
-        config=config,
+        config_raw=config_raw,
         column_count=len(model.columns),
     )
     _check_stop(stop)
@@ -385,6 +336,7 @@ def generate_highs_bundle(
                 series,
                 facts,
                 sources,
+                units,
                 epigraphs=tuple(epigraphs),
                 stop=stop,
             )
@@ -395,7 +347,13 @@ def generate_highs_bundle(
         inputs.append({"path": EPIGRAPHS_PATH, "media_type": "application/json"})
         files[EPIGRAPHS_PATH] = MemoryContent(epigraphs_bytes(model, epigraphs))
 
-    gen_opts = config.slot_options("generator")
+    gen_opts: Mapping[str, Any] = (
+        parameters
+        if parameters is not None
+        else stage_input.get("parameters")
+        or (config_raw.get("options") or {}).get("generator")
+        or {}
+    )
     acceleration = gen_opts.get("acceleration")
     accel_mode = (
         acceleration.get("mode", DEFAULT_ACCELERATION_MODE)
@@ -422,63 +380,6 @@ def generate_highs_bundle(
     return SolverBundle(manifest=manifest, files=files)
 
 
-class HighsMilpProvider:
-    """HiGHS MILP 生成器实现(无状态纯转换，输出 1.2.0 契约解耦 SolverBundle)。"""
-
-    __slots__ = ()
-
-    @property
-    def ref(self) -> str:
-        """生成器精确引用。"""
-        return GENERATOR_REF
-
-    def available(self) -> bool:
-        """纯内存实现恒可用。"""
-        return True
-
-    def generate(
-        self,
-        artifact: ValidatedAssemblyArtifact,
-        models: Mapping[str, DeviceMathContribution],
-        materialized: MaterializedSet,
-        finance: EffectiveFinanceConfig,
-        config: CalculationConfig,
-        evaluation: EvaluationInput,
-        *,
-        stop: StopProbe | None = None,
-    ) -> SolverBundle:
-        """由直接输入生成完整 1.2.0 契约解耦 SolverBundle 聚合。"""
-        return generate_highs_bundle(
-            artifact,
-            models,
-            materialized,
-            finance,
-            config,
-            evaluation,
-            generator_ref=self.ref,
-            stop=stop,
-        )
-
-    def generate_with_stop(
-        self,
-        artifact: ValidatedAssemblyArtifact,
-        models: Mapping[str, DeviceMathContribution],
-        materialized: MaterializedSet,
-        finance: EffectiveFinanceConfig,
-        config: CalculationConfig,
-        evaluation: EvaluationInput,
-        *,
-        stop: StopProbe,
-    ) -> SolverBundle:
-        """生成器自愿提供的可停止扩展，不改变稳定 generate 协议。"""
-        return self.generate(
-            artifact, models, materialized, finance, config, evaluation, stop=stop,
-        )
-
-
-#: 内置真实生成器实例（组合根显式注册，无动态发现）。
-HIGHS_MILP_PROVIDER = HighsMilpProvider()
-
 __all__ = [
     "ASSEMBLY_SCHEMA_VERSION",
     "DEFAULT_ACCELERATION_MODE",
@@ -489,7 +390,6 @@ __all__ = [
     "GENERATOR_ID",
     "GENERATOR_REF",
     "GENERATOR_VERSION",
-    "HIGHS_MILP_PROVIDER",
     "PARAMETERS_PATH",
     "PROBLEM_PATH",
     "RECORDS_PATH",
@@ -499,10 +399,8 @@ __all__ = [
     "SUPPORTED_OUTPUTS",
     "VARIABLE_MAP_SCHEMA",
     "VARIABLE_MAP_VERSION",
-    "HighsMilpProvider",
     "epigraphs_bytes",
-    "generate_highs_bundle",
-    "linear_conversion_for_unit",
+    "generate_highs_bundle_from_normalized",
     "target_parameter_chunks",
     "target_parameter_records",
 ]

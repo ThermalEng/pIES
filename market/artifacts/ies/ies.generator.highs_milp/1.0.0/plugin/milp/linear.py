@@ -30,10 +30,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from _ies_shared.errors import ComputationUnavailableError
-from _ies_shared.modeling_ast import MathRelation
-from _ies_shared.planning_expression import PlanningExpression
-from _ies_shared.timeaxis import OBJECTIVE_SENSES
+from .normalized_input import (
+    OBJECTIVE_SENSES,
+    ComputationUnavailableError,
+    MathRelation,
+    PlanningExpression,
+)
 
 __all__ = [
     "LoweringUnsupportedError",

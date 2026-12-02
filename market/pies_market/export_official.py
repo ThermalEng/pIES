@@ -17,9 +17,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from pies_sdk import PiesSdkError
-
 from pies_market._common import MarketValidationError, load_strict_yaml
+from pies_market._contracts import MarketError
 from pies_market.build_index import build_market_index
 from pies_market.check_pr import check_market_pr
 from pies_market.official_suite import OFFICIAL_INJECT_FILENAME, assemble_official_plugin
@@ -167,7 +166,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"EXPORTED {summary['exported_count']} official artifacts -> {summary['target_dir']}"
             )
         return 0
-    except PiesSdkError as exc:
+    except MarketError as exc:
         if args.json:
             print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2))
         else:

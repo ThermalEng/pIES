@@ -8,7 +8,7 @@
 
 模型与算法生态由**本地管理（`ThermalEng/pIES`）**与**独立公共市场（`ThermalEng/pIES-Market`）**共同构成：
 
-- **本地模型与插件管理**：在 pIES 实例内管理设备模型（`ies.device-model` YAML 经基础信息/`properties`/`interfaces` 常用字段双向同步表单、在线 YAML 编辑器与 `.device.yaml` 文件导入/导出统一校验生成，复杂 `equations` 保持 YAML/表达式编辑）与算法插件（`ies.algorithm-plugin` ZIP 经受控镜像构建、断网自检与单向容器流水线执行），并依托零后端依赖的极简独立包 `pies-sdk` 提供运行时契约及通用 `validate`/`pack` 工具。
+- **本地模型与插件管理**：在 pIES 实例内管理设备模型（`ies.device-model` YAML 经基础信息/`properties`/`interfaces` 常用字段双向同步表单、在线 YAML 编辑器与 `.device.yaml` 文件导入/导出统一校验生成，复杂 `equations` 保持 YAML/表达式编辑）与算法插件（`ies.algorithm-plugin` ZIP 经受控镜像构建、断网自检与单向容器流水线执行）。全仓公开契约 `.schema.json` 单一事实源维护于 `contracts/schemas/`，插件以零私有 SDK 依赖、跨语言平权的直接命令进程运行。
 - **pIES Market（公共市场）**：与各 pIES 部署实例解耦，由静态 JSON 索引（`index.json`）、制品分发与同源纯静态浏览/下载页（免登录筛选、查看说明/许可证/`sha256` 并直接下载离线包），以及独立可自托管的极薄无状态投稿网关组成。公共市场**不得成为 pIES 本地计算的运行依赖**——市场关闭、不可用或断网时，本地已安装的模型、插件与离线导入导出功能均不受影响。
 - **统一单页「模型与算法」视图与管理后台分工**：系统升级原自定义入口（`/custom`）为统一单页「模型与算法」，不设平行的“共享园地”页面，内部采用两个平级页签：
   - **「市场与已安装」**：统一呈现制品流，支持按制品/插件种类（设备模型及五类算法插件）分类筛选与查看当前生效版本/修订，并为每个条目明确标注三类前端主状态之一：
@@ -117,7 +117,7 @@
    - 无 `requirements.txt` 的插件强制以 `--network=none` 直接基于本地 `pies-plugin-base` 构建；
    - 含 `requirements.txt` 的插件在 `job_runner` 内存受控上下文中构建，**严禁挂载宿主机业务目录、严禁注入数据库/Redis/密钥等业务凭证，并采用简单超时终止机制（构建在独立执行单元中进行，不深入 Docker SDK 私有对象、底层 socket 或响应流内部建设额外中断逻辑）**；`pip_index_url` 留空走默认公网 PyPI，**非空时仅传 `--index-url <pip_index_url>`**（不拼接 `--extra-index-url`，防多源混合选版与企业内网依赖混淆；上游代理回退由镜像服务端自身负责）；依赖安装失败时后台标记 `build_failed` 并明确弹窗提示具体缺失依赖/插件名称及“请联系管理员安装或配置依赖源”。
 3. **安装期断网自检门禁与状态区分**：镜像构建成功后，若 `plugin.yaml` 声明了 `tests`（同时支持单 JSON 简写与 `in/` → `expected/` 完整目录多文件样例），强制经 `job_runner` 在 `--network=none` 容器内全部跑通后才将后台状态由 `building` 置为 `ready`（失败置为 `build_failed`）。**自检通过仅代表通过作者样例与公开契约结构检查，平台不对任何第三方插件的工程最优性或财务正确性背书**。
-4. **极简 `pies-sdk`**：保持零后端依赖定位，仅提供运行时契约/入口及覆盖全部五类插件的通用 `validate`（清单、基本路径与离线自检）与 `pack`（打标准 `*.algorithm.zip`）命令。
+4. **零私有 SDK 与跨语言纯进程契约**：系统不设独立私有插件 SDK；`backend` 负责将阶段输入扁平标准化至只读 `/work/in`（含 `/work/in/parameters.json`），以工作目录 `/plugin` 直接启动 `plugin.yaml` `runtime.entrypoint` 命令参数数组，并在退出后依据 `contracts/schemas/` 权威校验 `/work/out` 产物。
 
 ## 正交运行模式、审批开关与直接卸载
 
@@ -131,10 +131,10 @@
 **单步停用与镜像清理**：
 
 - 管理员停用/卸载本地制品时，直接将目录条目标记为 `disabled` 阻止新任务选择，并尽最大努力经 `job_runner` `delete_plugin_image` 清理带 `pies.managed="true"` 标签的 `pies-plugin/*` 镜像（严禁触碰 `pies-plugin-base`；镜像删除失败仅记录告警并清空状态引用，不维护后台重试或阻断状态机）；
-- **官方基础套件与第三方平等机制**：四大官方核心计算插件（`ies.predictor.naive@1.0.0`、`ies.generator.highs_milp@1.0.0`、`ies.solver.highs@1.7.2`、`ies.evaluator.finance@1.0.0`）维护于 `market/artifacts/ies/`，无任何后端内置特权镜像或硬编码分支；`backend` 镜像内附构建期离线打包的 `/app/official-suite/`（由 `IESPLAN_OFFICIAL_SUITE_DIR` 指向），仅在首次冷启动空库时通过与第三方完全一致的 `build_plugin` + `--network=none` 自检链路导入并安装为本地 `approved + ready` 制品，并写入 `app_settings["official_suite_initialized"]` 单次标记；新创建成员默认启用当前处于 `approved + ready` 状态的官方套件，而已完成初始化的实例在普通重启时不会重新安装或强制恢复已被管理员停用/卸载的制品；跨官方插件复用的纯计算规则统一维护于仓内单一源码 `market/official_shared/ies_official_compute/`，由打包器按 `official_inject.yaml` 注入官方包，并通过 `pies_market.export_official` 单向导出为独立 `pIES-Market` 自包含插件源码；
+- **官方基础套件与第三方平等机制**：四大官方核心计算插件（`ies.predictor.naive@1.0.0`、`ies.generator.highs_milp@1.0.0`、`ies.solver.highs@1.7.2`、`ies.evaluator.finance@1.0.0`）维护于 `market/artifacts/ies/`，无任何后端内置特权镜像或硬编码分支；`backend` 镜像内附构建期离线打包的 `/app/official-suite/`（由 `IESPLAN_OFFICIAL_SUITE_DIR` 指向），仅在首次冷启动空库时通过与第三方完全一致的 `build_plugin` + `--network=none` 自检链路导入并安装为本地 `approved + ready` 制品，并写入 `app_settings["official_suite_initialized"]` 单次标记；新创建成员默认启用当前处于 `approved + ready` 状态的官方套件，而已完成初始化的实例在普通重启时不会重新安装或强制恢复已被管理员停用/卸载的制品；跨官方生成器与财务评价器共用的纯财税与指标数学模块维护于 `market/official_shared/`（不含任何平台单位/方程/拓扑解析基础设施），由打包器按 `official_inject.yaml` 注入官方包，并通过 `pies_market.export_official` 单向导出为独立 `pIES-Market` 自包含插件源码；
 - **对象引用保护**：仍被历史项目版本、任务快照或证据引用的对象存储包受 `ObjectOwner` 保护不得物理删除。
 
 ## 外部交付自检清单
 
 - **提交设备模型前**：确认通过 `1.0.0` Schema 校验、不含财务/精度/代码字段、具备可读 `<publisher>`（投稿市场时）、许可证与合法样例。
-- **提交算法插件前**：运行 `pies-sdk validate` 与 `pies-sdk pack` 确认 ZIP 目录安全、清单与 `consumes`/`produces` 声明合规及离线自检样例确定性通过；向公共市场投稿时附带清晰 `README.md`、明确许可证与至少一个无网络依赖的 `tests` 样例。
+- **提交算法插件前**：确认 ZIP 根目录直接放置 `plugin.yaml`（`runtime.entrypoint` 声明合法命令数组，`compatibility` 声明 `pies` 版本范围，`consumes`/`produces` 匹配公开契约），并通过本地上传构建或 `pies_market.check_pr --docker-selftest` 完成 `--network=none` 离线自检；向公共市场投稿时附带清晰 `README.md`、明确许可证与至少一个无网络依赖的 `tests` 样例。

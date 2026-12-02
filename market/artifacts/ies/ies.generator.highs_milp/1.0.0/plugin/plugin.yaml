@@ -9,8 +9,7 @@ name:
 description: Official deterministic HiGHS MILP Solver Bundle generator supporting full modeling, unit, tax, and on_demand_mutex acceleration rules.
 license: MPL-2.0
 compatibility:
-  pies: ">=1.2.0,<2.0.0"
-  sdk: ">=1.2.0,<2.0.0"
+  pies: ">=1.3.0,<2.0.0"
 consumes:
   - ies.stage-input@1.0.0
 produces:
@@ -56,7 +55,9 @@ outputs:
 runtime:
   language: python
   python: "3.12"
-entrypoint: generator_stage:generate
+  entrypoint:
+    - python3
+    - generator_stage.py
 parameters_schema:
   type: object
   additionalProperties: false

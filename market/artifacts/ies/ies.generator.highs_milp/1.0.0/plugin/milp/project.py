@@ -37,63 +37,15 @@ import json
 import math
 import time
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from _ies_shared.assembly_graph import (
-    ValidatedAssemblyArtifact,
-    build_port_network,
-    consumed_amounts,
-    financial_dependency_graph,
-)
-from _ies_shared.errors import ComputationUnavailableError
 from _ies_shared.finance_rules import (
-    annual_boundaries,
     vat_gross_factor,
     vat_gross_split_factor,
-    vat_month_spans,
 )
-from _ies_shared.finance_rules import (
-    unit_cost_to_internal as _unit_cost_to_internal,
-)
-from _ies_shared.finance_types import (
-    AmountPeriod,
-    AmountReference,
-    ConstructionVatRule,
-    CostComponentShareTerm,
-    DerivedTaxRule,
-    EffectiveFinanceConfig,
-    EvaluationInput,
-    IncomeTaxRule,
-    ScaleUnitCostTerm,
-    VatRule,
-    cash_movement_occurrences,
-    cost_target_leaves,
-    expand_amount_period,
-)
-from _ies_shared.modeling_ast import (
-    BinaryNode,
-    DeviceMathContribution,
-    NumberNode,
-    RefNode,
-    UnaryNode,
-)
-from _ies_shared.planning_expression import (
-    PlanningExpression,
-    compile_planning_expression,
-    compile_step_relation_expression,
-)
-from _ies_shared.stage_io import (
-    CalculationConfig,
-    MaterializedPriceSeries,
-    MaterializedSeries,
-    MaterializedSet,
-    StopProbe,
-    read_stop_reason,
-)
-from _ies_shared.timeaxis import SYSTEM_AFTER_TAX_NPV, TIMELINE_STEP_DURATION_VAR
-from _ies_shared.units import dims_of, to_si, unit_meta
 
 from .compiler_ir import (
     AmountConstraintRule,
@@ -142,6 +94,39 @@ from .linear import (
     lower_planning_expression,
 )
 from .matrix import MatrixColumns, MatrixRows, SparseModel
+from .normalized_input import (
+    SYSTEM_AFTER_TAX_NPV,
+    TIMELINE_STEP_DURATION_VAR,
+    BinaryNode,
+    ComputationUnavailableError,
+    DeviceMathContribution,
+    EvaluationView,
+    FinanceView,
+    FinancialDependencyGraph,
+    NumberNode,
+    PlanningExpression,
+    PortNetwork,
+    PriceEntry,
+    RefNode,
+    SeriesEntry,
+    StopProbe,
+    TimePointView,
+    UnaryNode,
+    UnitTable,
+    _AttrDict,
+    ast_from_dict,
+    build_evaluation_view,
+    build_finance_view,
+    contribution_from_dict,
+    expand_amount_period,
+    financial_graph_from_dict,
+    load_artifact_doc_and_receipt,
+    load_series_from_manifest,
+    planning_expr_from_dict,
+    port_network_from_dict,
+    read_stop_reason,
+    system_relations_from_block,
+)
 from .relation_storage import AffineRows, BoundTable
 from .sources import SourceTrace
 from .templates import (
@@ -191,27 +176,6 @@ def _binding_direction(builder: _ProjectBuilder, binding_id: str) -> str:
     bindings = builder.doc.get("tariff_bindings") or {}
     price_id = bindings[binding_id]["price"]
     return builder.finance.energy_prices[price_id].direction
-
-
-def _to_internal(value: float, unit: str) -> float:
-    """物理量转 SI；同币种金额/费率只规范物理与时间分母。
-
-    财务输入边界已核对币种一致；这里绝不进行 USD→CNY 兑换。
-    core.units.to_si 对含 USD 的通用换汇仍明确禁止。
-    """
-    if dims_of(unit).get("currency") == 1:
-        return float(value) * float(unit_meta(unit)["to_si"])
-    return to_si(float(value), unit)
-
-
-
-
-#: 单一物理量纲 → SI 基准单位符号（目标单位报告用；仅公开 dims_of 推导）。
-_SI_UNIT_BY_DIM_KEY: dict[str, str] = {}
-for _si_symbol in ("J", "W", "K", "s", "rad", "kg", "m³", "V", "m²"):
-    _si_dims = dims_of(_si_symbol)
-    if len(_si_dims) == 1:
-        _SI_UNIT_BY_DIM_KEY[next(iter(_si_dims))] = _si_symbol
 
 
 def _refs_of(node: object, offset: int | None = None) -> set[str]:
@@ -275,77 +239,29 @@ class _AffineAcc:
         return out
 
 
-#: 年秒数（与单位表 ``a`` 同源：适配器 ``from_si(..., "CNY/a")`` 发布年值
-#: 即按此折算，生成器年金额取同一因子，保证目标与评价现金流同源）。
-_YEAR_SECONDS = _to_internal(1.0, "a")
-
-
-def _step_seconds(resolution: str, start_year: int) -> float:
-    """步长秒数（由分辨率唯一推导，与年份无关：闰年 1h 同样是 3600 秒）。
-
-    唯一权威是基线 ``step_duration``（小时/步），此处只做单位换算，
-    不另建步长事实。``start_year`` 仅满足基线构造形态，不参与推导。
-    """
-    from _ies_shared.timeaxis import ProjectBaseline
-
-    baseline = ProjectBaseline(resolution=resolution, start_year=start_year)
-    return baseline.step_duration * 3600.0
-
-
-def build_project_model(
-    artifact: ValidatedAssemblyArtifact,
-    models: Mapping[str, DeviceMathContribution],
-    materialized: MaterializedSet,
-    finance: EffectiveFinanceConfig,
-    config: CalculationConfig,
-    evaluation: EvaluationInput,
+def build_project_model_from_normalized(
+    stage_input: Mapping[str, Any],
+    *,
+    work_in: Path | None = None,
 ) -> tuple[SparseModel, Mapping[str, str], str]:
-    """由直接输入构造项目级线性模型、单位映射与目标业务单位。
-
-    第三项为已完成物化的集合；求解域步数由装配运行起始年/分辨率与评价
-    确认的已确认运营年限推导，``series`` 为空时仍为完整运营时域（物化
-    集合不再承载财务年限权威，此处不复核两者一致）。
-    返回 ``(SparseModel, unit_map, objective_unit)``：``unit_map`` 为
-    LP 名 → 业务单位，供后续 ResultAdapter 反向换算（内部 binary 不进入
-    结果，不收录）；``objective_unit`` 为目标业务单位（金额取财务币种，
-    无量纲取 ``"1"``，单一物理量纲取 SI 基准单位；复合量纲无可报告业务
-    单位，超出首版能力）。
-    同一组直接输入产生同一模型；超出首版降级能力的数学抛
-    ``LoweringUnsupportedError``。
-    """
-    return build_project_model_with_facts(
-        artifact, models, materialized, finance, config, evaluation
-    )[:3]
+    return build_project_model_with_facts_from_normalized(stage_input, work_in=work_in)[:3]
 
 
-def build_project_model_with_facts(
-    artifact: ValidatedAssemblyArtifact,
-    models: Mapping[str, DeviceMathContribution],
-    materialized: MaterializedSet,
-    finance: EffectiveFinanceConfig,
-    config: CalculationConfig,
-    evaluation: EvaluationInput,
+def build_project_model_with_facts_from_normalized(
+    stage_input: Mapping[str, Any],
+    *,
+    work_in: Path | None = None,
 ) -> tuple[SparseModel, Mapping[str, str], str, Mapping[str, object]]:
-    """由直接输入构造模型、单位映射、目标单位与同次解财务事实声明。
-
-    与 ``build_project_model`` 同一构造器一次建模：模型三元组与该函数
-    完全一致，第四项为 ``financial_facts`` 结构化声明（格式页映射表为
-    唯一正文，供配套适配器用同一次主解恢复，不重建模型）。
-    """
-    model, unit_map, objective_unit, facts, _, _, _ = build_project_model_package(
-        artifact, models, materialized, finance, config, evaluation
+    model, unit_map, objective_unit, facts, _, _, _ = build_project_model_package_from_normalized(
+        stage_input, work_in=work_in
     )
     return model, unit_map, objective_unit, facts
 
 
-def build_project_model_package(
-    artifact: ValidatedAssemblyArtifact,
-    models: Mapping[str, DeviceMathContribution],
-    materialized: MaterializedSet,
-    finance: EffectiveFinanceConfig,
-    config: CalculationConfig,
-    evaluation: EvaluationInput,
+def build_project_model_package_from_normalized(
+    stage_input: Mapping[str, Any],
     *,
+    work_in: Path | None = None,
     stop: StopProbe | None = None,
     epigraphs: list[tuple[str, tuple[str, ...]]] | None = None,
 ) -> tuple[
@@ -354,7 +270,7 @@ def build_project_model_package(
     Mapping[str, object],
 ]:
     """一次建模取得 MPS、财务事实、分量与时序声明，不重复展开月峰。"""
-    builder = _new_builder(artifact, models, materialized, finance, evaluation, stop=stop)
+    builder = _new_builder_from_normalized(stage_input, work_in=work_in, stop=stop)
     model, unit_map, objective_unit = builder.build()
     if epigraphs is not None:
         epigraphs.extend(builder.demand_epigraphs())
@@ -366,78 +282,62 @@ def build_project_model_package(
     )
 
 
-def _new_builder(
-    artifact: ValidatedAssemblyArtifact,
-    models: Mapping[str, DeviceMathContribution],
-    materialized: MaterializedSet,
-    finance: EffectiveFinanceConfig,
-    evaluation: EvaluationInput,
+def _new_builder_from_normalized(
+    stage_input: Mapping[str, Any],
     *,
+    work_in: Path | None = None,
     stop: StopProbe | None = None,
 ) -> _ProjectBuilder:
-    """由直接输入构造内部编排（建模与分量声明共用同一构造器）。"""
-    from _ies_shared.timeaxis import horizon_point_count
-
-    doc = json.loads(artifact.canonical_text)
-    baseline = doc["project_baseline"]
-    point_count = horizon_point_count(
-        baseline["resolution"], baseline["start_year"], evaluation.operation_years
+    doc, receipt = load_artifact_doc_and_receipt(stage_input["artifact"])
+    models = {
+        inst: contribution_from_dict(contrib)
+        for inst, contrib in (stage_input.get("device_models") or {}).items()
+    }
+    series, prices = load_series_from_manifest(
+        stage_input.get("series_manifest"), work_in=work_in
     )
-    step_s = _step_seconds(baseline["resolution"], baseline["start_year"])
+    finance = build_finance_view(stage_input["finance"])
+    evaluation = build_evaluation_view(stage_input["evaluation"])
+    time_axis = stage_input["time_axis"]
+    units = UnitTable(stage_input["unit_conversions"])
+    port_network = port_network_from_dict(stage_input["port_network"])
+    financial_graph = financial_graph_from_dict(stage_input["financial_graph"])
     return _ProjectBuilder(
         doc=doc,
         devices=doc["devices"],
         models=models,
-        series=materialized.series,
-        prices=materialized.prices,
+        series=series,
+        prices=prices,
         finance=finance,
         evaluation=evaluation,
-        point_count=point_count,
-        step_s=step_s,
+        time_axis=time_axis,
+        units=units,
+        port_network=port_network,
+        consumed_amounts=stage_input.get("consumed_amounts") or (),
+        financial_graph=financial_graph,
+        finance_helpers=stage_input.get("finance_helpers") or {},
+        planning_compiled=stage_input.get("planning_compiled") or {},
         stop=stop,
-        system_equations=artifact.receipt.system_equations,
+        system_equations=receipt.get("system_equations") or {},
     )
 
 
-def finance_component_declarations(
-    artifact: ValidatedAssemblyArtifact,
-    models: Mapping[str, DeviceMathContribution],
-    materialized: MaterializedSet,
-    finance: EffectiveFinanceConfig,
-    evaluation: EvaluationInput,
+def finance_component_declarations_from_normalized(
+    stage_input: Mapping[str, Any],
+    *,
+    work_in: Path | None = None,
 ) -> Mapping[str, Mapping[str, object]]:
-    """财务分量求值声明（ident → unit/caliber/constant/terms）。
-
-    与 ``build_project_model`` 同一构造器、同一分量展开路径；存在需量
-    绑定时需生成真实峰值求解列，同一输入恒得同一声明。
-    供 GeneratorProvider 写入 Bundle ``parameters.json``，由配套
-    ResultAdapter 用同一次真实解求值发布，不重建财务模型。
-    """
-    builder = _new_builder(artifact, models, materialized, finance, evaluation)
-    # Finance declarations cross the same source-collection and analysis
-    # barrier as full generation, but they must not lower unrelated planning
-    # constraints/objectives merely to expose cost/tariff declarations.
-    # Demand declarations still allocate their exact peak columns here.
+    builder = _new_builder_from_normalized(stage_input, work_in=work_in)
     builder.prepare_finance_components()
     return builder.finance_components()
 
 
-def step_series_declarations(
-    artifact: ValidatedAssemblyArtifact,
-    models: Mapping[str, DeviceMathContribution],
-    materialized: MaterializedSet,
-    finance: EffectiveFinanceConfig,
-    evaluation: EvaluationInput,
+def step_series_declarations_from_normalized(
+    stage_input: Mapping[str, Any],
+    *,
+    work_in: Path | None = None,
 ) -> tuple[Mapping[str, object], ...]:
-    """可发布求解步序列声明（与建变量同一路径形成）。
-
-    与 ``build_project_model`` 同一构造器、同一变量声明路径，只做
-    初始化与变量声明展开，不执行装配建模；同一输入恒得同一声明。
-    供 GeneratorProvider 写入 Bundle ``parameters.json``，由配套
-    ResultAdapter 用同一次真实解恢复发布，不重建变量映射。
-    无可发布步变量时为空元组。
-    """
-    return _new_builder(artifact, models, materialized, finance, evaluation).step_series()
+    return _new_builder_from_normalized(stage_input, work_in=work_in).step_series()
 
 
 def _sampled_stop_checkpoint(stop: StopProbe | None) -> Callable[[], None]:
@@ -467,12 +367,17 @@ class _ProjectBuilder:
         doc: Mapping[str, Any],
         devices: Mapping[str, Any],
         models: Mapping[str, DeviceMathContribution],
-        series: tuple[MaterializedSeries, ...],
-        prices: tuple[MaterializedPriceSeries, ...] = (),
-        finance: EffectiveFinanceConfig,
-        evaluation: EvaluationInput,
-        point_count: int,
-        step_s: float,
+        series: tuple[SeriesEntry, ...],
+        prices: tuple[PriceEntry, ...] = (),
+        finance: FinanceView,
+        evaluation: EvaluationView,
+        time_axis: Mapping[str, Any],
+        units: UnitTable,
+        port_network: PortNetwork,
+        consumed_amounts: Sequence[str],
+        financial_graph: FinancialDependencyGraph,
+        finance_helpers: Mapping[str, Any],
+        planning_compiled: Mapping[str, Any],
         stop: StopProbe | None = None,
         system_equations: Mapping[str, Any] | None = None,
     ) -> None:
@@ -482,19 +387,37 @@ class _ProjectBuilder:
         self.doc = doc
         self.devices = devices
         self.models = models
+        self.units = units
+        self._year_s = float(time_axis["year_s"])
+        self._annual_bounds: tuple[tuple[int, int], ...] = tuple(
+            (int(s), int(e)) for s, e in time_axis["annual_boundaries"]
+        )
+        self._month_spans_cache: list[tuple[int, int, int]] = [
+            (int(m), int(s), int(e)) for m, s, e in time_axis["vat_month_spans"]
+        ]
+        self._cost_leaves_map: dict[str, tuple[str, ...]] = {
+            str(k): tuple(str(v) for v in vals)
+            for k, vals in (finance_helpers.get("cost_target_leaves") or {}).items()
+        }
+        self._movement_occ_map: dict[str, tuple[TimePointView, ...]] = {
+            str(mid): tuple(
+                TimePointView(
+                    kind=str(item["axis"]),
+                    year=int(item["period"]) if item["axis"] == "financial_year" else None,
+                    month=int(item["period"]) if item["axis"] == "tax_month" else None,
+                )
+                for item in occs
+            )
+            for mid, occs in (finance_helpers.get("cash_movement_occurrences") or {}).items()
+        }
+        self._planning_compiled = planning_compiled
         self.system_equations = system_equations or {}
         self._system_scopes = {f"system:{block}" for block in self.system_equations}
         self._system_reference_ids = {}
         self._system_interfaces = {(ref["instance"], ref["interface"])
             for block in self.system_equations.values() for ref in block["references"].values()
             if ref["kind"] == "interface"}
-        self._network = build_port_network(
-            {f"{inst}.{name}": flow.carrier
-             for inst in devices for name, flow in models[inst].interfaces.items()
-             if flow.type in ("in", "out", "bidirectional")},
-            {identity: (edge["from"], edge["to"])
-             for identity, edge in doc["connections"].items()},
-        )
+        self._network = port_network
         self.finance = finance
         self.evaluation = evaluation
         self._vat_cash: _AffineAcc | None = None
@@ -527,10 +450,9 @@ class _ProjectBuilder:
         self._conditional_amounts: dict[tuple, _AffineAcc] = {}
         self._fixed_residuals: dict[tuple, _AffineAcc] = {}
         self._named_amounts: dict[tuple[str, int], _AffineAcc] = {}
-        self._month_spans_cache: list[tuple[int, int, int]] | None = None
-        self._amount_year_spans: tuple[tuple[int, int], ...] | None = None
-        self._consumed_amounts: tuple[str, ...] = ()
-        self._financial_graph = None
+        self._amount_year_spans: tuple[tuple[int, int], ...] | None = self._annual_bounds
+        self._consumed_amounts: tuple[str, ...] = tuple(str(a) for a in consumed_amounts)
+        self._financial_graph = financial_graph
         self._financial_values: dict[tuple, _AffineAcc] = {}
         self._vat_iterators = {}
         self._vat_built = {}
@@ -543,8 +465,8 @@ class _ProjectBuilder:
         self._fact_assets = []
         self._fact_derived = []
         self._fact_vat_rules = []
-        self.point_count = point_count
-        self.step_s = step_s
+        self.point_count = int(time_axis["point_count"])
+        self.step_s = float(time_axis["step_s"])
         self.series: dict[tuple[str, str], list[float]] = {}
         self._series_sources: dict[tuple[str, str], Mapping[str, object]] = {}
         for entry in series:
@@ -556,7 +478,7 @@ class _ProjectBuilder:
         for entry in prices:
             self._price_sources[entry.price_id] = entry.source
             self.prices[entry.price_id] = [
-                _to_internal(v, entry.unit) for v in entry.values
+                self._to_internal(v, entry.unit) for v in entry.values
             ]
         self._series_si_cache: dict[tuple[str, str], list[float]] = {}
         self.source_trace = SourceTrace()
@@ -602,6 +524,18 @@ class _ProjectBuilder:
         for var_name, var in self.plan_vars.items():
             key = (var["device_ref"], var["parameter"])
             self.bound_prop[key] = var_name
+
+    def _to_internal(self, value: float, unit: str) -> float:
+        return self.units.to_internal(value, unit)
+
+    def _unit_cost_to_internal(self, value: float, unit: str) -> float:
+        return self.units.unit_cost_to_internal(value, unit)
+
+    def _money_to_internal(self, money: Any) -> float:
+        return self.units.to_internal(float(money.value), str(money.unit))
+
+    def _dims_of(self, unit: str) -> Mapping[str, int]:
+        return self.units.dims_of(unit)
 
     # ------------------------------------------------------------------
     # 变量声明
@@ -674,7 +608,7 @@ class _ProjectBuilder:
                 self.source_trace.sources[f"relation:{operation.identity}"]["domain"]["index"] = payload.year
             elif isinstance(payload, AmountConstraintRule):
                 for alias, reference in payload.references.items():
-                    axis, periods = self._amount_periods(AmountPeriod(**reference["period"]), "scalar", 0)
+                    axis, periods = self._amount_periods(reference["period"], "scalar", 0)
                     axis = {"financial_year": "year", "tax_month": "month"}.get(axis, axis)
                     identity = f"reference:{operation.identity}.{alias}"
                     self.source_trace.register(
@@ -708,7 +642,7 @@ class _ProjectBuilder:
         变量接管的 property 不再用实例旧值：静态安全界取规划变量
         对应界，并返回规划变量名供逐时容量行使用。
         """
-        num_internal = None if number is None else _to_internal(float(number), unit)
+        num_internal = None if number is None else self._to_internal(float(number), unit)
         if ref is not None and (inst, ref) in self.bound_prop:
             pname = self.bound_prop[(inst, ref)]
             spec = self.plan_vars[pname]
@@ -730,7 +664,7 @@ class _ProjectBuilder:
             return bound, pname
         if ref is not None:
             value, punit = self._prop_value_unit(inst, ref)
-            ref_internal = _to_internal(value, punit)
+            ref_internal = self._to_internal(value, punit)
             if num_internal is not None:
                 bound = min(num_internal, ref_internal) if side == "upper" else max(num_internal, ref_internal)
             else:
@@ -772,19 +706,19 @@ class _ProjectBuilder:
             if m_range is not None:
                 m_min, m_max = m_range
                 if m_min is not None:
-                    m_lo = _to_internal(float(m_min), m_unit)
+                    m_lo = self._to_internal(float(m_min), m_unit)
                 if m_max is not None:
-                    m_hi = _to_internal(float(m_max), m_unit)
+                    m_hi = self._to_internal(float(m_max), m_unit)
             model_domain = (m_lo, m_hi) if (m_lo is not None or m_hi is not None) else None
 
             raw_lower = spec.get("lower_bound")
             raw_upper = spec.get("upper_bound")
-            p_lo = 0.0 if raw_lower is None else _to_internal(float(raw_lower), unit)
-            p_hi = None if raw_upper is None else _to_internal(float(raw_upper), unit)
+            p_lo = 0.0 if raw_lower is None else self._to_internal(float(raw_lower), unit)
+            p_hi = None if raw_upper is None else self._to_internal(float(raw_upper), unit)
             active_source = None
             if name in construction_limits:
                 active_inst, unit_id, raw_active_upper = construction_limits[name]
-                active_upper = _to_internal(float(raw_active_upper), unit)
+                active_upper = self._to_internal(float(raw_active_upper), unit)
                 if p_hi is None or active_upper < p_hi:
                     p_hi = active_upper
                     active_source = SourceLocation(
@@ -916,7 +850,7 @@ class _ProjectBuilder:
             else:
                 value = float(var.value)  # type: ignore[arg-type]
                 unit = var.unit
-            prop_const[name] = _to_internal(value, unit)
+            prop_const[name] = self._to_internal(value, unit)
             prop_unit[name] = unit
             source = SourceLocation(
                 f"devices.{inst}.properties.{name}" if name in overrides
@@ -1016,8 +950,8 @@ class _ProjectBuilder:
                 identity, identity, IndexDomain("step", self.point_count), origin,
             ))
             m_domain = (
-                _to_internal(float(flow.valid_range[0]), flow.unit) if flow.valid_range[0] is not None else None,
-                _to_internal(float(flow.valid_range[1]), flow.unit) if flow.valid_range[1] is not None else None,
+                self._to_internal(float(flow.valid_range[0]), flow.unit) if flow.valid_range[0] is not None else None,
+                self._to_internal(float(flow.valid_range[1]), flow.unit) if flow.valid_range[1] is not None else None,
             ) if (flow.valid_range and (flow.valid_range[0] is not None or flow.valid_range[1] is not None)) else None
             self.inventory.bound_facts[identity] = BoundFact(
                 symbol=identity,
@@ -1044,8 +978,8 @@ class _ProjectBuilder:
                 identity, identity, IndexDomain("step", self.point_count), origin,
             ))
             m_domain = (
-                _to_internal(float(var.valid_range[0]), var.unit) if var.valid_range and var.valid_range[0] is not None else None,
-                _to_internal(float(var.valid_range[1]), var.unit) if var.valid_range and var.valid_range[1] is not None else None,
+                self._to_internal(float(var.valid_range[0]), var.unit) if var.valid_range and var.valid_range[0] is not None else None,
+                self._to_internal(float(var.valid_range[1]), var.unit) if var.valid_range and var.valid_range[1] is not None else None,
             ) if (var.valid_range and (var.valid_range[0] is not None or var.valid_range[1] is not None)) else None
             self.inventory.bound_facts[identity] = BoundFact(
                 symbol=identity,
@@ -1173,16 +1107,13 @@ class _ProjectBuilder:
 
     def _bind_system_symbols(self, block_id: str, block: Mapping, bound_instances: Mapping) -> dict:
         """Bind local aliases to existing scalar/step slots; never clone a device."""
-        from _ies_shared.assembly_graph import system_relations
-        from _ies_shared.modeling_ast import ast_from_dict
-
         scope = f"system:{block_id}"
         base = f"system_equations.{block_id}"
         symbols = {"step_duration": ("const", self.step_s)}
         constants = {}
         series = {}
         for name, entry in block["constants"].items():
-            value = _to_internal(entry["value"], entry["unit"])
+            value = self._to_internal(entry["value"], entry["unit"])
             constants[name] = value
             symbols[name] = ("const", value)
             identity = f"{scope}.{name}"
@@ -1227,7 +1158,7 @@ class _ProjectBuilder:
                         value = binding[1 if sense == "ge" else 2]
                         caps.append((name, self.bound_prop[(scope, ref)], sense))
                 elif value is not None:
-                    value = _to_internal(value, unit)
+                    value = self._to_internal(value, unit)
                 limits.append(value)
             lower, upper = limits
             symbols[name] = ("var", lower, upper)
@@ -1275,7 +1206,7 @@ class _ProjectBuilder:
                     )
                 )
         families = []
-        for relation in system_relations(block):
+        for relation in system_relations_from_block(block):
             refs = _refs_of(relation.ast.lhs_root) | _refs_of(relation.ast.rhs_root)
             family = RelationFamily(
                 f"{scope}.{relation.id}",
@@ -1385,10 +1316,11 @@ class _ProjectBuilder:
         constraints = planning.get("constraints") or {}
         dimensions, placeholders = self._planning_symbols()
         plan_dimensions = {
-            name: Counter(dict(dims_of(self.plan_vars[name].get("unit") or
+            name: Counter(dict(self._dims_of(self.plan_vars[name].get("unit") or
                                     self._bound_prop_unit(spec["device_ref"], spec["parameter"]))))
             for name, spec in self.plan_vars.items()
         }
+        compiled_constraints = self._planning_compiled.get("constraints") or {}
         planning_constraints = sorted(constraints) if include_planning else ()
         for name in planning_constraints:
             entry = constraints[name]
@@ -1408,10 +1340,8 @@ class _ProjectBuilder:
                 }
                 for alias, target in references.items():
                     flow = self.models[target["instance"]].interfaces[target["interface"]]
-                    step_dimensions[alias] = Counter(dict(dims_of(flow.unit)))
-                compiled = compile_step_relation_expression(
-                    entry["expression"], step_dimensions,
-                )
+                    step_dimensions[alias] = Counter(dict(self._dims_of(flow.unit)))
+                compiled = planning_expr_from_dict(compiled_constraints[name])
                 symbols = {
                     item: (("const", self.step_s) if item == TIMELINE_STEP_DURATION_VAR
                            else ("var", None, None))
@@ -1431,9 +1361,7 @@ class _ProjectBuilder:
                     used,
                 ))
             else:
-                compiled = compile_planning_expression(
-                    entry["expression"], dimensions, currency=None,
-                )
+                compiled = planning_expr_from_dict(compiled_constraints[name])
                 template = lower_planning_constraint(name, compiled, placeholders)
                 used = tuple(sorted({
                     ident for (ident, _), coeff in template.expression.terms if coeff
@@ -1464,17 +1392,17 @@ class _ProjectBuilder:
                 fixed_items = []
                 for item_id, item in sorted(value.items.items()):
                     if item.fixed is not None:
-                        fixed_items.append((f"items.{item_id}.fixed", _money_to_internal(item.fixed)))
+                        fixed_items.append((f"items.{item_id}.fixed", self._money_to_internal(item.fixed)))
                     linear_leaves.extend((f"items.{item_id}.linear.{driver}", driver, cost)
                                          for driver, cost in sorted((item.linear or {}).items()))
                 for leaf, driver, cost in linear_leaves:
                     target = binding["drivers"][driver]
                     coefficient = (
-                        _unit_cost_to_internal(
+                        self._unit_cost_to_internal(
                             float(cost.unit_cost.value), cost.unit_cost.unit
                         )
                         if component == "upfront_capex"
-                        else _to_internal(
+                        else self._to_internal(
                             float(cost.unit_cost.value), cost.unit_cost.unit
                         )
                     )
@@ -1511,7 +1439,7 @@ class _ProjectBuilder:
                     f"cost.{ident}", "cost", domain,
                     CostComponent(
                         inst, component, ft,
-                        _money_to_internal(value.fixed)
+                        self._money_to_internal(value.fixed)
                         if value.fixed is not None else None,
                         tuple(terms),
                         tuple(fixed_items),
@@ -1544,7 +1472,7 @@ class _ProjectBuilder:
                                    data_object_ref=price_source.get("object_id"),
                                    data_object_refs=(tuple(price_source["months"][str(month)] for month in range(1, 13))
                                                      if "months" in price_source else None)),
-                    _to_internal(float(price.value.value), price.value.unit)
+                    self._to_internal(float(price.value.value), price.value.unit)
                     if is_fixed else None,
                 )
             name = f'{binding_id}__{_tariff_suffix(_binding_direction(self, binding_id))}'
@@ -1578,11 +1506,11 @@ class _ProjectBuilder:
             positions[entry.year] = position
             refs = []
             for term in entry.terms:
-                if isinstance(term, ScaleUnitCostTerm):
+                if term.kind == "scale_unit_cost":
                     refs.append(self.inventory.property_bindings[
                         (term.instance_id, term.property)
                     ])
-                elif isinstance(term, CostComponentShareTerm):
+                elif term.kind == "cost_component_share":
                     refs.append(f"{term.instance_id}__upfront_capex")
             add(SemanticRelation(
                 f"maintenance.y{entry.year}.p{position}", "maintenance",
@@ -1597,7 +1525,7 @@ class _ProjectBuilder:
         # a device or amount from the spelling of an MPS variable.
         tax_rule_refs: dict[str, tuple[str, ...]] = {}
         for rule_id, rule in sorted(self.finance.tax_rules.items()):
-            if not isinstance(rule, (VatRule, ConstructionVatRule)):
+            if getattr(rule, "kind", None) not in ("vat", "construction_input_vat"):
                 continue
             used = set()
             for entry in (*getattr(rule, "in_tax", ()),
@@ -1620,7 +1548,7 @@ class _ProjectBuilder:
                     and op.payload.finance_type == entry.for_path.split(".")[0]
                     and op.payload.component == entry.for_path.split(".")[1]
                 )
-            if isinstance(rule, ConstructionVatRule):
+            if rule.kind == "construction_input_vat":
                 used.update(
                     op.output_symbols[0] for op in self.inventory.operations
                     if op.kind == "cost" and op.payload.component == "upfront_capex"
@@ -1645,7 +1573,7 @@ class _ProjectBuilder:
             pool = self.finance.credit_pools[pool_id]
             vat_rule_ids = tuple(sorted(
                 f"vat_rule.{rid}" for rid, rule in self.finance.tax_rules.items()
-                if isinstance(rule, (VatRule, ConstructionVatRule))
+                if getattr(rule, "kind", None) in ("vat", "construction_input_vat")
                 and rule.credit_pool == pool_id
             ))
             refs = tuple(sorted({
@@ -1789,7 +1717,7 @@ class _ProjectBuilder:
             claims: dict[int, float] = {}
             arrivals: dict[int, float] = {}
             for refund in pool.refunds:
-                amount = _money_to_internal(refund.amount)
+                amount = self._money_to_internal(refund.amount)
                 claims[refund.period] = claims.get(refund.period, 0.0) + amount
                 if refund.arrival_period <= 12 * self.evaluation.evaluation_years:
                     arrivals[refund.arrival_period] = (
@@ -1798,7 +1726,7 @@ class _ProjectBuilder:
             period_ids: list[str] = []
             previous_id: str | None = None
             previous_carry: str | None = None
-            opening_credit = _money_to_internal(pool.opening_credit)
+            opening_credit = self._money_to_internal(pool.opening_credit)
             operating_span_by_month = {
                 month: (start, end) for month, start, end in spans
             }
@@ -1889,11 +1817,7 @@ class _ProjectBuilder:
                         demand_tax[entry.charge] = (gross, credit)
 
             source_operations = tuple(self.inventory.operations)
-            operating_spans = annual_boundaries(
-                self.doc["project_baseline"]["resolution"],
-                self.doc["project_baseline"]["start_year"],
-                self.evaluation.operation_years,
-            )
+            operating_spans = self._annual_bounds
             span_by_year = {
                 self.evaluation.construction_period + index + 1: span
                 for index, span in enumerate(operating_spans)
@@ -1955,7 +1879,7 @@ class _ProjectBuilder:
                                 continue
                             spec = source.payload
                             prefix = f"{finance_type}.{component}"
-                            selected = set(cost_target_leaves(for_path, self.finance.finance_types))
+                            selected = set(self._cost_leaves_map[for_path])
                             parts = [part for part in spec.leaves if f"{prefix}.{part}" in selected]
                             for part in parts:
                                 path = f"{prefix}.{part}"
@@ -1970,7 +1894,7 @@ class _ProjectBuilder:
                                     path,
                                 ))
 
-                for item in rule.deductible_maintenance.items:
+                for item in rule.deductible_maintenance["items"]:
                     if item.year != year or not item.deductible:
                         continue
                     key = (item.year, item.position)
@@ -2114,11 +2038,7 @@ class _ProjectBuilder:
                       and isinstance(op.payload, CostComponent)
                       and op.payload.component == "upfront_capex"),
             ))
-        for index, (start, end) in enumerate(annual_boundaries(
-            self.doc["project_baseline"]["resolution"],
-            self.doc["project_baseline"]["start_year"],
-            self.evaluation.operation_years,
-        )):
+        for index, (start, end) in enumerate(self._annual_bounds):
             year = self.evaluation.construction_period + index + 1
             add(SemanticRelation(
                 f"cash.y{year}", "annual_cash", IndexDomain("year"),
@@ -2142,7 +2062,7 @@ class _ProjectBuilder:
                     for output in op.output_symbols
                 }))
             else:
-                compiled = compile_planning_expression(raw, dimensions, currency=None)
+                compiled = planning_expr_from_dict(self._planning_compiled["objective"])
                 objective_template = lower_planning_expression(compiled, placeholders)
                 objective_inputs = tuple(sorted({
                     ident for (ident, _), coefficient in objective_template.terms
@@ -2305,8 +2225,6 @@ class _ProjectBuilder:
                 comparison, SourceLocation("evaluation.comparison"),
                 depends_on=tuple(f"baseline.{alias}" for alias in sorted(comparison.facts)),
             ))
-        self._consumed_amounts = consumed_amounts(self.doc, self.finance)
-        self._financial_graph = financial_dependency_graph(self.doc, self.finance, self.evaluation)
         for node in self._financial_graph.nodes:
             kind, identity, axis, period, measure = node.key
             internal_axis = {"financial_year": "year", "tax_month": "month"}.get(axis, axis)
@@ -2333,7 +2251,7 @@ class _ProjectBuilder:
                 self.inventory.coefficients[coefficient] = KnownCoefficient(
                     coefficient, "amount_coefficient", SourceLocation(
                         f"finance.amounts.{amount_id}.terms.{term_id}.coefficient"),
-                    _money_to_internal(term.coefficient),
+                    self._money_to_internal(term.coefficient),
                 )
                 inputs.add(coefficient)
             axis = {"financial_year": "year", "tax_month": "month"}.get(definition.axis, definition.axis)
@@ -2345,6 +2263,7 @@ class _ProjectBuilder:
                 tuple(sorted(inputs)), (f"amount.{amount_id}",),
                 depends_on=tuple(sorted(dependencies)),
             ))
+        compiled_constraints = self._planning_compiled.get("constraints") or {}
         for name in constraint_names:
             entry = self.doc["planning"]["constraints"][name]
             if entry.get("type") != "amount_relation" or not entry.get("enabled", True):
@@ -2352,8 +2271,8 @@ class _ProjectBuilder:
             dimensions = {}
             for alias, ref in entry["references"].items():
                 catalogue = comparison.facts if ref["kind"] == "baseline" else self.finance.amounts
-                dimensions[alias] = Counter(dict(dims_of(catalogue[ref["id"]].unit)))
-            compiled = compile_planning_expression(entry["expression"], dimensions, currency=None)
+                dimensions[alias] = Counter(dict(self._dims_of(catalogue[ref["id"]].unit)))
+            compiled = planning_expr_from_dict(compiled_constraints[name])
             template = lower_planning_constraint(
                 name, compiled, {alias: ("var", None, None) for alias in dimensions},
             )
@@ -2380,12 +2299,7 @@ class _ProjectBuilder:
             year = period - self.evaluation.construction_period - 1
             if year < 0:
                 return 0, 0
-            if self._amount_year_spans is None:
-                self._amount_year_spans = tuple(annual_boundaries(
-                    self.doc["project_baseline"]["resolution"],
-                    self.doc["project_baseline"]["start_year"], self.evaluation.operation_years,
-                ))
-            return self._amount_year_spans[year]
+            return self._annual_bounds[year]
         return next(((start, end) for month, start, end in self._vat_month_spans()
                      if month == period), (0, 0))
 
@@ -2424,7 +2338,7 @@ class _ProjectBuilder:
             fact = self.evaluation.comparison.facts[reference.id]
             index = period - 1 if axis == "tax_month" else period
             value = _AffineAcc()
-            value.add_const(_to_internal(float(fact.values[index]), fact.unit))
+            value.add_const(self._to_internal(float(fact.values[index]), fact.unit))
             return value
         if kind in ("movement", "asset", "tax"):
             if self.analysis is None:
@@ -2470,7 +2384,7 @@ class _ProjectBuilder:
                 raw = self._cost_affine(inst, component, start, end, part=part)
                 if component == "annual_fixed_om" and axis != "scalar":
                     annual = _AffineAcc()
-                    annual.add_scaled(raw, _YEAR_SECONDS)
+                    annual.add_scaled(raw, self._year_s)
                     raw = annual
                 gross, net = self._cost_paid_net(inst, component, start, end, part=part,
                                                  annual_amount=axis != "scalar")
@@ -2516,11 +2430,11 @@ class _ProjectBuilder:
         if key not in self._named_amounts:
             definition = self.finance.amounts[amount_id]
             out = _AffineAcc()
-            out.add_const(_money_to_internal(definition.constant))
+            out.add_const(self._money_to_internal(definition.constant))
             for term in definition.terms.values():
-                if term.coefficient.value:
+                if float(term.coefficient.value):
                     out.add_scaled(self._amount_reference(term.source, definition.axis, period),
-                                   _money_to_internal(term.coefficient))
+                                   self._money_to_internal(term.coefficient))
             self._named_amounts[key] = out
         return self._named_amounts[key]
 
@@ -2529,9 +2443,9 @@ class _ProjectBuilder:
         out.add_const(template.expression.constant)
         for (alias, _), coefficient in template.expression.terms:
             reference = references[alias]
-            axis, periods = self._amount_periods(AmountPeriod(**reference["period"]), "scalar", 0)
+            axis, periods = self._amount_periods(reference["period"], "scalar", 0)
             for period in periods:
-                source = AmountReference(kind=reference["kind"], id=reference["id"])
+                source = _AttrDict({"kind": reference["kind"], "id": reference["id"]})
                 out.add_scaled(self._amount_source(source, axis, period), coefficient)
         return LinearConstraint(template.name, out.freeze(), template.sense, template.rhs)
 
@@ -2583,7 +2497,7 @@ class _ProjectBuilder:
              **{measure: self._financial_values[("tax_rule", identity, "tax_month", month, measure)]
                 for measure in ("output_tax", "deductible_input")}}
             for identity, rule in sorted(self.finance.tax_rules.items())
-            if isinstance(rule, (VatRule, ConstructionVatRule))
+            if getattr(rule, "kind", None) in ("vat", "construction_input_vat")
             for month in range(1, 12 * self.evaluation.evaluation_years + 1)
         ]
         self._fact_income.sort(key=lambda row: (row["rule"], row["year"]))
@@ -2600,7 +2514,7 @@ class _ProjectBuilder:
         raw = self._amount_reference(movement.amount, axis, period).snapshot()
         multiplier, input_factor, output_factor = 1.0, 0.0, 0.0
         for rule in self.finance.tax_rules.values():
-            if not isinstance(rule, VatRule):
+            if getattr(rule, "kind", None) != "vat":
                 continue
             entries = rule.movement_input_tax if movement.direction == "outflow" else rule.movement_output_tax
             for entry in entries:
@@ -2668,11 +2582,11 @@ class _ProjectBuilder:
         for term in relation.payload.amount_terms:
             if term.owner == rule_id and term.role == role:
                 value.add_scaled(self._financial_amount_term_affine(term), term.coefficient)
-        if isinstance(rule, VatRule):
+        if getattr(rule, "kind", None) == "vat":
             entries = rule.movement_output_tax if measure == "output_tax" else rule.movement_input_tax
             field = "output_tax" if measure == "output_tax" else "deductible_input"
             for entry in entries:
-                for at in cash_movement_occurrences(self.finance.cash_movements[entry.movement]):
+                for at in self._movement_occ_map.get(entry.movement, ()):
                     if entry.confirmation.method == "recognition_period":
                         schedule = ((at.period if at.axis == "tax_month" else 12 * at.period, 1.0),)
                     else:
@@ -2691,18 +2605,18 @@ class _ProjectBuilder:
             return self._financial_values[("pool", pool_id, "tax_month", month, measure)]
         for refund in pool.refunds:
             if measure == "refund_confirmed" and refund.period == month:
-                value.add_const(_money_to_internal(refund.amount))
+                value.add_const(self._money_to_internal(refund.amount))
             elif measure == "refund_received" and refund.arrival_period == month:
-                value.add_const(_money_to_internal(refund.amount))
+                value.add_const(self._money_to_internal(refund.amount))
             elif measure == "receivable" and refund.period <= month < refund.arrival_period:
-                value.add_const(_money_to_internal(refund.amount))
+                value.add_const(self._money_to_internal(refund.amount))
         return value
 
     def _tax_rule_value(self, identity, axis, period, measure) -> _AffineAcc:
         rule = self.finance.tax_rules[identity]
-        if isinstance(rule, (VatRule, ConstructionVatRule)):
+        if getattr(rule, "kind", None) in ("vat", "construction_input_vat"):
             return self._vat_rule_quantity(identity, period, measure)
-        if isinstance(rule, IncomeTaxRule):
+        if getattr(rule, "kind", None) == "income_tax":
             if measure == "taxable_base":
                 return self._income_base_for(identity, period)
             self._ensure_income_year(identity, period)
@@ -2934,7 +2848,7 @@ class _ProjectBuilder:
         cached = self._series_si_cache.get(key)
         if cached is None:
             unit = contribution.interfaces[iface].unit
-            cached = [_to_internal(v, unit) for v in self.series[key]]
+            cached = [self._to_internal(v, unit) for v in self.series[key]]
             self._series_si_cache[key] = cached
         return cached
 
@@ -3167,7 +3081,7 @@ class _ProjectBuilder:
 
     def _prop_const(self, inst: str, prop: str) -> float:
         value, unit = self._prop_value_unit(inst, prop)
-        return _to_internal(value, unit)
+        return self._to_internal(value, unit)
 
     def _tariff_affine(
         self, binding_id: str, start: int = 0, end: int | None = None,
@@ -3190,7 +3104,7 @@ class _ProjectBuilder:
         sign = 1.0 if price.direction == "purchase" else -1.0
         stop = self.point_count if end is None else end
         if price.kind == "constant":
-            price_si = _to_internal(float(price.value.value), price.value.unit)  # type: ignore[union-attr]
+            price_si = self._to_internal(float(price.value.value), price.value.unit)
             energy = self._driver_energy(
                 spec.instance, spec.interface, spec.aggregation,
                 start, stop,
@@ -3271,7 +3185,7 @@ class _ProjectBuilder:
             instance, interface = spec.instance, spec.interface
             month, start, end = spec.month, spec.start, spec.end
             rate = self.finance.demand_charges[spec.charge_id].rate
-            rate_si = _money_to_internal(rate)
+            rate_si = self._money_to_internal(rate)
             total = self._demand_totals.setdefault(billing_id, _AffineAcc())
             key = (instance, interface, month)
             peak = self._demand_peaks.get(key)
@@ -3451,7 +3365,7 @@ class _ProjectBuilder:
             unit = var.get("unit")
             if unit is None:
                 unit = self._bound_prop_unit(var["device_ref"], var["parameter"])
-            symbols[var_name] = Counter(dict(dims_of(unit)))
+            symbols[var_name] = Counter(dict(self._dims_of(unit)))
         placeholders = {name: ("var", None, None) for name in symbols}
         return symbols, placeholders
 
@@ -3601,7 +3515,7 @@ class _ProjectBuilder:
             ]
             for path, rate, ratio in entries:
                 gross = 1.0 + float(rate.value) if self.finance.price_basis == "tax_exclusive" else 1.0
-                for leaf in cost_target_leaves(path, self.finance.finance_types):
+                for leaf in self._cost_leaves_map[path]:
                     factors[leaf] = (gross, self._vat_gross_factor(rate) * float(ratio.value))
         return factors
 
@@ -3626,7 +3540,7 @@ class _ProjectBuilder:
             if component == "annual_fixed_om" and annual_amount:
                 # Convert the declared annual rate into *one* full-year amount.
                 amount_year = _AffineAcc()
-                amount_year.add_scaled(amount, _YEAR_SECONDS)
+                amount_year.add_scaled(amount, self._year_s)
                 amount = amount_year
             multiplier, credit = factors.get(f"{prefix}.{leaf}", (1.0, 0.0))
             gross.add_scaled(amount, multiplier)
@@ -3642,7 +3556,7 @@ class _ProjectBuilder:
                                    part=".".join(suffix) if suffix else None)
         if component == "annual_fixed_om":
             annual = _AffineAcc()
-            annual.add_scaled(amount, _YEAR_SECONDS)
+            annual.add_scaled(amount, self._year_s)
             return annual
         return amount
 
@@ -3713,8 +3627,8 @@ class _ProjectBuilder:
             amount = _AffineAcc()
             amount.add_const(float(entry.amount))
             for term in entry.terms:
-                if isinstance(term, ScaleUnitCostTerm):
-                    factor = _unit_cost_to_internal(float(term.unit_cost.value), term.unit_cost.unit)
+                if term.kind == "scale_unit_cost":
+                    factor = self._unit_cost_to_internal(float(term.unit_cost.value), term.unit_cost.unit)
                     planned = self.bound_prop.get((term.instance_id, term.property))
                     if planned is not None:
                         amount.add_term(planned, factor)
@@ -3722,7 +3636,7 @@ class _ProjectBuilder:
                         amount.add_const(
                             self._prop_const(term.instance_id, term.property) * factor
                         )
-                elif isinstance(term, CostComponentShareTerm):
+                elif term.kind == "cost_component_share":
                     amount.add_scaled(
                         self._cost_affine(term.instance_id, "upfront_capex"),
                         float(term.ratio),
@@ -3837,29 +3751,11 @@ class _ProjectBuilder:
     # -- VAT 月度精确关系（3.2.0；无规则无池时整段跳过）--
 
     def _vat_month_spans(self) -> list[tuple[int, int, int]]:
-        """税务月 → 求解步半开区间（仅经营月有步，公历月界，含闰年，带实例级缓存）。"""
-        if self._month_spans_cache is not None:
-            return self._month_spans_cache
-        baseline = self.doc["project_baseline"]
-        self._month_spans_cache = list(
-            vat_month_spans(
-                baseline["start_year"],
-                self.step_s / 3600.0,
-                self.evaluation.construction_period,
-                self.point_count,
-            )
-        )
+        """税务月 → 求解步半开区间（由 backend 归一化 time_axis 唯一提供）。"""
         return self._month_spans_cache
 
     def _vat_grouped_rules(self) -> dict[str, dict[str, list]] | None:
-        """已支持税则按池分组；无规则无池返回 None；未支持类型明确拒绝。
-
-        结算口径/确认方式/池存在/分量口径已由公开财务入口核对，此处
-        信任类型化交接。仅实现 ``vat`` 与 ``construction_input_vat``
-        的建模；所得税规则由独立所得税路径建模，此处跳过不拒；其余
-        未知类型不忽略、不半生成，在此唯一能力边界拒绝（provider 不
-        再复制该判断）。
-        """
+        """已支持税则按池分组；无规则无池返回 None；未支持类型明确拒绝。"""
         rules = self.finance.tax_rules
         pools = self.finance.credit_pools
         if not rules and not pools:
@@ -3867,19 +3763,20 @@ class _ProjectBuilder:
         grouped: dict[str, dict[str, list]] = {}
         for rule_id in sorted(rules):
             rule = rules[rule_id]
-            if isinstance(rule, VatRule):
+            kind = getattr(rule, "kind", None)
+            if kind == "vat":
                 grouped.setdefault(
                     rule.credit_pool, {"vat": [], "construction": []}
                 )["vat"].append(rule)
-            elif isinstance(rule, ConstructionVatRule):
+            elif kind == "construction_input_vat":
                 grouped.setdefault(
                     rule.credit_pool, {"vat": [], "construction": []}
                 )["construction"].append(rule)
-            elif isinstance(rule, (IncomeTaxRule, DerivedTaxRule)):
+            elif kind in ("income_tax", "derived_tax"):
                 continue
             else:
                 raise LoweringUnsupportedError(
-                    f"税务规则 {rule_id!r} 类型 {type(rule).__name__} 超出已实现关系"
+                    f"税务规则 {rule_id!r} 类型 {kind or type(rule).__name__} 超出已实现关系"
                 )
         for pool_id in sorted(pools):
             grouped.setdefault(pool_id, {"vat": [], "construction": []})
@@ -3930,7 +3827,7 @@ class _ProjectBuilder:
     def _vat_period_bases(self, period) -> tuple[_AffineAcc, _AffineAcc]:
         out, inp = _AffineAcc(), _AffineAcc()
         for identity, rule in self.finance.tax_rules.items():
-            if isinstance(rule, (VatRule, ConstructionVatRule)) and rule.credit_pool == period.pool_id:
+            if getattr(rule, "kind", None) in ("vat", "construction_input_vat") and rule.credit_pool == period.pool_id:
                 out.add_scaled(self._financial_values[("tax_rule", identity, "tax_month", period.month,
                                                        "output_tax")], 1.0)
                 inp.add_scaled(self._financial_values[("tax_rule", identity, "tax_month", period.month,
@@ -3977,7 +3874,7 @@ class _ProjectBuilder:
                         "pool": pool_id,
                         "period": refund.period,
                         "arrival_period": refund.arrival_period,
-                        "amount": _money_to_internal(refund.amount),
+                        "amount": self._money_to_internal(refund.amount),
                     }
                 )
             cumulative_hi = periods[0].payload.opening_credit if periods else 0.0
@@ -4088,12 +3985,12 @@ class _ProjectBuilder:
 
     # -- 所得税年度关系（3.3.0；无所得税规则时整段跳过）--
 
-    def _income_rules(self) -> list[tuple[str, IncomeTaxRule]]:
+    def _income_rules(self) -> list[tuple[str, Any]]:
         """已解析所得税规则（按规则 ID 排序；未知类型由分组边界拒绝）。"""
         return sorted(
             (rule_id, rule)
             for rule_id, rule in self.finance.tax_rules.items()
-            if isinstance(rule, IncomeTaxRule)
+            if getattr(rule, "kind", None) == "income_tax"
         )
 
     def _income_vat_credits(
@@ -4142,7 +4039,7 @@ class _ProjectBuilder:
                     )
                 for entry in rule.om_input_tax:
                     rate = float(entry.rate.value)
-                    for leaf in cost_target_leaves(entry.for_path, self.finance.finance_types):
+                    for leaf in self._cost_leaves_map[entry.for_path]:
                         om[leaf] = (
                             self._vat_gross_factor(entry.rate)
                             * float(entry.deductible_ratio.value),
@@ -4332,7 +4229,7 @@ class _ProjectBuilder:
         for names, field, sign in ((rule.movement_revenue, "net_revenue", 1.0),
                                    (rule.movement_cost, "net_basis", -1.0)):
             for identity in names:
-                for at in cash_movement_occurrences(self.finance.cash_movements[identity]):
+                for at in self._movement_occ_map.get(identity, ()):
                     occurrence_year = max(1, at.period) if at.axis == "financial_year" else (at.period + 11) // 12
                     if occurrence_year == year:
                         base.add_scaled(self._movement_values[(identity, at.axis, at.period)][field], sign)
@@ -4642,8 +4539,8 @@ class _ProjectBuilder:
         if dims == {"currency": 1}:
             return self.finance.currency
         items = sorted(dims.items())
-        if len(items) == 1 and items[0][1] == 1 and items[0][0] in _SI_UNIT_BY_DIM_KEY:
-            return _SI_UNIT_BY_DIM_KEY[items[0][0]]
+        if len(items) == 1 and items[0][1] == 1 and items[0][0] in self.units.si_unit_by_dim_key:
+            return self.units.si_unit_by_dim_key[items[0][0]]
         raise LoweringUnsupportedError(
             f"目标量纲无可报告业务单位，超出首版能力: {items!r}"
         )
@@ -4685,9 +4582,9 @@ class _ProjectBuilder:
                 unit = self.plan_vars[pname].get("unit") or self.models[inst].variables[
                     self.plan_vars[pname]["parameter"]
                 ].unit
-                L = _to_internal(float(scale.get("active_lower_bound", "0")), unit)
+                L = self._to_internal(float(scale.get("active_lower_bound", "0")), unit)
                 raw_U = scale.get("active_upper_bound")
-                active_U = None if raw_U is None else _to_internal(float(raw_U), unit)
+                active_U = None if raw_U is None else self._to_internal(float(raw_U), unit)
                 label = f"planning.construction_units.{unit_id}.scales.{pname}"
                 if cfg["mode"] == "optional":
                     if active_U is None:
@@ -4902,10 +4799,11 @@ class _ProjectBuilder:
         return self._decl_affine(negated)
 
     def _decl_business_amount(self, amount: _AffineAcc, unit: str) -> dict[str, object]:
-        if _to_internal(1.0, unit) == 1.0:
+        unit_scale = self._to_internal(1.0, unit)
+        if unit_scale == 1.0:
             return self._decl_affine(amount)
         business = _AffineAcc()
-        business.add_scaled(amount, 1.0 / _to_internal(1.0, unit))
+        business.add_scaled(amount, 1.0 / unit_scale)
         return self._decl_affine(business)
 
     def financial_facts(self) -> Mapping[str, object]:
@@ -5175,11 +5073,7 @@ class _ProjectBuilder:
                 unit = f"{self.finance.currency}/a" if annual else self.finance.currency
                 spans = ((0, 0, self.point_count),) if spec.component != "period_variable_om" else tuple(
                     (self.evaluation.construction_period + index + 1, start, end)
-                    for index, (start, end) in enumerate(annual_boundaries(
-                        self.doc["project_baseline"]["resolution"],
-                        self.doc["project_baseline"]["start_year"],
-                        self.evaluation.operation_years,
-                    ))
+                    for index, (start, end) in enumerate(self._annual_bounds)
                 )
                 for period, start, end in spans:
                     self._source(f"cost_item.{spec.instance}.{spec.component}.{item_id}", "amount",
@@ -5297,14 +5191,10 @@ class _ProjectBuilder:
         )
 
 
-def _money_to_internal(money: Any) -> float:
-    """金额 → 内部币值（守财务币种；单价类按分母 SI 归一）。"""
-    return _to_internal(float(money.value), money.unit)
-
-
 __all__ = [
-    "build_project_model",
-    "build_project_model_with_facts",
-    "build_project_model_package",
-    "finance_component_declarations",
+    "build_project_model_from_normalized",
+    "build_project_model_with_facts_from_normalized",
+    "build_project_model_package_from_normalized",
+    "finance_component_declarations_from_normalized",
+    "step_series_declarations_from_normalized",
 ]

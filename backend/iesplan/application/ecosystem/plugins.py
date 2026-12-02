@@ -12,7 +12,7 @@ import stat
 import time
 import uuid
 import zipfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -46,6 +46,7 @@ from iesplan.computation.runtime.job_runner_client import (
 )
 from iesplan.config import settings as app_settings
 from iesplan.core.errors import AppError
+from iesplan.core.schemas import load_contract_schema
 from iesplan.core.yamlmini import load as _yaml_load
 from iesplan.ecosystem import (
     PLUGIN_KINDS,
@@ -67,15 +68,8 @@ _MAX_ZIP_ENTRIES = 1000
 _FORBIDDEN_FILES = frozenset({"Dockerfile", ".dockerignore"})
 _SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 _CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|!=)?\s*(\d+\.\d+\.\d+)$")
-_ENTRYPOINT_RE = re.compile(
-    r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z][A-Za-z0-9_]*$"
-)
 _TERMINAL_STAGE_STATUSES = frozenset({"exited", "dead"})
-_PLUGIN_SCHEMA_PATH = (
-    Path(__file__).resolve().parents[2] / "computation" / "schema" / "plugin-1.0.0.schema.json"
-)
-CURRENT_PIES_CONTRACT_VERSION = "1.2.0"
-CURRENT_SDK_CONTRACT_VERSION = "1.2.0"
+CURRENT_PIES_CONTRACT_VERSION = "1.3.0"
 
 _DEFAULT_SINGLE_OUTPUT_FILES: dict[str, str] = {
     "predictor": "prediction.json",
@@ -86,7 +80,7 @@ _DEFAULT_SINGLE_OUTPUT_FILES: dict[str, str] = {
 
 @lru_cache(maxsize=1)
 def _load_plugin_schema() -> dict[str, Any]:
-    return json.loads(_PLUGIN_SCHEMA_PATH.read_text(encoding="utf-8"))
+    return load_contract_schema("plugin-1.0.0.schema.json")
 
 
 def _default_plugin_source_root() -> Path:
@@ -306,26 +300,32 @@ def _validate_manifest_dict(
     validate_artifact_stable_id(plugin_id, expected_kind=kind)
 
     compat = manifest["compatibility"]
-    if "pies" in compat:
-        _check_version_constraint(
-            CURRENT_PIES_CONTRACT_VERSION, str(compat["pies"]), target_name="pies"
-        )
-    if "sdk" in compat:
-        _check_version_constraint(
-            CURRENT_SDK_CONTRACT_VERSION, str(compat["sdk"]), target_name="sdk"
-        )
+    _check_version_constraint(
+        CURRENT_PIES_CONTRACT_VERSION, str(compat["pies"]), target_name="pies"
+    )
 
-    entrypoint = str(manifest["entrypoint"])
-    if not _ENTRYPOINT_RE.fullmatch(entrypoint):
-        raise EcosystemValidationError(f"plugin.yaml entrypoint 格式非法: {entrypoint!r}")
-    mod_part, func_part = entrypoint.split(":", 1)
-    if func_part.startswith("_"):
-        raise EcosystemValidationError(f"entrypoint 函数不可为私有符号: {entrypoint!r}")
-    mod_rel = mod_part.replace(".", "/")
-    if f"{mod_rel}.py" not in files and f"{mod_rel}/__init__.py" not in files:
-        raise EcosystemValidationError(
-            f"entrypoint 指向的模块文件不存在于插件包内: {mod_part!r}"
+    runtime = manifest["runtime"]
+    raw_entrypoint = runtime.get("entrypoint")
+    if (
+        not isinstance(raw_entrypoint, list)
+        or not raw_entrypoint
+        or any(
+            not isinstance(tok, str) or not tok.strip() or "\x00" in tok
+            for tok in raw_entrypoint
         )
+    ):
+        raise EcosystemValidationError(
+            f"plugin.yaml runtime.entrypoint 须为非空命令数组: {raw_entrypoint!r}"
+        )
+    for tok in raw_entrypoint:
+        if tok.startswith(("-", "/")) or "\\" in tok:
+            continue
+        if tok.startswith("./") or tok.endswith((".py", ".sh")):
+            norm_tok = _normalize_zip_rel(tok, is_dir=False)
+            if norm_tok not in files:
+                raise EcosystemValidationError(
+                    f"runtime.entrypoint 引用的脚本文件不存在于插件包内: {tok!r}"
+                )
 
     consumes = manifest.get("consumes")
     produces = manifest.get("produces")
@@ -446,7 +446,7 @@ def _extract_metadata_from_manifest(manifest: Mapping[str, Any]) -> dict[str, An
         "produces": list(manifest["produces"]),
         "capabilities": list(manifest.get("capabilities") or ()),
         "runtime": runtime,
-        "entrypoint": str(manifest["entrypoint"]),
+        "entrypoint": [str(tok) for tok in runtime["entrypoint"]],
         "parameters_schema": dict(manifest["parameters_schema"]),
         "resources": dict(manifest["resources"]),
         "requirements_rel": norm_req,
@@ -534,6 +534,7 @@ def _run_selftest_case_via_job_runner(
     job_runner_client: Any,
     stage_root: Path,
     image: str,
+    entrypoint: Sequence[str],
     kind: str,
     produces: list[str] | tuple[str, ...],
     plugin_id: str,
@@ -573,12 +574,28 @@ def _run_selftest_case_via_job_runner(
         (in_dir / "request.json").write_bytes(files[norm_in])
         expected_map[_resolve_single_output_filename(kind, produces)] = files[norm_exp]
 
+    params_path = in_dir / "parameters.json"
+    if not params_path.is_file():
+        params_payload: dict[str, Any] = {}
+        req_path = in_dir / "request.json"
+        if req_path.is_file():
+            try:
+                req_obj = json.loads(req_path.read_text(encoding="utf-8"))
+                if isinstance(req_obj, dict) and isinstance(req_obj.get("parameters"), dict):
+                    params_payload = req_obj["parameters"]
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                pass
+        params_path.write_text(
+            json.dumps(params_payload, ensure_ascii=False, separators=(",", ":")),
+            encoding="utf-8",
+        )
+
     spec = StartStageSpec(
         attempt_id=f"selftest-{plugin_id}",
         stage_id=f"test-{case_id}",
         stage_execution_id=exec_id,
         image=image,
-        command=("--manifest", "/plugin/plugin.yaml"),
+        command=tuple(entrypoint),
         cpu_cores=1.0,
         memory_mb=512,
     )
@@ -733,11 +750,15 @@ def _execute_plugin_build_and_selftest(
             )
             db.commit()
 
+        entrypoint = list(
+            meta.get("entrypoint") or (meta.get("runtime") or {}).get("entrypoint") or ()
+        )
         for case in meta.get("tests") or ():
             _run_selftest_case_via_job_runner(
                 job_runner_client=job_runner_client,
                 stage_root=stage_root,
                 image=built_image,
+                entrypoint=entrypoint,
                 kind=kind,
                 produces=produces,
                 plugin_id=plugin_id,

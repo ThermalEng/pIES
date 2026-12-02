@@ -325,11 +325,10 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
     browser_all = backend_all
     frontend_all = backend_all
     startup = backend_all
-    sdk_run = full or "__FULL__" in changed
-    job_runner_run = sdk_run
-    plugins_run = sdk_run
-    market_run = sdk_run
-    gateway_run = sdk_run
+    job_runner_run = backend_all
+    plugins_run = backend_all
+    market_run = backend_all
+    gateway_run = backend_all
 
     for path in changed:
         if path == "__FULL__":
@@ -339,7 +338,6 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
             browser.add(SMOKE_BROWSER)
             frontend.add("task_selection.test.mjs")
             if path in (".github/workflows/docker-ci.yml", ".github/ci/select_tests.py"):
-                sdk_run = True
                 job_runner_run = True
                 plugins_run = True
                 market_run = True
@@ -353,13 +351,12 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
                         ".github/ci/start-stack.sh",
                         ".github/ci/verify-cold-start.sh"):
                 startup = True
-        elif path.startswith("sdk/"):
-            sdk_run = True
+        elif path.startswith(("contracts/", "docker/")):
             job_runner_run = True
             plugins_run = True
             market_run = True
             gateway_run = True
-            backend.update((SMOKE_BACKEND, "test_bootstrap.py"))
+            backend.update((SMOKE_BACKEND, "test_bootstrap.py", "test_architecture_gates.py"))
             startup = True
         elif path.startswith("market/"):
             market_run = True
@@ -576,7 +573,6 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
         "frontend_run": str(bool(frontend)).lower(),
         "frontend_tests": " ".join(sorted(frontend)),
         "startup_run": str(startup).lower(),
-        "sdk_run": str(sdk_run).lower(),
         "job_runner_run": str(job_runner_run).lower(),
         "plugins_run": str(plugins_run).lower(),
         "market_run": str(market_run).lower(),
@@ -679,7 +675,7 @@ def self_test() -> None:
                for part in heavy)
     assert pick([".github/workflows/docker-ci.yml"])["backend_tests"] == "tests/test_smoke.py"
     assert pick([".github/workflows/docker-ci.yml"])["browser_specs"] == "infra.spec.ts"
-    assert "test_finance.py" in pick(["backend/iesplan/finance/evaluation.py"])["backend_tests"]
+    assert "test_finance_triplet.py" in pick(["backend/iesplan/finance/triplet.py"])["backend_tests"]
     assert "test_auth_api.py" in pick(["backend/iesplan/api/auth.py"])["backend_tests"]
     assert "test_financial_display.py" in pick(["backend/iesplan/analysis/metrics.py"])["backend_tests"]
     assert (
@@ -804,26 +800,21 @@ def self_test() -> None:
         pick(["frontend/tests/auth_admin_contracts.test.mjs"])["frontend_tests"]
         == "auth_admin_contracts.test.mjs"
     )
-    sdk_sel = pick(["sdk/pies_sdk/runner.py"])
+    contracts_sel = pick(["contracts/schemas/plugin-1.0.0.schema.json"])
     assert (
-        sdk_sel["sdk_run"] == "true"
-        and sdk_sel["job_runner_run"] == "true"
-        and sdk_sel["plugins_run"] == "true"
-        and sdk_sel["market_run"] == "true"
-        and sdk_sel["gateway_run"] == "true"
+        contracts_sel["job_runner_run"] == "true"
+        and contracts_sel["plugins_run"] == "true"
+        and contracts_sel["market_run"] == "true"
+        and contracts_sel["gateway_run"] == "true"
+        and contracts_sel["startup_run"] == "true"
     )
     jr_sel = pick(["job_runner/pies_job_runner/docker_ops.py"])
-    assert (
-        jr_sel["job_runner_run"] == "true"
-        and jr_sel["sdk_run"] == "false"
-        and jr_sel["plugins_run"] == "false"
-    )
+    assert jr_sel["job_runner_run"] == "true" and jr_sel["plugins_run"] == "false"
     plg_sel = pick(["market/artifacts/ies/ies.solver.highs/1.7.2/plugin/solver_stage.py"])
     assert (
         plg_sel["plugins_run"] == "true"
         and plg_sel["market_run"] == "true"
         and plg_sel["startup_run"] == "true"
-        and plg_sel["sdk_run"] == "false"
         and plg_sel["job_runner_run"] == "false"
     )
     mkt_py_sel = pick(["market/pies_market/check_pr.py"])
@@ -862,15 +853,13 @@ def self_test() -> None:
     assert "e5a_ecosystem_mappers.test.mjs" in eco["frontend_tests"].split()
     doc_sel = pick(["docs/readme.md"])
     assert (
-        doc_sel["sdk_run"] == "false"
-        and doc_sel["job_runner_run"] == "false"
+        doc_sel["job_runner_run"] == "false"
         and doc_sel["plugins_run"] == "false"
         and doc_sel["market_run"] == "false"
         and doc_sel["gateway_run"] == "false"
     )
     assert (
-        all_specs["sdk_run"] == "true"
-        and all_specs["job_runner_run"] == "true"
+        all_specs["job_runner_run"] == "true"
         and all_specs["plugins_run"] == "true"
         and all_specs["market_run"] == "true"
         and all_specs["gateway_run"] == "true"

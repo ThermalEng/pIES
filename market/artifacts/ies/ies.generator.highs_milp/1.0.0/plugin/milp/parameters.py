@@ -6,8 +6,7 @@ import json
 from collections.abc import Iterator, Mapping
 from itertools import islice
 
-from _ies_shared.errors import ComputationUnavailableError
-from _ies_shared.stage_io import StopProbe, read_stop_reason
+from .normalized_input import ComputationUnavailableError, StopProbe, read_stop_reason, text_lines
 
 RECORDS_PATH = "input/parameters.jsonl"
 RECORD_ITEMS = 512
@@ -103,7 +102,5 @@ def parameter_chunks(
 
 def read_records(content):
     # Used only by the paired adapter; trusted typed generator output, no schema pass.
-    from _ies_shared.stage_io import text_lines
-
     for line in text_lines(content):
         yield json.loads(line)

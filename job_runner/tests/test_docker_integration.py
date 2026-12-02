@@ -72,35 +72,21 @@ def docker_harness() -> Iterator[tuple[TestClient, JobRunnerSettings, docker.Doc
 
     created_images: list[str] = []
     try:
-        # Build a non-root base image matching sdk/Dockerfile.base (USER pies UID/GID 10001)
+        # Build a non-root base image matching docker/Dockerfile.plugin-base (USER pies UID/GID 10001)
         tar_buf = io.BytesIO()
         df = (
             b"FROM python:3.12-slim\n"
-            b"COPY pies_sdk /usr/local/lib/python3.12/site-packages/pies_sdk\n"
             b"RUN groupadd --gid 10001 pies \\\n"
             b"    && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin pies \\\n"
-            b"    && mkdir -p /work/in /work/out /app \\\n"
-            b"    && chown -R pies:pies /app /work\n"
+            b"    && mkdir -p /work/in /work/out /plugin \\\n"
+            b"    && chown -R pies:pies /plugin /work\n"
             b"USER pies\n"
-            b'CMD ["python", "-m", "pies_sdk.runner"]\n'
-        )
-        runner_py = (
-            b"import pathlib\n"
-            b"import sys\n"
-            b"sys.path.insert(0, '/plugin')\n"
-            b"import main\n"
-            b"main.solve(pathlib.Path('/work/in'), pathlib.Path('/work/out'))\n"
         )
         with tarfile.open(fileobj=tar_buf, mode="w") as tar:
-            for name, content in (
-                ("Dockerfile", df),
-                ("pies_sdk/__init__.py", b""),
-                ("pies_sdk/runner.py", runner_py),
-            ):
-                info = tarfile.TarInfo(name)
-                info.size = len(content)
-                info.mode = 0o644
-                tar.addfile(info, io.BytesIO(content))
+            info = tarfile.TarInfo("Dockerfile")
+            info.size = len(df)
+            info.mode = 0o644
+            tar.addfile(info, io.BytesIO(df))
         tar_buf.seek(0)
         docker_client.images.build(fileobj=tar_buf, custom_context=True, tag=base_tag, rm=True, pull=False)
         created_images.append(base_tag)
@@ -179,7 +165,9 @@ def test_real_docker_build_plugin_and_run_isolated_stage(docker_harness) -> None
         "        'net_blocked': net_blocked,\n"
         "        'ro_in': ro_in,\n"
         "        'echo': req['value'],\n"
-        "    }))\n",
+        "    }))\n"
+        "if __name__ == '__main__':\n"
+        "    solve(pathlib.Path(os.environ.get('PIES_WORK_IN', '/work/in')), pathlib.Path(os.environ.get('PIES_WORK_OUT', '/work/out')))\n",
         encoding="utf-8",
     )
 
@@ -208,6 +196,7 @@ def test_real_docker_build_plugin_and_run_isolated_stage(docker_harness) -> None
             "stage_id": "algorithm",
             "stage_execution_id": exec_id,
             "image": built_image,
+            "command": ["python3", "main.py"],
             "cpu_cores": 1.0,
             "memory_mb": 128,
         },

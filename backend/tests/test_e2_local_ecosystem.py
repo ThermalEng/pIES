@@ -162,7 +162,7 @@ def _build_plugin_zip_bytes(
     tests: list[dict[str, str]] | None = None,
     extra_files: dict[str, bytes] | None = None,
     dir_mode_outputs: dict[str, bytes] | None = None,
-    compat_pies: str = ">=1.2.0,<2.0.0",
+    compat_pies: str = ">=1.3.0,<2.0.0",
     advanced: dict[str, Any] | None = None,
     extensions: dict[str, Any] | None = None,
 ) -> bytes:
@@ -193,7 +193,9 @@ def _build_plugin_zip_bytes(
         lines.append("  requirements: requirements.txt")
     lines.extend(
         [
-            "entrypoint: main:solve",
+            "  entrypoint:",
+            "    - python3",
+            "    - main.py",
             "parameters_schema:",
             "  type: object",
             "  additionalProperties: false",
@@ -800,7 +802,7 @@ def test_plugin_zip_security_scheduler_build_dual_selftest_and_calc_config(
         plane, "acme.algorithm.custom_opt@1.0.0", kind_label="algorithm"
     )
     assert desc.image == "pies-plugin/acme.algorithm.custom_opt:1.0.0"
-    assert desc.command == ("--manifest", "/plugin/plugin.yaml")
+    assert desc.command == ("python3", "main.py")
 
 
 def test_single_step_uninstall_disables_and_best_effort_deletes_image(
@@ -1139,19 +1141,14 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
     )
     db.commit()
 
-    # 1. Bundled schema matches sdk/pies_sdk/schema/plugin-1.0.0.schema.json when sdk is present
+    # 1. Bundled schema matches single-source contracts/schemas/plugin-1.0.0.schema.json
+    from iesplan.core.schemas import load_contract_schema
+
     repo_root = Path(__file__).resolve().parents[2]
-    sdk_schema = repo_root / "sdk" / "pies_sdk" / "schema" / "plugin-1.0.0.schema.json"
-    backend_schema = (
-        Path(__file__).resolve().parents[1]
-        / "iesplan"
-        / "computation"
-        / "schema"
-        / "plugin-1.0.0.schema.json"
-    )
-    if sdk_schema.is_file():
-        assert json.loads(backend_schema.read_text(encoding="utf-8")) == json.loads(
-            sdk_schema.read_text(encoding="utf-8")
+    single_source_schema = repo_root / "contracts" / "schemas" / "plugin-1.0.0.schema.json"
+    if single_source_schema.is_file():
+        assert load_contract_schema("plugin-1.0.0.schema.json") == json.loads(
+            single_source_schema.read_text(encoding="utf-8")
         )
 
     transport = _FakeJobRunnerTransport(
@@ -1191,11 +1188,11 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
                 "kind: algorithm\n"
                 "name:\n  en_us: Bad Nested\n"
                 "description: Missing nested additionalProperties\n"
-                "compatibility:\n  pies: '>=1.2.0,<2.0.0'\n"
+                "compatibility:\n  pies: '>=1.3.0,<2.0.0'\n"
                 "consumes:\n  - ies.stage-input@1.0.0\n"
                 "produces:\n  - ies.engineering-solution@1.0.0\n"
                 "runtime:\n  language: python\n  python: '3.12'\n"
-                "entrypoint: main:solve\n"
+                "  entrypoint: ['python3', 'main.py']\n"
                 "parameters_schema:\n"
                 "  type: object\n"
                 "  additionalProperties: false\n"
@@ -1287,14 +1284,14 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
     )
     assert saved_gen_cfg["revision"] == 1
 
-    # 4. Real pies-sdk pack fixture (`in:` + `expected:`) passes upload & --network=none selftest
-    sdk_root = repo_root / "sdk"
-    if (sdk_root / "pies_sdk").is_dir():
+    # 4. Real packed fixture (`in:` + `expected:`) passes upload & --network=none selftest
+    market_root = repo_root / "market"
+    if (market_root / "pies_market").is_dir():
         import sys
 
-        if str(sdk_root) not in sys.path:
-            sys.path.insert(0, str(sdk_root))
-        from pies_sdk.packaging import pack_plugin_package
+        if str(market_root) not in sys.path:
+            sys.path.insert(0, str(market_root))
+        from pies_market._contracts import pack_plugin_package
 
         pkg_src = tmp_path / "packed_plugin"
         (pkg_src / "tests" / "dir_case" / "in").mkdir(parents=True, exist_ok=True)
@@ -1306,14 +1303,14 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
                 "plugin_id: acme.algorithm.sdk_packed\n"
                 'version: "1.0.0"\n'
                 "kind: algorithm\n"
-                "name:\n  en_us: SDK Packed Plugin\n"
-                "description: Packed by pies-sdk pack\n"
+                "name:\n  en_us: Packed Plugin\n"
+                "description: Packed by pies_market\n"
                 "license: MPL-2.0\n"
-                "compatibility:\n  pies: '>=1.2.0,<2.0.0'\n"
+                "compatibility:\n  pies: '>=1.3.0,<2.0.0'\n"
                 "consumes:\n  - ies.stage-input@1.0.0\n"
                 "produces:\n  - ies.engineering-solution@1.0.0\n"
                 "runtime:\n  language: python\n  python: '3.12'\n"
-                "entrypoint: algo:run\n"
+                "  entrypoint:\n    - python3\n    - algo.py\n"
                 "parameters_schema:\n"
                 "  type: object\n"
                 "  additionalProperties: false\n"
@@ -1330,7 +1327,7 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
             ),
             encoding="utf-8",
         )
-        (pkg_src / "algo.py").write_text("def run(ctx):\n    return {'ok': True}\n", encoding="utf-8")
+        (pkg_src / "algo.py").write_text("print('ok')\n", encoding="utf-8")
         (pkg_src / "tests" / "dir_case" / "in" / "request.json").write_text("{}", encoding="utf-8")
         exp_dir_sol = b'{"ok": true}'
         (pkg_src / "tests" / "dir_case" / "expected" / "solution.json").write_bytes(exp_dir_sol)
@@ -1348,7 +1345,7 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
         packed_res = ecosystem_app.upload_plugin_zip_case(
             db,
             admin,
-            zip_bytes=Path(packed["archive_path"]).read_bytes(),
+            zip_bytes=Path(packed["path"]).read_bytes(),
             job_runner_client=sdk_transport.make_client(),
             session_factory=db_factory,
             plugin_source_root=tmp_path / "builds",

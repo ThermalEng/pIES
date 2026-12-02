@@ -10,11 +10,7 @@ import math
 from collections import defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
-
-from _ies_shared.assembly_graph import FinancialDependencyNode
-from _ies_shared.finance_types import AmountDefinition
-from _ies_shared.modeling_ast import MathRelation
-from _ies_shared.planning_expression import PlanningExpression
+from typing import Any
 
 from .linear import (
     LinearConstraint,
@@ -24,6 +20,7 @@ from .linear import (
     LoweringUnsupportedError,
     lower_mutex,
 )
+from .normalized_input import FinancialDependencyNode, MathRelation, PlanningExpression
 
 
 @dataclass(frozen=True, slots=True)
@@ -318,7 +315,7 @@ SemanticPayload = (
     | TariffCharge | DemandPeak | MaintenancePayment | VatRuleSource | VatPoolOperation
     | VatPeriodConnection | IncomeTaxOperation | IncomeYearConnection | IncomeLossClaim
     | DepreciationCharge | NetCashPayment
-    | ConstructionPayment | AnnualCash | ProjectObjective | AmountDefinition | FinancialDependencyNode
+    | ConstructionPayment | AnnualCash | ProjectObjective | Any | FinancialDependencyNode
 )
 
 

@@ -14,12 +14,10 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
-from pathlib import Path
 from typing import Any
 
 from iesplan.core.diagnostics import (
@@ -52,8 +50,8 @@ from iesplan.devices.contracts2 import (
     is_valid_id,
 )
 
-#: 包内 JSON Schema 相对路径
-SCHEMA_FILE = "schema/device-model-1.0.0.schema.json"
+#: 契约 JSON Schema 文件名（单源位于仓库根目录 contracts/schemas/）
+SCHEMA_FILE = "device-model-1.0.0.schema.json"
 
 _ID_PATTERN = re.compile(r"^[a-z0-9]+([._-][a-z0-9]+)*$")
 
@@ -64,9 +62,9 @@ class ParseError(Exception):
 
 @lru_cache(maxsize=1)
 def _load_schema() -> dict:
-    path = Path(__file__).resolve().parent / SCHEMA_FILE
-    with path.open(encoding="utf-8") as fh:
-        return json.load(fh)
+    from iesplan.core.schemas import load_contract_schema
+
+    return load_contract_schema(SCHEMA_FILE)
 
 
 @lru_cache(maxsize=1)

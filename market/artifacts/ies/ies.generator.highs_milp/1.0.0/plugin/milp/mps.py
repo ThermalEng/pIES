@@ -14,11 +14,9 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from _ies_shared.errors import ComputationUnavailableError
-from _ies_shared.stage_io import StopProbe, read_stop_reason
-
 from .linear import LinearModel
 from .matrix import ColumnEntries, SparseModel
+from .normalized_input import ComputationUnavailableError, StopProbe, read_stop_reason
 
 #: 目标行名 / RHS 集名 / BOUNDS 集名 / 模型名（固定，保确定性）。
 _OBJECTIVE_ROW = "OBJ"

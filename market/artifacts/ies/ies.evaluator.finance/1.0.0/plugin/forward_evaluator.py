@@ -9,38 +9,31 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from _ies_shared.finance_rules import (
     LossBalance,
     amount_basis,
-    annual_boundaries,
     evaluate_project_investment,
-    financial_dependency_graph,
     income_tax_payable,
     settle_vat_period,
     straight_line_period_amount,
-    to_internal,
-    unit_cost_to_internal,
     use_losses,
     vat_gross_factor,
     vat_gross_split_factor,
-    vat_month_spans,
 )
-from _ies_shared.finance_types import (
-    ConstructionVatRule,
-    DerivedTaxRule,
-    EffectiveFinanceConfig,
-    EvaluationInput,
-    IncomeTaxRule,
-    VatRule,
-    amount_dependency_closure,
-    cash_movement_occurrences,
-    cost_target_leaves,
-    effective_finance_from_frozen,
+from finance_stage_input import (
+    EvaluationView,
+    FinanceView,
+    TimePointView,
+    UnitTable,
+    build_evaluation_view,
+    build_finance_view,
     expand_amount_period,
+    load_series_from_manifest,
+    parse_artifact_doc,
 )
-from _ies_shared.timeaxis import ProjectBaseline, horizon_point_count
 
 FINANCIAL_EVALUATION_SCHEMA = "ies.financial-evaluation"
 FINANCIAL_EVALUATION_VERSION = "1.0.0"
@@ -48,11 +41,6 @@ FINANCIAL_EVALUATION_VERSION = "1.0.0"
 _COMPONENTS_NEW: tuple[str, ...] = ("upfront_capex", "annual_fixed_om", "period_variable_om")
 _COMPONENTS_EXISTING: tuple[str, ...] = ("period_variable_om",)
 _DEFAULT_MONTH_SPAN = (0, 0)
-_YEAR_SECONDS = to_internal(1.0, "a")
-
-
-def _money_to_internal(money: Any) -> float:
-    return to_internal(float(money.value), str(money.unit))
 
 
 def _fmt_float(value: float, label: str = "") -> str:
@@ -76,41 +64,6 @@ def _attr_or_key(obj: Any, name: str, default: Any = None) -> Any:
     if isinstance(obj, Mapping):
         return obj.get(name, default)
     return getattr(obj, name, default)
-
-
-def _coerce_doc(artifact: Any) -> Mapping[str, Any]:
-    if hasattr(artifact, "canonical_text"):
-        return json.loads(artifact.canonical_text)
-    if isinstance(artifact, Mapping):
-        if "canonical_text" in artifact:
-            return json.loads(artifact["canonical_text"])
-        return artifact
-    raise TypeError(f"artifact must be ValidatedAssemblyArtifact or mapping, got {type(artifact).__name__}")
-
-
-def _coerce_finance(finance: EffectiveFinanceConfig | Mapping[str, Any]) -> EffectiveFinanceConfig:
-    if isinstance(finance, EffectiveFinanceConfig):
-        return finance
-    if isinstance(finance, Mapping):
-        return effective_finance_from_frozen(finance)
-    raise TypeError(f"finance must be EffectiveFinanceConfig or mapping, got {type(finance).__name__}")
-
-
-def _coerce_evaluation(evaluation: EvaluationInput | Mapping[str, Any]) -> EvaluationInput:
-    if isinstance(evaluation, EvaluationInput):
-        return evaluation
-    if isinstance(evaluation, Mapping):
-        return EvaluationInput.from_frozen(evaluation)
-    raise TypeError(f"evaluation must be EvaluationInput or mapping, got {type(evaluation).__name__}")
-
-
-def _shared_dependency_order(
-    doc: Mapping[str, Any],
-    finance: EffectiveFinanceConfig,
-    evaluation: EvaluationInput,
-) -> tuple[tuple[tuple[str, str, str, int, str], ...], tuple[tuple[str, str, str, int, str], ...]]:
-    graph = financial_dependency_graph(doc, finance, evaluation)
-    return graph.order, graph.unresolved
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,15 +94,20 @@ class _CostSpec:
 
 
 class _ForwardFinanceEvaluator:
-    """Deterministic forward financial calculator from resolved engineering values."""
+    """Deterministic forward financial calculator from normalized flat `/work/in` JSON."""
 
     def __init__(
         self,
         *,
         solution: Mapping[str, Any],
         doc: Mapping[str, Any],
-        finance: EffectiveFinanceConfig,
-        evaluation: EvaluationInput,
+        finance: FinanceView,
+        evaluation: EvaluationView,
+        time_axis: Mapping[str, Any],
+        units: UnitTable,
+        financial_graph: Mapping[str, Any],
+        consumed_amounts: Sequence[str],
+        finance_helpers: Mapping[str, Any],
         prices_si: Mapping[str, list[float]],
         predefined_series_si: Mapping[tuple[str, str], list[float]],
         device_models: Mapping[str, Any],
@@ -158,6 +116,24 @@ class _ForwardFinanceEvaluator:
         self.doc = doc
         self.finance = finance
         self.evaluation = evaluation
+        self.units = units
+        self.financial_graph = financial_graph
+        self.consumed_amounts = tuple(str(aid) for aid in consumed_amounts)
+        self.cost_leaves_map: dict[str, tuple[str, ...]] = {
+            str(k): tuple(str(v) for v in vals)
+            for k, vals in (finance_helpers.get("cost_target_leaves") or {}).items()
+        }
+        self.movement_occ_map: dict[str, tuple[TimePointView, ...]] = {
+            str(mid): tuple(
+                TimePointView(
+                    kind=str(item["axis"]),
+                    year=int(item["period"]) if item["axis"] == "financial_year" else None,
+                    month=int(item["period"]) if item["axis"] == "tax_month" else None,
+                )
+                for item in occs
+            )
+            for mid, occs in (finance_helpers.get("cash_movement_occurrences") or {}).items()
+        }
         self.prices_si = prices_si
         self.predefined_series_si = predefined_series_si
         self.device_models = device_models
@@ -171,26 +147,20 @@ class _ForwardFinanceEvaluator:
             (var["device_ref"], var["parameter"]): name for name, var in self.plan_vars.items()
         }
 
-        baseline = doc["project_baseline"]
-        self.resolution = str(baseline["resolution"])
-        self.start_year = int(baseline["start_year"])
-        self.point_count = horizon_point_count(
-            self.resolution, self.start_year, self.evaluation.operation_years
-        )
-        step_hours = ProjectBaseline(resolution=self.resolution, start_year=self.start_year).step_duration
-        self.step_s = step_hours * 3600.0
-        self.operating_spans = annual_boundaries(
-            self.resolution, self.start_year, self.evaluation.operation_years
+        self.resolution = str(time_axis["resolution"])
+        self.start_year = int(time_axis["start_year"])
+        self.point_count = int(time_axis["point_count"])
+        self.step_s = float(time_axis["step_s"])
+        self.year_s = float(time_axis["year_s"])
+        self.operating_spans: tuple[tuple[int, int], ...] = tuple(
+            (int(s), int(e)) for s, e in time_axis["annual_boundaries"]
         )
         self.span_by_year: dict[int, tuple[int, int]] = {
             self.evaluation.construction_period + idx + 1: span
             for idx, span in enumerate(self.operating_spans)
         }
-        self.month_spans = vat_month_spans(
-            self.start_year,
-            step_hours,
-            self.evaluation.construction_period,
-            self.point_count,
+        self.month_spans: tuple[tuple[int, int, int], ...] = tuple(
+            (int(m), int(s), int(e)) for m, s, e in time_axis["vat_month_spans"]
         )
         self.month_span_map: dict[int, tuple[int, int]] = {
             month: (start, end) for month, start, end in self.month_spans
@@ -207,7 +177,7 @@ class _ForwardFinanceEvaluator:
             scale_groups.append(unit.get("scales") or ())
         for group in scale_groups:
             for scale in group:
-                self.plan_var_si[scale["planning_variable_id"]] = to_internal(
+                self.plan_var_si[scale["planning_variable_id"]] = self.units.to_internal(
                     float(scale["value"]), str(scale["unit"])
                 )
 
@@ -242,7 +212,7 @@ class _ForwardFinanceEvaluator:
         self._named_amounts: dict[tuple[str, int], float] = {}
         self._movement_values: dict[tuple[str, str, int], dict[str, float]] = {}
         self._financial_values: dict[tuple[Any, ...], Any] = {}
-        self._net_sources: dict[str, float] = {}
+        self._net_sources: dict[Any, float] = {}
         self._depreciation_values: dict[tuple[str, int, int], float] = {}
         self._depreciation_by_rule: dict[str, list[tuple[int, Any]]] = {}
 
@@ -262,8 +232,11 @@ class _ForwardFinanceEvaluator:
         self._income_state: dict[str, tuple[list[tuple[str, LossBalance]], int]] = {}
 
         for rule_id, rule in sorted(self.finance.tax_rules.items()):
-            if isinstance(rule, IncomeTaxRule):
+            if rule.kind == "income_tax":
                 self._depreciation_by_rule[rule_id] = list(enumerate(rule.depreciation))
+
+    def _money_to_internal(self, money: Any) -> float:
+        return self.units.to_internal(float(money.value), str(money.unit))
 
     def _model_prop_entry(self, inst: str, prop: str) -> Any | None:
         model = self.device_models.get(inst)
@@ -281,10 +254,10 @@ class _ForwardFinanceEvaluator:
             return self.plan_var_si[bound_var]
         overrides = self.devices[inst].get("properties") or {}
         if prop in overrides:
-            return to_internal(float(overrides[prop]["value"]), str(overrides[prop]["unit"]))
+            return self.units.to_internal(float(overrides[prop]["value"]), str(overrides[prop]["unit"]))
         entry = self._model_prop_entry(inst, prop)
         if entry is not None:
-            return to_internal(float(_attr_or_key(entry, "value")), str(_attr_or_key(entry, "unit")))
+            return self.units.to_internal(float(_attr_or_key(entry, "value")), str(_attr_or_key(entry, "unit")))
         raise KeyError(f"实例 {inst!r} 的属性 {prop!r} 不在装配覆盖或设备模型中")
 
     def _series_si(self, inst: str, iface: str) -> list[float]:
@@ -296,7 +269,7 @@ class _ForwardFinanceEvaluator:
             cached = self.predefined_series_si[key]
         else:
             unit, values = self.solver_series[key]
-            cached = [to_internal(float(v), unit) for v in values]
+            cached = [self.units.to_internal(float(v), unit) for v in values]
         self._series_si_cache[key] = cached
         return cached
 
@@ -306,7 +279,7 @@ class _ForwardFinanceEvaluator:
         if cached is not None:
             return cached
         unit, values = self.sys_series[key]
-        cached = [to_internal(float(v), unit) for v in values]
+        cached = [self.units.to_internal(float(v), unit) for v in values]
         self._sys_si_cache[key] = cached
         return cached
 
@@ -335,7 +308,7 @@ class _ForwardFinanceEvaluator:
                 fixed_items: list[tuple[str, float]] = []
                 for item_id, item in sorted(comp.items.items()):
                     if item.fixed is not None:
-                        fixed_items.append((f"items.{item_id}.fixed", _money_to_internal(item.fixed)))
+                        fixed_items.append((f"items.{item_id}.fixed", self._money_to_internal(item.fixed)))
                     linear_leaves.extend(
                         (f"items.{item_id}.linear.{driver}", driver, cost)
                         for driver, cost in sorted((item.linear or {}).items())
@@ -343,9 +316,9 @@ class _ForwardFinanceEvaluator:
                 for leaf, driver, cost in linear_leaves:
                     target = binding["drivers"][driver]
                     coefficient = (
-                        unit_cost_to_internal(float(cost.unit_cost.value), cost.unit_cost.unit)
+                        self.units.unit_cost_to_internal(float(cost.unit_cost.value), cost.unit_cost.unit)
                         if component == "upfront_capex"
-                        else to_internal(float(cost.unit_cost.value), cost.unit_cost.unit)
+                        else self.units.to_internal(float(cost.unit_cost.value), cost.unit_cost.unit)
                     )
                     if "property" in target:
                         local = target["property"]
@@ -360,7 +333,7 @@ class _ForwardFinanceEvaluator:
                     instance=inst,
                     component=component,
                     finance_type=ft,
-                    fixed_amount=_money_to_internal(comp.fixed) if comp.fixed is not None else None,
+                    fixed_amount=self._money_to_internal(comp.fixed) if comp.fixed is not None else None,
                     fixed_items=tuple(fixed_items),
                     terms=tuple(terms),
                 )
@@ -371,14 +344,14 @@ class _ForwardFinanceEvaluator:
         exclusive = self.finance.price_basis == "tax_exclusive"
         for rule in self.finance.tax_rules.values():
             entries: list[tuple[str, Any, Any]] = []
-            if isinstance(rule, VatRule):
+            if rule.kind == "vat":
                 entries = [(item.for_path, item.rate, item.deductible_ratio) for item in rule.om_input_tax]
-            elif isinstance(rule, ConstructionVatRule):
+            elif rule.kind == "construction_input_vat":
                 entries = [(rule.for_path, rule.rate, rule.deductible_ratio)]
             for path, rate, ratio in entries:
                 gross = 1.0 + float(rate.value) if exclusive else 1.0
                 credit = vat_gross_factor(self.finance.price_basis, rate) * float(ratio.value)
-                for leaf in cost_target_leaves(path, self.finance.finance_types):
+                for leaf in self.cost_leaves_map[path]:
                     factors[leaf] = (gross, credit)
         return factors
 
@@ -386,7 +359,7 @@ class _ForwardFinanceEvaluator:
         out: dict[str, tuple[float, float]] = {}
         exclusive = self.finance.price_basis == "tax_exclusive"
         for rule in self.finance.tax_rules.values():
-            if not isinstance(rule, VatRule):
+            if rule.kind != "vat":
                 continue
             for entry in rule.demand_input_tax:
                 rate = float(entry.rate.value)
@@ -403,7 +376,7 @@ class _ForwardFinanceEvaluator:
         purchase: dict[str, tuple[float, float]] = {}
         exclusive = self.finance.price_basis == "tax_exclusive"
         for rule in self.finance.tax_rules.values():
-            if not isinstance(rule, VatRule):
+            if rule.kind != "vat":
                 continue
             for entry in rule.in_tax:
                 rate = float(entry.rate.value)
@@ -425,7 +398,7 @@ class _ForwardFinanceEvaluator:
     def _build_maintenance_credits(self) -> dict[tuple[int, int], float]:
         credits: dict[tuple[int, int], float] = {}
         for rule in self.finance.tax_rules.values():
-            if not isinstance(rule, VatRule):
+            if rule.kind != "vat":
                 continue
             for item in rule.maintenance_input_tax:
                 key = (item.year, item.position)
@@ -517,7 +490,7 @@ class _ForwardFinanceEvaluator:
                 continue
             amount = self._cost_raw(inst, component, start, end, part=leaf)
             if component == "annual_fixed_om" and annual_amount:
-                amount *= _YEAR_SECONDS
+                amount *= self.year_s
             multiplier, credit = self.cost_tax_factors.get(f"{prefix}.{leaf}", (1.0, 0.0))
             gross += amount * multiplier
             net += amount * (multiplier - credit)
@@ -532,7 +505,7 @@ class _ForwardFinanceEvaluator:
         values = self._series_si(binding["instance"], binding["interface"])[start:stop]
         factor = self.step_s if binding["aggregation"] == "integrate_positive" else 1.0
         if price.kind == "constant":
-            price_si = to_internal(float(price.value.value), price.value.unit)  # type: ignore[union-attr]
+            price_si = self.units.to_internal(float(price.value.value), price.value.unit)
             return sign * price_si * sum(values) * factor
         if price.kind not in ("time_series", "monthly_daily"):
             raise ValueError(f"计费绑定 {binding_id!r} 的价格类型未知: {price.kind!r}")
@@ -549,7 +522,7 @@ class _ForwardFinanceEvaluator:
             iface = binding["interface"]
             charge_id = binding["charge"]
             rate = self.finance.demand_charges[charge_id].rate
-            rate_si = _money_to_internal(rate)
+            rate_si = self._money_to_internal(rate)
             series_vals = self._series_si(inst, iface)
             for month, start, end in self.month_spans:
                 peak = max(series_vals[start:end])
@@ -577,7 +550,7 @@ class _ForwardFinanceEvaluator:
             amount = float(entry.amount)
             for term in entry.terms:
                 if term.kind == "scale_unit_cost":
-                    factor = unit_cost_to_internal(float(term.unit_cost.value), term.unit_cost.unit)
+                    factor = self.units.unit_cost_to_internal(float(term.unit_cost.value), term.unit_cost.unit)
                     amount += self._prop_si(term.instance_id, term.property) * factor
                 elif term.kind == "cost_component_share":
                     amount += self._cost_raw(term.instance_id, "upfront_capex") * float(term.ratio)
@@ -647,7 +620,7 @@ class _ForwardFinanceEvaluator:
         if kind == "baseline":
             fact = self.evaluation.comparison.facts[reference.id]
             index = period - 1 if axis == "tax_month" else period
-            return to_internal(float(fact.values[index]), fact.unit)
+            return self.units.to_internal(float(fact.values[index]), fact.unit)
         if kind == "movement":
             return self._movement_values[(reference.id, axis, period)][reference.basis]
         if kind == "asset":
@@ -684,7 +657,7 @@ class _ForwardFinanceEvaluator:
                     continue
                 raw = self._cost_raw(inst, component, start, end, part=part)
                 if component == "annual_fixed_om" and axis != "scalar":
-                    raw *= _YEAR_SECONDS
+                    raw *= self.year_s
                 gross, net = self._cost_paid_net(
                     inst, component, start, end, part=part, annual_amount=axis != "scalar"
                 )
@@ -727,10 +700,10 @@ class _ForwardFinanceEvaluator:
         key = (amount_id, period)
         if key not in self._named_amounts:
             definition = self.finance.amounts[amount_id]
-            total = _money_to_internal(definition.constant)
+            total = self._money_to_internal(definition.constant)
             for term in definition.terms.values():
-                if term.coefficient.value:
-                    coeff = _money_to_internal(term.coefficient)
+                if float(term.coefficient.value):
+                    coeff = self._money_to_internal(term.coefficient)
                     total += self._amount_reference(term.source, definition.axis, period) * coeff
             self._named_amounts[key] = total
         return self._named_amounts[key]
@@ -739,7 +712,7 @@ class _ForwardFinanceEvaluator:
         movement = self.finance.cash_movements[identity]
         multiplier, input_factor, output_factor = 1.0, 0.0, 0.0
         for rule in self.finance.tax_rules.values():
-            if not isinstance(rule, VatRule):
+            if rule.kind != "vat":
                 continue
             entries = rule.movement_input_tax if movement.direction == "outflow" else rule.movement_output_tax
             for entry in entries:
@@ -861,7 +834,7 @@ class _ForwardFinanceEvaluator:
         rule = self.finance.tax_rules[rule_id]
         span = self.month_span_map.get(month)
         total = 0.0
-        if isinstance(rule, VatRule):
+        if rule.kind == "vat":
             if measure == "output_tax":
                 for entry in rule.out_tax:
                     factor = vat_gross_factor(self.finance.price_basis, entry.rate)
@@ -898,7 +871,7 @@ class _ForwardFinanceEvaluator:
                     ):
                         for (inst, comp), spec in sorted(self.cost_specs.items()):
                             if spec.finance_type == finance_type and comp == component:
-                                total += self._cost_raw(inst, comp, part=part_arg) * _YEAR_SECONDS * factor
+                                total += self._cost_raw(inst, comp, part=part_arg) * self.year_s * factor
                 elif span is not None:
                     s, e = span
                     for (inst, comp), spec in sorted(self.cost_specs.items()):
@@ -931,8 +904,7 @@ class _ForwardFinanceEvaluator:
 
     def _movement_confirmed_vat(self, entry: Any, month: int, field: str) -> float:
         total = 0.0
-        movement = self.finance.cash_movements[entry.movement]
-        for at in cash_movement_occurrences(movement):
+        for at in self.movement_occ_map.get(entry.movement, ()):
             if entry.confirmation.method == "recognition_period":
                 schedule = ((at.period if at.axis == "tax_month" else 12 * at.period, 1.0),)
             else:
@@ -950,7 +922,7 @@ class _ForwardFinanceEvaluator:
         pool = self.finance.credit_pools[pool_id]
         if pool_id not in self._vat_pool_state:
             self._vat_pool_state[pool_id] = _to_decimal(
-                _money_to_internal(pool.opening_credit), f"credit_pools.{pool_id}.opening_credit"
+                self._money_to_internal(pool.opening_credit), f"credit_pools.{pool_id}.opening_credit"
             )
             for refund in pool.refunds:
                 self._fact_refunds.append(
@@ -958,14 +930,14 @@ class _ForwardFinanceEvaluator:
                         "pool": pool_id,
                         "period": refund.period,
                         "arrival_period": refund.arrival_period,
-                        "amount": _money_to_internal(refund.amount),
+                        "amount": self._money_to_internal(refund.amount),
                     }
                 )
         max_months = 12 * self.evaluation.evaluation_years
         claims: dict[int, float] = {}
         arrivals: dict[int, float] = {}
         for refund in pool.refunds:
-            amt = _money_to_internal(refund.amount)
+            amt = self._money_to_internal(refund.amount)
             claims[refund.period] = claims.get(refund.period, 0.0) + amt
             if refund.arrival_period <= max_months:
                 arrivals[refund.arrival_period] = arrivals.get(refund.arrival_period, 0.0) + amt
@@ -974,7 +946,7 @@ class _ForwardFinanceEvaluator:
             out_val = 0.0
             in_val = 0.0
             for rule_id, rule in self.finance.tax_rules.items():
-                if isinstance(rule, (VatRule, ConstructionVatRule)) and rule.credit_pool == pool_id:
+                if rule.kind in ("vat", "construction_input_vat") and rule.credit_pool == pool_id:
                     out_key = ("tax_rule", rule_id, "tax_month", month, "output_tax")
                     in_key = ("tax_rule", rule_id, "tax_month", month, "deductible_input")
                     if out_key not in self._financial_values:
@@ -1006,7 +978,7 @@ class _ForwardFinanceEvaluator:
             if arrival:
                 self._year_cash[year] = self._year_cash.get(year, 0.0) + arrival
             receivable = sum(
-                _money_to_internal(r.amount)
+                self._money_to_internal(r.amount)
                 for r in pool.refunds
                 if r.period <= month < r.arrival_period
             )
@@ -1035,14 +1007,14 @@ class _ForwardFinanceEvaluator:
         total = 0.0
         for refund in pool.refunds:
             if measure == "refund_confirmed" and refund.period == month:
-                total += _money_to_internal(refund.amount)
+                total += self._money_to_internal(refund.amount)
             elif measure == "refund_received" and refund.arrival_period == month:
-                total += _money_to_internal(refund.amount)
+                total += self._money_to_internal(refund.amount)
             elif measure == "receivable" and refund.period <= month < refund.arrival_period:
-                total += _money_to_internal(refund.amount)
+                total += self._money_to_internal(refund.amount)
         return total
 
-    def _income_taxable_base(self, rule_id: str, rule: IncomeTaxRule, year: int) -> float:
+    def _income_taxable_base(self, rule_id: str, rule: Any, year: int) -> float:
         base = 0.0
         span = self.span_by_year.get(year)
         if span is not None:
@@ -1065,7 +1037,7 @@ class _ForwardFinanceEvaluator:
                 *((p, False) for p in rule.variable_om),
             ):
                 finance_type, component, *_ = for_path.split(".")
-                selected = set(cost_target_leaves(for_path, self.finance.finance_types))
+                selected = set(self.cost_leaves_map[for_path])
                 prefix = f"{finance_type}.{component}"
                 for (inst, comp), spec in sorted(self.cost_specs.items()):
                     if spec.finance_type != finance_type or comp != component:
@@ -1078,12 +1050,12 @@ class _ForwardFinanceEvaluator:
                             path, self.cost_tax_factors.get(prefix, (1.0, 0.0))
                         )
                         val = (
-                            self._cost_raw(inst, comp, part=leaf) * _YEAR_SECONDS
+                            self._cost_raw(inst, comp, part=leaf) * self.year_s
                             if is_annual
                             else self._cost_raw(inst, comp, start_step, end_step, part=leaf)
                         )
                         base += -(gross_factor - credit_factor) * val
-        for item in rule.deductible_maintenance.items:
+        for item in rule.deductible_maintenance["items"]:
             if item.year == year and item.deductible:
                 base += -self._maintenance_net(item.year, item.position)
         construction = self.evaluation.construction_period
@@ -1092,12 +1064,12 @@ class _ForwardFinanceEvaluator:
             if first <= year < first + entry.life_years:
                 base += -self._depreciation_amount(rule_id, index, entry, year)
         for movement_id in rule.movement_revenue:
-            for at in cash_movement_occurrences(self.finance.cash_movements[movement_id]):
+            for at in self.movement_occ_map.get(movement_id, ()):
                 occ_year = max(1, at.period) if at.axis == "financial_year" else (at.period + 11) // 12
                 if occ_year == year:
                     base += self._movement_values[(movement_id, at.axis, at.period)]["net_revenue"]
         for movement_id in rule.movement_cost:
-            for at in cash_movement_occurrences(self.finance.cash_movements[movement_id]):
+            for at in self.movement_occ_map.get(movement_id, ()):
                 occ_year = max(1, at.period) if at.axis == "financial_year" else (at.period + 11) // 12
                 if occ_year == year:
                     base += -self._movement_values[(movement_id, at.axis, at.period)]["net_basis"]
@@ -1113,7 +1085,7 @@ class _ForwardFinanceEvaluator:
         if built >= target_year:
             return
         rule = self.finance.tax_rules[rule_id]
-        assert isinstance(rule, IncomeTaxRule)
+        assert rule.kind == "income_tax"
         if rule_id not in self._income_state:
             opening = [
                 (
@@ -1203,14 +1175,14 @@ class _ForwardFinanceEvaluator:
 
     def _eval_tax_rule(self, identity: str, axis: str, period: int, measure: str) -> float:
         rule = self.finance.tax_rules[identity]
-        if isinstance(rule, (VatRule, ConstructionVatRule)):
+        if rule.kind in ("vat", "construction_input_vat"):
             return self._vat_rule_quantity(identity, period, measure)
-        if isinstance(rule, IncomeTaxRule):
+        if rule.kind == "income_tax":
             if measure == "taxable_base":
                 return self._income_taxable_base(identity, rule, period)
             self._ensure_income_until(identity, period)
             return float(self._financial_values[("tax_rule", identity, axis, period, measure)])
-        assert isinstance(rule, DerivedTaxRule)
+        assert rule.kind == "derived_tax"
         if measure == "paid":
             source_period = period - rule.payment_lag
             if source_period < 1:
@@ -1218,7 +1190,7 @@ class _ForwardFinanceEvaluator:
             return float(self._financial_values[("tax_rule", identity, axis, source_period, "assessed")])
         assessed = (
             self._amount_reference(rule.base_from, axis, period) * float(rule.rate.value)
-            if rule.rate.value
+            if float(rule.rate.value)
             else 0.0
         )
         payment_period = period + rule.payment_lag
@@ -1238,32 +1210,12 @@ class _ForwardFinanceEvaluator:
         )
         return assessed
 
-    def _consumed_amounts(self) -> tuple[str, ...]:
-        roots: set[str] = {
-            target["id"]
-            for constraint in ((self.doc.get("planning") or {}).get("constraints") or {}).values()
-            if constraint.get("type") == "amount_relation" and constraint.get("enabled", True)
-            for target in constraint["references"].values()
-            if target["kind"] == "amount"
-        }
-        roots.update(
-            cash.amount.id
-            for cash in self.finance.net_cashflows.values()
-            if cash.amount.kind == "amount_ref"
-        )
-        roots.update(movement.amount.id for movement in self.finance.cash_movements.values())
-        roots.update(
-            asset.basis_from.id
-            for asset in self.finance.assets.values()
-            if asset.basis_from.kind == "amount"
-        )
-        return amount_dependency_closure(self.finance.amounts, roots)
-
     def _run_financial_graph(self) -> None:
-        order, unresolved = _shared_dependency_order(self.doc, self.finance, self.evaluation)
+        unresolved = tuple(tuple(k) for k in self.financial_graph.get("unresolved") or ())
         if unresolved:
             raise ValueError(f"财务依赖图存在未解循环: {unresolved!r}")
-        for key in order:
+        for raw_key in self.financial_graph.get("order") or ():
+            key = (str(raw_key[0]), str(raw_key[1]), str(raw_key[2]), int(raw_key[3]), str(raw_key[4]))
             if key in self._financial_values:
                 continue
             kind, identity, axis, period, measure = key
@@ -1281,7 +1233,7 @@ class _ForwardFinanceEvaluator:
 
         max_months = 12 * self.evaluation.evaluation_years
         for rule_id, rule in sorted(self.finance.tax_rules.items()):
-            if isinstance(rule, (VatRule, ConstructionVatRule)):
+            if rule.kind in ("vat", "construction_input_vat"):
                 for month in range(1, max_months + 1):
                     out_key = ("tax_rule", rule_id, "tax_month", month, "output_tax")
                     in_key = ("tax_rule", rule_id, "tax_month", month, "deductible_input")
@@ -1305,7 +1257,7 @@ class _ForwardFinanceEvaluator:
         for pool_id in sorted(self.finance.credit_pools):
             self._ensure_vat_pool_until(pool_id, max_months)
         for rule_id, rule in sorted(self.finance.tax_rules.items()):
-            if isinstance(rule, IncomeTaxRule):
+            if rule.kind == "income_tax":
                 self._ensure_income_until(rule_id, self.evaluation.evaluation_years)
 
         self._fact_assets = [
@@ -1345,7 +1297,7 @@ class _ForwardFinanceEvaluator:
 
     def _build_cost_items(self) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
-        unit_year_scale = to_internal(1.0, f"{self.finance.currency}/a")
+        unit_year_scale = self.units.to_internal(1.0, f"{self.finance.currency}/a")
         for (inst, component), spec in sorted(self.cost_specs.items()):
             comp_def = getattr(self.finance.finance_types[spec.finance_type], component)
             annual = component == "annual_fixed_om"
@@ -1511,12 +1463,12 @@ class _ForwardFinanceEvaluator:
             for unit in declared_or_units
         ]
 
-        consumed = self._consumed_amounts()
+        consumed = set(self.consumed_amounts)
         amounts = []
         for amount_id, definition in sorted(self.finance.amounts.items()):
             if amount_id not in consumed:
                 continue
-            unit_scale = to_internal(1.0, definition.unit)
+            unit_scale = self.units.to_internal(1.0, definition.unit)
             amounts.append(
                 {
                     "id": amount_id,
@@ -1666,112 +1618,17 @@ class _ForwardFinanceEvaluator:
         }
 
 
-def _collect_prices_si(
-    materialized: Any,
-    prices: Mapping[str, Any] | Sequence[Any] | None,
-) -> dict[str, list[float]]:
-    out: dict[str, list[float]] = {}
-
-    def ingest_items(source: Any) -> None:
-        if source is None:
-            return
-        if isinstance(source, Mapping):
-            for price_id, item in source.items():
-                if isinstance(item, Mapping):
-                    unit = str(item["unit"])
-                    vals = item["values"]
-                else:
-                    unit = str(item.unit)
-                    vals = item.values
-                out[str(price_id)] = [to_internal(float(v), unit) for v in vals]
-        else:
-            for item in source:
-                pid = str(_attr_or_key(item, "price_id"))
-                unit = str(_attr_or_key(item, "unit"))
-                vals = _attr_or_key(item, "values")
-                out[pid] = [to_internal(float(v), unit) for v in vals]
-
-    if materialized is not None:
-        ingest_items(_attr_or_key(materialized, "prices"))
-    if prices is not None:
-        ingest_items(prices)
-    return out
-
-
-def _model_interface_unit(device_models: Mapping[str, Any], inst: str, iface: str) -> str:
-    model = device_models.get(inst)
-    if model is None:
-        raise KeyError(f"缺少预定义接口 {inst}.{iface} 的设备模型单位定义")
-    interfaces = _attr_or_key(model, "interfaces", {})
-    if iface not in interfaces:
-        raise KeyError(f"设备模型 {inst!r} 缺少接口 {iface!r}")
-    return str(_attr_or_key(interfaces[iface], "unit"))
-
-
-def _collect_predefined_series_si(
-    materialized: Any,
-    device_series: Mapping[Any, Any] | Sequence[Any] | None,
-    device_models: Mapping[str, Any],
-) -> dict[tuple[str, str], list[float]]:
-    out: dict[tuple[str, str], list[float]] = {}
-
-    def ingest_entry(inst: str, iface: str, unit: str | None, values: Sequence[float]) -> None:
-        resolved_unit = unit if unit else _model_interface_unit(device_models, inst, iface)
-        out[(inst, iface)] = [to_internal(float(v), resolved_unit) for v in values]
-
-    def ingest_source(source: Any) -> None:
-        if source is None:
-            return
-        if isinstance(source, Mapping):
-            for key, item in source.items():
-                if isinstance(key, tuple) and len(key) == 2:
-                    inst, iface = str(key[0]), str(key[1])
-                elif isinstance(key, str) and "." in key:
-                    inst, _, iface = key.partition(".")
-                else:
-                    inst = str(_attr_or_key(item, "device"))
-                    iface = str(_attr_or_key(item, "interface"))
-                if isinstance(item, Mapping):
-                    unit = item.get("unit")
-                    values = item["values"]
-                elif hasattr(item, "values"):
-                    unit = getattr(item, "unit", None)
-                    values = item.values
-                else:
-                    unit = None
-                    values = item
-                ingest_entry(inst, iface, str(unit) if unit is not None else None, values)
-        else:
-            for item in source:
-                inst = str(_attr_or_key(item, "device") or _attr_or_key(item, "instance_id"))
-                iface = str(_attr_or_key(item, "interface") or _attr_or_key(item, "variable_id"))
-                unit = _attr_or_key(item, "unit")
-                values = _attr_or_key(item, "values")
-                ingest_entry(inst, iface, str(unit) if unit is not None else None, values)
-
-    if materialized is not None:
-        ingest_source(_attr_or_key(materialized, "series"))
-    if device_series is not None:
-        ingest_source(device_series)
-    return out
-
-
 def evaluate_forward_finance(
     solution: Mapping[str, Any],
+    stage_input: Mapping[str, Any],
     *,
-    artifact: Any,
-    finance: EffectiveFinanceConfig | Mapping[str, Any],
-    evaluation: EvaluationInput | Mapping[str, Any],
-    materialized: Any = None,
-    prices: Mapping[str, Any] | Sequence[Any] | None = None,
-    device_series: Mapping[Any, Any] | Sequence[Any] | None = None,
-    device_models: Mapping[str, Any] | None = None,
+    work_in: Path | None = None,
 ) -> dict[str, Any]:
     """Evaluate complete forward cash flows, taxes, demand charges, and KPIs.
 
-    Consumes a solved ``ies.engineering-solution@1.0.0`` payload directly without
-    invoking any solver, bundle, or model generator, and returns canonical
-    ``ies.financial-evaluation@1.0.0``.
+    Consumes a solved ``ies.engineering-solution@1.0.0`` payload and the
+    normalized flat ``request.json`` prepared by ``backend/iesplan/computation/stage_inputs.py``,
+    and returns canonical ``ies.financial-evaluation@1.0.0``.
     """
     summary = solution.get("solver_summary")
     if not isinstance(summary, Mapping):
@@ -1781,18 +1638,28 @@ def evaluate_forward_finance(
             f"仅支持可行/已求解工程方案开展财务评价: math_status={summary.get('math_status')!r}"
         )
 
-    doc = _coerce_doc(artifact)
-    eff_finance = _coerce_finance(finance)
-    eval_input = _coerce_evaluation(evaluation)
-    models = device_models or {}
-    prices_si = _collect_prices_si(materialized, prices)
-    predefined_si = _collect_predefined_series_si(materialized, device_series, models)
+    doc = parse_artifact_doc(stage_input["artifact"])
+    eff_finance = build_finance_view(stage_input["finance"])
+    eval_input = build_evaluation_view(stage_input["evaluation"])
+    units = UnitTable(stage_input["unit_conversions"])
+    models = stage_input.get("device_models") or {}
+    prices_si, predefined_si = load_series_from_manifest(
+        stage_input.get("series_manifest"),
+        units=units,
+        device_models=models,
+        work_in=work_in,
+    )
 
     evaluator = _ForwardFinanceEvaluator(
         solution=solution,
         doc=doc,
         finance=eff_finance,
         evaluation=eval_input,
+        time_axis=stage_input["time_axis"],
+        units=units,
+        financial_graph=stage_input["financial_graph"],
+        consumed_amounts=stage_input.get("consumed_amounts") or (),
+        finance_helpers=stage_input.get("finance_helpers") or {},
         prices_si=prices_si,
         predefined_series_si=predefined_si,
         device_models=models,
@@ -1803,6 +1670,5 @@ def evaluate_forward_finance(
 __all__ = [
     "FINANCIAL_EVALUATION_SCHEMA",
     "FINANCIAL_EVALUATION_VERSION",
-    "effective_finance_from_frozen",
     "evaluate_forward_finance",
 ]

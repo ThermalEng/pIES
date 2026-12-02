@@ -39,9 +39,9 @@ services:
   plugin_base:
     image: pies-plugin-base:latest
     build:
-      context: ./sdk
-      dockerfile: Dockerfile.base
-    command: ["python", "-c", "pass"]
+      context: ./docker
+      dockerfile: Dockerfile.plugin-base
+    command: ["python3", "-c", "pass"]
     restart: "no"
 
   job_runner:

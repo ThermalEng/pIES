@@ -1107,7 +1107,7 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
         version="1.0.0",
         kind="algorithm",
         image="pies-plugin/acme:1.0.0",
-        entrypoint="algo:run",
+        entrypoint=("python3", "algo.py"),
     )
     specs = get_official_stage_specs()
     plane = worker_app.ComputeExecutionPlane(
@@ -1168,7 +1168,7 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
         load_checkpoint=load_evaluator_checkpoint,
         save_checkpoint=save_evaluator_checkpoint,
     )
-    assert seen_eval_input_files == ["request.json", "solution.json"]
+    assert seen_eval_input_files == ["parameters.json", "request.json", "solution.json"]
     assert ev_out["financial_evaluation"] == container_fin_eval
 
     algo_config = CalculationConfig(

@@ -144,8 +144,7 @@ def test_single_120_contract_and_legacy_modules_removed() -> None:
     eval_desc = resolver(OFFICIAL_EVALUATOR_FINANCE_REF, "evaluator")
     assert eval_desc is not None
     assert eval_desc.image == "pies-plugin/ies.evaluator.finance:1.0.0"
-    assert eval_desc.entrypoint == "finance_evaluator_stage:evaluate"
-    assert eval_desc.manifest_path == "/plugin/plugin.yaml"
+    assert eval_desc.entrypoint == ("python3", "finance_evaluator_stage.py")
     assert resolver("ies.result-adapter.highs@1.0.0", "evaluator") is None
 
 
@@ -500,8 +499,7 @@ def test_parallel_evaluators_partial_failure_single_retry_and_hardlinks(tmp_path
         version="1.0.0",
         kind="evaluator",
         image="pies-plugin/acme.evaluator.report:1.0.0",
-        entrypoint="report:eval",
-        manifest_path="test://acme.evaluator.report@1.0.0",
+        entrypoint=("python3", "report.py"),
     )
 
     fail_finance = {"should_fail": True}
@@ -767,8 +765,7 @@ def test_unified_algorithm_mode_pipeline_and_checkpoint_recovery(tmp_path: Path)
         version="1.0.0",
         kind="algorithm",
         image="pies-plugin/acme.algo.unified:1.0.0",
-        entrypoint="algo:run",
-        manifest_path="test://acme.algo.unified@1.0.0",
+        entrypoint=("python3", "algo.py"),
     )
     algo_calls = {"count": 0}
 
@@ -1061,7 +1058,7 @@ def test_codex_f4_parameters_slot_third_party_solver_and_metrics_only_evaluators
         version="1.0.0",
         kind="solver",
         image="pies-plugin/acme-solver:1.0.0",
-        entrypoint="solver:solve",
+        entrypoint=("python3", "solver.py"),
     )
 
     seen_requests: dict[str, dict[str, Any]] = {}
@@ -1098,9 +1095,8 @@ def test_codex_f4_parameters_slot_third_party_solver_and_metrics_only_evaluators
         plugin_id="acme.evaluator.metrics_check",
         version="1.0.0",
         kind="evaluator",
-        image="pies-plugin/eval:1.0.0",
-        entrypoint="eval:run",
-        manifest_path="test://acme.evaluator.metrics_check@1.0.0",
+        image="pies-plugin/acme.evaluator.metrics_check:1.0.0",
+        entrypoint=("python3", "eval.py"),
     )
 
     env = _setup_pipeline_env(
@@ -1177,9 +1173,8 @@ def test_codex_f4_evaluator_protocol_failure_isolated_from_core_and_siblings(
         plugin_id="acme.evaluator.bad_proto",
         version="1.0.0",
         kind="evaluator",
-        image="pies-plugin/bad:1.0.0",
-        entrypoint="eval:run",
-        manifest_path="test://acme.evaluator.bad_proto@1.0.0",
+        image="pies-plugin/acme.evaluator.bad_proto:1.0.0",
+        entrypoint=("python3", "eval.py"),
     )
 
     def _bad_eval_handler(_work_in: Path, work_out: Path) -> None:
@@ -1249,8 +1244,7 @@ def test_codex_f4_predictor_group_checkpoint_recovery_and_retry_cleanup(
             version="1.0.0",
             kind="predictor",
             image="pies-plugin/acme.predictor.second:1.0.0",
-            entrypoint="predictor_stage:predict",
-            manifest_path="test://acme.predictor.second@1.0.0",
+            entrypoint=("python3", "predictor_stage.py"),
         )
 
         class _FakeSecondPred:
@@ -1490,9 +1484,8 @@ def test_codex_r2_rejects_malformed_evaluator_outputs_and_contradictory_solution
         plugin_id="acme.evaluator.bad_report",
         version="1.0.0",
         kind="evaluator",
-        image="pies-plugin/eval:1.0.0",
-        entrypoint="eval:run",
-        manifest_path=f"test://{bad_ref}",
+        image="pies-plugin/acme.evaluator.bad_report:1.0.0",
+        entrypoint=("python3", "eval.py"),
     )
     env = _setup_pipeline_env(tmp_path / "e2e_r1", extra_evaluators=(bad_spec,))
     try:
@@ -1681,8 +1674,7 @@ def test_p2_02_multiple_evaluators_execute_in_parallel(
             version="1.0.0",
             kind="evaluator",
             image=f"pies-plugin/{ref_id}:1.0.0",
-            entrypoint="report:eval",
-            manifest_path=f"test://{ref_id}@1.0.0",
+            entrypoint=("python3", "report.py"),
         )
         specs.append(spec)
         descs.append(desc)
@@ -1763,8 +1755,7 @@ def test_p2_03_evaluator_start_failure_isolated_and_control_signals_propagated(
         version="1.0.0",
         kind="evaluator",
         image="pies-plugin/acme.evaluator.start_err:1.0.0",
-        entrypoint="report:eval",
-        manifest_path=f"test://{start_err_ref}",
+        entrypoint=("python3", "report.py"),
     )
 
     env = _setup_pipeline_env(tmp_path, extra_evaluators=(start_err_spec,))

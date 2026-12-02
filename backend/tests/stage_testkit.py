@@ -22,13 +22,10 @@ import subprocess
 import sys
 import tempfile
 import threading
-import types
 import zipfile
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
-from types import SimpleNamespace
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -57,7 +54,6 @@ from iesplan.computation.runtime.stage_runner import (
     StageContainerDescriptor,
 )
 from iesplan.core.content import Content
-from iesplan.core.yamlmini import dump as yaml_dump
 from iesplan.core.yamlmini import load as yaml_load
 from iesplan.storage import put_object
 
@@ -95,195 +91,6 @@ def _find_repo_root() -> Path | None:
     return None
 
 
-def _ensure_pies_sdk_for_tests() -> None:
-    """Ensure `pies_sdk` is importable by unpacked official plugins in backend-only test containers."""
-    if "pies_sdk" in sys.modules:
-        return
-    repo_root = _find_repo_root()
-    if repo_root is not None and (repo_root / "sdk" / "pies_sdk").is_dir():
-        sdk_str = str(repo_root / "sdk")
-        if sdk_str not in sys.path:
-            sys.path.insert(0, sdk_str)
-        try:
-            import pies_sdk  # noqa: F401
-
-            return
-        except Exception:
-            pass
-
-    mod = types.ModuleType("pies_sdk")
-
-    class StageIOError(Exception):
-        pass
-
-    def check_relative_path(path: str, label: str = "path") -> str:
-        if not isinstance(path, str) or not path or "\\" in path:
-            raise StageIOError(f"Invalid {label}: {path!r}")
-        p = PurePosixPath(path)
-        if p.is_absolute() or any(part in ("", ".", "..") for part in p.parts):
-            raise StageIOError(f"Invalid relative {label}: {path!r}")
-        return p.as_posix()
-
-    def load_safe_yaml(text: str) -> Any:
-        return yaml_load(text)
-
-    def dump_safe_yaml(data: Any) -> str:
-        return yaml_dump(data)
-
-    def read_json_file(path: Path) -> Any:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-
-    def write_json_file(path: Path, data: Any) -> None:
-        p = Path(path)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(
-            json.dumps(data, ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n",
-            encoding="utf-8",
-        )
-
-    @dataclass(frozen=True)
-    class PredictionOutputPayload:
-        predictions: tuple[Mapping[str, Any], ...]
-        artifacts: tuple[str, ...] = ()
-
-        def to_dict(self) -> dict[str, Any]:
-            return {
-                "schema": "ies.prediction-output",
-                "schema_version": "1.0.0",
-                "predictions": [dict(p) for p in self.predictions],
-                "artifacts": list(self.artifacts),
-            }
-
-    @dataclass(frozen=True)
-    class PrimalSolutionHeader:
-        math_status: str
-        termination_reason: str
-        has_feasible_solution: bool
-        column_count: int
-        objective_value: float | None
-        best_bound: float | None
-        relative_gap: float | None
-        receipt: Mapping[str, Any]
-        schema: str = "ies.primal-solution"
-        schema_version: str = "1.0.0"
-        extensions: Mapping[str, Any] = field(default_factory=dict)
-
-        def to_metadata_dict(self) -> dict[str, Any]:
-            out: dict[str, Any] = {
-                "schema": self.schema,
-                "schema_version": self.schema_version,
-                "math_status": self.math_status,
-                "termination_reason": self.termination_reason,
-                "has_feasible_solution": self.has_feasible_solution,
-                "column_count": self.column_count,
-                "objective_value": self.objective_value,
-                "best_bound": self.best_bound,
-                "relative_gap": self.relative_gap,
-                "receipt": dict(self.receipt),
-            }
-            if self.extensions:
-                out["extensions"] = dict(self.extensions)
-            return out
-
-    class _EngineeringSolutionView:
-        def __init__(self, raw: dict[str, Any]) -> None:
-            self._raw = raw
-            self.solver_summary = SimpleNamespace(**dict(raw.get("solver_summary") or {}))
-
-        def to_dict(self) -> dict[str, Any]:
-            return dict(self._raw)
-
-    def read_predictor_request(work_in: Path) -> dict[str, Any]:
-        req = read_json_file(Path(work_in) / "request.json")
-        if not isinstance(req, dict):
-            raise StageIOError("predictor /work/in/request.json must be a JSON object")
-        return req
-
-    def read_solver_bundle(work_in: Path) -> tuple[dict[str, Any], Path]:
-        bundle_dir = Path(work_in) / "bundle"
-        manifest_path = bundle_dir / "bundle.yaml"
-        if not manifest_path.is_file():
-            raise StageIOError(f"Solver Bundle missing bundle.yaml: {manifest_path}")
-        manifest = load_safe_yaml(manifest_path.read_text(encoding="utf-8"))
-        if not isinstance(manifest, dict):
-            raise StageIOError("bundle.yaml must be a YAML mapping")
-        return manifest, bundle_dir
-
-    def write_primal_solution_streaming(
-        out_path: Path, header: PrimalSolutionHeader, values: Any
-    ) -> Path:
-        dest = Path(out_path)
-        payload = header.to_metadata_dict()
-        payload["values"] = [float(v) for v in values]
-        write_json_file(dest, payload)
-        return dest
-
-    def read_engineering_solution(path: Path) -> _EngineeringSolutionView:
-        target = Path(path)
-        if target.is_dir():
-            target = target / "solution.json"
-        raw = read_json_file(target)
-        if not isinstance(raw, dict):
-            raise StageIOError("engineering solution must be a JSON object")
-        return _EngineeringSolutionView(raw)
-
-    class StageContext:
-        def __init__(
-            self,
-            work_in: Path,
-            work_out: Path,
-            manifest: Any = None,
-            parameters: Mapping[str, Any] | None = None,
-        ) -> None:
-            self.work_in = Path(work_in)
-            self.work_out = Path(work_out)
-            self.manifest = manifest
-            self.parameters = dict(parameters or {})
-
-        def write_json(self, rel_path: str, data: Any) -> Path:
-            dest = self.work_out / check_relative_path(rel_path)
-            write_json_file(dest, data)
-            return dest
-
-        def write_bytes(self, rel_path: str, data: bytes) -> Path:
-            dest = self.work_out / check_relative_path(rel_path)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(data)
-            return dest
-
-        def write_prediction(self, payload: Any) -> Path:
-            data = payload.to_dict() if hasattr(payload, "to_dict") else dict(payload)
-            return self.write_json("prediction.json", data)
-
-        def write_prediction_output(self, payload: Any) -> Path:
-            return self.write_prediction(payload)
-
-        def write_financial_evaluation(self, payload: Mapping[str, Any]) -> Path:
-            return self.write_json("financial_evaluation.json", dict(payload))
-
-        def write_evaluation_report(self, payload: Any) -> Path:
-            data = payload.to_dict() if hasattr(payload, "to_dict") else dict(payload)
-            return self.write_json("evaluation_report.json", data)
-
-        def read_engineering_solution(self) -> Any:
-            return read_engineering_solution(self.work_in / "solution.json")
-
-    mod.StageIOError = StageIOError  # type: ignore[attr-defined]
-    mod.check_relative_path = check_relative_path  # type: ignore[attr-defined]
-    mod.load_safe_yaml = load_safe_yaml  # type: ignore[attr-defined]
-    mod.dump_safe_yaml = dump_safe_yaml  # type: ignore[attr-defined]
-    mod.read_json_file = read_json_file  # type: ignore[attr-defined]
-    mod.write_json_file = write_json_file  # type: ignore[attr-defined]
-    mod.PredictionOutputPayload = PredictionOutputPayload  # type: ignore[attr-defined]
-    mod.PrimalSolutionHeader = PrimalSolutionHeader  # type: ignore[attr-defined]
-    mod.read_predictor_request = read_predictor_request  # type: ignore[attr-defined]
-    mod.read_solver_bundle = read_solver_bundle  # type: ignore[attr-defined]
-    mod.write_primal_solution_streaming = write_primal_solution_streaming  # type: ignore[attr-defined]
-    mod.read_engineering_solution = read_engineering_solution  # type: ignore[attr-defined]
-    mod.StageContext = StageContext  # type: ignore[attr-defined]
-    sys.modules["pies_sdk"] = mod
-
-
 def get_unpacked_official_plugins() -> dict[str, Path]:
     """Return `{ref: unpacked_plugin_dir}` for the 4 official stage plugins."""
     global _OFFICIAL_SUITE_CACHE, _OFFICIAL_SUITE_TMPDIR
@@ -299,11 +106,9 @@ def get_unpacked_official_plugins() -> dict[str, Path]:
         # so edits in the working tree are always tested without stale baked zips.
         repo_root = _find_repo_root()
         if os.environ.get("PIES_REPO_ROOT") and repo_root is not None:
-            sdk_str = str(repo_root / "sdk")
             mkt_str = str(repo_root / "market")
-            for p in (sdk_str, mkt_str):
-                if p not in sys.path:
-                    sys.path.insert(0, p)
+            if mkt_str not in sys.path:
+                sys.path.insert(0, mkt_str)
             from pies_market.official_suite import assemble_official_plugin
 
             ies_root = repo_root / "market" / "artifacts" / "ies"
@@ -343,11 +148,9 @@ def get_unpacked_official_plugins() -> dict[str, Path]:
                     raise RuntimeError(
                         "Official suite not found at /app/official-suite or market/artifacts/ies"
                     )
-                sdk_str = str(repo_root / "sdk")
                 mkt_str = str(repo_root / "market")
-                for p in (sdk_str, mkt_str):
-                    if p not in sys.path:
-                        sys.path.insert(0, p)
+                if mkt_str not in sys.path:
+                    sys.path.insert(0, mkt_str)
                 from pies_market.official_suite import assemble_official_plugin
 
                 ies_root = repo_root / "market" / "artifacts" / "ies"
@@ -517,7 +320,7 @@ class _TestOfficialNaivePredictor:
                 ),
                 encoding="utf-8",
             )
-            _run_unpacked_entrypoint(plugin_dir, "predictor_stage:predict", w_in, w_out)
+            _run_unpacked_entrypoint(plugin_dir, ["python3", "predictor_stage.py"], w_in, w_out)
             out = json.loads((w_out / "prediction.json").read_text(encoding="utf-8"))
             entry = out["predictions"][0]
             art_bytes = (w_out / entry["artifact_path"]).read_bytes()
@@ -617,7 +420,7 @@ def seed_test_stage_plugin(
     precisions: tuple[str, ...] = ("low", "medium", "high"),
     outputs: tuple[str, ...] = ("solution", "metrics"),
     parameters_schema: Mapping[str, Any] | None = None,
-    entrypoint: str = "stage:run",
+    entrypoint: Sequence[str] | str = ("python3", "stage.py"),
     image_ref: str | None = None,
     companions: Mapping[str, str] | None = None,
     solvers: tuple[str, ...] = (),
@@ -696,7 +499,7 @@ def run_official_finance_evaluator(work_in: Path, work_out: Path) -> None:
     """Execute the unpacked official `ies.evaluator.finance@1.0.0` stage plugin."""
     plugin_dir = get_unpacked_official_plugins()[OFFICIAL_EVALUATOR_FINANCE_REF]
     _run_unpacked_entrypoint(
-        plugin_dir, "finance_evaluator_stage:evaluate", work_in, work_out
+        plugin_dir, ["python3", "finance_evaluator_stage.py"], work_in, work_out
     )
 
 
@@ -764,51 +567,38 @@ def stored_parameters(db: Any, files: Mapping[str, Any]) -> dict[str, Any]:
     return doc
 
 
-def _run_unpacked_entrypoint(plugin_dir: Path, entrypoint: str, work_in: Path, work_out: Path) -> None:
-    """Execute an unpacked official plugin entrypoint in-process with isolated sys.path."""
-    _ensure_pies_sdk_for_tests()
-    import pies_sdk
-
-    StageContext = pies_sdk.StageContext
-    load_manifest = getattr(pies_sdk, "load_plugin_manifest", None)
-    manifest_obj = (
-        load_manifest(plugin_dir / "plugin.yaml", check_compat=False)
-        if callable(load_manifest)
-        else None
+def _run_unpacked_entrypoint(
+    plugin_dir: Path,
+    entrypoint: Sequence[str] | str,
+    work_in: Path,
+    work_out: Path,
+) -> None:
+    """Execute an unpacked official plugin CLI entrypoint in a clean subprocess."""
+    cmd = list(entrypoint) if not isinstance(entrypoint, str) else ["python3", f"{entrypoint.split(':', 1)[0]}.py"]
+    if cmd and cmd[0] in ("python", "python3"):
+        cmd[0] = sys.executable
+    work_out.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(
+        cmd,
+        cwd=plugin_dir,
+        env={
+            **os.environ,
+            "PIES_WORK_IN": str(work_in),
+            "PIES_WORK_OUT": str(work_out),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
     )
-
-    mod_name, func_name = entrypoint.split(":", 1)
-    mod_file = plugin_dir / f"{mod_name}.py"
-
-    with _OFFICIAL_LOCK:
-        # Clear colliding local module caches (`_ies_shared`, `milp`, `forward_evaluator`, etc.)
-        old_path = list(sys.path)
-        saved_mods: dict[str, Any] = {}
-        prefixes = ("_ies_shared", "milp", "forward_evaluator", mod_name)
-        for name in list(sys.modules):
-            if any(name == p or name.startswith(p + ".") for p in prefixes):
-                saved_mods[name] = sys.modules.pop(name)
-        sys.path.insert(0, str(plugin_dir))
-        try:
-            spec = importlib.util.spec_from_file_location(mod_name, mod_file)
-            assert spec is not None and spec.loader is not None
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[mod_name] = module
-            spec.loader.exec_module(module)
-            fn = getattr(module, func_name)
-            fn(StageContext(work_in=work_in, work_out=work_out, manifest=manifest_obj, parameters={}))
-        finally:
-            sys.path[:] = old_path
-            for name in list(sys.modules):
-                if any(name == p or name.startswith(p + ".") for p in prefixes):
-                    sys.modules.pop(name, None)
-            sys.modules.update(saved_mods)
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"Plugin {plugin_dir.name} ({cmd}) failed with code {proc.returncode}:\n{proc.stderr or proc.stdout}"
+        )
 
 
 def v1_sol_to_primal_json(sol_text: str) -> dict[str, Any]:
     """Convert `HIGHS_SOLUTION_V1` text via the real official `ies.solver.highs` converter."""
     solver_dir = get_unpacked_official_plugins()[OFFICIAL_SOLVER_REF]
-    _ensure_pies_sdk_for_tests()
     mod_name = "_stage_testkit_solver_stage"
     mod = sys.modules.get(mod_name)
     if mod is None:
@@ -940,17 +730,15 @@ class MockJobRunnerBackend:
                 st["finished_at"] = _utc_now()
 
     def _exec_predict(self, work_in: Path, work_out: Path, body: Mapping[str, Any]) -> None:
-        manifest_path = ""
-        cmd = body.get("command") or []
-        if "--manifest" in cmd:
-            manifest_path = str(cmd[cmd.index("--manifest") + 1])
+        image = str(body.get("image") or "")
         algo_ref = OFFICIAL_NAIVE_PREDICTOR_REF
-        if manifest_path.startswith("test://"):
-            algo_ref = manifest_path.removeprefix("test://")
+        if image.startswith("pies-plugin/") and ":" in image:
+            pid, _, ver = image.removeprefix("pies-plugin/").rpartition(":")
+            algo_ref = f"{pid}@{ver}"
 
         if algo_ref == OFFICIAL_NAIVE_PREDICTOR_REF:
             plugin_dir = get_unpacked_official_plugins()[OFFICIAL_NAIVE_PREDICTOR_REF]
-            _run_unpacked_entrypoint(plugin_dir, "predictor_stage:predict", work_in, work_out)
+            _run_unpacked_entrypoint(plugin_dir, ["python3", "predictor_stage.py"], work_in, work_out)
             return
 
         req = json.loads((work_in / "request.json").read_text(encoding="utf-8"))
@@ -1096,7 +884,7 @@ class MockJobRunnerBackend:
 
         # Default: run the real unpacked official `ies.generator.highs_milp@1.0.0` plugin!
         plugin_dir = get_unpacked_official_plugins()[OFFICIAL_GENERATOR_REF]
-        _run_unpacked_entrypoint(plugin_dir, "generator_stage:generate", work_in, work_out)
+        _run_unpacked_entrypoint(plugin_dir, ["python3", "generator_stage.py"], work_in, work_out)
 
     def _exec_solve(
         self,
@@ -1191,12 +979,14 @@ class MockJobRunnerBackend:
             primal_out.write_text(json.dumps(primal_doc), encoding="utf-8")
 
     def _exec_evaluate(self, work_in: Path, work_out: Path, body: Mapping[str, Any]) -> None:
-        cmd = body.get("command") or []
-        manifest_path = str(cmd[cmd.index("--manifest") + 1]) if "--manifest" in cmd else ""
         image = str(body.get("image") or "")
+        test_ref = ""
+        if image.startswith("pies-plugin/") and ":" in image:
+            pid, _, ver = image.removeprefix("pies-plugin/").rpartition(":")
+            test_ref = f"test://{pid}@{ver}"
         handler = (
             self.evaluator_handlers.get(image)
-            or self.evaluator_handlers.get(manifest_path)
+            or (self.evaluator_handlers.get(test_ref) if test_ref else None)
             or self.evaluator_handlers.get(str(body.get("stage_id") or ""))
         )
         if handler is not None:
@@ -1335,32 +1125,28 @@ def build_test_stage_descriptor_resolver(
             version="1.0.0",
             kind="predictor",
             image=f"{image_prefix}/ies.predictor.naive:1.0.0",
-            entrypoint="predictor_stage:predict",
-            manifest_path="/plugin/plugin.yaml",
+            entrypoint=("python3", "predictor_stage.py"),
         ),
         OFFICIAL_GENERATOR_REF: StageContainerDescriptor(
             plugin_id="ies.generator.highs_milp",
             version="1.0.0",
             kind="generator",
             image=f"{image_prefix}/ies.generator.highs_milp:1.0.0",
-            entrypoint="generator_stage:generate",
-            manifest_path="/plugin/plugin.yaml",
+            entrypoint=("python3", "generator_stage.py"),
         ),
         OFFICIAL_SOLVER_REF: StageContainerDescriptor(
             plugin_id="ies.solver.highs",
             version="1.7.2",
             kind="solver",
             image=f"{image_prefix}/ies.solver.highs:1.7.2",
-            entrypoint="solver_stage:solve",
-            manifest_path="/plugin/plugin.yaml",
+            entrypoint=("python3", "solver_stage.py"),
         ),
         OFFICIAL_EVALUATOR_FINANCE_REF: StageContainerDescriptor(
             plugin_id="ies.evaluator.finance",
             version="1.0.0",
             kind="evaluator",
             image=f"{image_prefix}/ies.evaluator.finance:1.0.0",
-            entrypoint="finance_evaluator_stage:evaluate",
-            manifest_path="/plugin/plugin.yaml",
+            entrypoint=("python3", "finance_evaluator_stage.py"),
         ),
     }
     for desc in extra_descriptors:
@@ -1374,8 +1160,7 @@ def build_test_stage_descriptor_resolver(
                     version=ver,
                     kind="predictor",
                     image=f"{image_prefix}/{pid}:{ver}",
-                    entrypoint="predictor_stage:predict",
-                    manifest_path=f"test://{d.ref}",
+                    entrypoint=("python3", "predictor_stage.py"),
                 )
     if generator_registry is not None:
         for d in generator_registry.snapshot():
@@ -1386,8 +1171,7 @@ def build_test_stage_descriptor_resolver(
                     version=ver,
                     kind="generator",
                     image=f"{image_prefix}/{gid}:{ver}",
-                    entrypoint="generator_stage:generate",
-                    manifest_path=f"test://{d.ref}",
+                    entrypoint=("python3", "generator_stage.py"),
                 )
 
     def _resolve(ref: str, _kind_label: str) -> StageContainerDescriptor | None:

@@ -1,22 +1,29 @@
-"""Official `ies.predictor.naive@1.0.0` stage plugin entrypoint (self-contained)."""
+"""Official `ies.predictor.naive@1.0.0` stage plugin CLI (zero SDK dependency)."""
 
 from __future__ import annotations
 
 import csv
 import json
+import os
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
-
-from pies_sdk import (
-    PredictionOutputPayload,
-    StageContext,
-    check_relative_path,
-    read_predictor_request,
-)
 
 NAIVE_PREDICTOR_REF = "ies.predictor.naive@1.0.0"
 TRAINING_ARTIFACT_MEDIA_TYPE = "application/json"
+
+
+def _check_relative_path(raw: object, field_name: str) -> str:
+    if not isinstance(raw, str) or not raw.strip() or "\\" in raw:
+        raise ValueError(f"{field_name} must be a safe relative POSIX path: {raw!r}")
+    p = PurePosixPath(raw)
+    if p.is_absolute() or any(part in ("", ".", "..") for part in p.parts):
+        raise ValueError(f"{field_name} must not escape workspace: {raw!r}")
+    return p.as_posix()
+
+
+def _read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def _project_csv_column(csv_path: Path, interface_id: str) -> tuple[float, ...]:
@@ -117,9 +124,11 @@ def _naive_predict_target(
     return values, artifact, receipt
 
 
-def predict(ctx: StageContext) -> None:
-    """Run deterministic naive carry-forward prediction from `/work/in/request.json`."""
-    request = read_predictor_request(ctx.work_in)
+def run(work_in: Path, work_out: Path) -> None:
+    """Run deterministic naive carry-forward prediction from `/work/in` to `/work/out`."""
+    request = _read_json(work_in / "request.json")
+    params_path = work_in / "parameters.json"
+    stage_params = _read_json(params_path) if params_path.is_file() else {}
     point_count = int(request["point_count"])
     seed = request.get("seed")
     raw_targets = request["targets"]
@@ -131,7 +140,7 @@ def predict(ctx: StageContext) -> None:
 
     predictions: list[dict[str, Any]] = []
     artifacts: list[str] = []
-    artifacts_dir = ctx.work_out / "artifacts"
+    artifacts_dir = work_out / "artifacts"
     artifacts_dir.mkdir(parents=True, exist_ok=True)
 
     for target in ordered_targets:
@@ -139,13 +148,13 @@ def predict(ctx: StageContext) -> None:
         interface = str(target["interface"])
         target_type = str(target["target_type"])
         history_object_id = str(target.get("history_object_id") or "")
-        parameters = dict(target.get("parameters") or ctx.parameters or {})
+        parameters = dict(target.get("parameters") or stage_params or {})
 
         if "history" in target and target["history"] is not None:
             history = tuple(float(v) for v in target["history"])
         else:
-            csv_rel = check_relative_path(target["history_csv_rel"], "targets.history_csv_rel")
-            history = _project_csv_column(ctx.work_in / csv_rel, interface)
+            csv_rel = _check_relative_path(target["history_csv_rel"], "targets.history_csv_rel")
+            history = _project_csv_column(work_in / csv_rel, interface)
 
         values, artifact_bytes, receipt = _naive_predict_target(
             device=instance,
@@ -159,7 +168,7 @@ def predict(ctx: StageContext) -> None:
         )
 
         artifact_rel = f"artifacts/{instance}__{interface}.json"
-        (ctx.work_out / artifact_rel).write_bytes(artifact_bytes)
+        (work_out / artifact_rel).write_bytes(artifact_bytes)
         artifacts.append(artifact_rel)
 
         predictions.append(
@@ -175,9 +184,24 @@ def predict(ctx: StageContext) -> None:
             }
         )
 
-    ctx.write_prediction(
-        PredictionOutputPayload(
-            predictions=predictions,
-            artifacts=artifacts,
-        )
+    payload = {
+        "schema": "ies.prediction-output",
+        "schema_version": "1.0.0",
+        "predictions": predictions,
+        "artifacts": artifacts,
+    }
+    (work_out / "prediction.json").write_text(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False, indent=2) + "\n",
+        encoding="utf-8",
     )
+
+
+def main() -> None:
+    work_in = Path(os.environ.get("PIES_WORK_IN", "/work/in"))
+    work_out = Path(os.environ.get("PIES_WORK_OUT", "/work/out"))
+    work_out.mkdir(parents=True, exist_ok=True)
+    run(work_in, work_out)
+
+
+if __name__ == "__main__":
+    main()

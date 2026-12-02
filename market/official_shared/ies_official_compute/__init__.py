@@ -1,12 +1,74 @@
-"""Single-source pure computation library shared by official pIES stage plugins.
+"""Single-source pure financial math rules shared by official pIES plugins.
 
-Maintained once inside ``market/official_shared/ies_official_compute/`` with zero
-``iesplan``/DB/FastAPI/Redis dependencies. Injected deterministically into official
-plugins (``ies.generator.highs_milp``, ``ies.evaluator.finance``) as ``_ies_shared``
-during package assembly, market indexing, and one-way ``pIES-Market`` export.
-Third-party plugins never depend on this package and ``pies-sdk`` remains clean.
+Contains ONLY pure mathematical formulas (tax splitting, VAT period settlement,
+loss carryforward, income tax, straight-line depreciation, NPV/IRR/payback).
+Zero platform parsers, unit engines, AST compilers, or graph builders.
 """
 
 from __future__ import annotations
 
-__all__: list[str] = []
+from .finance_rules import (
+    EVALUATION_SCHEMA,
+    EVALUATION_VERSION,
+    EvaluationYearRow,
+    IRREvaluationStatus,
+    LossBalance,
+    LossUseResult,
+    PaybackStatus,
+    ProjectEvaluation,
+    TaxSplit,
+    VatSettlement,
+    amount_basis,
+    evaluate_payback,
+    evaluate_project_investment,
+    income_tax_payable,
+    settle_vat_period,
+    split_tax_amount,
+    straight_line_period_amount,
+    use_losses,
+    vat_gross_factor,
+    vat_gross_split_factor,
+)
+from .metrics import (
+    IRRStatus,
+    build_equity_cashflows,
+    build_project_cashflows,
+    cashflow_irr,
+    cashflow_zero_tolerance,
+    equity_irr,
+    npv,
+    project_irr,
+    project_npv,
+)
+
+__all__ = [
+    "EVALUATION_SCHEMA",
+    "EVALUATION_VERSION",
+    "EvaluationYearRow",
+    "IRREvaluationStatus",
+    "IRRStatus",
+    "LossBalance",
+    "LossUseResult",
+    "PaybackStatus",
+    "ProjectEvaluation",
+    "TaxSplit",
+    "VatSettlement",
+    "amount_basis",
+    "build_equity_cashflows",
+    "build_project_cashflows",
+    "cashflow_irr",
+    "cashflow_zero_tolerance",
+    "equity_irr",
+    "evaluate_payback",
+    "evaluate_project_investment",
+    "income_tax_payable",
+    "npv",
+    "project_irr",
+    "project_npv",
+    "settle_vat_period",
+    "split_tax_amount",
+    "straight_line_period_amount",
+    "use_losses",
+    "vat_gross_factor",
+    "vat_gross_split_factor",
+]

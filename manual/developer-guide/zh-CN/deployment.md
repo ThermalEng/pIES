@@ -80,7 +80,7 @@ docker compose up -d --build
 项目正式发布前，架构精简（如移除独立 `task_leases` 租约表与启动期数据库触发器）不建设两套数据模型并存或旧库自动改造兼容层：
 
 1. **开发库直接按当前 Schema 重建**：变更表结构后建议先 `docker compose down` 清理旧开发环境卷/库目录，再由单 `backend` 控制面实例冷启动完成建表、迁移与内置身份播种。
-2. **一键构建插件基础镜像并拉起容器栈**：在仓库根目录直接执行 `docker compose up -d --build`，一次性 `plugin_base` 服务会自动构建 `pies-plugin-base:latest`（预装通用科学计算依赖 `numpy` 与 `highspy==1.7.2`，不含任何 `iesplan` 领域代码），`backend` 镜像内附构建期离线打包的官方基础套件 `/app/official-suite/`（由 `IESPLAN_OFFICIAL_SUITE_DIR` 指向），首次冷启动自动通过标准插件构建与断网自检链路安装四大官方核心计算插件并拉起核心服务；无需手工预先构建基础镜像或内置特权镜像。
+2. **一键构建插件基础镜像并拉起容器栈**：在仓库根目录直接执行 `docker compose up -d --build`，一次性 `plugin_base` 服务会自动基于 `docker/Dockerfile.plugin-base` 构建通用运行时基础镜像 `pies-plugin-base:latest`（预装 `numpy`、`highspy==1.7.2` 与 `pyyaml`，零 pIES 私有 SDK 或 `iesplan` 领域代码，无预设 runner `ENTRYPOINT`），`backend` 镜像内附构建期离线打包的官方基础套件 `/app/official-suite/`（由 `IESPLAN_OFFICIAL_SUITE_DIR` 指向），首次冷启动自动通过标准插件构建与断网自检链路安装四大官方核心计算插件并拉起核心服务；无需手工预先构建基础镜像或内置特权镜像。
 3. **可选独立公共市场与无状态投稿网关**：若需联网生态或自建团队市场，可单独部署静态市场目录（`market/`）及独立无状态投稿网关（`market_gateway/`）；随后由管理员在 `/admin/ecosystem` 切换 `market_mode = "online"`。
 4. **单当前生效版本升级策略**：按 `(kind, stable_id)` 仅保留 **1 个当前生效版本**，升级或停用下架直接替换生效条目并尽最大努力清理旧镜像；平台不保证制品变更后尚未执行相关计算阶段的在途任务能够继续完成。
 

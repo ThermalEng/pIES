@@ -9,16 +9,15 @@ name:
 description: Reference deterministic Lagrangian dual-bisection economic dispatch algorithm streaming iteration progress and canonical engineering solution.
 license: MPL-2.0
 compatibility:
-  pies: ">=1.2.0,<2.0.0"
-  sdk: ">=1.2.0,<2.0.0"
+  pies: ">=1.3.0,<2.0.0"
 consumes:
   - ies.stage-input@1.0.0
 produces:
   - ies.engineering-solution@1.0.0
 runtime:
+  entrypoint: ["python3", "dispatch.py"]
   language: python
   python: "3.12"
-entrypoint: dispatch:solve_dispatch
 parameters_schema:
   type: object
   additionalProperties: false

@@ -57,7 +57,7 @@ def _find_sdk_schema_dir() -> Path | None:
     candidates = [Path(env_root)] if env_root else []
     candidates.extend([Path(__file__).resolve().parents[3], Path("/repo")])
     for root in candidates:
-        candidate = root / "sdk" / "pies_sdk" / "schema"
+        candidate = root / "contracts" / "schemas"
         if candidate.is_dir():
             return candidate
     return None

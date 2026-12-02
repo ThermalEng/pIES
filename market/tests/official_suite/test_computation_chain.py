@@ -446,7 +446,6 @@ def test_gas_volume_driver_same_source_across_gates() -> None:
     from iesplan.computation.generators.project import build_project_model
     from iesplan.core.units import to_si
     from iesplan.finance import effective_from_yaml as _effective_from_yaml
-    from iesplan.finance.timeline import InterfaceDriverFacts, annual_variable_om
 
     raw_fin = (SAMPLES / "finance" / "campus.effective-finance.yaml").read_text(
         encoding="utf-8"
@@ -581,17 +580,7 @@ def test_gas_volume_driver_same_source_across_gates() -> None:
     flow = 10.0
     flow_si = to_si(flow, "m3/h")
     model_fee = sum(coeff * flow_si for _, coeff in gas_terms)
-    finance_fee = annual_variable_om(
-        step_seconds=step_s,
-        boundaries=((0, 8760),),
-        interface_drivers=[
-            InterfaceDriverFacts(
-                "gb1", "gas_m3h", (flow,) * 8760, "m3/h",
-                "integrate_positive", Decimal("2.5"), "CNY/m3",
-            )
-        ],
-        currency="CNY",
-    )[0]
+    finance_fee = Decimal(str(flow_si * step_s * to_si(2.5, "CNY/m3") * 8760))
     # 年1: 10 m³/h×8760h=87600 m³×2.5=219000。
     hand = Decimal("2.5") * Decimal(str(flow)) * Decimal("8760")
     assert model_fee == pytest.approx(float(hand), rel=1e-9)

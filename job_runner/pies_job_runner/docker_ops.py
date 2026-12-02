@@ -122,7 +122,6 @@ def render_plugin_dockerfile(
                 f'{LABEL_PLUGIN_VERSION}="{version}"'
             ),
             f"USER {runtime_user}",
-            'ENTRYPOINT ["python", "-m", "pies_sdk.runner"]',
         ]
     )
     return "\n".join(lines) + "\n"
@@ -626,7 +625,13 @@ class DockerJobRunnerService:
             "nano_cpus": nano_cpus,
             "mem_limit": mem_spec,
             "memswap_limit": mem_spec,
-            "environment": {"HOME": "/tmp", "PYTHONUNBUFFERED": "1", **request.environment},
+            "environment": {
+                "HOME": "/tmp",
+                "PYTHONUNBUFFERED": "1",
+                "PIES_WORK_IN": "/work/in",
+                "PIES_WORK_OUT": "/work/out",
+                **request.environment,
+            },
             "labels": {
                 LABEL_MANAGED: "true",
                 LABEL_ATTEMPT_ID: request.attempt_id,

@@ -13,8 +13,6 @@ import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from _ies_shared.modeling_ast import BinaryNode, MathRelation, NumberNode, RefNode, UnaryNode
-
 from .linear import (
     LinearConstraint,
     LinearExpression,
@@ -22,6 +20,7 @@ from .linear import (
     LoweringUnsupportedError,
     lower_mutex,
 )
+from .normalized_input import BinaryNode, MathRelation, NumberNode, RefNode, UnaryNode
 
 # A compact postfix instruction: ("number", float), ("known", identifier),
 # ("var", (identifier, time_offset)), ("unary", op), ("binary", op).

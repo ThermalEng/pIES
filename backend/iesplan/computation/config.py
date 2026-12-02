@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import json
-import pathlib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
@@ -28,13 +27,14 @@ from iesplan.computation.protocols import (
     freeze_json_value,
     thaw_json_value,
 )
+from iesplan.core.schemas import load_contract_schema
 
-SCHEMA_PATH = pathlib.Path(__file__).parent / "schema" / "calculation-config-1.0.0.schema.json"
+SCHEMA_FILE = "calculation-config-1.0.0.schema.json"
 
 
 def load_calculation_config_schema() -> dict[str, Any]:
-    """加载发布的 13 字段计算配置 JSON Schema（包内资源，随包发布）。"""
-    return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    """加载发布的 13 字段计算配置 JSON Schema（单源 contracts/schemas/）。"""
+    return load_contract_schema(SCHEMA_FILE)
 
 
 def validate_calculation_config(data: Mapping[str, Any]) -> CalculationConfig:
@@ -500,7 +500,6 @@ __all__ = [
     "AlgorithmProvider",
     "AlgorithmRegistry",
     "EvaluatorRegistry",
-    "SCHEMA_PATH",
     "SolverRegistry",
     "build_algorithm_registry",
     "build_evaluator_registry",

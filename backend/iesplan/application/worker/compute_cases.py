@@ -84,6 +84,7 @@ from iesplan.computation.result_adapters import (
     project_engineering_solution,
 )
 from iesplan.computation.runtime.stage_runner import StageExecutionSpec, StageStartError
+from iesplan.computation.stage_inputs import build_normalized_stage_input
 from iesplan.core.content import (
     Content,
     GeneratedContent,
@@ -94,7 +95,6 @@ from iesplan.core.content import (
 )
 from iesplan.core.contracts import horizon_point_count
 from iesplan.core.diagnostics import Diagnostic
-from iesplan.core.yamlmini import load as _yaml_load
 from iesplan.finance import EffectiveFinanceConfig, EvaluationInput
 from iesplan.modeling import DeviceMathContribution, contribution_from_dict
 from iesplan.storage import add_ref, get_object, get_object_content, put_content
@@ -458,56 +458,6 @@ def _raise_stage_error(stage: str, stage_result: Any) -> None:
     )
 
 
-def _serialize_materialized(materialized: MaterializedSet) -> dict[str, Any]:
-    return {
-        "operation_years": materialized.operation_years,
-        "series": [
-            {
-                "device": item.device,
-                "interface": item.interface,
-                "mode": item.mode,
-                "resolution": item.resolution,
-                "point_count": item.point_count,
-                "values": list(item.values),
-                "source": thaw_json_value(item.source),
-            }
-            for item in materialized.series
-        ],
-        "pending_predict": [thaw_json_value(entry) for entry in materialized.pending_predict],
-        "prices": [
-            {
-                "price_id": item.price_id,
-                "point_count": item.point_count,
-                "resolution": item.resolution,
-                "unit": item.unit,
-                "values": list(item.values),
-                "source": thaw_json_value(item.source),
-            }
-            for item in materialized.prices
-        ],
-    }
-
-
-def _attach_series_inputs(
-    request_payload: dict[str, Any],
-    input_files: dict[str, Content | bytes],
-    materialized: MaterializedSet | FrozenSeriesInputs,
-) -> None:
-    """Attach deferred object handles (`frozen_series_inputs`) or serialized `MaterializedSet`."""
-    if isinstance(materialized, FrozenSeriesInputs):
-        fixed_map: dict[str, str] = {}
-        for object_id in sorted(materialized.fixed_resources):
-            rel = f"objects/{object_id}"
-            fixed_map[object_id] = rel
-            input_files[rel] = materialized.fixed_resources[object_id]
-        request_payload["frozen_series_inputs"] = {
-            "fixed_resources": fixed_map,
-            "predicted_series": [item.to_dict() for item in materialized.predicted_series],
-        }
-        return
-    request_payload["materialized"] = _serialize_materialized(materialized)
-
-
 def _json_bytes(payload: Mapping[str, Any]) -> bytes:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
@@ -597,6 +547,9 @@ def predict_round_stage(
     for idx, algo_ref in enumerate(sorted_algos):
         descriptor, group_targets = grouped[algo_ref]
         stage_id = f"predict-r{number}" if len(sorted_algos) == 1 else f"predict-r{number}-{idx}"
+        group_params = (
+            group_targets[0]["parameters"] if len(group_targets) == 1 else {}
+        )
         input_files: dict[str, Content | bytes] = {
             "request.json": _json_bytes(
                 {
@@ -604,7 +557,8 @@ def predict_round_stage(
                     "seed": seed,
                     "targets": group_targets,
                 }
-            )
+            ),
+            "parameters.json": _json_bytes(group_params),
         }
         for item in group_targets:
             oid = item["history_object_id"]
@@ -719,8 +673,7 @@ def generate_bundle(
     stop: StopProbe | None = None,
     on_stage_resources: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> tuple[int, dict[str, dict[str, object]]]:
-    """经生成器阶段容器生成 1.2.0 契约解耦 SolverBundle，并在 cleanup 前持久化。"""
-    del models, evaluation
+    """经生成器阶段容器生成 1.3.0 契约解耦 SolverBundle，并在 cleanup 前持久化。"""
     if config.generator is None or config.solver is None:
         raise ValueError("generate_bundle requires config.generator and config.solver")
     gen_stage = _stage_descriptor(
@@ -733,20 +686,16 @@ def generate_bundle(
             plane, str(ev["evaluator"]), kind_label="evaluator", session_factory=session_factory
         )
 
-    request_payload: dict[str, Any] = {
-        "artifact": {
-            "canonical_text": artifact.canonical_text,
-            "receipt": thaw_json_value(snapshot.assembly_receipt),
-        },
-        "device_models": thaw_json_value(snapshot.device_models),
-        "finance": finance.to_dict(),
-        "calculation_config": config.to_dict(),
-        "parameters": thaw_json_value(config.slot_options("generator")),
-        "evaluation": thaw_json_value(snapshot.evaluation),
-    }
-    input_files: dict[str, Content | bytes] = {}
-    _attach_series_inputs(request_payload, input_files, materialized)
-    input_files["request.json"] = _json_bytes(request_payload)
+    _, input_files = build_normalized_stage_input(
+        artifact=artifact,
+        models=models,
+        materialized=materialized,
+        finance=finance,
+        evaluation=evaluation,
+        config=config,
+        parameters=config.slot_options("generator"),
+        include_planning_compiled=True,
+    )
 
     saved_info: tuple[int, dict[str, dict[str, object]]] | None = None
 
@@ -754,7 +703,9 @@ def generate_bundle(
         nonlocal saved_info
         if stage_result.status != "succeeded":
             return None
-        manifest_raw = _yaml_load(
+        import yaml
+
+        manifest_raw = yaml.safe_load(
             read_content(stage_result.outputs["bundle/bundle.yaml"]).decode("utf-8")
         )
         manifest = SolverBundleManifest(**manifest_raw)
@@ -883,6 +834,44 @@ def _slugify_stage_id(ref: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", ref).strip("-")[:40] or "eval"
 
 
+def _can_normalize_stage_input(artifact: Any, finance: Any, snapshot: Any) -> bool:
+    ev = getattr(snapshot, "evaluation", None)
+    return (
+        isinstance(ev, Mapping)
+        and "construction_period" in ev
+        and hasattr(artifact, "receipt")
+        and hasattr(finance, "tax_rules")
+    )
+
+
+def _build_minimal_stub_stage_files(
+    *,
+    artifact: Any,
+    finance: Any,
+    snapshot: Any,
+    parameters: Mapping[str, Any],
+    extra_fields: Mapping[str, Any],
+) -> dict[str, Content | bytes]:
+    params_doc = thaw_json_value(parameters or {})
+    payload: dict[str, Any] = {
+        "schema": "ies.stage-input",
+        "schema_version": "1.0.0",
+        "artifact": {
+            "canonical_text": artifact.canonical_text,
+            "receipt": dict(getattr(snapshot, "assembly_receipt", {}) or {}),
+        },
+        "device_models": dict(getattr(snapshot, "device_models", {}) or {}),
+        "finance": finance.to_dict() if hasattr(finance, "to_dict") else dict(finance),
+        "evaluation": thaw_json_value(getattr(snapshot, "evaluation", {}) or {}),
+        "parameters": params_doc,
+        **extra_fields,
+    }
+    return {
+        "request.json": json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        "parameters.json": json.dumps(params_doc, ensure_ascii=False).encode("utf-8"),
+    }
+
+
 def _build_evaluator_input_files(
     *,
     engineering_solution: Content,
@@ -895,25 +884,37 @@ def _build_evaluator_input_files(
     bundle_id: str,
     receipt_id: str,
 ) -> dict[str, Content | bytes]:
-    request_payload: dict[str, Any] = {
-        "artifact": {
-            "canonical_text": artifact.canonical_text,
-            "receipt": thaw_json_value(snapshot.assembly_receipt),
-        },
-        "device_models": thaw_json_value(snapshot.device_models),
-        "finance": finance.to_dict(),
-        "evaluation": thaw_json_value(snapshot.evaluation),
-        "parameters": thaw_json_value(parameters),
+    extra_fields: dict[str, Any] = {
         "bundle_id": bundle_id,
         "receipt_id": receipt_id,
     }
     if receipt is not None:
-        request_payload["receipt"] = dict(receipt)
-    input_files: dict[str, Content | bytes] = {
-        "solution.json": engineering_solution,
-    }
-    _attach_series_inputs(request_payload, input_files, materialized)
-    input_files["request.json"] = _json_bytes(request_payload)
+        extra_fields["receipt"] = dict(receipt)
+    if _can_normalize_stage_input(artifact, finance, snapshot):
+        models = {
+            inst: contribution_from_dict(contrib)
+            for inst, contrib in (snapshot.device_models or {}).items()
+        }
+        evaluation = EvaluationInput.from_frozen(snapshot.evaluation)
+        _, input_files = build_normalized_stage_input(
+            artifact=artifact,
+            models=models,
+            materialized=materialized,
+            finance=finance,
+            evaluation=evaluation,
+            parameters=parameters,
+            include_planning_compiled=False,
+            extra_fields=extra_fields,
+        )
+    else:
+        input_files = _build_minimal_stub_stage_files(
+            artifact=artifact,
+            finance=finance,
+            snapshot=snapshot,
+            parameters=parameters,
+            extra_fields=extra_fields,
+        )
+    input_files["solution.json"] = engineering_solution
     return input_files
 
 
@@ -1369,16 +1370,8 @@ def run_algorithm_stage(
         plane, config.algorithm, kind_label="algorithm", session_factory=session_factory
     )
 
-    request_payload: dict[str, Any] = {
-        "artifact": {
-            "canonical_text": artifact.canonical_text,
-            "receipt": thaw_json_value(snapshot.assembly_receipt),
-        },
-        "device_models": thaw_json_value(snapshot.device_models),
-        "finance": finance.to_dict(),
+    algo_extra = {
         "calculation_config": config.to_dict(),
-        "parameters": thaw_json_value(config.slot_options("algorithm")),
-        "evaluation": thaw_json_value(snapshot.evaluation),
         "time_limit_seconds": int(config.time_limit_seconds),
         "seed": int(config.seed if config.seed is not None else snapshot.random_seed),
         "attempt": {
@@ -1388,9 +1381,31 @@ def run_algorithm_stage(
             "calculation_config_id": attempt.calculation_config_id,
         },
     }
-    input_files: dict[str, Content | bytes] = {}
-    _attach_series_inputs(request_payload, input_files, materialized)
-    input_files["request.json"] = _json_bytes(request_payload)
+    if _can_normalize_stage_input(artifact, finance, snapshot):
+        models = {
+            inst: contribution_from_dict(contrib)
+            for inst, contrib in (snapshot.device_models or {}).items()
+        }
+        evaluation = EvaluationInput.from_frozen(snapshot.evaluation)
+        _, input_files = build_normalized_stage_input(
+            artifact=artifact,
+            models=models,
+            materialized=materialized,
+            finance=finance,
+            evaluation=evaluation,
+            config=config,
+            parameters=config.slot_options("algorithm"),
+            include_planning_compiled=True,
+            extra_fields=algo_extra,
+        )
+    else:
+        input_files = _build_minimal_stub_stage_files(
+            artifact=artifact,
+            finance=finance,
+            snapshot=snapshot,
+            parameters=config.slot_options("algorithm"),
+            extra_fields=algo_extra,
+        )
 
     evaluated: EvaluatedStageOutput | None = None
 

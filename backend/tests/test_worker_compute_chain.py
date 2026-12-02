@@ -854,7 +854,7 @@ def _controlled_plane(plane, mode: str, started: threading.Event, timeout: float
         version="1.0.0",
         kind="solver",
         image="pies-plugin/test.solver.probe:1.0.0",
-        entrypoint="probe:solve",
+        entrypoint=("python3", "probe.py"),
     )
     outcomes: dict[str, Any] = {}
 

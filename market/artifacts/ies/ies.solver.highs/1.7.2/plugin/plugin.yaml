@@ -9,8 +9,7 @@ name:
 description: Official isolated HiGHS 1.7.2 solver stage with on_demand_mutex acceleration against read-only /work/in/bundle/.
 license: MPL-2.0
 compatibility:
-  pies: ">=1.2.0,<2.0.0"
-  sdk: ">=1.2.0,<2.0.0"
+  pies: ">=1.3.0,<2.0.0"
 consumes:
   - ies.solver-bundle.mps@1.0.0
 produces:
@@ -23,7 +22,9 @@ capabilities:
 runtime:
   language: python
   python: "3.12"
-entrypoint: solver_stage:solve
+  entrypoint:
+    - python3
+    - solver_stage.py
 parameters_schema:
   type: object
   additionalProperties: false

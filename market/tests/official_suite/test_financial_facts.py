@@ -13,10 +13,10 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+from ies_official_compute.finance_rules import income_tax_payable, use_losses
 from iesplan.computation import HIGHS_MILP_PROVIDER
 from iesplan.computation.protocols import ComputeResult
 from iesplan.finance import evaluate_forward_finance
-from iesplan.finance.tax import income_tax_payable, use_losses
 from legacy_solve_testkit import (
     SOLUTION_PATH,
     build_financial_evaluation,

@@ -21,14 +21,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from pies_sdk import (
-    PiesSdkError,
+from pies_market._common import MarketValidationError, load_strict_yaml
+from pies_market._contracts import (
+    MarketError,
     check_relative_path,
     pack_plugin_package,
+    validate_plugin_package,
     write_json_file,
 )
-
-from pies_market._common import MarketValidationError, load_strict_yaml
 
 OFFICIAL_INJECT_FILENAME = "official_inject.yaml"
 OFFICIAL_INJECT_SCHEMA = "ies.official-inject"
@@ -228,8 +228,6 @@ def build_official_suite_bundle(
                     Path(tmp) / "plugin",
                     market_root=root,
                 )
-                from pies_sdk import validate_plugin_package
-
                 validate_plugin_package(
                     assembled,
                     run_tests=False,
@@ -286,7 +284,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"BUILT official-suite ({len(manifest['artifacts'])} artifacts) -> {args.out_dir}")
         return 0
-    except PiesSdkError as exc:
+    except MarketError as exc:
         if args.json:
             print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2))
         else:

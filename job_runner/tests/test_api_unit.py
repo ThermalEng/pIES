@@ -373,6 +373,7 @@ def test_build_plugin_uses_controlled_template_and_declared_requirements(tmp_pat
         )
         assert "USER root" in df_text
         assert "USER 10001:10001" in df_text
+        assert "pies_sdk" not in df_text
         assert "FROM evil:latest" not in df_text
         assert 'COPY ["my deps/requirements.txt", "/plugin/my deps/requirements.txt"]' in df_text
         assert 'RUN ["pip", "install", "--no-cache-dir", "-r", "/plugin/my deps/requirements.txt"]' in df_text

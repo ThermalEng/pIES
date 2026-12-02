@@ -79,8 +79,7 @@ class StageContainerDescriptor:
     version: str
     kind: str
     image: str
-    entrypoint: str
-    manifest_path: str = "/plugin/plugin.yaml"
+    entrypoint: tuple[str, ...]
 
     def __post_init__(self) -> None:
         check_provider_ref(self.ref, "stage_plugin")
@@ -88,19 +87,27 @@ class StageContainerDescriptor:
             raise ValueError(f"unsupported stage kind: {self.kind!r}")
         if not isinstance(self.image, str) or not self.image.strip():
             raise ValueError("stage image must be a non-empty image reference")
-        if not isinstance(self.entrypoint, str) or ":" not in self.entrypoint:
-            raise ValueError(f"stage entrypoint must be <module>:<func>: {self.entrypoint!r}")
+        if isinstance(self.entrypoint, str) or not isinstance(self.entrypoint, (tuple, list)):
+            raise ValueError(
+                f"stage entrypoint must be a non-empty command array: {self.entrypoint!r}"
+            )
+        normalized = tuple(self.entrypoint)
+        if not normalized or any(
+            not isinstance(tok, str) or not tok.strip() or "\x00" in tok for tok in normalized
+        ):
+            raise ValueError(
+                f"stage entrypoint must be a non-empty command array: {self.entrypoint!r}"
+            )
+        object.__setattr__(self, "entrypoint", normalized)
 
     @property
     def ref(self) -> str:
         return f"{self.plugin_id}@{self.version}"
 
     @property
-    def command(self) -> tuple[str, ...] | None:
-        """Container arguments passed to the plugin image ENTRYPOINT (python -m pies_sdk.runner)."""
-        if self.manifest_path:
-            return ("--manifest", self.manifest_path)
-        return None
+    def command(self) -> tuple[str, ...]:
+        """Direct container command array executed inside WORKDIR /plugin."""
+        return self.entrypoint
 
 
 @dataclass(frozen=True, slots=True)

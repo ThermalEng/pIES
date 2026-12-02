@@ -13,15 +13,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from pies_sdk import (
+from pies_market._common import MarketValidationError
+from pies_market._contracts import (
     MARKET_INDEX_SCHEMA,
     MARKET_INDEX_VERSION,
-    PiesSdkError,
+    MarketError,
     pack_plugin_package,
     write_json_file,
 )
-
-from pies_market._common import MarketValidationError
 from pies_market.check_pr import _load_and_check_publishers, scan_and_validate_artifacts
 from pies_market.official_suite import assemble_official_plugin, has_official_inject
 
@@ -206,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"(artifacts={len(index_doc['artifacts'])}, generated_at={index_doc['generated_at']})"
             )
         return 0
-    except PiesSdkError as exc:
+    except MarketError as exc:
         if args.json:
             print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2))
         else:
