@@ -5,19 +5,19 @@ from __future__ import annotations
 import io
 import json
 import logging
-import os
 import re
 import shutil
 import stat
 import time
 import uuid
 import zipfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+import yaml
 from jsonschema import Draft202012Validator
 from sqlalchemy.orm import Session
 
@@ -46,6 +46,7 @@ from iesplan.computation.runtime.job_runner_client import (
 )
 from iesplan.config import settings as app_settings
 from iesplan.core.errors import AppError
+from iesplan.core.schemas import load_contract_schema
 from iesplan.core.yamlmini import load as _yaml_load
 from iesplan.ecosystem import (
     PLUGIN_KINDS,
@@ -67,15 +68,8 @@ _MAX_ZIP_ENTRIES = 1000
 _FORBIDDEN_FILES = frozenset({"Dockerfile", ".dockerignore"})
 _SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 _CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|!=)?\s*(\d+\.\d+\.\d+)$")
-_ENTRYPOINT_RE = re.compile(
-    r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z][A-Za-z0-9_]*$"
-)
 _TERMINAL_STAGE_STATUSES = frozenset({"exited", "dead"})
-_PLUGIN_SCHEMA_PATH = (
-    Path(__file__).resolve().parents[2] / "computation" / "schema" / "plugin-1.0.0.schema.json"
-)
-CURRENT_PIES_CONTRACT_VERSION = "1.2.0"
-CURRENT_SDK_CONTRACT_VERSION = "1.2.0"
+CURRENT_PIES_CONTRACT_VERSION = "1.3.0"
 
 _DEFAULT_SINGLE_OUTPUT_FILES: dict[str, str] = {
     "predictor": "prediction.json",
@@ -86,7 +80,7 @@ _DEFAULT_SINGLE_OUTPUT_FILES: dict[str, str] = {
 
 @lru_cache(maxsize=1)
 def _load_plugin_schema() -> dict[str, Any]:
-    return json.loads(_PLUGIN_SCHEMA_PATH.read_text(encoding="utf-8"))
+    return load_contract_schema("plugin-1.0.0.schema.json")
 
 
 def _default_plugin_source_root() -> Path:
@@ -306,26 +300,32 @@ def _validate_manifest_dict(
     validate_artifact_stable_id(plugin_id, expected_kind=kind)
 
     compat = manifest["compatibility"]
-    if "pies" in compat:
-        _check_version_constraint(
-            CURRENT_PIES_CONTRACT_VERSION, str(compat["pies"]), target_name="pies"
-        )
-    if "sdk" in compat:
-        _check_version_constraint(
-            CURRENT_SDK_CONTRACT_VERSION, str(compat["sdk"]), target_name="sdk"
-        )
+    _check_version_constraint(
+        CURRENT_PIES_CONTRACT_VERSION, str(compat["pies"]), target_name="pies"
+    )
 
-    entrypoint = str(manifest["entrypoint"])
-    if not _ENTRYPOINT_RE.fullmatch(entrypoint):
-        raise EcosystemValidationError(f"plugin.yaml entrypoint 格式非法: {entrypoint!r}")
-    mod_part, func_part = entrypoint.split(":", 1)
-    if func_part.startswith("_"):
-        raise EcosystemValidationError(f"entrypoint 函数不可为私有符号: {entrypoint!r}")
-    mod_rel = mod_part.replace(".", "/")
-    if f"{mod_rel}.py" not in files and f"{mod_rel}/__init__.py" not in files:
-        raise EcosystemValidationError(
-            f"entrypoint 指向的模块文件不存在于插件包内: {mod_part!r}"
+    runtime = manifest["runtime"]
+    raw_entrypoint = runtime.get("entrypoint")
+    if (
+        not isinstance(raw_entrypoint, list)
+        or not raw_entrypoint
+        or any(
+            not isinstance(tok, str) or not tok.strip() or "\x00" in tok
+            for tok in raw_entrypoint
         )
+    ):
+        raise EcosystemValidationError(
+            f"plugin.yaml runtime.entrypoint 须为非空命令数组: {raw_entrypoint!r}"
+        )
+    for tok in raw_entrypoint:
+        if tok.startswith(("-", "/")) or "\\" in tok:
+            continue
+        if tok.startswith("./") or tok.endswith((".py", ".sh")):
+            norm_tok = _normalize_zip_rel(tok, is_dir=False)
+            if norm_tok not in files:
+                raise EcosystemValidationError(
+                    f"runtime.entrypoint 引用的脚本文件不存在于插件包内: {tok!r}"
+                )
 
     consumes = manifest.get("consumes")
     produces = manifest.get("produces")
@@ -446,7 +446,7 @@ def _extract_metadata_from_manifest(manifest: Mapping[str, Any]) -> dict[str, An
         "produces": list(manifest["produces"]),
         "capabilities": list(manifest.get("capabilities") or ()),
         "runtime": runtime,
-        "entrypoint": str(manifest["entrypoint"]),
+        "entrypoint": [str(tok) for tok in runtime["entrypoint"]],
         "parameters_schema": dict(manifest["parameters_schema"]),
         "resources": dict(manifest["resources"]),
         "requirements_rel": norm_req,
@@ -504,8 +504,13 @@ def _compare_expected_bytes(actual_bytes: bytes, expected_bytes: bytes, rel_path
             )
         return
     if rel_path.endswith((".yaml", ".yml")):
-        actual_obj = _yaml_load(actual_bytes.decode("utf-8"))
-        expected_obj = _yaml_load(expected_bytes.decode("utf-8"))
+        import yaml
+
+        try:
+            actual_obj = yaml.safe_load(actual_bytes.decode("utf-8"))
+            expected_obj = yaml.safe_load(expected_bytes.decode("utf-8"))
+        except Exception as exc:
+            raise EcosystemValidationError(f"自检输出 YAML 解析失败 ({rel_path}): {exc}") from exc
         if actual_obj != expected_obj:
             raise EcosystemValidationError(
                 f"插件断网自检 YAML 输出与预期不一致 ({rel_path})",
@@ -529,11 +534,67 @@ def _resolve_single_output_filename(kind: str, produces: list[str] | tuple[str, 
     return "bundle/bundle.yaml"
 
 
+_SELFTEST_SCHEMA_BY_KIND: dict[str, tuple[str, str]] = {
+    "generator": ("bundle/bundle.yaml", "solver-bundle-1.0.0.schema.json"),
+    "solver": ("primal_solution.json", "primal-solution-1.0.0.schema.json"),
+    "algorithm": ("solution.json", "engineering-solution-1.0.0.schema.json"),
+}
+
+
+def _resolve_selftest_output_schema(
+    kind: str, produces: list[str] | tuple[str, ...]
+) -> tuple[str, str] | None:
+    if kind == "evaluator":
+        if FINANCIAL_EVALUATION_CONTRACT in produces:
+            return ("financial_evaluation.json", "financial-evaluation-1.0.0.schema.json")
+        return ("evaluation_report.json", "evaluation-report-1.0.0.schema.json")
+    return _SELFTEST_SCHEMA_BY_KIND.get(kind)
+
+
+def _validate_selftest_output_schema(
+    *,
+    kind: str,
+    produces: list[str] | tuple[str, ...],
+    rel_out: str,
+    actual_bytes: bytes,
+    case_id: str,
+) -> None:
+    target = _resolve_selftest_output_schema(kind, produces)
+    if target is None:
+        return
+    expected_name, schema_file = target
+    if rel_out != expected_name:
+        return
+    try:
+        text = actual_bytes.decode("utf-8")
+        doc = yaml.safe_load(text) if expected_name.endswith(".yaml") else json.loads(text)
+    except Exception as exc:
+        raise EcosystemValidationError(
+            f"插件断网自检输出 {rel_out!r} 解析失败 (用例 {case_id!r}): {exc}",
+            params={"case_id": case_id, "path": rel_out},
+        ) from exc
+    if not isinstance(doc, dict):
+        raise EcosystemValidationError(
+            f"插件断网自检输出 {rel_out!r} 顶层须为对象 (用例 {case_id!r})",
+            params={"case_id": case_id, "path": rel_out},
+        )
+    validator = Draft202012Validator(load_contract_schema(schema_file))
+    errors = sorted(validator.iter_errors(doc), key=lambda e: list(e.absolute_path))
+    if errors:
+        first = errors[0]
+        loc = ".".join(str(p) for p in first.absolute_path) or "<root>"
+        raise EcosystemValidationError(
+            f"插件断网自检输出 {rel_out!r} 未通过契约 {schema_file} 校验 ({loc}: {first.message})",
+            params={"case_id": case_id, "path": rel_out, "schema": schema_file},
+        )
+
+
 def _run_selftest_case_via_job_runner(
     *,
     job_runner_client: Any,
     stage_root: Path,
     image: str,
+    entrypoint: Sequence[str],
     kind: str,
     produces: list[str] | tuple[str, ...],
     plugin_id: str,
@@ -556,6 +617,7 @@ def _run_selftest_case_via_job_runner(
     norm_in = "/".join(p for p in raw_inp.split("/") if p != ".")
     norm_exp = "/".join(p for p in raw_exp.split("/") if p != ".")
 
+    required_output = _resolve_single_output_filename(kind, produces)
     expected_map: dict[str, bytes] = {}
     if is_dir_mode:
         in_prefix = f"{norm_in}/"
@@ -571,14 +633,30 @@ def _run_selftest_case_via_job_runner(
                 expected_map[fpath[len(exp_prefix) :]] = content
     else:
         (in_dir / "request.json").write_bytes(files[norm_in])
-        expected_map[_resolve_single_output_filename(kind, produces)] = files[norm_exp]
+        expected_map[required_output] = files[norm_exp]
+
+    params_path = in_dir / "parameters.json"
+    if not params_path.is_file():
+        params_payload: dict[str, Any] = {}
+        req_path = in_dir / "request.json"
+        if req_path.is_file():
+            try:
+                req_obj = json.loads(req_path.read_text(encoding="utf-8"))
+                if isinstance(req_obj, dict) and isinstance(req_obj.get("parameters"), dict):
+                    params_payload = req_obj["parameters"]
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                pass
+        params_path.write_text(
+            json.dumps(params_payload, ensure_ascii=False, separators=(",", ":")),
+            encoding="utf-8",
+        )
 
     spec = StartStageSpec(
         attempt_id=f"selftest-{plugin_id}",
         stage_id=f"test-{case_id}",
         stage_execution_id=exec_id,
         image=image,
-        command=("python", "-m", "pies_sdk.runner"),
+        command=tuple(entrypoint),
         cpu_cores=1.0,
         memory_mb=512,
     )
@@ -605,7 +683,7 @@ def _run_selftest_case_via_job_runner(
                 params={"case_id": case_id, "exit_code": inspection.exit_code},
             )
         resolved_out = out_dir.resolve()
-        for rel_out, exp_bytes in sorted(expected_map.items()):
+        for rel_out in sorted(expected_map.keys() | {required_output}):
             rel_posix = PurePosixPath(rel_out)
             candidate_path: Path | None = None
             if (
@@ -622,25 +700,21 @@ def _run_selftest_case_via_job_runner(
                         break
                 if safe and cur.is_file() and cur.resolve().is_relative_to(resolved_out):
                     candidate_path = cur
-            if candidate_path is None and not is_dir_mode:
-                json_candidates: list[Path] = []
-                for root_str, dirnames, filenames in os.walk(out_dir, followlinks=False):
-                    root_path = Path(root_str)
-                    dirnames[:] = [d for d in sorted(dirnames) if not (root_path / d).is_symlink()]
-                    for fname in sorted(filenames):
-                        if not fname.endswith(".json"):
-                            continue
-                        fp = root_path / fname
-                        if not fp.is_symlink() and fp.resolve().is_relative_to(resolved_out):
-                            json_candidates.append(fp)
-                if len(json_candidates) == 1:
-                    candidate_path = json_candidates[0]
             if candidate_path is None or not candidate_path.is_file():
                 raise EcosystemValidationError(
                     f"插件断网自检缺少预期输出文件 {rel_out!r} (用例 {case_id!r})",
                     params={"case_id": case_id, "missing_output": rel_out},
                 )
-            _compare_expected_bytes(candidate_path.read_bytes(), exp_bytes, rel_out)
+            actual_bytes = candidate_path.read_bytes()
+            _validate_selftest_output_schema(
+                kind=kind,
+                produces=produces,
+                rel_out=rel_out,
+                actual_bytes=actual_bytes,
+                case_id=case_id,
+            )
+            if rel_out in expected_map:
+                _compare_expected_bytes(actual_bytes, expected_map[rel_out], rel_out)
     finally:
         if started:
             try:
@@ -733,11 +807,15 @@ def _execute_plugin_build_and_selftest(
             )
             db.commit()
 
+        entrypoint = list(
+            meta.get("entrypoint") or (meta.get("runtime") or {}).get("entrypoint") or ()
+        )
         for case in meta.get("tests") or ():
             _run_selftest_case_via_job_runner(
                 job_runner_client=job_runner_client,
                 stage_root=stage_root,
                 image=built_image,
+                entrypoint=entrypoint,
                 kind=kind,
                 produces=produces,
                 plugin_id=plugin_id,

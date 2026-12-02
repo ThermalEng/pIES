@@ -13,7 +13,7 @@ from iesplan.bootstrap import (
 
 
 def test_assemble_api_full_context(monkeypatch) -> None:
-    """assemble_api 装配 database、storage、registry、生成器与内置阶段目录。"""
+    """assemble_api 装配 database、storage、registry 与空基线阶段目录（无内置特权）。"""
     from iesplan.config import settings
 
     monkeypatch.setattr(settings, "job_runner_url", "")
@@ -27,20 +27,18 @@ def test_assemble_api_full_context(monkeypatch) -> None:
     assert ctx.solver_registry is not None
     assert ctx.evaluator_registry is not None
     assert ctx.algorithm_registry is not None
-    assert [d.ref for d in ctx.generator_registry.snapshot()] == [
-        "ies.generator.highs_milp@1.0.0"
-    ]
-    assert [s.ref for s in ctx.solver_registry.snapshot()] == ["ies.solver.highs@1.7.2"]
-    assert [e.ref for e in ctx.evaluator_registry.snapshot()] == ["ies.evaluator.finance@1.0.0"]
-    assert len(ctx.generator_registry) == 1
+    assert ctx.generator_registry.snapshot() == ()
+    assert ctx.predictor_registry.snapshot() == ()
+    assert ctx.solver_registry.snapshot() == ()
+    assert ctx.evaluator_registry.snapshot() == ()
+    assert ctx.algorithm_registry.snapshot() == ()
+    assert not hasattr(ctx, "builtin_stage_catalog")
     health = ctx.health()
     assert health["db"] == "ok"
     assert health["registry"] == "ok"
     assert health["generators"] == "ok"
-    assert health["stages"] == "ok"
+    assert "stages" not in health
     assert "job_runner" not in health
-    assert ctx.builtin_stage_catalog is not None
-    assert len(ctx.builtin_stage_catalog.snapshot()) == 4
     assert ctx.container_stage_policy is not None
     assert all(isinstance(v, str) for v in health.values())
     assert ctx.ready() is True
@@ -57,14 +55,14 @@ def test_assemble_container_execution_plane_and_scheduler(monkeypatch) -> None:
     assert no_runner.compute_execution_plane() is None
     assert "executors" not in no_runner.health()
 
-    # 配置 job_runner_url 后装配 ContainerStageRunner + BuiltinStageCatalog。
+    # 配置 job_runner_url 后装配 ContainerStageRunner。
     monkeypatch.setattr(settings, "job_runner_url", "http://job_runner:8090")
     api = assemble_api()
     assert api.stage_runner is not None
     assert api.job_runner_client is not None
     policy = api.container_stage_policy
     assert policy is not None
-    assert policy.builtin_image == settings.stage_builtin_image
+    assert not hasattr(policy, "builtin_image")
     assert policy.max_timeout_seconds == settings.solver_max_timeout_seconds
     assert policy.memory_mb == settings.solver_max_memory_mib
     assert policy.cpu_cores == settings.solver_max_cpu_cores
@@ -72,7 +70,7 @@ def test_assemble_container_execution_plane_and_scheduler(monkeypatch) -> None:
     plane = api.compute_execution_plane()
     assert plane is not None
     assert plane.stage_runner is api.stage_runner
-    assert plane.stage_catalog is api.builtin_stage_catalog
+    assert not hasattr(plane, "stage_catalog")
     assert "job_runner" in api.health()
 
     scheduler = assemble_embedded_scheduler(api)

@@ -291,13 +291,17 @@ def execute_saved_bundle(
     input_files: dict[str, Any] = {
         f"bundle/{rel}": content for rel, content in export_bundle_files(bundle).items()
     }
+    params_doc = thaw_json_value(solver_options)
     request_doc: dict[str, Any] = {
         "time_limit_seconds": int(time_limit_seconds),
         "seed": int(seed),
-        "parameters": thaw_json_value(solver_options),
+        "parameters": params_doc,
     }
     input_files["request.json"] = MemoryContent(
         json.dumps(request_doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
+    input_files["parameters.json"] = MemoryContent(
+        json.dumps(params_doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     )
     timeout_seconds = float(time_limit_seconds) + 600.0
     stage_id = f"solve-r{number}"

@@ -134,7 +134,7 @@ def test_manifest_capabilities_and_composition_drive_descriptors_without_id_infe
         "kind": "generator",
         "name": {"en_us": "Custom MILP"},
         "description": "Custom generator declaring capabilities explicitly in plugin.yaml.",
-        "compatibility": {"pies": ">=1.2.0,<2.0.0"},
+        "compatibility": {"pies": ">=1.3.0,<2.0.0"},
         "consumes": ["ies.stage-input@1.0.0"],
         "produces": ["ies.solver-bundle.mps@1.0.0"],
         "capabilities": [
@@ -150,8 +150,7 @@ def test_manifest_capabilities_and_composition_drive_descriptors_without_id_infe
             "solvers": ["acme.solver.custom@3.4.5"],
             "companions": {"solver": "acme.solver.custom@3.4.5"},
         },
-        "runtime": {"language": "python", "python": "3.12"},
-        "entrypoint": "main:generate",
+        "runtime": {"language": "python", "python": "3.12", "entrypoint": ["python3", "main.py"]},
         "parameters_schema": {"type": "object", "additionalProperties": False, "properties": {}},
         "resources": {
             "default": {"cpu": 1, "memory_mb": 512, "timeout_seconds": 60, "process_limit": 8},

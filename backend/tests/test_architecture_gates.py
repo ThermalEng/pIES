@@ -844,7 +844,7 @@ def test_tasks_finance_confirmation_exemption_is_exact(tmp_path: Path) -> None:
     for bad in (
         "from iesplan.finance import EvaluationInput, project_npv\n",
         "from iesplan.finance import evaluate_project_investment\n",
-        "from iesplan.finance.evaluation import evaluate_project_investment\n",
+        "from iesplan.finance.triplet import evaluate_project_investment\n",
         "from iesplan.finance import *\n",
         "import iesplan.finance\n",
     ):
@@ -1258,7 +1258,7 @@ def _find_repo_root() -> Path | None:
     candidates = [Path(env_root)] if env_root else []
     candidates.extend([Path(__file__).resolve().parents[2], Path("/repo")])
     for candidate in candidates:
-        if (candidate / "docker-compose.yml").is_file() and (candidate / "sdk" / "pies_sdk").is_dir():
+        if (candidate / "docker-compose.yml").is_file() and (candidate / "contracts" / "schemas").is_dir():
             return candidate
     return None
 
@@ -1313,15 +1313,16 @@ def _parse_compose_services(compose_text: str) -> dict[str, dict[str, object]]:
 def _assert_compose_topology(services: dict[str, dict[str, object]]) -> None:
     assert "io_worker" not in services
     assert "compute_worker" not in services
+    assert "builtin_stages" not in services, "1.3.0 已退役 builtin_stages 一次性镜像服务"
     persistent = {
         name
         for name, cfg in services.items()
         if not cfg["profiles"] and cfg.get("restart") != "no"  # type: ignore[truthy-bool]
     }
     assert persistent == {"postgres", "redis", "job_runner", "backend", "web"}
-    if "builtin_stages" in services:
-        assert services["builtin_stages"].get("restart") == "no"
-        assert services["builtin_stages"].get("image") == "pies-builtin-stages:1.2.0"
+    if "plugin_base" in services:
+        assert services["plugin_base"].get("restart") == "no"
+        assert services["plugin_base"].get("image") == "pies-plugin-base:latest"
     assert "e2e" in services and services["e2e"]["profiles"] == ["e2e"]
 
     sock_services = [
@@ -1363,8 +1364,8 @@ def test_compose_five_container_topology_and_docker_sock_isolation() -> None:
     _assert_compose_topology(services)
 
 
-def test_compose_topology_gate_allows_oneshot_builtin_stages_only() -> None:
-    """门禁 24 自校验: 仅允许 restart='no' 的 builtin_stages 一次性服务，禁止第 6 个常驻服务。"""
+def test_compose_topology_gate_allows_oneshot_plugin_base_and_forbids_builtin_stages() -> None:
+    """门禁 24 自校验: 仅允许 restart='no' 的 plugin_base，禁止 builtin_stages 或第 6 个常驻服务。"""
     import pytest
 
     valid = """\
@@ -1375,8 +1376,8 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-  builtin_stages:
-    image: pies-builtin-stages:1.2.0
+  plugin_base:
+    image: pies-plugin-base:latest
     command: ["python", "-c", "pass"]
     restart: "no"
   job_runner:
@@ -1386,7 +1387,9 @@ services:
       - ./data:/data
     restart: unless-stopped
   backend:
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     environment:
       IESPLAN_JOB_RUNNER_URL: http://job_runner:8090
       IESPLAN_STAGE_ROOT: /data/stages
@@ -1404,44 +1407,52 @@ services:
 """
     _assert_compose_topology(_parse_compose_services(valid))
 
-    persistent_builtin = valid.replace('restart: "no"', "restart: unless-stopped")
+    persistent_base = valid.replace('restart: "no"', "restart: unless-stopped")
     with pytest.raises(AssertionError):
-        _assert_compose_topology(_parse_compose_services(persistent_builtin))
+        _assert_compose_topology(_parse_compose_services(persistent_base))
 
-    sock_builtin = valid.replace(
+    with_builtin = valid.replace("plugin_base:", "builtin_stages:").replace(
+        "pies-plugin-base:latest", "pies-builtin-stages:1.2.0"
+    )
+    with pytest.raises(AssertionError):
+        _assert_compose_topology(_parse_compose_services(with_builtin))
+
+    sock_base = valid.replace(
         '    restart: "no"',
         '    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n    restart: "no"',
     )
     with pytest.raises(AssertionError):
-        _assert_compose_topology(_parse_compose_services(sock_builtin))
+        _assert_compose_topology(_parse_compose_services(sock_base))
 
 
-def test_sdk_zero_backend_dependencies() -> None:
-    """架构门禁 25 (Runtime Modularity Gates 1 & 4): sdk/pies_sdk 零 iesplan/DB/FastAPI/Redis 依赖。"""
+def test_sdk_retired_and_zero_sdk_imports() -> None:
+    """架构门禁 25 (1.3.0): sdk/ 已彻底退役，全仓零 pies_sdk 导入。"""
     import pytest
 
     repo_root = _find_repo_root()
     if repo_root is None:
-        pytest.skip("sdk/pies_sdk not mounted in backend-only container context")
-    sdk_root = repo_root / "sdk" / "pies_sdk"
-    forbidden_roots = frozenset(
-        {"iesplan", "sqlalchemy", "fastapi", "redis", "psycopg", "alembic", "docker"}
-    )
+        pytest.skip("repo root not mounted in backend-only container context")
+    assert not (repo_root / "sdk").exists(), "sdk/ 目录应已彻底退役删除"
+
     hits: list[tuple[str, int, str]] = []
-    for py_file in sorted(sdk_root.rglob("*.py")):
-        tree = ast.parse(py_file.read_text(encoding="utf-8"))
-        rel = py_file.relative_to(sdk_root).as_posix()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for a in node.names:
-                    top = a.name.split(".")[0]
-                    if top in forbidden_roots:
-                        hits.append((rel, node.lineno, f"import {a.name}"))
-            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-                top = node.module.split(".")[0]
-                if top in forbidden_roots:
-                    hits.append((rel, node.lineno, f"from {node.module}"))
-    assert not hits, f"sdk/pies_sdk 存在禁止的后端依赖: {hits}"
+    for sub in ("backend", "job_runner", "market", "market_gateway"):
+        sub_dir = repo_root / sub
+        if not sub_dir.is_dir():
+            continue
+        for py_file in sorted(sub_dir.rglob("*.py")):
+            rel = py_file.relative_to(repo_root).as_posix()
+            if rel.startswith(("backend/tests/", "market/tests/")):
+                continue
+            tree = ast.parse(py_file.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for a in node.names:
+                        if a.name.split(".")[0] == "pies_sdk":
+                            hits.append((rel, node.lineno, f"import {a.name}"))
+                elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                    if node.module.split(".")[0] == "pies_sdk":
+                        hits.append((rel, node.lineno, f"from {node.module}"))
+    assert not hits, f"全仓禁止残留 pies_sdk 导入: {hits}"
 
 
 def test_legacy_standalone_worker_daemon_retired() -> None:
@@ -1461,19 +1472,79 @@ def test_legacy_standalone_worker_daemon_retired() -> None:
     assert not leaked, f"bootstrap 中仍残留已退场的旧 Worker 装配函数: {leaked}"
 
 
-def test_device_model_schema_identical_between_backend_and_sdk() -> None:
-    """架构门禁 27 (P3-01): Backend 与 SDK 公开分发的新版设备模型 JSON Schema 保持字节一致。"""
+def test_single_source_schemas_in_contracts() -> None:
+    """架构门禁 27 (1.3.0): 全部公开 JSON Schema 单源收口于 contracts/schemas/，无重复副本。"""
     import pytest
 
     repo_root = _find_repo_root()
     if repo_root is None:
-        pytest.skip("sdk/pies_sdk not mounted in backend-only container context")
-    backend_schema = (
-        repo_root / "backend" / "iesplan" / "devices" / "schema" / "device-model-1.0.0.schema.json"
+        pytest.skip("repo root not mounted in backend-only container context")
+    contracts_dir = repo_root / "contracts" / "schemas"
+    assert contracts_dir.is_dir()
+    assert (contracts_dir / "device-model-1.0.0.schema.json").is_file()
+    assert (contracts_dir / "plugin-1.0.0.schema.json").is_file()
+    contract_names = {p.name for p in contracts_dir.glob("*.schema.json")}
+    assert not [
+        p for p in (repo_root / "backend" / "iesplan").rglob("*.schema.json")
+        if p.name in contract_names
+    ]
+    assert not list((repo_root / "market").rglob("*.schema.json"))
+
+
+def test_builtin_stage_privileges_and_embedded_solver_retired() -> None:
+    """架构门禁 28 (1.3.0 Slice 2): 彻底退役内置阶段特权、内嵌 MILP/HiGHS 与根部 plugins/。"""
+    assert not (_BACKEND_DIR / "solver-executables").exists(), (
+        "backend/solver-executables 应已迁入 market/artifacts/ies/ies.solver.highs"
     )
-    sdk_schema = (
-        repo_root / "sdk" / "pies_sdk" / "schema" / "device-model-1.0.0.schema.json"
+    assert not (_PKG_ROOT / "finance" / "forward.py").exists(), (
+        "backend/iesplan/finance/forward.py 应已迁入 market/artifacts/ies/ies.evaluator.finance"
     )
-    assert backend_schema.read_bytes() == sdk_schema.read_bytes(), (
-        "backend 与 sdk 的 device-model-1.0.0.schema.json 已发生漂移"
+    gen_files = sorted(
+        p.name for p in (_PKG_ROOT / "computation" / "generators").glob("*.py")
     )
+    assert gen_files == ["__init__.py", "descriptor.py", "registry.py"], (
+        f"backend/iesplan/computation/generators 仅允许保留协议与注册表，发现残留: {gen_files}"
+    )
+
+    forbidden_imports = frozenset({"highspy", "pies_sdk", "pies_market"})
+    forbidden_tokens = (
+        "BuiltinStageCatalog",
+        "BUILTIN_GENERATOR_HIGHS_MILP_SPEC",
+        "BUILTIN_SOLVER_HIGHS_SPEC",
+        "BUILTIN_EVALUATOR_FINANCE_SPEC",
+        "BUILTIN_PREDICTOR_NAIVE_SPEC",
+        "pies-builtin-stages",
+    )
+    import_hits: list[tuple[str, int, str]] = []
+    token_hits: list[tuple[str, str]] = []
+    for py_file in sorted(_PKG_ROOT.rglob("*.py")):
+        rel = py_file.relative_to(_PKG_ROOT).as_posix()
+        text = py_file.read_text(encoding="utf-8")
+        for tok in forbidden_tokens:
+            if tok in text:
+                token_hits.append((rel, tok))
+        tree = ast.parse(text)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    if a.name.split(".")[0] in forbidden_imports:
+                        import_hits.append((rel, node.lineno, a.name))
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                if node.module.split(".")[0] in forbidden_imports:
+                    import_hits.append((rel, node.lineno, node.module))
+
+    assert not import_hits, f"backend/iesplan 禁止导入求解器/插件包: {import_hits}"
+    assert not token_hits, f"backend/iesplan 仍残留已退役内置特权引用: {token_hits}"
+
+    repo_root = _find_repo_root()
+    if repo_root is not None:
+        assert not (repo_root / "plugins").exists(), (
+            "仓库根目录 plugins/ 应已彻底删除，官方核心插件统一归口 market/artifacts/ies/"
+        )
+        shared_dir = repo_root / "market" / "official_shared" / "ies_official_compute"
+        if shared_dir.is_dir():
+            shared_files = sorted(p.name for p in shared_dir.glob("*.py"))
+            assert shared_files == ["__init__.py", "finance_rules.py", "metrics.py"], (
+                "market/official_shared/ies_official_compute 仅允许保留纯数学规则，"
+                f"发现多余文件: {shared_files}"
+            )

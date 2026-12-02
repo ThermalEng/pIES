@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import ast
+import hashlib
+import hmac
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -12,16 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from pies_sdk import (
-    PluginValidationError,
-    StageIOError,
-    compute_publisher_email_digest,
-    generate_public_namespace,
-    validate_market_index,
-    validate_publishers_registry,
-    verify_external_sha256,
-)
-from pies_sdk.runner import run_plugin
+from jsonschema import Draft202012Validator
 
 from pies_market import (
     MarketValidationError,
@@ -31,6 +25,52 @@ from pies_market import (
     validate_device_model_file,
     validate_device_model_mapping,
 )
+from pies_market._contracts import (
+    MarketError,
+    load_contract_schema,
+    load_plugin_manifest,
+    validate_publishers_registry,
+)
+
+_NS_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
+
+
+def compute_publisher_email_digest(email: str, *, hmac_secret: str) -> str:
+    return hmac.new(
+        hmac_secret.encode("utf-8"),
+        email.strip().lower().encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def generate_public_namespace() -> str:
+    return "".join(secrets.choice(_NS_ALPHABET) for _ in range(12))
+
+
+def validate_market_index(index_doc: dict[str, object]) -> dict[str, object]:
+    schema = load_contract_schema("market-index-1.0.0.schema.json")
+    Draft202012Validator(schema).validate(index_doc)
+    return index_doc
+
+
+def verify_external_sha256(path: Path, expected: str, *, required: bool = True) -> str:
+    del required
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert actual == expected
+    return actual
+
+
+def _run_plugin_cli(manifest_path: Path, work_in: Path, work_out: Path) -> subprocess.CompletedProcess[str]:
+    manifest = load_plugin_manifest(manifest_path, check_compat=False)
+    work_out.mkdir(parents=True, exist_ok=True)
+    return subprocess.run(
+        list(manifest["runtime"]["entrypoint"]),
+        cwd=manifest_path.parent,
+        env={**os.environ, "PIES_WORK_IN": str(work_in), "PIES_WORK_OUT": str(work_out)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 MARKET_ROOT = Path(__file__).resolve().parents[1]
 PIES_MARKET_DIR = MARKET_ROOT / "pies_market"
@@ -70,15 +110,15 @@ def test_publishers_registry_and_zero_plaintext(tmp_path: Path) -> None:
         ),
         encoding="utf-8",
     )
-    with pytest.raises(PluginValidationError, match="Reserved publisher"):
+    with pytest.raises(MarketError, match="Reserved publisher"):
         check_market_pr(bad_reserved)
 
 
 def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> None:
     res = check_market_pr(MARKET_ROOT, docker_selftest=False)
     assert res["ok"] is True
-    assert res["artifacts_checked"] == 10
-    assert res["active_artifacts"] == 10
+    assert res["artifacts_checked"] == 14
+    assert res["active_artifacts"] == 14
     assert res["delisted_artifacts"] == 0
     assert res["docker_tests_run"] == 0
 
@@ -109,7 +149,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         encoding="utf-8",
     )
     (acme_dir / "README.md").write_text("# ACME Pump\n", encoding="utf-8")
-    assert check_market_pr(active_market)["artifacts_checked"] == 11
+    assert check_market_pr(active_market)["artifacts_checked"] == 15
 
     # Missing status in publishers.yaml must be rejected (must not default to active)
     (active_market / "publishers.yaml").write_text(
@@ -157,7 +197,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         encoding="utf-8",
     )
     (u_dir / "README.md").write_text("# User PV\n", encoding="utf-8")
-    with pytest.raises(PluginValidationError, match="forbidden in public market"):
+    with pytest.raises(MarketError, match="forbidden in public market"):
         check_market_pr(user_market)
 
     # Missing README.md, LICENSE, or tests directory rejected on plugins
@@ -173,7 +213,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
             shutil.rmtree(target)
         else:
             target.unlink()
-        with pytest.raises(PluginValidationError):
+        with pytest.raises(MarketError):
             check_market_pr(broken)
 
 
@@ -414,7 +454,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
 
     assert validate_market_index(idx1) == idx2
     assert (dist1 / "index.json").read_bytes() == (dist2 / "index.json").read_bytes()
-    assert len(idx1["artifacts"]) == 10
+    assert len(idx1["artifacts"]) == 14
 
     expected_official_ids = {
         "ies.device.solar_pv_sample",
@@ -422,9 +462,13 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
         "ies.device.thermal_storage",
         "ies.device.absorption_chiller",
         "ies.device.wind_turbine",
+        "ies.predictor.naive",
         "ies.predictor.seasonal_joint",
+        "ies.generator.highs_milp",
+        "ies.solver.highs",
         "ies.solver.highspy_ref",
         "ies.algorithm.economic_dispatch",
+        "ies.evaluator.finance",
         "ies.evaluator.sample_carbon",
         "ies.evaluator.carbon_reliability",
     }
@@ -493,7 +537,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
         check=False,
     )
     assert chk.returncode == 0, chk.stderr
-    assert json.loads(chk.stdout)["artifacts_checked"] == 10
+    assert json.loads(chk.stdout)["artifacts_checked"] == 14
 
     out_dir = tmp_path / "cli_dist"
     bld = subprocess.run(
@@ -514,7 +558,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
         check=False,
     )
     assert bld.returncode == 0, bld.stderr
-    assert json.loads(bld.stdout)["artifact_count"] == 10
+    assert json.loads(bld.stdout)["artifact_count"] == 14
     assert (out_dir / "index.json").is_file()
 
 
@@ -525,13 +569,13 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
 def test_real_docker_network_none_selftest(tmp_path: Path) -> None:
     summary = check_market_pr(MARKET_ROOT, docker_selftest=True)
     assert summary["ok"] is True
-    assert summary["docker_tests_run"] == 6
+    assert summary["docker_tests_run"] == 10
 
     # Real Docker timeout cleanup: sleeping plugin with timeout_seconds=1 is forcibly removed
     slow_mkt = _copy_market(tmp_path / "slow_mkt")
     plugin_dir = slow_mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.0.0/plugin"
     (plugin_dir / "evaluate.py").write_text(
-        "import time\ndef evaluate(ctx):\n    time.sleep(10)\n",
+        "import time\ntime.sleep(10)\n",
         encoding="utf-8",
     )
     pyaml = plugin_dir / "plugin.yaml"
@@ -553,8 +597,9 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
     bad_in = tmp_path / "algo_bad_in"
     bad_in.mkdir()
     (bad_in / "request.json").write_text(json.dumps({"parameters": {}}), encoding="utf-8")
-    with pytest.raises(StageIOError, match="artifact.canonical_text"):
-        run_plugin(manifest_path=algo_manifest, work_in=bad_in, work_out=tmp_path / "algo_bad_out")
+    bad_proc = _run_plugin_cli(algo_manifest, bad_in, tmp_path / "algo_bad_out")
+    assert bad_proc.returncode != 0
+    assert "artifact.canonical_text" in bad_proc.stderr
 
     frozen_in = tmp_path / "algo_frozen_in"
     (frozen_in / "objects").mkdir(parents=True)
@@ -619,7 +664,8 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
         encoding="utf-8",
     )
     frozen_out = tmp_path / "algo_frozen_out"
-    run_plugin(manifest_path=algo_manifest, work_in=frozen_in, work_out=frozen_out)
+    frozen_proc = _run_plugin_cli(algo_manifest, frozen_in, frozen_out)
+    assert frozen_proc.returncode == 0, frozen_proc.stderr
     sol = json.loads((frozen_out / "solution.json").read_text(encoding="utf-8"))
     assert "my_chp__electric_out" in sol["series"]
     assert "my_grid__electricity_import" in sol["series"]
@@ -667,8 +713,89 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
         encoding="utf-8",
     )
     eval_out = tmp_path / "eval_unbound_out"
-    run_plugin(manifest_path=eval_manifest, work_in=eval_in, work_out=eval_out)
+    eval_proc = _run_plugin_cli(eval_manifest, eval_in, eval_out)
+    assert eval_proc.returncode == 0, eval_proc.stderr
     rep = json.loads((eval_out / "evaluation_report.json").read_text(encoding="utf-8"))
     by_metric = {m["id"]: m["value"] for m in rep["metrics"]}
     assert by_metric["supply_reliability_pct"] is None
     assert by_metric["renewable_share_pct"] == 0.0
+
+
+def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> None:
+    from pies_market import (
+        OFFICIAL_STAGE_PLUGIN_IDS,
+        build_official_suite_bundle,
+        export_official_artifacts,
+    )
+
+    # 1) Offline official suite bundle is deterministic and self-contained (injects _ies_shared/)
+    suite1 = tmp_path / "suite1"
+    suite2 = tmp_path / "suite2"
+    m1 = build_official_suite_bundle(MARKET_ROOT, suite1)
+    m2 = build_official_suite_bundle(MARKET_ROOT, suite2)
+    assert m1 == m2
+    assert {item["id"] for item in m1["artifacts"]} == set(OFFICIAL_STAGE_PLUGIN_IDS)
+    for item in m1["artifacts"]:
+        pkg = suite1 / item["file"]
+        assert pkg.is_file()
+        assert verify_external_sha256(pkg, item["sha256"], required=True) == item["sha256"]
+
+    # 2) One-way export produces a standalone market repo with no official_inject.yaml
+    #    and preserves existing community publisher directories untouched
+    target_repo = tmp_path / "standalone_market"
+    summary = export_official_artifacts(MARKET_ROOT, target_repo, verify=True, docker_selftest=False)
+    assert summary["ok"] is True
+    assert summary["exported_count"] == 14
+    assert list((target_repo / "artifacts" / "ies").rglob("official_inject.yaml")) == []
+    assert (
+        target_repo / "artifacts/ies/ies.generator.highs_milp/1.0.0/plugin/_ies_shared/finance_rules.py"
+    ).is_file()
+    assert (
+        target_repo / "artifacts/ies/ies.evaluator.finance/1.0.0/plugin/_ies_shared/finance_rules.py"
+    ).is_file()
+
+    (target_repo / "artifacts" / "acme" / "acme.device.keep" / "r1").mkdir(parents=True)
+    keep_marker = target_repo / "artifacts" / "acme" / "acme.device.keep" / "r1" / "keep.txt"
+    keep_marker.write_text("community-preserved\n", encoding="utf-8")
+    summary2 = export_official_artifacts(MARKET_ROOT, target_repo, verify=False, docker_selftest=False)
+    assert summary2["ok"] is True
+    assert keep_marker.read_text(encoding="utf-8") == "community-preserved\n"
+
+    # 3) Non-official publisher must NOT be allowed to use official_inject.yaml
+    digest = compute_publisher_email_digest("vendor@acme.org", hmac_secret="secret")
+    bad_mkt = _copy_market(tmp_path / "bad_inject_mkt")
+    (bad_mkt / "publishers.yaml").write_text(
+        (
+            'schema: ies.publishers\nschema_version: "1.0.0"\n'
+            f'publishers:\n  acme:\n    email_digest: "{digest}"\n    status: active\n'
+        ),
+        encoding="utf-8",
+    )
+    src_eval = bad_mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.0.0"
+    acme_art = bad_mkt / "artifacts/acme/acme.evaluator.evil/1.0.0"
+    shutil.copytree(src_eval, acme_art)
+    (acme_art / "meta.yaml").write_text(
+        (acme_art / "meta.yaml")
+        .read_text(encoding="utf-8")
+        .replace("ies.evaluator.sample_carbon", "acme.evaluator.evil")
+        .replace("publisher: ies", "publisher: acme")
+        .replace("scope: official", "scope: community"),
+        encoding="utf-8",
+    )
+    (acme_art / "plugin/plugin.yaml").write_text(
+        (acme_art / "plugin/plugin.yaml")
+        .read_text(encoding="utf-8")
+        .replace("ies.evaluator.sample_carbon", "acme.evaluator.evil"),
+        encoding="utf-8",
+    )
+    (acme_art / "official_inject.yaml").write_text(
+        "schema: ies.official-inject\n"
+        'schema_version: "1.0.0"\n'
+        "source: official_shared/ies_official_compute\n"
+        "target: _ies_shared\n"
+        "files:\n"
+        "  - errors.py\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(MarketValidationError, match="official_inject.yaml is only permitted"):
+        check_market_pr(bad_mkt, docker_selftest=False)

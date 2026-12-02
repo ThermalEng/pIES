@@ -29,6 +29,13 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
+from stage_testkit import (
+    OFFICIAL_EVALUATOR_FINANCE_REF,
+    OFFICIAL_HIGHS_MILP_PROVIDER,
+    OFFICIAL_NAIVE_PREDICTOR,
+    OFFICIAL_SOLVER_REF,
+    get_official_stage_specs,
+)
 
 import iesplan.audit.persistence  # noqa: F401
 import iesplan.configuration.persistence  # noqa: F401
@@ -49,17 +56,13 @@ from iesplan.application import ecosystem as ecosystem_app
 from iesplan.application import models as models_app
 from iesplan.application.worker import compute_cases
 from iesplan.computation.config import (
-    BUILTIN_EVALUATOR_FINANCE_SPEC,
-    BUILTIN_SOLVER_HIGHS_SPEC,
     build_algorithm_registry,
     build_evaluator_registry,
     build_solver_registry,
 )
-from iesplan.computation.generators import HIGHS_MILP_PROVIDER
 from iesplan.computation.generators import build_registry as build_generator_registry
-from iesplan.computation.predictors import NAIVE_PREDICTOR, build_predictor_registry
+from iesplan.computation.predictors import build_predictor_registry
 from iesplan.computation.runtime.job_runner_client import JobRunnerClient
-from iesplan.computation.runtime.stage_runner import build_builtin_stage_catalog
 from iesplan.config import settings as app_settings
 from iesplan.core.errors import AppError
 from iesplan.core.namespace import generate_namespace
@@ -159,7 +162,7 @@ def _build_plugin_zip_bytes(
     tests: list[dict[str, str]] | None = None,
     extra_files: dict[str, bytes] | None = None,
     dir_mode_outputs: dict[str, bytes] | None = None,
-    compat_pies: str = ">=1.2.0,<2.0.0",
+    compat_pies: str = ">=1.3.0,<2.0.0",
     advanced: dict[str, Any] | None = None,
     extensions: dict[str, Any] | None = None,
 ) -> bytes:
@@ -190,7 +193,9 @@ def _build_plugin_zip_bytes(
         lines.append("  requirements: requirements.txt")
     lines.extend(
         [
-            "entrypoint: main:solve",
+            "  entrypoint:",
+            "    - python3",
+            "    - main.py",
             "parameters_schema:",
             "  type: object",
             "  additionalProperties: false",
@@ -651,7 +656,22 @@ def test_plugin_zip_security_scheduler_build_dual_selftest_and_calc_config(
 
     stage_root = tmp_path / "stages"
     build_root = tmp_path / "plugin_builds"
-    expected_sol = {"schema": "ies.engineering-solution", "schema_version": "1.0.0", "ok": True}
+    expected_sol = {
+        "schema": "ies.engineering-solution",
+        "schema_version": "1.0.0",
+        "solver_summary": {
+            "termination_reason": "optimal",
+            "math_status": "solved",
+            "has_feasible_solution": True,
+            "objective_value": 0.0,
+            "objective_unit": "CNY",
+            "best_bound": 0.0,
+            "relative_gap": 0.0,
+        },
+        "construction_units": [],
+        "series": {},
+        "system_series": {},
+    }
     expected_bytes = json.dumps(expected_sol).encode("utf-8")
 
     transport = _FakeJobRunnerTransport(
@@ -715,11 +735,13 @@ def test_plugin_zip_security_scheduler_build_dual_selftest_and_calc_config(
     assert transport.build_calls[0]["pip_index_url"] == "https://mirror.example/simple"
     assert len(transport.start_calls) == 2
 
-    # 3. Failing self-test deletes built image and marks build_failed
+    # 3. Validate the declared solution even when the author's sample only compares metrics.
     bad_transport = _FakeJobRunnerTransport(
         stage_root=stage_root,
         plugin_source_root=build_root,
-        stage_outputs={"test-single_json": {"solution.json": b'{"wrong": true}'}},
+        stage_outputs={
+            "test-dir_case": {"solution.json": b"{}", "metrics.json": b'{"gap": 0.0}'},
+        },
     )
     zip_fail = _build_plugin_zip_bytes(
         plugin_id="acme.algorithm.bad_test",
@@ -727,17 +749,17 @@ def test_plugin_zip_security_scheduler_build_dual_selftest_and_calc_config(
         kind="algorithm",
         tests=[
             {
-                "id": "single_json",
-                "input": "tests/single/input.json",
-                "expected": "tests/single/expected.json",
+                "id": "dir_case",
+                "in": "tests/dir_case/in",
+                "expected": "tests/dir_case/expected",
             }
         ],
         dir_mode_outputs={
-            "tests/single/input.json": b"{}",
-            "tests/single/expected.json": expected_bytes,
+            "tests/dir_case/in/request.json": b"{}",
+            "tests/dir_case/expected/metrics.json": b'{"gap": 0.0}',
         },
     )
-    with pytest.raises(EcosystemValidationError):
+    with pytest.raises(EcosystemValidationError, match="engineering-solution-1.0.0.schema.json"):
         ecosystem_app.upload_plugin_zip_case(
             db,
             admin,
@@ -772,32 +794,32 @@ def test_plugin_zip_security_scheduler_build_dual_selftest_and_calc_config(
         "seed": 42,
         "outputs": ["solution"],
     }
+    specs = get_official_stage_specs()
     saved = config_app.save_calculation_config_case(
         db,
         member,
         proj.id,
         calc_cfg,
-        predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
-        generator_registry=build_generator_registry((HIGHS_MILP_PROVIDER,)),
-        solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
-        evaluator_registry=build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC,)),
+        predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
+        generator_registry=build_generator_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
+        solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
+        evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
         algorithm_registry=build_algorithm_registry(()),
     )
     assert saved["revision"] == 1
 
     # 5. Worker resolve_stage_descriptor resolves local plugin container image
     plane = compute_cases.ComputeExecutionPlane(
-        generator_registry=build_generator_registry((HIGHS_MILP_PROVIDER,)),
-        predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
+        generator_registry=build_generator_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
+        predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
         stage_runner=None,
-        stage_catalog=build_builtin_stage_catalog("pies-builtin-stages:1.2.0"),
         session_factory=db_factory,
     )
     desc = compute_cases.resolve_stage_descriptor(
         plane, "acme.algorithm.custom_opt@1.0.0", kind_label="algorithm"
     )
     assert desc.image == "pies-plugin/acme.algorithm.custom_opt:1.0.0"
-    assert desc.command == ("python", "-m", "pies_sdk.runner", "--manifest", "/plugin/plugin.yaml")
+    assert desc.command == ("python3", "main.py")
 
 
 def test_single_step_uninstall_disables_and_best_effort_deletes_image(
@@ -1136,19 +1158,14 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
     )
     db.commit()
 
-    # 1. Bundled schema matches sdk/pies_sdk/schema/plugin-1.0.0.schema.json when sdk is present
+    # 1. Bundled schema matches single-source contracts/schemas/plugin-1.0.0.schema.json
+    from iesplan.core.schemas import load_contract_schema
+
     repo_root = Path(__file__).resolve().parents[2]
-    sdk_schema = repo_root / "sdk" / "pies_sdk" / "schema" / "plugin-1.0.0.schema.json"
-    backend_schema = (
-        Path(__file__).resolve().parents[1]
-        / "iesplan"
-        / "computation"
-        / "schema"
-        / "plugin-1.0.0.schema.json"
-    )
-    if sdk_schema.is_file():
-        assert json.loads(backend_schema.read_text(encoding="utf-8")) == json.loads(
-            sdk_schema.read_text(encoding="utf-8")
+    single_source_schema = repo_root / "contracts" / "schemas" / "plugin-1.0.0.schema.json"
+    if single_source_schema.is_file():
+        assert load_contract_schema("plugin-1.0.0.schema.json") == json.loads(
+            single_source_schema.read_text(encoding="utf-8")
         )
 
     transport = _FakeJobRunnerTransport(
@@ -1188,11 +1205,11 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
                 "kind: algorithm\n"
                 "name:\n  en_us: Bad Nested\n"
                 "description: Missing nested additionalProperties\n"
-                "compatibility:\n  pies: '>=1.2.0,<2.0.0'\n"
+                "compatibility:\n  pies: '>=1.3.0,<2.0.0'\n"
                 "consumes:\n  - ies.stage-input@1.0.0\n"
                 "produces:\n  - ies.engineering-solution@1.0.0\n"
                 "runtime:\n  language: python\n  python: '3.12'\n"
-                "entrypoint: main:solve\n"
+                "  entrypoint: ['python3', 'main.py']\n"
                 "parameters_schema:\n"
                 "  type: object\n"
                 "  additionalProperties: false\n"
@@ -1256,16 +1273,17 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
         "seed": 42,
         "outputs": ["solution"],
     }
+    specs = get_official_stage_specs()
     with pytest.raises(AppError):
         config_app.save_calculation_config_case(
             db,
             member,
             proj.id,
             bad_cfg,
-            predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
-            generator_registry=build_generator_registry((HIGHS_MILP_PROVIDER,)),
-            solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
-            evaluator_registry=build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC,)),
+            predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
+            generator_registry=build_generator_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
+            solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
+            evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
             algorithm_registry=build_algorithm_registry(()),
         )
 
@@ -1275,22 +1293,22 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
         member,
         proj.id,
         ok_cfg,
-        predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
-        generator_registry=build_generator_registry((HIGHS_MILP_PROVIDER,)),
-        solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
-        evaluator_registry=build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC,)),
+        predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
+        generator_registry=build_generator_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
+        solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
+        evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
         algorithm_registry=build_algorithm_registry(()),
     )
     assert saved_gen_cfg["revision"] == 1
 
-    # 4. Real pies-sdk pack fixture (`in:` + `expected:`) passes upload & --network=none selftest
-    sdk_root = repo_root / "sdk"
-    if (sdk_root / "pies_sdk").is_dir():
+    # 4. Real packed fixture (`in:` + `expected:`) passes upload & --network=none selftest
+    market_root = repo_root / "market"
+    if (market_root / "pies_market").is_dir():
         import sys
 
-        if str(sdk_root) not in sys.path:
-            sys.path.insert(0, str(sdk_root))
-        from pies_sdk.packaging import pack_plugin_package
+        if str(market_root) not in sys.path:
+            sys.path.insert(0, str(market_root))
+        from pies_market._contracts import pack_plugin_package
 
         pkg_src = tmp_path / "packed_plugin"
         (pkg_src / "tests" / "dir_case" / "in").mkdir(parents=True, exist_ok=True)
@@ -1302,14 +1320,14 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
                 "plugin_id: acme.algorithm.sdk_packed\n"
                 'version: "1.0.0"\n'
                 "kind: algorithm\n"
-                "name:\n  en_us: SDK Packed Plugin\n"
-                "description: Packed by pies-sdk pack\n"
+                "name:\n  en_us: Packed Plugin\n"
+                "description: Packed by pies_market\n"
                 "license: MPL-2.0\n"
-                "compatibility:\n  pies: '>=1.2.0,<2.0.0'\n"
+                "compatibility:\n  pies: '>=1.3.0,<2.0.0'\n"
                 "consumes:\n  - ies.stage-input@1.0.0\n"
                 "produces:\n  - ies.engineering-solution@1.0.0\n"
                 "runtime:\n  language: python\n  python: '3.12'\n"
-                "entrypoint: algo:run\n"
+                "  entrypoint:\n    - python3\n    - algo.py\n"
                 "parameters_schema:\n"
                 "  type: object\n"
                 "  additionalProperties: false\n"
@@ -1326,9 +1344,24 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
             ),
             encoding="utf-8",
         )
-        (pkg_src / "algo.py").write_text("def run(ctx):\n    return {'ok': True}\n", encoding="utf-8")
+        (pkg_src / "algo.py").write_text("print('ok')\n", encoding="utf-8")
         (pkg_src / "tests" / "dir_case" / "in" / "request.json").write_text("{}", encoding="utf-8")
-        exp_dir_sol = b'{"ok": true}'
+        exp_dir_sol = json.dumps({
+            "schema": "ies.engineering-solution",
+            "schema_version": "1.0.0",
+            "solver_summary": {
+                "termination_reason": "optimal",
+                "math_status": "solved",
+                "has_feasible_solution": True,
+                "objective_value": 0.0,
+                "objective_unit": "CNY",
+                "best_bound": 0.0,
+                "relative_gap": 0.0,
+            },
+            "construction_units": [],
+            "series": {},
+            "system_series": {},
+        }).encode("utf-8")
         (pkg_src / "tests" / "dir_case" / "expected" / "solution.json").write_bytes(exp_dir_sol)
 
         packed = pack_plugin_package(
@@ -1344,7 +1377,7 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
         packed_res = ecosystem_app.upload_plugin_zip_case(
             db,
             admin,
-            zip_bytes=Path(packed["archive_path"]).read_bytes(),
+            zip_bytes=Path(packed["path"]).read_bytes(),
             job_runner_client=sdk_transport.make_client(),
             session_factory=db_factory,
             plugin_source_root=tmp_path / "builds",
@@ -1468,7 +1501,22 @@ def test_lifecycle_single_active_overwrite_stale_build_and_retryable_cleanup(
         ],
         dir_mode_outputs={
             "tests/single/input.json": b"{}",
-            "tests/single/expected.json": b'{"ok": true}',
+            "tests/single/expected.json": json.dumps({
+                "schema": "ies.engineering-solution",
+                "schema_version": "1.0.0",
+                "solver_summary": {
+                    "termination_reason": "optimal",
+                    "math_status": "solved",
+                    "has_feasible_solution": True,
+                    "objective_value": 0.0,
+                    "objective_unit": "CNY",
+                    "best_bound": 0.0,
+                    "relative_gap": 0.0,
+                },
+                "construction_units": [],
+                "series": {},
+                "system_series": {},
+            }).encode("utf-8"),
         },
     )
     with pytest.raises(EcosystemValidationError):

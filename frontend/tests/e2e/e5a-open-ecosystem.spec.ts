@@ -506,7 +506,7 @@ test.describe('E5a open ecosystem product integration', () => {
             {
               ref: 'ies.generator.highs_milp@1.0.0',
               kind: 'generator',
-              source: 'builtin',
+              source: 'ecosystem',
               modes: ['planning'],
               parameters_schema: {
                 type: 'object',
@@ -517,14 +517,14 @@ test.describe('E5a open ecosystem product integration', () => {
             },
           ],
           solvers: [
-            { ref: 'ies.solver.highs@1.7.2', kind: 'solver', source: 'builtin', parameters_schema: {} },
+            { ref: 'ies.solver.highs@1.7.2', kind: 'solver', source: 'ecosystem', parameters_schema: {} },
           ],
           algorithms: [],
           predictors: [
-            { ref: 'acme.predictor.wind@1.0.0', kind: 'predictor', source: 'local', parameters_schema: {} },
+            { ref: 'acme.predictor.wind@1.0.0', kind: 'predictor', source: 'ecosystem', parameters_schema: {} },
           ],
           evaluators: [
-            { ref: 'ies.evaluator.finance@1.0.0', kind: 'evaluator', source: 'builtin', parameters_schema: {} },
+            { ref: 'ies.evaluator.finance@1.0.0', kind: 'evaluator', source: 'ecosystem', parameters_schema: {} },
           ],
         },
       })

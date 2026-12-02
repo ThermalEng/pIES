@@ -139,7 +139,11 @@ def _base_profile() -> dict:
                 "deductible_maintenance": {"mode": "explicit_items", "items": []},
                 "depreciation": [
                     {
-                        "base_from": {"kind": "upfront_capex_net", "finance_type": "pv_system", "scope": {"kind": "all_new_instances"}},
+                        "base_from": {
+                            "kind": "upfront_capex_net",
+                            "finance_type": "pv_system",
+                            "scope": {"kind": "all_new_instances"},
+                        },
                         "method": "straight_line",
                         "life_years": 20,
                         "residual": {"value": "0", "unit": "CNY"},
@@ -485,7 +489,9 @@ def test_submission_gate_rejects_without_capabilities() -> None:
 
 def test_submission_gate_passes_with_highs_capabilities() -> None:
     """HiGHS 3.4.0 描述符能力 + 非空规则/池 → 放行（不同名猜测）。"""
-    from iesplan.computation.generators.highs_milp import DESCRIPTOR as HIGHS_DESCRIPTOR
+    from stage_testkit import get_official_generator_descriptor
+
+    HIGHS_DESCRIPTOR = get_official_generator_descriptor()
 
     profile = FinanceProfile.from_dict(_base_profile())
     effective = merge_effective(profile, None)
@@ -517,7 +523,9 @@ _EN_MANUAL_PATH = Path("/manual/developer-guide/en-US/formats/finance-yaml.md")
 
 
 def _manual_yaml_blocks(manual_path: Path) -> list[str]:
-    assert manual_path.is_file(), f"正式手册缺失（{manual_path}）：测试命令须把当前工作树 manual 只读挂载到 /manual，不降门禁"
+    assert manual_path.is_file(), (
+        f"正式手册缺失（{manual_path}）：测试命令须把当前工作树 manual 只读挂载到 /manual，不降门禁"
+    )
     text = manual_path.read_text(encoding="utf-8")
     return [part.split("```", 1)[0] for part in text.split("```yaml")[1:]]
 
@@ -704,14 +712,22 @@ def test_duplicate_maint_and_asset_references_rejected() -> None:
     payload = _base_profile()
     payload["tax_rules"]["income"]["depreciation"] = [
         {
-            "base_from": {"kind": "upfront_capex_net", "finance_type": "pv_system", "scope": {"kind": "all_new_instances"}},
+            "base_from": {
+                "kind": "upfront_capex_net",
+                "finance_type": "pv_system",
+                "scope": {"kind": "all_new_instances"},
+            },
             "method": "straight_line",
             "life_years": 20,
             "residual": {"value": "0", "unit": "CNY"},
             "first_year": 1,
         },
         {
-            "base_from": {"kind": "upfront_capex_net", "finance_type": "pv_system", "scope": {"kind": "all_new_instances"}},
+            "base_from": {
+                "kind": "upfront_capex_net",
+                "finance_type": "pv_system",
+                "scope": {"kind": "all_new_instances"},
+            },
             "method": "straight_line",
             "life_years": 10,
             "residual": {"value": "0", "unit": "CNY"},

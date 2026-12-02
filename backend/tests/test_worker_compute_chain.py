@@ -89,10 +89,16 @@ def _clean_state(engine: Engine) -> Iterator[None]:
 
 
 @pytest.fixture()
-def db(engine: Engine) -> Iterator[Session]:
+def db(engine: Engine, tmp_path: Path) -> Iterator[Session]:
     """函数级共享会话(服务与测试共用, 端点内 commit)。"""
+    from stage_testkit import seed_official_stage_plugins
+
+    from iesplan.config import settings  # noqa: E402
+
+    settings.data_dir = tmp_path
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with factory() as session:
+        seed_official_stage_plugins(session)
         yield session
 
 
@@ -525,7 +531,7 @@ class TestComputeChainEndToEnd:
         使用生产 naive 精确引用以通过保存入口参数规则；项目无 data_predict
         绑定，提交闸门按 TASK-REQ-010 拒绝。
         """
-        from iesplan.computation import NAIVE_PREDICTOR_REF  # noqa: E402
+        from stage_testkit import OFFICIAL_NAIVE_PREDICTOR_REF as NAIVE_PREDICTOR_REF  # noqa: E402
 
         body = dict(_CONFIG_BODY)
         body["predictions"] = [
@@ -549,33 +555,29 @@ class TestComputeChainEndToEnd:
         self, client: TestClient, db: Session, engine: Engine, plane
     ) -> None:
         """冻结依赖不可解析明确失败：阶段目录缺失冻结引用时，求解前即拒绝。"""
-        from iesplan.computation.runtime.stage_runner import (  # noqa: E402
-            BuiltinStageCatalog,
-            BuiltinStageDescriptor,
-        )
-
         task_id = _submit_calc_task(client, db, dict(_CONFIG_BODY), dict(PLANNING_BODY))
         claim = _claim(db, task_id)
-        mismatched_catalog = BuiltinStageCatalog(
-            tuple(
-                BuiltinStageDescriptor(
-                    plugin_id=d.plugin_id,
-                    version="0.0.0" if d.kind == "solver" else d.version,
-                    kind=d.kind,
-                    image=d.image,
-                    entrypoint=d.entrypoint,
-                    manifest_path=d.manifest_path,
-                )
-                for d in plane.stage_catalog.snapshot()
-            )
-        )
+        # Simulate solver plugin disabled/uninstalled from local ecosystem before solve executes
+        from iesplan import ecosystem as eco_domain
+
+        solver_rec = eco_domain.get_artifact_by_identity(db, "solver", "ies.solver.highs", "1.7.2")
+        assert solver_rec is not None
+        eco_domain.update_artifact(db, solver_rec.id, install_status="disabled", image_ref=None)
+        db.commit()
+        orig_resolver = plane.stage_descriptor_resolver
+
+        def _missing_solver_resolver(ref: str, kind_label: str):
+            if kind_label == "solver":
+                return None
+            return orig_resolver(ref, kind_label) if orig_resolver is not None else None
+
         mismatched_plane = worker_app.ComputeExecutionPlane(
             generator_registry=plane.generator_registry,
             predictor_registry=plane.predictor_registry,
             stage_runner=plane.stage_runner,
-            stage_catalog=mismatched_catalog,
             solver_registry=plane.solver_registry,
             evaluator_registry=plane.evaluator_registry,
+            stage_descriptor_resolver=_missing_solver_resolver,
         )
         assert _run(engine, claim, mismatched_plane) == "failed"
         diagnostics = (
@@ -701,7 +703,7 @@ class TestSingleUnitSeal:
             sealed["compute_result"]["math_status"], list(sealed["compute_result"]["outputs"])
         )
         ref = refs[0]
-        from bundle_testkit import stored_parameters
+        from stage_testkit import stored_parameters
         params = stored_parameters(db, sealed["bundle_files"])
         decls = params["step_series"]
         assert decls, "真实求解应有可发布步变量声明"
@@ -789,8 +791,9 @@ class _ControlledGenerator:
     """测试专属小 Bundle；生成可控延迟，不构造大型 MPS。"""
 
     def __init__(self, mode: str, started: threading.Event, timeout: float) -> None:
-        from iesplan.computation.generators.highs_milp import DESCRIPTOR
+        from stage_testkit import get_official_generator_descriptor
 
+        DESCRIPTOR = get_official_generator_descriptor()
         self.descriptor = DESCRIPTOR
         self.ref = DESCRIPTOR.ref
         self.mode = mode
@@ -835,28 +838,23 @@ def _controlled_plane(plane, mode: str, started: threading.Event, timeout: float
     """通过真实 ContainerStageRunner + MockJobRunnerBackend 控制阶段启动与超时。"""
     import sys
 
-    from stage_testkit import build_test_compute_plane, build_test_stage_catalog
+    from stage_testkit import build_test_compute_plane
 
     from iesplan.computation import GeneratorRegistry  # noqa: E402
     from iesplan.computation.runtime.stage_runner import (  # noqa: E402
-        BuiltinStageDescriptor,
         ContainerStagePolicy,
+        StageContainerDescriptor,
     )
 
     gen_reg = GeneratorRegistry({
         "ies.generator.highs_milp@1.0.0": _ControlledGenerator(mode, started, timeout),
     })
-    probe_desc = BuiltinStageDescriptor(
+    probe_desc = StageContainerDescriptor(
         plugin_id="test.solver.probe",
         version="1.0.0",
         kind="solver",
-        image="pies-builtin-stages:1.2.0",
-        entrypoint="probe:solve",
-    )
-    catalog = build_test_stage_catalog(
-        generator_registry=gen_reg,
-        predictor_registry=plane.predictor_registry,
-        extra_descriptors=(probe_desc,),
+        image="pies-plugin/test.solver.probe:1.0.0",
+        entrypoint=("python3", "probe.py"),
     )
     outcomes: dict[str, Any] = {}
 
@@ -878,10 +876,9 @@ def _controlled_plane(plane, mode: str, started: threading.Event, timeout: float
         plane.stage_runner.stage_root,
         generator_registry=gen_reg,
         predictor_registry=plane.predictor_registry,
-        stage_catalog=catalog,
+        extra_descriptors=(probe_desc,),
         solver_argv_override=solver_argv,
         policy=ContainerStagePolicy(
-            builtin_image="pies-builtin-stages:1.2.0",
             cpu_cores=1.0,
             memory_mb=128,
             stop_grace_seconds=1,
@@ -1071,7 +1068,7 @@ def test_step_relation_real_task_freezes_ports_and_survives_later_draft(
         get_object(db, sealed["engineering_solution"]["solution.json"]["object_id"]).decode("utf-8")
     )
     sources = eng_sol["model_sources"]
-    from bundle_testkit import stored_parameters
+    from stage_testkit import stored_parameters
     params = stored_parameters(db, sealed["bundle_files"])
     assert params["model_sources"] == sources
     assert sources["sources"]["relation:planning.step.pin_battery_port"]["location"] == {

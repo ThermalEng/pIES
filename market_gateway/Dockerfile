@@ -11,16 +11,15 @@ WORKDIR /app
 RUN groupadd --gid 10001 pies \
     && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin pies
 
-COPY sdk /tmp/sdk
-COPY market /tmp/market
+COPY contracts/schemas /app/contracts/schemas
 COPY market_gateway /tmp/market_gateway
 
 RUN if [ -n "$PIP_INDEX_URL" ]; then \
-        pip install --no-cache-dir -i "$PIP_INDEX_URL" /tmp/sdk /tmp/market /tmp/market_gateway; \
+        pip install --no-cache-dir -i "$PIP_INDEX_URL" /tmp/market_gateway; \
     else \
-        pip install --no-cache-dir /tmp/sdk /tmp/market /tmp/market_gateway; \
+        pip install --no-cache-dir /tmp/market_gateway; \
     fi \
-    && rm -rf /tmp/sdk /tmp/market /tmp/market_gateway \
+    && rm -rf /tmp/market_gateway \
     && chown -R pies:pies /app
 
 USER 10001:10001

@@ -10,7 +10,8 @@ assembly_fixture)与应用内模块导入, 不得计为 0.11 独立 HTTP 契约�
 集成门禁, 禁止形状漂移。与独立契约套件完全同义的简单包装键断言已移至
 test_http_contract.py, 此处仅保留独有覆盖。覆盖:
 
-1. test_error_envelope_shape_all_error_paths: 全库代表性错误路径(422/400/404/500/403 权限/401/业务错误), 每个非 2xx 响应必须为标准信封
+1. test_error_envelope_shape_all_error_paths: 全库代表性错误路径(422/400/404/500/403 权限/401/业务错误),
+   每个非 2xx 响应必须为标准信封
    {"error": {code, message_key, severity, blocking, params, location,
    fix_hint_key, ref_ids}} 8 字段且字段集精确(不多不少)。
 2. test_success_wrapper_*: 锁定各域成功响应顶层包装键(命名键现状, 用户决策
@@ -427,7 +428,10 @@ def test_success_wrappers_projects_domain(client: TestClient, db: Session) -> No
 
 def test_success_wrappers_tasks_results_domain(client: TestClient, db: Session) -> None:
     """tasks/results 域: 提交/列表/详情 + 结果视图/评估列表包装键锁定。"""
+    from stage_testkit import seed_official_stage_plugins
+
     user = make_user(db, "wrap_task")
+    seed_official_stage_plugins(db, [user])
     tok = _login(client, "wrap_task")
     pid = _create_project(client, tok, "任务包装项目")
     _declare_explicit_calc(client, db, tok, pid, user.id)
@@ -459,7 +463,10 @@ def test_success_wrappers_config_validation_model_domain(client: TestClient, db:
     (validate/default)与算法注册表已退役。
     2.0 建模面: 模型读经项目视图(含草稿内容), 校验读经校验报告。
     """
-    make_user(db, "wrap_cfg")
+    from stage_testkit import seed_official_stage_plugins
+
+    user = make_user(db, "wrap_cfg")
+    seed_official_stage_plugins(db, [user])
     tok = _login(client, "wrap_cfg")
     pid = _create_project(client, tok, "配置包装项目")
     _add_device(client, tok, pid)
@@ -640,7 +647,10 @@ def test_frontend_contract_adapters_consistent(client: TestClient, db: Session) 
     oneOf(body, key) 读 rec[key]; asList(body, key) 同理。以下断言保证
     后端形状与适配假设不漂移。
     """
+    from stage_testkit import seed_official_stage_plugins
+
     user = make_user(db, "wrap_fe")
+    seed_official_stage_plugins(db, [user])
     tok = _login(client, "wrap_fe")
     pid = _create_project(client, tok, "前端契约项目")
     _declare_explicit_calc(client, db, tok, pid, user.id)

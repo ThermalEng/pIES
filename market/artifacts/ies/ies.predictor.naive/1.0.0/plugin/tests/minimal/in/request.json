@@ -1,0 +1,14 @@
+{
+  "point_count": 4,
+  "seed": 0,
+  "targets": [
+    {
+      "history_csv_rel": "inputs/history.csv",
+      "history_object_id": "obj_hist_1",
+      "instance": "load_1",
+      "interface": "electricity_demand",
+      "parameters": {},
+      "target_type": "load"
+    }
+  ]
+}

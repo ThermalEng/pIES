@@ -126,7 +126,7 @@ flowchart TB
 
 ## ⚡ 3-Step Quickstart (Docker)
 
-The entire stack runs inside Docker Compose as **5 persistent core containers** (`postgres` + `redis` + `job_runner` + `backend` + `web`) plus a one-shot `builtin_stages` image build (`pies-builtin-stages:1.2.0`), with no host Python, Node, or HiGHS dependencies required.
+The entire stack runs inside Docker Compose as **5 persistent core containers** (`postgres` + `redis` + `job_runner` + `backend` + `web`) plus a one-shot generic runtime base image build `plugin_base` (`pies-plugin-base:latest`, atop which `backend` installs the offline official plugin suite through the standard isolated build and `--network=none` self-test pipeline on first cold start), with no host Python, Node, or HiGHS dependencies required.
 
 ### 1. Build and Start All Services
 

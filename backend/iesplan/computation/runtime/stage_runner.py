@@ -64,7 +64,6 @@ class _StageFileContent:
 class ContainerStagePolicy:
     """Authoritative container stage limits/policy resolved from pies.toml."""
 
-    builtin_image: str
     cpu_cores: float
     memory_mb: int
     stop_grace_seconds: int
@@ -73,15 +72,14 @@ class ContainerStagePolicy:
 
 
 @dataclass(frozen=True, slots=True)
-class BuiltinStageDescriptor:
-    """Descriptor for an official built-in container stage plugin."""
+class StageContainerDescriptor:
+    """Descriptor for an installed container stage plugin."""
 
     plugin_id: str
     version: str
     kind: str
     image: str
-    entrypoint: str
-    manifest_path: str = ""
+    entrypoint: tuple[str, ...]
 
     def __post_init__(self) -> None:
         check_provider_ref(self.ref, "stage_plugin")
@@ -89,8 +87,18 @@ class BuiltinStageDescriptor:
             raise ValueError(f"unsupported stage kind: {self.kind!r}")
         if not isinstance(self.image, str) or not self.image.strip():
             raise ValueError("stage image must be a non-empty image reference")
-        if not isinstance(self.entrypoint, str) or ":" not in self.entrypoint:
-            raise ValueError(f"stage entrypoint must be <module>:<func>: {self.entrypoint!r}")
+        if isinstance(self.entrypoint, str) or not isinstance(self.entrypoint, (tuple, list)):
+            raise ValueError(
+                f"stage entrypoint must be a non-empty command array: {self.entrypoint!r}"
+            )
+        normalized = tuple(self.entrypoint)
+        if not normalized or any(
+            not isinstance(tok, str) or not tok.strip() or "\x00" in tok for tok in normalized
+        ):
+            raise ValueError(
+                f"stage entrypoint must be a non-empty command array: {self.entrypoint!r}"
+            )
+        object.__setattr__(self, "entrypoint", normalized)
 
     @property
     def ref(self) -> str:
@@ -98,80 +106,8 @@ class BuiltinStageDescriptor:
 
     @property
     def command(self) -> tuple[str, ...]:
-        """Container command matching pies-builtin-stages:1.2.0 runner contract."""
-        if self.manifest_path:
-            return ("python", "-m", "pies_sdk.runner", "--manifest", self.manifest_path)
-        return ("python", "-m", "pies_sdk.runner")
-
-
-class BuiltinStageCatalog:
-    """Immutable catalog of official built-in stage container descriptors."""
-
-    __slots__ = ("_by_ref", "_by_kind")
-
-    def __init__(self, descriptors: tuple[BuiltinStageDescriptor, ...]) -> None:
-        by_ref: dict[str, BuiltinStageDescriptor] = {}
-        by_kind: dict[str, BuiltinStageDescriptor] = {}
-        for item in descriptors:
-            if item.ref in by_ref:
-                raise ValueError(f"duplicate built-in stage ref: {item.ref!r}")
-            by_ref[item.ref] = item
-            by_kind.setdefault(item.kind, item)
-        required_kinds = {"predictor", "generator", "solver", "evaluator"}
-        missing = required_kinds - set(by_kind)
-        if missing:
-            raise ValueError(f"built-in stage catalog missing required kinds: {sorted(missing)}")
-        self._by_ref = by_ref
-        self._by_kind = by_kind
-
-    def snapshot(self) -> tuple[BuiltinStageDescriptor, ...]:
-        return tuple(self._by_ref[key] for key in sorted(self._by_ref))
-
-    def get_by_ref(self, ref: str) -> BuiltinStageDescriptor:
-        return self._by_ref[ref]
-
-    def get_by_kind(self, kind: str) -> BuiltinStageDescriptor:
-        return self._by_kind[kind]
-
-
-def build_builtin_stage_catalog(builtin_image: str) -> BuiltinStageCatalog:
-    """Construct the official 4-stage built-in container descriptor catalog."""
-    return BuiltinStageCatalog(
-        (
-            BuiltinStageDescriptor(
-                plugin_id="ies.predictor.naive",
-                version="1.0.0",
-                kind="predictor",
-                image=builtin_image,
-                entrypoint="predictor_stage:predict",
-                manifest_path="/app/plugins/predictor_naive/plugin.yaml",
-            ),
-            BuiltinStageDescriptor(
-                plugin_id="ies.generator.highs_milp",
-                version="1.0.0",
-                kind="generator",
-                image=builtin_image,
-                entrypoint="generator_stage:generate",
-                manifest_path="/app/plugins/generator_highs_milp/plugin.yaml",
-            ),
-            BuiltinStageDescriptor(
-                plugin_id="ies.solver.highs",
-                version="1.7.2",
-                kind="solver",
-                image=builtin_image,
-                entrypoint="solver_stage:solve",
-                manifest_path="/app/plugins/solver_highs/plugin.yaml",
-            ),
-            BuiltinStageDescriptor(
-                plugin_id="ies.evaluator.finance",
-                version="1.0.0",
-                kind="evaluator",
-                image=builtin_image,
-                entrypoint="finance_evaluator_stage:evaluate",
-                manifest_path="/app/plugins/evaluator_finance/plugin.yaml",
-            ),
-        )
-    )
+        """Direct container command array executed inside WORKDIR /plugin."""
+        return self.entrypoint
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,7 +217,9 @@ class ContainerStageRunner:
         resolved_mem = self._resolve_memory_mb(spec.memory_mb)
         resolved_timeout = self._resolve_timeout(spec.timeout_seconds)
         resolved_env = self._filter_environment(spec.environment)
-        resolved_image = spec.image or self.policy.builtin_image
+        if not isinstance(spec.image, str) or not spec.image.strip():
+            raise ValueError("StageExecutionSpec.image must be an explicit non-empty image reference")
+        resolved_image = spec.image.strip()
 
         pre_stop = read_stop_reason(stop)
         if pre_stop is not None:
@@ -572,12 +510,10 @@ class ContainerStageRunner:
 
 
 __all__ = [
-    "BuiltinStageCatalog",
-    "BuiltinStageDescriptor",
     "ContainerStagePolicy",
     "ContainerStageRunner",
+    "StageContainerDescriptor",
     "StageExecutionSpec",
     "StageRunResult",
     "StageStartError",
-    "build_builtin_stage_catalog",
 ]

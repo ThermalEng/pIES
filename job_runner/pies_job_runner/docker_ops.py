@@ -122,7 +122,6 @@ def render_plugin_dockerfile(
                 f'{LABEL_PLUGIN_VERSION}="{version}"'
             ),
             f"USER {runtime_user}",
-            'ENTRYPOINT ["python", "-m", "pies_sdk.runner"]',
         ]
     )
     return "\n".join(lines) + "\n"
@@ -520,7 +519,7 @@ class DockerJobRunnerService:
     def delete_plugin_image(self, request: DeletePluginImageRequest) -> DeletePluginImageResponse:
         """Delete a managed plugin image strictly matching prefix and managed labels."""
         prefix = self.settings.plugin_image_prefix.strip("/")
-        if not prefix or prefix.startswith(("pies-builtin-stages", "pies-plugin-base")):
+        if not prefix or prefix.startswith("pies-plugin-base"):
             raise BadRequestError(f"invalid plugin image prefix: {self.settings.plugin_image_prefix!r}")
         image_tag = f"{prefix}/{request.plugin_id}:{request.version}"
 
@@ -626,7 +625,13 @@ class DockerJobRunnerService:
             "nano_cpus": nano_cpus,
             "mem_limit": mem_spec,
             "memswap_limit": mem_spec,
-            "environment": {"HOME": "/tmp", "PYTHONUNBUFFERED": "1", **request.environment},
+            "environment": {
+                "HOME": "/tmp",
+                "PYTHONUNBUFFERED": "1",
+                "PIES_WORK_IN": "/work/in",
+                "PIES_WORK_OUT": "/work/out",
+                **request.environment,
+            },
             "labels": {
                 LABEL_MANAGED: "true",
                 LABEL_ATTEMPT_ID: request.attempt_id,

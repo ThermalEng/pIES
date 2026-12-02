@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: "1.0.0"
+id: ies.evaluator.finance
+kind: evaluator
+version: "1.0.0"
+name:
+  zh_cn: 官方财务评价器
+  en_us: Official Financial Evaluator
+description: Official financial evaluator computing project cash flows, taxes, monthly demand billing, and investment indicators from ies.engineering-solution@1.0.0.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: ">=1.3.0,<2.0.0"
+delisted: false

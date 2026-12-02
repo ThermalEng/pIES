@@ -1,27 +1,16 @@
-"""Reference iterative economic dispatch algorithm (`ies.algorithm.economic_dispatch@1.0.0`)."""
+"""Reference iterative economic dispatch algorithm CLI (`ies.algorithm.economic_dispatch@1.0.0`)."""
 
 from __future__ import annotations
 
 import csv
 import json
+import math
+import os
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
-from pies_sdk import (
-    ConstructionScale,
-    ConstructionUnit,
-    DeviceSeries,
-    EngineeringSolutionPayload,
-    IterationRecord,
-    SolverSummary,
-    StageContext,
-    StageIOError,
-    SystemSeries,
-    read_algorithm_request,
-    read_json_file,
-)
-
+PLUGIN_REF = "ies.algorithm.economic_dispatch@1.0.0"
 _REG_QUAD = 0.0005
 _POINT_COUNTS = {
     "15min": (35040, 35136),
@@ -35,6 +24,39 @@ _RESOLUTION_HOURS = {
 }
 
 
+def _read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _check_relative_path(raw: object, label: str) -> str:
+    if not isinstance(raw, str) or not raw.strip() or "\\" in raw:
+        raise ValueError(f"{label} must be a safe relative POSIX path: {raw!r}")
+    rel = PurePosixPath(raw)
+    if rel.is_absolute() or any(part in ("", ".", "..") for part in rel.parts):
+        raise ValueError(f"{label} escapes workspace: {raw!r}")
+    return rel.as_posix()
+
+
+def _load_stage_parameters(work_in: Path, request: Mapping[str, Any]) -> dict[str, Any]:
+    params: dict[str, Any] = {}
+    calc_cfg = request.get("calculation_config")
+    if isinstance(calc_cfg, Mapping):
+        opts = calc_cfg.get("options")
+        if isinstance(opts, Mapping) and isinstance(opts.get("algorithm"), Mapping):
+            params.update(opts["algorithm"])
+    if isinstance(request.get("parameters"), Mapping):
+        params.update(request["parameters"])
+    params_path = work_in / "parameters.json"
+    if params_path.is_file():
+        raw_params = _read_json(params_path)
+        if isinstance(raw_params, Mapping):
+            if set(raw_params.keys()) == {"parameters"} and isinstance(raw_params["parameters"], Mapping):
+                params.update(raw_params["parameters"])
+            else:
+                params.update(raw_params)
+    return params
+
+
 def _horizon_point_count(resolution: str, start_year: int, years: int) -> int:
     normal, leap = _POINT_COUNTS[resolution]
     total = 0
@@ -45,12 +67,34 @@ def _horizon_point_count(resolution: str, start_year: int, years: int) -> int:
     return total
 
 
-def _step_hours(doc: Mapping[str, Any]) -> float:
+def _step_hours(request: Mapping[str, Any], doc: Mapping[str, Any]) -> float:
+    time_axis = request.get("time_axis")
+    if isinstance(time_axis, Mapping) and time_axis.get("step_hours") is not None:
+        return float(time_axis["step_hours"])
     baseline = doc.get("project_baseline") or {}
     if isinstance(baseline, Mapping) and baseline.get("step_duration") is not None:
         return float(baseline["step_duration"])
     res = str(baseline.get("resolution") or "1h") if isinstance(baseline, Mapping) else "1h"
     return _RESOLUTION_HOURS.get(res, 1.0)
+
+
+def _read_single_value_csv(csv_path: Path) -> list[float]:
+    lines = csv_path.read_text(encoding="utf-8-sig").splitlines()
+    out: list[float] = []
+    started = False
+    for raw_line in lines:
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if not started and stripped.lower() == "value":
+            started = True
+            continue
+        started = True
+        val = float(stripped.split(",", 1)[0].strip())
+        if not math.isfinite(val):
+            raise ValueError(f"Non-finite value in {csv_path}: {val!r}")
+        out.append(val)
+    return out
 
 
 def _project_csv_column(csv_path: Path, column_name: str) -> list[float]:
@@ -60,7 +104,7 @@ def _project_csv_column(csv_path: Path, column_name: str) -> list[float]:
         None,
     )
     if header_idx is None:
-        raise StageIOError(f"Empty CSV resource file: {csv_path}")
+        raise ValueError(f"Empty CSV resource file: {csv_path}")
     rows = list(csv.reader(lines[header_idx:]))
     header = [cell.strip().lower() for cell in rows[0]]
     col_idx = header.index(column_name.lower())
@@ -72,13 +116,13 @@ def _project_csv_column(csv_path: Path, column_name: str) -> list[float]:
 
 
 def _extract_demand_and_instances(
-    ctx: StageContext,
+    work_in: Path,
     request: Mapping[str, Any],
     doc: Mapping[str, Any],
 ) -> tuple[list[float], dict[str, list[float]], str, str, float]:
     devices = doc.get("devices")
     if not isinstance(devices, Mapping) or not devices:
-        raise StageIOError("Assembly artifact must declare non-empty 'devices'")
+        raise ValueError("Assembly artifact must declare non-empty 'devices'")
 
     grid_inst = ""
     gen_inst = ""
@@ -100,26 +144,48 @@ def _extract_demand_and_instances(
             gen_inst = str(inst_id)
 
     if not grid_inst or not gen_inst or not load_insts:
-        raise StageIOError(
+        raise ValueError(
             "ies.algorithm.economic_dispatch requires grid_connection, generator, and electric_load devices"
         )
 
     series_map: dict[tuple[str, str], list[float]] = {}
+    series_manifest = request.get("series_manifest")
     frozen = request.get("frozen_series_inputs")
-    if frozen is not None:
+    if isinstance(series_manifest, Mapping) and isinstance(series_manifest.get("devices"), list):
+        for entry in series_manifest["devices"]:
+            if not isinstance(entry, Mapping):
+                continue
+            dev = str(entry.get("device") or entry.get("instance") or "")
+            iface = str(entry.get("interface") or "")
+            if "values" in entry and entry["values"] is not None:
+                series_map[(dev, iface)] = [float(v) for v in entry["values"]]
+            elif "file" in entry and entry["file"] is not None:
+                rel = _check_relative_path(entry["file"], "series_manifest.devices.file")
+                series_map[(dev, iface)] = _read_single_value_csv(work_in / rel)
+        time_axis = request.get("time_axis")
+        point_count = int(time_axis["point_count"]) if isinstance(time_axis, Mapping) and "point_count" in time_axis else 0
+        for inst_id in load_insts:
+            bindings = devices[inst_id].get("predefined_interfaces") or {}
+            for iface_id, binding in sorted(bindings.items()):
+                if (inst_id, iface_id) not in series_map and binding.get("mode") == "constant" and point_count > 0:
+                    series_map[(inst_id, iface_id)] = [float(binding["value"])] * point_count
+    elif frozen is not None:
         if not isinstance(frozen, Mapping):
-            raise StageIOError("request.frozen_series_inputs must be a JSON object")
+            raise TypeError("request.frozen_series_inputs must be a JSON object")
         baseline = doc.get("project_baseline")
         evaluation = request.get("evaluation")
         if not isinstance(baseline, Mapping) or not isinstance(evaluation, Mapping):
-            raise StageIOError("frozen_series_inputs requires 'project_baseline' and 'evaluation'")
+            raise TypeError("frozen_series_inputs requires 'project_baseline' and 'evaluation'")
         point_count = _horizon_point_count(
             str(baseline["resolution"]),
             int(baseline["start_year"]),
             int(evaluation["operation_years"]),
         )
         raw_fixed = frozen.get("fixed_resources") or {}
-        object_paths = {str(oid): ctx.work_in / str(rel) for oid, rel in raw_fixed.items()}
+        object_paths = {
+            str(oid): work_in / _check_relative_path(rel, "fixed_resources")
+            for oid, rel in raw_fixed.items()
+        }
         predicted_map = {
             (str(e.get("device") or e.get("instance") or ""), str(e.get("interface") or "")): [
                 float(v) for v in e["values"]
@@ -144,10 +210,10 @@ def _extract_demand_and_instances(
                     series_map[(inst_id, iface_id)] = predicted_map[(inst_id, iface_id)]
     else:
         raw_mat = request.get("materialized")
-        if raw_mat is None and (ctx.work_in / "sequences.json").is_file():
-            raw_mat = read_json_file(ctx.work_in / "sequences.json")
+        if raw_mat is None and (work_in / "sequences.json").is_file():
+            raw_mat = _read_json(work_in / "sequences.json")
         if not isinstance(raw_mat, Mapping) or not raw_mat.get("series"):
-            raise StageIOError("algorithm /work/in requires 'frozen_series_inputs' or 'materialized'")
+            raise ValueError("algorithm /work/in requires 'series_manifest', 'frozen_series_inputs', or 'materialized'")
         for entry in raw_mat["series"]:
             dev = str(entry.get("device") or entry.get("instance") or "")
             iface = str(entry.get("interface") or "")
@@ -159,7 +225,7 @@ def _extract_demand_and_instances(
         if (inst, "electricity_demand") in series_map
     }
     if not load_series:
-        raise StageIOError("Missing electric demand series for assembly electric_load instances")
+        raise ValueError("Missing electric demand series for assembly electric_load instances")
 
     steps = len(next(iter(load_series.values())))
     demand = [sum(vals[idx] for vals in load_series.values()) for idx in range(steps)]
@@ -170,24 +236,25 @@ def _extract_demand_and_instances(
     return demand, load_series, grid_inst, gen_inst, rated_cap
 
 
-def solve_dispatch(ctx: StageContext) -> None:
+def solve_dispatch(work_in: Path, work_out: Path) -> None:
     """Solve convex economic dispatch via deterministic Lagrangian dual bisection."""
-    request = read_algorithm_request(ctx.work_in)
+    request = _read_json(work_in / "request.json")
+    if not isinstance(request, Mapping):
+        raise TypeError("algorithm /work/in/request.json must be a JSON object")
     raw_artifact = request.get("artifact")
     if not isinstance(raw_artifact, Mapping) or not isinstance(raw_artifact.get("canonical_text"), str):
-        raise StageIOError("algorithm /work/in/request.json requires 'artifact.canonical_text'")
+        raise TypeError("algorithm /work/in/request.json requires 'artifact.canonical_text'")
     doc = json.loads(raw_artifact["canonical_text"])
     if not isinstance(doc, Mapping):
-        raise StageIOError("artifact.canonical_text must decode to a JSON object")
+        raise TypeError("artifact.canonical_text must decode to a JSON object")
 
-    step_hours = _step_hours(doc)
+    step_hours = _step_hours(request, doc)
     demand, load_series, grid_inst, gen_inst, default_cap = _extract_demand_and_instances(
-        ctx, request, doc
+        work_in, request, doc
     )
     steps = len(demand)
 
-    params = dict((request.get("calculation_config") or {}).get("options", {}).get("algorithm") or {})
-    params.update(ctx.parameters)
+    params = _load_stage_parameters(work_in, request)
     max_iterations = int(params.get("max_iterations", 10))
     tolerance = float(params.get("tolerance", 0.001))
     gen_cost = float(params.get("generator_cost_per_kwh", 0.35))
@@ -234,25 +301,26 @@ def solve_dispatch(ctx: StageContext) -> None:
     iters_run = 0
 
     g_zero, dual_zero = _subproblem(0.0)
-    with ctx.iteration_writer(truncate=True) as writer:
+    iter_path = work_out / "iterations.jsonl"
+    with iter_path.open("w", encoding="utf-8") as iter_fh:
         if sum(g_zero) * step_hours <= energy_cap_kwh + 1e-9:
             best_g, best_m, best_primal = _project(g_zero)
             best_dual = min(dual_zero, best_primal)
             iters_run = 1
-            writer.append(
-                IterationRecord(
-                    iteration=1,
-                    metric="relative_gap",
-                    value=0.0,
-                    unit="1",
-                    status="converged",
-                    details={
-                        "lambda": 0.0,
-                        "primal_obj": round(best_primal, 6),
-                        "dual_bound": round(best_dual, 6),
-                    },
-                )
-            )
+            record = {
+                "iteration": 1,
+                "metric": "relative_gap",
+                "value": 0.0,
+                "unit": "1",
+                "status": "converged",
+                "details": {
+                    "lambda": 0.0,
+                    "primal_obj": round(best_primal, 6),
+                    "dual_bound": round(best_dual, 6),
+                },
+            }
+            iter_fh.write(json.dumps(record, ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n")
+            iter_fh.flush()
         else:
             for k in range(1, max_iterations + 1):
                 lam = 0.5 * (lo + hi)
@@ -272,20 +340,20 @@ def solve_dispatch(ctx: StageContext) -> None:
                     if final_gap <= tolerance
                     else ("max_iterations_reached" if k == max_iterations else "running")
                 )
-                writer.append(
-                    IterationRecord(
-                        iteration=k,
-                        metric="relative_gap",
-                        value=round(final_gap, 8),
-                        unit="1",
-                        status=status,
-                        details={
-                            "lambda": round(lam, 6),
-                            "primal_obj": round(best_primal, 6),
-                            "dual_bound": round(best_dual, 6),
-                        },
-                    )
-                )
+                record = {
+                    "iteration": k,
+                    "metric": "relative_gap",
+                    "value": round(final_gap, 8),
+                    "unit": "1",
+                    "status": status,
+                    "details": {
+                        "lambda": round(lam, 6),
+                        "primal_obj": round(best_primal, 6),
+                        "dual_bound": round(best_dual, 6),
+                    },
+                }
+                iter_fh.write(json.dumps(record, ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n")
+                iter_fh.flush()
                 if status in ("converged", "max_iterations_reached"):
                     break
 
@@ -294,93 +362,116 @@ def solve_dispatch(ctx: StageContext) -> None:
     plan_vars = planning.get("variables") or {}
     raw_units = planning.get("construction_units") or {}
     unit_pvars: set[str] = set()
-    units: list[ConstructionUnit] = []
+    units: list[dict[str, Any]] = []
     for unit_id, unit_spec in sorted(raw_units.items()):
         raw_scales = unit_spec.get("scales") or {}
         scale_keys = sorted(raw_scales) if isinstance(raw_scales, Mapping) else list(raw_scales)
         unit_pvars.update(scale_keys)
-        scales = tuple(
-            ConstructionScale(
-                planning_variable_id=pvar,
-                value=round(peak_dispatch, 6),
-                unit=str((plan_vars.get(pvar) or {}).get("unit") or "kW"),
-            )
+        scales = [
+            {
+                "planning_variable_id": pvar,
+                "value": round(peak_dispatch, 6),
+                "unit": str((plan_vars.get(pvar) or {}).get("unit") or "kW"),
+            }
             for pvar in scale_keys
-        )
+        ]
         units.append(
-            ConstructionUnit(
-                unit_id=str(unit_id),
-                instance_id=str(unit_spec["device_ref"]),
-                mode=str(unit_spec["mode"]),
-                built=(str(unit_spec["mode"]) == "mandatory" or peak_dispatch > 0.0),
-                scales=scales,
-            )
+            {
+                "unit_id": str(unit_id),
+                "instance_id": str(unit_spec["device_ref"]),
+                "mode": str(unit_spec["mode"]),
+                "built": (str(unit_spec["mode"]) == "mandatory" or peak_dispatch > 0.0),
+                "scales": scales,
+            }
         )
-    standalone = tuple(
-        ConstructionScale(
-            planning_variable_id=pvar,
-            value=round(peak_dispatch, 6),
-            unit=str(spec.get("unit") or "kW"),
-        )
+    standalone = [
+        {
+            "planning_variable_id": pvar,
+            "value": round(peak_dispatch, 6),
+            "unit": str(spec.get("unit") or "kW"),
+        }
         for pvar, spec in sorted(plan_vars.items())
         if pvar not in unit_pvars and isinstance(spec, Mapping)
-    )
+    ]
 
     out_series = {
-        f"{gen_inst}__electric_out": DeviceSeries(
-            instance_id=gen_inst, variable_id="electric_out", unit="kW", values=tuple(best_g)
-        ),
-        f"{grid_inst}__electricity_import": DeviceSeries(
-            instance_id=grid_inst, variable_id="electricity_import", unit="kW", values=tuple(best_m)
-        ),
+        f"{gen_inst}__electric_out": {
+            "instance_id": gen_inst,
+            "variable_id": "electric_out",
+            "unit": "kW",
+            "values": list(best_g),
+        },
+        f"{grid_inst}__electricity_import": {
+            "instance_id": grid_inst,
+            "variable_id": "electricity_import",
+            "unit": "kW",
+            "values": list(best_m),
+        },
         **{
-            f"{inst}__electricity_in": DeviceSeries(
-                instance_id=inst,
-                variable_id="electricity_in",
-                unit="kW",
-                values=tuple(round(v, 6) for v in vals),
-            )
+            f"{inst}__electricity_in": {
+                "instance_id": inst,
+                "variable_id": "electricity_in",
+                "unit": "kW",
+                "values": [round(v, 6) for v in vals],
+            }
             for inst, vals in sorted(load_series.items())
         },
     }
 
-    ctx.write_engineering_solution(
-        EngineeringSolutionPayload(
-            solver_summary=SolverSummary(
-                termination_reason="optimal" if final_gap <= tolerance else "not_solved",
-                math_status="solved" if final_gap <= tolerance else "feasible",
-                has_feasible_solution=True,
-                objective_value=round(best_primal, 6),
-                objective_unit="CNY",
-                best_bound=round(best_dual, 6),
-                relative_gap=round(final_gap, 8),
-                solver_diagnostics={
-                    "algorithm": f"{ctx.manifest.plugin_id}@{ctx.manifest.version}",
-                    "iterations": iters_run,
-                },
-            ),
-            construction_units=tuple(units),
-            planning_variables=standalone or None,
-            series=out_series,
-            system_series={
-                "system__net_grid_import": SystemSeries(
-                    block="power_balance",
-                    variable="net_grid_import",
-                    unit="kW",
-                    values=tuple(best_m),
-                )
-            },
-            metrics={
+    solution_payload: dict[str, Any] = {
+        "schema": "ies.engineering-solution",
+        "schema_version": "1.0.0",
+        "solver_summary": {
+            "termination_reason": "optimal" if final_gap <= tolerance else "not_solved",
+            "math_status": "solved" if final_gap <= tolerance else "feasible",
+            "has_feasible_solution": True,
+            "objective_value": round(best_primal, 6),
+            "objective_unit": "CNY",
+            "best_bound": round(best_dual, 6),
+            "relative_gap": round(final_gap, 8),
+            "solver_diagnostics": {
+                "algorithm": PLUGIN_REF,
                 "iterations": iters_run,
-                "step_hours": step_hours,
-                "total_cost_cny": round(best_primal, 6),
-                "total_demand_kwh": round(total_demand_kwh, 6),
-                "total_dispatch_kwh": round(sum(best_g) * step_hours, 6),
-                "total_grid_import_kwh": round(sum(best_m) * step_hours, 6),
             },
-            model_sources={
-                "algorithm": f"{ctx.manifest.plugin_id}@{ctx.manifest.version}",
-                "step_count": steps,
-            },
-        )
+        },
+        "construction_units": units,
+        "series": out_series,
+        "system_series": {
+            "system__net_grid_import": {
+                "block": "power_balance",
+                "variable": "net_grid_import",
+                "unit": "kW",
+                "values": list(best_m),
+            }
+        },
+        "metrics": {
+            "iterations": iters_run,
+            "step_hours": step_hours,
+            "total_cost_cny": round(best_primal, 6),
+            "total_demand_kwh": round(total_demand_kwh, 6),
+            "total_dispatch_kwh": round(sum(best_g) * step_hours, 6),
+            "total_grid_import_kwh": round(sum(best_m) * step_hours, 6),
+        },
+        "model_sources": {
+            "algorithm": PLUGIN_REF,
+            "step_count": steps,
+        },
+    }
+    if standalone:
+        solution_payload["planning_variables"] = standalone
+
+    (work_out / "solution.json").write_text(
+        json.dumps(solution_payload, ensure_ascii=False, sort_keys=True, allow_nan=False, indent=2) + "\n",
+        encoding="utf-8",
     )
+
+
+def main() -> None:
+    work_in = Path(os.environ.get("PIES_WORK_IN", "/work/in"))
+    work_out = Path(os.environ.get("PIES_WORK_OUT", "/work/out"))
+    work_out.mkdir(parents=True, exist_ok=True)
+    solve_dispatch(work_in, work_out)
+
+
+if __name__ == "__main__":
+    main()

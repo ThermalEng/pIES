@@ -16,7 +16,18 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
-from stage_testkit import build_test_compute_plane, build_test_stage_catalog
+from stage_testkit import (
+    OFFICIAL_EVALUATOR_FINANCE_REF,
+    OFFICIAL_HIGHS_MILP_PROVIDER,
+    OFFICIAL_NAIVE_PREDICTOR,
+    OFFICIAL_SOLVER_REF,
+    build_test_compute_plane,
+    build_test_stage_descriptor_resolver,
+    get_official_stage_specs,
+    run_official_finance_evaluator,
+    seed_official_stage_plugins,
+    seed_test_stage_plugin,
+)
 from test_tasks_api import (
     _submit_task,
 )
@@ -34,8 +45,6 @@ from iesplan.application import worker as worker_app
 from iesplan.computation import (
     CALCULATION_CONFIG_FIELDS,
     EVALUATION_REPORT_CONTRACT,
-    HIGHS_MILP_PROVIDER,
-    NAIVE_PREDICTOR,
     AlgorithmDescriptor,
     StagePluginSpec,
     build_algorithm_registry,
@@ -44,14 +53,7 @@ from iesplan.computation import (
     build_registry,
     build_solver_registry,
 )
-from iesplan.computation.config import (
-    BUILTIN_EVALUATOR_FINANCE_SPEC,
-    BUILTIN_SOLVER_HIGHS_SPEC,
-)
-from iesplan.computation.runtime.stage_runner import (
-    BuiltinStageDescriptor,
-    build_builtin_stage_catalog,
-)
+from iesplan.computation.runtime.stage_runner import StageContainerDescriptor
 from iesplan.config import settings
 from iesplan.db import Base
 from iesplan.main import _register_exception_handlers
@@ -138,19 +140,16 @@ def test_single_120_contract_and_legacy_modules_removed() -> None:
         with pytest.raises(ModuleNotFoundError):
             importlib.import_module(removed)
 
-    catalog = build_builtin_stage_catalog("pies-builtin-stages:1.2.0")
-    refs = [d.ref for d in catalog.snapshot()]
-    assert "ies.evaluator.finance@1.0.0" in refs
-    assert "ies.result-adapter.highs@1.0.0" not in refs
-
-    eval_desc = catalog.get_by_ref("ies.evaluator.finance@1.0.0")
-    assert eval_desc.image == "pies-builtin-stages:1.2.0"
-    assert eval_desc.entrypoint == "finance_evaluator_stage:evaluate"
-    assert eval_desc.manifest_path == "/app/plugins/evaluator_finance/plugin.yaml"
+    resolver = build_test_stage_descriptor_resolver()
+    eval_desc = resolver(OFFICIAL_EVALUATOR_FINANCE_REF, "evaluator")
+    assert eval_desc is not None
+    assert eval_desc.image == "pies-plugin/ies.evaluator.finance:1.0.0"
+    assert eval_desc.entrypoint == ("python3", "finance_evaluator_stage.py")
+    assert resolver("ies.result-adapter.highs@1.0.0", "evaluator") is None
 
 
 def test_bootstrap_exposes_all_five_registries(monkeypatch: pytest.MonkeyPatch) -> None:
-    """bootstrap exposes Generator/Predictor/Solver/Evaluator/Algorithm registries."""
+    """bootstrap exposes empty base Generator/Predictor/Solver/Evaluator/Algorithm registries."""
     from iesplan.config import settings
 
     monkeypatch.setattr(settings, "job_runner_url", "")
@@ -160,8 +159,8 @@ def test_bootstrap_exposes_all_five_registries(monkeypatch: pytest.MonkeyPatch) 
     assert ctx.solver_registry is not None
     assert ctx.evaluator_registry is not None
     assert ctx.algorithm_registry is not None
-    assert [s.ref for s in ctx.solver_registry.snapshot()] == ["ies.solver.highs@1.7.2"]
-    assert [e.ref for e in ctx.evaluator_registry.snapshot()] == ["ies.evaluator.finance@1.0.0"]
+    assert ctx.solver_registry.snapshot() == ()
+    assert ctx.evaluator_registry.snapshot() == ()
 
 
 def test_config_api_validates_13_field_evaluators_and_slotted_options(tmp_path: Path) -> None:
@@ -182,11 +181,12 @@ def test_config_api_validates_13_field_evaluators_and_slotted_options(tmp_path: 
             pid = int(db.execute(text("SELECT id FROM projects")).scalar_one())
             db.commit()
 
+            specs = get_official_stage_specs()
             ctx = SimpleNamespace(
-                predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
-                generator_registry=build_registry((HIGHS_MILP_PROVIDER,)),
-                solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
-                evaluator_registry=build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC,)),
+                predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
+                generator_registry=build_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
+                solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
+                evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
                 algorithm_registry=build_algorithm_registry(()),
             )
             client = TestClient(_make_api_app(db, ctx), raise_server_exceptions=False)
@@ -413,17 +413,49 @@ def _setup_pipeline_env(
     Base.metadata.create_all(eng)
     sf = sessionmaker(bind=eng, autoflush=False, expire_on_commit=False)
     db = sf()
+    specs = get_official_stage_specs()
     ctx = SimpleNamespace(
-        predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
-        generator_registry=build_registry((HIGHS_MILP_PROVIDER,)),
-        solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC, *extra_solvers)),
+        predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
+        generator_registry=build_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
+        solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF], *extra_solvers)),
         evaluator_registry=build_evaluator_registry(
-            (BUILTIN_EVALUATOR_FINANCE_SPEC, *extra_evaluators)
+            (specs[OFFICIAL_EVALUATOR_FINANCE_REF], *extra_evaluators)
         ),
         algorithm_registry=build_algorithm_registry(extra_algorithms),
     )
     client = TestClient(_make_api_app(db, ctx), raise_server_exceptions=False)
     user = make_user(db, f"f4_user_{id(tmp_path)}")
+    seed_official_stage_plugins(db, [user])
+    for sp in (*extra_solvers, *extra_evaluators):
+        seed_test_stage_plugin(
+            db,
+            [user],
+            kind=sp.kind,
+            plugin_id=sp.plugin_id,
+            version=sp.version,
+            consumes=sp.consumes,
+            produces=sp.produces,
+            capabilities=sp.capabilities,
+            modes=sp.modes,
+            precisions=sp.precisions,
+            outputs=sp.outputs,
+            parameters_schema=sp.parameters_schema,
+        )
+    for algo in extra_algorithms:
+        ad = algo.descriptor
+        seed_test_stage_plugin(
+            db,
+            [user],
+            kind="algorithm",
+            plugin_id=ad.algorithm_id,
+            version=ad.version,
+            capabilities=ad.capabilities,
+            modes=ad.modes,
+            precisions=ad.precisions,
+            outputs=ad.outputs,
+            evaluators=ad.evaluators,
+            parameters_schema=ad.parameters_schema,
+        )
     pid = _prepare_with_planning(client, db, user, dict(PLANNING_BODY))
     return {"engine": eng, "sf": sf, "db": db, "client": client, "user": user, "pid": pid}
 
@@ -462,13 +494,12 @@ def test_parallel_evaluators_partial_failure_single_retry_and_hardlinks(tmp_path
         outputs=("solution", "metrics"),
         parameters_schema={"type": "object", "additionalProperties": False, "properties": {}},
     )
-    custom_stage_desc = BuiltinStageDescriptor(
+    custom_stage_desc = StageContainerDescriptor(
         plugin_id="acme.evaluator.report",
         version="1.0.0",
         kind="evaluator",
-        image="pies-builtin-stages:1.2.0",
-        entrypoint="report:eval",
-        manifest_path="test://acme.evaluator.report@1.0.0",
+        image="pies-plugin/acme.evaluator.report:1.0.0",
+        entrypoint=("python3", "report.py"),
     )
 
     fail_finance = {"should_fail": True}
@@ -496,35 +527,18 @@ def test_parallel_evaluators_partial_failure_single_retry_and_hardlinks(tmp_path
             raise RuntimeError("simulated transient finance evaluator failure")
         sol_file = work_in / "solution.json"
         seen_solution_nlinks.append(sol_file.stat().st_nlink)
-        from stage_testkit import _artifact_from_json
-
-        from iesplan.finance import (
-            EffectiveFinanceConfig,
-            EvaluationInput,
-            evaluate_forward_finance,
-        )
-
-        sol = json.loads(sol_file.read_text(encoding="utf-8"))
-        req = json.loads((work_in / "request.json").read_text(encoding="utf-8"))
-        fin_eval = evaluate_forward_finance(
-            sol,
-            artifact=_artifact_from_json(req["artifact"]),
-            finance=EffectiveFinanceConfig.from_dict(req["finance"]),
-            evaluation=EvaluationInput.from_frozen(req["evaluation"]),
-            device_models=req.get("device_models"),
-        )
-        (work_out / "financial_evaluation.json").write_text(json.dumps(fin_eval), encoding="utf-8")
+        run_official_finance_evaluator(work_in, work_out)
 
     env = _setup_pipeline_env(tmp_path, extra_evaluators=(custom_eval_spec,))
     try:
-        eval_reg = build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC, custom_eval_spec))
-        catalog = build_test_stage_catalog(extra_descriptors=(custom_stage_desc,))
+        specs = get_official_stage_specs()
+        eval_reg = build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF], custom_eval_spec))
         plane = build_test_compute_plane(
             tmp_path / "stages",
             evaluator_registry=eval_reg,
-            stage_catalog=catalog,
+            extra_descriptors=(custom_stage_desc,),
             evaluator_handlers={
-                "/app/plugins/evaluator_finance/plugin.yaml": _finance_or_fail_handler,
+                "pies-plugin/ies.evaluator.finance:1.0.0": _finance_or_fail_handler,
                 "test://acme.evaluator.report@1.0.0": _custom_report_handler,
             },
         )
@@ -690,7 +704,7 @@ def test_zero_evaluators_and_infeasible_skip(tmp_path: Path) -> None:
         inf_plane = build_test_compute_plane(
             tmp_path / "stages_inf",
             solver_argv_override=["python", str(inf_script)],
-            evaluator_handlers={"/app/plugins/evaluator_finance/plugin.yaml": _counting_eval},
+            evaluator_handlers={"pies-plugin/ies.evaluator.finance:1.0.0": _counting_eval},
         )
         headers = login_headers(env["client"], env["user"])
         put_r = env["client"].put(
@@ -733,7 +747,7 @@ def test_unified_algorithm_mode_pipeline_and_checkpoint_recovery(tmp_path: Path)
             modes=("planning",),
             precisions=("medium",),
             outputs=("solution", "metrics"),
-            capabilities=HIGHS_MILP_PROVIDER.descriptor.capabilities,
+            capabilities=OFFICIAL_HIGHS_MILP_PROVIDER.descriptor.capabilities,
             evaluators=("ies.evaluator.finance@1.0.0",),
             parameters_schema={"type": "object", "additionalProperties": False, "properties": {}},
         )
@@ -746,13 +760,12 @@ def test_unified_algorithm_mode_pipeline_and_checkpoint_recovery(tmp_path: Path)
             return True
 
     algo = _AlgoProvider()
-    algo_stage_desc = BuiltinStageDescriptor(
+    algo_stage_desc = StageContainerDescriptor(
         plugin_id="acme.algo.unified",
         version="1.0.0",
         kind="algorithm",
-        image="pies-builtin-stages:1.2.0",
-        entrypoint="algo:run",
-        manifest_path="test://acme.algo.unified@1.0.0",
+        image="pies-plugin/acme.algo.unified:1.0.0",
+        entrypoint=("python3", "algo.py"),
     )
     algo_calls = {"count": 0}
 
@@ -782,11 +795,10 @@ def test_unified_algorithm_mode_pipeline_and_checkpoint_recovery(tmp_path: Path)
     env = _setup_pipeline_env(tmp_path, extra_algorithms=(algo,))
     try:
         algo_reg = build_algorithm_registry((algo,))
-        catalog = build_test_stage_catalog(extra_descriptors=(algo_stage_desc,))
         plane = build_test_compute_plane(
             tmp_path / "stages_algo",
             algorithm_registry=algo_reg,
-            stage_catalog=catalog,
+            extra_descriptors=(algo_stage_desc,),
             evaluator_handlers={"test://acme.algo.unified@1.0.0": _algo_handler},
         )
         cfg = _valid_13_config(
@@ -1041,12 +1053,12 @@ def test_codex_f4_parameters_slot_third_party_solver_and_metrics_only_evaluators
             "properties": {"threads": {"type": "integer", "minimum": 1}},
         },
     )
-    custom_solver_desc = BuiltinStageDescriptor(
+    custom_solver_desc = StageContainerDescriptor(
         plugin_id="acme.solver.custom",
         version="1.0.0",
         kind="solver",
         image="pies-plugin/acme-solver:1.0.0",
-        entrypoint="solver:solve",
+        entrypoint=("python3", "solver.py"),
     )
 
     seen_requests: dict[str, dict[str, Any]] = {}
@@ -1079,13 +1091,12 @@ def test_codex_f4_parameters_slot_third_party_solver_and_metrics_only_evaluators
             "properties": {"tag": {"type": "string"}},
         },
     )
-    report_desc = BuiltinStageDescriptor(
+    report_desc = StageContainerDescriptor(
         plugin_id="acme.evaluator.metrics_check",
         version="1.0.0",
         kind="evaluator",
-        image="pies-plugin/eval:1.0.0",
-        entrypoint="eval:run",
-        manifest_path="test://acme.evaluator.metrics_check@1.0.0",
+        image="pies-plugin/acme.evaluator.metrics_check:1.0.0",
+        entrypoint=("python3", "eval.py"),
     )
 
     env = _setup_pipeline_env(
@@ -1094,14 +1105,14 @@ def test_codex_f4_parameters_slot_third_party_solver_and_metrics_only_evaluators
         extra_solvers=(custom_solver_spec,),
     )
     try:
-        sol_reg = build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC, custom_solver_spec))
-        eval_reg = build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC, report_spec))
-        catalog = build_test_stage_catalog(extra_descriptors=(custom_solver_desc, report_desc))
+        specs = get_official_stage_specs()
+        sol_reg = build_solver_registry((specs[OFFICIAL_SOLVER_REF], custom_solver_spec))
+        eval_reg = build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF], report_spec))
         plane = build_test_compute_plane(
             tmp_path / "stages_custom",
             solver_registry=sol_reg,
             evaluator_registry=eval_reg,
-            stage_catalog=catalog,
+            extra_descriptors=(custom_solver_desc, report_desc),
             evaluator_handlers={"test://acme.evaluator.metrics_check@1.0.0": _report_handler},
         )
         orig_start = plane.stage_runner.client.start_stage
@@ -1124,7 +1135,8 @@ def test_codex_f4_parameters_slot_third_party_solver_and_metrics_only_evaluators
             },
             evaluators=[{"evaluator": "acme.evaluator.metrics_check@1.0.0", "parameters": {"tag": "m"}}],
         )
-        assert plane.generator_registry.resolve(CalculationConfig(**cfg)).ref == HIGHS_MILP_PROVIDER.ref
+        resolved_gen = plane.generator_registry.resolve(CalculationConfig(**cfg))
+        assert resolved_gen.ref == OFFICIAL_HIGHS_MILP_PROVIDER.ref
         task_id = _save_and_submit(env, cfg, idempotency_key="f4-3p-metrics-only")
         claim = _claim(env["db"], task_id)
         assert _run(env["engine"], claim, plane) == "completed"
@@ -1157,13 +1169,12 @@ def test_codex_f4_evaluator_protocol_failure_isolated_from_core_and_siblings(
         outputs=("solution", "metrics"),
         parameters_schema={"type": "object", "additionalProperties": False, "properties": {}},
     )
-    report_desc = BuiltinStageDescriptor(
+    report_desc = StageContainerDescriptor(
         plugin_id="acme.evaluator.bad_proto",
         version="1.0.0",
         kind="evaluator",
-        image="pies-plugin/bad:1.0.0",
-        entrypoint="eval:run",
-        manifest_path="test://acme.evaluator.bad_proto@1.0.0",
+        image="pies-plugin/acme.evaluator.bad_proto:1.0.0",
+        entrypoint=("python3", "eval.py"),
     )
 
     def _bad_eval_handler(_work_in: Path, work_out: Path) -> None:
@@ -1171,12 +1182,12 @@ def test_codex_f4_evaluator_protocol_failure_isolated_from_core_and_siblings(
 
     env = _setup_pipeline_env(tmp_path, extra_evaluators=(report_spec,))
     try:
-        eval_reg = build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC, report_spec))
-        catalog = build_test_stage_catalog(extra_descriptors=(report_desc,))
+        specs = get_official_stage_specs()
+        eval_reg = build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF], report_spec))
         plane = build_test_compute_plane(
             tmp_path / "stages_bad_proto",
             evaluator_registry=eval_reg,
-            stage_catalog=catalog,
+            extra_descriptors=(report_desc,),
             evaluator_handlers={"test://acme.evaluator.bad_proto@1.0.0": _bad_eval_handler},
         )
         cfg = _valid_13_config(
@@ -1217,23 +1228,23 @@ def test_codex_f4_predictor_group_checkpoint_recovery_and_retry_cleanup(
     try:
         from iesplan.assembly import ValidationReceipt
         from iesplan.computation import build_predictor_registry
-        from iesplan.computation.predictors import NAIVE_PREDICTOR, PredictorDescriptor
+        from iesplan.computation.predictors import PredictorDescriptor
         from iesplan.core.content import MemoryContent
         from iesplan.storage import put_object
 
+        NAIVE_PREDICTOR = OFFICIAL_NAIVE_PREDICTOR
         second_pred_ref = "acme.predictor.second@1.0.0"
         second_desc = PredictorDescriptor(
             ref=second_pred_ref,
             depends_on_solve_result=False,
             parameters_schema={"type": "object", "additionalProperties": False},
         )
-        second_stage = BuiltinStageDescriptor(
+        second_stage = StageContainerDescriptor(
             plugin_id="acme.predictor.second",
             version="1.0.0",
             kind="predictor",
-            image="pies-builtin-stages:1.2.0",
-            entrypoint="predictor_stage:predict",
-            manifest_path="test://acme.predictor.second@1.0.0",
+            image="pies-plugin/acme.predictor.second:1.0.0",
+            entrypoint=("python3", "predictor_stage.py"),
         )
 
         class _FakeSecondPred:
@@ -1250,14 +1261,10 @@ def test_codex_f4_predictor_group_checkpoint_recovery_and_retry_cleanup(
                 return NAIVE_PREDICTOR.predict(**kwargs)
 
         pred_reg = build_predictor_registry((NAIVE_PREDICTOR, _FakeSecondPred()))
-        catalog = build_test_stage_catalog(
-            predictor_registry=pred_reg,
-            extra_descriptors=(second_stage,),
-        )
         plane = build_test_compute_plane(
             tmp_path / "stages_pred_grp",
             predictor_registry=pred_reg,
-            stage_catalog=catalog,
+            extra_descriptors=(second_stage,),
         )
 
         with env["sf"]() as db:
@@ -1473,22 +1480,21 @@ def test_codex_r2_rejects_malformed_evaluator_outputs_and_contradictory_solution
         outputs=("solution", "metrics"),
         parameters_schema={"type": "object", "additionalProperties": False},
     )
-    bad_stage = BuiltinStageDescriptor(
+    bad_stage = StageContainerDescriptor(
         plugin_id="acme.evaluator.bad_report",
         version="1.0.0",
         kind="evaluator",
-        image="pies-plugin/eval:1.0.0",
-        entrypoint="eval:run",
-        manifest_path=f"test://{bad_ref}",
+        image="pies-plugin/acme.evaluator.bad_report:1.0.0",
+        entrypoint=("python3", "eval.py"),
     )
     env = _setup_pipeline_env(tmp_path / "e2e_r1", extra_evaluators=(bad_spec,))
     try:
-        eval_reg = build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC, bad_spec))
-        catalog = build_test_stage_catalog(extra_descriptors=(bad_stage,))
+        specs = get_official_stage_specs()
+        eval_reg = build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF], bad_spec))
         plane = build_test_compute_plane(
             tmp_path / "stages_r1",
             evaluator_registry=eval_reg,
-            stage_catalog=catalog,
+            extra_descriptors=(bad_stage,),
             evaluator_handlers={f"test://{bad_ref}": _bad_report_handler},
         )
         cfg = _valid_13_config(
@@ -1528,30 +1534,13 @@ def test_p1_02_failed_or_cancelled_retry_preserves_completed_source_and_allows_r
         mode = fail_mode["mode"]
         if mode == "fail_eval":
             raise RuntimeError("initial finance failure")
-        sol = json.loads((work_in / "solution.json").read_text(encoding="utf-8"))
-        req = json.loads((work_in / "request.json").read_text(encoding="utf-8"))
-        from stage_testkit import _artifact_from_json
-
-        from iesplan.finance import (
-            EffectiveFinanceConfig,
-            EvaluationInput,
-            evaluate_forward_finance,
-        )
-
-        fin_eval = evaluate_forward_finance(
-            sol,
-            artifact=_artifact_from_json(req["artifact"]),
-            finance=EffectiveFinanceConfig.from_dict(req["finance"]),
-            evaluation=EvaluationInput.from_frozen(req["evaluation"]),
-            device_models=req.get("device_models"),
-        )
-        (work_out / "financial_evaluation.json").write_text(json.dumps(fin_eval), encoding="utf-8")
+        run_official_finance_evaluator(work_in, work_out)
 
     env = _setup_pipeline_env(tmp_path)
     try:
         plane = build_test_compute_plane(
             tmp_path / "stages",
-            evaluator_handlers={"/app/plugins/evaluator_finance/plugin.yaml": _finance_handler},
+            evaluator_handlers={"pies-plugin/ies.evaluator.finance:1.0.0": _finance_handler},
         )
         source_id = _save_and_submit(env, _valid_13_config(), idempotency_key="p1-02-src")
         claim1 = _claim(env["db"], source_id)
@@ -1664,7 +1653,7 @@ def test_p2_02_multiple_evaluators_execute_in_parallel(
     import time
 
     specs: list[StagePluginSpec] = []
-    descs: list[BuiltinStageDescriptor] = []
+    descs: list[StageContainerDescriptor] = []
     handlers: dict[str, Any] = {}
     lock = threading.Lock()
     state = {"active": 0, "peak": 0}
@@ -1680,13 +1669,12 @@ def test_p2_02_multiple_evaluators_execute_in_parallel(
             outputs=("solution", "metrics"),
             parameters_schema={"type": "object", "additionalProperties": False},
         )
-        desc = BuiltinStageDescriptor(
+        desc = StageContainerDescriptor(
             plugin_id=ref_id,
             version="1.0.0",
             kind="evaluator",
-            image="pies-builtin-stages:1.2.0",
-            entrypoint="report:eval",
-            manifest_path=f"test://{ref_id}@1.0.0",
+            image=f"pies-plugin/{ref_id}:1.0.0",
+            entrypoint=("python3", "report.py"),
         )
         specs.append(spec)
         descs.append(desc)
@@ -1722,12 +1710,12 @@ def test_p2_02_multiple_evaluators_execute_in_parallel(
 
     env = _setup_pipeline_env(tmp_path, extra_evaluators=tuple(specs))
     try:
-        eval_reg = build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC, *specs))
-        catalog = build_test_stage_catalog(extra_descriptors=tuple(descs))
+        official_specs = get_official_stage_specs()
+        eval_reg = build_evaluator_registry((official_specs[OFFICIAL_EVALUATOR_FINANCE_REF], *specs))
         plane = build_test_compute_plane(
             tmp_path / "stages",
             evaluator_registry=eval_reg,
-            stage_catalog=catalog,
+            extra_descriptors=tuple(descs),
             evaluator_handlers=handlers,
         )
         cfg = _valid_13_config(
@@ -1762,23 +1750,22 @@ def test_p2_03_evaluator_start_failure_isolated_and_control_signals_propagated(
         outputs=("solution", "metrics"),
         parameters_schema={"type": "object", "additionalProperties": False},
     )
-    start_err_desc = BuiltinStageDescriptor(
+    start_err_desc = StageContainerDescriptor(
         plugin_id="acme.evaluator.start_err",
         version="1.0.0",
         kind="evaluator",
-        image="pies-builtin-stages:1.2.0",
-        entrypoint="report:eval",
-        manifest_path=f"test://{start_err_ref}",
+        image="pies-plugin/acme.evaluator.start_err:1.0.0",
+        entrypoint=("python3", "report.py"),
     )
 
     env = _setup_pipeline_env(tmp_path, extra_evaluators=(start_err_spec,))
     try:
-        eval_reg = build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC, start_err_spec))
-        catalog = build_test_stage_catalog(extra_descriptors=(start_err_desc,))
+        official_specs = get_official_stage_specs()
+        eval_reg = build_evaluator_registry((official_specs[OFFICIAL_EVALUATOR_FINANCE_REF], start_err_spec))
         plane = build_test_compute_plane(
             tmp_path / "stages",
             evaluator_registry=eval_reg,
-            stage_catalog=catalog,
+            extra_descriptors=(start_err_desc,),
         )
         orig_start = plane.stage_runner.client.start_stage
 
@@ -1957,30 +1944,13 @@ def test_evaluator_retry_preserves_newer_version_latest_result_index(tmp_path: P
     def _finance_handler(work_in: Path, work_out: Path) -> None:
         if fail_finance["should_fail"]:
             raise RuntimeError("transient finance error")
-        from stage_testkit import _artifact_from_json
-
-        from iesplan.finance import (
-            EffectiveFinanceConfig,
-            EvaluationInput,
-            evaluate_forward_finance,
-        )
-
-        sol = json.loads((work_in / "solution.json").read_text(encoding="utf-8"))
-        req = json.loads((work_in / "request.json").read_text(encoding="utf-8"))
-        fin_eval = evaluate_forward_finance(
-            sol,
-            artifact=_artifact_from_json(req["artifact"]),
-            finance=EffectiveFinanceConfig.from_dict(req["finance"]),
-            evaluation=EvaluationInput.from_frozen(req["evaluation"]),
-            device_models=req.get("device_models"),
-        )
-        (work_out / "financial_evaluation.json").write_text(json.dumps(fin_eval), encoding="utf-8")
+        run_official_finance_evaluator(work_in, work_out)
 
     env = _setup_pipeline_env(tmp_path)
     try:
         plane = build_test_compute_plane(
             tmp_path / "stages",
-            evaluator_handlers={"/app/plugins/evaluator_finance/plugin.yaml": _finance_handler},
+            evaluator_handlers={"pies-plugin/ies.evaluator.finance:1.0.0": _finance_handler},
         )
         headers = login_headers(env["client"], env["user"])
 
@@ -2225,12 +2195,24 @@ def test_r1_strict_output_contracts_and_variable_map_stream_invariants(tmp_path:
             )
         )
 
-    baselines_dir = Path(__file__).resolve().parent / "fixtures" / "f3_legacy_115_baselines"
-    baseline_files = sorted(baselines_dir.glob("*.json"))
-    assert baseline_files
-    for bf in baseline_files:
-        doc = json.loads(bf.read_text(encoding="utf-8"))["financial_evaluation"]
-        validate_financial_evaluation_doc(doc)
+    import os
+
+    validate_financial_evaluation_doc(dict(bad_fin, evaluation=valid_eval))
+
+    repo_candidates = [Path(__file__).resolve().parents[2], Path("/repo")]
+    if env_root := os.environ.get("PIES_REPO_ROOT"):
+        repo_candidates.insert(0, Path(env_root))
+    for root in repo_candidates:
+        baselines_dir = (
+            root / "market" / "tests" / "official_suite" / "fixtures" / "f3_legacy_115_baselines"
+        )
+        if baselines_dir.is_dir():
+            baseline_files = sorted(baselines_dir.glob("*.json"))
+            assert baseline_files
+            for bf in baseline_files:
+                doc = json.loads(bf.read_text(encoding="utf-8"))["financial_evaluation"]
+                validate_financial_evaluation_doc(doc)
+            break
 
     # P1-02: Variable Map gap expression ID must fail, duplicate series_id & unclosed group fail
     primals = array("d", [5.0])

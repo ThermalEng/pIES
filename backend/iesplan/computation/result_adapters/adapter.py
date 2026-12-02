@@ -19,14 +19,14 @@ from typing import Any, NoReturn
 
 import ijson
 
-from iesplan.computation.bundle import PRIMAL_SOLUTION_OUTPUT_PATH
-from iesplan.computation.contracts.outputs import validate_engineering_solution_doc
-from iesplan.computation.errors import ComputationUnavailableError
-from iesplan.computation.generators.highs_milp import (
+from iesplan.computation.bundle import (
     PARAMETERS_PATH,
+    PRIMAL_SOLUTION_OUTPUT_PATH,
     VARIABLE_MAP_SCHEMA,
     VARIABLE_MAP_VERSION,
 )
+from iesplan.computation.contracts.outputs import validate_engineering_solution_doc
+from iesplan.computation.errors import ComputationUnavailableError
 from iesplan.computation.protocols import (
     MATH_STATUSES,
     ComputeResult,

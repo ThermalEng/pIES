@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 import pathlib
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
@@ -19,21 +18,29 @@ from iesplan.computation.protocols import (
     check_finite_json,
 )
 from iesplan.core.content import Content, MemoryContent
+from iesplan.core.schemas import contract_schema_path, load_contract_schema
 from iesplan.core.yamlmini import dump as _yaml_dump
 
 if TYPE_CHECKING:
     from iesplan.computation.contracts.compatibility import StagePluginSpec
 
-SCHEMA_PATH = pathlib.Path(__file__).parent / "schema" / "solver-bundle-1.0.0.schema.json"
+SCHEMA_FILE = "solver-bundle-1.0.0.schema.json"
 RESERVED_MANIFEST_PATHS = frozenset({"bundle.yaml"})
 INPUT_PATH_PREFIX = "input/"
 OUTPUT_PATH_PREFIX = "output/"
 PRIMAL_SOLUTION_OUTPUT_PATH = "output/primal_solution.json"
+PARAMETERS_PATH = "input/parameters.json"
+VARIABLE_MAP_SCHEMA = "ies.variable-map"
+VARIABLE_MAP_VERSION = "1.0.0"
 
 
 def load_bundle_schema() -> dict[str, Any]:
-    """加载发布的 Bundle JSON Schema（包内资源，随包发布）。"""
-    return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    """加载发布的 Bundle JSON Schema（单源 contracts/schemas/）。"""
+    return load_contract_schema(SCHEMA_FILE)
+
+
+def bundle_schema_path() -> pathlib.Path:
+    return contract_schema_path(SCHEMA_FILE)
 
 
 def normalize_bundle(data: Mapping[str, Any]) -> dict[str, Any]:
@@ -134,7 +141,6 @@ __all__ = [
     "OUTPUT_PATH_PREFIX",
     "PRIMAL_SOLUTION_OUTPUT_PATH",
     "RESERVED_MANIFEST_PATHS",
-    "SCHEMA_PATH",
     "export_bundle_files",
     "load_bundle_schema",
     "manifest_to_yaml_bytes",

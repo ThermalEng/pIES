@@ -24,6 +24,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
+from stage_testkit import seed_official_stage_plugins
 
 import iesplan.audit.persistence  # noqa: F401
 import iesplan.configuration.persistence  # noqa: F401
@@ -43,15 +44,12 @@ from iesplan.application import ecosystem as ecosystem_app
 from iesplan.application.ecosystem import market_remote
 from iesplan.application.packages.transfers import export_excel
 from iesplan.computation.config import (
-    BUILTIN_EVALUATOR_FINANCE_SPEC,
-    BUILTIN_SOLVER_HIGHS_SPEC,
     build_algorithm_registry,
     build_evaluator_registry,
     build_solver_registry,
 )
-from iesplan.computation.generators import HIGHS_MILP_PROVIDER
 from iesplan.computation.generators import build_registry as build_generator_registry
-from iesplan.computation.predictors import NAIVE_PREDICTOR, build_predictor_registry
+from iesplan.computation.predictors import build_predictor_registry
 from iesplan.computation.runtime.job_runner_client import JobRunnerClient
 from iesplan.config import settings as app_settings
 from iesplan.db import Base
@@ -160,7 +158,7 @@ def _build_plugin_zip_bytes(
         f"description: {description}",
         "license: MPL-2.0",
         "compatibility:",
-        '  pies: ">=1.2.0,<2.0.0"',
+        '  pies: ">=1.3.0,<2.0.0"',
         "consumes:",
         *[f"  - {c}" for c in consumes_list],
         "produces:",
@@ -168,7 +166,9 @@ def _build_plugin_zip_bytes(
         "runtime:",
         "  language: python",
         '  python: "3.12"',
-        "entrypoint: main:evaluate",
+        "  entrypoint:",
+        "    - python3",
+        "    - main.py",
         "parameters_schema:",
         "  type: object",
         "  additionalProperties: false",
@@ -251,16 +251,16 @@ def _make_client(
         app.state.bootstrap_context = SimpleNamespace(
             job_runner_client=job_runner_client,
             session_factory=db_factory,
-            predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
-            generator_registry=build_generator_registry((HIGHS_MILP_PROVIDER,)),
-            solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
-            evaluator_registry=build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC,)),
+            predictor_registry=build_predictor_registry(()),
+            generator_registry=build_generator_registry(()),
+            solver_registry=build_solver_registry(()),
+            evaluator_registry=build_evaluator_registry(()),
             algorithm_registry=build_algorithm_registry(()),
         )
         yield client
 
 
-def test_stage_catalog_merges_builtin_and_user_enabled_ready_plugins(
+def test_stage_catalog_merges_official_suite_and_user_enabled_ready_plugins(
     db: Session,
     db_factory: sessionmaker[Session],
     tmp_path: Path,
@@ -269,6 +269,7 @@ def test_stage_catalog_merges_builtin_and_user_enabled_ready_plugins(
     member_a = make_user(db, "e5a_cat_a", role="engineer")
     member_b = make_user(db, "e5a_cat_b", role="engineer")
     db.commit()
+    seed_official_stage_plugins(db, [admin, member_a, member_b])
 
     jr_client = _FakeJobRunnerTransport(stage_root=tmp_path / "stages").make_client()
     carbon_zip = _build_plugin_zip_bytes(
@@ -339,14 +340,14 @@ def test_stage_catalog_merges_builtin_and_user_enabled_ready_plugins(
         assert set(body_a) == {"predictors", "generators", "solvers", "evaluators", "algorithms"}
 
         assert [x["ref"] for x in body_a["predictors"]] == ["ies.predictor.naive@1.0.0"]
-        assert body_a["predictors"][0]["source"] == "builtin"
+        assert body_a["predictors"][0]["source"] == "ecosystem"
         assert body_a["generators"][0]["ref"] == "ies.generator.highs_milp@1.0.0"
         assert body_a["solvers"][0]["ref"] == "ies.solver.highs@1.7.2"
         assert body_a["algorithms"] == []
 
         eval_by_ref = {item["ref"]: item for item in body_a["evaluators"]}
         assert set(eval_by_ref) == {"ies.evaluator.finance@1.0.0", "acme.evaluator.carbon@1.2.0"}
-        assert eval_by_ref["ies.evaluator.finance@1.0.0"]["source"] == "builtin"
+        assert eval_by_ref["ies.evaluator.finance@1.0.0"]["source"] == "ecosystem"
         eco_item = eval_by_ref["acme.evaluator.carbon@1.2.0"]
         assert eco_item == {
             "ref": "acme.evaluator.carbon@1.2.0",
@@ -1203,10 +1204,10 @@ def test_async_market_install_enables_member_on_build_completion(
         cat = ecosystem_app.get_stage_catalog_case(
             fresh_db,
             member,
-            predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
-            generator_registry=build_generator_registry((HIGHS_MILP_PROVIDER,)),
-            solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
-            evaluator_registry=build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC,)),
+            predictor_registry=build_predictor_registry(()),
+            generator_registry=build_generator_registry(()),
+            solver_registry=build_solver_registry(()),
+            evaluator_registry=build_evaluator_registry(()),
             algorithm_registry=build_algorithm_registry(()),
         )
         assert "acme.evaluator.async_eval@1.0.0" in {e["ref"] for e in cat["evaluators"]}
