@@ -168,6 +168,7 @@ test.describe('1.3.0 离线示范项目包完整闭环验收', () => {
       const hpDev = deviceList.find((dev) => dev?.device_type === 'ies.device.heat_pump')
       expect(hpDev?.name, 'Expected a heat_pump device in campus-heat-pump.zip').toBeTruthy()
       const currentCop = Number(hpDev!.params?.cop ?? 3.5)
+      const expectedCop = Number((currentCop + 0.3).toFixed(2))
       await requestJson(
         apiCtx.request,
         'PUT',
@@ -182,7 +183,7 @@ test.describe('1.3.0 离线示范项目包完整闭环验收', () => {
                 name: hpDev!.name,
                 device_type: hpDev!.device_type,
                 kind: hpDev!.kind ?? 'new',
-                params: { ...(hpDev!.params ?? {}), cop: Number((currentCop + 0.3).toFixed(2)) },
+                params: { ...(hpDev!.params ?? {}), cop: expectedCop },
               },
             },
           ],
@@ -202,9 +203,19 @@ test.describe('1.3.0 离线示范项目包完整闭环验收', () => {
         ? updatedProject.draft.content.model.devices
         : Object.values(updatedProject.draft?.content?.model?.devices ?? {})
       expect(updatedDevices.length).toBe(deviceList.length)
+      const updatedHeatPump = updatedDevices.find((dev) => dev.name === hpDev!.name)
+      expect(updatedHeatPump?.params?.cop).toBe(expectedCop)
 
       const rerun = await submitAndWaitCompleted(apiCtx.request, token, clonedId)
       expect(rerun.detail.task.status).toBe('completed')
+      const rerunResult = await requestJson(
+        apiCtx.request,
+        'GET',
+        `/api/projects/${clonedId}/tasks/${rerun.taskId}/result`,
+        undefined,
+        token,
+      )
+      expect(rerunResult.result?.solver_summary?.has_feasible_solution).toBe(true)
       session.assertNoErrors()
     } finally {
       await uiCtx.close()
