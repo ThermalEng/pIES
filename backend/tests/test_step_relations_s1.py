@@ -5,13 +5,14 @@ import json
 from pathlib import Path
 
 import pytest
+from device_testkit import validate_assembly_doc
 from stage_testkit import get_official_generator_descriptor
 
 from iesplan.application.tasks.submissions import (
     InvalidRequestError,
     _check_step_constraint_capability,
 )
-from iesplan.assembly import parse_assembly_doc, validate_assembly_doc
+from iesplan.assembly import parse_assembly_doc
 from iesplan.core.contracts import Constraint, PlanningConfig, PlanningConfigError
 from iesplan.core.yamlmini import dump as yaml_dump
 from iesplan.core.yamlmini import load as yaml_load
@@ -24,8 +25,6 @@ VALID = SAMPLES / "valid" / "campus.assembly.yaml"
 
 @pytest.fixture
 def doc():
-    from iesplan.devices import init_registry
-    init_registry()
     parsed = parse_assembly_doc(VALID.read_text(encoding="utf-8"))
     assert parsed.ok, parsed.diagnostics
     return parsed.doc

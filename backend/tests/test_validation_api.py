@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+from device_testkit import seed_official_devices
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -96,7 +97,7 @@ def engine() -> Iterator[sa.Engine]:
 
 
 @pytest.fixture()
-def factory(engine: sa.Engine) -> Iterator[sessionmaker]:
+def factory(engine: sa.Engine, data_dir: Path) -> Iterator[sessionmaker]:
     """会话工厂(expire_on_commit=False) + 种子用户(管理员 id=1 / 工程师 id=2)。
 
     业务规则(0.8.0+/管理员不持有项目): 项目一律由工程师创建并持有;
@@ -108,10 +109,12 @@ def factory(engine: sa.Engine) -> Iterator[sessionmaker]:
             session, "admin", "Admin12345", role="admin",
             force_password_change=False, display_name="管理员",
         )
-        identity.create_user(
+        engineer = identity.create_user(
             session, "engineer", "Engineer12345", role="engineer",
             force_password_change=False, display_name="工程师",
         )
+        seed_official_devices(session, engineer.id)
+        session.commit()
         from stage_testkit import seed_official_stage_plugins
 
         seed_official_stage_plugins(session)
@@ -238,8 +241,7 @@ def test_empty_project_blocked(client: TestClient, factory: sessionmaker) -> Non
     assert report["status"] == "blocked"
     assert report["blocks_submit"] is True
     codes = _diag_codes(report["diagnostics"])
-    # 模型完整性: 缺电网连接 + 缺负荷
-    assert "VALID-MODEL-001" in codes
+    # 模型完整性: 缺负荷
     assert "VALID-MODEL-002" in codes
     # 数据: 未绑定
     assert "VALID-DATA-001" in codes
@@ -250,9 +252,9 @@ def test_empty_project_blocked(client: TestClient, factory: sessionmaker) -> Non
         d["code"] == "VALID-CONFIG-001" and d["severity"] == "error" and d["blocking"]
         for d in report["diagnostics"]
     )
-    # summary 计数一致(模型 2 + 数据 1 + 配置 1)
+    # summary 计数一致(模型、数据与配置各 1)
     summary = report["summary"]
-    assert summary["blocking"] >= 4
+    assert summary["blocking"] >= 3
 
 
 def test_complete_project_passes(client: TestClient, factory: sessionmaker) -> None:
@@ -322,7 +324,7 @@ def test_baseline_confirm_no_precheck_gate(client: TestClient, factory: sessionm
     assert "VALID-FIN-001" not in codes
     # 模型与数据缺失, 继续阻断
     assert report["blocks_submit"] is True
-    assert {"VALID-MODEL-001", "VALID-MODEL-002", "VALID-DATA-001"} <= codes
+    assert {"VALID-MODEL-002", "VALID-DATA-001"} <= codes
     resp = client.post(
         f"/api/projects/{pid}/validation/baseline-confirm",
         json={"assumptions": DEFAULT_ASSUMPTIONS},
@@ -335,7 +337,7 @@ def test_baseline_confirm_no_precheck_gate(client: TestClient, factory: sessionm
     assert "VALID-FIN-001" not in codes
     # 模型与数据仍缺失, 继续阻断
     assert report["blocks_submit"] is True
-    assert {"VALID-MODEL-001", "VALID-MODEL-002", "VALID-DATA-001"} <= codes
+    assert {"VALID-MODEL-002", "VALID-DATA-001"} <= codes
 
 
 def test_baseline_confirm_with_explicit_assumptions(

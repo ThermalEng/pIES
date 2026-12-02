@@ -76,7 +76,7 @@ def _stub_context(client: TestClient, health: dict[str, str]) -> None:
 
 def test_readyz_503_when_db_unavailable(client: TestClient) -> None:
     """数据库不可用时就绪探针应返回 503 及标准错误体。"""
-    _stub_context(client, {"db": "unavailable", "storage": "ok", "registry": "ok"})
+    _stub_context(client, {"db": "unavailable", "storage": "ok"})
     resp = client.get("/api/readyz")
     assert resp.status_code == 503
     body = resp.json()
@@ -86,19 +86,18 @@ def test_readyz_503_when_db_unavailable(client: TestClient) -> None:
 
 def test_readyz_200_when_db_available(client: TestClient) -> None:
     """数据库、存储与设备注册表均可用时就绪探针应返回 200。"""
-    _stub_context(client, {"db": "ok", "storage": "ok", "registry": "ok"})
+    _stub_context(client, {"db": "ok", "storage": "ok"})
     resp = client.get("/api/readyz")
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "ok"
     assert body["db"] == "ok"
     assert body["storage"] == "ok"
-    assert body["registry"] == "ok"
 
 
 def test_readyz_503_when_storage_unavailable(client: TestClient) -> None:
     """存储能力不可用时就绪探针应返回 503(覆盖 API 实际必需的已装配能力)。"""
-    _stub_context(client, {"db": "ok", "storage": "unavailable", "registry": "ok"})
+    _stub_context(client, {"db": "ok", "storage": "unavailable"})
     resp = client.get("/api/readyz")
     assert resp.status_code == 503
     body = resp.json()
@@ -108,30 +107,10 @@ def test_readyz_503_when_storage_unavailable(client: TestClient) -> None:
 
 def test_readyz_503_when_storage_missing(client: TestClient) -> None:
     """已装配上下文缺存储能力键时就绪探针应返回 503(缺一即 503, 不 fallback)。"""
-    _stub_context(client, {"db": "ok", "registry": "ok"})
+    _stub_context(client, {"db": "ok"})
     resp = client.get("/api/readyz")
     assert resp.status_code == 503
     assert resp.json()["error"]["code"] == "API-RZ-003"
-
-
-def test_readyz_503_when_registry_unavailable(client: TestClient) -> None:
-    """设备注册表不可用时就绪探针应返回 503(High-6 修复)。
-
-    A3 脱敏: 响应不得泄露原始异常串(内部路径/细节只进日志)。
-    """
-    _stub_context(
-        client,
-        {"db": "ok", "storage": "ok", "registry": "error: boom-secret-detail"},
-    )
-    resp = client.get("/api/readyz")
-    assert resp.status_code == 503
-    body = resp.json()
-    assert body["error"]["code"] == "API-RZ-002"
-    assert body["error"]["message_key"] == "ies.error.registry_unavailable"
-    # 脱敏断言: 响应不含原始异常详情
-    assert body["error"]["params"]["detail"] == "unavailable"
-    assert "boom-secret-detail" not in resp.text
-    assert "error: boom-secret-detail" not in resp.text
 
 
 def test_readyz_503_when_context_missing(client: TestClient) -> None:

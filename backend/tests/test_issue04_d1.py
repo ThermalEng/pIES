@@ -10,14 +10,20 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-
-from iesplan.assembly import validate_assembly_doc
-from iesplan.core.yamlmini import load as yaml_load
-from iesplan.application.tasks.submissions import _check_demand_capabilities
-from iesplan.finance import SCHEMA_VERSION, EffectiveFinanceConfig, FinanceOverrides, FinanceProfile, FinanceTripletError, merge_effective
-from iesplan.tasks.contracts import InvalidRequestError
+from device_testkit import official_device_path, validate_assembly_doc
 from test_finance_triplet import _profile_payload
 
+from iesplan.application.tasks.submissions import _check_demand_capabilities
+from iesplan.core.yamlmini import load as yaml_load
+from iesplan.finance import (
+    SCHEMA_VERSION,
+    EffectiveFinanceConfig,
+    FinanceOverrides,
+    FinanceProfile,
+    FinanceTripletError,
+    merge_effective,
+)
+from iesplan.tasks.contracts import InvalidRequestError
 
 RATE = {"rate": {"value": "25", "unit": "CNY/kW"}}
 DIR = Path(__file__).resolve().parent.parent / "iesplan" / "assembly" / "samples"
@@ -137,8 +143,6 @@ def test_demand_tax_references_and_vat_override_are_input_only():
 
 
 def _assembly():
-    from iesplan.devices import init_registry
-    init_registry()
     doc = yaml_load((DIR / "valid" / "campus.assembly.yaml").read_text("utf-8"))
     finance_doc = yaml_load((DIR / "finance" / "campus.effective-finance.yaml").read_text("utf-8"))
     finance_doc["demand_charges"] = {"main_charge": deepcopy(RATE), "second_charge": deepcopy(RATE)}
@@ -237,7 +241,7 @@ def test_demand_property_ref_uses_instance_minimum(instance_floor, should_accept
     from iesplan.devices.parser2 import parse_device_model_v2
 
     raw = yaml_load(
-        (DIR.parent.parent / "devices" / "catalog" / "grid_connection.yaml").read_text("utf-8")
+        official_device_path("ies.device.grid_connection").read_text("utf-8")
     )
     raw["properties"]["import_floor_kw"] = {
         "value": 12,
@@ -272,7 +276,7 @@ def test_demand_property_ref_default_is_used_without_override():
     from iesplan.devices.parser2 import parse_device_model_v2
 
     raw = yaml_load(
-        (DIR.parent.parent / "devices" / "catalog" / "grid_connection.yaml").read_text("utf-8")
+        official_device_path("ies.device.grid_connection").read_text("utf-8")
     )
     raw["properties"]["import_floor_kw"] = {
         "value": -1, "unit": "kW",
@@ -301,7 +305,7 @@ def test_demand_property_ref_accepts_planning_takeover_of_negative_old_value(pla
     from iesplan.devices.parser2 import parse_device_model_v2
 
     raw = yaml_load(
-        (DIR.parent.parent / "devices" / "catalog" / "grid_connection.yaml").read_text("utf-8")
+        official_device_path("ies.device.grid_connection").read_text("utf-8")
     )
     raw["properties"]["import_floor_kw"] = {
         "value": 1, "unit": "kW",

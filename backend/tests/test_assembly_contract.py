@@ -17,6 +17,7 @@ import json
 from pathlib import Path
 
 import pytest
+from device_testkit import validate_assembly_text
 
 from iesplan.assembly import (
     ASSEMBLY_SCHEMA_PATH,
@@ -27,7 +28,6 @@ from iesplan.assembly import (
     ValidationReceipt,
     canonicalize_assembly_doc,
     parse_assembly_doc,
-    validate_assembly_text,
 )
 from iesplan.assembly.diags import (
     ASM_BIND_INVALID,
@@ -84,12 +84,6 @@ def _validate_campus(text, **kwargs):
     return validate_assembly_text(text, **kwargs)
 
 
-@pytest.fixture
-def init_registry():
-    from iesplan.devices import init_registry
-
-    init_registry()
-    yield
 
 
 def _validated_text():
@@ -585,25 +579,25 @@ class TestSamples:
 
 
 class TestDomainGates:
-    def test_valid_sample_issues_artifact(self, init_registry):
+    def test_valid_sample_issues_artifact(self):
         result = validate_assembly_text(_load("campus.assembly.yaml"), package_dir=SAMPLES_DIR)
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
         assert not any(d.blocking for d in result.diagnostics)
         assert "data/campus_load.data.csv" in result.artifact.canonical_text
 
-    def test_unknown_definition_blocked(self, init_registry):
+    def test_unknown_definition_blocked(self):
         text = (INVALID_DIR / "bad.definition-unknown.assembly.yaml").read_text(encoding="utf-8")
         result = validate_assembly_text(text, package_dir=SAMPLES_DIR)
         assert result.artifact is None
         assert any(d.code == ASM_REF_MODEL_UNREG and d.blocking for d in result.diagnostics)
 
-    def test_undeclared_property_blocked(self, init_registry):
+    def test_undeclared_property_blocked(self):
         text = (INVALID_DIR / "bad.property-undeclared.assembly.yaml").read_text(encoding="utf-8")
         result = validate_assembly_text(text, package_dir=SAMPLES_DIR)
         assert result.artifact is None
         assert any(d.code == ASM_INPUT_UNDECLARED and d.blocking for d in result.diagnostics)
 
-    def test_missing_predefined_binding_blocked(self, init_registry):
+    def test_missing_predefined_binding_blocked(self):
         text = (INVALID_DIR / "bad.predefined-missing.assembly.yaml").read_text(encoding="utf-8")
         result = validate_assembly_text(text, package_dir=SAMPLES_DIR)
         assert result.artifact is None
@@ -614,13 +608,13 @@ class TestDomainGates:
             for d in result.diagnostics
         )
 
-    def test_predefined_endpoint_in_connections_blocked(self, init_registry):
+    def test_predefined_endpoint_in_connections_blocked(self):
         text = (INVALID_DIR / "bad.endpoint-predefined.assembly.yaml").read_text(encoding="utf-8")
         result = validate_assembly_text(text, package_dir=SAMPLES_DIR)
         assert result.artifact is None
         assert any(d.code == ASM_EDGE_BAD_ENDPOINT and d.blocking for d in result.diagnostics)
 
-    def test_csv_device_mismatch_blocked(self, init_registry):
+    def test_csv_device_mismatch_blocked(self):
         text = _load("campus.assembly.yaml").replace(
             "path: data/campus_load.data.csv", "path: data/campus_heat.data.csv"
         )
@@ -631,7 +625,7 @@ class TestDomainGates:
             for d in result.diagnostics
         )
 
-    def test_csv_missing_content_blocked(self, init_registry):
+    def test_csv_missing_content_blocked(self):
         text = _load("campus.assembly.yaml").replace(
             "path: data/campus_load.data.csv", "path: data/gone.data.csv"
         )
@@ -739,7 +733,7 @@ class TestFinanceGates:
         assert set(effective.energy_prices) >= {"grid_import", "pv_export"}
         assert effective_from_yaml(effective_to_yaml(effective)).to_dict() == effective.to_dict()
 
-    def test_snapshot_profile_mismatch_blocked(self, init_registry):
+    def test_snapshot_profile_mismatch_blocked(self):
         text = _load("campus.assembly.yaml").replace("profile_id: cn-north-demo", "profile_id: other")
         result = _validate_campus(text)
         assert result.artifact is None
@@ -748,7 +742,7 @@ class TestFinanceGates:
             for d in result.diagnostics
         )
 
-    def test_object_ref_without_injection_blocked(self, init_registry):
+    def test_object_ref_without_injection_blocked(self):
         text = _load("campus.assembly.yaml").replace(
             "    kind: relative_file\n    path: finance/campus.effective-finance.yaml",
             "    kind: object\n    object_id: fin:campus",
@@ -760,7 +754,7 @@ class TestFinanceGates:
             for d in result.diagnostics
         )
 
-    def test_object_ref_with_injection_passes(self, init_registry):
+    def test_object_ref_with_injection_passes(self):
         text = _load("campus.assembly.yaml").replace(
             "    kind: relative_file\n    path: finance/campus.effective-finance.yaml",
             "    kind: object\n    object_id: fin:campus",
@@ -771,7 +765,7 @@ class TestFinanceGates:
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
         assert result.artifact.receipt.to_dict()["finance_snapshot"]["profile_id"] == "cn-north-demo"
 
-    def test_missing_instance_binding_blocked(self, init_registry):
+    def test_missing_instance_binding_blocked(self):
         text = _load("campus.assembly.yaml").replace(
             "    heat_load:\n      type: none\n", ""
         )
@@ -782,7 +776,7 @@ class TestFinanceGates:
             for d in result.diagnostics
         )
 
-    def test_unknown_finance_type_blocked(self, init_registry):
+    def test_unknown_finance_type_blocked(self):
         text = _load("campus.assembly.yaml").replace("finance_type: pv_system", "finance_type: nope")
         result = _validate_campus(text)
         assert result.artifact is None
@@ -791,7 +785,7 @@ class TestFinanceGates:
             for d in result.diagnostics
         )
 
-    def test_undeclared_driver_blocked(self, init_registry):
+    def test_undeclared_driver_blocked(self):
         text = _load("campus.assembly.yaml").replace("capacity_kw:\n", "capacity_nope:\n")
         result = _validate_campus(text)
         assert result.artifact is None
@@ -800,7 +794,7 @@ class TestFinanceGates:
             for d in result.diagnostics
         )
 
-    def test_incomplete_drivers_blocked(self, init_registry):
+    def test_incomplete_drivers_blocked(self):
         text = _load("campus.assembly.yaml").replace(
             "        generated_kwh:\n"
             "          interface: electric_out\n"
@@ -816,7 +810,7 @@ class TestFinanceGates:
         )
         assert list(diag.params["missing"]) == ["generated_kwh"]
 
-    def test_existing_skips_sunk_drivers(self, init_registry):
+    def test_existing_skips_sunk_drivers(self):
         # existing 只要求 period_variable_om.linear 齐全；沉没分量不强制映射。
         # 存量 pv1 的 planning 不得再引用沉没分量(upfront/annual)，目标与约束
         # 同步改写为仅含周期分量与计费分量。
@@ -835,7 +829,7 @@ class TestFinanceGates:
         result = _validate_campus(text)
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
 
-    def test_driver_dims_mismatch_blocked(self, init_registry):
+    def test_driver_dims_mismatch_blocked(self):
         # capacity_kw 改绑功率接口：CNY/kW × (kW·h) ≠ currency
         text = _load("campus.assembly.yaml").replace(
             "        capacity_kw:\n          property: rated_capacity_kwp",
@@ -850,7 +844,7 @@ class TestFinanceGates:
             for d in result.diagnostics
         )
 
-    def test_driver_unknown_target_blocked(self, init_registry):
+    def test_driver_unknown_target_blocked(self):
         text = _load("campus.assembly.yaml").replace(
             "          property: rated_capacity_kwp",
             "          property: rated_capacity_nope",
@@ -862,14 +856,14 @@ class TestFinanceGates:
             for d in result.diagnostics
         )
 
-    def test_scalar_upfront_annual_and_interface_period_pass(self, init_registry):
+    def test_scalar_upfront_annual_and_interface_period_pass(self):
         """合法组合放行: 标量 property 用于 upfront/annual, period 只用
         接口时序(园区样例即此形态)。"""
         result = _validate_campus(_load("campus.assembly.yaml"))
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
         assert not any(d.blocking for d in result.diagnostics)
 
-    def test_scalar_period_variable_om_blocked(self, init_registry):
+    def test_scalar_period_variable_om_blocked(self):
         """禁令组合阻断: 标量 property×无时间维度费率被 period_variable_om
         消费, 在装配公开输入边界以明确诊断拒绝, 不进入求解。"""
         from iesplan.finance import effective_from_yaml
@@ -936,15 +930,15 @@ class TestTariffGates:
             for d in result.diagnostics
         )
 
-    def test_unknown_price_blocked(self, init_registry):
+    def test_unknown_price_blocked(self):
         text = _load("campus.assembly.yaml").replace("price: grid_import", "price: nope")
         self._reason(text, "price_unknown")
 
-    def test_unknown_instance_blocked(self, init_registry):
+    def test_unknown_instance_blocked(self):
         text = _load("campus.assembly.yaml").replace("instance: grid", "instance: nope", 1)
         self._reason(text, "instance_unknown")
 
-    def test_unknown_interface_blocked(self, init_registry):
+    def test_unknown_interface_blocked(self):
         text = _load("campus.assembly.yaml").replace(
             "interface: electricity_import", "interface: nope", 1
         )
@@ -960,7 +954,7 @@ class TestTariffGates:
         ],
     )
     def test_technical_direction_independent_of_purchase_sale(
-        self, init_registry, binding, interface
+        self, binding, interface
     ):
         text = _load("campus.assembly.yaml")
         previous = (
@@ -970,7 +964,7 @@ class TestTariffGates:
         result = _validate_campus(text)
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
 
-    def test_carrier_mismatch_blocked(self, init_registry):
+    def test_carrier_mismatch_blocked(self):
         # electricity 价格绑到 heat 接口：方向自由，载体仍阻断
         text = _load("campus.assembly.yaml").replace(
             "    instance: grid\n    interface: electricity_import",
@@ -979,7 +973,7 @@ class TestTariffGates:
         )
         self._reason(text, "carrier_mismatch")
 
-    def test_predefined_interface_not_meterable(self, init_registry):
+    def test_predefined_interface_not_meterable(self):
         text = _load("campus.assembly.yaml").replace(
             "    instance: grid\n    interface: electricity_import",
             "    instance: pv1\n    interface: solar_irradiance",
@@ -987,7 +981,7 @@ class TestTariffGates:
         )
         self._reason(text, "interface_not_meterable")
 
-    def test_bidirectional_net_interface_not_meterable(self, init_registry):
+    def test_bidirectional_net_interface_not_meterable(self):
         text = _load("campus.assembly.yaml").replace(
             "    instance: grid\n    interface: electricity_import",
             "    instance: bat1\n    interface: electricity",
@@ -1003,20 +997,20 @@ class TestTariffGates:
         assert doc is None
         assert any(d.code == "ASM-SYN-005" for d in diags)
 
-    def test_binding_id_reserved_blocked(self, init_registry):
+    def test_binding_id_reserved_blocked(self):
         text = _load("campus.assembly.yaml").replace("  import_meter:\n", "  import__meter:\n")
         self._reason(text, "binding_id_reserved")
 
-    def test_binding_id_clash_blocked(self, init_registry):
+    def test_binding_id_clash_blocked(self):
         text = _load("campus.assembly.yaml").replace("  import_meter:\n", "  grid:\n")
         self._reason(text, "binding_id_clashes_instance")
 
-    def test_time_series_price_passes(self, init_registry):
+    def test_time_series_price_passes(self):
         text = _load("campus.assembly.yaml").replace("price: grid_import\n", "price: grid_import_tou\n", 1)
         result = _validate_campus(text)
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
 
-    def test_series_point_count_not_checked_at_assembly(self, init_registry):
+    def test_series_point_count_not_checked_at_assembly(self):
         # 全期覆盖不在装配核对(只核对分辨率一致): 点数不符仍签发,
         # 覆盖核对统一在任务提交边界(见 tasks 域 check_tariff_horizon_coverage)。
         from iesplan.finance import effective_from_yaml
@@ -1039,7 +1033,7 @@ class TestTariffGates:
         )
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
 
-    def test_series_resolution_mismatch_blocked(self, init_registry):
+    def test_series_resolution_mismatch_blocked(self):
         from iesplan.finance import effective_from_yaml
 
         raw = (SAMPLES_DIR / "finance" / "campus.effective-finance.yaml").read_text(
@@ -1079,13 +1073,13 @@ class TestPlanningGates:
             for d in result.diagnostics
         )
 
-    def test_undefined_identifier_blocked(self, init_registry):
+    def test_undefined_identifier_blocked(self):
         text = _load("campus.assembly.yaml").replace(
             "pv1__upfront_capex + 1 year", "nope__upfront_capex + 1 year"
         )
         self._reason(text, "ASM-PLAN-003", "undefined_identifier")
 
-    def test_sunk_component_reference_blocked(self, init_registry):
+    def test_sunk_component_reference_blocked(self):
         # 存量 pv1 引用沉没分量 upfront_capex
         text = _load("campus.assembly.yaml").replace(
             "  pv1:\n    definition:\n      id: ies.device.pv\n    asset_origin: new",
@@ -1093,41 +1087,41 @@ class TestPlanningGates:
         )
         self._reason(text, "ASM-PLAN-003", "sunk_component_reference")
 
-    def test_unproduced_none_instance_blocked(self, init_registry):
+    def test_unproduced_none_instance_blocked(self):
         text = _load("campus.assembly.yaml").replace(
             "pv1__upfront_capex + 1 year", "grid__upfront_capex + 1 year"
         )
         self._reason(text, "ASM-PLAN-003", "unproduced_component")
 
-    def test_direction_suffix_mismatch_blocked(self, init_registry):
+    def test_direction_suffix_mismatch_blocked(self):
         text = _load("campus.assembly.yaml").replace(
             "import_meter__period_energy_purchase", "import_meter__period_energy_sale"
         )
         self._reason(text, "ASM-PLAN-003", "direction_suffix_mismatch")
 
-    def test_currency_mismatch_blocked(self, init_registry):
+    def test_currency_mismatch_blocked(self):
         text = _load("campus.assembly.yaml").replace("900000 CNY", "900000 USD")
         self._reason(text, "ASM-PLAN-002", "currency_mismatch")
 
-    def test_dimension_mismatch_blocked(self, init_registry):
+    def test_dimension_mismatch_blocked(self):
         text = _load("campus.assembly.yaml").replace(
             "    expression: pv1__upfront_capex + 1 year * pv1__annual_fixed_om + pv1__period_variable_om + import_meter__period_energy_purchase",
             "    expression: pv1__upfront_capex + pv1__annual_fixed_om",
         )
         self._reason(text, "ASM-PLAN-002", "dimension_mismatch")
 
-    def test_syntax_error_blocked(self, init_registry):
+    def test_syntax_error_blocked(self):
         text = _load("campus.assembly.yaml").replace(
             "    expression: pv1__upfront_capex + 1 year * pv1__annual_fixed_om + pv1__period_variable_om + import_meter__period_energy_purchase",
             "    expression: pv1__upfront_capex +* 3",
         )
         self._reason(text, "ASM-PLAN-001", "expression_syntax")
 
-    def test_invalid_sense_blocked(self, init_registry):
+    def test_invalid_sense_blocked(self):
         text = _load("campus.assembly.yaml").replace("sense: minimize", "sense: minimizex")
         self._reason(text, "ASM-PLAN-003", "objective_invalid")
 
-    def test_valid_variable_passes(self, init_registry):
+    def test_valid_variable_passes(self):
         text = _load("campus.assembly.yaml").replace(
             "      unit: kWp\n  constraints:",
             "      unit: kWp\n"
@@ -1142,13 +1136,13 @@ class TestPlanningGates:
         result = _validate_campus(text)
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
 
-    def test_variable_string_bound_accepted(self, init_registry):
+    def test_variable_string_bound_accepted(self):
         # 界为十进制: 确定性投影输出规范字符串界，结构层接受(旧断言“字符串界
         # 阻断”与公共契约冲突，公共 PlanningConfig.to_dict 恒输出字符串界)。
         result = _validate_campus(_load("campus.assembly.yaml"))
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
 
-    def test_variable_float_bound_blocked(self, init_registry):
+    def test_variable_float_bound_blocked(self):
         text = _load("campus.assembly.yaml").replace(
             '      lower_bound: "0"',
             "      lower_bound: 0.5",
@@ -1159,7 +1153,7 @@ class TestPlanningGates:
             d.code == "ASM-SYN-005" and d.blocking for d in result.diagnostics
         )
 
-    def test_variable_reserved_collision_blocked(self, init_registry):
+    def test_variable_reserved_collision_blocked(self):
         text = _load("campus.assembly.yaml").replace(
             "    pv_cap:\n"
             "      device_ref: pv1\n"
@@ -1173,7 +1167,7 @@ class TestPlanningGates:
         )
         self._reason(text, "ASM-PLAN-003", "variable_reserved_collision")
 
-    def test_variable_unknown_parameter_blocked(self, init_registry):
+    def test_variable_unknown_parameter_blocked(self):
         text = _load("campus.assembly.yaml").replace(
             "    pv_cap:\n"
             "      device_ref: pv1\n"
@@ -1187,7 +1181,7 @@ class TestPlanningGates:
         )
         self._reason(text, "ASM-PLAN-003", "variable_unknown_parameter")
 
-    def test_disabled_constraint_skipped(self, init_registry):
+    def test_disabled_constraint_skipped(self):
         text = _load("campus.assembly.yaml").replace(
             '    annual_purchase_cap:\n'
             '      type: annual_purchase_cost_limit\n'
@@ -1200,7 +1194,7 @@ class TestPlanningGates:
         result = _validate_campus(text)
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
 
-    def test_constraint_unknown_type_blocked(self, init_registry):
+    def test_constraint_unknown_type_blocked(self):
         text = _load("campus.assembly.yaml").replace(
             "      type: annual_purchase_cost_limit",
             "      type: budget_cap",

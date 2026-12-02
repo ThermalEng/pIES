@@ -12,29 +12,19 @@ from pathlib import Path
 import pytest
 from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model
 from bundle_testkit import materialized_file
-from iesplan.assembly import validate_assembly_text
+from device_testkit import get_device, official_device_path, validate_assembly_text
 from iesplan.computation import CalculationConfig, build_registry, materialize_non_predictive_series
 from iesplan.core.yamlmini import load as yaml_load
-from iesplan.devices import (
-    get_device,
-    init_registry,
-    instantiate_template,
-    parse_device_model_v2,
-    to_dict,
-)
+from iesplan.devices import instantiate_template, parse_device_model_v2, to_dict
 from iesplan.finance import EffectiveFinanceConfig, EvaluationInput
 from iesplan.modeling import build_math_contribution
 from legacy_solve_testkit import HIGHS_ADAPTER_PATH
 from milp.highs_milp import GENERATOR_REF, SOLVER_REF
 
-CATALOG = Path(__file__).resolve().parents[3] / "backend" / "iesplan" / "devices" / "catalog"
 CURVE_ID = "ies.device.power_curve"
 SYNTHETIC_DAY = (0.0, 0.25, 0.75, 1.0) * 6
 
 
-@pytest.fixture(autouse=True)
-def device_catalog():
-    init_registry()
 
 
 def _curve_csv() -> bytes:
@@ -194,7 +184,7 @@ def _coeffs(row) -> dict[str, float]:
 
 
 def test_public_model_parser_and_template_instantiator_preserve_units() -> None:
-    raw = yaml_load((CATALOG / "power_curve.yaml").read_text(encoding="utf-8"))
+    raw = yaml_load(official_device_path(CURVE_ID).read_text(encoding="utf-8"))
     parsed = parse_device_model_v2(raw)
     assert parsed.ok and parsed.document is not None
     assert parsed.document.interfaces["unit_output"].unit == "1"

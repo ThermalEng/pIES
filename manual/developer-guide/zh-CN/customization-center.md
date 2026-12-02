@@ -24,7 +24,7 @@
 
 | 来源类别 | 稳定标识格式 | 所有权、投稿转换与版本规则 |
 |---|---|---|
-| 官方内置与官方市场制品 | `ies.<type>.<slug>` | 保留给官方维护与官方发布；每 `(kind, stable_id)` 在实例目录仅保留 1 个当前生效版本或发布 `revision` |
+| 官方 Market 制品 | `ies.<type>.<slug>` | 保留给官方维护与官方发布；每 `(kind, stable_id)` 在实例目录仅保留 1 个当前生效版本或发布 `revision` |
 | 单实例本地个人自建草稿 | `user.<public_namespace>.<type>.<slug>` | `public_namespace` 为系统分配的 12 位随机 Base32 字符串（60 bit 熵），终身不变，用于单实例自建与跨实例离线导包防撞名及账号名脱敏 |
 | 公共市场社区/厂家制品 | `<publisher>.<type>.<slug>` | 投稿公共市场时统一收敛为可读 `<publisher>` 前缀；首次审核通过时在市场仓库静态文件登记 `<publisher>` 与验证邮箱加密哈希绑定（零明文邮箱），后续仅同一验证邮箱可发布该命名空间新版本/新修订 |
 
@@ -131,7 +131,8 @@
 **单步停用与镜像清理**：
 
 - 管理员停用/卸载本地制品时，直接将目录条目标记为 `disabled` 阻止新任务选择，并尽最大努力经 `job_runner` `delete_plugin_image` 清理带 `pies.managed="true"` 标签的 `pies-plugin/*` 镜像（严禁触碰 `pies-plugin-base`；镜像删除失败仅记录告警并清空状态引用，不维护后台重试或阻断状态机）；
-- **官方基础套件与第三方平等机制**：四大官方核心计算插件（`ies.predictor.naive@1.0.0`、`ies.generator.highs_milp@1.0.0`、`ies.solver.highs@1.7.2`、`ies.evaluator.finance@1.0.0`）维护于 `market/artifacts/ies/`，无任何后端内置特权镜像或硬编码分支；`backend` 镜像内附构建期离线打包的 `/app/official-suite/`（由 `IESPLAN_OFFICIAL_SUITE_DIR` 指向），仅在首次冷启动空库时通过与第三方完全一致的 `build_plugin` + `--network=none` 自检链路导入并安装为本地 `approved + ready` 制品，并写入 `app_settings["official_suite_initialized"]` 单次标记；新创建成员默认启用当前处于 `approved + ready` 状态的官方套件，而已完成初始化的实例在普通重启时不会重新安装或强制恢复已被管理员停用/卸载的制品；跨官方生成器与财务评价器共用的纯财税与指标数学模块维护于 `market/official_shared/`（不含任何平台单位/方程/拓扑解析基础设施），由打包器按 `official_inject.yaml` 注入官方包，并通过 `pies_market.export_official` 单向导出为独立 `pIES-Market` 自包含插件源码；
+- **官方离线套件**包含 11 种基础设备和四个核心计算插件，统一维护于 `market/artifacts/ies/`。Docker 构建将制品打包到 `backend` 的 `/app/official-suite/`。首次初始化走标准设备导入及插件构建和断网自检流程。新成员默认启用当前已审批且就绪的套件制品，管理员停用的制品在重启后仍保持停用。
+- 生成器和财务评价器共用的纯数学规则位于 `market/official_shared/`。打包器按 `official_inject.yaml` 注入共享模块，`pies_market.export_official` 将自包含制品导出到独立市场仓库。
 - **对象引用保护**：仍被历史项目版本、任务快照或证据引用的对象存储包受 `ObjectOwner` 保护不得物理删除。
 
 ## 外部交付自检清单

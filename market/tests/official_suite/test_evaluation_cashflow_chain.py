@@ -524,9 +524,7 @@ def _check_financial(
 
 @pytest.fixture()
 def devices():
-    from iesplan.devices import init_registry  # noqa: E402
 
-    init_registry()
     yield
 
 

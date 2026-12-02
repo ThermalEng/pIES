@@ -137,6 +137,8 @@ def get_unpacked_official_plugins() -> dict[str, Path]:
             if suite_dir is not None:
                 manifest = json.loads((suite_dir / "manifest.json").read_text(encoding="utf-8"))
                 for item in manifest["artifacts"]:
+                    if item["kind"] == "device_model":
+                        continue
                     ref = f"{item['id']}@{item['version']}"
                     dest = tmp_root / f"{item['id']}-{item['version']}"
                     dest.mkdir(parents=True, exist_ok=True)

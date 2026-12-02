@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest  # noqa: E402
 from auth_helpers import login_headers, make_user  # noqa: E402
+from device_testkit import get_device
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
@@ -523,7 +524,8 @@ def test_nonfinite_predefined_constant_rejected_at_entry() -> None:
     for bad in (float("inf"), float("-inf"), float("nan")):
         diags = _validate_device_params(
             "ies.device.electric_load", {"electricity_demand": bad},
-            device_documents={}, device_name="load1",
+            device_documents={"ies.device.electric_load": get_device("ies.device.electric_load")},
+            device_name="load1",
         )
         assert any(
             d.code == "PARAM-UNIT-002" and d.severity == "error" for d in diags
@@ -814,8 +816,6 @@ def test_snapshot_freezes_per_instance_device_models(
     }
     assert restored == models
 
-    from iesplan.devices import get_device
-
     built = build_math_contribution(get_device("ies.device.battery"))
     assert built.ok and built.contribution is not None
     original = built.contribution
@@ -832,15 +832,15 @@ def test_snapshot_freezes_per_instance_device_models(
 
 
 def test_device_catalog_change_does_not_rewrite_history(
-    client: TestClient, db: Session, factory, monkeypatch,
+    client: TestClient, db: Session, factory,
 ) -> None:
     """提交后修改设备目录，历史快照输入不变，新提交不再复用旧快照。
 
     设备文档变更只影响新冻结的贡献；已封存快照行按当时内容解释。
     """
-    import dataclasses
+    from device_testkit import official_device_path
 
-    import iesplan.devices as devices_module
+    from iesplan.application.ecosystem import import_device_model_case
 
     owner = make_user(db, "owner_dev_hist")
     pid = _prepare_project(client, db, owner)
@@ -853,19 +853,11 @@ def test_device_catalog_change_does_not_rewrite_history(
     first_models = jsonable(dict(first.device_models or {}))
     assert first_models
 
-    real_list_devices = devices_module.list_devices
-
-    def _altered_capacity():
-        docs = []
-        for doc in real_list_devices():
-            if doc.device is not None and doc.device.id == "ies.device.battery":
-                props = dict(doc.properties)
-                props["capacity_kwh"] = dataclasses.replace(props["capacity_kwh"], value=2000)
-                doc = dataclasses.replace(doc, properties=props)
-            docs.append(doc)
-        return docs
-
-    monkeypatch.setattr(devices_module, "list_devices", _altered_capacity)
+    administrator = make_user(db, "owner_dev_hist_admin", role="admin")
+    original = official_device_path("ies.device.battery").read_text(encoding="utf-8")
+    updated = original.replace("  capacity_kwh:\n    value: 1000", "  capacity_kwh:\n    value: 2000")
+    assert updated != original
+    import_device_model_case(db, administrator, yaml_text=updated, revision=2)
     status, body2 = _submit(client, pid, owner, {"config_revision": rev}, key="devhist-2")
     assert status == 201, body2
     assert body2["task"]["calc_snapshot_id"] != first_id

@@ -7,14 +7,25 @@ from types import SimpleNamespace
 
 import pytest
 from auth_helpers import make_user
-from test_task_config_revision import (  # noqa: F401
+from test_task_config_revision import (
+    _clean_state as _clean_state,
+)
+from test_task_config_revision import (
     _h,
     _prepare_project,
     _save_config,
-    client,
-    db,
-    engine,
-    factory,
+)
+from test_task_config_revision import (
+    client as client,
+)
+from test_task_config_revision import (
+    db as db,
+)
+from test_task_config_revision import (
+    engine as engine,
+)
+from test_task_config_revision import (
+    factory as factory,
 )
 
 from iesplan.application.tasks.submissions import (

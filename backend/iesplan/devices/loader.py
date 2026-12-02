@@ -1,6 +1,5 @@
-"""设备目录发现与加载（ies.device-model 2.0.0）。
+"""设备模型文件发现与加载（ies.device-model 2.0.0）。
 
-- 插件式：新增设备 = 放入 catalog/<id>.yaml，无需改代码；
 - 受控加载：任一设备校验失败 → 整体拒绝加载；
 - 诊断以 Diagnostic 列表输出，error 级拒载。
 
@@ -22,10 +21,6 @@ from iesplan.core.diagnostics import (
 from iesplan.core.errors import AppError
 from iesplan.devices.contracts2 import DeviceModelDocument
 from iesplan.devices.parser2 import parse_device_model_v2
-
-#: 内置设备目录（仓库内置）
-DEFAULT_CATALOG_DIR = Path(__file__).resolve().parent / "catalog"
-
 
 # ---------------------------------------------------------------------------
 # 目录发现

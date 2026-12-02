@@ -22,12 +22,12 @@ from time import perf_counter
 import pytest
 from _compiler_testkit import HIGHS_MILP_PROVIDER
 from bundle_testkit import materialized_file
+from device_testkit import list_devices, validate_assembly_text
 from ies_official_compute.finance_rules import (
     IRREvaluationStatus,
     PaybackStatus,
     evaluate_project_investment,
 )
-from iesplan.assembly import validate_assembly_text
 from iesplan.computation import (
     SOLVER_BUNDLE_MPS_CONTRACT,
     AttemptContext,
@@ -36,7 +36,6 @@ from iesplan.computation import (
     materialize_non_predictive_series,
 )
 from iesplan.core.content import read_content
-from iesplan.devices import init_registry, list_devices
 from iesplan.finance import effective_from_yaml
 from iesplan.modeling import build_math_contribution
 from legacy_solve_testkit import (
@@ -146,7 +145,6 @@ def _campus_evaluation():
 
 def _campus_inputs():
     """真实 campus 直接输入（与 generator/readiness 测试同一来源）。"""
-    init_registry()
     text = (SAMPLES / "valid" / "campus.assembly.yaml").read_text(encoding="utf-8")
     validated = validate_assembly_text(text, package_dir=SAMPLES)
     assert validated.ok, [(d.code, d.params) for d in validated.diagnostics if d.blocking]
@@ -520,7 +518,6 @@ def test_gas_volume_driver_same_source_across_gates() -> None:
     assert validated.ok, [(d.code, d.params) for d in validated.diagnostics if d.blocking]
     artifact = validated.artifact
 
-    init_registry()
     contributions = {}
     for doc in list_devices():
         built = build_math_contribution(doc)

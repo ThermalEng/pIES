@@ -7,10 +7,9 @@ from __future__ import annotations
 
 import pytest
 from _compiler_testkit import HIGHS_MILP_PROVIDER, evaluate_forward_finance
-from iesplan.assembly import validate_assembly_doc
+from device_testkit import validate_assembly_doc
 from iesplan.computation import CalculationConfig, materialize_non_predictive_series
 from iesplan.core.yamlmini import load as yaml_load
-from iesplan.devices import init_registry
 from iesplan.devices.parser2 import parse_device_model_v2
 from iesplan.finance import ConstructionPayment, EvaluationInput, FinanceProfile, merge_effective
 from legacy_solve_testkit import (
@@ -194,7 +193,6 @@ def _inputs(*, resolution="1h", start_year=2024, rate="12",
     }
     if dispatch:
         models["gen1"] = _contribution(grid_yaml)
-    init_registry()
     result = validate_assembly_doc(
         doc, finance_snapshots={"obj-finance": finance}, device_documents=docs,
     )

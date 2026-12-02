@@ -105,7 +105,7 @@ def _build_health_router() -> APIRouter:
 
     @router.get("/readyz", summary="就绪探针")
     async def readyz(request: Request) -> JSONResponse:
-        """就绪探针: API 实际必需的已装配能力(db/storage/registry)均就绪返回 200, 缺一 503。
+        """就绪探针: API 实际必需的已装配能力(db/storage)均就绪返回 200, 缺一 503。
 
         只消费组合根 ``ApplicationContext.readiness()`` 的公开结果, 不直接探活依赖;
         未装配(启动失败则进程根本不起 serving, 此处为防御)同样 503, 不 fallback。
@@ -121,12 +121,6 @@ def _build_health_router() -> APIRouter:
         required: list[tuple[str, str, str, dict[str, str]]] = [
             ("db", "API-RZ-001", "ies.error.db_unavailable", {"service": "db"}),
             ("storage", "API-RZ-003", "ies.error.storage_unavailable", {"service": "storage"}),
-            (
-                "registry",
-                "API-RZ-002",
-                "ies.error.registry_unavailable",
-                {"service": "modeling_registry", "detail": "unavailable"},
-            ),
         ]
         if "job_runner" in health:
             required.append(
@@ -152,7 +146,6 @@ def _build_health_router() -> APIRouter:
             "service": APP_NAME,
             "db": "ok",
             "storage": "ok",
-            "registry": "ok",
         }
         if "job_runner" in health:
             ready_body["job_runner"] = "ok"

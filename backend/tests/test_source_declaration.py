@@ -16,17 +16,14 @@ from __future__ import annotations
 import json
 
 import pytest
+from device_testkit import build_assembly_doc_from_content, get_device, validate_project_export
 
-from iesplan.assembly.builder import build_assembly_doc_from_content
-from iesplan.assembly.validator import validate_project_export
 from iesplan.computation.sequences import materialize_non_predictive_series
 
 
 @pytest.fixture()
 def devices():
-    from iesplan.devices import init_registry  # noqa: E402
 
-    init_registry()
     yield
 
 
@@ -129,7 +126,8 @@ class TestPrecheckAlignment:
             d
             for d in _validate_device_params(
                 "ies.device.electric_load", {"electricity_demand": decl},
-                device_documents={}, device_name="load1",
+                device_documents={"ies.device.electric_load": get_device("ies.device.electric_load")},
+            device_name="load1",
             )
             if d.code == "PARAM-UNIT-002"
         ]

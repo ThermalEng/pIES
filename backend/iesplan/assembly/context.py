@@ -29,13 +29,6 @@ from iesplan.devices import DeviceModelDocument as DeviceTypeSpec
 # 常量与业务表(与 application/models 同约定;本模块独立声明,不依赖 services)
 # ---------------------------------------------------------------------------
 
-#: 设备参数单位 → W 的换算键(母线固定供给/需求上限估算用)
-PEAK_PARAM_BY_LOAD: dict[str, str] = {
-    "ies.device.electric_load": "peak_power_kw",
-    "ies.device.heat_load": "peak_heat_kw",
-    "ies.device.cooling_load": "peak_cooling_kw",
-}
-
 # ---------------------------------------------------------------------------
 # 上下文与母线汇总类型
 # ---------------------------------------------------------------------------
@@ -98,9 +91,6 @@ class BusSummary:
     source_port_refs: list[str] = field(default_factory=list)
     sink_port_refs: list[str] = field(default_factory=list)
     has_storage: bool = False
-    has_grid: bool = False
-    fixed_supply_max_w: float | None = None  # Σ固定源上限(W)
-    demand_max_w: float | None = None  # Σ需求上限(W)
     n_controllable: int = 0  # 可控变量数(自由度提示)
     n_balance_eq: int = 0  # 平衡方程数(步数×载体数)
 
@@ -117,37 +107,7 @@ def resolve_model(ctx: CheckContext, model: str) -> DeviceTypeSpec | None:
     未注册类型必须被装配显式阻断。transport_pipe 为普通 2.0 设备，
     不再单独判别。
     """
-    registry = ctx.registry
-    if registry is None:
-        registry = default_registry()
-        ctx.registry = registry
-    return registry.get(model)
-
-
-def default_registry() -> dict[str, DeviceTypeSpec]:
-    """装配检查的模块内注册表快照(RR-P2-02/05: 消费 devices 公开 descriptor)。
-
-    从 ``iesplan.devices.list_devices()`` 公开门面构建本模块自己的
-    只读候选字典; 注册表未初始化(未调用 init_registry)或为空都必须使装配
-    不可用并暴露诊断(宪法 5.3/9.5: 禁止静态回退和宽泛异常兜底)。
-    """
-    from iesplan.devices import list_devices
-
-    descriptors = list_devices()
-    merged: dict[str, DeviceTypeSpec] = {}
-    for desc in descriptors:
-        # 直接采用公开 descriptor(不可变映射/元组已冻结), 不复制重建:
-        # 装配只读消费, 共享对象不再可变, 也不会跨模块别名引用下划线符号。
-        if desc.device is not None:
-            merged[desc.device.id] = desc
-    if not merged:
-        raise AppError(
-            "装配检查: YAML 设备注册表为空(未初始化或目录无设备), 装配不可用",
-            code="SYS-CFG-001",
-            message_key="ies.diag.store.config_invalid",
-            params={"service": "assembly"},
-        )
-    return merged
+    return ctx.registry.get(model) if ctx.registry is not None else None
 
 
 # ---------------------------------------------------------------------------
@@ -297,7 +257,6 @@ def to_watts(value: float | None, unit: str | None) -> float | None:
 
 __all__ = [
     "steps_for_year",
-    "PEAK_PARAM_BY_LOAD",
     "UNIT_CATEGORY_DIMS",
     "CheckContext",
     "BusSummary",
@@ -306,7 +265,6 @@ __all__ = [
     "AssemblyPort",
     "DeviceTypeSpec",
     "resolve_model",
-    "default_registry",
     "yaml_device_ports",
     "derive_device_ports",
     "resolve_ports",

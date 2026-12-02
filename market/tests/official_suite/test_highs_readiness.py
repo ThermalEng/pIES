@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 from _compiler_testkit import HIGHS_MILP_PROVIDER
 from bundle_testkit import materialized_file
-from iesplan.assembly import validate_assembly_text
+from device_testkit import list_devices, validate_assembly_text
 from iesplan.computation import (
     SOLVER_BUNDLE_MPS_CONTRACT,
     AttemptContext,
@@ -30,7 +30,6 @@ from iesplan.computation import (
     materialize_non_predictive_series,
 )
 from iesplan.core.content import read_content
-from iesplan.devices import init_registry, list_devices
 from iesplan.finance import effective_from_yaml
 from iesplan.modeling import build_math_contribution
 from legacy_solve_testkit import (
@@ -95,7 +94,6 @@ SAMPLES = BACKEND_ROOT / "iesplan" / "assembly" / "samples"
 
 def _campus_inputs():
     """真实 campus 直接输入（与 generator 测试同一来源）。"""
-    init_registry()
     text = (SAMPLES / "valid" / "campus.assembly.yaml").read_text(encoding="utf-8")
     validated = validate_assembly_text(text, package_dir=SAMPLES)
     assert validated.ok, [(d.code, d.params) for d in validated.diagnostics if d.blocking]

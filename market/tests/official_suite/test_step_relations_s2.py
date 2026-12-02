@@ -5,7 +5,8 @@ from copy import deepcopy
 
 import pytest
 from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model_package
-from iesplan.assembly import parse_assembly_doc, validate_assembly_doc
+from device_testkit import validate_assembly_doc
+from iesplan.assembly import parse_assembly_doc
 from milp.mps import write_mps
 from test_computation_chain import (
     SAMPLES,

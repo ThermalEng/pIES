@@ -117,8 +117,8 @@ def test_publishers_registry_and_zero_plaintext(tmp_path: Path) -> None:
 def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> None:
     res = check_market_pr(MARKET_ROOT, docker_selftest=False)
     assert res["ok"] is True
-    assert res["artifacts_checked"] == 14
-    assert res["active_artifacts"] == 14
+    assert res["artifacts_checked"] == 25
+    assert res["active_artifacts"] == 25
     assert res["delisted_artifacts"] == 0
     assert res["docker_tests_run"] == 0
 
@@ -149,7 +149,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         encoding="utf-8",
     )
     (acme_dir / "README.md").write_text("# ACME Pump\n", encoding="utf-8")
-    assert check_market_pr(active_market)["artifacts_checked"] == 15
+    assert check_market_pr(active_market)["artifacts_checked"] == 26
 
     # Missing status in publishers.yaml must be rejected (must not default to active)
     (active_market / "publishers.yaml").write_text(
@@ -454,7 +454,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
 
     assert validate_market_index(idx1) == idx2
     assert (dist1 / "index.json").read_bytes() == (dist2 / "index.json").read_bytes()
-    assert len(idx1["artifacts"]) == 14
+    assert len(idx1["artifacts"]) == 25
 
     expected_official_ids = {
         "ies.device.solar_pv_sample",
@@ -473,6 +473,9 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
         "ies.evaluator.carbon_reliability",
     }
     by_id = {entry["id"]: entry for entry in idx1["artifacts"]}
+    from pies_market.official_suite import OFFICIAL_DEVICE_MODEL_IDS
+
+    expected_official_ids.update(OFFICIAL_DEVICE_MODEL_IDS)
     assert set(by_id) == expected_official_ids
     assert by_id["ies.evaluator.sample_carbon"]["consumes"] == ["ies.engineering-solution@1.0.0"]
     assert by_id["ies.evaluator.sample_carbon"]["produces"] == ["ies.evaluation-report@1.0.0"]
@@ -537,7 +540,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
         check=False,
     )
     assert chk.returncode == 0, chk.stderr
-    assert json.loads(chk.stdout)["artifacts_checked"] == 14
+    assert json.loads(chk.stdout)["artifacts_checked"] == 25
 
     out_dir = tmp_path / "cli_dist"
     bld = subprocess.run(
@@ -558,7 +561,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
         check=False,
     )
     assert bld.returncode == 0, bld.stderr
-    assert json.loads(bld.stdout)["artifact_count"] == 14
+    assert json.loads(bld.stdout)["artifact_count"] == 25
     assert (out_dir / "index.json").is_file()
 
 
@@ -727,6 +730,7 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
         build_official_suite_bundle,
         export_official_artifacts,
     )
+    from pies_market.official_suite import OFFICIAL_DEVICE_MODEL_IDS
 
     # 1) Offline official suite bundle is deterministic and self-contained (injects _ies_shared/)
     suite1 = tmp_path / "suite1"
@@ -734,18 +738,20 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
     m1 = build_official_suite_bundle(MARKET_ROOT, suite1)
     m2 = build_official_suite_bundle(MARKET_ROOT, suite2)
     assert m1 == m2
-    assert {item["id"] for item in m1["artifacts"]} == set(OFFICIAL_STAGE_PLUGIN_IDS)
+    expected_suite_ids = set(OFFICIAL_STAGE_PLUGIN_IDS + OFFICIAL_DEVICE_MODEL_IDS)
+    assert {item["id"] for item in m1["artifacts"]} == expected_suite_ids
     for item in m1["artifacts"]:
         pkg = suite1 / item["file"]
-        assert pkg.is_file()
-        assert verify_external_sha256(pkg, item["sha256"], required=True) == item["sha256"]
+        assert pkg.read_bytes() == (suite2 / item["file"]).read_bytes()
+        if item["kind"] == "device_model":
+            assert item["revision"] == 1
 
     # 2) One-way export produces a standalone market repo with no official_inject.yaml
     #    and preserves existing community publisher directories untouched
     target_repo = tmp_path / "standalone_market"
     summary = export_official_artifacts(MARKET_ROOT, target_repo, verify=True, docker_selftest=False)
     assert summary["ok"] is True
-    assert summary["exported_count"] == 14
+    assert summary["exported_count"] == 25
     assert list((target_repo / "artifacts" / "ies").rglob("official_inject.yaml")) == []
     assert (
         target_repo / "artifacts/ies/ies.generator.highs_milp/1.0.0/plugin/_ies_shared/finance_rules.py"

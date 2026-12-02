@@ -33,7 +33,7 @@ from iesplan.application.projects.content_objects import (
     store_content_object,
 )
 from iesplan.core.contracts import ProjectBaseline, ProjectBaselineError
-from iesplan.core.errors import ConflictError, ForbiddenError, NotFoundError
+from iesplan.core.errors import ConflictError, ForbiddenError
 from iesplan.core.jsonutil import jsonable
 from iesplan.identity.contracts import UserRecord
 from iesplan.project import (
@@ -542,7 +542,7 @@ def _validate_device_type_ref(
     *,
     user_id: int | None = None,
 ) -> None:
-    """device_type 引用边界: 公开目录、本项目 model 清单 或 当前成员已启用本地生态设备。"""
+    """device_type 引用边界: 本项目模型或当前成员已启用的本地设备。"""
     type_id = payload.get("device_type")
     if type_id is None:
         return
@@ -552,13 +552,6 @@ def _validate_device_type_ref(
             code="PROJ-CMD-005",
             params={"device_type": type_id},
         )
-    from iesplan.devices import get_device
-
-    try:
-        get_device(type_id)
-        return
-    except NotFoundError:
-        pass
     from iesplan.application.models import project_device_type_ids
 
     if type_id in project_device_type_ids(db, content):

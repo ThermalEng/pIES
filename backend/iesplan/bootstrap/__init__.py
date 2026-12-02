@@ -1,12 +1,11 @@
 """应用组合根(ADR-0016 五容器收敛)。
 
 系统唯一知道"这次部署具体使用哪些实现"的位置: 统一装配 ``backend``
-进程所需的数据库、对象存储、设备注册表、生成器/预测器目录、内置容器阶段目录、
+进程所需的数据库、对象存储、计算插件目录、
 ``job_runner`` 客户端及可选嵌入式调度器, 输出完整 ``ApplicationContext``
 或明确启动失败。
 
-- ``assemble_api``: 装配 database + storage + devices 2.0 注册表 +
-  生成器/预测器目录 + 内置阶段目录 + (配置 ``IESPLAN_JOB_RUNNER_URL`` 时)
+- ``assemble_api``: 装配数据库、对象存储、计算插件目录及 (配置 ``IESPLAN_JOB_RUNNER_URL`` 时)
   ``JobRunnerClient`` 与 ``ContainerStageRunner``;
 - ``assemble_embedded_scheduler``: 在 ``IESPLAN_EMBEDDED_SCHEDULER=true`` 时
   为 ``backend`` lifespan 装配隔离有界计算/IO/构建执行池。
@@ -54,8 +53,6 @@ class ApplicationContext:
     session_factory: Any
     #: 已装配的存储适配能力对象或其公开句柄(未装配该能力时为 None)
     storage: Any | None = None
-    #: devices 2.0 注册状态对象(未装配该能力时为 None)
-    device_registry: Any | None = None
     #: 已发布的生成器目录(未装配该能力时为 None; 插件通过生态目录按成员动态聚合)
     generator_registry: Any | None = None
     #: 已发布的预测算法目录(未装配该能力时为 None; 插件通过生态目录按成员动态聚合)
@@ -99,8 +96,6 @@ class ApplicationContext:
         result["db"] = "ok" if _check_database(self.session_factory) else "unavailable"
         if self.storage is not None:
             result["storage"] = "ok" if _check_storage(self.storage) else "unavailable"
-        if self.device_registry is not None:
-            result["registry"] = "ok" if _check_registry(self.device_registry) else "unavailable"
         if self.generator_registry is not None:
             result["generators"] = (
                 "ok" if _check_generator_registry(self.generator_registry) else "unavailable"
@@ -115,7 +110,7 @@ class ApplicationContext:
         """公开就绪结果: ``{"ready": 是否全部就绪, "health": 各能力健康}``。
 
         就绪探针(``iesplan.main`` readyz)只消费本结果, 不直接探活依赖;
-        ``health`` 的键为已装配能力(``db`` / ``storage`` / ``registry`` /
+        ``health`` 的键为已装配能力(``db`` / ``storage`` /
         ``generators``), 值仅为 ``"ok"`` 或 ``"unavailable"``。
         """
         health = self.health()
@@ -149,16 +144,6 @@ def _check_storage(storage: Any) -> bool:
         return True
     except Exception:
         logger.exception("组合根存储探活失败")
-        return False
-
-
-def _check_registry(registry: Any) -> bool:
-    """devices 2.0 注册状态检查: 注册表可给出确定性快照。"""
-    try:
-        registry.snapshot()
-        return True
-    except Exception:
-        logger.exception("组合根设备注册表探活失败")
         return False
 
 
@@ -228,7 +213,6 @@ def _initialize_database() -> None:
 def _assemble(
     *,
     with_storage: bool,
-    with_registry: bool,
     with_generators: bool,
     with_execution_plane: bool,
     check_readiness: bool = False,
@@ -245,12 +229,6 @@ def _assemble(
         from iesplan.storage.service import get_blob_store
 
         storage = get_blob_store()
-    # 2. devices 2.0 注册表(任一设备校验失败即整体拒绝, 原子发布)
-    device_registry: Any | None = None
-    if with_registry:
-        from iesplan.devices import init_registry
-
-        device_registry = init_registry()
     # 3. 阶段插件基线空目录(全部计算插件——含官方基础套件——统一经本地生态表按成员动态聚合)
     generator_registry: Any | None = None
     predictor_registry: Any | None = None
@@ -291,7 +269,6 @@ def _assemble(
     context = ApplicationContext(
         session_factory=db_module.SessionLocal,
         storage=storage,
-        device_registry=device_registry,
         generator_registry=generator_registry,
         predictor_registry=predictor_registry,
         solver_registry=solver_registry,
@@ -302,13 +279,8 @@ def _assemble(
         stage_runner=stage_runner,
     )
     logger.info(
-        "组合根装配完成: storage=%s registry=%s generators=%s stage_runner=%s",
+        "组合根装配完成: storage=%s generators=%s stage_runner=%s",
         "assembled" if storage is not None else "skipped",
-        (
-            f"assembled({len(device_registry.snapshot())} devices)"
-            if device_registry is not None
-            else "skipped"
-        ),
         (
             f"assembled({len(generator_registry.snapshot())} generators)"
             if generator_registry is not None
@@ -320,13 +292,11 @@ def _assemble(
 
 
 def assemble_api() -> ApplicationContext:
-    """装配 backend 进程：database、storage、devices 2.0 注册表、生成器/预测器目录、
-    内置容器阶段目录与 (配置 job_runner_url 时的) ContainerStageRunner。
+    """装配 backend 进程：database、storage、计算插件目录与 (配置 job_runner_url 时的) ContainerStageRunner。
     """
     _initialize_database()
     return _assemble(
         with_storage=True,
-        with_registry=True,
         with_generators=True,
         with_execution_plane=False,
     )

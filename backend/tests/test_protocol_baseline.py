@@ -484,7 +484,7 @@ def test_success_wrappers_config_validation_model_domain(client: TestClient, db:
         {"calculation_config", "revision"},
     )
     # validation/run 包装键由独立契约套件锁定
-    _assert_wrapper(client.get("/api/registry/device-types"), {"items"})
+    _assert_wrapper(client.get("/api/registry/device-types", headers=_bearer(tok)), {"items"})
     # 项目详情包装键由独立契约套件锁定, 此处仅保校验报告读独有覆盖
     _assert_wrapper(client.get(f"/api/projects/{pid}/validation", headers=_bearer(tok)), {"report", "stored"})
 
@@ -686,7 +686,7 @@ def test_frontend_contract_adapters_consistent(client: TestClient, db: Session) 
     assert cfg["revision"] == 1 and isinstance(cfg["calculation_config"], dict)
 
     # (4) 设备类型注册表 {"items"} ↔ asList(body, 'items')(client.ts:1340)
-    reg = client.get("/api/registry/device-types").json()
+    reg = client.get("/api/registry/device-types", headers=_bearer(tok)).json()
     assert set(reg) == {"items"} and isinstance(reg["items"], list)
 
 
