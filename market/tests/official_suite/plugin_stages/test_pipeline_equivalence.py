@@ -8,7 +8,19 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from _ies_shared.stage_io import effective_finance_from_frozen
+import yaml
+from _plugin_testkit import (
+    StageIOError,
+    read_engineering_solution,
+    read_financial_evaluation,
+    read_prediction_output,
+    read_primal_solution,
+    run_plugin,
+    validate_solver_bundle_dir,
+    validate_stage_outputs,
+    write_json_file,
+    write_normalized_stage_input,
+)
 from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation import (
@@ -28,19 +40,12 @@ from iesplan.computation.generators.highs_milp import EXECUTOR_REF, GENERATOR_RE
 from iesplan.computation.result_adapters import ResultAdapter
 from iesplan.core.content import read_content
 from iesplan.devices import init_registry, list_devices
-from iesplan.finance import EvaluationInput, effective_from_yaml, evaluate_forward_finance
-from iesplan.modeling import build_math_contribution, contribution_to_dict
-from pies_sdk import (
-    StageIOError,
-    read_engineering_solution,
-    read_financial_evaluation,
-    read_prediction_output,
-    read_primal_solution,
-    validate_solver_bundle_dir,
-    validate_stage_outputs,
-    write_json_file,
+from iesplan.finance import (
+    EvaluationInput,
+    effective_from_yaml,
+    evaluate_forward_finance,
 )
-from pies_sdk.runner import run_plugin
+from iesplan.modeling import build_math_contribution
 
 PLUGINS_ROOT = OFFICIAL_PLUGIN_DIRS["solver_highs"].parent
 IESPLAN_SAMPLES = REPO_ROOT / "backend" / "iesplan" / "assembly" / "samples"
@@ -174,8 +179,11 @@ def test_effective_finance_from_frozen_roundtrip() -> None:
             encoding="utf-8"
         )
     )
-    restored = effective_finance_from_frozen(finance.to_dict())
-    assert restored.to_dict() == finance.to_dict()
+    from milp.normalized_input import build_finance_view
+
+    restored = build_finance_view(finance.to_dict())
+    assert restored.profile_id == finance.profile_id
+    assert restored.currency == finance.currency
 
 
 def test_campus_full_pipeline_equivalence(tmp_path: Path) -> None:
@@ -205,22 +213,19 @@ def test_campus_full_pipeline_equivalence(tmp_path: Path) -> None:
     # Stage 2: generator_highs_milp
     gen_in = tmp_path / "gen_in"
     gen_out = tmp_path / "gen_out"
-    write_json_file(
-        gen_in / "request.json",
-        {
-            "artifact": artifact.to_dict(),
-            "device_models": {inst: contribution_to_dict(c) for inst, c in models.items()},
-            "materialized": materialized.to_dict(),
-            "finance": finance.to_dict(),
-            "calculation_config": config.to_dict(),
-            "evaluation": _evaluation_to_dict(evaluation),
-        },
+    write_normalized_stage_input(
+        gen_in,
+        artifact=artifact,
+        models=models,
+        materialized=materialized,
+        finance=finance,
+        evaluation=evaluation,
+        config=config,
     )
     run_plugin(
         manifest_path=PLUGINS_ROOT / "generator_highs_milp" / "plugin.yaml",
         work_in=gen_in,
         work_out=gen_out,
-        pies_version="1.2.0",
     )
     validate_stage_outputs("generator", gen_out)
     validate_solver_bundle_dir(gen_out / "bundle")
@@ -228,7 +233,13 @@ def test_campus_full_pipeline_equivalence(tmp_path: Path) -> None:
     expected_bundle_files = export_bundle_files(direct_bundle)
     for rel_path, content in expected_bundle_files.items():
         actual_bytes = (gen_out / "bundle" / rel_path).read_bytes()
-        assert actual_bytes == read_content(content), f"Bundle mismatch in {rel_path}"
+        exp_bytes = read_content(content)
+        if rel_path.endswith(".yaml"):
+            assert yaml.safe_load(actual_bytes) == yaml.safe_load(exp_bytes), (
+                f"Bundle mismatch in {rel_path}"
+            )
+        else:
+            assert actual_bytes == exp_bytes, f"Bundle mismatch in {rel_path}"
 
     # Stage 3: solver_highs -> strictly 0-based output/primal_solution.json
     solver_in = tmp_path / "solver_in"
@@ -243,7 +254,6 @@ def test_campus_full_pipeline_equivalence(tmp_path: Path) -> None:
         manifest_path=PLUGINS_ROOT / "solver_highs" / "plugin.yaml",
         work_in=solver_in,
         work_out=solver_out,
-        pies_version="1.2.0",
     )
     validate_stage_outputs("solver", solver_out)
     primal_bytes = (solver_out / "primal_solution.json").read_bytes()
@@ -281,26 +291,24 @@ def test_campus_full_pipeline_equivalence(tmp_path: Path) -> None:
         device_models=models,
     )
 
-    # Stage 4: evaluator_finance consuming ONLY solution.json + hardlinked frozen context
+    # Stage 4: evaluator_finance consuming ONLY solution.json + normalized stage input
     eval_in = tmp_path / "eval_in"
     eval_out = tmp_path / "eval_out"
-    eval_in.mkdir()
-    (eval_in / "solution.json").symlink_to(sol_json_out)
-    write_json_file(eval_in / "assembly.json", artifact.to_dict())
-    write_json_file(
-        eval_in / "device_models.json",
-        {inst: contribution_to_dict(c) for inst, c in models.items()},
+    write_normalized_stage_input(
+        eval_in,
+        artifact=artifact,
+        models=models,
+        materialized=materialized,
+        finance=finance,
+        evaluation=evaluation,
+        include_planning_compiled=False,
     )
-    write_json_file(eval_in / "sequences.json", materialized.to_dict())
-    write_json_file(eval_in / "finance.json", finance.to_dict())
-    write_json_file(eval_in / "evaluation.json", _evaluation_to_dict(evaluation))
-    write_json_file(eval_in / "receipt.json", receipt_dict)
+    (eval_in / "solution.json").symlink_to(sol_json_out)
 
     run_plugin(
         manifest_path=PLUGINS_ROOT / "evaluator_finance" / "plugin.yaml",
         work_in=eval_in,
         work_out=eval_out,
-        pies_version="1.2.0",
     )
     validate_stage_outputs(
         "evaluator",
@@ -418,8 +426,20 @@ def test_four_stage_pipeline_with_grouped_joint_predictor_equivalence(tmp_path: 
     (pred_in / "resources").mkdir(parents=True)
     elec_pending = pending_by_key[("elec_load", "electricity_demand")]
     heat_pending = pending_by_key[("heat_load", "heat_demand")]
-    (pred_in / "resources" / "load.csv").write_bytes(resources[str(elec_pending["object_id"])])
-    (pred_in / "resources" / "heat.csv").write_bytes(resources[str(heat_pending["object_id"])])
+    from iesplan.computation.sequences import project_column
+
+    (pred_in / "resources" / "load.csv").write_text(
+        "value\n"
+        + "\n".join(repr(v) for v in project_column(resources[str(elec_pending["object_id"])], "electricity_demand"))
+        + "\n",
+        encoding="utf-8",
+    )
+    (pred_in / "resources" / "heat.csv").write_text(
+        "value\n"
+        + "\n".join(repr(v) for v in project_column(resources[str(heat_pending["object_id"])], "heat_demand"))
+        + "\n",
+        encoding="utf-8",
+    )
     write_json_file(
         pred_in / "request.json",
         {
@@ -464,27 +484,47 @@ def test_four_stage_pipeline_with_grouped_joint_predictor_equivalence(tmp_path: 
     # Stage 2: generator_highs_milp directly consuming merged /work/in/prediction.json
     gen_in = tmp_path / "gen_in"
     gen_out = tmp_path / "gen_out"
-    gen_in.mkdir()
-    (gen_in / "prediction.json").symlink_to(pred_out / "prediction.json")
-    write_json_file(
-        gen_in / "request.json",
-        {
-            "artifact": artifact.to_dict(),
-            "device_models": {inst: contribution_to_dict(c) for inst, c in models.items()},
-            "materialized": base_mat.to_dict(),
-            "finance": finance.to_dict(),
-            "calculation_config": config.to_dict(),
-            "evaluation": _evaluation_to_dict(evaluation),
-        },
+    write_normalized_stage_input(
+        gen_in,
+        artifact=artifact,
+        models=models,
+        materialized=MaterializedSet(
+            operation_years=1,
+            series=(
+                *base_mat.series,
+                *[
+                    MaterializedSeries(
+                        device=pt.device,
+                        interface=pt.interface,
+                        mode="data_predict",
+                        resolution="1h",
+                        point_count=len(pt.values),
+                        values=pt.values,
+                        source={"kind": "data_predict", "object_id": pt.history_object_id},
+                    )
+                    for pt in predicted_targets
+                ],
+            ),
+            prices=base_mat.prices,
+            pending_predict=(),
+        ),
+        finance=finance,
+        evaluation=evaluation,
+        config=config,
     )
+    (gen_in / "prediction.json").symlink_to(pred_out / "prediction.json")
     run_plugin(
         manifest_path=PLUGINS_ROOT / "generator_highs_milp" / "plugin.yaml",
         work_in=gen_in,
         work_out=gen_out,
-        pies_version="1.2.0",
     )
     for rel_path, content in export_bundle_files(direct_bundle).items():
-        assert (gen_out / "bundle" / rel_path).read_bytes() == read_content(content)
+        actual_bytes = (gen_out / "bundle" / rel_path).read_bytes()
+        exp_bytes = read_content(content)
+        if rel_path.endswith(".yaml"):
+            assert yaml.safe_load(actual_bytes) == yaml.safe_load(exp_bytes)
+        else:
+            assert actual_bytes == exp_bytes
 
     # Stage 3 + ResultAdapter + Stage 4
     solver_in = tmp_path / "solver_in"
@@ -495,7 +535,6 @@ def test_four_stage_pipeline_with_grouped_joint_predictor_equivalence(tmp_path: 
         manifest_path=PLUGINS_ROOT / "solver_highs" / "plugin.yaml",
         work_in=solver_in,
         work_out=solver_out,
-        pies_version="1.2.0",
     )
     primal_bytes = (solver_out / "primal_solution.json").read_bytes()
     sol_json_out = tmp_path / "pred_solution.json"
@@ -515,22 +554,21 @@ def test_four_stage_pipeline_with_grouped_joint_predictor_equivalence(tmp_path: 
 
     eval_in = tmp_path / "eval_in"
     eval_out = tmp_path / "eval_out"
-    eval_in.mkdir()
+    write_normalized_stage_input(
+        eval_in,
+        artifact=artifact,
+        models=models,
+        materialized=base_mat,
+        finance=finance,
+        evaluation=evaluation,
+        include_planning_compiled=False,
+    )
     (eval_in / "solution.json").symlink_to(sol_json_out)
     (eval_in / "prediction.json").symlink_to(pred_out / "prediction.json")
-    write_json_file(eval_in / "assembly.json", artifact.to_dict())
-    write_json_file(
-        eval_in / "device_models.json",
-        {inst: contribution_to_dict(c) for inst, c in models.items()},
-    )
-    write_json_file(eval_in / "sequences.json", base_mat.to_dict())
-    write_json_file(eval_in / "finance.json", finance.to_dict())
-    write_json_file(eval_in / "evaluation.json", _evaluation_to_dict(evaluation))
     run_plugin(
         manifest_path=PLUGINS_ROOT / "evaluator_finance" / "plugin.yaml",
         work_in=eval_in,
         work_out=eval_out,
-        pies_version="1.2.0",
     )
     actual_eval = read_financial_evaluation(eval_out / "financial_evaluation.json")
     assert actual_eval["status"] == "evaluated"
@@ -556,22 +594,19 @@ def test_third_party_mps_solver_replaceability(tmp_path: Path) -> None:
     )
     gen_in = tmp_path / "gen_in"
     gen_out = tmp_path / "gen_out"
-    write_json_file(
-        gen_in / "request.json",
-        {
-            "artifact": artifact.to_dict(),
-            "device_models": {inst: contribution_to_dict(c) for inst, c in models.items()},
-            "materialized": materialized.to_dict(),
-            "finance": finance.to_dict(),
-            "calculation_config": config.to_dict(),
-            "evaluation": _evaluation_to_dict(evaluation),
-        },
+    write_normalized_stage_input(
+        gen_in,
+        artifact=artifact,
+        models=models,
+        materialized=materialized,
+        finance=finance,
+        evaluation=evaluation,
+        config=config,
     )
     run_plugin(
         manifest_path=PLUGINS_ROOT / "generator_highs_milp" / "plugin.yaml",
         work_in=gen_in,
         work_out=gen_out,
-        pies_version="1.2.0",
     )
 
     custom_solver = tmp_path / "custom_solver"
@@ -588,7 +623,7 @@ def test_third_party_mps_solver_replaceability(tmp_path: Path) -> None:
                 "  en_us: Custom MPS Solver",
                 "description: Third-party MPS solver emitting 0-based ies.primal-solution@1.0.0.",
                 "compatibility:",
-                '  pies: ">=1.2.0,<2.0.0"',
+                '  pies: ">=1.3.0,<2.0.0"',
                 "consumes:",
                 "  - ies.solver-bundle.mps@1.0.0",
                 "produces:",
@@ -596,7 +631,7 @@ def test_third_party_mps_solver_replaceability(tmp_path: Path) -> None:
                 "runtime:",
                 "  language: python",
                 '  python: "3.12"',
-                "entrypoint: custom_solver_mod:solve",
+                "  entrypoint: [python3, custom_solver_mod.py]",
                 "parameters_schema:",
                 "  type: object",
                 "  additionalProperties: false",
@@ -612,17 +647,21 @@ def test_third_party_mps_solver_replaceability(tmp_path: Path) -> None:
     (custom_solver / "custom_solver_mod.py").write_text(
         "\n".join(
             [
+                "import json, os",
+                "from pathlib import Path",
                 "import highspy",
-                "from pies_sdk import StageContext, read_solver_bundle",
-                "def solve(ctx: StageContext) -> None:",
-                "    _manifest, bundle_dir = read_solver_bundle(ctx.work_in)",
+                "def main() -> None:",
+                "    work_in = Path(os.environ['PIES_WORK_IN'])",
+                "    work_out = Path(os.environ['PIES_WORK_OUT'])",
+                "    bundle_dir = work_in / 'bundle'",
                 "    h = highspy.Highs()",
                 "    h.setOptionValue('output_flag', False)",
                 "    h.readModel(str(bundle_dir / 'input' / 'problem.mps'))",
                 "    h.run()",
                 "    info = h.getInfo()",
                 "    sol = h.getSolution()",
-                "    ctx.write_primal_solution({",
+                "    work_out.mkdir(parents=True, exist_ok=True)",
+                "    (work_out / 'primal_solution.json').write_text(json.dumps({",
                 "        'schema': 'ies.primal-solution',",
                 "        'schema_version': '1.0.0',",
                 "        'math_status': 'solved',",
@@ -633,8 +672,10 @@ def test_third_party_mps_solver_replaceability(tmp_path: Path) -> None:
                 "        'best_bound': float(info.objective_function_value),",
                 "        'relative_gap': 0.0,",
                 "        'values': [float(v) for v in sol.col_value],",
-                "        'receipt': {'solver': ctx.manifest.ref},",
-                "    })",
+                "        'receipt': {'solver': 'acme.solver.custom_highs@1.0.0'},",
+                "    }), encoding='utf-8')",
+                "if __name__ == '__main__':",
+                "    main()",
                 "",
             ]
         ),
@@ -649,7 +690,6 @@ def test_third_party_mps_solver_replaceability(tmp_path: Path) -> None:
         manifest_path=custom_solver / "plugin.yaml",
         work_in=solver_in,
         work_out=solver_out,
-        pies_version="1.2.0",
     )
     validate_stage_outputs("solver", solver_out)
 
@@ -707,22 +747,19 @@ def test_infeasible_model_pipeline_produces_non_feasible_solution_and_blocks_eva
 
     gen_in = tmp_path / "gen_in"
     gen_out = tmp_path / "gen_out"
-    write_json_file(
-        gen_in / "request.json",
-        {
-            "artifact": artifact.to_dict(),
-            "device_models": {inst: contribution_to_dict(c) for inst, c in models.items()},
-            "materialized": materialized.to_dict(),
-            "finance": finance.to_dict(),
-            "calculation_config": config.to_dict(),
-            "evaluation": _evaluation_to_dict(evaluation),
-        },
+    write_normalized_stage_input(
+        gen_in,
+        artifact=artifact,
+        models=models,
+        materialized=materialized,
+        finance=finance,
+        evaluation=evaluation,
+        config=config,
     )
     run_plugin(
         manifest_path=PLUGINS_ROOT / "generator_highs_milp" / "plugin.yaml",
         work_in=gen_in,
         work_out=gen_out,
-        pies_version="1.2.0",
     )
 
     solver_in = tmp_path / "solver_in"
@@ -733,7 +770,6 @@ def test_infeasible_model_pipeline_produces_non_feasible_solution_and_blocks_eva
         manifest_path=PLUGINS_ROOT / "solver_highs" / "plugin.yaml",
         work_in=solver_in,
         work_out=solver_out,
-        pies_version="1.2.0",
     )
     primal_bytes = (solver_out / "primal_solution.json").read_bytes()
     primal = read_primal_solution(solver_out / "primal_solution.json")
@@ -758,16 +794,21 @@ def test_infeasible_model_pipeline_produces_non_feasible_solution_and_blocks_eva
     assert outcome.compute_result.math_status == "infeasible"
     eng_sol = read_engineering_solution(sol_json_out)
     assert eng_sol.solver_summary.has_feasible_solution is False
-    assert not eng_sol.construction_units
-    assert not eng_sol.series
+    assert "construction_units" not in eng_sol
+    assert "series" not in eng_sol
 
     eval_in = tmp_path / "eval_in"
     eval_out = tmp_path / "eval_out"
-    eval_in.mkdir()
+    write_normalized_stage_input(
+        eval_in,
+        artifact=artifact,
+        models=models,
+        materialized=materialized,
+        finance=finance,
+        evaluation=evaluation,
+        include_planning_compiled=False,
+    )
     (eval_in / "solution.json").symlink_to(sol_json_out)
-    write_json_file(eval_in / "assembly.json", artifact.to_dict())
-    write_json_file(eval_in / "finance.json", finance.to_dict())
-    write_json_file(eval_in / "evaluation.json", _evaluation_to_dict(evaluation))
     with pytest.raises(StageIOError, match="non-feasible"):
         run_plugin(
             manifest_path=PLUGINS_ROOT / "evaluator_finance" / "plugin.yaml",

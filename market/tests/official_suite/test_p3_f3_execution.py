@@ -17,10 +17,31 @@ from test_p3_f3_comparison import declared
 
 
 def _freeze(builder, raw):
+    import json
+
+    from conftest import _normalize_inputs
+
     builder.evaluation = replace(
         builder.evaluation,
         comparison=freeze_comparison(parse_comparison(raw, years=2), years=2, currency="CNY"),
     )
+    if hasattr(builder, "_planning_compiled"):
+        artifact = SimpleNamespace(
+            canonical_text=json.dumps(builder.doc),
+            receipt=SimpleNamespace(
+                to_dict=lambda: {"system_equations": builder.doc.get("system_equations") or {}}
+            ),
+        )
+        mat = SimpleNamespace(
+            operation_years=builder.evaluation.operation_years,
+            series=(),
+            prices=(),
+            pending_predict=(),
+        )
+        req = _normalize_inputs(
+            artifact, builder.models, mat, builder.finance, None, builder.evaluation
+        )
+        builder._planning_compiled = req["planning_compiled"]
     return builder
 
 

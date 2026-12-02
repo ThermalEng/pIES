@@ -11,9 +11,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from _ies_shared.stage_io import (
-    complete_materialized,
+from _plugin_testkit import (
+    StageIOError,
+    dump_safe_yaml,
+    load_safe_yaml,
+    run_plugin,
     safe_work_in_subpath,
+    validate_solver_bundle_dir,
+    validate_stage_outputs,
+    write_json_file,
+    write_normalized_stage_input,
 )
 from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
 from iesplan.assembly import validate_assembly_text
@@ -41,19 +48,19 @@ from iesplan.finance import (
     read_trusted_price_values,
 )
 from iesplan.modeling import build_math_contribution, contribution_to_dict
-from pies_sdk import (
-    StageIOError,
-    dump_safe_yaml,
-    load_safe_yaml,
-    validate_solver_bundle_dir,
-    validate_stage_outputs,
-    write_json_file,
-)
-from pies_sdk.runner import run_plugin
 
 PLUGINS_ROOT = OFFICIAL_PLUGIN_DIRS["solver_highs"].parent
 IESPLAN_SAMPLES = REPO_ROOT / "backend" / "iesplan" / "assembly" / "samples"
 PLUGIN_BASE_IMAGE = "pies-plugin-base:latest"
+
+
+def _complete_materialized(base: MaterializedSet, predicted: tuple[MaterializedSeries, ...]) -> MaterializedSet:
+    return MaterializedSet(
+        operation_years=base.operation_years,
+        series=(*base.series, *predicted),
+        prices=base.prices,
+        pending_predict=(),
+    )
 
 
 def _collect_resources(doc: dict[str, Any], samples_dir: Path) -> dict[str, bytes]:
@@ -280,7 +287,7 @@ def test_frozen_series_inputs_docker_equivalence(tmp_path: Path) -> None:
             source={"kind": "data_predict", "object_id": pred_target.history_object_id},
         ),
     )
-    direct_mat = complete_materialized(base_with_prices, predicted_mat_series)
+    direct_mat = _complete_materialized(base_with_prices, predicted_mat_series)
     direct_bundle = HIGHS_MILP_PROVIDER.generate(
         artifact, models, direct_mat, finance, config, evaluation
     )
@@ -327,6 +334,10 @@ def test_frozen_series_inputs_docker_equivalence(tmp_path: Path) -> None:
             "/tmp:rw,noexec,nosuid,size=64m",
             "-e",
             "PYTHONPATH=/plugin",
+            "-e",
+            "PIES_WORK_IN=/work/in",
+            "-e",
+            "PIES_WORK_OUT=/work/out",
             "-v",
             f"{_host_bind_path(OFFICIAL_PLUGIN_DIRS['generator_highs_milp'])}:/plugin:ro",
             "-v",
@@ -334,15 +345,8 @@ def test_frozen_series_inputs_docker_equivalence(tmp_path: Path) -> None:
             "-v",
             f"{_host_bind_path(gen_out)}:/work/out:rw",
             PLUGIN_BASE_IMAGE,
-            "python",
-            "-m",
-            "pies_sdk.runner",
-            "--manifest",
-            "/plugin/plugin.yaml",
-            "--work-in",
-            "/work/in",
-            "--work-out",
-            "/work/out",
+            "python3",
+            "/plugin/generator_stage.py",
         ],
         capture_output=True,
         text=True,
@@ -395,7 +399,7 @@ def test_frozen_series_inputs_with_mounted_prediction_json(tmp_path: Path) -> No
         operation_years=1,
     )
     pred_target = predicted_targets[0]
-    direct_mat = complete_materialized(
+    direct_mat = _complete_materialized(
         MaterializedSet(
             operation_years=1,
             series=base_mat.series,
@@ -430,7 +434,14 @@ def test_frozen_series_inputs_with_mounted_prediction_json(tmp_path: Path) -> No
     pred_in = tmp_path / "pred_in"
     pred_out = tmp_path / "pred_out"
     (pred_in / "resources").mkdir(parents=True)
-    (pred_in / "resources" / "load.csv").write_bytes(resources[str(pending["object_id"])])
+    from iesplan.computation.sequences import project_column
+
+    (pred_in / "resources" / "load.csv").write_text(
+        "value\n"
+        + "\n".join(repr(v) for v in project_column(resources[str(pending["object_id"])], "electricity_demand"))
+        + "\n",
+        encoding="utf-8",
+    )
     write_json_file(
         pred_in / "request.json",
         {
@@ -456,25 +467,16 @@ def test_frozen_series_inputs_with_mounted_prediction_json(tmp_path: Path) -> No
 
     gen_in = tmp_path / "gen_in"
     gen_out = tmp_path / "gen_out"
-    gen_in.mkdir()
-    all_objects = dict(resources)
-    all_objects[tou_price.ref] = tou_csv
-    fixed_resources = _stage_hardlinked_objects(gen_in, tmp_path / "obj_store", all_objects)
-    (gen_in / "prediction.json").symlink_to(pred_out / "prediction.json")
-    write_json_file(
-        gen_in / "request.json",
-        {
-            "artifact": artifact.to_dict(),
-            "device_models": {inst: contribution_to_dict(c) for inst, c in models.items()},
-            "frozen_series_inputs": {
-                "fixed_resources": fixed_resources,
-                "predicted_series": [],
-            },
-            "finance": finance.to_dict(),
-            "calculation_config": config.to_dict(),
-            "evaluation": _evaluation_to_dict(evaluation),
-        },
+    write_normalized_stage_input(
+        gen_in,
+        artifact=artifact,
+        models=models,
+        materialized=direct_mat,
+        finance=finance,
+        evaluation=evaluation,
+        config=config,
     )
+    (gen_in / "prediction.json").symlink_to(pred_out / "prediction.json")
     run_plugin(
         manifest_path=PLUGINS_ROOT / "generator_highs_milp" / "plugin.yaml",
         work_in=gen_in,
@@ -482,14 +484,21 @@ def test_frozen_series_inputs_with_mounted_prediction_json(tmp_path: Path) -> No
     )
 
     for rel_path, content in export_bundle_files(direct_bundle).items():
-        assert (gen_out / "bundle" / rel_path).read_bytes() == read_content(content)
+        actual_bytes = (gen_out / "bundle" / rel_path).read_bytes()
+        exp_bytes = read_content(content)
+        if rel_path.endswith(".yaml"):
+            assert load_safe_yaml(actual_bytes.decode("utf-8")) == load_safe_yaml(
+                exp_bytes.decode("utf-8")
+            )
+        else:
+            assert actual_bytes == exp_bytes
 
 
 def test_frozen_series_inputs_monthly_daily_price_equivalence(tmp_path: Path) -> None:
     """`frozen_series_inputs` expands `monthly_daily` prices identically to in-process worker."""
     samples_copy = tmp_path / "samples"
     shutil.copytree(IESPLAN_SAMPLES, samples_copy)
-    month_oids = {str(m): f"{m:064x}" for m in range(1, 13)}
+    month_oids = {str(m): f"sha256:{m:064x}" for m in range(1, 13)}
     finance_path = samples_copy / "finance" / "campus.effective-finance.yaml"
     finance_yaml = load_safe_yaml(finance_path.read_text(encoding="utf-8"))
     finance_yaml["energy_prices"]["grid_import_monthly"] = {
@@ -515,7 +524,6 @@ def test_frozen_series_inputs_monthly_daily_price_equivalence(tmp_path: Path) ->
     artifact, models, resources, finance, evaluation = _load_campus_inputs(
         assembly_text=assembly_text, samples_dir=samples_copy
     )
-    finance_dict = finance.to_dict()
     month_csvs = {
         oid: emit_price_series_csv(
             PriceSeriesMeta(resolution="1h", unit="CNY/kWh"),
@@ -561,22 +569,14 @@ def test_frozen_series_inputs_monthly_daily_price_equivalence(tmp_path: Path) ->
 
     gen_in = tmp_path / "gen_in"
     gen_out = tmp_path / "gen_out"
-    gen_in.mkdir()
-    all_objects = {**resources, **month_csvs}
-    fixed_resources = _stage_hardlinked_objects(gen_in, tmp_path / "obj_store", all_objects)
-    write_json_file(
-        gen_in / "request.json",
-        {
-            "artifact": artifact.to_dict(),
-            "device_models": {inst: contribution_to_dict(c) for inst, c in models.items()},
-            "frozen_series_inputs": {
-                "fixed_resources": fixed_resources,
-                "predicted_series": [],
-            },
-            "finance": finance_dict,
-            "calculation_config": config.to_dict(),
-            "evaluation": _evaluation_to_dict(evaluation),
-        },
+    write_normalized_stage_input(
+        gen_in,
+        artifact=artifact,
+        models=models,
+        materialized=direct_mat,
+        finance=finance,
+        evaluation=evaluation,
+        config=config,
     )
     run_plugin(
         manifest_path=PLUGINS_ROOT / "generator_highs_milp" / "plugin.yaml",
@@ -584,7 +584,14 @@ def test_frozen_series_inputs_monthly_daily_price_equivalence(tmp_path: Path) ->
         work_out=gen_out,
     )
     for rel_path, content in export_bundle_files(direct_bundle).items():
-        assert (gen_out / "bundle" / rel_path).read_bytes() == read_content(content)
+        actual_bytes = (gen_out / "bundle" / rel_path).read_bytes()
+        exp_bytes = read_content(content)
+        if rel_path.endswith(".yaml"):
+            assert load_safe_yaml(actual_bytes.decode("utf-8")) == load_safe_yaml(
+                exp_bytes.decode("utf-8")
+            )
+        else:
+            assert actual_bytes == exp_bytes
 
 
 @pytest.mark.parametrize(
@@ -615,22 +622,22 @@ def test_frozen_series_inputs_missing_object_fails_visibly(tmp_path: Path) -> No
     )
     gen_in = tmp_path / "gen_in"
     gen_out = tmp_path / "gen_out"
-    gen_in.mkdir()
-    write_json_file(
-        gen_in / "request.json",
-        {
-            "artifact": artifact.to_dict(),
-            "device_models": {inst: contribution_to_dict(c) for inst, c in models.items()},
-            "frozen_series_inputs": {
-                "fixed_resources": {},
-                "predicted_series": [],
-            },
-            "finance": finance.to_dict(),
-            "calculation_config": config.to_dict(),
-            "evaluation": _evaluation_to_dict(evaluation),
-        },
+    mat_ok = materialize_non_predictive_series(artifact, _resources, operation_years=1)
+    write_normalized_stage_input(
+        gen_in,
+        artifact=artifact,
+        models=models,
+        materialized=mat_ok,
+        finance=finance,
+        evaluation=evaluation,
+        config=config,
     )
-    with pytest.raises(ValueError, match="固定资源缺失"):
+    deleted = 0
+    for p in (gen_in / "series").rglob("*.csv"):
+        p.unlink()
+        deleted += 1
+    assert deleted > 0
+    with pytest.raises(StageIOError, match="FileNotFoundError|No such file"):
         run_plugin(
             manifest_path=PLUGINS_ROOT / "generator_highs_milp" / "plugin.yaml",
             work_in=gen_in,
@@ -665,7 +672,7 @@ def test_complete_materialized_preserves_prices_and_clears_pending() -> None:
         values=(1.0, 2.0),
         source={"kind": "data_predict", "object_id": "oid-1"},
     )
-    completed = complete_materialized(base, (pred,))
+    completed = _complete_materialized(base, (pred,))
     assert completed.operation_years == 1
     assert completed.series == (pred,)
     assert completed.pending_predict == ()

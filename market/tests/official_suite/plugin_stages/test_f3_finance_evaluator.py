@@ -12,6 +12,17 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _plugin_testkit import (
+    StageIOError,
+    check_compatibility,
+    load_plugin_manifest,
+    read_engineering_solution,
+    read_financial_evaluation,
+    read_json_file,
+    run_plugin,
+    write_engineering_solution,
+    write_json_file,
+)
 from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation import (
@@ -27,17 +38,6 @@ from iesplan.computation.result_adapters import ResultAdapter
 from iesplan.devices import init_registry, list_devices
 from iesplan.finance import EvaluationInput, effective_from_yaml, evaluate_forward_finance
 from iesplan.modeling import build_math_contribution, contribution_to_dict
-from pies_sdk import (
-    StageIOError,
-    check_compatibility,
-    load_plugin_manifest,
-    read_engineering_solution,
-    read_financial_evaluation,
-    read_json_file,
-    write_engineering_solution,
-    write_json_file,
-)
-from pies_sdk.runner import run_plugin
 
 PLUGINS_ROOT = OFFICIAL_PLUGIN_DIRS["solver_highs"].parent
 IESPLAN_SAMPLES = REPO_ROOT / "backend" / "iesplan" / "assembly" / "samples"
@@ -85,6 +85,8 @@ _FORBIDDEN_IESPLAN_SUBMODULES = frozenset(
 
 
 def _assert_eval_close(actual: Any, expected: Any, *, path: str = "root") -> None:
+    if hasattr(actual, "to_dict"):
+        actual = actual.to_dict()
     if isinstance(expected, dict):
         assert isinstance(actual, dict), f"{path}: expected dict, got {type(actual).__name__}"
         assert set(actual) == set(expected), (
@@ -203,33 +205,32 @@ def _evaluation_to_dict(ev: EvaluationInput) -> dict[str, Any]:
 def test_evaluator_finance_manifest_and_offline_minimal_fixture(tmp_path: Path) -> None:
     """Validate manifest contracts (`consumes`/`produces`) and run offline directory fixture."""
     assert EVAL_FINANCE_MANIFEST.is_file()
-    manifest = load_plugin_manifest(EVAL_FINANCE_MANIFEST, pies_version="1.2.0", check_compat=True)
-    check_compatibility(manifest, pies_version="1.2.0")
+    manifest = load_plugin_manifest(EVAL_FINANCE_MANIFEST, check_compat=True)
+    check_compatibility(manifest)
 
     assert manifest.plugin_id == "ies.evaluator.finance"
     assert manifest.version == "1.0.0"
     assert manifest.kind == "evaluator"
-    assert manifest.compatibility["pies"] == ">=1.2.0,<2.0.0"
-    assert manifest.consumes == ("ies.engineering-solution@1.0.0",)
-    assert manifest.produces == ("ies.financial-evaluation@1.0.0",)
+    assert manifest.compatibility["pies"] == ">=1.3.0,<2.0.0"
+    assert list(manifest.consumes) == ["ies.engineering-solution@1.0.0"]
+    assert list(manifest.produces) == ["ies.financial-evaluation@1.0.0"]
     assert manifest.parameters_schema["additionalProperties"] is False
-    assert manifest.advanced is None
+    assert manifest.get("advanced") is None
     assert len(manifest.tests) == 1
     test_spec = manifest.tests[0]
-    assert test_spec.is_directory
+    assert "in" in test_spec
 
     work_in = tmp_path / "in"
     work_out = tmp_path / "out"
-    shutil.copytree(EVAL_FINANCE_DIR / test_spec.input, work_in)
+    shutil.copytree(EVAL_FINANCE_DIR / test_spec["in"], work_in)
 
     run_plugin(
         manifest_path=EVAL_FINANCE_MANIFEST,
         work_in=work_in,
         work_out=work_out,
-        pies_version="1.2.0",
     )
     fin_eval = read_financial_evaluation(work_out / "financial_evaluation.json")
-    expected = read_json_file(EVAL_FINANCE_DIR / test_spec.expected / "financial_evaluation.json")
+    expected = read_json_file(EVAL_FINANCE_DIR / test_spec["expected"] / "financial_evaluation.json")
     assert fin_eval == expected
 
     assert fin_eval["schema"] == "ies.financial-evaluation"
@@ -290,18 +291,17 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
         seed=7,
         outputs=("solution", "metrics"),
     )
+    from _plugin_testkit import write_normalized_stage_input
+
     gen_in = tmp_path / "gen_in"
-    gen_in.mkdir()
-    write_json_file(
-        gen_in / "request.json",
-        {
-            "artifact": artifact.to_dict(),
-            "device_models": {inst: contribution_to_dict(c) for inst, c in models.items()},
-            "materialized": materialized.to_dict(),
-            "finance": finance.to_dict(),
-            "calculation_config": target_cfg.to_dict(),
-            "evaluation": _evaluation_to_dict(evaluation),
-        },
+    write_normalized_stage_input(
+        gen_in,
+        artifact=artifact,
+        models=models,
+        materialized=materialized,
+        finance=finance,
+        evaluation=evaluation,
+        config=target_cfg,
     )
     gen_out = tmp_path / "bundle_out"
     run_plugin(
@@ -383,13 +383,16 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
     # (NO SolverBundle, NO problem.mps, NO variable_map/parameters.json*)
     eval_in = tmp_path / "f3_eval_in"
     eval_out = tmp_path / "f3_eval_out"
-    eval_in.mkdir()
+    write_normalized_stage_input(
+        eval_in,
+        artifact=artifact,
+        models=models,
+        materialized=materialized,
+        finance=finance,
+        evaluation=evaluation,
+        include_planning_compiled=False,
+    )
     (eval_in / "solution.json").symlink_to(sol_json_out)
-    write_json_file(eval_in / "assembly.json", artifact.to_dict())
-    write_json_file(eval_in / "device_models.json", {k: contribution_to_dict(v) for k, v in models.items()})
-    write_json_file(eval_in / "sequences.json", materialized.to_dict())
-    write_json_file(eval_in / "finance.json", finance.to_dict())
-    write_json_file(eval_in / "evaluation.json", _evaluation_to_dict(evaluation))
 
     run_plugin(
         manifest_path=EVAL_FINANCE_MANIFEST,
@@ -405,17 +408,15 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
 
 def test_f3_independent_algorithm_to_evaluator_without_bundle(tmp_path: Path) -> None:
     """Algorithm outputting ies.engineering-solution@1.0.0 feeds evaluator_finance with zero bundle."""
-    # First run standalone sdk/examples/reference_algorithm via runner to confirm independent dispatch
-    ref_dir = REPO_ROOT / "sdk" / "examples" / "reference_algorithm"
+    # First run standalone ies.algorithm.economic_dispatch@1.0.0 via runner to confirm independent dispatch
+    ref_dir = REPO_ROOT / "market" / "artifacts" / "ies" / "ies.algorithm.economic_dispatch" / "1.0.0" / "plugin"
     ref_in = tmp_path / "ref_in"
     ref_out = tmp_path / "ref_out"
-    ref_in.mkdir()
-    shutil.copy(ref_dir / "tests" / "minimal" / "input.json", ref_in / "request.json")
+    shutil.copytree(ref_dir / "tests" / "dispatch_loop" / "in", ref_in)
     run_plugin(
         manifest_path=ref_dir / "plugin.yaml",
         work_in=ref_in,
         work_out=ref_out,
-        pies_version="1.2.0",
     )
     assert read_engineering_solution(ref_out / "solution.json").solver_summary.math_status == "solved"
 
@@ -434,13 +435,13 @@ def test_f3_independent_algorithm_to_evaluator_without_bundle(tmp_path: Path) ->
                 "  en_us: Synthetic F1 Algorithm",
                 "description: Produces ies.engineering-solution@1.0.0 without SolverBundle.",
                 "compatibility:",
-                '  pies: ">=1.2.0,<2.0.0"',
+                '  pies: ">=1.3.0,<2.0.0"',
                 "produces:",
                 "  - ies.engineering-solution@1.0.0",
                 "runtime:",
                 "  language: python",
                 '  python: "3.12"',
-                "entrypoint: alg_main:solve",
+                "  entrypoint: [python3, alg_main.py]",
                 "parameters_schema:",
                 "  type: object",
                 "  additionalProperties: false",
@@ -456,10 +457,16 @@ def test_f3_independent_algorithm_to_evaluator_without_bundle(tmp_path: Path) ->
     (alg_dir / "alg_main.py").write_text(
         "\n".join(
             [
-                "from pies_sdk import StageContext, write_engineering_solution",
-                "def solve(ctx: StageContext) -> None:",
-                "    req = ctx.read_request()",
-                "    write_engineering_solution(ctx.work_out / 'solution.json', req['solution'])",
+                "import json, os",
+                "from pathlib import Path",
+                "def main() -> None:",
+                "    work_in = Path(os.environ['PIES_WORK_IN'])",
+                "    work_out = Path(os.environ['PIES_WORK_OUT'])",
+                "    req = json.loads((work_in / 'request.json').read_text(encoding='utf-8'))",
+                "    work_out.mkdir(parents=True, exist_ok=True)",
+                "    (work_out / 'solution.json').write_text(json.dumps(req['solution']), encoding='utf-8')",
+                "if __name__ == '__main__':",
+                "    main()",
                 "",
             ]
         ),
@@ -470,7 +477,7 @@ def test_f3_independent_algorithm_to_evaluator_without_bundle(tmp_path: Path) ->
     alg_out = tmp_path / "alg_out"
     alg_in.mkdir()
     write_json_file(alg_in / "request.json", {"solution": read_json_file(minimal_in / "solution.json")})
-    run_plugin(manifest_path=alg_dir / "plugin.yaml", work_in=alg_in, work_out=alg_out, pies_version="1.2.0")
+    run_plugin(manifest_path=alg_dir / "plugin.yaml", work_in=alg_in, work_out=alg_out)
     assert read_engineering_solution(alg_out / "solution.json").solver_summary.has_feasible_solution is True
 
     # Feed algorithm's solution.json directly into evaluator_finance with ZERO SolverBundle/MPS/variable_map
@@ -478,14 +485,12 @@ def test_f3_independent_algorithm_to_evaluator_without_bundle(tmp_path: Path) ->
     eval_out = tmp_path / "eval_out"
     eval_in.mkdir()
     (eval_in / "solution.json").symlink_to(alg_out / "solution.json")
-    for fname in ("assembly.json", "finance.json", "evaluation.json"):
-        shutil.copy(minimal_in / fname, eval_in / fname)
+    shutil.copy(minimal_in / "request.json", eval_in / "request.json")
 
     run_plugin(
         manifest_path=EVAL_FINANCE_MANIFEST,
         work_in=eval_in,
         work_out=eval_out,
-        pies_version="1.2.0",
     )
     actual = read_financial_evaluation(eval_out / "financial_evaluation.json")
     expected = read_json_file(
@@ -502,8 +507,7 @@ def test_f3_rejects_infeasible_solution_and_missing_frozen_inputs(tmp_path: Path
     inf_in = tmp_path / "inf_in"
     inf_out = tmp_path / "inf_out"
     inf_in.mkdir()
-    for fname in ("assembly.json", "finance.json", "evaluation.json"):
-        shutil.copy(minimal_in / fname, inf_in / fname)
+    shutil.copy(minimal_in / "request.json", inf_in / "request.json")
     bad_sol = deepcopy(read_json_file(minimal_in / "solution.json"))
     bad_sol["solver_summary"] = {
         "termination_reason": "infeasible",
@@ -527,13 +531,15 @@ def test_f3_rejects_infeasible_solution_and_missing_frozen_inputs(tmp_path: Path
             pies_version="1.2.0",
         )
 
-    # 2) Missing required frozen context (e.g., finance) -> KeyError
+    # 2) Missing required frozen context (e.g., finance) -> StageIOError
     missing_in = tmp_path / "missing_in"
     missing_out = tmp_path / "missing_out"
     missing_in.mkdir()
-    for fname in ("assembly.json", "evaluation.json", "solution.json"):
-        shutil.copy(minimal_in / fname, missing_in / fname)
-    with pytest.raises(KeyError, match="finance"):
+    bad_req = read_json_file(minimal_in / "request.json")
+    bad_req.pop("finance", None)
+    write_json_file(missing_in / "request.json", bad_req)
+    shutil.copy(minimal_in / "solution.json", missing_in / "solution.json")
+    with pytest.raises(StageIOError, match="finance"):
         run_plugin(
             manifest_path=EVAL_FINANCE_MANIFEST,
             work_in=missing_in,
@@ -544,9 +550,9 @@ def test_f3_rejects_infeasible_solution_and_missing_frozen_inputs(tmp_path: Path
 
 def test_f3_loads_frozen_yaml(tmp_path: Path) -> None:
     """Load frozen assembly.yaml without repeating submission validation."""
-    from pies_sdk import dump_safe_yaml
 
     minimal_in = EVAL_FINANCE_DIR / "tests" / "minimal" / "in"
+    base_req = read_json_file(minimal_in / "request.json")
     base_sol = read_json_file(minimal_in / "solution.json")
     expected = read_json_file(
         EVAL_FINANCE_DIR / "tests" / "minimal" / "expected" / "financial_evaluation.json"
@@ -555,18 +561,13 @@ def test_f3_loads_frozen_yaml(tmp_path: Path) -> None:
     in_dir = tmp_path / "frozen_yaml_in"
     out_dir = tmp_path / "frozen_yaml_out"
     in_dir.mkdir()
-    for fname in ("finance.json", "evaluation.json"):
-        shutil.copy(minimal_in / fname, in_dir / fname)
-    (in_dir / "assembly.yaml").write_text(
-        dump_safe_yaml(read_json_file(minimal_in / "assembly.json")),
-        encoding="utf-8",
-    )
+    yaml_req = deepcopy(base_req)
+    write_json_file(in_dir / "request.json", yaml_req)
     write_engineering_solution(in_dir / "solution.json", base_sol)
     run_plugin(
         manifest_path=EVAL_FINANCE_MANIFEST,
         work_in=in_dir,
         work_out=out_dir,
-        pies_version="1.2.0",
     )
     assert read_financial_evaluation(out_dir / "financial_evaluation.json") == expected
 
@@ -576,9 +577,9 @@ def test_f3_complex_tax_serialized_device_models_and_system_quantity_unit_mismat
 ) -> None:
     """Verify serialized device_models (valid_range dict) with income tax and system_quantity."""
     minimal_in = EVAL_FINANCE_DIR / "tests" / "minimal" / "in"
-    base_doc = read_json_file(minimal_in / "assembly.json")
-    base_fin = read_json_file(minimal_in / "finance.json")
-    base_eval = read_json_file(minimal_in / "evaluation.json")
+    base_req = read_json_file(minimal_in / "request.json")
+    base_doc = json.loads(base_req["artifact"]["canonical_text"])
+    base_fin = base_req["finance"]
     base_sol = read_json_file(minimal_in / "solution.json")
 
     # 1) Serialized device_models.json with valid_range={"minimum":..., "maximum":...} + income_tax
@@ -615,10 +616,16 @@ def test_f3_complex_tax_serialized_device_models_and_system_quantity_unit_mismat
     tax_in = tmp_path / "tax_in"
     tax_out = tmp_path / "tax_out"
     tax_in.mkdir()
-    write_json_file(tax_in / "assembly.json", tax_doc)
-    write_json_file(tax_in / "finance.json", base_fin)
-    write_json_file(tax_in / "evaluation.json", base_eval)
-    write_json_file(tax_in / "device_models.json", {"g": pv_contrib})
+    tax_req = deepcopy(base_req)
+    tax_req["artifact"] = {
+        "canonical_text": json.dumps(tax_doc),
+        "receipt": base_req["artifact"]["receipt"],
+    }
+    from iesplan.computation.stage_inputs import resolve_unit_spec
+
+    tax_req["device_models"] = {"g": pv_contrib}
+    tax_req["unit_conversions"]["kWp"] = resolve_unit_spec("kWp")
+    write_json_file(tax_in / "request.json", tax_req)
     write_engineering_solution(tax_in / "solution.json", tax_sol)
     run_plugin(
         manifest_path=EVAL_FINANCE_MANIFEST,
@@ -688,9 +695,13 @@ def test_f3_complex_tax_serialized_device_models_and_system_quantity_unit_mismat
     sys_ok_in = tmp_path / "sys_ok_in"
     sys_ok_out = tmp_path / "sys_ok_out"
     sys_ok_in.mkdir()
-    write_json_file(sys_ok_in / "assembly.json", sys_doc)
-    write_json_file(sys_ok_in / "finance.json", sys_fin)
-    write_json_file(sys_ok_in / "evaluation.json", base_eval)
+    sys_req = deepcopy(base_req)
+    sys_req["artifact"] = {
+        "canonical_text": json.dumps(sys_doc),
+        "receipt": base_req["artifact"]["receipt"],
+    }
+    sys_req["finance"] = sys_fin
+    write_json_file(sys_ok_in / "request.json", sys_req)
     write_engineering_solution(sys_ok_in / "solution.json", sys_sol)
     run_plugin(
         manifest_path=EVAL_FINANCE_MANIFEST,
@@ -706,9 +717,8 @@ def test_f3_complex_tax_serialized_device_models_and_system_quantity_unit_mismat
 def test_f3_standalone_planning_variables_without_construction_units(tmp_path: Path) -> None:
     """Allow standalone planning.variables with empty construction_units."""
     minimal_in = EVAL_FINANCE_DIR / "tests" / "minimal" / "in"
-    base_doc = read_json_file(minimal_in / "assembly.json")
-    base_fin = read_json_file(minimal_in / "finance.json")
-    base_eval = read_json_file(minimal_in / "evaluation.json")
+    base_req = read_json_file(minimal_in / "request.json")
+    base_doc = json.loads(base_req["artifact"]["canonical_text"])
     base_sol = read_json_file(minimal_in / "solution.json")
 
     standalone_doc = deepcopy(base_doc)
@@ -731,9 +741,12 @@ def test_f3_standalone_planning_variables_without_construction_units(tmp_path: P
     ok_in = tmp_path / "standalone_ok_in"
     ok_out = tmp_path / "standalone_ok_out"
     ok_in.mkdir()
-    write_json_file(ok_in / "assembly.json", standalone_doc)
-    write_json_file(ok_in / "finance.json", base_fin)
-    write_json_file(ok_in / "evaluation.json", base_eval)
+    ok_req = deepcopy(base_req)
+    ok_req["artifact"] = {
+        "canonical_text": json.dumps(standalone_doc),
+        "receipt": base_req["artifact"]["receipt"],
+    }
+    write_json_file(ok_in / "request.json", ok_req)
     write_engineering_solution(ok_in / "solution.json", ok_sol)
     run_plugin(
         manifest_path=EVAL_FINANCE_MANIFEST,

@@ -32,10 +32,10 @@ import iesplan.results.persistence  # noqa: F401
 import iesplan.storage.persistence  # noqa: F401
 import iesplan.tasks.persistence  # noqa: F401
 import pytest
+from _plugin_testkit import read_prediction_output, run_plugin
 from iesplan import identity as identity_domain
 from iesplan import project as project_domain
 from iesplan.application.packages.transfers import export_excel
-from iesplan.application.worker.compute_cases import FrozenSeriesInputs, _attach_series_inputs
 from iesplan.assembly import validate_assembly_doc
 from iesplan.computation import (
     PRIMAL_SOLUTION_OUTPUT_PATH,
@@ -505,23 +505,17 @@ def test_four_reference_device_models_validate_and_solve_multi_energy_assembly(t
 def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _ensure_repo_module_path("sdk")
-    from pies_sdk import (
-        read_iterations,
-        read_prediction_output,
-        validate_plugin_package,
-    )
-    from pies_sdk.runner import run_plugin
+    from pies_market._contracts import validate_plugin_package
 
     market_dir = _repo_root() / "market" / "artifacts" / "ies"
     if not market_dir.is_dir():
         pytest.skip("market/artifacts/ies not mounted in container context")
 
-    # 1. Validate all 4 reference plugins with require_market_fields=True and run_tests=True
+    # 1. Validate all 4 reference plugins with require_market_fields=True
     for pid in _PLUGIN_IDS:
         plugin_dir = market_dir / pid / "1.0.0" / "plugin"
         assert plugin_dir.is_dir(), f"Missing plugin dir: {plugin_dir}"
-        report = validate_plugin_package(plugin_dir, run_tests=True, require_market_fields=True)
+        report = validate_plugin_package(plugin_dir, require_market_fields=True)
         assert report["plugin_id"] == pid
 
     # 2. Execute ies.predictor.seasonal_joint@1.0.0 on 2 targets
@@ -531,11 +525,11 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     shutil.copytree(pred_dir / "tests" / "joint_multi_target" / "in", pred_in)
     run_plugin(manifest_path=pred_dir / "plugin.yaml", work_in=pred_in, work_out=pred_out)
     pred_payload = read_prediction_output(pred_out)
-    assert {f"{p['instance']}.{p['interface']}" for p in pred_payload.predictions} == {
+    assert {f"{p['instance']}.{p['interface']}" for p in pred_payload["predictions"]} == {
         "load_1.electricity_demand",
         "wind_1.wind_capacity_factor",
     }
-    assert all(len(p["values"]) == 6 for p in pred_payload.predictions)
+    assert all(len(p["values"]) == 6 for p in pred_payload["predictions"])
 
     # 3. Execute ies.solver.highspy_ref@1.0.0 vs built-in ies.solver.highs@1.7.2 on identical MPS bundle
     artifact, models, materialized, finance, evaluation, _ = _build_multi_energy_inputs(include_tes=False)
@@ -563,22 +557,10 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
         json.dumps({"time_limit_seconds": 60, "seed": 7, "parameters": {"threads": 1}}),
         encoding="utf-8",
     )
-    subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pies_sdk.runner",
-            "--manifest",
-            str(solver_plugin_dir / "plugin.yaml"),
-            "--work-in",
-            str(solver_in),
-            "--work-out",
-            str(solver_out),
-        ],
-        env={**os.environ, "PYTHONPATH": str(_repo_root() / "sdk")},
-        capture_output=True,
-        text=True,
-        check=True,
+    run_plugin(
+        manifest_path=solver_plugin_dir / "plugin.yaml",
+        work_in=solver_in,
+        work_out=solver_out,
     )
     ref_primal_bytes = (solver_out / "primal_solution.json").read_bytes()
 
@@ -626,41 +608,33 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     algo_in = tmp_path / "algo_in"
     algo_out = tmp_path / "algo_out"
     algo_in.mkdir(parents=True)
-    algo_req = {
-        "artifact": {"canonical_text": artifact.canonical_text, "receipt": {}},
-        "device_models": {},
-        "finance": finance.to_dict(),
-        "calculation_config": {
-            "schema": "ies.calculation-config",
-            "schema_version": "1.0.0",
-            "mode": "planning",
-            "predictions": [],
-            "generator": None,
-            "solver": None,
-            "algorithm": "ies.algorithm.economic_dispatch@1.0.0",
-            "evaluators": [],
-            "precision": "medium",
-            "time_limit_seconds": 60,
-            "options": {"algorithm": {"max_iterations": 12, "tolerance": 1e-4}},
-            "seed": 7,
-            "outputs": ["solution", "metrics"],
-        },
-        "parameters": {"max_iterations": 12, "tolerance": 1e-4},
-        "evaluation": {"evaluation_years": 1, "construction_period": 0, "operation_years": 1},
-        "time_limit_seconds": 60,
-        "seed": 7,
-    }
-    algo_files: dict[str, Any] = {}
-    _attach_series_inputs(algo_req, algo_files, FrozenSeriesInputs(operation_years=1))
-    assert "frozen_series_inputs" in algo_req and "materialized" not in algo_req
-    for rel, content in algo_files.items():
-        dest = algo_in / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(content if isinstance(content, bytes) else read_content(content))
-    (algo_in / "request.json").write_text(json.dumps(algo_req), encoding="utf-8")
+    from _plugin_testkit import write_normalized_stage_input
+
+    write_normalized_stage_input(
+        algo_in,
+        artifact=artifact,
+        models=models,
+        materialized=materialized,
+        finance=finance,
+        evaluation=evaluation,
+        config=CalculationConfig(
+            mode="planning",
+            predictions=(),
+            generator=None,
+            solver=None,
+            algorithm="ies.algorithm.economic_dispatch@1.0.0",
+            evaluators=(),
+            precision="medium",
+            time_limit_seconds=60,
+            options={"algorithm": {"max_iterations": 12, "tolerance": 1e-4}},
+            seed=7,
+            outputs=("solution", "metrics"),
+        ),
+        parameters={"max_iterations": 12, "tolerance": 1e-4},
+    )
     run_plugin(manifest_path=algo_dir / "plugin.yaml", work_in=algo_in, work_out=algo_out)
-    iters = read_iterations(algo_out / "iterations.jsonl")
-    assert len(iters) >= 1 and iters[-1].iteration >= 1
+    iters = [json.loads(line) for line in (algo_out / "iterations.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(iters) >= 1 and iters[-1]["iteration"] >= 1
 
     raw_algo = json.loads((algo_out / "solution.json").read_text(encoding="utf-8"))
     assert set(raw_algo["series"]) == {

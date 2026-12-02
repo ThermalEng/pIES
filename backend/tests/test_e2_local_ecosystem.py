@@ -656,7 +656,22 @@ def test_plugin_zip_security_scheduler_build_dual_selftest_and_calc_config(
 
     stage_root = tmp_path / "stages"
     build_root = tmp_path / "plugin_builds"
-    expected_sol = {"schema": "ies.engineering-solution", "schema_version": "1.0.0", "ok": True}
+    expected_sol = {
+        "schema": "ies.engineering-solution",
+        "schema_version": "1.0.0",
+        "solver_summary": {
+            "termination_reason": "optimal",
+            "math_status": "solved",
+            "has_feasible_solution": True,
+            "objective_value": 0.0,
+            "objective_unit": "CNY",
+            "best_bound": 0.0,
+            "relative_gap": 0.0,
+        },
+        "construction_units": [],
+        "series": {},
+        "system_series": {},
+    }
     expected_bytes = json.dumps(expected_sol).encode("utf-8")
 
     transport = _FakeJobRunnerTransport(
@@ -1329,7 +1344,22 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
         )
         (pkg_src / "algo.py").write_text("print('ok')\n", encoding="utf-8")
         (pkg_src / "tests" / "dir_case" / "in" / "request.json").write_text("{}", encoding="utf-8")
-        exp_dir_sol = b'{"ok": true}'
+        exp_dir_sol = json.dumps({
+            "schema": "ies.engineering-solution",
+            "schema_version": "1.0.0",
+            "solver_summary": {
+                "termination_reason": "optimal",
+                "math_status": "solved",
+                "has_feasible_solution": True,
+                "objective_value": 0.0,
+                "objective_unit": "CNY",
+                "best_bound": 0.0,
+                "relative_gap": 0.0,
+            },
+            "construction_units": [],
+            "series": {},
+            "system_series": {},
+        }).encode("utf-8")
         (pkg_src / "tests" / "dir_case" / "expected" / "solution.json").write_bytes(exp_dir_sol)
 
         packed = pack_plugin_package(
@@ -1469,7 +1499,22 @@ def test_lifecycle_single_active_overwrite_stale_build_and_retryable_cleanup(
         ],
         dir_mode_outputs={
             "tests/single/input.json": b"{}",
-            "tests/single/expected.json": b'{"ok": true}',
+            "tests/single/expected.json": json.dumps({
+                "schema": "ies.engineering-solution",
+                "schema_version": "1.0.0",
+                "solver_summary": {
+                    "termination_reason": "optimal",
+                    "math_status": "solved",
+                    "has_feasible_solution": True,
+                    "objective_value": 0.0,
+                    "objective_unit": "CNY",
+                    "best_bound": 0.0,
+                    "relative_gap": 0.0,
+                },
+                "construction_units": [],
+                "series": {},
+                "system_series": {},
+            }).encode("utf-8"),
         },
     )
     with pytest.raises(EcosystemValidationError):

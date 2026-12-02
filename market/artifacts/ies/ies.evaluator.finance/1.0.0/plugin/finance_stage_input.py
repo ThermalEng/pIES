@@ -298,6 +298,13 @@ def build_finance_view(raw: Mapping[str, Any]) -> FinanceView:
 
 
 @dataclass(frozen=True, slots=True)
+class BaselineFactView:
+    unit: str
+    axis: str
+    values: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ComparisonView:
     mode: str = "absolute"
     baseline_source: Mapping[str, Any] = field(default_factory=dict)
@@ -324,11 +331,19 @@ class EvaluationView:
 def build_evaluation_view(raw: Mapping[str, Any]) -> EvaluationView:
     comp_raw = raw.get("comparison") or {"mode": "absolute"}
     bnf = comp_raw.get("baseline_net_flows")
+    facts = {
+        str(alias): BaselineFactView(
+            unit=str(fact["unit"]),
+            axis=str(fact["axis"]),
+            values=tuple(str(v) for v in fact["values"]),
+        )
+        for alias, fact in (comp_raw.get("facts") or {}).items()
+    }
     comp = ComparisonView(
         mode=str(comp_raw.get("mode", "absolute")),
         baseline_source=dict(comp_raw.get("baseline_source") or {}),
         comparability=dict(comp_raw["comparability"]) if comp_raw.get("comparability") else None,
-        facts=_wrap_map(comp_raw.get("facts")),
+        facts=facts,
         baseline_net_flows=tuple(str(v) for v in bnf) if bnf is not None else None,
         _raw=dict(comp_raw),
     )

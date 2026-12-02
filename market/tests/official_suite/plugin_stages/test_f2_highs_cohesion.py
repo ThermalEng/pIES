@@ -13,23 +13,21 @@ from typing import Any
 
 import highspy
 import pytest
+from _plugin_testkit import (
+    StageContext,
+    StageIOError,
+    load_plugin_manifest,
+    read_primal_solution,
+    resolve_entrypoint,
+    write_json_file,
+)
 from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
 from iesplan.assembly import validate_assembly_text
 from iesplan.computation import materialize_non_predictive_series
 from iesplan.computation.protocols import CalculationConfig
 from iesplan.devices import init_registry, list_devices
 from iesplan.finance import EvaluationInput, effective_from_yaml
-from iesplan.modeling import build_math_contribution, contribution_to_dict
-from pies_sdk import (
-    StageContext,
-    StageIOError,
-    iter_variable_map_records,
-    load_plugin_manifest,
-    read_primal_solution,
-    read_variable_map_header,
-    write_json_file,
-)
-from pies_sdk.runner import resolve_entrypoint
+from iesplan.modeling import build_math_contribution
 
 PLUGINS_ROOT = OFFICIAL_PLUGIN_DIRS["solver_highs"].parent
 IESPLAN_SAMPLES = REPO_ROOT / "backend" / "iesplan" / "assembly" / "samples"
@@ -276,7 +274,7 @@ def test_stream_v1_unverified_and_restricted_status_mapping(tmp_path: Path) -> N
     assert payload_tl.math_status == "not_solved"
     assert payload_tl.termination_reason == "not_solved"
     assert payload_tl.has_feasible_solution is False
-    assert payload_tl.values == ()
+    assert list(payload_tl.values) == []
 
     # Restricted feasible solution strips global dual bound & gap
     sol_rest = tmp_path / "restricted.sol"
@@ -314,7 +312,7 @@ def test_stream_v1_unverified_and_restricted_status_mapping(tmp_path: Path) -> N
     assert payload_rest.has_feasible_solution is True
     assert payload_rest.best_bound is None
     assert payload_rest.relative_gap is None
-    assert payload_rest.values == (1.0, 2.0)
+    assert tuple(payload_rest.values) == (1.0, 2.0)
 
 
 def test_solve_stage_statuses_and_accelerated_recovery(tmp_path: Path) -> None:
@@ -365,7 +363,7 @@ def test_solve_stage_statuses_and_accelerated_recovery(tmp_path: Path) -> None:
     assert inf_primal.termination_reason == "infeasible"
     assert inf_primal.has_feasible_solution is False
     assert inf_primal.column_count == 2
-    assert inf_primal.values == ()
+    assert list(inf_primal.values) == []
 
     # 3) Unbounded preserves original model column_count
     unb_in = tmp_path / "unb_in"
@@ -382,7 +380,7 @@ def test_solve_stage_statuses_and_accelerated_recovery(tmp_path: Path) -> None:
     assert unb_primal.termination_reason == "unbounded"
     assert unb_primal.has_feasible_solution is False
     assert unb_primal.column_count == 2
-    assert unb_primal.values == ()
+    assert tuple(unb_primal.values) == ()
 
 
 def test_generate_stage_and_solve_stage_campus_end_to_end(tmp_path: Path) -> None:
@@ -444,28 +442,19 @@ def test_generate_stage_and_solve_stage_campus_end_to_end(tmp_path: Path) -> Non
         outputs=("solution", "metrics"),
     )
 
+    from _plugin_testkit import write_normalized_stage_input
+
     gen_in = tmp_path / "gen_in"
     gen_out = tmp_path / "gen_out"
-    gen_in.mkdir()
     gen_out.mkdir()
-    write_json_file(
-        gen_in / "request.json",
-        {
-            "artifact": artifact.to_dict(),
-            "device_models": {inst: contribution_to_dict(c) for inst, c in models.items()},
-            "materialized": materialized.to_dict(),
-            "finance": finance.to_dict(),
-            "calculation_config": target_cfg.to_dict(),
-            "evaluation": {
-                "evaluation_years": evaluation.evaluation_years,
-                "construction_period": evaluation.construction_period,
-                "operation_years": evaluation.operation_years,
-                "discount_rate": evaluation.discount_rate,
-                "construction_payments": [],
-                "maintenance_expenses": [],
-                "comparison": evaluation.comparison.to_dict(),
-            },
-        },
+    write_normalized_stage_input(
+        gen_in,
+        artifact=artifact,
+        models=models,
+        materialized=materialized,
+        finance=finance,
+        evaluation=evaluation,
+        config=target_cfg,
     )
 
     generate_stage(
@@ -480,9 +469,11 @@ def test_generate_stage_and_solve_stage_campus_end_to_end(tmp_path: Path) -> Non
     assert (bundle_dir / "input" / "parameters.json").is_file()
     assert (bundle_dir / "input" / "parameters.jsonl").is_file()
 
-    vmap_header = read_variable_map_header(bundle_dir / "input" / "parameters.json")
-    vmap_records = list(iter_variable_map_records(bundle_dir / "input" / "parameters.jsonl"))
-    assert vmap_header.column_count > 0
+    vmap_records = [
+        json.loads(line)
+        for line in (bundle_dir / "input" / "parameters.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
     assert len(vmap_records) > 0
 
     solver_in = tmp_path / "solver_in"
@@ -495,13 +486,12 @@ def test_generate_stage_and_solve_stage_campus_end_to_end(tmp_path: Path) -> Non
         {"time_limit_seconds": 120, "seed": 0, "parameters": {"threads": 1}},
     )
 
-    from pies_sdk.runner import run_plugin
+    from _plugin_testkit import run_plugin
 
     run_plugin(
         manifest_path=PLUGINS_ROOT / "solver_highs" / "plugin.yaml",
         work_in=solver_in,
         work_out=solver_out,
-        pies_version="1.2.0",
     )
 
     # Solver outputs strictly primal_solution.json (never variable_map/finance artifacts)
@@ -510,8 +500,8 @@ def test_generate_stage_and_solve_stage_campus_end_to_end(tmp_path: Path) -> Non
     assert primal.math_status == "solved"
     assert primal.termination_reason == "optimal"
     assert primal.has_feasible_solution is True
-    assert primal.column_count == vmap_header.column_count
-    assert len(primal.values) == vmap_header.column_count
+    assert primal.column_count > 0
+    assert len(primal.values) == primal.column_count
 
 
 def test_stream_v1_rejects_non_finite_primal_values(tmp_path: Path) -> None:

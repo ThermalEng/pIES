@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import csv
 import json
 import math
 import os
@@ -41,27 +40,17 @@ def _load_stage_parameters(work_in: Path, request: Mapping[str, Any]) -> dict[st
     return params
 
 
-def _read_csv_column(csv_path: Path, column_name: str) -> tuple[float, ...]:
+def _read_single_column_csv(csv_path: Path, column_name: str) -> tuple[float, ...]:
     if not csv_path.is_file():
         raise ValueError(f"Missing history CSV file: {csv_path}")
-    lines = csv_path.read_text(encoding="utf-8-sig").splitlines()
-    header_idx = next(
-        (idx for idx, line in enumerate(lines) if line.strip() and not line.strip().startswith("#")),
-        None,
-    )
-    if header_idx is None:
+    lines = [line.strip() for line in csv_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    if lines and lines[0].lower() == "value":
+        lines = lines[1:]
+    if not lines:
         raise ValueError(f"Empty history CSV file: {csv_path}")
-    rows = list(csv.reader(lines[header_idx:]))
-    header = [cell.strip().lower() for cell in rows[0]]
-    target_key = column_name.lower()
-    if target_key not in header:
-        raise ValueError(f"History CSV {csv_path} missing column {column_name!r}")
-    col_idx = header.index(target_key)
     values: list[float] = []
-    for cells in rows[1:]:
-        if not any(cell.strip() for cell in cells):
-            continue
-        val = float(cells[col_idx].strip())
+    for line in lines:
+        val = float(line)
         if not math.isfinite(val):
             raise ValueError(f"Non-finite CSV value for {column_name!r}: {val!r}")
         values.append(val)
@@ -76,7 +65,7 @@ def _extract_history(work_in: Path, target: Mapping[str, Any], interface: str) -
         vals = tuple(float(v) for v in raw_hist)
     else:
         csv_rel = _check_relative_path(target.get("history_csv_rel"), "targets.history_csv_rel")
-        vals = _read_csv_column(work_in / csv_rel, interface)
+        vals = _read_single_column_csv(work_in / csv_rel, interface)
     if not vals:
         raise ValueError(f"Empty history series for {interface!r}")
     for val in vals:

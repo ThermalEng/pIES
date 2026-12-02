@@ -299,7 +299,7 @@ class _TestOfficialNaivePredictor:
             w_out = tdp / "out"
             w_in.mkdir()
             w_out.mkdir()
-            csv_lines = [f"step,{interface}"] + [f"{i},{v}" for i, v in enumerate(history)]
+            csv_lines = ["value"] + [repr(float(v)) for v in history]
             (w_in / "history.csv").write_text("\n".join(csv_lines) + "\n", encoding="utf-8")
             (w_in / "request.json").write_text(
                 json.dumps(
@@ -320,7 +320,12 @@ class _TestOfficialNaivePredictor:
                 ),
                 encoding="utf-8",
             )
-            _run_unpacked_entrypoint(plugin_dir, ["python3", "predictor_stage.py"], w_in, w_out)
+            try:
+                _run_unpacked_entrypoint(plugin_dir, ["python3", "predictor_stage.py"], w_in, w_out)
+            except RuntimeError as exc:
+                if "ValueError:" in str(exc):
+                    raise ValueError(str(exc)) from exc
+                raise
             out = json.loads((w_out / "prediction.json").read_text(encoding="utf-8"))
             entry = out["predictions"][0]
             art_bytes = (w_out / entry["artifact_path"]).read_bytes()
@@ -627,7 +632,7 @@ def _project_csv_column(csv_path: Path, interface_id: str) -> tuple[float, ...]:
     )
     rows = list(csv.reader(lines[header_idx:]))
     header = [cell.strip().lower() for cell in rows[0]]
-    col = header.index(interface_id.lower())
+    col = 0 if header == ["value"] else header.index(interface_id.lower())
     return tuple(
         float(cells[col].strip())
         for cells in rows[1:]

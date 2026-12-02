@@ -18,6 +18,7 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+import yaml
 from jsonschema import Draft202012Validator
 from sqlalchemy.orm import Session
 
@@ -534,6 +535,62 @@ def _resolve_single_output_filename(kind: str, produces: list[str] | tuple[str, 
     return "bundle/bundle.yaml"
 
 
+_SELFTEST_SCHEMA_BY_KIND: dict[str, tuple[str, str]] = {
+    "generator": ("bundle/bundle.yaml", "solver-bundle-1.0.0.schema.json"),
+    "solver": ("primal_solution.json", "primal-solution-1.0.0.schema.json"),
+    "algorithm": ("solution.json", "engineering-solution-1.0.0.schema.json"),
+}
+
+
+def _resolve_selftest_output_schema(
+    kind: str, produces: list[str] | tuple[str, ...]
+) -> tuple[str, str] | None:
+    if kind == "evaluator":
+        if FINANCIAL_EVALUATION_CONTRACT in produces:
+            return ("financial_evaluation.json", "financial-evaluation-1.0.0.schema.json")
+        return ("evaluation_report.json", "evaluation-report-1.0.0.schema.json")
+    return _SELFTEST_SCHEMA_BY_KIND.get(kind)
+
+
+def _validate_selftest_output_schema(
+    *,
+    kind: str,
+    produces: list[str] | tuple[str, ...],
+    rel_out: str,
+    is_dir_mode: bool,
+    actual_bytes: bytes,
+    case_id: str,
+) -> None:
+    target = _resolve_selftest_output_schema(kind, produces)
+    if target is None:
+        return
+    expected_name, schema_file = target
+    if is_dir_mode and rel_out != expected_name:
+        return
+    try:
+        text = actual_bytes.decode("utf-8")
+        doc = yaml.safe_load(text) if expected_name.endswith(".yaml") else json.loads(text)
+    except Exception as exc:
+        raise EcosystemValidationError(
+            f"插件断网自检输出 {rel_out!r} 解析失败 (用例 {case_id!r}): {exc}",
+            params={"case_id": case_id, "path": rel_out},
+        ) from exc
+    if not isinstance(doc, dict):
+        raise EcosystemValidationError(
+            f"插件断网自检输出 {rel_out!r} 顶层须为对象 (用例 {case_id!r})",
+            params={"case_id": case_id, "path": rel_out},
+        )
+    validator = Draft202012Validator(load_contract_schema(schema_file))
+    errors = sorted(validator.iter_errors(doc), key=lambda e: list(e.absolute_path))
+    if errors:
+        first = errors[0]
+        loc = ".".join(str(p) for p in first.absolute_path) or "<root>"
+        raise EcosystemValidationError(
+            f"插件断网自检输出 {rel_out!r} 未通过契约 {schema_file} 校验 ({loc}: {first.message})",
+            params={"case_id": case_id, "path": rel_out, "schema": schema_file},
+        )
+
+
 def _run_selftest_case_via_job_runner(
     *,
     job_runner_client: Any,
@@ -662,7 +719,16 @@ def _run_selftest_case_via_job_runner(
                     f"插件断网自检缺少预期输出文件 {rel_out!r} (用例 {case_id!r})",
                     params={"case_id": case_id, "missing_output": rel_out},
                 )
-            _compare_expected_bytes(candidate_path.read_bytes(), exp_bytes, rel_out)
+            actual_bytes = candidate_path.read_bytes()
+            _validate_selftest_output_schema(
+                kind=kind,
+                produces=produces,
+                rel_out=rel_out,
+                is_dir_mode=is_dir_mode,
+                actual_bytes=actual_bytes,
+                case_id=case_id,
+            )
+            _compare_expected_bytes(actual_bytes, exp_bytes, rel_out)
     finally:
         if started:
             try:

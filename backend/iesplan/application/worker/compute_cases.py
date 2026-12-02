@@ -525,16 +525,24 @@ def predict_round_stage(
                     "固定资源缺失（必要输入不完整）: "
                     f"{device_id!r} x {interface_id!r} x object {object_id!r}"
                 )
-            grouped.setdefault(algo_ref, (descriptor, []))[1].append(
+            from iesplan.computation.sequences import project_column
+
+            csv_rel = f"history/{device_id}__{interface_id}.csv"
+            vals = project_column(read_content(resources[object_id]), str(interface_id))
+            grouped.setdefault(algo_ref, (descriptor, [], {}))
+            grouped[algo_ref][1].append(
                 {
                     "instance": str(device_id),
                     "interface": str(interface_id),
                     "target_type": str(binding["target_type"]),
                     "history_object_id": object_id,
-                    "history_csv_rel": f"history/{object_id}.csv",
+                    "history_csv_rel": csv_rel,
                     "parameters": thaw_json_value(entry.get("parameters") or {}),
                 }
             )
+            grouped[algo_ref][2][csv_rel] = (
+                "value\n" + "\n".join(repr(float(v)) for v in vals) + "\n"
+            ).encode("utf-8")
 
     all_predicted: list[PredictedTarget] = []
     all_series: list[MaterializedSeries] = []
@@ -545,7 +553,7 @@ def predict_round_stage(
         return (entry.device, entry.interface)
 
     for idx, algo_ref in enumerate(sorted_algos):
-        descriptor, group_targets = grouped[algo_ref]
+        descriptor, group_targets, group_history_files = grouped[algo_ref]
         stage_id = f"predict-r{number}" if len(sorted_algos) == 1 else f"predict-r{number}-{idx}"
         group_params = (
             group_targets[0]["parameters"] if len(group_targets) == 1 else {}
@@ -559,12 +567,8 @@ def predict_round_stage(
                 }
             ),
             "parameters.json": _json_bytes(group_params),
+            **group_history_files,
         }
-        for item in group_targets:
-            oid = item["history_object_id"]
-            csv_rel = item["history_csv_rel"]
-            if csv_rel not in input_files:
-                input_files[csv_rel] = resources[oid]
 
         group_series: list[MaterializedSeries] = []
         group_predicted: list[PredictedTarget] = []

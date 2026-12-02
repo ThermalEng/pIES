@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import csv
 import json
 import os
 from collections.abc import Mapping
@@ -26,22 +25,12 @@ def _read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _project_csv_column(csv_path: Path, interface_id: str) -> tuple[float, ...]:
-    """Deterministically extract a single column from a trusted device data CSV."""
-    lines = csv_path.read_bytes().decode("utf-8-sig").splitlines()
-    header_index = next(
-        index
-        for index, line in enumerate(lines)
-        if line.strip() and not line.strip().startswith("#")
-    )
-    rows = list(csv.reader(lines[header_index:]))
-    header = [cell.strip().lower() for cell in rows[0]]
-    column = header.index(interface_id.lower())
-    return tuple(
-        float(cells[column].strip())
-        for cells in rows[1:]
-        if any(cell.strip() for cell in cells)
-    )
+def _read_single_column_csv(csv_path: Path) -> tuple[float, ...]:
+    """Read a materialized single-column numeric CSV (`value` header optional)."""
+    lines = [line.strip() for line in csv_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    if lines and lines[0].lower() == "value":
+        lines = lines[1:]
+    return tuple(float(line) for line in lines)
 
 
 def _artifact_bytes(
@@ -154,7 +143,7 @@ def run(work_in: Path, work_out: Path) -> None:
             history = tuple(float(v) for v in target["history"])
         else:
             csv_rel = _check_relative_path(target["history_csv_rel"], "targets.history_csv_rel")
-            history = _project_csv_column(work_in / csv_rel, interface)
+            history = _read_single_column_csv(work_in / csv_rel)
 
         values, artifact_bytes, receipt = _naive_predict_target(
             device=instance,

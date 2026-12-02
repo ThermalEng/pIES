@@ -208,6 +208,12 @@ def _normalize_inputs(
 
     tampered_kinds: dict[str, str] = {}
     unsupported_rules: dict[str, Any] = {}
+    if not hasattr(finance_obj, "to_dict"):
+        raise TypeError(f"Unsupported finance object: {type(finance_obj)}")
+    from iesplan.finance import EffectiveFinanceConfig
+
+    if not isinstance(finance_obj, EffectiveFinanceConfig):
+        finance_obj = EffectiveFinanceConfig.from_dict(finance_obj.to_dict())
     patched_finance = finance_obj
 
     if finance_obj is not None and hasattr(finance_obj, "energy_prices"):
@@ -237,9 +243,39 @@ def _normalize_inputs(
             if need_rule_patch:
                 object.__setattr__(patched_finance, "tax_rules", MappingProxyType(patched_rules))
 
+    from iesplan.modeling import DeviceMathContribution as BackendContrib
+
+    norm_models = {
+        k: (
+            m
+            if isinstance(m, (Mapping, BackendContrib))
+            else {
+                "schema": "ies.modeling.contribution",
+                "schema_version": "1.0.0",
+                "device_id": m.device_id,
+                "equation_ast": {"id": "ies.equation.ast", "version": "1.0.0"},
+                "variables": {
+                    vk: {
+                        "kind": vv.kind,
+                        "unit": vv.unit,
+                        "value": getattr(vv, "value", None),
+                        "valid_range": {"minimum": None, "maximum": None},
+                        "is_state": bool(getattr(vv, "is_state", False)),
+                    }
+                    for vk, vv in m.variables.items()
+                },
+                "interfaces": dict(getattr(m, "interfaces", {}) or {}),
+                "relations": list(getattr(m, "relations", ()) or ()),
+                "states": list(getattr(m, "states", ()) or ()),
+                "results": [],
+            }
+        )
+        for k, m in (models or {}).items()
+    }
+
     req, _files = build_normalized_stage_input(
         artifact=artifact_obj,
-        models=models or {},
+        models=norm_models,
         materialized=materialized,
         finance=patched_finance,
         evaluation=eval_obj,
@@ -397,11 +433,96 @@ def _install_official_suite_test_bridge() -> None:
         req = _normalize_inputs(artifact, models, materialized, finance, None, evaluation)
         return proj.step_series_declarations_from_normalized(req)
 
+    def _fin_comp_decls(finance: Any) -> Any:
+        fin_view = ni.build_finance_view(finance.to_dict()) if hasattr(finance, "to_dict") else finance
+        return proj.finance_component_declarations_from_normalized(fin_view)
+
+    def _to_internal(value: Any, unit: str) -> float:
+        from iesplan.units import to_internal
+
+        return float(to_internal(float(value), unit))
+
+    _orig_pb = proj._ProjectBuilder
+
+    def _pb_compat(*args: Any, **kwargs: Any) -> Any:
+        if "time_axis" in kwargs and "units" in kwargs:
+            return _orig_pb(*args, **kwargs)
+        doc = kwargs["doc"]
+        raw_models = kwargs["models"]
+        models = {
+            k: (
+                m
+                if not isinstance(m, SimpleNamespace)
+                else {
+                    "schema": "ies.modeling.contribution",
+                    "schema_version": "1.0.0",
+                    "device_id": m.device_id,
+                    "equation_ast": {"id": "ies.equation.ast", "version": "1.0.0"},
+                    "variables": {
+                        vk: {
+                            "kind": vv.kind,
+                            "unit": vv.unit,
+                            "value": vv.value,
+                            "valid_range": {"minimum": None, "maximum": None},
+                            "is_state": False,
+                        }
+                        for vk, vv in m.variables.items()
+                    },
+                    "interfaces": dict(getattr(m, "interfaces", {}) or {}),
+                    "relations": list(getattr(m, "relations", ()) or ()),
+                    "states": list(getattr(m, "states", ()) or ()),
+                    "results": [],
+                }
+            )
+            for k, m in raw_models.items()
+        }
+        series = kwargs.get("series") or ()
+        prices = kwargs.get("prices") or ()
+        finance = kwargs["finance"]
+        evaluation = kwargs["evaluation"]
+        stop = kwargs.get("stop")
+        artifact = SimpleNamespace(
+            canonical_text=json.dumps(doc),
+            receipt=SimpleNamespace(
+                to_dict=lambda: {"system_equations": doc.get("system_equations") or {}}
+            ),
+        )
+        mat = SimpleNamespace(
+            operation_years=evaluation.operation_years,
+            series=tuple(series),
+            prices=tuple(prices),
+            pending_predict=(),
+        )
+        has_unresolved_baseline = any(
+            c.get("type") == "amount_relation"
+            and any(
+                r.get("kind") == "baseline"
+                and r.get("id") not in getattr(evaluation.comparison, "facts", {})
+                for r in (c.get("references") or {}).values()
+            )
+            for c in ((doc.get("planning") or {}).get("constraints") or {}).values()
+        )
+        req = _normalize_inputs(
+            artifact,
+            models,
+            mat,
+            finance,
+            None,
+            evaluation,
+            include_planning_compiled=not has_unresolved_baseline,
+        )
+        if "point_count" in kwargs and int(kwargs["point_count"]) == 0:
+            req["time_axis"]["point_count"] = 0
+        return proj._new_builder_from_normalized(req, stop=stop)
+
     proj.build_project_model = _build_proj  # type: ignore[attr-defined]
     proj.build_project_model_with_facts = _build_proj_facts  # type: ignore[attr-defined]
     proj.build_project_model_package = _build_pkg  # type: ignore[attr-defined]
     proj._new_builder = _new_builder  # type: ignore[attr-defined]
+    proj._ProjectBuilder = _pb_compat  # type: ignore[attr-defined]
     proj.step_series_declarations = _step_series  # type: ignore[attr-defined]
+    proj.finance_component_declarations = _fin_comp_decls  # type: ignore[attr-defined]
+    proj._to_internal = _to_internal  # type: ignore[attr-defined]
 
     dem = submods["demand"]
     _orig_monotone = dem.monotone_demand_meters
@@ -456,11 +577,18 @@ def _install_official_suite_test_bridge() -> None:
             return _generate_bundle(artifact, models, materialized, finance, config, evaluation, stop=stop)
 
     provider = _Provider()
+    def _linear_conversion_for_unit(unit: str) -> tuple[float, float]:
+        from iesplan.computation.stage_inputs import resolve_unit_spec
+
+        spec = resolve_unit_spec(unit)
+        return (float(spec["from_si_scale"]), float(spec["from_si_offset"]))
+
     hm_proxy = _wrap_proxy(hm)
     hm_proxy.DESCRIPTOR = official_desc  # type: ignore[attr-defined]
     hm_proxy.generate_highs_bundle = _generate_bundle  # type: ignore[attr-defined]
     hm_proxy.HighsMilpProvider = _Provider  # type: ignore[attr-defined]
     hm_proxy.HIGHS_MILP_PROVIDER = provider  # type: ignore[attr-defined]
+    hm_proxy.linear_conversion_for_unit = _linear_conversion_for_unit  # type: ignore[attr-defined]
     submods["highs_milp"] = hm_proxy
 
     for sub_name, mod_obj in submods.items():
@@ -525,9 +653,14 @@ def _install_official_suite_test_bridge() -> None:
     fwd_proxy.evaluate_forward_finance = _eval_fwd  # type: ignore[attr-defined]
     sys.modules["iesplan.finance.forward"] = fwd_proxy
     fin_pkg.forward = fwd_proxy  # type: ignore[attr-defined]
+    from ies_official_compute import finance_rules
+
     fin_pkg.FINANCIAL_EVALUATION_SCHEMA = forward_evaluator.FINANCIAL_EVALUATION_SCHEMA  # type: ignore[attr-defined]
     fin_pkg.FINANCIAL_EVALUATION_VERSION = forward_evaluator.FINANCIAL_EVALUATION_VERSION  # type: ignore[attr-defined]
     fin_pkg.evaluate_forward_finance = _eval_fwd  # type: ignore[attr-defined]
+    fin_pkg.IRREvaluationStatus = finance_rules.IRREvaluationStatus  # type: ignore[attr-defined]
+    fin_pkg.PaybackStatus = finance_rules.PaybackStatus  # type: ignore[attr-defined]
+    fin_pkg.evaluate_project_investment = finance_rules.evaluate_project_investment  # type: ignore[attr-defined]
 
 
 _install_official_suite_test_bridge()
