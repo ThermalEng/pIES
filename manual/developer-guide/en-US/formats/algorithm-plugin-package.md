@@ -70,6 +70,15 @@ consumes:
   - ies.stage-input@1.0.0
 produces:
   - ies.engineering-solution@1.0.0
+modes:
+  - planning
+precisions:
+  - low
+  - medium
+  - high
+outputs:
+  - solution
+  - metrics
 runtime:
   entrypoint: ["python3", "solve.py"]
   language: python
@@ -110,7 +119,7 @@ extensions: {}
 | `compatibility` | Compatible `pies` platform version range (e.g. `pies: ">=1.3.0,<2.0.0"`); mismatches fail explicitly at install and submission gates |
 | `consumes` / `produces` | Public input/output data contract IDs used by the submission gate to verify stage composition compatibility and evaluator roles (primary financial vs. report block) |
 | `capabilities` | Public capability identifiers (unique strings such as `finance.vat`, `finance.frozen_baseline`, `solver.milp`); submission and comparison gates read solely these manifest declarations without inferring capabilities from plugin IDs; declarations represent self-claimed support, not platform correctness endorsement |
-| `modes` / `precisions` / `outputs` | Supported calculation modes (e.g. `planning`), precisions (`low` / `medium` / `high`), and outputs (e.g. `solution`, `metrics`) |
+| `modes` / `precisions` / `outputs` | Supported calculation modes (e.g. `planning`), precisions (`low` / `medium` / `high`), and outputs (e.g. `solution`, `metrics`); all three are required for `generator` / `algorithm`, and `outputs` is required for `evaluator` |
 | `composition` | **Optional composition constraints**: `companions`, `solvers` / `evaluators` compatibility lists, and predictor structural properties (`depends_on_solve_result`, `accepts_any_target_type`, `target_types`, `needs_history`) |
 | `runtime` | Required `entrypoint` non-empty string command array (e.g. `["python3", "solve.py"]`, executed directly inside `/plugin` with zero shell interpolation, reading `PIES_WORK_IN` default `/work/in` and writing `PIES_WORK_OUT` default `/work/out`), plus optional `language`, `python`, and relative `requirements` path; `pies-plugin-base` (`docker/Dockerfile.plugin-base`) provides a pure generic runtime (`python:3.12-slim` + `numpy` + `highspy==1.7.2` + `pyyaml`) with zero pIES private packages and no preset runner `ENTRYPOINT`, allowing dependency-free plugins to build with `--network=none` |
 | `parameters_schema` | Inline Draft 2020-12 JSON Schema governing this plugin's dedicated parameter slot (`predictions[].parameters`, `options.<kind>`, or `evaluators[].parameters`, materialized at runtime into `/work/in/parameters.json`) |

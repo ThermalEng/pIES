@@ -70,6 +70,15 @@ consumes:
   - ies.stage-input@1.0.0
 produces:
   - ies.engineering-solution@1.0.0
+modes:
+  - planning
+precisions:
+  - low
+  - medium
+  - high
+outputs:
+  - solution
+  - metrics
 runtime:
   entrypoint: ["python3", "solve.py"]
   language: python
@@ -110,7 +119,7 @@ extensions: {}
 | `compatibility` | 兼容的 `pies` 平台版本范围（如 `pies: ">=1.3.0,<2.0.0"`），不满足时在安装与任务提交闸门明确报错拒绝 |
 | `consumes` / `produces` | 公开输入/输出数据契约标识列表，作为提交闸门校验上下游可组合性与评价器角色（主财务 vs 报告块）的权威依据 |
 | `capabilities` | 公开能力标识列表（唯一字符串数组，如 `finance.vat`、`finance.frozen_baseline`、`solver.milp` 等）；任务提交与对比门禁只读取本清单声明，禁止按插件 ID 推断能力；能力声明仅表示插件自称支持范围，不构成平台正确性认证 |
-| `modes` / `precisions` / `outputs` | 插件支持的计算模式（如 `planning`）、计算精度（`low` / `medium` / `high`）与输出类型（如 `solution`、`metrics`） |
+| `modes` / `precisions` / `outputs` | 插件支持的计算模式（如 `planning`）、计算精度（`low` / `medium` / `high`）与输出类型（如 `solution`、`metrics`）；其中 `generator` / `algorithm` 必须显式声明三项，`evaluator` 必须显式声明 `outputs` |
 | `composition` | **可选组合约束段**：声明 `companions`、`solvers` / `evaluators` 兼容白名单，以及预测器结构属性（`depends_on_solve_result`、`accepts_any_target_type`、`target_types`、`needs_history`） |
 | `runtime` | 必填 `entrypoint` 非空字符串命令数组（如 `["python3", "solve.py"]`，容器工作目录固定为 `/plugin`，不经 shell 解析，读写 `PIES_WORK_IN` 默认 `/work/in` 与 `PIES_WORK_OUT` 默认 `/work/out`），及可选 `language`、`python`、`requirements` 相对路径；`pies-plugin-base`（`docker/Dockerfile.plugin-base`）仅提供通用基础运行时（`python:3.12-slim` + `numpy` + `highspy==1.7.2` + `pyyaml`），零 pIES 私有包且无预设 runner `ENTRYPOINT`，未声明额外依赖时直接以 `--network=none` 构建 |
 | `parameters_schema` | 内联 Draft 2020-12 JSON Schema，对应本插件在 `predictions[].parameters`、`options.<kind>` 或 `evaluators[].parameters` 中的专属参数槽（运行期由 `backend` 写入 `/work/in/parameters.json`） |

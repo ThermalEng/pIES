@@ -587,6 +587,7 @@ def test_plugin_schema_enforces_single_evaluator_output_and_no_legacy_fallback()
             "ies.financial-evaluation@1.0.0",
             "ies.evaluation-report@1.0.0",
         ],
+        "outputs": ["metrics"],
         "runtime": {"entrypoint": ["python3", "eval.py"]},
         "parameters_schema": {"type": "object", "properties": {}, "additionalProperties": False},
         "resources": {

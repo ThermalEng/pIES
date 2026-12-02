@@ -127,14 +127,19 @@ test.describe('1.3.0 离线示范项目包完整闭环验收', () => {
       )
       expect(pvResult.result?.financial_evaluation?.perspective).toBe('project')
 
-      // 3. 在真实浏览器登录并验证财务结果页无报错渲染
+      // 3. 在真实浏览器登录并验证财务结果页（/results?package=...）无报错渲染且呈现 project 视角
+      const pvPackageId = pvRun.detail?.evidence?.[0]?.package_id
+      expect(pvPackageId, 'Expected evidence package_id on completed task').toBeTruthy()
       const page = await uiCtx.newPage()
       const session = await createSession(page, username, password)
-      await page.goto(`${APP}/projects/${pvProjectId}/results/${pvRun.taskId}`, {
+      await page.goto(`${APP}/projects/${pvProjectId}/results?package=${pvPackageId}`, {
         waitUntil: 'networkidle',
       })
       await expect(page.locator('body')).toContainText(/项目投资|Project investment/i, {
         timeout: 30_000,
+      })
+      await expect(page.locator('body')).toContainText(/\(project\)/i, {
+        timeout: 15_000,
       })
 
       // 4. 克隆已导入的 campus-heat-pump 项目 → 修改热泵 COP 参数 → 重新计算成功
@@ -156,13 +161,13 @@ test.describe('1.3.0 离线示范项目包完整闭环验收', () => {
         undefined,
         token,
       )
-      const devices: Record<string, any> = clonedProject.draft?.content?.model?.devices ?? {}
-      const hpEntry = Object.entries(devices).find(
-        ([, dev]) => dev?.device_type === 'ies.device.heat_pump',
-      )
-      expect(hpEntry, 'Expected a heat_pump device in campus-heat-pump.zip').toBeTruthy()
-      const [hpName, hpDev] = hpEntry!
-      const currentCop = Number(hpDev?.params?.cop ?? 3.5)
+      const rawDevices = clonedProject.draft?.content?.model?.devices
+      const deviceList: Array<Record<string, any>> = Array.isArray(rawDevices)
+        ? rawDevices
+        : Object.values(rawDevices ?? {})
+      const hpDev = deviceList.find((dev) => dev?.device_type === 'ies.device.heat_pump')
+      expect(hpDev?.name, 'Expected a heat_pump device in campus-heat-pump.zip').toBeTruthy()
+      const currentCop = Number(hpDev!.params?.cop ?? 3.5)
       await requestJson(
         apiCtx.request,
         'PUT',
@@ -174,16 +179,29 @@ test.describe('1.3.0 离线示范项目包完整闭环验收', () => {
               unit: 'model',
               type: 'model.upsert_device',
               payload: {
-                name: hpName,
-                device_type: hpDev.device_type,
-                kind: hpDev.kind ?? 'new',
-                params: { ...(hpDev.params ?? {}), cop: Number((currentCop + 0.3).toFixed(2)) },
+                name: hpDev!.name,
+                device_type: hpDev!.device_type,
+                kind: hpDev!.kind ?? 'new',
+                params: { ...(hpDev!.params ?? {}), cop: Number((currentCop + 0.3).toFixed(2)) },
               },
             },
           ],
         },
         token,
       )
+      const updatedProject = await requestJson(
+        apiCtx.request,
+        'GET',
+        `/api/projects/${clonedId}`,
+        undefined,
+        token,
+      )
+      const updatedDevices: Array<Record<string, any>> = Array.isArray(
+        updatedProject.draft?.content?.model?.devices,
+      )
+        ? updatedProject.draft.content.model.devices
+        : Object.values(updatedProject.draft?.content?.model?.devices ?? {})
+      expect(updatedDevices.length).toBe(deviceList.length)
 
       const rerun = await submitAndWaitCompleted(apiCtx.request, token, clonedId)
       expect(rerun.detail.task.status).toBe('completed')

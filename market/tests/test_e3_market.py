@@ -834,6 +834,7 @@ def test_market_plugin_schema_enforces_consumes_produces_and_single_evaluator_ou
         "license: MPL-2.0\n"
         "compatibility:\n  pies: '>=1.3.0,<2.0.0'\n"
         "consumes:\n  - ies.engineering-solution@1.0.0\n"
+        "outputs:\n  - metrics\n"
         "runtime:\n  entrypoint: ['python3', 'main.py']\n"
         "parameters_schema:\n  type: object\n  additionalProperties: false\n  properties: {}\n"
         "resources:\n"

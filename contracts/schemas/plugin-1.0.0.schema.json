@@ -248,6 +248,7 @@
     {
       "if": { "properties": { "kind": { "const": "evaluator" } } },
       "then": {
+        "required": ["outputs"],
         "properties": {
           "consumes": { "contains": { "const": "ies.engineering-solution@1.0.0" } },
           "produces": {

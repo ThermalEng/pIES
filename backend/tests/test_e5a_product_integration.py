@@ -176,7 +176,7 @@ def _build_plugin_zip_bytes(
                 "  - metrics",
             ]
             if kind in ("generator", "algorithm")
-            else []
+            else (["outputs:", "  - metrics"] if kind == "evaluator" else [])
         ),
         "runtime:",
         "  language: python",

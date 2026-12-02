@@ -120,7 +120,7 @@ def _make_minimal_plugin_zip(
                     "  - metrics",
                 ]
                 if kind in ("generator", "algorithm")
-                else []
+                else (["outputs:", "  - solution", "  - metrics"] if kind == "evaluator" else [])
             ),
             "parameters_schema:",
             "  type: object",
