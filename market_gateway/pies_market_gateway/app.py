@@ -6,7 +6,6 @@ import hashlib
 import hmac
 import json
 import math
-import re
 import secrets
 import tempfile
 import threading
@@ -20,29 +19,28 @@ from typing import Annotated, Any
 import uvicorn
 import yaml
 from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile, status
-from pies_market import validate_device_model_mapping
-from pies_sdk import (
+from pydantic import BaseModel, ConfigDict
+
+from pies_market_gateway.config import GatewaySettings, load_settings_from_env
+from pies_market_gateway.contracts import (
     MARKET_SUBMISSION_SCHEMA,
     MARKET_SUBMISSION_VERSION,
     PLUGIN_KINDS,
     PUBLISHERS_SCHEMA,
     PUBLISHERS_VERSION,
     RESERVED_PUBLISHERS,
-    PiesSdkError,
-    PluginValidationError,
+    GatewayValidationError,
+    ParsedArtifactIdentity,
     compute_publisher_email_digest,
-    load_plugin_manifest,
     load_safe_yaml,
     normalize_email,
     parse_artifact_id,
-    parse_semver,
+    validate_device_model_mapping,
     validate_market_submission,
-    validate_plugin_package,
+    validate_pies_compatibility_map,
+    validate_plugin_zip_preflight,
     validate_publishers_registry,
 )
-from pydantic import BaseModel, ConfigDict
-
-from pies_market_gateway.config import GatewaySettings, load_settings_from_env
 from pies_market_gateway.github_client import (
     GitHubGatewayError,
     GitHubSubmissionClient,
@@ -55,8 +53,6 @@ from pies_market_gateway.tokens import (
     verify_otp_challenge,
     verify_submission_token,
 )
-
-_COMPAT_CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|!=)?\s*(\d+\.\d+\.\d+)$")
 
 
 class OtpRequestBody(BaseModel):
@@ -103,38 +99,17 @@ def _validate_compat_override(raw_json: str) -> dict[str, str]:
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Invalid compatibility_json: {exc}",
         ) from exc
-    if not isinstance(parsed, Mapping) or not parsed:
+    try:
+        return validate_pies_compatibility_map(parsed, label="compatibility_json")
+    except GatewayValidationError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="compatibility_json must be a non-empty JSON object",
-        )
-    extra = sorted(set(parsed) - {"pies", "sdk"})
-    if extra:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"compatibility_json contains unsupported keys: {extra!r}",
-        )
-    out: dict[str, str] = {}
-    for target, expr in parsed.items():
-        if not isinstance(expr, str) or not expr.strip():
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"compatibility_json.{target} must be a non-empty string",
-            )
-        for clause in (part.strip() for part in expr.split(",")):
-            match = _COMPAT_CLAUSE_RE.fullmatch(clause)
-            if not match:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail=f"Invalid compatibility_json.{target} constraint: {expr!r}",
-                )
-            parse_semver(match.group(2))
-        out[str(target)] = expr.strip()
-    return out
+            detail=str(exc),
+        ) from exc
 
 
 def _check_zip_bounds(zip_path: Path, *, max_expanded_bytes: int) -> None:
-    """Enforce ZipSlip path safety and total uncompressed size bounds before extraction."""
+    """Enforce ZipSlip path safety and total uncompressed size bounds before preflight reads."""
     try:
         with zipfile.ZipFile(zip_path, "r") as zf:
             total_uncompressed = 0
@@ -168,23 +143,10 @@ def _check_zip_bounds(zip_path: Path, *, max_expanded_bytes: int) -> None:
         ) from exc
 
 
-def _read_plugin_meta_from_zip(zip_path: Path) -> tuple[Any, bytes | None]:
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        with tempfile.TemporaryDirectory(prefix="pies-gw-manifest-") as tmp_dir:
-            zf.extract("plugin.yaml", tmp_dir)
-            manifest = load_plugin_manifest(Path(tmp_dir) / "plugin.yaml", check_compat=True)
-        readme_bytes: bytes | None = None
-        for name in ("README.md", "readme.md"):
-            if name in zf.namelist():
-                readme_bytes = zf.read(name)
-                break
-        return manifest, readme_bytes
-
-
-def _reject_reserved_or_user_id(artifact_id: str, kind: str) -> Any:
+def _reject_reserved_or_user_id(artifact_id: str, kind: str) -> ParsedArtifactIdentity:
     try:
         parsed = parse_artifact_id(artifact_id, kind=kind, allow_user_namespace=False)
-    except PluginValidationError as exc:
+    except GatewayValidationError as exc:
         msg = str(exc).lower()
         if "forbidden in public market" in msg or "reserved" in msg:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
@@ -223,7 +185,7 @@ def create_app(
                 normalized,
                 hmac_secret=cfg.market_hmac_secret,
             )
-        except PluginValidationError as exc:
+        except GatewayValidationError as exc:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
         if cfg.otp_cooldown_seconds > 0:
@@ -273,7 +235,7 @@ def create_app(
     def verify_otp(payload: OtpVerifyBody) -> dict[str, Any]:
         try:
             normalized = normalize_email(payload.email)
-        except PluginValidationError as exc:
+        except GatewayValidationError as exc:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
         try:
@@ -283,7 +245,7 @@ def create_app(
                 otp_code=payload.otp_code,
                 hmac_secret=cfg.market_hmac_secret,
             )
-        except PluginValidationError as exc:
+        except GatewayValidationError as exc:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
 
         sub_token = issue_submission_token(
@@ -300,7 +262,7 @@ def create_app(
         token = _extract_bearer_token(authorization)
         try:
             return verify_submission_token(token, hmac_secret=cfg.market_hmac_secret)
-        except PluginValidationError as exc:
+        except GatewayValidationError as exc:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
 
     @app.post("/v1/submissions", status_code=status.HTTP_201_CREATED)
@@ -353,9 +315,9 @@ def create_app(
                     yaml_text = raw_bytes.decode("utf-8")
                     raw_doc = load_safe_yaml(yaml_text)
                     device_doc = validate_device_model_mapping(raw_doc, allow_user_namespace=False)
-                except (UnicodeDecodeError, PiesSdkError) as exc:
+                except (UnicodeDecodeError, GatewayValidationError) as exc:
                     msg = str(exc).lower()
-                    if isinstance(exc, PluginValidationError) and (
+                    if isinstance(exc, GatewayValidationError) and (
                         "forbidden in public market" in msg or "reserved" in msg
                     ):
                         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
@@ -376,7 +338,7 @@ def create_app(
                     names_map["en_us"] = name_en_us.strip()
                 desc_text = (description or "").strip() or f"Device model {artifact_id}"
                 lic_text = (license or "").strip() or "MPL-2.0"
-                compat_map = compat_override or {"pies": ">=1.2.0,<2.0.0"}
+                compat_map = compat_override or {"pies": ">=1.3.0,<2.0.0"}
                 title_label = names_map.get("en_us") or artifact_id
                 readme_content = (
                     (readme_markdown or "").strip()
@@ -423,13 +385,8 @@ def create_app(
                 _check_zip_bounds(zip_path, max_expanded_bytes=cfg.max_upload_bytes * 4)
                 try:
                     # Strictly read-only preflight: never import or execute plugin code in gateway.
-                    validate_plugin_package(
-                        zip_path,
-                        run_tests=False,
-                        require_market_fields=True,
-                    )
-                    manifest, readme_bytes = _read_plugin_meta_from_zip(zip_path)
-                except PiesSdkError as exc:
+                    manifest, readme_bytes = validate_plugin_zip_preflight(zip_path)
+                except GatewayValidationError as exc:
                     msg = str(exc)
                     if "public market" in msg.lower() or "reserved" in msg.lower():
                         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=msg) from exc
@@ -506,12 +463,12 @@ def create_app(
 
         try:
             validated_submission = validate_market_submission(submission_payload)
-        except PiesSdkError as exc:
+        except GatewayValidationError as exc:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
         try:
             publishers_doc = gh.fetch_publishers_registry()
-        except (GitHubGatewayError, PiesSdkError) as exc:
+        except (GitHubGatewayError, GatewayValidationError) as exc:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
         existing_pub = publishers_doc["publishers"].get(publisher)

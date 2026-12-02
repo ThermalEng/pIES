@@ -38,7 +38,6 @@ jobs:
       frontend_run: ${{ steps.plan.outputs.frontend_run }}
       frontend_tests: ${{ steps.plan.outputs.frontend_tests }}
       startup_run: ${{ steps.plan.outputs.startup_run }}
-      sdk_run: ${{ steps.plan.outputs.sdk_run }}
       job_runner_run: ${{ steps.plan.outputs.job_runner_run }}
       plugins_run: ${{ steps.plan.outputs.plugins_run }}
       market_run: ${{ steps.plan.outputs.market_run }}
@@ -277,21 +276,6 @@ jobs:
           docker compose -f docker-compose.yml -f .github/ci/docker-compose.yml \
             down --remove-orphans --rmi local
 
-  sdk_tests:
-    name: SDK Tests (Docker)
-    needs: select
-    if: needs.select.outputs.sdk_run == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Run standalone pies-sdk checks and tests in Docker
-        run: |
-          docker run --rm \
-            -v "$PWD/sdk:/src/sdk:ro" \
-            python:3.12-slim \
-            sh -c 'cp -a /src/sdk /tmp/sdk && cd /tmp/sdk && pip install --no-cache-dir ".[dev]" && ruff check . && pytest -vv -ra tests'
-
   job_runner_tests:
     name: Job Runner Tests (Docker)
     needs: select
@@ -322,24 +306,43 @@ jobs:
           rm -rf "$RUNNER_TEMP/pies-jr-${{ github.run_id }}" || true
 
   plugins_tests:
-    name: Built-in Stage Plugins Tests (Docker)
+    name: Official Suite Tests lane ${{ matrix.shard }}/4 (Docker)
     needs: select
     if: needs.select.outputs.plugins_run == 'true'
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [1, 2, 3, 4]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Build builtin stages image and run plugins tests in Docker
+      - name: Build backend test image and run official suite shard in Docker
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_TOTAL: "4"
         run: |
-          docker build -f plugins/Dockerfile -t "pies-builtin-stages-ci:${{ github.run_id }}" .
-          docker run --rm -u 0 \
+          docker build -f backend/Dockerfile -t "pies-official-suite-ci:${{ github.run_id }}-${SHARD_INDEX}" .
+          docker run --rm \
             -v "$PWD:/repo:ro" \
-            -w /repo/plugins \
-            "pies-builtin-stages-ci:${{ github.run_id }}" \
-            sh -c 'pip install --no-cache-dir "pytest>=8.2" "ruff>=0.5" && ruff check --no-cache . && pytest -vv -ra -p no:cacheprovider tests'
-      - name: Remove plugins CI test image
+            -v "$PWD/manual:/manual:ro" \
+            -e PIES_REPO_ROOT=/repo \
+            -e SHARD_INDEX="$SHARD_INDEX" \
+            -e SHARD_TOTAL="$SHARD_TOTAL" \
+            -e PYTHONPATH="/repo/market:/repo/backend:/repo/backend/tests:/repo/market/tests/official_suite" \
+            -w /repo/market \
+            "pies-official-suite-ci:${{ github.run_id }}-${SHARD_INDEX}" \
+            sh -c '
+              set -euo pipefail
+              if [ "$SHARD_INDEX" = "1" ]; then
+                ruff check --no-cache official_shared artifacts/ies tests/official_suite
+              fi
+              python -c "import os, subprocess; from pathlib import Path; idx=int(os.environ[\"SHARD_INDEX\"])-1; total=int(os.environ[\"SHARD_TOTAL\"]); files=sorted(str(p.relative_to(Path(\".\"))) for p in Path(\"tests/official_suite\").rglob(\"test_*.py\")); sel=[f for i,f in enumerate(files) if i%total==idx]; print(f\"Official suite shard {idx+1}/{total}: {len(sel)} files: {sel}\"); raise SystemExit(subprocess.call([\"pytest\", \"-vv\", \"-ra\", \"-p\", \"no:cacheprovider\", *sel]) if sel else 0)"
+            '
+      - name: Remove official suite CI test image
         if: always()
-        run: docker rmi -f "pies-builtin-stages-ci:${{ github.run_id }}" || true
+        run: docker rmi -f "pies-official-suite-ci:${{ github.run_id }}-${{ matrix.shard }}" || true
 
   market_tests:
     name: Market Tests (Docker)
@@ -356,11 +359,11 @@ jobs:
           MKT_DIST="$RUNNER_TEMP/pies-market-dist-${{ github.run_id }}"
           MKT_PW="$RUNNER_TEMP/pies-market-pw-${{ github.run_id }}"
           mkdir -p "$MKT_WORK" "$MKT_DIST" "$MKT_PW"
-          docker build -f sdk/Dockerfile.base -t pies-plugin-base:latest sdk
+          docker build -f docker/Dockerfile.plugin-base -t pies-plugin-base:latest docker
           docker run --rm \
             -v "$(command -v docker):/usr/local/bin/docker:ro" \
             -v /var/run/docker.sock:/var/run/docker.sock \
-            -v "$PWD/sdk:/src/sdk:ro" \
+            -v "$PWD/contracts:/src/contracts:ro" \
             -v "$PWD/market:/src/market:ro" \
             -v "$MKT_WORK:/mkt-work" \
             -v "$MKT_DIST:/dist" \
@@ -368,7 +371,7 @@ jobs:
             -e PIES_TEST_HOST_ROOT="$MKT_WORK" \
             -e PIES_RUN_DOCKER_TESTS=1 \
             python:3.12-slim \
-            sh -c 'cp -a /src/sdk /tmp/sdk && cp -a /src/market /tmp/market && cd /tmp/market && pip install --no-cache-dir -e /tmp/sdk -e ".[dev]" && ruff check . && pytest -vv -ra tests && python -m pies_market.build_index --market-root /tmp/market --out-dir /dist --json'
+            sh -c 'cp -a /src/contracts /tmp/contracts && cp -a /src/market /tmp/market && cd /tmp/market && pip install --no-cache-dir -e ".[dev]" && ruff check . && pytest -vv -ra --ignore=tests/official_suite tests && python -m pies_market.build_index --market-root /tmp/market --out-dir /dist --json'
           docker run --rm \
             --ipc=host \
             -v "$PWD/market:/src/market:ro" \
@@ -394,11 +397,11 @@ jobs:
       - name: Run market_gateway ruff, pytest, and non-root Dockerfile /healthz check
         run: |
           docker run --rm \
-            -v "$PWD/sdk:/src/sdk:ro" \
+            -v "$PWD/contracts:/src/contracts:ro" \
             -v "$PWD/market:/src/market:ro" \
             -v "$PWD/market_gateway:/src/market_gateway:ro" \
             python:3.12-slim \
-            sh -c 'cp -a /src/sdk /tmp/sdk && cp -a /src/market /tmp/market && cp -a /src/market_gateway /tmp/market_gateway && cd /tmp/market_gateway && pip install --no-cache-dir -e /tmp/sdk -e /tmp/market -e ".[dev]" && ruff check --no-cache . && pytest -vv -ra -p no:cacheprovider tests'
+            sh -c 'cp -a /src/contracts /tmp/contracts && cp -a /src/market /tmp/market && cp -a /src/market_gateway /tmp/market_gateway && cd /tmp/market_gateway && pip install --no-cache-dir -e /tmp/market -e ".[dev]" && ruff check --no-cache . && pytest -vv -ra -p no:cacheprovider tests'
           docker build -f market_gateway/Dockerfile -t "pies-market-gateway-ci:${{ github.run_id }}" .
           docker run --rm -e MARKET_HMAC_SECRET=ci-health-secret "pies-market-gateway-ci:${{ github.run_id }}" \
             python -c "import os, urllib.request, subprocess, time; assert os.geteuid() == 10001; p = subprocess.Popen(['uvicorn', 'pies_market_gateway.app:create_app', '--factory', '--host', '127.0.0.1', '--port', '18020']); time.sleep(2); r = urllib.request.urlopen('http://127.0.0.1:18020/healthz', timeout=5); assert r.status == 200; p.terminate(); p.wait(5)"
@@ -410,7 +413,7 @@ jobs:
   gate:
     name: CI Gate
     if: always()
-    needs: [select, cold_start, frontend_logic, backend, browser, sdk_tests, job_runner_tests, plugins_tests, market_tests, gateway_tests]
+    needs: [select, cold_start, frontend_logic, backend, browser, job_runner_tests, plugins_tests, market_tests, gateway_tests]
     runs-on: ubuntu-latest
     steps:
       - name: Require every selected check and tolerate intentional skips
@@ -424,8 +427,6 @@ jobs:
           BACKEND_RESULT: ${{ needs.backend.result }}
           BROWSER_REQUIRED: ${{ needs.select.outputs.browser_run }}
           BROWSER_RESULT: ${{ needs.browser.result }}
-          SDK_REQUIRED: ${{ needs.select.outputs.sdk_run }}
-          SDK_RESULT: ${{ needs.sdk_tests.result }}
           JR_REQUIRED: ${{ needs.select.outputs.job_runner_run }}
           JR_RESULT: ${{ needs.job_runner_tests.result }}
           PLUGINS_REQUIRED: ${{ needs.select.outputs.plugins_run }}
@@ -453,7 +454,6 @@ jobs:
           # GitHub's needs.browser.result aggregates the matrix: all selected
           # lanes must succeed, while browser_run=false skips the entire job.
           check "Browser matrix (all selected lanes)" "$BROWSER_REQUIRED" "$BROWSER_RESULT"
-          check "SDK Tests (Docker)" "$SDK_REQUIRED" "$SDK_RESULT"
           check "Job Runner Tests (Docker)" "$JR_REQUIRED" "$JR_RESULT"
           check "Plugins Tests (Docker)" "$PLUGINS_REQUIRED" "$PLUGINS_RESULT"
           check "Market Tests (Docker)" "$MARKET_REQUIRED" "$MARKET_RESULT"

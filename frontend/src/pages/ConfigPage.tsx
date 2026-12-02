@@ -683,7 +683,7 @@ function StageCatalogPanel(props: {
             <option value="">—</option>
             {catalog.generators.map((g) => (
               <option key={g.ref} value={g.ref}>
-                {g.ref} ({g.source})
+                {g.ref}
               </option>
             ))}
           </Select>
@@ -693,7 +693,7 @@ function StageCatalogPanel(props: {
             <option value="">—</option>
             {catalog.solvers.map((s) => (
               <option key={s.ref} value={s.ref}>
-                {s.ref} ({s.source})
+                {s.ref}
               </option>
             ))}
           </Select>
@@ -703,7 +703,7 @@ function StageCatalogPanel(props: {
             <option value="">—</option>
             {catalog.algorithms.map((a) => (
               <option key={a.ref} value={a.ref}>
-                {a.ref} ({a.source})
+                {a.ref}
               </option>
             ))}
           </Select>
@@ -738,7 +738,7 @@ function StageCatalogPanel(props: {
               >
                 {catalog.predictors.map((p) => (
                   <option key={p.ref} value={p.ref}>
-                    {p.ref} ({p.source})
+                    {p.ref}
                   </option>
                 ))}
               </Select>
@@ -814,7 +814,7 @@ function StageCatalogPanel(props: {
               >
                 {catalog.evaluators.map((ev) => (
                   <option key={ev.ref} value={ev.ref}>
-                    {ev.ref} ({ev.source})
+                    {ev.ref}
                   </option>
                 ))}
               </Select>

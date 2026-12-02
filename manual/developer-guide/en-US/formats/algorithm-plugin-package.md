@@ -9,7 +9,7 @@ The Algorithm Plugin Package defines the unified packaging and runtime contract 
 The pipeline topology is fixed to:
 `Frozen Input → [predictions[]: grouped per predictor plugin in parallel] → (generator → solver → backend minimal-subprocess engineering restoration | algorithm) → [evaluators[]: 0..N evaluators in parallel] → Sealed Result`.
 
-**Single-in/single-out containers & framework zero-copy handoffs**: Ephemeral containers run solely single-input (`/work/in`), single-output (`/work/out`) pluggable computation stages and **never relay unrelated upstream files**; cross-stage read-only immutable context (frozen assembly, materialized series/prices, finance/evaluation confirmations) is staged into `/work/in` via zero-copy hardlinks (`os.link`) by the `backend` orchestrator, while cross-step primal-to-engineering restoration executes inside a minimal `backend` child subprocess (`spawn` streaming file I/O, immediately reclaiming memory upon exit):
+**Single-in/single-out pure process containers, backend flat standardization & zero-copy handoffs**: Plugins carry zero pIES proprietary SDK dependencies, executing directly inside working directory `/plugin` via the command argument array declared in `plugin.yaml` `runtime.entrypoint`, reading `/work/in` (overridable via `PIES_WORK_IN`, default `/work/in`) and writing public contract outputs to `/work/out` (overridable via `PIES_WORK_OUT`, default `/work/out`), and **never relay unrelated upstream files**. During stage preparation, `backend` performs full platform-level flat standardization (resolving units to canonical SI values or explicit linear `scale` / `offset` coefficients, parsing declarative equations and planning expressions into canonical JSON expression ASTs, flattening topology networks and effective finance/evaluation facts into canonical JSON, materializing all time series and `monthly_daily` price curves into canonical numeric CSV/arrays, and writing per-stage parameters to `/work/in/parameters.json`), stages cross-stage read-only context via zero-copy hardlinks (`os.link`), authoritatively validates `/work/out` against `contracts/schemas/` after exit, and restores staged primal solutions inside a minimal `backend` child subprocess (`spawn` streaming file I/O, immediately reclaiming memory upon exit):
 
 | `kind` | `/work/in` Framework-Staged Read-Only Input | `/work/out` Plugin's Sole Output | Composition & Contract IDs (`consumes` / `produces`) |
 |---|---|---|---|
@@ -34,12 +34,11 @@ The archive root MUST NOT contain an extra wrapper directory and accepts regular
 ```text
 plugin.yaml
 requirements.txt       # Optional; omit when using only base packages (enforces --network=none build)
-src/
-  __init__.py
-  solver.py
+solve.py
 tests/
   minimal_dir/         # Directory form: in/ maps to /work/in/, expected/ checks /work/out/
     in/
+      parameters.json
       problem.mps
     expected/
       primal_solution.json
@@ -52,13 +51,13 @@ README.md
 
 ## `plugin.yaml` Manifest
 
-The Manifest uses standard YAML, declaring consumed and produced public data contract IDs via `consumes` and `produces`:
+The Manifest uses standard YAML, declaring consumed and produced public data contract IDs via `consumes` and `produces` (authoritative schema in `contracts/schemas/plugin-1.0.0.schema.json`):
 
 ```yaml
 schema: ies.algorithm-plugin
 schema_version: "1.0.0"
 plugin_id: acme.algorithm.capacity_search
-version: "1.2.0"
+version: "1.3.0"
 kind: algorithm
 name:
   zh_cn: 容量搜索算法
@@ -66,16 +65,16 @@ name:
 description: Restricted heuristic search for continuous and integer capacity variables.
 license: MPL-2.0
 compatibility:
-  pies: ">=1.2.0,<2.0.0"
+  pies: ">=1.3.0,<2.0.0"
 consumes:
   - ies.stage-input@1.0.0
 produces:
   - ies.engineering-solution@1.0.0
 runtime:
+  entrypoint: ["python3", "solve.py"]
   language: python
   python: "3.12"
   requirements: requirements.txt
-entrypoint: main:solve
 parameters_schema:
   type: object
   additionalProperties: false
@@ -108,14 +107,13 @@ extensions: {}
 |---|---|
 | `plugin_id` / `version` | Stable namespaced ID (`ies.*` / `<publisher>.*` / local `user.<public_namespace>.*`) and three-part semantic version; plugin software versions (e.g. `ies.solver.highs@1.7.2`) stay strictly distinct from contract `schema_version` (`1.0.0`) |
 | `kind` | Closed enum: `predictor` / `generator` / `solver` / `evaluator` / `algorithm` |
-| `compatibility` | Compatible pIES or SDK version range; mismatches fail explicitly at install and submission gates |
+| `compatibility` | Compatible `pies` platform version range (e.g. `pies: ">=1.3.0,<2.0.0"`); mismatches fail explicitly at install and submission gates |
 | `consumes` / `produces` | Public input/output data contract IDs used by the submission gate to verify stage composition compatibility and evaluator roles (primary financial vs. report block) |
 | `capabilities` | Public capability identifiers (unique strings such as `finance.vat`, `finance.frozen_baseline`, `solver.milp`); submission and comparison gates read solely these manifest declarations without inferring capabilities from plugin IDs; declarations represent self-claimed support, not platform correctness endorsement |
 | `modes` / `precisions` / `outputs` | Supported calculation modes (e.g. `planning`), precisions (`low` / `medium` / `high`), and outputs (e.g. `solution`, `metrics`) |
 | `composition` | **Optional composition constraints**: `companions`, `solvers` / `evaluators` compatibility lists, and predictor structural properties (`depends_on_solve_result`, `accepts_any_target_type`, `target_types`, `needs_history`) |
-| `runtime` | Python version and optional relative `requirements` path; `pies-plugin-base` pre-installs generic scientific libraries (`numpy`, `highspy==1.7.2`) with zero `iesplan` domain code, allowing dependency-free plugins to build with `--network=none` |
-| `entrypoint` | Fixed `<module.path>:<public_function>` format |
-| `parameters_schema` | Inline Draft 2020-12 JSON Schema governing this plugin's dedicated parameter slot (`predictions[].parameters`, `options.<kind>`, or `evaluators[].parameters`) |
+| `runtime` | Required `entrypoint` non-empty string command array (e.g. `["python3", "solve.py"]`, executed directly inside `/plugin` with zero shell interpolation, reading `PIES_WORK_IN` default `/work/in` and writing `PIES_WORK_OUT` default `/work/out`), plus optional `language`, `python`, and relative `requirements` path; `pies-plugin-base` (`docker/Dockerfile.plugin-base`) provides a pure generic runtime (`python:3.12-slim` + `numpy` + `highspy==1.7.2` + `pyyaml`) with zero pIES private packages and no preset runner `ENTRYPOINT`, allowing dependency-free plugins to build with `--network=none` |
+| `parameters_schema` | Inline Draft 2020-12 JSON Schema governing this plugin's dedicated parameter slot (`predictions[].parameters`, `options.<kind>`, or `evaluators[].parameters`, materialized at runtime into `/work/in/parameters.json`) |
 | `resources` | Default and maximum resource requests, capped by deployment policy ceilings |
 | `advanced` | **Optional advanced section**: streaming bundle flags, trusted solver binary argument templates, and **optional** `companions` restrictions |
 | `iteration` | **Optional internal-loop interface**: single-container iterative progress reporting (appending NDJSON to `/work/out/iterations.jsonl`) |
@@ -126,7 +124,7 @@ extensions: {}
 - **Three-stage network isolation & single-index rule**:
   - ① Base image (`pies-plugin-base`) builds and controlled plugin builds declaring `requirements` may fetch packages per configuration (zero host business mounts, zero business credentials; `pip_index_url` uses default public PyPI when unset and **passes solely `--index-url <pip_index_url>` when set**, never appending `--extra-index-url`); image builds execute in isolated execution units to avoid blocking HTTP/scheduling, marking `build_failed` with an admin-contact hint on dependency failures;
   - ② Dependency-free plugin builds (no `requirements`) MUST execute with `--network=none` directly atop `pies-plugin-base`;
-  - ③ All plugin self-tests (`tests`) and runtime compute stages unconditionally execute with `--network=none`; declared tests MUST pass before advancing to `ready`. `pies-sdk validate` and `pies-sdk pack` uniformly support all five plugin kinds.
+  - ③ All plugin self-tests (`tests`) and runtime compute stages unconditionally execute with `--network=none`, advancing to `ready` only after all tests and `contracts/schemas/` output checks pass. `backend` installation and `pies_market.check_pr` uniformly cover all five plugin kinds.
 - **Runtime isolation, shared-truth financial evaluation & direct uninstall**:
   - Every stage runs as a `--network=none` ephemeral container with read-only `/work/in` and explicit CPU/memory caps; the official financial evaluator reuses shared `finance` domain rules for full forward evaluation on canonical engineering solutions (maintaining exact mathematical parity with the built-in generator's objective), while **the platform and self-test gate verify public contract structure only—never re-checking physical optimality or endorsing third-party calculation correctness**;
   - Only public market remote downloads verify the `sha256` declared in `index.json` once on ingest, with zero internal SHA-256 storage afterward;

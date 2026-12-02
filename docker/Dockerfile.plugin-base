@@ -1,0 +1,20 @@
+# Official generic runtime base image for pIES algorithm plugins (pies-plugin-base).
+# Pure language runtime with common scientific packages; zero pIES private SDK or backend code.
+# Plugins without extra requirements.txt build strictly offline (--network=none) atop this image.
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1
+
+RUN pip install --no-cache-dir --retries 10 --timeout 120 \
+    "numpy>=1.26" \
+    "highspy==1.7.2" \
+    "pyyaml>=6.0" \
+    && groupadd --gid 10001 pies \
+    && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin pies \
+    && mkdir -p /plugin /work/in /work/out \
+    && chown -R pies:pies /plugin /work
+
+WORKDIR /plugin
+USER pies

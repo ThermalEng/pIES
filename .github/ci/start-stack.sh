@@ -18,8 +18,8 @@ if [[ "${CI_DOCKER_CACHE:-false}" == "true" ]]; then
     compose+=(-f .github/ci/docker-compose-cache-write.yml)
   fi
 fi
-# Start healthy DB/Redis/job_runner (triggering the one-shot builtin_stages build),
-# then backend (which initializes schema, seeds admin, and starts the embedded scheduler),
-# and finally web.
+# Start healthy DB/Redis/job_runner (triggering the one-shot plugin_base build),
+# then backend (which initializes schema, seeds admin, runs cold-start official suite bootstrap,
+# and starts the embedded scheduler), and finally web.
 docker compose "${compose[@]}" up -d --build --wait postgres redis job_runner backend web
 echo "5-container stack healthy (postgres, redis, job_runner, backend, web)"

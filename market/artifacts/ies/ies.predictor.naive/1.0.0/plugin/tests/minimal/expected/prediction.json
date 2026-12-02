@@ -1,0 +1,48 @@
+{
+  "artifacts": [
+    "artifacts/load_1__electricity_demand.json"
+  ],
+  "predictions": [
+    {
+      "artifact_media_type": "application/json",
+      "artifact_path": "artifacts/load_1__electricity_demand.json",
+      "history_object_id": "obj_hist_1",
+      "instance": "load_1",
+      "interface": "electricity_demand",
+      "receipt": {
+        "algorithm": "ies.predictor.naive@1.0.0",
+        "covariate_refs": {},
+        "feature_order": [
+          "history_value"
+        ],
+        "output_series": {
+          "device": "load_1",
+          "interface": "electricity_demand",
+          "mode": "data_predict",
+          "point_count": 4
+        },
+        "parameters": {},
+        "seed": 0,
+        "target_order": [
+          "electricity_demand"
+        ],
+        "target_type": "load",
+        "training_input_refs": {
+          "history": "obj_hist_1"
+        },
+        "training_target_refs": {
+          "electricity_demand": "obj_hist_1"
+        }
+      },
+      "target_type": "load",
+      "values": [
+        15.0,
+        15.0,
+        15.0,
+        15.0
+      ]
+    }
+  ],
+  "schema": "ies.prediction-output",
+  "schema_version": "1.0.0"
+}

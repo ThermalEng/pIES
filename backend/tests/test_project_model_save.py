@@ -203,9 +203,13 @@ def _clean_tables(engine: Engine) -> Iterator[None]:
 
 
 @pytest.fixture()
-def db_session(engine: Engine) -> Iterator[Session]:
+def db_session(engine: Engine, tmp_path: Path) -> Iterator[Session]:
+    from stage_testkit import seed_official_stage_plugins
+
+    settings.data_dir = tmp_path
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with factory() as session:
+        seed_official_stage_plugins(session)
         yield session
 
 

@@ -34,7 +34,6 @@ from iesplan.computation.runtime.stage_runner import (
     ContainerStagePolicy,
     ContainerStageRunner,
     StageExecutionSpec,
-    build_builtin_stage_catalog,
 )
 from iesplan.config import settings
 from iesplan.core.content import MemoryContent
@@ -95,7 +94,6 @@ def _stage_payload(
 
 def _default_policy() -> ContainerStagePolicy:
     return ContainerStagePolicy(
-        builtin_image="pies-builtin-stages:1.2.0",
         cpu_cores=2.0,
         memory_mb=512,
         stop_grace_seconds=3,
@@ -297,6 +295,7 @@ def test_stage_runner_six_step_lifecycle_and_direct_handoff(tmp_path: Path) -> N
         StageExecutionSpec(
             attempt_id="21",
             stage_id="generator",
+            image="pies-plugin/ies.generator.highs_milp:1.0.0",
             input_files={"request.json": MemoryContent(b'{"k":1}')},
             required_outputs=("result.json",),
         ),
@@ -414,6 +413,7 @@ def test_stage_runner_persist_before_cleanup_even_on_cancel_or_timeout(
             StageExecutionSpec(
                 attempt_id="30",
                 stage_id="solver",
+                image="pies-plugin/ies.solver.highs:1.7.2",
                 timeout_seconds=0.02 if mode == "timeout" else 10.0,
             ),
             stop=stop_on_second_poll if mode == "cancel" else None,
@@ -437,6 +437,7 @@ def test_stage_runner_persist_before_cleanup_even_on_cancel_or_timeout(
         StageExecutionSpec(
             attempt_id="30",
             stage_id="solver",
+            image="pies-plugin/ies.solver.highs:1.7.2",
             timeout_seconds=0.02 if mode == "timeout" else 10.0,
         ),
         stop=stop_on_second_poll if mode == "cancel" else None,
@@ -464,8 +465,9 @@ def test_readyz_reports_job_runner_health_and_never_fakes_ok(
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setattr(settings, "job_runner_url", "http://job_runner:8090")
     monkeypatch.setattr(settings, "embedded_scheduler", False)
+    monkeypatch.setattr(settings, "official_suite_dir", None)
 
-    # 1. Reachable /readyz -> 200 with job_runner="ok" and stages="ok"
+    # 1. Reachable /readyz -> 200 with job_runner="ok"
     def ok_handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/readyz"
         return httpx.Response(200, json={"status": "ready", "docker": "ok", "stage_root": "/data/stages"})
@@ -484,7 +486,6 @@ def test_readyz_reports_job_runner_health_and_never_fakes_ok(
         body = resp.json()
         assert body["status"] == "ok"
         assert body["job_runner"] == "ok"
-        assert body["stages"] == "ok"
 
     # 2. Unreachable / 503 job_runner -> 503 (never fake ok!)
     def down_handler(_request: httpx.Request) -> httpx.Response:
@@ -737,23 +738,22 @@ def test_embedded_scheduler_reconcile_on_startup_cleans_leftovers_and_fails_inte
         assert tasks_domain.get_attempt(db, interrupted_attempt_id).status == "failed"
 
 
-def test_builtin_stage_catalog_contains_all_four_official_stages() -> None:
-    catalog = build_builtin_stage_catalog("pies-builtin-stages:1.2.0")
-    refs = [d.ref for d in catalog.snapshot()]
-    assert refs == [
-        "ies.evaluator.finance@1.0.0",
-        "ies.generator.highs_milp@1.0.0",
-        "ies.predictor.naive@1.0.0",
-        "ies.solver.highs@1.7.2",
-    ]
-    assert catalog.get_by_kind("evaluator").ref == "ies.evaluator.finance@1.0.0"
-    assert catalog.get_by_kind("solver").command == (
-        "python",
-        "-m",
-        "pies_sdk.runner",
-        "--manifest",
-        "/app/plugins/solver_highs/plugin.yaml",
+def test_stage_runner_requires_explicit_plugin_image(tmp_path: Path) -> None:
+    """Slice 2: no builtin image fallback; StageExecutionSpec must provide explicit plugin image."""
+    stage_root = tmp_path / "stages"
+    client = JobRunnerClient(
+        "http://job_runner:8090",
+        client=httpx.Client(
+            base_url="http://job_runner:8090",
+            transport=httpx.MockTransport(lambda _req: httpx.Response(200, json={"items": []})),
+        ),
     )
+    runner = ContainerStageRunner(client, stage_root=stage_root, policy=_default_policy(), poll_interval=0.01)
+    with pytest.raises(ValueError, match="explicit non-empty image"):
+        runner.run_stage(
+            StageExecutionSpec(attempt_id="70", stage_id="solver"),
+            persist=lambda _res: None,
+        )
 
 
 def test_computation_package_imports_cleanly_without_httpx() -> None:
@@ -794,7 +794,11 @@ def test_stage_runner_requires_persist_callback(
 
     with pytest.raises(TypeError, match="persist"):
         runner.run_stage(
-            StageExecutionSpec(attempt_id="61", stage_id="solver"),
+            StageExecutionSpec(
+                attempt_id="61",
+                stage_id="solver",
+                image="pies-plugin/ies.solver.highs:1.7.2",
+            ),
             persist=None,  # type: ignore[arg-type]
         )
 
@@ -875,13 +879,21 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
 ) -> None:
     from types import SimpleNamespace
 
+    from stage_testkit import (
+        OFFICIAL_EVALUATOR_FINANCE_REF,
+        OFFICIAL_HIGHS_MILP_PROVIDER,
+        OFFICIAL_NAIVE_PREDICTOR,
+        OFFICIAL_SOLVER_REF,
+        build_test_stage_descriptor_resolver,
+        get_official_stage_specs,
+    )
+
     from iesplan.application.worker.checkpoints import (
         load_evaluator_checkpoint,
         save_algorithm_checkpoint,
         save_evaluator_checkpoint,
     )
     from iesplan.computation import (
-        NAIVE_PREDICTOR,
         AttemptContext,
         CalculationConfig,
         ExecutionReceipt,
@@ -890,12 +902,8 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
         build_predictor_registry,
         build_solver_registry,
     )
-    from iesplan.computation.config import (
-        BUILTIN_EVALUATOR_FINANCE_SPEC,
-        BUILTIN_SOLVER_HIGHS_SPEC,
-    )
-    from iesplan.computation.generators import HIGHS_MILP_PROVIDER, build_registry
-    from iesplan.computation.runtime.stage_runner import BuiltinStageDescriptor
+    from iesplan.computation.generators import build_registry
+    from iesplan.computation.runtime.stage_runner import StageContainerDescriptor
     from iesplan.storage import find_refs_by_owner
 
     _eng, factory = memory_db
@@ -1094,25 +1102,21 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
         client=httpx.Client(base_url="http://job_runner:8090", transport=httpx.MockTransport(handler)),
     )
     runner = ContainerStageRunner(client, stage_root=stage_root, policy=_default_policy(), poll_interval=0.01)
-    base_descs = list(build_builtin_stage_catalog("pies-builtin-stages:1.2.0").snapshot())
-    base_descs.append(
-        BuiltinStageDescriptor(
-            plugin_id="acme.algorithm.demo",
-            version="1.0.0",
-            kind="algorithm",
-            image="pies-plugin/acme:1.0.0",
-            entrypoint="algo:run",
-        )
+    algo_desc = StageContainerDescriptor(
+        plugin_id="acme.algorithm.demo",
+        version="1.0.0",
+        kind="algorithm",
+        image="pies-plugin/acme:1.0.0",
+        entrypoint=("python3", "algo.py"),
     )
-    from iesplan.computation.runtime.stage_runner import BuiltinStageCatalog
-
+    specs = get_official_stage_specs()
     plane = worker_app.ComputeExecutionPlane(
-        generator_registry=build_registry((HIGHS_MILP_PROVIDER,)),
-        predictor_registry=build_predictor_registry((NAIVE_PREDICTOR,)),
-        solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
-        evaluator_registry=build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC,)),
+        generator_registry=build_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
+        predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
+        solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
+        evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
         stage_runner=runner,
-        stage_catalog=BuiltinStageCatalog(tuple(base_descs)),
+        stage_descriptor_resolver=build_test_stage_descriptor_resolver(extra_descriptors=(algo_desc,)),
     )
 
     attempt = AttemptContext(
@@ -1164,7 +1168,7 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
         load_checkpoint=load_evaluator_checkpoint,
         save_checkpoint=save_evaluator_checkpoint,
     )
-    assert seen_eval_input_files == ["request.json", "solution.json"]
+    assert seen_eval_input_files == ["parameters.json", "request.json", "solution.json"]
     assert ev_out["financial_evaluation"] == container_fin_eval
 
     algo_config = CalculationConfig(
@@ -1359,7 +1363,6 @@ def test_resolve_cpu_cores_caps_at_host_cpu_count(tmp_path: Path, monkeypatch: p
         JobRunnerClient(base_url="http://job-runner.test"),
         stage_root=stage_root,
         policy=ContainerStagePolicy(
-            builtin_image="pies-builtin-stages:1.2.0",
             cpu_cores=8.0,
             memory_mb=512,
             stop_grace_seconds=3,
@@ -1431,7 +1434,7 @@ def test_stage_runner_rejects_symlinks_and_isolates_cleanup_errors(
             StageExecutionSpec(
                 attempt_id="att-1",
                 stage_id="eval",
-                image="pies-builtin-stages:1.2.0",
+                image="pies-plugin/ies.evaluator.finance:1.0.0",
                 required_outputs=("valid.json", "leak.json"),
                 collect_all_outputs=True,
             ),
@@ -1528,7 +1531,7 @@ def test_stage_runner_cleans_up_cancelled_evaluator_before_raising(tmp_path: Pat
         StageExecutionSpec(
             attempt_id="att-c",
             stage_id="eval",
-            image="pies-builtin-stages:1.2.0",
+            image="pies-plugin/ies.evaluator.finance:1.0.0",
             required_outputs=(),
             collect_all_outputs=True,
         ),
@@ -1629,6 +1632,7 @@ def test_stage_runner_preserves_stop_reason_when_followup_inspect_reports_failed
         StageExecutionSpec(
             attempt_id=f"att-stop-{mode}",
             stage_id="solver",
+            image="pies-plugin/ies.solver.highs:1.7.2",
             timeout_seconds=0.02 if mode == "timed_out" else 10.0,
         ),
         persist=lambda r: r.status,

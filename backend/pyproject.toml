@@ -30,8 +30,6 @@ dependencies = [
     "httpx>=0.27",
     "authlib>=1.3",
     "jsonschema>=4.0",
-    # 0.9-E: HiGHS 求解链精确固定版本（与 ies.solver.highs@1.7.2 同一来源）
-    "highspy==1.7.2",
 ]
 
 [project.optional-dependencies]
@@ -42,6 +40,9 @@ dev = [
     # 0.9-F 隔离 runner 集成测试线束（仅测试驱动宿主 Docker；
     # 生产 backend/worker 绝不挂载 Docker Socket，SDK 保持惰性）。
     "docker>=7",
+    # 1.3.0 测试线束专用（MockJobRunnerBackend 在无 Docker 单元/集成测试中执行离线官方求解器插件；
+    # 生产 iesplan/* 严禁导入 highspy，由架构门禁强制保证）。
+    "highspy==1.7.2",
 ]
 
 [tool.setuptools.packages.find]

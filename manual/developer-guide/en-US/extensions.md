@@ -19,9 +19,9 @@ Trusted platform infrastructure capabilities (such as storage adapters, `job_run
 - **Containerize at file handoffs and immutable compute nodes**: Containers wrap only compute nodes requiring isolation, resource governance, or replaceability; equation parsing, unit conversion, assembly validation, and pure math helpers remain reusable Python libraries without artificial container-to-container RPC.
 - **Four runtime modularity gates**:
   1. **Independent build**: Computation plugins build and self-test completely detached from the full backend application;
-  2. **Independent execution**: Plugins run solely against the public SDK and canonical `/work/in` inputs to emit valid outputs;
+  2. **Independent execution**: Plugins run as standalone CLI processes solely against public JSON/CSV/YAML file contracts and canonical `/work/in` inputs to emit valid outputs;
   3. **Replaceability**: Swapping any contract-compliant plugin requires zero changes to `backend` orchestration, API routes, or unrelated domain modules;
-  4. **Dependency isolation**: The SDK and computation images MUST NOT depend on databases, ORMs, Redis, or backend internal services, verified by running a standalone reference plugin authored solely against public SDK documentation without touching main-app business logic.
+  4. **Dependency isolation**: Computation images MUST NOT depend on main-app internal packages (zero `iesplan`), databases, ORMs, Redis, or backend internal services, verified by running a standalone zero-SDK reference plugin authored solely against public file contracts without touching main-app business logic.
 
 ## Device Content Integration
 
@@ -58,7 +58,7 @@ Each plugin declares public `consumes` / `produces` data contract IDs, supported
 ## Standard Workflow for Developing a New Extension
 
 1. Choose the extension category (declarative `ies.device-model` YAML, one of the five `ies.algorithm-plugin` kinds, or an internal storage adapter) and assign a stable namespaced ID (plus three-part semver for plugins);
-2. Author `plugin.yaml` (declaring `consumes`/`produces`, `parameters_schema`, and network-free `tests` fixtures) and implement the entrypoint against public `pies-sdk` only;
-3. Run `pies-sdk validate` and `pies-sdk pack` to verify archive safety, I/O contracts, unit boundaries, and deterministic offline self-tests;
+2. Author `plugin.yaml` (declaring `consumes`/`produces`, `runtime.entrypoint`, `parameters_schema`, and network-free `tests` fixtures) and implement a standalone CLI script against the public file contracts;
+3. Validate archive safety, I/O contracts, unit boundaries, and deterministic offline self-tests against `contracts/schemas/` and `pies_market.check_pr --docker-selftest`;
 4. Import offline into a local instance or submit to the public market (passing `job_runner`'s controlled build and `--network=none` self-test gate);
 5. Verify via end-to-end tasks that replacement or parallel evaluation works without modifying backend scheduling, API routes, or frontend UI code.

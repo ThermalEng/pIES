@@ -42,13 +42,6 @@ _MARKET_INDEX_SCHEMA = "ies.market-index"
 _MARKET_INDEX_VERSION = "1.0.0"
 _SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 
-_BUILTIN_STAGE_DESCRIPTIONS: dict[str, str] = {
-    "ies.predictor.naive@1.0.0": "末值携载(全确定性, 种子只追溯不参与计算)",
-    "ies.generator.highs_milp@1.0.0": "内置 MILP 规划与运行约束装配生成器",
-    "ies.solver.highs@1.7.2": "内置 HiGHS 开源混合整数线性规划求解器",
-    "ies.evaluator.finance@1.0.0": "内置全生命周期财务评价与税务清分计算器",
-}
-
 
 def build_http_client(*, timeout: float = 30.0) -> httpx.Client:
     """构建远端市场与投稿网关 HTTP 客户端（测试可注入替代）。"""
@@ -129,10 +122,6 @@ def _require_stage_registries(
     )
 
 
-def _registry_refs(registry: Any) -> set[str]:
-    return {desc.ref for desc in registry.snapshot()}
-
-
 def get_stage_catalog_case(
     db: Session,
     user: UserRecord,
@@ -143,20 +132,13 @@ def get_stage_catalog_case(
     evaluator_registry: Any | None = None,
     algorithm_registry: Any | None = None,
 ) -> dict[str, Any]:
-    """返回当前成员可见的动态阶段算法目录（内置 + 已安装启用且 ready 的生态插件）。"""
+    """返回当前成员可见的动态阶段算法目录（所有已安装启用且 ready 的生态插件，含官方套件）。"""
     base_pred, base_gen, base_solv, base_eval, base_algo = _require_stage_registries(
         predictor_registry=predictor_registry,
         generator_registry=generator_registry,
         solver_registry=solver_registry,
         evaluator_registry=evaluator_registry,
         algorithm_registry=algorithm_registry,
-    )
-    builtin_refs = (
-        _registry_refs(base_pred)
-        | _registry_refs(base_gen)
-        | _registry_refs(base_solv)
-        | _registry_refs(base_eval)
-        | _registry_refs(base_algo)
     )
     enabled_plugins = ecosystem_domain.list_enabled_artifacts_for_user(db, user.id, kinds=PLUGIN_KINDS)
     eco_by_ref: dict[str, LocalArtifactRecord] = {rec.ref: rec for rec in enabled_plugins}
@@ -201,14 +183,13 @@ def get_stage_catalog_case(
         bucket_key = kind_to_bucket.get(spec.kind)
         if bucket_key is None:
             continue
-        source = "builtin" if ref in builtin_refs else "ecosystem"
         eco_rec = eco_by_ref.get(ref)
-        if eco_rec is not None and source == "ecosystem":
+        if eco_rec is not None:
             description = str(eco_rec.metadata_json.get("description") or "")
         elif spec.kind == "predictor":
-            description = pred_descs.get(ref) or _BUILTIN_STAGE_DESCRIPTIONS.get(ref, "")
+            description = pred_descs.get(ref, "")
         else:
-            description = _BUILTIN_STAGE_DESCRIPTIONS.get(ref, "")
+            description = ""
         buckets[bucket_key].append(
             {
                 "ref": spec.ref,
@@ -218,7 +199,7 @@ def get_stage_catalog_case(
                 "consumes": list(spec.consumes),
                 "produces": list(spec.produces),
                 "parameters_schema": thaw_json_value(spec.parameters_schema),
-                "source": source,
+                "source": "ecosystem",
             }
         )
     return buckets

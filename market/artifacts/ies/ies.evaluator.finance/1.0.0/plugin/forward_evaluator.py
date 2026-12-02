@@ -1,0 +1,1674 @@
+"""Pure forward financial evaluation for `ies.evaluator.finance@1.0.0`.
+
+Consumes shared pure calculation rules from `_ies_shared` (`market/official_shared/ies_official_compute`).
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from _ies_shared.finance_rules import (
+    LossBalance,
+    amount_basis,
+    evaluate_project_investment,
+    income_tax_payable,
+    settle_vat_period,
+    straight_line_period_amount,
+    use_losses,
+    vat_gross_factor,
+    vat_gross_split_factor,
+)
+from finance_stage_input import (
+    EvaluationView,
+    FinanceView,
+    TimePointView,
+    UnitTable,
+    build_evaluation_view,
+    build_finance_view,
+    expand_amount_period,
+    load_series_from_manifest,
+    parse_artifact_doc,
+)
+
+FINANCIAL_EVALUATION_SCHEMA = "ies.financial-evaluation"
+FINANCIAL_EVALUATION_VERSION = "1.0.0"
+
+_COMPONENTS_NEW: tuple[str, ...] = ("upfront_capex", "annual_fixed_om", "period_variable_om")
+_COMPONENTS_EXISTING: tuple[str, ...] = ("period_variable_om",)
+_DEFAULT_MONTH_SPAN = (0, 0)
+
+
+def _fmt_float(value: float, label: str = "") -> str:
+    del label
+    normalized = 0.0 if value == 0.0 else value
+    return str(Decimal(str(normalized)))
+
+
+def _fmt_decimal(value: Decimal, label: str = "") -> str:
+    del label
+    return "0" if value == 0 else str(value)
+
+
+def _to_decimal(value: float, label: str = "") -> Decimal:
+    del label
+    normalized = 0.0 if value == 0.0 else value
+    return Decimal(str(normalized))
+
+
+def _attr_or_key(obj: Any, name: str, default: Any = None) -> Any:
+    if isinstance(obj, Mapping):
+        return obj.get(name, default)
+    return getattr(obj, name, default)
+
+
+@dataclass(frozen=True, slots=True)
+class _CostTerm:
+    driver: str
+    local: str
+    target_kind: str
+    aggregation: str
+    coefficient: float
+    leaf: str
+
+
+@dataclass(frozen=True, slots=True)
+class _CostSpec:
+    instance: str
+    component: str
+    finance_type: str
+    fixed_amount: float | None
+    fixed_items: tuple[tuple[str, float], ...]
+    terms: tuple[_CostTerm, ...]
+
+    @property
+    def leaves(self) -> tuple[str, ...]:
+        names = ["fixed"] if self.fixed_amount is not None else []
+        names.extend(leaf for leaf, _ in self.fixed_items)
+        names.extend(term.leaf for term in self.terms)
+        return tuple(names)
+
+
+class _ForwardFinanceEvaluator:
+    """Deterministic forward financial calculator from normalized flat `/work/in` JSON."""
+
+    def __init__(
+        self,
+        *,
+        solution: Mapping[str, Any],
+        doc: Mapping[str, Any],
+        finance: FinanceView,
+        evaluation: EvaluationView,
+        time_axis: Mapping[str, Any],
+        units: UnitTable,
+        financial_graph: Mapping[str, Any],
+        consumed_amounts: Sequence[str],
+        finance_helpers: Mapping[str, Any],
+        prices_si: Mapping[str, list[float]],
+        predefined_series_si: Mapping[tuple[str, str], list[float]],
+        device_models: Mapping[str, Any],
+    ) -> None:
+        self.solution = solution
+        self.doc = doc
+        self.finance = finance
+        self.evaluation = evaluation
+        self.units = units
+        self.financial_graph = financial_graph
+        self.consumed_amounts = tuple(str(aid) for aid in consumed_amounts)
+        self.cost_leaves_map: dict[str, tuple[str, ...]] = {
+            str(k): tuple(str(v) for v in vals)
+            for k, vals in (finance_helpers.get("cost_target_leaves") or {}).items()
+        }
+        self.movement_occ_map: dict[str, tuple[TimePointView, ...]] = {
+            str(mid): tuple(
+                TimePointView(
+                    kind=str(item["axis"]),
+                    year=int(item["period"]) if item["axis"] == "financial_year" else None,
+                    month=int(item["period"]) if item["axis"] == "tax_month" else None,
+                )
+                for item in occs
+            )
+            for mid, occs in (finance_helpers.get("cash_movement_occurrences") or {}).items()
+        }
+        self.prices_si = prices_si
+        self.predefined_series_si = predefined_series_si
+        self.device_models = device_models
+
+        self.devices: Mapping[str, Any] = doc.get("devices") or {}
+        self.fb_instances: Mapping[str, Any] = (doc.get("finance_binding") or {}).get("instances") or {}
+        planning = doc.get("planning") or {}
+        self.plan_vars: Mapping[str, Any] = planning.get("variables") or {}
+        self.declared_units: Mapping[str, Any] = planning.get("construction_units") or {}
+        self.bound_prop: dict[tuple[str, str], str] = {
+            (var["device_ref"], var["parameter"]): name for name, var in self.plan_vars.items()
+        }
+
+        self.resolution = str(time_axis["resolution"])
+        self.start_year = int(time_axis["start_year"])
+        self.point_count = int(time_axis["point_count"])
+        self.step_s = float(time_axis["step_s"])
+        self.year_s = float(time_axis["year_s"])
+        self.operating_spans: tuple[tuple[int, int], ...] = tuple(
+            (int(s), int(e)) for s, e in time_axis["annual_boundaries"]
+        )
+        self.span_by_year: dict[int, tuple[int, int]] = {
+            self.evaluation.construction_period + idx + 1: span
+            for idx, span in enumerate(self.operating_spans)
+        }
+        self.month_spans: tuple[tuple[int, int, int], ...] = tuple(
+            (int(m), int(s), int(e)) for m, s, e in time_axis["vat_month_spans"]
+        )
+        self.month_span_map: dict[int, tuple[int, int]] = {
+            month: (start, end) for month, start, end in self.month_spans
+        }
+
+        # Index resolved solution values (public ingestion validates completeness)
+        self.unit_by_inst: dict[str, Mapping[str, Any]] = {}
+        self.unit_by_id: dict[str, Mapping[str, Any]] = {}
+        self.plan_var_si: dict[str, float] = {}
+        scale_groups: list[Any] = [solution.get("planning_variables") or ()]
+        for unit in solution.get("construction_units") or ():
+            self.unit_by_inst[unit["instance_id"]] = unit
+            self.unit_by_id[unit["unit_id"]] = unit
+            scale_groups.append(unit.get("scales") or ())
+        for group in scale_groups:
+            for scale in group:
+                self.plan_var_si[scale["planning_variable_id"]] = self.units.to_internal(
+                    float(scale["value"]), str(scale["unit"])
+                )
+
+        self.solver_series: dict[tuple[str, str], tuple[str, Sequence[float]]] = {}
+        for entry in (solution.get("series") or {}).values():
+            self.solver_series[(entry["instance_id"], entry["variable_id"])] = (
+                str(entry["unit"]),
+                entry["values"],
+            )
+
+        self.sys_series: dict[tuple[str, str], tuple[str, Sequence[float]]] = {}
+        for entry in (solution.get("system_series") or {}).values():
+            self.sys_series[(entry["block"], entry["variable"])] = (
+                str(entry["unit"]),
+                entry["values"],
+            )
+
+        self._series_si_cache: dict[tuple[str, str], list[float]] = {}
+        self._sys_si_cache: dict[tuple[str, str], list[float]] = {}
+
+        self.cost_specs = self._build_cost_specs()
+        self.cost_tax_factors = self._build_cost_tax_factors()
+        self.demand_tax_factors = self._build_demand_tax_factors()
+        self.price_markups, self.sale_tax_factors, self.purchase_tax_factors = (
+            self._build_tariff_tax_factors()
+        )
+        self.maint_credits = self._build_maintenance_credits()
+
+        self._demand_rows: list[dict[str, Any]] = []
+        self._maintenance_items: dict[tuple[int, int], float] = {}
+        self._maintenance_annual: dict[int, float] = {}
+        self._named_amounts: dict[tuple[str, int], float] = {}
+        self._movement_values: dict[tuple[str, str, int], dict[str, float]] = {}
+        self._financial_values: dict[tuple[Any, ...], Any] = {}
+        self._net_sources: dict[Any, float] = {}
+        self._depreciation_values: dict[tuple[str, int, int], float] = {}
+        self._depreciation_by_rule: dict[str, list[tuple[int, Any]]] = {}
+
+        self._year_cash: dict[int, float] = {}
+        self._fact_movements: list[dict[str, Any]] = []
+        self._fact_assets: list[dict[str, Any]] = []
+        self._fact_vat: list[dict[str, Any]] = []
+        self._fact_vat_rules: list[dict[str, Any]] = []
+        self._fact_refunds: list[dict[str, Any]] = []
+        self._fact_income: list[dict[str, Any]] = []
+        self._fact_depr: list[dict[str, Any]] = []
+        self._fact_balances: list[dict[str, Any]] = []
+        self._fact_derived: list[dict[str, Any]] = []
+        self._vat_built: dict[str, int] = {}
+        self._income_built: dict[str, int] = {}
+        self._vat_pool_state: dict[str, Decimal] = {}
+        self._income_state: dict[str, tuple[list[tuple[str, LossBalance]], int]] = {}
+
+        for rule_id, rule in sorted(self.finance.tax_rules.items()):
+            if rule.kind == "income_tax":
+                self._depreciation_by_rule[rule_id] = list(enumerate(rule.depreciation))
+
+    def _money_to_internal(self, money: Any) -> float:
+        return self.units.to_internal(float(money.value), str(money.unit))
+
+    def _model_prop_entry(self, inst: str, prop: str) -> Any | None:
+        model = self.device_models.get(inst)
+        if model is None:
+            return None
+        variables = _attr_or_key(model, "variables", {})
+        if prop in variables:
+            return variables[prop]
+        props = _attr_or_key(model, "properties", {})
+        return props.get(prop)
+
+    def _prop_si(self, inst: str, prop: str) -> float:
+        bound_var = self.bound_prop.get((inst, prop))
+        if bound_var is not None:
+            return self.plan_var_si[bound_var]
+        overrides = self.devices[inst].get("properties") or {}
+        if prop in overrides:
+            return self.units.to_internal(float(overrides[prop]["value"]), str(overrides[prop]["unit"]))
+        entry = self._model_prop_entry(inst, prop)
+        if entry is not None:
+            return self.units.to_internal(float(_attr_or_key(entry, "value")), str(_attr_or_key(entry, "unit")))
+        raise KeyError(f"实例 {inst!r} 的属性 {prop!r} 不在装配覆盖或设备模型中")
+
+    def _series_si(self, inst: str, iface: str) -> list[float]:
+        key = (inst, iface)
+        cached = self._series_si_cache.get(key)
+        if cached is not None:
+            return cached
+        if key in self.predefined_series_si:
+            cached = self.predefined_series_si[key]
+        else:
+            unit, values = self.solver_series[key]
+            cached = [self.units.to_internal(float(v), unit) for v in values]
+        self._series_si_cache[key] = cached
+        return cached
+
+    def _system_series_si(self, block: str, variable: str) -> list[float]:
+        key = (block, variable)
+        cached = self._sys_si_cache.get(key)
+        if cached is not None:
+            return cached
+        unit, values = self.sys_series[key]
+        cached = [self.units.to_internal(float(v), unit) for v in values]
+        self._sys_si_cache[key] = cached
+        return cached
+
+    def _build_cost_specs(self) -> dict[tuple[str, str], _CostSpec]:
+        specs: dict[tuple[str, str], _CostSpec] = {}
+        for inst in sorted(self.devices):
+            binding = self.fb_instances.get(inst)
+            if binding is None or binding.get("type") != "costed":
+                continue
+            ft = binding["finance_type"]
+            ft_entry = self.finance.finance_types[ft]
+            kinds = (
+                _COMPONENTS_NEW
+                if self.devices[inst].get("asset_origin") == "new"
+                else _COMPONENTS_EXISTING
+            )
+            for component in kinds:
+                comp = getattr(ft_entry, component)
+                if comp is None:
+                    continue
+                terms: list[_CostTerm] = []
+                linear_leaves = [
+                    (f"linear.{driver}", driver, cost)
+                    for driver, cost in sorted((comp.linear or {}).items())
+                ]
+                fixed_items: list[tuple[str, float]] = []
+                for item_id, item in sorted(comp.items.items()):
+                    if item.fixed is not None:
+                        fixed_items.append((f"items.{item_id}.fixed", self._money_to_internal(item.fixed)))
+                    linear_leaves.extend(
+                        (f"items.{item_id}.linear.{driver}", driver, cost)
+                        for driver, cost in sorted((item.linear or {}).items())
+                    )
+                for leaf, driver, cost in linear_leaves:
+                    target = binding["drivers"][driver]
+                    coefficient = (
+                        self.units.unit_cost_to_internal(float(cost.unit_cost.value), cost.unit_cost.unit)
+                        if component == "upfront_capex"
+                        else self.units.to_internal(float(cost.unit_cost.value), cost.unit_cost.unit)
+                    )
+                    if "property" in target:
+                        local = target["property"]
+                        target_kind = "property"
+                        aggregation = "scalar"
+                    else:
+                        local = target["interface"]
+                        target_kind = "interface"
+                        aggregation = target["aggregation"]
+                    terms.append(_CostTerm(driver, local, target_kind, aggregation, coefficient, leaf))
+                specs[(inst, component)] = _CostSpec(
+                    instance=inst,
+                    component=component,
+                    finance_type=ft,
+                    fixed_amount=self._money_to_internal(comp.fixed) if comp.fixed is not None else None,
+                    fixed_items=tuple(fixed_items),
+                    terms=tuple(terms),
+                )
+        return specs
+
+    def _build_cost_tax_factors(self) -> dict[str, tuple[float, float]]:
+        factors: dict[str, tuple[float, float]] = {}
+        exclusive = self.finance.price_basis == "tax_exclusive"
+        for rule in self.finance.tax_rules.values():
+            entries: list[tuple[str, Any, Any]] = []
+            if rule.kind == "vat":
+                entries = [(item.for_path, item.rate, item.deductible_ratio) for item in rule.om_input_tax]
+            elif rule.kind == "construction_input_vat":
+                entries = [(rule.for_path, rule.rate, rule.deductible_ratio)]
+            for path, rate, ratio in entries:
+                gross = 1.0 + float(rate.value) if exclusive else 1.0
+                credit = vat_gross_factor(self.finance.price_basis, rate) * float(ratio.value)
+                for leaf in self.cost_leaves_map[path]:
+                    factors[leaf] = (gross, credit)
+        return factors
+
+    def _build_demand_tax_factors(self) -> dict[str, tuple[float, float]]:
+        out: dict[str, tuple[float, float]] = {}
+        exclusive = self.finance.price_basis == "tax_exclusive"
+        for rule in self.finance.tax_rules.values():
+            if rule.kind != "vat":
+                continue
+            for entry in rule.demand_input_tax:
+                rate = float(entry.rate.value)
+                gross = 1.0 + rate if exclusive else 1.0
+                deductible = vat_gross_factor(self.finance.price_basis, entry.rate) * float(entry.deductible_ratio.value)
+                out[entry.charge] = (gross, deductible)
+        return out
+
+    def _build_tariff_tax_factors(
+        self,
+    ) -> tuple[dict[str, float], dict[str, tuple[float, float]], dict[str, tuple[float, float]]]:
+        markups: dict[str, float] = {}
+        sale: dict[str, tuple[float, float]] = {}
+        purchase: dict[str, tuple[float, float]] = {}
+        exclusive = self.finance.price_basis == "tax_exclusive"
+        for rule in self.finance.tax_rules.values():
+            if rule.kind != "vat":
+                continue
+            for entry in rule.in_tax:
+                rate = float(entry.rate.value)
+                markup = 1.0 + rate if exclusive else 1.0
+                if exclusive:
+                    markups[entry.price] = markup
+                purchase[entry.price] = (
+                    vat_gross_factor(self.finance.price_basis, entry.rate) * float(entry.deductible_ratio.value),
+                    markup,
+                )
+            for entry in rule.out_tax:
+                rate = float(entry.rate.value)
+                markup = 1.0 + rate if exclusive else 1.0
+                if exclusive:
+                    markups[entry.price] = markup
+                sale[entry.price] = (vat_gross_factor(self.finance.price_basis, entry.rate), markup)
+        return markups, sale, purchase
+
+    def _build_maintenance_credits(self) -> dict[tuple[int, int], float]:
+        credits: dict[tuple[int, int], float] = {}
+        for rule in self.finance.tax_rules.values():
+            if rule.kind != "vat":
+                continue
+            for item in rule.maintenance_input_tax:
+                key = (item.year, item.position)
+                credits[key] = credits.get(key, 0.0) + (
+                    vat_gross_split_factor(self.finance.price_basis, item.rate) * float(item.deductible_ratio.value)
+                )
+        return credits
+
+    def _cost_occurrence_condition(self, inst: str, component: str, leaf: str) -> Mapping[str, Any]:
+        conditions = (self.fb_instances.get(inst) or {}).get("cost_occurrence") or {}
+        pieces = [component, *leaf.split(".")]
+        for size in range(1, len(pieces) + 1):
+            path = ".".join(pieces[:size])
+            if path in conditions:
+                return conditions[path]
+        return {"kind": "always"}
+
+    def _cost_occurrence_factor(self, inst: str, component: str, leaf: str) -> float:
+        condition = self._cost_occurrence_condition(inst, component, leaf)
+        if condition["kind"] == "always":
+            return 1.0
+        unit = self.unit_by_inst[inst]
+        if condition["unit_ref"] != unit["unit_id"]:
+            raise ValueError(
+                f"费用发生条件 unit_ref={condition['unit_ref']!r} "
+                f"与实例建设单元 {unit['unit_id']!r} 不一致"
+            )
+        if unit["mode"] == "mandatory":
+            return 1.0
+        return 1.0 if bool(unit["built"]) else 0.0
+
+    def _driver_value(
+        self, inst: str, target_kind: str, local: str, aggregation: str, start: int, stop: int
+    ) -> float:
+        if target_kind == "property":
+            return self._prop_si(inst, local)
+        values = self._series_si(inst, local)[start:stop]
+        if aggregation == "integrate_positive":
+            return sum(values) * self.step_s
+        return sum(values)
+
+    def _cost_raw(
+        self,
+        inst: str,
+        component: str,
+        start: int = 0,
+        end: int | None = None,
+        *,
+        part: str | None = None,
+    ) -> float:
+        stop = self.point_count if end is None else end
+        spec = self.cost_specs[(inst, component)]
+        total = 0.0
+        fixed_leaves = (
+            *((("fixed", spec.fixed_amount),) if spec.fixed_amount is not None else ()),
+            *spec.fixed_items,
+        )
+        for leaf, value in fixed_leaves:
+            if part is not None and leaf != part and not leaf.startswith(f"{part}."):
+                continue
+            total += value * self._cost_occurrence_factor(inst, component, leaf)
+        for term in spec.terms:
+            leaf = term.leaf
+            if part is not None and leaf != part and not leaf.startswith(f"{part}."):
+                continue
+            occ = self._cost_occurrence_factor(inst, component, leaf)
+            if occ == 0.0:
+                continue
+            val = self._driver_value(inst, term.target_kind, term.local, term.aggregation, start, stop)
+            total += val * term.coefficient * occ
+        return total
+
+    def _cost_paid_net(
+        self,
+        inst: str,
+        component: str,
+        start: int = 0,
+        end: int | None = None,
+        *,
+        part: str | None = None,
+        annual_amount: bool = True,
+    ) -> tuple[float, float]:
+        spec = self.cost_specs[(inst, component)]
+        prefix = f"{spec.finance_type}.{component}"
+        gross = 0.0
+        net = 0.0
+        for leaf in spec.leaves:
+            if part is not None and leaf != part and not leaf.startswith(f"{part}."):
+                continue
+            amount = self._cost_raw(inst, component, start, end, part=leaf)
+            if component == "annual_fixed_om" and annual_amount:
+                amount *= self.year_s
+            multiplier, credit = self.cost_tax_factors.get(f"{prefix}.{leaf}", (1.0, 0.0))
+            gross += amount * multiplier
+            net += amount * (multiplier - credit)
+        return gross, net
+
+    def _tariff_value(self, binding_id: str, start: int = 0, end: int | None = None) -> float:
+        binding = (self.doc.get("tariff_bindings") or {})[binding_id]
+        price_id = binding["price"]
+        price = self.finance.energy_prices[price_id]
+        sign = 1.0 if price.direction == "purchase" else -1.0
+        stop = self.point_count if end is None else end
+        values = self._series_si(binding["instance"], binding["interface"])[start:stop]
+        factor = self.step_s if binding["aggregation"] == "integrate_positive" else 1.0
+        if price.kind == "constant":
+            price_si = self.units.to_internal(float(price.value.value), price.value.unit)
+            return sign * price_si * sum(values) * factor
+        if price.kind not in ("time_series", "monthly_daily"):
+            raise ValueError(f"计费绑定 {binding_id!r} 的价格类型未知: {price.kind!r}")
+        p_vals = self.prices_si[price_id]
+        total = 0.0
+        for offset, flow in enumerate(values):
+            total += sign * p_vals[start + offset] * factor * flow
+        return total
+
+    def _build_monthly_demand(self) -> None:
+        construction = self.evaluation.construction_period
+        for billing_id, binding in sorted((self.doc.get("demand_bindings") or {}).items()):
+            inst = binding["instance"]
+            iface = binding["interface"]
+            charge_id = binding["charge"]
+            rate = self.finance.demand_charges[charge_id].rate
+            rate_si = self._money_to_internal(rate)
+            series_vals = self._series_si(inst, iface)
+            for month, start, end in self.month_spans:
+                peak = max(series_vals[start:end])
+                base_charge = peak * rate_si
+                operating_month = month - 12 * construction - 1
+                self._demand_rows.append(
+                    {
+                        "billing_id": billing_id,
+                        "charge_id": charge_id,
+                        "calendar_year": self.start_year + operating_month // 12,
+                        "calendar_month": operating_month % 12 + 1,
+                        "financial_year": (month - 1) // 12 + 1,
+                        "month": month,
+                        "peak": peak,
+                        "base_charge": base_charge,
+                        "rate": rate.to_dict(),
+                    }
+                )
+
+    def _build_maintenance(self) -> None:
+        positions: dict[int, int] = {}
+        for entry in self.evaluation.maintenance_expenses:
+            position = positions.get(entry.year, 0) + 1
+            positions[entry.year] = position
+            amount = float(entry.amount)
+            for term in entry.terms:
+                if term.kind == "scale_unit_cost":
+                    factor = self.units.unit_cost_to_internal(float(term.unit_cost.value), term.unit_cost.unit)
+                    amount += self._prop_si(term.instance_id, term.property) * factor
+                elif term.kind == "cost_component_share":
+                    amount += self._cost_raw(term.instance_id, "upfront_capex") * float(term.ratio)
+            self._maintenance_items[(entry.year, position)] = amount
+            self._maintenance_annual[entry.year] = self._maintenance_annual.get(entry.year, 0.0) + amount
+
+    def _maintenance_net(self, year: int, position: int) -> float:
+        credit = self.maint_credits.get((year, position), 0.0)
+        return self._maintenance_items[(year, position)] * (1.0 - credit)
+
+    def _source_net(self, source: Any) -> float:
+        key = source.identity
+        if key in self._net_sources:
+            return self._net_sources[key]
+        if source.kind == "asset":
+            val = float(self._financial_values[("asset", source.id, "scalar", 0, "basis")])
+            self._net_sources[key] = val
+            return val
+        if source.kind == "upfront_capex_net":
+            instances = self._scoped_instances(source.finance_type, source.scope_kind, source.instances)
+            val = sum(
+                self._cost_paid_net(inst, "upfront_capex")[1]
+                for inst in instances
+                if (inst, "upfront_capex") in self.cost_specs
+            )
+            self._net_sources[key] = val
+            return val
+        val = self._maintenance_net(source.year, source.position)
+        self._net_sources[key] = val
+        return val
+
+    def _scoped_instances(
+        self, finance_type: str | None, scope_kind: str, instances: Sequence[str]
+    ) -> tuple[str, ...]:
+        if scope_kind == "instances":
+            return tuple(instances)
+        return tuple(
+            inst
+            for inst, binding in sorted(self.fb_instances.items())
+            if binding.get("finance_type") == finance_type and self.devices[inst].get("asset_origin") == "new"
+        )
+
+    def _amount_span(self, axis: str, period: int) -> tuple[int, int]:
+        if axis == "scalar":
+            return 0, self.point_count
+        if axis == "financial_year":
+            idx = period - self.evaluation.construction_period - 1
+            if idx < 0 or idx >= len(self.operating_spans):
+                return 0, 0
+            return self.operating_spans[idx]
+        return self.month_span_map.get(period, _DEFAULT_MONTH_SPAN)
+
+    def _amount_reference(
+        self, reference: Any, current_axis: str = "scalar", current_period: int = 0
+    ) -> float:
+        if reference.kind == "maintenance":
+            raw = self._maintenance_items[(reference.year, reference.position)]
+            net = self._maintenance_net(reference.year, reference.position)
+            return amount_basis(raw, raw, net, reference.basis)
+        axis, periods = expand_amount_period(reference.period, current_axis, current_period)
+        return sum(self._amount_source(reference, axis, period) for period in periods)
+
+    def _amount_source(self, reference: Any, axis: str, period: int) -> float:
+        kind = reference.kind
+        if kind == "amount":
+            return self._named_amount(reference.id, period)
+        if kind == "baseline":
+            fact = self.evaluation.comparison.facts[reference.id]
+            index = period - 1 if axis == "tax_month" else period
+            return self.units.to_internal(float(fact.values[index]), fact.unit)
+        if kind == "movement":
+            return self._movement_values[(reference.id, axis, period)][reference.basis]
+        if kind == "asset":
+            return float(self._financial_values[("asset", reference.id, axis, period, reference.measure)])
+        if kind == "tax":
+            owner = "pool" if reference.source.kind == "pool" else "tax_rule"
+            return float(
+                self._financial_values[(owner, reference.source.id, axis, period, reference.measure)]
+            )
+        if kind == "construction_unit":
+            return 1.0 if bool(self.unit_by_id[reference.unit_ref]["built"]) else 0.0
+        start, end = self._amount_span(axis, period)
+        if kind == "driver":
+            total = 0.0
+            for inst in self._amount_instances(reference):
+                target = self.fb_instances[inst]["drivers"][reference.driver]
+                local = target.get("property", target.get("interface"))
+                target_kind = "property" if "property" in target else "interface"
+                agg = target.get("aggregation", "scalar")
+                total += self._driver_value(inst, target_kind, local, agg, start, end)
+            return total
+        if kind == "system_quantity":
+            vals = self._system_series_si(reference.block, reference.variable)[start:end]
+            factor = self.step_s if reference.aggregation == "integrate_positive" else 1.0
+            return sum(vals) * factor
+        if kind == "cost":
+            _, component, *parts = reference.path.split(".")
+            part = ".".join(parts) or None
+            total = 0.0
+            for inst in self._amount_instances(reference):
+                if self.devices[inst].get("asset_origin") != "new" and component not in _COMPONENTS_EXISTING:
+                    continue
+                if axis != "scalar" and start == end:
+                    continue
+                raw = self._cost_raw(inst, component, start, end, part=part)
+                if component == "annual_fixed_om" and axis != "scalar":
+                    raw *= self.year_s
+                gross, net = self._cost_paid_net(
+                    inst, component, start, end, part=part, annual_amount=axis != "scalar"
+                )
+                total += amount_basis(raw, gross, net, reference.basis)
+            return total
+        if kind == "tariff":
+            price = self.finance.energy_prices[reference.price]
+            sign = 1.0 if price.direction == "purchase" else -1.0
+            credit, markup = (
+                self.purchase_tax_factors if price.direction == "purchase" else self.sale_tax_factors
+            ).get(reference.price, (0.0, 1.0))
+            total = 0.0
+            for binding_id in reference.bindings:
+                raw = sign * self._tariff_value(binding_id, start, end)
+                gross = raw * markup
+                net = raw * (markup - credit)
+                total += amount_basis(raw, gross, net, reference.basis)
+            return total
+        if kind == "demand":
+            if start == end:
+                return 0.0
+            multiplier, credit = self.demand_tax_factors.get(reference.charge, (1.0, 0.0))
+            total = 0.0
+            for row in self._demand_rows:
+                selected = (
+                    row["financial_year"] == period if axis == "financial_year" else row["month"] == period
+                )
+                if row["billing_id"] not in reference.bindings or not selected:
+                    continue
+                raw = row["base_charge"]
+                total += amount_basis(raw, raw * multiplier, raw * (multiplier - credit), reference.basis)
+            return total
+        raise ValueError(f"不支持的金额引用来源类型: {kind!r}")
+
+    def _amount_instances(self, reference: Any) -> tuple[str, ...]:
+        category = reference.finance_type or (reference.path.split(".")[0] if reference.path else None)
+        return self._scoped_instances(category, reference.scope.kind, reference.scope.instances)
+
+    def _named_amount(self, amount_id: str, period: int) -> float:
+        key = (amount_id, period)
+        if key not in self._named_amounts:
+            definition = self.finance.amounts[amount_id]
+            total = self._money_to_internal(definition.constant)
+            for term in definition.terms.values():
+                if float(term.coefficient.value):
+                    coeff = self._money_to_internal(term.coefficient)
+                    total += self._amount_reference(term.source, definition.axis, period) * coeff
+            self._named_amounts[key] = total
+        return self._named_amounts[key]
+
+    def _movement_vat_factors(self, identity: str) -> tuple[float, float, float]:
+        movement = self.finance.cash_movements[identity]
+        multiplier, input_factor, output_factor = 1.0, 0.0, 0.0
+        for rule in self.finance.tax_rules.values():
+            if rule.kind != "vat":
+                continue
+            entries = rule.movement_input_tax if movement.direction == "outflow" else rule.movement_output_tax
+            for entry in entries:
+                if entry.movement != identity:
+                    continue
+                rate = float(entry.rate.value)
+                exclusive = movement.price_basis == "tax_exclusive"
+                multiplier = 1.0 + rate if exclusive else 1.0
+                tax = rate if exclusive else rate / (1.0 + rate)
+                if movement.direction == "outflow":
+                    input_factor = tax * float(entry.deductible_ratio.value)
+                else:
+                    output_factor = tax
+        return multiplier, input_factor, output_factor
+
+    def _eval_movement(self, identity: str, axis: str, period: int) -> float:
+        movement = self.finance.cash_movements[identity]
+        raw = self._amount_reference(movement.amount, axis, period)
+        multiplier, input_factor, output_factor = self._movement_vat_factors(identity)
+        values = {
+            "raw": raw,
+            "gross": raw * multiplier,
+            "deductible_input": raw * input_factor,
+            "output_tax": raw * output_factor,
+            "net_basis": raw * (multiplier - input_factor),
+            "net_revenue": raw * (multiplier - output_factor),
+        }
+        limit = self.evaluation.evaluation_years * (12 if axis == "tax_month" else 1)
+        payments = []
+        unpaid = 0.0
+        for payment in movement.payments:
+            paid_period = period + payment.offset
+            amount = values["gross"] * float(payment.ratio)
+            payments.append(
+                {
+                    "at": {"kind": axis, "year" if axis == "financial_year" else "month": paid_period},
+                    "ratio": str(payment.ratio),
+                    "amount": amount,
+                }
+            )
+            if paid_period <= limit:
+                year = paid_period if axis == "financial_year" else (paid_period + 11) // 12
+                sign = 1.0 if movement.direction == "inflow" else -1.0
+                self._year_cash[year] = self._year_cash.get(year, 0.0) + amount * sign
+            else:
+                unpaid += amount
+        self._movement_values[(identity, axis, period)] = values
+        self._fact_movements.append(
+            {
+                "id": identity,
+                "axis": axis,
+                "period": period,
+                "direction": movement.direction,
+                "price_basis": movement.price_basis,
+                **values,
+                "payments": payments,
+                "end_unpaid": unpaid,
+            }
+        )
+        return raw
+
+    def _depreciation_amount(self, rule_id: str, index: int, entry: Any, year: int) -> float:
+        cache_key = (rule_id, index, year)
+        if cache_key in self._depreciation_values:
+            return self._depreciation_values[cache_key]
+        depreciable = self._source_net(entry.base_from)
+        residual = float(entry.residual.value)
+        if entry.residual.unit == "1":
+            residual_amount = depreciable * residual
+        elif residual > 0.0 and depreciable > 0.0:
+            residual_amount = residual
+        else:
+            residual_amount = 0.0
+        first = self.evaluation.construction_period + entry.first_year
+        annual_dec = straight_line_period_amount(
+            depreciable_base=_to_decimal(depreciable, f"depreciation.{rule_id}.{index}"),
+            residual=_to_decimal(residual_amount, f"depreciation.{rule_id}.{index}.residual"),
+            life_years=int(entry.life_years),
+            period_index=year,
+            first_period=first,
+        )
+        annual = float(annual_dec)
+        self._fact_depr.append(
+            {
+                "rule": rule_id,
+                "base_from": entry.base_from.to_dict(),
+                "year": year,
+                "amount": _fmt_decimal(annual_dec, f"depreciation.{rule_id}.{index}.y{year}"),
+            }
+        )
+        self._depreciation_values[cache_key] = annual
+        return annual
+
+    def _eval_asset(self, identity: str, year: int, measure: str) -> float:
+        if measure == "basis":
+            basis = self._amount_reference(self.finance.assets[identity].basis_from)
+            if basis < -1e-9:
+                raise ValueError(f"资产 {identity!r} 计税基础不得为负: {basis}")
+            return max(basis, 0.0) if basis < 0.0 else basis
+        basis = float(self._financial_values[("asset", identity, "scalar", 0, "basis")])
+        value = basis if measure == "book_value" else 0.0
+        for rule_id, indexed in self._depreciation_by_rule.items():
+            for index, entry in indexed:
+                if entry.base_from.kind != "asset" or entry.base_from.id != identity:
+                    continue
+                first = self.evaluation.construction_period + entry.first_year
+                periods = (
+                    range(first, min(year, first + entry.life_years - 1) + 1)
+                    if measure == "book_value"
+                    else (year,)
+                )
+                for p in periods:
+                    if first <= p < first + entry.life_years:
+                        annual = self._depreciation_amount(rule_id, index, entry, p)
+                        value += -annual if measure == "book_value" else annual
+        return value
+
+    def _vat_rule_quantity(self, rule_id: str, month: int, measure: str) -> float:
+        rule = self.finance.tax_rules[rule_id]
+        span = self.month_span_map.get(month)
+        total = 0.0
+        if rule.kind == "vat":
+            if measure == "output_tax":
+                for entry in rule.out_tax:
+                    factor = vat_gross_factor(self.finance.price_basis, entry.rate)
+                    if span is not None:
+                        s, e = span
+                        for binding_id, binding in sorted((self.doc.get("tariff_bindings") or {}).items()):
+                            if binding["price"] == entry.price:
+                                total += -factor * self._tariff_value(binding_id, s, e)
+                for entry in rule.movement_output_tax:
+                    total += self._movement_confirmed_vat(entry, month, "output_tax")
+                return total
+            for entry in rule.demand_input_tax:
+                factor = vat_gross_factor(self.finance.price_basis, entry.rate) * float(entry.deductible_ratio.value)
+                for row in self._demand_rows:
+                    if row["charge_id"] == entry.charge and row["month"] == month:
+                        total += row["base_charge"] * factor
+            for entry in rule.in_tax:
+                factor = vat_gross_factor(self.finance.price_basis, entry.rate) * float(entry.deductible_ratio.value)
+                if span is not None:
+                    s, e = span
+                    for binding_id, binding in sorted((self.doc.get("tariff_bindings") or {}).items()):
+                        if binding["price"] == entry.price:
+                            total += factor * self._tariff_value(binding_id, s, e)
+            for entry in rule.om_input_tax:
+                finance_type, _, tail = entry.for_path.partition(".")
+                component, _, part = tail.partition(".")
+                part_arg = part or None
+                factor = vat_gross_factor(self.finance.price_basis, entry.rate) * float(entry.deductible_ratio.value)
+                if component == "annual_fixed_om":
+                    if month % 12 == 0 and (
+                        self.evaluation.construction_period + 1
+                        <= month // 12
+                        <= self.evaluation.construction_period + self.evaluation.operation_years
+                    ):
+                        for (inst, comp), spec in sorted(self.cost_specs.items()):
+                            if spec.finance_type == finance_type and comp == component:
+                                total += self._cost_raw(inst, comp, part=part_arg) * self.year_s * factor
+                elif span is not None:
+                    s, e = span
+                    for (inst, comp), spec in sorted(self.cost_specs.items()):
+                        if spec.finance_type == finance_type and comp == component:
+                            total += self._cost_raw(inst, comp, s, e, part=part_arg) * factor
+            for entry in rule.maintenance_input_tax:
+                if 12 * entry.year == month:
+                    factor = vat_gross_split_factor(self.finance.price_basis, entry.rate) * float(entry.deductible_ratio.value)
+                    total += self._maintenance_items[(entry.year, entry.position)] * factor
+            for entry in rule.movement_input_tax:
+                total += self._movement_confirmed_vat(entry, month, "deductible_input")
+            return total
+
+        if measure == "output_tax":
+            return 0.0
+        finance_type, _, tail = rule.for_path.partition(".")
+        _, _, part = tail.partition(".")
+        part_arg = part or None
+        factor = vat_gross_factor(self.finance.price_basis, rule.rate) * float(rule.deductible_ratio.value)
+        if rule.confirmation.method == "payment_period":
+            periods = tuple((12 * p.t + 1, float(p.ratio)) for p in self.evaluation.construction_payments)
+        else:
+            periods = tuple((item.period, float(item.ratio)) for item in rule.confirmation.schedule)
+        for confirmed_month, ratio in periods:
+            if confirmed_month == month and ratio:
+                for (inst, comp), spec in sorted(self.cost_specs.items()):
+                    if spec.finance_type == finance_type and comp == "upfront_capex":
+                        total += self._cost_raw(inst, comp, part=part_arg) * factor * ratio
+        return total
+
+    def _movement_confirmed_vat(self, entry: Any, month: int, field: str) -> float:
+        total = 0.0
+        for at in self.movement_occ_map.get(entry.movement, ()):
+            if entry.confirmation.method == "recognition_period":
+                schedule = ((at.period if at.axis == "tax_month" else 12 * at.period, 1.0),)
+            else:
+                occurrence = next(item for item in entry.confirmation.occurrences if item.at == at)
+                schedule = tuple((item.period, float(item.ratio)) for item in occurrence.schedule)
+            for confirmed, ratio in schedule:
+                if confirmed == month and ratio:
+                    total += self._movement_values[(entry.movement, at.axis, at.period)][field] * ratio
+        return total
+
+    def _ensure_vat_pool_until(self, pool_id: str, target_month: int) -> None:
+        built = self._vat_built.get(pool_id, 0)
+        if built >= target_month:
+            return
+        pool = self.finance.credit_pools[pool_id]
+        if pool_id not in self._vat_pool_state:
+            self._vat_pool_state[pool_id] = _to_decimal(
+                self._money_to_internal(pool.opening_credit), f"credit_pools.{pool_id}.opening_credit"
+            )
+            for refund in pool.refunds:
+                self._fact_refunds.append(
+                    {
+                        "pool": pool_id,
+                        "period": refund.period,
+                        "arrival_period": refund.arrival_period,
+                        "amount": self._money_to_internal(refund.amount),
+                    }
+                )
+        max_months = 12 * self.evaluation.evaluation_years
+        claims: dict[int, float] = {}
+        arrivals: dict[int, float] = {}
+        for refund in pool.refunds:
+            amt = self._money_to_internal(refund.amount)
+            claims[refund.period] = claims.get(refund.period, 0.0) + amt
+            if refund.arrival_period <= max_months:
+                arrivals[refund.arrival_period] = arrivals.get(refund.arrival_period, 0.0) + amt
+
+        for month in range(built + 1, target_month + 1):
+            out_val = 0.0
+            in_val = 0.0
+            for rule_id, rule in self.finance.tax_rules.items():
+                if rule.kind in ("vat", "construction_input_vat") and rule.credit_pool == pool_id:
+                    out_key = ("tax_rule", rule_id, "tax_month", month, "output_tax")
+                    in_key = ("tax_rule", rule_id, "tax_month", month, "deductible_input")
+                    if out_key not in self._financial_values:
+                        self._financial_values[out_key] = self._vat_rule_quantity(
+                            rule_id, month, "output_tax"
+                        )
+                    if in_key not in self._financial_values:
+                        self._financial_values[in_key] = self._vat_rule_quantity(
+                            rule_id, month, "deductible_input"
+                        )
+                    out_val += float(self._financial_values[out_key])
+                    in_val += float(self._financial_values[in_key])
+            claim = claims.get(month, 0.0)
+            arrival = arrivals.get(month, 0.0)
+            opening_dec = self._vat_pool_state[pool_id]
+            out_dec = _to_decimal(out_val, f"vat.{pool_id}.m{month}.output")
+            in_dec = _to_decimal(in_val, f"vat.{pool_id}.m{month}.input")
+            claim_dec = _to_decimal(claim, f"vat.{pool_id}.m{month}.claim")
+            settlement = settle_vat_period(
+                opening_credit=opening_dec,
+                output_vat=out_dec,
+                input_vat=in_dec,
+                refund_claim=claim_dec,
+            )
+            self._vat_pool_state[pool_id] = settlement.carry_next
+            year = (month + 11) // 12
+            if settlement.paid:
+                self._year_cash[year] = self._year_cash.get(year, 0.0) - float(settlement.paid)
+            if arrival:
+                self._year_cash[year] = self._year_cash.get(year, 0.0) + arrival
+            receivable = sum(
+                self._money_to_internal(r.amount)
+                for r in pool.refunds
+                if r.period <= month < r.arrival_period
+            )
+            self._fact_vat.append(
+                {
+                    "pool": pool_id,
+                    "month": month,
+                    "paid": _fmt_decimal(settlement.paid, f"vat.{pool_id}.m{month}.paid"),
+                    "refund_claimed": _fmt_float(claim, f"vat.{pool_id}.m{month}.claim"),
+                    "refund_arrived": _fmt_float(arrival, f"vat.{pool_id}.m{month}.arrival"),
+                    "carry": _fmt_decimal(settlement.carry_next, f"vat.{pool_id}.m{month}.carry"),
+                    "receivable": _fmt_float(receivable, f"vat.{pool_id}.m{month}.receivable"),
+                }
+            )
+            self._financial_values[("pool", pool_id, "tax_month", month, "paid")] = float(settlement.paid)
+            self._financial_values[("pool", pool_id, "tax_month", month, "credit_balance")] = float(
+                settlement.carry_next
+            )
+            self._vat_built[pool_id] = month
+
+    def _eval_pool(self, pool_id: str, month: int, measure: str) -> float:
+        if measure in ("paid", "credit_balance"):
+            self._ensure_vat_pool_until(pool_id, month)
+            return float(self._financial_values[("pool", pool_id, "tax_month", month, measure)])
+        pool = self.finance.credit_pools[pool_id]
+        total = 0.0
+        for refund in pool.refunds:
+            if measure == "refund_confirmed" and refund.period == month:
+                total += self._money_to_internal(refund.amount)
+            elif measure == "refund_received" and refund.arrival_period == month:
+                total += self._money_to_internal(refund.amount)
+            elif measure == "receivable" and refund.period <= month < refund.arrival_period:
+                total += self._money_to_internal(refund.amount)
+        return total
+
+    def _income_taxable_base(self, rule_id: str, rule: Any, year: int) -> float:
+        base = 0.0
+        span = self.span_by_year.get(year)
+        if span is not None:
+            start_step, end_step = span
+            for binding_id, binding in sorted((self.doc.get("tariff_bindings") or {}).items()):
+                price_id = binding["price"]
+                if price_id in rule.revenue:
+                    tax, markup = self.sale_tax_factors.get(price_id, (0.0, 1.0))
+                    base += -(markup - tax) * self._tariff_value(binding_id, start_step, end_step)
+                elif price_id in rule.energy_cost:
+                    credit, markup = self.purchase_tax_factors.get(price_id, (0.0, 1.0))
+                    base += -(markup - credit) * self._tariff_value(binding_id, start_step, end_step)
+            demand_refs = set(rule.demand_cost)
+            for row in self._demand_rows:
+                if row["charge_id"] in demand_refs and row["financial_year"] == year:
+                    gross, credit = self.demand_tax_factors.get(row["charge_id"], (1.0, 0.0))
+                    base += -(gross - credit) * row["base_charge"]
+            for for_path, is_annual in (
+                *((p, True) for p in rule.annual_om),
+                *((p, False) for p in rule.variable_om),
+            ):
+                finance_type, component, *_ = for_path.split(".")
+                selected = set(self.cost_leaves_map[for_path])
+                prefix = f"{finance_type}.{component}"
+                for (inst, comp), spec in sorted(self.cost_specs.items()):
+                    if spec.finance_type != finance_type or comp != component:
+                        continue
+                    for leaf in spec.leaves:
+                        path = f"{prefix}.{leaf}"
+                        if path not in selected:
+                            continue
+                        gross_factor, credit_factor = self.cost_tax_factors.get(
+                            path, self.cost_tax_factors.get(prefix, (1.0, 0.0))
+                        )
+                        val = (
+                            self._cost_raw(inst, comp, part=leaf) * self.year_s
+                            if is_annual
+                            else self._cost_raw(inst, comp, start_step, end_step, part=leaf)
+                        )
+                        base += -(gross_factor - credit_factor) * val
+        for item in rule.deductible_maintenance["items"]:
+            if item.year == year and item.deductible:
+                base += -self._maintenance_net(item.year, item.position)
+        construction = self.evaluation.construction_period
+        for index, entry in enumerate(rule.depreciation):
+            first = construction + entry.first_year
+            if first <= year < first + entry.life_years:
+                base += -self._depreciation_amount(rule_id, index, entry, year)
+        for movement_id in rule.movement_revenue:
+            for at in self.movement_occ_map.get(movement_id, ()):
+                occ_year = max(1, at.period) if at.axis == "financial_year" else (at.period + 11) // 12
+                if occ_year == year:
+                    base += self._movement_values[(movement_id, at.axis, at.period)]["net_revenue"]
+        for movement_id in rule.movement_cost:
+            for at in self.movement_occ_map.get(movement_id, ()):
+                occ_year = max(1, at.period) if at.axis == "financial_year" else (at.period + 11) // 12
+                if occ_year == year:
+                    base += -self._movement_values[(movement_id, at.axis, at.period)]["net_basis"]
+        for derived_id in rule.derived_tax_cost:
+            axis = self.finance.tax_rules[derived_id].axis
+            periods = (year,) if axis == "financial_year" else range(12 * (year - 1) + 1, 12 * year + 1)
+            for p in periods:
+                base += -float(self._financial_values[("tax_rule", derived_id, axis, p, "assessed")])
+        return base
+
+    def _ensure_income_until(self, rule_id: str, target_year: int) -> None:
+        built = self._income_built.get(rule_id, 0)
+        if built >= target_year:
+            return
+        rule = self.finance.tax_rules[rule_id]
+        assert rule.kind == "income_tax"
+        if rule_id not in self._income_state:
+            opening = [
+                (
+                    f"v{pos}",
+                    LossBalance(
+                        amount=_to_decimal(float(ol.amount.value), f"income.{rule_id}.opening_losses[{pos}]"),
+                        last_usable_year=int(ol.last_usable_year),
+                    ),
+                )
+                for pos, ol in enumerate(rule.opening_losses)
+            ]
+            self._income_state[rule_id] = (opening, len(opening))
+
+        rate_dec = Decimal(str(rule.rate.value))
+        carry_years = int(rule.loss_carryforward_years)
+        for year in range(built + 1, target_year + 1):
+            active, seq_next = self._income_state[rule_id]
+            base_key = ("tax_rule", rule_id, "financial_year", year, "taxable_base")
+            if base_key not in self._financial_values:
+                self._financial_values[base_key] = self._income_taxable_base(rule_id, rule, year)
+            base_val = float(self._financial_values[base_key])
+            base_dec = _to_decimal(base_val, f"income.{rule_id}.y{year}.base")
+            loss_res = use_losses(
+                taxable_base=base_dec,
+                balances=tuple(bal for _, bal in active),
+                year=year,
+                carryforward_years=carry_years,
+            )
+            assessed = income_tax_payable(
+                taxable_base=base_dec, loss_used=loss_res.used_total, rate=rate_dec
+            )
+            next_active: list[tuple[str, LossBalance]] = []
+            for idx, (vid, bal) in enumerate(active):
+                if bal.last_usable_year >= year:
+                    next_active.append(
+                        (
+                            vid,
+                            LossBalance(
+                                amount=bal.amount - loss_res.uses[idx],
+                                last_usable_year=bal.last_usable_year,
+                            ),
+                        )
+                    )
+            if loss_res.generated > Decimal("0"):
+                next_active.append(
+                    (
+                        f"v{seq_next}",
+                        LossBalance(amount=loss_res.generated, last_usable_year=year + carry_years),
+                    )
+                )
+                seq_next += 1
+            self._income_state[rule_id] = (next_active, seq_next)
+            self._year_cash[year] = self._year_cash.get(year, 0.0) - float(assessed)
+            assessed_str = _fmt_decimal(assessed, f"income.{rule_id}.y{year}.assessed")
+            self._fact_income.append(
+                {
+                    "rule": rule_id,
+                    "year": year,
+                    "taxable_base": _fmt_decimal(base_dec, f"income.{rule_id}.y{year}.base"),
+                    "loss_used": _fmt_decimal(loss_res.used_total, f"income.{rule_id}.y{year}.used"),
+                    "loss_generated": _fmt_decimal(loss_res.generated, f"income.{rule_id}.y{year}.gen"),
+                    "loss_expired": _fmt_decimal(loss_res.write_off_total, f"income.{rule_id}.y{year}.exp"),
+                    "assessed": assessed_str,
+                    "tax": assessed_str,
+                }
+            )
+            for vid, bal in next_active:
+                self._fact_balances.append(
+                    {
+                        "rule": rule_id,
+                        "vintage_id": vid,
+                        "year": year,
+                        "last_usable_year": bal.last_usable_year,
+                        "amount": _fmt_decimal(bal.amount, f"loss_balances.{rule_id}.{vid}.y{year}"),
+                    }
+                )
+            self._financial_values[("tax_rule", rule_id, "financial_year", year, "loss_used")] = float(
+                loss_res.used_total
+            )
+            self._financial_values[("tax_rule", rule_id, "financial_year", year, "assessed")] = float(
+                assessed
+            )
+            self._financial_values[("tax_rule", rule_id, "financial_year", year, "paid")] = float(
+                assessed
+            )
+            self._income_built[rule_id] = year
+
+    def _eval_tax_rule(self, identity: str, axis: str, period: int, measure: str) -> float:
+        rule = self.finance.tax_rules[identity]
+        if rule.kind in ("vat", "construction_input_vat"):
+            return self._vat_rule_quantity(identity, period, measure)
+        if rule.kind == "income_tax":
+            if measure == "taxable_base":
+                return self._income_taxable_base(identity, rule, period)
+            self._ensure_income_until(identity, period)
+            return float(self._financial_values[("tax_rule", identity, axis, period, measure)])
+        assert rule.kind == "derived_tax"
+        if measure == "paid":
+            source_period = period - rule.payment_lag
+            if source_period < 1:
+                return 0.0
+            return float(self._financial_values[("tax_rule", identity, axis, source_period, "assessed")])
+        assessed = (
+            self._amount_reference(rule.base_from, axis, period) * float(rule.rate.value)
+            if float(rule.rate.value)
+            else 0.0
+        )
+        payment_period = period + rule.payment_lag
+        limit = self.evaluation.evaluation_years * (12 if axis == "tax_month" else 1)
+        if payment_period <= limit:
+            year = payment_period if axis == "financial_year" else (payment_period + 11) // 12
+            self._year_cash[year] = self._year_cash.get(year, 0.0) - assessed
+        self._fact_derived.append(
+            {
+                "rule": identity,
+                "axis": axis,
+                "period": period,
+                "assessed": assessed,
+                "payment_period": payment_period,
+                "paid": assessed,
+            }
+        )
+        return assessed
+
+    def _run_financial_graph(self) -> None:
+        unresolved = tuple(tuple(k) for k in self.financial_graph.get("unresolved") or ())
+        if unresolved:
+            raise ValueError(f"财务依赖图存在未解循环: {unresolved!r}")
+        for raw_key in self.financial_graph.get("order") or ():
+            key = (str(raw_key[0]), str(raw_key[1]), str(raw_key[2]), int(raw_key[3]), str(raw_key[4]))
+            if key in self._financial_values:
+                continue
+            kind, identity, axis, period, measure = key
+            if kind == "amount":
+                value = self._named_amount(identity, period)
+            elif kind == "movement":
+                value = self._eval_movement(identity, axis, period)
+            elif kind == "asset":
+                value = self._eval_asset(identity, period, measure)
+            elif kind == "pool":
+                value = self._eval_pool(identity, period, measure)
+            else:
+                value = self._eval_tax_rule(identity, axis, period, measure)
+            self._financial_values[key] = value
+
+        max_months = 12 * self.evaluation.evaluation_years
+        for rule_id, rule in sorted(self.finance.tax_rules.items()):
+            if rule.kind in ("vat", "construction_input_vat"):
+                for month in range(1, max_months + 1):
+                    out_key = ("tax_rule", rule_id, "tax_month", month, "output_tax")
+                    in_key = ("tax_rule", rule_id, "tax_month", month, "deductible_input")
+                    if out_key not in self._financial_values:
+                        self._financial_values[out_key] = self._vat_rule_quantity(
+                            rule_id, month, "output_tax"
+                        )
+                    if in_key not in self._financial_values:
+                        self._financial_values[in_key] = self._vat_rule_quantity(
+                            rule_id, month, "deductible_input"
+                        )
+                    self._fact_vat_rules.append(
+                        {
+                            "rule": rule_id,
+                            "pool": rule.credit_pool,
+                            "month": month,
+                            "output_tax": self._financial_values[out_key],
+                            "deductible_input": self._financial_values[in_key],
+                        }
+                    )
+        for pool_id in sorted(self.finance.credit_pools):
+            self._ensure_vat_pool_until(pool_id, max_months)
+        for rule_id, rule in sorted(self.finance.tax_rules.items()):
+            if rule.kind == "income_tax":
+                self._ensure_income_until(rule_id, self.evaluation.evaluation_years)
+
+        self._fact_assets = [
+            {
+                "id": identity,
+                "basis": _fmt_float(
+                    float(self._financial_values[("asset", identity, "scalar", 0, "basis")]),
+                    f"assets.{identity}.basis",
+                ),
+                "capitalized_at": asset.capitalized_at.to_dict(),
+                "available_from": asset.available_from,
+                "book_values": [
+                    {
+                        "year": year,
+                        "value": _fmt_float(
+                            float(
+                                self._financial_values[
+                                    ("asset", identity, "financial_year", year, "book_value")
+                                ]
+                            ),
+                            f"assets.{identity}.book_values[{year}]",
+                        ),
+                    }
+                    for year in range(1, self.evaluation.evaluation_years + 1)
+                ],
+            }
+            for identity, asset in sorted(self.finance.assets.items())
+        ]
+        self._fact_movements.sort(key=lambda row: (row["id"], row["axis"], row["period"]))
+        self._fact_derived.sort(key=lambda row: (row["rule"], row["period"]))
+        self._fact_vat.sort(key=lambda row: (row["pool"], row["month"]))
+        self._fact_income.sort(key=lambda row: (row["rule"], row["year"]))
+        self._fact_depr.sort(
+            key=lambda row: (row["rule"], row["year"], json.dumps(row["base_from"], sort_keys=True))
+        )
+        self._fact_balances.sort(key=lambda row: (row["rule"], row["vintage_id"], row["year"]))
+
+    def _build_cost_items(self) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        unit_year_scale = self.units.to_internal(1.0, f"{self.finance.currency}/a")
+        for (inst, component), spec in sorted(self.cost_specs.items()):
+            comp_def = getattr(self.finance.finance_types[spec.finance_type], component)
+            annual = component == "annual_fixed_om"
+            unit = f"{self.finance.currency}/a" if annual else self.finance.currency
+            scale = unit_year_scale if annual else 1.0
+            spans = (
+                ((0, 0, self.point_count),)
+                if component != "period_variable_om"
+                else tuple(
+                    (self.evaluation.construction_period + idx + 1, s, e)
+                    for idx, (s, e) in enumerate(self.operating_spans)
+                )
+            )
+            axis = "financial_year" if component == "period_variable_om" else "scalar"
+            for item_id in comp_def.items:
+                part = f"items.{item_id}"
+                for period, s, e in spans:
+                    raw = self._cost_raw(inst, component, s, e, part=part)
+                    gross, net = self._cost_paid_net(inst, component, s, e, part=part, annual_amount=False)
+                    credit = gross - net
+                    rows.append(
+                        {
+                            "instance_id": inst,
+                            "finance_type": spec.finance_type,
+                            "component": component,
+                            "item_id": item_id,
+                            "axis": axis,
+                            "period": period,
+                            "unit": unit,
+                            "raw": _fmt_float(raw / scale, "cost_items.raw"),
+                            "gross": _fmt_float(gross / scale, "cost_items.gross"),
+                            "deductible_input": _fmt_float(credit / scale, "cost_items.deductible_input"),
+                            "net_basis": _fmt_float(net / scale, "cost_items.net_basis"),
+                        }
+                    )
+        return sorted(
+            rows, key=lambda row: (row["instance_id"], row["component"], row["item_id"], row["period"])
+        )
+
+    def evaluate(self) -> dict[str, Any]:
+        self._build_monthly_demand()
+        self._build_maintenance()
+        self._run_financial_graph()
+
+        construction_total = sum(
+            self._cost_paid_net(inst, "upfront_capex")[0]
+            for (inst, comp) in sorted(self.cost_specs)
+            if comp == "upfront_capex" and self.devices[inst].get("asset_origin") == "new"
+        )
+        payments_applied: list[dict[str, Any]] = []
+        for payment in self.evaluation.construction_payments:
+            amount = construction_total * float(payment.ratio)
+            self._year_cash[payment.t] = self._year_cash.get(payment.t, 0.0) - amount
+            payments_applied.append(
+                {
+                    "t": payment.t,
+                    "ratio": payment.ratio,
+                    "amount": _fmt_float(amount, "payments_applied"),
+                }
+            )
+
+        annual_fixed_om_total = sum(
+            self._cost_paid_net(inst, "annual_fixed_om")[0]
+            for (inst, comp) in sorted(self.cost_specs)
+            if comp == "annual_fixed_om"
+        )
+        annual_operation: list[dict[str, Any]] = []
+        for year_no in sorted(self.span_by_year):
+            start, end = self.span_by_year[year_no]
+            energy = 0.0
+            for binding_id, binding in sorted((self.doc.get("tariff_bindings") or {}).items()):
+                energy += -self.price_markups.get(binding["price"], 1.0) * self._tariff_value(
+                    binding_id, start, end
+                )
+            variable_neg = 0.0
+            for (inst, comp) in sorted(self.cost_specs):
+                if comp == "period_variable_om":
+                    variable_neg += -self._cost_paid_net(inst, comp, start, end)[0]
+            fixed_neg = -annual_fixed_om_total
+            demand = 0.0
+            for row in self._demand_rows:
+                if row["financial_year"] == year_no:
+                    markup = self.demand_tax_factors.get(row["charge_id"], (1.0, 0.0))[0]
+                    demand += row["base_charge"] * markup
+            maintenance = self._maintenance_annual.get(year_no, 0.0)
+            net = energy + variable_neg + fixed_neg - demand - maintenance
+            self._year_cash[year_no] = self._year_cash.get(year_no, 0.0) + net
+            annual_operation.append(
+                {
+                    "financial_year": year_no,
+                    "energy_net": _fmt_float(energy, "annual_operation.energy_net"),
+                    "variable_om": _fmt_float(-variable_neg, "annual_operation.variable_om"),
+                    "fixed_om": _fmt_float(-fixed_neg, "annual_operation.fixed_om"),
+                    "maintenance": _fmt_float(maintenance, "annual_operation.maintenance"),
+                    "demand_charge": _fmt_float(demand, "annual_operation.demand_charge"),
+                    "net": _fmt_float(net, "annual_operation.net"),
+                }
+            )
+
+        net_cashflows: list[dict[str, Any]] = []
+        for cash_id, entry in sorted(self.finance.net_cashflows.items()):
+            t = (
+                self.evaluation.evaluation_years
+                if entry.at.kind == "evaluation_end"
+                else entry.at.year
+            )
+            if entry.amount.kind == "fixed":
+                amount = float(entry.amount.value.value)
+            elif entry.amount.kind == "amount_ref":
+                amount = self._named_amount(entry.amount.id, 0)
+            else:
+                amount = self._source_net(entry.amount.base_from) * float(entry.amount.ratio.value)
+            sign = 1.0 if entry.direction == "inflow" else -1.0
+            self._year_cash[t] = self._year_cash.get(t, 0.0) + amount * sign
+            net_cashflows.append(
+                {
+                    "id": cash_id,
+                    "t": t,
+                    "direction": entry.direction,
+                    "amount": _fmt_float(amount, "net_cashflows.amount"),
+                }
+            )
+        net_cashflows.sort(key=lambda row: (row["t"], row["id"]))
+
+        monthly_demand = [
+            {
+                "billing_id": row["billing_id"],
+                "charge_id": row["charge_id"],
+                "calendar_year": row["calendar_year"],
+                "calendar_month": row["calendar_month"],
+                "financial_year": row["financial_year"],
+                "peak_power": _fmt_float(row["peak"] * 0.001, "monthly_demand.peak_power"),
+                "peak_unit": "kW",
+                "rate": dict(row["rate"]),
+                "charge": _fmt_float(
+                    row["base_charge"] * self.demand_tax_factors.get(row["charge_id"], (1.0, 0.0))[0],
+                    "monthly_demand.charge",
+                ),
+            }
+            for row in self._demand_rows
+        ]
+
+        declared_or_units = (
+            [self.unit_by_id[uid] for uid in sorted(self.declared_units)]
+            if self.declared_units
+            else sorted(self.unit_by_id.values(), key=lambda u: u["unit_id"])
+        )
+        construction_units = [
+            {
+                "unit_id": unit["unit_id"],
+                "instance_id": unit["instance_id"],
+                "mode": unit["mode"],
+                "built": bool(unit["built"]),
+                "scales": [
+                    {
+                        "planning_variable_id": scale["planning_variable_id"],
+                        "value": float(scale["value"]),
+                        "unit": str(scale["unit"]),
+                    }
+                    for scale in sorted(unit.get("scales") or (), key=lambda s: s["planning_variable_id"])
+                ],
+            }
+            for unit in declared_or_units
+        ]
+
+        consumed = set(self.consumed_amounts)
+        amounts = []
+        for amount_id, definition in sorted(self.finance.amounts.items()):
+            if amount_id not in consumed:
+                continue
+            unit_scale = self.units.to_internal(1.0, definition.unit)
+            amounts.append(
+                {
+                    "id": amount_id,
+                    "axis": definition.axis,
+                    "unit": definition.unit,
+                    "values": [
+                        {
+                            "period": period,
+                            "value": _fmt_float(val / unit_scale, f"amounts.{amount_id}"),
+                        }
+                        for (identity, period), val in sorted(self._named_amounts.items())
+                        if identity == amount_id
+                    ],
+                }
+            )
+
+        cash_movements = [
+            {
+                "id": row["id"],
+                "axis": row["axis"],
+                "period": row["period"],
+                "direction": row["direction"],
+                "price_basis": row["price_basis"],
+                **{
+                    field: _fmt_float(row[field], f"cash_movements.{row['id']}.{field}")
+                    for field in (
+                        "raw",
+                        "gross",
+                        "deductible_input",
+                        "net_basis",
+                        "output_tax",
+                        "net_revenue",
+                        "end_unpaid",
+                    )
+                },
+                "payments": [
+                    {
+                        "at": dict(payment["at"]),
+                        "ratio": payment["ratio"],
+                        "amount": _fmt_float(
+                            payment["amount"], f"cash_movements.{row['id']}.payments.amount"
+                        ),
+                    }
+                    for payment in row["payments"]
+                ],
+            }
+            for row in self._fact_movements
+        ]
+
+        tax_cash = {
+            "vat": self._fact_vat,
+            "vat_rules": [
+                {
+                    "rule": row["rule"],
+                    "pool": row["pool"],
+                    "month": row["month"],
+                    "output_tax": _fmt_float(row["output_tax"], "tax_cash.vat_rules.output_tax"),
+                    "deductible_input": _fmt_float(
+                        row["deductible_input"], "tax_cash.vat_rules.deductible_input"
+                    ),
+                }
+                for row in self._fact_vat_rules
+            ],
+            "refunds": [
+                {
+                    "pool": row["pool"],
+                    "period": row["period"],
+                    "arrival_period": row["arrival_period"],
+                    "amount": _fmt_float(row["amount"], "tax_cash.refunds"),
+                }
+                for row in self._fact_refunds
+            ],
+            "income": self._fact_income,
+            "depreciation": self._fact_depr,
+            "loss_balances": self._fact_balances,
+            "derived": [
+                {
+                    "rule": row["rule"],
+                    "axis": row["axis"],
+                    "period": row["period"],
+                    "assessed": _fmt_float(row["assessed"], "tax_cash.derived.assessed"),
+                    "payment_period": row["payment_period"],
+                    "paid": _fmt_float(row["paid"], "tax_cash.derived.paid"),
+                }
+                for row in self._fact_derived
+            ],
+        }
+
+        years = self.evaluation.evaluation_years
+        annual_net_flows = [
+            _fmt_float(self._year_cash.get(t, 0.0), "annual_net_flows") for t in range(years + 1)
+        ]
+
+        comparison = self.evaluation.comparison
+        comp_out = comparison.to_dict() if comparison.mode != "absolute" else {"mode": "absolute"}
+        if comparison.mode == "difference":
+            assert comparison.baseline_net_flows is not None
+            eval_flows = [
+                _fmt_float(
+                    self._year_cash.get(t, 0.0) - float(comparison.baseline_net_flows[t]),
+                    "comparison.evaluation_net_flows",
+                )
+                for t in range(years + 1)
+            ]
+            comp_out["evaluation_net_flows"] = eval_flows
+        else:
+            eval_flows = annual_net_flows
+
+        assessed = evaluate_project_investment(
+            [Decimal(v) for v in eval_flows],
+            self.evaluation.discount_rate,
+            years,
+            currency=self.finance.currency,
+            price_basis=self.finance.price_basis,
+            base_year=self.finance.base_year,
+        )
+
+        return {
+            "schema": FINANCIAL_EVALUATION_SCHEMA,
+            "schema_version": FINANCIAL_EVALUATION_VERSION,
+            "status": "evaluated",
+            "perspective": "project",
+            "evaluation_years": years,
+            "construction_period": self.evaluation.construction_period,
+            "operation_years": self.evaluation.operation_years,
+            "currency": self.finance.currency,
+            "price_basis": self.finance.price_basis,
+            "base_year": self.finance.base_year,
+            "profile_id": self.finance.profile_id,
+            "discount_rate": self.evaluation.discount_rate,
+            "construction_total": _fmt_float(construction_total, "construction_total"),
+            "construction_total_unit": self.finance.currency,
+            "annual_fixed_om": _fmt_float(annual_fixed_om_total, "annual_fixed_om"),
+            "payments_applied": payments_applied,
+            "net_cashflows": net_cashflows,
+            "cost_items": self._build_cost_items(),
+            "amounts": amounts,
+            "cash_movements": cash_movements,
+            "assets": self._fact_assets,
+            "construction_units": construction_units,
+            "annual_operation": annual_operation,
+            "monthly_demand": monthly_demand,
+            "tax_cash": tax_cash,
+            "annual_net_flows": annual_net_flows,
+            "comparison": comp_out,
+            "evaluation": assessed.to_dict(),
+        }
+
+
+def evaluate_forward_finance(
+    solution: Mapping[str, Any],
+    stage_input: Mapping[str, Any],
+    *,
+    work_in: Path | None = None,
+) -> dict[str, Any]:
+    """Evaluate complete forward cash flows, taxes, demand charges, and KPIs.
+
+    Consumes a solved ``ies.engineering-solution@1.0.0`` payload and the
+    normalized flat ``request.json`` prepared by ``backend/iesplan/computation/stage_inputs.py``,
+    and returns canonical ``ies.financial-evaluation@1.0.0``.
+    """
+    summary = solution.get("solver_summary")
+    if not isinstance(summary, Mapping):
+        raise ValueError("solution 缺少 solver_summary")
+    if not summary.get("has_feasible_solution") or summary.get("math_status") not in ("solved", "feasible"):
+        raise ValueError(
+            f"仅支持可行/已求解工程方案开展财务评价: math_status={summary.get('math_status')!r}"
+        )
+
+    doc = parse_artifact_doc(stage_input["artifact"])
+    eff_finance = build_finance_view(stage_input["finance"])
+    eval_input = build_evaluation_view(stage_input["evaluation"])
+    units = UnitTable(stage_input["unit_conversions"])
+    models = stage_input.get("device_models") or {}
+    prices_si, predefined_si = load_series_from_manifest(
+        stage_input.get("series_manifest"),
+        units=units,
+        device_models=models,
+        work_in=work_in,
+    )
+
+    evaluator = _ForwardFinanceEvaluator(
+        solution=solution,
+        doc=doc,
+        finance=eff_finance,
+        evaluation=eval_input,
+        time_axis=stage_input["time_axis"],
+        units=units,
+        financial_graph=stage_input["financial_graph"],
+        consumed_amounts=stage_input.get("consumed_amounts") or (),
+        finance_helpers=stage_input.get("finance_helpers") or {},
+        prices_si=prices_si,
+        predefined_series_si=predefined_si,
+        device_models=models,
+    )
+    return evaluator.evaluate()
+
+
+__all__ = [
+    "FINANCIAL_EVALUATION_SCHEMA",
+    "FINANCIAL_EVALUATION_VERSION",
+    "evaluate_forward_finance",
+]

@@ -6,11 +6,15 @@
 from __future__ import annotations
 
 import pytest
+from stage_testkit import (
+    OFFICIAL_NAIVE_PREDICTOR as NAIVE_PREDICTOR,
+)
+from stage_testkit import (
+    OFFICIAL_NAIVE_PREDICTOR_REF as NAIVE_PREDICTOR_REF,
+)
 
 from iesplan.application.tasks.submissions import _check_prediction_inputs
 from iesplan.computation import (
-    NAIVE_PREDICTOR,
-    NAIVE_PREDICTOR_REF,
     PredictorDescriptor,
     build_predictor_registry,
 )

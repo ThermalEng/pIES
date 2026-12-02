@@ -2,71 +2,627 @@
 
 Used by backend `--no-deps` unit/integration tests that do not have a Docker
 daemon or mounted `/var/run/docker.sock`. Production code in `iesplan/` runs
-exclusively through `ContainerStageRunner` -> `JobRunnerClient`.
+exclusively through `ContainerStageRunner` -> `JobRunnerClient` and has zero
+built-in stage privileges or embedded solver implementations.
+
+In unit tests, `MockJobRunnerBackend` unpacks the official stage plugins from
+`/app/official-suite/*.algorithm.zip` (or assembles them from `market/artifacts/ies/`
+when running against a source checkout) and executes their actual plugin entrypoints.
 """
 
 from __future__ import annotations
 
+import atexit
 import csv
+import importlib.util
 import json
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
-from collections.abc import Mapping
+import zipfile
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import httpx
 
+from iesplan import ecosystem as ecosystem_domain
+from iesplan import identity as identity_domain
 from iesplan.application.worker import ComputeExecutionPlane
-from iesplan.assembly import ValidatedAssemblyArtifact, ValidationReceipt
 from iesplan.computation import (
-    NAIVE_PREDICTOR,
     PRIMAL_SOLUTION_OUTPUT_PATH,
     CalculationConfig,
-    MaterializedPriceSeries,
-    MaterializedSeries,
-    MaterializedSet,
+    GeneratorDescriptor,
+    PredictorDescriptor,
+    StagePluginSpec,
+    build_algorithm_registry,
     build_evaluator_registry,
     build_predictor_registry,
+    build_registry,
     build_solver_registry,
     thaw_json_value,
 )
 from iesplan.computation.bundle import manifest_to_yaml_bytes
-from iesplan.computation.config import BUILTIN_EVALUATOR_FINANCE_SPEC, BUILTIN_SOLVER_HIGHS_SPEC
-from iesplan.computation.generators import HIGHS_MILP_PROVIDER, build_registry
 from iesplan.computation.runtime.job_runner_client import JobRunnerClient
 from iesplan.computation.runtime.stage_runner import (
-    BuiltinStageCatalog,
-    BuiltinStageDescriptor,
     ContainerStagePolicy,
     ContainerStageRunner,
-    build_builtin_stage_catalog,
+    StageContainerDescriptor,
 )
 from iesplan.core.content import Content
-from iesplan.core.diagnostics import Diagnostic
 from iesplan.core.yamlmini import load as yaml_load
-from iesplan.finance import EffectiveFinanceConfig, EvaluationInput, evaluate_forward_finance
-from iesplan.modeling import contribution_from_dict
+from iesplan.storage import put_object
+
+OFFICIAL_NAIVE_PREDICTOR_REF = "ies.predictor.naive@1.0.0"
+OFFICIAL_GENERATOR_REF = "ies.generator.highs_milp@1.0.0"
+OFFICIAL_SOLVER_REF = "ies.solver.highs@1.7.2"
+OFFICIAL_EVALUATOR_FINANCE_REF = "ies.evaluator.finance@1.0.0"
+
+_OFFICIAL_SUITE_CACHE: dict[str, Path] | None = None
+_OFFICIAL_SUITE_TMPDIR: Path | None = None
+_OFFICIAL_LOCK = threading.Lock()
 
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
-class _FileContent:
-    """Zero-copy Content wrapper over a staged workspace file."""
+def _cleanup_official_cache() -> None:
+    global _OFFICIAL_SUITE_TMPDIR
+    if _OFFICIAL_SUITE_TMPDIR is not None and _OFFICIAL_SUITE_TMPDIR.exists():
+        shutil.rmtree(_OFFICIAL_SUITE_TMPDIR, ignore_errors=True)
+        _OFFICIAL_SUITE_TMPDIR = None
 
-    def __init__(self, path: Path) -> None:
-        self._path = path
-        self.size_bytes = path.stat().st_size
 
-    def iter_chunks(self, chunk_size: int = 65536):
-        with open(self._path, "rb") as fh:
-            while chunk := fh.read(chunk_size):
-                yield chunk
+atexit.register(_cleanup_official_cache)
+
+
+def _find_repo_root() -> Path | None:
+    env_root = os.environ.get("PIES_REPO_ROOT")
+    candidates = [Path(env_root)] if env_root else []
+    candidates.extend([Path(__file__).resolve().parents[2], Path("/repo")])
+    for root in candidates:
+        if (root / "market" / "artifacts" / "ies").is_dir():
+            return root
+    return None
+
+
+def get_unpacked_official_plugins() -> dict[str, Path]:
+    """Return `{ref: unpacked_plugin_dir}` for the 4 official stage plugins."""
+    global _OFFICIAL_SUITE_CACHE, _OFFICIAL_SUITE_TMPDIR
+    with _OFFICIAL_LOCK:
+        if _OFFICIAL_SUITE_CACHE is not None:
+            return dict(_OFFICIAL_SUITE_CACHE)
+
+        tmp_root = Path(tempfile.mkdtemp(prefix="ies-test-official-suite-"))
+        _OFFICIAL_SUITE_TMPDIR = tmp_root
+        unpacked: dict[str, Path] = {}
+
+        # When PIES_REPO_ROOT is explicitly mounted, assemble directly from live market sources
+        # so edits in the working tree are always tested without stale baked zips.
+        repo_root = _find_repo_root()
+        if os.environ.get("PIES_REPO_ROOT") and repo_root is not None:
+            mkt_str = str(repo_root / "market")
+            if mkt_str not in sys.path:
+                sys.path.insert(0, mkt_str)
+            from pies_market.official_suite import assemble_official_plugin
+
+            ies_root = repo_root / "market" / "artifacts" / "ies"
+            art_map = {
+                OFFICIAL_NAIVE_PREDICTOR_REF: ies_root / "ies.predictor.naive/1.0.0",
+                OFFICIAL_GENERATOR_REF: ies_root / "ies.generator.highs_milp/1.0.0",
+                OFFICIAL_SOLVER_REF: ies_root / "ies.solver.highs/1.7.2",
+                OFFICIAL_EVALUATOR_FINANCE_REF: ies_root / "ies.evaluator.finance/1.0.0",
+            }
+            for ref, art_dir in art_map.items():
+                dest = tmp_root / ref.replace("@", "-")
+                assemble_official_plugin(art_dir, dest, market_root=repo_root / "market")
+                unpacked[ref] = dest
+        else:
+            # Prefer baked offline /app/official-suite zips when present
+            suite_dir_candidates = []
+            env_suite = os.environ.get("IESPLAN_OFFICIAL_SUITE_DIR")
+            if env_suite:
+                suite_dir_candidates.append(Path(env_suite))
+            suite_dir_candidates.append(Path("/app/official-suite"))
+
+            suite_dir = next(
+                (d for d in suite_dir_candidates if (d / "manifest.json").is_file()),
+                None,
+            )
+            if suite_dir is not None:
+                manifest = json.loads((suite_dir / "manifest.json").read_text(encoding="utf-8"))
+                for item in manifest["artifacts"]:
+                    ref = f"{item['id']}@{item['version']}"
+                    dest = tmp_root / f"{item['id']}-{item['version']}"
+                    dest.mkdir(parents=True, exist_ok=True)
+                    with zipfile.ZipFile(suite_dir / item["file"], "r") as zf:
+                        zf.extractall(dest)
+                    unpacked[ref] = dest
+            else:
+                if repo_root is None:
+                    raise RuntimeError(
+                        "Official suite not found at /app/official-suite or market/artifacts/ies"
+                    )
+                mkt_str = str(repo_root / "market")
+                if mkt_str not in sys.path:
+                    sys.path.insert(0, mkt_str)
+                from pies_market.official_suite import assemble_official_plugin
+
+                ies_root = repo_root / "market" / "artifacts" / "ies"
+                art_map = {
+                    OFFICIAL_NAIVE_PREDICTOR_REF: ies_root / "ies.predictor.naive/1.0.0",
+                    OFFICIAL_GENERATOR_REF: ies_root / "ies.generator.highs_milp/1.0.0",
+                    OFFICIAL_SOLVER_REF: ies_root / "ies.solver.highs/1.7.2",
+                    OFFICIAL_EVALUATOR_FINANCE_REF: ies_root / "ies.evaluator.finance/1.0.0",
+                }
+                for ref, art_dir in art_map.items():
+                    dest = tmp_root / ref.replace("@", "-")
+                    assemble_official_plugin(art_dir, dest, market_root=repo_root / "market")
+                    unpacked[ref] = dest
+
+        _OFFICIAL_SUITE_CACHE = unpacked
+        return dict(unpacked)
+
+
+def _load_official_manifest(ref: str) -> dict[str, Any]:
+    plugin_dir = get_unpacked_official_plugins()[ref]
+    data = yaml_load((plugin_dir / "plugin.yaml").read_text(encoding="utf-8"))
+    assert isinstance(data, dict)
+    return data
+
+
+def _build_stage_spec_from_manifest(manifest: Mapping[str, Any]) -> StagePluginSpec:
+    comp = manifest.get("composition") or {}
+    return StagePluginSpec(
+        plugin_id=str(manifest["plugin_id"]),
+        version=str(manifest["version"]),
+        kind=str(manifest["kind"]),
+        consumes=tuple(manifest.get("consumes") or ()),
+        produces=tuple(manifest.get("produces") or ()),
+        capabilities=tuple(manifest.get("capabilities") or ()),
+        modes=tuple(manifest.get("modes") or ()),
+        precisions=tuple(manifest.get("precisions") or ()),
+        outputs=tuple(manifest.get("outputs") or ()),
+        parameters_schema=dict(
+            manifest.get("parameters_schema")
+            or {"type": "object", "properties": {}, "additionalProperties": False}
+        ),
+        companions=dict(comp.get("companions") or {}),
+    )
+
+
+def get_official_stage_specs() -> dict[str, StagePluginSpec]:
+    return {
+        ref: _build_stage_spec_from_manifest(_load_official_manifest(ref))
+        for ref in (
+            OFFICIAL_NAIVE_PREDICTOR_REF,
+            OFFICIAL_GENERATOR_REF,
+            OFFICIAL_SOLVER_REF,
+            OFFICIAL_EVALUATOR_FINANCE_REF,
+        )
+    }
+
+
+def get_official_generator_descriptor() -> GeneratorDescriptor:
+    manifest = _load_official_manifest(OFFICIAL_GENERATOR_REF)
+    spec = _build_stage_spec_from_manifest(manifest)
+    comp = manifest.get("composition") or {}
+    ext = manifest.get("extensions") or {}
+    return GeneratorDescriptor(
+        generator_id=spec.plugin_id,
+        version=spec.version,
+        options_schema=spec.parameters_schema,
+        outputs=spec.outputs,
+        assembly_schema_version="1.0.0",
+        modes=spec.modes,
+        precisions=spec.precisions,
+        capabilities=spec.capabilities,
+        solvers=tuple(comp.get("solvers") or ()),
+        executors=("ies.executor.container@1.0.0",),
+        equation_contracts=("ies.equation.ast@1.0.0",),
+        evaluators=tuple(comp.get("evaluators") or ()),
+        deterministic=True,
+        resource_limits=dict(manifest.get("resources") or {}),
+        unit_system="SI",
+        media_types=spec.produces,
+        seed_semantics=str(ext.get("seed_semantics") or "seed forwarded to container"),
+        consumes=spec.consumes,
+        produces=spec.produces,
+        companions=spec.companions,
+    )
+
+
+class _TestOfficialGeneratorProvider:
+    """Metadata-only generator provider for unit tests (actual execution runs unpacked plugin)."""
+
+    @property
+    def descriptor(self) -> GeneratorDescriptor:
+        return get_official_generator_descriptor()
+
+    @property
+    def ref(self) -> str:
+        return OFFICIAL_GENERATOR_REF
+
+    def available(self) -> bool:
+        return True
+
+    def generate(self, *args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("official generator runs via stage container harness")
+
+
+class _TestOfficialNaivePredictor:
+    """Metadata-only predictor provider for unit tests (actual execution runs unpacked plugin)."""
+
+    @property
+    def descriptor(self) -> PredictorDescriptor:
+        spec = get_official_stage_specs()[OFFICIAL_NAIVE_PREDICTOR_REF]
+        return PredictorDescriptor(
+            ref=OFFICIAL_NAIVE_PREDICTOR_REF,
+            depends_on_solve_result=False,
+            accepts_any_target_type=True,
+            needs_history=True,
+            description="末值携载(全确定性, 种子只追溯不参与计算)",
+            parameters_schema=spec.parameters_schema,
+        )
+
+    @property
+    def stage_spec(self) -> StagePluginSpec:
+        return get_official_stage_specs()[OFFICIAL_NAIVE_PREDICTOR_REF]
+
+    def validate_parameters(self, parameters: Mapping[str, object]) -> None:
+        if not isinstance(parameters, Mapping):
+            raise ValueError("parameters must be a mapping")
+
+    def predict(
+        self,
+        *,
+        device: str,
+        interface: str,
+        target_type: str,
+        history: tuple[float, ...],
+        history_object_id: str,
+        parameters: Mapping[str, object],
+        seed: int | None,
+        point_count: int,
+    ) -> Any:
+        from iesplan.computation import PredictedTarget
+
+        plugin_dir = get_unpacked_official_plugins()[OFFICIAL_NAIVE_PREDICTOR_REF]
+        with tempfile.TemporaryDirectory(prefix="ies-test-naive-") as td:
+            tdp = Path(td)
+            w_in = tdp / "in"
+            w_out = tdp / "out"
+            w_in.mkdir()
+            w_out.mkdir()
+            csv_lines = ["value"] + [repr(float(v)) for v in history]
+            (w_in / "history.csv").write_text("\n".join(csv_lines) + "\n", encoding="utf-8")
+            (w_in / "request.json").write_text(
+                json.dumps(
+                    {
+                        "point_count": point_count,
+                        "seed": seed,
+                        "targets": [
+                            {
+                                "instance": device,
+                                "interface": interface,
+                                "target_type": target_type,
+                                "history_csv_rel": "history.csv",
+                                "history_object_id": history_object_id,
+                                "parameters": dict(parameters),
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            try:
+                _run_unpacked_entrypoint(plugin_dir, ["python3", "predictor_stage.py"], w_in, w_out)
+            except RuntimeError as exc:
+                if "ValueError:" in str(exc):
+                    raise ValueError(str(exc)) from exc
+                raise
+            out = json.loads((w_out / "prediction.json").read_text(encoding="utf-8"))
+            entry = out["predictions"][0]
+            art_bytes = (w_out / entry["artifact_path"]).read_bytes()
+            return PredictedTarget(
+                device=entry["instance"],
+                interface=entry["interface"],
+                target_type=entry["target_type"],
+                values=tuple(entry["values"]),
+                history_object_id=entry["history_object_id"],
+                artifact=art_bytes,
+                artifact_media_type=entry["artifact_media_type"],
+                receipt=dict(entry["receipt"]),
+            )
+
+
+OFFICIAL_HIGHS_MILP_PROVIDER = _TestOfficialGeneratorProvider()
+OFFICIAL_NAIVE_PREDICTOR = _TestOfficialNaivePredictor()
+
+
+def seed_official_stage_plugins(
+    db: Any,
+    users: list[Any] | tuple[Any, ...] | None = None,
+    *,
+    image_prefix: str = "pies-plugin",
+) -> dict[str, Any]:
+    """Register the 4 official stage plugins into `local_artifacts` as approved+ready and enable them.
+
+    Idempotent: safe to call multiple times in fixtures after creating users.
+    """
+    from iesplan.application.ecosystem.plugins import _extract_metadata_from_manifest
+
+    if users is None:
+        target_users = list(identity_domain.list_users(db))
+    else:
+        target_users = list(users)
+    uploader_id = target_users[0].id if target_users else 1
+
+    artifacts: dict[str, Any] = {}
+    for ref in (
+        OFFICIAL_NAIVE_PREDICTOR_REF,
+        OFFICIAL_GENERATOR_REF,
+        OFFICIAL_SOLVER_REF,
+        OFFICIAL_EVALUATOR_FINANCE_REF,
+    ):
+        manifest = _load_official_manifest(ref)
+        kind = str(manifest["kind"])
+        stable_id = str(manifest["plugin_id"])
+        version = str(manifest["version"])
+        rec = ecosystem_domain.get_artifact_by_identity(db, kind, stable_id, version)
+        if rec is None:
+            meta = _extract_metadata_from_manifest(manifest)
+            stored = put_object(
+                db,
+                json.dumps({"official_test_plugin": ref}).encode("utf-8"),
+                "application/zip",
+                "ecosystem_plugin_archive",
+            )
+            rec = ecosystem_domain.create_artifact(
+                db,
+                kind=kind,
+                stable_id=stable_id,
+                version=version,
+                source_origin="offline_import",
+                approval_status="approved",
+                install_status="ready",
+                uploaded_by=uploader_id,
+                approved_by=uploader_id,
+                approved_at=datetime.now(UTC),
+                object_id=stored.oid,
+                metadata_json=meta,
+            )
+            rec = ecosystem_domain.update_artifact(
+                db,
+                rec.id,
+                image_ref=f"{image_prefix}/{stable_id}:{version}",
+            )
+            assert rec is not None
+        for user in target_users:
+            uid = user.id if hasattr(user, "id") else int(user)
+            ecosystem_domain.upsert_member_install(db, user_id=uid, artifact=rec, enabled=True)
+        artifacts[ref] = rec
+    db.commit()
+    return artifacts
+
+
+def seed_test_stage_plugin(
+    db: Any,
+    users: list[Any] | tuple[Any, ...] | None = None,
+    *,
+    kind: str,
+    plugin_id: str,
+    version: str,
+    consumes: tuple[str, ...] = (),
+    produces: tuple[str, ...] = (),
+    capabilities: tuple[str, ...] = (),
+    modes: tuple[str, ...] = ("planning",),
+    precisions: tuple[str, ...] = ("low", "medium", "high"),
+    outputs: tuple[str, ...] = ("solution", "metrics"),
+    parameters_schema: Mapping[str, Any] | None = None,
+    entrypoint: Sequence[str] | str = ("python3", "stage.py"),
+    image_ref: str | None = None,
+    companions: Mapping[str, str] | None = None,
+    solvers: tuple[str, ...] = (),
+    evaluators: tuple[str, ...] = (),
+) -> Any:
+    """Register a synthetic test stage plugin into `local_artifacts` as approved+ready and enable it."""
+    if users is None:
+        target_users = list(identity_domain.list_users(db))
+    else:
+        target_users = list(users)
+    uploader_id = target_users[0].id if target_users else 1
+    rec = ecosystem_domain.get_artifact_by_identity(db, kind, plugin_id, version)
+    if rec is None:
+        def _plain(val: Any) -> Any:
+            if isinstance(val, Mapping):
+                return {str(k): _plain(v) for k, v in val.items()}
+            if isinstance(val, (list, tuple)):
+                return [_plain(v) for v in val]
+            return val
+
+        meta: dict[str, Any] = _plain(
+            {
+                "description": f"Test plugin {plugin_id}@{version}",
+                "entrypoint": entrypoint,
+                "consumes": list(consumes),
+                "produces": list(produces),
+                "capabilities": list(capabilities),
+                "modes": list(modes),
+                "precisions": list(precisions),
+                "outputs": list(outputs),
+                "parameters_schema": (
+                    parameters_schema
+                    or {"type": "object", "properties": {}, "additionalProperties": False}
+                ),
+                "composition": {
+                    "companions": dict(companions or {}),
+                    "solvers": list(solvers),
+                    "evaluators": list(evaluators),
+                },
+            }
+        )
+        stored = put_object(
+            db,
+            json.dumps({"test_plugin": f"{plugin_id}@{version}"}).encode("utf-8"),
+            "application/zip",
+            "ecosystem_plugin_archive",
+        )
+        rec = ecosystem_domain.create_artifact(
+            db,
+            kind=kind,
+            stable_id=plugin_id,
+            version=version,
+            source_origin="local_upload",
+            approval_status="approved",
+            install_status="ready",
+            uploaded_by=uploader_id,
+            approved_by=uploader_id,
+            approved_at=datetime.now(UTC),
+            object_id=stored.oid,
+            metadata_json=meta,
+        )
+        rec = ecosystem_domain.update_artifact(
+            db,
+            rec.id,
+            image_ref=image_ref or f"pies-plugin/{plugin_id}:{version}",
+        )
+        assert rec is not None
+    for user in target_users:
+        uid = user.id if hasattr(user, "id") else int(user)
+        ecosystem_domain.upsert_member_install(db, user_id=uid, artifact=rec, enabled=True)
+    db.commit()
+    return rec
+
+
+def run_official_finance_evaluator(work_in: Path, work_out: Path) -> None:
+    """Execute the unpacked official `ies.evaluator.finance@1.0.0` stage plugin."""
+    plugin_dir = get_unpacked_official_plugins()[OFFICIAL_EVALUATOR_FINANCE_REF]
+    _run_unpacked_entrypoint(
+        plugin_dir, ["python3", "finance_evaluator_stage.py"], work_in, work_out
+    )
+
+
+def stored_parameters(db: Any, files: Mapping[str, Any]) -> dict[str, Any]:
+    """Read `input/parameters.json` and unpack `parameters.jsonl` records for test assertions."""
+    from iesplan.core.content import read_content, text_lines
+    from iesplan.storage import get_object_content
+
+    doc = json.loads(read_content(get_object_content(db, files["input/parameters.json"]["object_id"])))
+    if "records" not in doc or doc["records"] not in files:
+        return doc
+    names: list[str] = []
+    row_names: list[str] = []
+    if "input/problem.mps" in files:
+        in_rows = False
+        in_cols = False
+        for line in text_lines(get_object_content(db, files["input/problem.mps"]["object_id"])):
+            if line == "ROWS":
+                in_rows, in_cols = True, False
+                continue
+            if line == "COLUMNS":
+                in_rows, in_cols = False, True
+                continue
+            if line == "RHS":
+                break
+            if in_rows:
+                parts = line.split()
+                if len(parts) >= 2 and parts[0] != "N":
+                    row_names.append(parts[1])
+            elif in_cols:
+                parts = line.split()
+                if len(parts) >= 2 and parts[0] not in ("INTORG", "INTEND"):
+                    if not names or names[-1] != parts[0]:
+                        names.append(parts[0])
+    doc.setdefault("step_series", [])
+    doc.setdefault("system_series", [])
+    entry: dict[str, Any] | None = None
+    group: dict[str, Any] | None = None
+    rec_content = get_object_content(db, files[doc["records"]]["object_id"])
+    for raw_line in text_lines(rec_content):
+        if not raw_line.strip():
+            continue
+        record = json.loads(raw_line)
+        kind = record[0]
+        if kind == "series":
+            entry = dict(record[1], columns=[])
+        elif kind == "positions" and entry is not None:
+            entry["columns"].extend(names[index] for index in record[1] if index < len(names))
+        elif kind == "series_end" and entry is not None:
+            doc["system_series" if "block" in entry else "step_series"].append(entry)
+            entry = None
+        elif kind == "sources":
+            doc["model_sources"] = dict(record[1], groups=[])
+        elif kind == "source_group":
+            group = dict(record[1], targets=[], indices=[] if record[2] is None else record[2])
+        elif kind == "targets" and group is not None:
+            pool = names if group["role"].startswith("column:") else row_names
+            group["targets"].extend(pool[pos] for pos in record[1] if pos < len(pool))
+        elif kind == "indices" and group is not None:
+            group["indices"].extend(record[1])
+        elif kind == "source_group_end" and group is not None:
+            doc["model_sources"]["groups"].append(group)
+            group = None
+    doc.pop("records", None)
+    return doc
+
+
+def _run_unpacked_entrypoint(
+    plugin_dir: Path,
+    entrypoint: Sequence[str] | str,
+    work_in: Path,
+    work_out: Path,
+) -> None:
+    """Execute an unpacked official plugin CLI entrypoint in a clean subprocess."""
+    cmd = (
+        list(entrypoint)
+        if not isinstance(entrypoint, str)
+        else ["python3", f"{entrypoint.split(':', 1)[0]}.py"]
+    )
+    if cmd and cmd[0] in ("python", "python3"):
+        cmd[0] = sys.executable
+    work_out.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(
+        cmd,
+        cwd=plugin_dir,
+        env={
+            **os.environ,
+            "PIES_WORK_IN": str(work_in),
+            "PIES_WORK_OUT": str(work_out),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        err_detail = proc.stderr or proc.stdout
+        raise RuntimeError(
+            f"Plugin {plugin_dir.name} ({cmd}) failed with code {proc.returncode}:\n{err_detail}"
+        )
+
+
+def v1_sol_to_primal_json(sol_text: str) -> dict[str, Any]:
+    """Convert `HIGHS_SOLUTION_V1` text via the real official `ies.solver.highs` converter."""
+    solver_dir = get_unpacked_official_plugins()[OFFICIAL_SOLVER_REF]
+    mod_name = "_stage_testkit_solver_stage"
+    mod = sys.modules.get(mod_name)
+    if mod is None:
+        spec = importlib.util.spec_from_file_location(mod_name, solver_dir / "solver_stage.py")
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[mod_name] = mod
+        spec.loader.exec_module(mod)
+    with tempfile.TemporaryDirectory(prefix="ies-v1-sol-") as td:
+        sol_path = Path(td) / "solution.sol"
+        out_path = Path(td) / "primal_solution.json"
+        sol_path.write_text(sol_text, encoding="utf-8")
+        mod._stream_v1_solution_to_primal_json(sol_path, out_path)
+        return json.loads(out_path.read_text(encoding="utf-8"))
 
 
 def _project_csv_column(csv_path: Path, interface_id: str) -> tuple[float, ...]:
@@ -76,63 +632,11 @@ def _project_csv_column(csv_path: Path, interface_id: str) -> tuple[float, ...]:
     )
     rows = list(csv.reader(lines[header_idx:]))
     header = [cell.strip().lower() for cell in rows[0]]
-    col = header.index(interface_id.lower())
+    col = 0 if header == ["value"] else header.index(interface_id.lower())
     return tuple(
         float(cells[col].strip())
         for cells in rows[1:]
         if any(cell.strip() for cell in cells)
-    )
-
-
-def _artifact_from_json(raw: Mapping[str, Any]) -> ValidatedAssemblyArtifact:
-    r = raw["receipt"]
-    receipt = ValidationReceipt(
-        schema_id=r["schema"],
-        schema_version=r["schema_version"],
-        validator_id=r["validator"]["id"],
-        validator_version=r["validator"]["version"],
-        canonical_algorithm_id=r["canonical_algorithm"]["id"],
-        canonical_algorithm_version=r["canonical_algorithm"]["version"],
-        dependencies=dict(r["dependencies"]),
-        resources=dict(r["resources"]),
-        finance_snapshot=dict(r["finance_snapshot"]),
-        planning=dict(r["planning"]),
-        system_equations=dict(r["system_equations"]),
-        diagnostics=tuple(Diagnostic(**dict(entry)) for entry in r["diagnostics"]),
-    )
-    return ValidatedAssemblyArtifact(canonical_text=raw["canonical_text"], receipt=receipt)
-
-
-def _materialized_from_json(raw: Mapping[str, Any]) -> MaterializedSet:
-    series = tuple(
-        MaterializedSeries(
-            device=entry["device"],
-            interface=entry["interface"],
-            mode=entry["mode"],
-            resolution=entry["resolution"],
-            point_count=entry["point_count"],
-            values=tuple(entry["values"]),
-            source=dict(entry["source"]),
-        )
-        for entry in raw.get("series", ())
-    )
-    pending = tuple(dict(entry) for entry in raw.get("pending_predict", ()))
-    prices = tuple(
-        MaterializedPriceSeries(
-            price_id=entry["price_id"],
-            point_count=entry["point_count"],
-            resolution=entry["resolution"],
-            unit=entry["unit"],
-            values=tuple(entry["values"]),
-            source=dict(entry["source"]),
-        )
-        for entry in raw.get("prices", ())
-    )
-    return MaterializedSet(
-        operation_years=int(raw["operation_years"]),
-        series=series,
-        pending_predict=pending,
-        prices=prices,
     )
 
 
@@ -236,13 +740,17 @@ class MockJobRunnerBackend:
                 st["finished_at"] = _utc_now()
 
     def _exec_predict(self, work_in: Path, work_out: Path, body: Mapping[str, Any]) -> None:
-        manifest_path = ""
-        cmd = body.get("command") or []
-        if "--manifest" in cmd:
-            manifest_path = str(cmd[cmd.index("--manifest") + 1])
-        algo_ref = "ies.predictor.naive@1.0.0"
-        if manifest_path.startswith("test://"):
-            algo_ref = manifest_path.removeprefix("test://")
+        image = str(body.get("image") or "")
+        algo_ref = OFFICIAL_NAIVE_PREDICTOR_REF
+        if image.startswith("pies-plugin/") and ":" in image:
+            pid, _, ver = image.removeprefix("pies-plugin/").rpartition(":")
+            algo_ref = f"{pid}@{ver}"
+
+        if algo_ref == OFFICIAL_NAIVE_PREDICTOR_REF:
+            plugin_dir = get_unpacked_official_plugins()[OFFICIAL_NAIVE_PREDICTOR_REF]
+            _run_unpacked_entrypoint(plugin_dir, ["python3", "predictor_stage.py"], work_in, work_out)
+            return
+
         req = json.loads((work_in / "request.json").read_text(encoding="utf-8"))
         point_count = int(req["point_count"])
         seed = req.get("seed")
@@ -298,111 +806,95 @@ class MockJobRunnerBackend:
         work_out: Path,
         stop_ev: threading.Event,
     ) -> None:
-        from iesplan.computation import materialize_non_predictive_series
-        from iesplan.finance import expand_monthly_daily_prices, read_trusted_price_values
-
         req = json.loads((work_in / "request.json").read_text(encoding="utf-8"))
-        artifact = _artifact_from_json(req["artifact"])
-        models = {inst: contribution_from_dict(c) for inst, c in req["device_models"].items()}
-        finance = EffectiveFinanceConfig.from_dict(req["finance"])
         config = CalculationConfig.from_frozen(req["calculation_config"])
-        evaluation = EvaluationInput.from_frozen(req["evaluation"])
-        if "frozen_series_inputs" in req:
-            frozen = req["frozen_series_inputs"]
-            resources = {
-                str(oid): (work_in / str(rel)).read_bytes()
-                for oid, rel in (frozen.get("fixed_resources") or {}).items()
-            }
-            base = materialize_non_predictive_series(
-                artifact,
-                resources,
-                operation_years=evaluation.operation_years,
+        provider = None
+        if self.generator_registry is not None and config.generator is not None:
+            try:
+                provider = self.generator_registry.get(config.generator)
+            except Exception:
+                provider = None
+
+        # Custom stub generator providers in tests implement `.generate(...)` directly.
+        if provider is not None and not isinstance(provider, _TestOfficialGeneratorProvider):
+            from iesplan.assembly import ValidatedAssemblyArtifact, ValidationReceipt
+            from iesplan.computation import MaterializedPriceSeries, MaterializedSeries, MaterializedSet
+            from iesplan.core.diagnostics import Diagnostic
+            from iesplan.finance import EffectiveFinanceConfig, EvaluationInput
+            from iesplan.modeling import contribution_from_dict
+
+            r = req["artifact"]["receipt"]
+            artifact = ValidatedAssemblyArtifact(
+                canonical_text=req["artifact"]["canonical_text"],
+                receipt=ValidationReceipt(
+                    schema_id=r["schema"],
+                    schema_version=r["schema_version"],
+                    validator_id=r["validator"]["id"],
+                    validator_version=r["validator"]["version"],
+                    canonical_algorithm_id=r["canonical_algorithm"]["id"],
+                    canonical_algorithm_version=r["canonical_algorithm"]["version"],
+                    dependencies=dict(r["dependencies"]),
+                    resources=dict(r["resources"]),
+                    finance_snapshot=dict(r["finance_snapshot"]),
+                    planning=dict(r["planning"]),
+                    system_equations=dict(r["system_equations"]),
+                    diagnostics=tuple(Diagnostic(**dict(entry)) for entry in r["diagnostics"]),
+                ),
             )
-            doc = json.loads(artifact.canonical_text)
-            baseline = doc["project_baseline"]
-            prices = []
-            seen_prices: set[str] = set()
-            for binding_id in sorted(doc.get("tariff_bindings") or {}):
-                price_id = (doc["tariff_bindings"][binding_id] or {}).get("price")
-                price = (finance.energy_prices or {}).get(price_id)
-                if (
-                    price is None
-                    or price_id in seen_prices
-                    or price.kind not in ("time_series", "monthly_daily")
-                ):
-                    continue
-                seen_prices.add(price_id)
-                if price.kind == "time_series":
-                    assert price.ref is not None and price.series_meta is not None
-                    vals = read_trusted_price_values(resources[price.ref])
-                    meta = price.series_meta
-                    source: dict[str, Any] = {"kind": "price_series", "object_id": price.ref}
-                else:
-                    assert price.months is not None
-                    curves = {
-                        m: read_trusted_price_values(resources[price.months[str(m)].ref])
-                        for m in range(1, 13)
-                    }
-                    vals = expand_monthly_daily_prices(
-                        curves,
-                        resolution=baseline["resolution"],
-                        start_year=baseline["start_year"],
-                        operation_years=evaluation.operation_years,
-                    )
-                    meta = price.months["1"].series_meta
-                    source = {
-                        "kind": "monthly_daily",
-                        "months": {str(m): price.months[str(m)].ref for m in range(1, 13)},
-                    }
-                prices.append(
-                    MaterializedPriceSeries(
-                        price_id=price_id,
-                        point_count=len(vals),
-                        resolution=meta.resolution,
-                        unit=meta.unit,
-                        values=vals,
-                        source=source,
-                    )
-                )
-            predicted = tuple(
-                MaterializedSeries(
-                    device=entry["device"],
-                    interface=entry["interface"],
-                    mode=entry["mode"],
-                    resolution=entry["resolution"],
-                    point_count=entry["point_count"],
-                    values=tuple(entry["values"]),
-                    source=dict(entry["source"]),
-                )
-                for entry in frozen.get("predicted_series") or ()
-            )
+            models = {inst: contribution_from_dict(c) for inst, c in req["device_models"].items()}
+            finance = EffectiveFinanceConfig.from_dict(req["finance"])
+            evaluation = EvaluationInput.from_frozen(req["evaluation"])
+            raw_mat = req.get("materialized") or {"operation_years": evaluation.operation_years}
             materialized = MaterializedSet(
-                operation_years=base.operation_years,
-                series=tuple(base.series) + predicted,
-                pending_predict=(),
-                prices=tuple(prices),
+                operation_years=int(raw_mat["operation_years"]),
+                series=tuple(
+                    MaterializedSeries(
+                        device=e["device"],
+                        interface=e["interface"],
+                        mode=e["mode"],
+                        resolution=e["resolution"],
+                        point_count=e["point_count"],
+                        values=tuple(e["values"]),
+                        source=dict(e["source"]),
+                    )
+                    for e in raw_mat.get("series", ())
+                ),
+                pending_predict=tuple(dict(e) for e in raw_mat.get("pending_predict", ())),
+                prices=tuple(
+                    MaterializedPriceSeries(
+                        price_id=e["price_id"],
+                        point_count=e["point_count"],
+                        resolution=e["resolution"],
+                        unit=e["unit"],
+                        values=tuple(e["values"]),
+                        source=dict(e["source"]),
+                    )
+                    for e in raw_mat.get("prices", ())
+                ),
             )
-        else:
-            materialized = _materialized_from_json(req["materialized"])
-        provider = self.generator_registry.resolve(config)
-        gen_with_stop = getattr(provider, "generate_with_stop", None)
-        if callable(gen_with_stop):
-            bundle = gen_with_stop(
-                artifact,
-                models,
-                materialized,
-                finance,
-                config,
-                evaluation,
-                stop=lambda: "cancelled" if stop_ev.is_set() else None,
-            )
-        else:
-            bundle = provider.generate(artifact, models, materialized, finance, config, evaluation)
-        bundle_dir = work_out / "bundle"
-        bundle_dir.mkdir(parents=True, exist_ok=True)
-        for rel_path in sorted(bundle.files):
-            _stream_content_to_file(bundle.files[rel_path], bundle_dir / rel_path)
-        (bundle_dir / "bundle.yaml").write_bytes(manifest_to_yaml_bytes(bundle.manifest))
+            gen_with_stop = getattr(provider, "generate_with_stop", None)
+            if callable(gen_with_stop):
+                bundle = gen_with_stop(
+                    artifact,
+                    models,
+                    materialized,
+                    finance,
+                    config,
+                    evaluation,
+                    stop=lambda: "cancelled" if stop_ev.is_set() else None,
+                )
+            else:
+                bundle = provider.generate(artifact, models, materialized, finance, config, evaluation)
+            bundle_dir = work_out / "bundle"
+            bundle_dir.mkdir(parents=True, exist_ok=True)
+            for rel_path in sorted(bundle.files):
+                _stream_content_to_file(bundle.files[rel_path], bundle_dir / rel_path)
+            (bundle_dir / "bundle.yaml").write_bytes(manifest_to_yaml_bytes(bundle.manifest))
+            return
+
+        # Default: run the real unpacked official `ies.generator.highs_milp@1.0.0` plugin!
+        plugin_dir = get_unpacked_official_plugins()[OFFICIAL_GENERATOR_REF]
+        _run_unpacked_entrypoint(plugin_dir, ["python3", "generator_stage.py"], work_in, work_out)
 
     def _exec_solve(
         self,
@@ -411,8 +903,6 @@ class MockJobRunnerBackend:
         work_out: Path,
         stop_ev: threading.Event,
     ) -> None:
-        from test_f2_solver_restoration import _v1_sol_to_primal_json
-
         bundle_dir = work_in / "bundle"
         manifest = yaml_load((bundle_dir / "bundle.yaml").read_text(encoding="utf-8"))
         outputs = manifest.get("outputs") or []
@@ -425,8 +915,10 @@ class MockJobRunnerBackend:
         if self.solver_argv_override is not None:
             argv = list(self.solver_argv_override)
         else:
+            solver_script = get_unpacked_official_plugins()[OFFICIAL_SOLVER_REF] / "ies_highs_solver.py"
             argv = [
-                "/usr/local/bin/ies-highs-solver",
+                sys.executable,
+                str(solver_script),
                 "input/problem.mps",
                 "--solution_file",
                 "output/solution.sol",
@@ -436,12 +928,14 @@ class MockJobRunnerBackend:
                 seed,
             ]
             if (bundle_dir / "input" / "acceleration.json").is_file():
-                argv.extend([
-                    "--acceleration_mode",
-                    "on_demand_mutex",
-                    "--acceleration_file",
-                    "input/acceleration.json",
-                ])
+                argv.extend(
+                    [
+                        "--acceleration_mode",
+                        "on_demand_mutex",
+                        "--acceleration_file",
+                        "input/acceleration.json",
+                    ]
+                )
 
         run_dir = Path(tempfile.mkdtemp(prefix="ies-test-solve-"))
         started_at = _utc_now()
@@ -479,7 +973,7 @@ class MockJobRunnerBackend:
                     "ended_at": ended_at,
                     "stdout": stdout,
                     "stderr": stderr,
-                    "executable": "ies.solver.highs@1.7.2",
+                    "executable": OFFICIAL_SOLVER_REF,
                 }
             ),
             encoding="utf-8",
@@ -491,123 +985,26 @@ class MockJobRunnerBackend:
             sol_file = work_out / "solution.sol"
             if not sol_file.is_file():
                 raise RuntimeError("mock solver did not produce solution.sol or primal_solution.json")
-            primal_doc = _v1_sol_to_primal_json(sol_file.read_text(encoding="utf-8"))
+            primal_doc = v1_sol_to_primal_json(sol_file.read_text(encoding="utf-8"))
             primal_out.write_text(json.dumps(primal_doc), encoding="utf-8")
 
-    def _materialize_from_req(
-        self,
-        work_in: Path,
-        req: Mapping[str, Any],
-        artifact: ValidatedAssemblyArtifact,
-        finance: EffectiveFinanceConfig,
-        evaluation: EvaluationInput,
-    ) -> MaterializedSet:
-        from iesplan.computation import materialize_non_predictive_series
-        from iesplan.finance import expand_monthly_daily_prices, read_trusted_price_values
-
-        if "frozen_series_inputs" not in req:
-            return _materialized_from_json(req["materialized"])
-        frozen = req["frozen_series_inputs"]
-        resources = {
-            str(oid): (work_in / str(rel)).read_bytes()
-            for oid, rel in (frozen.get("fixed_resources") or {}).items()
-        }
-        base = materialize_non_predictive_series(
-            artifact,
-            resources,
-            operation_years=evaluation.operation_years,
-        )
-        doc = json.loads(artifact.canonical_text)
-        baseline = doc["project_baseline"]
-        prices = []
-        seen_prices: set[str] = set()
-        for binding_id in sorted(doc.get("tariff_bindings") or {}):
-            price_id = (doc["tariff_bindings"][binding_id] or {}).get("price")
-            price = (finance.energy_prices or {}).get(price_id)
-            if (
-                price is None
-                or price_id in seen_prices
-                or price.kind not in ("time_series", "monthly_daily")
-            ):
-                continue
-            seen_prices.add(price_id)
-            if price.kind == "time_series":
-                assert price.ref is not None and price.series_meta is not None
-                vals = read_trusted_price_values(resources[price.ref])
-                meta = price.series_meta
-                source: dict[str, Any] = {"kind": "price_series", "object_id": price.ref}
-            else:
-                assert price.months is not None
-                curves = {
-                    m: read_trusted_price_values(resources[price.months[str(m)].ref])
-                    for m in range(1, 13)
-                }
-                vals = expand_monthly_daily_prices(
-                    curves,
-                    resolution=baseline["resolution"],
-                    start_year=baseline["start_year"],
-                    operation_years=evaluation.operation_years,
-                )
-                meta = price.months["1"].series_meta
-                source = {
-                    "kind": "monthly_daily",
-                    "months": {str(m): price.months[str(m)].ref for m in range(1, 13)},
-                }
-            prices.append(
-                MaterializedPriceSeries(
-                    price_id=price_id,
-                    point_count=len(vals),
-                    resolution=meta.resolution,
-                    unit=meta.unit,
-                    values=vals,
-                    source=source,
-                )
-            )
-        predicted = tuple(
-            MaterializedSeries(
-                device=entry["device"],
-                interface=entry["interface"],
-                mode=entry["mode"],
-                resolution=entry["resolution"],
-                point_count=entry["point_count"],
-                values=tuple(entry["values"]),
-                source=dict(entry["source"]),
-            )
-            for entry in frozen.get("predicted_series") or ()
-        )
-        return MaterializedSet(
-            operation_years=base.operation_years,
-            series=tuple(base.series) + predicted,
-            pending_predict=(),
-            prices=tuple(prices),
-        )
-
     def _exec_evaluate(self, work_in: Path, work_out: Path, body: Mapping[str, Any]) -> None:
-        cmd = body.get("command") or []
-        manifest_path = str(cmd[cmd.index("--manifest") + 1]) if "--manifest" in cmd else ""
-        handler = self.evaluator_handlers.get(manifest_path)
+        image = str(body.get("image") or "")
+        test_ref = ""
+        if image.startswith("pies-plugin/") and ":" in image:
+            pid, _, ver = image.removeprefix("pies-plugin/").rpartition(":")
+            test_ref = f"test://{pid}@{ver}"
+        handler = (
+            self.evaluator_handlers.get(image)
+            or (self.evaluator_handlers.get(test_ref) if test_ref else None)
+            or self.evaluator_handlers.get(str(body.get("stage_id") or ""))
+        )
         if handler is not None:
             handler(work_in, work_out)
             return
 
-        solution = json.loads((work_in / "solution.json").read_text(encoding="utf-8"))
-        req = json.loads((work_in / "request.json").read_text(encoding="utf-8"))
-        artifact = _artifact_from_json(req["artifact"])
-        finance = EffectiveFinanceConfig.from_dict(req["finance"])
-        evaluation = EvaluationInput.from_frozen(req["evaluation"])
-        materialized = self._materialize_from_req(work_in, req, artifact, finance, evaluation)
-        raw_models = req.get("device_models")
-        fin_eval = evaluate_forward_finance(
-            solution,
-            artifact=artifact,
-            finance=finance,
-            evaluation=evaluation,
-            materialized=materialized,
-            device_models=raw_models,
-        )
-        (work_out / "financial_evaluation.json").write_text(
-            json.dumps(fin_eval), encoding="utf-8"
-        )
+        # Default: run the real unpacked official `ies.evaluator.finance@1.0.0` plugin!
+        run_official_finance_evaluator(work_in, work_out)
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content.decode()) if request.content else None
@@ -654,7 +1051,6 @@ class MockJobRunnerBackend:
                 self._stages[seid] = st
             t = threading.Thread(target=self._run_stage_worker, args=(seid, body), daemon=True)
             t.start()
-            # Give fast stages a moment so inspect doesn't wait unnecessarily
             t.join(timeout=0.05)
             with self._lock:
                 return httpx.Response(200, json=self._payload(self._stages[seid]))
@@ -725,50 +1121,73 @@ class MockJobRunnerBackend:
         }
 
 
-def build_test_stage_catalog(
+def build_test_stage_descriptor_resolver(
     *,
-    builtin_image: str = "pies-builtin-stages:1.2.0",
+    image_prefix: str = "pies-plugin",
     predictor_registry: Any | None = None,
     generator_registry: Any | None = None,
-    extra_descriptors: tuple[BuiltinStageDescriptor, ...] = (),
-) -> BuiltinStageCatalog:
-    base = list(build_builtin_stage_catalog(builtin_image).snapshot())
-    seen_refs = {d.ref for d in base}
+    extra_descriptors: tuple[StageContainerDescriptor, ...] = (),
+) -> Callable[[str, str], StageContainerDescriptor | None]:
+    """Return a stage_descriptor_resolver mapping test/official refs to StageContainerDescriptors."""
+    by_ref: dict[str, StageContainerDescriptor] = {
+        OFFICIAL_NAIVE_PREDICTOR_REF: StageContainerDescriptor(
+            plugin_id="ies.predictor.naive",
+            version="1.0.0",
+            kind="predictor",
+            image=f"{image_prefix}/ies.predictor.naive:1.0.0",
+            entrypoint=("python3", "predictor_stage.py"),
+        ),
+        OFFICIAL_GENERATOR_REF: StageContainerDescriptor(
+            plugin_id="ies.generator.highs_milp",
+            version="1.0.0",
+            kind="generator",
+            image=f"{image_prefix}/ies.generator.highs_milp:1.0.0",
+            entrypoint=("python3", "generator_stage.py"),
+        ),
+        OFFICIAL_SOLVER_REF: StageContainerDescriptor(
+            plugin_id="ies.solver.highs",
+            version="1.7.2",
+            kind="solver",
+            image=f"{image_prefix}/ies.solver.highs:1.7.2",
+            entrypoint=("python3", "solver_stage.py"),
+        ),
+        OFFICIAL_EVALUATOR_FINANCE_REF: StageContainerDescriptor(
+            plugin_id="ies.evaluator.finance",
+            version="1.0.0",
+            kind="evaluator",
+            image=f"{image_prefix}/ies.evaluator.finance:1.0.0",
+            entrypoint=("python3", "finance_evaluator_stage.py"),
+        ),
+    }
     for desc in extra_descriptors:
-        if desc.ref not in seen_refs:
-            base.append(desc)
-            seen_refs.add(desc.ref)
+        by_ref[desc.ref] = desc
     if predictor_registry is not None:
         for d in predictor_registry.snapshot():
-            if d.ref not in seen_refs:
+            if d.ref not in by_ref:
                 pid, _, ver = d.ref.rpartition("@")
-                base.append(
-                    BuiltinStageDescriptor(
-                        plugin_id=pid,
-                        version=ver,
-                        kind="predictor",
-                        image=builtin_image,
-                        entrypoint="predictor_stage:predict",
-                        manifest_path=f"test://{d.ref}",
-                    )
+                by_ref[d.ref] = StageContainerDescriptor(
+                    plugin_id=pid,
+                    version=ver,
+                    kind="predictor",
+                    image=f"{image_prefix}/{pid}:{ver}",
+                    entrypoint=("python3", "predictor_stage.py"),
                 )
-                seen_refs.add(d.ref)
     if generator_registry is not None:
         for d in generator_registry.snapshot():
-            if d.ref not in seen_refs:
+            if d.ref not in by_ref:
                 gid, _, ver = d.ref.rpartition("@")
-                base.append(
-                    BuiltinStageDescriptor(
-                        plugin_id=gid,
-                        version=ver,
-                        kind="generator",
-                        image=builtin_image,
-                        entrypoint="generator_stage:generate",
-                        manifest_path=f"test://{d.ref}",
-                    )
+                by_ref[d.ref] = StageContainerDescriptor(
+                    plugin_id=gid,
+                    version=ver,
+                    kind="generator",
+                    image=f"{image_prefix}/{gid}:{ver}",
+                    entrypoint=("python3", "generator_stage.py"),
                 )
-                seen_refs.add(d.ref)
-    return BuiltinStageCatalog(tuple(base))
+
+    def _resolve(ref: str, _kind_label: str) -> StageContainerDescriptor | None:
+        return by_ref.get(ref)
+
+    return _resolve
 
 
 def build_test_compute_plane(
@@ -779,24 +1198,28 @@ def build_test_compute_plane(
     solver_registry: Any | None = None,
     evaluator_registry: Any | None = None,
     algorithm_registry: Any | None = None,
-    stage_catalog: BuiltinStageCatalog | None = None,
+    stage_descriptor_resolver: Callable[[str, str], StageContainerDescriptor | None] | None = None,
+    extra_descriptors: tuple[StageContainerDescriptor, ...] = (),
     stage_overrides: Mapping[str, str] | None = None,
     solver_argv_override: list[str] | None = None,
     evaluator_handlers: Mapping[str, Any] | None = None,
     policy: ContainerStagePolicy | None = None,
     poll_interval: float = 0.01,
     on_start: Any = None,
+    session_factory: Any | None = None,
 ) -> ComputeExecutionPlane:
-    gen_reg = generator_registry or build_registry((HIGHS_MILP_PROVIDER,))
-    pred_reg = predictor_registry or build_predictor_registry((NAIVE_PREDICTOR,))
-    sol_reg = solver_registry or build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,))
-    eval_reg = evaluator_registry or build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC,))
-    catalog = stage_catalog or build_test_stage_catalog(
+    specs = get_official_stage_specs()
+    gen_reg = generator_registry or build_registry((OFFICIAL_HIGHS_MILP_PROVIDER,))
+    pred_reg = predictor_registry or build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,))
+    sol_reg = solver_registry or build_solver_registry((specs[OFFICIAL_SOLVER_REF],))
+    eval_reg = evaluator_registry or build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],))
+    algo_reg = algorithm_registry if algorithm_registry is not None else build_algorithm_registry(())
+    resolver = stage_descriptor_resolver or build_test_stage_descriptor_resolver(
         predictor_registry=pred_reg,
         generator_registry=gen_reg,
+        extra_descriptors=extra_descriptors,
     )
     resolved_policy = policy or ContainerStagePolicy(
-        builtin_image="pies-builtin-stages:1.2.0",
         cpu_cores=8.0,
         memory_mb=16384,
         stop_grace_seconds=2,
@@ -827,10 +1250,11 @@ def build_test_compute_plane(
         generator_registry=gen_reg,
         predictor_registry=pred_reg,
         stage_runner=runner,
-        stage_catalog=catalog,
         solver_registry=sol_reg,
         evaluator_registry=eval_reg,
-        algorithm_registry=algorithm_registry,
+        algorithm_registry=algo_reg,
+        session_factory=session_factory,
+        stage_descriptor_resolver=resolver,
     )
 
 
@@ -840,8 +1264,8 @@ def serve_mock_job_runner(stage_root: Path):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     from urllib.parse import parse_qs, urlparse
 
-    gen_reg = build_registry((HIGHS_MILP_PROVIDER,))
-    pred_reg = build_predictor_registry((NAIVE_PREDICTOR,))
+    gen_reg = build_registry((OFFICIAL_HIGHS_MILP_PROVIDER,))
+    pred_reg = build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,))
     backend = MockJobRunnerBackend(
         stage_root=stage_root,
         generator_registry=gen_reg,

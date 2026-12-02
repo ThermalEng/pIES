@@ -435,6 +435,7 @@ function expectedExcelFinancialPairs(fin: SealedEvaluation): Array<[string, stri
   const ccy = fin.currency
   const rows: Array<[string, string | number]> = [
     ['评价年限 E / Evaluation years', fin.evaluation_years],
+    ['评价视角 / Evaluation perspective', '项目全投资 (project) / Project investment'],
     ['建设期 K(财务时点 t=0..K) / Construction period', fin.construction_period],
     ['运营年限 N(第 j 年落 t=K+j) / Operation years', fin.operation_years],
     ['币种 / Currency', ccy],

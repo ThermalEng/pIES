@@ -1,0 +1,546 @@
+"""Self-contained market schema validation and deterministic packaging helpers.
+
+Reads single-source public JSON Schemas directly from `contracts/schemas/`.
+Zero `pies_sdk` and zero `backend` dependencies.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import re
+import stat
+import zipfile
+from collections.abc import Mapping
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+import yaml
+from jsonschema import Draft202012Validator
+
+CURRENT_PIES_VERSION = "1.3.0"
+MARKET_INDEX_SCHEMA = "ies.market-index"
+MARKET_INDEX_VERSION = "1.0.0"
+
+PLUGIN_KINDS: tuple[str, ...] = ("predictor", "generator", "solver", "evaluator", "algorithm")
+_FORBIDDEN_FILES = frozenset({"Dockerfile", ".dockerignore"})
+_COPY_IGNORE_DIRS = frozenset({"__pycache__", ".git", ".pytest_cache"})
+_COPY_IGNORE_SUFFIXES = frozenset({".pyc", ".pyo"})
+
+_SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+_CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|!=)?\s*(\d+\.\d+\.\d+)$")
+_SLUG_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+_PUB_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,31}$")
+
+_FIXED_ZIP_TIME = (2020, 1, 1, 0, 0, 0)
+
+
+class MarketError(ValueError):
+    """Base error for pIES market validation, packaging, and export."""
+
+
+class SafeYamlError(MarketError):
+    """Raised on invalid or unsafe YAML input."""
+
+
+class _StrictSafeLoader(yaml.SafeLoader):
+    pass
+
+
+def _construct_mapping_no_dups(
+    loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False
+) -> dict[Any, Any]:
+    mapping: dict[Any, Any] = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in mapping:
+            raise SafeYamlError(f"Duplicate YAML mapping key: {key!r}")
+        mapping[key] = loader.construct_object(value_node, deep=deep)
+    return mapping
+
+
+_StrictSafeLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
+    _construct_mapping_no_dups,
+)
+
+
+def load_safe_yaml(text: str) -> Any:
+    try:
+        return yaml.load(text, Loader=_StrictSafeLoader)
+    except SafeYamlError:
+        raise
+    except yaml.YAMLError as exc:
+        raise SafeYamlError(str(exc)) from exc
+
+
+def check_finite_json(value: Any, label: str = "value") -> None:
+    if isinstance(value, bool) or value is None or isinstance(value, (str, int)):
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise MarketError(f"{label} contains non-finite float: {value!r}")
+        return
+    if isinstance(value, Mapping):
+        for k, v in value.items():
+            check_finite_json(v, f"{label}.{k}")
+        return
+    if isinstance(value, (list, tuple)):
+        for idx, item in enumerate(value):
+            check_finite_json(item, f"{label}[{idx}]")
+        return
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise MarketError(f"Non-finite JSON constant not allowed: {token!r}")
+
+
+def read_json_file(path: str | Path) -> Any:
+    target = Path(path)
+    try:
+        data = json.loads(
+            target.read_text(encoding="utf-8"),
+            parse_constant=_reject_json_constant,
+        )
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise MarketError(f"Failed to read JSON file {target}: {exc}") from exc
+    check_finite_json(data, target.name)
+    return data
+
+
+def write_json_file(path: str | Path, payload: Any) -> Path:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n"
+    target.write_text(text, encoding="utf-8")
+    return target
+
+
+def check_relative_path(raw: object, field_name: str) -> str:
+    if not isinstance(raw, str) or not raw.strip() or "\\" in raw:
+        raise MarketError(f"{field_name} must be a safe relative POSIX path: {raw!r}")
+    p = PurePosixPath(raw)
+    if p.is_absolute() or any(part in ("", ".", "..") for part in p.parts):
+        raise MarketError(f"{field_name} must not escape root: {raw!r}")
+    return p.as_posix()
+
+
+def parse_semver(version: object) -> tuple[int, int, int]:
+    if not isinstance(version, str):
+        raise MarketError(f"Invalid semver: {version!r}")
+    match = _SEMVER_RE.fullmatch(version.strip())
+    if not match:
+        raise MarketError(f"Invalid semver: {version!r}")
+    return int(match.group(1)), int(match.group(2)), int(match.group(3))
+
+
+def check_version_constraint(actual_version: str, constraint: str, *, target_name: str) -> None:
+    actual = parse_semver(actual_version)
+    if not isinstance(constraint, str) or not constraint.strip():
+        raise MarketError(f"compatibility.{target_name} constraint must be non-empty")
+    for clause in (part.strip() for part in constraint.split(",")):
+        match = _CLAUSE_RE.fullmatch(clause)
+        if not match:
+            raise MarketError(f"Invalid compatibility.{target_name} clause: {clause!r}")
+        op = match.group(1) or "=="
+        expected = parse_semver(match.group(2))
+        ok = (
+            (op == "==" and actual == expected)
+            or (op == "!=" and actual != expected)
+            or (op == ">=" and actual >= expected)
+            or (op == "<=" and actual <= expected)
+            or (op == ">" and actual > expected)
+            or (op == "<" and actual < expected)
+        )
+        if not ok:
+            raise MarketError(
+                f"Incompatible {target_name} version {actual_version!r}: requires {constraint!r}"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedArtifactId:
+    raw: str
+    scope: str
+    publisher: str
+    kind: str | None
+    slug: str
+
+
+def parse_artifact_id(
+    artifact_id: object,
+    *,
+    kind: str,
+    allow_user_namespace: bool = False,
+) -> ParsedArtifactId:
+    if not isinstance(artifact_id, str) or not artifact_id.strip():
+        raise MarketError(f"Artifact id must be a non-empty string: {artifact_id!r}")
+    expected_type = "device" if kind == "device_model" else kind
+    if kind != "device_model" and kind not in PLUGIN_KINDS:
+        raise MarketError(f"Unsupported plugin kind: {kind!r}")
+
+    parts = artifact_id.split(".")
+    if len(parts) == 4 and parts[0] == "user":
+        if not allow_user_namespace:
+            raise MarketError(f"Local user namespace id {artifact_id!r} is forbidden in public market")
+        _, pub_ns, art_type, slug = parts
+        if not re.fullmatch(r"^[0-9a-hjkmnp-tv-z]{12}$", pub_ns):
+            raise MarketError(f"Invalid user public_namespace in id {artifact_id!r}")
+        scope = "user"
+        publisher = f"user.{pub_ns}"
+    elif len(parts) == 3:
+        prefix, art_type, slug = parts
+        if not _PUB_RE.fullmatch(prefix) and prefix != "ies":
+            raise MarketError(f"Invalid publisher prefix in id {artifact_id!r}: {prefix!r}")
+        if prefix == "ies":
+            scope = "official"
+        elif prefix in {"user", "admin", "system", "official"}:
+            raise MarketError(f"Publisher prefix {prefix!r} in id {artifact_id!r} is reserved")
+        else:
+            scope = "publisher"
+        publisher = prefix
+    else:
+        raise MarketError(f"Invalid {kind} artifact id: {artifact_id!r}")
+
+    if art_type != expected_type or not _SLUG_RE.fullmatch(slug):
+        raise MarketError(f"Invalid {kind} artifact id: {artifact_id!r}")
+
+    return ParsedArtifactId(
+        raw=artifact_id,
+        scope=scope,
+        publisher=publisher,
+        kind=None if kind == "device_model" else kind,
+        slug=slug,
+    )
+
+
+def contracts_schemas_dir() -> Path:
+    env_dir = os.environ.get("PIES_CONTRACTS_SCHEMA_DIR")
+    if env_dir:
+        candidate = Path(env_dir)
+        if candidate.is_dir():
+            return candidate
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        candidate = parent / "contracts" / "schemas"
+        if candidate.is_dir():
+            return candidate
+    for fallback in (Path("/app/contracts/schemas"), Path("/tmp/contracts/schemas")):
+        if fallback.is_dir():
+            return fallback
+    raise MarketError("Could not locate single-source contracts/schemas/ directory")
+
+
+@lru_cache(maxsize=32)
+def load_contract_schema(filename: str) -> dict[str, Any]:
+    path = contracts_schemas_dir() / filename
+    if not path.is_file():
+        raise MarketError(f"Missing contract schema file: {path}")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _validate_against_schema(data: Mapping[str, Any], schema_filename: str, label: str) -> None:
+    validator = Draft202012Validator(load_contract_schema(schema_filename))
+    errors = sorted(validator.iter_errors(dict(data)), key=lambda e: list(e.absolute_path))
+    if errors:
+        first = errors[0]
+        loc = "/".join(str(p) for p in first.absolute_path) or "<root>"
+        raise MarketError(f"{label} invalid [{loc}]: {first.message}")
+
+
+def validate_publishers_registry(pub_data: Mapping[str, Any]) -> dict[str, Any]:
+    _validate_against_schema(pub_data, "publishers-1.0.0.schema.json", "publishers.yaml")
+    for pub in (pub_data.get("publishers") or {}):
+        if pub in {"ies", "user", "admin", "system", "official"}:
+            raise MarketError(f"Reserved publisher cannot be registered: {pub!r}")
+    return dict(pub_data)
+
+
+def _check_nested_object_schemas(node: Mapping[str, Any], path: str) -> None:
+    if node.get("type") == "object" and node.get("additionalProperties") is not False:
+        raise MarketError(f"{path} must declare additionalProperties: false")
+    props = node.get("properties")
+    if isinstance(props, Mapping):
+        for k, v in props.items():
+            if isinstance(v, Mapping):
+                _check_nested_object_schemas(v, f"{path}.properties.{k}")
+    for key in ("$defs", "definitions"):
+        defs = node.get(key)
+        if isinstance(defs, Mapping):
+            for k, v in defs.items():
+                if isinstance(v, Mapping):
+                    _check_nested_object_schemas(v, f"{path}.{key}.{k}")
+    items = node.get("items")
+    if isinstance(items, Mapping):
+        _check_nested_object_schemas(items, f"{path}.items")
+    for comb in ("allOf", "anyOf", "oneOf"):
+        branches = node.get(comb)
+        if isinstance(branches, list):
+            for idx, branch in enumerate(branches):
+                if isinstance(branch, Mapping):
+                    _check_nested_object_schemas(branch, f"{path}.{comb}[{idx}]")
+
+
+def load_plugin_manifest(
+    manifest_path: str | Path,
+    *,
+    check_compat: bool = True,
+) -> dict[str, Any]:
+    target = Path(manifest_path)
+    if not target.is_file():
+        raise MarketError(f"Missing plugin.yaml: {target}")
+    raw = load_safe_yaml(target.read_text(encoding="utf-8"))
+    if not isinstance(raw, Mapping):
+        raise MarketError("plugin.yaml top-level must be a YAML mapping")
+    data = dict(raw)
+    check_finite_json(data, "plugin.yaml")
+    _validate_against_schema(data, "plugin-1.0.0.schema.json", "plugin.yaml")
+    if check_compat:
+        check_version_constraint(
+            CURRENT_PIES_VERSION,
+            str(data["compatibility"]["pies"]),
+            target_name="pies",
+        )
+    _check_nested_object_schemas(data["parameters_schema"], "parameters_schema")
+    return data
+
+
+def _scan_dir_files(plugin_dir: Path) -> tuple[set[str], set[str]]:
+    files: set[str] = set()
+    dirs: set[str] = set()
+    for dirpath, dirnames, filenames in os.walk(plugin_dir, topdown=True, followlinks=False):
+        cur = Path(dirpath)
+        rel = cur.relative_to(plugin_dir)
+        kept: list[str] = []
+        for d in sorted(dirnames):
+            if d in _COPY_IGNORE_DIRS:
+                continue
+            if (cur / d).is_symlink():
+                raise MarketError(f"Symlink forbidden in plugin directory: {cur / d}")
+            kept.append(d)
+            rel_d = (rel / d).as_posix() if rel != Path(".") else d
+            dirs.add(rel_d)
+        dirnames[:] = kept
+        for f in sorted(filenames):
+            fp = cur / f
+            if fp.suffix.lower() in _COPY_IGNORE_SUFFIXES:
+                continue
+            if fp.is_symlink():
+                raise MarketError(f"Symlink forbidden in plugin directory: {fp}")
+            rel_f = (rel / f).as_posix() if rel != Path(".") else f
+            if f in _FORBIDDEN_FILES or rel_f in _FORBIDDEN_FILES:
+                raise MarketError(f"Forbidden file in plugin package: {rel_f}")
+            files.add(rel_f)
+    return files, dirs
+
+
+def _scan_zip_files(zip_path: Path) -> tuple[dict[str, Any], set[str], set[str]]:
+    files: set[str] = set()
+    dirs: set[str] = set()
+    manifest_bytes: bytes | None = None
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for info in zf.infolist():
+            unix_mode = info.external_attr >> 16
+            if stat.S_ISLNK(unix_mode):
+                raise MarketError(f"Symlink forbidden in plugin ZIP: {info.filename}")
+            is_dir = info.is_dir() or info.filename.endswith("/")
+            raw = info.filename.rstrip("/") if is_dir else info.filename
+            if raw in ("", "."):
+                continue
+            rel = check_relative_path(raw, "zip_entry")
+            if is_dir:
+                dirs.add(rel)
+            else:
+                if PurePosixPath(rel).name in _FORBIDDEN_FILES:
+                    raise MarketError(f"Forbidden file in plugin ZIP: {rel}")
+                files.add(rel)
+                if rel == "plugin.yaml":
+                    manifest_bytes = zf.read(info.filename)
+    if manifest_bytes is None:
+        raise MarketError(f"Plugin ZIP missing root plugin.yaml: {zip_path}")
+    raw_manifest = load_safe_yaml(manifest_bytes.decode("utf-8"))
+    if not isinstance(raw_manifest, Mapping):
+        raise MarketError("plugin.yaml top-level must be a YAML mapping")
+    data = dict(raw_manifest)
+    check_finite_json(data, "plugin.yaml")
+    _validate_against_schema(data, "plugin-1.0.0.schema.json", "plugin.yaml")
+    check_version_constraint(CURRENT_PIES_VERSION, str(data["compatibility"]["pies"]), target_name="pies")
+    _check_nested_object_schemas(data["parameters_schema"], "parameters_schema")
+    return data, files, dirs
+
+
+def validate_plugin_package(
+    source: str | Path,
+    *,
+    run_tests: bool = False,
+    require_market_fields: bool = True,
+) -> dict[str, Any]:
+    del run_tests
+    path = Path(source)
+    if path.is_dir():
+        files, dirs = _scan_dir_files(path)
+        manifest = load_plugin_manifest(path / "plugin.yaml", check_compat=True)
+    elif path.is_file():
+        manifest, files, dirs = _scan_zip_files(path)
+    else:
+        raise MarketError(f"Plugin package does not exist: {path}")
+
+    kind = str(manifest["kind"])
+    plugin_id = str(manifest["plugin_id"])
+    parse_artifact_id(plugin_id, kind=kind, allow_user_namespace=not require_market_fields)
+    parse_semver(manifest["version"])
+
+    if require_market_fields:
+        if not manifest.get("license"):
+            raise MarketError("Market plugin.yaml must declare non-empty license")
+        for req_doc in ("README.md", "LICENSE"):
+            if req_doc not in files:
+                raise MarketError(f"Market plugin package missing required {req_doc}")
+
+    entrypoint = manifest["runtime"]["entrypoint"]
+    for tok in entrypoint:
+        if tok.startswith(("-", "/")) or "\\" in tok:
+            continue
+        if tok.startswith("./") or tok.endswith((".py", ".sh")):
+            rel_tok = tok.lstrip("./") if tok.startswith("./") else tok
+            norm_tok = check_relative_path(rel_tok, "runtime.entrypoint")
+            if norm_tok not in files:
+                raise MarketError(f"runtime.entrypoint script not found in plugin package: {tok!r}")
+
+    req_rel = manifest["runtime"].get("requirements")
+    if req_rel is not None:
+        norm_req = check_relative_path(req_rel, "runtime.requirements")
+        if norm_req not in files:
+            raise MarketError(f"runtime.requirements file missing: {req_rel!r}")
+
+    tests = manifest.get("tests") or ()
+    if require_market_fields and not tests:
+        raise MarketError("Market plugin.yaml must declare at least one self-test case")
+    seen_ids: set[str] = set()
+    for case in tests:
+        cid = str(case["id"])
+        if cid in seen_ids:
+            raise MarketError(f"Duplicate test case id: {cid!r}")
+        seen_ids.add(cid)
+        if "in" in case:
+            norm_in = check_relative_path(str(case["in"]).rstrip("/"), "tests.in")
+            norm_exp = check_relative_path(str(case["expected"]).rstrip("/"), "tests.expected")
+            if norm_in not in dirs and not any(f.startswith(f"{norm_in}/") for f in files):
+                raise MarketError(f"Test case {cid!r} input directory missing: {norm_in}")
+            if not any(f.startswith(f"{norm_exp}/") for f in files):
+                raise MarketError(f"Test case {cid!r} expected directory empty or missing: {norm_exp}")
+        else:
+            norm_in = check_relative_path(str(case["input"]), "tests.input")
+            norm_exp = check_relative_path(str(case["expected"]), "tests.expected")
+            if norm_in not in files or norm_exp not in files:
+                raise MarketError(f"Test case {cid!r} single-file fixture missing")
+
+    resources = manifest["resources"]
+    for key in ("cpu", "memory_mb", "timeout_seconds", "process_limit"):
+        if resources["default"][key] > resources["maximum"][key]:
+            raise MarketError(f"resources.default.{key} exceeds resources.maximum.{key}")
+
+    return {
+        "plugin_id": plugin_id,
+        "version": str(manifest["version"]),
+        "kind": kind,
+        "license": str(manifest.get("license") or ""),
+        "consumes": list(manifest["consumes"]),
+        "produces": list(manifest["produces"]),
+        "manifest": manifest,
+    }
+
+
+def pack_plugin_package(
+    source_dir: str | Path,
+    *,
+    output_path: str | Path,
+    run_validate: bool = True,
+    require_market_fields: bool = True,
+) -> dict[str, Any]:
+    src = Path(source_dir)
+    if run_validate:
+        validate_plugin_package(src, run_tests=False, require_market_fields=require_market_fields)
+    dest = Path(output_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+
+    rel_files: list[tuple[str, Path]] = []
+    for dirpath, dirnames, filenames in os.walk(src, topdown=True, followlinks=False):
+        cur = Path(dirpath)
+        dirnames[:] = sorted(d for d in dirnames if d not in _COPY_IGNORE_DIRS)
+        rel = cur.relative_to(src)
+        for fname in sorted(filenames):
+            fp = cur / fname
+            if fp.suffix.lower() in _COPY_IGNORE_SUFFIXES:
+                continue
+            rel_posix = (rel / fname).as_posix() if rel != Path(".") else fname
+            rel_files.append((rel_posix, fp))
+    rel_files.sort(key=lambda item: item[0])
+
+    with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        for rel_posix, fp in rel_files:
+            zinfo = zipfile.ZipInfo(filename=rel_posix, date_time=_FIXED_ZIP_TIME)
+            zinfo.compress_type = zipfile.ZIP_DEFLATED
+            zinfo.external_attr = (0o100644 & 0xFFFF) << 16
+            zf.writestr(zinfo, fp.read_bytes())
+
+    raw = dest.read_bytes()
+    return {
+        "path": str(dest),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "size_bytes": len(raw),
+    }
+
+
+def validate_stage_outputs(
+    kind: str,
+    out_dir: str | Path,
+    *,
+    produces: list[str] | tuple[str, ...] = (),
+) -> None:
+    """Validate stage container output files against single-source contracts/schemas/."""
+    out = Path(out_dir)
+    if kind == "predictor":
+        data = read_json_file(out / "prediction.json")
+        if (
+            not isinstance(data, Mapping)
+            or data.get("schema") != "ies.prediction-output"
+            or data.get("schema_version") != "1.0.0"
+            or not isinstance(data.get("predictions"), list)
+        ):
+            raise MarketError("prediction.json invalid: expected ies.prediction-output@1.0.0")
+        return
+    if kind == "generator":
+        manifest_path = out / "bundle" / "bundle.yaml"
+        if not manifest_path.is_file():
+            raise MarketError("generator output missing bundle/bundle.yaml")
+        data = load_safe_yaml(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(data, Mapping):
+            raise MarketError("bundle/bundle.yaml must be a mapping")
+        _validate_against_schema(data, "solver-bundle-1.0.0.schema.json", "bundle/bundle.yaml")
+        return
+    if kind == "solver":
+        data = read_json_file(out / "primal_solution.json")
+        _validate_against_schema(data, "primal-solution-1.0.0.schema.json", "primal_solution.json")
+        return
+    if kind == "algorithm":
+        data = read_json_file(out / "solution.json")
+        _validate_against_schema(data, "engineering-solution-1.0.0.schema.json", "solution.json")
+        return
+    if kind == "evaluator":
+        if "ies.financial-evaluation@1.0.0" in produces:
+            data = read_json_file(out / "financial_evaluation.json")
+            _validate_against_schema(
+                data, "financial-evaluation-1.0.0.schema.json", "financial_evaluation.json"
+            )
+            return
+        data = read_json_file(out / "evaluation_report.json")
+        _validate_against_schema(
+            data, "evaluation-report-1.0.0.schema.json", "evaluation_report.json"
+        )
+        return
+    raise MarketError(f"Unsupported stage kind for output validation: {kind!r}")

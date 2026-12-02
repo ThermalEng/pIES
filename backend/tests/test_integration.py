@@ -9,6 +9,7 @@
 执行方式: 内存 SQLite(StaticPool) + 临时对象存储目录 + 内存队列,
 不依赖部署 Postgres/Redis(与基础层降级路径一致)。
 """
+# ruff: noqa: E501
 
 from __future__ import annotations
 
@@ -148,10 +149,13 @@ def _auth(token: str) -> dict[str, str]:
 def _seed_admin(db: Session) -> int:
     """创建内置管理员(测试内不再强制改密, 等价于已改密的正式管理员,
     避免 C-02 强制改密门禁阻断管理端点)。"""
+    from stage_testkit import seed_official_stage_plugins
+
     user = identity.create_user(
         db, ADMIN_USERNAME, ADMIN_PASSWORD, role="admin", display_name="管理员",
         force_password_change=False,
     )
+    seed_official_stage_plugins(db, [user])
     return user.id
 
 
@@ -183,10 +187,13 @@ def _register_engineer(
 
 def _seed_engineer_direct(client: TestClient, db: Session) -> int:
     """直接创建工程师(绕开注册开关, 测试快捷路径)。"""
+    from stage_testkit import seed_official_stage_plugins
+
     user = identity.create_user(
         db, f"eng_{time.time():.0f}", ENGINEER_PASSWORD,
         role="engineer", force_password_change=False,
     )
+    seed_official_stage_plugins(db, [user])
     return user.id
 
 

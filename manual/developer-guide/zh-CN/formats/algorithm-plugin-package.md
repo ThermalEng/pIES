@@ -9,7 +9,7 @@
 流水线拓扑固定为：
 `冻结输入 → [predictions[]: 同层按插件分组执行] → (generator → solver → backend 极简子进程自动还原工程解 | algorithm) → [evaluators[]: 0..N 个评价器并联执行] → 最终封存结果`。
 
-**单进单出容器与框架零拷贝交接**：临时容器仅运行单输入（`/work/in`）、单输出（`/work/out`）的可插拔计算插件，**绝不承担搬运无关上游文件的职责**；跨环节只读不可变上下文（冻结装配、物化序列/价格、财务/评价确认）统一由 `backend` 调度框架经硬链接（`os.link`）零拷贝组装进目标环节只读 `/work/in`，跨步骤的原变量查表还原由 `backend` 在极简子进程（`spawn` 流式文件读写，退出立即释放内存）内完成：
+**单进单出纯进程容器、后端扁平标准化与零拷贝交接**：插件不依赖任何 pIES 私有 SDK，在容器工作目录 `/plugin` 下直接以 `plugin.yaml` 中 `runtime.entrypoint` 声明的命令参数数组启动，只读消费 `/work/in`（支持环境变量 `PIES_WORK_IN` 覆盖，默认 `/work/in`）并向 `/work/out`（支持 `PIES_WORK_OUT` 覆盖，默认 `/work/out`）写出公开契约产物，**绝不承担搬运无关上游文件的职责**。`backend` 在准备阶段输入时统一完成平台级扁平标准化（单位已换算为标准 SI 数值或显式线性系数 `scale` / `offset`、声明式方程与规划表达式已解析为标准 JSON 表达式 AST、拓扑网络与有效财务/评价事实已扁平化为标准 JSON、全部时间序列与 `monthly_daily` 价格曲线已物化为标准数值 CSV/数组、当前插件参数写入 `/work/in/parameters.json`），跨环节只读上下文经硬链接（`os.link`）零拷贝组装进目标 `/work/in`，阶段退出后由 `backend` 依据 `contracts/schemas/` 权威校验 `/work/out`，并在分步模式下由极简子进程（`spawn` 流式文件读写，退出立即释放内存）完成原变量工程解还原：
 
 | `kind` | `/work/in` 框架组装的只读输入 | `/work/out` 插件自身唯一产物 | 组合与契约标识（`consumes` / `produces`） |
 |---|---|---|---|
@@ -34,12 +34,11 @@
 ```text
 plugin.yaml
 requirements.txt       # 可选；仅用基础内置库时省略（强制 --network=none 构建）
-src/
-  __init__.py
-  solver.py
+solve.py
 tests/
   minimal_dir/         # 目录形态：in/ 映射为 /work/in/，expected/ 核对 /work/out/
     in/
+      parameters.json
       problem.mps
     expected/
       primal_solution.json
@@ -52,13 +51,13 @@ README.md
 
 ## `plugin.yaml` 清单
 
-Manifest 采用标准 YAML 书写，通过 `consumes` 与 `produces` 声明所消费与产出的公开数据契约标识：
+Manifest 采用标准 YAML 书写，通过 `consumes` 与 `produces` 声明所消费与产出的公开数据契约标识（权威 Schema 见 `contracts/schemas/plugin-1.0.0.schema.json`）：
 
 ```yaml
 schema: ies.algorithm-plugin
 schema_version: "1.0.0"
 plugin_id: acme.algorithm.capacity_search
-version: "1.2.0"
+version: "1.3.0"
 kind: algorithm
 name:
   zh_cn: 容量搜索算法
@@ -66,16 +65,16 @@ name:
 description: 用于连续与整数容量变量的受限启发式搜索。
 license: MPL-2.0
 compatibility:
-  pies: ">=1.2.0,<2.0.0"
+  pies: ">=1.3.0,<2.0.0"
 consumes:
   - ies.stage-input@1.0.0
 produces:
   - ies.engineering-solution@1.0.0
 runtime:
+  entrypoint: ["python3", "solve.py"]
   language: python
   python: "3.12"
   requirements: requirements.txt
-entrypoint: main:solve
 parameters_schema:
   type: object
   additionalProperties: false
@@ -108,14 +107,13 @@ extensions: {}
 |---|---|
 | `plugin_id` / `version` | 稳定命名空间 ID（`ies.*` / `<publisher>.*` / 本地 `user.<public_namespace>.*`）与三段式语义版本；插件自身版本（如 `ies.solver.highs@1.7.2`）与契约 `schema_version`（`1.0.0`）严格独立 |
 | `kind` | 封闭枚举：`predictor` / `generator` / `solver` / `evaluator` / `algorithm` |
-| `compatibility` | 兼容的 pIES 或 SDK 版本范围，不满足时在安装与任务提交闸门明确报错拒绝 |
+| `compatibility` | 兼容的 `pies` 平台版本范围（如 `pies: ">=1.3.0,<2.0.0"`），不满足时在安装与任务提交闸门明确报错拒绝 |
 | `consumes` / `produces` | 公开输入/输出数据契约标识列表，作为提交闸门校验上下游可组合性与评价器角色（主财务 vs 报告块）的权威依据 |
 | `capabilities` | 公开能力标识列表（唯一字符串数组，如 `finance.vat`、`finance.frozen_baseline`、`solver.milp` 等）；任务提交与对比门禁只读取本清单声明，禁止按插件 ID 推断能力；能力声明仅表示插件自称支持范围，不构成平台正确性认证 |
 | `modes` / `precisions` / `outputs` | 插件支持的计算模式（如 `planning`）、计算精度（`low` / `medium` / `high`）与输出类型（如 `solution`、`metrics`） |
 | `composition` | **可选组合约束段**：声明 `companions`、`solvers` / `evaluators` 兼容白名单，以及预测器结构属性（`depends_on_solve_result`、`accepts_any_target_type`、`target_types`、`needs_history`） |
-| `runtime` | Python 版本与可选 `requirements` 相对路径；`pies-plugin-base` 预装通用科学计算基础依赖（`numpy`、`highspy==1.7.2`，不含任何 `iesplan` 领域代码），未声明额外依赖时直接以 `--network=none` 构建 |
-| `entrypoint` | 固定 `<module.path>:<public_function>` 格式 |
-| `parameters_schema` | 内联 Draft 2020-12 JSON Schema，对应本插件在 `predictions[].parameters`、`options.<kind>` 或 `evaluators[].parameters` 中的专属参数槽 |
+| `runtime` | 必填 `entrypoint` 非空字符串命令数组（如 `["python3", "solve.py"]`，容器工作目录固定为 `/plugin`，不经 shell 解析，读写 `PIES_WORK_IN` 默认 `/work/in` 与 `PIES_WORK_OUT` 默认 `/work/out`），及可选 `language`、`python`、`requirements` 相对路径；`pies-plugin-base`（`docker/Dockerfile.plugin-base`）仅提供通用基础运行时（`python:3.12-slim` + `numpy` + `highspy==1.7.2` + `pyyaml`），零 pIES 私有包且无预设 runner `ENTRYPOINT`，未声明额外依赖时直接以 `--network=none` 构建 |
+| `parameters_schema` | 内联 Draft 2020-12 JSON Schema，对应本插件在 `predictions[].parameters`、`options.<kind>` 或 `evaluators[].parameters` 中的专属参数槽（运行期由 `backend` 写入 `/work/in/parameters.json`） |
 | `resources` | 默认与上限资源建议，最终受部署策略上限强制裁决 |
 | `advanced` | **可选高级扩展段**：流式分块声明、受信任二进制求解器参数模板及**可选** `companions` 限制（常规插件不得硬编码锁定对方 ID） |
 | `iteration` | **可选内部循环专用接口**：单容器内自闭环迭代进度上报（追加 NDJSON 至 `/work/out/iterations.jsonl`） |
@@ -126,7 +124,7 @@ extensions: {}
 - **三阶段网络隔离与单一指定源规则**：
   - ① 基础镜像 `pies-plugin-base` 构建阶段与声明了 `requirements` 的插件受控构建阶段允许按配置拉取依赖（零宿主机业务目录挂载、零业务凭证注入；`pip_index_url` 留空时使用默认公网 PyPI，**非空时仅传 `--index-url <pip_index_url>`**，不拼接 `--extra-index-url`）；镜像构建与长时 Docker 调用在独立执行单元中进行以避免阻塞 HTTP 请求与计算调度，依赖安装失败时标记 `build_failed` 并明确提示联系管理员处理；
   - ② 未声明 `requirements` 的插件镜像构建阶段强制 `--network=none`，直接复用 `pies-plugin-base`；
-  - ③ 所有插件断网自检（`tests`）与运行期任务计算阶段一律强制 `--network=none`，全部自检通过后才转入 `ready`。`pies-sdk validate` 与 `pies-sdk pack` 统一覆盖全部五类插件。
+  - ③ 所有插件断网自检（`tests`）与运行期任务计算阶段一律强制 `--network=none`，全部自检及 `contracts/schemas/` 输出契约校验通过后才转入 `ready`。`backend` 安装链路与 `pies_market.check_pr` 统一覆盖全部五类插件。
 - **运行期隔离、同源财务评价与直接卸载**：
   - 所有计算环节均以 `--network=none`、只读挂载 `/work/in` 与独立 CPU/内存限额的临时容器运行；内置财务评价器复用同源财务领域规则对标准工程解做正向全量评价（与内置生成器优化目标数学口径严格一致），**平台与自检门禁仅校验公开契约结构合法性，不复核插件物理最优性，也不为任何第三方插件的计算正确性背书**；
   - 仅公共市场远端下载入库前核对 `index.json` 声明的 `sha256`，入库后内部永不存储或重算 `sha256`；

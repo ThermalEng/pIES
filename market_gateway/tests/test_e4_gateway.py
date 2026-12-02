@@ -8,8 +8,10 @@ import hashlib
 import json
 import logging
 import re
+import secrets
 import smtplib
 import socketserver
+import stat
 import threading
 import time
 import zipfile
@@ -21,16 +23,16 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi.testclient import TestClient
-from pies_market import check_market_pr
-from pies_sdk import (
-    PluginValidationError,
-    compute_publisher_email_digest,
-    generate_public_namespace,
-    pack_plugin_package,
-    write_json_file,
-)
 
 from pies_market_gateway import GatewaySettings, create_app
+from pies_market_gateway.contracts import (
+    GatewayValidationError,
+    compute_publisher_email_digest,
+    load_safe_yaml,
+    validate_device_model_mapping,
+    validate_plugin_zip_preflight,
+    validate_publishers_registry,
+)
 from pies_market_gateway.tokens import (
     issue_otp_challenge,
     issue_submission_token,
@@ -40,8 +42,11 @@ from pies_market_gateway.tokens import (
 
 GATEWAY_SRC_DIR = Path(__file__).resolve().parents[1] / "pies_market_gateway"
 SECRET = "e4-gateway-test-hmac-secret"
+_CROCKFORD_BASE32_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
+_DETERMINISTIC_ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 
 _FORBIDDEN_MODULE_PREFIXES = (
+    "pies_sdk",
     "iesplan",
     "sqlalchemy",
     "psycopg",
@@ -50,6 +55,29 @@ _FORBIDDEN_MODULE_PREFIXES = (
     "celery",
     "pies_job_runner",
 )
+
+
+def _generate_public_namespace() -> str:
+    return "".join(secrets.choice(_CROCKFORD_BASE32_ALPHABET) for _ in range(12))
+
+
+def _write_json_file(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    path.write_text(text, encoding="utf-8")
+
+
+def _pack_plugin_dir(src_dir: Path, out_zip: Path) -> Path:
+    out_zip.parent.mkdir(parents=True, exist_ok=True)
+    files = sorted(p for p in src_dir.rglob("*") if p.is_file())
+    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for file_path in files:
+            rel_posix = file_path.relative_to(src_dir).as_posix()
+            info = zipfile.ZipInfo(filename=rel_posix, date_time=_DETERMINISTIC_ZIP_TIME)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = (stat.S_IFREG | 0o644) << 16
+            zf.writestr(info, file_path.read_bytes())
+    return out_zip
 
 
 class _LocalSmtpServer:
@@ -403,16 +431,15 @@ def _build_plugin_zip(
             "description: ACME evaluator plugin.\n"
             "license: MPL-2.0\n"
             "compatibility:\n"
-            '  pies: ">=1.2.0,<2.0.0"\n'
-            '  sdk: ">=1.2.0,<2.0.0"\n'
+            '  pies: ">=1.3.0,<2.0.0"\n'
             "consumes:\n"
             "  - ies.engineering-solution@1.0.0\n"
             "produces:\n"
             "  - ies.evaluation-report@1.0.0\n"
             "runtime:\n"
+            '  entrypoint: ["python3", "evaluate.py"]\n'
             "  language: python\n"
             '  python: "3.12"\n'
-            "entrypoint: evaluate:evaluate\n"
             "parameters_schema:\n"
             "  type: object\n"
             "  additionalProperties: false\n"
@@ -433,7 +460,7 @@ def _build_plugin_zip(
         else ""
     )
     (src / "evaluate.py").write_text(
-        f"{import_side_effect}def evaluate(ctx):\n    pass\n",
+        f"{import_side_effect}if __name__ == '__main__':\n    pass\n",
         encoding="utf-8",
     )
     (src / "README.md").write_text(
@@ -441,10 +468,8 @@ def _build_plugin_zip(
         encoding="utf-8",
     )
     (src / "LICENSE").write_text("MPL-2.0\n", encoding="utf-8")
-    (src / "tests/minimal/in").mkdir(parents=True)
-    (src / "tests/minimal/expected").mkdir(parents=True)
-    write_json_file(src / "tests/minimal/in/request.json", {"parameters": {}})
-    write_json_file(
+    _write_json_file(src / "tests/minimal/in/parameters.json", {})
+    _write_json_file(
         src / "tests/minimal/expected/evaluation_report.json",
         {
             "schema": "ies.evaluation-report",
@@ -457,8 +482,7 @@ def _build_plugin_zip(
         },
     )
     out_zip = tmp_path / f"{plugin_id}-{version}.algorithm.zip"
-    pack_plugin_package(src, output_path=out_zip, run_validate=False, require_market_fields=True)
-    return out_zip
+    return _pack_plugin_dir(src, out_zip)
 
 
 def _make_settings(smtp_port: int, github_url: str, **overrides: Any) -> GatewaySettings:
@@ -512,7 +536,7 @@ def test_stateless_otp_challenge_and_submission_token_roundtrip() -> None:
         "maintainer@acme.org", hmac_secret=SECRET
     )
 
-    with pytest.raises(PluginValidationError, match="Invalid OTP code"):
+    with pytest.raises(GatewayValidationError, match="Invalid OTP code"):
         verify_otp_challenge(
             challenge,
             email="maintainer@acme.org",
@@ -520,7 +544,7 @@ def test_stateless_otp_challenge_and_submission_token_roundtrip() -> None:
             hmac_secret=SECRET,
             now=1100,
         )
-    with pytest.raises(PluginValidationError, match="email mismatch"):
+    with pytest.raises(GatewayValidationError, match="email mismatch"):
         verify_otp_challenge(
             challenge,
             email="other@acme.org",
@@ -528,7 +552,7 @@ def test_stateless_otp_challenge_and_submission_token_roundtrip() -> None:
             hmac_secret=SECRET,
             now=1100,
         )
-    with pytest.raises(PluginValidationError, match="expired"):
+    with pytest.raises(GatewayValidationError, match="expired"):
         verify_otp_challenge(
             challenge,
             email="maintainer@acme.org",
@@ -552,9 +576,9 @@ def test_stateless_otp_challenge_and_submission_token_roundtrip() -> None:
     )
     assert sub_claims["email_digest"] == claims["email_digest"]
 
-    with pytest.raises(PluginValidationError, match="purpose"):
+    with pytest.raises(GatewayValidationError, match="purpose"):
         verify_submission_token(challenge, hmac_secret=SECRET, now=1100)
-    with pytest.raises(PluginValidationError, match="purpose"):
+    with pytest.raises(GatewayValidationError, match="purpose"):
         verify_otp_challenge(
             sub_token,
             email="maintainer@acme.org",
@@ -562,9 +586,9 @@ def test_stateless_otp_challenge_and_submission_token_roundtrip() -> None:
             hmac_secret=SECRET,
             now=2200,
         )
-    with pytest.raises(PluginValidationError, match="signature"):
+    with pytest.raises(GatewayValidationError, match="signature"):
         verify_submission_token(sub_token + "x", hmac_secret=SECRET, now=2200)
-    with pytest.raises(PluginValidationError, match="expired"):
+    with pytest.raises(GatewayValidationError, match="expired"):
         verify_submission_token(sub_token, hmac_secret=SECRET, now=2601)
 
 
@@ -629,17 +653,30 @@ def test_e2e_device_and_plugin_submissions_and_conflict(
         assert plug_body["branch"] == "submit/acme.evaluator.carbon-1.0.0"
         assert not sentinel.exists()
 
-        # Materialize the PR #2 tree on disk and validate with E3 check_market_pr!
+        # Materialize the PR #2 tree on disk and verify committed market layout & schemas!
         checkout = tmp_path / "pr_checkout"
         for rel_path, content in gh.branches[plug_body["branch"]].items():
             dest = checkout / rel_path
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(content)
 
-        summary = check_market_pr(checkout, docker_selftest=False)
-        assert summary["ok"] is True
-        assert summary["artifacts_checked"] == 2
-        assert summary["publishers_count"] == 1
+        pub_doc = validate_publishers_registry(
+            load_safe_yaml((checkout / "publishers.yaml").read_text(encoding="utf-8"))
+        )
+        assert list(pub_doc["publishers"]) == ["acme"]
+        dev_dir = checkout / "artifacts/acme/acme.device.chp_unit/r1"
+        dev_meta = load_safe_yaml((dev_dir / "meta.yaml").read_text(encoding="utf-8"))
+        assert dev_meta["compatibility"] == {"pies": ">=1.3.0,<2.0.0"}
+        validate_device_model_mapping(
+            load_safe_yaml((dev_dir / "acme.device.chp_unit.device.yaml").read_text(encoding="utf-8"))
+        )
+        plug_dir = checkout / "artifacts/acme/acme.evaluator.carbon/1.0.0"
+        plug_meta = load_safe_yaml((plug_dir / "meta.yaml").read_text(encoding="utf-8"))
+        assert plug_meta["compatibility"] == {"pies": ">=1.3.0,<2.0.0"}
+        parsed_manifest, _ = validate_plugin_zip_preflight(
+            plug_dir / "acme.evaluator.carbon-1.0.0.algorithm.zip"
+        )
+        assert parsed_manifest.plugin_id == "acme.evaluator.carbon"
 
         for pr in gh.pulls:
             assert "maintainer" not in pr["body"].lower()
@@ -885,7 +922,7 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
         owner_token = issue_submission_token(email="owner@acme.org", hmac_secret=SECRET)
         intruder_token = issue_submission_token(email="intruder@evil.org", hmac_secret=SECRET)
         suspended_token = issue_submission_token(email="frozen@beta.org", hmac_secret=SECRET)
-        ns = generate_public_namespace()
+        ns = _generate_public_namespace()
 
         # 1) Wrong publisher digest -> 403
         assert (
@@ -932,7 +969,7 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
             == 422
         )
 
-        # 5) Conflicting license override & invalid compatibility_json rejected (422)
+        # 5) Conflicting license, invalid compatibility_json, & retired sdk keys rejected (422)
         clean_zip = _build_plugin_zip(tmp_path / "clean", plugin_id="acme.evaluator.clean")
         assert (
             client.post(
@@ -943,15 +980,20 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
             ).status_code
             == 422
         )
-        assert (
-            client.post(
-                "/v1/submissions",
-                headers={"Authorization": f"Bearer {owner_token}"},
-                data={"kind": "evaluator", "compatibility_json": '{"pies": 123}'},
-                files={"file": ("acme.evaluator.clean-1.0.0.algorithm.zip", clean_zip.read_bytes())},
-            ).status_code
-            == 422
-        )
+        for bad_compat in (
+            '{"pies": 123}',
+            '{"pies": ">=1.3.0,<2.0.0", "sdk": ">=1.2.0"}',
+            '{"pies/sdk": ">=1.2.0"}',
+        ):
+            assert (
+                client.post(
+                    "/v1/submissions",
+                    headers={"Authorization": f"Bearer {owner_token}"},
+                    data={"kind": "evaluator", "compatibility_json": bad_compat},
+                    files={"file": ("acme.evaluator.clean-1.0.0.algorithm.zip", clean_zip.read_bytes())},
+                ).status_code
+                == 422
+            )
 
         # 6) ZIP-bomb expanded size check rejects BEFORE extraction -> 413
         bomb_zip = tmp_path / "bomb.algorithm.zip"

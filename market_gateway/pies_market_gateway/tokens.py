@@ -11,7 +11,7 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
-from pies_sdk import PluginValidationError, compute_publisher_email_digest
+from pies_market_gateway.contracts import GatewayValidationError, compute_publisher_email_digest
 
 
 def _require_secret_bytes(hmac_secret: str | bytes) -> bytes:
@@ -22,7 +22,7 @@ def _require_secret_bytes(hmac_secret: str | bytes) -> bytes:
     else:
         raise TypeError("hmac_secret must be str or bytes")
     if not raw:
-        raise PluginValidationError("hmac_secret must not be empty")
+        raise GatewayValidationError("hmac_secret must not be empty")
     return raw
 
 
@@ -51,33 +51,33 @@ def _verify_signed_token(
     now: int | None = None,
 ) -> dict[str, Any]:
     if not isinstance(token, str) or "." not in token:
-        raise PluginValidationError("Malformed signed token")
+        raise GatewayValidationError("Malformed signed token")
     encoded, dot, sig = token.partition(".")
     if not dot or not encoded or not sig or "." in sig:
-        raise PluginValidationError("Malformed signed token")
+        raise GatewayValidationError("Malformed signed token")
 
     expected_sig = hmac.new(secret, encoded.encode("ascii"), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(sig, expected_sig):
-        raise PluginValidationError("Invalid token signature")
+        raise GatewayValidationError("Invalid token signature")
 
     try:
         payload = json.loads(_b64url_decode(encoded).decode("utf-8"))
     except Exception as exc:
-        raise PluginValidationError(f"Malformed token payload: {exc}") from exc
+        raise GatewayValidationError(f"Malformed token payload: {exc}") from exc
 
     if not isinstance(payload, dict):
-        raise PluginValidationError("Token payload must be a JSON object")
+        raise GatewayValidationError("Token payload must be a JSON object")
     if payload.get("purpose") != expected_purpose:
-        raise PluginValidationError(
+        raise GatewayValidationError(
             f"Token purpose mismatch: expected {expected_purpose!r}, got {payload.get('purpose')!r}"
         )
 
     exp = payload.get("exp")
     if isinstance(exp, bool) or not isinstance(exp, int):
-        raise PluginValidationError("Token missing integer 'exp'")
+        raise GatewayValidationError("Token missing integer 'exp'")
     current_time = int(time.time()) if now is None else int(now)
     if current_time > exp:
-        raise PluginValidationError("Token has expired")
+        raise GatewayValidationError("Token has expired")
     return payload
 
 
@@ -97,14 +97,14 @@ def issue_otp_challenge(
 ) -> str:
     """Issue a stateless HMAC-signed OTP challenge token bound to email digest and expiry."""
     if not isinstance(otp_code, str) or not otp_code.strip():
-        raise PluginValidationError("otp_code must be a non-empty string")
+        raise GatewayValidationError("otp_code must be a non-empty string")
     if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or ttl_seconds < 1:
-        raise PluginValidationError("ttl_seconds must be a positive integer")
+        raise GatewayValidationError("ttl_seconds must be a positive integer")
     secret = _require_secret_bytes(hmac_secret)
     issued_at = int(time.time()) if now is None else int(now)
     challenge_salt = secrets.token_hex(16) if salt is None else salt
     if not isinstance(challenge_salt, str) or not challenge_salt:
-        raise PluginValidationError("salt must be a non-empty string")
+        raise GatewayValidationError("salt must be a non-empty string")
     email_digest = compute_publisher_email_digest(email, hmac_secret=secret)
     payload = {
         "purpose": "otp_challenge",
@@ -127,7 +127,7 @@ def verify_otp_challenge(
 ) -> dict[str, Any]:
     """Verify an OTP challenge token against email, otp_code, HMAC signature, and expiry."""
     if not isinstance(otp_code, str) or not otp_code:
-        raise PluginValidationError("otp_code must be a non-empty string")
+        raise GatewayValidationError("otp_code must be a non-empty string")
     secret = _require_secret_bytes(hmac_secret)
     payload = _verify_signed_token(
         challenge_token,
@@ -140,15 +140,15 @@ def verify_otp_challenge(
     if not isinstance(stored_email_digest, str) or not hmac.compare_digest(
         stored_email_digest, email_digest
     ):
-        raise PluginValidationError("OTP challenge email mismatch")
+        raise GatewayValidationError("OTP challenge email mismatch")
 
     salt = payload.get("salt")
     stored_otp_digest = payload.get("otp_digest")
     if not isinstance(salt, str) or not isinstance(stored_otp_digest, str):
-        raise PluginValidationError("Malformed OTP challenge claims")
+        raise GatewayValidationError("Malformed OTP challenge claims")
     expected_otp_digest = _otp_digest(secret, salt, email_digest, otp_code)
     if not hmac.compare_digest(stored_otp_digest, expected_otp_digest):
-        raise PluginValidationError("Invalid OTP code")
+        raise GatewayValidationError("Invalid OTP code")
     return payload
 
 
@@ -162,12 +162,12 @@ def issue_submission_token(
 ) -> str:
     """Issue a short-lived stateless market submission token bound to email digest."""
     if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or ttl_seconds < 1:
-        raise PluginValidationError("ttl_seconds must be a positive integer")
+        raise GatewayValidationError("ttl_seconds must be a positive integer")
     secret = _require_secret_bytes(hmac_secret)
     issued_at = int(time.time()) if now is None else int(now)
     token_nonce = secrets.token_hex(16) if nonce is None else nonce
     if not isinstance(token_nonce, str) or not token_nonce:
-        raise PluginValidationError("nonce must be a non-empty string")
+        raise GatewayValidationError("nonce must be a non-empty string")
     payload = {
         "purpose": "market_submission",
         "email_digest": compute_publisher_email_digest(email, hmac_secret=secret),
@@ -195,9 +195,9 @@ def verify_submission_token(
     )
     stored_email_digest = payload.get("email_digest")
     if not isinstance(stored_email_digest, str) or len(stored_email_digest) != 64:
-        raise PluginValidationError("Submission token missing valid email_digest")
+        raise GatewayValidationError("Submission token missing valid email_digest")
     if expected_email is not None:
         expected_digest = compute_publisher_email_digest(expected_email, hmac_secret=secret)
         if not hmac.compare_digest(stored_email_digest, expected_digest):
-            raise PluginValidationError("Submission token email mismatch")
+            raise GatewayValidationError("Submission token email mismatch")
     return payload

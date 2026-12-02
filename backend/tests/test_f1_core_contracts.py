@@ -13,10 +13,10 @@ from iesplan.computation import (
     CALCULATION_CONFIG_FIELDS,
     CALCULATION_CONFIG_SCHEMA,
     CALCULATION_CONFIG_VERSION,
-    ComputationUnavailableError,
     SOLVER_BUNDLE_SCHEMA,
     SOLVER_BUNDLE_VERSION,
     CalculationConfig,
+    ComputationUnavailableError,
     SolverBundle,
     SolverBundleManifest,
     export_bundle_files,
@@ -830,26 +830,26 @@ def test_alignment_with_sdk_f1_contract_payloads() -> None:
     env_root = os.environ.get("PIES_REPO_ROOT")
     candidates = [pathlib.Path(env_root)] if env_root else []
     candidates.extend([pathlib.Path(__file__).resolve().parents[2], pathlib.Path("/repo")])
-    sdk_schema_dir = next(
+    schema_dir = next(
         (
-            c / "sdk" / "pies_sdk" / "schema"
+            c / "contracts" / "schemas"
             for c in candidates
-            if (c / "sdk" / "pies_sdk" / "schema").is_dir()
+            if (c / "contracts" / "schemas").is_dir()
         ),
         None,
     )
-    if sdk_schema_dir is not None:
-        Draft202012Validator(_load_json(sdk_schema_dir / "primal-solution-1.0.0.schema.json")).validate(
+    if schema_dir is not None:
+        Draft202012Validator(_load_json(schema_dir / "primal-solution-1.0.0.schema.json")).validate(
             primal_payload
         )
         eng_validator = Draft202012Validator(
-            _load_json(sdk_schema_dir / "engineering-solution-1.0.0.schema.json")
+            _load_json(schema_dir / "engineering-solution-1.0.0.schema.json")
         )
         eng_validator.validate(eng_feasible)
         eng_validator.validate(eng_infeasible)
         Draft202012Validator(
-            _load_json(sdk_schema_dir / "evaluation-report-1.0.0.schema.json")
+            _load_json(schema_dir / "evaluation-report-1.0.0.schema.json")
         ).validate(report_payload)
-        plugin_schema = _load_json(sdk_schema_dir / "plugin-1.0.0.schema.json")
+        plugin_schema = _load_json(schema_dir / "plugin-1.0.0.schema.json")
         assert "consumes" in plugin_schema["properties"]
         assert "produces" in plugin_schema["properties"]

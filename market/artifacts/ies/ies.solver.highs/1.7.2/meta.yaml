@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: "1.0.0"
+id: ies.solver.highs
+kind: solver
+version: "1.7.2"
+name:
+  zh_cn: HiGHS 求解器
+  en_us: HiGHS MILP/LP Solver
+description: Official isolated HiGHS 1.7.2 solver stage with on_demand_mutex acceleration against read-only /work/in/bundle/.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: ">=1.3.0,<2.0.0"
+delisted: false

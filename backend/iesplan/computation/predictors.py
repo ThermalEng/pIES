@@ -22,15 +22,11 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
 from iesplan.computation.errors import ComputationUnavailableError
-
-#: 首个内置 predictor 精确引用(与 calculation-config 文档示例同一)。
-NAIVE_PREDICTOR_REF = "ies.predictor.naive@1.0.0"
 
 #: 训练产物字节媒体类型(确定性 JSON)。
 TRAINING_ARTIFACT_MEDIA_TYPE = "application/json"
@@ -174,133 +170,11 @@ def build_predictor_registry(providers: tuple[Predictor, ...]) -> PredictorRegis
     return PredictorRegistry(seen)
 
 
-def _artifact_bytes(
-    *,
-    algorithm: str,
-    parameters: Mapping[str, object],
-    seed: int | None,
-    device: str,
-    interface: str,
-    target_type: str,
-    history_object_id: str,
-    history_points: int,
-    learned: Mapping[str, object],
-) -> bytes:
-    """训练产物确定性字节(稳定键序 JSON; 相同输入恒得相同字节)。"""
-    return json.dumps(
-        {
-            "schema": "ies.prediction-artifact",
-            "algorithm": algorithm,
-            "parameters": dict(parameters),
-            "seed": seed,
-            "target": {"device": device, "interface": interface, "target_type": target_type},
-            "history": {"object_id": history_object_id, "points": history_points},
-            "learned": dict(learned),
-        },
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-
-
-class NaivePredictor:
-    """朴素携载 predictor(首个真实预测能力, 全确定性)。
-
-    语义: 以历史序列最后一个有限值携载全周期(末值保持)。种子不参与
-    数值计算, 只记入产物与回执以保可复现追溯。忽略 ``previous``(上一轮
-    结果) —— 自回归类算法由后续 predictor 实现, 本算法不伪装使用。
-    接受任意目标类型(结构与目标类型无关); 空历史即结构错误, 不补零。
-    """
-
-    @property
-    def descriptor(self) -> PredictorDescriptor:
-        return PredictorDescriptor(
-            ref=NAIVE_PREDICTOR_REF,
-            depends_on_solve_result=False,
-            accepts_any_target_type=True,
-            needs_history=True,
-            description="末值携载(全确定性, 种子只追溯不参与计算)",
-        )
-
-    def validate_parameters(self, parameters: Mapping[str, object]) -> None:
-        """朴素算法无参数约束: 接受任意映射(形态已由配置载体保证)。"""
-        return None
-
-    def predict(
-        self,
-        *,
-        device: str,
-        interface: str,
-        target_type: str,
-        history: tuple[float, ...],
-        history_object_id: str,
-        parameters: Mapping[str, object],
-        seed: int | None,
-        point_count: int,
-    ) -> PredictedTarget:
-        if not history:
-            raise ValueError(
-                f"朴素预测无历史可携: {device!r} x {interface!r}"
-            )
-        last = history[-1]
-        if not isinstance(last, (int, float)) or isinstance(last, bool):
-            raise ValueError(
-                f"朴素预测历史末值非数值: {device!r} x {interface!r} x {last!r}"
-            )
-        values = tuple(float(last) for _ in range(point_count))
-        artifact = _artifact_bytes(
-            algorithm=NAIVE_PREDICTOR_REF,
-            parameters=parameters,
-            seed=seed,
-            device=device,
-            interface=interface,
-            target_type=target_type,
-            history_object_id=history_object_id,
-            history_points=len(history),
-            learned={"method": "naive_carry", "last_value": float(last)},
-        )
-        receipt: dict[str, object] = {
-            "target_type": target_type,
-            "algorithm": NAIVE_PREDICTOR_REF,
-            "parameters": dict(parameters),
-            "feature_order": ["history_value"],
-            "target_order": [interface],
-            "training_input_refs": {"history": history_object_id},
-            # 朴素携载的学习目标即历史对象接口列末值：真实对象引用，
-            # 非推断；未来协变量无装配绑定字段，契约待定，保持空。
-            "training_target_refs": {interface: history_object_id},
-            "covariate_refs": {},
-            "seed": seed,
-            "output_series": {
-                "device": device,
-                "interface": interface,
-                "mode": "data_predict",
-                "point_count": point_count,
-            },
-        }
-        return PredictedTarget(
-            device=device,
-            interface=interface,
-            target_type=target_type,
-            values=values,
-            history_object_id=history_object_id,
-            artifact=artifact,
-            receipt=receipt,
-        )
-
-
-#: 内置 predictor(组合根显式注册, 无动态发现)。
-NAIVE_PREDICTOR = NaivePredictor()
-
-
 __all__ = [
-    "NAIVE_PREDICTOR",
-    "NAIVE_PREDICTOR_REF",
     "TRAINING_ARTIFACT_MEDIA_TYPE",
     "PredictedTarget",
     "Predictor",
     "PredictorDescriptor",
     "PredictorRegistry",
-    "NaivePredictor",
     "build_predictor_registry",
 ]

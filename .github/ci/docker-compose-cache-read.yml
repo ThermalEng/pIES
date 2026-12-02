@@ -5,6 +5,7 @@
 services:
   backend:
     build:
-      context: ./backend
+      context: .
+      dockerfile: backend/Dockerfile
       cache_from:
         - type=gha,scope=pies-backend-py312-v1

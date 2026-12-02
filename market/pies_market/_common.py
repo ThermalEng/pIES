@@ -1,4 +1,4 @@
-"""Shared YAML loading and market validation error types (zero backend deps)."""
+"""Shared YAML loading and market validation error types (zero backend/SDK deps)."""
 
 from __future__ import annotations
 
@@ -6,15 +6,20 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from pies_sdk import PluginValidationError, SafeYamlError, check_finite_json, load_safe_yaml
+from pies_market._contracts import (
+    MarketError,
+    SafeYamlError,
+    check_finite_json,
+    load_safe_yaml,
+)
 
 
-class MarketValidationError(PluginValidationError):
+class MarketValidationError(MarketError):
     """Raised when market registry, device model, plugin artifact, or metadata fails validation."""
 
 
 def load_strict_yaml(path: str | Path, *, label: str = "yaml") -> Mapping[str, Any]:
-    """Load a YAML mapping file via SDK safe YAML loader with finite-number validation."""
+    """Load a YAML mapping file via strict safe YAML loader with finite-number validation."""
     target = Path(path)
     if not target.is_file():
         raise MarketValidationError(f"Missing required {label} file: {target}")

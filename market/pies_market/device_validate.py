@@ -8,10 +8,15 @@ from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator
-from pies_sdk import check_finite_json, load_device_model_schema, load_safe_yaml, parse_artifact_id
-from pies_sdk.errors import SafeYamlError
 
 from pies_market._common import MarketValidationError
+from pies_market._contracts import (
+    SafeYamlError,
+    check_finite_json,
+    load_contract_schema,
+    load_safe_yaml,
+    parse_artifact_id,
+)
 
 DEVICE_MODEL_SCHEMA = "ies.device-model"
 DEVICE_MODEL_VERSION = "1.0.0"
@@ -19,7 +24,7 @@ DEVICE_MODEL_VERSION = "1.0.0"
 
 @lru_cache(maxsize=1)
 def _device_model_validator() -> Draft202012Validator:
-    return Draft202012Validator(load_device_model_schema())
+    return Draft202012Validator(load_contract_schema("device-model-1.0.0.schema.json"))
 
 
 def validate_device_model_mapping(

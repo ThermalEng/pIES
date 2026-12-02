@@ -312,7 +312,7 @@ def materialize_non_predictive_series(
     )
 
 
-def _project_column(data: bytes, interface_id: str) -> list[float]:
+def project_column(data: bytes, interface_id: str) -> list[float]:
     """从已确认 CSV 字节投影单列数值（文件顺序即 step 顺序）。
 
     只读取不校验：UTF-8 解码（BOM 按标准库语义），跳过前置 ``#`` 元数据
@@ -334,6 +334,9 @@ def _project_column(data: bytes, interface_id: str) -> list[float]:
         for cells in rows[1:]
         if any(cell.strip() for cell in cells)
     ]
+
+
+_project_column = project_column
 
 
 def materialize_predicted_series(
@@ -418,4 +421,5 @@ __all__ = [
     "collect_resource_ids",
     "materialize_non_predictive_series",
     "materialize_predicted_series",
+    "project_column",
 ]

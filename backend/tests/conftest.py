@@ -14,6 +14,7 @@ import os
 
 os.environ["IESPLAN_DB_URL"] = "sqlite+pysqlite://"
 os.environ["IESPLAN_QUEUE"] = "memory"
+os.environ.pop("IESPLAN_OFFICIAL_SUITE_DIR", None)
 
 import pytest
 

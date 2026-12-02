@@ -218,8 +218,11 @@ def test_model_api_non_owner_denied_and_owner_allowed(client: TestClient, db: Se
 
 def test_non_owner_cannot_cancel_or_retry_task(client: TestClient, db: Session) -> None:
     """非所有者取消/重试任务 → 403(要求项目 edit 能力, 仅所有者具备)。"""
+    from stage_testkit import seed_official_stage_plugins
+
     owner = make_user(db, "owner_c05")
     make_user(db, "other_c05")
+    seed_official_stage_plugins(db, [owner])
     owner_token = _login(client, "owner_c05")
     pid = _create_project(client, owner_token, "任务权限项目")
 

@@ -199,6 +199,9 @@ def _declare_finance(db: Session, user, pid: int) -> None:
 
 def _prepare_project(client: TestClient, db: Session, user, name: str = "结果测试项目") -> int:
     """准备项目: 创建 + 显式财务声明 + 显式计算声明 + 固化不可变版本(计算任务快照装配的前提)。"""
+    from stage_testkit import seed_official_stage_plugins
+
+    seed_official_stage_plugins(db, [user])
     resp = client.post(
         "/api/projects",
         json={

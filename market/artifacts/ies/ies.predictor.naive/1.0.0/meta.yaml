@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: "1.0.0"
+id: ies.predictor.naive
+kind: predictor
+version: "1.0.0"
+name:
+  zh_cn: 朴素末值携载预测器
+  en_us: Naive Carry-Forward Predictor
+description: Official deterministic naive carry-forward predictor (last finite historical value across horizon).
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: ">=1.3.0,<2.0.0"
+delisted: false

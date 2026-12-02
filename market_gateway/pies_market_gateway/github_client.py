@@ -9,10 +9,13 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
-import yaml
-from pies_sdk import PiesSdkError, validate_publishers_registry
 
 from pies_market_gateway.config import GatewaySettings
+from pies_market_gateway.contracts import (
+    GatewayValidationError,
+    load_safe_yaml,
+    validate_publishers_registry,
+)
 
 
 class GitHubGatewayError(Exception):
@@ -87,9 +90,9 @@ class GitHubSubmissionClient:
         except UnicodeDecodeError as exc:
             raise GitHubGatewayError("Upstream publishers.yaml is not valid UTF-8") from exc
         try:
-            parsed = yaml.safe_load(raw_text)
+            parsed = load_safe_yaml(raw_text)
             return validate_publishers_registry(parsed)
-        except (yaml.YAMLError, PiesSdkError) as exc:
+        except GatewayValidationError as exc:
             raise GitHubGatewayError(f"Invalid publishers.yaml payload: {exc}") from exc
 
     def fetch_publishers_registry(self) -> dict[str, Any]:

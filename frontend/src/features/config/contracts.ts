@@ -34,7 +34,7 @@ export interface StageCatalogEntryDto {
   consumes: string[]
   produces: string[]
   parameters_schema: Record<string, unknown> | null
-  source: 'builtin' | 'ecosystem'
+  source: 'ecosystem'
 }
 
 /** 动态阶段目录(GET /api/ecosystem/stage-catalog)。 */

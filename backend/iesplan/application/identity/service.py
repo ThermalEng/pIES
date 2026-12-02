@@ -271,6 +271,11 @@ def create_user(
     )
     # 追加式授权: 授权人缺省为本人(自注册), 否则为操作管理员
     identity_domain.grant_role(db, user_id=user.id, role_id=role_row.id, granted_by=created_by or user.id)
+    from iesplan.application.ecosystem import enable_official_suite_for_user
+
+    enable_official_suite_for_user(
+        db, user.id, official_suite_dir=settings.official_suite_dir
+    )
     db.commit()
     return user
 

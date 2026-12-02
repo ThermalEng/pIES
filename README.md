@@ -126,7 +126,7 @@ flowchart TB
 
 ## ⚡ 3 步快速上手（Docker）
 
-项目采用完整容器化编排，收敛为 **5 个常驻核心容器**（`postgres` + `redis` + `job_runner` + `backend` + `web`）以及首次启动自动构建的一次性 `builtin_stages` 内置计算镜像（`pies-builtin-stages:1.2.0`），宿主机无需安装 Python、Node 或 HiGHS 依赖。
+项目采用完整容器化编排，收敛为 **5 个常驻核心容器**（`postgres` + `redis` + `job_runner` + `backend` + `web`）以及首次启动自动构建的一次性通用插件基础镜像 `plugin_base`（`pies-plugin-base:latest`，由 `backend` 首次冷启动经统一生态构建与断网自检链离线装配官方插件套件），宿主机无需安装 Python、Node 或 HiGHS 依赖。
 
 ### 1. 一键构建并启动全套服务
 

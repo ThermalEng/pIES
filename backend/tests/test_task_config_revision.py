@@ -69,10 +69,16 @@ def _clean_state(engine: Engine) -> Iterator[None]:
 
 
 @pytest.fixture()
-def db(engine: Engine):
+def db(engine: Engine, tmp_path: Path):
     """每个测试独立 Session(自动回滚)。"""
+    from stage_testkit import seed_official_stage_plugins
+
+    from iesplan.config import settings  # noqa: E402
+
+    settings.data_dir = tmp_path
     SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
     session = SessionLocal()
+    seed_official_stage_plugins(session)
     try:
         yield session
     finally:
@@ -717,11 +723,12 @@ def test_ambiguous_executors_blocked_without_guessing() -> None:
     """多执行器无公开选择规则 → 400 TASK-REQ-009(桩 descriptor, 仅证阻断)。"""
     from types import SimpleNamespace  # noqa: E402
 
+    from stage_testkit import OFFICIAL_SOLVER_REF, get_official_stage_specs  # noqa: E402
+
     from iesplan.application.tasks.submissions import (  # noqa: E402
         _resolve_execution_refs,
     )
     from iesplan.computation import build_solver_registry  # noqa: E402
-    from iesplan.computation.config import BUILTIN_SOLVER_HIGHS_SPEC  # noqa: E402
     from iesplan.computation.generators.descriptor import (  # noqa: E402
         GeneratorDescriptor,
     )
@@ -744,7 +751,7 @@ def test_ambiguous_executors_blocked_without_guessing() -> None:
         seed_semantics="seed 解释见 descriptor",
     )
     registry = GeneratorRegistry({desc.ref: SimpleNamespace(descriptor=desc)})
-    solver_reg = build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,))
+    solver_reg = build_solver_registry((get_official_stage_specs()[OFFICIAL_SOLVER_REF],))
     body = _body(generator="ies.generator.multi@1.0.0", solver="ies.solver.highs@1.7.2")
     try:
         _resolve_execution_refs(body, registry, project_id=1, solver_registry=solver_reg)
@@ -1003,17 +1010,20 @@ def test_unified_algorithm_submit_freezes_14_field_snapshot(
         def available(self) -> bool:
             return True
 
+    from stage_testkit import (  # noqa: E402
+        OFFICIAL_EVALUATOR_FINANCE_REF,
+        OFFICIAL_SOLVER_REF,
+        get_official_stage_specs,
+    )
+
     from iesplan.computation import (  # noqa: E402
         EVALUATION_REPORT_CONTRACT,
         StagePluginSpec,
         build_evaluator_registry,
         build_solver_registry,
     )
-    from iesplan.computation.config import (  # noqa: E402
-        BUILTIN_EVALUATOR_FINANCE_SPEC,
-        BUILTIN_SOLVER_HIGHS_SPEC,
-    )
 
+    specs = get_official_stage_specs()
     custom_eval = StagePluginSpec(
         plugin_id="custom.evaluator",
         version="1.0.0",
@@ -1030,14 +1040,40 @@ def test_unified_algorithm_submit_freezes_14_field_snapshot(
         SimpleNamespace(
             generator_registry=orig_ctx.generator_registry,
             predictor_registry=orig_ctx.predictor_registry,
-            solver_registry=build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,)),
+            solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
             evaluator_registry=build_evaluator_registry(
-                (BUILTIN_EVALUATOR_FINANCE_SPEC, custom_eval)
+                (specs[OFFICIAL_EVALUATOR_FINANCE_REF], custom_eval)
             ),
             algorithm_registry=build_algorithm_registry((_Algo(),)),
         ),
     )
     owner = make_user(db, "owner_unified_submit")
+    from stage_testkit import seed_test_stage_plugin
+
+    seed_test_stage_plugin(
+        db,
+        [owner],
+        kind="algorithm",
+        plugin_id="test.algorithm.unified_submit",
+        version="1.0.0",
+        modes=("planning",),
+        precisions=("medium",),
+        outputs=("solution",),
+        capabilities=("network.closed_ports",),
+        evaluators=("ies.evaluator.finance@1.0.0", "custom.evaluator@1.0.0"),
+        parameters_schema={"type": "object", "additionalProperties": False},
+    )
+    seed_test_stage_plugin(
+        db,
+        [owner],
+        kind="evaluator",
+        plugin_id="custom.evaluator",
+        version="1.0.0",
+        consumes=("ies.engineering-solution@1.0.0",),
+        produces=(EVALUATION_REPORT_CONTRACT,),
+        outputs=("solution", "metrics"),
+        parameters_schema={"type": "object", "additionalProperties": False, "properties": {}},
+    )
     pid = _prepare_project(client, db, owner, name="一体化提交测试")
     unified = _body(
         generator=None,
@@ -1062,22 +1098,26 @@ def test_unified_algorithm_submit_freezes_14_field_snapshot(
 
 def test_submission_rejects_legacy_12_field_and_enforces_capabilities(monkeypatch) -> None:
     """提交边界拒绝缺字段的旧正文（无静默回退），不重跑输入校验，并执行能力门禁。"""
+    from stage_testkit import (
+        OFFICIAL_EVALUATOR_FINANCE_REF,
+        OFFICIAL_HIGHS_MILP_PROVIDER,
+        OFFICIAL_SOLVER_REF,
+        get_official_stage_specs,
+    )
+
     from iesplan.application.tasks.submissions import _resolve_execution_refs
     from iesplan.computation import (
         CalculationConfig,
         build_evaluator_registry,
         build_solver_registry,
     )
-    from iesplan.computation.config import (
-        BUILTIN_EVALUATOR_FINANCE_SPEC,
-        BUILTIN_SOLVER_HIGHS_SPEC,
-    )
-    from iesplan.computation.generators import HIGHS_MILP_PROVIDER, build_registry
+    from iesplan.computation.generators import build_registry
     from iesplan.tasks.contracts import InvalidRequestError
 
-    gen_reg = build_registry((HIGHS_MILP_PROVIDER,))
-    sol_reg = build_solver_registry((BUILTIN_SOLVER_HIGHS_SPEC,))
-    eval_reg = build_evaluator_registry((BUILTIN_EVALUATOR_FINANCE_SPEC,))
+    specs = get_official_stage_specs()
+    gen_reg = build_registry((OFFICIAL_HIGHS_MILP_PROVIDER,))
+    sol_reg = build_solver_registry((specs[OFFICIAL_SOLVER_REF],))
+    eval_reg = build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],))
     legacy_12 = {k: v for k, v in _body().items() if k not in ("algorithm", "evaluators")}
     with pytest.raises(KeyError):
         _resolve_execution_refs(

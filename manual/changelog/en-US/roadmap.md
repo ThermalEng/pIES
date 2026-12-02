@@ -32,22 +32,23 @@ Third-Party Attack Surface & Public Boundaries (0.2–0.4)
 ### `1.3.0` — Full Plugin & Device Parity and Out-of-the-Box Experience
 
 - Bring all official base computation plugins and base device models into the open artifact system, removing privileged built-in paths and unifying installation, activation, building, execution, and lifecycle management;
+- Retire standalone proprietary SDK coupling, standardizing flat stage input files on the platform side and establishing a language-agnostic pure process and file contract for computation plugins;
 - Declare all supported plugin capabilities, modes, and applicability constraints through public plugin manifests;
 - Identify and present primary financial evaluation results by public contract and declared evaluation perspective (such as project investment or equity), decoupled from specific plugin identities;
 - Ship the official base suite offline with the product and enable it by default for new members without requiring public market connectivity;
 - Deliver ready-to-run starter campus project packages alongside one-click cloning of editable project working state.
 
-**Exit Criteria**: No runtime or result path branches on official plugin identities; the official base suite works offline with the public market disabled; third-party primary financial evaluators render and export properly; starter projects import, clone, and solve end-to-end; developer and deployment guides are synchronized.
+**Exit Criteria**: No runtime or result path branches on official plugin identities, and computation plugins execute with zero proprietary SDK dependency; the official base suite works offline with the public market disabled; third-party primary financial evaluators render and export properly; starter projects import, clone, and solve end-to-end; developer and deployment guides are synchronized.
 
 ### `1.4.0` — Engineering Semantics, Dataset Profiling, and AI Collaborative Workflow
 
 - Document engineering semantics (units, physical meaning, sign conventions, calculation basis, valid ranges, and examples) within each parameter's authoritative domain, serving both UI field guidance and external AI clients;
 - Provide dimension-aware statistical quality profiles and sampled curve previews for time-series datasets;
-- Expose MCP collaboration via lightweight revocable credentials supporting project draft authoring, capability/semantic discovery, and validation diagnostics while keeping formal calculation submission strictly human-confirmed;
+- Expose MCP collaboration via lightweight revocable credentials covering project draft authoring, capability/semantic discovery, full project validation diagnostics, and contract lookup, manifest validation, build, and offline self-test diagnostics for device model and algorithm plugin development, while keeping formal calculation submission strictly human-confirmed;
 - Enable external AI via MCP to transform non-standard Excel workbooks into contract-compliant datasets with recorded provenance notes and quality diagnostics;
 - Generate traceable single-scenario planning reports grounded in frozen snapshots and structured computation evidence.
 
-**Exit Criteria**: UI guidance and MCP consume the same engineering semantic sources; AI can complete data preparation, draft modeling, and full validation without bypassing human submission of formal runs; all planning report figures trace back to frozen computation evidence.
+**Exit Criteria**: UI guidance and MCP consume the same engineering semantic sources; AI can complete data preparation, draft modeling, full project validation, and device/plugin contract validation and self-test diagnostics via MCP without bypassing human submission of formal runs; all planning report figures trace back to frozen computation evidence.
 
 ### `1.5.0` — Planning–Operation Closed Loop, Multi-Scenario Comparison, and Specialized Evaluation
 

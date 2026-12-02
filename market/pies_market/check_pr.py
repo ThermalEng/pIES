@@ -17,9 +17,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from pies_sdk import (
+from pies_market._common import MarketValidationError, load_strict_yaml
+from pies_market._contracts import (
     PLUGIN_KINDS,
-    PiesSdkError,
+    MarketError,
     load_plugin_manifest,
     parse_artifact_id,
     parse_semver,
@@ -28,9 +29,8 @@ from pies_sdk import (
     validate_publishers_registry,
     validate_stage_outputs,
 )
-
-from pies_market._common import MarketValidationError, load_strict_yaml
 from pies_market.device_validate import validate_device_model_file
+from pies_market.official_suite import assemble_official_plugin, has_official_inject
 
 META_SCHEMA = "ies.market-artifact-meta"
 META_VERSION = "1.0.0"
@@ -86,9 +86,11 @@ class MarketArtifactEntry:
 def _validate_compatibility(compat: object) -> dict[str, str]:
     if not isinstance(compat, Mapping) or not compat:
         raise MarketValidationError("meta.yaml compatibility must be a non-empty mapping")
-    extra = sorted(set(compat) - {"pies", "sdk"})
+    extra = sorted(set(compat) - {"pies"})
     if extra:
         raise MarketValidationError(f"meta.yaml compatibility contains unknown keys: {extra!r}")
+    if "pies" not in compat:
+        raise MarketValidationError("meta.yaml compatibility must declare 'pies'")
     out: dict[str, str] = {}
     for key, expr in compat.items():
         if not isinstance(expr, str) or not expr.strip():
@@ -236,7 +238,12 @@ def _build_requirements_image(
             )
 
 
-def _run_docker_plugin_selftest(entry: MarketArtifactEntry, *, docker_image: str) -> int:
+def _run_docker_plugin_selftest(
+    entry: MarketArtifactEntry,
+    *,
+    docker_image: str,
+    market_root: Path,
+) -> int:
     container_shared = os.environ.get("PIES_TEST_CONTAINER_ROOT")
     host_shared = os.environ.get("PIES_TEST_HOST_ROOT")
     run_id = uuid.uuid4().hex[:8]
@@ -255,7 +262,10 @@ def _run_docker_plugin_selftest(entry: MarketArtifactEntry, *, docker_image: str
         plugin_dir = container_run_dir / "plugin"
         host_plugin_dir = host_run_dir / "plugin"
         if entry.source_path.is_dir():
-            shutil.copytree(entry.source_path, plugin_dir)
+            if has_official_inject(entry.artifact_dir):
+                assemble_official_plugin(entry.artifact_dir, plugin_dir, market_root=market_root)
+            else:
+                shutil.copytree(entry.source_path, plugin_dir)
         else:
             plugin_dir.mkdir(parents=True, exist_ok=True)
             with zipfile.ZipFile(entry.source_path, "r") as zf:
@@ -264,8 +274,9 @@ def _run_docker_plugin_selftest(entry: MarketArtifactEntry, *, docker_image: str
 
         manifest = load_plugin_manifest(plugin_dir / "plugin.yaml", check_compat=True)
         run_image = docker_image
-        if manifest.runtime.requirements:
-            req_path = plugin_dir / manifest.runtime.requirements
+        req_rel = manifest["runtime"].get("requirements")
+        if req_rel:
+            req_path = plugin_dir / req_rel
             ephemeral_image = f"pies-market-st-{run_id}:local"
             _build_requirements_image(
                 base_image=docker_image,
@@ -274,13 +285,17 @@ def _run_docker_plugin_selftest(entry: MarketArtifactEntry, *, docker_image: str
             )
             run_image = ephemeral_image
 
-        res_default = manifest.resources.default
-        cpus = max(1, min(int(res_default.cpu), _MAX_SELFTEST_CPU))
-        memory_mb = max(64, min(int(res_default.memory_mb), _MAX_SELFTEST_MEMORY_MB))
-        pids_limit = max(4, min(int(res_default.process_limit), _MAX_SELFTEST_PIDS_LIMIT))
-        timeout_seconds = max(1, min(int(res_default.timeout_seconds), _MAX_SELFTEST_TIMEOUT_SECONDS))
+        res_default = manifest["resources"]["default"]
+        cpus = max(1, min(int(res_default["cpu"]), _MAX_SELFTEST_CPU))
+        memory_mb = max(64, min(int(res_default["memory_mb"]), _MAX_SELFTEST_MEMORY_MB))
+        pids_limit = max(4, min(int(res_default["process_limit"]), _MAX_SELFTEST_PIDS_LIMIT))
+        timeout_seconds = max(1, min(int(res_default["timeout_seconds"]), _MAX_SELFTEST_TIMEOUT_SECONDS))
+        entrypoint_cmd = [str(tok) for tok in manifest["runtime"]["entrypoint"]]
 
-        for idx, test_spec in enumerate(manifest.tests):
+        tests = manifest.get("tests") or ()
+        for idx, test_spec in enumerate(tests):
+            case_id = str(test_spec["id"])
+            is_dir_mode = "in" in test_spec
             case_in = container_run_dir / f"case_{idx}" / "in"
             case_out = container_run_dir / f"case_{idx}" / "out"
             host_case_in = host_run_dir / f"case_{idx}" / "in"
@@ -288,13 +303,28 @@ def _run_docker_plugin_selftest(entry: MarketArtifactEntry, *, docker_image: str
             case_out.mkdir(parents=True, exist_ok=True)
             os.chmod(case_out, 0o777)
 
-            src_in = plugin_dir / test_spec.input
-            src_exp = plugin_dir / test_spec.expected
-            if test_spec.mode == "file":
+            src_in = plugin_dir / (test_spec["in"] if is_dir_mode else test_spec["input"])
+            src_exp = plugin_dir / test_spec["expected"]
+            if not is_dir_mode:
                 case_in.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src_in, case_in / "request.json")
             else:
                 shutil.copytree(src_in, case_in)
+            params_path = case_in / "parameters.json"
+            if not params_path.is_file():
+                params_payload: dict[str, Any] = {}
+                req_file = case_in / "request.json"
+                if req_file.is_file():
+                    try:
+                        req_obj = json.loads(req_file.read_text(encoding="utf-8"))
+                        if isinstance(req_obj, dict) and isinstance(req_obj.get("parameters"), dict):
+                            params_payload = req_obj["parameters"]
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        pass
+                params_path.write_text(
+                    json.dumps(params_payload, ensure_ascii=False, separators=(",", ":")),
+                    encoding="utf-8",
+                )
             _make_world_readable(case_in)
 
             container_name = f"pies-mkt-st-{run_id}-{idx}"
@@ -318,6 +348,12 @@ def _run_docker_plugin_selftest(entry: MarketArtifactEntry, *, docker_image: str
                 "/tmp:rw,noexec,nosuid,size=64m",
                 "-e",
                 "PYTHONDONTWRITEBYTECODE=1",
+                "-e",
+                "PIES_WORK_IN=/work/in",
+                "-e",
+                "PIES_WORK_OUT=/work/out",
+                "-w",
+                "/plugin",
                 "-v",
                 f"{host_plugin_dir.resolve()}:/plugin:ro",
                 "-v",
@@ -325,15 +361,7 @@ def _run_docker_plugin_selftest(entry: MarketArtifactEntry, *, docker_image: str
                 "-v",
                 f"{host_case_out.resolve()}:/work/out:rw",
                 run_image,
-                "python",
-                "-m",
-                "pies_sdk.runner",
-                "--manifest",
-                "/plugin/plugin.yaml",
-                "--work-in",
-                "/work/in",
-                "--work-out",
-                "/work/out",
+                *entrypoint_cmd,
             ]
             try:
                 proc = subprocess.run(
@@ -351,26 +379,26 @@ def _run_docker_plugin_selftest(entry: MarketArtifactEntry, *, docker_image: str
                 )
                 raise MarketValidationError(
                     f"Docker --network=none self-test timed out after {timeout_seconds}s for "
-                    f"{entry.id}@{entry.version} case {test_spec.id!r}"
+                    f"{entry.id}@{entry.version} case {case_id!r}"
                 ) from exc
             if proc.returncode != 0:
                 raise MarketValidationError(
                     f"Docker --network=none self-test failed for {entry.id}@{entry.version} "
-                    f"case {test_spec.id!r}: {proc.stderr or proc.stdout}"
+                    f"case {case_id!r}: {proc.stderr or proc.stdout}"
                 )
 
-            validate_stage_outputs(manifest.kind, case_out, produces=manifest.produces)
-            if test_spec.mode == "file":
+            validate_stage_outputs(manifest["kind"], case_out, produces=manifest["produces"])
+            if not is_dir_mode:
                 exp_data = read_json_file(src_exp)
                 out_files = [p for p in case_out.iterdir() if p.is_file() and p.suffix == ".json"]
                 if len(out_files) != 1 or read_json_file(out_files[0]) != exp_data:
                     raise MarketValidationError(
                         f"Docker self-test output mismatch for {entry.id}@{entry.version} "
-                        f"case {test_spec.id!r}"
+                        f"case {case_id!r}"
                     )
             else:
-                _compare_dir_outputs(src_exp, case_out, test_spec.id)
-        return len(manifest.tests)
+                _compare_dir_outputs(src_exp, case_out, case_id)
+        return len(tests)
     finally:
         if ephemeral_image is not None:
             subprocess.run(
@@ -524,12 +552,29 @@ def scan_and_validate_artifacts(
                     )
                 else:
                     assert version is not None
-                    source_path = _resolve_plugin_source(ver_dir, art_id, version)
-                    pkg_info = validate_plugin_package(
-                        source_path,
-                        run_tests=False,
-                        require_market_fields=True,
-                    )
+                    if has_official_inject(ver_dir):
+                        if parsed.scope != "official":
+                            raise MarketValidationError(
+                                "official_inject.yaml is only permitted for official ies.* "
+                                f"artifacts: {ver_dir}"
+                            )
+                        source_path = _resolve_plugin_source(ver_dir, art_id, version)
+                        with tempfile.TemporaryDirectory(prefix="pies-mkt-val-") as tmp_val:
+                            assembled = assemble_official_plugin(
+                                ver_dir, Path(tmp_val) / "plugin", market_root=market_root
+                            )
+                            pkg_info = validate_plugin_package(
+                                assembled,
+                                run_tests=False,
+                                require_market_fields=True,
+                            )
+                    else:
+                        source_path = _resolve_plugin_source(ver_dir, art_id, version)
+                        pkg_info = validate_plugin_package(
+                            source_path,
+                            run_tests=False,
+                            require_market_fields=True,
+                        )
                     if source_path.is_dir():
                         readme_candidate = (
                             ver_dir / "README.md"
@@ -597,7 +642,9 @@ def check_market_pr(
     if docker_selftest:
         for entry in entries:
             if entry.kind != "device_model" and not entry.delisted:
-                docker_tests_run += _run_docker_plugin_selftest(entry, docker_image=resolved_image)
+                docker_tests_run += _run_docker_plugin_selftest(
+                    entry, docker_image=resolved_image, market_root=root
+                )
 
     return {
         "ok": True,
@@ -638,7 +685,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"docker_tests={summary['docker_tests_run']})"
             )
         return 0
-    except PiesSdkError as exc:
+    except MarketError as exc:
         if args.json:
             print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2))
         else:

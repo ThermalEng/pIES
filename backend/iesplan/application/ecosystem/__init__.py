@@ -5,6 +5,12 @@
 
 from __future__ import annotations
 
+from iesplan.application.ecosystem.bootstrap_suite import (
+    KEY_OFFICIAL_SUITE_INITIALIZED,
+    OFFICIAL_STAGE_PLUGIN_IDS,
+    bootstrap_official_suite,
+    enable_official_suite_for_user,
+)
 from iesplan.application.ecosystem.device_models import (
     export_device_model_case,
     import_device_model_case,
@@ -41,8 +47,12 @@ from iesplan.application.ecosystem.settings import (
 )
 
 __all__ = [
+    "KEY_OFFICIAL_SUITE_INITIALIZED",
+    "OFFICIAL_STAGE_PLUGIN_IDS",
     "approve_artifact_case",
     "augment_stage_registries_for_user",
+    "bootstrap_official_suite",
+    "enable_official_suite_for_user",
     "export_device_model_case",
     "get_ecosystem_settings_case",
     "get_market_index_case",

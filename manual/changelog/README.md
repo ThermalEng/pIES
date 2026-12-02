@@ -13,9 +13,19 @@
 | 小范围测试版本 | `1.2.0` |
 | 首个面向公众发布的版本 | `2.0.0` |
 
-> 产品元数据（`backend/pyproject.toml`、`job_runner`、`sdk/pyproject.toml`、内置计算阶段镜像 `pies-builtin-stages:1.2.0` 与帮助中心清单）已于 2026-11-28 统一升级至 **`1.2.0`**。从 `1.1.5`/`1.1.6` 升级前须先收口在途任务，再运行数据库迁移将可编辑计算配置升级为 13 字段并建立开放生态目录表，历史冻结快照与证据严格只读保留。
+> 产品元数据（`backend/pyproject.toml`、`job_runner`、`market_gateway` 与帮助中心清单）已于 2026-11-28 统一升级至 **`1.2.0`**（`1.3.0` 切片已退役内置阶段镜像与独立插件 SDK，待 `1.3.0` 全切片收口后统一升版）。从 `1.1.5`/`1.1.6` 升级前须先收口在途任务，再运行数据库迁移将可编辑计算配置升级为 13 字段并建立开放生态目录表，历史冻结快照与证据严格只读保留。
 
 ## `1.2.0` — 2026-11-28 — 开放模型与算法插件生态（`E1–E5b`）与 `pIES Market`
+
+### 2026-11-30 — `1.3.0` 切片 2：核心计算插件平权迁入、独立 SDK 退役与平台输入扁平标准化
+
+- **什么时候完成**：2026-11-30 完成 `1.3.0` 切片 2（四大核心计算插件迁入 `market/artifacts/ies/`、内置阶段特权与独立插件 SDK 彻底退役、`backend` 冻结输入 `/work/in` 扁平标准化、纯命令行进程插件契约、首次冷启动离线装配及单向 `pIES-Market` 导出），经 Docker 后端/市场/网关/官方套件测试与真实冷启动验收（产品版本暂保持 **`1.2.0`**，待 `1.3.0` 全部切片完成后统一升版）。
+- **更新了什么**：
+  - **退役独立 SDK 与单源契约归口**：彻底删除独立 `sdk/` 目录及预设运行包装器；全仓公开契约 `.schema.json` 单一事实源归口至 `contracts/schemas/`；新增通用运行时镜像 `docker/Dockerfile.plugin-base`（`pies-plugin-base:latest`：`python:3.12-slim` + `numpy` + `highspy==1.7.2` + `pyyaml`，零 pIES 私有包，无预设 runner `ENTRYPOINT`）；插件清单 `runtime.entrypoint` 统一声明直接命令参数数组（读写 `PIES_WORK_IN` 默认 `/work/in` 与 `PIES_WORK_OUT` 默认 `/work/out`），`compatibility` 仅声明 `pies` 版本范围，独立投稿网关 `market_gateway/` 与全部 9 个官方核心/示例插件全面切换为零私有依赖实现。
+  - **`backend` 承担完整 `/work/in` 扁平标准化与四大核心插件平权迁入**：`backend` 在冻结阶段直接输出已完成单位 SI/线性系数换算、方程 JSON AST 解析、拓扑/财务/时间轴扁平序列化、全周期数值 CSV 物化与 `/work/in/parameters.json` 注入的标准输入，并在退出后权威校验 `/work/out`；将 `ies.predictor.naive@1.0.0`、`ies.generator.highs_milp@1.0.0`、`ies.solver.highs@1.7.2` 与 `ies.evaluator.finance@1.0.0` 迁入 `market/artifacts/ies/`，`market/official_shared/` 不复制任何平台解析基础设施，仅保留官方生成器与财务评价器共用的纯财税/折旧/指标数学模块并按 `official_inject.yaml` 确定性注入，支持 `pies_market.export_official` 单向导出。
+  - **彻底退役内置特权与首次冷启动离线装配**：删除根部 `plugins/`、`backend/solver-executables/`、`backend/iesplan/finance/` 冗余前向死代码及 `backend/iesplan/computation/generators/` 下 MILP 内嵌实现；移除 `pies-builtin-stages` 镜像/服务、`BuiltinStageCatalog`、`BUILTIN_*_SPEC`、静态默认阶段注册表、前后端 `source="builtin"` 分支与 `backend` 生产依赖中的 `highspy`；`backend/Dockerfile` 两阶段离线打包 `/app/official-suite/`，首次启动由 `bootstrap_official_suite` 经标准生态构建/断网自检通道自动安装并启用官方插件（`app_settings["official_suite_initialized"]` 单次保护确保停用/卸载后重启不复活）。
+- **解决了什么问题**：彻底消除官方插件与第三方插件的特权差异及私有 Python SDK 语言绑定，明确 `backend` 负责平台输入扁平标准化与契约校验、插件纯进程消费标准扁平文件的清晰架构界面。
+- **版本进展到哪里**：`1.3.0` 切片 2 已交付，后续按 [Roadmap](roadmap.md) 继续推进设备模型全量平权迁入（切片 3）与开箱体验收口。
 
 ### 2026-11-30 — 工作台轻量项目克隆（`1.3.0` Slice 4a）
 
@@ -30,8 +40,8 @@
 
 - **什么时候完成**：2026-11-30 完成 `1.3.0` 切片 1（公共清单能力声明、基础镜像与三阶段网络隔离、主财务评价器契约解耦与显式 `perspective`），在 Docker 测试与前端验收通过后推进合入（产品版本暂保持 **`1.2.0`**，待 `1.3.0` 全部切片完成统一升版）。
 - **更新了什么**：
-  - **公开插件清单能力声明**：扩展 `plugin-1.0.0.schema.json` 与 `pies_sdk.manifest`，正式承载顶层 `capabilities`、`modes`、`precisions`、`outputs` 及 `composition`（含 `solvers`/`evaluators`/`companions` 等约束）；后端描述符、兼容性校验与基准对比门禁统一消费清单声明，不再按插件 ID 推断能力，并严格区分插件自身版本与契约版本。
-  - **基础镜像与三阶段网络隔离**：在 `sdk/Dockerfile.base`（`pies-plugin-base:latest`）预装 `numpy` 与 `highspy==1.7.2`（不含任何 `iesplan` 领域代码）；在 `docker-compose.yml` 中接入一次性 `plugin_base` 服务随栈自动构建；在 `job_runner` 落实无 `requirements.txt` 插件镜像强制 `--network=none` 构建。
+  - **公开插件清单能力声明**：扩展 `plugin-1.0.0.schema.json` 清单模型，正式承载顶层 `capabilities`、`modes`、`precisions`、`outputs` 及 `composition`（含 `solvers`/`evaluators`/`companions` 等约束）；后端描述符、兼容性校验与基准对比门禁统一消费清单声明，不再按插件 ID 推断能力，并严格区分插件自身版本与契约版本。
+  - **基础镜像与三阶段网络隔离**：在通用插件基础镜像 `pies-plugin-base:latest` 预装 `numpy` 与 `highspy==1.7.2`（不含任何 `iesplan` 领域代码）；在 `docker-compose.yml` 中接入一次性 `plugin_base` 服务随栈自动构建；在 `job_runner` 落实无 `requirements.txt` 插件镜像强制 `--network=none` 构建。
   - **主财务评价契约解耦与显式 `perspective`**：移除写结果、评价器单点重试与 Excel 导出对 `"ies.evaluator.finance@1.0.0"` 的硬编码，改按 `produces` 包含 `"ies.financial-evaluation@1.0.0"` 识别并约束单次任务最多启用 1 个主财务评价器（通用 `ies.evaluation-report@1.0.0` 不限）；在 `ies.financial-evaluation@1.0.0` 契约、Excel 财务摘要与前端结果页增加显式 `perspective` / `perspective_description` 展示。
 - **解决了什么问题**：
   - 消除核心代码对特定插件 ID、硬编码能力表及单一“项目投资”视角的隐式绑定，为后续移除内置默认计算链与接入第三方财务/求解插件扫清契约障碍，同时简化开发与部署期基础镜像构建流程。
@@ -42,21 +52,21 @@
 - **什么时候完成**：2026-11-29 完成依据 `ADR-0018` 与[架构宪法](../developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md)（`1.24.1`）规划的阶段二全仓收口（`C1–C8`），在 Docker CI、Ruff 与前后端回归验证后合入主线（产品版本保持 **`1.2.0`**）。
 - **更新了什么**：
   - **单活动版本制品与模板生命周期（`C1`）**：移除插件/设备模型与模型模板发布中的 `expected_version` CAS、`stale_image_ref`/多接口重试清理状态、`409 ECO-UNINSTALL-IN-USE` 两步阻塞、重复本地 `expected_sha256`/同版本字节比对、`claim_template_publish` 三次幂等查重及冗余草稿 Blob 写入，保留单一活动版本与 `delete_plugin_image` best-effort 清理。
-  - **边界单点校验收敛（`C2`、`C6`）**：将 `market/pies_market/device_validate.py` 收缩为 Schema 结构与必填字段检查；`pies-sdk` 改用 `PyYAML` 并移除镜像式财务子表逐格复验及本地冗余文件系统拦截；`ResultAdapter` 保留极简 `spawn` 子进程还原并去除 `RLIMIT_AS` 探针与多级临时物化；移除 `finance/forward.py` 仿射区间与跨边界重复校验、`ies-highs-solver` 未加速路径纯 Python LP 复验（保留 `on_demand_mutex` 松弛内部核查），并清理提交期 CSV 全量回读、读库重验及 `api/wrapper_keys.py`、`computation/registry.py` 等零调用死代码。
+  - **边界单点校验收敛（`C2`、`C6`）**：将 `market/pies_market/device_validate.py` 收缩为 Schema 结构与必填字段检查；安全 YAML 解析统一基于 `PyYAML` 并移除镜像式财务子表逐格复验及本地冗余文件系统拦截；`ResultAdapter` 保留极简 `spawn` 子进程还原并去除 `RLIMIT_AS` 探针与多级临时物化；移除正向财务仿射区间与跨边界重复校验、求解器未加速路径纯 Python LP 复验（保留 `on_demand_mutex` 松弛内部核查），并清理提交期 CSV 全量回读、读库重验及 `api/wrapper_keys.py`、`computation/registry.py` 等零调用死代码。
   - **单控制面调度与 `TaskAttempt` 收敛（`C3`）**：移除 `ControlPlaneDetached` 热重启接管、`task_leases`/`unlock_task_case`、双后端队列、`compute_slots` 锁表及多层回退状态机，收敛为单进程调度器 + `TaskAttempt` 唯一所有权，保留正常计算与多评价器并行、评价器单点重试及 `only_if_latest_owner_task_id` 索引保护。
   - **`job_runner` 与本地存储简化（`C4`）**：移除流 socket 强杀、宿主机 cgroup/挂载自省与过度容器参数（`--read-only`/`cap_drop`/`pids_limit`/`tmpfs`），保留 `--network=none`、CPU/内存限额、`/work/in:ro` 与超时/取消强停；存储收敛为标准本地目录 + `os.link` + `EXDEV` 单一复制兜底与 `ObjectRef` 孤儿清理，移除 `reconcile`、`ref_count` 缓存修复与废弃 `[solver]` 白名单。
   - **投稿网关与远端市场瘦身（`C5`）**：移除 `market_gateway/` 内存滑动窗口限流、请求体限制中间件、全包 `'@'`/邮箱正则扫描与 3 阶段 GitHub 分支树对账，保留 Token 保护、HMAC 发布者邮箱绑定、简单 OTP 冷却、ZipSlip 路径/总量上限及远端市场 `index.json` 单次 `sha256` 校验。
   - **单主前后端、静态帮助中心与无启动触发器不可变约束（`C7`）**：移除单主项目 `expected_revision` 乐观锁/409 横幅/`WorkspaceCoord` 并发队列、`sessionActivity` 心跳、未启用 OIDC/PKCE、`auth_events` 与日常审计；帮助中心直接通过 React JSX 安全渲染构建期静态 `manual/` Markdown（禁用 `dangerouslySetInnerHTML`，不做多余消毒流水线）；取消 8 领域启动期 PostgreSQL 不可变触发器与 `pg_advisory_xact_lock`，改由 append-only Repository 接口与数据库唯一/外键约束保障。
   - **CI 精简与旧测试清扫（`C8`）**：移除 `pg_concurrency` CI 任务与探测脚本、将 `cold_start` 3 轮矩阵收敛为单轮验证、`select_tests.py --self-test` 仅在选择器变更时运行，并清扫过时防御性测试及选择器失效路径、同步双语更新日志。
 - **解决了什么问题**：
-  - 消除面向大型互联网/高并发系统的过度防御状态、重复校验与死代码，在不削弱正常计算并行、容器断网隔离、外部输入边界、基础会话权限与结果追溯的前提下，大幅降低控制面、SDK、市场与 CI 的维护与运行开销。
+  - 消除面向大型互联网/高并发系统的过度防御状态、重复校验与死代码，在不削弱正常计算并行、容器断网隔离、外部输入边界、基础会话权限与结果追溯的前提下，大幅降低控制面、市场与 CI 的维护与运行开销。
 - **版本进展到哪里**：`1.2.0` 架构收口（`ADR-0018` `C1–C8`）全部完成并验证通过；下一里程碑按 [Roadmap](roadmap.md) 推进 **`1.3.0`**（插件与设备彻底平权及开箱体验）。
 
 ### 2026-11-28 — 开放模型与算法插件生态、静态公共市场与工程参考件（`E1–E5b`）全量交付
 
 - **什么时候完成**：2026-11-28 完成 `P1` 阶段全部六个切片（`E1`、`E2`、`E3`、`E4`、`E5a`、`E5b`），并通过全量 Docker CI 与独立 Herdr Codex 审查合入主线，产品版本由 `1.1.6` 正式升级至 **`1.2.0`**。
 - **更新了什么**：
-  - **公共契约与 SDK 打包校验（`E1`）**：定稿 `ies.market-index@1.0.0`、`ies.submission@1.0.0` 公共索引与投稿契约，并在 `pies-sdk` 新增纯本地静态契约校验 `validate` 与归档打包 `pack` 工具。
+  - **公共市场索引与归档契约（`E1`）**：定稿 `ies.market-index@1.0.0`、`ies.market-submission@1.0.0` 公共索引与投稿契约，并建立插件离线静态契约校验与确定性归档打包规则。
   - **本地生态治理、Plan B 单活动版本与受控构建（`E2`）**：交付本地制品与插件镜像（`pies-plugin/*`）生命周期管理；**严格采用单活动版本策略（Plan B，不提供同 ID 多版本切换或历史任务版本钉死，不引入跨版本迁移层）**；非依赖插件强制 `--network=none` 构建与自检，设 `pip_index_url` 时仅传单一 `--index-url` 防止依赖混淆；采用事务行锁防在途竞态，在途任务使用中返回 `409 ECO-UNINSTALL-IN-USE`；规范 `user.<ns>.*` 本地草稿与 `<publisher>.*` 市场命名空间及外部入口三分 SHA-256 核验边界。
   - **独立静态公共市场仓库（`E3`）**：交付可独立部署的 `ThermalEng/pIES-Market` 纯静态市场仓库与 `--network=none` 只读 PR 自检 CI，构建生成权威 `index.json` 与同源免登录静态浏览/下载页（远端下架不影响本地已安装实例）。
   - **极薄无状态隐私投稿网关（`E4`）**：交付 `market_gateway/`（SMTP 邮箱验证码 + HMAC 挑战凭证 → 短期无状态投稿凭证 → 基于市场 `MARKET_HMAC_SECRET` 的 `publishers.yaml` 邮箱摘要核对 → 幂等创建 GitHub PR），全程零明文邮箱落库或日志记录。
@@ -67,10 +77,10 @@
     - 升级“结果分析”页通用渲染 `EvaluationReportView`（`summary`、`metrics`、`line`/`bar`/`area`/`scatter` 图表、`tables`）与失败评价器单点重试，并在 Excel 导出中为非财务自描述评价报告增设独立清洗且 `<=31` 字符的工作表（原有官方财务工作表保持不变）。
   - **精选工程参考件与 1.2.0 正式发布（`E5b`）**：
     - 交付 **4 个参考设备模型**（`ies.device.chp` 燃气热电联产、`ies.device.thermal_storage` 蓄热/蓄冷水罐、`ies.device.absorption_chiller` 吸收式制冷机、`ies.device.wind_turbine` 风电机组）与 **4 个可替换参考 Python 插件**（`ies.predictor.seasonal_joint` 多目标联合季节预测、`ies.solver.highspy_ref` 带 `requirements.txt` `highspy==1.7.2` 的外部 `.mps` 求解器、`ies.algorithm.economic_dispatch` 带 `iterations.jsonl` 迭代输出的一体化经济调度、`ies.evaluator.carbon_reliability` 自描述碳排放与可靠性评价器）；
-    - 统一提升 `backend`、`job_runner`、`sdk` 与帮助中心元数据至 `1.2.0`，并同步全部中英文开发者/使用者文档、变更日志与升级手册。
+    - 统一提升 `backend`、`job_runner` 与帮助中心元数据至 `1.2.0`，并同步全部中英文开发者/使用者文档、变更日志与升级手册。
 - **解决了什么问题**：
   - 彻底打通第三方设备模型与算法插件从本地开发、离线审批或公开市场拉取、安全断网构建自检，到配置编排、并行评价渲染、Excel 导出及合规镜像清理的全链路，并以 Plan B 单活动版本设计保持核心域简洁可审计。
-  - **从 `1.1.5` / `1.1.6` 升级提示**：先排空或收口全部 `queued` / `running` / `cancelling` 在途任务，执行 `v1_2_0_calc_config`（如自 `1.1.5` 升级）与 `20261127_120_ecosystem` 数据库迁移，再运行 `docker compose up -d --build` 重建 `builtin_stages`（`pies-builtin-stages:1.2.0`）、`backend`、`job_runner` 与 `web`，并按需启用可选的 `market/` 与 `market_gateway/`；历史 `CalcSnapshot` 与 `Evidence` 原样只读保留。
+  - **从 `1.1.5` / `1.1.6` 升级提示**：先排空或收口全部 `queued` / `running` / `cancelling` 在途任务，执行 `v1_2_0_calc_config`（如自 `1.1.5` 升级）与 `20261127_120_ecosystem` 数据库迁移，再运行 `docker compose up -d --build` 重建核心容器栈，并按需启用可选的 `market/` 与 `market_gateway/`；历史 `CalcSnapshot` 与 `Evidence` 原样只读保留。
 - **版本进展到哪里**：`1.2.0`（`P0 F1–F4/G0` 与 `P1 E1–E5b`）已全部交付并完成端到端验收；下一里程碑按 [Roadmap](roadmap.md) 推进 **`1.3.0`**（规划—运行闭环与场景分析）。
 
 ## `1.1.6` — 2026-11-27 — `1.2.0` 计算底座重构（`F1–F4`）与 `G0` 门禁收口
@@ -79,13 +89,13 @@
 
 - **什么时候完成**：2026-11-27 完成 `P0` 阶段 `F1–F4` 四个切片及 `G0` 收口修复（PR `#81`–`#86`），并通过全量 Docker CI 与 Herdr Codex 独立审查合入 `master`，产品版本由 `1.1.5` 升级至 **`1.1.6`**。
 - **更新了什么**：
-  - **核心契约与独立 SDK（`F1`）**：定稿 13 字段 `CalculationConfig`（移除 `convergence`，引入分槽 `options` 与并联 `evaluators[]`）、与特定求解器/适配器解绑的 `SolverBundle`、插件 `consumes`/`produces` 清单契约，以及标准原变量解（`ies.primal-solution@1.0.0`）、标准工程解（`ies.engineering-solution@1.0.0`）与自描述评价报告（`ies.evaluation-report@1.0.0`）Schema；更新 `pies-sdk`（`1.2.0`）流式与规范文件读写辅助。
-  - **HiGHS 质量内聚与受限 `spawn` 子进程还原（`F2`）**：将原模型容差核查与连续需量上包络紧度检查全部收归 `ies-highs-solver` 内部；移除旧 `ResultAdapterRegistry` 与 `evaluator_highs`，在 `backend` 建立通用可信 `ResultAdapter`，通过零拷贝输入复用（直接路径/`os.link`/跨盘只读 symlink）与受限 `spawn` 子进程还原工程解及步序列投影、退出即由内核释放内存。
-  - **同源正向财务评价与独立基准核验（`F3` / `G0`）**：新增 `backend/iesplan/finance/forward.py` 与独立插件 `ies.evaluator.finance@1.0.0`（镜像 `pies-builtin-stages:1.2.0`），并在测试库固化 6 份 `1.1.5` 提交 `b490989e` 导出的冻结黄金 JSON 基线，完成跨版本数值等价核验。
+  - **核心计算契约（`F1`）**：定稿 13 字段 `CalculationConfig`（移除 `convergence`，引入分槽 `options` 与并联 `evaluators[]`）、与特定求解器/适配器解绑的 `SolverBundle`、插件 `consumes`/`produces` 清单契约，以及标准原变量解（`ies.primal-solution@1.0.0`）、标准工程解（`ies.engineering-solution@1.0.0`）与自描述评价报告（`ies.evaluation-report@1.0.0`）Schema。
+  - **HiGHS 质量内聚与受限 `spawn` 子进程还原（`F2`）**：将原模型容差核查与连续需量上包络紧度检查全部收归 HiGHS 求解器内部；移除旧 `ResultAdapterRegistry` 与 `evaluator_highs`，在 `backend` 建立通用可信 `ResultAdapter`，通过零拷贝输入复用（直接路径/`os.link`/跨盘只读 symlink）与受限 `spawn` 子进程还原工程解及步序列投影、退出即由内核释放内存。
+  - **同源正向财务评价与独立基准核验（`F3` / `G0`）**：交付独立正向财务评价插件 `ies.evaluator.finance@1.0.0`，并在测试库固化 6 份 `1.1.5` 提交 `b490989e` 导出的冻结黄金 JSON 基线，完成跨版本数值等价核验。
   - **单向流水线、并联评价、独立重试与迁移（`F4` / `G0`）**：切换单趟单向流水线与 `os.link` 硬链接交接；按 `predictor` 插件同层分组联合预测；支持一体化 `Algorithm` 直出同构 `solution.json`；落地 `0..N` 评价器并联隔离（默认 `[stage].evaluator_max_concurrency = 1`，部署可调）与单评价器 `analysis` 子任务独立重试（保持原已 `completed` 任务与更新核心任务的 `ResultIndex.is_latest` 顺序不被倒拨）；完成 `1.1.5 → 1.2.0` 一次性数据库迁移（[v1_2_0_calc_config.py](../../backend/iesplan/migrations/v1_2_0_calc_config.py)）及历史冻结 `CalcSnapshot`/`Evidence` 只读保护。
 - **解决了什么问题**：
   - 彻底清除跨容器外循环与旧 14 字段/HiGHS 专属评价耦合，实现求解器（如第三方 `.mps` `Solver`）、一体化算法与多评价器的插件化可替换，隔离单个评价器异常、支持局部失败后不重跑主求解的单独重试，并消除长周期大工程解还原对控制面进程的内存放大风险。
-  - **从 `1.1.5` 升级提示**：请使用 `docker compose up -d --build` 重新构建 `builtin_stages`（`pies-builtin-stages:1.2.0`）、`backend`、`job_runner` 与 `web`；运行数据库迁移前，[v1_2_0_calc_config.py](../../backend/iesplan/migrations/v1_2_0_calc_config.py) 会自动拦截并要求先收口所有 `queued`/`running`/`cancelling` 未终结任务，随后按原意图保留或映射评价器配置并原样保留历史冻结快照与证据。
+  - **从 `1.1.5` 升级提示**：请使用 `docker compose up -d --build` 重新构建 `backend`、`job_runner` 与 `web`；运行数据库迁移前，[v1_2_0_calc_config.py](../../backend/iesplan/migrations/v1_2_0_calc_config.py) 会自动拦截并要求先收口所有 `queued`/`running`/`cancelling` 未终结任务，随后按原意图保留或映射评价器配置并原样保留历史冻结快照与证据。
 - **版本进展到哪里**：`1.1.6` 已完成 `P0` 计算底座重构并通过全部 `12/12` `G0` 强制门禁；下一阶段按 [Roadmap](roadmap.md) 启动 `P1`（`E1–E5` 开放生态与 `pIES-Market`），交付后将发布 **`1.2.0`**。
 
 ## `1.1.5` — 2026-11-25 — 临时计算容器流水线、统一插件契约与后端资源调度收敛
@@ -94,11 +104,11 @@
 
 - **什么时候完成**：2026-11-25 完成 S1–S4 全切片交付，并将产品版本由 `1.1.0` 升级至 **`1.1.5`**。
 - **更新了什么**：
-  - **容器代理 `job_runner` 与断网临时计算容器**：新增极薄容器编排代理 `job_runner`（`job_runner/pies_job_runner`），仅暴露 5 个固定业务操作（`build_plugin`、`start_stage`、`inspect_stage`、`stop_stage`、`cleanup_stage`），负责构建镜像并以 `--network=none --read-only --cap-drop=ALL`、非 root 身份拉起一次性计算容器；内建按宿主机可用逻辑核数自动钳位 `cpu_cores`（Host NCPU Clamping）及 `/readyz` 对必需镜像（`PIES_JOB_RUNNER_REQUIRED_IMAGES=pies-builtin-stages:1.1.5`）的就绪检查。
-  - **零后端依赖 `pies-sdk` 与统一插件契约**：交付独立 SDK 包 `pies-sdk`（`sdk/pyproject.toml`，版本 `1.1.5`），确立 `ies.algorithm-plugin@1.0.0`（`plugin.yaml` + `/work/in` → `/work/out`）统一契约，覆盖 `predictor`、`generator`、`solver`、`evaluator` 与一体化 `algorithm`。
-  - **官方内置计算镜像与零拷贝交接**：交付 `pies-builtin-stages:1.1.5`（Compose 中的一次性构建服务 `builtin_stages`，对应 `plugins/Dockerfile`），内置生成器容器直接从 `/work/in/objects` 物化 `frozen_series_inputs` 并采用 `os.link` 硬链接零拷贝跨阶段交接文件。
+  - **容器代理 `job_runner` 与断网临时计算容器**：新增极薄容器编排代理 `job_runner`（`job_runner/pies_job_runner`），仅暴露 5 个固定业务操作（`build_plugin`、`start_stage`、`inspect_stage`、`stop_stage`、`cleanup_stage`），负责构建镜像并以 `--network=none`、非 root 身份拉起一次性计算容器；内建按宿主机可用逻辑核数自动钳位 `cpu_cores`（Host NCPU Clamping）及 `/readyz` 就绪检查。
+  - **统一计算阶段插件契约**：确立 `ies.algorithm-plugin@1.0.0`（`plugin.yaml` + `/work/in` → `/work/out`）统一阶段契约，覆盖 `predictor`、`generator`、`solver`、`evaluator` 与一体化 `algorithm`。
+  - **阶段容器镜像与零拷贝交接**：生成器阶段直接从 `/work/in` 消费冻结序列输入并采用 `os.link` 硬链接零拷贝跨阶段交接文件。
   - **14 字段 `CalculationConfig`**：统一 `ies.calculation-config@1.0.0` 的 14 个必需顶层字段，同时支持分步组合（`generator` + `solver` + `evaluator`）与一体化算法（`algorithm`）配置。
-  - **`backend` 嵌入式调度器与服务收敛**：`EmbeddedScheduler` 收敛进 `backend` 进程（隔离 `compute_slots`、`io_slots` 与 `build_slots` 有界线程池），支持启动期基于数据库的权威在途容器核对恢复（`Attempt`、`Fencing Token`、阶段检查点防重复拉起）与控制面关闭时非阻塞 detach；正式退役常驻 `io_worker` 与 `compute_worker` 守护进程（移除 `backend/iesplan/worker/main.py`），常驻部署收敛为 **5 个容器**（`postgres`、`redis`、`job_runner`、`backend`、`web`）+ 一次性 `builtin_stages` 构建。
+  - **`backend` 嵌入式调度器与服务收敛**：`EmbeddedScheduler` 收敛进 `backend` 进程（隔离 `compute_slots`、`io_slots` 与 `build_slots` 有界线程池），正式退役常驻 `io_worker` 与 `compute_worker` 守护进程（移除 `backend/iesplan/worker/main.py`），常驻部署收敛为 **5 个容器**（`postgres`、`redis`、`job_runner`、`backend`、`web`）。
 - **解决了什么问题**：
   - 彻底将 `backend` 与重计算/第三方插件执行环境物理隔离（无 Docker Socket 直挂、无数据库或对象存储凭证、无出网权限），避免计算内存峰值或异常拖垮控制面，同时消除独立常驻 Worker 的冗余运维与跨阶段重复序列化拷贝开销。
   - **从 `1.1.0` 升级提示**：因 `io_worker` 与 `compute_worker` 已从 `docker-compose.yml` 移除，升级时请执行 `docker compose up -d --build --remove-orphans`（或先执行 `docker compose down --remove-orphans` 再启动）以清理旧的孤立 Worker 容器。

@@ -24,8 +24,8 @@ from iesplan.application import identity
 from iesplan.application.projects import lifecycle as project_ops
 from iesplan.config import settings
 from iesplan.db import Base
-from iesplan.main import create_app
 from iesplan.identity.persistence import User
+from iesplan.main import create_app
 
 #: 设备类型常量
 GRID = "ies.device.grid_connection"
@@ -112,6 +112,9 @@ def factory(engine: sa.Engine) -> Iterator[sessionmaker]:
             session, "engineer", "Engineer12345", role="engineer",
             force_password_change=False, display_name="工程师",
         )
+        from stage_testkit import seed_official_stage_plugins
+
+        seed_official_stage_plugins(session)
     yield factory
 
 
@@ -188,7 +191,9 @@ def _declare_device(
     return resp.json()["revision"]
 
 
-def _bind_version(client: TestClient, project_id: int, version_id: int, revision: int, cmd_id: str = "bind-1") -> dict:
+def _bind_version(
+    client: TestClient, project_id: int, version_id: int, revision: int, cmd_id: str = "bind-1"
+) -> dict:
     """经草稿语义命令绑定数据集版本(dataset.bind), 返回响应体。"""
     resp = client.put(
         f"/api/projects/{project_id}/draft",

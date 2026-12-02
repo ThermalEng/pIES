@@ -26,6 +26,7 @@ from sqlalchemy import create_engine, select  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
+from stage_testkit import OFFICIAL_NAIVE_PREDICTOR_REF as NAIVE_PREDICTOR_REF  # noqa: E402
 from test_prediction_capability import (  # noqa: E402
     _claim,
     _evidence_payload,
@@ -45,7 +46,6 @@ from iesplan.api import tasks as tasks_api  # noqa: E402
 from iesplan.api.config import config_router  # noqa: E402
 from iesplan.api.datasets import router as datasets_router  # noqa: E402
 from iesplan.api.deps import get_request_db  # noqa: E402
-from iesplan.computation import NAIVE_PREDICTOR_REF  # noqa: E402
 from iesplan.db import Base  # noqa: E402
 from iesplan.devices import is_device_data_csv  # noqa: E402
 from iesplan.main import create_app  # noqa: E402
@@ -77,9 +77,15 @@ def _clean_state(engine: Engine) -> Iterator[None]:
 
 
 @pytest.fixture()
-def db(engine: Engine) -> Iterator[Session]:
+def db(engine: Engine, tmp_path: Path) -> Iterator[Session]:
+    from stage_testkit import seed_official_stage_plugins
+
+    from iesplan.config import settings  # noqa: E402
+
+    settings.data_dir = tmp_path
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with factory() as session:
+        seed_official_stage_plugins(session)
         yield session
 
 

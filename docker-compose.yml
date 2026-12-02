@@ -39,17 +39,9 @@ services:
   plugin_base:
     image: pies-plugin-base:latest
     build:
-      context: ./sdk
-      dockerfile: Dockerfile.base
-    command: ["python", "-c", "pass"]
-    restart: "no"
-
-  builtin_stages:
-    image: pies-builtin-stages:1.2.0
-    build:
-      context: .
-      dockerfile: plugins/Dockerfile
-    command: ["python", "-c", "pass"]
+      context: ./docker
+      dockerfile: Dockerfile.plugin-base
+    command: ["python3", "-c", "pass"]
     restart: "no"
 
   job_runner:
@@ -59,7 +51,7 @@ services:
       PIES_JOB_RUNNER_STAGE_ROOT: /data/stages
       PIES_JOB_RUNNER_HOST_STAGE_ROOT: ${PIES_JOB_RUNNER_HOST_STAGE_ROOT:-${PWD}/data/stages}
       PIES_JOB_RUNNER_PLUGIN_SOURCE_ROOT: /data/plugin_builds
-      PIES_JOB_RUNNER_REQUIRED_IMAGES: pies-builtin-stages:1.2.0,pies-plugin-base:latest
+      PIES_JOB_RUNNER_REQUIRED_IMAGES: pies-plugin-base:latest
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./data:/data
@@ -72,12 +64,12 @@ services:
     depends_on:
       plugin_base:
         condition: service_completed_successfully
-      builtin_stages:
-        condition: service_completed_successfully
     restart: unless-stopped
 
   backend:
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     # One API/scheduler control-plane process on a cold database.
     # PostgreSQL initialization additionally takes a transaction advisory lock.
     command: uvicorn iesplan.main:app --host 0.0.0.0 --port 8000 --workers 1
@@ -89,10 +81,11 @@ services:
       IESPLAN_APP_URL: http://localhost:8080
       IESPLAN_JOB_RUNNER_URL: http://job_runner:8090
       IESPLAN_STAGE_ROOT: /data/stages
+      IESPLAN_OFFICIAL_SUITE_DIR: /app/official-suite
       IESPLAN_EMBEDDED_SCHEDULER: "true"
     volumes:
       - ./data:/data
-    # RR-P2-13: 应用就绪探针(数据库 + 存储 + 建模注册表 + 内置阶段目录 + job_runner 均可用才算 ready)
+    # RR-P2-13: 应用就绪探针(数据库 + 存储 + 建模注册表 + job_runner 均可用才算 ready)
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/readyz', timeout=3)"]
       interval: 5s

@@ -136,13 +136,36 @@ class TestAcquire:
         assert second is None
 
     def test_checkpoint_persists_bundle_ref(self, db, env):
-        from legacy_solve_testkit import make_minimal_highs_bundle
-
-        from iesplan.computation import AttemptContext
+        from iesplan.computation import (
+            PRIMAL_SOLUTION_OUTPUT_PATH,
+            SOLVER_BUNDLE_MPS_CONTRACT,
+            AttemptContext,
+            SolverBundle,
+            SolverBundleManifest,
+        )
+        from iesplan.core.content import MemoryContent
         from iesplan.storage import find_refs_by_owner
 
-        bundle = make_minimal_highs_bundle(
-            b"NAME tiny\nROWS\n N OBJ\nCOLUMNS\n x OBJ 1\nRHS\nBOUNDS\nENDATA\n"
+        bundle = SolverBundle(
+            manifest=SolverBundleManifest(
+                bundle={
+                    "generator": "ies.generator.highs_milp@1.0.0",
+                    "contract": SOLVER_BUNDLE_MPS_CONTRACT,
+                },
+                inputs=({"path": "input/problem.mps", "media_type": "application/mps"},),
+                outputs=(
+                    {
+                        "path": PRIMAL_SOLUTION_OUTPUT_PATH,
+                        "media_type": "application/json",
+                        "required": True,
+                    },
+                ),
+            ),
+            files={
+                "input/problem.mps": MemoryContent(
+                    b"NAME tiny\nROWS\n N OBJ\nCOLUMNS\n x OBJ 1\nRHS\nBOUNDS\nENDATA\n"
+                )
+            },
         )
         attempt = AttemptContext(
             attempt_id="attempt-ckpt",
