@@ -115,7 +115,7 @@ extensions: {}
 | `runtime` | 必填 `entrypoint` 非空字符串命令数组（如 `["python3", "solve.py"]`，容器工作目录固定为 `/plugin`，不经 shell 解析，读写 `PIES_WORK_IN` 默认 `/work/in` 与 `PIES_WORK_OUT` 默认 `/work/out`），及可选 `language`、`python`、`requirements` 相对路径；`pies-plugin-base`（`docker/Dockerfile.plugin-base`）仅提供通用基础运行时（`python:3.12-slim` + `numpy` + `highspy==1.7.2` + `pyyaml`），零 pIES 私有包且无预设 runner `ENTRYPOINT`，未声明额外依赖时直接以 `--network=none` 构建 |
 | `parameters_schema` | 内联 Draft 2020-12 JSON Schema，对应本插件在 `predictions[].parameters`、`options.<kind>` 或 `evaluators[].parameters` 中的专属参数槽（运行期由 `backend` 写入 `/work/in/parameters.json`） |
 | `resources` | 默认与上限资源建议，最终受部署策略上限强制裁决 |
-| `advanced` | **可选高级扩展段**：流式分块声明、受信任二进制求解器参数模板及**可选** `companions` 限制（常规插件不得硬编码锁定对方 ID） |
+| `advanced` | **可选高级扩展段**：流式分块声明与受信任二进制求解器参数模板（组合约束 `companions` 归属顶层 `composition.companions`） |
 | `iteration` | **可选内部循环专用接口**：单容器内自闭环迭代进度上报（追加 NDJSON 至 `/work/out/iterations.jsonl`） |
 | `tests` | 无网络自检样例列表（支持单文件 JSON 或 `in/` + `expected/` 目录形态；公共市场投稿必填） |
 

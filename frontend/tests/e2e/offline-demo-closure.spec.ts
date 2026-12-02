@@ -1,9 +1,9 @@
 // 1.3.0 闭环验收：真实离线示范项目 ZIP 包（campus-heat-pump.zip 与 campus-pv-gas.zip）。
-// 路径：新注册普通工程师用户（验证官方基础套件默认启用）→ 导入两份实际交付 ZIP →
-// 分别完成计算 → 克隆项目 → 修改参数 → 重新计算成功。
+// 路径：新注册普通工程师用户（验证官方基础套件默认启用）→ 浏览器登录工作台 →
+// 导入两份实际交付 ZIP → 分别完成计算 → 克隆项目 → 修改热泵 COP 参数 → 重新计算成功。
 
 import { test, expect, type APIRequestContext } from '@playwright/test'
-import { uniqueName, strongPassword } from './fixtures'
+import { createSession, uniqueName, strongPassword } from './fixtures'
 import { createEngineer, loginToken, requestJson } from './setup/api'
 import { APP } from './financial-scaffold'
 
@@ -41,24 +41,51 @@ async function importDemoZip(
   return confirmed.project.id as number
 }
 
-async function submitAndWaitSucceeded(
+async function submitAndWaitCompleted(
   request: APIRequestContext,
   token: string,
   projectId: number,
 ): Promise<{ taskId: number; detail: Record<string, any> }> {
+  const cfgResp = await requestJson(
+    request,
+    'GET',
+    `/api/projects/${projectId}/config`,
+    undefined,
+    token,
+  )
+  const configRevision: number = cfgResp.config?.revision ?? cfgResp.revision
+  expect(configRevision, `Expected saved config revision on project ${projectId}`).toBeGreaterThan(0)
+
   const submitted = await requestJson(
     request,
     'POST',
     `/api/projects/${projectId}/tasks`,
-    {},
+    {
+      task_type: 'calc',
+      config: { config_revision: configRevision },
+      evaluation: {
+        evaluation_years: 1,
+        construction_period: 0,
+        operation_years: 1,
+        discount_rate: 0.08,
+        construction_payments: [{ t: 0, ratio: 1 }],
+        maintenance_expenses: [],
+      },
+    },
     token,
   )
   const taskId: number = submitted.task.id
   const deadline = Date.now() + 180_000
   while (Date.now() < deadline) {
-    const detail = await requestJson(request, 'GET', `/api/tasks/${taskId}`, undefined, token)
+    const detail = await requestJson(
+      request,
+      'GET',
+      `/api/projects/${projectId}/tasks/${taskId}`,
+      undefined,
+      token,
+    )
     const status = detail.task?.status
-    if (status === 'succeeded') {
+    if (status === 'completed') {
       return { taskId, detail }
     }
     if (status === 'failed' || status === 'cancelled') {
@@ -77,34 +104,46 @@ test.describe('1.3.0 离线示范项目包完整闭环验收', () => {
     const password = strongPassword('Demo')
 
     const apiCtx = await browser.newContext({ baseURL: APP })
+    const uiCtx = await browser.newContext()
     try {
       await createEngineer(apiCtx.request, username, password)
       const token = await loginToken(apiCtx.request, username, password)
 
       // 1. 导入并计算 campus-heat-pump.zip
       const hpProjectId = await importDemoZip(apiCtx.request, token, 'campus-heat-pump.zip')
-      const hpRun = await submitAndWaitSucceeded(apiCtx.request, token, hpProjectId)
-      expect(hpRun.detail.task.status).toBe('succeeded')
+      const hpRun = await submitAndWaitCompleted(apiCtx.request, token, hpProjectId)
+      expect(hpRun.detail.task.status).toBe('completed')
 
       // 2. 导入并计算 campus-pv-gas.zip（含主财务评价与 project 评价视角）
       const pvProjectId = await importDemoZip(apiCtx.request, token, 'campus-pv-gas.zip')
-      const pvRun = await submitAndWaitSucceeded(apiCtx.request, token, pvProjectId)
-      expect(pvRun.detail.task.status).toBe('succeeded')
+      const pvRun = await submitAndWaitCompleted(apiCtx.request, token, pvProjectId)
+      expect(pvRun.detail.task.status).toBe('completed')
       const pvResult = await requestJson(
         apiCtx.request,
         'GET',
-        `/api/tasks/${pvRun.taskId}/result`,
+        `/api/projects/${pvProjectId}/tasks/${pvRun.taskId}/result`,
         undefined,
         token,
       )
-      expect(pvResult.financial_evaluation?.perspective).toBe('project')
+      expect(pvResult.result?.financial_evaluation?.perspective).toBe('project')
 
-      // 3. 克隆已导入的 campus-heat-pump 项目 → 修改设备参数 → 重新计算成功
+      // 3. 在真实浏览器登录并验证财务结果页无报错渲染
+      const page = await uiCtx.newPage()
+      const session = await createSession(page, username, password)
+      await page.goto(`${APP}/projects/${pvProjectId}/results/${pvRun.taskId}`, {
+        waitUntil: 'networkidle',
+      })
+      await expect(page.locator('body')).toContainText(/项目投资|Project investment/i, {
+        timeout: 30_000,
+      })
+
+      // 4. 克隆已导入的 campus-heat-pump 项目 → 修改热泵 COP 参数 → 重新计算成功
+      const clonedName = uniqueName('热泵示范克隆改参')
       const cloned = await requestJson(
         apiCtx.request,
         'POST',
         `/api/projects/${hpProjectId}/clone`,
-        { name: uniqueName('热泵示范克隆改参') },
+        { name: clonedName },
         token,
       )
       const clonedId: number = cloned.project.id
@@ -117,7 +156,7 @@ test.describe('1.3.0 离线示范项目包完整闭环验收', () => {
         undefined,
         token,
       )
-      const devices: Record<string, any> = clonedProject.draft?.content?.devices ?? {}
+      const devices: Record<string, any> = clonedProject.draft?.content?.model?.devices ?? {}
       const hpEntry = Object.entries(devices).find(
         ([, dev]) => dev?.device_type === 'ies.device.heat_pump',
       )
@@ -146,9 +185,11 @@ test.describe('1.3.0 离线示范项目包完整闭环验收', () => {
         token,
       )
 
-      const rerun = await submitAndWaitSucceeded(apiCtx.request, token, clonedId)
-      expect(rerun.detail.task.status).toBe('succeeded')
+      const rerun = await submitAndWaitCompleted(apiCtx.request, token, clonedId)
+      expect(rerun.detail.task.status).toBe('completed')
+      session.assertNoErrors()
     } finally {
+      await uiCtx.close()
       await apiCtx.close()
     }
   })

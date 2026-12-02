@@ -89,9 +89,9 @@ class _MetadataAlgorithmProvider:
 
 
 def _stage_spec_from_artifact(record: LocalArtifactRecord) -> StagePluginSpec:
-    """将持久化元数据无损投影为 StagePluginSpec（唯一权威顶层契约声明）。"""
+    """将持久化元数据无损投影为 StagePluginSpec（唯一权威顶层契约声明，不隐式补值）。"""
     meta = record.metadata_json
-    base = StagePluginSpec.from_manifest(
+    return StagePluginSpec.from_manifest(
         {
             "plugin_id": record.stable_id,
             "version": record.version,
@@ -99,29 +99,9 @@ def _stage_spec_from_artifact(record: LocalArtifactRecord) -> StagePluginSpec:
             "consumes": list(meta.get("consumes") or ()),
             "produces": list(meta.get("produces") or ()),
             "capabilities": list(meta.get("capabilities") or ()),
-            "modes": (
-                list(meta["modes"])
-                if "modes" in meta and meta["modes"] is not None
-                else (["planning"] if record.kind in ("generator", "algorithm") else [])
-            ),
-            "precisions": (
-                list(meta["precisions"])
-                if "precisions" in meta and meta["precisions"] is not None
-                else (
-                    ["low", "medium", "high"]
-                    if record.kind in ("generator", "algorithm")
-                    else []
-                )
-            ),
-            "outputs": (
-                list(meta["outputs"])
-                if "outputs" in meta and meta["outputs"] is not None
-                else (
-                    ["solution", "metrics"]
-                    if record.kind in ("generator", "algorithm", "evaluator")
-                    else []
-                )
-            ),
+            "modes": list(meta.get("modes") or ()),
+            "precisions": list(meta.get("precisions") or ()),
+            "outputs": list(meta.get("outputs") or ()),
             "parameters_schema": dict(
                 meta.get("parameters_schema")
                 or {"type": "object", "properties": {}, "additionalProperties": False}
@@ -129,7 +109,6 @@ def _stage_spec_from_artifact(record: LocalArtifactRecord) -> StagePluginSpec:
             "composition": dict(meta.get("composition") or {}),
         }
     )
-    return base
 
 
 def _generator_descriptor_from_artifact(record: LocalArtifactRecord) -> GeneratorDescriptor:

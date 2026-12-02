@@ -222,6 +222,12 @@ def _build_plugin_zip_bytes(
             "    process_limit: 16",
         ]
     )
+    if modes is None and kind in ("generator", "algorithm"):
+        modes = ["planning"]
+    if precisions is None and kind in ("generator", "algorithm"):
+        precisions = ["low", "medium", "high"]
+    if outputs is None and kind in ("generator", "algorithm"):
+        outputs = ["solution", "metrics"]
     if capabilities is not None:
         from iesplan.core.yamlmini import dump as _yaml_dump
 
@@ -1233,6 +1239,9 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
                 "compatibility:\n  pies: '>=1.3.0,<2.0.0'\n"
                 "consumes:\n  - ies.stage-input@1.0.0\n"
                 "produces:\n  - ies.engineering-solution@1.0.0\n"
+                "modes:\n  - planning\n"
+                "precisions:\n  - low\n  - medium\n  - high\n"
+                "outputs:\n  - solution\n  - metrics\n"
                 "runtime:\n  language: python\n  python: '3.12'\n"
                 "  entrypoint: ['python3', 'main.py']\n"
                 "parameters_schema:\n"
@@ -1349,6 +1358,9 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
                 "compatibility:\n  pies: '>=1.3.0,<2.0.0'\n"
                 "consumes:\n  - ies.stage-input@1.0.0\n"
                 "produces:\n  - ies.engineering-solution@1.0.0\n"
+                "modes:\n  - planning\n"
+                "precisions:\n  - low\n  - medium\n  - high\n"
+                "outputs:\n  - solution\n  - metrics\n"
                 "runtime:\n  language: python\n  python: '3.12'\n"
                 "  entrypoint:\n    - python3\n    - algo.py\n"
                 "parameters_schema:\n"

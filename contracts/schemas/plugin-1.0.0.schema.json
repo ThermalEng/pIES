@@ -231,6 +231,7 @@
     {
       "if": { "properties": { "kind": { "const": "generator" } } },
       "then": {
+        "required": ["modes", "precisions", "outputs"],
         "properties": {
           "consumes": { "contains": { "const": "ies.stage-input@1.0.0" } }
         }
@@ -265,6 +266,7 @@
     {
       "if": { "properties": { "kind": { "const": "algorithm" } } },
       "then": {
+        "required": ["modes", "precisions", "outputs"],
         "properties": {
           "consumes": { "contains": { "const": "ies.stage-input@1.0.0" } },
           "produces": { "contains": { "const": "ies.engineering-solution@1.0.0" } }

@@ -14,6 +14,15 @@ consumes:
   - ies.stage-input@1.0.0
 produces:
   - ies.engineering-solution@1.0.0
+modes:
+  - planning
+precisions:
+  - low
+  - medium
+  - high
+outputs:
+  - solution
+  - metrics
 runtime:
   entrypoint: ["python3", "dispatch.py"]
   language: python

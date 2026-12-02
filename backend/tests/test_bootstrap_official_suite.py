@@ -107,6 +107,21 @@ def _make_minimal_plugin_zip(
             *[f"  - {c}" for c in consumes],
             "produces:",
             *[f"  - {p}" for p in produces],
+            *(
+                [
+                    "modes:",
+                    "  - planning",
+                    "precisions:",
+                    "  - low",
+                    "  - medium",
+                    "  - high",
+                    "outputs:",
+                    "  - solution",
+                    "  - metrics",
+                ]
+                if kind in ("generator", "algorithm")
+                else []
+            ),
             "parameters_schema:",
             "  type: object",
             "  additionalProperties: false",
