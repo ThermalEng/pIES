@@ -23,7 +23,7 @@ from _plugin_testkit import (
     write_normalized_stage_input,
 )
 from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
-from iesplan.assembly import validate_assembly_text
+from device_testkit import list_devices, validate_assembly_text
 from iesplan.computation import (
     PRIMAL_SOLUTION_OUTPUT_PATH,
     CalculationConfig,
@@ -36,7 +36,6 @@ from iesplan.computation import (
 from iesplan.computation.bundle import export_bundle_files
 from iesplan.computation.result_adapters import ResultAdapter
 from iesplan.core.content import read_content
-from iesplan.devices import init_registry, list_devices
 from iesplan.finance import EvaluationInput, effective_from_yaml
 from iesplan.modeling import build_math_contribution
 from milp.highs_milp import EXECUTOR_REF, GENERATOR_REF, SOLVER_REF
@@ -74,7 +73,6 @@ def _collect_resources(doc: dict[str, Any], samples_dir: Path = IESPLAN_SAMPLES)
 
 
 def _load_campus_inputs(*, assembly_text: str | None = None, samples_dir: Path = IESPLAN_SAMPLES):
-    init_registry()
     text = assembly_text or (samples_dir / "valid" / "campus.assembly.yaml").read_text(
         encoding="utf-8"
     )

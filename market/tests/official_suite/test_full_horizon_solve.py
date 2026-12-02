@@ -31,6 +31,7 @@ from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model  # noqa: 
 from assembly_fixture import declare_compute_device  # noqa: E402
 from auth_helpers import make_user  # noqa: E402
 from bundle_testkit import materialized_file
+from device_testkit import validate_project_export  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from iesplan.api import projects as projects_api  # noqa: E402
 from iesplan.api import tasks as tasks_api  # noqa: E402
@@ -40,7 +41,6 @@ from iesplan.assembly.contracts import (  # noqa: E402
     ValidatedAssemblyArtifact,
     ValidationReceipt,
 )
-from iesplan.assembly.validator import validate_project_export  # noqa: E402
 from iesplan.computation import CalculationConfig  # noqa: E402
 from iesplan.computation.sequences import (  # noqa: E402
     materialize_non_predictive_series,
@@ -232,9 +232,7 @@ class TestFullHorizonGate:
 
 @pytest.fixture()
 def devices():
-    from iesplan.devices import init_registry  # noqa: E402
 
-    init_registry()
     yield
 
 

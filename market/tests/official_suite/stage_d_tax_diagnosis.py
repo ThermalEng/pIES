@@ -6,8 +6,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
-from iesplan.assembly import validate_assembly_doc
-from iesplan.devices import init_registry
+from device_testkit import validate_assembly_doc
 from iesplan.finance import EffectiveFinanceConfig
 from stage_d_diagnosis import diagnose
 from test_p3_f3_nf_integration import _case
@@ -18,7 +17,6 @@ CASES = ("no_tax", "full_tax", "opening_loss")
 
 def tax_inputs(case: str):
     """Each variant is a declared DIFFERENT input, not an exact reformulation."""
-    init_registry()
     inputs = list(_case(0.8, "110"))
     raw = inputs[3].to_dict()
     if case == "no_tax":

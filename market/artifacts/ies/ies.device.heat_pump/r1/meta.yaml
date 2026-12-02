@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: "1.0.0"
+id: ies.device.heat_pump
+kind: device_model
+revision: 1
+name:
+  zh_cn: 热泵
+  en_us: Heat Pump
+description: Converts electricity into heat at a specified coefficient of performance.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: ">=1.3.0,<2.0.0"
+delisted: false

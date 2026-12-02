@@ -663,7 +663,6 @@ def _save_planning_config(
         from iesplan.application.ecosystem import list_user_enabled_device_documents
         from iesplan.application.models import load_project_device_documents
         from iesplan.assembly import check_step_relations, device_instance_refs
-        from iesplan.devices import list_devices
 
         draft = project_domain.require_current_draft(db, project)
         content = project_domain.parse_content_object(get_object(db, draft.content_object_id))
@@ -678,9 +677,7 @@ def _save_planning_config(
             ref: {"definition": {"id": device.get("device_type")}}
             for ref, device in zip(refs, items, strict=True)
         }
-        catalog = {doc.device.id: doc for doc in list_devices() if doc.device is not None}
-        for rec, local_doc in list_user_enabled_device_documents(db, user_id):
-            catalog[rec.stable_id] = local_doc
+        catalog = {record.stable_id: doc for record, doc in list_user_enabled_device_documents(db, user_id)}
         catalog.update(load_project_device_documents(db, content))
         step_diags = []
         check_step_relations(config.to_dict(), instances, catalog, step_diags)

@@ -4,10 +4,6 @@ set -euo pipefail
 : "${CI_TEST_DATA_DIR:?Set CI_TEST_DATA_DIR to an isolated disposable directory}"
 mkdir -p "$CI_TEST_DATA_DIR"
 compose=(-f docker-compose.yml -f .github/ci/docker-compose.yml)
-if [[ "${SPECIAL_DEVICE:-false}" == "true" ]]; then
-  : "${PIES_EXT_DEVICE_DIR:?Set PIES_EXT_DEVICE_DIR for external-device scenario}"
-  compose+=(-f frontend/tests/e2e/docker-compose.ext-device.yml)
-fi
 if [[ "${CI_DOCKER_CACHE:-false}" == "true" ]]; then
   [[ "${GITHUB_ACTIONS:-false}" == "true" ]] || {
     echo "Remote build cache is CI-only" >&2

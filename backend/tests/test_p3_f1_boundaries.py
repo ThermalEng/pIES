@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import jsonschema
 import pytest
+from device_testkit import list_devices, validate_assembly_doc
 
 from iesplan.application.tasks.submissions import (
     InvalidRequestError,
@@ -20,13 +21,11 @@ from iesplan.assembly import (
     canonicalize_assembly_doc,
     consumed_amounts,
     parse_assembly_doc,
-    validate_assembly_doc,
 )
 from iesplan.assembly.amounts import check_amount_relations, check_amount_sources
 from iesplan.assembly.rules.finance import linear_drivers, required_driver_names
 from iesplan.core.contracts import Constraint, PlanningConfig, PlanningConfigError
 from iesplan.core.yamlmini import dump as yaml_dump
-from iesplan.devices import init_registry, list_devices
 from iesplan.finance import EffectiveFinanceConfig, effective_from_yaml
 
 SAMPLES = Path(__file__).resolve().parents[1] / "iesplan" / "assembly" / "samples"
@@ -67,7 +66,6 @@ def _constraint(*, period=None, enabled=True):
 
 @pytest.fixture
 def context():
-    init_registry()
     doc = parse_assembly_doc((SAMPLES / "valid/campus.assembly.yaml").read_text()).doc
     finance = effective_from_yaml((SAMPLES / "finance/campus.effective-finance.yaml").read_text()).to_dict()
     finance["amounts"] = {"spend": _amount(_driver())}

@@ -2,7 +2,7 @@
 
 > Code Boundary: `backend/iesplan/devices/`; File Contract: [Device Model YAML](../formats/device-model-yaml.md)
 
-`devices` owns parsing, validation, catalog publication, and public descriptors (`DeviceDescriptor`) for pure technical device specifications. It is the single device source of truth consumed by the frontend device palette, equation modeling, and project assembly.
+`devices` owns parsing, validation, and public descriptors (`DeviceDescriptor`) for pure technical device specifications. It is the single device source of truth consumed by the frontend device palette, equation modeling, and project assembly.
 
 ## Responsibilities and Boundaries
 
@@ -12,9 +12,9 @@
 
 ## Validation Gate and Publication Mechanism
 
-1. **Unified entry point**: Built-in device catalogs, in-project new/saved models, and (`1.2.0` target) local model library forms, online YAML edits, and YAML imports all pass through the same safe-YAML parsing, schema checking, unit/interface/equation validation, and canonicalization entry in `devices`.
-2. **Complete diagnostic reporting**: Validation aggregates all mutually independent errors within the same stage and returns a stably ordered `Diagnostic` list (including error codes, field paths, expected vs. actual values, and YAML line/column numbers).
-3. **Atomic snapshot publication**: At startup, all candidate devices are discovered and validated completely before publishing a catalog snapshot atomically; any invalid device or ID collision discards the candidate catalog without falling back to a static built-in table. Catalog snapshots remain immutable at runtime with no hot-reloading.
+1. **Shared validation**. Market, local imports, and saved project models use the same device model contract. The backend parses YAML, validates units and equations, and produces the canonical device document.
+2. **Member catalog**. The local ecosystem stores each current device revision and member enablement. The canvas, preflight, and task submission use the member's enabled devices together with saved project models. Task submission freezes the device contributions it uses.
+3. **Offline delivery**. First initialization imports 11 base device models from the official offline suite. Administrators can disable them using ordinary artifact controls. New members receive the suite artifacts that are ready.
 
 ## Plannable Energy Storage Modeling Rules
 

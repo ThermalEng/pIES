@@ -1,6 +1,6 @@
 """Cold-start offline official suite bootstrap & default member enablement.
 
-Loads official stage plugins (and device models in Slice 3+) from an offline
+Loads official stage plugins and device models from an offline
 pre-built directory (`IESPLAN_OFFICIAL_SUITE_DIR`, default `/app/official-suite`
 in Docker) through the exact same ecosystem installation pipeline used by
 community artifacts (`upload_plugin_zip_case` / `import_device_model_case`).
@@ -147,7 +147,7 @@ def bootstrap_official_suite(
                 rev = int(item["revision"])
                 version_label = f"r{rev}"
                 existing = ecosystem_domain.get_artifact_by_identity(
-                    db, kind, stable_id, version_label
+                    db, kind, stable_id, str(rev)
                 )
                 if (
                     existing is not None

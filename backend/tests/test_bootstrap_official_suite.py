@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 import pytest
+from device_testkit import OFFICIAL_DEVICE_IDS, official_device_path
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
@@ -39,6 +40,8 @@ from iesplan.config import settings as app_settings
 from iesplan.db import Base
 from iesplan.storage import service as storage_service
 from iesplan.storage.adapters.filesystem import FileSystemBlobStore
+
+OFFICIAL_SUITE_IDS = set(OFFICIAL_STAGE_PLUGIN_IDS + OFFICIAL_DEVICE_IDS)
 
 
 @pytest.fixture(scope="module")
@@ -275,6 +278,11 @@ def _create_fake_suite_dir(suite_dir: Path) -> tuple[Path, dict[str, tuple[str, 
         manifest_entries.append({"kind": kind, "id": pid, "version": ver, "file": filename})
         expected_by_image[f"pies-plugin/{pid}:{ver}"] = (exp_rel, exp_body)
 
+    for type_id in OFFICIAL_DEVICE_IDS:
+        filename = f"{type_id}-r1.device.yaml"
+        (suite_dir / filename).write_bytes(official_device_path(type_id).read_bytes())
+        manifest_entries.append({"kind": "device_model", "id": type_id, "revision": 1, "file": filename})
+
     (suite_dir / "manifest.json").write_text(
         json.dumps(
             {
@@ -424,7 +432,7 @@ def test_bootstrap_official_suite_cold_start_restart_and_new_user_enablement(
         plugin_source_root=plugin_src_root,
     )
     assert res["status"] == "initialized"
-    assert len(res["installed"]) == 4
+    assert len(res["installed"]) == len(OFFICIAL_SUITE_IDS)
     assert len(build_calls) == 4
 
     with sf() as db:
@@ -432,7 +440,7 @@ def test_bootstrap_official_suite_cold_start_restart_and_new_user_enablement(
         admin = identity_app.get_user_by_username(db, "admin")
         assert admin is not None
         enabled = ecosystem_domain.list_enabled_artifacts_for_user(db, admin.id)
-        assert {a.stable_id for a in enabled} == set(OFFICIAL_STAGE_PLUGIN_IDS)
+        assert {a.stable_id for a in enabled} == OFFICIAL_SUITE_IDS
         assert all(a.source_origin == "offline_import" for a in enabled)
 
         # Admin disables one official plugin for themselves
@@ -460,19 +468,22 @@ def test_bootstrap_official_suite_cold_start_restart_and_new_user_enablement(
             db, "alice_eng", "AlicePass123!", role="engineer", force_password_change=False
         )
         eng_enabled = ecosystem_domain.list_enabled_artifacts_for_user(db, eng.id)
-        assert {a.stable_id for a in eng_enabled} == set(OFFICIAL_STAGE_PLUGIN_IDS)
+        assert {a.stable_id for a in eng_enabled} == OFFICIAL_SUITE_IDS
 
         # 5. If admin globally uninstalls/disables an official plugin (install_status='disabled'),
         #    subsequent new users do NOT receive that disabled plugin.
         solver = ecosystem_domain.get_artifact_by_stable_id(db, "solver", "ies.solver.highs")
+        battery = ecosystem_domain.get_artifact_by_stable_id(db, "device_model", "ies.device.battery")
         assert solver is not None
+        assert battery is not None and battery.version == "1"
         ecosystem_domain.update_artifact(db, solver.id, install_status="disabled")
+        ecosystem_domain.update_artifact(db, battery.id, install_status="disabled")
         db.commit()
 
         eng2 = identity_app.create_user(
             db, "bob_eng", "BobPass1234!", role="engineer", force_password_change=False
         )
         eng2_enabled = ecosystem_domain.list_enabled_artifacts_for_user(db, eng2.id)
-        assert {a.stable_id for a in eng2_enabled} == set(OFFICIAL_STAGE_PLUGIN_IDS) - {
-            "ies.solver.highs"
+        assert {a.stable_id for a in eng2_enabled} == OFFICIAL_SUITE_IDS - {
+            "ies.solver.highs", "ies.device.battery",
         }

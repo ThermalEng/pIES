@@ -40,38 +40,20 @@ docker compose run --rm --build e2e npm run test:basic
 基础用例核对操作结果、保存值和资源身份，不锁定视觉截图、JSON 排版或无业务语义的列表顺序。
 复杂并发冲突、故障注入和精确财务结果仍由各专题用例覆盖，不因基础套件通过而删除或忽略。
 
-### 0.15 外部设备 YAML 注入验收(隔离覆盖)
+### 外部设备制品验收
 
-`device-yaml-extension.spec.ts` 验收外部设备内容(仓库外新增 YAML)的公开
-消费链: 设备选择器 → 画布拖放/参数/连线 → 装配提交 → 真实 Worker → 结果。
-外部内容 `device-catalog-external/constant_load.yaml` 经
-`docker-compose.ext-device.yml` 只读挂载到扫描目录新子目录, 不修改生产
-Compose 与内置 catalog。
+`device-yaml-extension.spec.ts` 通过公开制品接口将
+`device-catalog-external/constant_load.yaml` 安装到验收成员的目录，然后在浏览器中完成
+设备选择、画布拖放、参数设置、连线、任务提交和结果核对。
 
-该规格只能在挂载栈运行: 默认套件(`playwright.config.ts`)用 `testIgnore`
-将其排除(标准部署无外部挂载, 收集它必红; 不是 skip, 也不在设备缺失时通过);
-专用配置 `playwright.ext-device.config.ts` 复用默认配置、清除该排除并恰好
-收集这一项。
+在待验收工作树根目录启动隔离 Docker 栈，并通过专用 Playwright 配置运行本用例。
 
 ```bash
-# 在待验收工作树根目录执行: 数据目录即该根的 ./data(隔离副本);
-# 勿在别的仓库根运行, 以免误用主线数据。项目名/端口任取隔离值, 不碰其他栈。
-export PIES_EXT_DEVICE_DIR="$PWD/frontend/tests/e2e/device-catalog-external"
-export IESPLAN_PORT=18085   # 任取空闲端口, 避免与其他栈冲突
-docker compose -p pies-ext-dev -f docker-compose.yml \
-  -f frontend/tests/e2e/docker-compose.ext-device.yml up -d --build \
-  web backend job_runner
-
-# 运行本用例(专用配置; --build 确保测试镜像含当前 spec/配置, 不用陈旧镜像)
-docker compose -p pies-ext-dev -f docker-compose.yml \
-  -f frontend/tests/e2e/docker-compose.ext-device.yml --profile e2e \
-  run --rm --build --no-deps e2e npx playwright test \
-  --config playwright.ext-device.config.ts
+export IESPLAN_PORT=18085
+docker compose -p pies-ext-dev up -d --build --wait web backend job_runner
+docker compose -p pies-ext-dev --profile e2e run --rm --build --no-deps e2e \
+  npx playwright test --config playwright.ext-device.config.ts
 ```
-
-入口自检(不启动应用): 默认 `npx playwright test --project=chromium --list`
-不含本规格; `npx playwright test --config playwright.ext-device.config.ts
---list` 恰含一项。
 
 ### 0.15 外部数据 CSV 验收(既有公开路径, 含缺口边界)
 

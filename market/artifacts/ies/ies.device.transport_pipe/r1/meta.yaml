@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: "1.0.0"
+id: ies.device.transport_pipe
+kind: device_model
+revision: 1
+name:
+  zh_cn: 传输管道
+  en_us: Transport Pipeline
+description: Transfers energy between network ports according to the transport relation.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: ">=1.3.0,<2.0.0"
+delisted: false

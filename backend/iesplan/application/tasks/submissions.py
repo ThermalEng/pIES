@@ -623,8 +623,6 @@ def _assemble_snapshot(
         random_seed = _derive_random_seed(version.id)
     dataset_ids = _bound_dataset_ids(content)
     extensions = dict(content.get("extensions") or {})
-    from iesplan.devices import get_device
-
     project_model_ids = project_device_type_ids(db, content)
     consumed_local_device_ids: set[str] = set()
     for dev in (content.get("model") or {}).get("devices") or ():
@@ -633,10 +631,7 @@ def _assemble_snapshot(
         dtype = dev.get("device_type")
         if not isinstance(dtype, str) or not dtype or dtype in project_model_ids:
             continue
-        try:
-            get_device(dtype)
-        except NotFoundError:
-            consumed_local_device_ids.add(dtype)
+        consumed_local_device_ids.add(dtype)
 
     frozen_local_devices, local_device_docs = verify_submission_ecosystem_artifacts(
         db,

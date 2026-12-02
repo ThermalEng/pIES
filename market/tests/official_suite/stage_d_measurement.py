@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from _compiler_testkit import generate_highs_bundle
 from bundle_testkit import materialized_file
-from iesplan.assembly import validate_assembly_text
+from device_testkit import validate_assembly_text
 from milp import bound_inference, highs_milp, project
 from milp.linear import LinearModel
 from test_highs_milp_provider import SAMPLES, _campus_inputs

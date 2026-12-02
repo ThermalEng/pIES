@@ -16,6 +16,11 @@ from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import pytest
+from device_testkit import (
+    build_assembly_doc_from_content,
+    validate_assembly_text,
+    validate_project_export,
+)
 
 import iesplan.assembly as assembly
 from iesplan.assembly import (
@@ -28,11 +33,8 @@ from iesplan.assembly import (
     VALIDATOR_VERSION,
     AssemblyValidationResult,
     ValidatedAssemblyArtifact,
-    build_assembly_doc_from_content,
     canonicalize_assembly_doc,
     parse_assembly_doc,
-    validate_assembly_text,
-    validate_project_export,
 )
 from iesplan.assembly.diags import (
     ASM_ALL_CODES,

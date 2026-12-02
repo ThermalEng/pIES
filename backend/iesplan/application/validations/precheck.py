@@ -59,7 +59,6 @@ from iesplan.core.diagnostics import (
 from iesplan.core.errors import AppError, NotFoundError
 from iesplan.devices import DeviceModelDocument as DeviceTypeSpec
 from iesplan.devices import PropertySpec
-from iesplan.devices import get_device as get_device_type
 from iesplan.identity.contracts import UserRecord
 from iesplan.project.contracts import ProjectRecord
 from iesplan.storage import add_ref, find_refs_by_owner, get_object, put_object
@@ -68,7 +67,6 @@ from iesplan.storage import add_ref, find_refs_by_owner, get_object, put_object
 # 诊断码(本单元新增, 导入时登记; 04 目录未登记, 见 NEW_DIAG_CODES 扩展模式)
 # ---------------------------------------------------------------------------
 
-VALID_MODEL_NO_GRID = "VALID-MODEL-001"  # 模型缺少电网连接
 VALID_MODEL_NO_LOAD = "VALID-MODEL-002"  # 模型缺少负荷
 VALID_MODEL_NO_SUPPLY = "VALID-MODEL-003"  # 有负荷的载体缺少供给设备
 VALID_CONFIG_NOT_SAVED = "VALID-CONFIG-001"  # 计算配置未保存(无默认配置可用)
@@ -83,7 +81,6 @@ def _register_diag_codes() -> None:
     from iesplan.core import diagnostics as diag_mod
 
     codes = {
-        VALID_MODEL_NO_GRID: "模型缺少电网连接(至少 1 个)",
         VALID_MODEL_NO_LOAD: "模型缺少负荷(至少 1 个)",
         VALID_MODEL_NO_SUPPLY: "有负荷的载体缺少供给设备",
         VALID_CONFIG_NOT_SAVED: "计算配置未保存(无默认配置可用)",
@@ -95,7 +92,6 @@ def _register_diag_codes() -> None:
     for code, desc in codes.items():
         diag_mod.NEW_DIAG_CODES.setdefault(code, desc)
     for code, key in {
-        VALID_MODEL_NO_GRID: "ies.diag.valid.model_no_grid",
         VALID_MODEL_NO_LOAD: "ies.diag.valid.model_no_load",
         VALID_MODEL_NO_SUPPLY: "ies.diag.valid.model_no_supply",
         VALID_CONFIG_NOT_SAVED: "ies.diag.valid.config_not_saved",
@@ -106,7 +102,6 @@ def _register_diag_codes() -> None:
     }.items():
         diag_mod.DIAG_MESSAGE_KEYS.setdefault(code, key)
     for code, hint in {
-        VALID_MODEL_NO_GRID: "ies.fix.valid.model_add_grid",
         VALID_MODEL_NO_LOAD: "ies.fix.valid.model_add_load",
         VALID_MODEL_NO_SUPPLY: "ies.fix.valid.model_add_supply",
         VALID_CONFIG_NOT_SAVED: "ies.fix.valid.config_save",
@@ -126,9 +121,6 @@ _register_diag_codes()
 
 #: 财务基准确认审计动作(追加式, 不可覆盖; 架构宪法 §16 安全与审计 + domain-model §对象生命周期 确认证据)
 BASELINE_ACTION: str = "project.baseline_confirmed"
-
-#: 电网连接注册表类型 id(模型完整性检查)
-GRID_TYPE_ID: str = "ies.device.grid_connection"
 
 #: 预检覆盖的负荷载体集合(电/热/冷；燃气等外生供给载体汇-only 合法，不检查)
 _CHECKED_LOAD_CARRIERS: frozenset[str] = frozenset({"electricity", "heat", "cool"})
@@ -251,17 +243,11 @@ def validate_project(
 def _device_spec(
     dev: dict, device_documents: Mapping[str, DeviceTypeSpec]
 ) -> DeviceTypeSpec | None:
-    """设备序列化 → 项目模型文档或公开目录规格(未注册返回 None, 供完整性判断)。"""
+    """从成员启用目录或项目模型取设备规格。"""
     type_id = dev.get("device_type")
     if not isinstance(type_id, str) or not type_id:
         return None
-    explicit = device_documents.get(type_id)
-    if explicit is not None:
-        return explicit
-    try:
-        return get_device_type(type_id)
-    except NotFoundError:
-        return None
+    return device_documents.get(type_id)
 
 
 # ---------------------------------------------------------------------------
@@ -302,7 +288,12 @@ def _validate_device_params(
     """
     spec = device_documents.get(device_type) if isinstance(device_type, str) else None
     if spec is None:
-        spec = get_device_type(device_type)
+        raise NotFoundError(
+            f"设备类型未启用: {device_type}",
+            code="CONN-TYPE-002",
+            message_key="ies.diag.conn.type_unregistered",
+            params={"device_id": device_name, "type_id": device_type},
+        )
     params = dict(params or {})  # 拷贝: 归一缺省键不得改写调用方原字典
     # 全部传入键必须已在注册表声明(下循环 unknown 即拒)，仅 predefined 常量例外
     provided = dict(params)
@@ -442,28 +433,16 @@ def _type_mismatch_diag(name: str, value: Any, pspec: PropertySpec, loc: dict) -
     )
 
 
-def _connectable_sides(spec: DeviceTypeSpec, params: dict | None) -> dict[str, set[str]]:
+def _connectable_sides(spec: DeviceTypeSpec) -> dict[str, set[str]]:
     """设备声明接口的载体方向集(名键拓扑校验用)。
 
-    predefined 接口视为汇入侧；热泵按 mode 参数裁剪未启用的冷/热载体，
-    避免能源不平衡误报；solar 等环境侧载体无可连接端口，不参与。
+    predefined 接口作为汇入侧；环境侧载体不参与。
     """
     sides: dict[str, set[str]] = {}
-    params = params if isinstance(params, dict) else {}
     for iface in spec.interfaces.values():
         carrier = iface.carrier
         if carrier not in _BALANCE_CARRIERS:
             continue
-        if (
-            spec.device is not None
-            and spec.device.id == "ies.device.heat_pump"
-            and carrier in ("heat", "cool")
-        ):
-            mode = params.get("mode", "both")
-            if mode == "heating" and carrier == "cool":
-                continue
-            if mode == "cooling" and carrier == "heat":
-                continue
         direction = "in" if iface.type == "predefined" else iface.type
         if direction not in ("in", "out", "bidirectional"):
             continue
@@ -518,7 +497,7 @@ def _check_topology(
         spec = specs.get(d.get("name"))
         if spec is None:
             continue
-        for carrier, dirs in _connectable_sides(spec, d.get("params")).items():
+        for carrier, dirs in _connectable_sides(spec).items():
             type_dirs.setdefault(carrier, set()).update(dirs)
     for carrier, dirs in sorted(type_dirs.items()):
         if carrier in _EXOGENOUS_CARRIERS:
@@ -572,7 +551,7 @@ def _check_model(
     user_id: int | None = None,
     content: dict | None = None,
 ) -> None:
-    """模型完整性: 拓扑/设备参数 + 电网连接/负荷/载体供给(草稿内容 2.0 名键事实)。"""
+    """模型完整性: 拓扑/设备参数/负荷/载体供给(草稿内容 2.0 名键事实)。"""
     if content is None:
         content = _current_draft_content(db, project_id)
     project = project_domain.require_project(db, project_id)
@@ -593,16 +572,6 @@ def _check_model(
             )
         )
     loc = {"object_type": "project", "object_id": str(project_id)}
-    # 至少 1 个电网连接(供能接口, 架构宪法 §12 快照任务与结果 + domain-model §项目聚合)
-    if not any(d.get("device_type") == GRID_TYPE_ID for d in devices):
-        diags.append(
-            make_diag(
-                VALID_MODEL_NO_GRID,
-                severity=SEVERITY_ERROR,
-                params={"project_id": project_id},
-                location=loc,
-            )
-        )
     # 至少 1 个负荷
     load_names = [
         name
@@ -627,10 +596,10 @@ def _check_model(
             i.carrier for i in spec.interfaces.values() if i.carrier in _CHECKED_LOAD_CARRIERS
         )
     supply_carriers: set[str] = set()
-    for name, spec in specs.items():
+    for spec in specs.values():
         if spec is None:
             continue
-        for carrier, dirs in _connectable_sides(spec, by_name[name].get("params")).items():
+        for carrier, dirs in _connectable_sides(spec).items():
             if "out" in dirs:
                 supply_carriers.add(carrier)
     for carrier in sorted(load_carriers - supply_carriers):
