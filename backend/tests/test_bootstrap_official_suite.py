@@ -1,4 +1,4 @@
-"""1.3.0 Slice 2 tests: offline official suite cold-start bootstrap & default member enablement."""
+"""Offline official suite installation, upgrade and default member enablement."""
 
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ from iesplan.application import identity as identity_app
 from iesplan.application.ecosystem.bootstrap_suite import (
     KEY_OFFICIAL_SUITE_INITIALIZED,
     OFFICIAL_STAGE_PLUGIN_IDS,
+    OFFICIAL_SUITE_WITH_DEVICES,
     bootstrap_official_suite,
 )
 from iesplan.computation.runtime.job_runner_client import JobRunnerClient
@@ -436,7 +437,10 @@ def test_bootstrap_official_suite_cold_start_restart_and_new_user_enablement(
     assert len(build_calls) == 4
 
     with sf() as db:
-        assert identity_app.get_app_setting(db, KEY_OFFICIAL_SUITE_INITIALIZED, False) is True
+        assert (
+            identity_app.get_app_setting(db, KEY_OFFICIAL_SUITE_INITIALIZED)
+            == OFFICIAL_SUITE_WITH_DEVICES
+        )
         admin = identity_app.get_user_by_username(db, "admin")
         assert admin is not None
         enabled = ecosystem_domain.list_enabled_artifacts_for_user(db, admin.id)
@@ -487,3 +491,49 @@ def test_bootstrap_official_suite_cold_start_restart_and_new_user_enablement(
         assert {a.stable_id for a in eng2_enabled} == OFFICIAL_SUITE_IDS - {
             "ies.solver.highs", "ies.device.battery",
         }
+
+
+def test_plugin_only_installation_adds_devices_without_restoring_disabled_plugins(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sf = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    suite_dir, expected_by_image = _create_fake_suite_dir(tmp_path / "official-suite")
+    monkeypatch.setattr(app_settings, "official_suite_dir", suite_dir)
+    manifest_path = suite_dir / "manifest.json"
+    full_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    plugin_manifest = {
+        **full_manifest,
+        "artifacts": [
+            item for item in full_manifest["artifacts"] if item["kind"] != "device_model"
+        ],
+    }
+    manifest_path.write_text(json.dumps(plugin_manifest), encoding="utf-8")
+    with sf() as db:
+        identity_app.seed_builtin_admin(db)
+
+    stage_root = tmp_path / "stages"
+    build_calls: list[str] = []
+    opts = {
+        "job_runner_client": _make_fake_job_runner(stage_root, expected_by_image, build_calls),
+        "official_suite_dir": suite_dir,
+        "stage_root": stage_root,
+        "plugin_source_root": tmp_path / "plugin_builds",
+    }
+    assert bootstrap_official_suite(sf, **opts)["status"] == "initialized"
+    with sf() as db:
+        assert identity_app.get_app_setting(db, KEY_OFFICIAL_SUITE_INITIALIZED) is True
+        member = identity_app.create_user(
+            db, "upgrade_eng", "UpgradePass123!", role="engineer", force_password_change=False
+        )
+        predictor = ecosystem_domain.get_artifact_by_stable_id(db, "predictor", "ies.predictor.naive")
+        ecosystem_app.set_member_artifact_enabled_case(db, member, predictor.id, enabled=False)
+
+    manifest_path.write_text(json.dumps(full_manifest), encoding="utf-8")
+    upgraded = bootstrap_official_suite(sf, **opts)
+    assert upgraded["status"] == "initialized"
+    assert set(upgraded["installed"]) == {f"{stable_id}@r1" for stable_id in OFFICIAL_DEVICE_IDS}
+    assert len(build_calls) == 4
+    assert bootstrap_official_suite(sf, **opts)["status"] == "already_initialized"
+    with sf() as db:
+        enabled = ecosystem_domain.list_enabled_artifacts_for_user(db, member.id)
+        assert {a.stable_id for a in enabled} == OFFICIAL_SUITE_IDS - {"ies.predictor.naive"}
