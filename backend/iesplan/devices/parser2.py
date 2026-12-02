@@ -129,7 +129,9 @@ def _unit_known(unit: str) -> bool:
         return False
 
 
-def _check_range_bounds(minimum: object, maximum: object, file: str, field: str) -> tuple[float | None, float | None]:
+def _check_range_bounds(
+    minimum: object, maximum: object, file: str, field: str
+) -> tuple[float | None, float | None]:
     """有效区间边界必须是有限数值或 null；minimum <= maximum。"""
     def _bound(v: object, side: str) -> float | None:
         if v is None:
@@ -165,7 +167,9 @@ def _check_range_bounds_ref(
                 raise ParseError(f"{field} valid_range.{side} 引用形式非法（只允许 property_ref）")
             ref = v["property_ref"]
             if not isinstance(ref, str) or ref not in properties:
-                raise ParseError(f"{field} valid_range.{side}.property_ref 必须引用已声明的 property: {ref!r}")
+                raise ParseError(
+                    f"{field} valid_range.{side}.property_ref 必须引用已声明的 property: {ref!r}"
+                )
             return None, ref
         if isinstance(v, bool) or not isinstance(v, (int, float)):
             raise ParseError(f"{field} valid_range.{side} 必须是有限数值、null 或 property 引用")
@@ -253,8 +257,14 @@ def validate_equations(
                     names, _offsets = reference_atoms(expression, f"{vid}.initial")
                 except EquationSyntaxError as exc:
                     raise ParseError(str(exc)) from exc
-                if any(name not in properties for name in names) or "[" in expression or "]" in expression:
-                    raise ParseError(f"equations.variables.{vid}.initial.expression 只允许不带时间索引的 properties")
+                if (
+                    any(name not in properties for name in names)
+                    or "[" in expression
+                    or "]" in expression
+                ):
+                    raise ParseError(
+                        f"equations.variables.{vid}.initial.expression 只允许不带时间索引的 properties"
+                    )
             else:
                 raise ParseError(f"equations.variables.{vid}.initial 只能声明 property_ref 或 expression")
         var_specs[vid] = EquationVariable(
@@ -286,7 +296,8 @@ def validate_equations(
             for name in lhs_atoms + rhs_atoms:
                 if name not in allowed:
                     raise ParseError(
-                        f"relation {rid!r} 引用了未声明的标识符: {name!r}（只允许 properties、interfaces、equations.variables）"
+                        f"relation {rid!r} 引用了未声明的标识符: {name!r}"
+                        "（只允许 properties、interfaces、equations.variables）"
                     )
             if len(lhs_atoms) not in (1, 2):
                 raise ParseError(f"relation {rid!r} 左侧必须恰好一个或两个变量（当前 {len(lhs_atoms)} 个）")
@@ -546,11 +557,12 @@ def parse_device_model_v2(raw: Mapping[str, Any], *, file: str = "") -> DeviceMo
             diags.append(_diag("SYS-CFG-001", str(exc), file=file, field=f"{fld}.valid_range"))
             continue
         # 2.2.0: interface 不得承载项目来源（source/mode/value/data_ref/target_type）
-        if "source" in iraw or "mode" in iraw or "value" in iraw or "data_ref" in iraw or "target_type" in iraw:
+        if any(k in iraw for k in ("source", "mode", "value", "data_ref", "target_type")):
             diags.append(
                 _diag(
                     "SYS-CFG-001",
-                    f"interfaces.{iid} 禁止声明 source/mode/value/data_ref/target_type（设备模型不得预设序列来源，绑定在装配中声明）",
+                    f"interfaces.{iid} 禁止声明 source/mode/value/data_ref/target_type"
+                    "（设备模型不得预设序列来源，绑定在装配中声明）",
                     file=file,
                     field=f"{fld}.source",
                 )

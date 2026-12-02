@@ -965,6 +965,8 @@ def test_f2_planning_scale_explicit_conversions_and_no_unit_label_guessing(tmp_p
     from iesplan.computation.generators.highs_milp import target_parameter_records
     from iesplan.computation.generators.linear import LinearExpression, LinearModel, LinearVariable
     from iesplan.computation.generators.matrix import SparseModel
+    from iesplan.computation.generators.normalized_input import UnitTable
+    from iesplan.computation.stage_inputs import resolve_unit_spec
 
     # 1. target_parameter_records attaches explicit scale/offset on every construction_units[*].scales[*].
     lin = LinearModel(
@@ -997,6 +999,7 @@ def test_f2_planning_scale_explicit_conversions_and_no_unit_label_guessing(tmp_p
                 ]
             },
             {"groups": []},
+            UnitTable({"W": resolve_unit_spec("W"), "kW": resolve_unit_spec("kW")}),
         )
     )
     facts_doc = next(rec[1] for rec in records_with_val if rec[0] == "facts")

@@ -1545,5 +1545,6 @@ def test_builtin_stage_privileges_and_embedded_solver_retired() -> None:
         if shared_dir.is_dir():
             shared_files = sorted(p.name for p in shared_dir.glob("*.py"))
             assert shared_files == ["__init__.py", "finance_rules.py", "metrics.py"], (
-                f"market/official_shared/ies_official_compute 仅允许保留纯数学规则，发现多余文件: {shared_files}"
+                "market/official_shared/ies_official_compute 仅允许保留纯数学规则，"
+                f"发现多余文件: {shared_files}"
             )

@@ -574,7 +574,11 @@ def _run_unpacked_entrypoint(
     work_out: Path,
 ) -> None:
     """Execute an unpacked official plugin CLI entrypoint in a clean subprocess."""
-    cmd = list(entrypoint) if not isinstance(entrypoint, str) else ["python3", f"{entrypoint.split(':', 1)[0]}.py"]
+    cmd = (
+        list(entrypoint)
+        if not isinstance(entrypoint, str)
+        else ["python3", f"{entrypoint.split(':', 1)[0]}.py"]
+    )
     if cmd and cmd[0] in ("python", "python3"):
         cmd[0] = sys.executable
     work_out.mkdir(parents=True, exist_ok=True)
@@ -591,8 +595,9 @@ def _run_unpacked_entrypoint(
         check=False,
     )
     if proc.returncode != 0:
+        err_detail = proc.stderr or proc.stdout
         raise RuntimeError(
-            f"Plugin {plugin_dir.name} ({cmd}) failed with code {proc.returncode}:\n{proc.stderr or proc.stdout}"
+            f"Plugin {plugin_dir.name} ({cmd}) failed with code {proc.returncode}:\n{err_detail}"
         )
 
 

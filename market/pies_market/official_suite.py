@@ -1,6 +1,6 @@
 """Official plugin assembly (`official_inject.yaml`) and offline suite builder.
 
-Zero backend dependencies: operates purely on `market/` artifacts and `pies_sdk`.
+Zero backend dependencies: operates purely on `market/` artifacts and `contracts/schemas/`.
 Provides a single deterministic assembly path shared by:
 - `pies_market.check_pr` (static validation + `--network=none` Docker self-test)
 - `pies_market.build_index` (deterministic `dist/artifacts/*.algorithm.zip`)

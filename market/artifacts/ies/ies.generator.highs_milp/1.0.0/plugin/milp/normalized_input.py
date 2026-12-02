@@ -48,7 +48,7 @@ class ComputationUnavailableError(RuntimeError):
 
 
 # ---------------------------------------------------------------------------
-# Streaming bundle content helpers (zero pies_sdk dependency)
+# Streaming bundle content helpers (standalone)
 # ---------------------------------------------------------------------------
 
 

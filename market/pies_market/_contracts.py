@@ -406,7 +406,8 @@ def validate_plugin_package(
         if tok.startswith(("-", "/")) or "\\" in tok:
             continue
         if tok.startswith("./") or tok.endswith((".py", ".sh")):
-            norm_tok = check_relative_path(tok.lstrip("./") if tok.startswith("./") else tok, "runtime.entrypoint")
+            rel_tok = tok.lstrip("./") if tok.startswith("./") else tok
+            norm_tok = check_relative_path(rel_tok, "runtime.entrypoint")
             if norm_tok not in files:
                 raise MarketError(f"runtime.entrypoint script not found in plugin package: {tok!r}")
 

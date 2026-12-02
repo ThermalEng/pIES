@@ -167,7 +167,10 @@ def test_real_docker_build_plugin_and_run_isolated_stage(docker_harness) -> None
         "        'echo': req['value'],\n"
         "    }))\n"
         "if __name__ == '__main__':\n"
-        "    solve(pathlib.Path(os.environ.get('PIES_WORK_IN', '/work/in')), pathlib.Path(os.environ.get('PIES_WORK_OUT', '/work/out')))\n",
+        "    solve(\n"
+        "        pathlib.Path(os.environ.get('PIES_WORK_IN', '/work/in')),\n"
+        "        pathlib.Path(os.environ.get('PIES_WORK_OUT', '/work/out')),\n"
+        "    )\n",
         encoding="utf-8",
     )
 

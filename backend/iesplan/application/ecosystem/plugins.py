@@ -504,8 +504,13 @@ def _compare_expected_bytes(actual_bytes: bytes, expected_bytes: bytes, rel_path
             )
         return
     if rel_path.endswith((".yaml", ".yml")):
-        actual_obj = _yaml_load(actual_bytes.decode("utf-8"))
-        expected_obj = _yaml_load(expected_bytes.decode("utf-8"))
+        import yaml
+
+        try:
+            actual_obj = yaml.safe_load(actual_bytes.decode("utf-8"))
+            expected_obj = yaml.safe_load(expected_bytes.decode("utf-8"))
+        except Exception as exc:
+            raise EcosystemValidationError(f"自检输出 YAML 解析失败 ({rel_path}): {exc}") from exc
         if actual_obj != expected_obj:
             raise EcosystemValidationError(
                 f"插件断网自检 YAML 输出与预期不一致 ({rel_path})",
