@@ -308,7 +308,6 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
         manifest_path=PLUGINS_ROOT / "generator_highs_milp" / "plugin.yaml",
         work_in=gen_in,
         work_out=gen_out,
-        pies_version="1.2.0",
     )
 
     solver_in = tmp_path / "solver_in"
@@ -323,7 +322,6 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
         manifest_path=PLUGINS_ROOT / "solver_highs" / "plugin.yaml",
         work_in=solver_in,
         work_out=solver_out,
-        pies_version="1.2.0",
     )
 
     bundle = generate_highs_bundle(artifact, models, materialized, finance, target_cfg, evaluation)
@@ -398,7 +396,6 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
         manifest_path=EVAL_FINANCE_MANIFEST,
         work_in=eval_in,
         work_out=eval_out,
-        pies_version="1.2.0",
     )
     actual_eval = read_financial_evaluation(eval_out / "financial_evaluation.json")
     assert actual_eval["status"] == "evaluated"
@@ -528,7 +525,6 @@ def test_f3_rejects_infeasible_solution_and_missing_frozen_inputs(tmp_path: Path
             manifest_path=EVAL_FINANCE_MANIFEST,
             work_in=inf_in,
             work_out=inf_out,
-            pies_version="1.2.0",
         )
 
     # 2) Missing required frozen context (e.g., finance) -> StageIOError
@@ -544,7 +540,6 @@ def test_f3_rejects_infeasible_solution_and_missing_frozen_inputs(tmp_path: Path
             manifest_path=EVAL_FINANCE_MANIFEST,
             work_in=missing_in,
             work_out=missing_out,
-            pies_version="1.2.0",
         )
 
 
@@ -631,7 +626,6 @@ def test_f3_complex_tax_serialized_device_models_and_system_quantity_unit_mismat
         manifest_path=EVAL_FINANCE_MANIFEST,
         work_in=tax_in,
         work_out=tax_out,
-        pies_version="1.2.0",
     )
     tax_eval = read_financial_evaluation(tax_out / "financial_evaluation.json")
     assert Decimal(tax_eval["evaluation"]["npv"]) == Decimal("5072.5")
@@ -707,7 +701,6 @@ def test_f3_complex_tax_serialized_device_models_and_system_quantity_unit_mismat
         manifest_path=EVAL_FINANCE_MANIFEST,
         work_in=sys_ok_in,
         work_out=sys_ok_out,
-        pies_version="1.2.0",
     )
     sys_ok_eval = read_financial_evaluation(sys_ok_out / "financial_evaluation.json")
     assert sys_ok_eval["status"] == "evaluated"
@@ -752,7 +745,6 @@ def test_f3_standalone_planning_variables_without_construction_units(tmp_path: P
         manifest_path=EVAL_FINANCE_MANIFEST,
         work_in=ok_in,
         work_out=ok_out,
-        pies_version="1.2.0",
     )
     ok_eval = read_financial_evaluation(ok_out / "financial_evaluation.json")
     assert ok_eval["status"] == "evaluated"

@@ -469,7 +469,6 @@ def test_four_stage_pipeline_with_grouped_joint_predictor_equivalence(tmp_path: 
         manifest_path=PLUGINS_ROOT / "predictor_naive" / "plugin.yaml",
         work_in=pred_in,
         work_out=pred_out,
-        pies_version="1.2.0",
     )
     validate_stage_outputs("predictor", pred_out)
     pred_output = read_prediction_output(pred_out)
@@ -814,5 +813,4 @@ def test_infeasible_model_pipeline_produces_non_feasible_solution_and_blocks_eva
             manifest_path=PLUGINS_ROOT / "evaluator_finance" / "plugin.yaml",
             work_in=eval_in,
             work_out=eval_out,
-            pies_version="1.2.0",
         )
