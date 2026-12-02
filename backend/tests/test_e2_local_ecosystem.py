@@ -163,6 +163,11 @@ def _build_plugin_zip_bytes(
     extra_files: dict[str, bytes] | None = None,
     dir_mode_outputs: dict[str, bytes] | None = None,
     compat_pies: str = ">=1.3.0,<2.0.0",
+    capabilities: list[str] | None = None,
+    modes: list[str] | None = None,
+    precisions: list[str] | None = None,
+    outputs: list[str] | None = None,
+    composition: dict[str, Any] | None = None,
     advanced: dict[str, Any] | None = None,
     extensions: dict[str, Any] | None = None,
 ) -> bytes:
@@ -217,6 +222,32 @@ def _build_plugin_zip_bytes(
             "    process_limit: 16",
         ]
     )
+    if modes is None and kind in ("generator", "algorithm"):
+        modes = ["planning"]
+    if precisions is None and kind in ("generator", "algorithm"):
+        precisions = ["low", "medium", "high"]
+    if outputs is None and kind in ("generator", "algorithm"):
+        outputs = ["solution", "metrics"]
+    if capabilities is not None:
+        from iesplan.core.yamlmini import dump as _yaml_dump
+
+        lines.extend(_yaml_dump({"capabilities": capabilities}).rstrip().splitlines())
+    if modes is not None:
+        from iesplan.core.yamlmini import dump as _yaml_dump
+
+        lines.extend(_yaml_dump({"modes": modes}).rstrip().splitlines())
+    if precisions is not None:
+        from iesplan.core.yamlmini import dump as _yaml_dump
+
+        lines.extend(_yaml_dump({"precisions": precisions}).rstrip().splitlines())
+    if outputs is not None:
+        from iesplan.core.yamlmini import dump as _yaml_dump
+
+        lines.extend(_yaml_dump({"outputs": outputs}).rstrip().splitlines())
+    if composition is not None:
+        from iesplan.core.yamlmini import dump as _yaml_dump
+
+        lines.extend(_yaml_dump({"composition": composition}).rstrip().splitlines())
     if advanced is not None:
         from iesplan.core.yamlmini import dump as _yaml_dump
 
@@ -1208,6 +1239,9 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
                 "compatibility:\n  pies: '>=1.3.0,<2.0.0'\n"
                 "consumes:\n  - ies.stage-input@1.0.0\n"
                 "produces:\n  - ies.engineering-solution@1.0.0\n"
+                "modes:\n  - planning\n"
+                "precisions:\n  - low\n  - medium\n  - high\n"
+                "outputs:\n  - solution\n  - metrics\n"
                 "runtime:\n  language: python\n  python: '3.12'\n"
                 "  entrypoint: ['python3', 'main.py']\n"
                 "parameters_schema:\n"
@@ -1228,20 +1262,18 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
             db, admin, zip_bytes=bad_nested_schema.getvalue(), job_runner_client=jr_client
         )
 
-    # 3. Local generator projects advanced/extensions/companions into GeneratorDescriptor
+    # 3. Local generator projects canonical top-level modes/precisions/outputs/composition
     gen_zip = _build_plugin_zip_bytes(
         plugin_id="acme.generator.custom_milp",
         version="1.0.0",
         kind="generator",
         consumes=["ies.stage-input@1.0.0"],
         produces=["ies.solver-bundle.mps@1.0.0"],
-        advanced={
-            "supported_modes": ["planning"],
-            "supported_precisions": ["medium"],
-            "companions": {"solver": "ies.solver.highs@1.7.2"},
-        },
+        modes=["planning"],
+        precisions=["medium"],
+        outputs=["metrics"],
+        composition={"companions": {"solver": "ies.solver.highs@1.7.2"}},
         extensions={
-            "supported_outputs": ["metrics"],
             "unit_system": "SI",
             "seed_semantics": "config.seed injected cleanly",
         },
@@ -1326,6 +1358,9 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
                 "compatibility:\n  pies: '>=1.3.0,<2.0.0'\n"
                 "consumes:\n  - ies.stage-input@1.0.0\n"
                 "produces:\n  - ies.engineering-solution@1.0.0\n"
+                "modes:\n  - planning\n"
+                "precisions:\n  - low\n  - medium\n  - high\n"
+                "outputs:\n  - solution\n  - metrics\n"
                 "runtime:\n  language: python\n  python: '3.12'\n"
                 "  entrypoint:\n    - python3\n    - algo.py\n"
                 "parameters_schema:\n"

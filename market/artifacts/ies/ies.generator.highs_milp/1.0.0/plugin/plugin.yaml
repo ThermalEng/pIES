@@ -89,8 +89,4 @@ tests:
     expected: tests/minimal/expected
 advanced:
   streaming_bundle: true
-  supported_modes:
-    - planning
-  supported_precisions:
-    - medium
 extensions: {}

@@ -107,6 +107,21 @@ def _make_minimal_plugin_zip(
             *[f"  - {c}" for c in consumes],
             "produces:",
             *[f"  - {p}" for p in produces],
+            *(
+                [
+                    "modes:",
+                    "  - planning",
+                    "precisions:",
+                    "  - low",
+                    "  - medium",
+                    "  - high",
+                    "outputs:",
+                    "  - solution",
+                    "  - metrics",
+                ]
+                if kind in ("generator", "algorithm")
+                else (["outputs:", "  - solution", "  - metrics"] if kind == "evaluator" else [])
+            ),
             "parameters_schema:",
             "  type: object",
             "  additionalProperties: false",
@@ -537,3 +552,59 @@ def test_plugin_only_installation_adds_devices_without_restoring_disabled_plugin
     with sf() as db:
         enabled = ecosystem_domain.list_enabled_artifacts_for_user(db, member.id)
         assert {a.stable_id for a in enabled} == OFFICIAL_SUITE_IDS - {"ies.predictor.naive"}
+
+
+def test_bootstrap_official_suite_retries_build_failed_plugin_on_restart(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Initial build failure must fail visibly without flagging ready, and retry cleanly on restart."""
+    sf = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    suite_dir, expected_by_image = _create_fake_suite_dir(tmp_path / "official-suite")
+    monkeypatch.setattr(app_settings, "official_suite_dir", suite_dir)
+    with sf() as db:
+        identity_app.seed_builtin_admin(db)
+
+    stage_root = tmp_path / "stages"
+    build_calls: list[str] = []
+    flaky_state = {"fail_first_solver": True}
+    fake_jr = _make_fake_job_runner(stage_root, expected_by_image, build_calls)
+    orig_build_plugin = fake_jr.build_plugin
+
+    def flaky_build_plugin(
+        plugin_id: str, version: str, source_rel: str, **kwargs: Any
+    ) -> Any:
+        if plugin_id == "ies.solver.highs" and flaky_state["fail_first_solver"]:
+            flaky_state["fail_first_solver"] = False
+            build_calls.append(f"{plugin_id}@{version}:fail")
+            raise RuntimeError("transient docker build error")
+        return orig_build_plugin(plugin_id, version, source_rel, **kwargs)
+
+    monkeypatch.setattr(fake_jr, "build_plugin", flaky_build_plugin)
+    opts = {
+        "job_runner_client": fake_jr,
+        "official_suite_dir": suite_dir,
+        "stage_root": stage_root,
+        "plugin_source_root": tmp_path / "plugin_builds",
+    }
+
+    with pytest.raises(Exception, match="transient docker build error"):
+        bootstrap_official_suite(sf, **opts)
+
+    with sf() as db:
+        assert identity_app.get_app_setting(db, KEY_OFFICIAL_SUITE_INITIALIZED) is None
+        solver_rec = ecosystem_domain.get_artifact_by_stable_id(db, "solver", "ies.solver.highs")
+        assert solver_rec is not None
+        assert solver_rec.install_status == "build_failed"
+
+    # Restart after fixing the underlying issue retries the build_failed record instead of 409.
+    res = bootstrap_official_suite(sf, **opts)
+    assert res["status"] == "initialized"
+    with sf() as db:
+        assert (
+            identity_app.get_app_setting(db, KEY_OFFICIAL_SUITE_INITIALIZED)
+            == "with_devices"
+        )
+        solver_rec = ecosystem_domain.get_artifact_by_stable_id(db, "solver", "ies.solver.highs")
+        assert solver_rec is not None
+        assert solver_rec.install_status == "ready"
+

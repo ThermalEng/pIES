@@ -100,11 +100,9 @@ def _stepped_plugin_catalog() -> dict[str, StagePluginSpec]:
                     }
                 },
             },
-            "advanced": {
-                "supported_modes": ["planning"],
-                "supported_precisions": ["low", "medium", "high"],
-            },
-            "extensions": {"supported_outputs": ["solution", "metrics"]},
+            "modes": ["planning"],
+            "precisions": ["low", "medium", "high"],
+            "outputs": ["solution", "metrics"],
         }
     )
     solver = StagePluginSpec.from_manifest(
@@ -125,7 +123,7 @@ def _stepped_plugin_catalog() -> dict[str, StagePluginSpec]:
             "consumes": [ENGINEERING_SOLUTION_CONTRACT],
             "produces": [FINANCIAL_EVALUATION_CONTRACT],
             "parameters_schema": _empty_object_schema(),
-            "extensions": {"supported_outputs": ["metrics"]},
+            "outputs": ["metrics"],
         }
     )
     carbon_eval = StagePluginSpec.from_manifest(
@@ -142,7 +140,7 @@ def _stepped_plugin_catalog() -> dict[str, StagePluginSpec]:
                 "required": ["grid_factor"],
                 "properties": {"grid_factor": {"type": "number", "exclusiveMinimum": 0}},
             },
-            "extensions": {"supported_outputs": ["metrics"]},
+            "outputs": ["metrics"],
         }
     )
     algorithm = StagePluginSpec.from_manifest(
@@ -159,11 +157,9 @@ def _stepped_plugin_catalog() -> dict[str, StagePluginSpec]:
                 "required": ["max_steps"],
                 "properties": {"max_steps": {"type": "integer", "minimum": 1}},
             },
-            "advanced": {
-                "supported_modes": ["planning"],
-                "supported_precisions": ["low", "medium", "high"],
-            },
-            "extensions": {"supported_outputs": ["solution", "metrics"]},
+            "modes": ["planning"],
+            "precisions": ["low", "medium", "high"],
+            "outputs": ["solution", "metrics"],
         }
     )
     return {

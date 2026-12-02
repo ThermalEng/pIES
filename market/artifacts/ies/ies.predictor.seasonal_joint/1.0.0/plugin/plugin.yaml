@@ -14,6 +14,10 @@ consumes:
   - ies.stage-input@1.0.0
 produces:
   - ies.prediction-output@1.0.0
+composition:
+  depends_on_solve_result: false
+  accepts_any_target_type: true
+  needs_history: true
 runtime:
   entrypoint: ["python3", "predict.py"]
   language: python
@@ -50,8 +54,4 @@ tests:
   - id: joint_multi_target
     in: tests/joint_multi_target/in
     expected: tests/joint_multi_target/expected
-advanced:
-  extensions:
-    accepts_any_target_type: true
-    needs_history: true
 extensions: {}

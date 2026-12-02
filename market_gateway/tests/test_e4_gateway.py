@@ -436,6 +436,8 @@ def _build_plugin_zip(
             "  - ies.engineering-solution@1.0.0\n"
             "produces:\n"
             "  - ies.evaluation-report@1.0.0\n"
+            "outputs:\n"
+            "  - metrics\n"
             "runtime:\n"
             '  entrypoint: ["python3", "evaluate.py"]\n'
             "  language: python\n"

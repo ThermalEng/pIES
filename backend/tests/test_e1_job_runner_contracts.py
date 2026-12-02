@@ -181,7 +181,7 @@ def test_job_runner_client_start_inspect_stop() -> None:
             "stage_id": "solver",
             "container_id": "cid-1",
             "container_name": "pies-stage-10--solver",
-            "image": "pies-builtin-stages:1.2.0",
+            "image": "pies-plugin/ies.solver.highs:1.7.2",
             "workspace_rel": "10--solver",
             "reused": False,
             "status": "running",
@@ -217,7 +217,7 @@ def test_job_runner_client_start_inspect_stop() -> None:
     spec = StartStageSpec(
         attempt_id="10",
         stage_id="solver",
-        image="pies-builtin-stages:1.2.0",
+        image="pies-plugin/ies.solver.highs:1.7.2",
         cpu_cores=2.0,
         memory_mb=512,
     )
@@ -226,7 +226,7 @@ def test_job_runner_client_start_inspect_stop() -> None:
     assert seen[0]["body"] == {
         "attempt_id": "10",
         "stage_id": "solver",
-        "image": "pies-builtin-stages:1.2.0",
+        "image": "pies-plugin/ies.solver.highs:1.7.2",
         "cpu_cores": 2.0,
         "memory_mb": 512,
         "environment": {},

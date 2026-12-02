@@ -163,6 +163,21 @@ def _build_plugin_zip_bytes(
         *[f"  - {c}" for c in consumes_list],
         "produces:",
         *[f"  - {p}" for p in produces_list],
+        *(
+            [
+                "modes:",
+                "  - planning",
+                "precisions:",
+                "  - low",
+                "  - medium",
+                "  - high",
+                "outputs:",
+                "  - solution",
+                "  - metrics",
+            ]
+            if kind in ("generator", "algorithm")
+            else (["outputs:", "  - metrics"] if kind == "evaluator" else [])
+        ),
         "runtime:",
         "  language: python",
         '  python: "3.12"',

@@ -77,7 +77,7 @@ def _stage_payload(
         "stage_id": stage_id,
         "container_id": f"cid-{stage_execution_id}",
         "container_name": f"pies-stage-{stage_execution_id}",
-        "image": "pies-builtin-stages:1.2.0",
+        "image": "pies-plugin/ies.solver.highs:1.7.2",
         "workspace_rel": workspace_rel or stage_execution_id,
         "reused": reused,
         "status": status,
@@ -184,7 +184,7 @@ def test_job_runner_client_fixed_endpoints_and_error_mapping() -> None:
         StartStageSpec(
             attempt_id="10",
             stage_id="solver",
-            image="pies-builtin-stages:1.2.0",
+            image="pies-plugin/ies.solver.highs:1.7.2",
             cpu_cores=2.0,
             memory_mb=512,
         )
