@@ -5,7 +5,6 @@ from __future__ import annotations
 import io
 import json
 import logging
-import os
 import re
 import shutil
 import stat
@@ -557,7 +556,6 @@ def _validate_selftest_output_schema(
     kind: str,
     produces: list[str] | tuple[str, ...],
     rel_out: str,
-    is_dir_mode: bool,
     actual_bytes: bytes,
     case_id: str,
 ) -> None:
@@ -565,7 +563,7 @@ def _validate_selftest_output_schema(
     if target is None:
         return
     expected_name, schema_file = target
-    if is_dir_mode and rel_out != expected_name:
+    if rel_out != expected_name:
         return
     try:
         text = actual_bytes.decode("utf-8")
@@ -619,6 +617,7 @@ def _run_selftest_case_via_job_runner(
     norm_in = "/".join(p for p in raw_inp.split("/") if p != ".")
     norm_exp = "/".join(p for p in raw_exp.split("/") if p != ".")
 
+    required_output = _resolve_single_output_filename(kind, produces)
     expected_map: dict[str, bytes] = {}
     if is_dir_mode:
         in_prefix = f"{norm_in}/"
@@ -634,7 +633,7 @@ def _run_selftest_case_via_job_runner(
                 expected_map[fpath[len(exp_prefix) :]] = content
     else:
         (in_dir / "request.json").write_bytes(files[norm_in])
-        expected_map[_resolve_single_output_filename(kind, produces)] = files[norm_exp]
+        expected_map[required_output] = files[norm_exp]
 
     params_path = in_dir / "parameters.json"
     if not params_path.is_file():
@@ -684,7 +683,7 @@ def _run_selftest_case_via_job_runner(
                 params={"case_id": case_id, "exit_code": inspection.exit_code},
             )
         resolved_out = out_dir.resolve()
-        for rel_out, exp_bytes in sorted(expected_map.items()):
+        for rel_out in sorted(expected_map.keys() | {required_output}):
             rel_posix = PurePosixPath(rel_out)
             candidate_path: Path | None = None
             if (
@@ -701,19 +700,6 @@ def _run_selftest_case_via_job_runner(
                         break
                 if safe and cur.is_file() and cur.resolve().is_relative_to(resolved_out):
                     candidate_path = cur
-            if candidate_path is None and not is_dir_mode:
-                json_candidates: list[Path] = []
-                for root_str, dirnames, filenames in os.walk(out_dir, followlinks=False):
-                    root_path = Path(root_str)
-                    dirnames[:] = [d for d in sorted(dirnames) if not (root_path / d).is_symlink()]
-                    for fname in sorted(filenames):
-                        if not fname.endswith(".json"):
-                            continue
-                        fp = root_path / fname
-                        if not fp.is_symlink() and fp.resolve().is_relative_to(resolved_out):
-                            json_candidates.append(fp)
-                if len(json_candidates) == 1:
-                    candidate_path = json_candidates[0]
             if candidate_path is None or not candidate_path.is_file():
                 raise EcosystemValidationError(
                     f"插件断网自检缺少预期输出文件 {rel_out!r} (用例 {case_id!r})",
@@ -724,11 +710,11 @@ def _run_selftest_case_via_job_runner(
                 kind=kind,
                 produces=produces,
                 rel_out=rel_out,
-                is_dir_mode=is_dir_mode,
                 actual_bytes=actual_bytes,
                 case_id=case_id,
             )
-            _compare_expected_bytes(actual_bytes, exp_bytes, rel_out)
+            if rel_out in expected_map:
+                _compare_expected_bytes(actual_bytes, expected_map[rel_out], rel_out)
     finally:
         if started:
             try:

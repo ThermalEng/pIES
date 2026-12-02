@@ -735,11 +735,13 @@ def test_plugin_zip_security_scheduler_build_dual_selftest_and_calc_config(
     assert transport.build_calls[0]["pip_index_url"] == "https://mirror.example/simple"
     assert len(transport.start_calls) == 2
 
-    # 3. Failing self-test deletes built image and marks build_failed
+    # 3. Validate the declared solution even when the author's sample only compares metrics.
     bad_transport = _FakeJobRunnerTransport(
         stage_root=stage_root,
         plugin_source_root=build_root,
-        stage_outputs={"test-single_json": {"solution.json": b'{"wrong": true}'}},
+        stage_outputs={
+            "test-dir_case": {"solution.json": b"{}", "metrics.json": b'{"gap": 0.0}'},
+        },
     )
     zip_fail = _build_plugin_zip_bytes(
         plugin_id="acme.algorithm.bad_test",
@@ -747,17 +749,17 @@ def test_plugin_zip_security_scheduler_build_dual_selftest_and_calc_config(
         kind="algorithm",
         tests=[
             {
-                "id": "single_json",
-                "input": "tests/single/input.json",
-                "expected": "tests/single/expected.json",
+                "id": "dir_case",
+                "in": "tests/dir_case/in",
+                "expected": "tests/dir_case/expected",
             }
         ],
         dir_mode_outputs={
-            "tests/single/input.json": b"{}",
-            "tests/single/expected.json": expected_bytes,
+            "tests/dir_case/in/request.json": b"{}",
+            "tests/dir_case/expected/metrics.json": b'{"gap": 0.0}',
         },
     )
-    with pytest.raises(EcosystemValidationError):
+    with pytest.raises(EcosystemValidationError, match="engineering-solution-1.0.0.schema.json"):
         ecosystem_app.upload_plugin_zip_case(
             db,
             admin,
