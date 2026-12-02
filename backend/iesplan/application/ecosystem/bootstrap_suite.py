@@ -188,7 +188,7 @@ def bootstrap_official_suite(
                 ):
                     installed.append(f"{stable_id}@{version}")
                     continue
-                upload_plugin_zip_case(
+                result = upload_plugin_zip_case(
                     db,
                     admin_user,
                     zip_bytes=pkg_file.read_bytes(),
@@ -199,7 +199,14 @@ def bootstrap_official_suite(
                     stage_root=stage_root,
                     wait_for_build=True,
                     expected_identity=(stable_id, kind, version),
+                    allow_replace_build_failed=True,
                 )
+                if result.get("install_status") != "ready":
+                    raise RuntimeError(
+                        f"Official suite plugin {stable_id}@{version} failed to become ready "
+                        f"(install_status={result.get('install_status')!r}, "
+                        f"diagnostics={result.get('diagnostics')!r})"
+                    )
                 installed.append(f"{stable_id}@{version}")
 
         target_ids = {str(item["id"]) for item in entries}

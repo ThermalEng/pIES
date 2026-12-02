@@ -95,44 +95,10 @@ class StagePluginSpec:
     @classmethod
     def from_manifest(cls, manifest: Mapping[str, Any]) -> StagePluginSpec:
         """Build a StagePluginSpec from a validated plugin.yaml / PluginManifest dict."""
-        advanced = manifest.get("advanced") or {}
-        if not isinstance(advanced, Mapping):
-            raise TypeError("manifest.advanced 须为 Mapping")
-        advanced_ext = advanced.get("extensions") or {}
-        if not isinstance(advanced_ext, Mapping):
-            raise TypeError("manifest.advanced.extensions 须为 Mapping")
         composition = manifest.get("composition") or {}
         if not isinstance(composition, Mapping):
             raise TypeError("manifest.composition 须为 Mapping")
-        extensions = manifest.get("extensions") or {}
-        if not isinstance(extensions, Mapping):
-            raise TypeError("manifest.extensions 须为 Mapping")
-
-        top_modes = tuple(manifest.get("modes") or ())
-        adv_modes = tuple(advanced.get("supported_modes") or ())
-        if top_modes and adv_modes and top_modes != adv_modes:
-            raise ValueError("manifest.modes 与 manifest.advanced.supported_modes 声明冲突")
-
-        top_precisions = tuple(manifest.get("precisions") or ())
-        adv_precisions = tuple(advanced.get("supported_precisions") or ())
-        if top_precisions and adv_precisions and top_precisions != adv_precisions:
-            raise ValueError("manifest.precisions 与 manifest.advanced.supported_precisions 声明冲突")
-
-        comp_companions = dict(composition.get("companions") or {})
-        adv_companions = dict(advanced.get("companions") or {})
-        if comp_companions and adv_companions and comp_companions != adv_companions:
-            raise ValueError("manifest.composition.companions 与 manifest.advanced.companions 声明冲突")
-
-        raw_capabilities = (
-            manifest.get("capabilities")
-            if "capabilities" in manifest
-            else extensions.get("capabilities") or advanced_ext.get("capabilities") or ()
-        )
-        raw_outputs = (
-            manifest.get("outputs")
-            if "outputs" in manifest
-            else extensions.get("supported_outputs") or ()
-        )
+        companions = dict(composition.get("companions") or {})
         return cls(
             plugin_id=manifest["plugin_id"],
             version=manifest["version"],
@@ -140,11 +106,11 @@ class StagePluginSpec:
             parameters_schema=manifest["parameters_schema"],
             consumes=tuple(manifest.get("consumes") or ()),
             produces=tuple(manifest.get("produces") or ()),
-            capabilities=tuple(raw_capabilities or ()),
-            modes=top_modes or adv_modes,
-            precisions=top_precisions or adv_precisions,
-            outputs=tuple(raw_outputs or ()),
-            companions=comp_companions or adv_companions,
+            capabilities=tuple(manifest.get("capabilities") or ()),
+            modes=tuple(manifest.get("modes") or ()),
+            precisions=tuple(manifest.get("precisions") or ()),
+            outputs=tuple(manifest.get("outputs") or ()),
+            companions=companions,
         )
 
 

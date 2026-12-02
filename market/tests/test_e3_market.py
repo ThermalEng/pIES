@@ -805,3 +805,55 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
     )
     with pytest.raises(MarketValidationError, match="official_inject.yaml is only permitted"):
         check_market_pr(bad_mkt, docker_selftest=False)
+
+
+def test_market_plugin_schema_enforces_consumes_produces_and_single_evaluator_output(
+    tmp_path: Path,
+) -> None:
+    """Market validation enforces the same required consumes/produces and single-output evaluator rules."""
+    from pies_market._contracts import MarketError, validate_plugin_package
+
+    base_dir = tmp_path / "plugin"
+    base_dir.mkdir()
+    (base_dir / "main.py").write_text("print('ok')\n", encoding="utf-8")
+    (base_dir / "README.md").write_text("# Test\n", encoding="utf-8")
+    (base_dir / "LICENSE").write_text("MPL-2.0\n", encoding="utf-8")
+    (base_dir / "in").mkdir()
+    (base_dir / "expected").mkdir()
+    (base_dir / "expected" / "evaluation_report.json").write_text("{}\n", encoding="utf-8")
+
+    # 1. Missing produces fails schema validation.
+    (base_dir / "plugin.yaml").write_text(
+        "schema: ies.algorithm-plugin\n"
+        'schema_version: "1.0.0"\n'
+        "plugin_id: acme.evaluator.missing_prod\n"
+        'version: "1.0.0"\n'
+        "kind: evaluator\n"
+        "name:\n  en_us: Missing Produces\n"
+        "description: Missing produces test\n"
+        "license: MPL-2.0\n"
+        "compatibility:\n  pies: '>=1.3.0,<2.0.0'\n"
+        "consumes:\n  - ies.engineering-solution@1.0.0\n"
+        "outputs:\n  - metrics\n"
+        "runtime:\n  entrypoint: ['python3', 'main.py']\n"
+        "parameters_schema:\n  type: object\n  additionalProperties: false\n  properties: {}\n"
+        "resources:\n"
+        "  default: {cpu: 1, memory_mb: 256, timeout_seconds: 60, process_limit: 8}\n"
+        "  maximum: {cpu: 2, memory_mb: 512, timeout_seconds: 120, process_limit: 16}\n"
+        "tests:\n  - {id: t1, in: in, expected: expected}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(MarketError, match="produces"):
+        validate_plugin_package(base_dir, require_market_fields=True)
+
+    # 2. Evaluator declaring both financial-evaluation and evaluation-report is rejected.
+    (base_dir / "plugin.yaml").write_text(
+        (base_dir / "plugin.yaml").read_text(encoding="utf-8")
+        + "produces:\n"
+        "  - ies.financial-evaluation@1.0.0\n"
+        "  - ies.evaluation-report@1.0.0\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(MarketError):
+        validate_plugin_package(base_dir, require_market_fields=True)
+

@@ -38,7 +38,7 @@ Third-Party Attack Surface & Public Boundaries (0.2–0.4)
 - Enable external AI via MCP to transform non-standard Excel workbooks into contract-compliant datasets with recorded provenance notes and quality diagnostics;
 - Generate traceable single-scenario planning reports grounded in frozen snapshots and structured computation evidence.
 
-**Exit Criteria**: UI guidance and MCP consume the same engineering semantic sources; AI can complete data preparation, draft modeling, full project validation, and device/plugin contract validation and self-test diagnostics via MCP without bypassing human submission of formal runs; all planning report figures trace back to frozen computation evidence.
+**Exit Criteria**: UI guidance and MCP consume the same engineering semantic sources; AI can complete data preparation, draft modeling, full project validation, and device/plugin contract validation and self-test diagnostics via MCP without bypassing human submission of formal runs; core planning report metrics and charts project directly from frozen computation evidence with explicit provenance for narrative text.
 
 ### `1.5.0` — Planning–Operation Closed Loop, Multi-Scenario Comparison, and Specialized Evaluation
 
@@ -46,7 +46,7 @@ Third-Party Attack Surface & Public Boundaries (0.2–0.4)
 - Support deterministic batch sensitivity sweeps and side-by-side comparison across completed multi-topology schemes, extending planning reports with multi-scenario comparison sections;
 - Deliver open plugins for multi-energy levelized energy cost evaluation (electricity, heat, cooling, storage, etc.), standalone equity and debt-financing evaluation, and infeasibility diagnostics.
 
-**Exit Criteria**: Typical-condition sizing locks both build activation states and capacities for continuous-horizon verification; multi-scheme comparison and distinct financial perspectives display clearly without conflating baseline-difference tax models; infeasibility diagnostics run independently without altering source task outcomes.
+**Exit Criteria**: Typical-condition sizing locks both build activation states and capacities for continuous-horizon verification; batch parameter sweeps execute as independent scheduled tasks with traceable aggregated results; multi-scheme comparison and distinct financial perspectives display clearly without conflating baseline-difference tax models; infeasibility diagnostics run independently without altering source task outcomes.
 
 ## `2.0.0`
 
@@ -55,4 +55,4 @@ First general public release.
 - Freeze public contract boundaries and establish formal version compatibility and data upgrade migration policies;
 - Provide one-command consistent backup, restore, and rollback tooling for single-host deployments.
 
-**Exit Criteria**: Public contracts and compatibility policies are frozen; deployment, upgrade, backup, and restore pass real-environment acceptance; the official base suite, starter projects, and bilingual manuals match runtime behavior verbatim.
+**Exit Criteria**: Public contracts and compatibility policies are frozen; deployment, upgrade, backup, restore, and rollback pass real-environment acceptance; the official base suite, starter projects, and bilingual manuals match runtime behavior verbatim.
