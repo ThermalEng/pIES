@@ -32,12 +32,7 @@ from iesplan.application.ecosystem.common import (
 )
 from iesplan.computation.contracts.common import check_finite_json, validate_parameters_schema
 from iesplan.computation.contracts.compatibility import (
-    ENGINEERING_SOLUTION_CONTRACT,
     FINANCIAL_EVALUATION_CONTRACT,
-    PREDICTION_OUTPUT_CONTRACT,
-    PRIMAL_SOLUTION_CONTRACT,
-    STAGE_INPUT_CONTRACT,
-    SUPPORTED_EVALUATOR_OUTPUT_CONTRACTS,
     StagePluginSpec,
 )
 from iesplan.computation.runtime.job_runner_client import (
@@ -326,36 +321,6 @@ def _validate_manifest_dict(
                 raise EcosystemValidationError(
                     f"runtime.entrypoint 引用的脚本文件不存在于插件包内: {tok!r}"
                 )
-
-    consumes = manifest.get("consumes")
-    produces = manifest.get("produces")
-    if not isinstance(consumes, list) or not consumes:
-        raise EcosystemValidationError("plugin.yaml consumes 须为非空契约列表")
-    if not isinstance(produces, list) or not produces:
-        raise EcosystemValidationError("plugin.yaml produces 须为非空契约列表")
-    if kind == "predictor":
-        if STAGE_INPUT_CONTRACT not in consumes or PREDICTION_OUTPUT_CONTRACT not in produces:
-            raise EcosystemValidationError(
-                f"predictor 须声明 consumes=[{STAGE_INPUT_CONTRACT!r}] "
-                f"与 produces=[{PREDICTION_OUTPUT_CONTRACT!r}]"
-            )
-    elif kind == "generator":
-        if STAGE_INPUT_CONTRACT not in consumes:
-            raise EcosystemValidationError(f"generator 须消费 {STAGE_INPUT_CONTRACT!r}")
-    elif kind == "solver":
-        if PRIMAL_SOLUTION_CONTRACT not in produces:
-            raise EcosystemValidationError(f"solver 须产出 {PRIMAL_SOLUTION_CONTRACT!r}")
-    elif kind == "evaluator":
-        bad_prod = [c for c in produces if c not in SUPPORTED_EVALUATOR_OUTPUT_CONTRACTS]
-        if bad_prod or ENGINEERING_SOLUTION_CONTRACT not in consumes:
-            raise EcosystemValidationError(
-                f"evaluator 契约非法（consumes={consumes!r}, produces={produces!r}）"
-            )
-    elif kind == "algorithm":
-        if STAGE_INPUT_CONTRACT not in consumes or ENGINEERING_SOLUTION_CONTRACT not in produces:
-            raise EcosystemValidationError(
-                f"algorithm 须声明消费 {STAGE_INPUT_CONTRACT!r} 并产出 {ENGINEERING_SOLUTION_CONTRACT!r}"
-            )
 
     params_schema = manifest["parameters_schema"]
     try:

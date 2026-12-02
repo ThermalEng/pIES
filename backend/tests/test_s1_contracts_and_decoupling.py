@@ -541,7 +541,9 @@ def _find_repo_root() -> Path | None:
     candidates = [Path(env_root)] if env_root else []
     candidates.extend([Path(__file__).resolve().parents[2], Path("/repo")])
     for candidate in candidates:
-        if (candidate / "docker-compose.yml").is_file() and (candidate / "sdk" / "Dockerfile.base").is_file():
+        if (candidate / "docker-compose.yml").is_file() and (
+            candidate / "docker" / "Dockerfile.plugin-base"
+        ).is_file():
             return candidate
     return None
 
@@ -550,7 +552,7 @@ def test_base_dockerfile_and_compose_invariants() -> None:
     repo_root = _find_repo_root()
     if repo_root is None:
         pytest.skip("Repository root not mounted inside isolated backend image")
-    base_df = (repo_root / "sdk" / "Dockerfile.base").read_text(encoding="utf-8")
+    base_df = (repo_root / "docker" / "Dockerfile.plugin-base").read_text(encoding="utf-8")
     assert "numpy" in base_df
     assert "highspy==1.7.2" in base_df
     assert "COPY backend" not in base_df
@@ -559,4 +561,68 @@ def test_base_dockerfile_and_compose_invariants() -> None:
     compose_text = (repo_root / "docker-compose.yml").read_text(encoding="utf-8")
     assert "plugin_base:" in compose_text
     assert "pies-plugin-base:latest" in compose_text
-    assert "dockerfile: Dockerfile.base" in compose_text
+    assert "dockerfile: Dockerfile.plugin-base" in compose_text
+
+
+def test_plugin_schema_enforces_single_evaluator_output_and_no_legacy_fallback() -> None:
+    """Evaluator produces exactly one contract, and legacy advanced/extensions fallbacks are gone."""
+    from jsonschema import Draft202012Validator
+
+    from iesplan.core.schemas import load_contract_schema
+
+    schema = load_contract_schema("plugin-1.0.0.schema.json")
+    validator = Draft202012Validator(schema)
+
+    base_eval = {
+        "schema": "ies.algorithm-plugin",
+        "schema_version": "1.0.0",
+        "plugin_id": "acme.evaluator.dual",
+        "version": "1.0.0",
+        "kind": "evaluator",
+        "name": {"zh_cn": "双输出评价器"},
+        "description": "Invalid dual-output evaluator.",
+        "compatibility": {"pies": ">=1.3.0,<2.0.0"},
+        "consumes": ["ies.engineering-solution@1.0.0"],
+        "produces": [
+            "ies.financial-evaluation@1.0.0",
+            "ies.evaluation-report@1.0.0",
+        ],
+        "runtime": {"entrypoint": ["python3", "eval.py"]},
+        "parameters_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "resources": {
+            "default": {"cpu": 1, "memory_mb": 256, "timeout_seconds": 60, "process_limit": 8},
+            "maximum": {"cpu": 2, "memory_mb": 512, "timeout_seconds": 120, "process_limit": 16},
+        },
+    }
+    assert list(validator.iter_errors(base_eval)), "Dual-output evaluator must fail schema"
+
+    # Legacy advanced.supported_modes is rejected by schema.
+    legacy_gen = {
+        **base_eval,
+        "plugin_id": "acme.generator.legacy",
+        "kind": "generator",
+        "consumes": ["ies.stage-input@1.0.0"],
+        "produces": ["ies.solver-bundle.mps@1.0.0"],
+        "advanced": {"supported_modes": ["planning"]},
+    }
+    assert list(validator.iter_errors(legacy_gen)), "Legacy advanced.supported_modes must fail"
+
+    # Explicit empty capabilities: [] must NOT fall back to extensions.capabilities.
+    rec = _make_record(
+        stable_id="acme.generator.empty_caps",
+        version="1.0.0",
+        kind="generator",
+        metadata_json={
+            "consumes": ["ies.stage-input@1.0.0"],
+            "produces": ["ies.solver-bundle.mps@1.0.0"],
+            "capabilities": [],
+            "modes": ["planning"],
+            "precisions": ["medium"],
+            "outputs": ["solution"],
+            "parameters_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+            "extensions": {"capabilities": ["finance.vat"]},
+        },
+    )
+    spec = _stage_spec_from_artifact(rec)
+    assert spec.capabilities == ()
+

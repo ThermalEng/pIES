@@ -1,4 +1,4 @@
-# pIES - 本地单机部署编排（1.1.5 五容器架构）
+# pIES - 本地单机部署编排（1.3.0 五容器架构）
 # 组件: PostgreSQL(事务事实) / Redis(可重建状态) / job_runner(容器代理) / backend(控制面与调度) / web(nginx)
 # 数据卷位于 ./data, 容器重建不丢数据；首次启动时由 Compose 自动创建。
 #

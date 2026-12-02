@@ -27,7 +27,10 @@ from sqlalchemy.orm import Session
 from iesplan import ecosystem as ecosystem_domain
 from iesplan import identity as identity_domain
 from iesplan.application.ecosystem.device_models import import_device_model_case
-from iesplan.application.ecosystem.plugins import upload_plugin_zip_case
+from iesplan.application.ecosystem.plugins import (
+    approve_artifact_case,
+    upload_plugin_zip_case,
+)
 from iesplan.application.identity import get_app_setting, set_app_setting
 from iesplan.identity.contracts import UserRecord
 
@@ -188,18 +191,36 @@ def bootstrap_official_suite(
                 ):
                     installed.append(f"{stable_id}@{version}")
                     continue
-                upload_plugin_zip_case(
-                    db,
-                    admin_user,
-                    zip_bytes=pkg_file.read_bytes(),
-                    source_origin="offline_import",
-                    job_runner_client=job_runner_client,
-                    session_factory=session_factory,
-                    plugin_source_root=plugin_source_root,
-                    stage_root=stage_root,
-                    wait_for_build=True,
-                    expected_identity=(stable_id, kind, version),
-                )
+                if existing is not None and existing.install_status == "build_failed":
+                    result = approve_artifact_case(
+                        db,
+                        admin_user,
+                        existing.id,
+                        job_runner_client=job_runner_client,
+                        session_factory=session_factory,
+                        plugin_source_root=plugin_source_root,
+                        stage_root=stage_root,
+                        wait_for_build=True,
+                    )
+                else:
+                    result = upload_plugin_zip_case(
+                        db,
+                        admin_user,
+                        zip_bytes=pkg_file.read_bytes(),
+                        source_origin="offline_import",
+                        job_runner_client=job_runner_client,
+                        session_factory=session_factory,
+                        plugin_source_root=plugin_source_root,
+                        stage_root=stage_root,
+                        wait_for_build=True,
+                        expected_identity=(stable_id, kind, version),
+                    )
+                if result.get("install_status") != "ready":
+                    raise RuntimeError(
+                        f"Official suite plugin {stable_id}@{version} failed to become ready "
+                        f"(install_status={result.get('install_status')!r}, "
+                        f"diagnostics={result.get('diagnostics')!r})"
+                    )
                 installed.append(f"{stable_id}@{version}")
 
         target_ids = {str(item["id"]) for item in entries}

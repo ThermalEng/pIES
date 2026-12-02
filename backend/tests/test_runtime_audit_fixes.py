@@ -103,7 +103,7 @@ def _stage_payload(
         "fencing_token": fencing_token,
         "container_id": f"cid-{stage_execution_id}",
         "container_name": f"pies-stage-{stage_execution_id}",
-        "image": "pies-builtin-stages:1.2.0",
+        "image": "pies-plugin/ies.solver.highs:1.7.2",
         "workspace_rel": workspace_rel or stage_execution_id,
         "reused": False,
         "status": status,

@@ -89,89 +89,58 @@ class _MetadataAlgorithmProvider:
 
 
 def _stage_spec_from_artifact(record: LocalArtifactRecord) -> StagePluginSpec:
-    """将持久化元数据无损投影为 StagePluginSpec（优先读取顶层契约声明，兼容 advanced/extensions）。"""
+    """将持久化元数据无损投影为 StagePluginSpec（唯一权威顶层契约声明）。"""
     meta = record.metadata_json
-    composition = meta.get("composition") or {}
-    advanced = meta.get("advanced") or {}
-    advanced_ext = advanced.get("extensions") or {}
-    extensions = meta.get("extensions") or {}
-
-    raw_modes = meta.get("modes") if "modes" in meta else advanced.get("supported_modes")
-    if raw_modes is not None:
-        modes = tuple(raw_modes)
-    elif record.kind in ("generator", "algorithm"):
-        modes = ("planning",)
-    else:
-        modes = ()
-
-    raw_precisions = (
-        meta.get("precisions") if "precisions" in meta else advanced.get("supported_precisions")
+    base = StagePluginSpec.from_manifest(
+        {
+            "plugin_id": record.stable_id,
+            "version": record.version,
+            "kind": record.kind,
+            "consumes": list(meta.get("consumes") or ()),
+            "produces": list(meta.get("produces") or ()),
+            "capabilities": list(meta.get("capabilities") or ()),
+            "modes": (
+                list(meta["modes"])
+                if "modes" in meta and meta["modes"] is not None
+                else (["planning"] if record.kind in ("generator", "algorithm") else [])
+            ),
+            "precisions": (
+                list(meta["precisions"])
+                if "precisions" in meta and meta["precisions"] is not None
+                else (
+                    ["low", "medium", "high"]
+                    if record.kind in ("generator", "algorithm")
+                    else []
+                )
+            ),
+            "outputs": (
+                list(meta["outputs"])
+                if "outputs" in meta and meta["outputs"] is not None
+                else (
+                    ["solution", "metrics"]
+                    if record.kind in ("generator", "algorithm", "evaluator")
+                    else []
+                )
+            ),
+            "parameters_schema": dict(
+                meta.get("parameters_schema")
+                or {"type": "object", "properties": {}, "additionalProperties": False}
+            ),
+            "composition": dict(meta.get("composition") or {}),
+        }
     )
-    if raw_precisions is not None:
-        precisions = tuple(raw_precisions)
-    elif record.kind in ("generator", "algorithm"):
-        precisions = ("low", "medium", "high")
-    else:
-        precisions = ()
-
-    raw_outputs = (
-        meta.get("outputs") if "outputs" in meta else extensions.get("supported_outputs")
-    )
-    if raw_outputs is not None:
-        outputs = tuple(raw_outputs)
-    elif record.kind in ("generator", "algorithm", "evaluator"):
-        outputs = ("solution", "metrics")
-    else:
-        outputs = ()
-
-    raw_capabilities = (
-        meta.get("capabilities")
-        if meta.get("capabilities")
-        else extensions.get("capabilities") or advanced_ext.get("capabilities") or ()
-    )
-    companions = dict(composition.get("companions") or advanced.get("companions") or {})
-
-    return StagePluginSpec(
-        plugin_id=record.stable_id,
-        version=record.version,
-        kind=record.kind,
-        consumes=tuple(meta.get("consumes") or ()),
-        produces=tuple(meta.get("produces") or ()),
-        capabilities=tuple(raw_capabilities),
-        modes=modes,
-        precisions=precisions,
-        outputs=outputs,
-        parameters_schema=dict(
-            meta.get("parameters_schema")
-            or {"type": "object", "properties": {}, "additionalProperties": False}
-        ),
-        companions=companions,
-    )
+    return base
 
 
 def _generator_descriptor_from_artifact(record: LocalArtifactRecord) -> GeneratorDescriptor:
     meta = record.metadata_json
     spec = _stage_spec_from_artifact(record)
     composition = meta.get("composition") or {}
-    advanced = meta.get("advanced") or {}
-    advanced_ext = advanced.get("extensions") or {}
     extensions = meta.get("extensions") or {}
     companions = dict(spec.companions)
 
-    solvers = list(
-        composition.get("solvers")
-        or extensions.get("solvers")
-        or advanced_ext.get("solvers")
-        or meta.get("solvers")
-        or ()
-    )
-    evaluators = list(
-        composition.get("evaluators")
-        or extensions.get("evaluators")
-        or advanced_ext.get("evaluators")
-        or meta.get("evaluators")
-        or ()
-    )
+    solvers = list(composition.get("solvers") or ())
+    evaluators = list(composition.get("evaluators") or ())
 
     return GeneratorDescriptor(
         generator_id=record.stable_id,
@@ -188,11 +157,10 @@ def _generator_descriptor_from_artifact(record: LocalArtifactRecord) -> Generato
         evaluators=tuple(evaluators),
         deterministic=bool(extensions.get("deterministic", True)),
         resource_limits=dict(meta.get("resources") or {}),
-        unit_system=str(extensions.get("unit_system") or advanced_ext.get("unit_system") or "SI"),
+        unit_system=str(extensions.get("unit_system") or "SI"),
         media_types=spec.produces or ("ies.solver-bundle.mps@1.0.0",),
         seed_semantics=str(
             extensions.get("seed_semantics")
-            or advanced_ext.get("seed_semantics")
             or "config.seed 透传至隔离容器 /work/in/request.json"
         ),
         consumes=spec.consumes or ("ies.stage-input@1.0.0",),
@@ -205,18 +173,9 @@ def _algorithm_descriptor_from_artifact(record: LocalArtifactRecord) -> Algorith
     meta = record.metadata_json
     spec = _stage_spec_from_artifact(record)
     composition = meta.get("composition") or {}
-    advanced = meta.get("advanced") or {}
-    advanced_ext = advanced.get("extensions") or {}
-    extensions = meta.get("extensions") or {}
     companions = dict(spec.companions)
 
-    evaluators = list(
-        composition.get("evaluators")
-        or extensions.get("evaluators")
-        or advanced_ext.get("evaluators")
-        or meta.get("evaluators")
-        or ()
-    )
+    evaluators = list(composition.get("evaluators") or ())
 
     return AlgorithmDescriptor(
         algorithm_id=record.stable_id,
@@ -303,52 +262,13 @@ def augment_stage_registries_for_user(
                 continue
             meta = rec.metadata_json
             composition = meta.get("composition") or {}
-            advanced = meta.get("advanced") or {}
-            advanced_ext = advanced.get("extensions") or {}
-            extensions = meta.get("extensions") or {}
             spec = _stage_spec_from_artifact(rec)
             desc = PredictorDescriptor(
                 ref=rec.ref,
-                depends_on_solve_result=bool(
-                    composition.get(
-                        "depends_on_solve_result",
-                        advanced.get(
-                            "depends_on_solve_result",
-                            advanced_ext.get(
-                                "depends_on_solve_result",
-                                meta.get("depends_on_solve_result", False),
-                            ),
-                        ),
-                    )
-                ),
-                accepts_any_target_type=bool(
-                    composition.get(
-                        "accepts_any_target_type",
-                        advanced_ext.get(
-                            "accepts_any_target_type",
-                            extensions.get(
-                                "accepts_any_target_type",
-                                meta.get("accepts_any_target_type", True),
-                            ),
-                        ),
-                    )
-                ),
-                target_types=tuple(
-                    composition.get("target_types")
-                    or advanced_ext.get("target_types")
-                    or extensions.get("target_types")
-                    or meta.get("target_types")
-                    or ()
-                ),
-                needs_history=bool(
-                    composition.get(
-                        "needs_history",
-                        advanced_ext.get(
-                            "needs_history",
-                            extensions.get("needs_history", meta.get("needs_history", True)),
-                        ),
-                    )
-                ),
+                depends_on_solve_result=bool(composition.get("depends_on_solve_result", False)),
+                accepts_any_target_type=bool(composition.get("accepts_any_target_type", True)),
+                target_types=tuple(composition.get("target_types") or ()),
+                needs_history=bool(composition.get("needs_history", True)),
                 description=str(meta.get("description") or ""),
                 parameters_schema=spec.parameters_schema,
             )

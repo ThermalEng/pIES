@@ -47,8 +47,4 @@ tests:
   - id: minimal
     in: tests/minimal/in
     expected: tests/minimal/expected
-advanced:
-  extensions:
-    accepts_any_target_type: true
-    needs_history: true
 extensions: {}

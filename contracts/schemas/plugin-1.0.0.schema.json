@@ -13,6 +13,8 @@
     "name",
     "description",
     "compatibility",
+    "consumes",
+    "produces",
     "runtime",
     "parameters_schema",
     "resources"
@@ -58,11 +60,13 @@
     },
     "consumes": {
       "type": "array",
+      "minItems": 1,
       "items": { "$ref": "#/$defs/contract_ref" },
       "uniqueItems": true
     },
     "produces": {
       "type": "array",
+      "minItems": 1,
       "items": { "$ref": "#/$defs/contract_ref" },
       "uniqueItems": true
     },
@@ -154,17 +158,6 @@
       "additionalProperties": false,
       "properties": {
         "streaming_bundle": { "type": "boolean" },
-        "depends_on_solve_result": { "type": "boolean" },
-        "supported_modes": {
-          "type": "array",
-          "minItems": 1,
-          "items": { "type": "string", "minLength": 1 }
-        },
-        "supported_precisions": {
-          "type": "array",
-          "minItems": 1,
-          "items": { "enum": ["low", "medium", "high"] }
-        },
         "binary": {
           "type": "object",
           "required": ["executable"],
@@ -180,9 +173,7 @@
               "items": { "type": "string", "minLength": 1 }
             }
           }
-        },
-        "companions": { "$ref": "#/$defs/companions_spec" },
-        "extensions": { "type": "object" }
+        }
       }
     },
     "iteration": {
@@ -227,6 +218,60 @@
       "type": "object"
     }
   },
+  "allOf": [
+    {
+      "if": { "properties": { "kind": { "const": "predictor" } } },
+      "then": {
+        "properties": {
+          "consumes": { "contains": { "const": "ies.stage-input@1.0.0" } },
+          "produces": { "contains": { "const": "ies.prediction-output@1.0.0" } }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "generator" } } },
+      "then": {
+        "properties": {
+          "consumes": { "contains": { "const": "ies.stage-input@1.0.0" } }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "solver" } } },
+      "then": {
+        "properties": {
+          "produces": { "contains": { "const": "ies.primal-solution@1.0.0" } }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "evaluator" } } },
+      "then": {
+        "properties": {
+          "consumes": { "contains": { "const": "ies.engineering-solution@1.0.0" } },
+          "produces": {
+            "minItems": 1,
+            "maxItems": 1,
+            "items": {
+              "enum": [
+                "ies.financial-evaluation@1.0.0",
+                "ies.evaluation-report@1.0.0"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "algorithm" } } },
+      "then": {
+        "properties": {
+          "consumes": { "contains": { "const": "ies.stage-input@1.0.0" } },
+          "produces": { "contains": { "const": "ies.engineering-solution@1.0.0" } }
+        }
+      }
+    }
+  ],
   "$defs": {
     "semver": {
       "type": "string",
