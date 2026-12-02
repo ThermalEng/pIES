@@ -887,7 +887,7 @@ def test_single_build_one_year_goal_amount() -> None:
 def _static_om_decls(evaluation_years: int):
     """无年度变量输入：额定容量走静态常量路径（供静态年率锁定）。"""
     doc = _artifact_doc()
-    doc["planning"]["variables"] = {}
+    doc["planning"] = {"objective": {"sense": "minimize", "expression": "0"}, "variables": {}}
     artifact = ValidatedAssemblyArtifact(
         canonical_text=json.dumps(doc), receipt=ValidationReceipt(),
     )
@@ -1214,7 +1214,9 @@ def test_finance_component_sale_binding_declares_sale_only() -> None:
     变量，8760 项系数均为 −0.7/3.6e6×3600 = −0.0007（与目标系数的
     test_sale_tariff_sign_flips 同源），sale 分量自身为负。
     """
-    artifact, models, materialized, finance, _config, _ = _inputs(tariff_direction="sale")
+    artifact, models, materialized, finance, _config, _ = _inputs(
+        tariff_direction="sale", objective="import_meter__period_energy_sale",
+    )
     decls = finance_component_declarations(artifact, models, materialized, finance, _evaluation_n(1))
     assert set(decls) == {
         "tank1__annual_fixed_om",
