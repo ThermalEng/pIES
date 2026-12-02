@@ -39,6 +39,7 @@ from iesplan.computation import (
     export_bundle_files,
     materialize_non_predictive_series,
 )
+from iesplan.computation.errors import ComputationUnavailableError as PlatformUnavailableError
 from iesplan.core.yamlmini import load as load_yaml
 from iesplan.devices import init_registry, list_devices
 from iesplan.finance import effective_from_yaml
@@ -261,7 +262,7 @@ def test_generate_rejects_unknown_outputs() -> None:
     artifact, models, materialized, finance, config, evaluation = _campus_inputs(
         outputs=["solution", "trace"]
     )
-    with pytest.raises(ComputationUnavailableError, match="不支持所选 outputs"):
+    with pytest.raises(PlatformUnavailableError, match="不支持所选 outputs"):
         build_registry((HIGHS_MILP_PROVIDER,)).resolve(config)
 
 
@@ -395,7 +396,7 @@ def test_registry_build_fails_atomically() -> None:
         "t.provider@1.0.0", _fake_descriptor("t.provider@1.0.0"),
         available=False,
     )
-    with pytest.raises(ComputationUnavailableError):
+    with pytest.raises(PlatformUnavailableError):
         build_registry((down,))
     nodescriptor = _FakeProvider("t.provider@1.0.0", None)
     with pytest.raises(TypeError):
