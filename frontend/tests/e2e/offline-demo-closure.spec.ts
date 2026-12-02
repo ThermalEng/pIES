@@ -128,8 +128,8 @@ test.describe('1.3.0 离线示范项目包完整闭环验收', () => {
       expect(pvResult.result?.financial_evaluation?.perspective).toBe('project')
 
       // 3. 在真实浏览器登录并验证财务结果页（/results?package=...）无报错渲染且呈现 project 视角
-      const pvPackageId = pvRun.detail?.evidence?.[0]?.package_id
-      expect(pvPackageId, 'Expected evidence package_id on completed task').toBeTruthy()
+      const pvPackageId = pvResult.result?.evidence?.id
+      expect(pvPackageId, 'Expected evidence.id on task result response').toBeTruthy()
       const page = await uiCtx.newPage()
       const session = await createSession(page, username, password)
       await page.goto(`${APP}/projects/${pvProjectId}/results?package=${pvPackageId}`, {
