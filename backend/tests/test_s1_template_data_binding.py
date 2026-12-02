@@ -21,6 +21,9 @@ from pathlib import Path
 import pytest
 from device_testkit import build_assembly_doc_from_content
 from sqlalchemy.orm import Session
+from test_project_model_save import (
+    _clean_tables as _clean_tables,
+)
 from test_project_model_save import (  # noqa: E402
     _make_owner,
     _publish_template,
