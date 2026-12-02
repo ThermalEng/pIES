@@ -413,14 +413,8 @@ def _split_ref(ref: str) -> tuple[str, str] | None:
     return (stable_id, version) if stable_id and version else None
 
 
-def verify_submission_ecosystem_artifacts(
-    db: Session,
-    *,
-    user_id: int,
-    calc_config: Mapping[str, Any],
-    device_type_ids: set[str] | tuple[str, ...] = (),
-) -> tuple[dict[str, str], dict[str, DeviceModelDocument]]:
-    """单事务核对提交消费的生态插件与当前启用本地设备模型，并带回 CalcSnapshot 冻结修订与文档。"""
+def configured_plugin_identities(calc_config: Mapping[str, Any]) -> list[tuple[str, str, str]]:
+    """按阶段提取计算配置选中的插件类别、稳定 ID 和版本。"""
     plugin_identities: list[tuple[str, str, str]] = []
     for entry in calc_config.get("predictions") or ():
         if isinstance(entry, Mapping) and entry.get("algorithm"):
@@ -437,13 +431,23 @@ def verify_submission_ecosystem_artifacts(
             parts = _split_ref(str(entry["evaluator"]))
             if parts is not None:
                 plugin_identities.append(("evaluator", parts[0], parts[1]))
+    return plugin_identities
 
+
+def verify_submission_ecosystem_artifacts(
+    db: Session,
+    *,
+    user_id: int,
+    calc_config: Mapping[str, Any],
+    device_type_ids: set[str] | tuple[str, ...] = (),
+) -> tuple[dict[str, str], dict[str, DeviceModelDocument]]:
+    """单事务核对提交消费的生态插件与当前启用本地设备模型，并带回 CalcSnapshot 冻结修订与文档。"""
     user_installs = {
         rec.artifact_id: rec
         for rec in ecosystem_domain.list_member_installs(db, user_id, enabled_only=True)
     }
 
-    for kind, stable_id, version in plugin_identities:
+    for kind, stable_id, version in configured_plugin_identities(calc_config):
         rec = ecosystem_domain.get_artifact_by_stable_id(db, kind, stable_id)
         if (
             rec is None

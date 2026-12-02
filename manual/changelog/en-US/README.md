@@ -6,16 +6,23 @@ This page records only implemented and accepted changes in reverse chronological
 
 | Scope | Current Status |
 |---|---|
-| Official product version (`backend/pyproject.toml`) | `1.2.0` |
+| Repository product version (`backend/pyproject.toml`) | `1.3.0` |
 | Latest released version | `1.2.0` (2026-11-28 delivered `E1–E5b` open ecosystem; 2026-11-29 completed `ADR-0018` proportionate-defense cleanup `C1–C8`) |
 | General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, and reference artifacts delivered |
-| Next development target | `1.3.0` (Full Plugin & Device Parity and Out-of-the-Box Experience) |
+| Next development target | `1.4.0` (Engineering Semantics, Dataset Profiling, and AI Collaborative Workflow) |
 | Limited pilot release version | `1.2.0` |
 | First general public release version | `2.0.0` |
 
-> Authoritative product metadata (`backend/pyproject.toml`, `job_runner`, `market_gateway`, and Help Center manifest) is uniformly released at **`1.2.0`** as of 2026-11-28 (while `1.3.0` slices have retired the built-in stage image and standalone plugin SDK ahead of the unified `1.3.0` version bump). Upgrading from `1.1.5`/`1.1.6` drains non-terminal tasks first, applies database migrations converting editable calculation configs to the 13-field contract and provisioning ecosystem tables, and keeps historical `CalcSnapshot` and `EvidencePackage` records strictly read-only.
+## `1.3.0` — 2026-12-02 — Plugin and Device Parity with Offline Setup
+
+- Market now supplies the four official core plugins and 11 base device models, all bundled in Docker for offline use. Upgrades from the plugin-only suite add the device catalog for existing members and preserve their plugin settings. See the [deployment guide](../../developer-guide/en-US/deployment.md).
+- Project packages can carry the current calculation config. Import lists missing device IDs and exact plugin versions so members can install and enable them in the Customization Center before retrying. See the [project package contract](../../developer-guide/en-US/formats/project-package.md).
+- The Help Center includes two offline campus demos for heat pump capacity planning and PV capacity planning with financial evaluation. Both support import, lightweight clone, and calculation. See [offline demo projects](../../user-guide/en-US/projects-and-access.md#offline-demo-projects).
+- Backend, job runner, Market submission gateway, and Help Center metadata are aligned at `1.3.0`.
 
 ## `1.2.0` — 2026-11-28 — Open Model & Algorithm Plugin Ecosystem (`E1–E5b`) and `pIES Market`
+
+When upgrading from `1.1.5` or `1.1.6`, first drain non-terminal tasks, then run the migrations that convert editable calculation configs to the 13-field contract and provision the ecosystem tables. Historical snapshots and evidence remain read-only.
 
 ### 2026-11-30 — `1.3.0` Slice 2: Core Plugin Parity, Standalone SDK Retirement & Platform Flat Input Standardization
 

@@ -34,8 +34,14 @@ from sqlalchemy import (
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
+from stage_testkit import (  # noqa: E402
+    OFFICIAL_GENERATOR_REF,
+    OFFICIAL_SOLVER_REF,
+    seed_official_stage_plugins,
+)
 from test_dataset_api import make_csv  # noqa: E402
 
+from iesplan import ecosystem as ecosystem_domain  # noqa: E402
 from iesplan import package as package_domain  # noqa: E402
 from iesplan.api import config_revisions as config_api  # noqa: E402
 from iesplan.api import exports as exports_api  # noqa: E402
@@ -470,6 +476,74 @@ def test_export_without_configs(client: TestClient, db: Session) -> None:
         f"/api/projects/{new_project.id}/effective-finance", headers=_h(client, importer)
     )
     assert resp.status_code == 404
+
+
+def test_package_restores_calculation_config_after_enabling_dependencies(
+    client: TestClient, db: Session
+) -> None:
+    owner = make_user(db, "calc_pkg_owner")
+    importer = make_user(db, "calc_pkg_importer")
+    plugins = seed_official_stage_plugins(db, [owner, importer])
+    grid = ecosystem_domain.get_artifact_by_stable_id(db, "device_model", "ies.device.grid_connection")
+    assert grid is not None
+    solver = plugins[OFFICIAL_SOLVER_REF]
+    for artifact in (grid, solver):
+        ecosystem_domain.set_member_install_enabled(db, importer.id, artifact.id, enabled=False)
+    db.commit()
+    pid = _create_project(client, owner)
+    response = client.put(
+        f"/api/projects/{pid}/draft",
+        json={"commands": [{
+            "id": "add-grid", "unit": "model", "type": "model.upsert_device",
+            "payload": {
+                "name": "grid", "device_type": grid.stable_id, "kind": "existing",
+                "params": {"max_import_power_kw": 500, "max_export_power_kw": 0},
+            },
+        }]},
+        headers=_h(client, owner),
+    )
+    assert response.status_code == 200, response.text
+    config = {
+        "schema": "ies.calculation-config", "schema_version": "1.0.0", "mode": "planning",
+        "predictions": [], "generator": OFFICIAL_GENERATOR_REF, "solver": OFFICIAL_SOLVER_REF,
+        "algorithm": None, "evaluators": [], "precision": "medium", "time_limit_seconds": 300,
+        "options": {}, "seed": None, "outputs": ["solution"],
+    }
+    response = client.put(
+        f"/api/projects/{pid}/config", json={"calculation_config": config}, headers=_h(client, owner),
+    )
+    assert response.status_code == 200, response.text
+    archive = _export_zip(client, owner, pid)
+    with zipfile.ZipFile(io.BytesIO(archive)) as zf:
+        config_files = json.loads(zf.read("manifest.json"))["files"]["configs"]
+        assert config_files == {"calculation_config": "calculation_config.json"}
+        assert json.loads(zf.read(config_files["calculation_config"])) == config
+
+    response = client.post(
+        "/api/projects/import",
+        files={"file": ("pkg.zip", archive, "application/zip")},
+        headers=_h(client, importer),
+    )
+    assert response.status_code == 400, response.text
+    error = response.json()["error"]
+    assert error["message_key"] == "ies.import.missing_dependencies"
+    assert error["params"]["reasons"] == [grid.stable_id, OFFICIAL_SOLVER_REF]
+
+    for artifact in (grid, solver):
+        ecosystem_domain.set_member_install_enabled(db, importer.id, artifact.id, enabled=True)
+    db.commit()
+    target, _ = _import_new_project(client, importer, archive)
+    response = client.get(f"/api/projects/{target}/config", headers=_h(client, importer))
+    assert response.status_code == 200, response.text
+    assert response.json() == {"calculation_config": config, "revision": 1}
+
+
+def test_package_rejects_invalid_calculation_config(db: Session) -> None:
+    importer = make_user(db, "calc_pkg_invalid")
+    path = "calculation_config.json"
+    archive = _build_package({path: b'{"mode":"planning"}'}, {"calculation_config": path})
+    with pytest.raises(package_domain.ImportValidationError, match=path):
+        packages_uc.propose_import(db, importer, archive)
 
 
 # ---------------------------------------------------------------------------
