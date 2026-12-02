@@ -963,6 +963,7 @@ def _check_package_step_relations(
     content: dict,
     entries: dict[str, bytes],
     manifest: dict,
+    device_documents: Mapping[str, Any],
     *,
     label: str,
 ) -> None:
@@ -979,7 +980,6 @@ def _check_package_step_relations(
 
     from iesplan.assembly import check_step_relations, device_instance_refs
     from iesplan.devices import from_dict as device_from_dict
-    from iesplan.devices import list_devices
 
     model = content.get("model") or {}
     devices = model.get("devices") or []
@@ -991,7 +991,7 @@ def _check_package_step_relations(
         for inst, device in zip(instance_refs, devices, strict=True)
     }
 
-    registry = {doc.device.id: doc for doc in list_devices() if doc.device is not None}
+    registry = dict(device_documents)
     for item in (manifest.get("files") or {}).get("models") or []:
         try:
             raw = json.loads(entries[item["model_text"]].decode("utf-8"))
@@ -1013,7 +1013,7 @@ def _check_package_step_relations(
 
 
 def _check_version_dependencies(
-    entries: dict[str, bytes], manifest: dict, baseline: ProjectBaseline
+    entries: dict[str, bytes], manifest: dict, baseline: ProjectBaseline, device_documents: Mapping[str, Any],
 ) -> None:
     """2.0 历史依赖关系边界校验(上传入口一次校验, 任一失败 → 拒绝整个导入)。
 
@@ -1090,7 +1090,7 @@ def _check_version_dependencies(
         if plan and "planning" not in group:
             raise ImportValidationError([f"版本 {key} 的规划依赖文件缺失"])
         _check_package_step_relations(
-            group.get("planning"), content, entries, manifest, label=f"版本 {key}",
+            group.get("planning"), content, entries, manifest, device_documents, label=f"版本 {key}",
         )
     for meta_path in files_meta.get("datasets") or []:
         if meta_path not in entries:
@@ -1164,7 +1164,12 @@ def import_proposal(
     # 1c) 先核对所有携带设备模型的完整性，再按各版本精确上下文核对关系。
     _check_model_dependencies(entries, manifest, referenced)
     # 1d) 历史依赖校验包括各历史规划对应的端口关系；禁止借用当前草稿。
-    _check_version_dependencies(entries, manifest, baseline)
+    from iesplan.application.ecosystem import list_user_enabled_device_documents
+
+    device_documents = {
+        record.stable_id: doc for record, doc in list_user_enabled_device_documents(db, user.id)
+    }
+    _check_version_dependencies(entries, manifest, baseline, device_documents)
     # 当前规划来自包内当前配置，其端口必须引用包内当前草稿的实例。
     package_configs = parse_config_files(entries, manifest)
     if "planning" in package_configs:
@@ -1172,7 +1177,7 @@ def import_proposal(
         _check_package_step_relations(
             package_configs["planning"],
             draft_doc.get("content") or {},
-            entries, manifest, label="当前规划",
+            entries, manifest, device_documents, label="当前规划",
         )
     schema_version = int(project_meta.get("schema_version", 1) or 1)
 

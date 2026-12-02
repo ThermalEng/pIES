@@ -7,8 +7,8 @@ import pytest
 from _compiler_testkit import HIGHS_MILP_PROVIDER
 from _compiler_testkit import make_project_builder as _new_builder
 from bundle_testkit import content_bytes
+from device_testkit import validate_assembly_doc
 from iesplan.application.worker.compute_cases import build_hourly_files
-from iesplan.assembly import validate_assembly_doc
 from iesplan.computation import materialize_non_predictive_series
 from iesplan.core.content import read_content
 from legacy_solve_testkit import read_bundle_records

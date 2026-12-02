@@ -23,6 +23,7 @@ from typing import Any
 os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
 
 import pytest  # noqa: E402
+from device_testkit import seed_official_devices
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
@@ -170,7 +171,7 @@ def _login(client: TestClient, username: str, password: str) -> dict[str, Any]:
 
 
 def _register_engineer(
-    client: TestClient, admin_token: str, username: str = "eng_li"
+    client: TestClient, db: Session, admin_token: str, username: str = "eng_li"
 ) -> int:
     """管理员开启自助注册 → 注册工程师 → 返回用户 id。"""
     resp = client.put(
@@ -182,7 +183,10 @@ def _register_engineer(
         json={"username": username, "password": ENGINEER_PASSWORD, "display_name": f"工程师{username}"},
     )
     assert resp.status_code == 200, resp.text
-    return resp.json()["id"]
+    user_id = resp.json()["id"]
+    seed_official_devices(db, user_id)
+    db.commit()
+    return user_id
 
 
 def _seed_engineer_direct(client: TestClient, db: Session) -> int:
@@ -193,6 +197,7 @@ def _seed_engineer_direct(client: TestClient, db: Session) -> int:
         db, f"eng_{time.time():.0f}", ENGINEER_PASSWORD,
         role="engineer", force_password_change=False,
     )
+    seed_official_devices(db, user.id)
     seed_official_stage_plugins(db, [user])
     return user.id
 
@@ -674,7 +679,7 @@ def test_task_submit_snapshot_preguard(client: TestClient, db: Session) -> None:
     admin_id = _seed_admin(db)
     admin_login = _login(client, ADMIN_USERNAME, ADMIN_PASSWORD)
     # 管理员受审操作: 开启自助注册
-    eng_id = _register_engineer(client, admin_login["token"])
+    eng_id = _register_engineer(client, db, admin_login["token"])
     assert eng_id != admin_id
     eng_login = _login(client, "eng_li", ENGINEER_PASSWORD)
     assert eng_login["user"]["role"] == "engineer"
@@ -686,7 +691,7 @@ def test_task_submit_snapshot_preguard(client: TestClient, db: Session) -> None:
     report = resp.json()["report"]
     assert report["blocks_submit"] is True
     codes = {d["code"] for d in report["diagnostics"]}
-    assert {"VALID-MODEL-001", "VALID-DATA-001", "VALID-MODEL-002"} <= codes
+    assert {"VALID-DATA-001", "VALID-MODEL-002"} <= codes
     assert resp.json()["stored"]["object_id"] > 0  # 报告已持久化为内容寻址对象
 
     # 全链路准备(含基准确认)
@@ -885,9 +890,9 @@ def test_permission_gates(client: TestClient, db: Session) -> None:
     """非所有者禁止导出项目包(403); 非管理员禁止存储视图(403); 未认证 401。"""
     admin_id = _seed_admin(db)
     admin_login = _login(client, ADMIN_USERNAME, ADMIN_PASSWORD)
-    eng_id = _register_engineer(client, admin_login["token"])
+    eng_id = _register_engineer(client, db, admin_login["token"])
     eng_login = _login(client, "eng_li", ENGINEER_PASSWORD)
-    viewer_id = _register_engineer(client, admin_login["token"], username="eng_view")
+    viewer_id = _register_engineer(client, db, admin_login["token"], username="eng_view")
     ctx = _prepare_project(client, db, eng_id)
 
     # 查看者(非所有者)导出包 → 403

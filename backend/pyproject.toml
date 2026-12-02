@@ -49,11 +49,8 @@ dev = [
 include = ["iesplan*"]
 
 [tool.setuptools.package-data]
-# RR-P1-01: 设备目录 YAML/CSV 必须进入安装包(全新镜像从 site-packages 加载默认目录)
 # 0.5.0: device-model JSON Schema 与合法/非法样例同为包内资源
 "iesplan.devices" = [
-    "catalog/**/*.yaml",
-    "catalog/**/*.csv",
     "schema/*.json",
     "samples/**/*.yaml",
 ]

@@ -15,14 +15,9 @@ from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import pytest
+from device_testkit import validate_assembly_doc, validate_assembly_text, validate_project_export
 
-from iesplan.assembly import (
-    AssemblyValidationResult,
-    parse_assembly_doc,
-    validate_assembly_doc,
-    validate_assembly_text,
-    validate_project_export,
-)
+from iesplan.assembly import AssemblyValidationResult, parse_assembly_doc
 from iesplan.assembly.diags import (
     ASM_INPUT_UNDECLARED,
     ASM_OUTPUT_REF,
@@ -88,12 +83,6 @@ _EXPORT_PLANNING = {
 }
 
 
-@pytest.fixture
-def init_registry():
-    from iesplan.devices import init_registry
-
-    init_registry()
-    yield
 
 
 def _export_baseline(**overrides):
@@ -108,7 +97,7 @@ def _export_baseline(**overrides):
 
 
 class TestHappyPath:
-    def test_handwritten_sample_issues_artifact(self, init_registry):
+    def test_handwritten_sample_issues_artifact(self):
         text = (VALID_DIR / "campus.assembly.yaml").read_text(encoding="utf-8")
         result = validate_assembly_text(text, package_dir=SAMPLES_DIR)
         assert isinstance(result, AssemblyValidationResult)
@@ -135,14 +124,14 @@ class TestHappyPath:
 
 
 class TestUnhappyPath:
-    def test_unknown_device_blocks_with_stable_code(self, init_registry):
+    def test_unknown_device_blocks_with_stable_code(self):
         text = (VALID_DIR / "campus.assembly.yaml").read_text(encoding="utf-8")
         text = text.replace("id: ies.device.heat_pump", "id: ies.device.unknown")
         result = validate_assembly_text(text, package_dir=SAMPLES_DIR)
         assert not result.ok and result.artifact is None
         assert any(d.code == ASM_REF_MODEL_UNREG for d in result.diagnostics)
 
-    def test_definition_version_pin_blocked(self, init_registry):
+    def test_definition_version_pin_blocked(self):
         text = (VALID_DIR / "campus.assembly.yaml").read_text(encoding="utf-8")
         # definition.id 禁止 @版本钉选(结构阶段拒绝)
         text = text.replace("id: ies.device.heat_pump", "id: ies.device.heat_pump@2.0.0")
@@ -150,7 +139,7 @@ class TestUnhappyPath:
         assert result.artifact is None
         assert any(d.code == "ASM-SYN-007" and d.blocking for d in result.diagnostics)
 
-    def test_undeclared_parameter_blocks(self, init_registry):
+    def test_undeclared_parameter_blocks(self):
         text = (VALID_DIR / "campus.assembly.yaml").read_text(encoding="utf-8")
         text = text.replace(
             "      cop:\n        value: 3.5\n        unit: \"1\"\n",
@@ -160,7 +149,7 @@ class TestUnhappyPath:
         assert result.artifact is None
         assert any(d.code == ASM_INPUT_UNDECLARED for d in result.diagnostics)
 
-    def test_binding_to_non_predefined_slot_blocks(self, init_registry):
+    def test_binding_to_non_predefined_slot_blocks(self):
         text = (VALID_DIR / "campus.assembly.yaml").read_text(encoding="utf-8")
         text = text.replace(
             "    predefined_interfaces: {}",
@@ -172,7 +161,7 @@ class TestUnhappyPath:
         diag = next(d for d in result.diagnostics if d.code == "ASM-BIND-001")
         assert diag.params["reason"] == "not_predefined_slot"
 
-    def test_resource_file_unreadable_blocks(self, init_registry):
+    def test_resource_file_unreadable_blocks(self):
         text = (VALID_DIR / "campus.assembly.yaml").read_text(encoding="utf-8")
         # 指向不存在的相对文件
         text = text.replace("data/campus_load.data.csv", "data/missing.csv")
@@ -180,7 +169,7 @@ class TestUnhappyPath:
         assert result.artifact is None
         assert any(d.code == ASM_RES_INVALID for d in result.diagnostics)
 
-    def test_outputs_reference_unknown_device_blocks(self, init_registry):
+    def test_outputs_reference_unknown_device_blocks(self):
         text = (VALID_DIR / "campus.assembly.yaml").read_text(encoding="utf-8")
         text = text.replace(
             "  series:\n    - grid.electricity_import\n",
@@ -191,7 +180,7 @@ class TestUnhappyPath:
         diag = next(d for d in result.diagnostics if d.code == ASM_OUTPUT_REF)
         assert diag.params["scope"] == "ghost"
 
-    def test_unconnected_input_is_closed_not_invalid(self, init_registry):
+    def test_unconnected_input_is_closed_not_invalid(self):
         # A closed zero-flow boundary is a relation, not an input-completeness error.
         text = (
             "schema: ies.assembly\n"
@@ -241,7 +230,7 @@ class TestUnhappyPath:
         result = validate_assembly_text(text, finance_snapshots=_finance_snapshots())
         assert result.ok, result.diagnostics
 
-    def test_nonfinite_parameter_blocks(self, init_registry):
+    def test_nonfinite_parameter_blocks(self):
         parsed = parse_assembly_doc((VALID_DIR / "campus.assembly.yaml").read_text())
         assert parsed.doc is not None
         parsed.doc["devices"]["pv1"]["properties"]["rated_capacity_kwp"]["value"] = float("inf")
@@ -252,7 +241,7 @@ class TestUnhappyPath:
 
 
 class TestProjectExport:
-    def test_project_export_issues_artifact(self, init_registry):
+    def test_project_export_issues_artifact(self):
         content = {
             "name": "campus",
             "model": {
@@ -330,7 +319,7 @@ class TestProjectExport:
         assert "transport_pipe" not in canonical
         assert '"mode":"constant"' in canonical
 
-    def test_project_export_explicit_transport_pipe_assembles(self, init_registry):
+    def test_project_export_explicit_transport_pipe_assembles(self):
         # 显式声明的 transport_pipe 设备正常参与装配(损耗由设备方程表达):
         # hp1 热输出 → pipe1 热输入; 构造器不合成隐式管道, 显式设备照常解析。
         content = {
@@ -424,7 +413,7 @@ class TestProjectExport:
         assert "pipe1" in artifact.canonical_text
         assert "loss_rate" in artifact.canonical_text
 
-    def test_project_export_rejects_graph_id_name_fallback(self, init_registry):
+    def test_project_export_rejects_graph_id_name_fallback(self):
         # graph_id 不再作为装配名回退: 无显式 name 即阻断, 不静默命名。
         content = {
             "graph_id": 99,
@@ -440,7 +429,7 @@ class TestProjectExport:
             for d in result.diagnostics
         )
 
-    def test_project_export_rejects_missing_baseline(self, init_registry):
+    def test_project_export_rejects_missing_baseline(self):
         # 缺失项目基线不再静默默认:阻断诊断返回
         content = {
             "name": "no_baseline",
@@ -455,7 +444,7 @@ class TestProjectExport:
             for d in result.diagnostics
         )
 
-    def test_project_export_rejects_unknown_resolution(self, init_registry):
+    def test_project_export_rejects_unknown_resolution(self):
         # 非法分辨率(不能确定性切分一天):阻断诊断返回
         content = {
             "name": "bad_resolution",
@@ -471,7 +460,7 @@ class TestProjectExport:
             for d in result.diagnostics
         )
 
-    def test_project_export_rejects_invalid_baseline_members(self, init_registry):
+    def test_project_export_rejects_invalid_baseline_members(self):
         # start_year 非整数 / scenario_mode 非 single:阻断诊断返回,不猜测、不回退
         for baseline, reason in [
             (_export_baseline(start_year="2026"), "project_baseline_start_year_invalid"),
@@ -489,7 +478,7 @@ class TestProjectExport:
                 for d in result.diagnostics
             ), (baseline, reason)
 
-    def test_project_export_edge_to_predefined_blocked(self, init_registry):
+    def test_project_export_edge_to_predefined_blocked(self):
         # 2.0 下 predefined 接口永不进入 connections:直接边指向需求接口
         # 时必须阻断(ASM-EDGE-011)，不静默改道、不合成管道
         content = {
@@ -561,7 +550,7 @@ class TestProjectExport:
             d.code == "ASM-EDGE-011" and d.blocking for d in result.diagnostics
         )
 
-    def test_project_export_rejects_unknown_predefined_mode_without_heuristics(self, init_registry):
+    def test_project_export_rejects_unknown_predefined_mode_without_heuristics(self):
         # 无启发式映射: 预定义来源未知模式不猜测 → 结构阶段即阻断
         text = (VALID_DIR / "campus.assembly.yaml").read_text(encoding="utf-8")
         parsed = parse_assembly_doc(text)
@@ -578,7 +567,7 @@ class TestProjectExport:
             for d in result.diagnostics
         )
 
-    def test_project_export_rejects_missing_predefined_mode(self, init_registry):
+    def test_project_export_rejects_missing_predefined_mode(self):
         # 预定义来源缺显式模式字段 → 阻断，不猜测 data_repeat/data_predict
         text = (VALID_DIR / "campus.assembly.yaml").read_text(encoding="utf-8")
         parsed = parse_assembly_doc(text)
@@ -595,7 +584,7 @@ class TestProjectExport:
             for d in result.diagnostics
         )
 
-    def test_project_export_rejects_missing_name(self, init_registry):
+    def test_project_export_rejects_missing_name(self):
         # 装配名必填: 缺失不再回退 legacy_export
         content = {
             "model": {"devices": [], "connections": []},
@@ -608,7 +597,7 @@ class TestProjectExport:
             for d in result.diagnostics
         )
 
-    def test_project_export_rejects_bad_connections(self, init_registry):
+    def test_project_export_rejects_bad_connections(self):
         # 无名 / 端点缺失 / 设备或接口不可解析 / 边 id 重复一律阻断, 无静默丢弃;
         # 阻断统一使用 ASM-CONV-001 并携带对应 reason
         base_devices = [{"name": "grid1", "device_type": "ies.device.grid_connection", "kind": "existing", "params": {}}]
@@ -641,14 +630,14 @@ class TestProjectExport:
 
 
 class TestArtifactTriple:
-    def test_same_semantics_same_canonical_text(self, init_registry):
+    def test_same_semantics_same_canonical_text(self):
         text = (VALID_DIR / "campus.assembly.yaml").read_text(encoding="utf-8")
         first = validate_assembly_text(text, package_dir=SAMPLES_DIR).artifact
         second = validate_assembly_text(text, package_dir=SAMPLES_DIR).artifact
         assert first is not None and second is not None
         assert first.canonical_text == second.canonical_text
 
-    def test_artifact_invariants(self, init_registry):
+    def test_artifact_invariants(self):
         text = (VALID_DIR / "campus.assembly.yaml").read_text(encoding="utf-8")
         result = validate_assembly_text(text, package_dir=SAMPLES_DIR)
         artifact = result.artifact

@@ -10,11 +10,10 @@ from copy import deepcopy
 
 import pytest
 from _compiler_testkit import build_project_model_package
-from iesplan.assembly import validate_assembly_doc
+from device_testkit import validate_assembly_doc
 from iesplan.computation import CalculationConfig, materialize_non_predictive_series
 from iesplan.core.yamlmini import dump as yaml_dump
 from iesplan.core.yamlmini import load as yaml_load
-from iesplan.devices import init_registry
 from iesplan.devices.parser2 import parse_device_model_v2
 from iesplan.finance import FinanceProfile, merge_effective
 from milp.highs_milp import GENERATOR_REF
@@ -89,7 +88,6 @@ def _case(interface: str, direction: str, price: str = "0.7", *, bad_unit=False,
         result = parse_device_model_v2(yaml_load(yaml_text), file="synthetic.yaml")
         assert result.ok, result.diagnostics
         documents[result.document.device.id] = result.document
-    init_registry()
     checked = validate_assembly_doc(
         doc,
         finance_snapshots={"obj-finance": finance},

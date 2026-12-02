@@ -11,7 +11,6 @@ Provides a single deterministic assembly path shared by:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import shutil
@@ -39,6 +38,20 @@ OFFICIAL_STAGE_PLUGIN_IDS: tuple[str, ...] = (
     "ies.generator.highs_milp",
     "ies.solver.highs",
     "ies.evaluator.finance",
+)
+
+OFFICIAL_DEVICE_MODEL_IDS: tuple[str, ...] = (
+    "ies.device.battery",
+    "ies.device.cooling_load",
+    "ies.device.electric_chiller",
+    "ies.device.electric_load",
+    "ies.device.gas_boiler",
+    "ies.device.grid_connection",
+    "ies.device.heat_load",
+    "ies.device.heat_pump",
+    "ies.device.power_curve",
+    "ies.device.pv",
+    "ies.device.transport_pipe",
 )
 
 OFFICIAL_SUITE_MANIFEST_SCHEMA = "ies.official-suite"
@@ -178,7 +191,8 @@ def build_official_suite_bundle(
     if not ies_root.is_dir():
         raise MarketValidationError(f"Official artifacts directory missing: {ies_root}")
 
-    selected_ids = tuple(artifact_ids) if artifact_ids is not None else OFFICIAL_STAGE_PLUGIN_IDS
+    default_ids = OFFICIAL_STAGE_PLUGIN_IDS + OFFICIAL_DEVICE_MODEL_IDS
+    selected_ids = tuple(artifact_ids) if artifact_ids is not None else default_ids
     output_root = Path(out_dir)
     output_root.mkdir(parents=True, exist_ok=True)
     for child in output_root.iterdir():
@@ -212,10 +226,8 @@ def build_official_suite_bundle(
                 {
                     "id": stable_id,
                     "kind": kind,
-                    "version": f"r{rev}",
+                    "revision": rev,
                     "file": rel_file,
-                    "sha256": hashlib.sha256(raw_bytes).hexdigest(),
-                    "size_bytes": len(raw_bytes),
                 }
             )
         else:
@@ -233,7 +245,7 @@ def build_official_suite_bundle(
                     run_tests=False,
                     require_market_fields=True,
                 )
-                packed = pack_plugin_package(
+                pack_plugin_package(
                     assembled,
                     output_path=dest_zip,
                     run_validate=False,
@@ -245,8 +257,6 @@ def build_official_suite_bundle(
                     "kind": kind,
                     "version": version,
                     "file": rel_file,
-                    "sha256": packed["sha256"],
-                    "size_bytes": packed["size_bytes"],
                 }
             )
 

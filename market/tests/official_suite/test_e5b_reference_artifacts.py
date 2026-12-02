@@ -34,10 +34,10 @@ import iesplan.tasks.persistence  # noqa: F401
 import pytest
 from _compiler_testkit import generate_highs_bundle
 from _plugin_testkit import read_prediction_output, run_plugin
+from device_testkit import list_devices, validate_assembly_doc
 from iesplan import identity as identity_domain
 from iesplan import project as project_domain
 from iesplan.application.packages.transfers import export_excel
-from iesplan.assembly import validate_assembly_doc
 from iesplan.computation import (
     PRIMAL_SOLUTION_OUTPUT_PATH,
     CalculationConfig,
@@ -56,7 +56,6 @@ from iesplan.config import settings as app_settings
 from iesplan.core.content import MemoryContent, read_content
 from iesplan.core.yamlmini import load as yaml_load
 from iesplan.db import Base
-from iesplan.devices import init_registry, list_devices
 from iesplan.devices.parser2 import parse_device_model_v2
 from iesplan.finance import EvaluationInput, effective_from_yaml
 from iesplan.identity import UserRecord
@@ -217,7 +216,6 @@ def _build_multi_energy_inputs(*, include_tes: bool = True) -> tuple[
     if not market_dir.is_dir():
         pytest.skip("market/artifacts/ies not mounted in container context")
 
-    init_registry()
     documents = {doc.device.id: doc for doc in list_devices()}
 
     for dev_id in _DEVICE_IDS:

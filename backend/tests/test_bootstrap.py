@@ -13,7 +13,7 @@ from iesplan.bootstrap import (
 
 
 def test_assemble_api_full_context(monkeypatch) -> None:
-    """assemble_api 装配 database、storage、registry 与空基线阶段目录（无内置特权）。"""
+    """assemble_api 装配 database、storage 与空基线阶段目录（无内置特权）。"""
     from iesplan.config import settings
 
     monkeypatch.setattr(settings, "job_runner_url", "")
@@ -21,7 +21,6 @@ def test_assemble_api_full_context(monkeypatch) -> None:
     assert isinstance(ctx, ApplicationContext)
     assert ctx.session_factory is not None
     assert ctx.storage is not None
-    assert ctx.device_registry is not None
     assert ctx.generator_registry is not None
     assert ctx.predictor_registry is not None
     assert ctx.solver_registry is not None
@@ -35,7 +34,6 @@ def test_assemble_api_full_context(monkeypatch) -> None:
     assert not hasattr(ctx, "builtin_stage_catalog")
     health = ctx.health()
     assert health["db"] == "ok"
-    assert health["registry"] == "ok"
     assert health["generators"] == "ok"
     assert "stages" not in health
     assert "job_runner" not in health

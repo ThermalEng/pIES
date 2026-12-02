@@ -18,8 +18,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from device_testkit import validate_assembly_doc
 
-from iesplan.assembly import parse_assembly_doc, validate_assembly_doc
+from iesplan.assembly import parse_assembly_doc
 from iesplan.assembly.parser import run_structure_checks
 from iesplan.core.contracts import PlanningConfig, PlanningConfigError
 from iesplan.planning.contracts import validate_planning_domain
@@ -39,12 +40,6 @@ def _finance_text() -> str:
     )
 
 
-@pytest.fixture
-def init_registry():
-    from iesplan.devices import init_registry
-
-    init_registry()
-    yield
 
 
 def _var(**overrides):
@@ -214,7 +209,7 @@ class TestAssemblyBoundaryUniqueness:
     入口此前缺该规则，生成器 bound_prop 以后写入覆盖前者。
     """
 
-    def test_duplicate_instance_parameter_rejected(self, init_registry):
+    def test_duplicate_instance_parameter_rejected(self):
         text = _with_extra_var(
             _strip_year_offset(_load("campus.assembly.yaml")),
             _var_block("pv_cap_2", "pv1", "rated_capacity_kwp", "0", "100", "kWp"),
@@ -233,7 +228,7 @@ class TestAssemblyBoundaryUniqueness:
         assert diag.params.get("variable") == "pv_cap_2"
         assert diag.params.get("conflict") == "pv_cap"
 
-    def test_same_instance_different_parameters_pass(self, init_registry):
+    def test_same_instance_different_parameters_pass(self):
         text = _with_extra_var(
             _strip_year_offset(_load("campus.assembly.yaml")),
             _var_block("pv_irr", "pv1", "reference_irradiance", "0", "2000", "W/m2"),
@@ -241,7 +236,7 @@ class TestAssemblyBoundaryUniqueness:
         result = _validate(text)
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
 
-    def test_same_parameter_different_instances_pass(self, init_registry):
+    def test_same_parameter_different_instances_pass(self):
         text = _strip_year_offset(_load("campus.assembly.yaml"))
         gas_device = (
             "  gas1:\n"
@@ -273,7 +268,7 @@ class TestAssemblyBoundaryUniqueness:
 
 
 class TestSubmitBoundaryBuildScope:
-    def test_no_year_index_needed(self, init_registry):
+    def test_no_year_index_needed(self):
         result = _validate(_strip_year_offset(_load("campus.assembly.yaml")))
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
 
@@ -300,7 +295,7 @@ class TestSubmitBoundaryBuildScope:
         assert old in text
         return text.replace(old, new)
 
-    def test_mandatory_build_with_positive_fixed_passes(self, init_registry):
+    def test_mandatory_build_with_positive_fixed_passes(self):
         # 必建变量(下界 > 0)建设必然发生：固定费按常数计一次精确，签发。
         text = self._object_finance_text(
             _strip_year_offset(_load("campus.assembly.yaml"))
@@ -311,7 +306,7 @@ class TestSubmitBoundaryBuildScope:
         )
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
 
-    def test_optional_build_with_unconditional_fixed_cost_passes(self, init_registry):
+    def test_optional_build_with_unconditional_fixed_cost_passes(self):
         # 未声明 cost_occurrence 时固定费始终无条件发生。
         # 可选规模不会隐式把固定费变成 F*z；条件费用须显式声明。
         text = self._object_finance_text(
@@ -323,7 +318,7 @@ class TestSubmitBoundaryBuildScope:
         )
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
 
-    def test_zero_fixed_cost_passes(self, init_registry):
+    def test_zero_fixed_cost_passes(self):
         # 园区样例 pv_system upfront fixed 为 0: 去掉上界仍签发。
         text = _strip_year_offset(_load("campus.assembly.yaml")).replace(
             '      upper_bound: "500"\n', ""

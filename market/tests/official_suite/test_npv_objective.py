@@ -14,10 +14,10 @@ from pathlib import Path
 import pytest
 from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model
 from bundle_testkit import materialized_file
-from iesplan.assembly import parse_assembly_doc, validate_assembly_doc
+from device_testkit import validate_assembly_doc
+from iesplan.assembly import parse_assembly_doc
 from iesplan.computation import CalculationConfig, materialize_non_predictive_series
 from iesplan.core.yamlmini import load as yaml_load
-from iesplan.devices import init_registry
 from iesplan.devices.parser2 import parse_device_model_v2
 from iesplan.finance import (
     ConstructionPayment,
@@ -357,7 +357,6 @@ def _device_documents():
 
 def _issued_artifact(doc: dict, finance, device_ids: tuple[str, ...]):
     """公开装配入口签发产物（不断言之外的手工装配不再使用）。"""
-    init_registry()
     documents = _device_documents()
     result = validate_assembly_doc(
         doc,
@@ -416,7 +415,6 @@ def _campus_text() -> str:
 
 
 def _validate_campus(text: str):
-    init_registry()
     parsed = parse_assembly_doc(text)
     assert parsed.doc is not None, [d.to_dict() for d in parsed.diagnostics]
     return validate_assembly_doc(parsed.doc, package_dir=SAMPLES)

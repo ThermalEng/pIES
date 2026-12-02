@@ -12,8 +12,8 @@ from decimal import Decimal
 import pytest
 from _compiler_testkit import HIGHS_MILP_PROVIDER
 from bundle_testkit import materialized_file
+from device_testkit import validate_assembly_doc
 from ies_official_compute.finance_rules import LossBalance, income_tax_payable, use_losses
-from iesplan.assembly import validate_assembly_doc
 from iesplan.computation import (
     CalculationConfig,
     MaterializedPriceSeries,
@@ -21,7 +21,6 @@ from iesplan.computation import (
     materialize_non_predictive_series,
 )
 from iesplan.core.yamlmini import load as yaml_load
-from iesplan.devices import init_registry
 from iesplan.devices.parser2 import parse_device_model_v2
 from iesplan.finance import (
     ConstructionPayment,
@@ -216,7 +215,6 @@ def _gen_inputs(
         FinanceProfile.from_dict(payload if payload is not None else _gen_finance_payload()),
         None,
     )
-    init_registry()
     parsed = parse_device_model_v2(yaml_load(INCOME_GEN_YAML), file="test.yaml")
     assert parsed.ok, parsed.diagnostics
     result = validate_assembly_doc(

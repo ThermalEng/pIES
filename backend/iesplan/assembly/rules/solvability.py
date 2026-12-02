@@ -1,11 +1,9 @@
 """阶段 D:实际端口母线汇总与非阻断结构提示。
 
 母线构造:理想连接按真实端口分区，设备内部输入输出不自动合并，
-得 BusSummary{carrier, ports, sources, sinks, controllable,
-fixed_supply_max, demand_max, has_storage}。
+得 BusSummary{carrier, ports, sources, sinks, controllable, has_storage}。
 
-结构方向、设备能力或峰值估计不构成数学不可行证明。保留的能力
-估计只用于汇总展示，不作为校验或求解器变量的界。
+结构提示用于展示。真实端口、约束和逐步数据由求解器处理。
 
 非阻断提示:
 - ASM-SOLV-006  孤立设备(无任何边,告警);
@@ -18,12 +16,10 @@ fixed_supply_max, demand_max, has_storage}。
 from __future__ import annotations
 
 from iesplan.assembly.context import (
-    PEAK_PARAM_BY_LOAD,
     AssemblySpec,
     BusSummary,
     ensure_ports,
     resolve_model,
-    to_watts,
 )
 from iesplan.assembly.diags import (
     ASM_EDGE_LOOSE_BIDI,
@@ -32,7 +28,6 @@ from iesplan.assembly.diags import (
 )
 from iesplan.assembly.diags import make_asm_diag as make_diag
 from iesplan.assembly.network import build_port_network
-from iesplan.assembly.schema import prop_map
 from iesplan.core.diagnostics import Diagnostic
 
 # ---------------------------------------------------------------------------
@@ -89,63 +84,6 @@ def build_buses(spec: AssemblySpec, ctx) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-def _float_param(params: dict, key: str) -> float | None:
-    """参数数值化(字典/布尔/缺失/非有限 → None)。"""
-    import math as _math
-
-    val = params.get(key)
-    if isinstance(val, bool) or val is None:
-        return None
-    if isinstance(val, (int, float)):
-        result = float(val)
-    elif isinstance(val, dict):
-        return None
-    else:
-        try:
-            result = float(val)
-        except (TypeError, ValueError):
-            return None
-    return result if _math.isfinite(result) else None
-
-
-def _grid_caps(spec: AssemblySpec, bus: dict, ctx) -> tuple[bool, bool, bool]:
-    """母线电网能力:(has_grid, 可进口, 可反送)。
-
-    可进口:max_import_power_kw 缺省/ > 0;可反送:max_export_power_kw > 0 或 export_tariff > 0。
-    """
-    grids = [
-        d
-        for d in spec.devices
-        if d.id in bus["device_ids"]
-        and resolve_model(ctx, d.definition_id) is not None
-        and {
-            "electricity_import", "electricity_export"
-        }.issubset(resolve_model(ctx, d.definition_id).interfaces)
-    ]
-    can_import = can_export = False
-    for grid in grids:
-        max_import = _float_param(prop_map(grid), "max_import_power_kw")
-        max_export = _float_param(prop_map(grid), "max_export_power_kw")
-        export_tariff = _float_param(prop_map(grid), "export_tariff")
-        can_import |= (f"{grid.id}.electricity_import" in bus["port_refs"]
-                       and (max_import is None or max_import > 0))
-        can_export |= (f"{grid.id}.electricity_export" in bus["port_refs"]
-                       and ((max_export is not None and max_export > 0)
-                            or (export_tariff is not None and export_tariff > 0)))
-    return bool(grids), can_import, can_export
-
-
-def _is_adjustable_source(interfaces) -> bool:
-    """可调源判定(转换/储能类): 既有输出(含双向)又有输入(含双向)才算可调。
-
-    纯输出源(固定出力机组/光伏)不可调; 电网由进出口容量另行判定, 不在此列。
-    替代 1.0 capabilities 名单(2.0 目录已删除该字段)。
-    """
-    outs = any(i.type in ("out", "bidirectional") for i in interfaces.values())
-    ins = any(i.type in ("in", "bidirectional") for i in interfaces.values())
-    return outs and ins
-
-
 def _has_storage_state(type_spec) -> bool:
     """双向流与显式初始状态表明有跨步调节能力，不依赖状态变量的名称。"""
     return (
@@ -158,56 +96,8 @@ def _has_storage_state(type_spec) -> bool:
     )
 
 
-def _bus_caps(spec: AssemblySpec, ctx, bus: dict) -> tuple[float | None, float | None]:
-    """母线固定供给上限(W)与需求上限(W)(可调/可控设备不计入固定侧)。
-
-    供给侧:电网 max_import_power_kw(kW→W);需求侧:负荷 peak 参数。
-    端口无 capacity 字段(2.0 无数据来源，已删除)。未知数值不参与
-    (返回 None 表示不可估算)。
-    """
-    ports = ensure_ports(spec, ctx)
-    by_device = {d.id: d for d in spec.devices}
-    fixed_supply = 0.0
-    has_fixed_supply = False
-    demand = 0.0
-    has_demand = False
-    for ref in bus["source_refs"]:
-        port = ports[ref]
-        device = by_device.get(port.device)
-        if device is None:
-            continue
-        type_spec = resolve_model(ctx, device.definition_id)
-        interfaces = type_spec.interfaces if type_spec is not None else {}
-        is_storage = _has_storage_state(type_spec)
-        is_grid = {"electricity_import", "electricity_export"}.issubset(interfaces)
-        is_controllable = _is_adjustable_source(interfaces)
-        if is_grid:
-            val = to_watts(_float_param(prop_map(device), "max_import_power_kw"), "kW")
-            if val is not None:
-                fixed_supply += val
-                has_fixed_supply = True
-            continue
-        if is_controllable or is_storage:
-            continue  # 可调源不计入固定供给
-    for ref in bus["sink_refs"]:
-        port = ports[ref]
-        device = by_device.get(port.device)
-        if device is None:
-            continue
-        type_spec = resolve_model(ctx, device.definition_id)
-        if type_spec is not None and any(i.type == "predefined" for i in type_spec.interfaces.values()):
-            assert type_spec.device is not None
-            peak_key = PEAK_PARAM_BY_LOAD.get(type_spec.device.id)
-            if peak_key is not None:
-                val = to_watts(_float_param(prop_map(device), peak_key), "kW")
-                if val is not None:
-                    demand += val
-                    has_demand = True
-    return (fixed_supply if has_fixed_supply else None), (demand if has_demand else None)
-
-
 def _bus_controllable(spec: AssemblySpec, ctx, bus: dict) -> int:
-    """母线可控变量数(储能 2 变量 + 可控源 1 + 电网进出口,自由度提示)。"""
+    """按声明的端口与状态估算母线的可控变量数。"""
     by_device = {d.id: d for d in spec.devices}
     n = 0
     for dev_id in bus["device_ids"]:
@@ -218,9 +108,6 @@ def _bus_controllable(spec: AssemblySpec, ctx, bus: dict) -> int:
         interfaces = type_spec.interfaces if type_spec is not None else {}
         if _has_storage_state(type_spec):
             n += 2
-        elif {"electricity_import", "electricity_export"}.issubset(interfaces):
-            _, can_import, can_export = _grid_caps(spec, {**bus, "device_ids": [dev_id]}, ctx)
-            n += (1 if can_import else 0) + (1 if can_export else 0)
         elif any(i.type in ("out", "bidirectional") for i in interfaces.values()):
             n += 1
     return n
@@ -241,11 +128,9 @@ def run_phase_d(spec: AssemblySpec, ctx) -> tuple[list[Diagnostic], list[BusSumm
     for bus in build_buses(spec, ctx):
         carrier = bus["carrier"]
         loc = {"object_type": "bus", "field": f"carrier:{carrier}"}
-        has_grid, _can_import, _can_export = _grid_caps(spec, bus, ctx)
         devices = [d for d in spec.devices if d.id in bus["device_ids"]]
         type_specs = {d.id: resolve_model(ctx, d.definition_id) for d in devices}
         has_storage = any(_has_storage_state(ts) for ts in type_specs.values())
-        fixed_supply, demand = _bus_caps(spec, ctx, bus)
         # ASM-EDGE-008:母线无任何确定方向端口(双向-双向悬空风险)
         directional = [r for r in bus["port_refs"] if ports[r].direction in ("in", "out")]
         if not directional:
@@ -286,9 +171,6 @@ def run_phase_d(spec: AssemblySpec, ctx) -> tuple[list[Diagnostic], list[BusSumm
                 source_port_refs=bus["source_refs"],
                 sink_port_refs=bus["sink_refs"],
                 has_storage=has_storage,
-                has_grid=has_grid,
-                fixed_supply_max_w=fixed_supply,
-                demand_max_w=demand,
                 n_controllable=n_vars if bus["edge_ids"] else _bus_controllable(spec, ctx, bus),
                 n_balance_eq=n_steps,
             )

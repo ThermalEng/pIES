@@ -25,7 +25,7 @@ from _plugin_testkit import (
     write_json_file,
 )
 from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
-from iesplan.assembly import validate_assembly_text
+from device_testkit import list_devices, validate_assembly_text
 from iesplan.computation import (
     PRIMAL_SOLUTION_OUTPUT_PATH,
     CalculationConfig,
@@ -34,7 +34,6 @@ from iesplan.computation import (
     materialize_non_predictive_series,
 )
 from iesplan.computation.result_adapters import ResultAdapter
-from iesplan.devices import init_registry, list_devices
 from iesplan.finance import EvaluationInput, effective_from_yaml
 from iesplan.modeling import build_math_contribution, contribution_to_dict
 from milp.highs_milp import EXECUTOR_REF, SOLVER_REF
@@ -132,7 +131,6 @@ def _assert_eval_close(actual: Any, expected: Any, *, path: str = "root") -> Non
 
 
 def _load_campus_frozen_inputs() -> tuple[Any, dict[str, Any], Any, Any, EvaluationInput, dict[str, bytes]]:
-    init_registry()
     raw_text = (IESPLAN_SAMPLES / "valid" / "campus.assembly.yaml").read_text(encoding="utf-8")
     unit_block = (
         "  construction_units:\n"
@@ -578,7 +576,6 @@ def test_f3_complex_tax_serialized_device_models_and_system_quantity_unit_mismat
     base_sol = read_json_file(minimal_in / "solution.json")
 
     # 1) Serialized device_models.json with valid_range={"minimum":..., "maximum":...} + income_tax
-    init_registry()
     pv_dev = next(d for d in list_devices() if d.device.id == "ies.device.pv")
     pv_contrib = contribution_to_dict(build_math_contribution(pv_dev).contribution)
     assert isinstance(

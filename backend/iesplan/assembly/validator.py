@@ -69,7 +69,7 @@ class AssemblyValidationResult:
     diagnostics: list[Diagnostic]
     artifact: ValidatedAssemblyArtifact | None
     #: 本次校验实际解析的设备文档(``type_id → DeviceModelDocument``):
-    #: 与各校验阶段共用同一次 ``_device_registry()`` 结果, 失败时为空。
+    #: 与各校验阶段共用同一份设备文档, 失败时为空。
     #: 调用方据此冻结逐实例数学贡献, 不得另行二次解析当前目录。
     device_documents: Mapping[str, Any] = field(default_factory=dict)
 
@@ -168,9 +168,7 @@ def validate_project_export(
     引用、成本绑定、计费绑定与规划(缺席则对应装配节缺失阻断，不猜测)；
     finance_snapshots 为密封快照显式注入(kind=object 用)。设备数据序列
     来源声明由独立入口提供(S2c)，构造器不做数据集列映射。
-    ``device_documents`` 为调用方显式提供的本项目已保存模型文档，
-    构造器与校验器与公开目录合并消费（同 ID 以显式文档为准），本入口不访问
-    DB/storage。
+    ``device_documents`` 为调用方显式提供的成员已启用的设备和本项目模型文档；构造器与校验器共用，本入口不访问 DB/storage。
     ``operation_years`` 为提交时已确认运营年限(仅提交闸门传入)：
     ``data_full`` 文件长度须等于其推导的运营期总点数；缺席时不核对
     运营期长度(项目导出等非提交调用不受影响)。
@@ -212,16 +210,16 @@ def _run_validation(
     device_documents: Mapping[str, Any] | None = None,
     device_base_ids: Mapping[str, str] | None = None,
 ) -> AssemblyValidationResult:
+    from iesplan.assembly.rules.demand import check_demand_bindings
     from iesplan.assembly.rules.finance import (
         check_finance_binding,
         resolve_finance_snapshot,
     )
     from iesplan.assembly.rules.planning import check_planning
     from iesplan.assembly.rules.tariff import check_tariff_bindings
-    from iesplan.assembly.rules.demand import check_demand_bindings
 
     diags: list[Diagnostic] = []
-    registry = _device_registry(device_documents)
+    registry = device_documents or {}
 
     # --- 阶段 2:模型 / 属性 / 预定义来源 --------------------------------
     _check_devices(doc, registry, diags)
@@ -1114,18 +1112,6 @@ def _dependency_lock(doc: dict, registry) -> dict:
             "ast": f"{EQUATION_AST_ID}@{EQUATION_AST_VERSION}",
         },
     }
-
-
-def _device_registry(device_documents: Mapping[str, Any] | None = None) -> dict:
-    """设备描述符快照：公开目录 ∪ 调用方显式提供的项目模型（同 ID 显式优先）。"""
-    from iesplan.devices import list_devices
-
-    registry = {
-        desc.device.id: desc for desc in list_devices() if desc.device is not None
-    }
-    if device_documents is not None:
-        registry.update(device_documents)
-    return registry
 
 
 def _any_blocking(diags: list[Diagnostic]) -> bool:

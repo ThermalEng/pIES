@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from types import SimpleNamespace
 
+from device_testkit import seed_official_devices
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -31,6 +32,8 @@ def make_user(
     user = identity.create_user(
         db, username, password, role=role, force_password_change=False, display_name=username
     )
+    seed_official_devices(db, user.id)
+    db.commit()
     return SimpleNamespace(**asdict(user), _test_password=password)
 
 

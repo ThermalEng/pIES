@@ -8,10 +8,10 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest  # type: ignore[import-untyped]
 from _compiler_testkit import build_project_model, finance_component_declarations
+from device_testkit import official_device_path
 from iesplan.assembly.contracts import ValidatedAssemblyArtifact, ValidationReceipt
 from iesplan.computation import CalculationConfig, MaterializedSet, materialize_non_predictive_series
 from iesplan.core.expression import ExpressionError
@@ -960,15 +960,12 @@ def test_static_capacity_om_stays_constant_annual_rate() -> None:
 def _pv_25c_inputs():
     """25°C 恒温＋标准辐照的内置 PV 输入（温度折减应为零）。
 
-    直接消费内置目录 `devices/catalog/pv.yaml`（不复制方程）：
+    直接消费官方 Market 光伏模型（不复制方程）：
     额定 50kWp、辐照恒为参考值 1000W/m²、环境恒为 25°C，
     `temp_coeff` 取目录默认值 −0.004（非零，不得以 0 绕开）。
     返回 (model, rows)。
     """
-    catalog = (
-        Path(__file__).resolve().parents[3]
-        / "backend" / "iesplan" / "devices" / "catalog" / "pv.yaml"
-    )
+    catalog = official_device_path("ies.device.pv")
     contribution = _contribution(catalog.read_text(encoding="utf-8"))
     doc = {
         "schema": "ies.assembly",

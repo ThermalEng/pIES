@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 from _compiler_testkit import evaluate_forward_finance, generate_highs_bundle
+from device_testkit import list_devices, validate_assembly_text
 from forward_evaluator import FINANCIAL_EVALUATION_SCHEMA, FINANCIAL_EVALUATION_VERSION
-from iesplan.assembly import validate_assembly_text
 from iesplan.computation import PRIMAL_SOLUTION_OUTPUT_PATH
 from iesplan.computation.result_adapters import ResultAdapter
 from iesplan.computation.sequences import (
@@ -22,7 +22,6 @@ from iesplan.computation.sequences import (
     MaterializedSet,
 )
 from iesplan.core.content import read_content
-from iesplan.devices import init_registry, list_devices
 from iesplan.finance import (
     ConstructionPayment,
     CostComponentShareTerm,
@@ -148,7 +147,6 @@ def test_campus_forward_finance_reconciles_with_highs_evaluation(tmp_path: Path)
     """Campus end-to-end: F2 restored engineering-solution -> forward finance matches 1.1.5."""
     from test_highs_milp_provider import SAMPLES
 
-    init_registry()
     raw_text = (SAMPLES / "valid" / "campus.assembly.yaml").read_text(encoding="utf-8")
     unit_block = (
         "  construction_units:\n"
@@ -234,7 +232,6 @@ def _complex_finance_case(
     *, optional_built: bool, comparison_mode: str = "difference"
 ) -> tuple[Any, Any, MaterializedSet, EffectiveFinanceConfig, EvaluationInput]:
     """Multi-year scenario exercising VAT, derived/income tax, assets, demand, and comparison."""
-    init_registry()
     device_contribs = {}
     for dev_doc in list_devices():
         built_dev = build_math_contribution(dev_doc)
@@ -1056,7 +1053,6 @@ def test_pure_forward_finance_synthetic_solution_without_highs() -> None:
 
 def test_forward_finance_reconciles_zero_realized_loss_sign_crossing_base(tmp_path: Path) -> None:
     """Sign-crossing taxable base (base_lo < 0, realized base > 0) retains zero-balance v0 like 1.1.5."""
-    init_registry()
     device_contribs = {}
     for dev_doc in list_devices():
         built_dev = build_math_contribution(dev_doc)
@@ -1364,7 +1360,6 @@ def test_forward_finance_reconciles_shared_expression_cancellation_no_loss_balan
     tmp_path: Path,
 ) -> None:
     """Shared-expression cancellation (movement revenue == 1-yr capex depr) emits 0 loss_balances."""
-    init_registry()
     device_contribs = {}
     for dev_doc in list_devices():
         built_dev = build_math_contribution(dev_doc)
@@ -1646,7 +1641,6 @@ def test_forward_finance_resolves_standalone_planning_variables_without_construc
     tmp_path: Path,
 ) -> None:
     """Standalone planning.variables without construction_units drive forward finance."""
-    init_registry()
     device_contribs = {}
     for dev_doc in list_devices():
         built_dev = build_math_contribution(dev_doc)

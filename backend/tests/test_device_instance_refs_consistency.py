@@ -1,6 +1,8 @@
 """小型定向测试：证明项目查询返回的引用与装配生成的实例引用一致，包含中文设备名称。"""
 
-from iesplan.assembly import annotate_device_refs, build_assembly_doc_from_content
+from device_testkit import build_assembly_doc_from_content
+
+from iesplan.assembly import annotate_device_refs
 
 
 def test_project_view_and_assembly_instance_refs_consistent():

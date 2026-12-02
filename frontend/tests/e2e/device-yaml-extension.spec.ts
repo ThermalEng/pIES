@@ -1,10 +1,4 @@
-// 0.15 首切片: 外部设备 YAML 注入公开消费链验收。
-//
-// 外部内容: frontend/tests/e2e/device-catalog-external/constant_load.yaml
-//   (schema_version 1.0.0, 稳定 ID acme.device.constant_load) 经隔离覆盖
-//   frontend/tests/e2e/docker-compose.ext-device.yml 只读挂载到扫描目录
-//   新子目录; 不修改内置 catalog/生产 Compose/通用 runtime, 核心代码与
-//   前端无该 ID 分支。使用当前唯一的 1.0.0 设备契约。
+// 外部设备制品经公开安装 API 进入成员设备目录。
 //
 // 被测动作(真实 GUI, 不可替代): 设备选择器 → 画布拖放 → 侧栏参数 →
 // 连线 → 服务端草稿。项目/画像/装配/冻结/配置复用公开 API 脚手架
@@ -29,30 +23,12 @@
 // 封存现金流(建设总额/付款/年值)按 objective 原文同构展开 +
 // 外部设备逐时 series(extload1.electricity_in)恒 40 kW。
 //
-// 测试入口: 默认套件(playwright.config.ts)以 testIgnore 排除本规格(标准
-// 部署无外部挂载, 收集它必红); 本规格由专用配置
-// playwright.ext-device.config.ts 清除该排除并恰好收集一项——不使用 skip,
-// 也不在设备缺失时直接通过。
-//
-// 运行(仅在本工作树根目录执行: 数据目录即该工作树隔离 ./data, 勿从主线
-// 仓库根执行以免落到主线数据; 项目名/端口任取隔离值, 不碰其他栈;
-// 见 e2e README 同节):
-//   export PIES_EXT_DEVICE_DIR="$PWD/frontend/tests/e2e/device-catalog-external"
-//   export IESPLAN_PORT=18085   # 任取空闲端口, 避免与其他栈冲突
-//   docker compose -p pies-ext-dev -f docker-compose.yml \
-//     -f frontend/tests/e2e/docker-compose.ext-device.yml up -d --build \
-//     web backend job_runner
-//   docker compose -p pies-ext-dev -f docker-compose.yml \
-//     -f frontend/tests/e2e/docker-compose.ext-device.yml --profile e2e \
-//     run --rm --build --no-deps e2e npx playwright test \
-//     --config playwright.ext-device.config.ts
-
 import fs from 'node:fs'
 import path from 'node:path'
 import { test, expect } from '@playwright/test'
 import type { BrowserContext, Page } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { createEngineer, loginToken, requestJson } from './setup/api'
+import { adminToken, createEngineer, loginToken, requestJson } from './setup/api'
 import { APP, scaffoldProject } from './financial-scaffold'
 
 const EXT_DEVICE_TYPE = 'acme.device.constant_load'
@@ -100,7 +76,7 @@ async function openResults(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/results/)
 }
 
-test.describe('0.15 外部设备 YAML 注入', () => {
+test.describe('外部设备 YAML 制品', () => {
   // 全期 17520 h 真实求解超过默认 90s 用例超时, 本文件单独放宽。
   test.setTimeout(900_000)
   test('选择器→拖放/参数/连线→装配→真实求解→结果', async ({ browser }) => {
@@ -111,6 +87,15 @@ test.describe('0.15 外部设备 YAML 注入', () => {
     const apiCtx = await browser.newContext({ baseURL: APP })
     await createEngineer(apiCtx.request, username, password)
     const token = await loginToken(apiCtx.request, username, password)
+    const admin = await adminToken(apiCtx.request)
+    const yamlText = fs.readFileSync(path.resolve('device-catalog-external/constant_load.yaml'), 'utf8')
+    const artifact = await requestJson(apiCtx.request, 'POST', '/api/ecosystem/device-models/import', {
+      yaml_text: yamlText,
+      revision: 1,
+      source_origin: 'offline_import',
+    }, admin)
+    expect(artifact.stable_id).toBe(EXT_DEVICE_TYPE)
+    await requestJson(apiCtx.request, 'POST', `/api/ecosystem/artifacts/${artifact.id}/install`, undefined, token)
     // 其余配置复用公开 API 脚手架(无内置电负荷, 由外部设备承担该角色)。
     const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, profileId, {
       includeElectricLoad: false,
@@ -139,7 +124,7 @@ test.describe('0.15 外部设备 YAML 注入', () => {
     const palette = page.locator('.mp-palette')
     await expect(palette).toBeVisible({ timeout: 30_000 })
 
-    // 选择器: 外部 YAML 类型出现在设备面板(注册表公开数据路径, 无 ID 分支)。
+    // 选择器: 外部 YAML 类型出现在成员设备面板。
     const extItem = palette.locator(`[aria-label*="${EXT_DEVICE_LABEL}"]`).first()
     await extItem.scrollIntoViewIfNeeded()
     await expect(extItem).toBeVisible({ timeout: 15_000 })

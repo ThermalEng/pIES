@@ -8,13 +8,14 @@ from __future__ import annotations
 import pathlib
 
 import pytest  # type: ignore[import-untyped]
+from device_testkit import OFFICIAL_DEVICE_IDS, get_device, list_devices, official_device_path
 
 from iesplan.core.yamlmini import load as yaml_load
 from iesplan.devices.contracts2 import SCHEMA_VERSION
-from iesplan.devices.loader import load_all_devices, validate_device_file
+from iesplan.devices.loader import validate_device_file
 from iesplan.devices.parser2 import parse_device_model_v2
 
-CATALOG = pathlib.Path(__file__).parent.parent / "iesplan" / "devices" / "catalog"
+CATALOG_FILES = tuple(map(official_device_path, OFFICIAL_DEVICE_IDS))
 
 EXPECTED_IDS = {
     "ies.device.battery",
@@ -53,21 +54,20 @@ def _no_source_in_interfaces(doc) -> bool:
 
 class TestCatalogFilesExist:
     def test_catalog_has_eleven_yamls(self):
-        files = sorted(p.name for p in CATALOG.glob("*.yaml"))
+        files = sorted(p.name for p in CATALOG_FILES if p.is_file())
         assert len(files) == 11, f"期望 11 个设备文件，实际 {files}"
         assert "prices.yaml" not in files
         assert not any("migration" in n for n in files)
-        assert list(CATALOG.glob("*.csv")) == []
 
     def test_all_device_ids_present(self):
-        docs = load_all_devices(CATALOG)
+        docs = list_devices()
         ids = {d.device.id for d in docs if d.device is not None}
         assert ids == EXPECTED_IDS
 
 
 class TestSixFieldsAndNoLegacy:
     def test_each_file_has_six_fields_and_no_banned(self):
-        for yaml_path in sorted(CATALOG.glob("*.yaml")):
+        for yaml_path in CATALOG_FILES:
             raw = _load_raw(yaml_path)
             assert raw.get("schema") == "ies.device-model"
             assert raw.get("schema_version") == "1.0.0"
@@ -88,8 +88,7 @@ class TestSixFieldsAndNoLegacy:
 
 class TestDeviceSpecificContracts:
     def _doc(self, device_id: str):
-        docs = {d.device.id: d for d in load_all_devices(CATALOG) if d.device is not None}
-        doc = docs[device_id]
+        doc = get_device(device_id)
         assert doc.device is not None
         return doc
 

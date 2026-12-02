@@ -30,7 +30,6 @@ from iesplan.assembly.diags import (
 )
 from iesplan.assembly.diags import make_asm_diag as make_diag
 from iesplan.core.diagnostics import Diagnostic
-from iesplan.core.errors import NotFoundError
 
 #: 全项目统一计算分辨率(均能确定性切分一天:96/48/24 步)
 _BASELINE_RESOLUTIONS: tuple[str, ...] = ("15min", "30min", "1h")
@@ -443,16 +442,7 @@ def _conv_fail(dev_id: str, field: str, reason: str, extra: dict | None = None) 
 
 
 def _descriptor_of(type_id: str, device_documents: Mapping[str, Any] | None = None):
-    if device_documents is not None:
-        explicit = device_documents.get(type_id)
-        if explicit is not None:
-            return explicit
-    from iesplan.devices import get_device
-
-    try:
-        return get_device(type_id)
-    except NotFoundError:
-        return None
+    return device_documents.get(type_id) if device_documents is not None else None
 
 
 def _descriptor_unit(

@@ -59,9 +59,7 @@ from iesplan.modeling import DeviceMathContribution
 @pytest.fixture(scope="module", autouse=True)
 def _devices_registry():
     """机械产物依赖锁取设备公开门面实时版本: 初始化设备注册表。"""
-    from iesplan.devices import init_registry
 
-    init_registry()
     yield
 
 

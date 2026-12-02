@@ -19,7 +19,11 @@ os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
 from pathlib import Path
 
 import pytest
+from device_testkit import build_assembly_doc_from_content
 from sqlalchemy.orm import Session
+from test_project_model_save import (
+    _clean_tables as _clean_tables,
+)
 from test_project_model_save import (  # noqa: E402
     _make_owner,
     _publish_template,
@@ -42,7 +46,6 @@ from iesplan.application.models.project_devices import (
     load_project_device_documents,
 )
 from iesplan.application.projects.content_objects import load_content_object
-from iesplan.assembly import build_assembly_doc_from_content
 from iesplan.assembly.builder import dataset_export_path
 from iesplan.core.namespace import build_stable_id
 
@@ -373,9 +376,10 @@ def test_numbered_model_csv_identity_uses_base_id_through_assembly(
     client, db_session: Session,
 ) -> None:
     """同基名模型实际分配 _2 时, CSV 用稳定基础 ID 仍通过真实装配身份核对。"""
-    from iesplan.assembly import validate_assembly_doc
+    from device_testkit import get_device, validate_assembly_doc
+
     from iesplan.core.yamlmini import dump as yaml_dump
-    from iesplan.devices import get_device, to_dict
+    from iesplan.devices import to_dict
 
     headers, pid = _make_owner(client, db_session, "s1_numbered")
     pv = to_dict(get_device("ies.device.pv"))
@@ -440,8 +444,9 @@ def test_numbered_model_csv_identity_uses_base_id_through_assembly(
 
 def test_data_predict_binding_with_explicit_target_passes_assembly() -> None:
     """data_predict 由实例显式 target_type 声明, 真实装配校验签发产物。"""
-    from iesplan.assembly import parse_assembly_doc, validate_assembly_doc
-    from iesplan.devices import get_device
+    from device_testkit import get_device, validate_assembly_doc
+
+    from iesplan.assembly import parse_assembly_doc
 
     sample_text = (SAMPLES / "valid" / "campus.assembly.yaml").read_text(encoding="utf-8")
     predict = sample_text.replace(

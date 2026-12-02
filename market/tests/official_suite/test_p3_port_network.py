@@ -8,13 +8,12 @@ import subprocess
 import pytest
 from _compiler_testkit import HIGHS_MILP_PROVIDER
 from bundle_testkit import materialized_file
-from iesplan.assembly import build_port_buses, validate_assembly_doc
-from iesplan.assembly.context import CheckContext
+from device_testkit import CheckContext, list_devices, validate_assembly_doc
+from iesplan.assembly import build_port_buses
 from iesplan.assembly.rules.solvability import build_buses, run_phase_d
 from iesplan.assembly.schema import AssemblyDevice, AssemblyEdge, AssemblySpec
 from iesplan.computation import CalculationConfig, materialize_non_predictive_series
 from iesplan.core.yamlmini import load as yaml_load
-from iesplan.devices import list_devices
 from iesplan.devices.parser2 import parse_device_model_v2
 from iesplan.finance import FinanceProfile, merge_effective
 from iesplan.modeling import build_math_contribution

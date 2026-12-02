@@ -16,6 +16,11 @@ from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import pytest
+from device_testkit import (
+    build_assembly_doc_from_content,
+    validate_assembly_text,
+    validate_project_export,
+)
 
 import iesplan.assembly as assembly
 from iesplan.assembly import (
@@ -28,11 +33,8 @@ from iesplan.assembly import (
     VALIDATOR_VERSION,
     AssemblyValidationResult,
     ValidatedAssemblyArtifact,
-    build_assembly_doc_from_content,
     canonicalize_assembly_doc,
     parse_assembly_doc,
-    validate_assembly_text,
-    validate_project_export,
 )
 from iesplan.assembly.diags import (
     ASM_ALL_CODES,
@@ -355,20 +357,10 @@ class TestProductionPipeline:
         assert result.artifact is None
         assert any(d.blocking for d in result.diagnostics)
 
-    def test_registry_failure_blocks_without_fallback(self, monkeypatch):
-        """注册表不可用时装配直接阻断,不回退静态表。"""
-        from iesplan.core.errors import AppError
-
-        def fake_get_device(type_id):
-            raise AppError("设备注册表尚未初始化", code="SYS-CFG-001")
-
-        def fake_list_devices():
-            raise AppError("设备注册表尚未初始化", code="SYS-CFG-001")
-
-        monkeypatch.setattr("iesplan.devices.get_device", fake_get_device)
-        monkeypatch.setattr("iesplan.devices.list_devices", fake_list_devices)
-        with pytest.raises(AppError):
-            validate_project_export(_export_content())
+    def test_missing_device_documents_block_without_fallback(self):
+        result = assembly.validate_project_export(_export_content(), device_documents={})
+        assert result.artifact is None
+        assert any(d.blocking for d in result.diagnostics)
 
 
 class TestAssemblyUnitHandling:

@@ -10,19 +10,11 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 os.environ["IESPLAN_DB_URL"] = "sqlite+pysqlite://"
 os.environ["IESPLAN_QUEUE"] = "memory"
 os.environ.pop("IESPLAN_OFFICIAL_SUITE_DIR", None)
 
 
-@pytest.fixture(autouse=True)
-def _init_device_registry():
-    from iesplan.devices import init_registry
-
-    init_registry()
-    yield
 
 
 _THIS_DIR = Path(__file__).resolve().parent

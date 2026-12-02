@@ -10,7 +10,7 @@ import subprocess
 
 import pytest
 from _compiler_testkit import make_synthetic_builder
-from iesplan.devices import init_registry, list_devices
+from device_testkit import list_devices
 from iesplan.devices.contracts2 import canonical_bytes, from_dict, to_dict
 from iesplan.devices.parser2 import parse_device_model_v2
 from iesplan.modeling import build_math_contribution
@@ -23,7 +23,6 @@ from milp.mps import write_mps
 
 @pytest.fixture(scope="module")
 def battery():
-    init_registry()
     document = next(d for d in list_devices() if d.device.id == "ies.device.battery")
     document = from_dict(json.loads(canonical_bytes(document)))
     assert document.equations.variables["stored_energy"].initial_expression == (
@@ -290,7 +289,6 @@ def test_cost_and_annual_maintenance_use_the_same_planned_size(battery):
 
 def test_initial_expression_public_input_and_frozen_roundtrip(battery):
     # 真实公共设备 parser 入口；不是私有 builder 手工构造可信 MathVariable。
-    init_registry()
     document = next(d for d in list_devices() if d.device.id == "ies.device.battery")
     raw = to_dict(document)
     parsed = parse_device_model_v2(raw, file="battery-public.yaml")
@@ -316,7 +314,6 @@ def test_initial_expression_public_input_and_frozen_roundtrip(battery):
     {"expression": "capacity_kwh * initial_soc", "property_ref": "capacity_kwh"},
 ])
 def test_initial_expression_public_input_rejects_invalid_forms(initial):
-    init_registry()
     document = next(d for d in list_devices() if d.device.id == "ies.device.battery")
     raw = to_dict(document)
     raw["equations"]["variables"]["stored_energy"]["initial"] = initial
@@ -327,7 +324,6 @@ def test_initial_expression_public_input_rejects_invalid_forms(initial):
 
 
 def test_initial_expression_public_input_rejects_unit_conflict():
-    init_registry()
     document = next(d for d in list_devices() if d.device.id == "ies.device.battery")
     raw = to_dict(document)
     raw["equations"]["variables"]["stored_energy"]["initial"] = {

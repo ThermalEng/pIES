@@ -13,9 +13,8 @@ from pathlib import Path
 
 import pytest  # type: ignore[import-untyped]
 from _compiler_testkit import build_project_model
-from iesplan.assembly import validate_assembly_text
+from device_testkit import list_devices, validate_assembly_text
 from iesplan.computation import CalculationConfig, materialize_non_predictive_series
-from iesplan.devices import init_registry, list_devices
 from iesplan.finance import effective_from_yaml
 from iesplan.modeling import build_math_contribution
 from milp.mps import write_mps
@@ -51,7 +50,6 @@ def _coeffs(expr) -> dict:
 @pytest.fixture(scope="module")
 def chain():
     """真实直接输入（validator 签发 artifact + 目录贡献 + 物化序列 + 评价确认）。"""
-    init_registry()
     text = (SAMPLES / "valid" / "campus.assembly.yaml").read_text(encoding="utf-8")
     validated = validate_assembly_text(text, package_dir=SAMPLES)
     assert validated.ok, [

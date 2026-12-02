@@ -220,12 +220,7 @@ jobs:
         uses: crazy-max/ghaction-github-runtime@v4
 
       - name: Build and start isolated application
-        run: |
-          if [[ "$SPECIAL_DEVICE" == "true" ]]; then
-            export PIES_EXT_DEVICE_DIR="$PWD/frontend/tests/e2e/device-catalog-external"
-            echo "PIES_EXT_DEVICE_DIR=$PIES_EXT_DEVICE_DIR" >> "$GITHUB_ENV"
-          fi
-          bash .github/ci/start-stack.sh
+        run: bash .github/ci/start-stack.sh
 
       - name: Run selected real-browser scenarios
         run: |
@@ -235,23 +230,13 @@ jobs:
           # Selector assigns each complete spec file to exactly one runner.
           # Each isolated deployment keeps a single Playwright worker.
           # No --grep or --shard; the explicit file list is authoritative.
-          if [[ "$SPECIAL_DEVICE" == "true" ]]; then
+          docker compose -f docker-compose.yml -f .github/ci/docker-compose.yml \
+            --profile e2e run --rm --build e2e \
+            npx playwright test --project=chromium "${specs[@]}"
+          if [[ "$SPECIAL_DEVICE" == "true" && "$BROWSER_LANE" == "1" ]]; then
             docker compose -f docker-compose.yml -f .github/ci/docker-compose.yml \
-              -f frontend/tests/e2e/docker-compose.ext-device.yml \
-              --profile e2e run --rm --build e2e \
-              npx playwright test --project=chromium "${specs[@]}"
-            # Special-device suite is a separate config/testIgnore override;
-            # run it exactly once, only after lane 1's normal spec shard.
-            if [[ "$BROWSER_LANE" == "1" ]]; then
-              docker compose -f docker-compose.yml -f .github/ci/docker-compose.yml \
-                -f frontend/tests/e2e/docker-compose.ext-device.yml \
-                --profile e2e run --rm e2e \
-                npx playwright test --config playwright.ext-device.config.ts
-            fi
-          else
-            docker compose -f docker-compose.yml -f .github/ci/docker-compose.yml \
-              --profile e2e run --rm --build e2e \
-              npx playwright test --project=chromium "${specs[@]}"
+              --profile e2e run --rm e2e \
+              npx playwright test --config playwright.ext-device.config.ts
           fi
 
       - name: Show application diagnostics on failure

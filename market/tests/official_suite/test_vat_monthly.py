@@ -15,7 +15,7 @@ import pytest
 from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model
 from _compiler_testkit import make_project_builder as _new_builder
 from bundle_testkit import materialized_file
-from iesplan.assembly import validate_assembly_doc
+from device_testkit import validate_assembly_doc
 from iesplan.computation import (
     CalculationConfig,
     MaterializedPriceSeries,
@@ -23,7 +23,6 @@ from iesplan.computation import (
     materialize_non_predictive_series,
 )
 from iesplan.core.yamlmini import load as yaml_load
-from iesplan.devices import init_registry
 from iesplan.devices.parser2 import parse_device_model_v2
 from iesplan.finance import (
     ConstructionPayment,
@@ -498,7 +497,6 @@ def _inputs(
             maintenance_tax=maintenance_tax,
         )
     finance = merge_effective(FinanceProfile.from_dict(payload), None)
-    init_registry()
     result = validate_assembly_doc(
         doc,
         finance_snapshots={"obj-finance": finance},

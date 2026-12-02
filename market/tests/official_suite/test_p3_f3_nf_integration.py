@@ -14,9 +14,9 @@ from types import SimpleNamespace
 import pytest
 from _compiler_testkit import HIGHS_MILP_PROVIDER, evaluate_forward_finance
 from bundle_testkit import materialized_file
+from device_testkit import validate_assembly_doc
 from iesplan.application.tasks.baselines import check_comparison_inputs
 from iesplan.application.tasks.finance_relations import check_financial_relation_inputs
-from iesplan.assembly import validate_assembly_doc
 from iesplan.computation import materialize_non_predictive_series
 from iesplan.finance import (
     EvaluationInput,

@@ -22,10 +22,9 @@ from _plugin_testkit import (
     write_json_file,
 )
 from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
-from iesplan.assembly import validate_assembly_text
+from device_testkit import list_devices, validate_assembly_text
 from iesplan.computation import materialize_non_predictive_series
 from iesplan.computation.protocols import CalculationConfig
-from iesplan.devices import init_registry, list_devices
 from iesplan.finance import EvaluationInput, effective_from_yaml
 from iesplan.modeling import build_math_contribution
 
@@ -384,7 +383,6 @@ def test_solve_stage_statuses_and_accelerated_recovery(tmp_path: Path) -> None:
 
 
 def test_generate_stage_and_solve_stage_campus_end_to_end(tmp_path: Path) -> None:
-    init_registry()
     text = (IESPLAN_SAMPLES / "valid" / "campus.assembly.yaml").read_text(encoding="utf-8")
     validated = validate_assembly_text(text, package_dir=IESPLAN_SAMPLES)
     assert validated.ok
