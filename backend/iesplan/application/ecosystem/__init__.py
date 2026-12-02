@@ -17,6 +17,7 @@ from iesplan.application.ecosystem.device_models import (
 )
 from iesplan.application.ecosystem.integration import (
     augment_stage_registries_for_user,
+    configured_plugin_identities,
     list_user_enabled_device_documents,
     resolve_enabled_local_device,
     resolve_local_evaluator_produces,
@@ -52,6 +53,7 @@ __all__ = [
     "approve_artifact_case",
     "augment_stage_registries_for_user",
     "bootstrap_official_suite",
+    "configured_plugin_identities",
     "enable_official_suite_for_user",
     "export_device_model_case",
     "get_ecosystem_settings_case",

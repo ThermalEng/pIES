@@ -9,7 +9,7 @@ The Roadmap tracks undelivered feature plans, release ordering, and exit criteri
 - `1.x`: Feature iterations during pilot testing (proprietary contract markers remain fixed at `1.0.0` prior to `2.0` public release);
 - `2.0.0`: First general public release (compatibility and migration policy established prior to release).
 
-## `1.2.0` Delivered Baseline
+## `1.3.0` Delivered Baseline
 
 ```text
 Third-Party Attack Surface & Public Boundaries (0.2–0.4)
@@ -23,22 +23,12 @@ Third-Party Attack Surface & Public Boundaries (0.2–0.4)
   → Ephemeral Container Computation Pipeline, Unified Plugin Contract & Backend Convergence (1.1.5)
   → Unidirectional Computation Pipeline, Bounded Subprocess Restoration & Parallel Evaluators (1.1.6 / F1–F4 & G0)
   → Open Model & Algorithm Plugin Ecosystem, pIES Market, Reference Artifacts & Proportionate-Defense Cleanup (1.2.0 / E1–E5b & ADR-0018)
+  → Plugin and device parity, offline suite, project clone, and demos (1.3.0)
 ```
 
-*(Note: `0.2.0` through `1.2.0` have been delivered and recorded in the [Changelog](README.md).)*
+*(Note: `0.2.0` through `1.3.0` have been delivered and recorded in the [Changelog](README.md).)*
 
-## Post-`1.2.0` `1.x` Evolution Plan
-
-### `1.3.0` — Full Plugin & Device Parity and Out-of-the-Box Experience
-
-- Bring all official base computation plugins and base device models into the open artifact system, removing privileged built-in paths and unifying installation, activation, building, execution, and lifecycle management;
-- Retire standalone proprietary SDK coupling, standardizing flat stage input files on the platform side and establishing a language-agnostic pure process and file contract for computation plugins;
-- Declare all supported plugin capabilities, modes, and applicability constraints through public plugin manifests;
-- Identify and present primary financial evaluation results by public contract and declared evaluation perspective (such as project investment or equity), decoupled from specific plugin identities;
-- Ship the official base suite offline with the product and enable it by default for new members without requiring public market connectivity;
-- Deliver ready-to-run starter campus project packages alongside one-click cloning of editable project working state.
-
-**Exit Criteria**: No runtime or result path branches on official plugin identities, and computation plugins execute with zero proprietary SDK dependency; the official base suite works offline with the public market disabled; third-party primary financial evaluators render and export properly; starter projects import, clone, and solve end-to-end; developer and deployment guides are synchronized.
+## Post-`1.3.0` `1.x` Evolution Plan
 
 ### `1.4.0` — Engineering Semantics, Dataset Profiling, and AI Collaborative Workflow
 

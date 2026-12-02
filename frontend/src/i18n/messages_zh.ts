@@ -157,6 +157,7 @@ export const messagesZh: Record<string, string> = {
   'ies.import.pick_another': '重新选择文件',
   'ies.import.uploading': '正在上传 {file}……',
   'ies.import.upload_failed': '上传失败（{file}）',
+  'ies.import.missing_dependencies': '此项目包需要以下设备模型或计算插件。请在定制中心安装并启用所列制品，再重新选择项目包。',
   'ies.import.proposal_hint': '服务端已接受该项目包，确认为其创建独立新项目（不覆盖任何现有项目）。',
   'ies.import.snapshot_name': '包内项目名称',
   'ies.import.snapshot_currency': '币种',

@@ -2,7 +2,7 @@
 
 > Contract ID: `ies.project-package`; Target `format_version`: `"1.0.0"`; File Format: `*.zip` (containing root `manifest.json`)
 
-Project Package is the offline portability and archive format for a project, fully encapsulating the active working state, packaged historical versions, and all finance configs, planning configs, dataset versions, project models, and historical result evidence required to restore them. It excludes accounts, passwords, sessions, permissions, and host paths; source database IDs serve strictly as package-internal lookup keys and are reassigned fresh identities upon confirmed import.
+Project Package is the offline portability and archive format for a project. It includes the active working state, historical versions, finance and planning configs, the current calculation config, dataset versions, project models, and historical result evidence. It excludes accounts, passwords, sessions, permissions, and host paths. Source database IDs serve as package-internal lookup keys and receive fresh identities on confirmed import.
 
 ## ZIP Directory Layout
 
@@ -14,6 +14,7 @@ finance_profile.yaml            # Active working state FinanceProfile
 finance_overrides.yaml          # Active working state FinanceOverrides (empty overrides doc if none)
 effective_finance.yaml          # Active working state Effective snapshot (verified by re-merging sources)
 planning_config.yaml            # Active working state planning config (absent if unset)
+calculation_config.json        # Current saved calculation configuration, when present
 versions/0001.json …            # Packaged historical version snapshots
 datasets/{dataset_id}/v{version_no}/dataset.json    # Dataset version metadata
 datasets/{dataset_id}/v{version_no}/{file_kind}.csv # Corresponding dataset CSV
@@ -69,6 +70,12 @@ Every historical version `versions/NNNN.json` carrying `effective_finance` or `p
 
 - MUST contain the exact canonical model JSON texts for all project models referenced by the current draft and all packaged historical versions (sorted ascending by source suffix); the packaged set MUST match the referenced set exactly (missing referenced models or extra unreferenced models are both rejected); device type strings appearing solely in historical result evidence are excluded.
 - Each entry specifies `{device_id, base_device_id, model_text}`: upon confirmed import, each model re-validates through the official model save gate under `base_device_id` to receive a fresh `_N` suffix and validation receipt inside the target project, remapping draft and version model references and instance `device_type` IDs to the new IDs.
+
+### Current calculation configuration and ecosystem dependencies
+
+- `files.configs.calculation_config` may point to `calculation_config.json`, whose body follows `ies.calculation-config@1.0.0`. Confirmation creates the first calculation config revision for the new project. Older packages without this file still import with the calculation config unset.
+- Upload checks the instance device models used by the draft and packaged versions, and the exact plugin versions selected by the current calculation config. The importing member needs those artifacts installed and enabled. If dependencies are missing, `params.reasons` lists device stable IDs and plugin `ID@version` references. The workbench directs the member to the Customization Center before retrying the upload.
+- Custom project models travel in `files.models`. The destination instance manages its device models and plugin artifacts. References that appear only in historical result evidence require no installation.
 
 ## Two-Phase Import Semantics
 

@@ -177,13 +177,14 @@ docker build --target build -f frontend/Dockerfile -t pies-fe-check . && \
 | :--- | :--- |
 | 📖 **[User Guide](manual/user-guide/README.md)** ([EN](manual/user-guide/en-US/README.md) \| [中文](manual/user-guide/zh-CN/README.md)) | Sign-in & projects, canvas modeling, CSV preparation, financial & planning configs, task troubleshooting, and Excel/package exports |
 | 🛠️ **[Developer Guide](manual/developer-guide/README.md)** ([EN](manual/developer-guide/en-US/README.md) \| [中文](manual/developer-guide/zh-CN/README.md)) | [Architecture Constitution](manual/developer-guide/en-US/ARCHITECTURE_CONSTITUTION.md), [System Architecture](manual/developer-guide/en-US/architecture.md), [File Formats](manual/developer-guide/en-US/file-formats.md), [Frontend Guide](manual/developer-guide/en-US/frontend.md), and [Deployment](manual/developer-guide/en-US/deployment.md) |
-| ⏱️ **[Changelog & Roadmap](manual/changelog/README.md)** ([EN Changelog](manual/changelog/en-US/README.md) \| [EN Roadmap](manual/changelog/en-US/roadmap.md) \| [中文 Roadmap](manual/changelog/roadmap.md)) | Reverse-chronological verified release history and post-`1.2.0` evolution plan |
+| ⏱️ **[Changelog & Roadmap](manual/changelog/README.md)** ([EN Changelog](manual/changelog/en-US/README.md) \| [EN Roadmap](manual/changelog/en-US/roadmap.md) \| [中文 Roadmap](manual/changelog/roadmap.md)) | Verified release history and upcoming milestones |
 
 ---
 
 ## 🗺️ Release Status & License
 
-- **Current Release**: Official version **`1.2.0`** ([pyproject.toml](backend/pyproject.toml), delivering the open Models & Algorithms ecosystem, standalone `pIES Market` index and stateless submission gateway, 13-field unidirectional compute pipeline, and 4 reference device models plus 4 reference algorithm plugins), see [Changelog](manual/changelog/en-US/README.md) and [Roadmap](manual/changelog/en-US/roadmap.md).
+- The product version in this repository is **`1.3.0`**. The latest published release is **`1.2.0`**. [Version metadata](backend/pyproject.toml) · [Changelog](manual/changelog/en-US/README.md) · [Roadmap](manual/changelog/en-US/roadmap.md)
+- Download the offline demos here or from the in-app Help Center. [Campus Heat Pump](frontend/public/examples/campus-heat-pump.zip) · [Campus PV and Gas Heating](frontend/public/examples/campus-pv-gas.zip)
 - **License**: Released under the **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)**.
 
 <p align="center">
