@@ -35,6 +35,8 @@ From top to bottom, the file contains `# `-prefixed metadata lines (each key at 
 | `source_mode` | Source mode: `data_repeat`, `data_full`, or `data_predict` (`constant` enters scalar values directly in assembly with no CSV) |
 | `resolution` | Sampling interval (e.g., `15min`, `30min`, `1h`); MUST match the project baseline |
 | `unit.<column>` | Explicit unit for each data column; MUST be dimensionally compatible with the target device interface |
+| `prepared` | Optional. `true` identifies a prepared step sequence and requires `point_count` |
+| `point_count` | Used with `prepared: true`; must equal the number of data rows |
 
 ## CSV Dialect and Header Requirements
 
@@ -60,6 +62,8 @@ Prior to materialization, sources for different devices do not need equal row co
 The dataset upload endpoint accepts `ies.device-data` and `ies.price-series` through their `# schema:` metadata. A missing or unknown schema returns `DATA-META-003`.
 
 - Checks `# resolution` matches the upload request, `step` is contiguous from `0`, cells are non-empty and finite, and every column declares `unit.<col>` (violations return `400` `DATA-VAL-001`).
+- Raw `data_repeat` uploads must cover exactly one day, week, or year. Upload accepts both common-year and leap-year lengths. Assembly matches annual cycles to the project start year.
+- For `prepared: true` files, upload checks the declared `point_count` against the actual data rows.
 - Dataset versions can store source and conversion details in `provenance.conversion_note`. Cloning a project and exchanging a project package preserve this information.
 - Specific device, interface, and `source_mode` matching is verified when binding instances in project assembly.
 
