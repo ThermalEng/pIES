@@ -10,7 +10,7 @@
 - **系统设置**（顶部“系统设置”）：开启/关闭登录页自助注册、查看对象存储已用空间与对象数量、查看各服务组件健康状态与当前产品版本（整机重启遗留运行中任务时也可在此解锁）。
 - **生态治理**（顶部“生态治理”，`/admin/ecosystem`，仅管理员）：
   - 配置**正交双开关**：`market_mode`（`local` 离线本地模式 vs `online` 联网公共市场模式）与 `local_upload_requires_approval`（无论本地还是联网模式，统一控制非管理员本地 `.device.yaml`/`.algorithm.zip` 上传是否须经管理员审批，防止绕过）；
-  - 配置单源 `pip_index_url`（非空时插件依赖安装仅使用该 `--index-url`）、`market_index_url` 与可选 `submission_gateway_url`；
+  - 配置单源 `pip_index_url`（非空时插件依赖安装仅使用该 `--index-url`）、`market_index_url`（默认预填官方公共市场 `https://thermaleng.github.io/pIES-Market/index.json`）与可选 `submission_gateway_url`（默认预填官方投稿网关 `https://pies-market-gateway-208262182430.asia-northeast1.run.app`；在 `local` 模式下零出网）；
   - 处理待审批队列（审批通过触发构建/自检，或填写原因拒绝），以及查看本地制品目录与执行带在途保护的镜像卸载（若仍有在途任务占用，先阻止新任务引用并返回 `409 ECO-UNINSTALL-IN-USE` 提示在途任务数，排空后方可安全清理镜像）。
 - **审计日志**（顶部“审计日志”）：按操作类型、对象类型/编号或游标翻页只读检索系统关键变更审计记录（普通工程师无权访问）。*(界面暂不提供在线备份恢复或存储巡检按钮，运维操作请由部署人员在服务端完成。)*
 

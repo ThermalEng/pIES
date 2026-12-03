@@ -9,6 +9,8 @@ from iesplan.ecosystem import persistence
 from iesplan.ecosystem.contracts import (
     APPROVAL_STATUSES,
     ARTIFACT_KINDS,
+    DEFAULT_MARKET_INDEX_URL,
+    DEFAULT_SUBMISSION_GATEWAY_URL,
     INSTALL_STATUSES,
     MARKET_MODES,
     PLUGIN_KINDS,
@@ -41,6 +43,8 @@ upsert_settings = persistence.upsert_settings
 __all__ = [
     "APPROVAL_STATUSES",
     "ARTIFACT_KINDS",
+    "DEFAULT_MARKET_INDEX_URL",
+    "DEFAULT_SUBMISSION_GATEWAY_URL",
     "EcosystemArtifactNotFoundError",
     "EcosystemConflictError",
     "EcosystemSettingsRecord",

@@ -7,6 +7,8 @@ from datetime import UTC, datetime
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection
 
+from iesplan.ecosystem import DEFAULT_MARKET_INDEX_URL, DEFAULT_SUBMISSION_GATEWAY_URL
+
 MIGRATION_VERSION = "20261127_120_ecosystem"
 
 
@@ -110,10 +112,15 @@ def upgrade_ecosystem(conn: Connection) -> int:
             "INSERT INTO ecosystem_settings "
             "(id, market_mode, local_upload_requires_approval, pip_index_url, "
             "market_index_url, submission_gateway_url, updated_by, updated_at) "
-            "VALUES (1, 'local', TRUE, NULL, NULL, NULL, NULL, :updated_at) "
+            "VALUES (1, 'local', TRUE, NULL, :market_index_url, :submission_gateway_url, "
+            "NULL, :updated_at) "
             "ON CONFLICT (id) DO NOTHING"
         ),
-        {"updated_at": now_iso},
+        {
+            "market_index_url": DEFAULT_MARKET_INDEX_URL,
+            "submission_gateway_url": DEFAULT_SUBMISSION_GATEWAY_URL,
+            "updated_at": now_iso,
+        },
     )
 
     inspector = inspect(conn)

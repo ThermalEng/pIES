@@ -12,6 +12,10 @@ from typing import Any
 from iesplan.core.errors import AppError, ConflictError, NotFoundError
 
 MARKET_MODES: tuple[str, ...] = ("online", "local")
+DEFAULT_MARKET_INDEX_URL = "https://thermaleng.github.io/pIES-Market/index.json"
+DEFAULT_SUBMISSION_GATEWAY_URL = (
+    "https://pies-market-gateway-208262182430.asia-northeast1.run.app"
+)
 PLUGIN_KINDS: tuple[str, ...] = ("predictor", "generator", "solver", "evaluator", "algorithm")
 ARTIFACT_KINDS: tuple[str, ...] = ("device_model",) + PLUGIN_KINDS
 SOURCE_ORIGINS: tuple[str, ...] = ("local_upload", "offline_import", "online_market")
@@ -58,8 +62,8 @@ class EcosystemSettingsRecord:
     market_mode: str = "local"
     local_upload_requires_approval: bool = True
     pip_index_url: str | None = None
-    market_index_url: str | None = None
-    submission_gateway_url: str | None = None
+    market_index_url: str | None = DEFAULT_MARKET_INDEX_URL
+    submission_gateway_url: str | None = DEFAULT_SUBMISSION_GATEWAY_URL
     updated_by: int | None = None
     updated_at: str | None = None
 
@@ -111,6 +115,8 @@ class MemberArtifactInstallRecord:
 __all__ = [
     "APPROVAL_STATUSES",
     "ARTIFACT_KINDS",
+    "DEFAULT_MARKET_INDEX_URL",
+    "DEFAULT_SUBMISSION_GATEWAY_URL",
     "EcosystemArtifactNotFoundError",
     "EcosystemConflictError",
     "EcosystemSettingsRecord",

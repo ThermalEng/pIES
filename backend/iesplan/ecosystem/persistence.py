@@ -28,6 +28,8 @@ from iesplan.db import JSONB, Base, bigint_pk
 from iesplan.ecosystem.contracts import (
     APPROVAL_STATUSES,
     ARTIFACT_KINDS,
+    DEFAULT_MARKET_INDEX_URL,
+    DEFAULT_SUBMISSION_GATEWAY_URL,
     INSTALL_STATUSES,
     MARKET_MODES,
     SOURCE_ORIGINS,
@@ -60,8 +62,12 @@ class EcosystemSetting(Base):
         Boolean, nullable=False, default=True
     )
     pip_index_url: Mapped[str | None] = mapped_column(Text, nullable=True)
-    market_index_url: Mapped[str | None] = mapped_column(Text, nullable=True)
-    submission_gateway_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    market_index_url: Mapped[str | None] = mapped_column(
+        Text, nullable=True, default=DEFAULT_MARKET_INDEX_URL
+    )
+    submission_gateway_url: Mapped[str | None] = mapped_column(
+        Text, nullable=True, default=DEFAULT_SUBMISSION_GATEWAY_URL
+    )
     updated_by: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id"), nullable=True
     )
