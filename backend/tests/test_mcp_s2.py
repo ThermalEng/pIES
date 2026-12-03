@@ -8,6 +8,7 @@ import json
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -27,10 +28,13 @@ from iesplan import tasks as tasks_domain
 from iesplan.api.deps import get_request_db
 from iesplan.application import packages as packages_app
 from iesplan.application import projects as projects_app
+from iesplan.application.datasets.lifecycle import _normalize_upload_provenance
 from iesplan.application.packages.transfers import export_excel
+from iesplan.application.tasks.submissions import _evaluation_identity
 from iesplan.config import settings
 from iesplan.db import Base
 from iesplan.main import create_app
+from iesplan.package import ImportValidationError
 from iesplan.storage import get_object, put_object
 
 
@@ -684,9 +688,82 @@ def test_conversion_note_end_to_end_rest_clone_and_zip(
     assert r_too_long.status_code == 400
     assert r_too_long.json()["error"]["message_key"] == "ies.error.invalid_length"
 
+    # 统一归并优先级测试：数据集默认 conversion_note 仅在缺省时补齐，显式顶层或嵌套入参必须覆盖并校验
+    stub_ds = SimpleNamespace(
+        source_category="user_upload",
+        default_provenance={"conversion_note": "Default Note A", "origin": "dataset_default"},
+    )
+    _, inherited_prov = _normalize_upload_provenance(stub_ds, {})
+    assert inherited_prov["conversion_note"] == "Default Note A"
+    assert inherited_prov["origin"] == "dataset_default"
+
+    _, overridden_prov = _normalize_upload_provenance(
+        stub_ds, {"conversion_note": "Explicit Override B"}
+    )
+    assert overridden_prov["conversion_note"] == "Explicit Override B"
+    assert overridden_prov["origin"] == "dataset_default"
+
+    # REST 顶层 meta.conversion_note 同样显式写入并校验非法类型
+    r_override = client.post(
+        f"/api/projects/{pid}/datasets/{rest_ds_id}/versions",
+        data={
+            "resolution": "1h",
+            "meta": json.dumps({"conversion_note": "Explicit Top-Level REST Note"}),
+        },
+        files={"file": ("price.csv", _price_csv_24h().encode("utf-8"), "text/csv")},
+        headers=hdrs,
+    )
+    assert r_override.status_code == 201, r_override.text
+    assert (
+        r_override.json()["dataset_version"]["provenance"]["conversion_note"]
+        == "Explicit Top-Level REST Note"
+    )
+
+    r_bad_type = client.post(
+        f"/api/projects/{pid}/datasets/{rest_ds_id}/versions",
+        data={
+            "resolution": "1h",
+            "meta": json.dumps({"conversion_note": 12345}),
+        },
+        files={"file": ("price.csv", _price_csv_24h().encode("utf-8"), "text/csv")},
+        headers=hdrs,
+    )
+    assert r_bad_type.status_code == 400
+    assert r_bad_type.json()["error"]["message_key"] == "ies.error.invalid_json"
+
     # 导出 ZIP 项目包 → 提案导入 → 确认导入，验证新项目保留 conversion_note
     exported = packages_app.export_package(db, alice, pid)
     zip_bytes = get_object(db, exported.object_id)
+
+    # ZIP 提案边界校验：篡改包内 provenance.conversion_note 为非字符串或超长字符串必须在提案阶段被拒绝
+    def _tamper_zip_conversion_note(raw_zip: bytes, bad_note: Any) -> bytes:
+        out_buf = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as zin, zipfile.ZipFile(
+            out_buf, "w", compression=zipfile.ZIP_DEFLATED
+        ) as zout:
+            tampered = False
+            for info in zin.infolist():
+                payload = zin.read(info.filename)
+                if not tampered and info.filename.endswith("/dataset.json"):
+                    doc = json.loads(payload.decode("utf-8"))
+                    doc.setdefault("version", {}).setdefault("provenance", {})[
+                        "conversion_note"
+                    ] = bad_note
+                    payload = json.dumps(doc, ensure_ascii=False).encode("utf-8")
+                    tampered = True
+                zout.writestr(info, payload)
+            assert tampered
+        return out_buf.getvalue()
+
+    with pytest.raises(ImportValidationError):
+        packages_app.propose_import_case(
+            db, alice, file_bytes=_tamper_zip_conversion_note(zip_bytes, 999)
+        )
+    with pytest.raises(ImportValidationError):
+        packages_app.propose_import_case(
+            db, alice, file_bytes=_tamper_zip_conversion_note(zip_bytes, "z" * 2001)
+        )
+
     proposal = packages_app.propose_import_case(db, alice, file_bytes=zip_bytes)
     imported = packages_app.confirm_import_case_result(db, alice, proposal_id=proposal.id)
     imported_pid = imported["project"]["id"]
@@ -1002,6 +1079,16 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
     assert web_snap.evaluation["confirmation_channel"] == "web_session"
     assert web_snap.evaluation["mcp_token_id"] is None
 
+    # 4b) 验证同一用户使用不同 MCP 凭证提交相同参数不会错误复用快照，且旧无渠道快照向后兼容 web_session
+    legacy_eval = {**_valid_evaluation(), "confirmed_by": alice.id}
+    web_eval = {
+        **_valid_evaluation(),
+        "confirmed_by": alice.id,
+        "confirmation_channel": "web_session",
+        "mcp_token_id": None,
+    }
+    assert _evaluation_identity(legacy_eval) == _evaluation_identity(web_eval)
+
     # 5) 撤销 compute_tok 后：后续 MCP 请求立即 401，但已合法提交的在途任务保持 queued 不被联动取消
     r_rev = client.post(f"/api/auth/mcp-tokens/{compute_tok_id}/revoke", headers=hdrs)
     assert r_rev.status_code == 200
@@ -1010,10 +1097,28 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
     still_queued = tasks_domain.get_task(db, mcp_task_id)
     assert still_queued is not None and still_queued.status == "queued"
 
-    # 6) 签发第二个计算授权凭证：验证 cancel_task 与 retry_task
+    # 6) 签发第二个计算授权凭证：验证不同 MCP 凭证独立快照，以及 cancel_task / retry_task 诊断归属
     compute2_id, compute2_tok = _issue_mcp_token(
         client, hdrs, name="Compute Authorized 2", allow_task_submission=True
     )
+    res_sub2, sub2_body = _mcp_call(
+        client,
+        compute2_tok,
+        "submit_task",
+        {
+            "project_id": pid,
+            "task_type": "optimization",
+            "config": {"config_revision": rev},
+            "evaluation": _valid_evaluation(),
+            "idempotency_key": "mcp-s2-opt-2",
+        },
+        req_id=241,
+    )
+    assert res_sub2["isError"] is False, sub2_body
+    assert sub2_body["task"]["calc_snapshot_id"] != mcp_task["calc_snapshot_id"]
+    snap2 = tasks_domain.get_snapshot(db, sub2_body["task"]["calc_snapshot_id"])
+    assert snap2 is not None and snap2.evaluation["mcp_token_id"] == compute2_id
+
     res_cancel, cancel_body = _mcp_call(
         client,
         compute2_tok,
@@ -1033,6 +1138,24 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
     )
     assert res_retry["isError"] is False, retry_body
     assert retry_body["task"]["status"] == "queued"
+    # 重试新排队诊断记录本次操作者渠道（compute2_id），同时原快照评价确认归属保持 compute_tok_id 不变
+    res_retry_detail, retry_detail = _mcp_call(
+        client,
+        default_tok,
+        "get_task_detail",
+        {"project_id": pid, "task_id": mcp_task_id},
+        req_id=261,
+    )
+    assert res_retry_detail["isError"] is False
+    retry_diags = [
+        d
+        for d in retry_detail["task"]["diagnostics"]
+        if d.get("context", {}).get("channel") == "mcp_token"
+        and d.get("context", {}).get("mcp_token_id") == compute2_id
+    ]
+    assert retry_diags, retry_detail["task"]["diagnostics"]
+    orig_snap = tasks_domain.get_snapshot(db, mcp_task["calc_snapshot_id"])
+    assert orig_snap is not None and orig_snap.evaluation["mcp_token_id"] == compute_tok_id
 
     # 7) 构造已完成证据包（含规划解与一个失败评价器），验证 assess/apply-result（默认凭证可用）
     # 与 check/evaluators-retry/select（需计算授权，且 select 写明 MCP 渠道审计）
@@ -1113,7 +1236,7 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
     )
     assert bess["params"]["capacity_kwh"] == pytest.approx(320.0)
 
-    # 计算授权凭证触发 create_result_check_task
+    # 计算授权凭证触发 create_result_check_task，验证排队诊断真实归属 MCP 凭证且不伪造 confirmation_channel
     res_chk, chk_body = _mcp_call(
         client,
         compute2_tok,
@@ -1127,6 +1250,24 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
     )
     assert res_chk["isError"] is False, chk_body
     assert chk_body["task"]["type"] == "report"
+    chk_task_id = chk_body["task"]["id"]
+    res_chk_detail, chk_detail = _mcp_call(
+        client,
+        default_tok,
+        "get_task_detail",
+        {"project_id": pid, "task_id": chk_task_id},
+        req_id=291,
+    )
+    assert res_chk_detail["isError"] is False
+    chk_diags = [
+        d
+        for d in chk_detail["task"]["diagnostics"]
+        if d.get("code") == "TASK-QUEUED-001" or d.get("context", {}).get("channel")
+    ]
+    assert chk_diags
+    assert chk_diags[0]["context"]["channel"] == "mcp_token"
+    assert chk_diags[0]["context"]["mcp_token_id"] == compute2_id
+    assert "confirmation_channel" not in chk_diags[0]["context"]
 
     # 计算授权凭证触发 select_task_result，验证审计记录带 channel="mcp_token" + mcp_token_id
     res_sel, sel_body = _mcp_call(
@@ -1153,22 +1294,106 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
     assert audit_rows[0].after["channel"] == "mcp_token"
     assert audit_rows[0].after["mcp_token_id"] == compute2_id
 
-    # 为单项评价器重试补齐配置中的 evaluators 列表后验证 retry_task_evaluator 可达（不报权限错）
+    # 8) 为配置了评价器且带密封工程解的已完成任务验证 retry_task_evaluator 真正创建排队子任务并归属 MCP 凭证
+    res_plugins, plugins_body = _mcp_call(client, default_tok, "list_available_plugins", {}, req_id=300)
+    assert res_plugins["isError"] is False
+    eval_ref = plugins_body["evaluators"][0]["ref"]
+    res_eval_cfg, eval_cfg_body = _mcp_call(
+        client,
+        default_tok,
+        "save_project_calculation_config",
+        {
+            "project_id": pid,
+            "calculation_config": _calc_config_body(
+                evaluators=[{"evaluator": eval_ref, "parameters": {}}]
+            ),
+        },
+        req_id=301,
+    )
+    assert res_eval_cfg["isError"] is False, eval_cfg_body
+    res_eval_sub, eval_sub_body = _mcp_call(
+        client,
+        compute2_tok,
+        "submit_task",
+        {
+            "project_id": pid,
+            "task_type": "calc",
+            "config": {"config_revision": eval_cfg_body["revision"]},
+            "evaluation": _valid_evaluation(),
+            "idempotency_key": "mcp-eval-src-1",
+        },
+        req_id=302,
+    )
+    assert res_eval_sub["isError"] is False, eval_sub_body
+    eval_src_id = eval_sub_body["task"]["id"]
+    tasks_domain.set_task_status(db, eval_src_id, "completed", business_outcome="normal_completion")
+    sol_obj = put_object(
+        db,
+        json.dumps({"variables": []}).encode("utf-8"),
+        "application/json",
+        source_category="solution",
+    )
+    eval_ev_obj = put_object(
+        db,
+        json.dumps(
+            {
+                "schema_version": "1.0.0",
+                "engineering_solution": {"solution.json": {"object_id": sol_obj.id}},
+                "evaluator_results": [
+                    {
+                        "evaluator": eval_ref,
+                        "status": "failed",
+                        "error": {"code": "EVAL-TIMEOUT", "message": "timeout"},
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        ).encode("utf-8"),
+        "application/json",
+        source_category="evidence",
+    )
+    results_domain.create_evidence(
+        db,
+        task_id=eval_src_id,
+        calc_snapshot_id=eval_sub_body["task"]["calc_snapshot_id"],
+        status="partial",
+        object_id=eval_ev_obj.id,
+        created_by=alice.id,
+    )
+    db.commit()
+
     res_ev_retry, ev_retry_body = _mcp_call(
         client,
         compute2_tok,
         "retry_task_evaluator",
         {
             "project_id": pid,
-            "task_id": mcp_task_id,
-            "evaluator": "ies.evaluator.finance@1.0.1",
+            "task_id": eval_src_id,
+            "evaluator": eval_ref,
             "idempotency_key": "mcp-eval-retry-1",
         },
         req_id=31,
     )
-    # 权限已放行（不再是 PERM-DENIED-001；本夹具计算配置未配置该评价器时由权威用例返回领域错误或排队成功）
-    if res_ev_retry["isError"]:
-        assert ev_retry_body["error"]["code"] != "PERM-DENIED-001"
+    assert res_ev_retry["isError"] is False, ev_retry_body
+    assert ev_retry_body["replayed"] is False
+    ev_retry_task_id = ev_retry_body["task"]["id"]
+    assert ev_retry_body["task"]["type"] == "analysis"
+    assert ev_retry_body["task"]["status"] == "queued"
+
+    res_ev_detail, ev_detail = _mcp_call(
+        client,
+        default_tok,
+        "get_task_detail",
+        {"project_id": pid, "task_id": ev_retry_task_id},
+        req_id=311,
+    )
+    assert res_ev_detail["isError"] is False
+    ev_diags = [
+        d for d in ev_detail["task"]["diagnostics"] if d.get("context", {}).get("channel")
+    ]
+    assert ev_diags, ev_detail["task"]["diagnostics"]
+    assert ev_diags[0]["context"]["channel"] == "mcp_token"
+    assert ev_diags[0]["context"]["mcp_token_id"] == compute2_id
 
 
 # ---------------------------------------------------------------------------

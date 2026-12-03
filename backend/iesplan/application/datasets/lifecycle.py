@@ -203,30 +203,44 @@ def _upload_source_category(dataset: DatasetRecord, meta: dict) -> str:
     )
 
 
+def validate_conversion_note(note: object) -> str | None:
+    """校验可选来源与转换说明（仅校类型与最大长度，原样保存不做字符黑名单拦截）。"""
+    if note is None:
+        return None
+    if not isinstance(note, str):
+        raise http_error(400, "API-REQ-001", "ies.error.invalid_json", field="conversion_note")
+    if len(note) > MAX_CONVERSION_NOTE_LENGTH:
+        raise http_error(
+            400,
+            "API-REQ-001",
+            "ies.error.invalid_length",
+            field="conversion_note",
+            max_length=MAX_CONVERSION_NOTE_LENGTH,
+        )
+    return note
+
+
 def _normalize_upload_provenance(dataset: DatasetRecord, meta: dict) -> tuple[str, dict]:
-    """合并并校验上传版本溯源元数据（含可选 conversion_note 自由文本原样保存）。"""
+    """合并并校验上传版本溯源元数据：显式入参优先，数据集默认溯源仅补齐缺省键。"""
     source_category = _upload_source_category(dataset, meta)
-    base_prov = getattr(dataset, "default_provenance", None)
-    provenance = dict(base_prov) if isinstance(base_prov, dict) else {}
+    explicit: dict = {}
     raw_prov = meta.get("provenance")
     if raw_prov is not None:
         if not isinstance(raw_prov, dict):
             raise http_error(400, "API-REQ-001", "ies.error.invalid_json", field="provenance")
-        provenance.update(raw_prov)
+        explicit.update(raw_prov)
     if "conversion_note" in meta and meta["conversion_note"] is not None:
-        provenance.setdefault("conversion_note", meta["conversion_note"])
-    if "conversion_note" in provenance and provenance["conversion_note"] is not None:
-        note = provenance["conversion_note"]
-        if not isinstance(note, str):
-            raise http_error(400, "API-REQ-001", "ies.error.invalid_json", field="conversion_note")
-        if len(note) > MAX_CONVERSION_NOTE_LENGTH:
-            raise http_error(
-                400,
-                "API-REQ-001",
-                "ies.error.invalid_length",
-                field="conversion_note",
-                max_length=MAX_CONVERSION_NOTE_LENGTH,
-            )
+        validate_conversion_note(meta["conversion_note"])
+        if explicit.get("conversion_note") is None:
+            explicit["conversion_note"] = meta["conversion_note"]
+    if "conversion_note" in explicit:
+        validate_conversion_note(explicit["conversion_note"])
+
+    base_prov = getattr(dataset, "default_provenance", None)
+    provenance = dict(base_prov) if isinstance(base_prov, dict) else {}
+    provenance.update(explicit)
+    if "conversion_note" in provenance:
+        validate_conversion_note(provenance["conversion_note"])
     provenance.setdefault("source_category", source_category)
     return source_category, provenance
 

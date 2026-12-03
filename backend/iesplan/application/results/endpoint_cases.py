@@ -231,6 +231,8 @@ def create_check_task_case(
     evidence_package_id: int | None = None,
     *,
     idempotency_key: str | None = None,
+    channel: str = "web_session",
+    mcp_token_id: int | None = None,
 ) -> dict[str, Any]:
     """创建检查任务完整用例(路由原顺序: 创建检查任务 → 跨包任务摘要)。
 
@@ -241,7 +243,10 @@ def create_check_task_case(
     """
     task, flags = results_writes.run_check_task(
         db, user, project_id, task_id,
-        evidence_package_id=evidence_package_id, idempotency_key=idempotency_key,
+        evidence_package_id=evidence_package_id,
+        idempotency_key=idempotency_key,
+        channel=channel,
+        mcp_token_id=mcp_token_id,
     )
     return {"task": task_summary(db, task), "replayed": bool(flags.get("replay", False))}
 
@@ -267,6 +272,8 @@ def retry_evaluator_case(
     *,
     evaluator: str,
     idempotency_key: str | None = None,
+    channel: str = "web_session",
+    mcp_token_id: int | None = None,
 ) -> dict[str, Any]:
     """单项评价器重试用例：保留已完成源任务状态不变，派生独立 analysis 子任务重试单个评价器。"""
     from iesplan.application.worker import save_evaluator_retry_request
@@ -358,17 +365,21 @@ def retry_evaluator_case(
             base_evidence_id=package.id,
             idempotency_key=idempotency_key,
         )
+        retry_diag_context: dict[str, Any] = {
+            "source_task_id": source_task.id,
+            "evaluator": evaluator,
+            "base_evidence_id": package.id,
+            "channel": channel,
+        }
+        if mcp_token_id is not None:
+            retry_diag_context["mcp_token_id"] = mcp_token_id
         tasks_domain.append_diagnostic(
             db,
             task_id=retry_task.id,
             level="info",
             code="TASK_QUEUED",
             message=f"单项评价器重试已排队: {evaluator}",
-            context={
-                "source_task_id": source_task.id,
-                "evaluator": evaluator,
-                "base_evidence_id": package.id,
-            },
+            context=retry_diag_context,
         )
         pool = POOL_BY_TYPE[retry_task.type]
         tasks_domain.enqueue(

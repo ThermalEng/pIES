@@ -2065,8 +2065,10 @@ def _submit_task(
         "queue": pool,
         "snapshot_id": task.calc_snapshot_id,
         "parent_task_id": parent_task_id,
-        "confirmation_channel": confirmation_channel,
+        "channel": confirmation_channel,
     }
+    if task_type in COMPUTE_TYPES:
+        queued_context["confirmation_channel"] = confirmation_channel
     if mcp_token_id is not None:
         queued_context["mcp_token_id"] = mcp_token_id
     _write_diagnostic(
@@ -2197,7 +2199,14 @@ def cancel_task(
 # ---------------------------------------------------------------------------
 
 
-def _retry_task(db: Session, user: UserRecord, task_id: int) -> TaskRecord:
+def _retry_task(
+    db: Session,
+    user: UserRecord,
+    task_id: int,
+    *,
+    channel: str = "web_session",
+    mcp_token_id: int | None = None,
+) -> TaskRecord:
     """手动重试(仅失败/超时/已取消任务; 计算类须存在快照, 缺失 → TASK-DATA-001 blocking)。
 
     重试不改变 idempotency_key 语义、不改变快照; 新尝试在下次领取时创建
@@ -2225,13 +2234,22 @@ def _retry_task(db: Session, user: UserRecord, task_id: int) -> TaskRecord:
     task = tasks_domain.set_task_status(db, task.id, "queued", business_outcome=None)
     # 清残留取消信号: 失败/超时落终态前若有未被观察的取消请求, 不得让新尝试被立即取消。
     tasks_domain.clear_cancel(task.id)
+    retry_context: dict[str, Any] = {
+        "trace_id": trace_id,
+        "queue": pool,
+        "snapshot_id": task.calc_snapshot_id,
+        "retry": True,
+        "channel": channel,
+    }
+    if mcp_token_id is not None:
+        retry_context["mcp_token_id"] = mcp_token_id
     _write_diagnostic(
         db,
         task.id,
         level=SEVERITY_INFO,
         code=TASK_QUEUED,
         message="手动重试已排队",
-        context={"trace_id": trace_id, "queue": pool, "snapshot_id": task.calc_snapshot_id, "retry": True},
+        context=retry_context,
     )
     tasks_domain.enqueue(
         task.id,
@@ -2244,10 +2262,17 @@ def _retry_task(db: Session, user: UserRecord, task_id: int) -> TaskRecord:
     return task
 
 
-def retry_task(db: Session, user: UserRecord, task_id: int) -> TaskRecord:
+def retry_task(
+    db: Session,
+    user: UserRecord,
+    task_id: int,
+    *,
+    channel: str = "web_session",
+    mcp_token_id: int | None = None,
+) -> TaskRecord:
     """手动重试用例; 本层拥有事务提交/回滚。"""
     try:
-        result = _retry_task(db, user, task_id)
+        result = _retry_task(db, user, task_id, channel=channel, mcp_token_id=mcp_token_id)
         db.commit()
         return result
     except Exception:

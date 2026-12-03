@@ -193,7 +193,7 @@ def _task_summary_prefetched(
 _DIAG_CONTEXT_ALLOWLIST: frozenset[str] = frozenset(
     {"trace_id", "queue", "snapshot_id", "business_outcome", "outcome", "model_source",
      "stage", "worker_resources", "cause", "exit_code",
-     "confirmation_channel", "mcp_token_id"}
+     "channel", "confirmation_channel", "mcp_token_id"}
 )
 
 
@@ -398,7 +398,13 @@ def cancel_user_task(
 
 
 def retry_user_task(
-    db: Session, user: UserRecord, project_id: int, task_id: int
+    db: Session,
+    user: UserRecord,
+    project_id: int,
+    task_id: int,
+    *,
+    channel: str = "web_session",
+    mcp_token_id: int | None = None,
 ) -> dict[str, Any]:
     """手动重试完整用例(路由原顺序: 归属 → 重试 → 摘要; 权限与提交由用例层拥有)。
 
@@ -406,5 +412,5 @@ def retry_user_task(
     无其他生产/测试调用者。
     """
     ensure_task_belongs(db, project_id, task_id)
-    task = retry_task(db, user, task_id)
+    task = retry_task(db, user, task_id, channel=channel, mcp_token_id=mcp_token_id)
     return {"task": task_summary(db, task)}

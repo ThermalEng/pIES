@@ -492,11 +492,10 @@ def _tool_upload_dataset_version(
         meta["license"] = args["license"]
     if args.get("created_reason") is not None:
         meta["created_reason"] = args["created_reason"]
-    provenance = dict(args["provenance"]) if isinstance(args.get("provenance"), dict) else {}
+    if args.get("provenance") is not None:
+        meta["provenance"] = args["provenance"]
     if args.get("conversion_note") is not None:
-        provenance["conversion_note"] = args["conversion_note"]
-    if provenance:
-        meta["provenance"] = provenance
+        meta["conversion_note"] = args["conversion_note"]
 
     version = datasets_app.upload_dataset_version_case(
         db,
@@ -684,13 +683,20 @@ def _tool_cancel_task(
 
 
 def _tool_retry_task(
-    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+    db: Session, user: UserRecord, tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    return tasks_app.retry_user_task(db, user, args["project_id"], args["task_id"])
+    return tasks_app.retry_user_task(
+        db,
+        user,
+        args["project_id"],
+        args["task_id"],
+        channel="mcp_token",
+        mcp_token_id=tok.id,
+    )
 
 
 def _tool_create_result_check_task(
-    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+    db: Session, user: UserRecord, tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
     return results_app.create_check_task_case(
         db,
@@ -699,11 +705,13 @@ def _tool_create_result_check_task(
         args["task_id"],
         evidence_package_id=args.get("evidence_package_id"),
         idempotency_key=args.get("idempotency_key"),
+        channel="mcp_token",
+        mcp_token_id=tok.id,
     )
 
 
 def _tool_retry_task_evaluator(
-    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+    db: Session, user: UserRecord, tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
     return results_app.retry_evaluator_case(
         db,
@@ -712,6 +720,8 @@ def _tool_retry_task_evaluator(
         args["task_id"],
         evaluator=args["evaluator"].strip(),
         idempotency_key=args.get("idempotency_key"),
+        channel="mcp_token",
+        mcp_token_id=tok.id,
     )
 
 

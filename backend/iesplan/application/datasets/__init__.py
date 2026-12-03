@@ -7,6 +7,7 @@ lifecycle；旧 services.dataset 已删除。
 from __future__ import annotations
 
 from iesplan.application.datasets.lifecycle import (
+    MAX_CONVERSION_NOTE_LENGTH,
     add_object_ref,
     create_builtin_sample,
     create_dataset,
@@ -27,12 +28,14 @@ from iesplan.application.datasets.lifecycle import (
     require_project,
     upload_dataset_version,
     upload_dataset_version_case,
+    validate_conversion_note,
     version_files_summary,
 )
 from iesplan.dataset import DataValidationError
 
 __all__ = [
     "DataValidationError",
+    "MAX_CONVERSION_NOTE_LENGTH",
     "add_object_ref",
     "create_builtin_sample",
     "create_dataset",
@@ -53,5 +56,6 @@ __all__ = [
     "require_project",
     "upload_dataset_version",
     "upload_dataset_version_case",
+    "validate_conversion_note",
     "version_files_summary",
 ]
