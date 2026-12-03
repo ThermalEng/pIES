@@ -107,7 +107,7 @@ def test_four_port_and_settlement_combinations_reach_cashflow(interface, directi
         checked.artifact, {}, operation_years=2
     )
     config = CalculationConfig(
-        mode="planning", generator=GENERATOR_REF, solver="ies.solver.highs@1.7.2",
+        mode="planning", generator=GENERATOR_REF, solver="ies.solver.highs@1.7.3",
         precision="medium", time_limit_seconds=600, outputs=["solution"],
     )
     model, _, unit, facts, components, _, _ = build_project_model_package(
@@ -147,7 +147,7 @@ def test_source_out_sale_keeps_signed_positive_zero_negative_prices(price, expec
     models = {name: _contribution(text) for name, text in yamls.items()}
     materialized = materialize_non_predictive_series(checked.artifact, {}, operation_years=2)
     config = CalculationConfig(
-        mode="planning", generator=GENERATOR_REF, solver="ies.solver.highs@1.7.2",
+        mode="planning", generator=GENERATOR_REF, solver="ies.solver.highs@1.7.3",
         precision="medium", time_limit_seconds=600, outputs=["solution"],
     )
     _, _, _, facts, components, _, _ = build_project_model_package(
@@ -205,7 +205,7 @@ def test_property_ref_meter_uses_effective_planning_floor(
         checked.artifact, {}, operation_years=2,
     )
     config = CalculationConfig(
-        mode="planning", generator=GENERATOR_REF, solver="ies.solver.highs@1.7.2",
+        mode="planning", generator=GENERATOR_REF, solver="ies.solver.highs@1.7.3",
         precision="medium", time_limit_seconds=600, outputs=["solution"],
     )
     model, _, _, _, _, _, _ = build_project_model_package(

@@ -398,10 +398,18 @@ export default function PlanningPage() {
               <FormField label={pt('ies.planning.parameter')} htmlFor={'planning-var-param-' + row.id} required>
                 <Input id={'planning-var-param-' + row.id} value={row.parameter} onChange={(e) => updateVariable(row.id, { parameter: e.target.value })} />
               </FormField>
-              <FormField label={pt('ies.planning.lower')} htmlFor={'planning-var-lower-' + row.id}>
+              <FormField label={pt('ies.planning.lower')} htmlFor={'planning-var-lower-' + row.id}
+                hint={<EngineeringHelp name={pt('ies.planning.lower')} semantics={engineeringDescription(
+                  '规划下界采用本行声明的单位，并与设备参数有效域取交集。',
+                  'The planning lower bound uses the unit declared here and is intersected with the device parameter range.',
+                )} />}>
                 <Input id={'planning-var-lower-' + row.id} value={row.lower_bound} onChange={(e) => updateVariable(row.id, { lower_bound: e.target.value })} />
               </FormField>
-              <FormField label={pt('ies.planning.upper')} htmlFor={'planning-var-upper-' + row.id}>
+              <FormField label={pt('ies.planning.upper')} htmlFor={'planning-var-upper-' + row.id}
+                hint={<EngineeringHelp name={pt('ies.planning.upper')} semantics={engineeringDescription(
+                  '规划上界采用本行声明的单位，并与设备参数有效域取交集。',
+                  'The planning upper bound uses the unit declared here and is intersected with the device parameter range.',
+                )} />}>
                 <Input id={'planning-var-upper-' + row.id} value={row.upper_bound} onChange={(e) => updateVariable(row.id, { upper_bound: e.target.value })} />
               </FormField>
               <FormField label={pt('ies.planning.unit')} htmlFor={'planning-var-unit-' + row.id}>
@@ -467,3 +475,4 @@ export default function PlanningPage() {
     </div>
   )
 }
+import { EngineeringHelp, engineeringDescription } from '../components/EngineeringHelp'

@@ -19,7 +19,7 @@ commit/rollback)。
 - 输入装配只读: ``get_task_record``/``get_snapshot_record``/
   ``get_project_content_id``/``load_version_content``/
   ``get_dataset_version_record``/``get_dataset_data_object``/
-  ``load_dataset_blob``/``parse_dataset_csv``/``count_completed_samples``;
+  ``load_dataset_blob``/``count_completed_samples``;
 - 计算阶段: ``load_compute_inputs``/``predict_target_round``/
   ``generate_bundle``/``execute_bundle``/``adapt_result``(配套
   ``build_attempt_context``/``business_outcome_for``);
@@ -116,7 +116,6 @@ from iesplan.application.worker.runner_cases import (
     get_task_record,
     load_dataset_blob,
     load_version_content,
-    parse_dataset_csv,
 )
 from iesplan.application.worker.transactions import run_worker_transaction
 from iesplan.computation import FINANCIAL_EVALUATION_CONTRACT, ComputationUnavailableError
@@ -194,7 +193,6 @@ __all__ = [
     "load_dataset_blob",
     "load_version_content",
     "locate_report_evidence",
-    "parse_dataset_csv",
     "predict_round_stage",
     "run_algorithm_stage",
     "run_evaluators_stage",

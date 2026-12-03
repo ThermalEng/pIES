@@ -55,6 +55,7 @@ import {
   listMyTemplates,
   mergeCatalogEntries,
   parseDeviceFormFromText,
+  editEngineeringText,
   publishTemplate,
   requestMarketSubmitOtp,
   resolveArtifactLifecycleStatus,
@@ -969,7 +970,7 @@ export default function CustomizationPage() {
                         </Button>
                       </div>
                       {deviceForm.properties.map((row, idx) => (
-                        <div key={idx} className="ies-form-row" style={{ marginTop: 'var(--ies-space-2)' }}>
+                        <div key={idx} className="ies-form-row" style={{ marginTop: 'var(--ies-space-2)', flexWrap: 'wrap' }}>
                           <Input
                             value={row.name}
                             aria-label={`prop-name-${idx}`}
@@ -1000,6 +1001,25 @@ export default function CustomizationPage() {
                               updateDeviceForm({ properties: next })
                             }}
                           />
+                          {(['label', 'description'] as const).map((field) => {
+                            const language = locale === 'zh' ? 'zh-CN' : 'en-US'
+                            const label = field === 'label'
+                              ? (locale === 'zh' ? '显示名' : 'Display name')
+                              : (locale === 'zh' ? '工程说明' : 'Engineering description')
+                            return (
+                              <Input
+                                key={field}
+                                aria-label={`${row.name} ${label}`}
+                                placeholder={label}
+                                value={row.engineeringSemantics?.[field]?.[language] ?? ''}
+                                onChange={(e) => {
+                                  const next = [...deviceForm.properties]
+                                  next[idx] = { ...row, engineeringSemantics: editEngineeringText(row.engineeringSemantics, field, language, e.target.value) }
+                                  updateDeviceForm({ properties: next })
+                                }}
+                              />
+                            )
+                          })}
                         </div>
                       ))}
                     </div>
@@ -1022,7 +1042,7 @@ export default function CustomizationPage() {
                         </Button>
                       </div>
                       {deviceForm.interfaces.map((row, idx) => (
-                        <div key={idx} className="ies-form-row" style={{ marginTop: 'var(--ies-space-2)' }}>
+                        <div key={idx} className="ies-form-row" style={{ marginTop: 'var(--ies-space-2)', flexWrap: 'wrap' }}>
                           <Input
                             value={row.name}
                             aria-label={`iface-name-${idx}`}
@@ -1058,6 +1078,25 @@ export default function CustomizationPage() {
                               updateDeviceForm({ interfaces: next })
                             }}
                           />
+                          {(['label', 'direction'] as const).map((field) => {
+                            const language = locale === 'zh' ? 'zh-CN' : 'en-US'
+                            const label = field === 'label'
+                              ? (locale === 'zh' ? '显示名' : 'Display name')
+                              : (locale === 'zh' ? '方向说明' : 'Direction guidance')
+                            return (
+                              <Input
+                                key={field}
+                                aria-label={`${row.name} ${label}`}
+                                placeholder={label}
+                                value={row.engineeringSemantics?.[field]?.[language] ?? ''}
+                                onChange={(e) => {
+                                  const next = [...deviceForm.interfaces]
+                                  next[idx] = { ...row, engineeringSemantics: editEngineeringText(row.engineeringSemantics, field, language, e.target.value) }
+                                  updateDeviceForm({ interfaces: next })
+                                }}
+                              />
+                            )
+                          })}
                         </div>
                       ))}
                     </div>

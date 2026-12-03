@@ -178,8 +178,8 @@ def _declare_explicit_calc(
             "id": "c-calc", "unit": "config", "type": "config.patch",
             "payload": {
                 "mode": "fixed_operation",
-                "generator": "ies.generator.highs_milp@1.0.0",
-                "solver": "ies.solver.highs@1.7.2",
+                "generator": "ies.generator.highs_milp@1.0.1",
+                "solver": "ies.solver.highs@1.7.3",
                 "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
             },
         }]},
@@ -250,7 +250,7 @@ def _add_device(client: TestClient, token: str, pid: int) -> None:
 
 
 def _make_small_csv(n: int = 10) -> bytes:
-    """行数不足的标准 CSV(触发 DATA-TS-004 阻断诊断 → DATA-VAL-001)。"""
+    """行数不足的标准 CSV(触发 DATA-META-003 阻断诊断 → DATA-VAL-001)。"""
     lines = [
         "timestamp,e_load,h_load,c_load,t_ambient,ghi,electricity_price,grid_emission_factor"
     ]
@@ -289,8 +289,8 @@ _CALC_PAYLOAD: dict = {
     "schema_version": "1.0.0",
     "mode": "planning",
     "predictions": [],
-    "generator": "ies.generator.highs_milp@1.0.0",
-    "solver": "ies.solver.highs@1.7.2",
+    "generator": "ies.generator.highs_milp@1.0.1",
+    "solver": "ies.solver.highs@1.7.3",
     "algorithm": None,
     "evaluators": [],
     "precision": "medium",
@@ -329,7 +329,7 @@ def test_error_envelope_shape_all_error_paths(
     assert err["blocking"] is True
     assert isinstance(err["params"].get("detail"), str)
 
-    # --- 2) datasets 上传 400(DATA-VAL-001): 行数不足 → DATA-TS-004 ---
+    # --- 2) datasets 上传 400(DATA-VAL-001): 行数不足 → DATA-META-003 ---
     resp = client.post(
         f"/api/projects/{pid}/datasets",
         json={"name": "坏数据"},
@@ -345,7 +345,7 @@ def test_error_envelope_shape_all_error_paths(
     )
     err = assert_error_envelope(resp, 400, code="DATA-VAL-001")
     codes = [d["code"] for d in err["params"]["diagnostics"]]
-    assert "DATA-TS-004" in codes
+    assert "DATA-META-003" in codes
 
     # --- 5) 404 路由未找到(API-NF-001) ---
     resp = client.get("/api/no-such-route")

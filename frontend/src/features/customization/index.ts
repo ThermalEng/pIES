@@ -40,6 +40,7 @@ export {
   formatArtifactDiagnostics,
   mergeCatalogEntries,
   parseDeviceFormFromText,
+  editEngineeringText,
   resolveArtifactLifecycleStatus,
 } from './mappers'
 

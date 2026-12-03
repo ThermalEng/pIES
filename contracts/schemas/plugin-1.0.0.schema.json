@@ -142,7 +142,8 @@
       }
     },
     "parameters_schema": {
-      "type": "object"
+      "type": "object",
+      "$ref": "#/$defs/parameter_semantics"
     },
     "resources": {
       "type": "object",
@@ -276,6 +277,24 @@
     }
   ],
   "$defs": {
+    "parameter_semantics": {
+      "properties": {
+        "properties": {
+          "additionalProperties": { "$ref": "#/$defs/parameter_semantics" }
+        },
+        "engineering_semantics": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "enum": ["label", "description", "direction", "basis", "example"] },
+          "additionalProperties": {
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": { "enum": ["zh-CN", "en-US"] },
+            "additionalProperties": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
     "semver": {
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"

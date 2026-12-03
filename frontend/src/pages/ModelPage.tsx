@@ -43,6 +43,7 @@ import {
 import { listDatasets, listVersions } from '../features/datasets'
 import type { Diagnostic, DeviceTypeSpec, ParameterSpec } from '../types'
 import { useI18n, translateDiagnostic, errorMessage } from '../i18n'
+import { EngineeringHelp, engineeringText } from '../components/EngineeringHelp'
 import { pt } from '../i18n/pageMessages'
 import {
   Alert,
@@ -1136,7 +1137,7 @@ function DeviceSidebar({
   onDelete: () => void
   onClose: () => void
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const [nameDraft, setNameDraft] = useState(device.name)
   const currentEditor = useRef({ id: device.editorId })
   if (currentEditor.current.id !== device.editorId) currentEditor.current = { id: device.editorId }
@@ -1518,8 +1519,9 @@ function DeviceSidebar({
           return (
             <div className="mp-param" key={key}>
               <div className="mp-param__head">
-                <span className="mp-param__name">{key}</span>
+                <span className="mp-param__name">{engineeringText(p.engineering_semantics?.label, locale) ?? key}</span>
                 {p.unit ? <span className="mp-param__unit">{p.unit}</span> : null}
+                <EngineeringHelp name={key} semantics={p.engineering_semantics} />
                 <span className="mp-param__actions">
                   <IconButton
                     aria-label={lt('sidebar.restore_default')}
@@ -1585,6 +1587,13 @@ function DeviceSidebar({
             </div>
           )
         })}
+        {spec.ports.filter((port) => port.direction !== 'predefined' && port.engineering_semantics).map((port) => (
+          <div className="mp-param__head" key={port.name}>
+            <span>{engineeringText(port.engineering_semantics?.label, locale) ?? port.name}</span>
+            <span className="mp-param__unit">{port.unit}</span>
+            <EngineeringHelp name={port.name} semantics={port.engineering_semantics} />
+          </div>
+        ))}
         {predefinedPorts.length > 0 ? (
           <>
             <p className="mp-sidebar__section">{lt('source.section')}</p>
@@ -1594,8 +1603,9 @@ function DeviceSidebar({
               return (
                 <div className="mp-source" key={port.name} data-testid={`mp-source-${port.name}`}>
                   <div className="mp-param__head">
-                    <span className="mp-param__name">{port.name}</span>
+                    <span className="mp-param__name">{engineeringText(port.engineering_semantics?.label, locale) ?? port.name}</span>
                     <span className="mp-param__unit">{port.unit ?? port.energy_carrier}</span>
+                    <EngineeringHelp name={port.name} semantics={port.engineering_semantics} />
                   </div>
                   <Select
                     id={`mp-source-mode-${port.name}`}

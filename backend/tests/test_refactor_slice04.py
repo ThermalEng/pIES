@@ -380,9 +380,9 @@ def test_service_dataset_upload_and_version_detail(db: Session, data_dir: Path) 
     db.commit()
     csv_bytes = make_csv("1h", n=8760)
 
-    v1 = datasets_uc.upload_dataset_version(db, created.id, "1h", 480, {}, csv_bytes, _upload_meta())
+    v1 = datasets_uc.upload_dataset_version(db, created.id, "1h", csv_bytes, _upload_meta())
     assert v1.version_no == 1 and v1.created_at is not None
-    v2 = datasets_uc.upload_dataset_version(db, created.id, "1h", 480, {}, csv_bytes, _upload_meta())
+    v2 = datasets_uc.upload_dataset_version(db, created.id, "1h", csv_bytes, _upload_meta())
     assert v2.version_no == 2
 
     versions = datasets_uc.list_dataset_versions(db, created.id)
@@ -406,7 +406,7 @@ def test_service_dataset_upload_and_version_detail(db: Session, data_dir: Path) 
 
     dataset_domain.set_dataset_status(db, created.id, "deprecated")
     with pytest.raises(ConflictError):
-        datasets_uc.upload_dataset_version(db, created.id, "1h", 480, {}, csv_bytes, _upload_meta())
+        datasets_uc.upload_dataset_version(db, created.id, "1h", csv_bytes, _upload_meta())
 
 
 def test_service_dataset_builtin_sample(db: Session, data_dir: Path) -> None:

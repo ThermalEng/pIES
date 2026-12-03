@@ -28,6 +28,7 @@ import {
 } from '../features/config'
 import type { PredictionEntry, SchemaFieldSpec, StageCatalogDto, StageCatalogEntryDto } from '../features/config'
 import { Alert, Badge, Button, Card, Checkbox, EmptyState, FormField, Input, Select, Spinner, Textarea } from '../components/ui'
+import { EngineeringHelp, engineeringDescription, engineeringText } from '../components/EngineeringHelp'
 import { errorMessage, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
 import { ApiError } from '../types'
@@ -419,7 +420,11 @@ export default function ConfigPage(props: ConfigPageProps) {
               <option value="high">high</option>
             </Select>
           </FormField>
-          <FormField label={t('ies.config.time_limit')} htmlFor="calc-time-limit" required error={fieldErrors.time_limit_seconds}>
+          <FormField label={t('ies.config.time_limit')} htmlFor="calc-time-limit" required error={fieldErrors.time_limit_seconds}
+            hint={<EngineeringHelp name={t('ies.config.time_limit')} semantics={engineeringDescription(
+              '以秒计的求解时间上限。是否找到可行解以实际结果为准。',
+              'Solve time limit in seconds. The result reports whether the solver found a feasible solution.',
+            )} />}>
             <Input
               id="calc-time-limit"
               value={timeLimit}
@@ -480,6 +485,7 @@ function SlotSchemaFields({
   values: Record<string, unknown>
   onChangeField: (spec: SchemaFieldSpec, nextVal: unknown) => void
 }) {
+  const { locale } = useI18n()
   const fields = extractSchemaFields(schema)
   if (fields.length === 0) return null
   return (
@@ -487,15 +493,19 @@ function SlotSchemaFields({
       {fields.map((spec) => {
         const current = values[spec.name]
         const inputId = `${idPrefix}-${spec.name}`
+        const title = engineeringText(spec.engineeringSemantics?.label, locale) ?? spec.title
+        const help = spec.engineeringSemantics
+          ? <EngineeringHelp name={title} semantics={spec.engineeringSemantics} />
+          : spec.description || undefined
         if (spec.type === 'boolean') {
           const checked = typeof current === 'boolean' ? current : Boolean(spec.defaultValue)
           return (
-            <FormField key={spec.name} label={spec.title} htmlFor={inputId} hint={spec.description || undefined}>
+            <FormField key={spec.name} label={title} htmlFor={inputId} hint={help}>
               <Checkbox
                 id={inputId}
                 checked={checked}
                 onChange={(e) => onChangeField(spec, e.target.checked)}
-                label={spec.title}
+                label={title}
               />
             </FormField>
           )
@@ -507,7 +517,7 @@ function SlotSchemaFields({
             : ''
         if (spec.enumValues) {
           return (
-            <FormField key={spec.name} label={spec.title} htmlFor={inputId} required={spec.required} hint={spec.description || undefined}>
+            <FormField key={spec.name} label={title} htmlFor={inputId} required={spec.required} hint={help}>
               <Select
                 id={inputId}
                 value={textVal}
@@ -522,7 +532,7 @@ function SlotSchemaFields({
           )
         }
         return (
-          <FormField key={spec.name} label={spec.title} htmlFor={inputId} required={spec.required} hint={spec.description || undefined}>
+          <FormField key={spec.name} label={title} htmlFor={inputId} required={spec.required} hint={help}>
             <Input
               id={inputId}
               value={textVal}

@@ -1272,7 +1272,7 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
         modes=["planning"],
         precisions=["medium"],
         outputs=["metrics"],
-        composition={"companions": {"solver": "ies.solver.highs@1.7.2"}},
+        composition={"companions": {"solver": "ies.solver.highs@1.7.3"}},
         extensions={
             "unit_system": "SI",
             "seed_semantics": "config.seed injected cleanly",
@@ -1296,7 +1296,7 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
         "mode": "planning",
         "predictions": [],
         "generator": "acme.generator.custom_milp@1.0.0",
-        "solver": "ies.solver.highs@1.7.2",
+        "solver": "ies.solver.highs@1.7.3",
         "algorithm": None,
         "evaluators": [],
         "precision": "medium",

@@ -1,0 +1,109 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.pv
+  names:
+    zh-CN: 光伏
+    en-US: Photovoltaic (PV)
+properties:
+  rated_capacity_kwp:
+    value: 100
+    unit: kWp
+    valid_range:
+      minimum: 0
+      maximum: 1000000
+    engineering_semantics:
+      label:
+        zh-CN: 光伏峰值功率
+        en-US: PV peak capacity
+      description:
+        zh-CN: 参考辐照和标准温度下的额定功率
+        en-US: Nameplate power at reference irradiance and standard temperature
+  reference_irradiance:
+    value: 1000
+    unit: W/m2
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 参考辐照度
+        en-US: Reference irradiance
+      description:
+        zh-CN: 用于将实际太阳辐照度转换为相对出力
+        en-US: Irradiance used to normalize solar input to relative output
+  temp_coeff:
+    value: -0.004
+    unit: '1'
+    valid_range:
+      minimum: -0.01
+      maximum: 0
+    engineering_semantics:
+      label:
+        zh-CN: 功率温度系数
+        en-US: Power temperature coefficient
+      description:
+        zh-CN: 温度每升高一度时，相对参考输出的变化率
+        en-US: Fractional output change per degree of temperature increase
+  stc_reference_temperature:
+    value: 298.15
+    unit: K
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 标准试验参考温度
+        en-US: Standard test reference temperature
+      description:
+        zh-CN: 温度修正的起算点
+        en-US: Temperature from which the output correction is measured
+interfaces:
+  solar_irradiance:
+    type: predefined
+    carrier: solar
+    unit: W/m2
+    valid_range:
+      minimum: 0
+      maximum: 2000
+    engineering_semantics:
+      label:
+        zh-CN: 太阳辐照度
+        en-US: Solar irradiance
+      description:
+        zh-CN: 每步单位面积入射太阳辐射功率
+        en-US: Incident solar power per unit area for each step
+  ambient_temperature:
+    type: predefined
+    carrier: environment
+    unit: °C
+    valid_range:
+      minimum: -50
+      maximum: 60
+    engineering_semantics:
+      label:
+        zh-CN: 环境温度
+        en-US: Ambient temperature
+      description:
+        zh-CN: 用于修正光伏出力的逐步温度
+        en-US: Temperature in each step used for PV output correction
+  electric_out:
+    type: out
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 电输出
+        en-US: Electric output
+      description:
+        zh-CN: 由设备向电网络供给的有功功率
+        en-US: Active power supplied by the device to the electric network
+      direction:
+        zh-CN: 正值表示设备向网络供给。
+        en-US: Positive values supply the network.
+equations:
+  variables: {}
+  relations: [{id: pv_generation, expression: 'electric_out[t] = rated_capacity_kwp * solar_irradiance[t] / reference_irradiance * (1 + temp_coeff * (ambient_temperature[t] - stc_reference_temperature))'}]

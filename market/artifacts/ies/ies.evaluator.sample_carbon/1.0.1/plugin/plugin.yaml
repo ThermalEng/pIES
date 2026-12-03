@@ -1,0 +1,58 @@
+schema: ies.algorithm-plugin
+schema_version: 1.0.0
+plugin_id: ies.evaluator.sample_carbon
+version: 1.0.1
+kind: evaluator
+name:
+  zh_cn: 示例碳排放评价器
+  en_us: Sample Carbon Evaluator
+description: Self-describing evaluator computing CO2 emissions from grid electricity import series.
+license: MPL-2.0
+compatibility:
+  pies: '>=1.4.0,<2.0.0'
+consumes: [ies.engineering-solution@1.0.0]
+produces: [ies.evaluation-report@1.0.0]
+outputs: [metrics]
+runtime:
+  entrypoint: [python3, evaluate.py]
+  language: python
+  python: '3.12'
+parameters_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    emission_factor_t_per_mwh:
+      type: number
+      exclusiveMinimum: 0
+      default: 0.5703
+      engineering_semantics:
+        label:
+          zh-CN: 电量排放因子
+          en-US: Electricity emission factor
+        description:
+          zh-CN: 每兆瓦时电量对应的排放量，单位 tCO₂/MWh
+          en-US: Emissions per megawatt-hour of electricity, in tCO₂/MWh
+    step_hours:
+      type: number
+      exclusiveMinimum: 0
+      default: 1.0
+      engineering_semantics:
+        label:
+          zh-CN: 计算步长
+          en-US: Step duration
+        description:
+          zh-CN: 将工程解中的功率按每步小时数积分为能量
+          en-US: Hours per calculation step used to integrate power into energy
+resources:
+  default:
+    cpu: 1
+    memory_mb: 128
+    timeout_seconds: 60
+    process_limit: 8
+  maximum:
+    cpu: 2
+    memory_mb: 512
+    timeout_seconds: 120
+    process_limit: 16
+tests: [{id: minimal, in: tests/minimal/in, expected: tests/minimal/expected}, {id: quarter_hour, in: tests/quarter_hour/in, expected: tests/quarter_hour/expected}]
+extensions: {}

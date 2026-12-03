@@ -431,12 +431,12 @@ class TestComputeChainEndToEnd:
         assert sealed["compute_result"]["math_status"] == "solved"
         assert sealed["compute_result"]["receipt_id"] == sealed["receipt"]["receipt_id"]
         assert sealed["receipt"]["status"] == "succeeded"
-        assert sealed["receipt"]["executable_ref"] == "ies.solver.highs@1.7.2"
-        assert sealed["bundle_manifest"]["bundle"]["generator"] == ("ies.generator.highs_milp@1.0.0")
+        assert sealed["receipt"]["executable_ref"] == "ies.solver.highs@1.7.3"
+        assert sealed["bundle_manifest"]["bundle"]["generator"] == ("ies.generator.highs_milp@1.0.1")
         snapshot = worker_app.get_snapshot_record(db, task.calc_snapshot_id)
         assert snapshot is not None
         assert sealed["bundle_manifest"]["bundle"] == {
-            "generator": "ies.generator.highs_milp@1.0.0",
+            "generator": "ies.generator.highs_milp@1.0.1",
             "contract": "ies.solver-bundle.mps@1.0.0",
         }
         assert sealed["receipt"]["executor_ref"] == snapshot.executor
@@ -477,7 +477,7 @@ class TestComputeChainEndToEnd:
         assert sealed["outcome"] == "normal_completion"
         assert sealed["compute_result"]["math_status"] == "solved"
         assert sealed["receipt"]["bundle_id"] == f"snapshot-{snapshot.id}:attempt-{claim.attempt_id}"
-        assert sealed["bundle_manifest"]["bundle"]["generator"] == "ies.generator.highs_milp@1.0.0"
+        assert sealed["bundle_manifest"]["bundle"]["generator"] == "ies.generator.highs_milp@1.0.1"
 
         fin = sealed["financial_evaluation"]
         assert fin["schema"] == "ies.financial-evaluation"
@@ -560,7 +560,8 @@ class TestComputeChainEndToEnd:
         # Simulate solver plugin disabled/uninstalled from local ecosystem before solve executes
         from iesplan import ecosystem as eco_domain
 
-        solver_rec = eco_domain.get_artifact_by_identity(db, "solver", "ies.solver.highs", "1.7.2")
+        solver_id, solver_version = _CONFIG_BODY["solver"].split("@")
+        solver_rec = eco_domain.get_artifact_by_identity(db, "solver", solver_id, solver_version)
         assert solver_rec is not None
         eco_domain.update_artifact(db, solver_rec.id, install_status="disabled", image_ref=None)
         db.commit()
@@ -583,7 +584,7 @@ class TestComputeChainEndToEnd:
         diagnostics = (
             db.execute(select(TaskDiagnostic).where(TaskDiagnostic.task_id == task_id)).scalars().all()
         )
-        assert any("ies.solver.highs@1.7.2" in (d.message or "") for d in diagnostics)
+        assert any("ies.solver.highs@1.7.3" in (d.message or "") for d in diagnostics)
 
     def test_cancelled_receipt_takes_cancel_path(
         self, client: TestClient, db: Session, engine: Engine, plane
@@ -847,7 +848,7 @@ def _controlled_plane(plane, mode: str, started: threading.Event, timeout: float
     )
 
     gen_reg = GeneratorRegistry({
-        "ies.generator.highs_milp@1.0.0": _ControlledGenerator(mode, started, timeout),
+        "ies.generator.highs_milp@1.0.1": _ControlledGenerator(mode, started, timeout),
     })
     probe_desc = StageContainerDescriptor(
         plugin_id="test.solver.probe",
@@ -1080,7 +1081,7 @@ def test_step_relation_real_task_freezes_ports_and_survives_later_draft(
     assert group["indices"]["start"] == 0
     assert result["execution_status"] == "completed"
     assert sealed["receipt"]["status"] == "succeeded"
-    assert sealed["bundle_manifest"]["bundle"]["generator"] == "ies.generator.highs_milp@1.0.0"
+    assert sealed["bundle_manifest"]["bundle"]["generator"] == "ies.generator.highs_milp@1.0.1"
     # Port series is restored from the precise same MPS columns, not rewritten
     # after solve. Immutable sealed series remains attached to the old task.
     series = eng_sol["series"]["bat1.electricity"]

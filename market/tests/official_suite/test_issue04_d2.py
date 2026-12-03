@@ -206,7 +206,7 @@ def _inputs(*, resolution="1h", start_year=2024, rate="12",
     mat = materialize_non_predictive_series(result.artifact, {}, operation_years=operation_years)
     config = CalculationConfig(
         mode="planning", generator=GENERATOR_REF,
-        solver="ies.solver.highs@1.7.2", precision="medium",
+        solver="ies.solver.highs@1.7.3", precision="medium",
         time_limit_seconds=600, outputs=["solution"],
     )
     return result.artifact, models, mat, finance, config, evaluation

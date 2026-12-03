@@ -1,0 +1,59 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.transport_pipe
+  names:
+    zh-CN: 传输管道
+    en-US: Transport Pipeline
+properties:
+  loss_rate:
+    value: 0.02
+    unit: '1'
+    valid_range:
+      minimum: 0
+      maximum: 0.5
+    engineering_semantics:
+      label:
+        zh-CN: 输送损失率
+        en-US: Distribution loss fraction
+      description:
+        zh-CN: 入口热功率在输送过程中损失的比例
+        en-US: Fraction of inlet thermal power lost during transport
+interfaces:
+  heat_in:
+    type: in
+    carrier: heat
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 热输入
+        en-US: Heat input
+      description:
+        zh-CN: 设备消耗或转运的热功率
+        en-US: Thermal power consumed or transported by the device
+      direction:
+        zh-CN: 正值表示流入设备。
+        en-US: Positive values enter the device.
+  heat_out:
+    type: out
+    carrier: heat
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 供热输出
+        en-US: Heat output
+      description:
+        zh-CN: 由设备向热网络供给的热功率
+        en-US: Thermal power supplied by the device to the heat network
+      direction:
+        zh-CN: 正值表示设备向网络供给。
+        en-US: Positive values supply the network.
+equations:
+  variables: {}
+  relations: [{id: loss, expression: 'heat_out[t] = heat_in[t] * (1 - loss_rate)'}]

@@ -9,7 +9,7 @@ The Roadmap tracks undelivered feature plans, release ordering, and exit criteri
 - `1.x`: Feature iterations during pilot testing (proprietary contract markers remain fixed at `1.0.0` prior to `2.0` public release);
 - `2.0.0`: First general public release (compatibility and migration policy established prior to release).
 
-## `1.3.0` Delivered Baseline
+## Delivered Baseline Through `1.4.0`
 
 ```text
 Third-Party Attack Surface & Public Boundaries (0.2–0.4)
@@ -24,29 +24,35 @@ Third-Party Attack Surface & Public Boundaries (0.2–0.4)
   → Unidirectional Computation Pipeline, Bounded Subprocess Restoration & Parallel Evaluators (1.1.6 / F1–F4 & G0)
   → Open Model & Algorithm Plugin Ecosystem, pIES Market, Reference Artifacts & Proportionate-Defense Cleanup (1.2.0 / E1–E5b & ADR-0018)
   → Plugin and device parity, offline suite, project clone, and demos (1.3.0)
+  → Engineering semantics and dimension-aware step dataset profiles (1.4.0)
 ```
 
-*(Note: `0.2.0` through `1.3.0` have been delivered and recorded in the [Changelog](README.md).)*
+*(See the [Changelog](README.md) for releases from `0.2.0` through `1.4.0`.)*
 
-## Post-`1.3.0` `1.x` Evolution Plan
+## Post-`1.4.0` `1.x` Evolution Plan
 
-### `1.4.0` — Engineering Semantics, Dataset Profiling, and AI Collaborative Workflow
+### `1.5.0` — MCP Collaborative Workflow
 
-- Document engineering semantics (units, physical meaning, sign conventions, calculation basis, valid ranges, and examples) within each parameter's authoritative domain, serving both UI field guidance and external AI clients;
-- Provide dimension-aware statistical quality profiles and sampled curve previews for time-series datasets;
-- Expose MCP collaboration via lightweight revocable credentials covering project draft authoring, capability/semantic discovery, full project validation diagnostics, and contract lookup, manifest validation, build, and offline self-test diagnostics for device model and algorithm plugin development, while keeping formal calculation submission strictly human-confirmed;
-- Enable external AI via MCP to transform non-standard Excel workbooks into contract-compliant datasets with recorded provenance notes and quality diagnostics;
-- Generate traceable single-scenario planning reports grounded in frozen snapshots and structured computation evidence.
+- Expose MCP collaboration via lightweight revocable credentials covering read-only discovery (enabled devices and ports, available plugins and parameter schemas, engineering semantics, dataset profiles, full project validation diagnostics, and sealed result data) and project draft authoring, while keeping formal calculation submission strictly human-confirmed;
+- Enable external AI via MCP to transform non-standard Excel workbooks into contract-compliant datasets with recorded provenance notes, quality diagnostics, and formula-injection protection;
+- Provide public contract lookup, manifest and package layout validation, controlled image builds, and `--network=none` offline self-test diagnostics for device model and algorithm plugin development over the same MCP channel.
 
-**Exit Criteria**: UI guidance and MCP consume the same engineering semantic sources; AI can complete data preparation, draft modeling, full project validation, and device/plugin contract validation and self-test diagnostics via MCP without bypassing human submission of formal runs; core planning report metrics and charts project directly from frozen computation evidence with explicit provenance for narrative text.
+**Exit Criteria**: UI guidance and MCP consume the same engineering semantic and dataset profile sources; AI can complete non-standard Excel cleaning and import, model and configuration draft authoring, full project validation diagnostics, and device/plugin contract validation, builds, and offline self-test diagnostics via MCP without bypassing human submission of formal runs.
 
-### `1.5.0` — Planning–Operation Closed Loop, Multi-Scenario Comparison, and Specialized Evaluation
+### `1.6.0` — Planning–Operation Closed Loop and Specialized Evaluation Ecosystem
 
-- Support typical-condition capacity sizing and one-click locking of selected build decisions and capacities into a derived scheme for full continuous-horizon operational verification;
-- Support deterministic batch sensitivity sweeps and side-by-side comparison across completed multi-topology schemes, extending planning reports with multi-scenario comparison sections;
-- Deliver open plugins for multi-energy levelized energy cost evaluation (electricity, heat, cooling, storage, etc.), standalone equity and debt-financing evaluation, and infeasibility diagnostics.
+- Support typical-condition capacity sizing and one-click locking of selected build activation states and planned capacities into a derived scheme for full continuous-horizon operational verification;
+- Deliver open plugins for multi-energy levelized energy cost evaluation (electricity, heat, cooling, storage, etc.), standalone equity and debt-financing financial evaluation, and infeasibility slack diagnostics.
 
-**Exit Criteria**: Typical-condition sizing locks both build activation states and capacities for continuous-horizon verification; batch parameter sweeps execute as independent scheduled tasks with traceable aggregated results; multi-scheme comparison and distinct financial perspectives display clearly without conflating baseline-difference tax models; infeasibility diagnostics run independently without altering source task outcomes.
+**Exit Criteria**: Typical-condition sizing locks both build activation states and planned capacities for continuous-horizon verification; distinct financial and levelized-cost perspectives display clearly without conflating baseline-difference tax models; infeasibility diagnostics run independently against frozen inputs without altering source task outcomes.
+
+### `1.7.0` — Batch Sensitivity Sweeps, Multi-Scenario Comparison, and Planning Reports
+
+- Support deterministic batch parameter sensitivity sweeps that derive parameter combinations, schedule independent calculation tasks, and map aggregated results;
+- Support side-by-side comparison across completed multi-topology schemes, presenting installed capacities, investments, operating costs, core financial and levelized-cost metrics, carbon emissions, and declared evaluation perspectives;
+- Deterministically export traceable planning reports (supporting both single-scheme and multi-scheme comparisons) from frozen snapshots and structured computation evidence, and expose standardized structured report data packages for external AI narrative drafting via MCP.
+
+**Exit Criteria**: Batch parameter sweeps execute as independent scheduled tasks with traceable aggregated results; multi-scheme comparison clearly surfaces cross-topology differences and perspective boundaries without forced normalized ranking; all metrics, tables, and chart data in single- and multi-scheme planning reports are deterministically generated from frozen computation evidence, structured report data packages retain task, snapshot, and result references with citable evidence provenance for externally drafted narrative text, and no LLM clients or online document-draft state machines are embedded inside the backend.
 
 ## `2.0.0`
 

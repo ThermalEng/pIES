@@ -126,7 +126,7 @@ EXPLICIT_CALC_PATCH = {
     "payload": {
         "mode": "fixed_operation",
         "generator": "ies.generator.highs_milp@3.4.0",
-        "solver": "ies.solver.highs@1.7.2",
+        "solver": "ies.solver.highs@1.7.3",
         "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
     },
 }
@@ -151,7 +151,7 @@ _CALC_PAYLOAD = {
     "mode": "planning",
     "predictions": [],
     "generator": "ies.generator.highs_milp@3.4.0",
-    "solver": "ies.solver.highs@1.7.2",
+    "solver": "ies.solver.highs@1.7.3",
     "algorithm": None,
     "evaluators": [],
     "precision": "medium",
@@ -425,43 +425,6 @@ def test_projects_crud_keys_and_visibility(
 # 数据
 # ---------------------------------------------------------------------------
 
-DATA_COLUMNS = (
-    "timestamp",
-    "e_load",
-    "h_load",
-    "c_load",
-    "t_ambient",
-    "ghi",
-    "electricity_price",
-    "grid_emission_factor",
-)
-
-
-def _make_year_csv() -> bytes:
-    """内联整年 1h CSV(本地 2025-01-01 起, 与集成测试同构的数据形态)。"""
-    import datetime as _dt
-
-    lines = [",".join(DATA_COLUMNS)]
-    start = _dt.datetime(2025, 1, 1, 0, 0)
-    for i in range(8760):
-        ts = start + _dt.timedelta(hours=i)
-        hour = i % 24
-        ghi = 300.0 if 6 <= hour <= 18 else 0.0
-        lines.append(
-            ",".join(
-                [
-                    ts.strftime("%Y-%m-%d %H:%M"),
-                    f"{100.0 + (i % 24) * 5.0:g}",
-                    f"{50.0 + (i % 12) * 3.0:g}",
-                    f"{30.0 + (i % 10) * 2.0:g}",
-                    f"{15.0 + 8.0 * (i / 24.0 % 1):g}",
-                    f"{ghi:g}",
-                    "0.6",
-                    "0.581",
-                ]
-            )
-        )
-    return ("\n".join(lines) + "\n").encode("utf-8")
 
 
 def _make_dataset(client: TestClient, headers: dict[str, str], pid: int, name: str) -> int:
@@ -479,6 +442,8 @@ def _make_dataset(client: TestClient, headers: dict[str, str], pid: int, name: s
 def test_datasets_crud_and_upload(
     client: TestClient, admin_headers: dict
 ) -> None:
+    from test_dataset_api import make_csv
+
     uid = _uid()
     owner = _register_user(client, f"contract_data_{uid}")
     pid = _make_project(client, owner, f"contract_data_{uid}")
@@ -498,7 +463,7 @@ def test_datasets_crud_and_upload(
     resp = client.post(
         f"/api/projects/{pid}/datasets/{ds_id}/versions",
         data={"resolution": "1h", "utc_offset_minutes": "480"},
-        files={"file": ("data.csv", _make_year_csv(), "text/csv")},
+        files={"file": ("data.csv", make_csv(), "text/csv")},
         headers=owner,
     )
     assert resp.status_code == 201, resp.text

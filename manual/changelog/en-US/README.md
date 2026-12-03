@@ -6,12 +6,19 @@ This page records only implemented and accepted changes in reverse chronological
 
 | Scope | Current Status |
 |---|---|
-| Repository product version (`backend/pyproject.toml`) | `1.3.0` |
+| Repository product version (`backend/pyproject.toml`) | `1.4.0` |
 | Latest released version | `1.3.0` (2026-12-02 retired standalone SDK, migrated official core stage plugins and base device models into Market, shipped offline demo packages, and synced standalone `pIES-Market`) |
 | General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, and reference artifacts delivered |
-| Next development target | `1.4.0` (Engineering Semantics, Dataset Profiling, and AI Collaborative Workflow) |
-| Limited pilot release version | `1.3.0` |
+| Next development target | `1.5.0` (MCP Collaborative Workflow) |
+| Limited pilot release version | `1.4.0` |
 | First general public release version | `2.0.0` |
+
+## `1.4.0` — Engineering Semantics and Dataset Profiling
+
+- Device models and plugins can declare localized engineering guidance. The custom device editor updates common annotations in the active language. The canvas and calculation forms display guidance from the artifacts.
+- Official bilingual artifacts ship as new revisions or plugin releases. Both offline demo packages reference the updated calculation plugins.
+- Data Management uses standard device-data and price-series `step` CSVs. Convert older headerless timestamp CSVs before upload. Dataset versions can record source and conversion notes.
+- Dataset versions show dimension-aware profiles, monthly charts for calendar-aligned series, and original-resolution previews for peak windows and arbitrary start steps.
 
 ## `1.3.0` — 2026-12-02 — Plugin and Device Parity with Offline Setup
 

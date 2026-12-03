@@ -148,6 +148,7 @@ export interface Project {
   status: ProjectStatus
   owner_id: EntityId
   currency: Currency
+  project_baseline: { resolution: string; start_year: number; scenario_mode: string }
   schema_version: number
   current_draft_id: EntityId | null
   current_version_id: EntityId | null
@@ -371,6 +372,17 @@ export interface DraftModelSection {
  */
 export type EnergyCarrier = string
 
+export type EngineeringLocale = 'zh-CN' | 'en-US'
+export type LocalizedEngineeringText = Partial<Record<EngineeringLocale, string>>
+export interface EngineeringSemantics {
+  label?: LocalizedEngineeringText
+  description?: LocalizedEngineeringText
+  direction?: LocalizedEngineeringText
+  basis?: LocalizedEngineeringText
+  example?: LocalizedEngineeringText
+  quantity_kind?: 'capacity_factor'
+}
+
 export interface ParameterSpec {
   name: string
   unit: string | null
@@ -378,6 +390,7 @@ export interface ParameterSpec {
   max: number | null
   /** 默认值:数值参数为 number, 结构化参数为对象(如 grid_connection.import_tariff={peak,flat,valley})。 */
   default: number | string | Record<string, number> | null
+  engineering_semantics?: EngineeringSemantics
 }
 
 /** 接口类型(formats/device-model-yaml.md:121-141: in/out/bidirectional/predefined/blind)。 */
@@ -389,6 +402,7 @@ export interface DevicePortSpec {
   direction: InterfaceDirection
   energy_carrier: EnergyCarrier
   unit?: string | null
+  engineering_semantics?: EngineeringSemantics
 }
 
 export interface DeviceTypeSpec {

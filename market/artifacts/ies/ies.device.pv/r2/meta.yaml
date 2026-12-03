@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.device.pv
+kind: device_model
+revision: 2
+name:
+  zh_cn: 光伏
+  en_us: Photovoltaic (PV)
+description: Converts a prescribed solar output profile into electricity using installed capacity.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=1.4.0,<2.0.0'
+delisted: false

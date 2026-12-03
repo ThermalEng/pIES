@@ -753,6 +753,7 @@ export function deviceTypeFromServer(s: DeviceTypeDto): DeviceTypeSpec {
     direction: p.direction,
     energy_carrier: p.energy_carrier,
     unit: p.unit ?? null,
+    ...(p.engineering_semantics && { engineering_semantics: p.engineering_semantics }),
   }))
   // 注册表公开 DTO 用 names {zh-CN,en-US} 字典(无 name_zh/name_en 平铺字段),
   // 载能只存在于 ports[].energy_carrier(无 energy_carriers 顶层数组): 直接按
@@ -775,6 +776,7 @@ export function deviceTypeFromServer(s: DeviceTypeDto): DeviceTypeSpec {
           min: p.min ?? null,
           max: p.max ?? null,
           default: paramDefaultValue(p.default),
+          ...(p.engineering_semantics && { engineering_semantics: p.engineering_semantics }),
         },
       ]),
     ),

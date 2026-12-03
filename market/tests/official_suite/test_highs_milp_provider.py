@@ -471,6 +471,6 @@ def test_step_series_declared_from_variable_path() -> None:
     ] == [dict(d) for d in decls]
     for entry in metadata["step_series"]:
         assert isinstance(entry["scale"], float) and isinstance(entry["offset"], float)
-    assert metadata["generator"] == GENERATOR_REF == "ies.generator.highs_milp@1.0.0"
+    assert metadata["generator"] == GENERATOR_REF == "ies.generator.highs_milp@1.0.1"
     assert bundle.manifest.bundle["generator"] == GENERATOR_REF
     assert bundle.manifest.bundle["contract"] == "ies.solver-bundle.mps@1.0.0"

@@ -9,7 +9,25 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from iesplan.core.errors import ConflictError, NotFoundError
+from iesplan.core.diagnostics import SEVERITY_ERROR, Diagnostic
+from iesplan.core.errors import AppError, ConflictError, NotFoundError
+
+TIMELINE_MAP = {"15min": "quarter_hourly", "30min": "custom", "1h": "hourly"}
+SAMPLE_LICENSE = "CC-BY-4.0"
+DEFAULT_SOURCE_CATEGORY = "user_upload"
+
+
+class DataValidationError(AppError):
+    """Rejected dataset input with diagnostics locating the invalid values."""
+
+    code = "DATA-VAL-001"
+    severity = SEVERITY_ERROR
+    message_key = "ies.error.data_validation_failed"
+    http_status = 400
+
+    def __init__(self, diagnostics: list[Diagnostic], message: str = "") -> None:
+        self.diagnostics = list(diagnostics)
+        super().__init__(message or f"数据集校验失败: 共 {len(self.diagnostics)} 条阻断性诊断", blocking=True)
 
 
 class DatasetNotFoundError(NotFoundError):

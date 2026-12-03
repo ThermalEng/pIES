@@ -1,0 +1,162 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.battery
+  names:
+    zh-CN: 电池储能
+    en-US: Battery Storage
+properties:
+  capacity_kwh:
+    value: 1000
+    unit: kWh
+    valid_range:
+      minimum: 0
+      maximum: 10000000
+    engineering_semantics:
+      label:
+        zh-CN: 储能容量
+        en-US: Storage capacity
+      description:
+        zh-CN: 可充入的额定能量
+        en-US: Rated stored energy
+  rated_power_kw:
+    value: 500
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: 1000000
+    engineering_semantics:
+      label:
+        zh-CN: 额定充放功率
+        en-US: Rated charge and discharge power
+      description:
+        zh-CN: 充入或释放能量的功率上限
+        en-US: Power limit in either direction
+  charge_efficiency:
+    value: 0.95
+    unit: '1'
+    valid_range:
+      minimum: 0.5
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 充入效率
+        en-US: Charging efficiency
+      description:
+        zh-CN: 实际存入的能量与输入能量的比值
+        en-US: Stored energy divided by energy supplied for charging
+  discharge_efficiency:
+    value: 0.95
+    unit: '1'
+    valid_range:
+      minimum: 0.5
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 放出效率
+        en-US: Discharging efficiency
+      description:
+        zh-CN: 输出能量与从储能扣除的能量的比值
+        en-US: Delivered energy divided by energy withdrawn from storage
+  initial_soc:
+    value: 0.5
+    unit: '1'
+    valid_range:
+      minimum: 0
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 初始荷能状态
+        en-US: Initial state of charge
+      description:
+        zh-CN: 首步之前储存的能量占额定容量比例
+        en-US: Fraction of rated capacity stored before the first step
+  min_soc:
+    value: 0.1
+    unit: '1'
+    valid_range:
+      minimum: 0
+      maximum: 0.5
+    engineering_semantics:
+      label:
+        zh-CN: 最小荷能状态
+        en-US: Minimum state of charge
+      description:
+        zh-CN: 允许使用的最小荷能比例
+        en-US: Lower bound on stored energy as a fraction of capacity
+  max_soc:
+    value: 0.9
+    unit: '1'
+    valid_range:
+      minimum: 0.5
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 最大荷能状态
+        en-US: Maximum state of charge
+      description:
+        zh-CN: 允许使用的最大荷能比例
+        en-US: Upper bound on stored energy as a fraction of capacity
+  cycle_life:
+    value: 6000
+    unit: '1'
+    valid_range:
+      minimum: 100
+      maximum: 20000
+    engineering_semantics:
+      label:
+        zh-CN: 循环寿命
+        en-US: Cycle life
+      description:
+        zh-CN: 设备寿命内的等效完整充放循环次数
+        en-US: Equivalent full charge-discharge cycles over equipment life
+interfaces:
+  electricity:
+    type: bidirectional
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: null
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 电力交换
+        en-US: Electric power exchange
+      description:
+        zh-CN: 电池与电网络之间的净交换功率
+        en-US: Net exchange of active power between the battery and electric network
+      direction:
+        zh-CN: 正值为向网络供给，负值为从网络吸收。
+        en-US: Positive values supply the network and negative values draw from it.
+equations:
+  variables:
+    stored_energy:
+      unit: kWh
+      valid_range:
+        minimum: 0
+        maximum: null
+      initial:
+        expression: initial_soc * capacity_kwh
+    above_minimum:
+      unit: kWh
+      valid_range:
+        minimum: 0
+        maximum: null
+    below_maximum:
+      unit: kWh
+      valid_range:
+        minimum: 0
+        maximum: null
+    charge:
+      unit: kW
+      valid_range:
+        minimum: 0
+        maximum:
+          property_ref: rated_power_kw
+    discharge:
+      unit: kW
+      valid_range:
+        minimum: 0
+        maximum:
+          property_ref: rated_power_kw
+  relations: [{id: power_balance, expression: 'electricity[t] = discharge[t] - charge[t]'}, {id: charge_discharge_exclusivity, expression: 'charge[t] * discharge[t] = 0'}, {id: energy_update, expression: 'stored_energy[t] = stored_energy[t-1] + (charge[t] * charge_efficiency - discharge[t] / discharge_efficiency) * step_duration'}, {id: minimum_energy, expression: 'above_minimum[t] = stored_energy[t] - min_soc * capacity_kwh'}, {id: maximum_energy, expression: 'below_maximum[t] = max_soc * capacity_kwh - stored_energy[t]'}]

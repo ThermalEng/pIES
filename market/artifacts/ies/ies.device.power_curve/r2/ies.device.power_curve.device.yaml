@@ -1,0 +1,57 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.power_curve
+  names:
+    zh-CN: 单位装机出力（电）
+    en-US: Capacity-normalized Electric Output
+properties:
+  installed_capacity_kw:
+    value: 100
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: 1000000
+    engineering_semantics:
+      label:
+        zh-CN: 装机功率
+        en-US: Installed nameplate capacity
+      description:
+        zh-CN: 与逐步单位出力相乘得到设备出力
+        en-US: Multiply by per-unit generation at each step to obtain output power
+interfaces:
+  unit_output:
+    type: predefined
+    carrier: electricity
+    unit: '1'
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 单位出力序列
+        en-US: Per-unit output series
+      description:
+        zh-CN: 每步资源可用出力占装机功率的比例
+        en-US: Available generation in each step as a fraction of rated capacity
+      quantity_kind: capacity_factor
+  electric_out:
+    type: out
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 电输出
+        en-US: Electric output
+      description:
+        zh-CN: 由设备向电网络供给的有功功率
+        en-US: Active power supplied by the device to the electric network
+      direction:
+        zh-CN: 正值表示设备向网络供给。
+        en-US: Positive values supply the network.
+equations:
+  variables: {}
+  relations: [{id: normalized_generation, expression: 'electric_out[t] = installed_capacity_kw * unit_output[t]'}]

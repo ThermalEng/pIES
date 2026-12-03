@@ -70,8 +70,8 @@ CALC_CONFIG_SAMPLE: dict[str, Any] = {
     "schema_version": "1.0.0",
     "mode": "planning",
     "precision": "medium",
-    "generator": "ies.generator.highs_milp@1.0.0",
-    "solver": "ies.solver.highs@1.7.2",
+    "generator": "ies.generator.highs_milp@1.0.1",
+    "solver": "ies.solver.highs@1.7.3",
     "algorithm": None,
     "predictions": [],
     "evaluators": [],
@@ -143,7 +143,7 @@ def _create_project(client: TestClient, user, name: str, **kw: Any) -> int:
 def _make_dataset_csv() -> bytes:
     from test_dataset_api import make_csv
 
-    return make_csv("1h", 480)
+    return make_csv("1h")
 
 
 def _seed_rich_project(
@@ -160,17 +160,17 @@ def _seed_rich_project(
     csv_bytes = _make_dataset_csv()
     ds = create_dataset(db_session, pid, "园区负荷数据", user_id=owner.id)
     v1 = upload_dataset_version(
-        db_session, ds.id, "1h", 480, {}, csv_bytes, {}, user_id=owner.id
+        db_session, ds.id, "1h", csv_bytes, {}, user_id=owner.id
     )
     v2 = upload_dataset_version(
-        db_session, ds.id, "1h", 480, {}, csv_bytes, {}, user_id=owner.id
+        db_session, ds.id, "1h", csv_bytes, {}, user_id=owner.id
     )
     ds2 = create_dataset(db_session, pid, "气象辐照数据", user_id=owner.id)
     ds2_v1 = upload_dataset_version(
-        db_session, ds2.id, "1h", 480, {}, csv_bytes, {}, user_id=owner.id
+        db_session, ds2.id, "1h", csv_bytes, {}, user_id=owner.id
     )
     ds2_v2 = upload_dataset_version(
-        db_session, ds2.id, "1h", 480, {}, csv_bytes, {}, user_id=owner.id
+        db_session, ds2.id, "1h", csv_bytes, {}, user_id=owner.id
     )
 
     # 2. 保存项目自定义设备模型
@@ -326,7 +326,7 @@ def _seed_rich_project(
         calc_config_snapshot=copy.deepcopy(CALC_CONFIG_SAMPLE),
         schema_version="1.0.0",
         result_adapter="ies.result-adapter@1.0.0",
-        executor="ies.solver.highs@1.7.2",
+        executor="ies.solver.highs@1.7.3",
         random_seed=42,
         device_models={},
         evaluation={"operation_years": 15},

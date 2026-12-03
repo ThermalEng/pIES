@@ -104,7 +104,11 @@ export default function DemandRateEditor({ mode, text, onChange, disabled = fals
           <FormField label={pt('ies.finance.demand_id')} htmlFor="finance-demand-new-id">
             <Input id="finance-demand-new-id" value={newId} onChange={(e) => setNewId(e.target.value)} disabled={disabled} />
           </FormField>
-          <FormField label={`${pt('ies.finance.demand_rate')} (${currency}/kW)`} htmlFor="finance-demand-new-rate">
+          <FormField label={`${pt('ies.finance.demand_rate')} (${currency}/kW)`} htmlFor="finance-demand-new-rate"
+            hint={<EngineeringHelp name={pt('ies.finance.demand_rate')} semantics={engineeringDescription(
+              '需量单价乘以各自然月的最大计费功率，按月计费。',
+              'Multiply this rate by each calendar month’s maximum billable power to obtain the monthly charge.',
+            )} />}>
             <Input id="finance-demand-new-rate" value={newRate} onChange={(e) => setNewRate(e.target.value)} disabled={disabled} />
           </FormField>
           <Button variant="secondary" disabled={disabled || (!!text.trim() && (!doc || !validCharges))} onClick={() => {
@@ -122,3 +126,4 @@ export default function DemandRateEditor({ mode, text, onChange, disabled = fals
     </div>
   )
 }
+import { EngineeringHelp, engineeringDescription } from '../../../components/EngineeringHelp'

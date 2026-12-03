@@ -305,21 +305,16 @@ class TestDeviceDataUploadAccepted:
         assert lines[9] == "1,49.0"
         assert stored.endswith(b"\n") and b"\r" not in stored
 
-    def test_explicit_fields_surfaced_as_warning(
+    def test_headerless_timestamp_csv_is_rejected(
         self, client: TestClient, db: Session
     ) -> None:
-        """device-data 显式 fields 表单不静默丢弃：201 + 非阻断警告。"""
+        """只有声明公开 step 契约的 CSV 才能创建版本。"""
         user = make_user(db, "dd_owner_fields")
         pid = _create_project(client, user, "显式字段项目")
         ds_id = _make_dataset(client, pid, user)
-        raw = _dd_bytes(BASE_META, _rows([48.0, 49.0], 24))
-        status, body = _upload(
-            client, pid, user, ds_id, raw,
-            fields={"e_load": {"unit": "kWh"}},
-        )
-        assert status == 201, body
-        codes = [d["code"] for d in body["diagnostics"]]
-        assert "DATA-FILE-005" in codes, body
+        status, body = _upload(client, pid, user, ds_id, b"timestamp,load\n2026-01-01 00:00,48\n")
+        assert status == 400, body
+        assert "DATA-META-003" in _diag_codes(body)
 
 
 def _upload_history_version(db, client, pid, user, name, raw, store=None):

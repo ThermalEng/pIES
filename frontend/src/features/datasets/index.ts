@@ -12,9 +12,10 @@ export {
   listVersions,
   unbindVersion,
   uploadDataset,
-  versionFieldNames,
+  createSampleDataset,
+  datasetProfile,
 } from './api'
-export type { DatasetUploadDetailedInput } from './api'
+export type { DatasetProfileResponse, DatasetUploadDetailedInput } from './api'
 export { datasetVersionFromServer, qualityFromServer } from './mappers'
 export type {
   DatasetCreateResponseDto,

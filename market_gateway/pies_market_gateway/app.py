@@ -171,7 +171,7 @@ def create_app(
     otp_last_sent: dict[str, float] = {}
     otp_cooldown_lock = threading.Lock()
 
-    app = FastAPI(title="pIES Market Submission Gateway", version="1.3.0")
+    app = FastAPI(title="pIES Market Submission Gateway", version="1.4.0")
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
@@ -338,7 +338,7 @@ def create_app(
                     names_map["en_us"] = name_en_us.strip()
                 desc_text = (description or "").strip() or f"Device model {artifact_id}"
                 lic_text = (license or "").strip() or "MPL-2.0"
-                compat_map = compat_override or {"pies": ">=1.3.0,<2.0.0"}
+                compat_map = compat_override or {"pies": f">={app.version},<2.0.0"}
                 title_label = names_map.get("en_us") or artifact_id
                 readme_content = (
                     (readme_markdown or "").strip()

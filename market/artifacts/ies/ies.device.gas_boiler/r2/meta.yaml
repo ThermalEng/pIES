@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.device.gas_boiler
+kind: device_model
+revision: 2
+name:
+  zh_cn: 燃气锅炉
+  en_us: Gas Boiler
+description: Converts gaseous fuel into heat at a specified conversion efficiency.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=1.4.0,<2.0.0'
+delisted: false

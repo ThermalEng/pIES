@@ -668,7 +668,7 @@ def test_e2e_device_and_plugin_submissions_and_conflict(
         assert list(pub_doc["publishers"]) == ["acme"]
         dev_dir = checkout / "artifacts/acme/acme.device.chp_unit/r1"
         dev_meta = load_safe_yaml((dev_dir / "meta.yaml").read_text(encoding="utf-8"))
-        assert dev_meta["compatibility"] == {"pies": ">=1.3.0,<2.0.0"}
+        assert dev_meta["compatibility"] == {"pies": ">=1.4.0,<2.0.0"}
         validate_device_model_mapping(
             load_safe_yaml((dev_dir / "acme.device.chp_unit.device.yaml").read_text(encoding="utf-8"))
         )
