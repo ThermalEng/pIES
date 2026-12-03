@@ -7,12 +7,14 @@
 from iesplan.application.results.content import index_evidence_projection, store_evidence_projection
 from iesplan.application.results.endpoint_cases import (
     assess_task_evidence,
+    assess_task_evidence_case,
     create_check_task_case,
     get_selection_diff,
     list_assessments_case,
     read_task_hourly,
     retry_evaluator_case,
     select_task_result,
+    select_task_result_case,
 )
 from iesplan.application.results.writes import (
     ASSESSMENT_RULE_VERSION,
@@ -46,7 +48,6 @@ from iesplan.application.results.writes import (
     selection_diff,
     update_result_index,
 )
-
 from iesplan.results import EvidenceInvalidError
 
 __all__ = [
@@ -67,6 +68,7 @@ __all__ = [
     "ResultInvalidRequestError",
     "assess_evidence",
     "assess_task_evidence",
+    "assess_task_evidence_case",
     "assessment_to_dict",
     "build_diff_patch",
     "create_check_task_case",
@@ -88,6 +90,7 @@ __all__ = [
     "run_check_task",
     "select_result",
     "select_task_result",
+    "select_task_result_case",
     "selection_diff",
     "update_result_index",
 ]

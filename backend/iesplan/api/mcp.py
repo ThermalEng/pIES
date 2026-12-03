@@ -10,9 +10,12 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -22,6 +25,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from iesplan import __version__
+from iesplan.api.datasets import MAX_UPLOAD_BYTES
 from iesplan.api.deps import get_request_db
 from iesplan.application import (
     configuration as config_app,
@@ -50,7 +54,7 @@ from iesplan.application import (
 from iesplan.application import (
     validations as validations_app,
 )
-from iesplan.core.errors import AppError, NotFoundError, error_envelope
+from iesplan.core.errors import AppError, ForbiddenError, NotFoundError, error_envelope, http_error
 from iesplan.core.jsonutil import jsonable
 from iesplan.core.schemas import (
     list_contract_schemas,
@@ -61,6 +65,7 @@ from iesplan.core.schemas import (
 )
 from iesplan.dataset.contracts import DataValidationError
 from iesplan.identity.contracts import McpTokenRecord, UserRecord
+from iesplan.tasks.contracts import IDEMPOTENCY_KEY_RE
 
 logger = logging.getLogger(__name__)
 
@@ -385,7 +390,369 @@ def _tool_get_task_result_series(
     )
 
 
+def _tool_get_task_inputs(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return {"inputs": tasks_app.task_inputs(db, user, args["project_id"], args["task_id"])}
+
+
+# ---------------------------------------------------------------------------
+# S2 项目建模、数据上传、配置与后处理编排工具（默认 MCP 凭证允许）
+# ---------------------------------------------------------------------------
+
+
+def _decode_csv_payload(args: dict[str, Any]) -> bytes:
+    """将纯载荷 UTF-8 文本或 Base64 字节流解码为 CSV 字节，复用上传大小上限（严禁服务端路径）。"""
+    csv_text = args.get("csv_text")
+    csv_base64 = args.get("csv_base64")
+    if csv_text is not None:
+        raw = csv_text.encode("utf-8")
+    else:
+        assert isinstance(csv_base64, str)
+        max_b64_chars = ((MAX_UPLOAD_BYTES + 2) // 3) * 4 + 16
+        if len(csv_base64) > max_b64_chars:
+            raise http_error(413, "API-REQ-001", "ies.error.file_too_large", max_bytes=MAX_UPLOAD_BYTES)
+        try:
+            raw = base64.b64decode(csv_base64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise http_error(
+                400, "API-REQ-001", "ies.error.invalid_base64", field="csv_base64"
+            ) from exc
+    if not raw:
+        raise http_error(400, "API-REQ-001", "ies.error.empty_file")
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise http_error(413, "API-REQ-001", "ies.error.file_too_large", max_bytes=MAX_UPLOAD_BYTES)
+    return raw
+
+
+def _tool_create_project(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    project = projects_app.create_project(
+        db,
+        user,
+        name=args["name"],
+        currency=args.get("currency", "CNY"),
+        baseline_resolution=args["baseline_resolution"],
+        baseline_start_year=args["baseline_start_year"],
+        baseline_scenario_mode=args.get("baseline_scenario_mode", "single"),
+        description=args.get("description"),
+    )
+    return {"project": projects_app.project_to_dict(project), "my_role": "owner"}
+
+
+def _tool_clone_project(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return projects_app.clone_project_case(
+        db,
+        user,
+        args["project_id"],
+        name=args.get("name"),
+        description=args.get("description"),
+    )
+
+
+def _tool_archive_project(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return projects_app.archive_project_case(db, user, args["project_id"])
+
+
+def _tool_unarchive_project(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return projects_app.unarchive_project_case(db, user, args["project_id"])
+
+
+def _tool_create_dataset(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    ds = datasets_app.create_dataset_case(
+        db,
+        user,
+        project_id=args["project_id"],
+        name=args["name"],
+        source_category=args.get("source_category"),
+        license=args.get("license"),
+        provenance=args.get("provenance"),
+        description=args.get("description"),
+    )
+    return {"dataset": _dataset_summary(ds)}
+
+
+def _tool_upload_dataset_version(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    data_bytes = _decode_csv_payload(args)
+    meta: dict[str, Any] = {}
+    if args.get("source_category") is not None:
+        meta["source_category"] = args["source_category"]
+    if args.get("license") is not None:
+        meta["license"] = args["license"]
+    if args.get("created_reason") is not None:
+        meta["created_reason"] = args["created_reason"]
+    if args.get("provenance") is not None:
+        meta["provenance"] = args["provenance"]
+    if args.get("conversion_note") is not None:
+        meta["conversion_note"] = args["conversion_note"]
+
+    version = datasets_app.upload_dataset_version_case(
+        db,
+        user,
+        project_id=args["project_id"],
+        dataset_id=args["dataset_id"],
+        resolution=args["resolution"],
+        data=data_bytes,
+        meta=meta,
+    )
+    return {
+        "dataset_version": _dataset_version_summary(version),
+        "quality_report": version.quality_report,
+        "diagnostics": (version.quality_report or {}).get("diagnostics", []),
+    }
+
+
+def _tool_update_project_draft(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return projects_app.update_draft(db, user, args["project_id"], args["commands"])
+
+
+def _tool_list_project_models(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return {"project_models": models_app.get_project_models(db, user, args["project_id"])}
+
+
+def _tool_save_project_model(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return models_app.save_project_model(
+        db,
+        user,
+        args["project_id"],
+        model_yaml=args.get("model_yaml", ""),
+        source=args.get("source", "direct_yaml"),
+        template_id=args.get("template_id"),
+        template_inputs=args.get("template_inputs"),
+    )
+
+
+def _tool_remove_project_model(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    revision = models_app.delete_project_model(db, user, args["project_id"], args["model_id"])
+    return {"ok": True, "deleted": str(args["model_id"]), "project_revision": revision}
+
+
+def _tool_register_finance_profile(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return config_app.register_finance_profile_case(db, user, args["finance_profile"])
+
+
+def _tool_set_project_finance_profile(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return config_app.set_project_profile_case(db, user, args["project_id"], args["profile_ref"])
+
+
+def _tool_get_project_finance_overrides(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return config_app.get_finance_overrides_case(db, user, args["project_id"])
+
+
+def _tool_save_project_finance_overrides(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return config_app.save_finance_overrides_case(
+        db, user, args["project_id"], args["finance_overrides"]
+    )
+
+
+def _tool_clear_project_finance_overrides(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return config_app.delete_finance_overrides_case(db, user, args["project_id"])
+
+
+def _tool_save_project_planning_config(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return config_app.save_planning_config_case(
+        db, user, args["project_id"], args["planning_config"]
+    )
+
+
+def _tool_save_project_calculation_config(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return config_app.save_calculation_config_case(
+        db,
+        user,
+        args["project_id"],
+        args["calculation_config"],
+        **_stage_registries(req),
+    )
+
+
+def _tool_create_project_version(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    version = projects_app.create_version(
+        db,
+        user,
+        args["project_id"],
+        args["name"],
+        args.get("description"),
+        args.get("reason", "manual_save"),
+    )
+    return {"version": projects_app.version_to_dict(version)}
+
+
+def _tool_restore_project_version(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return projects_app.restore_version(
+        db,
+        user,
+        args["project_id"],
+        args["version_id"],
+        name=args.get("name"),
+        description=args.get("description"),
+    )
+
+
+def _tool_assess_task_result(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return results_app.assess_task_evidence_case(
+        db,
+        user,
+        args["project_id"],
+        args["task_id"],
+        args.get("assessment_type", "full"),
+    )
+
+
+def _tool_apply_task_result(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return projects_app.apply_scheme(
+        db,
+        user,
+        args["project_id"],
+        args["task_id"],
+        solution_id=args["solution_id"],
+        name=args.get("name"),
+        description=args.get("description"),
+    )
+
+
+# ---------------------------------------------------------------------------
+# S2 受控计算调度与方案决策工具（必须 allow_task_submission=True）
+# ---------------------------------------------------------------------------
+
+
+def _tool_submit_task(
+    db: Session, user: UserRecord, tok: McpTokenRecord, req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return tasks_app.submit_task_case(
+        db,
+        user,
+        args["project_id"],
+        args["task_type"],
+        config=args["config"],
+        idempotency_key=args.get("idempotency_key"),
+        evaluation=args["evaluation"],
+        confirmation_channel="mcp_token",
+        mcp_token_id=tok.id,
+        **_stage_registries(req),
+    )
+
+
+def _tool_cancel_task(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    reason = args.get("reason") or "user_cancel"
+    result = tasks_app.cancel_user_task(db, user, args["project_id"], args["task_id"], reason)
+    task = result["task"]
+    return {"task": task, "cancel_status": task["status"], "diagnostic": "cancel_ok"}
+
+
+def _tool_retry_task(
+    db: Session, user: UserRecord, tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return tasks_app.retry_user_task(
+        db,
+        user,
+        args["project_id"],
+        args["task_id"],
+        channel="mcp_token",
+        mcp_token_id=tok.id,
+    )
+
+
+def _tool_create_result_check_task(
+    db: Session, user: UserRecord, tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return results_app.create_check_task_case(
+        db,
+        user,
+        args["project_id"],
+        args["task_id"],
+        evidence_package_id=args.get("evidence_package_id"),
+        idempotency_key=args.get("idempotency_key"),
+        channel="mcp_token",
+        mcp_token_id=tok.id,
+    )
+
+
+def _tool_retry_task_evaluator(
+    db: Session, user: UserRecord, tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return results_app.retry_evaluator_case(
+        db,
+        user,
+        args["project_id"],
+        args["task_id"],
+        evaluator=args["evaluator"].strip(),
+        idempotency_key=args.get("idempotency_key"),
+        channel="mcp_token",
+        mcp_token_id=tok.id,
+    )
+
+
+def _tool_select_task_result(
+    db: Session, user: UserRecord, tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return results_app.select_task_result_case(
+        db,
+        user,
+        args["project_id"],
+        args["task_id"],
+        args["solution_id"],
+        args.get("selection_type", "adopt"),
+        reference_rule=args.get("reference_rule"),
+        reason=args.get("reason"),
+        channel="mcp_token",
+        mcp_token_id=tok.id,
+    )
+
+
 ToolHandler = Callable[[Session, UserRecord, McpTokenRecord, Request, dict[str, Any]], dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class _ToolSpec:
+    name: str
+    description: str
+    input_schema: dict[str, Any]
+    handler: ToolHandler
+    requires_task_submission: bool = False
+
 
 _PROJECT_ID_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -394,8 +761,26 @@ _PROJECT_ID_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
-_TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
-    (
+_TASK_REF_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["project_id", "task_id"],
+    "properties": {
+        "project_id": {"type": "integer", "minimum": 1},
+        "task_id": {"type": "integer", "minimum": 1},
+    },
+    "additionalProperties": False,
+}
+
+_IDEMPOTENCY_KEY_SCHEMA: dict[str, Any] = {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 128,
+    "pattern": IDEMPOTENCY_KEY_RE,
+}
+
+_TOOLS: tuple[_ToolSpec, ...] = (
+    # --- S1 只读发现与查询 ---
+    _ToolSpec(
         "get_platform_semantics",
         "Read single-source platform engineering parameter semantics (units, definitions, "
         "engineering impacts, and option descriptions).",
@@ -415,13 +800,13 @@ _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
         },
         _tool_get_platform_semantics,
     ),
-    (
+    _ToolSpec(
         "list_public_contracts",
         "List all single-source public contract JSON Schema filenames under contracts/schemas/.",
         {"type": "object", "properties": {}, "additionalProperties": False},
         _tool_list_public_contracts,
     ),
-    (
+    _ToolSpec(
         "get_public_contract",
         "Read a specific public contract JSON Schema by filename from contracts/schemas/.",
         {
@@ -432,7 +817,7 @@ _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
         },
         _tool_get_public_contract,
     ),
-    (
+    _ToolSpec(
         "list_help_docs",
         "List published Help Center documentation chapters for zh-CN or en-US.",
         {
@@ -444,7 +829,7 @@ _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
         },
         _tool_list_help_docs,
     ),
-    (
+    _ToolSpec(
         "get_help_doc",
         "Read a published Help Center Markdown chapter by chapter id and locale.",
         {
@@ -458,7 +843,7 @@ _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
         },
         _tool_get_help_doc,
     ),
-    (
+    _ToolSpec(
         "list_enabled_devices",
         "List enabled device models, properties, ports (interfaces), and engineering semantics "
         "for the user (optionally including project-local saved models).",
@@ -475,20 +860,20 @@ _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
         },
         _tool_list_enabled_devices,
     ),
-    (
+    _ToolSpec(
         "list_available_plugins",
         "List enabled computation stage plugins (predictor, generator, solver, evaluator, "
         "algorithm), capabilities, consumes/produces contracts, and parameters_schema.",
         {"type": "object", "properties": {}, "additionalProperties": False},
         _tool_list_available_plugins,
     ),
-    (
+    _ToolSpec(
         "list_finance_profiles",
         "List registered regional FinanceProfile entries.",
         {"type": "object", "properties": {}, "additionalProperties": False},
         _tool_list_finance_profiles,
     ),
-    (
+    _ToolSpec(
         "get_finance_profile",
         "Read a registered regional FinanceProfile by profile_id.",
         {
@@ -499,7 +884,7 @@ _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
         },
         _tool_get_finance_profile,
     ),
-    (
+    _ToolSpec(
         "list_projects",
         "List projects visible to the credential owner.",
         {
@@ -509,44 +894,50 @@ _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
         },
         _tool_list_projects,
     ),
-    (
+    _ToolSpec(
         "get_project",
         "Read project metadata, current working draft, and version history.",
         _PROJECT_ID_SCHEMA,
         _tool_get_project,
     ),
-    (
+    _ToolSpec(
         "get_project_finance_profile",
         "Read the regional FinanceProfile currently referenced by a project.",
         _PROJECT_ID_SCHEMA,
         _tool_get_project_finance_profile,
     ),
-    (
+    _ToolSpec(
+        "get_project_finance_overrides",
+        "Read the current project-level FinanceOverrides revision for a project.",
+        _PROJECT_ID_SCHEMA,
+        _tool_get_project_finance_overrides,
+    ),
+    _ToolSpec(
         "get_project_effective_finance",
         "Read the merged EffectiveFinanceConfig for a project.",
         _PROJECT_ID_SCHEMA,
         _tool_get_project_effective_finance,
     ),
-    (
+    _ToolSpec(
         "get_project_planning_config",
         "Read the current saved planning configuration revision for a project.",
         _PROJECT_ID_SCHEMA,
         _tool_get_project_planning_config,
     ),
-    (
+    _ToolSpec(
         "get_project_calculation_config",
         "Read the current saved calculation configuration revision for a project.",
         _PROJECT_ID_SCHEMA,
         _tool_get_project_calculation_config,
     ),
-    (
+    _ToolSpec(
         "list_project_datasets",
         "List datasets in a project along with each dataset's latest version metadata and "
         "quality report.",
         _PROJECT_ID_SCHEMA,
         _tool_list_project_datasets,
     ),
-    (
+    _ToolSpec(
         "get_dataset_profile",
         "Read dimension-aware engineering statistics, calendar monthly distribution (when "
         "anchored), and native-resolution representative window series for a dataset version.",
@@ -569,14 +960,14 @@ _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
         },
         _tool_get_dataset_profile,
     ),
-    (
+    _ToolSpec(
         "validate_project",
-        "Run full-project assembly, data binding, finance, planning, and calculation config "
-        "validation and return structured diagnostics.",
+        "Run read-only full-project assembly, data binding, finance, planning, and calculation "
+        "config validation and return structured diagnostics.",
         _PROJECT_ID_SCHEMA,
         _tool_validate_project,
     ),
-    (
+    _ToolSpec(
         "list_project_tasks",
         "List computation and analysis tasks in a project with status and outcome filters.",
         {
@@ -594,36 +985,27 @@ _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
         },
         _tool_list_project_tasks,
     ),
-    (
+    _ToolSpec(
         "get_task_detail",
         "Read task status, outcome, attempts, diagnostics, and frozen snapshot summary.",
-        {
-            "type": "object",
-            "required": ["project_id", "task_id"],
-            "properties": {
-                "project_id": {"type": "integer", "minimum": 1},
-                "task_id": {"type": "integer", "minimum": 1},
-            },
-            "additionalProperties": False,
-        },
+        _TASK_REF_SCHEMA,
         _tool_get_task_detail,
     ),
-    (
+    _ToolSpec(
+        "get_task_inputs",
+        "Read frozen snapshot inputs of a task (including evaluation confirmation block and "
+        "confirmation channel provenance).",
+        _TASK_REF_SCHEMA,
+        _tool_get_task_inputs,
+    ),
+    _ToolSpec(
         "get_task_result",
         "Read sealed task results including solver summary, financial evaluation, "
         "self-describing evaluation reports, and step series catalog.",
-        {
-            "type": "object",
-            "required": ["project_id", "task_id"],
-            "properties": {
-                "project_id": {"type": "integer", "minimum": 1},
-                "task_id": {"type": "integer", "minimum": 1},
-            },
-            "additionalProperties": False,
-        },
+        _TASK_REF_SCHEMA,
         _tool_get_task_result,
     ),
-    (
+    _ToolSpec(
         "get_task_result_series",
         "Read a paginated step window [start, end) of a specific solved step series.",
         {
@@ -646,11 +1028,440 @@ _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
         },
         _tool_get_task_result_series,
     ),
+    # --- S2 项目建模、数据上传、配置与版本编排（默认凭证可用） ---
+    _ToolSpec(
+        "create_project",
+        "Create a new project with fixed calculation baseline (resolution, start_year, "
+        "scenario_mode) and initial working draft.",
+        {
+            "type": "object",
+            "required": ["name", "baseline_resolution", "baseline_start_year"],
+            "properties": {
+                "name": {"type": "string", "minLength": 1, "maxLength": 200},
+                "currency": {"type": "string", "enum": ["CNY", "USD"], "default": "CNY"},
+                "baseline_resolution": {"type": "string", "enum": ["15min", "30min", "1h"]},
+                "baseline_start_year": {"type": "integer"},
+                "baseline_scenario_mode": {"type": "string", "enum": ["single"], "default": "single"},
+                "description": {"type": "string", "maxLength": 2000},
+            },
+            "additionalProperties": False,
+        },
+        _tool_create_project,
+    ),
+    _ToolSpec(
+        "clone_project",
+        "Lightweight-clone a project's editable working state and current dataset version "
+        "references without copying historical tasks or result evidence.",
+        {
+            "type": "object",
+            "required": ["project_id"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "name": {"type": "string", "minLength": 1, "maxLength": 200},
+                "description": {"type": "string", "maxLength": 2000},
+            },
+            "additionalProperties": False,
+        },
+        _tool_clone_project,
+    ),
+    _ToolSpec(
+        "archive_project",
+        "Archive an active project (read-only until unarchived; does not delete).",
+        _PROJECT_ID_SCHEMA,
+        _tool_archive_project,
+    ),
+    _ToolSpec(
+        "unarchive_project",
+        "Restore an archived project back to active status.",
+        _PROJECT_ID_SCHEMA,
+        _tool_unarchive_project,
+    ),
+    _ToolSpec(
+        "create_dataset",
+        "Create a dataset metadata container inside a project before uploading step CSV versions.",
+        {
+            "type": "object",
+            "required": ["project_id", "name"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "name": {"type": "string", "minLength": 1, "maxLength": 200},
+                "description": {"type": "string", "maxLength": 2000},
+                "source_category": {"type": "string", "minLength": 1, "maxLength": 100},
+                "license": {"type": "string", "minLength": 1, "maxLength": 200},
+                "provenance": {"type": "object"},
+            },
+            "additionalProperties": False,
+        },
+        _tool_create_dataset,
+    ),
+    _ToolSpec(
+        "upload_dataset_version",
+        "Upload a canonical ies.device-data or ies.price-series step CSV version via in-payload "
+        "UTF-8 text (csv_text) or Base64 bytes (csv_base64), optionally recording verbatim "
+        "provenance.conversion_note. Never accepts server file paths.",
+        {
+            "type": "object",
+            "required": ["project_id", "dataset_id", "resolution"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "dataset_id": {"type": "integer", "minimum": 1},
+                "resolution": {"type": "string", "enum": ["15min", "30min", "1h"]},
+                "csv_text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "UTF-8 canonical step CSV text (mutually exclusive with csv_base64).",
+                },
+                "csv_base64": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": (
+                        "Base64-encoded canonical step CSV bytes "
+                        "(mutually exclusive with csv_text)."
+                    ),
+                },
+                "source_category": {"type": "string", "minLength": 1, "maxLength": 100},
+                "license": {"type": "string", "minLength": 1, "maxLength": 200},
+                "conversion_note": {
+                    "type": "string",
+                    "maxLength": 2000,
+                    "description": (
+                        "Optional verbatim provenance note describing source workbook "
+                        "and conversion."
+                    ),
+                },
+                "provenance": {"type": "object"},
+                "created_reason": {"type": "string", "minLength": 1, "maxLength": 200},
+            },
+            "oneOf": [{"required": ["csv_text"]}, {"required": ["csv_base64"]}],
+            "additionalProperties": False,
+        },
+        _tool_upload_dataset_version,
+    ),
+    _ToolSpec(
+        "update_project_draft",
+        "Apply semantic draft commands to the project's working draft (e.g. model.upsert_device, "
+        "model.remove_device, model.upsert_connection, model.remove_connection, dataset.bind, "
+        "dataset.unbind, assembly.set_finance_binding, assembly.set_tariff_bindings, config.patch).",
+        {
+            "type": "object",
+            "required": ["project_id", "commands"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "commands": {
+                    "type": "array",
+                    "items": {"type": "object"},
+                    "description": "Ordered list of semantic draft commands.",
+                },
+            },
+            "additionalProperties": False,
+        },
+        _tool_update_project_draft,
+    ),
+    _ToolSpec(
+        "list_project_models",
+        "List project-scoped saved custom device models.",
+        _PROJECT_ID_SCHEMA,
+        _tool_list_project_models,
+    ),
+    _ToolSpec(
+        "save_project_model",
+        "Validate and save a project-scoped custom device model from inline YAML or template.",
+        {
+            "type": "object",
+            "required": ["project_id"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "model_yaml": {"type": "string", "maxLength": 2_000_000},
+                "source": {
+                    "type": "string",
+                    "enum": ["direct_yaml", "template"],
+                    "default": "direct_yaml",
+                },
+                "template_id": {"type": "string", "minLength": 1},
+                "template_inputs": {"type": "object"},
+            },
+            "additionalProperties": False,
+        },
+        _tool_save_project_model,
+    ),
+    _ToolSpec(
+        "remove_project_model",
+        "Remove a project-scoped saved device model by model_id.",
+        {
+            "type": "object",
+            "required": ["project_id", "model_id"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "model_id": {"type": "integer", "minimum": 1},
+            },
+            "additionalProperties": False,
+        },
+        _tool_remove_project_model,
+    ),
+    _ToolSpec(
+        "register_finance_profile",
+        "Register a regional FinanceProfile in the global profile registry.",
+        {
+            "type": "object",
+            "required": ["finance_profile"],
+            "properties": {"finance_profile": {"type": "object"}},
+            "additionalProperties": False,
+        },
+        _tool_register_finance_profile,
+    ),
+    _ToolSpec(
+        "set_project_finance_profile",
+        "Bind or switch a project's regional FinanceProfile by profile_ref ({id}) and "
+        "atomically regenerate EffectiveFinanceConfig.",
+        {
+            "type": "object",
+            "required": ["project_id", "profile_ref"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "profile_ref": {"type": "object"},
+            },
+            "additionalProperties": False,
+        },
+        _tool_set_project_finance_profile,
+    ),
+    _ToolSpec(
+        "save_project_finance_overrides",
+        "Save project-level FinanceOverrides and deterministically re-merge EffectiveFinanceConfig.",
+        {
+            "type": "object",
+            "required": ["project_id", "finance_overrides"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "finance_overrides": {"type": "object"},
+            },
+            "additionalProperties": False,
+        },
+        _tool_save_project_finance_overrides,
+    ),
+    _ToolSpec(
+        "clear_project_finance_overrides",
+        "Clear project-level FinanceOverrides and revert EffectiveFinanceConfig to the bare profile.",
+        _PROJECT_ID_SCHEMA,
+        _tool_clear_project_finance_overrides,
+    ),
+    _ToolSpec(
+        "save_project_planning_config",
+        "Save an immutable PlanningConfig revision for a project.",
+        {
+            "type": "object",
+            "required": ["project_id", "planning_config"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "planning_config": {"type": "object"},
+            },
+            "additionalProperties": False,
+        },
+        _tool_save_project_planning_config,
+    ),
+    _ToolSpec(
+        "save_project_calculation_config",
+        "Validate and save an immutable CalculationConfig revision for a project.",
+        {
+            "type": "object",
+            "required": ["project_id", "calculation_config"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "calculation_config": {"type": "object"},
+            },
+            "additionalProperties": False,
+        },
+        _tool_save_project_calculation_config,
+    ),
+    _ToolSpec(
+        "create_project_version",
+        "Create an immutable project version snapshot from the current working draft.",
+        {
+            "type": "object",
+            "required": ["project_id", "name"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "name": {"type": "string", "minLength": 1, "maxLength": 200},
+                "description": {"type": "string", "maxLength": 2000},
+                "reason": {"type": "string", "maxLength": 500, "default": "manual_save"},
+            },
+            "additionalProperties": False,
+        },
+        _tool_create_project_version,
+    ),
+    _ToolSpec(
+        "restore_project_version",
+        "Restore a historical project version by deriving a new version and updating the draft.",
+        {
+            "type": "object",
+            "required": ["project_id", "version_id"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "version_id": {"type": "integer", "minimum": 1},
+                "name": {"type": "string", "minLength": 1, "maxLength": 200},
+                "description": {"type": "string", "maxLength": 2000},
+            },
+            "additionalProperties": False,
+        },
+        _tool_restore_project_version,
+    ),
+    _ToolSpec(
+        "assess_task_result",
+        "Run deterministic four-dimension (or single-dimension) system assessment on a "
+        "completed task's latest evidence package.",
+        {
+            "type": "object",
+            "required": ["project_id", "task_id"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "task_id": {"type": "integer", "minimum": 1},
+                "assessment_type": {
+                    "type": "string",
+                    "enum": ["full", "physical", "optimality", "financial", "reliability"],
+                    "default": "full",
+                },
+            },
+            "additionalProperties": False,
+        },
+        _tool_assess_task_result,
+    ),
+    _ToolSpec(
+        "apply_task_result",
+        "Apply sealed planning solution parameters from a completed task back onto its source "
+        "version and derive a new project version and working draft.",
+        {
+            "type": "object",
+            "required": ["project_id", "task_id", "solution_id"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "task_id": {"type": "integer", "minimum": 1},
+                "solution_id": {"type": "integer", "minimum": 0},
+                "name": {"type": "string", "minLength": 1, "maxLength": 200},
+                "description": {"type": "string", "maxLength": 2000},
+            },
+            "additionalProperties": False,
+        },
+        _tool_apply_task_result,
+    ),
+    # --- S2 计算调度与方案选定（须 allow_task_submission=True） ---
+    _ToolSpec(
+        "submit_task",
+        "[Requires allow_task_submission] Submit a formal calc or optimization task. "
+        "Enforces full evaluation confirmation inputs, config_revision pinning, project "
+        "permissions, and snapshot freezing with MCP channel provenance.",
+        {
+            "type": "object",
+            "required": ["project_id", "task_type", "config", "evaluation"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "task_type": {"type": "string", "enum": ["calc", "optimization"]},
+                "config": {
+                    "type": "object",
+                    "description": "Task config including required saved config_revision integer.",
+                },
+                "evaluation": {
+                    "type": "object",
+                    "description": (
+                        "Mandatory top-level evaluation confirmation inputs "
+                        "(evaluation_years, construction_period, operation_years, discount_rate, "
+                        "construction_payments, maintenance_expenses, optional comparison)."
+                    ),
+                },
+                "idempotency_key": _IDEMPOTENCY_KEY_SCHEMA,
+            },
+            "additionalProperties": False,
+        },
+        _tool_submit_task,
+        requires_task_submission=True,
+    ),
+    _ToolSpec(
+        "cancel_task",
+        "[Requires allow_task_submission] Cancel a queued or running task.",
+        {
+            "type": "object",
+            "required": ["project_id", "task_id"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "task_id": {"type": "integer", "minimum": 1},
+                "reason": {"type": "string", "maxLength": 200},
+            },
+            "additionalProperties": False,
+        },
+        _tool_cancel_task,
+        requires_task_submission=True,
+    ),
+    _ToolSpec(
+        "retry_task",
+        "[Requires allow_task_submission] Manually retry a failed, timed-out, or cancelled task "
+        "reusing its frozen snapshot.",
+        _TASK_REF_SCHEMA,
+        _tool_retry_task,
+        requires_task_submission=True,
+    ),
+    _ToolSpec(
+        "create_result_check_task",
+        "[Requires allow_task_submission] Create an asynchronous result check task for an "
+        "existing evidence package.",
+        {
+            "type": "object",
+            "required": ["project_id", "task_id"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "task_id": {"type": "integer", "minimum": 1},
+                "evidence_package_id": {"type": "integer", "minimum": 1},
+                "idempotency_key": _IDEMPOTENCY_KEY_SCHEMA,
+            },
+            "additionalProperties": False,
+        },
+        _tool_create_result_check_task,
+        requires_task_submission=True,
+    ),
+    _ToolSpec(
+        "retry_task_evaluator",
+        "[Requires allow_task_submission] Retry a single failed/timed-out/cancelled evaluator "
+        "plugin against a completed task's frozen solution.",
+        {
+            "type": "object",
+            "required": ["project_id", "task_id", "evaluator"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "task_id": {"type": "integer", "minimum": 1},
+                "evaluator": {"type": "string", "minLength": 1},
+                "idempotency_key": _IDEMPOTENCY_KEY_SCHEMA,
+            },
+            "additionalProperties": False,
+        },
+        _tool_retry_task_evaluator,
+        requires_task_submission=True,
+    ),
+    _ToolSpec(
+        "select_task_result",
+        "[Requires allow_task_submission] Record a formal scheme selection (adopt or reference) "
+        "for a completed task's candidate solution with MCP channel audit provenance.",
+        {
+            "type": "object",
+            "required": ["project_id", "task_id", "solution_id"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "task_id": {"type": "integer", "minimum": 1},
+                "solution_id": {"type": "integer", "minimum": 0},
+                "selection_type": {
+                    "type": "string",
+                    "enum": ["adopt", "reference"],
+                    "default": "adopt",
+                },
+                "reference_rule": {"type": "string", "maxLength": 200},
+                "reason": {"type": "string", "maxLength": 2000},
+            },
+            "additionalProperties": False,
+        },
+        _tool_select_task_result,
+        requires_task_submission=True,
+    ),
 )
 
-_TOOL_ENTRIES: dict[str, tuple[Draft202012Validator, ToolHandler]] = {
-    name: (Draft202012Validator(schema), handler)
-    for name, _, schema, handler in _TOOLS
+_TOOL_ENTRIES: dict[str, tuple[Draft202012Validator, _ToolSpec]] = {
+    spec.name: (Draft202012Validator(spec.input_schema), spec)
+    for spec in _TOOLS
 }
 
 
@@ -734,10 +1545,12 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
                             "with explicit `# schema` / `# schema_version: 1.0.0` / unit headers; "
                             "preserve legitimate negative values (e.g., negative temperatures or "
                             "bidirectional power).\n"
-                            "4. Record a concise `conversion_note` summarizing source workbook, "
-                            "sheet, unit conversion, and any gap/leap-year handling.\n"
-                            "5. After upload, inspect `get_dataset_profile` to verify integral "
-                            "energy, peaks, and representative windows."
+                            "4. Call `create_dataset` and `upload_dataset_version` (passing `csv_text` "
+                            "or `csv_base64` with a concise verbatim `conversion_note` summarizing "
+                            "source workbook, sheet, unit conversion, and gap/leap-year handling), "
+                            "then bind via `update_project_draft` (`dataset.bind`) when applicable.\n"
+                            "5. Inspect `get_dataset_profile` to verify integral energy, peaks, "
+                            "and representative windows."
                         ),
                     },
                 }
@@ -758,13 +1571,20 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
                             "1. Discover available devices & ports via `list_enabled_devices`, "
                             "plugins & parameter schemas via `list_available_plugins`, and "
                             "platform parameter semantics via `get_platform_semantics`.\n"
-                            "2. Review datasets and dimensional profiles via `list_project_datasets` "
-                            "and `get_dataset_profile`.\n"
-                            "3. Review regional FinanceProfile options via `list_finance_profiles` "
-                            "and project saved configs via `get_project_finance_profile`, "
-                            "`get_project_planning_config`, and `get_project_calculation_config`.\n"
-                            "4. Run `validate_project` and resolve every blocking diagnostic "
-                            "before saving versions or submitting runs."
+                            "2. Create or clone a project (`create_project` / `clone_project`), "
+                            "upload and bind canonical datasets (`create_dataset`, "
+                            "`upload_dataset_version`, `update_project_draft`), and inspect "
+                            "dimensional profiles via `get_dataset_profile`.\n"
+                            "3. Author topology via `update_project_draft`, bind a regional "
+                            "FinanceProfile (`set_project_finance_profile`), save "
+                            "`save_project_finance_overrides`, `save_project_planning_config`, "
+                            "`save_project_calculation_config`, and snapshot a version via "
+                            "`create_project_version`.\n"
+                            "4. Run `validate_project` and resolve every blocking diagnostic. "
+                            "If your MCP credential has compute authorization enabled "
+                            "(`allow_task_submission=true`), submit via `submit_task` with full "
+                            "explicit `evaluation` confirmation inputs, then inspect "
+                            "`get_task_result` and `get_task_result_series`."
                         ),
                     },
                 }
@@ -890,8 +1710,9 @@ def _dispatch_rpc(
                 "serverInfo": {"name": "pIES", "version": __version__},
                 "instructions": (
                     "pIES stateless MCP adapter. Discover engineering semantics, public schemas, "
-                    "enabled devices/plugins, dataset profiles, validation diagnostics, and "
-                    "sealed results directly from authoritative platform endpoints."
+                    "enabled devices/plugins, author projects, upload step datasets via payload, "
+                    "save configs/versions, validate diagnostics, and (when allow_task_submission "
+                    "is enabled on the credential) submit/manage compute tasks and scheme selection."
                 ),
             },
         )
@@ -905,11 +1726,11 @@ def _dispatch_rpc(
             {
                 "tools": [
                     {
-                        "name": name,
-                        "description": desc,
-                        "inputSchema": schema,
+                        "name": spec.name,
+                        "description": spec.description,
+                        "inputSchema": spec.input_schema,
                     }
-                    for name, desc, schema, _ in _TOOLS
+                    for spec in _TOOLS
                 ]
             },
         )
@@ -925,7 +1746,7 @@ def _dispatch_rpc(
         else:
             arguments = params["arguments"]
 
-        validator, handler = _TOOL_ENTRIES[tool_name]
+        validator, spec = _TOOL_ENTRIES[tool_name]
         schema_errors = sorted(validator.iter_errors(arguments), key=lambda e: list(e.path))
         if schema_errors:
             first = schema_errors[0]
@@ -947,7 +1768,19 @@ def _dispatch_rpc(
             )
 
         try:
-            data = jsonable(handler(db, user, mcp_token, request, arguments))
+            if spec.requires_task_submission and not mcp_token.allow_task_submission:
+                raise ForbiddenError(
+                    "Current MCP credential does not have compute submission and scheme "
+                    "selection authorization enabled.",
+                    message_key="ies.diag.perm.mcp_task_submission_required",
+                    fix_hint_key="ies.fix.perm.denied",
+                    params={
+                        "tool": tool_name,
+                        "mcp_token_id": mcp_token.id,
+                        "required_capability": "allow_task_submission",
+                    },
+                )
+            data = jsonable(spec.handler(db, user, mcp_token, request, arguments))
             return _jsonrpc_ok(
                 req_id,
                 {

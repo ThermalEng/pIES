@@ -101,6 +101,14 @@ def assess_task_evidence(
         raise
 
 
+def assess_task_evidence_case(
+    db: Session, user: UserRecord, project_id: int, task_id: int, assessment_type: str = "full",
+) -> dict[str, Any]:
+    """触发新评估并返回序列化结果字典（单用例入口，供传输适配层直接转交）。"""
+    assessment = assess_task_evidence(db, user, project_id, task_id, assessment_type)
+    return {"assessment": results_writes.assessment_to_dict(db, assessment)}
+
+
 def select_task_result(
     db: Session,
     user: UserRecord,
@@ -110,6 +118,9 @@ def select_task_result(
     selection_type: str,
     reference_rule: str | None = None,
     reason: str | None = None,
+    *,
+    channel: str = "web_session",
+    mcp_token_id: int | None = None,
 ) -> tuple[ResultSelectionRecord, dict[str, Any] | None]:
     """选择结果(路由原顺序: 归属 → 选中写(提交) → 差异预览)。"""
     ensure_task_belongs(db, project_id, task_id)
@@ -117,12 +128,55 @@ def select_task_result(
         selection = results_writes.select_result(
             db, user, task_id, solution_id, selection_type,
             reference_rule=reference_rule, reason=reason,
+            channel=channel, mcp_token_id=mcp_token_id,
         )
         db.commit()
     except Exception:
         db.rollback()
         raise
     return selection, results_writes.selection_diff(db, project_id)
+
+
+def select_task_result_case(
+    db: Session,
+    user: UserRecord,
+    project_id: int,
+    task_id: int,
+    solution_id: int,
+    selection_type: str,
+    reference_rule: str | None = None,
+    reason: str | None = None,
+    *,
+    channel: str = "web_session",
+    mcp_token_id: int | None = None,
+) -> dict[str, Any]:
+    """选择结果完整用例并返回响应字典（单用例入口，含渠道追溯）。"""
+    selection, diff = select_task_result(
+        db,
+        user,
+        project_id,
+        task_id,
+        solution_id,
+        selection_type,
+        reference_rule=reference_rule,
+        reason=reason,
+        channel=channel,
+        mcp_token_id=mcp_token_id,
+    )
+    return {
+        "selection": {
+            "id": selection.id,
+            "project_id": selection.project_id,
+            "result_index_id": selection.result_index_id,
+            "selected_by": selection.selected_by,
+            "selected_at": selection.selected_at,
+            "reason": selection.reason,
+            "is_current": selection.is_current,
+            "channel": channel,
+            "mcp_token_id": mcp_token_id,
+        },
+        "diff": diff,
+    }
 
 
 def get_selection_diff(
@@ -177,6 +231,8 @@ def create_check_task_case(
     evidence_package_id: int | None = None,
     *,
     idempotency_key: str | None = None,
+    channel: str = "web_session",
+    mcp_token_id: int | None = None,
 ) -> dict[str, Any]:
     """创建检查任务完整用例(路由原顺序: 创建检查任务 → 跨包任务摘要)。
 
@@ -187,7 +243,10 @@ def create_check_task_case(
     """
     task, flags = results_writes.run_check_task(
         db, user, project_id, task_id,
-        evidence_package_id=evidence_package_id, idempotency_key=idempotency_key,
+        evidence_package_id=evidence_package_id,
+        idempotency_key=idempotency_key,
+        channel=channel,
+        mcp_token_id=mcp_token_id,
     )
     return {"task": task_summary(db, task), "replayed": bool(flags.get("replay", False))}
 
@@ -213,6 +272,8 @@ def retry_evaluator_case(
     *,
     evaluator: str,
     idempotency_key: str | None = None,
+    channel: str = "web_session",
+    mcp_token_id: int | None = None,
 ) -> dict[str, Any]:
     """单项评价器重试用例：保留已完成源任务状态不变，派生独立 analysis 子任务重试单个评价器。"""
     from iesplan.application.worker import save_evaluator_retry_request
@@ -304,17 +365,21 @@ def retry_evaluator_case(
             base_evidence_id=package.id,
             idempotency_key=idempotency_key,
         )
+        retry_diag_context: dict[str, Any] = {
+            "source_task_id": source_task.id,
+            "evaluator": evaluator,
+            "base_evidence_id": package.id,
+            "channel": channel,
+        }
+        if mcp_token_id is not None:
+            retry_diag_context["mcp_token_id"] = mcp_token_id
         tasks_domain.append_diagnostic(
             db,
             task_id=retry_task.id,
             level="info",
             code="TASK_QUEUED",
             message=f"单项评价器重试已排队: {evaluator}",
-            context={
-                "source_task_id": source_task.id,
-                "evaluator": evaluator,
-                "base_evidence_id": package.id,
-            },
+            context=retry_diag_context,
         )
         pool = POOL_BY_TYPE[retry_task.type]
         tasks_domain.enqueue(

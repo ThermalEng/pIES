@@ -1,0 +1,1433 @@
+"""1.5.0-S2 MCP 项目建模编排、受控计算与方案决策闭环、conversion_note 全链路及 Excel 防公式执行测试。"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import zipfile
+from collections.abc import Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from auth_helpers import login_headers, make_user
+from device_testkit import seed_official_devices
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+from stage_testkit import seed_official_stage_plugins
+from test_config_revisions import PROFILE_PAYLOAD
+
+from iesplan import audit as audit_domain
+from iesplan import results as results_domain
+from iesplan import tasks as tasks_domain
+from iesplan.api.deps import get_request_db
+from iesplan.application import packages as packages_app
+from iesplan.application import projects as projects_app
+from iesplan.application.datasets.lifecycle import _normalize_upload_provenance
+from iesplan.application.packages.transfers import export_excel
+from iesplan.application.tasks.submissions import _evaluation_identity
+from iesplan.config import settings
+from iesplan.db import Base
+from iesplan.main import create_app
+from iesplan.package import ImportValidationError
+from iesplan.storage import get_object, put_object
+
+
+@pytest.fixture()
+def engine() -> Iterator[object]:
+    eng = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(eng)
+    yield eng
+    eng.dispose()
+
+
+@pytest.fixture()
+def db(engine) -> Iterator[Session]:
+    with Session(engine, expire_on_commit=False) as session:
+        seed_official_stage_plugins(session)
+        yield session
+
+
+@pytest.fixture(autouse=True)
+def _clean_tables(engine) -> Iterator[None]:
+    yield
+    with engine.begin() as conn:
+        for table in reversed(Base.metadata.sorted_tables):
+            conn.execute(table.delete())
+
+
+@pytest.fixture()
+def client(db: Session, tmp_path: Path, monkeypatch) -> Iterator[TestClient]:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    app = create_app()
+
+    def _override_db() -> Iterator[Session]:
+        yield db
+
+    app.dependency_overrides[get_request_db] = _override_db
+    with TestClient(app, raise_server_exceptions=False) as test_client:
+        yield test_client
+
+
+def _mcp_post(client: TestClient, payload: dict[str, Any], *, token: str):
+    return client.post(
+        "/api/mcp",
+        json=payload,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json, text/event-stream",
+        },
+    )
+
+
+def _mcp_call(
+    client: TestClient,
+    token: str,
+    tool_name: str,
+    arguments: dict[str, Any] | None = None,
+    req_id: int = 1,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    resp = _mcp_post(
+        client,
+        {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "method": "tools/call",
+            "params": {"name": tool_name, "arguments": arguments or {}},
+        },
+        token=token,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert "result" in body, body
+    result = body["result"]
+    return result, json.loads(result["content"][0]["text"])
+
+
+def _issue_mcp_token(
+    client: TestClient,
+    headers: dict[str, str],
+    *,
+    name: str,
+    allow_task_submission: bool = False,
+) -> tuple[int, str]:
+    resp = client.post(
+        "/api/auth/mcp-tokens",
+        json={
+            "name": name,
+            "expires_in_days": 30,
+            "allow_task_submission": allow_task_submission,
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    payload = resp.json()
+    return payload["token"]["id"], payload["plaintext_token"]
+
+
+def _device_csv_24h() -> str:
+    rows = "\n".join(f"{i},{-5.0 if i == 0 else 120.0 + i}" for i in range(24))
+    return (
+        "# schema: ies.device-data\n"
+        "# schema_version: 1.0.0\n"
+        "# dataset_id: load_24h\n"
+        "# device_id: ies.device.electric_load\n"
+        "# source_mode: data_repeat\n"
+        "# resolution: 1h\n"
+        "# unit.electricity_demand: kW\n"
+        "step,electricity_demand\n"
+        f"{rows}\n"
+    )
+
+
+def _price_csv_24h() -> str:
+    rows = "\n".join(f"{i},{'-0.15' if i == 0 else '0.68'}" for i in range(24))
+    return (
+        "# schema: ies.price-series\n"
+        "# schema_version: 1.0.0\n"
+        "# resolution: 1h\n"
+        "# unit: CNY/kWh\n"
+        "step,price\n"
+        f"{rows}\n"
+    )
+
+
+def _calc_config_body(**overrides: Any) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "schema": "ies.calculation-config",
+        "schema_version": "1.0.0",
+        "mode": "planning",
+        "predictions": [],
+        "generator": "ies.generator.highs_milp@1.0.1",
+        "solver": "ies.solver.highs@1.7.3",
+        "algorithm": None,
+        "evaluators": [],
+        "precision": "medium",
+        "time_limit_seconds": 600,
+        "options": {"generator": {}, "solver": {}},
+        "seed": None,
+        "outputs": ["solution"],
+    }
+    body.update(overrides)
+    return body
+
+
+def _valid_evaluation() -> dict[str, Any]:
+    return {
+        "evaluation_years": 2,
+        "construction_period": 1,
+        "operation_years": 1,
+        "discount_rate": 0.08,
+        "construction_payments": [{"t": 0, "ratio": 0.5}, {"t": 1, "ratio": 0.5}],
+        "maintenance_expenses": [{"year": 2, "amount": "1000", "currency": "CNY"}],
+    }
+
+
+def _author_computable_project_via_mcp(
+    client: TestClient,
+    db: Session,
+    owner,
+    default_token: str,
+    *,
+    name: str = "MCP 空白建模项目",
+) -> dict[str, Any]:
+    """全程仅使用默认 MCP 凭证从空白项目完成建项、数据上传、拓扑/财务/规划/计算配置与版本保存。"""
+    seed_official_devices(db, owner.id)
+
+    res, data = _mcp_call(
+        client,
+        default_token,
+        "create_project",
+        {
+            "name": name,
+            "currency": "CNY",
+            "baseline_resolution": "1h",
+            "baseline_start_year": 2026,
+            "baseline_scenario_mode": "single",
+            "description": "Created via MCP S2 test",
+        },
+    )
+    assert res["isError"] is False, data
+    pid = data["project"]["id"]
+
+    # 创建并上传设备数据（UTF-8 csv_text + 含公式字符的 conversion_note）
+    res, ds_dev = _mcp_call(
+        client,
+        default_token,
+        "create_dataset",
+        {"project_id": pid, "name": "Load CSV", "license": "CC-BY-4.0"},
+    )
+    assert res["isError"] is False, ds_dev
+    ds_dev_id = ds_dev["dataset"]["id"]
+
+    note_text = "=SUM(A1:A2); +offset -loss @Sheet1!B2"
+    res, ver_dev = _mcp_call(
+        client,
+        default_token,
+        "upload_dataset_version",
+        {
+            "project_id": pid,
+            "dataset_id": ds_dev_id,
+            "resolution": "1h",
+            "csv_text": _device_csv_24h(),
+            "conversion_note": note_text,
+            "source_category": "user_upload",
+        },
+    )
+    assert res["isError"] is False, ver_dev
+    assert ver_dev["dataset_version"]["provenance"]["conversion_note"] == note_text
+    dev_version_id = ver_dev["dataset_version"]["id"]
+
+    # 创建并上传价格序列（Base64 csv_base64 + 合法负电价）
+    res, ds_price = _mcp_call(
+        client,
+        default_token,
+        "create_dataset",
+        {"project_id": pid, "name": "Price CSV"},
+    )
+    assert res["isError"] is False, ds_price
+    ds_price_id = ds_price["dataset"]["id"]
+    price_b64 = base64.b64encode(_price_csv_24h().encode("utf-8")).decode("ascii")
+    res, ver_price = _mcp_call(
+        client,
+        default_token,
+        "upload_dataset_version",
+        {
+            "project_id": pid,
+            "dataset_id": ds_price_id,
+            "resolution": "1h",
+            "csv_base64": price_b64,
+            "conversion_note": "TOU negative spot price preserved",
+        },
+    )
+    assert res["isError"] is False, ver_price
+    assert ver_price["quality_report"]["price_object_id"]
+
+    # 验证量纲画像读取正常
+    res, profile = _mcp_call(
+        client,
+        default_token,
+        "get_dataset_profile",
+        {"project_id": pid, "dataset_id": ds_price_id, "version_no": 1},
+    )
+    assert res["isError"] is False, profile
+    assert profile["profile"]["summary"]["minimum"] == pytest.approx(-0.15)
+
+    # 登记并绑定地区 FinanceProfile，测试 overrides 保存与清空
+    res, _ = _mcp_call(
+        client,
+        default_token,
+        "register_finance_profile",
+        {"finance_profile": dict(PROFILE_PAYLOAD)},
+    )
+    assert res["isError"] is False
+
+    profile_id = PROFILE_PAYLOAD["profile"]["id"]
+    res, _ = _mcp_call(
+        client,
+        default_token,
+        "set_project_finance_profile",
+        {"project_id": pid, "profile_ref": {"id": profile_id}},
+    )
+    assert res["isError"] is False
+
+    res, ov = _mcp_call(
+        client,
+        default_token,
+        "save_project_finance_overrides",
+        {
+            "project_id": pid,
+            "finance_overrides": {
+                "schema": "ies.finance-overrides",
+                "schema_version": "1.0.0",
+                "profile_ref": {"id": profile_id},
+            },
+        },
+    )
+    assert res["isError"] is False, ov
+
+    res, ov_read = _mcp_call(
+        client, default_token, "get_project_finance_overrides", {"project_id": pid}
+    )
+    assert res["isError"] is False, ov_read
+    assert ov_read["revision"] == ov["revision"]
+
+    res, cleared = _mcp_call(
+        client, default_token, "clear_project_finance_overrides", {"project_id": pid}
+    )
+    assert res["isError"] is False, cleared
+
+    # 通过草稿语义命令添加设备、绑定数据集、写入装配与计算声明
+    device_type = "ies.device.battery"
+    device_name = "bat1"
+    res, draft = _mcp_call(
+        client,
+        default_token,
+        "update_project_draft",
+        {
+            "project_id": pid,
+            "commands": [
+                {
+                    "id": "cmd-dev-1",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": device_name,
+                        "device_type": device_type,
+                        "kind": "new",
+                        "params": {
+                            "capacity_kwh": 200,
+                            "rated_power_kw": 100,
+                        },
+                        "position": {"x": 100.0, "y": 100.0},
+                    },
+                },
+                {
+                    "id": "cmd-ds-bind",
+                    "unit": "dataset",
+                    "type": "dataset.bind",
+                    "payload": {
+                        "dataset_id": ds_dev_id,
+                        "dataset_version_id": dev_version_id,
+                    },
+                },
+                {
+                    "id": "cmd-calc",
+                    "unit": "config",
+                    "type": "config.patch",
+                    "payload": {
+                        "patch": {
+                            "mode": "fixed_operation",
+                            "generator": "ies.generator.highs_milp@1.0.1",
+                            "solver": "ies.solver.highs@1.7.3",
+                            "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
+                        }
+                    },
+                },
+                {
+                    "id": "cmd-finbind",
+                    "unit": "assembly",
+                    "type": "assembly.set_finance_binding",
+                    "payload": {"instances": {device_name: {"type": "none"}}},
+                },
+                {
+                    "id": "cmd-tariff",
+                    "unit": "assembly",
+                    "type": "assembly.set_tariff_bindings",
+                    "payload": {"bindings": {}},
+                },
+            ],
+        },
+    )
+    assert res["isError"] is False, draft
+
+    # 保存规划配置与计算配置
+    res, plan = _mcp_call(
+        client,
+        default_token,
+        "save_project_planning_config",
+        {
+            "project_id": pid,
+            "planning_config": {
+                "objective": {"sense": "minimize", "expression": "0"},
+                "variables": {
+                    "cap": {
+                        "device_ref": device_name,
+                        "parameter": "capacity_kwh",
+                        "lower_bound": "0",
+                        "upper_bound": "1000",
+                        "unit": "kWh",
+                    }
+                },
+                "constraints": {},
+            },
+        },
+    )
+    assert res["isError"] is False, plan
+
+    res, calc_cfg = _mcp_call(
+        client,
+        default_token,
+        "save_project_calculation_config",
+        {"project_id": pid, "calculation_config": _calc_config_body()},
+    )
+    assert res["isError"] is False, calc_cfg
+    config_rev = calc_cfg["revision"]
+
+    # 创建项目不可变版本
+    res, ver_created = _mcp_call(
+        client,
+        default_token,
+        "create_project_version",
+        {"project_id": pid, "name": "v1-mcp", "description": "Initial MCP baseline"},
+    )
+    assert res["isError"] is False, ver_created
+    version_id = ver_created["version"]["id"]
+
+    return {
+        "project_id": pid,
+        "dataset_id": ds_dev_id,
+        "price_dataset_id": ds_price_id,
+        "config_revision": config_rev,
+        "version_id": version_id,
+        "device_name": device_name,
+        "conversion_note": note_text,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 1. 工具目录安全范围与纯载荷边界
+# ---------------------------------------------------------------------------
+
+
+def test_mcp_s2_tool_catalog_and_payload_security_boundaries(
+    client: TestClient, db: Session
+) -> None:
+    alice = make_user(db, "s2_catalog_alice")
+    _, token = _issue_mcp_token(client, login_headers(client, alice), name="Default")
+
+    r_list = _mcp_post(client, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, token=token)
+    assert r_list.status_code == 200
+    tools = {t["name"]: t for t in r_list.json()["result"]["tools"]}
+
+    # 覆盖全部 S2 编排与计算工具
+    expected_s2 = {
+        "create_project",
+        "clone_project",
+        "archive_project",
+        "unarchive_project",
+        "create_dataset",
+        "upload_dataset_version",
+        "update_project_draft",
+        "list_project_models",
+        "save_project_model",
+        "remove_project_model",
+        "register_finance_profile",
+        "set_project_finance_profile",
+        "get_project_finance_overrides",
+        "save_project_finance_overrides",
+        "clear_project_finance_overrides",
+        "save_project_planning_config",
+        "save_project_calculation_config",
+        "create_project_version",
+        "restore_project_version",
+        "get_task_inputs",
+        "assess_task_result",
+        "apply_task_result",
+        "submit_task",
+        "cancel_task",
+        "retry_task",
+        "create_result_check_task",
+        "retry_task_evaluator",
+        "select_task_result",
+    }
+    assert expected_s2 <= set(tools)
+
+    # 严禁向 MCP 开放项目删除、/admin、改密或 MCP 凭证管理工具
+    assert not any(
+        "delete" in name or "admin" in name or "token" in name or "password" in name
+        for name in tools
+    )
+
+    # 纯载荷边界：upload_dataset_version 不允许路径参数，且 csv_text / csv_base64 恰选其一
+    upload_props = tools["upload_dataset_version"]["inputSchema"]["properties"]
+    assert not any("path" in prop for prop in upload_props)
+
+    r_path = _mcp_post(
+        client,
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "upload_dataset_version",
+                "arguments": {
+                    "project_id": 1,
+                    "dataset_id": 1,
+                    "resolution": "1h",
+                    "csv_text": _price_csv_24h(),
+                    "file_path": "/etc/passwd",
+                },
+            },
+        },
+        token=token,
+    )
+    assert r_path.json()["error"]["code"] == -32602
+
+    r_both = _mcp_post(
+        client,
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "upload_dataset_version",
+                "arguments": {
+                    "project_id": 1,
+                    "dataset_id": 1,
+                    "resolution": "1h",
+                    "csv_text": _price_csv_24h(),
+                    "csv_base64": "YWJj",
+                },
+            },
+        },
+        token=token,
+    )
+    assert r_both.json()["error"]["code"] == -32602
+
+    # 非法 Base64 返回结构化业务错误
+    _, proj = _mcp_call(
+        client,
+        token,
+        "create_project",
+        {"name": "B64 Check", "baseline_resolution": "1h", "baseline_start_year": 2026},
+    )
+    _, ds = _mcp_call(
+        client, token, "create_dataset", {"project_id": proj["project"]["id"], "name": "BadB64"}
+    )
+    res_bad, err_bad = _mcp_call(
+        client,
+        token,
+        "upload_dataset_version",
+        {
+            "project_id": proj["project"]["id"],
+            "dataset_id": ds["dataset"]["id"],
+            "resolution": "1h",
+            "csv_base64": "!!!not-valid-base64!!!",
+        },
+    )
+    assert res_bad["isError"] is True
+    assert err_bad["error"]["message_key"] == "ies.error.invalid_base64"
+
+
+# ---------------------------------------------------------------------------
+# 2. 空白项目完整建模校验闭环（默认凭证）+ 克隆/归档/版本恢复/项目模型
+# ---------------------------------------------------------------------------
+
+
+def test_mcp_s2_blank_project_modeling_and_validation_closure(
+    client: TestClient, db: Session
+) -> None:
+    alice = make_user(db, "s2_model_alice")
+    _, default_tok = _issue_mcp_token(client, login_headers(client, alice), name="Modeler")
+
+    built = _author_computable_project_via_mcp(client, db, alice, default_tok)
+    pid = built["project_id"]
+
+    # 全项目校验（只读预览，零装配/数据/财务/规划/计算配置阻断；
+    # 本最小夹具仅含储能无负荷，仅允许 VALID-MODEL-002）
+    res, val = _mcp_call(client, default_tok, "validate_project", {"project_id": pid})
+    assert res["isError"] is False, val
+    assert val["stored"] is False
+    blocking = [
+        d
+        for d in val["report"]["diagnostics"]
+        if d.get("blocking") and d.get("code") != "VALID-MODEL-002"
+    ]
+    assert blocking == [], blocking
+
+    # 轻量克隆并保留数据集 conversion_note
+    res, cloned = _mcp_call(
+        client, default_tok, "clone_project", {"project_id": pid, "name": "Cloned via MCP"}
+    )
+    assert res["isError"] is False, cloned
+    cloned_pid = cloned["project"]["id"]
+    res, cloned_ds = _mcp_call(
+        client, default_tok, "list_project_datasets", {"project_id": cloned_pid}
+    )
+    assert res["isError"] is False
+    notes = {
+        (item["latest_version"]["provenance"] or {}).get("conversion_note")
+        for item in cloned_ds["datasets"]
+        if item["latest_version"] is not None
+    }
+    assert built["conversion_note"] in notes
+
+    # 归档与取消归档
+    res, arch = _mcp_call(client, default_tok, "archive_project", {"project_id": cloned_pid})
+    assert res["isError"] is False
+    assert arch["project"]["status"] == "archived"
+
+    res, unarch = _mcp_call(client, default_tok, "unarchive_project", {"project_id": cloned_pid})
+    assert res["isError"] is False
+    assert unarch["project"]["status"] == "active"
+
+    # 恢复历史版本
+    res, restored = _mcp_call(
+        client,
+        default_tok,
+        "restore_project_version",
+        {"project_id": pid, "version_id": built["version_id"], "name": "restored-v1"},
+    )
+    assert res["isError"] is False, restored
+    assert restored["version"]["name"] == "restored-v1"
+
+    # 项目自定义设备模型查询
+    res, models_list = _mcp_call(client, default_tok, "list_project_models", {"project_id": pid})
+    assert res["isError"] is False
+    assert isinstance(models_list["project_models"], list)
+
+
+# ---------------------------------------------------------------------------
+# 3. conversion_note 全链路（REST + MCP + 克隆 + ZIP 导出导入）与长度门禁
+# ---------------------------------------------------------------------------
+
+
+def test_conversion_note_end_to_end_rest_clone_and_zip(
+    client: TestClient, db: Session
+) -> None:
+    alice = make_user(db, "s2_note_alice")
+    hdrs = login_headers(client, alice)
+    _, default_tok = _issue_mcp_token(client, hdrs, name="NoteChecker")
+
+    built = _author_computable_project_via_mcp(
+        client, db, alice, default_tok, name="Conversion Note ZIP Project"
+    )
+    pid = built["project_id"]
+
+    # REST multipart 上传同时支持 provenance.conversion_note 原样保存与超长拦截
+    r_ds = client.post(
+        f"/api/projects/{pid}/datasets",
+        json={"name": "REST Note DS"},
+        headers=hdrs,
+    )
+    assert r_ds.status_code == 201
+    rest_ds_id = r_ds.json()["dataset"]["id"]
+
+    rest_note = "@RawSheet!C3 = (kWh_total - loss) + 0.0"
+    r_up = client.post(
+        f"/api/projects/{pid}/datasets/{rest_ds_id}/versions",
+        data={
+            "resolution": "1h",
+            "meta": json.dumps({"provenance": {"conversion_note": rest_note}}),
+        },
+        files={"file": ("price.csv", _price_csv_24h().encode("utf-8"), "text/csv")},
+        headers=hdrs,
+    )
+    assert r_up.status_code == 201, r_up.text
+    assert r_up.json()["dataset_version"]["provenance"]["conversion_note"] == rest_note
+
+    r_too_long = client.post(
+        f"/api/projects/{pid}/datasets/{rest_ds_id}/versions",
+        data={
+            "resolution": "1h",
+            "meta": json.dumps({"provenance": {"conversion_note": "x" * 2001}}),
+        },
+        files={"file": ("price.csv", _price_csv_24h().encode("utf-8"), "text/csv")},
+        headers=hdrs,
+    )
+    assert r_too_long.status_code == 400
+    assert r_too_long.json()["error"]["message_key"] == "ies.error.invalid_length"
+
+    # 统一归并优先级测试：数据集默认 conversion_note 仅在缺省时补齐，显式顶层或嵌套入参必须覆盖并校验
+    stub_ds = SimpleNamespace(
+        source_category="user_upload",
+        default_provenance={"conversion_note": "Default Note A", "origin": "dataset_default"},
+    )
+    _, inherited_prov = _normalize_upload_provenance(stub_ds, {})
+    assert inherited_prov["conversion_note"] == "Default Note A"
+    assert inherited_prov["origin"] == "dataset_default"
+
+    _, overridden_prov = _normalize_upload_provenance(
+        stub_ds, {"conversion_note": "Explicit Override B"}
+    )
+    assert overridden_prov["conversion_note"] == "Explicit Override B"
+    assert overridden_prov["origin"] == "dataset_default"
+
+    # REST 顶层 meta.conversion_note 同样显式写入并校验非法类型
+    r_override = client.post(
+        f"/api/projects/{pid}/datasets/{rest_ds_id}/versions",
+        data={
+            "resolution": "1h",
+            "meta": json.dumps({"conversion_note": "Explicit Top-Level REST Note"}),
+        },
+        files={"file": ("price.csv", _price_csv_24h().encode("utf-8"), "text/csv")},
+        headers=hdrs,
+    )
+    assert r_override.status_code == 201, r_override.text
+    assert (
+        r_override.json()["dataset_version"]["provenance"]["conversion_note"]
+        == "Explicit Top-Level REST Note"
+    )
+
+    r_bad_type = client.post(
+        f"/api/projects/{pid}/datasets/{rest_ds_id}/versions",
+        data={
+            "resolution": "1h",
+            "meta": json.dumps({"conversion_note": 12345}),
+        },
+        files={"file": ("price.csv", _price_csv_24h().encode("utf-8"), "text/csv")},
+        headers=hdrs,
+    )
+    assert r_bad_type.status_code == 400
+    assert r_bad_type.json()["error"]["message_key"] == "ies.error.invalid_json"
+
+    # 导出 ZIP 项目包 → 提案导入 → 确认导入，验证新项目保留 conversion_note
+    exported = packages_app.export_package(db, alice, pid)
+    zip_bytes = get_object(db, exported.object_id)
+
+    # ZIP 提案边界校验：篡改包内 provenance.conversion_note 为非字符串或超长字符串必须在提案阶段被拒绝
+    def _tamper_zip_conversion_note(raw_zip: bytes, bad_note: Any) -> bytes:
+        out_buf = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as zin, zipfile.ZipFile(
+            out_buf, "w", compression=zipfile.ZIP_DEFLATED
+        ) as zout:
+            tampered = False
+            for info in zin.infolist():
+                payload = zin.read(info.filename)
+                if not tampered and info.filename.endswith("/dataset.json"):
+                    doc = json.loads(payload.decode("utf-8"))
+                    doc.setdefault("version", {}).setdefault("provenance", {})[
+                        "conversion_note"
+                    ] = bad_note
+                    payload = json.dumps(doc, ensure_ascii=False).encode("utf-8")
+                    tampered = True
+                zout.writestr(info, payload)
+            assert tampered
+        return out_buf.getvalue()
+
+    with pytest.raises(ImportValidationError):
+        packages_app.propose_import_case(
+            db, alice, file_bytes=_tamper_zip_conversion_note(zip_bytes, 999)
+        )
+    with pytest.raises(ImportValidationError):
+        packages_app.propose_import_case(
+            db, alice, file_bytes=_tamper_zip_conversion_note(zip_bytes, "z" * 2001)
+        )
+
+    proposal = packages_app.propose_import_case(db, alice, file_bytes=zip_bytes)
+    imported = packages_app.confirm_import_case_result(db, alice, proposal_id=proposal.id)
+    imported_pid = imported["project"]["id"]
+
+    res, imported_ds = _mcp_call(
+        client, default_tok, "list_project_datasets", {"project_id": imported_pid}
+    )
+    assert res["isError"] is False
+    imported_notes = {
+        (item["latest_version"]["provenance"] or {}).get("conversion_note")
+        for item in imported_ds["datasets"]
+        if item["latest_version"] is not None
+    }
+    assert built["conversion_note"] in imported_notes
+
+
+# ---------------------------------------------------------------------------
+# 4. .xlsx 导出纯文本单元格防公式执行（覆盖全部工作表含步序列目录与表头）
+# ---------------------------------------------------------------------------
+
+
+def test_excel_export_plain_text_formula_defense(client: TestClient, db: Session) -> None:
+    alice = make_user(db, "s2_xlsx_alice")
+    hdrs = login_headers(client, alice)
+    _, default_tok = _issue_mcp_token(client, hdrs, name="ExcelChecker")
+
+    evil_project_name = '=HYPERLINK("http://evil.example","Click")'
+    built = _author_computable_project_via_mcp(
+        client, db, alice, default_tok, name=evil_project_name
+    )
+    pid = built["project_id"]
+
+    # 创建已完成任务 + 快照 + 带公式前缀文本的评价器报告与步序列对象
+    snap = tasks_domain.create_snapshot(
+        db,
+        project_version_id=built["version_id"],
+        dataset_version_ids=[
+            projects_app.get_project_view(db, alice, pid)["draft"]["content"]["dataset_bindings"][0][
+                "dataset_version_id"
+            ]
+        ],
+        calc_config_snapshot=_calc_config_body(),
+        evaluation={**_valid_evaluation(), "confirmed_by": alice.id, "confirmation_channel": "web_session"},
+        schema_version="1.0.0",
+        result_adapter="ies.adapter.highs",
+        executor="ies.executor.highs",
+        program_version="1.4.0",
+        extension_versions={},
+        random_seed=42,
+        canonical_assembly_text="canonical",
+        assembly_receipt={"instances": {}},
+        device_models={},
+        created_by=alice.id,
+    )
+    task = tasks_domain.create_task(
+        db,
+        project_id=pid,
+        type="calc",
+        requested_by=alice.id,
+        calc_snapshot_id=snap.id,
+    )
+    tasks_domain.set_task_status(db, task.id, "completed", business_outcome="normal_completion")
+
+    hourly_payload = {
+        "meta": {
+            "series": {
+                "=1+1": {
+                    "kind": "device",
+                    "series_id": "=1+1",
+                    "instance_id": "+BESS",
+                    "variable_id": "-power",
+                    "block": None,
+                    "variable": None,
+                    "unit": "@kW",
+                }
+            }
+        },
+        "data": {"=1+1": [10.0, -5.0, 2.5]},
+    }
+    hourly_obj = put_object(
+        db,
+        json.dumps(hourly_payload, ensure_ascii=False).encode("utf-8"),
+        "application/json",
+        source_category="result_hourly",
+    )
+
+    evidence_payload = {
+        "schema_version": "1.0.0",
+        "kpis": [{"name": "=SUM(A1:A2)", "value": "+100", "unit": "@CNY"}],
+        "evaluation_reports": [
+            {
+                "evaluator": "third.eval.formula@1.0.0",
+                "title": "=CMD|' /C calc'!A0",
+                "summary": "-2+3 summary",
+                "metrics": [
+                    {"id": "@m1", "label": "+Metric", "value": "=1+2", "unit": "=kWh"},
+                ],
+                "tables": [
+                    {
+                        "id": "tbl1",
+                        "title": "@TableTitle",
+                        "columns": [{"id": "c1", "label": "=Col1", "unit": "+unit"}],
+                        "rows": [["=HYPERLINK(1)", "-3+4", 42.5]],
+                    }
+                ],
+            }
+        ],
+        "evaluator_results": [
+            {
+                "evaluator": "third.eval.formula@1.0.0",
+                "status": "succeeded",
+                "contract": "ies.evaluation-report@1.0.0",
+                "produces": ["ies.evaluation-report@1.0.0"],
+            }
+        ],
+        "hourly_refs": [{"object_id": hourly_obj.id, "rows": 3, "series": ["=1+1"]}],
+    }
+    ev_obj = put_object(
+        db,
+        json.dumps(evidence_payload, ensure_ascii=False).encode("utf-8"),
+        "application/json",
+        source_category="evidence",
+    )
+    evidence = results_domain.create_evidence(
+        db,
+        task_id=task.id,
+        calc_snapshot_id=snap.id,
+        status="complete",
+        object_id=ev_obj.id,
+        created_by=alice.id,
+    )
+    assessment = results_domain.create_system_assessment(
+        db,
+        evidence_package_id=evidence.id,
+        dimensions={
+            "physical": "pass",
+            "optimality": "pass",
+            "financial": "pass",
+            "reliability": "pass",
+        },
+        overall_score=100.0,
+        comment="=2+2 comment",
+        assessed_by=alice.id,
+    )
+    db.commit()
+
+    xlsx_bytes = export_excel(db, alice, pid, evidence.id, assessment.id, lang="zh")
+
+    # 1) 检查底层 OOXML 不存在任何公式节点 <f>
+    with zipfile.ZipFile(io.BytesIO(xlsx_bytes), "r") as zf:
+        sheet_xmls = [name for name in zf.namelist() if name.startswith("xl/worksheets/sheet")]
+        assert sheet_xmls
+        for sname in sheet_xmls:
+            xml_text = zf.read(sname).decode("utf-8")
+            assert "<f>" not in xml_text and "<f " not in xml_text, f"Formula element found in {sname}"
+
+    # 2) 用 openpyxl 读回全部单元格，验证零 formula 类型且关键危险文本原样存在
+    wb = load_workbook(io.BytesIO(xlsx_bytes), data_only=False)
+    all_string_values: list[str] = []
+    for ws in wb.worksheets:
+        for row in ws.iter_rows():
+            for cell in row:
+                assert cell.data_type != "f", (
+                    f"Formula cell detected in sheet {ws.title!r} {cell.coordinate}: {cell.value!r}"
+                )
+                if isinstance(cell.value, str):
+                    all_string_values.append(cell.value)
+
+    joined = "\n".join(all_string_values)
+    for expected_literal in (
+        evil_project_name,
+        built["conversion_note"],
+        "=CMD|' /C calc'!A0",
+        "=HYPERLINK(1)",
+        "=2+2 comment",
+        "=1+1",
+        "@kW",
+    ):
+        assert expected_literal in joined, f"Missing verbatim literal {expected_literal!r} in Excel export"
+
+
+# ---------------------------------------------------------------------------
+# 5. 受控计算提交/取消/重试/检查/评价器重试/方案选定门禁 + 来源渠道追溯 + 撤销不影响在途
+# ---------------------------------------------------------------------------
+
+
+def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
+    client: TestClient, db: Session
+) -> None:
+    alice = make_user(db, "s2_compute_alice")
+    hdrs = login_headers(client, alice)
+    _, default_tok = _issue_mcp_token(
+        client, hdrs, name="Default No Compute", allow_task_submission=False
+    )
+    compute_tok_id, compute_tok = _issue_mcp_token(
+        client, hdrs, name="Compute Authorized", allow_task_submission=True
+    )
+
+    built = _author_computable_project_via_mcp(
+        client, db, alice, default_tok, name="MCP Compute Closure"
+    )
+    pid = built["project_id"]
+    rev = built["config_revision"]
+
+    # 1) 默认凭证调用全部 6 个受控工具均返回 PERM-DENIED-001
+    gated_calls = (
+        (
+            "submit_task",
+            {
+                "project_id": pid,
+                "task_type": "optimization",
+                "config": {"config_revision": rev},
+                "evaluation": _valid_evaluation(),
+            },
+        ),
+        ("cancel_task", {"project_id": pid, "task_id": 1}),
+        ("retry_task", {"project_id": pid, "task_id": 1}),
+        ("create_result_check_task", {"project_id": pid, "task_id": 1}),
+        (
+            "retry_task_evaluator",
+            {"project_id": pid, "task_id": 1, "evaluator": "ies.evaluator.finance@1.0.1"},
+        ),
+        (
+            "select_task_result",
+            {"project_id": pid, "task_id": 1, "solution_id": 0, "selection_type": "adopt"},
+        ),
+    )
+    for idx, (tool_name, args) in enumerate(gated_calls, start=10):
+        res, body = _mcp_call(client, default_tok, tool_name, args, req_id=idx)
+        assert res["isError"] is True, f"{tool_name} must be denied for default token"
+        assert body["error"]["code"] == "PERM-DENIED-001"
+        assert body["error"]["message_key"] == "ies.diag.perm.mcp_task_submission_required"
+
+    # 2) 开启计算授权的凭证：缺失 evaluation 必填字段仍由权威用例按 TASK-REQ-015 拦截（零豁免）
+    res_bad_eval, bad_eval_body = _mcp_call(
+        client,
+        compute_tok,
+        "submit_task",
+        {
+            "project_id": pid,
+            "task_type": "optimization",
+            "config": {"config_revision": rev},
+            "evaluation": {"evaluation_years": 2},
+        },
+        req_id=20,
+    )
+    assert res_bad_eval["isError"] is True
+    assert bad_eval_body["error"]["code"] == "TASK-REQ-015"
+
+    # 3) 完整合法 evaluation 经 MCP 成功提交，冻结快照显式记录 confirmation_channel="mcp_token" + mcp_token_id
+    res_sub, sub_body = _mcp_call(
+        client,
+        compute_tok,
+        "submit_task",
+        {
+            "project_id": pid,
+            "task_type": "optimization",
+            "config": {"config_revision": rev},
+            "evaluation": _valid_evaluation(),
+            "idempotency_key": "mcp-s2-opt-1",
+        },
+        req_id=21,
+    )
+    assert res_sub["isError"] is False, sub_body
+    mcp_task = sub_body["task"]
+    mcp_task_id = mcp_task["id"]
+    assert mcp_task["status"] == "queued"
+
+    res_inputs, inputs_body = _mcp_call(
+        client,
+        default_tok,
+        "get_task_inputs",
+        {"project_id": pid, "task_id": mcp_task_id},
+        req_id=22,
+    )
+    assert res_inputs["isError"] is False, inputs_body
+    frozen_eval = inputs_body["inputs"]["snapshot"]["evaluation"]
+    assert frozen_eval["confirmed_by"] == alice.id
+    assert frozen_eval["confirmation_channel"] == "mcp_token"
+    assert frozen_eval["mcp_token_id"] == compute_tok_id
+
+    res_detail, detail_body = _mcp_call(
+        client,
+        default_tok,
+        "get_task_detail",
+        {"project_id": pid, "task_id": mcp_task_id},
+        req_id=23,
+    )
+    assert res_detail["isError"] is False
+    queued_diags = [
+        d for d in detail_body["task"]["diagnostics"] if d.get("context", {}).get("confirmation_channel")
+    ]
+    assert queued_diags
+    assert queued_diags[0]["context"]["confirmation_channel"] == "mcp_token"
+    assert queued_diags[0]["context"]["mcp_token_id"] == compute_tok_id
+
+    # 4) 同一用户通过常规网页 REST 提交完全相同参数 → 生成独立快照并标为 web_session（绝不错归！）
+    r_web = client.post(
+        f"/api/projects/{pid}/tasks",
+        json={
+            "task_type": "optimization",
+            "config": {"config_revision": rev},
+            "evaluation": _valid_evaluation(),
+            "idempotency_key": "web-s2-opt-1",
+        },
+        headers=hdrs,
+    )
+    assert r_web.status_code == 201, r_web.text
+    web_task = r_web.json()["task"]
+    assert web_task["calc_snapshot_id"] != mcp_task["calc_snapshot_id"]
+    web_snap = tasks_domain.get_snapshot(db, web_task["calc_snapshot_id"])
+    assert web_snap is not None
+    assert web_snap.evaluation["confirmation_channel"] == "web_session"
+    assert web_snap.evaluation["mcp_token_id"] is None
+
+    # 4b) 验证同一用户使用不同 MCP 凭证提交相同参数不会错误复用快照，且旧无渠道快照向后兼容 web_session
+    legacy_eval = {**_valid_evaluation(), "confirmed_by": alice.id}
+    web_eval = {
+        **_valid_evaluation(),
+        "confirmed_by": alice.id,
+        "confirmation_channel": "web_session",
+        "mcp_token_id": None,
+    }
+    assert _evaluation_identity(legacy_eval) == _evaluation_identity(web_eval)
+
+    # 5) 撤销 compute_tok 后：后续 MCP 请求立即 401，但已合法提交的在途任务保持 queued 不被联动取消
+    r_rev = client.post(f"/api/auth/mcp-tokens/{compute_tok_id}/revoke", headers=hdrs)
+    assert r_rev.status_code == 200
+    r_after_rev = _mcp_post(client, {"jsonrpc": "2.0", "id": 24, "method": "ping"}, token=compute_tok)
+    assert r_after_rev.status_code == 401
+    still_queued = tasks_domain.get_task(db, mcp_task_id)
+    assert still_queued is not None and still_queued.status == "queued"
+
+    # 6) 签发第二个计算授权凭证：验证不同 MCP 凭证独立快照，以及 cancel_task / retry_task 诊断归属
+    compute2_id, compute2_tok = _issue_mcp_token(
+        client, hdrs, name="Compute Authorized 2", allow_task_submission=True
+    )
+    res_sub2, sub2_body = _mcp_call(
+        client,
+        compute2_tok,
+        "submit_task",
+        {
+            "project_id": pid,
+            "task_type": "optimization",
+            "config": {"config_revision": rev},
+            "evaluation": _valid_evaluation(),
+            "idempotency_key": "mcp-s2-opt-2",
+        },
+        req_id=241,
+    )
+    assert res_sub2["isError"] is False, sub2_body
+    assert sub2_body["task"]["calc_snapshot_id"] != mcp_task["calc_snapshot_id"]
+    snap2 = tasks_domain.get_snapshot(db, sub2_body["task"]["calc_snapshot_id"])
+    assert snap2 is not None and snap2.evaluation["mcp_token_id"] == compute2_id
+
+    res_cancel, cancel_body = _mcp_call(
+        client,
+        compute2_tok,
+        "cancel_task",
+        {"project_id": pid, "task_id": mcp_task_id, "reason": "mcp_cancel_test"},
+        req_id=25,
+    )
+    assert res_cancel["isError"] is False, cancel_body
+    assert cancel_body["cancel_status"] == "cancelled"
+
+    res_retry, retry_body = _mcp_call(
+        client,
+        compute2_tok,
+        "retry_task",
+        {"project_id": pid, "task_id": mcp_task_id},
+        req_id=26,
+    )
+    assert res_retry["isError"] is False, retry_body
+    assert retry_body["task"]["status"] == "queued"
+    # 重试新排队诊断记录本次操作者渠道（compute2_id），同时原快照评价确认归属保持 compute_tok_id 不变
+    res_retry_detail, retry_detail = _mcp_call(
+        client,
+        default_tok,
+        "get_task_detail",
+        {"project_id": pid, "task_id": mcp_task_id},
+        req_id=261,
+    )
+    assert res_retry_detail["isError"] is False
+    retry_diags = [
+        d
+        for d in retry_detail["task"]["diagnostics"]
+        if d.get("context", {}).get("channel") == "mcp_token"
+        and d.get("context", {}).get("mcp_token_id") == compute2_id
+    ]
+    assert retry_diags, retry_detail["task"]["diagnostics"]
+    orig_snap = tasks_domain.get_snapshot(db, mcp_task["calc_snapshot_id"])
+    assert orig_snap is not None and orig_snap.evaluation["mcp_token_id"] == compute_tok_id
+
+    # 7) 构造已完成证据包（含规划解与一个失败评价器），验证 assess/apply-result（默认凭证可用）
+    # 与 check/evaluators-retry/select（需计算授权，且 select 写明 MCP 渠道审计）
+    tasks_domain.set_task_status(db, mcp_task_id, "completed", business_outcome="normal_completion")
+    evidence_content = {
+        "schema_version": "1.0.0",
+        "candidate_indices": [0],
+        "candidates": [{"index": 0, "params": {"cap": 320.0}}],
+        "compute_result": {
+            "outputs": {
+                "solver_summary": {
+                    "termination_reason": "optimal",
+                    "math_status": "solved",
+                    "has_feasible_solution": True,
+                    "objective_value": 12345.0,
+                    "objective_unit": "CNY",
+                    "best_bound": 12345.0,
+                    "relative_gap": 0.0,
+                },
+                "solution": {
+                    "variables": [{"name": "cap", "value": 320.0, "unit": "kWh"}],
+                },
+            }
+        },
+        "evaluator_results": [
+            {
+                "evaluator": "ies.evaluator.finance@1.0.1",
+                "status": "failed",
+                "error": {"code": "EVAL-TIMEOUT", "message": "timeout"},
+            }
+        ],
+    }
+    ev_obj = put_object(
+        db,
+        json.dumps(evidence_content, ensure_ascii=False).encode("utf-8"),
+        "application/json",
+        source_category="evidence",
+    )
+    ev = results_domain.create_evidence(
+        db,
+        task_id=mcp_task_id,
+        calc_snapshot_id=mcp_task["calc_snapshot_id"],
+        status="partial",
+        object_id=ev_obj.id,
+        created_by=alice.id,
+    )
+    db.commit()
+
+    # 默认凭证可触发确定性系统评估 assess_task_result
+    res_assess, assess_body = _mcp_call(
+        client,
+        default_tok,
+        "assess_task_result",
+        {"project_id": pid, "task_id": mcp_task_id, "assessment_type": "full"},
+        req_id=27,
+    )
+    assert res_assess["isError"] is False, assess_body
+    assert assess_body["assessment"]["evidence_package_id"] == ev.id
+
+    # 默认凭证可触发 apply_task_result（回填规划解参数派生新版本）
+    res_apply, apply_body = _mcp_call(
+        client,
+        default_tok,
+        "apply_task_result",
+        {
+            "project_id": pid,
+            "task_id": mcp_task_id,
+            "solution_id": 0,
+            "name": "Applied via MCP",
+        },
+        req_id=28,
+    )
+    assert res_apply["isError"] is False, apply_body
+    assert apply_body["version"]["name"] == "Applied via MCP"
+    proj_after_apply = projects_app.get_project_view(db, alice, pid)
+    bess = next(
+        d for d in proj_after_apply["draft"]["content"]["model"]["devices"] if d["name"] == "bat1"
+    )
+    assert bess["params"]["capacity_kwh"] == pytest.approx(320.0)
+
+    # 计算授权凭证触发 create_result_check_task，验证排队诊断真实归属 MCP 凭证且不伪造 confirmation_channel
+    res_chk, chk_body = _mcp_call(
+        client,
+        compute2_tok,
+        "create_result_check_task",
+        {
+            "project_id": pid,
+            "task_id": mcp_task_id,
+            "idempotency_key": "mcp-check-1",
+        },
+        req_id=29,
+    )
+    assert res_chk["isError"] is False, chk_body
+    assert chk_body["task"]["type"] == "report"
+    chk_task_id = chk_body["task"]["id"]
+    res_chk_detail, chk_detail = _mcp_call(
+        client,
+        default_tok,
+        "get_task_detail",
+        {"project_id": pid, "task_id": chk_task_id},
+        req_id=291,
+    )
+    assert res_chk_detail["isError"] is False
+    chk_diags = [
+        d
+        for d in chk_detail["task"]["diagnostics"]
+        if d.get("code") == "TASK-QUEUED-001" or d.get("context", {}).get("channel")
+    ]
+    assert chk_diags
+    assert chk_diags[0]["context"]["channel"] == "mcp_token"
+    assert chk_diags[0]["context"]["mcp_token_id"] == compute2_id
+    assert "confirmation_channel" not in chk_diags[0]["context"]
+
+    # 计算授权凭证触发 select_task_result，验证审计记录带 channel="mcp_token" + mcp_token_id
+    res_sel, sel_body = _mcp_call(
+        client,
+        compute2_tok,
+        "select_task_result",
+        {
+            "project_id": pid,
+            "task_id": mcp_task_id,
+            "solution_id": 0,
+            "selection_type": "adopt",
+            "reason": "Best NPV verified via MCP",
+        },
+        req_id=30,
+    )
+    assert res_sel["isError"] is False, sel_body
+    assert sel_body["selection"]["channel"] == "mcp_token"
+    assert sel_body["selection"]["mcp_token_id"] == compute2_id
+
+    audit_rows = audit_domain.list_entries(
+        db, entity_type="result_selections", entity_id=sel_body["selection"]["id"], limit=5
+    )
+    assert audit_rows
+    assert audit_rows[0].after["channel"] == "mcp_token"
+    assert audit_rows[0].after["mcp_token_id"] == compute2_id
+
+    # 8) 为配置了评价器且带密封工程解的已完成任务验证 retry_task_evaluator 真正创建排队子任务并归属 MCP 凭证
+    res_plugins, plugins_body = _mcp_call(client, default_tok, "list_available_plugins", {}, req_id=300)
+    assert res_plugins["isError"] is False
+    eval_ref = plugins_body["evaluators"][0]["ref"]
+    res_eval_cfg, eval_cfg_body = _mcp_call(
+        client,
+        default_tok,
+        "save_project_calculation_config",
+        {
+            "project_id": pid,
+            "calculation_config": _calc_config_body(
+                evaluators=[{"evaluator": eval_ref, "parameters": {}}]
+            ),
+        },
+        req_id=301,
+    )
+    assert res_eval_cfg["isError"] is False, eval_cfg_body
+    res_eval_sub, eval_sub_body = _mcp_call(
+        client,
+        compute2_tok,
+        "submit_task",
+        {
+            "project_id": pid,
+            "task_type": "calc",
+            "config": {"config_revision": eval_cfg_body["revision"]},
+            "evaluation": _valid_evaluation(),
+            "idempotency_key": "mcp-eval-src-1",
+        },
+        req_id=302,
+    )
+    assert res_eval_sub["isError"] is False, eval_sub_body
+    eval_src_id = eval_sub_body["task"]["id"]
+    tasks_domain.set_task_status(db, eval_src_id, "completed", business_outcome="normal_completion")
+    sol_obj = put_object(
+        db,
+        json.dumps({"variables": []}).encode("utf-8"),
+        "application/json",
+        source_category="solution",
+    )
+    eval_ev_obj = put_object(
+        db,
+        json.dumps(
+            {
+                "schema_version": "1.0.0",
+                "engineering_solution": {"solution.json": {"object_id": sol_obj.id}},
+                "evaluator_results": [
+                    {
+                        "evaluator": eval_ref,
+                        "status": "failed",
+                        "error": {"code": "EVAL-TIMEOUT", "message": "timeout"},
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        ).encode("utf-8"),
+        "application/json",
+        source_category="evidence",
+    )
+    results_domain.create_evidence(
+        db,
+        task_id=eval_src_id,
+        calc_snapshot_id=eval_sub_body["task"]["calc_snapshot_id"],
+        status="partial",
+        object_id=eval_ev_obj.id,
+        created_by=alice.id,
+    )
+    db.commit()
+
+    res_ev_retry, ev_retry_body = _mcp_call(
+        client,
+        compute2_tok,
+        "retry_task_evaluator",
+        {
+            "project_id": pid,
+            "task_id": eval_src_id,
+            "evaluator": eval_ref,
+            "idempotency_key": "mcp-eval-retry-1",
+        },
+        req_id=31,
+    )
+    assert res_ev_retry["isError"] is False, ev_retry_body
+    assert ev_retry_body["replayed"] is False
+    ev_retry_task_id = ev_retry_body["task"]["id"]
+    assert ev_retry_body["task"]["type"] == "analysis"
+    assert ev_retry_body["task"]["status"] == "queued"
+
+    res_ev_detail, ev_detail = _mcp_call(
+        client,
+        default_tok,
+        "get_task_detail",
+        {"project_id": pid, "task_id": ev_retry_task_id},
+        req_id=311,
+    )
+    assert res_ev_detail["isError"] is False
+    ev_diags = [
+        d for d in ev_detail["task"]["diagnostics"] if d.get("context", {}).get("channel")
+    ]
+    assert ev_diags, ev_detail["task"]["diagnostics"]
+    assert ev_diags[0]["context"]["channel"] == "mcp_token"
+    assert ev_diags[0]["context"]["mcp_token_id"] == compute2_id
+
+
+# ---------------------------------------------------------------------------
+# 6. 跨用户权限交集（P_MCP = P_user ∩ P_token）
+# ---------------------------------------------------------------------------
+
+
+def test_mcp_s2_cross_user_permission_intersection(client: TestClient, db: Session) -> None:
+    alice = make_user(db, "s2_perm_alice")
+    bob = make_user(db, "s2_perm_bob")
+    _, alice_tok = _issue_mcp_token(client, login_headers(client, alice), name="Alice Default")
+    _, bob_compute_tok = _issue_mcp_token(
+        client, login_headers(client, bob), name="Bob Compute", allow_task_submission=True
+    )
+
+    built = _author_computable_project_via_mcp(
+        client, db, alice, alice_tok, name="Alice Private Project"
+    )
+    pid = built["project_id"]
+
+    # Bob 即使拥有 allow_task_submission=True，也不能访问或写入 Alice 的项目
+    for tool_name, args in (
+        ("update_project_draft", {"project_id": pid, "commands": []}),
+        ("create_dataset", {"project_id": pid, "name": "Intrusion"}),
+        (
+            "submit_task",
+            {
+                "project_id": pid,
+                "task_type": "calc",
+                "config": {"config_revision": built["config_revision"]},
+                "evaluation": _valid_evaluation(),
+            },
+        ),
+    ):
+        res, body = _mcp_call(client, bob_compute_tok, tool_name, args)
+        assert res["isError"] is True, f"Bob must not access Alice's project via {tool_name}"
+        assert body["error"]["code"] == "PERM-DENIED-001"
