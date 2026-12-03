@@ -1,12 +1,12 @@
 # API Adapter
 
-> Code Boundary: `backend/iesplan/api/`; Transport Specification: [Public Contracts](../contracts.md)
+> Code Boundary: `backend/iesplan/api/`; Transport Specifications: [Public Contracts](../contracts.md), [MCP Collaboration Adapter](../mcp.md)
 
-`api` is a pure HTTP transport adapter layer translating route parameters, cookie auth context, and request payloads into application use-case commands, and mapping application results or errors into public-contract-compliant HTTP responses. The test for clean routing responsibilities is: **calling the same use case from CLI or a background command requires extracting zero business logic from routes.**
+`api` is a pure transport adapter layer hosting both frontend HTTP REST routes and the in-process stateless Streamable HTTP MCP entry point (`/api/mcp`) for external AI clients, translating route or JSON-RPC parameters, isolated auth contexts, and request payloads into application use-case commands, and mapping application results or errors into contract-compliant responses. The test for clean adapter responsibilities is: **calling the same use case via REST, MCP, CLI, or a background command requires extracting zero business logic from adapters, and loopback HTTP calls inside the backend are strictly prohibited.**
 
 ## Responsibilities and Boundaries
 
-- **Responsible for**: FastAPI route definitions, HTTP methods, media-type and payload-size limits; authentication dependency resolution producing `ActorContext`; Pydantic request/response DTO validation; semantic top-level wrapper keys and standard error envelopes; and session/permission-checked controlled streaming downloads.
+- **Responsible for**: FastAPI route definitions and stateless `/api/mcp` protocol unpacking, media-type and payload-size limits; strictly isolated authentication dependency resolution (window session Cookie/Bearer serves general REST only, purpose-scoped MCP credentials serve `/api/mcp` only, producing caller contexts free of raw secret material); Pydantic request/response DTO validation; semantic top-level wrapper keys, MCP tool results, and standard error envelopes; and session/permission-checked controlled streaming downloads.
 - **Not responsible for**: Importing or querying ORM models directly, constructing object storage paths, issuing `commit`/`rollback`, chaining multiple application use cases, or returning legacy-plus-new union responses.
 
 ## Request Processing Pipeline

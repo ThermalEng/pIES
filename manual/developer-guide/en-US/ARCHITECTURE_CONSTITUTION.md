@@ -1,11 +1,11 @@
 # pIES Architecture Constitution
 
 > Status: Effective
-> Version: 1.25.0
+> Version: 1.25.1
 > Effective Date: 2026-08-20
-> Last Updated: 2026-11-30
+> Last Updated: 2026-12-03
 > Scope: Repository root entry points, `contracts/`, `manual/`, `docs/`, `backend/`, `frontend/`, `market/`, `market_gateway/`, database, object storage, Worker, tests, and computation plugins
-> Basis: 2026-08-20 Special Architecture Review, ADR-0001 through ADR-0008, 2026-09-07 Regional FinanceProfile Triplet Specification, User-Approved Embedded Tax Computation Ruling on 2026-10-19 (ADR-0011), User-Approved Direct Evaluation Confirmation Transmission Ruling on 2026-10-20 (ADR-0012), ADR-0013 through ADR-0015, User-Approved Unified Backend Orchestration & Ephemeral Computation Container Pipeline Ruling on 2026-11-24 (ADR-0016), User-Approved Single-Chain Stage Handoff & Single-Pass Joint Prediction Ruling on 2026-11-25 (ADR-0017), User-Approved Scientific Engineering Software Positioning & Proportionate Defense Ruling on 2026-11-28 (ADR-0018), User-Approved Standalone SDK Retirement, Backend Flat Input Standardization & Pure Process Plugin Contract Ruling on 2026-11-30
+> Basis: 2026-08-20 Special Architecture Review, ADR-0001 through ADR-0008, 2026-09-07 Regional FinanceProfile Triplet Specification, User-Approved Embedded Tax Computation Ruling on 2026-10-19 (ADR-0011), User-Approved Direct Evaluation Confirmation Transmission Ruling on 2026-10-20 (ADR-0012), ADR-0013 through ADR-0015, User-Approved Unified Backend Orchestration & Ephemeral Computation Container Pipeline Ruling on 2026-11-24 (ADR-0016), User-Approved Single-Chain Stage Handoff & Single-Pass Joint Prediction Ruling on 2026-11-25 (ADR-0017), User-Approved Scientific Engineering Software Positioning & Proportionate Defense Ruling on 2026-11-28 (ADR-0018), User-Approved Standalone SDK Retirement, Backend Flat Input Standardization & Pure Process Plugin Contract Ruling on 2026-11-30, User-Approved In-Process MCP Transport Adapter & Purpose-Scoped Credential Ruling on 2026-12-03
 
 ## 1. Document Precedence
 
@@ -221,11 +221,11 @@ Execution workflows, leases, and commit rules are defined in [Worker](modules/wo
 
 ### 4.11 `api`: Transport Adaptation
 
-`api` is the transport adapter layer: it handles routing, authentication, DTOs, and use-case delegation only. Inside the `backend` process, the HTTP transport layer and asynchronous scheduling layer remain strictly isolated along module boundaries; synchronous HTTP routes MUST NOT run compute stages or invoke the container proxy inline.
+`api` is the transport adapter layer (hosting both frontend HTTP REST routes and the stateless Streamable HTTP MCP entry point for external AI clients): it handles protocol unpacking, authentication, DTOs, and single `application` use-case delegation only, never forming a second business layer. Inside the `backend` process, the transport layer and asynchronous scheduling layer remain strictly isolated along module boundaries; synchronous request routes MUST NOT run compute stages, invoke the container proxy inline, or issue loopback HTTP requests within the process.
 
 Direct ORM querying, object path construction, domain calculations, cross-endpoint workflow orchestration, or returning legacy compatibility unions is prohibited.
 
-Routes, DTOs, and error mappings are covered in [API Adapter](modules/api.md), and HTTP semantics and envelopes in [Public Contracts](contracts.md).
+Routes, DTOs, and error mappings are covered in [API Adapter](modules/api.md), HTTP semantics and envelopes in [Public Contracts](contracts.md), and MCP protocol and credential boundaries in [MCP Collaboration Adapter](mcp.md).
 
 ### 4.12 `persistence` / ORM
 
@@ -392,7 +392,7 @@ API is the transport adapter layer: it handles routing, authentication, DTOs, an
 
 Prohibited: querying ORMs directly; constructing object paths; implementing domain logic; orchestrating cross-endpoint workflows; returning compatibility response unions; exposing ORM objects, file paths, internal function names, or registry objects; masking missing required fields with defaults; or catching errors to return empty lists, "No data", or HTTP `200` masquerading as success.
 
-Success responses, error envelopes, status codes, wrapper keys, error codes, idempotency, and upload/download rules are defined in [Public Contracts](contracts.md); module responsibilities appear in [API Adapter](modules/api.md).
+Success responses, error envelopes, status codes, wrapper keys, error codes, idempotency, and upload/download rules are defined in [Public Contracts](contracts.md); module responsibilities appear in [API Adapter](modules/api.md), and in-process MCP collaboration rules appear in [MCP Collaboration Adapter](mcp.md).
 
 ## 9. Frontend Responsibilities and Interaction
 
@@ -585,7 +585,7 @@ The Help Center MUST:
 The default deployment model is centralized administrator deployment with ordinary users accessing via GUI and API. Administrators are trusted operators; the security clauses below protect against unauthenticated requests, external actors, privilege escalation by ordinary users, and untrusted inputs—never treating intentional administrator changes as attacks or requiring mutual admin isolation or dual approval.
 
 - The backend is always authoritative for authentication, authorization, and business permissions; frontend route guards improve UX only and never substitute for backend authorization;
-- Sign-in issues independent sessions, stores passwords with bcrypt, hashes session tokens at rest, and enforces explicit lifetimes. Account deactivation and credential rotation invalidate existing sessions uniformly. Browser session cookies use `HttpOnly` and `SameSite=Lax`. Export downloads verify current session and project permissions;
+- Sign-in issues independent sessions, stores passwords with bcrypt, hashes session tokens at rest, and enforces explicit lifetimes. External AI collaboration uses dedicated, purpose-scoped named MCP credentials (hashed at rest, with explicit lifetimes and independent revocation, strictly isolated bidirectionally from window sessions: `/api/mcp` rejects browser cookies, and general REST routes reject MCP credentials). Account deactivation and credential rotation invalidate existing sessions and MCP credentials uniformly; credential revocation immediately blocks subsequent requests while already validly submitted tasks continue their normal lifecycle. Browser session cookies use `HttpOnly` and `SameSite=Lax`. Export downloads verify current session and project permissions;
 - Critical mutations emit immutable, minimally redacted audit records without storing passwords, raw tokens, or unbounded payloads; routine reads and everyday operations do not require heavy auditing;
 - Error responses MUST NOT leak stack traces, SQL, host absolute paths, or provider credentials;
 - Assembly and device files MUST NOT expose arbitrary code execution entry points;

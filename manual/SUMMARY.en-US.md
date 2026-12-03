@@ -45,6 +45,7 @@
   - [Public Contracts](developer-guide/en-US/contracts.md)
   - [Extension System](developer-guide/en-US/extensions.md)
   - [Models and Algorithms](developer-guide/en-US/customization-center.md)
+  - [MCP Collaboration Adapter](developer-guide/en-US/mcp.md)
   - [Frontend and Help Center](developer-guide/en-US/frontend.md)
   - [Deployment and Operations](developer-guide/en-US/deployment.md)
   - [Normative Index and Document Boundaries](developer-guide/en-US/normative-index.md)

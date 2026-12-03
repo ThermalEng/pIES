@@ -14,9 +14,10 @@
 6. [公共契约](contracts.md)：HTTP/JSON 规范、错误信封、单位与时间基准、异步任务与结果读取契约。
 7. [扩展体系](extensions.md)：设备内容、方程能力、计算 Provider 与存储适配器的扩展机制。
 8. [模型与算法](customization-center.md)：本地模型库、算法插件与独立公共市场 pIES Market 规范（`1.2.0` 已交付）。
-9. [前端与帮助中心](frontend.md)：前端分层架构、状态管理、GUI 与后端契约边界、帮助中心机制。
-10. [部署与运行](deployment.md)：Docker 容器化部署、统一配置、Worker 并发与求解隔离、健康排查及备份恢复。
-11. [规范索引与文档边界](normative-index.md)：各文档权威归属与维护约定。
+9. [MCP 协同适配](mcp.md)：同进程 Streamable HTTP MCP 适配边界、专用受限凭证、操作权限矩阵、文件交接与官方 Skill 规范。
+10. [前端与帮助中心](frontend.md)：前端分层架构、状态管理、GUI 与后端契约边界、帮助中心机制。
+11. [部署与运行](deployment.md)：Docker 容器化部署、统一配置、Worker 并发与求解隔离、健康排查及备份恢复。
+12. [规范索引与文档边界](normative-index.md)：各文档权威归属与维护约定。
 
 ## 按开发任务索引
 
@@ -41,5 +42,6 @@
 | 领域表归属、Repository 与数据库迁移 | [持久化](modules/persistence.md) |
 | 前端页面、Feature 分层、浏览器验收与帮助中心 | [前端与帮助中心](frontend.md) |
 | 本地模型库、算法插件与 pIES Market（`1.2.0` 已交付） | [模型与算法](customization-center.md) |
+| 外部 AI 客户端 MCP 接入、专用凭证与协同知识边界 | [MCP 协同适配](mcp.md)、[API 适配](modules/api.md) |
 
 返回[正式文档入口](../../README.md)或[项目入口](../../../README.md)。

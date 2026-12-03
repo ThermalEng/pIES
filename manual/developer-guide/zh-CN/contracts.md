@@ -52,7 +52,7 @@
 
 - `GET` 只读且幂等；`POST` 用于创建资源或执行命令；`PUT` 完整替换；`PATCH` 显式部分更新；`DELETE` 执行生命周期删除。
 - 异步受理返回 `202`；任务提交可选携带幂等键（显式提供时按幂等键去重）；单主编辑与配置修改按最后写入生效，无需客户端携带 `expected_revision` 乐观锁。
-- 上传端点必须声明媒体类型与大小上限；导出接口返回 `object_id` 与文件名，下载通过 `GET /api/projects/{id}/exports/{kind}/{object_id}/download` 校验当前会话与项目权限后返回受控字节流，客户端不拼接对象存储路径。
+- 上传端点必须声明媒体类型与大小上限；导出接口返回 `object_id` 与文件名，下载通过 `GET /api/projects/{id}/exports/{kind}/{object_id}/download` 校验当前会话与项目权限后返回受控字节流，客户端不拼接对象存储路径。结构化数值输入（含合法负电价、负温度、双向能流负值）按既有数值契约校验，用户或评价器提供的自由文本按字段规则原样保存，并在电子表格（`.xlsx`）导出边界统一按纯文本单元格写入，不作为公式执行。
 - 平台自有参数工程语义通过公开只读端点 `GET /api/deployment/semantics` 下发，响应采用统一包装键 `{"semantics": {"schema": "ies.platform-semantics", "schema_version": "1.0.0", "domains": {...}}}`（单一权威源为 `contracts/schemas/platform-semantics-1.0.0.json`，包含 `finance`、`economic_bindings`、`planning`、`calculation_config`、`evaluation`、`modeling` 六个领域），供前端工作台与后续自动化客户端共同消费。
 
 | 状态码 | 触发条件 | 典型错误码前缀 |
@@ -104,7 +104,7 @@
 | `maintenance_expenses` | 年度维护/换新清单 `[{year, currency, amount, terms?}]`；`year` 为评价年（`construction_period+1..evaluation_years`），支持空列表 `[]` |
 | `comparison` | 可选评价比较输入，省略等价于 `{mode: "absolute"}` |
 
-服务端提交时记录 `confirmed_by` 与 `confirmed_at`，并在提交边界一次性核对财务规则与生成器能力声明。应用方案（`POST /api/projects/{id}/apply-result`）基于任务快照对应的来源版本工作状态派生新版本。
+服务端提交时记录 `confirmed_by`、`confirmed_at` 与提交渠道来源（区分常规网页会话与显式开启计算授权的 MCP 凭证；获计算授权的 MCP 凭证代表所属用户提交计算时，完整遵守上述全部必填输入、项目权限与快照冻结规则，不设豁免或平行审批状态机，详见[MCP 协同适配](mcp.md)），并在提交边界一次性核对财务规则与生成器能力声明。应用方案（`POST /api/projects/{id}/apply-result`）基于任务快照对应的来源版本工作状态派生新版本。
 
 任务结果查询（`GET /projects/{id}/tasks/{task_id}/result`）直接投影同一冻结证据：
 
