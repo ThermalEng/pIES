@@ -192,7 +192,8 @@ def _task_summary_prefetched(
 #: 其余(路径/对象 id/求解器参数等)仅管理员可见或置空
 _DIAG_CONTEXT_ALLOWLIST: frozenset[str] = frozenset(
     {"trace_id", "queue", "snapshot_id", "business_outcome", "outcome", "model_source",
-     "stage", "worker_resources", "cause", "exit_code"}
+     "stage", "worker_resources", "cause", "exit_code",
+     "confirmation_channel", "mcp_token_id"}
 )
 
 
@@ -362,6 +363,8 @@ def submit_task_case(
     evaluator_registry: Any | None = None,
     algorithm_registry: Any | None = None,
     evaluation: Mapping[str, Any] | None = None,
+    confirmation_channel: str = "web_session",
+    mcp_token_id: int | None = None,
 ) -> dict[str, Any]:
     """提交任务完整用例(路由原顺序: 提交 → 摘要; 幂等标记同返回)。"""
     task, flags = submit_task(
@@ -371,6 +374,8 @@ def submit_task_case(
         solver_registry=solver_registry, evaluator_registry=evaluator_registry,
         algorithm_registry=algorithm_registry,
         evaluation=evaluation,
+        confirmation_channel=confirmation_channel,
+        mcp_token_id=mcp_token_id,
     )
     return {
         "task": task_summary(db, task),

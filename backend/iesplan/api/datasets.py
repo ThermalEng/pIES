@@ -42,8 +42,9 @@ from iesplan.core.timeaxis import RESOLUTIONS
 #: 路由: 统一前缀 /api, 各端点自带路径
 router = APIRouter(prefix="/api", tags=["datasets"])
 
-#: 上传文件大小上限(512 MB, 防御性限制)
-_MAX_UPLOAD_BYTES: int = 512 * 1024 * 1024
+#: 上传文件大小上限(512 MB, 防御性限制，与 MCP 纯载荷上传共享)
+MAX_UPLOAD_BYTES: int = 512 * 1024 * 1024
+_MAX_UPLOAD_BYTES: int = MAX_UPLOAD_BYTES
 
 #: 会话依赖(Annotated 风格, 规避 B008)
 DbSession = Annotated[Session, Depends(get_request_db)]

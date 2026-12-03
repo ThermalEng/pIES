@@ -10,7 +10,7 @@ import io
 import json
 import re
 import zipfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -51,6 +51,12 @@ from iesplan.application.models import (
     save_project_model_in_transaction as _save_project_model_in_transaction,
 )
 from iesplan.application.packages.archive import ArchiveBuilder, ArchiveContent
+from iesplan.application.packages.report_series import (
+    append_plain_row as _append_row,
+)
+from iesplan.application.packages.report_series import (
+    excel_plain_cell as _excel_cell,
+)
 from iesplan.application.packages.report_series import write_hourly_sheets
 from iesplan.application.projects import (
     ensure_access,
@@ -1853,26 +1859,9 @@ def _section_rows(section: Any) -> list[tuple[str, Any]]:
     return rows
 
 
-def _excel_cell(ws, value: Any) -> Any:
-    """Force string values to Excel string cell type so leading '=' never parses as a formula."""
-    if isinstance(value, str):
-        cell = WriteOnlyCell(ws, value=value)
-        cell.data_type = "s"
-        return cell
-    return value
-
-
-def _append_row(ws, values: Sequence[Any]) -> None:
-    if not values:
-        ws.append(())
-        return
-    ws.append(tuple(_excel_cell(ws, v) for v in values))
-
-
 def _set_sheet_title(ws, title_zh: str, title_en: str) -> None:
     """写入双语节标题(加粗)。"""
-    cell = WriteOnlyCell(ws, value=f"{title_zh} / {title_en}")
-    cell.data_type = "s"
+    cell = _excel_cell(ws, f"{title_zh} / {title_en}")
     cell.font = Font(bold=True)
     ws.append((cell,))
 
@@ -2560,12 +2549,18 @@ def export_excel(
     note.font = Font(italic=True)
     ws.append((note,))
     _append_row(ws, ("适用单位 / Units: 指标单位以各摘要表注记为准(如 kWh、MW、°C、元/kWh、kgCO₂/kWh)。",))
+    def _format_dataset_source(item: Mapping[str, Any]) -> str:
+        prov = item.get("provenance")
+        note = prov.get("conversion_note") if isinstance(prov, Mapping) else None
+        note_part = f", 说明 {note}" if isinstance(note, str) and note else ""
+        return (
+            f"{item['dataset']} v{item['version_no']}"
+            f"({item['resolution']}, 许可证 {item['license'] or '—'}{note_part})"
+        )
+
     _append_row(ws, ("数据来源 / Data sources: "
         + (
-            "; ".join(
-                f"{d['dataset']} v{d['version_no']}({d['resolution']}, 许可证 {d['license'] or '—'})"
-                for d in dataset_rows
-            )
+            "; ".join(_format_dataset_source(d) for d in dataset_rows)
             or "无绑定数据版本"
         ),))
 
