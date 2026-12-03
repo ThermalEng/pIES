@@ -1297,6 +1297,40 @@ export const messagesEn: Record<string, string> = {
   'ies.help.not_available': 'Help content not available yet: {topic}',
 
   // -------------------------------------------------------------------------
+  // Dedicated MCP credentials
+  // -------------------------------------------------------------------------
+  'ies.diag.auth.mcp_token_invalid': 'MCP credential is invalid, expired, or revoked',
+  'ies.diag.auth.mcp_scope_denied': 'This MCP credential does not have compute and scheme selection permission',
+  'ies.mcp.title': 'MCP Credentials',
+  'ies.mcp.subtitle': 'Issue purpose-scoped Bearer credentials for external AI clients (accepted only by /api/mcp, rejected on general REST routes).',
+  'ies.mcp.name_label': 'Credential name',
+  'ies.mcp.name_placeholder': 'e.g. Cursor / Claude Desktop',
+  'ies.mcp.name_required': 'Credential name is required',
+  'ies.mcp.expiry_label': 'Expiration',
+  'ies.mcp.expiry_30d': '30 days',
+  'ies.mcp.expiry_90d': '90 days (default)',
+  'ies.mcp.expiry_never': 'Never expires',
+  'ies.mcp.allow_submit_label': 'Record compute & scheme selection opt-in',
+  'ies.mcp.allow_submit_hint': 'Off by default. In the current version, /api/mcp exposes read-only engineering discovery (semantics, contracts, docs, devices, plugins, projects, dataset profiles, validation, and sealed results); enabling this option stores the compute and selection authorization flag for upcoming compute tools.',
+  'ies.mcp.create_submit': 'Create MCP credential',
+  'ies.mcp.created_warning': 'Copy and store this credential and client snippet now. The plaintext token will not be shown again after closing or reloading.',
+  'ies.mcp.plaintext_label': 'One-time credential token',
+  'ies.mcp.config_snippet_label': 'MCP client config snippet (Streamable HTTP)',
+  'ies.mcp.copy_token': 'Copy token',
+  'ies.mcp.copy_config': 'Copy client config',
+  'ies.mcp.empty': 'No MCP credentials issued yet',
+  'ies.mcp.scope_draft_only': 'Read-only discovery',
+  'ies.mcp.scope_compute': 'Compute opt-in recorded',
+  'ies.mcp.status_active': 'Active',
+  'ies.mcp.status_expired': 'Expired',
+  'ies.mcp.status_revoked': 'Revoked',
+  'ies.mcp.expires_at': 'Expires: {date}',
+  'ies.mcp.expires_never_badge': 'Expires: Never',
+  'ies.mcp.created_at': 'Issued: {date}',
+  'ies.mcp.revoke': 'Revoke',
+  'ies.mcp.revoked_notice': 'Revoked credential {name}',
+
+  // -------------------------------------------------------------------------
   // Tutorial
   // -------------------------------------------------------------------------
 }

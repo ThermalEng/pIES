@@ -13,6 +13,10 @@ import type {
   ChangePasswordResponseDto,
   LoginRequestDto,
   LogoutResponseDto,
+  McpTokenCreateRequestDto,
+  McpTokenCreateResponseDto,
+  McpTokenRevokeResponseDto,
+  McpTokensListResponseDto,
   PublicSettingsDto,
   RefreshResponseDto,
   RegisterRequestDto,
@@ -20,10 +24,17 @@ import type {
 } from './contracts'
 import {
   mapAuthResponseDtoToModel,
+  mapMcpTokenDtoToModel,
   mapPublicSettingsDtoToModel,
   mapUserDtoToModel,
 } from './mappers'
-import type { LoginResult, PublicAuthSettings, User } from './model'
+import type {
+  LoginResult,
+  McpToken,
+  McpTokenCreateResult,
+  PublicAuthSettings,
+  User,
+} from './model'
 
 /**
  * 用户登录: 校验密码并签发窗口凭证。
@@ -85,4 +96,30 @@ export async function getMe(): Promise<User> {
 export async function getPublicSettings(): Promise<PublicAuthSettings> {
   const res = await request<PublicSettingsDto>('/auth/public-settings')
   return mapPublicSettingsDtoToModel(res)
+}
+
+/** 列出当前用户的专用 MCP 凭证。 */
+export async function listMcpTokens(): Promise<McpToken[]> {
+  const res = await request<McpTokensListResponseDto>('/auth/mcp-tokens')
+  return res.items.map(mapMcpTokenDtoToModel)
+}
+
+/** 签发专用命名 MCP 凭证（明文仅本次返回）。 */
+export async function createMcpToken(input: McpTokenCreateRequestDto): Promise<McpTokenCreateResult> {
+  const res = await request<McpTokenCreateResponseDto>('/auth/mcp-tokens', {
+    method: 'POST',
+    body: input,
+  })
+  return {
+    token: mapMcpTokenDtoToModel(res.token),
+    plaintext_token: res.plaintext_token,
+  }
+}
+
+/** 立即撤销当前用户拥有的指定 MCP 凭证。 */
+export async function revokeMcpToken(tokenId: number): Promise<McpToken> {
+  const res = await request<McpTokenRevokeResponseDto>(`/auth/mcp-tokens/${tokenId}/revoke`, {
+    method: 'POST',
+  })
+  return mapMcpTokenDtoToModel(res.token)
 }
