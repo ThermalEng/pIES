@@ -13,10 +13,15 @@ from iesplan.migrations.v1_2_0_ecosystem import (
     MIGRATION_VERSION as ECOSYSTEM_MIGRATION_VERSION,
 )
 from iesplan.migrations.v1_2_0_ecosystem import upgrade_ecosystem
+from iesplan.migrations.v1_3_0_ecosystem_defaults import (
+    MIGRATION_VERSION as ECOSYSTEM_DEFAULTS_MIGRATION_VERSION,
+)
+from iesplan.migrations.v1_3_0_ecosystem_defaults import upgrade_ecosystem_default_urls
 
 MIGRATIONS: tuple[tuple[str, Callable[[Connection], int]], ...] = (
     (MIGRATION_VERSION, upgrade_calc_configs),
     (ECOSYSTEM_MIGRATION_VERSION, upgrade_ecosystem),
+    (ECOSYSTEM_DEFAULTS_MIGRATION_VERSION, upgrade_ecosystem_default_urls),
 )
 
 

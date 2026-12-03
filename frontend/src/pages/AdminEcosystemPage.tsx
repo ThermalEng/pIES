@@ -246,7 +246,7 @@ export default function AdminEcosystemPage() {
               id="eco-market-url"
               value={marketIndexUrl}
               onChange={(e) => setMarketIndexUrl(e.target.value)}
-              placeholder="https://market.example.com/index.json"
+              placeholder="https://thermaleng.github.io/pIES-Market/index.json"
             />
           </FormField>
           <FormField label="submission_gateway_url" htmlFor="eco-gateway-url">
@@ -254,7 +254,7 @@ export default function AdminEcosystemPage() {
               id="eco-gateway-url"
               value={gatewayUrl}
               onChange={(e) => setGatewayUrl(e.target.value)}
-              placeholder="https://submit.example.com"
+              placeholder="https://pies-market-gateway-208262182430.asia-northeast1.run.app"
             />
           </FormField>
         </div>
