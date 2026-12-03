@@ -67,6 +67,14 @@ test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
 
     // 2) 填写并保存 → v1
     await fillConfig(page, 'planning', '600')
+    const guidance = page.getByLabel('acceleration.mode 的工程说明')
+    await guidance.press('Enter')
+    await expect(page.getByText(/off 保留原互斥约束/)).toBeVisible()
+    await expect(page.locator('#calc-slot-generator-acceleration')).toHaveCount(0)
+    const generatorOptions = { acceleration: { mode: 'off' } }
+    await page.getByRole('link', { name: '在 JSON 中编辑' }).click()
+    await page.locator('#calc-options').fill(JSON.stringify({ generator: generatorOptions }))
+    await page.getByLabel('求解线程数', { exact: true }).fill('2')
     await page.getByRole('button', { name: SAVE_BTN }).click()
     await expect(page.getByText(SAVED_OK).first()).toBeVisible({ timeout: 10_000 })
     await expect(page.getByText(/当前 revision: v1|Current revision.*v1/i)).toBeVisible()
@@ -76,6 +84,10 @@ test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
     await expect(page.locator('#calc-mode')).toHaveValue('planning')
     await expect(page.locator('#calc-precision')).toHaveValue('medium')
     await expect(page.locator('#calc-time-limit')).toHaveValue('600')
+    expect(JSON.parse(await page.locator('#calc-options').inputValue())).toEqual({
+      generator: generatorOptions,
+      solver: { threads: 2 },
+    })
     // 重读经 pretty() 美化缩进，内容一致即可
     await expect(page.locator('#calc-outputs')).toHaveValue('[\n  "solution"\n]')
 

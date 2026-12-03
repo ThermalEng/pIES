@@ -736,6 +736,8 @@ const PROFILE_METRICS: Record<string, [string, string]> = {
   equivalent_full_load_hours: ['等效满发小时', 'Equivalent full-load hours'],
 }
 
+const PROFILE_SERIES_UNIT_METRICS = new Set(['minimum', 'maximum', 'mean', 'total_energy', 'price_spread'])
+
 function PreviewDialog({ dataset, versions, projectId, onClose }: {
   dataset: Dataset
   versions: DatasetVersion[]
@@ -820,7 +822,10 @@ function PreviewDialog({ dataset, versions, projectId, onClose }: {
           <dl>
             {Object.entries(profile.summary).map(([key, value]) => (
               <div className="ies-flex" key={key}>
-                <dt>{PROFILE_METRICS[key]?.[zh ? 0 : 1] ?? key}</dt>
+                <dt>
+                  {PROFILE_METRICS[key]?.[zh ? 0 : 1] ?? key}
+                  {PROFILE_SERIES_UNIT_METRICS.has(key) && ` (${profile.unit})`}
+                </dt>
                 <dd>{value.toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US', { maximumSignificantDigits: 8 })}</dd>
               </div>
             ))}

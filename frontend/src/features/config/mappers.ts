@@ -40,19 +40,52 @@ export interface SchemaFieldSpec {
   engineeringSemantics?: EngineeringSemantics
 }
 
-/** 从插件 JSON Schema (parameters_schema) 提取顶层表单字段规范（仅标量/枚举）。 */
-export function extractSchemaFields(schema: Record<string, unknown> | null | undefined): SchemaFieldSpec[] {
-  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return []
-  const props = schema.properties
-  if (!props || typeof props !== 'object' || Array.isArray(props)) return []
+interface SchemaGuidance {
+  path: string
+  semantics: EngineeringSemantics
+}
+
+interface StructuredSchemaFieldSpec {
+  name: string
+  type: 'json'
+  guidance: SchemaGuidance[]
+}
+
+function isSchemaObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function collectSchemaGuidance(schema: Record<string, unknown>, path: string): SchemaGuidance[] {
+  const entries: SchemaGuidance[] = []
+  if (isSchemaObject(schema.engineering_semantics)) {
+    entries.push({ path, semantics: schema.engineering_semantics as EngineeringSemantics })
+  }
+  if (isSchemaObject(schema.properties)) {
+    for (const [name, child] of Object.entries(schema.properties)) {
+      if (isSchemaObject(child)) entries.push(...collectSchemaGuidance(child, `${path}.${name}`))
+    }
+  }
+  if (isSchemaObject(schema.items)) entries.push(...collectSchemaGuidance(schema.items, `${path}[]`))
+  return entries
+}
+
+/** 提取顶层标量编辑字段，以及在现有 JSON 编辑器中编辑的结构化字段。 */
+export function extractSchemaFields(
+  schema: Record<string, unknown> | null | undefined,
+): Array<SchemaFieldSpec | StructuredSchemaFieldSpec> {
+  if (!schema || !isSchemaObject(schema.properties)) return []
   const requiredSet = new Set(
     Array.isArray(schema.required) ? schema.required.filter((x): x is string => typeof x === 'string') : [],
   )
-  const fields: SchemaFieldSpec[] = []
-  for (const [name, rawSpec] of Object.entries(props as Record<string, unknown>)) {
-    if (!rawSpec || typeof rawSpec !== 'object' || Array.isArray(rawSpec)) continue
-    const spec = rawSpec as Record<string, unknown>
+  const fields: Array<SchemaFieldSpec | StructuredSchemaFieldSpec> = []
+  for (const [name, spec] of Object.entries(schema.properties)) {
+    if (!isSchemaObject(spec)) continue
     const rawType = spec.type
+    if (rawType === 'object' || rawType === 'array' || Array.isArray(rawType)
+      || isSchemaObject(spec.properties) || spec.items !== undefined) {
+      fields.push({ name, type: 'json', guidance: collectSchemaGuidance(spec, name) })
+      continue
+    }
     const type: SchemaFieldSpec['type'] =
       rawType === 'integer' || rawType === 'number' || rawType === 'boolean' || rawType === 'string'
         ? rawType

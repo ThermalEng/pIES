@@ -83,6 +83,7 @@ test.describe('标准 step 数据', () => {
     const preview = page.getByRole('dialog')
     await expect(preview.getByRole('img', { name: /原分辨率曲线|Original-resolution curve/i })).toBeVisible()
     await expect(preview.getByText('1,164', { exact: true })).toBeVisible()
+    await expect(preview.getByText(/最大值 \(kW\)|Maximum \(kW\)/)).toBeVisible()
     await expect(preview.getByRole('img', { name: /月度分布|Monthly distribution/i })).toHaveCount(0)
     await preview.getByRole('spinbutton', { name: /指定起始 step|Start step/i }).fill('20')
     await preview.getByRole('button', { name: /定位|Go to step/i }).click()
