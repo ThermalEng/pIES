@@ -13,7 +13,7 @@ Bind a device series to a predefined interface on the canvas. Use `data_repeat` 
 
 ## Inspect quality and original steps
 
-Open **Data preview** on a dataset row and select a version and column. Power profiles integrate energy over each step. Temperature profiles show extrema and daily variation. Price profiles show the peak-to-valley spread. Interfaces that declare a capacity factor also show equivalent full-load hours. Zero fractions and long flat stretches are advisory.
+Open **Data preview** on a dataset row and select a version and column. Power profiles integrate energy over each step. Temperature profiles show extrema and daily variation. Price profiles show the peak-to-valley spread. Equivalent full-load hours appear when the current account has enabled a device model that declares the selected column as a capacity factor. The metric can change when that model is updated or disabled. Energy totals sum values that represent energy per step. Zero fractions and long flat stretches are advisory.
 
 Use **Peak day**, **Peak week**, **Valley week**, or **First week** to view a window at the original resolution. Enter a start step to inspect any interval. Full series aligned to the project calendar use calendar months, including leap years. A standard 365-day repeating baseline uses 12 months. Relative historical series retain their original steps.
 

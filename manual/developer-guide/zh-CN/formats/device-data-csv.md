@@ -35,6 +35,8 @@ step,electric_demand
 | `source_mode` | 数据来源模式：`data_repeat`、`data_full` 或 `data_predict`（`constant` 直接在装配内填值，无 CSV） |
 | `resolution` | 采样间隔（如 `15min`、`30min`、`1h`），必须与项目基线一致 |
 | `unit.<column>` | 每个数据列的显式单位，须与设备模型对应接口量纲兼容 |
+| `prepared` | 可选，`true` 表示已组装的步序列，同时须声明 `point_count` |
+| `point_count` | 仅用于 `prepared: true`，须与实际数据行数相等 |
 
 ## CSV 方言与表头要求
 
@@ -60,6 +62,8 @@ step,electric_demand
 数据集上传依据 `# schema:` 识别 `ies.device-data` 或 `ies.price-series`。缺失或未知的标记返回 `DATA-META-003`。
 
 - 校验 `# resolution` 与上传请求一致、`step` 自 `0` 连续、数据单元格非空且有限、每列声明 `unit.<列>`（违规返回 400 `DATA-VAL-001`）。
+- 上传时检查原始 `data_repeat` 是否覆盖完整日、周或年，完整年接受平年和闰年两种长度。装配时按项目起始年匹配年度周期。
+- `prepared: true` 文件在上传时核对 `point_count` 与实际数据行数。
 - 可在版本 `provenance.conversion_note` 记录来源和转换说明。复制项目与导入导出项目包会保留该说明。
 - 具体设备、接口与 `source_mode` 的匹配关系在项目装配实例绑定入口核对。
 

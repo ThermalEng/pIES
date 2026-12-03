@@ -476,11 +476,13 @@ export default function ConfigPage(props: ConfigPageProps) {
 
 function SlotSchemaFields({
   idPrefix,
+  jsonFieldId,
   schema,
   values,
   onChangeField,
 }: {
   idPrefix: string
+  jsonFieldId: string
   schema: Record<string, unknown> | null
   values: Record<string, unknown>
   onChangeField: (spec: SchemaFieldSpec, nextVal: unknown) => void
@@ -491,6 +493,23 @@ function SlotSchemaFields({
   return (
     <div className="ies-form-grid">
       {fields.map((spec) => {
+        if (spec.type === 'json') {
+          return (
+            <div key={spec.name}>
+              <div className="ies-flex">
+                <code>{spec.name}</code>
+                <a href={`#${jsonFieldId}`}>{locale === 'zh' ? '在 JSON 中编辑' : 'Edit in JSON'}</a>
+              </div>
+              {spec.guidance.map(({ path, semantics }) => (
+                <div className="ies-flex" key={path}>
+                  <code>{path}</code>
+                  {engineeringText(semantics.label, locale)}
+                  <EngineeringHelp name={path} semantics={semantics} />
+                </div>
+              ))}
+            </div>
+          )
+        }
         const current = values[spec.name]
         const inputId = `${idPrefix}-${spec.name}`
         const title = engineeringText(spec.engineeringSemantics?.label, locale) ?? spec.title
@@ -729,6 +748,7 @@ function StageCatalogPanel(props: {
             </h3>
             <SlotSchemaFields
               idPrefix={`calc-slot-${slot}`}
+              jsonFieldId="calc-options"
               schema={entry.parameters_schema}
               values={parsedOptions[slot] ?? {}}
               onChangeField={(spec, val) => updateSlotOption(slot, spec, val)}
@@ -799,6 +819,7 @@ function StageCatalogPanel(props: {
                       <div style={{ marginTop: 'var(--ies-space-2)' }}>
                         <SlotSchemaFields
                           idPrefix={`calc-pred-${idx}`}
+                          jsonFieldId="calc-predictions"
                           schema={predSpec.parameters_schema}
                           values={predRow.parameters ?? {}}
                           onChangeField={(spec, val) => handleUpdatePredictionParam(idx, spec, val)}
@@ -856,6 +877,7 @@ function StageCatalogPanel(props: {
                       <div style={{ marginTop: 'var(--ies-space-2)' }}>
                         <SlotSchemaFields
                           idPrefix={`calc-eval-${idx}`}
+                          jsonFieldId="calc-evaluators"
                           schema={evSpec.parameters_schema}
                           values={evRow.parameters ?? {}}
                           onChangeField={(spec, val) => handleUpdateEvaluatorParam(idx, spec, val)}

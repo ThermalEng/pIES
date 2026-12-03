@@ -334,6 +334,21 @@ assert.equal(formatArtifactDiagnostics({ message: 'missing manifest' }), 'missin
   assert.equal(coerceSchemaFieldValue(fields[3], 'exact'), 'exact')
 }
 
+{
+  const mode = { description: { 'zh-CN': '配置加速策略' } }
+  const threshold = { description: { 'en-US': 'Minimum bound' } }
+  const fields = extractSchemaFields({
+    properties: {
+      acceleration: { type: 'object', properties: { mode: { type: 'string', engineering_semantics: mode } } },
+      limits: { type: 'array', items: { properties: { threshold: { engineering_semantics: threshold } } } },
+    },
+  })
+  assert.deepEqual(fields, [
+    { name: 'acceleration', type: 'json', guidance: [{ path: 'acceleration.mode', semantics: mode }] },
+    { name: 'limits', type: 'json', guidance: [{ path: 'limits[].threshold', semantics: threshold }] },
+  ])
+}
+
 // 7. addPredictionEntry follows CalculationConfig 1.0.0 {target: {instance, interface}, algorithm, parameters}
 {
   const list1 = addPredictionEntry([], {

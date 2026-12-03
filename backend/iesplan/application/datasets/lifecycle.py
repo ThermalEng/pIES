@@ -41,6 +41,7 @@ from iesplan.devices import (
     DeviceData2Result,
     build_data_quality_report_v2,
     canonical_table_bytes_v2,
+    check_device_data_row_count,
     is_device_data_csv,
     parse_data_file_v2,
     read_schema_marker,
@@ -266,8 +267,8 @@ def _validate_device_data_upload(
 
     在 ``parse_data_file_v2`` 的格式校验之上，只补上传边界必需规则：
     文件分辨率与上传参数一致、step 自 0 连续、每格非空有限数值、
-    每数据列有 ``unit.<列>`` 声明。接口/设备/模式/路径的绑定上下文核对
-    由装配 ``_check_csv_binding`` 负责，此处不做（无绑定上下文不臆断）；
+    每数据列有 ``unit.<列>`` 声明，以及文件自身的点数和重复周期完整性。
+    具体设备接口、来源模式和项目基线的匹配由装配核对；
     ``fields`` 表单声明因文件自描述而忽略。
     任一阻断即抛 DataValidationError（400 信封）。
     """
@@ -354,6 +355,9 @@ def _validate_device_data_upload(
         numeric_rows.append(record)
     if any(d.blocking for d in diags):
         raise DataValidationError(diags)
+    count_diag = check_device_data_row_count(meta, len(numeric_rows))
+    if count_diag is not None:
+        raise DataValidationError([*diags, count_diag])
     canonical = canonical_table_bytes_v2(
         steps, tuple(["step", *columns]), numeric_rows, meta=meta,
     )

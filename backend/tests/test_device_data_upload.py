@@ -5,9 +5,7 @@
 - API 正向：201 + 版本字段/单位/质量报告 + 数据文件对象即规范 step CSV。
 - 全链：HTTP 上传 → 项目绑定 → 任务提交 → 真实运行 → 证据
   （单目标；零域级 crafting）。
-- 通用时间戳路径不受影响：无标记文件仍走原路径，
-  既有 test_dataset_api 覆盖通用上传回归；显式异构标记按 schema
-  错误可见拒绝；显式 fields 表单以警告记入诊断，不静默丢弃。
+- 无标记的旧时间戳文件和异构 schema 在上传时拒绝。
 """
 
 from __future__ import annotations
@@ -231,6 +229,14 @@ class TestDeviceDataUploadRejected:
             (
                 BASE_META, _rows([48.0]), "DATA-META-004", "30min",
             ),
+            pytest.param(
+                [m.replace("data_predict", "data_repeat") for m in BASE_META],
+                _rows([48.0], 23), "DATA-STEP-006", "1h", id="truncated_repeat",
+            ),
+            pytest.param(
+                [*BASE_META, "# prepared: true", "# point_count: 24"],
+                _rows([48.0], 23), "DATA-STEP-004", "1h", id="prepared_count_mismatch",
+            ),
         ],
     )
     def test_rejected_with_diag_code(
@@ -270,6 +276,23 @@ class TestDeviceDataUploadRejected:
 
 
 class TestDeviceDataUploadAccepted:
+    @pytest.mark.parametrize(
+        ("source_mode", "row_count", "prepared"),
+        [("data_repeat", 24, False), ("data_repeat", 8784, False), ("data_predict", 24, True)],
+    )
+    def test_complete_file_row_count_is_accepted(
+        self, client: TestClient, db: Session, source_mode: str, row_count: int, prepared: bool,
+    ) -> None:
+        user = make_user(db, "dd_complete_file")
+        pid = _create_project(client, user, "完整点数")
+        ds_id = _make_dataset(client, pid, user)
+        meta = [line.replace("data_predict", source_mode) for line in BASE_META]
+        if prepared:
+            meta.extend(("# prepared: true", f"# point_count: {row_count}"))
+        status, body = _upload(client, pid, user, ds_id, _dd_bytes(meta, _rows([48.0], row_count)))
+        assert status == 201, body
+        assert body["quality_report"]["row_count"] == row_count
+
     def test_step_file_stored_as_canonical_step_csv(
         self, client: TestClient, db: Session
     ) -> None:

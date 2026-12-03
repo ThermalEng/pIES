@@ -377,6 +377,29 @@ def _parse_number(value: str) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def check_device_data_row_count(
+    meta: DeviceData2Meta, row_count: int, *, baseline_start_year: int | None = None,
+) -> Diagnostic | None:
+    """Check a parsed file's declared point count or complete repeat cycle."""
+    if meta.prepared:
+        if meta.point_count is not None and row_count != meta.point_count:
+            return _diag(
+                "DATA-STEP-004", {"expected": meta.point_count, "actual": row_count}, field_name=STEP_COL,
+            )
+    elif meta.source_mode == "data_repeat":
+        years = (baseline_start_year,) if baseline_start_year is not None else (2001, 2004)
+        day, week, _ = repeat_cycle_lengths(meta.resolution, start_year=years[0])
+        year_lengths = sorted({repeat_cycle_lengths(meta.resolution, start_year=y)[2] for y in years})
+        if row_count not in (day, week, *year_lengths):
+            return _diag(
+                "DATA-STEP-006",
+                {"expected": f"完整日 {day} / 完整周 {week} / 完整年 {year_lengths}",
+                 "actual": row_count, "resolution": meta.resolution},
+                field_name=STEP_COL,
+            )
+    return None
+
+
 def canonicalize_device_data_v2(
     data: bytes,
     document: DeviceModelDocument | None,
@@ -490,41 +513,15 @@ def canonicalize_device_data_v2(
                     {"field": "resolution", "value": meta.resolution, "allowed": baseline_resolution},
                     field_name="resolution",
                 ))
-            if meta.source_mode == "data_repeat" and meta.resolution in RESOLUTIONS:
-                # 无基线上下文(独立数据校验)时接受闰/非闰两种完整年长度,
-                # 与具体起始年的绑定留给装配阶段; 有基线时只接受该起始年的年长度。
-                years = (
-                    (baseline_start_year,)
-                    if baseline_start_year is not None
-                    else (2001, 2004)
-                )
-                day_n, week_n, _ = repeat_cycle_lengths(
-                    meta.resolution, start_year=years[0]
-                )
-                year_ns = {
-                    repeat_cycle_lengths(meta.resolution, start_year=y)[2]
-                    for y in years
-                }
-                n = len(steps)
-                if n != day_n and n != week_n and n not in year_ns:
-                    diags.append(_diag(
-                        "DATA-STEP-006",
-                        {"expected": f"完整日 {day_n} / 完整周 {week_n} / 完整年 {sorted(year_ns)}",
-                         "actual": n, "resolution": meta.resolution},
-                        field_name=STEP_COL,
-                    ))
         if meta.prepared:
             if steps != list(range(len(steps))):
                 diags.append(_diag(
                     "DATA-STEP-003", {"expected": "0..point_count-1",
                                       "actual_start": steps[0], "actual_end": steps[-1]}, field_name=STEP_COL,
                 ))
-            if meta.point_count is not None and len(steps) != meta.point_count:
-                diags.append(_diag(
-                    "DATA-STEP-004",
-                    {"expected": meta.point_count, "actual": len(steps)},
-                    field_name=STEP_COL,
-                ))
+        count_diag = check_device_data_row_count(meta, len(steps), baseline_start_year=baseline_start_year)
+        if count_diag is not None:
+            diags.append(count_diag)
         if expected_rows is not None and len(steps) != expected_rows:
             diags.append(_diag(
                 "DATA-STEP-004", {"expected": expected_rows, "actual": len(steps)}, field_name=STEP_COL,
@@ -584,7 +581,7 @@ def pending_from_result(result: DeviceData2Result) -> PendingDataFile | None:
 __all__ = [
     "SCHEMA_ID", "SCHEMA_VERSION", "STEP_COL", "DeviceData2Meta", "ParsedDataFile2",
     "DeviceData2Result", "PendingDataFile", "parse_metadata_v2", "serialize_metadata_v2",
-    "parse_data_file_v2", "canonical_table_bytes_v2",
+    "parse_data_file_v2", "canonical_table_bytes_v2", "check_device_data_row_count",
     "canonicalize_device_data_v2", "build_data_quality_report_v2", "summary_json_v2",
     "pending_from_result",
 ]

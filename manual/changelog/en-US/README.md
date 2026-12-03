@@ -15,10 +15,13 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `1.4.0` — Engineering Semantics and Dataset Profiling
 
+Development verification completed on 2026-12-03 for pilot testing.
+
 - Device models and plugins can declare localized engineering guidance. The custom device editor updates common annotations in the active language. The canvas and calculation forms display guidance from the artifacts.
 - Official bilingual artifacts ship as new revisions or plugin releases. Both offline demo packages reference the updated calculation plugins.
 - Data Management uses standard device-data and price-series `step` CSVs. Convert older headerless timestamp CSVs before upload. Dataset versions can record source and conversion notes.
 - Dataset versions show dimension-aware profiles, monthly charts for calendar-aligned series, and original-resolution previews for peak windows and arbitrary start steps.
+- Object and array parameters retain their JSON types and show nested engineering guidance. Data uploads reject incomplete repeat cycles and files whose row count differs from the declared point count.
 
 ## `1.3.0` — 2026-12-02 — Plugin and Device Parity with Offline Setup
 
