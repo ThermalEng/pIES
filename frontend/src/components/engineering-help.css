@@ -1,0 +1,37 @@
+.ies-engineering-help {
+  display: inline-block;
+  margin-inline-start: 0.4rem;
+  position: relative;
+  text-align: start;
+}
+
+.ies-engineering-help summary {
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  cursor: pointer;
+  display: grid;
+  font-size: 0.75rem;
+  height: 1.15rem;
+  list-style: none;
+  place-items: center;
+  width: 1.15rem;
+}
+
+.ies-engineering-help__text {
+  background: var(--ies-color-surface, Canvas);
+  border: 1px solid currentColor;
+  border-radius: 0.35rem;
+  color: var(--ies-color-text, CanvasText);
+  font-weight: normal;
+  inset-inline-start: 0;
+  min-width: 12rem;
+  max-width: 17rem;
+  padding: 0.4rem 0.6rem;
+  position: absolute;
+  width: max-content;
+  z-index: 5;
+}
+
+.ies-engineering-help__text p {
+  margin: 0.25rem 0;
+}

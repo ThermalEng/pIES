@@ -138,3 +138,7 @@ extensions: {}
   - Every stage runs as a `--network=none` ephemeral container with read-only `/work/in` and explicit CPU/memory caps; the official financial evaluator reuses shared `finance` domain rules for full forward evaluation on canonical engineering solutions (maintaining exact mathematical parity with the built-in generator's objective), while **the platform and self-test gate verify public contract structure only—never re-checking physical optimality or endorsing third-party calculation correctness**;
   - Only public market remote downloads verify the `sha256` declared in `index.json` once on ingest, with zero internal SHA-256 storage afterward;
   - Disabling or uninstalling a plugin marks it `disabled` directly and invokes `delete_plugin_image` on a best-effort basis (cleanup failures log warnings without maintaining background retry state machines or blocking uninstalls).
+
+## Parameter engineering semantics
+
+A parameter subschema in `parameters_schema` can annotate `label`, `description`, `direction`, `basis`, and `example` under `engineering_semantics`. Each annotation supports `zh-CN`, `en-US`, or both. The public catalog exposes the annotations for forms, and the JSON Schema continues to validate parameter values.

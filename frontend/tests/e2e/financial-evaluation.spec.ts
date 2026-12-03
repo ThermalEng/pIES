@@ -497,7 +497,7 @@ test.describe('T3: K1N2 财务评价确认/求解/结果/导出', () => {
     const changedMaintenance = '[{"year":3,"amount":"9999.00","currency":"CNY"}]'
     await page.goto(`/projects/${pid}/planning`)
     await expect(page.locator('#planning-expression')).toBeVisible()
-    await page.locator('[id^="planning-var-lower-"]').first().fill('90')
+    await page.locator('input[id^="planning-var-lower-"]').first().fill('90')
     await page.getByRole('button', { name: /保存规划配置|Save planning config/ }).click()
     await expect(page.getByText(/规划配置已保存 revision|Planning config saved/)).toBeVisible()
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click({ timeout: 30_000 })

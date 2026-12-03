@@ -2,9 +2,9 @@
   "schema": "ies.solver-bundle",
   "schema_version": "1.0.0",
   "bundle": {
-    "generator": "ies.generator.highs_milp@1.0.0",
+    "generator": "ies.generator.highs_milp@1.0.1",
     "contract": "ies.solver-bundle.mps@1.0.0",
-    "solver": "ies.solver.highs@1.7.2"
+    "solver": "ies.solver.highs@1.7.3"
   },
   "inputs": [
     { "path": "input/problem.mps", "media_type": "application/mps" }

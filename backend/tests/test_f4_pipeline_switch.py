@@ -76,8 +76,8 @@ def _valid_13_config(**overrides: Any) -> dict[str, Any]:
         "schema_version": "1.0.0",
         "mode": "planning",
         "predictions": [],
-        "generator": "ies.generator.highs_milp@1.0.0",
-        "solver": "ies.solver.highs@1.7.2",
+        "generator": "ies.generator.highs_milp@1.0.1",
+        "solver": "ies.solver.highs@1.7.3",
         "algorithm": None,
         "evaluators": [{"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}}],
         "precision": "medium",
@@ -240,8 +240,8 @@ def test_convert_calc_config_115_to_120_preserves_intent() -> None:
         "schema_version": "1.0.0",
         "mode": "planning",
         "predictions": [],
-        "generator": "ies.generator.highs_milp@1.0.0",
-        "solver": "ies.solver.highs@1.7.2",
+        "generator": "ies.generator.highs_milp@1.0.1",
+        "solver": "ies.solver.highs@1.7.3",
         "algorithm": None,
         "evaluator": "ies.result-adapter.highs@1.0.0",
         "precision": "medium",
@@ -318,8 +318,8 @@ def test_migration_drain_gate_and_readonly_history(tmp_path: Path) -> None:
                 "schema_version": "1.0.0",
                 "mode": "planning",
                 "predictions": [],
-                "generator": "ies.generator.highs_milp@1.0.0",
-                "solver": "ies.solver.highs@1.7.2",
+                "generator": "ies.generator.highs_milp@1.0.1",
+                "solver": "ies.solver.highs@1.7.3",
                 "algorithm": None,
                 "evaluator": "ies.result-adapter.highs@1.0.0",
                 "precision": "medium",
@@ -692,7 +692,7 @@ def test_zero_evaluators_and_infeasible_skip(tmp_path: Path) -> None:
             "'math_status': 'infeasible', 'termination_reason': 'infeasible', "
             "'has_feasible_solution': False, 'column_count': cols, 'values': [], "
             "'objective_value': None, 'best_bound': None, 'relative_gap': None, "
-            "'receipt': {'solver': 'ies.solver.highs@1.7.2'}, 'extensions': {}}\n"
+            "'receipt': {'solver': 'ies.solver.highs@1.7.3'}, 'extensions': {}}\n"
             "pathlib.Path('output/primal_solution.json').write_text(json.dumps(doc))\n",
             encoding="utf-8",
         )

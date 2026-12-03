@@ -21,6 +21,7 @@ import yaml
 from jsonschema import Draft202012Validator
 from sqlalchemy.orm import Session
 
+from iesplan import __version__
 from iesplan import audit as audit_domain
 from iesplan import ecosystem as ecosystem_domain
 from iesplan.application.ecosystem.common import (
@@ -64,7 +65,6 @@ _FORBIDDEN_FILES = frozenset({"Dockerfile", ".dockerignore"})
 _SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 _CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|!=)?\s*(\d+\.\d+\.\d+)$")
 _TERMINAL_STAGE_STATUSES = frozenset({"exited", "dead"})
-CURRENT_PIES_CONTRACT_VERSION = "1.3.0"
 
 _DEFAULT_SINGLE_OUTPUT_FILES: dict[str, str] = {
     "predictor": "prediction.json",
@@ -296,7 +296,7 @@ def _validate_manifest_dict(
 
     compat = manifest["compatibility"]
     _check_version_constraint(
-        CURRENT_PIES_CONTRACT_VERSION, str(compat["pies"]), target_name="pies"
+        __version__, str(compat["pies"]), target_name="pies"
     )
 
     runtime = manifest["runtime"]

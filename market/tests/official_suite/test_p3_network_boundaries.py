@@ -90,7 +90,7 @@ def _case(texts, connections, predefined=None):
     materialized = materialize_non_predictive_series(validated.artifact, {}, operation_years=1)
     config = CalculationConfig(
         mode="planning", generator=HIGHS_MILP_PROVIDER.ref,
-        solver="ies.solver.highs@1.7.2", precision="medium",
+        solver="ies.solver.highs@1.7.3", precision="medium",
         time_limit_seconds=30, outputs=["solution"],
     )
     return (validated.artifact, models, materialized, finance, config, _evaluation_n(1)), doc, documents

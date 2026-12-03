@@ -1,0 +1,74 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.grid_connection
+  names:
+    zh-CN: 电网连接
+    en-US: Grid Connection
+properties:
+  max_import_power_kw:
+    value: 0
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: 200000
+    engineering_semantics:
+      label:
+        zh-CN: 购电功率上限
+        en-US: Maximum grid import power
+      description:
+        zh-CN: 从外部电网向项目供电的功率上限
+        en-US: Limit on power delivered from the external grid to the project
+  max_export_power_kw:
+    value: 0
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: 200000
+    engineering_semantics:
+      label:
+        zh-CN: 售电功率上限
+        en-US: Maximum grid export power
+      description:
+        zh-CN: 项目向外部电网送电的功率上限
+        en-US: Limit on power delivered from the project to the external grid
+interfaces:
+  electricity_import:
+    type: out
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum:
+        property_ref: max_import_power_kw
+    engineering_semantics:
+      label:
+        zh-CN: 购电功率
+        en-US: Grid import power
+      description:
+        zh-CN: 外部电网向项目网络提供的有功功率
+        en-US: Active power supplied by the external grid to the project
+      direction:
+        zh-CN: 正值表示设备向网络供给。
+        en-US: Positive values supply the network.
+  electricity_export:
+    type: in
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum:
+        property_ref: max_export_power_kw
+    engineering_semantics:
+      label:
+        zh-CN: 售电功率
+        en-US: Grid export power
+      description:
+        zh-CN: 项目电网向外部电网送出的有功功率
+        en-US: Active power delivered by the project to the external grid
+      direction:
+        zh-CN: 正值表示流入设备。
+        en-US: Positive values enter the device.
+equations:
+  variables: {}
+  relations: [{id: import_export_exclusivity, expression: 'electricity_export[t] * electricity_import[t] = 0'}]

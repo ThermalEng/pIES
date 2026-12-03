@@ -69,7 +69,7 @@ def _artifact() -> ValidatedAssemblyArtifact:
 
 
 _GENERATOR = "acme.generator@1.0.0"
-_SOLVER = "ies.solver.highs@1.7.2"
+_SOLVER = "ies.solver.highs@1.7.3"
 
 
 def _config(**kwargs) -> CalculationConfig:
@@ -160,7 +160,7 @@ class _GeneratorOnly:
             modes=("planning",),
             outputs=("solution",),
             precisions=("medium",),
-            solvers=("ies.solver.highs@1.7.2",),
+            solvers=("ies.solver.highs@1.7.3",),
             resource_limits={},
             unit_system="SI",
             seed_semantics="test-only",
@@ -208,7 +208,7 @@ def _receipt(**kwargs) -> ExecutionReceipt:
     kwargs.setdefault("calculation_config_id", "config-1")
     kwargs.setdefault("attempt_id", "attempt-1")
     kwargs.setdefault("generator_ref", "acme.generator@1.0.0")
-    kwargs.setdefault("solver_ref", "ies.solver.highs@1.7.2")
+    kwargs.setdefault("solver_ref", "ies.solver.highs@1.7.3")
     kwargs.setdefault("executor_ref", "t.executor@1.0.0")
     kwargs.setdefault("executable_ref", "t.exe@1.0.0")
     kwargs.setdefault("result_adapter_ref", "acme.result-adapter@1.0.0")

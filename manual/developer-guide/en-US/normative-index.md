@@ -41,3 +41,7 @@ Process documents falling under any of the following cases SHOULD move promptly 
 - Review snapshots reflecting only obsolete code baselines.
 
 Archived files retain their original historical text without continuous rewriting for current rules; moving or deleting documents MUST synchronously repair links in active docs, code comments, and tests.
+
+## Engineering semantics
+
+The [device model YAML](formats/device-model-yaml.md) defines device parameter and port annotations. The [algorithm plugin package](formats/algorithm-plugin-package.md) defines plugin parameter annotations.

@@ -23,12 +23,9 @@ import { datasetVersionFromServer } from './mappers'
 export interface DatasetUploadDetailedInput extends DatasetUploadInput {
   /** 分辨率说明(如 '1h'、'15min'),对齐 dataset_versions.resolution。 */
   resolution?: string
-  /** 数据时间戳的固定 UTC 偏移(分钟),对齐 dataset_versions.fixed_utc_offset_minutes。 */
-  fixed_utc_offset_minutes?: number
-  /** 字段定义(名称 -> 单位/说明)。 */
-  fields?: Record<string, { unit?: string | null; description?: string }>
   /** 本版本许可证或授权信息。 */
   license?: string
+  conversion_note?: string
 }
 
 /** 数据集列表(项目 ID 必填; 精确 {datasets: [{dataset, latest_version}]} 信封)。 */
@@ -52,8 +49,8 @@ export async function listDatasets(params: {
 }
 
 /** 数据集模板下载(后端模板失败不得本地回退伪成功, 由调用方显错)。 */
-export async function downloadTemplate(): Promise<Blob> {
-  return requestBlob('/datasets/template')
+export async function downloadTemplate(resolution: string, kind: 'device' | 'price'): Promise<Blob> {
+  return requestBlob(`/datasets/template?${new URLSearchParams({ resolution, kind })}`)
 }
 
 /**
@@ -78,29 +75,17 @@ export async function uploadDataset(
     },
   })
   const datasetId = created.dataset.id
-  // 2) 上传版本(multipart: file/resolution/utc_offset_minutes/fields/meta)
+  // 2) 上传自描述 step 序列
   const formData = new FormData()
   formData.append('file', input.file)
   formData.append('resolution', input.resolution ?? '1h')
-  if (input.fixed_utc_offset_minutes !== undefined && input.fixed_utc_offset_minutes !== null) {
-    formData.append('utc_offset_minutes', String(input.fixed_utc_offset_minutes))
-  }
-  if (input.fields && Object.keys(input.fields).length > 0) {
-    formData.append(
-      'fields',
-      JSON.stringify(
-        Object.fromEntries(
-          Object.entries(input.fields).map(([k, v]) => [k, { unit: v.unit ?? '' }]),
-        ),
-      ),
-    )
-  }
   formData.append(
     'meta',
     JSON.stringify({
       source_category: 'user_upload',
       // 空许可证省略(后端 meta 白名单要求 license 为字符串, 显式 null 会阻断)
       ...(input.license ? { license: input.license } : {}),
+      ...(input.conversion_note ? { provenance: { conversion_note: input.conversion_note } } : {}),
       created_reason: 'upload',
     }),
   )
@@ -127,11 +112,41 @@ export async function listVersions(projectId: number, id: number): Promise<Datas
  * 最新版本字段名(后端无数据行预览端点: 只返回真实字段名;
  * 无版本为空数组, 不设行/行数载体, 不伪造空行冒充真实空数据集)。
  */
-export async function versionFieldNames(projectId: number, id: number): Promise<string[]> {
-  const body = await request<DatasetDetailResponseDto>(`/projects/${projectId}/datasets/${id}`)
-  const latest = body.versions[0]
-  if (latest === undefined) return []
-  return Object.keys(latest.fields)
+export async function createSampleDataset(
+  projectId: number, name: string, resolution: string, kind: 'device' | 'price',
+): Promise<DatasetVersion> {
+  const base = `/projects/${projectId}/datasets`
+  const { dataset } = await request<DatasetCreateResponseDto>(base, {
+    method: 'POST', body: { name, source_category: 'builtin_sample' },
+  })
+  const query = new URLSearchParams({ resolution, kind })
+  const body = await request<DatasetUploadResponseDto>(`${base}/${dataset.id}/sample?${query}`, { method: 'POST' })
+  return datasetVersionFromServer(body.dataset_version)
+}
+
+export interface DatasetProfileResponse {
+  columns: string[]
+  column?: string
+  profile: {
+    unit: string
+    summary: Record<string, number>
+    monthly: { month: string; value: number }[]
+    monthly_unit: string
+    day_profile: number[]
+    values: number[]
+    row_count: number
+    start_step: number
+  } | null
+}
+
+export function datasetProfile(
+  projectId: number, id: number, versionNo: number,
+  opts: { column: string; window: string; start: string },
+) {
+  const query = new URLSearchParams({ window: opts.window })
+  if (opts.column) query.set('column', opts.column)
+  if (opts.start) query.set('start', opts.start)
+  return request<DatasetProfileResponse>(`/projects/${projectId}/datasets/${id}/versions/${versionNo}/profile?${query}`)
 }
 
 /** 绑定数据集版本到项目草稿(dataset.bind 语义命令, 经 projects 传输)。 */

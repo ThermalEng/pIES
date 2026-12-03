@@ -32,6 +32,7 @@ from iesplan.devices.contracts2 import (
     to_dict,
 )
 from iesplan.devices.datacontract2 import (
+    DeviceData2Meta,
     DeviceData2Result,
     ParsedDataFile2,
     build_data_quality_report_v2,
@@ -69,6 +70,7 @@ __all__ = [
     "parse_data_file_v2",
     "repeat_cycle_lengths",
     "DeviceData2Result",
+    "DeviceData2Meta",
     "build_data_quality_report_v2",
     "canonical_table_bytes_v2",
     "is_device_data_csv",

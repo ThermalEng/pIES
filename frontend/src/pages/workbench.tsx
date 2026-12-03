@@ -84,16 +84,6 @@ export function useAutosave(): { status: AutosaveStatus; setStatus: (status: Aut
   return { status: autosave, setStatus: setAutosave }
 }
 
-/** 固定 UTC 偏移(分钟, 由数据集版本声明)格式化为 "UTC+08:00" / "UTC-05:30"。 */
-export function formatUtcOffset(minutes: number | null | undefined): string {
-  if (minutes === null || minutes === undefined || Number.isNaN(minutes)) return 'UTC'
-  const sign = minutes < 0 ? '-' : '+'
-  const abs = Math.abs(Math.round(minutes))
-  const h = Math.floor(abs / 60)
-  const m = abs % 60
-  return `UTC${sign}${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
-}
-
 /**
  * 工作台上下文 Provider:加载项目信息与版本列表,跟踪在线/离线状态,
  * 持有自动保存状态(由子页面通过 setAutosave 更新)。

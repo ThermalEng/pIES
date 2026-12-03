@@ -356,8 +356,8 @@ def test_stage_catalog_merges_official_suite_and_user_enabled_ready_plugins(
 
         assert [x["ref"] for x in body_a["predictors"]] == ["ies.predictor.naive@1.0.0"]
         assert body_a["predictors"][0]["source"] == "ecosystem"
-        assert body_a["generators"][0]["ref"] == "ies.generator.highs_milp@1.0.0"
-        assert body_a["solvers"][0]["ref"] == "ies.solver.highs@1.7.2"
+        assert body_a["generators"][0]["ref"] == "ies.generator.highs_milp@1.0.1"
+        assert body_a["solvers"][0]["ref"] == "ies.solver.highs@1.7.3"
         assert body_a["algorithms"] == []
 
         eval_by_ref = {item["ref"]: item for item in body_a["evaluators"]}
@@ -1012,7 +1012,7 @@ def test_excel_export_renders_independent_evaluator_sheets_and_preserves_financi
     snap = CalcSnapshot(
         project_version_id=version_id,
         dataset_version_ids=[],
-        calc_config_snapshot={"params": {}, "algorithm": "ies.generator.highs_milp@1.0.0"},
+        calc_config_snapshot={"params": {}, "algorithm": "ies.generator.highs_milp@1.0.1"},
         program_version="1.2.0",
         extension_versions={},
         random_seed=7,

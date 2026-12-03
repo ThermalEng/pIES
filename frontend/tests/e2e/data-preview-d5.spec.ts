@@ -1,19 +1,12 @@
-// D5 数据集预览无行级能力明示: 后端详情只返版本元数据, 前端不得用
-// 空表/零行数冒充真实空数据集。预览对话框必须明确提示暂不可用,
-// 仅展示真实版本字段信息。
-//
-// 准备走公开 API(建项目/数据集/真实采样版本, 无求解); 被测的预览打开
-// 与展示走 GUI, API 正文不 mock。字段名以同一版本响应为准逐字对照。
-
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { createEngineer, loginToken, requestJson } from './setup/api'
 import { APP } from './financial-scaffold'
 
-test.describe('D5: 数据预览无行级能力明示', () => {
+test.describe('D5: 标准样例数据预览', () => {
   test.setTimeout(300_000)
 
-  test('预览入口提示暂不可用、不显示空表、字段与版本响应一致', async ({ browser }) => {
+  test('预览样例原步序列，数据列与版本响应一致', async ({ browser }) => {
     const userName = uniqueName('es-d5-doer')
     const password = strongPassword('Init')
     const projectName = uniqueName('D5预览项目')
@@ -37,7 +30,7 @@ test.describe('D5: 数据预览无行级能力明示', () => {
     const detail = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}/datasets/${dsId}`, undefined, userToken)
     const ver = (detail.versions ?? [])[0]
     expect(ver?.id).toBeTruthy()
-    const fieldNames = Object.keys(ver.fields ?? {})
+    const fieldNames = Object.keys(ver.fields ?? {}).filter((name) => name !== 'step')
     expect(fieldNames.length).toBeGreaterThan(0)
 
     const context = await browser.newContext()
@@ -50,20 +43,15 @@ test.describe('D5: 数据预览无行级能力明示', () => {
     await expect(page).toHaveURL(/\/data$/)
     await expect(page.getByText(dsName)).toBeVisible({ timeout: 60_000 })
 
-    // 真实入口打开预览。
     const dsRow = page.locator('tr', { hasText: dsName })
     await dsRow.getByRole('button', { name: '数据预览' }).click({ timeout: 30_000 })
     const dialog = page.getByRole('dialog')
     await expect(dialog).toBeVisible({ timeout: 30_000 })
 
-    // 暂不可用说明明确可见, 对话框内无表格、无行数宣称。
-    await expect(dialog.getByText(/数据预览暂不可用/).first()).toBeVisible({ timeout: 30_000 })
-    expect(await dialog.locator('table').count()).toBe(0)
-    expect(await dialog.getByText('行数').count()).toBe(0)
-
-    // 版本字段信息与同一公开版本响应一致(取首个字段名逐字对照)。
-    await expect(dialog.getByText('版本字段').first()).toBeVisible({ timeout: 30_000 })
-    await expect(dialog.getByText(fieldNames[0]).first()).toBeVisible({ timeout: 30_000 })
+    await expect(dialog.getByRole('img', { name: '原分辨率曲线' })).toBeVisible()
+    await expect(dialog.getByRole('combobox', { name: '版本' })).toHaveValue(String(ver.version_no))
+    await expect(dialog.getByRole('combobox', { name: '数据列' }).locator('option')).toHaveText(fieldNames)
+    await expect(dialog.getByText(`step 0–167 / ${ver.quality_report.row_count}`)).toBeVisible()
 
     await apiCtx.close()
     session.assertNoErrors([

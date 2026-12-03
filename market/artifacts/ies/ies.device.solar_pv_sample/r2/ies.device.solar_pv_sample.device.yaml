@@ -1,0 +1,69 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.solar_pv_sample
+  names:
+    zh-CN: 光伏示例组件
+    en-US: Sample Solar PV Device
+properties:
+  rated_capacity_kwp:
+    value: 100
+    unit: kWp
+    valid_range:
+      minimum: 0
+      maximum: 1000000
+    engineering_semantics:
+      label:
+        zh-CN: 光伏峰值功率
+        en-US: PV peak capacity
+      description:
+        zh-CN: 参考辐照和标准温度下的额定功率
+        en-US: Nameplate power at reference irradiance and standard temperature
+  reference_irradiance:
+    value: 1000
+    unit: W/m2
+    valid_range:
+      minimum: 1
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 参考辐照度
+        en-US: Reference irradiance
+      description:
+        zh-CN: 用于将实际太阳辐照度转换为相对出力
+        en-US: Irradiance used to normalize solar input to relative output
+interfaces:
+  solar_irradiance:
+    type: predefined
+    carrier: solar
+    unit: W/m2
+    valid_range:
+      minimum: 0
+      maximum: 2000
+    engineering_semantics:
+      label:
+        zh-CN: 太阳辐照度
+        en-US: Solar irradiance
+      description:
+        zh-CN: 每步单位面积入射太阳辐射功率
+        en-US: Incident solar power per unit area for each step
+  electric_out:
+    type: out
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 电输出
+        en-US: Electric output
+      description:
+        zh-CN: 由设备向电网络供给的有功功率
+        en-US: Active power supplied by the device to the electric network
+      direction:
+        zh-CN: 正值表示设备向网络供给。
+        en-US: Positive values supply the network.
+equations:
+  variables: {}
+  relations: [{id: pv_generation, expression: 'electric_out[t] = rated_capacity_kwp * solar_irradiance[t] / reference_irradiance'}]

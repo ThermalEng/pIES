@@ -8,7 +8,7 @@
  * 由编辑页显式呈现为空态。
  */
 
-import type { CalcConfig } from '../../types'
+import type { CalcConfig, EngineeringSemantics } from '../../types'
 import type { ConfigEnvelopeDto, DeploymentDefaultsDto } from './contracts'
 
 /** 后端配置信封 {calculation_config, revision} → 前端 CalcConfig。 */
@@ -37,6 +37,7 @@ export interface SchemaFieldSpec {
   required: boolean
   enumValues: string[] | null
   defaultValue: unknown
+  engineeringSemantics?: EngineeringSemantics
 }
 
 /** 从插件 JSON Schema (parameters_schema) 提取顶层表单字段规范（仅标量/枚举）。 */
@@ -65,6 +66,7 @@ export function extractSchemaFields(schema: Record<string, unknown> | null | und
       required: requiredSet.has(name),
       enumValues,
       defaultValue: spec.default,
+      ...(spec.engineering_semantics ? { engineeringSemantics: spec.engineering_semantics as EngineeringSemantics } : {}),
     })
   }
   return fields

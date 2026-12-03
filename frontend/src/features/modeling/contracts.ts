@@ -22,7 +22,7 @@
  * 依赖方向: features/modeling → ../../types(共享错误类型)/../../shared/http(HTTP 层)。
  */
 
-import type { DeviceKind, InterfaceDirection } from '../../types'
+import type { DeviceKind, EngineeringSemantics, InterfaceDirection } from '../../types'
 
 // ---------------------------------------------------------------------------
 // 模板 inputs(与后端 TemplateInputSpec / device-model-1.0.0.schema.json 对应)
@@ -264,6 +264,7 @@ export interface DevicePortDto {
   direction: InterfaceDirection
   energy_carrier: string
   unit: string | null
+  engineering_semantics?: EngineeringSemantics
 }
 
 /** 注册表参数规格(与后端 _parameter_schema 字段对应: name, unit, min, max, default)。 */
@@ -273,6 +274,7 @@ export interface DeviceParameterSpecDto {
   min: number | null
   max: number | null
   default: number | string | Record<string, number> | null
+  engineering_semantics?: EngineeringSemantics
 }
 
 /** 设备类型注册项(公开 DTO 用 names 字典, 载能只在 ports[].energy_carrier)。 */

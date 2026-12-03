@@ -77,6 +77,10 @@ class PropertySpec:
     value: float | bool | str
     unit: str
     valid_range: tuple[float | None, float | None] | None = None
+    engineering_semantics: Mapping[str, Any] | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "engineering_semantics", _freeze(self.engineering_semantics))
 
     @property
     def minimum(self) -> float | None:
@@ -102,6 +106,10 @@ class InterfaceSpec:
     valid_range: tuple[float | None, float | None]
     minimum_property_ref: str | None = None
     maximum_property_ref: str | None = None
+    engineering_semantics: Mapping[str, Any] | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "engineering_semantics", _freeze(self.engineering_semantics))
 
     @property
     def minimum(self) -> float | None:
@@ -203,6 +211,17 @@ def _flow_range_to_dict(
     }
 
 
+def engineering_semantics_dict(semantics: Mapping[str, Any] | None) -> dict[str, Any]:
+    if semantics is None:
+        return {}
+    return {
+        "engineering_semantics": {
+            key: dict(value) if isinstance(value, Mapping) else value
+            for key, value in semantics.items()
+        }
+    }
+
+
 def to_dict(document: DeviceModelDocument) -> dict[str, Any]:
     """文档 → 普通 dict（供规范化/回执/序列化；非规范化顺序）。"""
     out: dict[str, Any] = {
@@ -215,6 +234,7 @@ def to_dict(document: DeviceModelDocument) -> dict[str, Any]:
         pid: {
             "value": p.value,
             "unit": p.unit,
+            **engineering_semantics_dict(p.engineering_semantics),
             "valid_range": (
                 {"minimum": p.valid_range[0], "maximum": p.valid_range[1]}
                 if p.valid_range is not None
@@ -228,6 +248,7 @@ def to_dict(document: DeviceModelDocument) -> dict[str, Any]:
             "type": iface.type,
             "carrier": iface.carrier,
             "unit": iface.unit,
+            **engineering_semantics_dict(iface.engineering_semantics),
             "valid_range": _flow_range_to_dict(
                 iface.valid_range, iface.minimum_property_ref, iface.maximum_property_ref,
             ),
@@ -304,6 +325,7 @@ def from_dict(raw: Mapping[str, Any]) -> DeviceModelDocument:
                 value=item["value"],
                 unit=str(item["unit"]),
                 valid_range=_valid_range_of(item.get("valid_range")),
+                engineering_semantics=item.get("engineering_semantics"),
             )
             for pid, item in (raw.get("properties") or {}).items()
         }
@@ -315,6 +337,7 @@ def from_dict(raw: Mapping[str, Any]) -> DeviceModelDocument:
             type=str(item["type"]),
             carrier=str(item["carrier"]),
             unit=str(item["unit"]),
+            engineering_semantics=item.get("engineering_semantics"),
             **_flow_range_of(item.get("valid_range") or {}),
         )
     equations_raw = raw.get("equations") or {}

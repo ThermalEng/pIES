@@ -283,7 +283,7 @@ export interface FormFieldProps {
   /** 错误信息(渲染在下方,与控件通过 aria-describedby 关联)。 */
   error?: string | null
   /** 帮助文本。 */
-  hint?: string
+  hint?: ReactNode
   children: ReactNode
   className?: string
 }

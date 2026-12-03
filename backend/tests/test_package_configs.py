@@ -664,8 +664,8 @@ def _create_hist_version(client: TestClient, user, pid: int, name: str) -> int:
 
 
 def _first_e_load(csv_text: str) -> float:
-    lines = csv_text.strip().split("\n")
-    idx = lines[0].split(",").index("e_load")
+    lines = [line for line in csv_text.splitlines() if not line.startswith("#")]
+    idx = lines[0].split(",").index("electricity_demand")
     return float(lines[1].split(",")[idx])
 
 
@@ -719,7 +719,7 @@ def test_imported_history_versions_restore_original_deps(client: TestClient, db:
     _create_hist_version(client, owner, pid, "hist-a")
     _put_overrides(client, owner, pid, profile, "0.95", 2)  # 覆盖 rev3(规划指针随之清空)
     _put_planning(client, owner, pid, _planning_payload_with_bound("2000"), None)  # 规划 rev2
-    csv_b = make_csv("1h", n=8760, transform=lambda row, i: {**row, "e_load": row["e_load"] + 1000.0})
+    csv_b = make_csv("1h", n=8760).replace(b",100\n", b",1100\n")
     dvid2 = _upload_version(client, owner, pid, dsid, csv_b)
     _bind_version(client, owner, pid, dvid2, rev, "b")
     _create_hist_version(client, owner, pid, "hist-b")

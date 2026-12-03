@@ -122,8 +122,10 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
     assert res["delisted_artifacts"] == 0
     assert res["docker_tests_run"] == 0
 
-    seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r1"
-    seed_meta_text = (seed_dev_dir / "meta.yaml").read_text(encoding="utf-8")
+    seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r2"
+    seed_meta_text = (seed_dev_dir / "meta.yaml").read_text(encoding="utf-8").replace(
+        "revision: 2", "revision: 1"
+    )
     seed_yaml_text = (seed_dev_dir / "ies.device.solar_pv_sample.device.yaml").read_text(encoding="utf-8")
 
     # Active community publisher works when registered with explicit status: active
@@ -208,7 +210,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
     )
     for rel_remove in missing_targets:
         broken = _copy_market(tmp_path / f"broken_{Path(rel_remove).name}")
-        target = broken / "artifacts/ies/ies.evaluator.sample_carbon/1.0.0" / rel_remove
+        target = broken / "artifacts/ies/ies.evaluator.sample_carbon/1.0.1" / rel_remove
         if target.is_dir():
             shutil.rmtree(target)
         else:
@@ -220,7 +222,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
 def test_static_check_never_executes_untrusted_plugin_code(tmp_path: Path) -> None:
     mkt = _copy_market(tmp_path / "no_exec_market")
     sentinel = tmp_path / "executed.flag"
-    eval_py = mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.0.0/plugin/evaluate.py"
+    eval_py = mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.0.1/plugin/evaluate.py"
     eval_py.write_text(
         (
             "from pathlib import Path\n"
@@ -239,7 +241,7 @@ def test_static_check_never_executes_untrusted_plugin_code(tmp_path: Path) -> No
 
 def test_device_validator_ast_equations_and_forbidden_fields() -> None:
     seed_dev = (
-        MARKET_ROOT / "artifacts/ies/ies.device.solar_pv_sample/r1/ies.device.solar_pv_sample.device.yaml"
+        MARKET_ROOT / "artifacts/ies/ies.device.solar_pv_sample/r2/ies.device.solar_pv_sample.device.yaml"
     )
     parsed = validate_device_model_file(seed_dev, allow_user_namespace=False)
     assert parsed["device"]["id"] == "ies.device.solar_pv_sample"
@@ -395,16 +397,12 @@ def test_docker_selftest_builds_requirements_sets_limits_and_cleans_on_timeout(
     for other in (mkt / "artifacts/ies").iterdir():
         if other.name != "ies.evaluator.sample_carbon":
             shutil.rmtree(other)
-    plugin_dir = mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.0.0/plugin"
+    plugin_dir = mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.0.1/plugin"
     (plugin_dir / "requirements.txt").write_text("jsonschema>=4.0\n", encoding="utf-8")
     plugin_yaml = plugin_dir / "plugin.yaml"
-    plugin_yaml.write_text(
-        plugin_yaml.read_text(encoding="utf-8").replace(
-            '  python: "3.12"',
-            '  python: "3.12"\n  requirements: requirements.txt',
-        ),
-        encoding="utf-8",
-    )
+    manifest = load_strict_yaml(plugin_yaml, label=plugin_yaml.name)
+    manifest["runtime"]["requirements"] = "requirements.txt"
+    plugin_yaml.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
 
     calls: list[tuple[list[str], int | None]] = []
 
@@ -498,7 +496,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
 
     # Delisted artifact must be excluded and stale children in out_dir cleaned safely
     delisted_market = _copy_market(tmp_path / "delisted_market")
-    dev_meta = delisted_market / "artifacts/ies/ies.device.solar_pv_sample/r1/meta.yaml"
+    dev_meta = delisted_market / "artifacts/ies/ies.device.solar_pv_sample/r2/meta.yaml"
     dev_meta.write_text(
         dev_meta.read_text(encoding="utf-8").replace("delisted: false", "delisted: true"),
         encoding="utf-8",
@@ -514,7 +512,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
     assert sorted(a["id"] for a in delisted_idx["artifacts"]) == sorted(
         expected_official_ids - {"ies.device.solar_pv_sample"}
     )
-    assert not (dist_delisted / "artifacts/ies.device.solar_pv_sample-r1.device.yaml").exists()
+    assert not (dist_delisted / "artifacts/ies.device.solar_pv_sample-r2.device.yaml").exists()
 
 
 def test_zero_iesplan_backend_imports() -> None:
@@ -576,7 +574,7 @@ def test_real_docker_network_none_selftest(tmp_path: Path) -> None:
 
     # Real Docker timeout cleanup: sleeping plugin with timeout_seconds=1 is forcibly removed
     slow_mkt = _copy_market(tmp_path / "slow_mkt")
-    plugin_dir = slow_mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.0.0/plugin"
+    plugin_dir = slow_mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.0.1/plugin"
     (plugin_dir / "evaluate.py").write_text(
         "import time\ntime.sleep(10)\n",
         encoding="utf-8",
@@ -596,7 +594,7 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
     assert data_dirs == []
 
     # 2) economic_dispatch consumes FrozenSeriesInputs and rejects missing assembly inputs
-    algo_manifest = MARKET_ROOT / "artifacts/ies/ies.algorithm.economic_dispatch/1.0.0/plugin/plugin.yaml"
+    algo_manifest = MARKET_ROOT / "artifacts/ies/ies.algorithm.economic_dispatch/1.0.1/plugin/plugin.yaml"
     bad_in = tmp_path / "algo_bad_in"
     bad_in.mkdir()
     (bad_in / "request.json").write_text(json.dumps({"parameters": {}}), encoding="utf-8")
@@ -677,7 +675,7 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
     assert sol["construction_units"][0]["instance_id"] == "my_chp"
 
     # 3) carbon_reliability ignores arbitrary instance-name substrings & reports null when no demand bound
-    eval_manifest = MARKET_ROOT / "artifacts/ies/ies.evaluator.carbon_reliability/1.0.0/plugin/plugin.yaml"
+    eval_manifest = MARKET_ROOT / "artifacts/ies/ies.evaluator.carbon_reliability/1.0.1/plugin/plugin.yaml"
     eval_in = tmp_path / "eval_unbound_in"
     eval_in.mkdir()
     (eval_in / "request.json").write_text(json.dumps({"parameters": {}}), encoding="utf-8")
@@ -744,7 +742,11 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
         pkg = suite1 / item["file"]
         assert pkg.read_bytes() == (suite2 / item["file"]).read_bytes()
         if item["kind"] == "device_model":
-            assert item["revision"] == 1
+            assert item["revision"] == 2
+            model = load_strict_yaml(pkg, label=pkg.name)
+            for entry in (*model["properties"].values(), *model["interfaces"].values()):
+                semantics = entry["engineering_semantics"]
+                assert set(semantics["description"]) == {"zh-CN", "en-US"}
 
     # 2) One-way export produces a standalone market repo with no official_inject.yaml
     #    and preserves existing community publisher directories untouched
@@ -754,7 +756,7 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
     assert summary["exported_count"] == 25
     assert list((target_repo / "artifacts" / "ies").rglob("official_inject.yaml")) == []
     assert (
-        target_repo / "artifacts/ies/ies.generator.highs_milp/1.0.0/plugin/_ies_shared/finance_rules.py"
+        target_repo / "artifacts/ies/ies.generator.highs_milp/1.0.1/plugin/_ies_shared/finance_rules.py"
     ).is_file()
     assert (
         target_repo / "artifacts/ies/ies.evaluator.finance/1.0.0/plugin/_ies_shared/finance_rules.py"
@@ -763,9 +765,14 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
     (target_repo / "artifacts" / "acme" / "acme.device.keep" / "r1").mkdir(parents=True)
     keep_marker = target_repo / "artifacts" / "acme" / "acme.device.keep" / "r1" / "keep.txt"
     keep_marker.write_text("community-preserved\n", encoding="utf-8")
+    prior_release = target_repo / "artifacts/ies/ies.device.pv/r1"
+    prior_release.mkdir()
+    prior_marker = prior_release / "README.md"
+    prior_marker.write_text("previous revision\n", encoding="utf-8")
     summary2 = export_official_artifacts(MARKET_ROOT, target_repo, verify=False, docker_selftest=False)
     assert summary2["ok"] is True
     assert keep_marker.read_text(encoding="utf-8") == "community-preserved\n"
+    assert prior_marker.read_text(encoding="utf-8") == "previous revision\n"
 
     # 3) Non-official publisher must NOT be allowed to use official_inject.yaml
     digest = compute_publisher_email_digest("vendor@acme.org", hmac_secret="secret")
@@ -777,8 +784,8 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
         ),
         encoding="utf-8",
     )
-    src_eval = bad_mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.0.0"
-    acme_art = bad_mkt / "artifacts/acme/acme.evaluator.evil/1.0.0"
+    src_eval = bad_mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.0.1"
+    acme_art = bad_mkt / "artifacts/acme/acme.evaluator.evil/1.0.1"
     shutil.copytree(src_eval, acme_art)
     (acme_art / "meta.yaml").write_text(
         (acme_art / "meta.yaml")

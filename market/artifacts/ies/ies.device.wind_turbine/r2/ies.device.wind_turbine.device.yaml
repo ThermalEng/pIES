@@ -1,0 +1,71 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.wind_turbine
+  names:
+    zh-CN: 风力发电机组
+    en-US: Wind Turbine
+properties:
+  rated_capacity_kw:
+    value: 1000
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: 1000000
+    engineering_semantics:
+      label:
+        zh-CN: 额定出力
+        en-US: Rated output capacity
+      description:
+        zh-CN: 满负荷条件下的铭牌有功功率
+        en-US: Nameplate active power at full load
+  availability_factor:
+    value: 0.98
+    unit: '1'
+    valid_range:
+      minimum: 0
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 可用率
+        en-US: Availability factor
+      description:
+        zh-CN: 应用于资源出力的可用率折减，1 表示完全可用
+        en-US: Availability multiplier applied to resource-driven output, with 1 for fully available
+interfaces:
+  wind_capacity_factor:
+    type: predefined
+    carrier: wind
+    unit: '1'
+    valid_range:
+      minimum: 0
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 风能容量因子
+        en-US: Wind capacity factor
+      description:
+        zh-CN: 给定风资源下逐步出力占额定功率的比例，未应用设备可用率
+        en-US: Resource-driven output in each step as a fraction of rated capacity before applying equipment availability
+      quantity_kind: capacity_factor
+  electric_out:
+    type: out
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum:
+        property_ref: rated_capacity_kw
+    engineering_semantics:
+      label:
+        zh-CN: 电输出
+        en-US: Electric output
+      description:
+        zh-CN: 由设备向电网络供给的有功功率
+        en-US: Active power supplied by the device to the electric network
+      direction:
+        zh-CN: 正值表示设备向网络供给。
+        en-US: Positive values supply the network.
+equations:
+  variables: {}
+  relations: [{id: wind_generation, expression: 'electric_out[t] = rated_capacity_kw * availability_factor * wind_capacity_factor[t]'}]

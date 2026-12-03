@@ -1,4 +1,4 @@
-// 1.3.0 闭环验收：真实离线示范项目 ZIP 包（campus-heat-pump.zip 与 campus-pv-gas.zip）。
+// 真实离线示范项目 ZIP 包（campus-heat-pump.zip 与 campus-pv-gas.zip）。
 // 路径：新注册普通工程师用户（验证官方基础套件默认启用）→ 浏览器登录工作台 →
 // 导入两份实际交付 ZIP → 分别完成计算 → 克隆项目 → 修改热泵 COP 参数 → 重新计算成功。
 
@@ -96,7 +96,7 @@ async function submitAndWaitCompleted(
   throw new Error(`Timed out waiting for task ${taskId} on project ${projectId}`)
 }
 
-test.describe('1.3.0 离线示范项目包完整闭环验收', () => {
+test.describe('离线示范项目包完整闭环验收', () => {
   test.setTimeout(300_000)
 
   test('新建普通用户导入两份示范 ZIP、完成计算、克隆改参并重算', async ({ browser }) => {
@@ -167,6 +167,12 @@ test.describe('1.3.0 离线示范项目包完整闭环验收', () => {
         : Object.values(rawDevices ?? {})
       const hpDev = deviceList.find((dev) => dev?.device_type === 'ies.device.heat_pump')
       expect(hpDev?.name, 'Expected a heat_pump device in campus-heat-pump.zip').toBeTruthy()
+      await page.goto(`${APP}/projects/${clonedId}/model`)
+      await page.getByText(hpDev!.name, { exact: true }).first().click()
+      const copHelp = page.getByLabel(/cop 的工程说明|Engineering guidance for cop/i)
+      await copHelp.focus()
+      await copHelp.press('Enter')
+      await expect(page.getByText(/有效热或冷输出功率与输入电功率之比|Useful thermal output divided by electric input/)).toBeVisible()
       const currentCop = Number(hpDev!.params?.cop ?? 3.5)
       const expectedCop = Number((currentCop + 0.3).toFixed(2))
       await requestJson(

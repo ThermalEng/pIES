@@ -62,8 +62,6 @@ def export_official_artifacts(
     for id_dir in id_dirs:
         art_id = id_dir.name
         dst_id_dir = dst_ies / art_id
-        if dst_id_dir.exists():
-            shutil.rmtree(dst_id_dir)
         dst_id_dir.mkdir(parents=True, exist_ok=True)
 
         ver_dirs = sorted(p for p in id_dir.iterdir() if p.is_dir() and not p.name.startswith("."))
@@ -75,6 +73,8 @@ def export_official_artifacts(
             meta = load_strict_yaml(meta_path, label=f"{art_id}/{ver_dir.name}/meta.yaml")
             kind = str(meta["kind"])
             dst_ver_dir = dst_id_dir / ver_dir.name
+            if dst_ver_dir.exists():
+                shutil.rmtree(dst_ver_dir)
             dst_ver_dir.mkdir(parents=True, exist_ok=True)
 
             shutil.copy2(meta_path, dst_ver_dir / "meta.yaml")

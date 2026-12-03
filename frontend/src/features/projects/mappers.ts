@@ -40,6 +40,7 @@ export function projectFromDto(p: ProjectDto, myRole: unknown): Project {
     status: p.status,
     owner_id: p.owner_id,
     currency: p.currency,
+    project_baseline: p.project_baseline,
     schema_version: p.schema_version,
     current_draft_id: p.current_draft_id,
     current_version_id: p.current_version_id,

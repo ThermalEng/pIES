@@ -2,7 +2,7 @@
   "schema": "ies.solver-bundle",
   "schema_version": "1.0.0",
   "bundle": {
-    "generator": "ies.generator.highs_milp@1.0.0",
+    "generator": "ies.generator.highs_milp@1.0.1",
     "contract": "ies.solver-bundle.mps@1.0.0"
   },
   "inputs": [
@@ -10,7 +10,7 @@
   ],
   "command": {
     "executor": "ies.executor.local_process@1.0.0",
-    "executable": "ies.solver.highs@1.7.2",
+    "executable": "ies.solver.highs@1.7.3",
     "arguments": ["input/problem.mps"]
   },
   "outputs": [

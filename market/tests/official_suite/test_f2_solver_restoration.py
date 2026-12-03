@@ -65,8 +65,8 @@ def _target_campus_config(
     return CalculationConfig(
         mode="planning",
         predictions=(),
-        generator="ies.generator.highs_milp@1.0.0",
-        solver="ies.solver.highs@1.7.2",
+        generator="ies.generator.highs_milp@1.0.1",
+        solver="ies.solver.highs@1.7.3",
         algorithm=None,
         evaluators=(),
         precision="medium",
@@ -84,10 +84,10 @@ def _succeeded_receipt(*, bundle_id: str = "bundle-f2", receipt_id: str = "rcpt-
         assembly_id="asm-1",
         calculation_config_id="cfg-1",
         attempt_id="att-1",
-        generator_ref="ies.generator.highs_milp@1.0.0",
-        solver_ref="ies.solver.highs@1.7.2",
+        generator_ref="ies.generator.highs_milp@1.0.1",
+        solver_ref="ies.solver.highs@1.7.3",
         executor_ref="ies.executor.local_process@1.0.0",
-        executable_ref="ies.solver.highs@1.7.2",
+        executable_ref="ies.solver.highs@1.7.3",
         result_adapter_ref="ies.result-adapter.highs@1.0.0",
         status="succeeded",
         exit_code=0,
@@ -154,7 +154,7 @@ def _v1_sol_to_primal_json(sol_text: str) -> dict[str, Any]:
         "best_bound": None if (not has_feasible or solve_domain == "restricted") else num("best_bound"),
         "relative_gap": None if (not has_feasible or solve_domain == "restricted") else num("relative_gap"),
         "receipt": {
-            "solver": "ies.solver.highs@1.7.2",
+            "solver": "ies.solver.highs@1.7.3",
             "solve_domain": solve_domain,
             "original_model_verified": verified,
         },
@@ -388,7 +388,7 @@ def test_f2_dual_state_statuses_and_receipt_failures(tmp_path: Path) -> None:
         "best_bound": 90.0,
         "relative_gap": 0.1,
         "receipt": {
-            "solver": "ies.solver.highs@1.7.2",
+            "solver": "ies.solver.highs@1.7.3",
             "solve_domain": "restricted",
             "original_model_verified": True,
         },
@@ -413,7 +413,7 @@ def test_f2_dual_state_statuses_and_receipt_failures(tmp_path: Path) -> None:
     primal_tl_orig = {
         **primal_restricted,
         "receipt": {
-            "solver": "ies.solver.highs@1.7.2",
+            "solver": "ies.solver.highs@1.7.3",
             "solve_domain": "original",
             "original_model_verified": True,
         },
@@ -446,7 +446,7 @@ def test_f2_dual_state_statuses_and_receipt_failures(tmp_path: Path) -> None:
             "objective_value": None,
             "best_bound": None,
             "relative_gap": None,
-            "receipt": {"solver": "ies.solver.highs@1.7.2"},
+            "receipt": {"solver": "ies.solver.highs@1.7.3"},
             "extensions": {},
         }
         res_fail = adapter.restore(

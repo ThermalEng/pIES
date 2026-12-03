@@ -1,18 +1,4 @@
-/**
- * 数据管理页(设计输入 §8 数据约束 / §15.3 时序数据字段)。
- *
- * - 数据集列表:名称 / 最新版本 / 质量报告摘要(缺失率、异常率、插值说明)/
- *   溯源 / 许可证 / 绑定状态;
- * - 上传:选择分辨率(15/30/60 分钟)+ 固定 UTC 偏移 + 字段描述 + 文件;
- *   后端返回质量报告与诊断列表(阻断/警告分级,经 location 定位到字段/行);
- *   阻断性错误未修复时版本不可绑定计算;
- * - 内置样例数据:客户端生成 365 天非闰年合成 CSV,走同一上传管线;
- * - 模板下载:后端模板接口,失败显错不回退;
- * - 版本历史与质量报告详情、数据预览。
- *
- * 挂载方式:仅工作台嵌套路由 /projects/:id/data, 项目 ID 唯一取自
- * useWorkbench().projectId, 无独立挂载入口。
- */
+/** 工作台数据管理与标准 step 序列预览。 */
 
 import { useEffect, useRef, useState } from 'react'
 import { readAndDecideHead } from './uploadHeadScan'
@@ -24,11 +10,13 @@ import {
   listVersions,
   unbindVersion,
   uploadDataset,
-  versionFieldNames,
+  createSampleDataset,
+  datasetProfile,
 } from '../features/datasets'
 import { downloadBlob } from '../shared/http'
 import { DiagnosticsList } from '../components/DiagnosticsList'
-import { formatUtcOffset, useWorkbench } from './workbench'
+import { useWorkbench } from './workbench'
+import { BarChart, LineChart } from '../components/charts'
 import {
   Alert,
   Badge,
@@ -37,8 +25,6 @@ import {
   Dialog,
   EmptyState,
   FormField,
-  Icon,
-  IconButton,
   Input,
   Select,
   Spinner,
@@ -52,30 +38,17 @@ import {
 import { errorMessage, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
 import {
-  HEADERS,
   RESOLUTION_OPTIONS,
-  expectedRows,
   resolutionOption,
-  syntheticCsv,
 } from '../lib/datasetCsv'
 import { formatDateTime, formatPercent } from '../lib/format'
 import type { Dataset, DatasetVersion, Diagnostic, Project } from '../types'
 
-/** 支持的固定 UTC 偏移(分钟,整点,对齐数据库 CHECK -720..840)。 */
-const OFFSET_OPTIONS: readonly number[] = (() => {
-  const list: number[] = []
-  for (let m = -720; m <= 840; m += 60) list.push(m)
-  return list
-})()
-
-function provenanceSummary(p: Record<string, unknown> | null): string {
-  if (!p) return '—'
-  const s = (k: string) => (typeof p[k] === 'string' && p[k] ? (p[k] as string) : null)
-  const source = s('source') ?? s('source_category') ?? s('origin')
-  const ver = s('source_version') ?? s('version')
-  if (source && ver) return `${source} (${ver})`
-  if (source) return source
-  return JSON.stringify(p).slice(0, 80)
+function provenanceSummary(provenance: Record<string, unknown> | null): string {
+  if (!provenance) return '—'
+  return [provenance.source_category, provenance.conversion_note]
+    .filter((value): value is string => typeof value === 'string' && value.length > 0)
+    .join(' · ') || '—'
 }
 
 /** 最新版本质量摘要徽章(文字 + 图标 + 形状三重编码)。 */
@@ -110,80 +83,25 @@ interface UploadOutcome {
   diagnostics: Diagnostic[]
 }
 
-interface FieldRow {
-  key: string
-  name: string
-  unit: string
-  description: string
-}
-
-let FIELD_SEQ = 0
-
-function defaultFields(): FieldRow[] {
-  // 单位/字段名须与后端 schema(§8 数据约束 + §15.3 时序字段)一致:
-  // 电/热/冷负荷 → kWh(逐时累计;后端按时段累计行处理);电价 → 元/kWh(unicode 下标);
-  // 排放因子 → kgCO₂/kWh。避免 kW 等功率单位被 PARAM-UNIT-002 阻断。
-  return [
-    { key: 'f0', name: 'e_load', unit: 'kWh', description: '' },
-    { key: 'f1', name: 'h_load', unit: 'kWh', description: '' },
-    { key: 'f2', name: 'c_load', unit: 'kWh', description: '' },
-    { key: 'f3', name: 't_ambient', unit: '°C', description: '' },
-  ]
-}
-
-function sampleFields(): FieldRow[] {
-  // 与 lib/datasetCsv.ts 表头一致(后端 STANDARD_FIELDS: 7 个标准字段);
-  // 单位均按后端 FIELD_SPECS(electricity_price → 元/kWh 等)。
-  const specs: Record<string, { unit: string; description: string }> = {
-    e_load: { unit: 'kWh', description: '电负荷' },
-    h_load: { unit: 'kWh', description: '热负荷' },
-    c_load: { unit: 'kWh', description: '冷负荷' },
-    t_ambient: { unit: '°C', description: '环境温度' },
-    ghi: { unit: 'W/m²', description: '水平面总辐照度' },
-    electricity_price: { unit: '元/kWh', description: '分时购电价格' },
-    grid_emission_factor: { unit: 'kgCO₂/kWh', description: '电网排放因子' },
-  }
-  return HEADERS.filter((h) => h !== 'timestamp').map((name, i) => ({
-    key: `f${i}`,
-    name,
-    unit: specs[name].unit,
-    description: specs[name].description,
-  }))
-}
-
-/** 文件头判定编排见 ./uploadHeadScan(世代守卫 + 失败显式上报, 有 node 回归)。 */
-
-/** 统一上传管线:附带分辨率/UTC 偏移/字段定义/许可证(设计输入 §8.2)。 */
 function runUpload(opts: {
   projectId?: number
   name: string
   description?: string
-  resolutionValue: string
-  offsetMinutes?: number
+  resolution: string
   license?: string
-  fields: FieldRow[]
+  conversionNote: string
   file: File
 }): Promise<UploadOutcome> {
-  const opt = resolutionOption(opts.resolutionValue)
   return uploadDataset({
-      project_id: opts.projectId,
-      name: opts.name,
-      description: opts.description || undefined,
-      timeline: opt.timeline,
-      resolution: opt.value,
-      fixed_utc_offset_minutes: opts.offsetMinutes,
-      fields: Object.fromEntries(
-        opts.fields
-          .filter((f) => f.name.trim())
-          .map((f) => [
-            f.name.trim(),
-            { unit: f.unit.trim() || null, description: f.description.trim() || undefined },
-          ]),
-      ),
-      license: opts.license || undefined,
-      file: opts.file,
-    })
-    .then((res) => ({ version: res, diagnostics: res.diagnostics ?? [] }))
+    project_id: opts.projectId,
+    name: opts.name,
+    description: opts.description || undefined,
+    timeline: resolutionOption(opts.resolution).timeline,
+    resolution: opts.resolution,
+    license: opts.license || undefined,
+    conversion_note: opts.conversionNote.trim() || undefined,
+    file: opts.file,
+  }).then((version) => ({ version, diagnostics: version.diagnostics ?? [] }))
 }
 
 /** 价格对象 ID 复制小块（DataPage 局部复用，非通用框架）。
@@ -243,7 +161,6 @@ function UploadResultPanel({ result }: { result: UploadOutcome }) {
       <div className="ies-flex" style={{ flexWrap: 'wrap' }}>
         <Badge label={`v${version.version_no}`} variant="primary" />
         <Badge label={`${pt('ies.data.resolution')}: ${version.resolution}`} variant="neutral" />
-        <Badge label={formatUtcOffset(version.fixed_utc_offset_minutes)} variant="neutral" />
         {version.license ? <Badge label={version.license} variant="neutral" /> : null}
         <Badge label={pt('ies.data.binding')} variant="neutral" />
       </div>
@@ -291,18 +208,15 @@ function UploadResultPanel({ result }: { result: UploadOutcome }) {
 
 interface UploadDialogProps {
   projectId?: number
-  defaultOffsetMinutes: number
   open: boolean
   onClose: () => void
   onUploaded: () => void
 }
 
-function UploadDialog({ projectId, defaultOffsetMinutes, open, onClose, onUploaded }: UploadDialogProps) {
-  const { t } = useI18n()
+function UploadDialog({ projectId, open, onClose, onUploaded }: UploadDialogProps) {
+  const { t, locale } = useI18n()
   const [name, setName] = useState('')
-  const [resolution, setResolution] = useState('1h')
-  const [offset, setOffset] = useState(defaultOffsetMinutes)
-  const [fields, setFields] = useState<FieldRow[]>(defaultFields)
+  const [conversionNote, setConversionNote] = useState('')
   const [license, setLicense] = useState('')
   const [description, setDescription] = useState('')
   const [file, setFile] = useState<File | null>(null)
@@ -319,9 +233,7 @@ function UploadDialog({ projectId, defaultOffsetMinutes, open, onClose, onUpload
     if (!open) return
     inspectSeqRef.current += 1
     setName('')
-    setResolution('1h')
-    setOffset(defaultOffsetMinutes)
-    setFields(defaultFields())
+    setConversionNote('')
     setLicense('')
     setDescription('')
     setFile(null)
@@ -332,7 +244,7 @@ function UploadDialog({ projectId, defaultOffsetMinutes, open, onClose, onUpload
     setBusy(false)
     setResult(null)
     setError(null)
-  }, [open, defaultOffsetMinutes])
+  }, [open])
 
   function inspectFile(selected: File | null) {
     const seq = ++inspectSeqRef.current
@@ -353,6 +265,8 @@ function UploadDialog({ projectId, defaultOffsetMinutes, open, onClose, onUpload
         if (decision.mode === 'device-data' || decision.mode === 'price-series') {
           setSchemaMode(decision.mode)
           setFileResolution(decision.resolution)
+        } else {
+          setError(locale === 'zh' ? '请选择带文件头的 ies.device-data 或 ies.price-series CSV。' : 'Select an ies.device-data or ies.price-series CSV with schema metadata.')
         }
       },
       () => {
@@ -364,14 +278,8 @@ function UploadDialog({ projectId, defaultOffsetMinutes, open, onClose, onUpload
     )
   }
 
-  const opt = resolutionOption(resolution)
-
-  function updateField(key: string, part: 'name' | 'unit' | 'description', value: string) {
-    setFields((prev) => prev.map((f) => (f.key === key ? { ...f, [part]: value } : f)))
-  }
-
   async function submit() {
-    if (!file || scanning || headUnreadable) return
+    if (!file || !fileResolution || scanning || headUnreadable) return
     if (!name.trim()) {
       setError(t('ies.common.required_field'))
       return
@@ -383,18 +291,8 @@ function UploadDialog({ projectId, defaultOffsetMinutes, open, onClose, onUpload
     setBusy(true)
     setError(null)
     try {
-      // device-data 与 price-series 均为自描述 step 文件：采用文件分辨率，
-      // 不传表单字段与 UTC 偏移（后端按文件自描述校验）。
-      const stepResolution = schemaMode === 'generic' ? null : fileResolution
       const res = await runUpload({
-        projectId,
-        name,
-        description,
-        resolutionValue: stepResolution ?? resolution,
-        offsetMinutes: stepResolution ? undefined : offset,
-        license,
-        fields: stepResolution ? [] : fields,
-        file,
+        projectId, name, description, resolution: fileResolution, license, conversionNote, file,
       })
       setResult(res)
     } catch (err) {
@@ -431,7 +329,7 @@ function UploadDialog({ projectId, defaultOffsetMinutes, open, onClose, onUpload
             <Button variant="secondary" onClick={onClose}>
               {t('ies.common.cancel')}
             </Button>
-            <Button variant="primary" loading={busy || scanning} onClick={() => void submit()} disabled={busy || !file || scanning || headUnreadable}>
+            <Button variant="primary" loading={busy || scanning} onClick={() => void submit()} disabled={busy || !fileResolution || scanning || headUnreadable}>
               {t('ies.data.upload')}
             </Button>
           </>
@@ -451,89 +349,15 @@ function UploadDialog({ projectId, defaultOffsetMinutes, open, onClose, onUpload
                 placeholder="e.g. 园区负荷 2025"
               />
             </FormField>
-            {schemaMode !== 'generic' && fileResolution ? (
+            {fileResolution ? (
               <FormField label={pt('ies.data.file_resolution')} htmlFor="dset-res-ro">
                 <Input id="dset-res-ro" value={fileResolution} readOnly />
               </FormField>
-            ) : (
-              <FormField
-                label={pt('ies.data.resolution')}
-                htmlFor="dset-res"
-                hint={pt('ies.data.row_count_expect', {
-                  steps: 60 / opt.minutes,
-                  rows: expectedRows(opt),
-                })}
-              >
-                <Select id="dset-res" value={resolution} onChange={(e) => setResolution(e.target.value)}>
-                  {RESOLUTION_OPTIONS.map((r) => (
-                    <option key={r.value} value={r.value}>
-                      {pt(`ies.data.resolution_${r.value}`)}
-                    </option>
-                  ))}
-                </Select>
-              </FormField>
-            )}
+            ) : null}
           </div>
-          {schemaMode !== 'generic' && fileResolution ? null : (
-          <FormField label={pt('ies.data.utc_offset')} htmlFor="dset-offset" hint={pt('ies.data.utc_note')}>
-            <Select id="dset-offset" value={offset} onChange={(e) => setOffset(Number(e.target.value))}>
-              {OFFSET_OPTIONS.map((m) => (
-                <option key={m} value={m}>
-                  {formatUtcOffset(m)}
-                </option>
-              ))}
-            </Select>
+          <FormField label={locale === 'zh' ? '来源与转换说明' : 'Source and conversion notes'} htmlFor="dset-conversion">
+            <Input id="dset-conversion" value={conversionNote} onChange={(e) => setConversionNote(e.target.value)} />
           </FormField>
-          )}
-          {schemaMode !== 'generic' && fileResolution ? null : (
-          <FormField label={pt('ies.data.field_desc')}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--ies-space-2)' }}>
-              {fields.map((f, idx) => (
-                <div key={f.key} className="ies-field-row">
-                  <Input
-                    aria-label={`${pt('ies.data.field_desc')} ${idx + 1} ${t('ies.common.name')}`}
-                    value={f.name}
-                    placeholder="field_name"
-                    onChange={(e) => updateField(f.key, 'name', e.target.value)}
-                  />
-                  <Input
-                    aria-label={`${pt('ies.data.field_desc')} ${idx + 1} ${t('ies.data.field_unit')}`}
-                    value={f.unit}
-                    placeholder={t('ies.data.field_unit')}
-                    onChange={(e) => updateField(f.key, 'unit', e.target.value)}
-                  />
-                  <Input
-                    aria-label={`${pt('ies.data.field_desc')} ${idx + 1} ${t('ies.common.description')}`}
-                    value={f.description}
-                    placeholder={t('ies.common.description')}
-                    onChange={(e) => updateField(f.key, 'description', e.target.value)}
-                  />
-                  <IconButton
-                    aria-label={pt('ies.data.remove_field')}
-                    onClick={() => setFields((prev) => prev.filter((row) => row.key !== f.key))}
-                  >
-                    <Icon name="trash" size={14} />
-                  </IconButton>
-                </div>
-              ))}
-              <div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon="plus"
-                  onClick={() =>
-                    setFields((prev) => [
-                      ...prev,
-                      { key: `f${++FIELD_SEQ}`, name: '', unit: '', description: '' },
-                    ])
-                  }
-                >
-                  {pt('ies.data.add_field')}
-                </Button>
-              </div>
-            </div>
-          </FormField>
-          )}
           <div className="ies-meta-grid">
             <FormField label={pt('ies.data.license')} htmlFor="dset-license">
               <Input id="dset-license" value={license} onChange={(e) => setLicense(e.target.value)} placeholder="CC-BY-4.0" />
@@ -573,17 +397,17 @@ function UploadDialog({ projectId, defaultOffsetMinutes, open, onClose, onUpload
 
 interface SampleDialogProps {
   projectId?: number
-  defaultOffsetMinutes: number
+  projectResolution: string
   open: boolean
   onClose: () => void
   onUploaded: () => void
 }
 
-function SampleDialog({ projectId, defaultOffsetMinutes, open, onClose, onUploaded }: SampleDialogProps) {
-  const { t } = useI18n()
+function SampleDialog({ projectId, projectResolution, open, onClose, onUploaded }: SampleDialogProps) {
+  const { t, locale } = useI18n()
   const [name, setName] = useState('')
-  const [resolution, setResolution] = useState('1h')
-  const [license, setLicense] = useState('')
+  const [resolution, setResolution] = useState(projectResolution)
+  const [kind, setKind] = useState<'device' | 'price'>('device')
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<UploadOutcome | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -591,31 +415,23 @@ function SampleDialog({ projectId, defaultOffsetMinutes, open, onClose, onUpload
   useEffect(() => {
     if (!open) return
     setName('')
-    setResolution('1h')
-    setLicense('')
+    setResolution(projectResolution)
+    setKind('device')
     setBusy(false)
     setResult(null)
     setError(null)
-  }, [open])
-
-  const opt = resolutionOption(resolution)
+  }, [open, projectResolution])
 
   async function generate() {
     setBusy(true)
     setError(null)
     try {
-      const csv = syntheticCsv(opt)
-      const file = new File([csv], `${name.trim() || 'sample'}.csv`, { type: 'text/csv' })
-      const res = await runUpload({
-        projectId,
-        name: name.trim() || pt('ies.data.sample_generate'),
-        resolutionValue: resolution,
-        offsetMinutes: defaultOffsetMinutes,
-        license,
-        fields: sampleFields(),
-        file,
-      })
-      setResult(res)
+      if (projectId === undefined) return
+      const suggestedName = kind === 'price'
+        ? (locale === 'zh' ? '分时电价样例' : 'Time-of-use tariff sample')
+        : (locale === 'zh' ? '电负荷样例' : 'Electric load sample')
+      const version = await createSampleDataset(projectId, name.trim() || suggestedName, resolution, kind)
+      setResult({ version, diagnostics: [] })
     } catch (err) {
       setError(errorMessage(err))
     } finally {
@@ -669,10 +485,6 @@ function SampleDialog({ projectId, defaultOffsetMinutes, open, onClose, onUpload
             <FormField
               label={pt('ies.data.resolution')}
               htmlFor="sample-res"
-              hint={pt('ies.data.row_count_expect', {
-                steps: 60 / opt.minutes,
-                rows: expectedRows(opt),
-              })}
             >
               <Select id="sample-res" value={resolution} onChange={(e) => setResolution(e.target.value)}>
                 {RESOLUTION_OPTIONS.map((r) => (
@@ -682,8 +494,11 @@ function SampleDialog({ projectId, defaultOffsetMinutes, open, onClose, onUpload
                 ))}
               </Select>
             </FormField>
-            <FormField label={pt('ies.data.license')} htmlFor="sample-license">
-              <Input id="sample-license" value={license} onChange={(e) => setLicense(e.target.value)} placeholder="CC-BY-4.0" />
+            <FormField label={locale === 'zh' ? '序列类型' : 'Series type'} htmlFor="sample-kind">
+              <Select id="sample-kind" value={kind} onChange={(e) => setKind(e.target.value === 'price' ? 'price' : 'device')}>
+                <option value="device">{locale === 'zh' ? '电负荷功率' : 'Electric load power'}</option>
+                <option value="price">{locale === 'zh' ? '分时日电价' : 'Daily time-of-use tariff'}</option>
+              </Select>
             </FormField>
           </div>
           {error ? <Alert variant="error">{error}</Alert> : null}
@@ -835,7 +650,6 @@ function VersionsDialog({
             <TH>{t('ies.common.created_at')}</TH>
             <TH>{t('ies.data.timeline')}</TH>
             <TH>{pt('ies.data.resolution')}</TH>
-            <TH>{pt('ies.data.utc_offset')}</TH>
             <TH>{pt('ies.data.quality')}</TH>
             <TH>{pt('ies.data.license')}</TH>
             <TH>{pt('ies.data.binding')}</TH>
@@ -845,7 +659,7 @@ function VersionsDialog({
         <TBody>
           {sorted.length === 0 ? (
             <TR>
-              <TD colSpan={9}>{pt('ies.data.no_versions')}</TD>
+              <TD colSpan={8}>{pt('ies.data.no_versions')}</TD>
             </TR>
           ) : (
             sorted.map((v) => {
@@ -865,7 +679,6 @@ function VersionsDialog({
                   <TD>
                     <span className="ies-mono">{v.resolution}</span>
                   </TD>
-                  <TD>{formatUtcOffset(v.fixed_utc_offset_minutes)}</TD>
                   <TD>
                     <QualityBadge version={v} />
                   </TD>
@@ -906,64 +719,121 @@ function VersionsDialog({
 // 数据预览
 // ---------------------------------------------------------------------------
 
-function PreviewDialog({
-  dataset,
-  projectId,
-  open,
-  onClose,
-}: {
-  dataset: Dataset | null
-  projectId?: number
-  open: boolean
+const PROFILE_METRICS: Record<string, [string, string]> = {
+  minimum: ['最小值', 'Minimum'],
+  maximum: ['最大值', 'Maximum'],
+  mean: ['平均值', 'Mean'],
+  minimum_step: ['最小值步', 'Minimum step'],
+  maximum_step: ['最大值步', 'Maximum step'],
+  zero_fraction: ['零值比例', 'Zero fraction'],
+  longest_flat_steps: ['最长恒定段（步）', 'Longest flat segment (steps)'],
+  integrated_energy_kwh: ['积分能量（kWh）', 'Integrated energy (kWh)'],
+  load_factor: ['负荷率', 'Load factor'],
+  total_energy: ['合计能量', 'Total energy'],
+  price_spread: ['峰谷价差', 'Peak-to-valley spread'],
+  irradiation_kwh_m2: ['累计辐照量（kWh/m²）', 'Integrated irradiation (kWh/m²)'],
+  peak_sun_hours: ['峰值日照时数', 'Peak sun hours'],
+  equivalent_full_load_hours: ['等效满发小时', 'Equivalent full-load hours'],
+}
+
+function PreviewDialog({ dataset, versions, projectId, onClose }: {
+  dataset: Dataset
+  versions: DatasetVersion[]
+  projectId: number
   onClose: () => void
 }) {
-  const { t } = useI18n()
-  /** 最新版本真实字段名(行级数据无能力, 不设行载体)。 */
-  const [fields, setFields] = useState<string[] | null>(null)
+  const { t, locale } = useI18n()
+  const zh = locale === 'zh'
+  const [versionNo, setVersionNo] = useState(versions[0]?.version_no)
+  const [column, setColumn] = useState('')
+  const [window, setWindow] = useState('first_week')
+  const [start, setStart] = useState('')
+  const [appliedStart, setAppliedStart] = useState('')
+  const [result, setResult] = useState<Awaited<ReturnType<typeof datasetProfile>> | null>(null)
   const [error, setError] = useState<string | null>(null)
-
   useEffect(() => {
-    if (!open || !dataset) return
+    if (versionNo === undefined) return
     let cancelled = false
-    setFields(null)
     setError(null)
-    if (projectId === undefined) {
-      setError(pt('ies.data.sample_unavailable'))
-      return
-    }
-    versionFieldNames(projectId, dataset.id)
-      .then((names) => {
-        if (!cancelled) setFields(names)
-      })
-      .catch((err) => {
-        if (!cancelled) setError(errorMessage(err))
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [open, dataset, projectId])
+    datasetProfile(projectId, dataset.id, versionNo, { column, window, start: appliedStart })
+      .then((data) => { if (!cancelled) setResult(data) })
+      .catch((err) => { if (!cancelled) setError(errorMessage(err)) })
+    return () => { cancelled = true }
+  }, [projectId, dataset.id, versionNo, column, window, appliedStart])
 
+  const profile = result?.profile
+  const label = result?.column ?? ''
+  const color = 'var(--ies-primary, #286fb2)'
   return (
     <Dialog
-      open={open}
-      onClose={onClose}
-      title={`${dataset?.name ?? ''} · ${t('ies.data.sample')}`}
+      open onClose={onClose}
+      title={dataset.name + ' · ' + (zh ? '质量画像与原步预览' : 'Quality profile and step preview')}
       size="lg"
-      footer={
-        <Button variant="primary" onClick={onClose}>
-          {t('ies.common.close')}
-        </Button>
-      }
+      footer={<Button variant="primary" onClick={onClose}>{t('ies.common.close')}</Button>}
     >
+      <FormField label={zh ? '版本' : 'Version'} htmlFor="profile-version">
+        <Select id="profile-version" value={versionNo ?? ''} onChange={(e) => {
+          setResult(null)
+          setColumn('')
+          setVersionNo(Number(e.target.value))
+        }}>
+          {versions.map((v) => <option key={v.id} value={v.version_no}>v{v.version_no}</option>)}
+        </Select>
+      </FormField>
       {error ? <Alert variant="error">{error}</Alert> : null}
-      {!fields && !error ? <Spinner /> : null}
-      {fields ? (
+      {!result && !error && versionNo !== undefined ? <Spinner /> : null}
+      {result && !profile ? (
+        <Alert variant="info">{zh ? '请上传标准 step 版本以查看序列画像。' : 'Upload a standard step version to view its profile.'}</Alert>
+      ) : null}
+      {profile ? (
         <>
-          <Alert variant="info">{pt('ies.data.sample_unavailable')}</Alert>
-          {fields.length > 0 ? (
-            <p className="ies-form-message">
-              {pt('ies.data.sample_fields')}: {fields.join('、')}
-            </p>
+          <div className="ies-form-grid">
+            <FormField label={zh ? '数据列' : 'Series column'} htmlFor="profile-column">
+              <Select id="profile-column" value={label} onChange={(e) => setColumn(e.target.value)}>
+                {result.columns.map((name) => <option key={name}>{name}</option>)}
+              </Select>
+            </FormField>
+            <FormField label={zh ? '代表窗口' : 'Representative window'} htmlFor="profile-window">
+              <Select id="profile-window" value={window} onChange={(e) => {
+                setWindow(e.target.value)
+                setStart('')
+                setAppliedStart('')
+              }}>
+                <option value="first_week">{zh ? '首周' : 'First week'}</option>
+                <option value="peak_day">{zh ? '峰值日' : 'Peak day'}</option>
+                <option value="peak_week">{zh ? '峰值周' : 'Peak week'}</option>
+                <option value="valley_week">{zh ? '谷值周' : 'Valley week'}</option>
+              </Select>
+            </FormField>
+          </div>
+          <form className="ies-flex" onSubmit={(event) => { event.preventDefault(); setAppliedStart(start) }}>
+            <FormField label={zh ? '指定起始 step' : 'Start step'} htmlFor="profile-start">
+              <Input id="profile-start" type="number" min={0} max={profile.row_count - 1} step={1} value={start}
+                onChange={(event) => setStart(event.target.value)} />
+            </FormField>
+            <Button type="submit" variant="secondary">{zh ? '定位' : 'Go to step'}</Button>
+          </form>
+          <LineChart ariaLabel={zh ? '原分辨率曲线' : 'Original-resolution curve'} xLabel="step"
+            xOffset={profile.start_step} yLabel={profile.unit}
+            maxPoints={profile.values.length} series={[{ key: label, label, color, values: profile.values }]} />
+          <p>step {profile.start_step}–{profile.start_step + profile.values.length - 1} / {profile.row_count}</p>
+          <dl>
+            {Object.entries(profile.summary).map(([key, value]) => (
+              <div className="ies-flex" key={key}>
+                <dt>{PROFILE_METRICS[key]?.[zh ? 0 : 1] ?? key}</dt>
+                <dd>{value.toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US', { maximumSignificantDigits: 8 })}</dd>
+              </div>
+            ))}
+          </dl>
+          {profile.monthly.length ? (
+            <BarChart ariaLabel={zh ? '月度分布' : 'Monthly distribution'}
+              categories={profile.monthly.map((item) => item.month)}
+              series={[{ key: label, label, color, values: profile.monthly.map((item) => item.value) }]}
+              unit={profile.monthly_unit} />
+          ) : null}
+          {profile.day_profile.length ? (
+            <LineChart ariaLabel={zh ? '日内平均曲线' : 'Mean daily profile'} xLabel="step" yLabel={profile.unit}
+              series={[{ key: label, label, color, values: profile.day_profile }]} />
           ) : null}
         </>
       ) : null}
@@ -1074,11 +944,11 @@ export function DataPage() {
     }
   }
 
-  async function downloadTemplate() {
+  async function downloadTemplate(kind: 'device' | 'price') {
     setTemplateBusy(true)
     try {
-      const blob = await downloadDatasetTemplate()
-      downloadBlob(blob, 'ies_data_template.csv')
+      const blob = await downloadDatasetTemplate(proj.project_baseline.resolution, kind)
+      downloadBlob(blob, 'ies_' + kind + '_template.csv')
       setNotice({ kind: 'success', text: pt('ies.data.template_downloaded') })
     } catch (err) {
       // 后端模板失败不得本地回退伪成功: 显错、不下载、不报成功, 可再点重试。
@@ -1144,12 +1014,15 @@ export function DataPage() {
           <h1 className="ies-page-title">{t('ies.data.title')}</h1>
           <p className="ies-page-subtitle">
             {`${proj.name} · `}
-            {pt('ies.data.resolution')} 15/30/60 min · {pt('ies.data.calendar_note')}
+            {pt('ies.data.resolution')} · {proj.project_baseline.resolution}
           </p>
         </div>
         <div className="ies-flex">
-          <Button variant="secondary" size="md" icon="download" loading={templateBusy} onClick={() => void downloadTemplate()}>
-            {t('ies.data.template')}
+          <Button variant="secondary" size="md" icon="download" loading={templateBusy} onClick={() => void downloadTemplate('device')}>
+            {pt('ies.data.step_file_mode')} · {t('ies.data.template')}
+          </Button>
+          <Button variant="secondary" size="md" icon="download" loading={templateBusy} onClick={() => void downloadTemplate('price')}>
+            {pt('ies.data.price_file_mode')} · {t('ies.data.template')}
           </Button>
           <Button variant="secondary" size="md" icon="plus" disabled={busyBind !== null} onClick={() => setSampleOpen(true)}>
             {pt('ies.data.sample_generate')}
@@ -1204,7 +1077,7 @@ export function DataPage() {
                         <div className="ies-flex" style={{ flexWrap: 'wrap' }}>
                           <Badge label={`v${v.version_no}`} variant="primary" size="sm" />
                           <span className="ies-mono">
-                            {v.resolution} · {formatUtcOffset(v.fixed_utc_offset_minutes)}
+                            {v.resolution}
                           </span>
                         </div>
                       ) : (
@@ -1262,17 +1135,15 @@ export function DataPage() {
         )}
       </Card>
 
-      {/* 上传表单既有初值(分钟); 项目不声明时区, 版本偏移以上传选择为准。 */}
       <UploadDialog
         projectId={pid}
-        defaultOffsetMinutes={480}
         open={uploadOpen}
         onClose={() => setUploadOpen(false)}
         onUploaded={() => setRefreshTick((x) => x + 1)}
       />
       <SampleDialog
         projectId={pid}
-        defaultOffsetMinutes={480}
+        projectResolution={proj.project_baseline.resolution}
         open={sampleOpen}
         onClose={() => setSampleOpen(false)}
         onUploaded={() => setRefreshTick((x) => x + 1)}
@@ -1286,7 +1157,10 @@ export function DataPage() {
         onClose={() => setVersionsTarget(null)}
         onChanged={confirmBindingWrite}
       />
-      <PreviewDialog dataset={previewTarget} projectId={pid} open={previewTarget !== null} onClose={() => setPreviewTarget(null)} />
+      {previewTarget && pid !== undefined ? (
+        <PreviewDialog key={previewTarget.id} dataset={previewTarget} versions={versions[previewTarget.id] ?? []}
+          projectId={pid} onClose={() => setPreviewTarget(null)} />
+      ) : null}
     </div>
   )
 }

@@ -93,12 +93,12 @@ test.describe('pIES-Market static site', () => {
     await page.goto(baseUrl)
 
     // 1. 双种子制品渲染
-    const solarCard = page.locator('.market-card[data-artifact-id="ies.device.solar_pv_sample"]')
-    const carbonCard = page.locator('.market-card[data-artifact-id="ies.evaluator.sample_carbon"]')
+    const solarReleases = page.locator('.market-card[data-artifact-id="ies.device.solar_pv_sample"]')
+    const carbonReleases = page.locator('.market-card[data-artifact-id="ies.evaluator.sample_carbon"]')
+    const solarCard = solarReleases.filter({ has: page.getByText('r2', { exact: true }) })
+    const carbonCard = carbonReleases.filter({ has: page.getByText('v1.0.1', { exact: true }) })
     await expect(solarCard).toBeVisible()
     await expect(carbonCard).toBeVisible()
-    await expect(solarCard.getByText('r1', { exact: true })).toBeVisible()
-    await expect(carbonCard.getByText('v1.0.0', { exact: true })).toBeVisible()
 
     // 2. 中英文切换
     await page.locator('#lang-en').click()
@@ -136,7 +136,7 @@ test.describe('pIES-Market static site', () => {
     const indexRes = await page.request.get(`${baseUrl}/index.json`)
     expect(indexRes.ok()).toBe(true)
     const indexJson = await indexRes.json()
-    const carbonEntry = indexJson.artifacts.find((a) => a.id === 'ies.evaluator.sample_carbon')
+    const carbonEntry = indexJson.artifacts.find((a) => a.id === 'ies.evaluator.sample_carbon' && a.version === '1.0.1')
     expect(carbonEntry).toBeTruthy()
 
     await carbonCard.locator('[data-action="details"]').click()

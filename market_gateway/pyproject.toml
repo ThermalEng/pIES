@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pies-market-gateway"
-version = "1.3.0"
+version = "1.4.0"
 description = "Self-hosted stateless OTP and GitHub PR submission gateway for pIES Market"
 license = "MPL-2.0"
 readme = "README.md"

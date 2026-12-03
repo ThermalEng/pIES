@@ -1,34 +1,23 @@
-"""数据集生命周期用例(application/datasets)。
-
-数据集全生命周期编排（旧 ``services.dataset`` 已删除，权威 CSV 规则与
-persistence 归 dataset 域）。CSV 解析/校验纯函数直用 dataset 域唯一实现
-（``iesplan.dataset.tables``，经领域公开门面）。
-
-事务：写用例顶层函数拥有提交/回滚（``db.commit`` 收尾，失败 ``db.rollback``）；
-内部步骤只 ``flush``，由顶层统一。读用例不提交事务。
-
-调用方向：``api → application.datasets.lifecycle → {dataset, project,
-identity, storage} 域公开门面``；不导入 ORM、不导入其他域内部模块、
-不调用 ``services.*``。
-"""
+"""Dataset lifecycle use cases for validated step series and immutable versions."""
 
 from __future__ import annotations
 
+import csv
+import io
 import math
 import secrets
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
+from decimal import Decimal
 
 import numpy as np
-import pandas as pd
 from sqlalchemy.orm import Session
 
 from iesplan import dataset as dataset_domain
 from iesplan import identity as identity_domain
 from iesplan import project as project_domain
+from iesplan.application.ecosystem import list_user_enabled_device_documents
 from iesplan.application.projects import ensure_access
 from iesplan.core.diagnostics import (
-    DATA_COL_UNIT_UNKNOWN,
-    PARAM_RNG_OUT,
     RES_NUM_INVALID,
     SEVERITY_ERROR,
     Diagnostic,
@@ -39,16 +28,8 @@ from iesplan.core.timeaxis import RESOLUTIONS, TimeAxis, build_axis
 from iesplan.dataset import (
     DEFAULT_SOURCE_CATEGORY,
     SAMPLE_LICENSE,
-    STANDARD_FIELDS,
     TIMELINE_MAP,
-    TIMESTAMP_COL,
     DataValidationError,
-    build_quality_report,
-    get_template,
-    normalized_to_csv_bytes,
-    parse_csv,
-    unit_matches,
-    validate_dataset,
 )
 from iesplan.dataset.contracts import (
     DatasetConflictError,
@@ -56,6 +37,7 @@ from iesplan.dataset.contracts import (
     DatasetVersionRecord,
 )
 from iesplan.devices import (
+    DeviceData2Meta,
     DeviceData2Result,
     build_data_quality_report_v2,
     canonical_table_bytes_v2,
@@ -201,66 +183,6 @@ def create_dataset(
         raise
 
 
-def _build_fields_info(
-    df: pd.DataFrame,
-    declared: dict | None,
-) -> tuple[dict, dict, list[Diagnostic]]:
-    """合并字段定义与单位(01 §5.2 fields/units), 校验声明单位一致性。"""
-    declared = dict(declared or {})
-    fields: dict = {
-        TIMESTAMP_COL: {
-            "type": "datetime",
-            "unit": "ISO8601",
-            "description_zh": "时间戳(项目本地时间)",
-            "description_en": "Timestamp (project local time)",
-        }
-    }
-    units: dict = {TIMESTAMP_COL: "ISO8601"}
-    diags: list[Diagnostic] = []
-    for col in df.columns:
-        if col == TIMESTAMP_COL:
-            continue
-        spec = STANDARD_FIELDS.get(col)
-        decl = declared.get(col)
-        unit = ""
-        if isinstance(decl, dict):
-            unit = str(decl.get("unit", "")).strip()
-        elif isinstance(decl, str):
-            unit = decl.strip()
-        if spec is not None:
-            if unit and not unit_matches(unit, spec.unit):
-                diags.append(
-                    make_diag(
-                        DATA_COL_UNIT_UNKNOWN,
-                        severity=SEVERITY_ERROR,
-                        blocking=True,
-                        params={"column": col, "unit": unit, "expected": spec.unit},
-                        location={"object_type": "time_series", "field": col},
-                    )
-                )
-            unit = unit or spec.unit
-            fields[col] = {
-                "type": "float",
-                "unit": unit,
-                "description_zh": spec.name_zh,
-                "description_en": spec.name_en,
-            }
-        else:
-            if not unit:
-                diags.append(
-                    make_diag(
-                        DATA_COL_UNIT_UNKNOWN,
-                        severity="warning",
-                        params={"column": col, "hint": "非标准字段, 请补充单位声明"},
-                        location=_field_location(col),
-                    )
-                )
-            unit = unit or "unknown"
-            fields[col] = {"type": "float", "unit": unit, "description_zh": col, "description_en": col}
-        units[col] = unit
-    return fields, units, diags
-
-
 def _field_location(field: str, rows: list[int] | None = None) -> dict:
     """构造字段定位字典（与 dataset 域 tables 同构，版本写入路径本地复用）。"""
     loc = {"object_type": "time_series", "object_id": "", "field": field}
@@ -281,51 +203,18 @@ def _upload_source_category(dataset: DatasetRecord, meta: dict) -> str:
 def _commit_version(
     db: Session,
     dataset: DatasetRecord,
-    axis: TimeAxis,
-    normalized_df: pd.DataFrame | None,
-    diags: list[Diagnostic],
-    declared_fields: dict | None,
+    resolution: str,
+    canonical_csv: bytes,
+    row_count: int,
+    fields: dict,
+    units: dict,
+    quality_report: dict,
     meta: dict,
-    actor_id: int | None = None,
+    actor_id: int | None,
     *,
-    canonical_csv: bytes | None = None,
-    row_count: int | None = None,
-    prebuilt: dict | None = None,
-    prebuilt_data_object: ObjectHandle | None = None,
+    data_object: ObjectHandle | None = None,
 ) -> DatasetVersionRecord:
-    """校验通过后执行版本写入(对象 + 版本行 + 文件行 + 引用, 只 flush，不提交)。
-
-    canonical_csv: 规范化器产出的规范表格字节; 提供时直接落盘(上传路径:
-    与手写 CSV 同一内容 → 同一规范字节), 缺省由 DataFrame 重新序列化
-    (内置样例路径, 无元数据头)。
-    row_count: 实际数据行数; 缺省用 axis.n(标准年步数)。
-    prebuilt: 已备好的 {fields, units, quality_report}(device-data 上传路径);
-    提供时跳过通用字段/质量报告构造, normalized_df 可为 None。
-    prebuilt_data_object: 调用方已落盘的数据本体对象句柄(价格上传路径:
-    先落盘取 oid 以便质量报告持久化 price_object_id); 提供时不再重复
-    写对象, 缺省内部落盘。
-    """
-    if prebuilt is None:
-        assert normalized_df is not None
-        fields_info, units, unit_diags = _build_fields_info(normalized_df, declared_fields)
-        all_diags = list(diags) + unit_diags
-    else:
-        fields_info, units = dict(prebuilt["fields"]), dict(prebuilt["units"])
-        all_diags = list(diags)
-    if any(d.blocking for d in all_diags):
-        raise DataValidationError(all_diags)
-
-    n_rows = row_count if row_count is not None else axis.n
-    if canonical_csv is None:
-        canonical_csv = normalized_to_csv_bytes(normalized_df)
-    if prebuilt is None:
-        assert normalized_df is not None
-        quality_report = build_quality_report(
-            axis, normalized_df, all_diags,
-        )
-    else:
-        quality_report = dict(prebuilt["quality_report"])
-
+    """Persist a validated step file and its dataset version in the caller's transaction."""
     source_category = _upload_source_category(dataset, meta)
     provenance = dict(meta.get("provenance") or {})
     provenance.setdefault("source_category", source_category)
@@ -335,19 +224,19 @@ def _commit_version(
     # 数据本体先落盘为对象存储对象; 版本行只持有不可变版本号,
     # 历史定位使用 (dataset_id, version_no), 规范字节经 dataset_files 对象引用读取。
     # version_no 由 dataset 域分配(单调递增, 并发冲突抛 DatasetConflictError)。
-    if prebuilt_data_object is None:
+    if data_object is None:
         obj_data = put_object(db, canonical_csv, DATA_MEDIA_TYPE, source_category=source_category)
     else:
-        obj_data = prebuilt_data_object
+        obj_data = data_object
     version = dataset_domain.create_version(
         db,
         dataset_id=dataset.id,
-        timeline=TIMELINE_MAP[axis.resolution],
-        fixed_utc_offset_minutes=axis.utc_offset_minutes,
-        fields=fields_info,
+        timeline=TIMELINE_MAP[resolution],
+        fixed_utc_offset_minutes=0,
+        fields=fields,
         units=units,
         created_by=actor_id if actor_id is not None else default_user(db).id,
-        resolution=axis.resolution,
+        resolution=resolution,
         quality_report=quality_report,
         provenance=provenance,
         license=license,
@@ -359,7 +248,7 @@ def _commit_version(
         object_id=obj_data.id,
         file_kind="data",
         format="csv",
-        row_count=n_rows,
+        row_count=row_count,
         size_bytes=len(canonical_csv),
     )
     add_object_ref(
@@ -371,7 +260,7 @@ def _commit_version(
 
 
 def _validate_device_data_upload(
-    data: bytes, resolution: str, *, fields_present: bool = False,
+    data: bytes, resolution: str,
 ) -> tuple[bytes, dict, dict, dict, list[Diagnostic], int]:
     """校验 ies.device-data 上传字节，返回(规范字节, fields, units, 质量报告, 非阻断诊断, 行数)。
 
@@ -465,13 +354,6 @@ def _validate_device_data_upload(
         numeric_rows.append(record)
     if any(d.blocking for d in diags):
         raise DataValidationError(diags)
-    if fields_present:
-        diags.append(make_diag(
-            "DATA-FILE-005",
-            severity="warning",
-            params={},
-            location=_field_location("fields"),
-        ))
     canonical = canonical_table_bytes_v2(
         steps, tuple(["step", *columns]), numeric_rows, meta=meta,
     )
@@ -506,44 +388,17 @@ def _upload_device_data_version(
     db: Session,
     dataset: DatasetRecord,
     resolution: str,
-    utc_offset_minutes: int,
     data: bytes,
-    fields: dict,
     meta: dict,
     *,
     user_id: int | None = None,
 ) -> DatasetVersionRecord:
-    """保存 ies.device-data 版本（只 flush，不提交）。
-
-    文件自描述：分辨率/单位/来源由文件元数据给出并逐项校验；
-    显式传入的 ``fields`` 表单声明不适用，以非阻断警告记入诊断
-    （不静默丢弃）；``utc_offset_minutes`` 只记入版本行
-    （step 文件无时间戳，不参与字节语义）。落盘字节为规范 step CSV，
-    可被装配直接消费（非通用时间戳别名）。
-    """
-    if (
-        not isinstance(utc_offset_minutes, int)
-        or not (-720 <= utc_offset_minutes <= 840)
-    ):
-        raise DataValidationError([make_diag(
-            PARAM_RNG_OUT,
-            severity=SEVERITY_ERROR,
-            blocking=True,
-            params={
-                "field": "utc_offset_minutes", "value": utc_offset_minutes,
-                "min": -720, "max": 840,
-            },
-            location=_field_location("utc_offset_minutes"),
-        )])
-    canonical, fields_info, units_map, report, diags, row_count = (
-        _validate_device_data_upload(data, resolution, fields_present=bool(fields))
+    """Validate and persist this file in the caller’s transaction."""
+    canonical, fields_info, units_map, report, _, row_count = (
+        _validate_device_data_upload(data, resolution)
     )
-    axis = build_axis(resolution, utc_offset_minutes)
     return _commit_version(
-        db, dataset, axis, None, diags, {}, meta,
-        actor_id=user_id,
-        canonical_csv=canonical, row_count=row_count,
-        prebuilt={"fields": fields_info, "units": units_map, "quality_report": report},
+        db, dataset, resolution, canonical, row_count, fields_info, units_map, report, meta, user_id,
     )
 
 
@@ -551,42 +406,14 @@ def _upload_price_series_version(
     db: Session,
     dataset: DatasetRecord,
     resolution: str,
-    utc_offset_minutes: int,
     data: bytes,
-    fields: dict,
     meta: dict,
     *,
     user_id: int | None = None,
 ) -> DatasetVersionRecord:
-    """保存 ies.price-series 价格版本（只 flush，不提交）。
+    """Validate and persist this file in the caller’s transaction."""
+    from iesplan.finance import emit_price_series_csv, parse_price_series_file
 
-    文件自描述：分辨率/单位由文件元数据给出并校验，分辨率须与上传
-    参数一致；显式 ``fields`` 表单不适用，以非阻断警告记入诊断；
-    ``utc_offset_minutes`` 只记入版本行（step 文件无时间戳）。
-    不要求上传时已知项目年限（全期覆盖在任务提交边界核对）。
-    落盘为规范价格 CSV，可被财务价格引用直接消费；规范字节的对象
-    oid 记入质量报告 ``price_object_id``（Profile ``time_series.ref``
-    即填该值）。
-    """
-    from iesplan.finance import (
-        emit_price_series_csv,
-        parse_price_series_file,
-    )
-
-    if (
-        not isinstance(utc_offset_minutes, int)
-        or not (-720 <= utc_offset_minutes <= 840)
-    ):
-        raise DataValidationError([make_diag(
-            PARAM_RNG_OUT,
-            severity=SEVERITY_ERROR,
-            blocking=True,
-            params={
-                "field": "utc_offset_minutes", "value": utc_offset_minutes,
-                "min": -720, "max": 840,
-            },
-            location=_field_location("utc_offset_minutes"),
-        )])
     parsed, parse_diags = parse_price_series_file(data)
     diags = list(parse_diags)
     if parsed is None or any(d.blocking for d in diags):
@@ -600,14 +427,6 @@ def _upload_price_series_version(
             location=_field_location("resolution"),
         ))
         raise DataValidationError(diags)
-    if fields:
-        diags.append(make_diag(
-            "DATA-FILE-005",
-            severity="warning",
-            params={},
-            location=_field_location("fields"),
-        ))
-    axis = build_axis(resolution, utc_offset_minutes)
     canonical = emit_price_series_csv(parsed.meta, parsed.values)
     row_count = len(parsed.values)
     # 数据本体先落盘取 oid: 质量报告的 price_object_id 随版本行一并持久化,
@@ -637,11 +456,8 @@ def _upload_price_series_version(
         "diagnostics": [d.to_dict() for d in diags if not d.blocking],
     }
     return _commit_version(
-        db, dataset, axis, None, diags, {}, meta,
-        actor_id=user_id,
-        canonical_csv=canonical, row_count=row_count,
-        prebuilt={"fields": fields_info, "units": units_map, "quality_report": report},
-        prebuilt_data_object=handle,
+        db, dataset, resolution, canonical, row_count, fields_info, units_map, report, meta, user_id,
+        data_object=handle,
     )
 
 
@@ -649,35 +465,12 @@ def _upload_dataset_version(
     db: Session,
     dataset_id: int,
     resolution: str,
-    utc_offset_minutes: int,
-    fields: dict,
     data_bytes: bytes,
     meta: dict,
     *,
     user_id: int | None = None,
 ) -> DatasetVersionRecord:
-    """在用户上传入口校验并保存数据集版本（只 flush，不提交）。
-
-    CSV 在这里完成一次表头、时间轴、数值、范围和声明单位校验。保存后的内部
-    读取与交接信任该结果，不再绑定设备文件、重复校验内容或比较摘要。
-    含 ``schema: ies.device-data`` 标记的字节走 device-data step 分支
-    （文件自描述，落规范 step CSV），其余走通用时间戳分支。
-
-    参数:
-        db: 数据库会话。
-        dataset_id: 数据集 id。
-        resolution: '15min' | '30min' | '1h'。
-        utc_offset_minutes: 固定 UTC 偏移(分钟)。
-        fields: 字段描述 {"e_load": {"unit": "kWh", ...}}(可为空字典自动推断)。
-        data_bytes: CSV 数据字节。
-        meta: 元信息 {source_category, license, provenance, created_reason}。
-    返回:
-        新建的 DatasetVersion。
-    异常:
-        DataValidationError: 存在阻断性诊断(携带诊断明细)。
-        NotFoundError: 数据集不存在。
-        ConflictError: 数据集已 deprecated, 禁止新建版本。
-    """
+    """Route the two public step file contracts to their validation boundaries."""
     dataset = dataset_domain.get_dataset(db, dataset_id)
     if dataset is None:
         raise NotFoundError(params={"entity_type": "dataset", "entity_id": dataset_id})
@@ -689,48 +482,33 @@ def _upload_dataset_version(
 
     if is_device_data_csv(data_bytes):
         return _upload_device_data_version(
-            db, dataset, resolution, utc_offset_minutes, data_bytes, fields, meta,
+            db, dataset, resolution, data_bytes, meta,
             user_id=user_id,
         )
     from iesplan.finance import is_price_series_csv
 
     if is_price_series_csv(data_bytes):
         return _upload_price_series_version(
-            db, dataset, resolution, utc_offset_minutes, data_bytes, fields, meta,
+            db, dataset, resolution, data_bytes, meta,
             user_id=user_id,
         )
     schema, schema_version = read_schema_marker(data_bytes)
-    if schema is not None:
-        raise DataValidationError([make_diag(
-            "DATA-META-003",
-            severity=SEVERITY_ERROR,
-            blocking=True,
-            params={"schema": schema, "schema_version": schema_version or ""},
-            location=_field_location("schema"),
-        )])
-
-    rows, parse_diags = parse_csv(data_bytes, resolution)
-    frame = pd.DataFrame(rows)
-    axis, normalized, validation_diags = validate_dataset(
-        frame, resolution, utc_offset_minutes
-    )
-    diags = [*parse_diags, *validation_diags]
-    if any(d.blocking for d in diags):
-        raise DataValidationError(diags)
-    return _commit_version(
-        db, dataset, axis, normalized, diags, fields, meta,
-        actor_id=user_id,
-        canonical_csv=normalized_to_csv_bytes(normalized),
-        row_count=len(normalized),
-    )
+    raise DataValidationError([make_diag(
+        "DATA-META-003",
+        severity=SEVERITY_ERROR,
+        blocking=True,
+        params={
+            "schema": schema or "expected ies.device-data or ies.price-series",
+            "schema_version": schema_version or "",
+        },
+        location=_field_location("schema"),
+    )])
 
 
 def upload_dataset_version(
     db: Session,
     dataset_id: int,
     resolution: str,
-    utc_offset_minutes: int,
-    fields: dict,
     data_bytes: bytes,
     meta: dict,
     *,
@@ -739,7 +517,7 @@ def upload_dataset_version(
     """事务型上传数据集版本；application 层统一提交或回滚。"""
     try:
         version = _upload_dataset_version(
-            db, dataset_id, resolution, utc_offset_minutes, fields, data_bytes, meta,
+            db, dataset_id, resolution, data_bytes, meta,
             user_id=user_id,
         )
         db.commit()
@@ -933,10 +711,8 @@ def _generate_sample_rows(axis: TimeAxis, region: str, rng: np.random.Generator)
 
     rows: list[dict] = []
     for i in range(n):
-        local = axis.timestamp(i) + timedelta(minutes=axis.utc_offset_minutes)
         rows.append(
             {
-                TIMESTAMP_COL: local.replace(tzinfo=None),
                 "e_load": float(e_load[i]),
                 "h_load": float(h_load[i]),
                 "c_load": float(c_load[i]),
@@ -988,6 +764,32 @@ def _get_or_create_sample_dataset(
     return ds
 
 
+def _sample_step_csv(resolution: str, values: list[float], *, kind: str) -> bytes:
+    if kind == "price":
+        from iesplan.finance import PriceSeriesMeta, emit_price_series_csv
+
+        return emit_price_series_csv(
+            PriceSeriesMeta(resolution, "CNY/kWh"),
+            tuple(Decimal(f"{value:.4f}") for value in values),
+        )
+    column = "electricity_demand"
+    return canonical_table_bytes_v2(
+        list(range(len(values))), ("step", column), [{column: value} for value in values],
+        meta=DeviceData2Meta(
+            dataset_id="sample_electric_load",
+            device_id="ies.device.electric_load",
+            source_mode="data_repeat",
+            resolution=resolution,
+            units={column: "kW"},
+        ),
+    )
+
+
+def get_template(resolution: str, kind: str = "device") -> bytes:
+    per_day = 1440 // RESOLUTIONS[resolution][1]
+    return _sample_step_csv(resolution, [0.5 if kind == "price" else 100.0] * per_day, kind=kind)
+
+
 def _create_builtin_sample(
     db: Session,
     project_id: int,
@@ -996,6 +798,7 @@ def _create_builtin_sample(
     *,
     user_id: int | None = None,
     dataset_id: int | None = None,
+    kind: str = "device",
 ) -> DatasetVersionRecord:
     """生成并保存内置样例数据版本(REQ-DATA-003, 只 flush，不提交)。
 
@@ -1013,8 +816,10 @@ def _create_builtin_sample(
     t0_utc = datetime(2024, 12, 31, 16, tzinfo=UTC)
     axis = build_axis(resolution, utc_offset_minutes=480, t0_utc=t0_utc)
     rows = _generate_sample_rows(axis, region, rng)
-    df = pd.DataFrame(rows)
-    _axis, normalized, diags = validate_dataset(df, resolution, axis.utc_offset_minutes)
+    column = "electricity_price" if kind == "price" else "e_load"
+    per_day = 1440 // RESOLUTIONS[resolution][1]
+    period = rows[:per_day] if kind == "price" else rows
+    data = _sample_step_csv(resolution, [row[column] for row in period], kind=kind)
     dataset = _get_or_create_sample_dataset(db, project_id, region, resolution, dataset_id=dataset_id)
     provenance = {
         "source_category": "builtin_sample",
@@ -1022,12 +827,7 @@ def _create_builtin_sample(
         "region": region,
         "region_name": _sample_params(region)["name"],
         "resolution": resolution,
-        "utc_offset_minutes": axis.utc_offset_minutes,
         "seed": seed,
-        "time_range": {
-            "start": axis.timestamp(0).isoformat(),
-            "end": axis.timestamp(axis.n - 1).isoformat(),
-        },
         "description_zh": "内置合成样例数据, 仅用于演示/教学/测试",
     }
     meta = {
@@ -1036,7 +836,7 @@ def _create_builtin_sample(
         "provenance": provenance,
         "created_reason": "builtin_sample",
     }
-    return _commit_version(db, dataset, axis, normalized, diags, None, meta, actor_id=user_id)
+    return _upload_dataset_version(db, dataset.id, resolution, data, meta, user_id=user_id)
 
 
 def create_builtin_sample(
@@ -1047,11 +847,12 @@ def create_builtin_sample(
     *,
     user_id: int | None = None,
     dataset_id: int | None = None,
+    kind: str = "device",
 ) -> DatasetVersionRecord:
     """事务型生成内置样例数据版本；application 层统一提交或回滚。"""
     try:
         version = _create_builtin_sample(
-            db, project_id, resolution, region, user_id=user_id, dataset_id=dataset_id
+            db, project_id, resolution, region, user_id=user_id, dataset_id=dataset_id, kind=kind
         )
         db.commit()
         return version
@@ -1078,12 +879,10 @@ __all__ = [
     "list_dataset_versions",
     "list_datasets_case",
     "list_datasets_with_latest",
-    "parse_csv",
     "put_object",
     "require_project",
     "upload_dataset_version",
     "upload_dataset_version_case",
-    "validate_dataset",
     "version_files_summary",
 ]
 
@@ -1163,8 +962,6 @@ def upload_dataset_version_case(
     project_id: int,
     dataset_id: int,
     resolution: str,
-    utc_offset_minutes: int,
-    fields: dict,
     data: bytes,
     meta: dict,
 ) -> DatasetVersionRecord:
@@ -1176,7 +973,7 @@ def upload_dataset_version_case(
     ensure_access(db, user, project_id, "edit")
     _require_project_dataset(db, project_id, dataset_id)
     return upload_dataset_version(
-        db, dataset_id, resolution, utc_offset_minutes, fields, data, meta
+        db, dataset_id, resolution, data, meta, user_id=user.id
     )
 
 
@@ -1202,10 +999,63 @@ def create_sample_case(
     dataset_id: int,
     resolution: str,
     region: str = "shanghai",
+    kind: str = "device",
 ) -> DatasetVersionRecord:
     """内置样例完整用例: edit 授权 → 归属 → 生成保存(提交/回滚由保存步骤拥有)。"""
     ensure_access(db, user, project_id, "edit")
     _require_project_dataset(db, project_id, dataset_id)
     return create_builtin_sample(
-        db, project_id, resolution, region=region, user_id=user.id, dataset_id=dataset_id
+        db, project_id, resolution, region=region, user_id=user.id, dataset_id=dataset_id, kind=kind
     )
+
+
+def get_dataset_profile_case(
+    db: Session,
+    user: UserRecord,
+    *,
+    project_id: int,
+    dataset_id: int,
+    version_no: int,
+    column: str | None,
+    start: int | None,
+    window: str,
+) -> dict:
+    detail = get_dataset_version_case(
+        db, user, project_id=project_id, dataset_id=dataset_id, version_no=version_no
+    )
+    version = detail["version"]
+    report = version.quality_report or {}
+    schema = report.get("schema")
+    if schema not in ("ies.device-data", "ies.price-series"):
+        return {"columns": [], "profile": None}
+    columns = [name for name in version.units if name != "step"]
+    if column is None:
+        column = columns[0]
+    if column not in columns:
+        raise NotFoundError(params={"entity_type": "dataset_column", "entity_id": column})
+    source_mode = "price" if schema == "ies.price-series" else report["source_mode"]
+    data = next(file for file in detail["files"] if file["file_kind"] == "data")
+    table = csv.DictReader(
+        line for line in io.StringIO(get_object_bytes(db, data["object_id"]).decode("utf-8"))
+        if not line.startswith("#")
+    )
+    values = [float(row[column]) for row in table]
+    quantity_kind = None
+    if source_mode != "price":
+        for _, document in list_user_enabled_device_documents(db, user.id):
+            if document.device.id == report["device_id"]:
+                interface = document.interfaces.get(column)
+                if interface and interface.engineering_semantics:
+                    quantity_kind = interface.engineering_semantics.get("quantity_kind")
+                break
+    project = project_domain.get_project(db, project_id)
+    start_year = project.baseline_start_year if project.baseline_resolution == version.resolution else None
+    return {
+        "columns": columns,
+        "column": column,
+        "profile": dataset_domain.profile_series(
+            values, unit=version.units[column], resolution=version.resolution, source_mode=source_mode,
+            start_year=start_year, capacity_factor=quantity_kind == "capacity_factor",
+            start=start, window=window,
+        ),
+    }

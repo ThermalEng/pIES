@@ -62,7 +62,7 @@ test.describe('D1: 模板下载失败可见', () => {
     await expect(page).toHaveURL(/\/data$/)
 
     // 阶段一: 模板 500 → 明确错误、无成功通知、零下载、按钮可再操作。
-    const templateBtn = page.getByRole('button', { name: '下载模板' })
+    const templateBtn = page.getByRole('button', { name: '设备数据 step 文件 · 下载模板' })
     failTemplate = true
     await templateBtn.click({ timeout: 30_000 })
     const errorAlert = page.locator('.ies-alert--error').first()

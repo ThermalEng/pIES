@@ -146,3 +146,7 @@ equations:
 4. 方程变量、符号引用、量纲与一阶时间索引检查。
 
 项目内新建或保存模型时，校验在事务内先行阻断非法候选（聚合同一阶段所有独立诊断并附 YAML 行列与字段路径），校验通过后原子分配项目递增 `_N` 后缀、写入规范 YAML 与校验回执。该保存过程不直接处理或捆绑数据文件，数据绑定统一在装配阶段完成。
+
+### 工程语义
+
+`properties` 与 `interfaces` 的 `engineering_semantics` 可省略。`label`、`description`、`direction`、`basis` 和 `example` 各自使用 `zh-CN`、`en-US` 或两种语种。单位与有效范围继续取 `unit` 和 `valid_range`。`predefined` 接口可声明 `quantity_kind: capacity_factor`，表示每步出力占额定功率的比例。

@@ -31,7 +31,7 @@ VALID = SAMPLES / "valid" / "1.0" / "minimal.json"
 INVALID = SAMPLES / "invalid" / "1.0"
 
 GENERATOR = "acme.generator@1.0.0"
-SOLVER = "ies.solver.highs@1.7.2"
+SOLVER = "ies.solver.highs@1.7.3"
 CONTRACT = "ies.solver-bundle.mps@1.0.0"
 
 
@@ -63,7 +63,7 @@ def _generator_spec(**kwargs) -> StagePluginSpec:
 def _solver_spec(**kwargs) -> StagePluginSpec:
     defaults = {
         "plugin_id": "ies.solver.highs",
-        "version": "1.7.2",
+        "version": "1.7.3",
         "kind": "solver",
         "consumes": (CONTRACT,),
         "produces": ("ies.primal-solution@1.0.0",),

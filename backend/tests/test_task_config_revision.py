@@ -152,8 +152,8 @@ def _body(**overrides: Any) -> dict[str, Any]:
         "schema_version": "1.0.0",
         "mode": "planning",
         "predictions": [],
-        "generator": "ies.generator.highs_milp@1.0.0",
-        "solver": "ies.solver.highs@1.7.2",
+        "generator": "ies.generator.highs_milp@1.0.1",
+        "solver": "ies.solver.highs@1.7.3",
         "algorithm": None,
         "evaluators": [],
         "precision": "medium",
@@ -351,7 +351,7 @@ def test_task_params_preserved(client: TestClient, db: Session, factory) -> None
     frozen = dict(snap.calc_config_snapshot)
     assert frozen["task_params"]["horizon_years"] == 3
     assert "config_revision" not in frozen["task_params"]
-    assert frozen["mode"] == "planning" and frozen["generator"] == "ies.generator.highs_milp@1.0.0"
+    assert frozen["mode"] == "planning" and frozen["generator"] == "ies.generator.highs_milp@1.0.1"
 
 
 def test_detail_shows_config_revision(client: TestClient, db: Session) -> None:
@@ -747,14 +747,14 @@ def test_ambiguous_executors_blocked_without_guessing() -> None:
         modes=("planning",),
         outputs=("solution",),
         precisions=("medium",),
-        solvers=("ies.solver.highs@1.7.2",),
+        solvers=("ies.solver.highs@1.7.3",),
         executors=("ies.executor.a@1.0.0", "ies.executor.b@1.0.0"),
         unit_system="SI",
         seed_semantics="seed 解释见 descriptor",
     )
     registry = GeneratorRegistry({desc.ref: SimpleNamespace(descriptor=desc)})
     solver_reg = build_solver_registry((get_official_stage_specs()[OFFICIAL_SOLVER_REF],))
-    body = _body(generator="ies.generator.multi@1.0.0", solver="ies.solver.highs@1.7.2")
+    body = _body(generator="ies.generator.multi@1.0.0", solver="ies.solver.highs@1.7.3")
     try:
         _resolve_execution_refs(body, registry, project_id=1, solver_registry=solver_reg)
     except InvalidRequestError as exc:
@@ -770,7 +770,7 @@ def test_missing_generator_registry_is_server_error() -> None:
     )
     from iesplan.core.errors import AppError  # noqa: E402
 
-    body = _body(generator="ies.generator.highs_milp@1.0.0", solver="ies.solver.highs@1.7.2")
+    body = _body(generator="ies.generator.highs_milp@1.0.1", solver="ies.solver.highs@1.7.3")
     try:
         _resolve_execution_refs(body, None, project_id=1)
     except AppError as exc:

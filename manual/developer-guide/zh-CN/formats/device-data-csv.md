@@ -57,11 +57,13 @@ step,electric_demand
 
 ## 上传入口识别（`POST …/datasets/{id}/versions`）
 
-数据集上传入口依据文件首行 `# schema: ies.device-data` 自动识别 step CSV（无标记文件走通用时间戳 CSV 链路；未知 `# schema` 以 `DATA-META-003` 拒绝）：
+数据集上传依据 `# schema:` 识别 `ies.device-data` 或 `ies.price-series`。缺失或未知的标记返回 `DATA-META-003`。
 
 - 校验 `# resolution` 与上传请求一致、`step` 自 `0` 连续、数据单元格非空且有限、每列声明 `unit.<列>`（违规返回 400 `DATA-VAL-001`）。
-- 表单中的通用 `fields` 参数不适用于自描述 step 文件，传入时记录非阻断警告 `DATA-FILE-005`。
+- 可在版本 `provenance.conversion_note` 记录来源和转换说明。复制项目与导入导出项目包会保留该说明。
 - 具体设备、接口与 `source_mode` 的匹配关系在项目装配实例绑定入口核对。
+
+质量画像读取已保存的原始步序列。对齐项目起始年的完整 `data_full` 按公历自然月统计。标准 365 天 `data_repeat` 使用平年月界，预测历史序列以相对步展示。质量画像中的零值和恒定段用于提示，结构和计算绑定按各自契约校验。
 
 ## 常见拒绝原因与处理
 

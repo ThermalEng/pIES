@@ -35,7 +35,6 @@ from iesplan.modeling import build_math_contribution
 from legacy_solve_testkit import (
     HIGHS_ADAPTER_PATH,
     HIGHS_EXECUTABLE_REF,
-    HIGHS_VERSION,
     LOCAL_EXECUTOR_REF,
     PROBLEM_PATH,
     SOLUTION_PATH,
@@ -181,10 +180,9 @@ def _attempt() -> AttemptContext:
 
 
 def test_refs_single_source_and_exact_version() -> None:
-    """引用与版本唯一来源：生成器声明 == 绑定引用，版本由引用导出。"""
+    """生成器声明与求解插件引用一致，求解库独立锁定版本。"""
     assert SOLVER_REF == HIGHS_EXECUTABLE_REF
-    assert HIGHS_EXECUTABLE_REF == "ies.solver.highs@1.7.2"
-    assert HIGHS_VERSION == "1.7.2"
+    assert HIGHS_EXECUTABLE_REF == "ies.solver.highs@1.7.3"
     assert HIGHS_ADAPTER_PATH.startswith("/") and ".." not in (HIGHS_ADAPTER_PATH)
     pinned = (BACKEND_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert '"highspy==1.7.2"' in pinned

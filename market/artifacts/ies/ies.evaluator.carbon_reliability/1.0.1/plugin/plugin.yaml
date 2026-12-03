@@ -1,0 +1,141 @@
+schema: ies.algorithm-plugin
+schema_version: 1.0.0
+plugin_id: ies.evaluator.carbon_reliability
+version: 1.0.1
+kind: evaluator
+name:
+  zh_cn: 碳排放与供能可靠性评价器
+  en_us: Carbon & Reliability Evaluator
+description: Reference self-describing evaluator computing CO2 emissions from electricity and natural gas plus renewable and supply reliability KPIs, charts, and tables.
+license: MPL-2.0
+compatibility:
+  pies: '>=1.4.0,<2.0.0'
+consumes: [ies.engineering-solution@1.0.0]
+produces: [ies.evaluation-report@1.0.0]
+outputs: [metrics]
+runtime:
+  entrypoint: [python3, evaluate.py]
+  language: python
+  python: '3.12'
+parameters_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    grid_emission_factor_kg_per_kwh:
+      type: number
+      minimum: 0
+      default: 0.5703
+      engineering_semantics:
+        label:
+          zh-CN: 外购电排放因子
+          en-US: Grid electricity emission factor
+        description:
+          zh-CN: 每千瓦时购电对应的排放量，单位 kgCO₂/kWh
+          en-US: Emissions per kilowatt-hour imported, in kgCO₂/kWh
+    gas_emission_factor_kg_per_m3:
+      type: number
+      minimum: 0
+      default: 2.162
+      engineering_semantics:
+        label:
+          zh-CN: 燃气排放因子
+          en-US: Gas emission factor
+        description:
+          zh-CN: 每立方米燃气输入对应的排放量，单位 kgCO₂/m³
+          en-US: Emissions per cubic meter of gas consumed, in kgCO₂/m³
+    step_hours:
+      type: number
+      exclusiveMinimum: 0
+      default: 1.0
+      engineering_semantics:
+        label:
+          zh-CN: 计算步长
+          en-US: Step duration
+        description:
+          zh-CN: 将工程解中的功率按每步小时数积分为能量
+          en-US: Hours per calculation step used to integrate power into energy
+    grid_import_variable_ids:
+      type: array
+      items:
+        type: string
+      default: [electricity_import, grid_import_kw]
+      engineering_semantics:
+        label:
+          zh-CN: 购电变量标识
+          en-US: Grid import variable IDs
+        description:
+          zh-CN: 用于累计外购电量的工程解变量标识
+          en-US: Engineering solution variables used to tally imported energy
+    gas_input_variable_ids:
+      type: array
+      items:
+        type: string
+      default: [gas_in, gas_import_m3_h]
+      engineering_semantics:
+        label:
+          zh-CN: 燃气消耗变量标识
+          en-US: Gas input variable IDs
+        description:
+          zh-CN: 用于累计燃气消耗量的工程解变量标识
+          en-US: Engineering solution variables used to tally fuel gas consumed
+    generation_variable_ids:
+      type: array
+      items:
+        type: string
+      default: [electric_out]
+      engineering_semantics:
+        label:
+          zh-CN: 发电变量标识
+          en-US: Generation variable IDs
+        description:
+          zh-CN: 用于累计发电量的工程解变量标识
+          en-US: Engineering solution variables used to tally generation
+    renewable_instance_ids:
+      type: array
+      items:
+        type: string
+      default: []
+      engineering_semantics:
+        label:
+          zh-CN: 可再生能源实例标识
+          en-US: Renewable instance IDs
+        description:
+          zh-CN: 纳入可再生能源发电统计的实例标识
+          en-US: Instances whose production counts toward renewable generation
+    demand_instance_ids:
+      type: array
+      items:
+        type: string
+      default: []
+      engineering_semantics:
+        label:
+          zh-CN: 负荷实例标识
+          en-US: Demand instance IDs
+        description:
+          zh-CN: 参与供能可靠性评价的负荷实例标识
+          en-US: Load instances included in supply reliability evaluation
+    demand_variable_ids:
+      type: array
+      items:
+        type: string
+      default: [electricity_in, load_kw]
+      engineering_semantics:
+        label:
+          zh-CN: 负荷变量标识
+          en-US: Demand variable IDs
+        description:
+          zh-CN: 用于统计已供电量的工程解变量标识
+          en-US: Engineering solution variables used to tally served demand
+resources:
+  default:
+    cpu: 1
+    memory_mb: 256
+    timeout_seconds: 60
+    process_limit: 8
+  maximum:
+    cpu: 2
+    memory_mb: 512
+    timeout_seconds: 120
+    process_limit: 16
+tests: [{id: minimal, in: tests/minimal/in, expected: tests/minimal/expected}]
+extensions: {}

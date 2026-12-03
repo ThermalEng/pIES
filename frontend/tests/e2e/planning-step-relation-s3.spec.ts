@@ -125,7 +125,7 @@ constraints:
   await expect(page.locator('[id^="planning-var-name-"]').first()).toHaveValue('variable_2')
   await expect(page.locator('[id^="planning-var-name-"]').nth(1)).toHaveValue('')
   await expect(page.locator('[id^="planning-var-param-"]').first()).toHaveValue('rated_heat_kw')
-  await expect(page.locator('[id^="planning-var-lower-"]').first()).toHaveValue('50.000000000000000000000000000001')
+  await expect(page.locator('input[id^="planning-var-lower-"]').first()).toHaveValue('50.000000000000000000000000000001')
   await page.getByRole('button', { name: /完整 YAML 文档|Full YAML document/ }).click()
   const singleConstraint = yaml.slice(0, yaml.indexOf('\nconstraints:')) + `
 constraints:
@@ -178,7 +178,7 @@ constraints:
   await expect(page.locator('#planning-yaml')).toContainText('heat[t] <= 0.5 * hp_cap')
   await page.getByRole('button', { name: /表单编辑|Form editor/ }).click()
   await expect(page.locator('[id^="planning-con-type-"]')).toHaveCount(3)
-  await page.locator('[id^="planning-var-upper-"]').fill('900')
+  await page.locator('input[id^="planning-var-upper-"]').fill('900')
   await page.getByRole('button', { name: /保存规划配置|Save planning config/ }).click()
   await expect(page.getByText(/revision v3/).first()).toBeVisible()
   await page.getByRole('button', { name: /完整 YAML 文档|Full YAML document/ }).click()
@@ -223,7 +223,7 @@ constraints:
   const assertOtherErrors = session.assertNoErrors
   await other.goto(`/projects/${pid}/planning`)
   await expect(other.locator('#planning-expression')).toBeVisible()
-  await other.locator('[id^="planning-var-upper-"]').fill('850')
+  await other.locator('input[id^="planning-var-upper-"]').fill('850')
   await other.getByRole('button', { name: /保存规划配置|Save planning config/ }).click()
   await expect(other.getByText(/revision v4/).first()).toBeVisible()
   assertOtherErrors()

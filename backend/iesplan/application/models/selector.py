@@ -16,7 +16,7 @@ from iesplan.application.ecosystem import list_user_enabled_device_documents
 from iesplan.application.models.project_devices import load_project_device_documents
 from iesplan.application.projects import ensure_access, get_current_draft_content
 from iesplan.devices import DeviceModelDocument
-from iesplan.devices.contracts2 import PropertySpec
+from iesplan.devices.contracts2 import PropertySpec, engineering_semantics_dict
 from iesplan.identity.contracts import UserRecord
 
 
@@ -28,6 +28,7 @@ def _parameter_schema(p: PropertySpec) -> dict[str, Any]:
         "min": p.minimum,
         "max": p.maximum,
         "default": p.value,
+        **engineering_semantics_dict(p.engineering_semantics),
     }
 
 
@@ -43,6 +44,7 @@ def _device_type_schema(spec: DeviceModelDocument) -> dict[str, Any]:
                 "direction": p.type,
                 "energy_carrier": p.carrier,
                 "unit": p.unit,
+                **engineering_semantics_dict(p.engineering_semantics),
             }
             for name, p in spec.interfaces.items()
         ],

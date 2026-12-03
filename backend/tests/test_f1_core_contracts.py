@@ -82,7 +82,7 @@ def _stepped_plugin_catalog() -> dict[str, StagePluginSpec]:
     generator = StagePluginSpec.from_manifest(
         {
             "plugin_id": "ies.generator.highs_milp",
-            "version": "1.0.0",
+            "version": "1.0.1",
             "kind": "generator",
             "consumes": [STAGE_INPUT_CONTRACT],
             "produces": [SOLVER_BUNDLE_MPS_CONTRACT],
@@ -108,7 +108,7 @@ def _stepped_plugin_catalog() -> dict[str, StagePluginSpec]:
     solver = StagePluginSpec.from_manifest(
         {
             "plugin_id": "ies.solver.highs",
-            "version": "1.7.2",
+            "version": "1.7.3",
             "kind": "solver",
             "consumes": [SOLVER_BUNDLE_MPS_CONTRACT],
             "produces": [PRIMAL_SOLUTION_CONTRACT],
@@ -283,8 +283,8 @@ def test_calculation_config_edge_cases_and_immutability() -> None:
     with pytest.raises(TypeError, match="布尔"):
         CalculationConfig(
             mode="planning",
-            generator="ies.generator.highs_milp@1.0.0",
-            solver="ies.solver.highs@1.7.2",
+            generator="ies.generator.highs_milp@1.0.1",
+            solver="ies.solver.highs@1.7.3",
             precision="medium",
             time_limit_seconds=60,
             seed=False,
@@ -293,8 +293,8 @@ def test_calculation_config_edge_cases_and_immutability() -> None:
     with pytest.raises(ValueError, match="time_limit_seconds"):
         CalculationConfig(
             mode="planning",
-            generator="ies.generator.highs_milp@1.0.0",
-            solver="ies.solver.highs@1.7.2",
+            generator="ies.generator.highs_milp@1.0.1",
+            solver="ies.solver.highs@1.7.3",
             precision="medium",
             time_limit_seconds=True,  # type: ignore[arg-type]
             outputs=("solution",),
@@ -307,7 +307,7 @@ def test_valid_solver_bundle_fixture_and_yaml_export() -> None:
     raw = _load_json(SB_VALID / "mps-minimal.json")
     manifest = validate_bundle(raw)
     assert isinstance(manifest, SolverBundleManifest)
-    assert manifest.bundle["generator"] == "ies.generator.highs_milp@1.0.0"
+    assert manifest.bundle["generator"] == "ies.generator.highs_milp@1.0.1"
     assert manifest.bundle["contract"] == SOLVER_BUNDLE_MPS_CONTRACT
     assert manifest.outputs[0]["path"] == PRIMAL_SOLUTION_OUTPUT_PATH
     assert manifest.to_dict() == raw
@@ -366,7 +366,7 @@ def test_invalid_solver_bundle_fixtures_rejected() -> None:
     with pytest.raises(ValueError, match="保留清单路径"):
         SolverBundleManifest(
             bundle={
-                "generator": "ies.generator.highs_milp@1.0.0",
+                "generator": "ies.generator.highs_milp@1.0.1",
                 "contract": SOLVER_BUNDLE_MPS_CONTRACT,
             },
             inputs=[{"path": "bundle.yaml", "media_type": "application/yaml"}],
@@ -378,7 +378,7 @@ def test_invalid_solver_bundle_fixtures_rejected() -> None:
     with pytest.raises(ValueError, match="'input/'"):
         SolverBundleManifest(
             bundle={
-                "generator": "ies.generator.highs_milp@1.0.0",
+                "generator": "ies.generator.highs_milp@1.0.1",
                 "contract": SOLVER_BUNDLE_MPS_CONTRACT,
             },
             inputs=[{"path": "output/problem.mps", "media_type": "application/mps"}],
@@ -390,7 +390,7 @@ def test_invalid_solver_bundle_fixtures_rejected() -> None:
     with pytest.raises(ValueError, match="'output/'"):
         SolverBundleManifest(
             bundle={
-                "generator": "ies.generator.highs_milp@1.0.0",
+                "generator": "ies.generator.highs_milp@1.0.1",
                 "contract": SOLVER_BUNDLE_MPS_CONTRACT,
             },
             inputs=[{"path": "input/problem.mps", "media_type": "application/mps"}],
@@ -430,8 +430,8 @@ def test_solver_bundle_binding_and_file_set_checks() -> None:
 
     manifest = validate_bundle(
         raw,
-        generator_spec=catalog["ies.generator.highs_milp@1.0.0"],
-        solver_spec=catalog["ies.solver.highs@1.7.2"],
+        generator_spec=catalog["ies.generator.highs_milp@1.0.1"],
+        solver_spec=catalog["ies.solver.highs@1.7.3"],
         config=cfg,
     )
     assert manifest.bundle["contract"] == SOLVER_BUNDLE_MPS_CONTRACT
@@ -447,7 +447,7 @@ def test_solver_bundle_binding_and_file_set_checks() -> None:
     with pytest.raises(ValueError, match="不兼容 Bundle 契约"):
         validate_bundle(
             raw,
-            generator_spec=catalog["ies.generator.highs_milp@1.0.0"],
+            generator_spec=catalog["ies.generator.highs_milp@1.0.1"],
             solver_spec=incompatible_solver,
         )
 
@@ -472,7 +472,7 @@ def test_stage_compatibility_consumes_produces_and_slotted_parameters() -> None:
     # Incompatible generator -> solver contract
     lp_solver = StagePluginSpec(
         plugin_id="ies.solver.highs",
-        version="1.7.2",
+        version="1.7.3",
         kind="solver",
         consumes=("ies.solver-bundle.lp@1.0.0",),
         produces=(PRIMAL_SOLUTION_CONTRACT,),
@@ -488,7 +488,7 @@ def test_stage_compatibility_consumes_produces_and_slotted_parameters() -> None:
     # Solver missing ies.primal-solution@1.0.0 output
     bad_solver = StagePluginSpec(
         plugin_id="ies.solver.highs",
-        version="1.7.2",
+        version="1.7.3",
         kind="solver",
         consumes=(SOLVER_BUNDLE_MPS_CONTRACT,),
         produces=("acme.custom-solution@1.0.0",),
@@ -561,7 +561,7 @@ def test_stage_compatibility_consumes_produces_and_slotted_parameters() -> None:
     # Companion constraint mismatch
     companion_gen = StagePluginSpec(
         plugin_id="ies.generator.highs_milp",
-        version="1.0.0",
+        version="1.0.1",
         kind="generator",
         consumes=(STAGE_INPUT_CONTRACT,),
         produces=(SOLVER_BUNDLE_MPS_CONTRACT,),
@@ -599,10 +599,10 @@ def test_stage_compatibility_rejects_missing_capabilities_and_unsupported_contra
             },
         ),
         (
-            "ies.generator.highs_milp@1.0.0",
+            "ies.generator.highs_milp@1.0.1",
             {
                 "plugin_id": "ies.generator.highs_milp",
-                "version": "1.0.0",
+                "version": "1.0.1",
                 "kind": "generator",
                 "consumes": (),
                 "produces": (SOLVER_BUNDLE_MPS_CONTRACT,),
@@ -662,7 +662,7 @@ def test_stage_compatibility_rejects_missing_capabilities_and_unsupported_contra
     # Matching custom namespace bundle contract between generator and solver must be accepted.
     custom_gen = StagePluginSpec(
         plugin_id="ies.generator.highs_milp",
-        version="1.0.0",
+        version="1.0.1",
         kind="generator",
         consumes=(STAGE_INPUT_CONTRACT,),
         produces=("acme.solver-bundle.custom@1.0.0",),
@@ -673,7 +673,7 @@ def test_stage_compatibility_rejects_missing_capabilities_and_unsupported_contra
     )
     custom_sol = StagePluginSpec(
         plugin_id="ies.solver.highs",
-        version="1.7.2",
+        version="1.7.3",
         kind="solver",
         consumes=("acme.solver-bundle.custom@1.0.0",),
         produces=(PRIMAL_SOLUTION_CONTRACT,),
@@ -687,7 +687,7 @@ def test_stage_compatibility_rejects_missing_capabilities_and_unsupported_contra
     # Empty generator produces must still be rejected.
     empty_gen_produces = StagePluginSpec(
         plugin_id="ies.generator.highs_milp",
-        version="1.0.0",
+        version="1.0.1",
         kind="generator",
         consumes=(STAGE_INPUT_CONTRACT,),
         produces=(),
@@ -711,7 +711,7 @@ def test_stage_compatibility_rejects_missing_capabilities_and_unsupported_contra
     ):
         base_kwargs: dict[str, Any] = {
             "plugin_id": "ies.generator.highs_milp",
-            "version": "1.0.0",
+            "version": "1.0.1",
             "kind": "generator",
             "consumes": (STAGE_INPUT_CONTRACT,),
             "produces": (SOLVER_BUNDLE_MPS_CONTRACT,),
@@ -723,7 +723,7 @@ def test_stage_compatibility_rejects_missing_capabilities_and_unsupported_contra
         base_kwargs[field_name] = ()
         with pytest.raises(ComputationUnavailableError) as exc_info:
             validate_stage_compatibility(
-                stepped_minimal, {**catalog, "ies.generator.highs_milp@1.0.0": StagePluginSpec(**base_kwargs)}
+                stepped_minimal, {**catalog, "ies.generator.highs_milp@1.0.1": StagePluginSpec(**base_kwargs)}
             )
         assert exc_info.value.reason == reason
 
@@ -761,7 +761,7 @@ def test_alignment_with_sdk_f1_contract_payloads() -> None:
         "objective_value": 1234.5,
         "best_bound": 1234.5,
         "relative_gap": 0.0,
-        "receipt": {"solver": "ies.solver.highs@1.7.2", "elapsed_seconds": 0.12},
+        "receipt": {"solver": "ies.solver.highs@1.7.3", "elapsed_seconds": 0.12},
         "extensions": {},
     }
     assert f"{primal_payload['schema']}@{primal_payload['schema_version']}" == PRIMAL_SOLUTION_CONTRACT

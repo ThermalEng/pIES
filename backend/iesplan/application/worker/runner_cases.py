@@ -5,7 +5,6 @@
 
 - 项目版本内容读取 → ``application.projects`` 门面 ``load_content_object``;
 - 数据集对象字节读取 → ``storage.get_object``;
-- 数据集 CSV 解析 → ``application.datasets.parse_csv``;
 - 快照/任务行读 → ``lease_cases`` 共享读(同包复用);
 - 项目版本内容指针 → project 域门面; 数据集版本/数据文件指针 →
   dataset 域门面; 样本计数 → tasks 域门面。
@@ -22,7 +21,6 @@ from sqlalchemy.orm import Session
 from iesplan import dataset as dataset_domain
 from iesplan import project as project_domain
 from iesplan import tasks as tasks_domain
-from iesplan.application.datasets import parse_csv as _parse_dataset_csv
 from iesplan.application.projects import load_content_object
 from iesplan.application.worker.lease_cases import get_snapshot_record, get_task_record
 from iesplan.dataset import DatasetVersionRecord
@@ -37,7 +35,6 @@ __all__ = [
     "get_task_record",
     "load_dataset_blob",
     "load_version_content",
-    "parse_dataset_csv",
 ]
 
 
@@ -49,11 +46,6 @@ def load_version_content(db: Session, content_object_id: int) -> dict:
 def load_dataset_blob(db: Session, object_id: int) -> bytes:
     """按对象 id 读取数据集文件字节(转调 storage 公开门面)。"""
     return get_object(db, object_id)
-
-
-def parse_dataset_csv(raw: bytes, resolution: str) -> tuple[list[dict], list]:
-    """解析数据集 CSV(转调 datasets 用例, 返回 (rows, diagnostics) 原样)。"""
-    return _parse_dataset_csv(raw, resolution)
 
 
 def get_project_content_id(db: Session, version_id: int) -> int | None:

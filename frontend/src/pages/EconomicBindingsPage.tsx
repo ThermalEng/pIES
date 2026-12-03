@@ -376,7 +376,11 @@ export default function EconomicBindingsPage() {
                             list={row.source === 'property' ? 'binding-props-' + cost.instance : 'binding-ports-' + cost.instance}
                             onChange={(e) => updateDriver(cost.instance, row.id, { target: e.target.value })} />
                         </FormField>
-                        {row.source === 'interface' && <FormField label={pt('ies.bindings.aggregation')} htmlFor={'binding-agg-' + row.id} required>
+                        {row.source === 'interface' && <FormField label={pt('ies.bindings.aggregation')} htmlFor={'binding-agg-' + row.id} required
+                          hint={<EngineeringHelp name={pt('ies.bindings.aggregation')} semantics={engineeringDescription(
+                            '聚合方式决定接口序列如何转成成本驱动量。功率取峰值时保留功率单位，按步长积分后得到能量。',
+                            'Aggregation turns the interface series into a cost driver. A peak keeps power units, while time integration yields energy.',
+                          )} />}>
                           <Select id={'binding-agg-' + row.id} value={row.aggregation}
                             onChange={(e) => updateDriver(cost.instance, row.id, { aggregation: e.target.value as Aggregation })}>
                             <option value="">{pt('ies.bindings.choose')}</option>
@@ -502,3 +506,4 @@ export default function EconomicBindingsPage() {
     </div>
   )
 }
+import { EngineeringHelp, engineeringDescription } from '../components/EngineeringHelp'

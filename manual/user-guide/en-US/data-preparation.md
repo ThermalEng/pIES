@@ -1,47 +1,20 @@
-# Data Preparation
+# Data preparation
 
-## Ways to Prepare Data
+Open **Data Management** in the workspace to download a device-data or price-series template, generate sample data, or upload a prepared CSV. Templates use the project's calculation resolution. Samples provide a full non-leap-year electric load baseline or a complete day of time-of-use prices for demonstrations.
 
-On the **Data Management** (**Data**) page of the workbench, time-series data can be prepared in three ways:
+## Upload a standard step series
 
-- **Download template**: Obtain standard CSV headers and sample files.
-- **Built-in sample data**: Generate a demonstration hourly dataset in one click (for learning the workflow only; do not use directly in production engineering projects).
-- **Upload data**: Upload actual project CSV data files.
+1. Use `ies.device-data` for device inputs and `ies.price-series` for prices.
+2. Keep the schema, resolution, and unit metadata at the top of the file. Start at `step=0` and increment by one on every row. Device data columns correspond to predefined model interfaces.
+3. Select **Upload Data**, name the dataset, and choose the file. You can add a license and **Source and conversion notes** to record the meter source, original units, or conversion method.
+4. Review the validation result. Correct structural issues before uploading again. Convert older timestamp CSVs without schema metadata into a standard step file before uploading.
 
-## CSV Time and Format Requirements
+Bind a device series to a predefined interface on the canvas. Use `data_repeat` for a complete day, week, or year that repeats, `data_full` for the entire operating horizon, and `data_predict` for historical forecast inputs. For prices, copy the price object ID into the finance configuration. Full-horizon prices cover the operating horizon. Monthly daily price curves cover one complete day each.
 
-- **Generic timestamp CSV**: Follows a standard 365-day calendar structure supporting `15min` (35,040 rows), `30min` (17,520 rows), and `60min` (8,760 rows) resolutions. The first column must contain strictly increasing timestamps with a single fixed UTC offset (daylight saving time jumps are not supported).
-- **Device-data step CSV**: A self-describing device series file containing `# schema: ies.device-data`, `# resolution`, `# unit.<column>`, and a contiguous `step` column incrementing from `0`. `data_repeat` supports complete day, week, or year periodic baselines; `data_full` must cover every point of the full operating horizon; `data_predict` provides prediction inputs (see [Device Data CSV](../../developer-guide/en-US/formats/device-data-csv.md) for format details).
-  *(Note: The modeling inspector currently supports binding `constant`, `data_repeat`, and `data_predict` sources; `data_full` files can still be uploaded and validated here.)*
+## Inspect quality and original steps
 
-## Uploading Data Files
+Open **Data preview** on a dataset row and select a version and column. Power profiles integrate energy over each step. Temperature profiles show extrema and daily variation. Price profiles show the peak-to-valley spread. Interfaces that declare a capacity factor also show equivalent full-load hours. Zero fractions and long flat stretches are advisory.
 
-1. Click **Upload data** and enter a recognizable dataset name.
-2. Select the CSV file to upload:
-   - **Generic timestamp CSV**: Select the resolution and fixed UTC offset in the form, and declare each column's field name and unit under **Field descriptions**.
-   - **Self-describing step CSV / price series**: The form automatically reads resolution and units from the file's metadata header; no manual UTC offset or field list is needed.
-3. Add optional license and description notes as needed, then submit the upload.
+Use **Peak day**, **Peak week**, **Valley week**, or **First week** to view a window at the original resolution. Enter a start step to inspect any interval. Full series aligned to the project calendar use calendar months, including leap years. A standard 365-day repeating baseline uses 12 months. Relative historical series retain their original steps.
 
-## Price Series Files
-
-To configure full-horizon time-of-use electricity tariffs or calendar-month daily price curves, upload a dedicated price CSV file containing `# schema: ies.price-series`, `# resolution`, `# unit`, and the header `step,price`, where `step` increments continuously from `0` and prices support positive, zero, and negative values (see [Price Series CSV](../../developer-guide/en-US/formats/price-series-csv.md)):
-
-- **Full-horizon prices**: Row count matches the total number of operating steps across the project's operating years.
-- **Monthly daily curves**: File length equals one complete day (`24` points for `1h`, `48` for `30min`, `96` for `15min`).
-
-After upload passes validation, copy the **Price object ID** from the upload result or version details and paste it under [Finance configuration](calculation-configuration.md#configuring-monthly-daily-price-curves) (price objects do not use the **Bind to project** button for device datasets below).
-
-## Inspecting Quality and Binding to a Project
-
-1. **View Quality report**: Inspect diagnostics after upload. A version can be used in the project only when its quality status is **Good quality** or **Pass**. If blocking errors appear, fix the local CSV file and upload a new version.
-2. **Bind to project**: Click **Bind to project** on a passing version (or bind/unbind a specific version in **Versions**). Newly uploaded versions do not switch the active binding automatically; verify and re-bind explicitly.
-3. **Inspect version details**: **Versions** records upload history and metadata (version preview displays field definitions rather than loading all rows).
-
-## Common Upload Failure Causes
-
-- **Row count or resolution mismatch**: Verify the sampling interval matches the project baseline and check for extra summary rows or leap-day points (Feb 29).
-- **Timestamp / step error**: Check for duplicate or non-increasing timestamps, or whether `step` in a step file fails to increment strictly by `+1` starting from `0`.
-- **Missing step file metadata**: Confirm the top of the file declares `# schema`, `# schema_version`, `# resolution`, and `# unit.<column>` for every data column.
-- **Units placed inside data cells or undeclared**: Keep data cells purely numeric and declare standard units in the metadata header or field form.
-
-Next: [Calculation Configuration](calculation-configuration.md).
+See the [device-data CSV](../../developer-guide/en-US/formats/device-data-csv.md) and [price-series CSV](../../developer-guide/en-US/formats/price-series-csv.md) contracts. Continue to [calculation configuration](calculation-configuration.md).

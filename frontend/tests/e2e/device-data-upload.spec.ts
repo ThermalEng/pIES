@@ -1,11 +1,4 @@
-// B5 收口 B: 数据页面上传两种格式(§14.3 Docker 浏览器验收)。
-//
-// - step CSV: 选择文件后进入自描述模式(字段/UTC 偏移隐藏,
-//   文件分辨率只读), 上传成功(质量报告“已通过校验”);
-// - 通用时间戳 CSV: 保持原路径(字段/UTC 偏移可见), 上传成功。
-// 文件选择用 setInputFiles(无需拖放); 上传/质量报告/结果面板全走 UI;
-// 独立用户 + API 前置造数(建用户/建项目/占位配置, 避免工作台落地噪声),
-// 与场景 4 同模式。
+// 从数据管理页验收标准 step 文件、原始曲线窗口与退役格式提示。
 
 import { test, expect } from '@playwright/test'
 import type { Page, BrowserContext } from '@playwright/test'
@@ -24,36 +17,8 @@ const STEP_CSV = [
   ...Array.from({ length: 24 }, (_, i) => `${i},${i % 2 === 0 ? 48 : 49}`),
 ].join('\n') + '\n'
 
-// 通用时间戳路径要求全部标准列齐全(缺列阻断, 基线行为): 按模板列顺序
-// 生成 7 列全量 CSV(e_load/h_load/c_load/t_ambient/ghi/
-// electricity_price/grid_emission_factor), 数值均在允许范围内。
-function timestampCsv(rows: number): string {
-  const lines = [
-    'timestamp,e_load,h_load,c_load,t_ambient,ghi,electricity_price,grid_emission_factor',
-  ]
-  const start = Date.UTC(2025, 0, 1, 0, 0)
-  for (let i = 0; i < rows; i += 1) {
-    const at = new Date(start + i * 3600 * 1000)
-    const hour = i % 24
-    const ghi = hour >= 6 && hour <= 18 ? 200 + ((i * 7) % 600) : 0
-    lines.push(
-      [
-        at.toISOString().slice(0, 16).replace('T', ' '),
-        100 + hour,
-        50 + (i % 12),
-        30 + (i % 12),
-        10 + (i % 20),
-        ghi,
-        (0.5 + (i % 4) * 0.1).toFixed(1),
-        '0.581',
-      ].join(','),
-    )
-  }
-  return lines.join('\n') + '\n'
-}
-
-test.describe('数据上传两种格式: step 自描述与通用时间戳', () => {
-  test('step 文件自描述上传成功，时间戳文件保持原路径 @basic', async ({ browser }) => {
+test.describe('标准 step 数据', () => {
+  test('上传、预览并拒绝旧时间戳文件 @basic', async ({ browser }) => {
     const username = uniqueName('es-ddupload')
     const password = strongPassword('Init')
     const projectName = uniqueName('QA 上传格式项目')
@@ -73,8 +38,8 @@ test.describe('数据上传两种格式: step 自描述与通用时间戳', () =
         schema_version: '1.0.0',
         mode: 'planning',
         predictions: [],
-        generator: 'ies.generator.highs_milp@1.0.0',
-        solver: 'ies.solver.highs@1.7.2',
+        generator: 'ies.generator.highs_milp@1.0.1',
+        solver: 'ies.solver.highs@1.7.3',
         algorithm: null,
         evaluators: [],
         precision: 'medium',
@@ -107,22 +72,32 @@ test.describe('数据上传两种格式: step 自描述与通用时间戳', () =
     })
     await expect(page.getByText(/设备数据 step 文件|Device-data step file/).first()).toBeVisible()
     await expect(page.locator('#dset-offset')).toHaveCount(0)
+    await page.getByRole('textbox', { name: /来源与转换说明|Source and conversion notes/i }).fill('Meter readings converted to kW')
     await page.getByRole('button', { name: /上传数据|Upload/ }).last().click()
     await expect(page.getByText(/已通过校验|Validation passed/).first()).toBeVisible({ timeout: 30_000 })
     await page.getByRole('button', { name: /^确定$|^OK$/i }).click()
 
-    // 通用时间戳文件: 原路径(字段/UTC 偏移可见)并上传成功。
+    const row = page.getByRole('row', { name: /e2e-step-history/i })
+    await expect(row.getByText(/Meter readings converted to kW/)).toBeVisible()
+    await row.getByRole('button', { name: /预览|Preview/i }).click()
+    const preview = page.getByRole('dialog')
+    await expect(preview.getByRole('img', { name: /原分辨率曲线|Original-resolution curve/i })).toBeVisible()
+    await expect(preview.getByText('1,164', { exact: true })).toBeVisible()
+    await expect(preview.getByRole('img', { name: /月度分布|Monthly distribution/i })).toHaveCount(0)
+    await preview.getByRole('spinbutton', { name: /指定起始 step|Start step/i }).fill('20')
+    await preview.getByRole('button', { name: /定位|Go to step/i }).click()
+    await expect(preview.getByText('step 20–23 / 24')).toBeVisible()
+    await preview.getByRole('button', { name: /关闭|Close/i }).last().click()
+
     await page.getByRole('button', { name: /上传数据|Upload/ }).first().click()
     await page.locator('#dset-name').fill('e2e-generic')
-    await expect(page.locator('#dset-offset')).toBeVisible()
     await page.locator('#dset-file').setInputFiles({
       name: 'generic.csv',
       mimeType: 'text/csv',
-      buffer: Buffer.from(timestampCsv(8760)),
+      buffer: Buffer.from('timestamp,e_load\n2026-01-01 00:00,100\n'),
     })
-    await expect(page.locator('#dset-offset')).toBeVisible()
-    await page.getByRole('button', { name: /上传数据|Upload/ }).last().click()
-    await expect(page.getByText(/已通过校验|Validation passed/).first()).toBeVisible({ timeout: 60_000 })
+    await expect(page.getByRole('alert').filter({ hasText: /ies.device-data/ })).toBeVisible()
+    await expect(page.getByRole('button', { name: /上传数据|Upload/ }).last()).toBeDisabled()
 
     session.assertNoErrors()
     await context.close()

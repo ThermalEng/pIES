@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
-from datetime import datetime, timedelta
 from pathlib import Path
 
 os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
@@ -68,26 +67,19 @@ BASELINE = {
 }
 
 
-def _make_csv(n: int = 8760) -> bytes:
-    lines = ["timestamp,e_load,h_load,c_load,t_ambient,ghi,electricity_price,grid_emission_factor"]
-    t0 = datetime(2025, 1, 1)
-    for i in range(n):
-        ts = (t0 + timedelta(hours=i)).strftime("%Y-%m-%d %H:%M")
-        lines.append(f"{ts},100.0,50.0,20.0,20.0,300.0,0.6,0.581")
-    return ("\n".join(lines) + "\n").encode("utf-8")
-
-
 def _make_project(db: Session, owner, name: str) -> int:
     project = projects_uc.create_project(db, owner, name, **BASELINE)
     return project.id
 
 
 def test_create_upload_commits(engine: Engine, db_session: Session) -> None:
+    from test_dataset_api import make_csv
+
     owner = make_user(db_session, "w2a_ds_owner1")
     pid = _make_project(db_session, owner, "W2A 数据集项目")
     dataset = datasets_uc.create_dataset(db_session, pid, "负荷数据", user_id=owner.id)
     version = datasets_uc.upload_dataset_version(
-        db_session, dataset.id, "1h", 480, {}, _make_csv(), {}, user_id=owner.id
+        db_session, dataset.id, "1h", make_csv(), {}, user_id=owner.id
     )
     assert version.version_no == 1
     assert version.quality_report["has_blocking_errors"] is False
@@ -120,7 +112,7 @@ def test_invalid_csv_rejected_and_rolled_back(engine: Engine, db_session: Sessio
     dataset = datasets_uc.create_dataset(db_session, pid, "坏数据集", user_id=owner.id)
     with pytest.raises(DataValidationError):
         datasets_uc.upload_dataset_version(
-            db_session, dataset.id, "1h", 480, {}, b"timestamp,e_load\n2025-01-01 00:00,1.0\n",
+            db_session, dataset.id, "1h", b"timestamp,e_load\n2025-01-01 00:00,1.0\n",
             {}, user_id=owner.id,
         )
     # 回滚证据：新会话中该数据集无版本
