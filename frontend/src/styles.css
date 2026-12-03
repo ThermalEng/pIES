@@ -1915,6 +1915,68 @@ button {
   margin-top: var(--ies-space-4);
 }
 
+.ies-settings-card--wide {
+  grid-column: 1 / -1;
+}
+
+.ies-mcp-form-row {
+  display: grid;
+  gap: var(--ies-space-3);
+  grid-template-columns: minmax(200px, 1fr) minmax(160px, 220px);
+}
+
+.ies-mcp-reveal {
+  margin-top: var(--ies-space-4);
+  padding: var(--ies-space-4);
+  border: 1px solid var(--ies-color-border-strong);
+  border-radius: var(--ies-radius-md);
+  background: var(--ies-color-surface-subtle, var(--ies-color-surface));
+}
+
+.ies-mcp-code {
+  display: block;
+  margin-top: var(--ies-space-2);
+  padding: var(--ies-space-3);
+  border: 1px solid var(--ies-color-border);
+  border-radius: var(--ies-radius-sm);
+  background: var(--ies-color-surface);
+  font-family: var(--ies-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--ies-fs-xs);
+  overflow-x: auto;
+  word-break: break-all;
+}
+
+.ies-mcp-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ies-space-3);
+  margin-top: var(--ies-space-4);
+}
+
+.ies-mcp-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ies-space-3);
+  flex-wrap: wrap;
+  padding: var(--ies-space-3);
+  border: 1px solid var(--ies-color-border);
+  border-radius: var(--ies-radius-md);
+}
+
+.ies-mcp-item__meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ies-space-1);
+}
+
+.ies-mcp-item__head {
+  display: flex;
+  align-items: center;
+  gap: var(--ies-space-2);
+  flex-wrap: wrap;
+}
+
 /* ---------------------------------------------------------------------------
  * 帮助中心(FE-DOC-01: manual/ 唯一正文来源, 构建期生成 manifest)
  * 布局:顶栏(版本徽标 + 语言 + 返回)+ 左侧树形目录 + 右侧正文。

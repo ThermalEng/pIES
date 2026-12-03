@@ -17,11 +17,16 @@ from iesplan.migrations.v1_3_0_ecosystem_defaults import (
     MIGRATION_VERSION as ECOSYSTEM_DEFAULTS_MIGRATION_VERSION,
 )
 from iesplan.migrations.v1_3_0_ecosystem_defaults import upgrade_ecosystem_default_urls
+from iesplan.migrations.v1_5_0_mcp_tokens import (
+    MIGRATION_VERSION as MCP_TOKENS_MIGRATION_VERSION,
+)
+from iesplan.migrations.v1_5_0_mcp_tokens import upgrade_mcp_tokens
 
 MIGRATIONS: tuple[tuple[str, Callable[[Connection], int]], ...] = (
     (MIGRATION_VERSION, upgrade_calc_configs),
     (ECOSYSTEM_MIGRATION_VERSION, upgrade_ecosystem),
     (ECOSYSTEM_DEFAULTS_MIGRATION_VERSION, upgrade_ecosystem_default_urls),
+    (MCP_TOKENS_MIGRATION_VERSION, upgrade_mcp_tokens),
 )
 
 

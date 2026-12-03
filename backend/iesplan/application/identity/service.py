@@ -299,6 +299,7 @@ def deactivate_user(
         return
     identity_domain.set_user_status(db, user.id, identity_domain.USER_STATUS_DISABLED)
     identity_domain.bump_credential_version(db, user.id)
+    identity_domain.revoke_all_user_mcp_tokens(db, user.id, revoked_by=admin.id)
     revoke_all_user_sessions(db, user, revoked_by=admin.id)
     audit_domain.append_entry(
         db,
@@ -410,6 +411,7 @@ def delete_user(
         )
     identity_domain.set_user_status(db, user.id, identity_domain.USER_STATUS_DISABLED)
     identity_domain.bump_credential_version(db, user.id)
+    identity_domain.revoke_all_user_mcp_tokens(db, user.id, revoked_by=admin.id)
     revoke_all_user_sessions(db, user, revoked_by=admin.id)
     identity_domain.revoke_credentials(db, user.id)
     audit_domain.append_entry(
@@ -466,6 +468,7 @@ def change_password(
         rotated_at=now.isoformat(),
     )
     updated = identity_domain.bump_credential_version(db, user.id)
+    identity_domain.revoke_all_user_mcp_tokens(db, user.id, revoked_by=user.id)
     revoke_all_user_sessions(db, user, revoked_by=user.id)
     audit_domain.append_entry(
         db,
@@ -506,6 +509,7 @@ def reset_password(
         rotated_at=now.isoformat(),
     )
     updated = identity_domain.bump_credential_version(db, target_user.id)
+    identity_domain.revoke_all_user_mcp_tokens(db, target_user.id, revoked_by=admin.id)
     revoke_all_user_sessions(db, target_user, revoked_by=admin.id)
     audit_domain.append_entry(
         db,

@@ -256,6 +256,7 @@ def _register_business_routers(application: FastAPI) -> None:
         ecosystem,
         exports,
         health,
+        mcp,
         model,
         model_templates,
         objects,
@@ -301,6 +302,8 @@ def _register_business_routers(application: FastAPI) -> None:
     application.include_router(exports.router)
     # 部署公开初值(新建表单非秘密初值，公开读取)
     application.include_router(deployment.deployment_router)
+    # 外部 AI 协同无状态 Streamable HTTP MCP 适配入口(/api/mcp)
+    application.include_router(mcp.router)
 
 
 def create_app() -> FastAPI:

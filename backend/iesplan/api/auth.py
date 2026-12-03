@@ -92,6 +92,47 @@ class SettingsUpdate(BaseModel):
 
     registration_enabled: bool
 
+
+class McpTokenCreateRequest(BaseModel):
+    """签发专用 MCP 凭证请求体。"""
+
+    name: str
+    expires_in_days: int | None = 90
+    allow_task_submission: bool = False
+
+
+class McpTokenOut(BaseModel):
+    """MCP 凭证公开元数据（不含哈希与明文）。"""
+
+    id: int
+    name: str
+    token_prefix: str
+    allow_task_submission: bool
+    status: str
+    created_at: str
+    expires_at: str | None = None
+    revoked_at: str | None = None
+
+
+class McpTokensListResponse(BaseModel):
+    """当前用户的 MCP 凭证列表。"""
+
+    items: list[McpTokenOut]
+    total: int
+
+
+class McpTokenCreateResponse(BaseModel):
+    """签发 MCP 凭证响应（plaintext_token 仅本次返回一次）。"""
+
+    token: McpTokenOut
+    plaintext_token: str
+
+
+class McpTokenRevokeResponse(BaseModel):
+    """撤销 MCP 凭证响应。"""
+
+    token: McpTokenOut
+
 class UserOut(BaseModel):
     """用户信息(不含任何敏感字段; 普通用户响应语义)。"""
 
@@ -470,3 +511,56 @@ def read_settings(db: DbSession, admin: CurrentAdmin) -> dict:
 def get_public_settings(db: DbSession) -> PublicSettings:
     """登录页公开设置: 自助注册开关。"""
     return public_settings(db)
+
+
+# ---------------------------------------------------------------------------
+# 专用 MCP 凭证管理(仅常规窗口会话可访问; MCP 凭证自身禁止访问本组端点)
+# ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/mcp-tokens",
+    response_model=McpTokensListResponse,
+    summary="列出当前用户的专用 MCP 凭证",
+)
+def list_mcp_tokens(db: DbSession, user: CurrentUser) -> McpTokensListResponse:
+    """列出当前用户全部 MCP 凭证元数据（含状态，不含哈希或明文）。"""
+    items = [McpTokenOut(**item) for item in identity.list_mcp_tokens_case(db, user)]
+    return McpTokensListResponse(items=items, total=len(items))
+
+
+@router.post(
+    "/mcp-tokens",
+    status_code=201,
+    response_model=McpTokenCreateResponse,
+    summary="签发专用 MCP 凭证",
+)
+def create_mcp_token(
+    req: McpTokenCreateRequest,
+    db: DbSession,
+    user: CurrentUser,
+) -> McpTokenCreateResponse:
+    """签发命名 MCP 凭证；明文仅本次返回一次。"""
+    token_dict, plaintext = identity.create_mcp_token_case(
+        db,
+        user,
+        name=req.name,
+        expires_in_days=req.expires_in_days,
+        allow_task_submission=req.allow_task_submission,
+    )
+    return McpTokenCreateResponse(token=McpTokenOut(**token_dict), plaintext_token=plaintext)
+
+
+@router.post(
+    "/mcp-tokens/{token_id}/revoke",
+    response_model=McpTokenRevokeResponse,
+    summary="撤销当前用户的指定 MCP 凭证",
+)
+def revoke_mcp_token(
+    token_id: int,
+    db: DbSession,
+    user: CurrentUser,
+) -> McpTokenRevokeResponse:
+    """立即撤销当前用户指定的 MCP 凭证。"""
+    revoked = identity.revoke_mcp_token_case(db, user, token_id=token_id)
+    return McpTokenRevokeResponse(token=McpTokenOut(**revoked))

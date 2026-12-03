@@ -29,6 +29,8 @@ IMMUTABLE_TABLES = persistence.IMMUTABLE_TABLES
 __all__ = [
     "AUDIT_AUTH_ACCOUNT_DISABLED",
     "AUDIT_AUTH_ACCOUNT_REACTIVATED",
+    "AUDIT_AUTH_MCP_TOKEN_CREATED",
+    "AUDIT_AUTH_MCP_TOKEN_REVOKED",
     "AUDIT_AUTH_PASSWORD_CHANGED",
     "AUDIT_AUTH_PASSWORD_RESET",
     "AUDIT_PROJECT_EXPORTED",
@@ -54,6 +56,8 @@ AUDIT_AUTH_PASSWORD_CHANGED = "auth.password_changed"  # 修改密码
 AUDIT_AUTH_PASSWORD_RESET = "auth.password_reset"  # 管理员重置密码
 AUDIT_AUTH_ACCOUNT_DISABLED = "auth.account_disabled"  # 停用账号
 AUDIT_AUTH_ACCOUNT_REACTIVATED = "auth.account_reactivated"  # 重新启用账号
+AUDIT_AUTH_MCP_TOKEN_CREATED = "auth.mcp_token_created"  # 签发 MCP 专用凭证
+AUDIT_AUTH_MCP_TOKEN_REVOKED = "auth.mcp_token_revoked"  # 撤销 MCP 专用凭证
 AUDIT_PROJECT_IMPORTED = "project.imported"  # 导入完成(新项目身份)
 AUDIT_PROJECT_IMPORT_PROPOSED = "import.proposal_created"  # 导入提案
 AUDIT_PROJECT_EXPORTED = "project.exported"  # 项目包/Excel 导出
