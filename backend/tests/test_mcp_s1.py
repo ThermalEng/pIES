@@ -23,6 +23,7 @@ from iesplan.identity import MCP_TOKEN_PREFIX
 from iesplan.main import create_app
 from iesplan.migrations.runner import apply_migrations
 from iesplan.migrations.v1_5_0_mcp_tokens import MIGRATION_VERSION as MCP_MIGRATION_VERSION
+from iesplan.storage import find_refs_by_owner
 
 
 @pytest.fixture()
@@ -425,7 +426,7 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
     } <= tool_names
     assert not any("delete" in name or "admin" in name or "token" in name for name in tool_names)
 
-    # 工具入参严格按公开 inputSchema 校验：arguments=[] 或未声明字段/错误类型必须返回 -32602
+    # 工具入参严格按公开 inputSchema 校验：arguments=[] / null 或未声明字段/错误类型必须返回 -32602
     r_arr_args = _mcp_post(
         client,
         {
@@ -438,6 +439,32 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
     )
     assert r_arr_args.status_code == 200
     assert r_arr_args.json()["error"]["code"] == -32602
+
+    r_null_args = _mcp_post(
+        client,
+        {
+            "jsonrpc": "2.0",
+            "id": 204,
+            "method": "tools/call",
+            "params": {"name": "list_public_contracts", "arguments": None},
+        },
+        token=alice_mcp,
+    )
+    assert r_null_args.status_code == 200
+    assert r_null_args.json()["error"]["code"] == -32602
+
+    r_null_prompt_args = _mcp_post(
+        client,
+        {
+            "jsonrpc": "2.0",
+            "id": 205,
+            "method": "prompts/get",
+            "params": {"name": "clean_excel_to_dataset", "arguments": None},
+        },
+        token=alice_mcp,
+    )
+    assert r_null_prompt_args.status_code == 200
+    assert r_null_prompt_args.json()["error"]["code"] == -32602
 
     r_extra_arg = _mcp_post(
         client,
@@ -604,11 +631,22 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
     assert res_prof["isError"] is False
     assert "columns" in prof_data
 
+    refs_before_validate = find_refs_by_owner(db, "report", project_id, ref_entity_type="project")
     res_val, val_data = _mcp_tool_call(
         client, alice_mcp, "validate_project", {"project_id": project_id}
     )
     assert res_val["isError"] is False
+    assert val_data["stored"] is False
     assert "report" in val_data
+    assert isinstance(val_data["report"].get("diagnostics"), list)
+    # 只读预检不得持久化报告或修改项目报告引用
+    refs_after_validate = find_refs_by_owner(db, "report", project_id, ref_entity_type="project")
+    assert refs_after_validate == refs_before_validate
+    r_latest_val = client.get(
+        f"/api/projects/{project_id}/validation", headers=alice_hdrs
+    )
+    assert r_latest_val.status_code == 200
+    assert r_latest_val.json()["stored"] is False
 
     res_tasks, tasks_data = _mcp_tool_call(
         client, alice_mcp, "list_project_tasks", {"project_id": project_id}

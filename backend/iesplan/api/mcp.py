@@ -339,7 +339,7 @@ def _tool_get_dataset_profile(
 def _tool_validate_project(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    return validations_app.run_validation_case(db, user, args["project_id"])
+    return validations_app.preview_validation_case(db, user, args["project_id"])
 
 
 def _tool_list_project_tasks(
@@ -918,7 +918,7 @@ def _dispatch_rpc(
         tool_name = params.get("name")
         if not isinstance(tool_name, str) or tool_name not in _TOOL_ENTRIES:
             return _jsonrpc_err(req_id, -32602, f"Unknown tool: {tool_name!r}")
-        if "arguments" not in params or params["arguments"] is None:
+        if "arguments" not in params:
             arguments: dict[str, Any] = {}
         elif not isinstance(params["arguments"], dict):
             return _jsonrpc_err(req_id, -32602, "Tool arguments must be an object")
@@ -1033,7 +1033,7 @@ def _dispatch_rpc(
         prompt_name = params.get("name")
         if not isinstance(prompt_name, str) or not prompt_name.strip():
             return _jsonrpc_err(req_id, -32602, "Prompt name must be a non-empty string")
-        if "arguments" not in params or params["arguments"] is None:
+        if "arguments" not in params:
             prompt_args: dict[str, Any] = {}
         elif not isinstance(params["arguments"], dict):
             return _jsonrpc_err(req_id, -32602, "Prompt arguments must be an object")
