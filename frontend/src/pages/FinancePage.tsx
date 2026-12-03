@@ -31,7 +31,7 @@ import {
   setProjectFinanceProfile,
 } from '../features/finance'
 import type { FinanceProfileOption } from '../features/finance'
-import { domainSemantics, usePlatformSemantics } from '../features/semantics'
+import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import { Alert, Button, Card, FormField, Select, Spinner, Textarea } from '../components/ui'
 import { translateError, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
@@ -75,7 +75,7 @@ function diagnosticDetail(err: unknown): string | null {
 
 export default function FinancePage(props: FinancePageProps) {
   const { t } = useI18n()
-  const platformSemantics = usePlatformSemantics()
+  const { domains: platformSemantics, error: semanticsError } = usePlatformSemantics()
   const { id } = useParams()
   const pid = props.projectId ?? (id === undefined ? undefined : Number(id))
 
@@ -322,6 +322,7 @@ export default function FinancePage(props: FinancePageProps) {
           {pt('ies.finance.planning_invalidated')}
         </Alert>
       ) : null}
+      <PlatformSemanticsAlert error={semanticsError} />
 
       <Card title={pt('ies.finance.profile_section')}>
         <dl className="ies-kv">

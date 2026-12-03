@@ -5,10 +5,16 @@
 
 import { useEffect, useState } from 'react'
 
+import { errorMessage } from '../../i18n'
 import { request } from '../../shared/http'
 import type { EngineeringSemantics, PlatformSemanticsDoc } from '../../types'
 
 type DomainMap = Record<string, Record<string, EngineeringSemantics>>
+
+export interface PlatformSemanticsState {
+  domains: DomainMap
+  error: string | null
+}
 
 let cachedDomains: DomainMap | null = null
 let inflight: Promise<DomainMap> | null = null
@@ -16,37 +22,50 @@ let inflight: Promise<DomainMap> | null = null
 export function loadPlatformSemantics(): Promise<DomainMap> {
   if (cachedDomains) return Promise.resolve(cachedDomains)
   if (!inflight) {
-    inflight = request<{ semantics: PlatformSemanticsDoc }>('/deployment/semantics')
+    inflight = request<{ semantics?: PlatformSemanticsDoc }>('/deployment/semantics')
       .then((res) => {
-        cachedDomains = res.semantics?.domains ?? {}
+        const domains = res?.semantics?.domains
+        if (!domains || typeof domains !== 'object' || Array.isArray(domains)) {
+          throw new Error('Platform semantics contract missing domains')
+        }
+        cachedDomains = domains
         return cachedDomains
       })
-      .catch(() => {
+      .catch((err) => {
         inflight = null
-        return {}
+        throw err
       })
   }
   return inflight
 }
 
-export function usePlatformSemantics(): DomainMap {
+export function usePlatformSemantics(): PlatformSemanticsState {
   const [domains, setDomains] = useState<DomainMap>(() => cachedDomains ?? {})
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     if (cachedDomains) {
       setDomains(cachedDomains)
+      setError(null)
       return
     }
     let active = true
-    void loadPlatformSemantics().then((loaded) => {
-      if (active && Object.keys(loaded).length > 0) setDomains(loaded)
-    })
+    loadPlatformSemantics()
+      .then((loaded) => {
+        if (!active) return
+        setDomains(loaded)
+        setError(null)
+      })
+      .catch((err: unknown) => {
+        if (!active) return
+        setError(errorMessage(err))
+      })
     return () => {
       active = false
     }
   }, [])
 
-  return domains
+  return { domains, error }
 }
 
 export function domainSemantics(

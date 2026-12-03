@@ -27,7 +27,7 @@ import {
   saveCalcConfig,
 } from '../features/config'
 import type { PredictionEntry, SchemaFieldSpec, StageCatalogDto, StageCatalogEntryDto } from '../features/config'
-import { domainSemantics, usePlatformSemantics } from '../features/semantics'
+import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import { Alert, Badge, Button, Card, Checkbox, EmptyState, FormField, Input, Select, Spinner, Textarea } from '../components/ui'
 import { EngineeringHelp, engineeringText } from '../components/EngineeringHelp'
 import { errorMessage, useI18n } from '../i18n'
@@ -92,7 +92,7 @@ function pretty(value: unknown): string {
 
 export default function ConfigPage(props: ConfigPageProps) {
   const { t } = useI18n()
-  const platformSemantics = usePlatformSemantics()
+  const { domains: platformSemantics, error: semanticsError } = usePlatformSemantics()
   const { id } = useParams()
   const pid = props.projectId ?? (id === undefined ? undefined : Number(id))
 
@@ -338,6 +338,7 @@ export default function ConfigPage(props: ConfigPageProps) {
       {notice ? (
         <Alert variant={notice.kind === 'success' ? 'success' : 'error'}>{notice.text}</Alert>
       ) : null}
+      <PlatformSemanticsAlert error={semanticsError} />
 
       <Card title={pt('ies.config_eco.title')}>
         {catalogError ? (

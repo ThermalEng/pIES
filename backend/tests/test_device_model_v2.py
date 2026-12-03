@@ -666,3 +666,51 @@ def test_array_item_fields_required_and_extra_rejected():
     )
     assert extra[0] is None
     assert any("未声明字段" in d.params.get("detail", "") for d in extra[1])
+
+
+def test_device_model_engineering_semantics_nested_options_serializable() -> None:
+    import json
+
+    raw = """
+schema: ies.device-model
+schema_version: "1.0.0"
+properties:
+  mode_flag:
+    value: 1
+    unit: "1"
+    valid_range: { minimum: 0, maximum: 1 }
+    engineering_semantics:
+      label: { zh-CN: "运行模式开关", en-US: "Operating mode switch" }
+      description: { zh-CN: "选择设备运行方式。", en-US: "Selects operating mode." }
+      impact: { zh-CN: "影响运行约束形态。", en-US: "Changes operating constraints." }
+      options:
+        "1":
+          label: { zh-CN: "标准模式", en-US: "Standard mode" }
+          description: { zh-CN: "启用标准转换。", en-US: "Enables standard conversion." }
+          impact: { zh-CN: "常规场景推荐。", en-US: "Recommended for standard cases." }
+interfaces:
+  elec_in:
+    type: input
+    carrier: electricity
+    unit: kW
+    valid_range: { minimum: 0, maximum: 100 }
+  heat_out:
+    type: output
+    carrier: heat
+    unit: kW
+    valid_range: { minimum: 0, maximum: 100 }
+internal_variables: {}
+equations:
+  - id: balance
+    expression: "heat_out == elec_in * mode_flag"
+    description: "demo"
+"""
+    doc, diags = parse_model_yaml(raw)
+    assert doc is not None, diags
+    assert not diags
+    as_dict = to_dict(doc)
+    dumped = json.dumps(as_dict, ensure_ascii=False)
+    assert "Standard mode" in dumped
+    canonical = canonicalize_model(doc)
+    assert "Standard mode" in canonical.canonical_text
+    assert canonical.canonical_bytes

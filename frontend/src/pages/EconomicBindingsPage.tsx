@@ -12,7 +12,7 @@ import { getBindingDraft, saveBindings } from '../features/assembly-bindings'
 import type { BindingDraft, CostBindingDto, DriverTargetDto, TariffBindingDto, DemandBindingDto } from '../features/assembly-bindings'
 import { getEffectiveFinance } from '../features/finance'
 import { listDeviceTypes } from '../features/modeling'
-import { domainSemantics, usePlatformSemantics } from '../features/semantics'
+import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import { ApiError } from '../types'
 import type { DeviceTypeSpec } from '../types'
 import { errorMessage } from '../i18n'
@@ -74,7 +74,7 @@ function declaredDrivers(catalog: EffectiveCatalog | null, financeType: string):
 }
 
 export default function EconomicBindingsPage() {
-  const platformSemantics = usePlatformSemantics()
+  const { domains: platformSemantics, error: semanticsError } = usePlatformSemantics()
   const { id } = useParams()
   const projectId = id === undefined ? undefined : Number(id)
   const counter = useRef(0)
@@ -305,6 +305,7 @@ export default function EconomicBindingsPage() {
       )}
       {notice && <Alert variant="success">{notice}</Alert>}
       {formError && <Alert variant="error" title={formError}>{formDetail}</Alert>}
+      <PlatformSemanticsAlert error={semanticsError} />
       {devices.length === 0 && <Alert variant="info">{pt('ies.bindings.no_devices')}</Alert>}
       {orphans.length > 0 && (
         <Card title={pt('ies.bindings.orphans')}>

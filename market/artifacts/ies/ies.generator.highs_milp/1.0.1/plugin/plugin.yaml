@@ -37,22 +37,22 @@ parameters_schema:
               zh-CN: 结构加速模式
               en-US: Structural acceleration mode
             description:
-              zh-CN: 控制大规模混合整数线性规划（MILP）中互补互斥约束（如储能充放互斥、购售电互斥）的处理策略：off 保留全量互斥二进制变量直接求解原 MILP；on_demand_mutex 先求解连续松弛并按违约时段动态补回互斥约束，经原模型容差核查后输出可行解。
-              en-US: "Controls how complementarity mutual-exclusion constraints (e.g., charge/discharge or import/export exclusivity) are handled in large MILPs: off solves the full binary MILP directly, while on_demand_mutex relaxes exclusions first, restores violated steps on demand, and verifies feasibility against the original model."
+              zh-CN: 控制大规模混合整数线性规划（MILP）中互补互斥约束（如储能充放互斥、购售电互斥）的导出与处理策略：off 保留全量互斥二进制变量直接输出原 MILP；on_demand_mutex 生成按需互斥元数据，供官方求解器在松弛求解路径中按冲突时段动态补回互斥约束并在该路径下按原模型容差核查可行性。
+              en-US: "Controls how complementarity mutual-exclusion constraints (e.g., charge/discharge or import/export exclusivity) are exported for large MILPs: off emits the full binary MILP directly, while on_demand_mutex emits on-demand mutex metadata so the official solver's relaxation path can restore violated exclusions dynamically and check feasibility against original-model tolerances."
             impact:
-              zh-CN: 常规含储能或长周期项目强烈推荐保持默认 on_demand_mutex，可大幅缩短计算耗时并显著降低内存峰值，且通过原模型核查保证能量守恒与电费结果完全一致；仅在排查收敛异常或对比基准求解行为时改为 off。
-              en-US: Keep the default on_demand_mutex for standard multi-year or storage studies to cut runtime and peak memory dramatically without altering energy balance or utility bills; switch to off only when diagnosing solver behavior.
+              zh-CN: 常规含储能或长周期项目推荐保持默认 on_demand_mutex，通常可明显缩短求解耗时并降低内存峰值；若更换第三方求解器、排查收敛异常或对比全量基准模型时可改为 off。
+              en-US: Keep the default on_demand_mutex for typical multi-year or storage studies to reduce runtime and peak memory on the official solver; switch to off when benchmarking the full MILP or diagnosing solver behavior.
             options:
               on_demand_mutex:
                 label:
                   zh-CN: 按需互斥加速（推荐）
                   en-US: On-demand mutex acceleration (recommended)
                 description:
-                  zh-CN: 先求解松弛模型并按双正冲突时段迭代加回互斥约束，输出前以原模型完整约束容差核查。
-                  en-US: Solves relaxed model first, adds back mutually exclusive constraints only on conflicting steps, and checks full original-model tolerances before output.
+                  zh-CN: 导出按需互斥加速元数据；官方求解器在其松弛路径中先求解松弛模型并按双正冲突时段迭代补回互斥约束，输出前按原模型容差核查可行性。
+                  en-US: Emits on-demand mutex metadata; the official solver's relaxation path solves the relaxed problem first, restores conflicting exclusions iteratively, and checks feasibility against original-model tolerances before output.
                 impact:
-                  zh-CN: 显著加快 8760 小时及多年算例求解速度、避免内存溢出，不改变物理与财务口径。
-                  en-US: Speeds up 8760-hour and multi-year solves and prevents OOM without changing physical or financial accuracy.
+                  zh-CN: 适合 8760 小时及多年算例，有助于显著降低求解耗时与内存峰值，同时保持原模型物理与财务口径。
+                  en-US: Well suited for 8760-hour and multi-year studies to lower runtime and peak memory while preserving the original physical and financial formulation.
               'off':
                 label:
                   zh-CN: 关闭加速（全量原模型）

@@ -41,7 +41,7 @@ import {
   validateModel,
 } from '../features/modeling'
 import { listDatasets, listVersions } from '../features/datasets'
-import { domainSemantics, usePlatformSemantics } from '../features/semantics'
+import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import type { Diagnostic, DeviceTypeSpec, ParameterSpec } from '../types'
 import { useI18n, translateDiagnostic, errorMessage } from '../i18n'
 import { EngineeringHelp, engineeringText } from '../components/EngineeringHelp'
@@ -1139,7 +1139,7 @@ function DeviceSidebar({
   onClose: () => void
 }) {
   const { t, locale } = useI18n()
-  const platformSemantics = usePlatformSemantics()
+  const { domains: platformSemantics, error: semanticsError } = usePlatformSemantics()
   const [nameDraft, setNameDraft] = useState(device.name)
   const currentEditor = useRef({ id: device.editorId })
   if (currentEditor.current.id !== device.editorId) currentEditor.current = { id: device.editorId }
@@ -1613,6 +1613,7 @@ function DeviceSidebar({
               </EngineeringHelp>
             </p>
             <p className="mp-sidebar__hint">{lt('source.hint')}</p>
+            <PlatformSemanticsAlert error={semanticsError} />
             {predefinedPorts.map((port) => {
               const draft = sourceDrafts[port.name] ?? draftFromParams(port.name)
               return (

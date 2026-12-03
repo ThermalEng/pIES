@@ -138,7 +138,7 @@ export function EngineeringHelp({ name, semantics, activeOption, children }: Eng
     const placement: 'bottom' | 'top' =
       spaceBelow >= desiredHeight || spaceBelow >= spaceAbove ? 'bottom' : 'top'
     const available = placement === 'bottom' ? spaceBelow : spaceAbove
-    const maxHeight = Math.max(120, Math.min(cssCap, available))
+    const maxHeight = Math.min(cssCap, available)
     const effectiveHeight = Math.min(measuredHeight, maxHeight)
     const top = placement === 'bottom'
       ? rect.bottom + gap

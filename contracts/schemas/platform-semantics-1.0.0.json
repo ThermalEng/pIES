@@ -288,16 +288,16 @@
       "objective_expression": {
         "label": { "zh-CN": "目标函数表达式", "en-US": "Objective Expression" },
         "description": {
-          "zh-CN": "声明式目标表达式，可引用财务系统量（如 system.after_tax_npv、system.total_cost）或命名金额/聚合量，须保持与所选生成器能力相容的线性/仿射结构。",
-          "en-US": "Declarative objective expression referencing system financial metrics (e.g., system.after_tax_npv) or named amounts, adhering to linear/affine structure supported by the chosen generator."
+          "zh-CN": "声明式目标表达式：全周期税后最优规划使用保留完整目标表达式 system.after_tax_npv（仅用于完整目标表达式，不可与其他项拼接）；普通标量目标可引用财务分量标识符（如 <instance_id>__upfront_capex、<binding_id>__period_energy_purchase）或命名金额，并保持与所选生成器能力相容的线性/仿射结构。",
+          "en-US": "Declarative objective expression: full-lifecycle after-tax optimization uses the reserved whole-objective expression system.after_tax_npv (valid only as the complete objective expression); ordinary scalar objectives may reference financial component identifiers (such as <instance_id>__upfront_capex or <binding_id>__period_energy_purchase) or named amounts while keeping linear/affine structure compatible with the chosen generator."
         },
         "impact": {
           "zh-CN": "商业园区光储与多能规划推荐填 system.after_tax_npv 并配合“最大化”，使增值税抵扣、折旧税盾与分时需量电费直接参与最优容量决策。",
           "en-US": "For commercial campus planning, maximize system.after_tax_npv so VAT credits, depreciation tax shields, and TOU/demand charges directly guide optimal sizing."
         },
         "example": {
-          "zh-CN": "例：system.after_tax_npv",
-          "en-US": "Example: system.after_tax_npv"
+          "zh-CN": "例：system.after_tax_npv（仅用于完整目标表达式）",
+          "en-US": "Example: system.after_tax_npv (complete objective expression only)"
         }
       },
       "lower_bound": {

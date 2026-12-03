@@ -39,7 +39,7 @@ import {
   WorkerResourcesView,
 } from '../features/tasks'
 import { getCalcConfig } from '../features/config'
-import { domainSemantics, usePlatformSemantics } from '../features/semantics'
+import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import { runValidation } from '../features/validation'
 import type { CreateForm, DistType, EvaluationField } from '../features/tasks'
 import { getMe } from '../features/auth'
@@ -212,7 +212,7 @@ function DiagnosticItem({ diag }: { diag: Diagnostic }) {
 
 export default function TasksPage() {
   const { t } = useI18n()
-  const platformSemantics = usePlatformSemantics()
+  const { domains: platformSemantics, error: semanticsError } = usePlatformSemantics()
   // 全局任务选择(结果/导出页同选择; 仅记录选择, 打开表单/切换选择不创建任务)
   const {
     projectId,
@@ -1024,6 +1024,11 @@ export default function TasksPage() {
         <div className="ies-section">
           <Alert variant="info">{t('ies.task.submit_hint')}</Alert>
         </div>
+        {semanticsError ? (
+          <div className="ies-section">
+            <PlatformSemanticsAlert error={semanticsError} />
+          </div>
+        ) : null}
         {savedRevisionValue !== null ? (
           <div className="ies-section">
             <Alert variant="info">{t('ies.task.config_ref_note', { revision: savedRevisionValue })}</Alert>

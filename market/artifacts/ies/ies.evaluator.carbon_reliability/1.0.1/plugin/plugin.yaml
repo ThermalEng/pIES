@@ -118,11 +118,11 @@ parameters_schema:
           zh-CN: 可再生能源实例标识
           en-US: Renewable instance IDs
         description:
-          zh-CN: 字符串数组，显式指定纳入可再生能源发电占比统计的设备实例名称（如 ["pv_1", "wind_1"]）。
-          en-US: Explicit list of device instance IDs whose generation counts toward the renewable energy share metric.
+          zh-CN: 字符串数组，显式指定纳入可再生能源发电量与绿电占比统计的设备实例名称（如 ["pv_1", "wind_1"]）。评价器仅统计该列表内实例的发电变量。
+          en-US: Explicit list of device instance IDs (e.g., ["pv_1", "wind_1"]) whose generation counts toward renewable output and renewable-share KPIs. The evaluator counts only instances listed here.
         impact:
-          zh-CN: 留空则按评价器默认规则统计；若项目中同时有光伏与燃气 CHP，建议显式列出光伏/风机实例名以准确区分绿电与化石发电。
-          en-US: Explicitly list PV and wind instance names when a project also contains gas CHP so green electricity share excludes fossil generation.
+          zh-CN: 留空（[]）时不会自动推断光伏或风机实例，绿电发电量与绿电占比将恒为 0；若需统计可再生能源占比，必须显式填入全部绿电设备实例名。
+          en-US: Leaving this empty ([]) yields zero renewable generation and 0% renewable share because PV/wind instances are not inferred automatically; explicitly list all renewable generator instance IDs.
     demand_instance_ids:
       type: array
       items:
@@ -133,11 +133,11 @@ parameters_schema:
           zh-CN: 负荷实例标识
           en-US: Demand instance IDs
         description:
-          zh-CN: 字符串数组，指定参与供能可靠性与负荷满足率统计的末端负荷实例名称。
-          en-US: List of end-use load instance IDs included in supply reliability and demand-served metrics.
+          zh-CN: 字符串数组，指定参与供能可靠性与负荷满足率统计的末端负荷实例名称；当提供实例列表时，匹配这些实例中属于 demand_variable_ids 的 kW 序列；留空时仅匹配变量名为 load_kw 的序列。
+          en-US: List of end-use load instance IDs for supply reliability and demand-served metrics. When non-empty, matches kW series whose variable_id is in demand_variable_ids for those instances; when empty, matches only variable_id == "load_kw".
         impact:
-          zh-CN: 留空时自动匹配默认负荷变量；多负荷分组项目可指定重点保供负荷实例单独核算可靠率。
-          en-US: Leave empty to aggregate default load variables, or specify critical load instances to evaluate targeted reliability.
+          zh-CN: 官方电负荷模型（ies.device.electric_load）的端口名为 electricity_in 而非 load_kw，若留空将匹配不到负荷序列并导致可靠率指标缺失；常规项目须显式填入电负荷实例名（如 ["elec_load_1"]）。
+          en-US: Official electric_load uses port electricity_in rather than load_kw, so leaving this empty leaves reliability metrics missing on standard projects; explicitly list your electric load instance IDs (e.g., ["elec_load_1"]).
     demand_variable_ids:
       type: array
       items:
@@ -148,11 +148,11 @@ parameters_schema:
           zh-CN: 负荷变量标识
           en-US: Demand variable IDs
         description:
-          zh-CN: 字符串数组，列出工程解中代表实际已满足负荷功率的变量名称，用于统计供能总量。
-          en-US: List of engineering-solution variable IDs representing served demand power.
+          zh-CN: 字符串数组，列出工程解中代表实际已满足负荷功率（kW）的变量名称，用于统计供能可靠性指标。
+          en-US: List of engineering-solution variable IDs representing served demand power (kW) for supply-reliability metrics.
         impact:
-          zh-CN: 官方电负荷模型使用 electricity_in，常规项目保持默认即可。
-          en-US: Official electric_load uses electricity_in; keep default for standard models.
+          zh-CN: 官方电负荷模型使用 electricity_in，需配合在 demand_instance_ids 中列出对应负荷实例名才能生效；自定义负荷模型若端口名不同需补充至此列表。
+          en-US: Official electric_load uses electricity_in and requires listing the load instance in demand_instance_ids; append custom load port names if renamed.
 resources:
   default:
     cpu: 1

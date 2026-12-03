@@ -17,7 +17,7 @@ import {
 } from '../features/config'
 import type { PlanningConfigBody, PlanningConstraintDto, PlanningVariableDto } from '../features/config'
 import { getModel } from '../features/modeling'
-import { domainSemantics, usePlatformSemantics } from '../features/semantics'
+import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import { errorMessage } from '../i18n'
 import { pt } from '../i18n/pageMessages'
 import { ApiError } from '../types'
@@ -54,7 +54,7 @@ const CONSTRAINT_TYPES = [
 ]
 
 export default function PlanningPage() {
-  const platformSemantics = usePlatformSemantics()
+  const { domains: platformSemantics, error: semanticsError } = usePlatformSemantics()
   const { id } = useParams()
   const projectId = id === undefined ? undefined : Number(id)
   const nextRowId = useRef(0)
@@ -294,6 +294,7 @@ export default function PlanningPage() {
       </div>
       {notice && <Alert variant="success">{notice}</Alert>}
       {formError && <Alert variant="error">{formError}</Alert>}
+      <PlatformSemanticsAlert error={semanticsError} />
 
       {/* A saved/reloaded revision replaces the entire form. Prevent edits in flight. */}
       <fieldset disabled={saving} className="ies-fieldset-reset">
