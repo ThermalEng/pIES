@@ -143,7 +143,7 @@ def _create_project(client: TestClient, user, name: str, **kw: Any) -> int:
 def _make_dataset_csv() -> bytes:
     from test_dataset_api import make_csv
 
-    return make_csv("1h", 480)
+    return make_csv("1h")
 
 
 def _seed_rich_project(
@@ -160,17 +160,17 @@ def _seed_rich_project(
     csv_bytes = _make_dataset_csv()
     ds = create_dataset(db_session, pid, "园区负荷数据", user_id=owner.id)
     v1 = upload_dataset_version(
-        db_session, ds.id, "1h", 480, {}, csv_bytes, {}, user_id=owner.id
+        db_session, ds.id, "1h", csv_bytes, {}, user_id=owner.id
     )
     v2 = upload_dataset_version(
-        db_session, ds.id, "1h", 480, {}, csv_bytes, {}, user_id=owner.id
+        db_session, ds.id, "1h", csv_bytes, {}, user_id=owner.id
     )
     ds2 = create_dataset(db_session, pid, "气象辐照数据", user_id=owner.id)
     ds2_v1 = upload_dataset_version(
-        db_session, ds2.id, "1h", 480, {}, csv_bytes, {}, user_id=owner.id
+        db_session, ds2.id, "1h", csv_bytes, {}, user_id=owner.id
     )
     ds2_v2 = upload_dataset_version(
-        db_session, ds2.id, "1h", 480, {}, csv_bytes, {}, user_id=owner.id
+        db_session, ds2.id, "1h", csv_bytes, {}, user_id=owner.id
     )
 
     # 2. 保存项目自定义设备模型

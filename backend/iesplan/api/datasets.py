@@ -25,7 +25,7 @@
 from __future__ import annotations
 
 import json
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
@@ -141,12 +141,14 @@ def _parse_json_field(raw: str | None, name: str) -> dict:
 
 
 @router.get("/datasets/template", summary="标准 CSV 模板下载")
-def download_template(resolution: str = Query(default="1h")) -> Response:
+def download_template(
+    resolution: str = Query(default="1h"), kind: Literal["device", "price"] = "device",
+) -> Response:
     """下载标准 CSV 模板(字段说明/单位/示例, 双语注释行, REQ-DATA-002)。"""
     if resolution not in RESOLUTIONS:
         raise http_error(400, "API-REQ-001", "ies.error.invalid_resolution", resolution=resolution)
-    content = dataset_ops.get_template(resolution)
-    headers = {"Content-Disposition": f'attachment; filename="iesplan_dataset_template_{resolution}.csv"'}
+    content = dataset_ops.get_template(resolution, kind)
+    headers = {"Content-Disposition": f'attachment; filename="iesplan_{kind}_template_{resolution}.csv"'}
     return Response(content=content, media_type="text/csv; charset=utf-8", headers=headers)
 
 
@@ -222,35 +224,13 @@ def upload_version(
     user: CurrentUser,
     file: Annotated[UploadFile, File(description="CSV 数据文件")],
     resolution: Annotated[str, Form(description="分辨率: 15min | 30min | 1h")],
-    utc_offset_minutes: Annotated[int, Form(description="固定 UTC 偏移(分钟)")] = 480,
-    fields: Annotated[str | None, Form(description='字段描述 JSON, 如 {"e_load": {"unit": "kWh"}}')] = None,
     meta: Annotated[
         str | None, Form(description="元信息 JSON: {source_category, license, provenance, created_reason}")
     ] = None,
 ):
-    """上传并校验数据集版本(需项目 edit 能力)。
-
-    大小门禁(H-08): 先按 Content-Length 头预检, 再以 (上限+1) 字节封顶流式读取,
-    超限立即拒绝 —— 任何情况下都不会把超大文件完整读入内存。
-    校验通过: 201 + {dataset_version, quality_report, diagnostics};
-    存在阻断性诊断(行数/时间戳/缺失/范围等): 400 + 标准错误信封
-    (诊断明细入 params.diagnostics, 字段/行号定位)。
-    ies.device-data step 文件直接上传：resolution 表单须与文件内
-    ``# resolution`` 一致，落盘为可被装配直接消费的规范 step CSV；
-    显式 ``fields`` 表单对 step 文件不适用，以 DATA-FILE-005 警告记入
-    诊断（不静默丢弃）；显式未知 ``# schema`` 按 DATA-META-003 可见
-    拒绝，不按通用时间戳路径解析；无标记文件仍走通用时间戳路径。
-    ies.price-series 价格文件同口上传：同上按文件自描述校验，分辨率
-    须与表单一致，不要求已知项目年限；规范字节对象 oid 记入质量报告
-    ``price_object_id``，供财务 ``time_series.ref`` 填写。
-
-    授权 → 归属 → 保存的业务顺序由完整用例拥有; 本路由只做传输适配、
-    输入 DTO 校验与错误/响应映射。
-    """
+    """Upload a standard ies.device-data or ies.price-series CSV version."""
     if resolution not in RESOLUTIONS:
         raise http_error(400, "API-REQ-001", "ies.error.invalid_resolution", resolution=resolution)
-    if not isinstance(utc_offset_minutes, int) or not (-720 <= utc_offset_minutes <= 840):
-        raise http_error(400, "API-REQ-001", "ies.error.invalid_utc_offset", value=utc_offset_minutes)
 
     # Content-Length 预检(存在时; multipart 包含其他字段, 仅作快速拒绝)
     try:
@@ -267,15 +247,13 @@ def upload_version(
     if len(data) > _MAX_UPLOAD_BYTES:
         raise http_error(400, "API-REQ-001", "ies.error.file_too_large", max_bytes=_MAX_UPLOAD_BYTES)
 
-    fields_dict = _parse_json_field(fields, "fields")
     meta_dict = _parse_json_field(meta, "meta")
 
     try:
         version = dataset_ops.upload_dataset_version_case(
             db, user,
             project_id=project_id, dataset_id=dataset_id,
-            resolution=resolution, utc_offset_minutes=utc_offset_minutes,
-            fields=fields_dict, data=data, meta=meta_dict,
+            resolution=resolution, data=data, meta=meta_dict,
         )
     except DataValidationError as exc:
         return _validation_response(exc)
@@ -310,6 +288,18 @@ def get_version(project_id: int, dataset_id: int, version_no: int, db: DbSession
     }
 
 
+@router.get("/projects/{project_id}/datasets/{dataset_id}/versions/{version_no}/profile")
+def get_profile(
+    project_id: int, dataset_id: int, version_no: int, db: DbSession, user: CurrentUser,
+    column: str | None = None, start: Annotated[int | None, Query(ge=0)] = None,
+    window: Literal["first_week", "peak_day", "peak_week", "valley_week"] = "first_week",
+) -> dict:
+    return dataset_ops.get_dataset_profile_case(
+        db, user, project_id=project_id, dataset_id=dataset_id, version_no=version_no,
+        column=column, start=start, window=window,
+    )
+
+
 # ---------------------------------------------------------------------------
 # 内置样例
 # ---------------------------------------------------------------------------
@@ -327,13 +317,14 @@ def create_sample(
     user: CurrentUser,
     resolution: Annotated[str, Query(description="分辨率: 15min | 30min | 1h")] = "1h",
     region: Annotated[str, Query(description="地区: shanghai | beijing | guangzhou")] = "shanghai",
+    kind: Literal["device", "price"] = "device",
 ) -> dict:
     """为目标数据集生成确定性内置样例数据版本(REQ-DATA-003/004; 需项目 edit 能力)。"""
     if resolution not in RESOLUTIONS:
         raise http_error(400, "API-REQ-001", "ies.error.invalid_resolution", resolution=resolution)
     version = dataset_ops.create_sample_case(
         db, user, project_id=project_id, dataset_id=dataset_id,
-        resolution=resolution, region=region,
+        resolution=resolution, region=region, kind=kind,
     )
     return {
         "dataset_version": _version_dict(version),

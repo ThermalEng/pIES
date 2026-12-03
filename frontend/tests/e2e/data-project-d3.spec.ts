@@ -12,15 +12,6 @@ import { createSession, uniqueName, strongPassword } from './fixtures'
 import { createEngineer, loginToken, requestJson } from './setup/api'
 import { APP } from './financial-scaffold'
 
-/** 与前端 formatUtcOffset 同语义的期望渲染(由 API 值算出, 不写死 480)。 */
-function expectOffsetText(minutes: number): string {
-  const sign = minutes < 0 ? '-' : '+'
-  const abs = Math.abs(Math.round(minutes))
-  const h = Math.floor(abs / 60)
-  const m = abs % 60
-  return `UTC${sign}${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
-}
-
 test.describe('D3: 项目主体加载三态', () => {
   test.setTimeout(300_000)
 
@@ -55,9 +46,8 @@ test.describe('D3: 项目主体加载三态', () => {
     const projView = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}`, undefined, userToken)
     const apiName: string = projView.project?.name ?? projView.name
     expect(apiName).toBe(projectName)
-    const apiOffset: number = ver.fixed_utc_offset_minutes
-    expect(Number.isFinite(apiOffset)).toBe(true)
-    const offsetText = expectOffsetText(apiOffset)
+    const resolution: string = ver.resolution
+    expect(resolution).toBe('1h')
 
     const projectPath = `/api/projects/${pid}`
     // 单一拦截器: 延迟门挂起真实项目响应, 或按标志 500, 其余放行。
@@ -101,7 +91,7 @@ test.describe('D3: 项目主体加载三态', () => {
       await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('数据管理').click({ timeout: 30_000 })
       await expect(page).toHaveURL(/\/data$/)
       await expect.poll(async () => entered, { timeout: 30_000 }).toBe(true)
-      expect(await page.getByRole('button', { name: '下载模板' }).count()).toEqual(0)
+      expect(await page.getByRole('button', { name: '设备数据 step 文件 · 下载模板' }).count()).toEqual(0)
       expect(await page.getByText('±14h').count()).toBe(0)
       expect(await page.getByText(projectName).count()).toBe(0)
       expect(writePosts).toEqual([])
@@ -113,8 +103,8 @@ test.describe('D3: 项目主体加载三态', () => {
       const dsRow = page.locator('tr', { hasText: dsName })
       await expect(dsRow).toBeVisible({ timeout: 60_000 })
       await expect(dsRow).toContainText(verBadge, { timeout: 30_000 })
-      await expect(dsRow).toContainText(offsetText, { timeout: 30_000 })
-      await expect(page.getByRole('button', { name: '下载模板' })).toBeVisible({ timeout: 30_000 })
+      await expect(dsRow).toContainText(resolution, { timeout: 30_000 })
+      await expect(page.getByRole('button', { name: '设备数据 step 文件 · 下载模板' })).toBeVisible({ timeout: 30_000 })
       expect(writePosts).toEqual([])
     } finally {
       releaseProject()
@@ -126,7 +116,7 @@ test.describe('D3: 项目主体加载三态', () => {
     await expect(page.getByText('页面加载失败')).toBeVisible({ timeout: 60_000 })
     const retryBtn = page.getByRole('button', { name: '重试', exact: true })
     await expect(retryBtn).toBeVisible({ timeout: 30_000 })
-    expect(await page.getByRole('button', { name: '下载模板' }).count()).toBe(0)
+    expect(await page.getByRole('button', { name: '设备数据 step 文件 · 下载模板' }).count()).toBe(0)
     expect(await page.getByText('±14h').count()).toBe(0)
     expect(await page.getByText(dsName).count()).toBe(0)
     expect(writePosts).toEqual([])
@@ -141,7 +131,7 @@ test.describe('D3: 项目主体加载三态', () => {
     const dsRowAfter = page.locator('tr', { hasText: dsName })
     await expect(dsRowAfter).toBeVisible({ timeout: 60_000 })
     await expect(dsRowAfter).toContainText(verBadge, { timeout: 30_000 })
-    await expect(dsRowAfter).toContainText(offsetText, { timeout: 30_000 })
+    await expect(dsRowAfter).toContainText(resolution, { timeout: 30_000 })
     const datasetGetCountAfter = await page.evaluate(() => performance.getEntriesByType('resource').filter(
       (r) => r.name.includes('/datasets'),
     ).length)

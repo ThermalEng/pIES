@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pies-job-runner"
-version = "1.3.0"
+version = "1.4.0"
 description = "pIES container orchestration proxy service (job_runner)"
 license = "MPL-2.0"
 requires-python = ">=3.12"

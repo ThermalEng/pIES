@@ -9,7 +9,7 @@ name:
 description: Deterministic seasonal moving-average predictor supporting joint multi-target batch inference from inline histories or CSV inputs.
 license: MPL-2.0
 compatibility:
-  pies: '>=1.3.0,<2.0.0'
+  pies: '>=1.4.0,<2.0.0'
 consumes: [ies.stage-input@1.0.0]
 produces: [ies.prediction-output@1.0.0]
 composition:

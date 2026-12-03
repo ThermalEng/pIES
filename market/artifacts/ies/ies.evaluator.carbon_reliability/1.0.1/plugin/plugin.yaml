@@ -9,7 +9,7 @@ name:
 description: Reference self-describing evaluator computing CO2 emissions from electricity and natural gas plus renewable and supply reliability KPIs, charts, and tables.
 license: MPL-2.0
 compatibility:
-  pies: '>=1.3.0,<2.0.0'
+  pies: '>=1.4.0,<2.0.0'
 consumes: [ies.engineering-solution@1.0.0]
 produces: [ies.evaluation-report@1.0.0]
 outputs: [metrics]

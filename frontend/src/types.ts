@@ -148,6 +148,7 @@ export interface Project {
   status: ProjectStatus
   owner_id: EntityId
   currency: Currency
+  project_baseline: { resolution: string; start_year: number; scenario_mode: string }
   schema_version: number
   current_draft_id: EntityId | null
   current_version_id: EntityId | null

@@ -57,11 +57,13 @@ Prior to materialization, sources for different devices do not need equal row co
 
 ## Upload Endpoint Recognition (`POST …/datasets/{id}/versions`)
 
-The dataset upload endpoint automatically detects step CSVs when the first line declares `# schema: ies.device-data` (files without `# schema:` follow the generic timestamp CSV pipeline; unknown `# schema` is rejected with `DATA-META-003`):
+The dataset upload endpoint accepts `ies.device-data` and `ies.price-series` through their `# schema:` metadata. A missing or unknown schema returns `DATA-META-003`.
 
 - Checks `# resolution` matches the upload request, `step` is contiguous from `0`, cells are non-empty and finite, and every column declares `unit.<col>` (violations return `400` `DATA-VAL-001`).
-- Generic form `fields` metadata does not apply to self-describing step CSVs and records a non-blocking warning `DATA-FILE-005` if passed.
+- Dataset versions can store source and conversion details in `provenance.conversion_note`. Cloning a project and exchanging a project package preserve this information.
 - Specific device, interface, and `source_mode` matching is verified when binding instances in project assembly.
+
+Profiles read the saved step series at its original resolution. Complete `data_full` series aligned to the project start year use calendar months. A standard 365-day `data_repeat` baseline uses non-leap month boundaries. Historical forecast inputs use relative steps. Zero fractions and flat segments inform review, while the format and binding contracts govern validation.
 
 ## Common Rejection Causes and Remedies
 

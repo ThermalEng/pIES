@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -30,8 +31,11 @@ OFFICIAL_DEVICE_IDS = (
 def official_device_path(type_id: str) -> Path:
     market = Path(__file__).resolve().parents[2] / "market" / "artifacts" / "ies"
     if market.is_dir():
-        return market / type_id / "r1" / f"{type_id}.device.yaml"
-    return Path("/app/official-suite") / f"{type_id}-r1.device.yaml"
+        path, = (market / type_id).glob(f"r*/{type_id}.device.yaml")
+        return path
+    suite = Path("/app/official-suite")
+    manifest = json.loads((suite / "manifest.json").read_text(encoding="utf-8"))
+    return suite / next(item["file"] for item in manifest["artifacts"] if item["id"] == type_id)
 
 
 @cache

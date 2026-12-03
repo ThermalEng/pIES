@@ -44,7 +44,7 @@ const PAGE_MESSAGES_ZH: Record<string, string> = {
   'ies.data.sample_generate': '内置样例数据',
   'ies.data.sample_title': '生成合成数据',
   'ies.data.sample_desc':
-    '基于典型工业园区场景合成的全年逐时数据(标准非闰年 365 天,确定性生成可复现)',
+    '可生成全年电负荷功率基线或完整一天的分时电价，供演示和教学。',
   'ies.data.sample_upload': '生成并上传',
   'ies.data.template_downloaded': '模板已下载',
   'ies.data.upload_result': '上传结果',
@@ -54,9 +54,9 @@ const PAGE_MESSAGES_ZH: Record<string, string> = {
   'ies.data.file_head_unreadable': '文件头读取失败，请重新选择文件后再上传',
   'ies.data.file_resolution': '文件分辨率',
   'ies.data.step_file_mode': '设备数据 step 文件',
-  'ies.data.step_file_note': '检测到设备数据 step 文件：分辨率、单位与来源以文件内容为准，此处不再填写字段描述与 UTC 偏移',
+  'ies.data.step_file_note': '分辨率、单位与来源模式由文件声明。',
   'ies.data.price_file_mode': '价格序列 step 文件',
-  'ies.data.price_file_note': '检测到价格序列 step 文件：分辨率与单位以文件内容为准，此处不再填写字段描述与 UTC 偏移；上传成功后可在结果与版本详情复制价格对象 ID',
+  'ies.data.price_file_note': '分辨率与单位由文件声明。上传后可复制价格对象 ID 到财务配置。',
   'ies.data.price_object_id': '价格对象 ID',
   'ies.data.copy': '复制',
   'ies.data.copied': '已复制',
@@ -487,7 +487,7 @@ const PAGE_MESSAGES_EN: Record<string, string> = {
   'ies.data.sample_generate': 'Built-in sample data',
   'ies.data.sample_title': 'Generate synthetic data',
   'ies.data.sample_desc':
-    'Synthetic full-year time-series data based on a typical industrial park (standard 365-day non-leap year, deterministic and reproducible)',
+    'Generate a full-year electric load baseline or a one-day time-of-use tariff for demonstrations.',
   'ies.data.sample_upload': 'Generate & upload',
   'ies.data.template_downloaded': 'Template downloaded',
   'ies.data.upload_result': 'Upload result',
@@ -499,10 +499,10 @@ const PAGE_MESSAGES_EN: Record<string, string> = {
   'ies.data.file_resolution': 'File resolution',
   'ies.data.step_file_mode': 'Device-data step file',
   'ies.data.step_file_note':
-    'Device-data step file detected: resolution, units and source follow the file; no field descriptions or UTC offset needed here',
+    'The file declares the resolution, units and source mode.',
   'ies.data.price_file_mode': 'Price-series step file',
   'ies.data.price_file_note':
-    'Price-series step file detected: resolution and unit follow the file; no field descriptions or UTC offset needed here. After upload, copy the price object ID from the result or version details',
+    'The file declares its resolution and unit. After uploading, copy the price object ID into the finance configuration.',
   'ies.data.price_object_id': 'Price object ID',
   'ies.data.copy': 'Copy',
   'ies.data.copied': 'Copied',

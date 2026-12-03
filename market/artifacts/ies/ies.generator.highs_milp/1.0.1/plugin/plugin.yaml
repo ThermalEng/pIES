@@ -9,7 +9,7 @@ name:
 description: Official deterministic HiGHS MILP Solver Bundle generator supporting full modeling, unit, tax, and on_demand_mutex acceleration rules.
 license: MPL-2.0
 compatibility:
-  pies: '>=1.3.0,<2.0.0'
+  pies: '>=1.4.0,<2.0.0'
 consumes: [ies.stage-input@1.0.0]
 produces: [ies.solver-bundle.mps@1.0.0]
 capabilities: [affine, mutex_bigm, finance.vat, finance.construction_input_vat, finance.income_tax, finance.credit_pools, finance.financial_facts, finance.frozen_baseline, finance.cashflow_difference, finance.cash_movements, finance.assets, finance.derived_tax, finance.monthly_demand, finance.affine_maintenance, finance.monthly_daily_prices, finance.affine_annual_om, finance.subcomponent_vat, finance.maintenance_depreciation, finance.ratio_residual, finance.net_cashflows, technical.step_constraints, network.closed_ports, modeling.system_equations, outputs.system_series, planning.construction_activation, finance.cost_occurrence, finance.scoped_amount_sources, finance.named_items, finance.amount_references, finance.amount_constraints]

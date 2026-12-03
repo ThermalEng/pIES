@@ -984,7 +984,7 @@ def test_dataset_validation(client: TestClient, db: Session) -> None:
     bad_csv = (
         b"timestamp,e_load,h_load\n"
         b"2025-01-01 00:00,1.0,2.0\n"
-        b"2025-01-01 01:00,1.0,2.0\n"  # 行数不足 8760 → DATA-TS-004
+        b"2025-01-01 01:00,1.0,2.0\n"  # 行数不足 8760 → DATA-META-003
     )
     resp = client.post(
         f"/api/projects/{pid}/datasets/{dataset_id}/versions",
@@ -995,7 +995,7 @@ def test_dataset_validation(client: TestClient, db: Session) -> None:
     assert resp.status_code == 400, resp.text
     body = resp.json()
     assert body["error"]["message_key"] == "ies.error.data_validation_failed"
-    assert any(d["code"] == "DATA-TS-004" for d in body["error"]["params"]["diagnostics"])
+    assert any(d["code"] == "DATA-META-003" for d in body["error"]["params"]["diagnostics"])
 
     # 标准模板下载(公开; UTF-8 BOM 起始)
     resp = client.get("/api/datasets/template", params={"resolution": "1h"})
