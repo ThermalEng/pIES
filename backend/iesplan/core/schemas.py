@@ -43,3 +43,8 @@ def contract_schema_path(filename: str) -> Path:
 @lru_cache(maxsize=32)
 def load_contract_schema(filename: str) -> dict[str, Any]:
     return json.loads(contract_schema_path(filename).read_text(encoding="utf-8"))
+
+
+def load_platform_semantics() -> dict[str, Any]:
+    """Load single-source platform engineering parameter semantics."""
+    return load_contract_schema("platform-semantics-1.0.0.json")

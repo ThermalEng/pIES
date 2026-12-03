@@ -3,6 +3,7 @@
  * Monthly overrides write all twelve months at once, never inherit patches.
  */
 import { Alert, Button, FormField, Input, Select } from '../../../components/ui'
+import type { EngineeringSemantics } from '../../../types'
 
 type Json = Record<string, unknown>
 type Price = Json & {
@@ -22,6 +23,7 @@ type Props = {
   disabled?: boolean
   profileId?: string | null
   profilePrices?: Record<string, Price>
+  priceKindSemantics?: EngineeringSemantics
 }
 
 const DAY_STEPS: Record<string, number> = { '15min': 96, '30min': 48, '1h': 24 }
@@ -101,7 +103,7 @@ function monthly(unit: string, resolution: string, prev?: Price): Price {
 }
 
 export default function MonthlyDailyPriceEditor({
-  mode, text, onChange, disabled = false, profileId, profilePrices = {},
+  mode, text, onChange, disabled = false, profileId, profilePrices = {}, priceKindSemantics,
 }: Props) {
   const doc = parseDoc(text)
   const specified = priceCatalog(doc)
@@ -174,7 +176,12 @@ export default function MonthlyDailyPriceEditor({
         return (
           <div key={id} style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--ies-color-border)' }}>
             <h4>{id} {baseline.direction ? `(${baseline.direction})` : ''}</h4>
-            <FormField label={`${id} 价格来源`} htmlFor={`${prefix}-kind`}>
+            <FormField
+              label={`${id} 价格来源`}
+              htmlFor={`${prefix}-kind`}
+              semantics={priceKindSemantics}
+              activeOption={kindValue}
+            >
               <Select id={`${prefix}-kind`} disabled={disabled || !valid}
                 value={kindValue} onChange={e => changeKind(id, e.target.value, current)}>
                 {mode === 'overrides' && <option value="inherit">沿用画像</option>}

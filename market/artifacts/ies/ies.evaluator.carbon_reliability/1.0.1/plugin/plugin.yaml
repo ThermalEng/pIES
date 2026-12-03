@@ -30,8 +30,11 @@ parameters_schema:
           zh-CN: 外购电排放因子
           en-US: Grid electricity emission factor
         description:
-          zh-CN: 每千瓦时购电对应的排放量，单位 kgCO₂/kWh
-          en-US: Emissions per kilowatt-hour imported, in kgCO₂/kWh
+          zh-CN: 外购电网电力的二氧化碳平均排放因子（单位：kgCO₂/kWh），按外购总电量线性核算间接电碳排放。
+          en-US: Average CO₂ emission factor for grid-imported electricity (kgCO₂/kWh), multiplied by total imported electricity to evaluate Scope-2 emissions.
+        impact:
+          zh-CN: 默认 0.5703 kgCO₂/kWh 对应全国电网平均参考因子；可根据项目所在区域电网当年公布值（如 0.42～0.65）调整，仅影响碳排放指标，不改变主求解调度。
+          en-US: Defaults to 0.5703 kgCO₂/kWh (national grid reference); adjust to your regional utility factor—affects carbon KPIs only without altering dispatch.
     gas_emission_factor_kg_per_m3:
       type: number
       minimum: 0
@@ -41,8 +44,11 @@ parameters_schema:
           zh-CN: 燃气排放因子
           en-US: Gas emission factor
         description:
-          zh-CN: 每立方米燃气输入对应的排放量，单位 kgCO₂/m³
-          en-US: Emissions per cubic meter of gas consumed, in kgCO₂/m³
+          zh-CN: 天然气燃烧的二氧化碳直接排放因子（单位：kgCO₂/Nm³），按燃气总消耗体积核算燃料直接碳排放。
+          en-US: Direct combustion CO₂ emission factor for natural gas (kgCO₂/m³), multiplied by total consumed fuel volume for Scope-1 emissions.
+        impact:
+          zh-CN: 默认 2.162 kgCO₂/m³ 为常见管道天然气参考值；若使用非常规燃气或沼气可按实测碳含量修改。
+          en-US: Defaults to 2.162 kgCO₂/m³ for pipeline natural gas; adjust if burning biogas or non-standard fuel gas.
     step_hours:
       type: number
       exclusiveMinimum: 0
@@ -52,8 +58,11 @@ parameters_schema:
           zh-CN: 计算步长
           en-US: Step duration
         description:
-          zh-CN: 将工程解中的功率按每步小时数积分为能量
-          en-US: Hours per calculation step used to integrate power into energy
+          zh-CN: 工程解序列单个时间步对应的时长 Δt（单位：小时），用于对功率序列积分求取电量或累计燃气量。
+          en-US: Duration Δt (hours) of each step in the engineering solution used to integrate power/flow rates into cumulative energy or fuel volume.
+        impact:
+          zh-CN: 须与项目基线分辨率保持一致：1h 填 1.0，30min 填 0.5，15min 填 0.25；填错会令统计排放量成倍偏差。
+          en-US: Must match project baseline resolution (1.0 for 1h, 0.5 for 30min, 0.25 for 15min); mismatch scales reported emissions proportionally.
     grid_import_variable_ids:
       type: array
       items:
@@ -64,8 +73,11 @@ parameters_schema:
           zh-CN: 购电变量标识
           en-US: Grid import variable IDs
         description:
-          zh-CN: 用于累计外购电量的工程解变量标识
-          en-US: Engineering solution variables used to tally imported energy
+          zh-CN: 字符串数组，列出工程解中代表外购电功率的接口/变量名称，供评价器汇总外购电量。
+          en-US: List of engineering-solution variable IDs representing grid-imported power for electricity tallying.
+        impact:
+          zh-CN: 使用官方电网连接模型（含 electricity_import）时保持默认即可；自定义电网模型改了端口名时需在此补充。
+          en-US: Keep defaults for the official grid_connection device (electricity_import); add custom port names if using a custom grid model.
     gas_input_variable_ids:
       type: array
       items:
@@ -76,8 +88,11 @@ parameters_schema:
           zh-CN: 燃气消耗变量标识
           en-US: Gas input variable IDs
         description:
-          zh-CN: 用于累计燃气消耗量的工程解变量标识
-          en-US: Engineering solution variables used to tally fuel gas consumed
+          zh-CN: 字符串数组，列出工程解中代表设备燃气输入体积流量的变量名称，供评价器汇总总耗气量。
+          en-US: List of engineering-solution variable IDs representing volumetric gas input flow for fuel carbon accounting.
+        impact:
+          zh-CN: 使用官方燃气锅炉或 CHP（含 gas_in）时保持默认即可；自定义燃气设备若用其他端口名需补充。
+          en-US: Keep defaults for official gas_boiler and CHP models (gas_in); append custom port names if renamed.
     generation_variable_ids:
       type: array
       items:
@@ -88,8 +103,11 @@ parameters_schema:
           zh-CN: 发电变量标识
           en-US: Generation variable IDs
         description:
-          zh-CN: 用于累计发电量的工程解变量标识
-          en-US: Engineering solution variables used to tally generation
+          zh-CN: 字符串数组，列出工程解中代表本地机组发电输出功率的变量名称，用于核算总发电量与绿电占比。
+          en-US: List of engineering-solution variable IDs representing local electric generation output for renewable-share KPIs.
+        impact:
+          zh-CN: 官方光伏、风机、CHP 均使用 electric_out，常规项目保持默认即可。
+          en-US: Official PV, wind, and CHP models all use electric_out; keep default for standard models.
     renewable_instance_ids:
       type: array
       items:
@@ -100,8 +118,11 @@ parameters_schema:
           zh-CN: 可再生能源实例标识
           en-US: Renewable instance IDs
         description:
-          zh-CN: 纳入可再生能源发电统计的实例标识
-          en-US: Instances whose production counts toward renewable generation
+          zh-CN: 字符串数组，显式指定纳入可再生能源发电量与绿电占比统计的设备实例名称（如 ["pv_1", "wind_1"]）。评价器仅统计该列表内实例的发电变量。
+          en-US: Explicit list of device instance IDs (e.g., ["pv_1", "wind_1"]) whose generation counts toward renewable output and renewable-share KPIs. The evaluator counts only instances listed here.
+        impact:
+          zh-CN: 留空（[]）时不会自动推断光伏或风机实例，绿电发电量与绿电占比将恒为 0；若需统计可再生能源占比，必须显式填入全部绿电设备实例名。
+          en-US: Leaving this empty ([]) yields zero renewable generation and 0% renewable share because PV/wind instances are not inferred automatically; explicitly list all renewable generator instance IDs.
     demand_instance_ids:
       type: array
       items:
@@ -112,8 +133,11 @@ parameters_schema:
           zh-CN: 负荷实例标识
           en-US: Demand instance IDs
         description:
-          zh-CN: 参与供能可靠性评价的负荷实例标识
-          en-US: Load instances included in supply reliability evaluation
+          zh-CN: 字符串数组，指定参与供能可靠性与负荷满足率统计的末端负荷实例名称；当提供实例列表时，匹配这些实例中属于 demand_variable_ids 的 kW 序列；留空时仅匹配变量名为 load_kw 的序列。
+          en-US: List of end-use load instance IDs for supply reliability and demand-served metrics. When non-empty, matches kW series whose variable_id is in demand_variable_ids for those instances; when empty, matches only variable_id == "load_kw".
+        impact:
+          zh-CN: 官方电负荷模型（ies.device.electric_load）的端口名为 electricity_in 而非 load_kw，若留空将匹配不到负荷序列并导致可靠率指标缺失；常规项目须显式填入电负荷实例名（如 ["elec_load_1"]）。
+          en-US: Official electric_load uses port electricity_in rather than load_kw, so leaving this empty leaves reliability metrics missing on standard projects; explicitly list your electric load instance IDs (e.g., ["elec_load_1"]).
     demand_variable_ids:
       type: array
       items:
@@ -124,8 +148,11 @@ parameters_schema:
           zh-CN: 负荷变量标识
           en-US: Demand variable IDs
         description:
-          zh-CN: 用于统计已供电量的工程解变量标识
-          en-US: Engineering solution variables used to tally served demand
+          zh-CN: 字符串数组，列出工程解中代表实际已满足负荷功率（kW）的变量名称，用于统计供能可靠性指标。
+          en-US: List of engineering-solution variable IDs representing served demand power (kW) for supply-reliability metrics.
+        impact:
+          zh-CN: 官方电负荷模型使用 electricity_in，需配合在 demand_instance_ids 中列出对应负荷实例名才能生效；自定义负荷模型若端口名不同需补充至此列表。
+          en-US: Official electric_load uses electricity_in and requires listing the load instance in demand_instance_ids; append custom load port names if renamed.
 resources:
   default:
     cpu: 1

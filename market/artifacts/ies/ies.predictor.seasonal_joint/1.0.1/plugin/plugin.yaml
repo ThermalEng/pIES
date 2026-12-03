@@ -33,8 +33,11 @@ parameters_schema:
           zh-CN: 季节周期
           en-US: Season length
         description:
-          zh-CN: 参与季节性预测的历史周期步数
-          en-US: Historical cycle length in calculation steps
+          zh-CN: 季节性滑动平均模型提取周期性规律的基本周期步数（正整数，如逐时日周期取 24、周周期取 168）。
+          en-US: Fundamental cycle length in steps used by the seasonal moving-average predictor (positive integer, e.g., 24 for hourly diurnal cycle or 168 for weekly cycle).
+        impact:
+          zh-CN: 按项目时间分辨率匹配自然周期：1h 分辨率按日周期填 24、30min 填 48、15min 填 96；周期选错会导致昼夜峰谷错位。
+          en-US: Match your project resolution (24 for 1h, 48 for 30min, 96 for 15min daily cycles); mismatched lengths shift diurnal peaks.
     seasonal_weight:
       type: number
       minimum: 0
@@ -45,8 +48,11 @@ parameters_schema:
           zh-CN: 季节分量权重
           en-US: Seasonal component weight
         description:
-          zh-CN: 对季节性预测分量赋予的比例，1 表示完全使用季节性分量
-          en-US: Weight of the seasonal forecast component, with 1 using that component alone
+          zh-CN: 历史同相位周期均值在混合预测值中所占的无量纲权重（区间 [0, 1]），其余权重 1 − w 分配给近期平滑趋势分量。
+          en-US: Dimensionless weight in [0, 1] assigned to the historical same-phase seasonal mean, with the remainder (1 − w) given to recent smoothed levels.
+        impact:
+          zh-CN: 负荷昼夜规律稳定（如办公/商业建筑）宜取 0.7～0.9；近期负荷突变明显时适当调低至 0.4～0.6 以更快跟踪新水平。
+          en-US: Use 0.7–0.9 for regular diurnal commercial loads, or lower to 0.4–0.6 when recent load shifts should carry more weight.
     smoothing_window:
       type: integer
       minimum: 1
@@ -56,8 +62,11 @@ parameters_schema:
           zh-CN: 平滑窗口
           en-US: Smoothing window
         description:
-          zh-CN: 用于平滑残差或近期输入的样本步数
-          en-US: Number of recent samples used by the smoothing window
+          zh-CN: 计算近期水平趋势分量所取的历史末尾连续样本步数（正整数）。
+          en-US: Number of trailing historical steps averaged to form the recent trend component (positive integer).
+        impact:
+          zh-CN: 窗口越大预测曲线越平缓、抗噪声能力越强，但可能削平尖峰波动；常规逐时数据保持 3～6 步即可。
+          en-US: Larger windows suppress noise but soften short-term spikes; keep 3–6 steps for typical hourly series.
 resources:
   default:
     cpu: 1

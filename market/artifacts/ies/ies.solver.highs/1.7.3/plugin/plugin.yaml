@@ -29,8 +29,11 @@ parameters_schema:
           zh-CN: 求解线程数
           en-US: Solver threads
         description:
-          zh-CN: 为当前求解执行指定的线程数
-          en-US: Number of threads assigned to the solver
+          zh-CN: 分配给 HiGHS 求解器内部并行线性代数与分支定界搜索的工作线程数（正整数，受运行容器可用 CPU 核数上限钳位）。
+          en-US: Number of worker threads allocated to HiGHS for parallel linear algebra and branch-and-bound search (positive integer, clamped to container CPU limits).
+        impact:
+          zh-CN: 留空则由求解器自动按容器配额选择；增大线程数可加快大型 LP/MILP 求解，但也会略增内存占用，单机并行跑多任务时建议设 2～4 线程以防争抢核数。
+          en-US: Leave blank to auto-select within container quotas; more threads accelerate large solves at slightly higher memory usage, while 2–4 threads work well when running concurrent tasks.
 resources:
   default:
     cpu: 4

@@ -2,6 +2,7 @@
 import { useState } from 'react'
 import { Alert, Button, FormField, Input } from '../../../components/ui'
 import { pt } from '../../../i18n/pageMessages'
+import type { EngineeringSemantics } from '../../../types'
 
 type Rate = { rate: { value: string; unit: string } }
 type Catalog = Record<string, Rate>
@@ -12,6 +13,7 @@ type Props = {
   disabled?: boolean
   profileId?: string | null
   profileCharges?: Catalog
+  demandRateSemantics?: EngineeringSemantics
 }
 
 function readDoc(text: string): Record<string, unknown> | null {
@@ -38,7 +40,15 @@ function readCharges(doc: Record<string, unknown> | null): Catalog | null {
   return source as Catalog
 }
 
-export default function DemandRateEditor({ mode, text, onChange, disabled = false, profileId, profileCharges = {} }: Props) {
+export default function DemandRateEditor({
+  mode,
+  text,
+  onChange,
+  disabled = false,
+  profileId,
+  profileCharges = {},
+  demandRateSemantics,
+}: Props) {
   const [newId, setNewId] = useState('')
   const [newRate, setNewRate] = useState('')
   const [message, setMessage] = useState<string | null>(null)
@@ -86,7 +96,7 @@ export default function DemandRateEditor({ mode, text, onChange, disabled = fals
         return (
           <div key={id} className="ies-flex" style={{ marginTop: 'var(--ies-space-2)', alignItems: 'end', gap: 'var(--ies-space-2)', flexWrap: 'wrap' }}>
             <div style={{ flex: '1 1 180px' }}>
-              <FormField label={`${id} (${unit})`} htmlFor={`${mode}-demand-${id}`}>
+              <FormField label={`${id} (${unit})`} htmlFor={`${mode}-demand-${id}`} semantics={demandRateSemantics}>
                 <Input id={`${mode}-demand-${id}`} value={value}
                   placeholder={mode === 'overrides' ? `${pt('ies.finance.demand_inherit')}: ${entry.rate.value}` : undefined}
                   onChange={(e) => editRate(id, e.target.value, unit)} disabled={disabled || (!!text.trim() && (!doc || !validCharges))} />
@@ -104,11 +114,11 @@ export default function DemandRateEditor({ mode, text, onChange, disabled = fals
           <FormField label={pt('ies.finance.demand_id')} htmlFor="finance-demand-new-id">
             <Input id="finance-demand-new-id" value={newId} onChange={(e) => setNewId(e.target.value)} disabled={disabled} />
           </FormField>
-          <FormField label={`${pt('ies.finance.demand_rate')} (${currency}/kW)`} htmlFor="finance-demand-new-rate"
-            hint={<EngineeringHelp name={pt('ies.finance.demand_rate')} semantics={engineeringDescription(
-              '需量单价乘以各自然月的最大计费功率，按月计费。',
-              'Multiply this rate by each calendar month’s maximum billable power to obtain the monthly charge.',
-            )} />}>
+          <FormField
+            label={`${pt('ies.finance.demand_rate')} (${currency}/kW)`}
+            htmlFor="finance-demand-new-rate"
+            semantics={demandRateSemantics}
+          >
             <Input id="finance-demand-new-rate" value={newRate} onChange={(e) => setNewRate(e.target.value)} disabled={disabled} />
           </FormField>
           <Button variant="secondary" disabled={disabled || (!!text.trim() && (!doc || !validCharges))} onClick={() => {
@@ -126,4 +136,3 @@ export default function DemandRateEditor({ mode, text, onChange, disabled = fals
     </div>
   )
 }
-import { EngineeringHelp, engineeringDescription } from '../../../components/EngineeringHelp'

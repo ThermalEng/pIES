@@ -1,0 +1,749 @@
+{
+  "schema": "ies.platform-semantics",
+  "schema_version": "1.0.0",
+  "domains": {
+    "finance": {
+      "profile_select": {
+        "label": { "zh-CN": "地区财务画像", "en-US": "Regional Finance Profile" },
+        "description": {
+          "zh-CN": "定义地区基准币种、能源价目、两部制需量单价、设备财务类别、折旧与残值规则及增值税/所得税/附加税税率的不可变基准模板（FinanceProfile）。",
+          "en-US": "Immutable regional financial baseline (FinanceProfile) defining currency, energy tariffs, two-part demand rates, asset depreciation and residual rules, and VAT/income/surcharge tax rates."
+        },
+        "impact": {
+          "zh-CN": "切换地区画像会重算项目有效财务快照并使既有规划配置失效；常规项目先绑定所在省市画像，再在项目财务覆盖中按本工程实际电价或设备造价微调。",
+          "en-US": "Switching the regional profile recomputes the effective financial snapshot and invalidates saved planning configs; bind the closest regional profile first, then tailor project-specific prices or costs in Overrides."
+        }
+      },
+      "profile_doc": {
+        "label": { "zh-CN": "财务画像文档", "en-US": "Finance Profile Document" },
+        "description": {
+          "zh-CN": "遵循 ies.finance-profile@1.0.0 的完整 JSON 定义，包含 profile 标识、币种、tax_rules、finance_types、energy_prices 与 demand_charges；金额与精确小数须使用十进制字符串以防浮点舍入误差。",
+          "en-US": "Complete ies.finance-profile@1.0.0 JSON document specifying profile metadata, currency, tax_rules, finance_types, energy_prices, and demand_charges; monetary values and exact rates use decimal strings to avoid floating-point drift."
+        },
+        "impact": {
+          "zh-CN": "税率、折旧年限与资产残值会直接参与税后净现值（NPV）联合优化；若只需调整单个项目的电价或造价，优先在“项目财务覆盖”中修改，无需重复登记新地区画像。",
+          "en-US": "Tax rates, depreciation lifetimes, and residual ratios directly enter after-tax NPV optimization; use Project Overrides rather than registering a new regional profile when only single-project prices or unit costs differ."
+        }
+      },
+      "overrides_doc": {
+        "label": { "zh-CN": "项目财务覆盖", "en-US": "Project Finance Overrides" },
+        "description": {
+          "zh-CN": "基于已绑定 FinanceProfile 的项目级声明式覆写文档（ies.finance-overrides@1.0.0），与画像合并后生成不可变的 EffectiveFinanceConfig 供装配与求解唯一消费。",
+          "en-US": "Project-level declarative overrides (ies.finance-overrides@1.0.0) merged with the bound FinanceProfile to materialize the immutable EffectiveFinanceConfig consumed by assembly and optimization."
+        },
+        "impact": {
+          "zh-CN": "仅需写入与地区画像不同的条目（如园区协议电价、定制设备单位造价或特定需量费率），其余参数自动沿用地区画像；保存后立即生成新有效快照并提示重新核对规划。",
+          "en-US": "Declare only entries that differ from the regional profile (such as negotiated campus tariffs, custom unit CAPEX, or contract demand rates); omitted items inherit from the regional profile."
+        }
+      },
+      "demand_rate": {
+        "label": { "zh-CN": "月度需量单价", "en-US": "Monthly Demand Charge Rate" },
+        "description": {
+          "zh-CN": "两部制电价中的最大需量计费单价（单位：<币种>/kW·月），按自然月内计费端口最大功率包络 P_max,m 乘以本单价计入对应运营月基本电费。",
+          "en-US": "Two-part tariff maximum-demand charge rate (<currency>/kW·month), multiplied by each calendar month's peak billable power envelope P_max,m to compute monthly demand charges."
+        },
+        "impact": {
+          "zh-CN": "该单价越高，系统在优化时越倾向于配置储能削峰或控制瞬时最大购电功率；工业大用户一般按当地电网公司公布的“最大需量电价”（如 38～48 元/kW·月）填写。",
+          "en-US": "Higher demand rates incentivize peak-shaving storage and tighter peak import limits during optimization; enter the utility's published maximum-demand tariff (e.g., 38–48 CNY/kW·month)."
+        },
+        "example": {
+          "zh-CN": "例：40（表示每月每千瓦最大需量收费 40 元）",
+          "en-US": "Example: 40 (40 CNY per kW of monthly peak demand)"
+        }
+      },
+      "price_kind": {
+        "label": { "zh-CN": "能源价格来源", "en-US": "Energy Price Source" },
+        "description": {
+          "zh-CN": "定义能源购售单价序列的构造与物化形态，计费时逐时步按 Σ(price[t] × E[t]) 核算并由条目的 direction（purchase/sale）决定会计收支符号。",
+          "en-US": "Defines how the energy price series is parameterized and materialized; energy charges evaluate Σ(price[t] × E[t]) with accounting sign governed by the entry's direction (purchase/sale)."
+        },
+        "impact": {
+          "zh-CN": "固定单一气价/热价选“常数”；按月区分峰谷平分时电价选“月份日曲线”；含全年现货或逐年电价预测选“全期序列”。",
+          "en-US": "Choose Constant for flat gas/heat tariffs, Monthly daily for seasonal time-of-use electricity tariffs, or Full time series for spot-market or multi-year price forecasts."
+        },
+        "options": {
+          "constant": {
+            "label": { "zh-CN": "常数", "en-US": "Constant" },
+            "description": {
+              "zh-CN": "全运营期所有时间步采用同一标量单价（精确十进制字符串 + 单位）。",
+              "en-US": "Single scalar unit price applied identically to every operating step."
+            },
+            "impact": {
+              "zh-CN": "适用于天然气、市政热力或单一制电价等无峰谷时段差异的能源品种。",
+              "en-US": "Best for natural gas, district heating, or flat tariffs without time-of-use variation."
+            }
+          },
+          "monthly_daily": {
+            "label": { "zh-CN": "月份日曲线", "en-US": "Monthly Daily Curve" },
+            "description": {
+              "zh-CN": "为 1–12 月分别指定一条单日价格序列对象（24/48/96 步），物化时按公历自然月逐日展开至全运营期。",
+              "en-US": "Assigns one single-day price curve (24/48/96 steps) to each month 1–12 and expands it across calendar days of every operating year."
+            },
+            "impact": {
+              "zh-CN": "最贴合中国工商业分月分时（尖峰平谷）代理购电电价；须提前在数据管理页上传每日价格 CSV 并填入对应对象 ID。",
+              "en-US": "Matches monthly time-of-use utility tariffs; upload single-day price CSVs in Data Management first and reference their object IDs."
+            }
+          },
+          "time_series": {
+            "label": { "zh-CN": "全期序列", "en-US": "Full Time Series" },
+            "description": {
+              "zh-CN": "引用一条长度精确等于全运营期总步数的价格序列对象，原样逐点计价。",
+              "en-US": "References a price-series object whose length matches the full operating horizon step-for-step."
+            },
+            "impact": {
+              "zh-CN": "适用于电力现货市场逐时电价或逐年变动电价场景；长度须与项目运营年限和分辨率完全一致。",
+              "en-US": "Use for hourly spot-market prices or year-by-year escalating tariff forecasts matching the exact horizon length."
+            }
+          },
+          "inherit": {
+            "label": { "zh-CN": "沿用画像", "en-US": "Inherit from Profile" },
+            "description": {
+              "zh-CN": "移除项目覆盖中的同名价格项，完全回退至已绑定地区财务画像的原始定义。",
+              "en-US": "Removes the project-level override entry so pricing reverts to the bound regional FinanceProfile."
+            },
+            "impact": {
+              "zh-CN": "用于取消本项目对该能源品种的特殊定价，恢复地区基准电价或气价。",
+              "en-US": "Reverts this energy carrier to the regional baseline tariff."
+            }
+          }
+        }
+      }
+    },
+    "economic_bindings": {
+      "cost_mode": {
+        "label": { "zh-CN": "成本绑定模式", "en-US": "Cost Binding Mode" },
+        "description": {
+          "zh-CN": "显式声明设备实例是否纳入项目财务投资与运维成本核算（平台严禁按设备名称或类型自动猜测经济相关性）。",
+          "en-US": "Explicitly declares whether a device instance participates in capital and O&M cost accounting (the platform never infers economic relevance from device names or types)."
+        },
+        "impact": {
+          "zh-CN": "新建或需要计提造价与运维费的设备选“参与计价”；既有免费存量设备、纯边界负荷节点或无需计费的虚拟汇流节点选“不计成本”。",
+          "en-US": "Select Costed for new equipment or assets with CAPEX/O&M; select None for sunk existing assets, demand sinks, or non-costed boundary nodes."
+        },
+        "options": {
+          "costed": {
+            "label": { "zh-CN": "参与计价", "en-US": "Costed" },
+            "description": {
+              "zh-CN": "关联到有效财务配置中的具体 finance_type，并按成本驱动量计算初投资、固定运维与可变运维现金流。",
+              "en-US": "Binds the instance to a finance_type in EffectiveFinanceConfig to evaluate CAPEX, fixed O&M, and variable O&M."
+            },
+            "impact": {
+              "zh-CN": "必须继续选择财务类别并绑定对应规模或电量驱动项，否则装配预检会拦截。",
+              "en-US": "Requires selecting a finance type and binding its required cost drivers before validation passes."
+            }
+          },
+          "none": {
+            "label": { "zh-CN": "不计成本", "en-US": "None" },
+            "description": {
+              "zh-CN": "显式声明该设备实例不产生设备级投资与运维现金流（仅参与物理平衡及独立计量购售电费）。",
+              "en-US": "Explicitly excludes the instance from equipment CAPEX/O&M while keeping its physical balance and independent metered energy tariffs."
+            },
+            "impact": {
+              "zh-CN": "适用于公共电网连接点（电费走下方计量绑定）、电/热/冷负荷节点以及不计初投资的已有设备。",
+              "en-US": "Typical for grid connection points (billed via metered tariffs below), load nodes, and existing assets with zero incremental CAPEX."
+            }
+          }
+        }
+      },
+      "finance_type": {
+        "label": { "zh-CN": "财务设备类别", "en-US": "Financial Asset Category" },
+        "description": {
+          "zh-CN": "对应 EffectiveFinanceConfig 中声明的财务类别条目，决定单位投资成本函数、折旧年限、残值率、进项税率与运维费率口径。",
+          "en-US": "References a finance_type declared in EffectiveFinanceConfig governing unit CAPEX formulas, depreciation lifetime, residual ratio, VAT rate, and O&M rules."
+        },
+        "impact": {
+          "zh-CN": "技术模型与财务类别解耦：例如两台技术模型相同的热泵，可分别绑定“空气源热泵”和“地源热泵”两种不同造价与折旧规则。",
+          "en-US": "Decouples technical models from finance rules: identical heat-pump models can bind to distinct air-source vs ground-source cost and depreciation profiles."
+        }
+      },
+      "driver_source": {
+        "label": { "zh-CN": "驱动来源类型", "en-US": "Driver Source Type" },
+        "description": {
+          "zh-CN": "指定财务成本函数自变量取自设备的非时变技术常量（property）还是时序端口变量聚合结果（interface）。",
+          "en-US": "Specifies whether the financial cost driver reads a time-invariant device property or an aggregated time-series interface variable."
+        },
+        "impact": {
+          "zh-CN": "按装机容量计价的初投资与年固定运维选 property（如 rated_power_kw、capacity_kwh）；按实际发电量/供热量计价的可变运维或燃料费选 interface。",
+          "en-US": "Choose property for capacity-based CAPEX/fixed O&M (e.g., rated_power_kw, capacity_kwh); choose interface for output-based variable O&M."
+        },
+        "options": {
+          "property": {
+            "label": { "zh-CN": "设备属性（property）", "en-US": "Device Property" },
+            "description": {
+              "zh-CN": "直接读取设备常量参数或对应规划容量决策变量，保留其物理单位。",
+              "en-US": "Reads a constant device property or its associated capacity decision variable with its physical unit."
+            },
+            "impact": {
+              "zh-CN": "设备容量参与规划优化时，投资与运维费用会随规划容量自动联动缩放。",
+              "en-US": "When capacity is a planning variable, CAPEX and fixed O&M scale automatically with the optimized size."
+            }
+          },
+          "interface": {
+            "label": { "zh-CN": "端口序列（interface）", "en-US": "Interface Series" },
+            "description": {
+              "zh-CN": "读取设备时序接口变量并经所选聚合方式归约为标量或年度量。",
+              "en-US": "Reads a device time-series port and aggregates it via the selected aggregation operator."
+            },
+            "impact": {
+              "zh-CN": "适用于按实际输出电量、供热量或燃料耗量结算的变动费用。",
+              "en-US": "Use for variable costs billed per unit of delivered electricity, heat, or fuel."
+            }
+          }
+        }
+      },
+      "aggregation": {
+        "label": { "zh-CN": "序列聚合方式", "en-US": "Series Aggregation" },
+        "description": {
+          "zh-CN": "定义逐时步端口变量 x[t] 转换为计费驱动量的数学算子；系统严格按量纲校验聚合结果与单价分母量纲的一致性。",
+          "en-US": "Mathematical operator reducing step-wise port series x[t] into a billable quantity; assembly enforces strict dimensional compatibility with the tariff or cost denominator."
+        },
+        "impact": {
+          "zh-CN": "端口单位为功率（kW/MW）而单价按能量（元/kWh、元/GJ）结算时必须选 integrate_positive；端口本身已是每步能量/流量体积（如 m³/step）时选 sum_positive。",
+          "en-US": "Choose integrate_positive whenever a power port (kW/MW) is billed per energy unit (CNY/kWh); choose sum_positive when each step already carries an integrated energy or volume quantity."
+        },
+        "options": {
+          "integrate_positive": {
+            "label": { "zh-CN": "正向时间积分（integrate_positive）", "en-US": "Positive Time Integration (integrate_positive)" },
+            "description": {
+              "zh-CN": "对端口正向部分按时间步长 Δt 积分：Σ max(x[t], 0) · Δt，自动将功率量纲转换为能量量纲（如 kW × h → kWh）。",
+              "en-US": "Integrates positive port flow over step duration Δt: Σ max(x[t], 0) · Δt, converting power into energy (e.g., kW × h → kWh)."
+            },
+            "impact": {
+              "zh-CN": "最常用选项：适用于绝大多数以 kW/MW 表示功率、按 kWh/MWh 计价的购售电、供热供冷及可变运维场景，无论 15min/30min/1h 分辨率均自动折算准确电量。",
+              "en-US": "Default choice for kW/MW power ports billed per kWh/MWh across 15min, 30min, or 1h resolutions."
+            }
+          },
+          "sum_positive": {
+            "label": { "zh-CN": "正向直接求和（sum_positive）", "en-US": "Positive Direct Sum (sum_positive)" },
+            "description": {
+              "zh-CN": "对端口正向部分直接逐点相加：Σ max(x[t], 0)，不乘以时间步长 Δt，输出保持原端口单位。",
+              "en-US": "Sums positive step values directly: Σ max(x[t], 0) without multiplying by Δt, preserving the original port unit."
+            },
+            "impact": {
+              "zh-CN": "仅当端口数值本身已代表“本步消耗/产出的能量或体积总量”时使用；若误用于 kW 功率端口，会在量纲检查处报错阻断。",
+              "en-US": "Use only when each step value is already an energy or volume amount; applying it to a kW power port against a per-kWh price is rejected by dimensional checks."
+            }
+          }
+        }
+      },
+      "tariff_price": {
+        "label": { "zh-CN": "绑定能源价格", "en-US": "Bound Energy Tariff" },
+        "description": {
+          "zh-CN": "关联 EffectiveFinanceConfig.energy_prices 中的具体价格条目；条目的 carrier 须与所选设备端口载体一致，direction（purchase/sale）决定该计费项记为支出还是收入。",
+          "en-US": "References an entry in EffectiveFinanceConfig.energy_prices; its carrier must match the selected port and its direction (purchase/sale) determines cash outflow vs inflow."
+        },
+        "impact": {
+          "zh-CN": "购电/购气绑定 direction=purchase 的单价，余电上网/对外售热绑定 direction=sale 的单价；端口物理流向与计费方向须对应，避免把售电算成买电支出。",
+          "en-US": "Bind import/fuel ports to purchase tariffs and export/sales ports to sale tariffs so cashflow signs match actual site settlement."
+        }
+      },
+      "demand_billing": {
+        "label": { "zh-CN": "自然月需量计费", "en-US": "Natural-Month Demand Billing" },
+        "description": {
+          "zh-CN": "将非负电力输出端口（通常为电网向园区供电出口）绑定至两部制需量费率，按公历自然月对全月各步功率取上包络最大值计收月度需量费。",
+          "en-US": "Binds a non-negative electric supply port (typically grid-to-campus import) to a two-part demand charge evaluated on the peak power within each Gregorian calendar month."
+        },
+        "impact": {
+          "zh-CN": "启用后，任何单月某一个 15/30/60 分钟尖峰负荷都会抬高整月基本电费，优化器会自动权衡储能削峰收益与储能投资成本。",
+          "en-US": "Once enabled, even a single peak interval raises that month's demand bill, driving the optimizer to balance storage peak-shaving savings against CAPEX."
+        }
+      }
+    },
+    "planning": {
+      "sense": {
+        "label": { "zh-CN": "优化方向", "en-US": "Optimization Sense" },
+        "description": {
+          "zh-CN": "指定数学规划目标函数的极值方向（maximize 最大化或 minimize 最小化）。",
+          "en-US": "Specifies whether the mathematical optimization problem maximizes or minimizes the declared objective expression."
+        },
+        "impact": {
+          "zh-CN": "以收益类指标（如税后净现值 system.after_tax_npv）为目标时选“最大化”；以成本或排放类指标（如总成本、碳排量）为目标时选“最小化”，选反会得到极端反常方案。",
+          "en-US": "Choose Maximize for profit metrics (such as system.after_tax_npv) and Minimize for total cost or emissions; reversing the sense produces inverted designs."
+        },
+        "options": {
+          "maximize": {
+            "label": { "zh-CN": "最大化（maximize）", "en-US": "Maximize" },
+            "description": {
+              "zh-CN": "在满足全部物理与财务约束的可行域内求解目标表达式的最大值。",
+              "en-US": "Finds the feasible design and dispatch maximizing the objective expression."
+            },
+            "impact": {
+              "zh-CN": "适用于税后 NPV、年化净收益等越大越好的经济评价目标。",
+              "en-US": "Standard choice for after-tax NPV or net economic return objectives."
+            }
+          },
+          "minimize": {
+            "label": { "zh-CN": "最小化（minimize）", "en-US": "Minimize" },
+            "description": {
+              "zh-CN": "在满足全部物理与财务约束的可行域内求解目标表达式的最小值。",
+              "en-US": "Finds the feasible design and dispatch minimizing the objective expression."
+            },
+            "impact": {
+              "zh-CN": "适用于全周期总费用、年运行成本或碳排放总量等越小越好的目标。",
+              "en-US": "Standard choice for total lifecycle cost, annual operating expense, or carbon emissions."
+            }
+          }
+        }
+      },
+      "objective_expression": {
+        "label": { "zh-CN": "目标函数表达式", "en-US": "Objective Expression" },
+        "description": {
+          "zh-CN": "声明式目标表达式：全周期税后最优规划使用保留完整目标表达式 system.after_tax_npv（仅用于完整目标表达式，不可与其他项拼接）；普通标量目标可引用财务分量标识符（如 <instance_id>__upfront_capex、<binding_id>__period_energy_purchase）或命名金额，并保持与所选生成器能力相容的线性/仿射结构。",
+          "en-US": "Declarative objective expression: full-lifecycle after-tax optimization uses the reserved whole-objective expression system.after_tax_npv (valid only as the complete objective expression); ordinary scalar objectives may reference financial component identifiers (such as <instance_id>__upfront_capex or <binding_id>__period_energy_purchase) or named amounts while keeping linear/affine structure compatible with the chosen generator."
+        },
+        "impact": {
+          "zh-CN": "商业园区光储与多能规划推荐填 system.after_tax_npv 并配合“最大化”，使增值税抵扣、折旧税盾与分时需量电费直接参与最优容量决策。",
+          "en-US": "For commercial campus planning, maximize system.after_tax_npv so VAT credits, depreciation tax shields, and TOU/demand charges directly guide optimal sizing."
+        },
+        "example": {
+          "zh-CN": "例：system.after_tax_npv（仅用于完整目标表达式）",
+          "en-US": "Example: system.after_tax_npv (complete objective expression only)"
+        }
+      },
+      "lower_bound": {
+        "label": { "zh-CN": "规划变量下界", "en-US": "Planning Variable Lower Bound" },
+        "description": {
+          "zh-CN": "决策变量搜索区间的下限（按本行声明的单位换算），求解前与设备模型该参数的 valid_range 取数学交集。",
+          "en-US": "Lower bound of the decision variable search interval (in the declared row unit), intersected with the device property's valid_range before solving."
+        },
+        "impact": {
+          "zh-CN": "设为 0 表示允许优化器在经济性不佳时不建设该设备；若项目有强制最低装机要求（如屋顶必装 500 kWp 光伏），可直接填入该下限。",
+          "en-US": "Set to 0 to let the optimizer skip uneconomic equipment; raise it to enforce a minimum mandated capacity (e.g., at least 500 kWp of rooftop PV)."
+        }
+      },
+      "upper_bound": {
+        "label": { "zh-CN": "规划变量上界", "en-US": "Planning Variable Upper Bound" },
+        "description": {
+          "zh-CN": "决策变量搜索区间的上限（按本行声明的单位换算），求解前与设备模型该参数的 valid_range 取数学交集；含互斥或建设激活约束时须保持有限上界。",
+          "en-US": "Upper bound of the decision variable search interval (in the declared row unit), intersected with the device property's valid_range; finite upper bounds are required for Big-M activation or mutual-exclusion constraints."
+        },
+        "impact": {
+          "zh-CN": "按场地屋顶面积、变压器增容上限或机房空间填写真实物理上限；上界设得过宽（如比实际大 100 倍）会拖慢混合整数求解收敛速度。",
+          "en-US": "Set a realistic physical limit based on roof area, transformer headroom, or plant room space; overly loose upper bounds (e.g., 100x realistic size) slow MILP convergence."
+        }
+      },
+      "constraint_type": {
+        "label": { "zh-CN": "规划约束类型", "en-US": "Planning Constraint Type" },
+        "description": {
+          "zh-CN": "决定约束表达式的求值域与作用域（标量容量/总量、逐时步耦合关系或年度命名金额关系）。",
+          "en-US": "Determines the evaluation domain and scope of the constraint expression (scalar limits, step-wise relations, or annual named financial amounts)."
+        },
+        "impact": {
+          "zh-CN": "限制装机容量或总碳排选常规标量约束；限制任意时刻两台设备出力比例或爬坡选 step_relation；限制预算总额或补贴占比选 amount_relation。",
+          "en-US": "Use scalar limits for capacity/emissions caps, step_relation for per-step operational coupling, and amount_relation for budget or financial-component caps."
+        },
+        "options": {
+          "load_balance": {
+            "label": { "zh-CN": "负荷平衡（load_balance）", "en-US": "Load Balance (load_balance)" },
+            "description": {
+              "zh-CN": "表达节点或系统级供需平衡补充约束。",
+              "en-US": "Expresses supplementary supply-demand balance constraints at node or system level."
+            },
+            "impact": {
+              "zh-CN": "常规连线母线已自动生成能量平衡，仅在需要额外跨系统平衡约束时使用。",
+              "en-US": "Canvas bus connections already enforce energy balance automatically; use only for additional cross-system balance rules."
+            }
+          },
+          "capacity_limit": {
+            "label": { "zh-CN": "容量上限（capacity_limit）", "en-US": "Capacity Limit (capacity_limit)" },
+            "description": {
+              "zh-CN": "约束多个设备规划容量变量的线性组合（如总装机功率或联合占地面积上限）。",
+              "en-US": "Bounds a linear combination of equipment capacity variables (such as combined installed power or shared footprint)."
+            },
+            "impact": {
+              "zh-CN": "适用于多台设备共享场地面积、配电变压器容量或投资配额的场景。",
+              "en-US": "Use when multiple candidate units share roof space, substation headroom, or capacity quotas."
+            }
+          },
+          "co2_limit": {
+            "label": { "zh-CN": "碳排约束（co2_limit）", "en-US": "CO₂ Limit (co2_limit)" },
+            "description": {
+              "zh-CN": "对全周期或年度二氧化碳排放总量施加线性上限。",
+              "en-US": "Imposes a linear cap on annual or lifecycle carbon dioxide emissions."
+            },
+            "impact": {
+              "zh-CN": "用于低碳/零碳园区强制减排考核，限制过高购电或燃气锅炉耗量。",
+              "en-US": "Enforces low-carbon or net-zero campus emissions targets."
+            }
+          },
+          "annual_purchase_cost_limit": {
+            "label": { "zh-CN": "年购能费上限（annual_purchase_cost_limit）", "en-US": "Annual Purchase Cost Limit" },
+            "description": {
+              "zh-CN": "约束年度外购能源费用不超过给定限额。",
+              "en-US": "Caps annual purchased energy expenditure."
+            },
+            "impact": {
+              "zh-CN": "适用于对年度电费、气费预算设有硬上限的运营考核场景。",
+              "en-US": "Use when annual utility bill budgets have a hard ceiling."
+            }
+          },
+          "ratio": {
+            "label": { "zh-CN": "比例约束（ratio）", "en-US": "Ratio Constraint (ratio)" },
+            "description": {
+              "zh-CN": "以等价线性不等式表达两个总量或容量之间的比例关系（如可再生能源占比、储配比）。",
+              "en-US": "Expresses a proportional relationship between two capacities or totals in equivalent linear form (e.g., storage-to-PV ratio)."
+            },
+            "impact": {
+              "zh-CN": "适用于“配储功率不低于光伏装机 15%”或“绿电消纳占比不低于某阈值”等政策约束。",
+              "en-US": "Ideal for policy mandates such as minimum storage-to-PV pairing ratios or renewable share floors."
+            }
+          },
+          "step_relation": {
+            "label": { "zh-CN": "逐时步关系（step_relation）", "en-US": "Step-wise Relation (step_relation)" },
+            "description": {
+              "zh-CN": "在全运营期每一个时间步 t 上展开的线性等式或不等式，可引用多设备端口变量与系统方程变量。",
+              "en-US": "Linear equality or inequality expanded at every operating step t, referencing device port variables and system-equation variables."
+            },
+            "impact": {
+              "zh-CN": "适用于任意时刻的反送电限功率、多机联合出力上限或跨设备运行联动规则。",
+              "en-US": "Use for instantaneous export limits, combined multi-unit output caps, or step-by-step operational interlocking."
+            }
+          },
+          "amount_relation": {
+            "label": { "zh-CN": "金额关系（amount_relation）", "en-US": "Amount Relation (amount_relation)" },
+            "description": {
+              "zh-CN": "引用财务命名金额、初投资分量或年度现金流项的线性关系约束。",
+              "en-US": "Linear constraint referencing named financial amounts, CAPEX components, or annual cashflow items."
+            },
+            "impact": {
+              "zh-CN": "适用于限制项目总初投资预算上限（如总造价不超过 5000 万元）或补贴占比。",
+              "en-US": "Use to enforce a hard project CAPEX budget cap or subsidy share limit."
+            }
+          }
+        }
+      }
+    },
+    "calculation_config": {
+      "mode": {
+        "label": { "zh-CN": "计算模式", "en-US": "Calculation Mode" },
+        "description": {
+          "zh-CN": "声明本次计算流水线的业务模式标识，须落在所选生成器或一体化算法插件清单声明的 modes 集合内。",
+          "en-US": "Business mode identifier for the computation pipeline; must be supported by the selected generator or unified algorithm manifest."
+        },
+        "impact": {
+          "zh-CN": "官方 HiGHS 生成器当前填 planning（同时完成容量规划与运行调度优化）；自定义算法插件按其清单声明模式填写。",
+          "en-US": "Enter planning for the official HiGHS generator (joint capacity and dispatch optimization); follow manifest declarations for custom plugins."
+        },
+        "example": {
+          "zh-CN": "例：planning",
+          "en-US": "Example: planning"
+        }
+      },
+      "generator": {
+        "label": { "zh-CN": "求解包生成器", "en-US": "Bundle Generator" },
+        "description": {
+          "zh-CN": "分步模式下的建模编译插件引用（格式：<稳定ID>@<版本>），消费平台标准化冻结输入并确定性输出数学规划模型包（如 .mps 与变量映射）。与一体化算法互斥。",
+          "en-US": "Stepped-mode compiler plugin reference (<stable_id>@<version>) that transforms standardized frozen inputs into a deterministic solver bundle (e.g., .mps plus variable_map). Mutually exclusive with unified algorithm."
+        },
+        "impact": {
+          "zh-CN": "常规规划项目从上方目录直接选用官方 HiGHS MILP 求解包生成器即可，无需手拼版本号。",
+          "en-US": "Select the official HiGHS MILP Bundle Generator from the catalog above for standard planning workflows."
+        }
+      },
+      "solver": {
+        "label": { "zh-CN": "数学求解器", "en-US": "Mathematical Solver" },
+        "description": {
+          "zh-CN": "分步模式下的底层数值求解插件引用（格式：<稳定ID>@<版本>），消费生成器产出的模型包并在断网临时容器内输出标准原变量解与回执。与一体化算法互斥。",
+          "en-US": "Stepped-mode numerical solver plugin reference (<stable_id>@<version>) that solves the generated bundle in an isolated offline container and returns primal solutions and an execution receipt. Mutually exclusive with unified algorithm."
+        },
+        "impact": {
+          "zh-CN": "常规项目搭配官方 HiGHS 求解器使用；可替换为第三方商业或开源求解器插件而无需改模型。",
+          "en-US": "Pair with the official HiGHS solver for standard runs, or swap in a third-party solver plugin without changing your model."
+        }
+      },
+      "algorithm": {
+        "label": { "zh-CN": "一体化算法", "en-US": "Unified Algorithm" },
+        "description": {
+          "zh-CN": "单阶段闭环求解插件引用（格式：<稳定ID>@<版本>），在单个断网容器内直接消费冻结输入并输出标准工程解，与分步模式的“生成器 + 求解器”互斥。",
+          "en-US": "Single-stage closed-loop algorithm reference (<stable_id>@<version>) that consumes frozen inputs and directly emits a standard engineering solution inside one offline container. Mutually exclusive with generator + solver."
+        },
+        "impact": {
+          "zh-CN": "仅在使用自定义启发式、迭代寻优或专用一体化算法插件时填写；使用官方 HiGHS 分步求解时留空。",
+          "en-US": "Fill only when using a custom heuristic, iterative, or unified algorithm plugin; leave blank when using official stepped HiGHS."
+        }
+      },
+      "precision": {
+        "label": { "zh-CN": "求解精度等级", "en-US": "Precision Level" },
+        "description": {
+          "zh-CN": "声明期望的数值收敛精度档位（low / medium / high），由所选生成器或算法映射为对应的相对最优间隙（MIP Gap）与容差设置，须在插件清单支持的 precisions 集合内。",
+          "en-US": "Target numerical convergence tier (low / medium / high) mapped by the selected generator or algorithm to MIP relative gap and tolerance settings; must be listed in the plugin manifest's precisions."
+        },
+        "impact": {
+          "zh-CN": "官方 HiGHS 生成器默认支持 medium（兼顾最优性与耗时）；高精度通常显著增加求解时间，初探方案可先用较低档位。",
+          "en-US": "The official HiGHS generator supports medium (balancing optimality and runtime); higher precision generally increases solve time."
+        },
+        "options": {
+          "low": {
+            "label": { "zh-CN": "低精度（low）", "en-US": "Low" },
+            "description": {
+              "zh-CN": "放宽求解终止容差或相对最优间隙，以最快速度获得可行近优解。",
+              "en-US": "Relaxes termination tolerances or relative optimality gap for fastest feasible near-optimal solutions."
+            },
+            "impact": {
+              "zh-CN": "适合支持多档精度的插件做早期方案摸底与快速试算。",
+              "en-US": "Useful for rapid exploratory runs on plugins supporting multi-tier precision."
+            }
+          },
+          "medium": {
+            "label": { "zh-CN": "中精度（medium）", "en-US": "Medium" },
+            "description": {
+              "zh-CN": "标准工程精度档位，在严格满足物理守恒与财务口径的前提下控制收敛间隙。",
+              "en-US": "Standard engineering precision tier enforcing strict physical and financial feasibility with tight convergence."
+            },
+            "impact": {
+              "zh-CN": "官方 HiGHS 生成器的标准推荐档位，适用于绝大多数园区可行性研究与正式方案对比。",
+              "en-US": "Recommended standard tier for the official HiGHS generator and formal engineering studies."
+            }
+          },
+          "high": {
+            "label": { "zh-CN": "高精度（high）", "en-US": "High" },
+            "description": {
+              "zh-CN": "收紧求解容差与最优间隙上限，追求更高数值精度。",
+              "en-US": "Tightens numerical tolerances and optimality gap bounds for maximum accuracy."
+            },
+            "impact": {
+              "zh-CN": "可能大幅延长复杂混合整数问题的求解时间，仅在插件支持且需精细终审时选用。",
+              "en-US": "Can substantially increase runtime on complex MILPs; use only for final verification when supported by the plugin."
+            }
+          }
+        }
+      },
+      "time_limit_seconds": {
+        "label": { "zh-CN": "求解时间上限", "en-US": "Solve Time Limit" },
+        "description": {
+          "zh-CN": "核心求解阶段允许执行的最大墙钟时间（正整数，单位：秒）；触及上限时求解器须在写盘余量内优雅终止并如实回传当前最优可行解与相对间隙（relative_gap）。",
+          "en-US": "Maximum wall-clock runtime allowed for core solving (positive integer, seconds); on timeout the solver stops cleanly and reports the incumbent feasible solution and relative_gap."
+        },
+        "impact": {
+          "zh-CN": "单年算例通常 60～300 秒内收敛，多年长周期含储能与需量电费的复杂园区建议设 600～1800 秒；到时未证明全局最优但已找到可行解时，结果页会明确标出剩余间隙。",
+          "en-US": "Single-year cases typically converge within 60–300 s; multi-year storage/demand cases often benefit from 600–1800 s. Any incumbent feasible solution at timeout is returned with its explicit gap."
+        },
+        "example": {
+          "zh-CN": "例：600（10 分钟）或 1800（30 分钟）",
+          "en-US": "Example: 600 (10 min) or 1800 (30 min)"
+        }
+      },
+      "seed": {
+        "label": { "zh-CN": "随机种子", "en-US": "Random Seed" },
+        "description": {
+          "zh-CN": "可选整数伪随机数生成器初始种子（允许 null，禁止布尔值），用于控制含随机采样、扰动或随机启发式搜索算法的确定性复现。",
+          "en-US": "Optional integer seed for pseudo-random number generators (null allowed, booleans rejected) ensuring reproducible runs for stochastic or randomized heuristic plugins."
+        },
+        "impact": {
+          "zh-CN": "使用官方确定性 HiGHS 求解器时留空即可；仅在使用含随机搜索的第三方算法插件且需要复现同一结果时填写固定整数（如 42）。",
+          "en-US": "Leave blank for deterministic solvers such as official HiGHS; set a fixed integer (e.g., 42) when reproducing randomized third-party algorithms."
+        }
+      },
+      "outputs": {
+        "label": { "zh-CN": "计算输出清单", "en-US": "Requested Outputs" },
+        "description": {
+          "zh-CN": "非空字符串数组，声明要求计算流水线保留的产物类别（如 solution 工程解与逐时曲线、metrics 汇总指标），须受所选生成器或算法清单支持。",
+          "en-US": "Non-empty list of output artifact classes requested from the pipeline (such as solution for engineering dispatch series and metrics for summaries), validated against the selected plugin manifest."
+        },
+        "impact": {
+          "zh-CN": "常规项目填 [\"solution\", \"metrics\"] 或 [\"solution\"]；若省略 solution，将无法在结果页查看设备逐时出力曲线，也无法运行依赖工程解的后置财务评价器。",
+          "en-US": "Use [\"solution\", \"metrics\"] or [\"solution\"] for normal runs; omitting solution prevents viewing hourly dispatch curves and skips downstream evaluators that require the engineering solution."
+        }
+      },
+      "predictions": {
+        "label": { "zh-CN": "前置预测配置", "en-US": "Pre-solve Predictions" },
+        "description": {
+          "zh-CN": "有序数组，声明绑定模式为 data_predict 的预定义接口所对应的预测插件与专属参数；同插件多目标自动单趟联合执行，同一 (instance, interface) 禁止重复。",
+          "en-US": "Ordered list pairing each data_predict interface target with its predictor plugin and parameters; targets sharing a predictor execute in a single joint pass and duplicate (instance, interface) targets are rejected."
+        },
+        "impact": {
+          "zh-CN": "仅当画布中有设备的负荷或气象数据选择了“预测生成（data_predict）”时才需要配置；全部使用实测或周期重复数据时保持空数组 [] 即可。",
+          "en-US": "Required only when at least one device port uses data_predict; keep [] when all inputs use constant, repeat, or full-horizon data."
+        }
+      },
+      "evaluators": {
+        "label": { "zh-CN": "后置并联评价器", "en-US": "Post-solve Parallel Evaluators" },
+        "description": {
+          "zh-CN": "有序数组，声明在核心求解获得可行解后并联运行的后置评价插件（如财务评价、碳排与可靠性评价）；产出主财务契约 ies.financial-evaluation@1.0.0 的评价器至多启用 1 个。",
+          "en-US": "Ordered list of post-solve evaluator plugins executed in parallel after a feasible core solve (e.g., financial, carbon/reliability); at most one primary evaluator producing ies.financial-evaluation@1.0.0 may be enabled."
+        },
+        "impact": {
+          "zh-CN": "建议至少启用官方财务评价插件以输出完整税后现金流表与 Excel 财务报表；可同时追加碳排放等自描述评价插件，单个评价器失败不影响主求解结果且支持单独重试。",
+          "en-US": "Enable the official finance evaluator for full after-tax cashflow tables and Excel exports; you can add carbon or custom evaluators alongside it without risking the core solve."
+        }
+      },
+      "options": {
+        "label": { "zh-CN": "分槽插件参数", "en-US": "Slotted Plugin Options" },
+        "description": {
+          "zh-CN": "按阶段槽位隔离的 JSON 参数对象：分步模式仅允许 generator 与 solver 键，一体化模式仅允许 algorithm 键，分别按对应插件的 parameters_schema 校验并注入 /work/in/parameters.json。",
+          "en-US": "Stage-slotted JSON options object: stepped mode allows only generator and solver keys, unified mode allows only algorithm; each slot validates against its plugin's parameters_schema."
+        },
+        "impact": {
+          "zh-CN": "一般直接在上方目录的插件表单中填写即可，此处适合查看或批量编辑嵌套对象参数（如结构加速 acceleration.mode）。",
+          "en-US": "Prefer the structured catalog controls above for scalar parameters; edit JSON directly here for nested objects such as acceleration.mode."
+        }
+      }
+    },
+    "evaluation": {
+      "construction_period": {
+        "label": { "zh-CN": "建设期", "en-US": "Construction Period" },
+        "description": {
+          "zh-CN": "投产前工程建设持续的非负整数年数 K（显式允许 0，禁止小数与默认值），决定建设期付款时点范围 0 ≤ t ≤ K 与总评价年限 E = K + N。",
+          "en-US": "Non-negative integer construction duration K in years prior to commissioning (explicit 0 allowed, no defaults), governing payment offsets 0 ≤ t ≤ K and total evaluation horizon E = K + N."
+        },
+        "impact": {
+          "zh-CN": "分布式屋顶光伏或小型储能当年投产可填 0；大型园区综合能源站分年建设按实际工期填 1 或 2 年，建设期越长资金时间价值折现影响越明显。",
+          "en-US": "Enter 0 for fast-deploy rooftop PV or containerized storage commissioned immediately; enter 1–2 for multi-year central energy stations."
+        }
+      },
+      "operation_years": {
+        "label": { "zh-CN": "运营年限", "en-US": "Operating Years" },
+        "description": {
+          "zh-CN": "项目投产后连续运行的商业运营正整数年数 N，与项目起始年 baseline_start_year 共同确定公历全运营期时间轴、自然月需量计费周期与税后现金流期数。",
+          "en-US": "Positive integer operating lifetime N after commissioning; combined with baseline_start_year, it determines the Gregorian calendar horizon, monthly demand cycles, and after-tax cashflow periods."
+        },
+        "impact": {
+          "zh-CN": "园区光储与综合能源项目常按设备经济寿命取 15～25 年；注意全期序列（data_full）数据的长度必须覆盖完整的 N 年运营步数。",
+          "en-US": "Typically 15–25 years matching major equipment life; any data_full dataset must cover the full N-year step count."
+        }
+      },
+      "discount_rate": {
+        "label": { "zh-CN": "基准折现率", "en-US": "Discount Rate" },
+        "description": {
+          "zh-CN": "财务净现值（NPV）与动态投资回收期折现计算采用的年度基准收益率 i_c，规范口径为 [0, 1] 闭区间无量纲小数（0 合法，无默认值）。",
+          "en-US": "Annual benchmark discount rate i_c for NPV and dynamic payback calculations, expressed as a dimensionless decimal in [0, 1] (0 allowed, no default)."
+        },
+        "impact": {
+          "zh-CN": "按小数填写，例如 8% 折现率填 0.08；折现率越高，远期节电收益折算到当前的价值越低，优化器会更偏好低初投资、快回收的方案。",
+          "en-US": "Enter as a decimal (e.g., 0.08 for 8%); higher discount rates weight near-term CAPEX more heavily than distant operating savings."
+        },
+        "example": {
+          "zh-CN": "例：0.08（对应 8% 行业基准收益率）",
+          "en-US": "Example: 0.08 (8% benchmark rate)"
+        }
+      },
+      "construction_payments": {
+        "label": { "zh-CN": "建设期付款比例", "en-US": "Construction Payment Schedule" },
+        "description": {
+          "zh-CN": "JSON 数组，每项精确包含整数开工偏移年 t（0 ≤ t ≤ K，非公历年份；K=0 时仅允许 t=0）与付款比例 ratio（0..1 数字），各项 ratio 按十进制精确求和必须等于 1。",
+          "en-US": "JSON array of {t, ratio} entries where t is an integer offset from construction start (0 ≤ t ≤ K, not a calendar year; only t=0 when K=0) and ratio values sum exactly to 1 in decimal arithmetic."
+        },
+        "impact": {
+          "zh-CN": "单期一次性投资直接填 [{\"t\": 0, \"ratio\": 1}]；若建设期 1 年且开工付 60%、竣工付 40%，填 [{\"t\": 0, \"ratio\": 0.6}, {\"t\": 1, \"ratio\": 0.4}]。",
+          "en-US": "Use [{\"t\": 0, \"ratio\": 1}] for upfront lump-sum investment, or split across construction years (e.g., 60% at t=0 and 40% at t=1)."
+        }
+      },
+      "maintenance_expenses": {
+        "label": { "zh-CN": "维护与换新支出", "en-US": "Maintenance & Replacement Expenses" },
+        "description": {
+          "zh-CN": "JSON 数组，声明运营期特定评价年（K+1 ≤ year ≤ E）的大修、电池电芯更换或逆变器换新支出；支持固定金额 amount 与按设备规模/初投资比例派生的 terms 组合，无大修时填 []。",
+          "en-US": "JSON array scheduling major overhauls or replacements (e.g., battery cells, inverters) in specific operating years (K+1 ≤ year ≤ E), supporting fixed amounts and capacity/CAPEX-linked terms; enter [] if none."
+        },
+        "impact": {
+          "zh-CN": "储能电池运行第 10～12 年换电芯或光伏逆变器换新可在此配置，使换新费用及其增值税抵扣/折旧真实计入全周期收益优化。",
+          "en-US": "Schedule mid-life battery cell or inverter replacements here so replacement CAPEX and tax impacts accurately enter lifecycle economics."
+        }
+      },
+      "comparison": {
+        "label": { "zh-CN": "评价比较口径", "en-US": "Evaluation Comparison Basis" },
+        "description": {
+          "zh-CN": "可选 JSON 对象，声明财务评价采用独立绝对现金流（absolute）、冻结基准参照（reference）还是分别计税后的增量差额现金流（difference）。留空等价于 absolute。",
+          "en-US": "Optional JSON object declaring whether financial evaluation uses standalone cashflows (absolute), frozen baseline reference (reference), or after-tax incremental difference after separate taxation (difference). Blank means absolute."
+        },
+        "impact": {
+          "zh-CN": "新建独立能源站留空即可；做既有园区节能改造或方案替代论证时，选用 difference 可准确衡量相对原供能方案的增量投资回报。",
+          "en-US": "Leave blank for greenfield projects; use difference for retrofit or replacement projects to measure incremental return over a frozen baseline."
+        },
+        "options": {
+          "absolute": {
+            "label": { "zh-CN": "独立绝对评价（absolute）", "en-US": "Standalone Absolute (absolute)" },
+            "description": {
+              "zh-CN": "仅针对当前候选方案自身完整现金流核算投资、税费与财务指标。",
+              "en-US": "Evaluates CAPEX, taxes, and financial returns solely on the candidate scheme's own cashflows."
+            },
+            "impact": {
+              "zh-CN": "默认且最常用口径，适用于独立项目可行性评估。",
+              "en-US": "Default mode for standalone project feasibility studies."
+            }
+          },
+          "difference": {
+            "label": { "zh-CN": "差额增量评价（difference）", "en-US": "Incremental Difference (difference)" },
+            "description": {
+              "zh-CN": "候选方案与冻结基准方案先各自按税法独立计税，再以“候选税后现金流 − 基准税后现金流”核算增量 NPV、IRR 与回收期。",
+              "en-US": "Taxes candidate and frozen baseline independently first, then evaluates incremental NPV, IRR, and payback on (candidate − baseline) after-tax cashflows."
+            },
+            "impact": {
+              "zh-CN": "适用于“现状只买市电 vs 新建光储/热泵改造”等需要证明改造增量投资回收期的场景，避免两方案混税失真。",
+              "en-US": "Ideal for retrofit cases (e.g., grid-only baseline vs PV/storage/heat-pump retrofit) without distorting tax pools across schemes."
+            }
+          },
+          "reference": {
+            "label": { "zh-CN": "基准参照展示（reference）", "en-US": "Baseline Reference (reference)" },
+            "description": {
+              "zh-CN": "保留候选方案自身独立评价结果，同时挂载冻结基准方案事实以供结果页对照展示。",
+              "en-US": "Keeps standalone candidate evaluation while attaching frozen baseline facts for side-by-side reference in results."
+            },
+            "impact": {
+              "zh-CN": "适用于希望保留绝对指标但同时在报告中列示现状基准能耗与费用的场景。",
+              "en-US": "Use when you want standalone candidate metrics displayed alongside baseline energy and cost reference figures."
+            }
+          }
+        }
+      }
+    },
+    "modeling": {
+      "predefined_source_mode": {
+        "label": { "zh-CN": "序列数据来源模式", "en-US": "Time-Series Source Mode" },
+        "description": {
+          "zh-CN": "定义设备 predefined 输入接口（负荷、太阳辐照、环境温度、风资源等）在计算冻结阶段的时序物化策略，物化前不做隐式插值或重采样。",
+          "en-US": "Defines how a device's predefined input interface (load, irradiance, ambient temperature, wind resource) is materialized at freeze time without implicit interpolation or resampling."
+        },
+        "impact": {
+          "zh-CN": "恒定负荷选 constant；只有 1 天/1 周/1 年典型曲线想用于多年运营选 data_repeat；拥有多年逐点完整数据选 data_full；需先预测再优化选 data_predict。",
+          "en-US": "Pick constant for flat baselines, data_repeat to tile a 1-day/1-week/1-year typical profile across all operating years, data_full for full-horizon records, or data_predict to invoke a predictor plugin."
+        },
+        "options": {
+          "constant": {
+            "label": { "zh-CN": "固定常值（constant）", "en-US": "Constant (constant)" },
+            "description": {
+              "zh-CN": "无需 CSV 文件，直接将标量常数值展开为全运营期等值连续序列。",
+              "en-US": "Expands a scalar constant across every step of the operating horizon with no CSV file."
+            },
+            "impact": {
+              "zh-CN": "适合恒定工艺基荷或初步敏试算。",
+              "en-US": "Best for constant industrial baseloads or quick sanity checks."
+            }
+          },
+          "data_repeat": {
+            "label": { "zh-CN": "周期重复（data_repeat）", "en-US": "Periodic Repeat (data_repeat)" },
+            "description": {
+              "zh-CN": "绑定完整连续的 1 天、1 周或 1 年（365 天）标准 step CSV，从 step=0 起循环展开至全运营期总点数。",
+              "en-US": "Binds a complete 1-day, 1-week, or 365-day step CSV and tiles it cyclically from step=0 across the full operating horizon."
+            },
+            "impact": {
+              "zh-CN": "最常用模式：通常用 1 年 8760 小时典型年负荷与气象文件，自动推演 15～25 年运营期。",
+              "en-US": "Most common mode: upload one 8760-hour typical year of load or weather data to drive a 15–25 year study."
+            }
+          },
+          "data_full": {
+            "label": { "zh-CN": "全期实测（data_full）", "en-US": "Full Horizon (data_full)" },
+            "description": {
+              "zh-CN": "绑定长度与全运营期公历总步数严格一致的 step CSV，原样消费，不循环、不截断、不外推。",
+              "en-US": "Binds a step CSV matching the exact full operating horizon step count, consumed verbatim without tiling or truncation."
+            },
+            "impact": {
+              "zh-CN": "适用于含负荷逐年增长、组件逐年衰减或多年度气象差异的精细全周期输入。",
+              "en-US": "Use when modeling year-over-year load growth, equipment degradation, or multi-year weather variation."
+            }
+          },
+          "data_predict": {
+            "label": { "zh-CN": "预测生成（data_predict）", "en-US": "Forecast Generated (data_predict)" },
+            "description": {
+              "zh-CN": "绑定历史输入序列并声明 target_type，计算前置阶段由所选预测插件训练并输出全运营期预测序列。",
+              "en-US": "Binds historical input data with a declared target_type; the selected predictor plugin runs pre-solve to produce the full-horizon forecast."
+            },
+            "impact": {
+              "zh-CN": "需同时在计算配置页为该接口指定预测插件；适合仅有短期历史表计数据、需自动外推全年/多年负荷的场景。",
+              "en-US": "Pair with a predictor plugin on the Calculation Config page when extrapolating full-horizon curves from historical meter data."
+            }
+          }
+        }
+      }
+    }
+  }
+}
