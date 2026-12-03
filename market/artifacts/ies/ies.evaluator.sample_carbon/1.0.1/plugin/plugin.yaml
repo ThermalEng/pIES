@@ -30,8 +30,11 @@ parameters_schema:
           zh-CN: 电量排放因子
           en-US: Electricity emission factor
         description:
-          zh-CN: 每兆瓦时电量对应的排放量，单位 tCO₂/MWh
-          en-US: Emissions per megawatt-hour of electricity, in tCO₂/MWh
+          zh-CN: 外购电力平均二氧化碳排放因子（单位：tCO₂/MWh，数值上等价于 kgCO₂/kWh），按外购总电量计算间接碳排放。
+          en-US: Average CO₂ emission factor of grid electricity (tCO₂/MWh, numerically equal to kgCO₂/kWh) applied to total grid imports.
+        impact:
+          zh-CN: 默认 0.5703 tCO₂/MWh 为全国电网参考因子；可替换为项目当地电网最新因子，仅影响评价报告而不改变优化方案。
+          en-US: Defaults to 0.5703 tCO₂/MWh; substitute your regional grid factor without affecting optimization results.
     step_hours:
       type: number
       exclusiveMinimum: 0
@@ -41,8 +44,11 @@ parameters_schema:
           zh-CN: 计算步长
           en-US: Step duration
         description:
-          zh-CN: 将工程解中的功率按每步小时数积分为能量
-          en-US: Hours per calculation step used to integrate power into energy
+          zh-CN: 工程解每步对应的小时数 Δt（单位：h），用于对购电功率积分求电量。
+          en-US: Hours Δt per step used to integrate imported power into energy.
+        impact:
+          zh-CN: 须与项目分辨率一致（1h 填 1.0、30min 填 0.5、15min 填 0.25）。
+          en-US: Match project resolution (1.0 for 1h, 0.5 for 30min, 0.25 for 15min).
 resources:
   default:
     cpu: 1

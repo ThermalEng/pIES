@@ -141,4 +141,4 @@ extensions: {}
 
 ## 参数工程语义
 
-`parameters_schema` 的参数子 Schema 可用 `engineering_semantics` 提供 `label`、`description`、`direction`、`basis`、`example` 注释。每项声明 `zh-CN`、`en-US` 或两者。注释随公开目录供表单读取，参数值仍按原 JSON Schema 校验。
+`parameters_schema` 的参数子 Schema 可用 `engineering_semantics` 提供 `label`、`description`（精确定义）、`impact`（工程影响与选用说明）、`direction`、`basis`、`example` 注释及枚举项 `options`。每项声明 `zh-CN`、`en-US` 或两者。注释随公开目录供表单悬停浮层读取，参数值仍按原 JSON Schema 校验。

@@ -63,7 +63,7 @@
 页面顶部自动加载 `/api/ecosystem/stage-catalog`，统一展示当前账号已安装并启用的就绪算法插件（官方套件插件与第三方插件完全平权）：
 
 - **分步模式（`generator` + `solver`）或一体化模式（`algorithm`）**：二选一互斥；选定插件后，下方会按其声明的 `parameters_schema` 显示标量表单并同步至 `options`（分槽结构为 `{"generator": {...}, "solver": {...}}` 或 `{"algorithm": {...}}`）。
-- **对象与数组参数**：在对应的 JSON 区域编辑，点击参数旁的问号查看各子字段的工程说明。
+- **对象与数组参数**：在对应的 JSON 区域编辑，将鼠标悬停（或聚焦/点击）在参数路径或字段标签上即可弹出双层工程说明浮层（精确定义与工程影响）。
 - **前置预测（`predictions[]`）**：选择 `predictor` 插件并填写目标 `{instance, interface}` 添加预测条目（系统自动去重同一目标并按插件同层分组联合预测）。
 - **并联评价器（`evaluators[]`）**：可添加 `0..N` 个后置评价插件（其中产出主财务契约 `ies.financial-evaluation@1.0.0` 的主财务评价器单次任务最多启用 **1** 个，如官方财务评价 `ies.evaluator.finance@1.0.0` 或第三方主财务评价器；通用 `ies.evaluation-report@1.0.0` 评价器数量不限；空数组 `[]` 表示跳过评价直接交付标准工程解与步曲线），每项独立配置 `parameters`。
 

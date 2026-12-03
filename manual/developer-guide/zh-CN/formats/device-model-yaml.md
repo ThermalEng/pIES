@@ -149,4 +149,4 @@ equations:
 
 ### 工程语义
 
-`properties` 与 `interfaces` 的 `engineering_semantics` 可省略。`label`、`description`、`direction`、`basis` 和 `example` 各自使用 `zh-CN`、`en-US` 或两种语种。单位与有效范围继续取 `unit` 和 `valid_range`。`predefined` 接口可声明 `quantity_kind: capacity_factor`，表示每步出力占额定功率的比例。
+`properties` 与 `interfaces` 的 `engineering_semantics` 可省略。`label`、`description`（精确学术/规范定义）、`impact`（面向能源工程人员的实际影响与选用说明）、`direction`、`basis` 和 `example` 各自使用 `zh-CN`、`en-US` 或两种语种；枚举型参数可另用 `options` 声明各选项的 `label`、`description` 与 `impact`。单位与有效范围继续取 `unit` 和 `valid_range`。`predefined` 接口可声明 `quantity_kind: capacity_factor`，表示每步出力占额定功率的比例。

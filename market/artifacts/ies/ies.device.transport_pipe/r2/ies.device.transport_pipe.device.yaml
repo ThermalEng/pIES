@@ -17,8 +17,11 @@ properties:
         zh-CN: 输送损失率
         en-US: Distribution loss fraction
       description:
-        zh-CN: 入口热功率在输送过程中损失的比例
-        en-US: Fraction of inlet thermal power lost during transport
+        zh-CN: 热网管道输送过程中散热损失占入口热功率的无量纲比例 λ_loss（区间 [0, 0.5]），满足 heat_out[t] = heat_in[t]·(1 − λ_loss)。
+        en-US: "Dimensionless thermal loss fraction λ_loss during pipe transport ([0, 0.5]): heat_out[t] = heat_in[t]·(1 − λ_loss)."
+      impact:
+        zh-CN: 按小数填写（2% 填 0.02）；园区内直埋保温热水管网通常取 0.02～0.06，长距离蒸汽管网可取 0.05～0.12。
+        en-US: Enter as a decimal (0.02 for 2%); insulated campus hot-water pipes typically lose 0.02–0.06, longer steam lines 0.05–0.12.
 interfaces:
   heat_in:
     type: in
@@ -32,11 +35,11 @@ interfaces:
         zh-CN: 热输入
         en-US: Heat input
       description:
-        zh-CN: 设备消耗或转运的热功率
-        en-US: Thermal power consumed or transported by the device
+        zh-CN: 进入管道首端的热功率（单位：kW）。
+        en-US: Thermal power entering the pipeline inlet (kW).
       direction:
-        zh-CN: 正值表示流入设备。
-        en-US: Positive values enter the device.
+        zh-CN: 正值（+）表示热功率流入管道首端。
+        en-US: Positive (+) enters the pipeline inlet.
   heat_out:
     type: out
     carrier: heat
@@ -49,11 +52,11 @@ interfaces:
         zh-CN: 供热输出
         en-US: Heat output
       description:
-        zh-CN: 由设备向热网络供给的热功率
-        en-US: Thermal power supplied by the device to the heat network
+        zh-CN: 扣除管损后从管道末端输出的热功率（单位：kW）。
+        en-US: Thermal power delivered at the pipeline outlet after losses (kW).
       direction:
-        zh-CN: 正值表示设备向网络供给。
-        en-US: Positive values supply the network.
+        zh-CN: 正值（+）表示热功率从管道末端向热母线供给。
+        en-US: Positive (+) supplies thermal power from the pipeline outlet.
 equations:
   variables: {}
   relations: [{id: loss, expression: 'heat_out[t] = heat_in[t] * (1 - loss_rate)'}]

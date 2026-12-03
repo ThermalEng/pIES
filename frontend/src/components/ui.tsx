@@ -25,7 +25,8 @@ import type {
 import { createPortal } from 'react-dom'
 
 import { useI18n } from '../i18n'
-import type { ProjectStatus, Severity, TaskStatus, TaskOutcome } from '../types'
+import type { EngineeringSemantics, ProjectStatus, Severity, TaskStatus, TaskOutcome } from '../types'
+import { EngineeringHelp } from './EngineeringHelp'
 
 // ---------------------------------------------------------------------------
 // 图标(内联 SVG,stroke 随当前文字颜色)
@@ -284,12 +285,26 @@ export interface FormFieldProps {
   error?: string | null
   /** 帮助文本。 */
   hint?: ReactNode
+  /** 工程语义说明（悬停/聚焦/点击字段标签时弹出双层浮层，不额外渲染问号图标）。 */
+  semantics?: EngineeringSemantics
+  /** 当前选中枚举值（在浮层选项列表中高亮展示）。 */
+  activeOption?: string
   children: ReactNode
   className?: string
 }
 
 /** 表单字段包装:label 与控件关联,错误/帮助通过 aria-describedby 关联。 */
-export function FormField({ label, htmlFor, required, error, hint, children, className }: FormFieldProps) {
+export function FormField({
+  label,
+  htmlFor,
+  required,
+  error,
+  hint,
+  semantics,
+  activeOption,
+  children,
+  className,
+}: FormFieldProps) {
   const { t } = useI18n()
   const generatedId = useId()
   const fieldId = htmlFor ?? generatedId
@@ -297,7 +312,13 @@ export function FormField({ label, htmlFor, required, error, hint, children, cla
   return (
     <div className={`ies-form-field ${error ? 'ies-form-field--error' : ''} ${className ?? ''}`.trim()}>
       <label className="ies-form-label" htmlFor={fieldId}>
-        {label}
+        {semantics ? (
+          <EngineeringHelp name={label} semantics={semantics} activeOption={activeOption}>
+            {label}
+          </EngineeringHelp>
+        ) : (
+          label
+        )}
         {required ? (
           <>
             <span className="ies-form-required" aria-hidden="true">

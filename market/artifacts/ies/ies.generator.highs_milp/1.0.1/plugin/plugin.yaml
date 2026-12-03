@@ -37,15 +37,42 @@ parameters_schema:
               zh-CN: 结构加速模式
               en-US: Structural acceleration mode
             description:
-              zh-CN: off 保留原互斥约束，on_demand_mutex 按需恢复互斥约束
-              en-US: off keeps all mutual exclusions, while on_demand_mutex restores them on demand
+              zh-CN: 控制大规模混合整数线性规划（MILP）中互补互斥约束（如储能充放互斥、购售电互斥）的处理策略：off 保留全量互斥二进制变量直接求解原 MILP；on_demand_mutex 先求解连续松弛并按违约时段动态补回互斥约束，经原模型容差核查后输出可行解。
+              en-US: "Controls how complementarity mutual-exclusion constraints (e.g., charge/discharge or import/export exclusivity) are handled in large MILPs: off solves the full binary MILP directly, while on_demand_mutex relaxes exclusions first, restores violated steps on demand, and verifies feasibility against the original model."
+            impact:
+              zh-CN: 常规含储能或长周期项目强烈推荐保持默认 on_demand_mutex，可大幅缩短计算耗时并显著降低内存峰值，且通过原模型核查保证能量守恒与电费结果完全一致；仅在排查收敛异常或对比基准求解行为时改为 off。
+              en-US: Keep the default on_demand_mutex for standard multi-year or storage studies to cut runtime and peak memory dramatically without altering energy balance or utility bills; switch to off only when diagnosing solver behavior.
+            options:
+              on_demand_mutex:
+                label:
+                  zh-CN: 按需互斥加速（推荐）
+                  en-US: On-demand mutex acceleration (recommended)
+                description:
+                  zh-CN: 先求解松弛模型并按双正冲突时段迭代加回互斥约束，输出前以原模型完整约束容差核查。
+                  en-US: Solves relaxed model first, adds back mutually exclusive constraints only on conflicting steps, and checks full original-model tolerances before output.
+                impact:
+                  zh-CN: 显著加快 8760 小时及多年算例求解速度、避免内存溢出，不改变物理与财务口径。
+                  en-US: Speeds up 8760-hour and multi-year solves and prevents OOM without changing physical or financial accuracy.
+              'off':
+                label:
+                  zh-CN: 关闭加速（全量原模型）
+                  en-US: Off (full original MILP)
+                description:
+                  zh-CN: 保留全周期全部互斥二进制变量与 Big-M 约束，直接交由求解器分支定界求解。
+                  en-US: Retains all binary mutual-exclusion variables and Big-M constraints for direct branch-and-cut solving.
+                impact:
+                  zh-CN: 大规模长周期算例耗时与内存开销显著升高，仅用于小算例对照或排查收敛问题。
+                  en-US: Much slower and more memory-intensive on long-horizon studies; use only for small benchmarks or troubleshooting.
       engineering_semantics:
         label:
           zh-CN: 结构加速配置
           en-US: Structural acceleration options
         description:
-          zh-CN: 控制互斥约束处理策略
-          en-US: Controls how mutual-exclusion constraints are handled
+          zh-CN: 声明 MILP 构模阶段的结构化互斥约束导出与加速策略对象（acceleration）。
+          en-US: Declares MILP structural mutual-exclusion export and acceleration options (acceleration).
+        impact:
+          zh-CN: 默认已开启按需加速，大多数能源规划项目无需手动改动。
+          en-US: On-demand acceleration is enabled by default and requires no manual change for typical planning projects.
 resources:
   default:
     cpu: 2

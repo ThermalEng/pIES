@@ -31,6 +31,7 @@ import {
   setProjectFinanceProfile,
 } from '../features/finance'
 import type { FinanceProfileOption } from '../features/finance'
+import { domainSemantics, usePlatformSemantics } from '../features/semantics'
 import { Alert, Button, Card, FormField, Select, Spinner, Textarea } from '../components/ui'
 import { translateError, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
@@ -74,6 +75,7 @@ function diagnosticDetail(err: unknown): string | null {
 
 export default function FinancePage(props: FinancePageProps) {
   const { t } = useI18n()
+  const platformSemantics = usePlatformSemantics()
   const { id } = useParams()
   const pid = props.projectId ?? (id === undefined ? undefined : Number(id))
 
@@ -327,7 +329,11 @@ export default function FinancePage(props: FinancePageProps) {
           <dd>{boundId ? `${boundId}${boundRegion ? ` (${boundRegion})` : ''}` : pt('ies.finance.profile_unbound')}</dd>
         </dl>
         <div style={{ marginTop: 'var(--ies-space-3)' }}>
-          <FormField label={pt('ies.finance.profile_select')} htmlFor="finance-profile-select">
+          <FormField
+            label={pt('ies.finance.profile_select')}
+            htmlFor="finance-profile-select"
+            semantics={domainSemantics(platformSemantics, 'finance', 'profile_select')}
+          >
             <Select
               id="finance-profile-select"
               disabled={overridesLocked}
@@ -355,7 +361,11 @@ export default function FinancePage(props: FinancePageProps) {
           {pt('ies.finance.register_desc')}
         </p>
         <div style={{ marginTop: 'var(--ies-space-3)' }}>
-          <FormField label={pt('ies.finance.profile_doc')} htmlFor="finance-profile-doc">
+          <FormField
+            label={pt('ies.finance.profile_doc')}
+            htmlFor="finance-profile-doc"
+            semantics={domainSemantics(platformSemantics, 'finance', 'profile_doc')}
+          >
             <Textarea
               id="finance-profile-doc"
               disabled={registering}
@@ -365,8 +375,20 @@ export default function FinancePage(props: FinancePageProps) {
               placeholder={pt('ies.finance.profile_doc_placeholder')}
             />
           </FormField>
-          <DemandRateEditor mode="profile" text={registerText} onChange={setRegisterText} disabled={registering} />
-          <MonthlyDailyPriceEditor mode="profile" text={registerText} onChange={setRegisterText} disabled={registering} />
+          <DemandRateEditor
+            mode="profile"
+            text={registerText}
+            onChange={setRegisterText}
+            disabled={registering}
+            demandRateSemantics={domainSemantics(platformSemantics, 'finance', 'demand_rate')}
+          />
+          <MonthlyDailyPriceEditor
+            mode="profile"
+            text={registerText}
+            onChange={setRegisterText}
+            disabled={registering}
+            priceKindSemantics={domainSemantics(platformSemantics, 'finance', 'price_kind')}
+          />
           <div style={{ marginTop: 'var(--ies-space-2)' }}>
             <Button onClick={() => void registerDoc()} loading={registering} disabled={registering}>
               {pt('ies.finance.register_btn')}
@@ -387,7 +409,11 @@ export default function FinancePage(props: FinancePageProps) {
           </dl>
         )}
         <div style={{ marginTop: 'var(--ies-space-3)' }}>
-          <FormField label={pt('ies.finance.overrides_doc')} htmlFor="finance-overrides-doc">
+          <FormField
+            label={pt('ies.finance.overrides_doc')}
+            htmlFor="finance-overrides-doc"
+            semantics={domainSemantics(platformSemantics, 'finance', 'overrides_doc')}
+          >
             <Textarea
               id="finance-overrides-doc"
               disabled={overridesLocked}
@@ -400,7 +426,8 @@ export default function FinancePage(props: FinancePageProps) {
           <DemandRateEditor mode="overrides" text={overridesText} onChange={setOverridesText}
             disabled={overridesLocked}
             profileId={boundId}
-            profileCharges={(boundProfile?.demand_charges ?? {}) as Record<string, { rate: { value: string; unit: string } }>} />
+            profileCharges={(boundProfile?.demand_charges ?? {}) as Record<string, { rate: { value: string; unit: string } }>}
+            demandRateSemantics={domainSemantics(platformSemantics, 'finance', 'demand_rate')} />
           <MonthlyDailyPriceEditor mode="overrides" text={overridesText} onChange={setOverridesText}
             disabled={overridesLocked}
             profileId={boundId}
@@ -409,7 +436,8 @@ export default function FinancePage(props: FinancePageProps) {
               value?: { value: string; unit: string };
               ref?: string; series_meta?: { resolution: string; point_count: number; unit: string };
               months?: Record<string, { ref: string; series_meta: { resolution: string; point_count: number; unit: string } }>;
-            }>} />
+            }>}
+            priceKindSemantics={domainSemantics(platformSemantics, 'finance', 'price_kind')} />
           <div className="ies-flex" style={{ marginTop: 'var(--ies-space-2)', gap: 'var(--ies-space-2)' }}>
             <Button onClick={() => void saveOverridesDoc()} loading={savingOverrides} disabled={overridesLocked}>
               {pt('ies.finance.save_btn')}

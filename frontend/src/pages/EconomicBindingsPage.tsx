@@ -12,6 +12,7 @@ import { getBindingDraft, saveBindings } from '../features/assembly-bindings'
 import type { BindingDraft, CostBindingDto, DriverTargetDto, TariffBindingDto, DemandBindingDto } from '../features/assembly-bindings'
 import { getEffectiveFinance } from '../features/finance'
 import { listDeviceTypes } from '../features/modeling'
+import { domainSemantics, usePlatformSemantics } from '../features/semantics'
 import { ApiError } from '../types'
 import type { DeviceTypeSpec } from '../types'
 import { errorMessage } from '../i18n'
@@ -73,6 +74,7 @@ function declaredDrivers(catalog: EffectiveCatalog | null, financeType: string):
 }
 
 export default function EconomicBindingsPage() {
+  const platformSemantics = usePlatformSemantics()
   const { id } = useParams()
   const projectId = id === undefined ? undefined : Number(id)
   const counter = useRef(0)
@@ -332,7 +334,13 @@ export default function EconomicBindingsPage() {
                   {cost.instance} <span className="ies-text-note">({device?.device_type}, {device?.kind})</span>
                 </h3>
                 <div className="ies-form-grid--compact">
-                  <FormField label={pt('ies.bindings.cost_mode')} htmlFor={'binding-mode-' + cost.instance} required>
+                  <FormField
+                    label={pt('ies.bindings.cost_mode')}
+                    htmlFor={'binding-mode-' + cost.instance}
+                    required
+                    semantics={domainSemantics(platformSemantics, 'economic_bindings', 'cost_mode')}
+                    activeOption={cost.mode}
+                  >
                     <Select id={'binding-mode-' + cost.instance} value={cost.mode}
                       onChange={(e) => updateCost(cost.instance, { mode: e.target.value as CostRow['mode'] })}>
                       <option value="">{pt('ies.bindings.choose')}</option>
@@ -341,7 +349,12 @@ export default function EconomicBindingsPage() {
                     </Select>
                   </FormField>
                   {cost.mode === 'costed' && (
-                    <FormField label={pt('ies.bindings.finance_type')} htmlFor={'binding-finance-' + cost.instance} required>
+                    <FormField
+                      label={pt('ies.bindings.finance_type')}
+                      htmlFor={'binding-finance-' + cost.instance}
+                      required
+                      semantics={domainSemantics(platformSemantics, 'economic_bindings', 'finance_type')}
+                    >
                       <Select id={'binding-finance-' + cost.instance} value={cost.financeType}
                         onChange={(e) => updateCost(cost.instance, { financeType: e.target.value })}>
                         <option value="">{pt('ies.bindings.choose')}</option>
@@ -363,7 +376,13 @@ export default function EconomicBindingsPage() {
                           <Input id={'binding-driver-' + row.id} list={'binding-driver-choices-' + cost.instance} value={row.name}
                             onChange={(e) => updateDriver(cost.instance, row.id, { name: e.target.value })} />
                         </FormField>
-                        <FormField label={pt('ies.bindings.driver_source')} htmlFor={'binding-source-' + row.id} required>
+                        <FormField
+                          label={pt('ies.bindings.driver_source')}
+                          htmlFor={'binding-source-' + row.id}
+                          required
+                          semantics={domainSemantics(platformSemantics, 'economic_bindings', 'driver_source')}
+                          activeOption={row.source}
+                        >
                           <Select id={'binding-source-' + row.id} value={row.source}
                             onChange={(e) => updateDriver(cost.instance, row.id, { source: e.target.value as DriverRow['source'], target: '', aggregation: '' })}>
                             <option value="">{pt('ies.bindings.choose')}</option>
@@ -376,11 +395,13 @@ export default function EconomicBindingsPage() {
                             list={row.source === 'property' ? 'binding-props-' + cost.instance : 'binding-ports-' + cost.instance}
                             onChange={(e) => updateDriver(cost.instance, row.id, { target: e.target.value })} />
                         </FormField>
-                        {row.source === 'interface' && <FormField label={pt('ies.bindings.aggregation')} htmlFor={'binding-agg-' + row.id} required
-                          hint={<EngineeringHelp name={pt('ies.bindings.aggregation')} semantics={engineeringDescription(
-                            '聚合方式决定接口序列如何转成成本驱动量。功率取峰值时保留功率单位，按步长积分后得到能量。',
-                            'Aggregation turns the interface series into a cost driver. A peak keeps power units, while time integration yields energy.',
-                          )} />}>
+                        {row.source === 'interface' && <FormField
+                          label={pt('ies.bindings.aggregation')}
+                          htmlFor={'binding-agg-' + row.id}
+                          required
+                          semantics={domainSemantics(platformSemantics, 'economic_bindings', 'aggregation')}
+                          activeOption={row.aggregation}
+                        >
                           <Select id={'binding-agg-' + row.id} value={row.aggregation}
                             onChange={(e) => updateDriver(cost.instance, row.id, { aggregation: e.target.value as Aggregation })}>
                             <option value="">{pt('ies.bindings.choose')}</option>
@@ -415,7 +436,12 @@ export default function EconomicBindingsPage() {
                   <FormField label={pt('ies.bindings.binding_id')} htmlFor={'tariff-id-' + row.id} required>
                     <Input id={'tariff-id-' + row.id} value={row.bindingId} onChange={(e) => updateTariff(row.id, { bindingId: e.target.value })} />
                   </FormField>
-                  <FormField label={pt('ies.bindings.price')} htmlFor={'tariff-price-' + row.id} required>
+                  <FormField
+                    label={pt('ies.bindings.price')}
+                    htmlFor={'tariff-price-' + row.id}
+                    required
+                    semantics={domainSemantics(platformSemantics, 'economic_bindings', 'tariff_price')}
+                  >
                     <Select id={'tariff-price-' + row.id} value={row.price} onChange={(e) => updateTariff(row.id, { price: e.target.value })}>
                       <option value="">{pt('ies.bindings.choose')}</option>
                       {row.price && !Object.hasOwn(catalog?.prices ?? {}, row.price) && <option value={row.price}>{row.price}</option>}
@@ -435,7 +461,13 @@ export default function EconomicBindingsPage() {
                     <Input id={'tariff-interface-' + row.id} list={'tariff-ports-' + row.id} value={row.interfaceId}
                       onChange={(e) => updateTariff(row.id, { interfaceId: e.target.value })} />
                   </FormField>
-                  <FormField label={pt('ies.bindings.aggregation')} htmlFor={'tariff-agg-' + row.id} required>
+                  <FormField
+                    label={pt('ies.bindings.aggregation')}
+                    htmlFor={'tariff-agg-' + row.id}
+                    required
+                    semantics={domainSemantics(platformSemantics, 'economic_bindings', 'aggregation')}
+                    activeOption={row.aggregation}
+                  >
                     <Select id={'tariff-agg-' + row.id} value={row.aggregation} onChange={(e) => updateTariff(row.id, { aggregation: e.target.value as Aggregation })}>
                       <option value="">{pt('ies.bindings.choose')}</option>
                       {AGGREGATIONS.map((a) => <option key={a} value={a}>{a}</option>)}
@@ -465,7 +497,12 @@ export default function EconomicBindingsPage() {
             return (
               <div key={row.id} className="ies-item-divider">
                 <div className="ies-form-grid--compact">
-                  <FormField label={pt('ies.bindings.demand_id')} htmlFor={'demand-id-' + row.id} required>
+                  <FormField
+                    label={pt('ies.bindings.demand_id')}
+                    htmlFor={'demand-id-' + row.id}
+                    required
+                    semantics={domainSemantics(platformSemantics, 'economic_bindings', 'demand_billing')}
+                  >
                     <Input id={'demand-id-' + row.id} value={row.billingId} onChange={(e) => updateDemand(row.id, { billingId: e.target.value })} />
                   </FormField>
                   <FormField label={pt('ies.bindings.demand_charge')} htmlFor={'demand-charge-' + row.id} required>
@@ -506,4 +543,3 @@ export default function EconomicBindingsPage() {
     </div>
   )
 }
-import { EngineeringHelp, engineeringDescription } from '../components/EngineeringHelp'

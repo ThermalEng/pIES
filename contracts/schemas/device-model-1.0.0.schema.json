@@ -352,6 +352,16 @@
         "en-US": { "type": "string", "minLength": 1 }
       }
     },
+    "option_semantics": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "label": { "$ref": "#/$defs/localized_text" },
+        "description": { "$ref": "#/$defs/localized_text" },
+        "impact": { "$ref": "#/$defs/localized_text" }
+      }
+    },
     "engineering_semantics": {
       "type": "object",
       "minProperties": 1,
@@ -359,9 +369,15 @@
       "properties": {
         "label": { "$ref": "#/$defs/localized_text" },
         "description": { "$ref": "#/$defs/localized_text" },
+        "impact": { "$ref": "#/$defs/localized_text" },
         "direction": { "$ref": "#/$defs/localized_text" },
         "basis": { "$ref": "#/$defs/localized_text" },
         "example": { "$ref": "#/$defs/localized_text" },
+        "options": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "$ref": "#/$defs/option_semantics" }
+        },
         "quantity_kind": { "const": "capacity_factor" }
       }
     }

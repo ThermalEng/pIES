@@ -17,8 +17,11 @@ properties:
         zh-CN: 储能容量
         en-US: Storage capacity
       description:
-        zh-CN: 可充入的额定能量
-        en-US: Rated stored energy
+        zh-CN: 电池储能系统额定储能量上限 E_nom（单位：kWh），与最小/最大荷电状态共同决定可用能量窗口 [min_soc·E_nom, max_soc·E_nom]。
+        en-US: Rated nominal energy storage capacity E_nom (kWh), defining the usable energy window [min_soc·E_nom, max_soc·E_nom].
+      impact:
+        zh-CN: 决定可移峰填谷的总电量；容量规划优化时可将该参数设为规划变量，按实际电池舱标称电量填写（如 2 MWh 填 2000）。
+        en-US: Governs total peak-shaving energy capacity; can be set as a capacity planning variable (e.g., enter 2000 for a 2 MWh container).
   rated_power_kw:
     value: 500
     unit: kW
@@ -30,8 +33,11 @@ properties:
         zh-CN: 额定充放功率
         en-US: Rated charge and discharge power
       description:
-        zh-CN: 充入或释放能量的功率上限
-        en-US: Power limit in either direction
+        zh-CN: 变流器（PCS）允许的双向有功功率上界 P_rated（单位：kW），同时约束充电功率 charge[t] 与放电功率 discharge[t]。
+        en-US: Bidirectional PCS active power ceiling P_rated (kW) bounding both charge[t] and discharge[t].
+      impact:
+        zh-CN: 决定削峰降需量的最大瞬时功率能力；常规工商业 2 小时储能系统通常按容量/功率 = 2h 配置（如 1000 kWh 配 500 kW）。
+        en-US: Sets maximum instantaneous peak-shaving power; typical 2-hour C&I systems pair 500 kW PCS with 1000 kWh capacity.
   charge_efficiency:
     value: 0.95
     unit: '1'
@@ -43,8 +49,14 @@ properties:
         zh-CN: 充入效率
         en-US: Charging efficiency
       description:
-        zh-CN: 实际存入的能量与输入能量的比值
-        en-US: Stored energy divided by energy supplied for charging
+        zh-CN: 交流侧输入电能转化为电池内部存储能量的单程能量效率 η_ch（无量纲，区间 [0.5, 1]），满足 ΔE_ch = charge[t]·η_ch·Δt。
+        en-US: One-way AC-to-storage charging efficiency η_ch (dimensionless, [0.5, 1]), entering ΔE_ch = charge[t]·η_ch·Δt.
+      impact:
+        zh-CN: 按小数填写（95% 填 0.95）；磷酸铁锂储能含 PCS 单程效率通常取 0.92～0.96，往返效率约 η_ch × η_dis（0.85～0.92）。
+        en-US: Enter as a decimal (0.95 for 95%); LFP systems with PCS typically range 0.92–0.96 one-way (85–92% round-trip).
+      example:
+        zh-CN: 例：0.95（表示 95%）
+        en-US: "Example: 0.95 (95%)"
   discharge_efficiency:
     value: 0.95
     unit: '1'
@@ -56,8 +68,11 @@ properties:
         zh-CN: 放出效率
         en-US: Discharging efficiency
       description:
-        zh-CN: 输出能量与从储能扣除的能量的比值
-        en-US: Delivered energy divided by energy withdrawn from storage
+        zh-CN: 电池内部释放能量转化为交流侧输出电能的单程能量效率 η_dis（无量纲，区间 [0.5, 1]），满足 ΔE_dis = (discharge[t]/η_dis)·Δt。
+        en-US: One-way storage-to-AC discharging efficiency η_dis (dimensionless, [0.5, 1]), entering ΔE_dis = (discharge[t]/η_dis)·Δt.
+      impact:
+        zh-CN: 按小数填写（95% 填 0.95）；与充入效率共同决定峰谷套利所需的最低电价差门槛（需满足峰价/谷价 > 1/(η_ch·η_dis) 才具套利空间）。
+        en-US: Enter as a decimal (0.95 for 95%); together with charging efficiency, sets the minimum peak-to-valley tariff ratio needed for profitable arbitrage.
   initial_soc:
     value: 0.5
     unit: '1'
@@ -69,8 +84,11 @@ properties:
         zh-CN: 初始荷能状态
         en-US: Initial state of charge
       description:
-        zh-CN: 首步之前储存的能量占额定容量比例
-        en-US: Fraction of rated capacity stored before the first step
+        zh-CN: 计算起点（t=0 之前）电池已存储能量占额定容量的初始荷电比例 SOC_0（无量纲，区间 [0, 1]），约束 E[0] = SOC_0·E_nom。
+        en-US: Initial state of charge fraction SOC_0 prior to step t=0 (dimensionless, [0, 1]), initializing E[-1] = SOC_0·E_nom.
+      impact:
+        zh-CN: 须落在 [min_soc, max_soc] 区间内，常规长周期仿真取 0.5（半电状态）即可，对多年总收益影响极小。
+        en-US: Keep within [min_soc, max_soc]; 0.5 (half-charged) is standard and has negligible impact on multi-year economics.
   min_soc:
     value: 0.1
     unit: '1'
@@ -82,8 +100,11 @@ properties:
         zh-CN: 最小荷能状态
         en-US: Minimum state of charge
       description:
-        zh-CN: 允许使用的最小荷能比例
-        en-US: Lower bound on stored energy as a fraction of capacity
+        zh-CN: 任意时间步允许放电至的最低荷电比例下限 SOC_min（无量纲，区间 [0, 0.5]），满足 stored_energy[t] ≥ SOC_min·E_nom。
+        en-US: "Lower bound SOC_min on stored energy fraction at every step (dimensionless, [0, 0.5]): stored_energy[t] ≥ SOC_min·E_nom."
+      impact:
+        zh-CN: 防止过放损伤电池寿命；磷酸铁锂电池通常设 0.1（保留 10% 浅放裕度），调高会减少可用有效电量。
+        en-US: Prevents deep-discharge degradation; LFP systems typically use 0.1 (10% reserve), while higher values reduce usable capacity.
   max_soc:
     value: 0.9
     unit: '1'
@@ -95,8 +116,11 @@ properties:
         zh-CN: 最大荷能状态
         en-US: Maximum state of charge
       description:
-        zh-CN: 允许使用的最大荷能比例
-        en-US: Upper bound on stored energy as a fraction of capacity
+        zh-CN: 任意时间步允许充电至的最高荷电比例上限 SOC_max（无量纲，区间 [0.5, 1]），满足 stored_energy[t] ≤ SOC_max·E_nom。
+        en-US: "Upper bound SOC_max on stored energy fraction at every step (dimensionless, [0.5, 1]): stored_energy[t] ≤ SOC_max·E_nom."
+      impact:
+        zh-CN: 防止过充并延长循环寿命；通常设 0.9～0.95，与 min_soc 之差（max_soc − min_soc）即为实际可用放电深度（DOD）。
+        en-US: Prevents overcharging; typically 0.9–0.95, with (max_soc − min_soc) determining usable depth of discharge (DOD).
   cycle_life:
     value: 6000
     unit: '1'
@@ -108,8 +132,11 @@ properties:
         zh-CN: 循环寿命
         en-US: Cycle life
       description:
-        zh-CN: 设备寿命内的等效完整充放循环次数
-        en-US: Equivalent full charge-discharge cycles over equipment life
+        zh-CN: 电池系统额定等效全充全放循环次数参考值（无量纲标称技术常量）。
+        en-US: Nominal rated equivalent full charge-discharge cycle life of the battery system (dimensionless technical constant).
+      impact:
+        zh-CN: 供规划约束或全周期大修换新计划参考；磷酸铁锂储能电芯常规在 6000～10000 次，若需在运行第 10～12 年换电芯可在任务评价维护支出中配置。
+        en-US: Reference specification for planning or replacement scheduling (typically 6000–10000 cycles for LFP); model cell replacement costs in task maintenance expenses.
 interfaces:
   electricity:
     type: bidirectional
@@ -123,11 +150,14 @@ interfaces:
         zh-CN: 电力交换
         en-US: Electric power exchange
       description:
-        zh-CN: 电池与电网络之间的净交换功率
-        en-US: Net exchange of active power between the battery and electric network
+        zh-CN: 电池储能系统与交流电母线之间的双向净交换有功功率（单位：kW），由方程 electricity[t] = discharge[t] − charge[t] 唯一定义。
+        en-US: Bidirectional net active power exchanged with the electric bus (kW), defined by electricity[t] = discharge[t] − charge[t].
       direction:
-        zh-CN: 正值为向网络供给，负值为从网络吸收。
-        en-US: Positive values supply the network and negative values draw from it.
+        zh-CN: 正值（+）表示电池向母线放电供电，负值（−）表示从母线充电取电。
+        en-US: Positive (+) discharges power to the bus; negative (−) draws charging power from the bus.
+      impact:
+        zh-CN: 直接连接园区交流电母线；查看结果出力曲线时，零轴上方为放电、零轴下方为充电。
+        en-US: Connect directly to the electric bus; in dispatch curves, values above zero indicate discharging and below zero indicate charging.
 equations:
   variables:
     stored_energy:

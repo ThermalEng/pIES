@@ -39,6 +39,7 @@ import {
   WorkerResourcesView,
 } from '../features/tasks'
 import { getCalcConfig } from '../features/config'
+import { domainSemantics, usePlatformSemantics } from '../features/semantics'
 import { runValidation } from '../features/validation'
 import type { CreateForm, DistType, EvaluationField } from '../features/tasks'
 import { getMe } from '../features/auth'
@@ -211,6 +212,7 @@ function DiagnosticItem({ diag }: { diag: Diagnostic }) {
 
 export default function TasksPage() {
   const { t } = useI18n()
+  const platformSemantics = usePlatformSemantics()
   // 全局任务选择(结果/导出页同选择; 仅记录选择, 打开表单/切换选择不创建任务)
   const {
     projectId,
@@ -1111,7 +1113,13 @@ export default function TasksPage() {
           <p className="ies-form-message" style={{ marginBottom: 'var(--ies-space-2)' }}>
             {t('ies.task.evaluation_hint')}
           </p>
-          <FormField label={t('ies.task.construction_period')} htmlFor="task-construction-period" required error={evaluationError('constructionPeriod', 'construction_period')}>
+          <FormField
+            label={t('ies.task.construction_period')}
+            htmlFor="task-construction-period"
+            required
+            error={evaluationError('constructionPeriod', 'construction_period')}
+            semantics={domainSemantics(platformSemantics, 'evaluation', 'construction_period')}
+          >
             <Input
               id="task-construction-period"
               invalid={Boolean(evaluationError('constructionPeriod', 'construction_period'))}
@@ -1122,7 +1130,13 @@ export default function TasksPage() {
               onChange={(e) => updateForm({ ...form, constructionPeriod: e.target.value })}
             />
           </FormField>
-          <FormField label={t('ies.task.operation_years')} htmlFor="task-operation-years" required error={evaluationError('operationYears', 'operation_years')}>
+          <FormField
+            label={t('ies.task.operation_years')}
+            htmlFor="task-operation-years"
+            required
+            error={evaluationError('operationYears', 'operation_years')}
+            semantics={domainSemantics(platformSemantics, 'evaluation', 'operation_years')}
+          >
             <Input
               id="task-operation-years"
               invalid={Boolean(evaluationError('operationYears', 'operation_years'))}
@@ -1138,7 +1152,13 @@ export default function TasksPage() {
               years: deriveEvaluationYears(form) ?? '—',
             })}
           </p>
-          <FormField label={t('ies.task.discount_rate')} htmlFor="task-discount-rate" required error={evaluationError('discountRate', 'discount_rate')}>
+          <FormField
+            label={t('ies.task.discount_rate')}
+            htmlFor="task-discount-rate"
+            required
+            error={evaluationError('discountRate', 'discount_rate')}
+            semantics={domainSemantics(platformSemantics, 'evaluation', 'discount_rate')}
+          >
             <Input
               id="task-discount-rate"
               invalid={Boolean(evaluationError('discountRate', 'discount_rate'))}
@@ -1149,7 +1169,13 @@ export default function TasksPage() {
               onChange={(e) => updateForm({ ...form, discountRate: e.target.value })}
             />
           </FormField>
-          <FormField label={t('ies.task.construction_payments')} htmlFor="task-construction-payments" required error={evaluationError('constructionPayments', 'construction_payments')}>
+          <FormField
+            label={t('ies.task.construction_payments')}
+            htmlFor="task-construction-payments"
+            required
+            error={evaluationError('constructionPayments', 'construction_payments')}
+            semantics={domainSemantics(platformSemantics, 'evaluation', 'construction_payments')}
+          >
             <Textarea
               id="task-construction-payments"
               invalid={Boolean(evaluationError('constructionPayments', 'construction_payments'))}
@@ -1163,7 +1189,13 @@ export default function TasksPage() {
           <p id="task-construction-payments-contract" className="ies-form-message">
             {t('ies.task.construction_payments_hint')}
           </p>
-          <FormField label={t('ies.task.maintenance_expenses')} htmlFor="task-maintenance-expenses" required error={evaluationError('maintenanceExpenses', 'maintenance_expenses')}>
+          <FormField
+            label={t('ies.task.maintenance_expenses')}
+            htmlFor="task-maintenance-expenses"
+            required
+            error={evaluationError('maintenanceExpenses', 'maintenance_expenses')}
+            semantics={domainSemantics(platformSemantics, 'evaluation', 'maintenance_expenses')}
+          >
             <Textarea
               id="task-maintenance-expenses"
               invalid={Boolean(evaluationError('maintenanceExpenses', 'maintenance_expenses'))}
@@ -1177,7 +1209,12 @@ export default function TasksPage() {
           <p id="task-maintenance-expenses-contract" className="ies-form-message" style={{ marginBottom: 'var(--ies-space-2)' }}>
             {t('ies.task.maintenance_expenses_hint')}
           </p>
-          <FormField label={t('ies.task.comparison')} htmlFor="task-comparison" error={evaluationError('comparison', 'comparison')}>
+          <FormField
+            label={t('ies.task.comparison')}
+            htmlFor="task-comparison"
+            error={evaluationError('comparison', 'comparison')}
+            semantics={domainSemantics(platformSemantics, 'evaluation', 'comparison')}
+          >
             <textarea id="task-comparison" className="ies-input" rows={8}
               value={form.comparison} aria-describedby="task-comparison-contract"
               onChange={(e) => updateForm({ ...form, comparison: e.target.value })} />

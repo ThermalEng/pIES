@@ -17,8 +17,11 @@ properties:
         zh-CN: 储能容量
         en-US: Storage capacity
       description:
-        zh-CN: 可充入的额定能量
-        en-US: Rated stored energy
+        zh-CN: 蓄热罐额定储热能量上限 E_nom（单位：kWh），由水罐容积、工质比热与允许温差共同确定（如 100 m³ 水罐 30 ℃ 温差约储热 3488 kWh）。
+        en-US: Nominal thermal energy capacity E_nom (kWh), determined by tank volume, specific heat, and operating temperature delta.
+      impact:
+        zh-CN: 用于在谷电时段蓄热、峰电时段放热或平抑 CHP 昼夜热电不匹配；可在规划页作为优化变量求解最优容积。
+        en-US: Shifts heating from off-peak to peak periods or decouples CHP heat/power; can be optimized as a planning variable.
   rated_power_kw:
     value: 500
     unit: kW
@@ -30,8 +33,11 @@ properties:
         zh-CN: 额定充放功率
         en-US: Rated charge and discharge power
       description:
-        zh-CN: 充入或释放能量的功率上限
-        en-US: Power limit in either direction
+        zh-CN: 蓄热罐换热器与循环水泵允许的最大双向充热/放热热功率上界 P_rated（单位：kW）。
+        en-US: Maximum bidirectional charging/discharging thermal power limited by heat exchanger and pumps (kW).
+      impact:
+        zh-CN: 决定短时供热顶峰与谷电满额蓄热的速率上限，按配套换热机组与管道设计能力填写。
+        en-US: Limits peak heat discharge rate and off-peak charging speed; size to heat exchanger and piping capacity.
   charge_efficiency:
     value: 0.96
     unit: '1'
@@ -43,8 +49,11 @@ properties:
         zh-CN: 充入效率
         en-US: Charging efficiency
       description:
-        zh-CN: 实际存入的能量与输入能量的比值
-        en-US: Stored energy divided by energy supplied for charging
+        zh-CN: 蓄热充入环节有效存入热量与输入热量的无量纲比值 η_ch（区间 [0.5, 1]）。
+        en-US: Dimensionless ratio η_ch of stored heat to input heat during charging ([0.5, 1]).
+      impact:
+        zh-CN: 按小数填写（96% 填 0.96）；常规保温水蓄热罐充入换热效率约 0.95～0.98。
+        en-US: Enter as a decimal (0.96 for 96%); insulated water tanks typically achieve 0.95–0.98.
   discharge_efficiency:
     value: 0.96
     unit: '1'
@@ -56,8 +65,11 @@ properties:
         zh-CN: 放出效率
         en-US: Discharging efficiency
       description:
-        zh-CN: 输出能量与从储能扣除的能量的比值
-        en-US: Delivered energy divided by energy withdrawn from storage
+        zh-CN: 蓄热放出环节向热网供给热量与罐内减少热量的无量纲比值 η_dis（区间 [0.5, 1]）。
+        en-US: Dimensionless ratio η_dis of heat delivered to heat withdrawn during discharging ([0.5, 1]).
+      impact:
+        zh-CN: 按小数填写（96% 填 0.96）；反映放热换热与斜温层混合损失，常取 0.95～0.98。
+        en-US: Enter as a decimal (0.96 for 96%) capturing exchanger and thermocline mixing losses.
   standby_retention:
     value: 0.99
     unit: '1'
@@ -69,8 +81,11 @@ properties:
         zh-CN: 待机保留率
         en-US: Standby retention
       description:
-        zh-CN: 经过一个计算步后上一步已储能量的保留比例
-        en-US: Fraction of previously stored energy retained over one calculation step
+        zh-CN: 单个计算时间步内因罐体散热损失后仍保留的储热比例 r_sb（无量纲，区间 [0.5, 1]），每步按 stored_energy[t−1]·r_sb 衰减。
+        en-US: Per-step thermal retention factor r_sb after tank standing losses (dimensionless, [0.5, 1]), multiplying stored_energy[t−1] each step.
+      impact:
+        zh-CN: 注意本参数按“每个计算步”计算，小时分辨率常取 0.995～0.999（每小时散失 0.1%～0.5%）；若步长改为 15min 应更接近 1。
+        en-US: "Applied per calculation step: hourly models typically use 0.995–0.999 (0.1–0.5% loss/h); adjust closer to 1 for 15min steps."
   initial_soc:
     value: 0.5
     unit: '1'
@@ -82,8 +97,11 @@ properties:
         zh-CN: 初始荷能状态
         en-US: Initial state of charge
       description:
-        zh-CN: 首步之前储存的能量占额定容量比例
-        en-US: Fraction of rated capacity stored before the first step
+        zh-CN: 计算起点（t=0 之前）罐内初始蓄热量占额定容量的比例（无量纲，区间 [0, 1]）。
+        en-US: Initial stored thermal energy as a fraction of rated capacity before step t=0 (dimensionless, [0, 1]).
+      impact:
+        zh-CN: 须位于 [min_soc, max_soc] 内，全年或多年仿真常规取 0.5 即可。
+        en-US: Keep within [min_soc, max_soc]; 0.5 is standard for annual or multi-year runs.
   min_soc:
     value: 0.1
     unit: '1'
@@ -95,8 +113,11 @@ properties:
         zh-CN: 最小荷能状态
         en-US: Minimum state of charge
       description:
-        zh-CN: 允许使用的最小荷能比例
-        en-US: Lower bound on stored energy as a fraction of capacity
+        zh-CN: 允许放热至的最低蓄热比例下限（无量纲，区间 [0, 0.5]），反映死水区或斜温层不可用底层热量。
+        en-US: Lower bound on stored thermal energy fraction (dimensionless, [0, 0.5]) reflecting dead volume or thermocline zone.
+      impact:
+        zh-CN: 常规水蓄热罐设 0.05～0.15，调高会减小有效蓄热温差空间。
+        en-US: Typical water tanks use 0.05–0.15; higher values shrink usable storage capacity.
   max_soc:
     value: 0.95
     unit: '1'
@@ -108,8 +129,11 @@ properties:
         zh-CN: 最大荷能状态
         en-US: Maximum state of charge
       description:
-        zh-CN: 允许使用的最大荷能比例
-        en-US: Upper bound on stored energy as a fraction of capacity
+        zh-CN: 允许蓄热至的最高蓄热比例上限（无量纲，区间 [0.5, 1]）。
+        en-US: Upper bound on stored thermal energy fraction (dimensionless, [0.5, 1]).
+      impact:
+        zh-CN: 常规水蓄热罐设 0.95～1.0，保留少量顶部安全裕度。
+        en-US: Typically 0.95–1.0 to retain a small thermal headroom margin.
 interfaces:
   heat:
     type: bidirectional
@@ -123,11 +147,11 @@ interfaces:
         zh-CN: 热量交换
         en-US: Thermal power exchange
       description:
-        zh-CN: 储热装置与热网络之间的净交换功率
-        en-US: Net thermal power exchanged between the store and heat network
+        zh-CN: 蓄热罐与供热母线之间的双向净交换热功率（单位：kW），满足 heat[t] = discharge[t] − charge[t]。
+        en-US: "Bidirectional net thermal power exchanged with the heating bus (kW): heat[t] = discharge[t] − charge[t]."
       direction:
-        zh-CN: 正值为向网络供给，负值为从网络吸收。
-        en-US: Positive values supply the network and negative values draw from it.
+        zh-CN: 正值（+）表示蓄热罐向热母线放热供能，负值（−）表示从热母线吸热蓄存。
+        en-US: Positive (+) discharges heat to the bus; negative (−) draws heat from the bus for storage.
 equations:
   variables:
     stored_energy:
