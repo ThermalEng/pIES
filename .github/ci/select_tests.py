@@ -19,7 +19,7 @@ SMOKE_BROWSER = "infra.spec.ts"
 # The areas intentionally follow public subsystem boundaries, not test internals.
 # Each area is a bounded group, not the entire suite.
 BACKEND_GROUPS = {
-    "auth": ("test_auth_api.py", "test_security_regression.py"),
+    "auth": ("test_auth_api.py", "test_security_regression.py", "test_mcp_s1.py"),
     "admin": ("test_auth_api.py", "test_security.py"),
     "project": ("test_project_*.py", "test_package_project_models.py"),
     "package": ("test_package_*.py", "test_wave2_c_packages.py"),
@@ -50,6 +50,7 @@ BACKEND_GROUPS = {
         "test_architecture_gates.py",
         "test_job_runner_stage_orchestration.py",
     ),
+    "mcp": ("test_mcp_s1.py", "test_architecture_gates.py"),
 }
 BROWSER_GROUPS = {
     "auth": ("auth-navigation-model.spec.ts", "logout-failure.spec.ts"),
@@ -77,6 +78,7 @@ BROWSER_GROUPS = {
     "api": ("error-envelope.spec.ts",),
     "bootstrap": (),
     "ecosystem": ("e5a-open-ecosystem.spec.ts",),
+    "mcp": ("mcp-settings.spec.ts",),
     "ui": ("page-loading.spec.ts",),
 }
 
@@ -102,6 +104,7 @@ ALIASES = {
     "main": "bootstrap", "deployment": "bootstrap", "deps": "api",
     "health": "bootstrap", "wrapper_keys": "api", "validation": "assembly",
     "ecosystem": "ecosystem",
+    "mcp": "mcp",
 }
 
 
@@ -126,7 +129,7 @@ PAGE_SPECS = {
     "ProjectPage.tsx": ("data-project-d3.spec.ts",),
     "ProjectsPage.tsx": ("data-project-d3.spec.ts",),
     "ResultsPage.tsx": ("result-planning-solution.spec.ts", "e5a-open-ecosystem.spec.ts"),
-    "SettingsPage.tsx": ("admin-help-lang.spec.ts",),
+    "SettingsPage.tsx": ("admin-help-lang.spec.ts", "mcp-settings.spec.ts"),
     "TasksPage.tsx": ("task-selection.spec.ts", "task-draft-load.spec.ts"),
     "ValidationPage.tsx": ("evaluation-empty-gate.spec.ts",),
     "VersionsPage.tsx": ("project-versions.spec.ts",),
@@ -144,7 +147,7 @@ PAGE_SPECS = {
 # Tests that exercise frontend logic without opening Chromium. They run with
 # one Docker entrypoint and never duplicate the business assertions in E2E.
 FRONTEND_GROUPS = {
-    "auth": ("auth_admin_contracts.test.mjs", "error-envelope.test.mjs"),
+    "auth": ("auth_admin_contracts.test.mjs", "error-envelope.test.mjs", "mcp_tokens_contracts.test.mjs"),
     "admin": ("auth_admin_contracts.test.mjs",),
     "project": ("project_draft_commands.test.mjs", "project_versions_mapper.test.mjs"),
     "package": ("export_no_implicit_assessment.test.mjs",),
@@ -169,6 +172,7 @@ FRONTEND_GROUPS = {
     "api": ("error-envelope.test.mjs", "auth_admin_contracts.test.mjs"),
     "bootstrap": (),
     "ecosystem": ("e5a_ecosystem_mappers.test.mjs",),
+    "mcp": ("mcp_tokens_contracts.test.mjs",),
     "ui": (),
 }
 PAGE_LOGIC = {

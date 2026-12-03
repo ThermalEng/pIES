@@ -46,6 +46,13 @@ def run_validation(db: Session, user: UserRecord, project_id: int) -> dict:
     return {"report": report.to_dict(), "stored": stored}
 
 
+def preview_validation(db: Session, user: UserRecord, project_id: int) -> dict:
+    """只读执行完整预检（不落库：view 授权 → 现场预检 → 返回报告）。"""
+    ensure_access(db, user, project_id, "view")
+    report = _validate_project(db, project_id, user_id=user.id)
+    return {"report": report.to_dict(), "stored": False}
+
+
 def confirm_baseline(
     db: Session,
     user: UserRecord,
@@ -75,5 +82,6 @@ def get_validation_report(db: Session, user: UserRecord, project_id: int) -> dic
 __all__ = [
     "confirm_baseline",
     "get_validation_report",
+    "preview_validation",
     "run_validation",
 ]

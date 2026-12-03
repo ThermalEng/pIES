@@ -1307,6 +1307,40 @@ export const messagesZh: Record<string, string> = {
   'ies.help.not_available': '帮助文档暂未提供:{topic}',
 
   // -------------------------------------------------------------------------
+  // MCP 专用协同凭证
+  // -------------------------------------------------------------------------
+  'ies.diag.auth.mcp_token_invalid': 'MCP 凭证无效、已过期或已撤销',
+  'ies.diag.auth.mcp_scope_denied': '当前 MCP 凭证未开启计算与方案选定授权',
+  'ies.mcp.title': 'MCP 协同凭证',
+  'ies.mcp.subtitle': '为外部 AI 客户端签发用途受限的专用 Bearer 凭证（仅服务 /api/mcp，不可调用常规 REST 接口）。',
+  'ies.mcp.name_label': '凭证名称',
+  'ies.mcp.name_placeholder': '例如：Cursor / Claude Desktop',
+  'ies.mcp.name_required': '请填写凭证名称',
+  'ies.mcp.expiry_label': '有效期',
+  'ies.mcp.expiry_30d': '30 天',
+  'ies.mcp.expiry_90d': '90 天（默认）',
+  'ies.mcp.expiry_never': '永不过期',
+  'ies.mcp.allow_submit_label': '记录计算与方案选定授权标记',
+  'ies.mcp.allow_submit_hint': '默认关闭。当前版本 /api/mcp 开放工程只读发现（语义、契约、文档、设备、插件、项目、数据画像、校验与封存结果）；勾选后将随凭证记录计算与方案选定授权标记，待后续切片开放对应工具时按该标记生效。',
+  'ies.mcp.create_submit': '生成 MCP 凭证',
+  'ies.mcp.created_warning': '请立即复制并妥善保存下方凭证与客户端配置。页面刷新或关闭后，服务端不再展示明文。',
+  'ies.mcp.plaintext_label': '一次性凭证原文',
+  'ies.mcp.config_snippet_label': 'MCP 客户端配置片段（Streamable HTTP）',
+  'ies.mcp.copy_token': '复制凭证',
+  'ies.mcp.copy_config': '复制客户端配置',
+  'ies.mcp.empty': '尚未签发任何 MCP 凭证',
+  'ies.mcp.scope_draft_only': '只读发现',
+  'ies.mcp.scope_compute': '已记录计算授权',
+  'ies.mcp.status_active': '有效',
+  'ies.mcp.status_expired': '已过期',
+  'ies.mcp.status_revoked': '已撤销',
+  'ies.mcp.expires_at': '到期：{date}',
+  'ies.mcp.expires_never_badge': '到期：永不过期',
+  'ies.mcp.created_at': '签发：{date}',
+  'ies.mcp.revoke': '撤销',
+  'ies.mcp.revoked_notice': '已撤销凭证 {name}',
+
+  // -------------------------------------------------------------------------
   // 使用教程
   // -------------------------------------------------------------------------
 }

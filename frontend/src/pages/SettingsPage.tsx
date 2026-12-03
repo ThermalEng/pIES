@@ -16,7 +16,14 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useOutletContext } from 'react-router-dom'
 
-import { changePassword } from '../features/auth'
+import {
+  buildMcpClientConfigJson,
+  changePassword,
+  createMcpToken,
+  listMcpTokens,
+  revokeMcpToken,
+} from '../features/auth'
+import type { McpToken, McpTokenCreateResult } from '../features/auth'
 import {
   getAdminHealth,
   getSecuritySettings,
@@ -40,6 +47,19 @@ export default function SettingsPage() {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+
+  // MCP 协同凭证
+  const [mcpTokens, setMcpTokens] = useState<McpToken[]>([])
+  const [mcpLoading, setMcpLoading] = useState(false)
+  const [mcpError, setMcpError] = useState<string | null>(null)
+  const [mcpNotice, setMcpNotice] = useState<string | null>(null)
+  const [mcpName, setMcpName] = useState('')
+  const [mcpExpiry, setMcpExpiry] = useState<'30' | '90' | 'never'>('90')
+  const [mcpAllowSubmit, setMcpAllowSubmit] = useState(false)
+  const [mcpCreating, setMcpCreating] = useState(false)
+  const [mcpRevokingId, setMcpRevokingId] = useState<number | null>(null)
+  const [createdMcp, setCreatedMcp] = useState<McpTokenCreateResult | null>(null)
+  const [copiedField, setCopiedField] = useState<'token' | 'config' | null>(null)
 
   // 安全设置(管理员): 自助注册开关
   const [registrationEnabled, setRegistrationEnabledState] = useState<boolean | null>(null)
@@ -75,12 +95,88 @@ export default function SettingsPage() {
     }
   }
 
+  const loadMcpTokens = () => {
+    setMcpLoading(true)
+    setMcpError(null)
+    listMcpTokens()
+      .then((items) => setMcpTokens(items))
+      .catch((err) => setMcpError(errorText(err)))
+      .finally(() => setMcpLoading(false))
+  }
+
+  useEffect(() => {
+    loadMcpTokens()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   useEffect(() => {
     if (isAdmin !== true) return
     loadSecuritySettings()
     loadHealth()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAdmin])
+
+  const handleCreateMcpToken = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setMcpNotice(null)
+    const trimmed = mcpName.trim()
+    if (!trimmed) {
+      setMcpError(t('ies.mcp.name_required'))
+      return
+    }
+    setMcpError(null)
+    setMcpCreating(true)
+    try {
+      const expiresInDays = mcpExpiry === 'never' ? null : Number(mcpExpiry)
+      const created = await createMcpToken({
+        name: trimmed,
+        expires_in_days: expiresInDays,
+        allow_task_submission: mcpAllowSubmit,
+      })
+      setCreatedMcp(created)
+      setCopiedField(null)
+      setMcpName('')
+      setMcpAllowSubmit(false)
+      setMcpExpiry('90')
+      setMcpTokens((prev) => [created.token, ...prev])
+    } catch (err) {
+      setMcpError(errorText(err))
+    } finally {
+      setMcpCreating(false)
+    }
+  }
+
+  const handleRevokeMcpToken = async (token: McpToken) => {
+    setMcpError(null)
+    setMcpNotice(null)
+    setMcpRevokingId(token.id)
+    try {
+      const updated = await revokeMcpToken(token.id)
+      setMcpTokens((prev) => prev.map((item) => (item.id === updated.id ? updated : item)))
+      if (createdMcp?.token.id === updated.id) {
+        setCreatedMcp(null)
+      }
+      setMcpNotice(t('ies.mcp.revoked_notice', { name: token.name }))
+    } catch (err) {
+      setMcpError(errorText(err))
+    } finally {
+      setMcpRevokingId(null)
+    }
+  }
+
+  const copyText = async (value: string, kind: 'token' | 'config') => {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopiedField(kind)
+    } catch {
+      setCopiedField(null)
+    }
+  }
+
+  const formatDate = (iso: string | null): string => {
+    if (!iso) return ''
+    return iso.slice(0, 16).replace('T', ' ')
+  }
 
   /** 加载存储用量与健康状态(管理员)。 */
   const loadHealth = () => {
@@ -207,6 +303,170 @@ export default function SettingsPage() {
               </Button>
             </div>
           </form>
+        </Card>
+
+        <Card
+          title={t('ies.mcp.title')}
+          className="ies-settings-card--wide"
+          actions={mcpLoading ? <Badge label={t('ies.common.loading')} variant="neutral" /> : undefined}
+        >
+          <p className="ies-form-message">{t('ies.mcp.subtitle')}</p>
+          <form onSubmit={handleCreateMcpToken} noValidate style={{ marginTop: 'var(--ies-space-3)' }}>
+            <div className="ies-mcp-form-row">
+              <FormField label={t('ies.mcp.name_label')} htmlFor="mcp-token-name" required>
+                <Input
+                  id="mcp-token-name"
+                  name="mcp_token_name"
+                  value={mcpName}
+                  placeholder={t('ies.mcp.name_placeholder')}
+                  onChange={(event) => setMcpName(event.target.value)}
+                  disabled={mcpCreating}
+                />
+              </FormField>
+              <FormField label={t('ies.mcp.expiry_label')} htmlFor="mcp-token-expiry">
+                <select
+                  id="mcp-token-expiry"
+                  className="ies-input"
+                  value={mcpExpiry}
+                  onChange={(event) => setMcpExpiry(event.target.value as '30' | '90' | 'never')}
+                  disabled={mcpCreating}
+                >
+                  <option value="30">{t('ies.mcp.expiry_30d')}</option>
+                  <option value="90">{t('ies.mcp.expiry_90d')}</option>
+                  <option value="never">{t('ies.mcp.expiry_never')}</option>
+                </select>
+              </FormField>
+            </div>
+
+            <div className="ies-settings__toggle-row" style={{ marginTop: 'var(--ies-space-2)' }}>
+              <input
+                id="mcp-token-allow-submit"
+                type="checkbox"
+                checked={mcpAllowSubmit}
+                disabled={mcpCreating}
+                onChange={(event) => setMcpAllowSubmit(event.target.checked)}
+              />
+              <label className="ies-checkbox-label" htmlFor="mcp-token-allow-submit">
+                {t('ies.mcp.allow_submit_label')}
+              </label>
+            </div>
+            <p className="ies-form-message" style={{ marginTop: 'var(--ies-space-1)' }}>
+              {t('ies.mcp.allow_submit_hint')}
+            </p>
+
+            {mcpError ? (
+              <Alert variant="error" title={mcpError} closable onClose={() => setMcpError(null)} />
+            ) : null}
+            {mcpNotice ? (
+              <Alert variant="success" closable onClose={() => setMcpNotice(null)}>
+                {mcpNotice}
+              </Alert>
+            ) : null}
+
+            <div className="ies-settings__actions">
+              <Button type="submit" variant="primary" loading={mcpCreating}>
+                {t('ies.mcp.create_submit')}
+              </Button>
+            </div>
+          </form>
+
+          {createdMcp ? (
+            <div className="ies-mcp-reveal" role="region" aria-label={t('ies.mcp.plaintext_label')}>
+              <Alert variant="warning" closable onClose={() => setCreatedMcp(null)}>
+                {t('ies.mcp.created_warning')}
+              </Alert>
+              <div style={{ marginTop: 'var(--ies-space-3)' }}>
+                <div className="ies-mcp-item__head">
+                  <strong>{t('ies.mcp.plaintext_label')}</strong>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void copyText(createdMcp.plaintext_token, 'token')}
+                  >
+                    {copiedField === 'token' ? t('ies.common.copied') : t('ies.mcp.copy_token')}
+                  </Button>
+                </div>
+                <code className="ies-mcp-code" data-testid="mcp-plaintext-token">
+                  {createdMcp.plaintext_token}
+                </code>
+              </div>
+
+              <div style={{ marginTop: 'var(--ies-space-3)' }}>
+                <div className="ies-mcp-item__head">
+                  <strong>{t('ies.mcp.config_snippet_label')}</strong>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      void copyText(
+                        buildMcpClientConfigJson(window.location.origin, createdMcp.plaintext_token),
+                        'config',
+                      )
+                    }
+                  >
+                    {copiedField === 'config' ? t('ies.common.copied') : t('ies.mcp.copy_config')}
+                  </Button>
+                </div>
+                <pre className="ies-mcp-code" data-testid="mcp-config-snippet">
+                  {buildMcpClientConfigJson(window.location.origin, createdMcp.plaintext_token)}
+                </pre>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="ies-mcp-list">
+            {mcpTokens.length === 0 && !mcpLoading ? (
+              <p className="ies-form-message">{t('ies.mcp.empty')}</p>
+            ) : (
+              mcpTokens.map((item) => (
+                <div key={item.id} className="ies-mcp-item">
+                  <div className="ies-mcp-item__meta">
+                    <div className="ies-mcp-item__head">
+                      <strong>{item.name}</strong>
+                      <code>{item.token_prefix}…</code>
+                      <Badge
+                        label={t(`ies.mcp.status_${item.status}`)}
+                        variant={
+                          item.status === 'active'
+                            ? 'success'
+                            : item.status === 'expired'
+                              ? 'warning'
+                              : 'neutral'
+                        }
+                      />
+                      <Badge
+                        label={
+                          item.allow_task_submission
+                            ? t('ies.mcp.scope_compute')
+                            : t('ies.mcp.scope_draft_only')
+                        }
+                        variant={item.allow_task_submission ? 'info' : 'neutral'}
+                      />
+                    </div>
+                    <span className="ies-form-message">
+                      {t('ies.mcp.created_at', { date: formatDate(item.created_at) })} ·{' '}
+                      {item.expires_at
+                        ? t('ies.mcp.expires_at', { date: formatDate(item.expires_at) })
+                        : t('ies.mcp.expires_never_badge')}
+                    </span>
+                  </div>
+                  {item.status === 'active' ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="danger"
+                      loading={mcpRevokingId === item.id}
+                      onClick={() => void handleRevokeMcpToken(item)}
+                    >
+                      {t('ies.mcp.revoke')}
+                    </Button>
+                  ) : null}
+                </div>
+              ))
+            )}
+          </div>
         </Card>
 
         {isAdmin === true ? (

@@ -44,6 +44,7 @@ from iesplan.identity.contracts import (
     AppSettingRecord,
     CredentialRecord,
     IdentityConflictError,
+    McpTokenRecord,
     RoleRecord,
     UserNotFoundError,
     UserRecord,
@@ -125,6 +126,21 @@ def _row_to_session(row: WindowSession) -> WindowSessionRecord:
 
 def _row_to_setting(row: AppSetting) -> AppSettingRecord:
     return AppSettingRecord(key=row.key, value=row.value, updated_by=row.updated_by)
+
+
+def _row_to_mcp_token(row: McpToken) -> McpTokenRecord:
+    return McpTokenRecord(
+        id=row.id,
+        user_id=row.user_id,
+        name=row.name,
+        token_prefix=row.token_prefix,
+        allow_task_submission=bool(row.allow_task_submission),
+        credential_version_at_issue=row.credential_version_at_issue,
+        created_at=_iso(row.created_at) or "",
+        expires_at=_iso(row.expires_at),
+        revoked_at=_iso(row.revoked_at),
+        revoked_by=row.revoked_by,
+    )
 
 
 def get_user(db: Session, user_id: int) -> UserRecord | None:
@@ -545,6 +561,90 @@ def set_app_setting(
     return _row_to_setting(row)
 
 
+def create_mcp_token(
+    db: Session,
+    *,
+    user_id: int,
+    name: str,
+    token_prefix: str,
+    token_hash: str,
+    allow_task_submission: bool,
+    credential_version_at_issue: int,
+    expires_at: str | None = None,
+) -> McpTokenRecord:
+    """插入专用 MCP 凭证（仅存摘要，不提交）。"""
+    row = McpToken(
+        user_id=user_id,
+        name=name,
+        token_prefix=token_prefix,
+        token_hash=token_hash,
+        allow_task_submission=allow_task_submission,
+        credential_version_at_issue=credential_version_at_issue,
+        expires_at=datetime.fromisoformat(expires_at) if expires_at else None,
+    )
+    db.add(row)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        raise IdentityConflictError("MCP 凭证摘要冲突") from exc
+    return _row_to_mcp_token(row)
+
+
+def list_mcp_tokens(db: Session, user_id: int) -> list[McpTokenRecord]:
+    """按创建时间倒序列出指定用户的全部 MCP 凭证（含已撤销/已过期）。"""
+    rows = db.execute(
+        select(McpToken).where(McpToken.user_id == user_id).order_by(McpToken.id.desc())
+    ).scalars().all()
+    return [_row_to_mcp_token(row) for row in rows]
+
+
+def get_mcp_token(db: Session, token_id: int) -> McpTokenRecord | None:
+    """按主键查询 MCP 凭证；不存在返回 None。"""
+    row = db.get(McpToken, token_id)
+    return _row_to_mcp_token(row) if row is not None else None
+
+
+def get_mcp_token_by_hash(db: Session, token_hash: str) -> McpTokenRecord | None:
+    """按令牌摘要查询 MCP 凭证（纯只读）。"""
+    row = db.execute(
+        select(McpToken).where(McpToken.token_hash == token_hash)
+    ).scalar_one_or_none()
+    return _row_to_mcp_token(row) if row is not None else None
+
+
+def revoke_mcp_token(
+    db: Session, token_id: int, *, revoked_by: int | None = None
+) -> McpTokenRecord:
+    """撤销单条 MCP 凭证（不提交）。"""
+    row = db.get(McpToken, token_id)
+    if row is None:
+        raise UserNotFoundError("MCP 凭证不存在", params={"token_id": token_id})
+    if row.revoked_at is None:
+        row.revoked_at = _now()
+        row.revoked_by = revoked_by
+        db.flush()
+    return _row_to_mcp_token(row)
+
+
+def revoke_all_user_mcp_tokens(
+    db: Session, user_id: int, *, revoked_by: int | None = None
+) -> int:
+    """撤销指定用户全部未撤销的 MCP 凭证（不提交），返回数量。"""
+    rows = db.execute(
+        select(McpToken).where(
+            McpToken.user_id == user_id,
+            McpToken.revoked_at.is_(None),
+        )
+    ).scalars().all()
+    now = _now()
+    for row in rows:
+        row.revoked_at = now
+        row.revoked_by = revoked_by
+    if rows:
+        db.flush()
+    return len(rows)
+
+
 # ---------------------------------------------------------------------------
 # ORM 表定义: 表真相归本域所有。
 # ---------------------------------------------------------------------------
@@ -719,6 +819,33 @@ class AppSetting(Base):
     updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+    )
+
+
+class McpToken(Base):
+    """专用 MCP 命名凭证(身份域，仅存 SHA-256 哈希，与浏览器会话双向隔离)。"""
+
+    __tablename__ = "mcp_tokens"
+
+    id: Mapped[int] = bigint_pk()
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    token_prefix: Mapped[str] = mapped_column(Text, nullable=False)
+    token_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    allow_task_submission: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa.text("false")
+    )
+    credential_version_at_issue: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_mcp_tokens_hash"),
+        Index("idx_mcp_tokens_user", "user_id", "revoked_at"),
     )
 
 

@@ -72,3 +72,39 @@ export interface RegisterRequestDto {
 export interface PublicSettingsDto {
   registration_enabled: boolean
 }
+
+/** MCP 专用凭证公开 DTO（不含哈希与明文）。 */
+export interface McpTokenDto {
+  id: number
+  name: string
+  token_prefix: string
+  allow_task_submission: boolean
+  status: string
+  created_at: string
+  expires_at: string | null
+  revoked_at: string | null
+}
+
+/** 列出当前用户 MCP 凭证响应 DTO（GET /api/auth/mcp-tokens）。 */
+export interface McpTokensListResponseDto {
+  items: McpTokenDto[]
+  total: number
+}
+
+/** 签发 MCP 凭证请求 DTO（POST /api/auth/mcp-tokens）。 */
+export interface McpTokenCreateRequestDto {
+  name: string
+  expires_in_days: number | null
+  allow_task_submission: boolean
+}
+
+/** 签发 MCP 凭证响应 DTO（plaintext_token 仅本次返回一次）。 */
+export interface McpTokenCreateResponseDto {
+  token: McpTokenDto
+  plaintext_token: string
+}
+
+/** 撤销 MCP 凭证响应 DTO（POST /api/auth/mcp-tokens/{id}/revoke）。 */
+export interface McpTokenRevokeResponseDto {
+  token: McpTokenDto
+}

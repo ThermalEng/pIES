@@ -6,8 +6,20 @@
  * - 不做多余猜测或虚构字段; 后端权威数据直接类型化消费。
  */
 
-import type { AuthResponseDto, PublicSettingsDto, UserOutDto } from './contracts'
-import type { LoginResult, PublicAuthSettings, User, UserStatus } from './model'
+import type {
+  AuthResponseDto,
+  McpTokenDto,
+  PublicSettingsDto,
+  UserOutDto,
+} from './contracts'
+import type {
+  LoginResult,
+  McpToken,
+  McpTokenStatus,
+  PublicAuthSettings,
+  User,
+  UserStatus,
+} from './model'
 
 /** 后端 UserOut DTO → 前端 User 模型。 */
 export function mapUserDtoToModel(dto: UserOutDto): User {
@@ -37,4 +49,38 @@ export function mapPublicSettingsDtoToModel(dto: PublicSettingsDto): PublicAuthS
   return {
     registration_enabled: dto.registration_enabled,
   }
+}
+
+/** 后端 McpTokenDto → 前端 McpToken 模型。 */
+export function mapMcpTokenDtoToModel(dto: McpTokenDto): McpToken {
+  return {
+    id: dto.id,
+    name: dto.name,
+    token_prefix: dto.token_prefix,
+    allow_task_submission: dto.allow_task_submission,
+    status: dto.status as McpTokenStatus,
+    created_at: dto.created_at,
+    expires_at: dto.expires_at,
+    revoked_at: dto.revoked_at,
+  }
+}
+
+/** 生成标准 Streamable HTTP MCP 客户端配置 JSON 片段。 */
+export function buildMcpClientConfigJson(origin: string, plaintextToken: string): string {
+  const base = origin.replace(/\/+$/, '')
+  return JSON.stringify(
+    {
+      mcpServers: {
+        pies: {
+          type: 'http',
+          url: `${base}/api/mcp`,
+          headers: {
+            Authorization: `Bearer ${plaintextToken}`,
+          },
+        },
+      },
+    },
+    null,
+    2,
+  )
 }

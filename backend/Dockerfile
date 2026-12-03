@@ -41,8 +41,9 @@ COPY backend/iesplan ./iesplan
 COPY backend/deploy ./deploy
 RUN pip install --no-deps .
 
-# 单源契约 JSON Schema（contracts/schemas/）
+# 单源契约 JSON Schema（contracts/schemas/）与正式帮助文档（manual/）
 COPY contracts/schemas ./contracts/schemas
+COPY manual ./manual
 
 # 离线官方基础套件包（冷启动首启由标准生态链路构建并断网自检）
 COPY --from=official-suite-builder /app/official-suite /app/official-suite

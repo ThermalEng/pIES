@@ -17,3 +17,23 @@ export interface LoginResult {
 export interface PublicAuthSettings {
   registration_enabled: boolean
 }
+
+export type McpTokenStatus = 'active' | 'expired' | 'revoked'
+
+/** 专用 MCP 凭证前端模型。 */
+export interface McpToken {
+  id: number
+  name: string
+  token_prefix: string
+  allow_task_submission: boolean
+  status: McpTokenStatus
+  created_at: string
+  expires_at: string | null
+  revoked_at: string | null
+}
+
+/** 签发 MCP 凭证结果（含一次性明文）。 */
+export interface McpTokenCreateResult {
+  token: McpToken
+  plaintext_token: string
+}

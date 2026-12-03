@@ -15,7 +15,17 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `1.4.0` — Engineering Semantics and Dataset Profiling
 
-Development verification completed on 2026-12-03 for pilot testing.
+### 2026-12-03 — `1.5.0` Slice 1: Dedicated MCP Credentials, Settings UI, and Stateless Read-Only Discovery
+
+- **When completed**: 2026-12-03 completed `1.5.0-S1` implementation and Docker backend/frontend/Playwright acceptance (product version remains **`1.4.0`** until all `1.5.0` slices close out).
+- **What changed**:
+  - Added the `mcp_tokens` table and versioned migration `20261203_150_mcp_tokens` in the `identity` domain with multi-token naming, SHA-256 hashing at rest, one-time plaintext issuance, `30d/90d/never` expiration, `allow_task_submission` opt-in recording, strict bidirectional `/api/mcp` vs. REST credential isolation, and automatic invalidation on password rotation or account deactivation;
+  - Added the **MCP Credentials** management card on **Settings** (`/settings`) with one-click Streamable HTTP `mcpServers` JSON snippet copying and immediate per-credential revocation;
+  - Mounted the in-process stateless Streamable HTTP JSON-RPC 2.0 endpoint `/api/mcp` with `inputSchema`-validated read-only discovery tools (platform semantics, public contracts, Help Center docs, enabled devices/plugins, regional FinanceProfiles, projects/saved configs, dataset profiles, validation, tasks, and sealed results/step series) plus built-in `resources` and `prompts`.
+- **What problem it solved**: Establishes a secure, zero-SDK MCP connection and read-only engineering discovery foundation sharing the same authoritative use cases and semantics as the workbench UI.
+- **Release status**: `1.5.0-S1` is delivered; next slices continue along the [Roadmap](roadmap.md) with `1.5.0-S2` (project authoring and compute closure) and `1.5.0-S3` (artifact development and official Skill package).
+
+Development verification for `1.4.0` completed on 2026-12-03 for pilot testing.
 
 - Device models, plugin parameters, and platform configurations share two-layer localized engineering semantics (formal definition + practical engineering impact + per-option notes, with platform guidance served from the single authoritative endpoint `GET /api/deployment/semantics`). Hovering, focusing, or clicking annotated field labels and option paths opens the guidance popover directly without extra question-mark icons, and the custom device editor updates common annotations in the active language while preserving all other fields.
 - Official bilingual artifacts ship as new revisions or plugin releases. Both offline demo packages reference the updated calculation plugins.
