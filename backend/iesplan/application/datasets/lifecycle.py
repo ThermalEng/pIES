@@ -23,7 +23,7 @@ from iesplan.core.diagnostics import (
     Diagnostic,
     make_diag,
 )
-from iesplan.core.errors import ConflictError, NotFoundError
+from iesplan.core.errors import ConflictError, NotFoundError, http_error
 from iesplan.core.timeaxis import RESOLUTIONS, TimeAxis, build_axis
 from iesplan.dataset import (
     DEFAULT_SOURCE_CATEGORY,
@@ -60,6 +60,8 @@ from iesplan.storage import (
 
 #: 数据对象媒体类型
 DATA_MEDIA_TYPE: str = "text/csv; charset=utf-8"
+#: 来源与转换说明最大长度（自由文本原样保存，不做启发式字符拦截）
+MAX_CONVERSION_NOTE_LENGTH: int = 2000
 
 # ---------------------------------------------------------------------------
 # 对象存储(薄封装, 委托 storage 公开门面)
@@ -201,6 +203,34 @@ def _upload_source_category(dataset: DatasetRecord, meta: dict) -> str:
     )
 
 
+def _normalize_upload_provenance(dataset: DatasetRecord, meta: dict) -> tuple[str, dict]:
+    """合并并校验上传版本溯源元数据（含可选 conversion_note 自由文本原样保存）。"""
+    source_category = _upload_source_category(dataset, meta)
+    base_prov = getattr(dataset, "default_provenance", None)
+    provenance = dict(base_prov) if isinstance(base_prov, dict) else {}
+    raw_prov = meta.get("provenance")
+    if raw_prov is not None:
+        if not isinstance(raw_prov, dict):
+            raise http_error(400, "API-REQ-001", "ies.error.invalid_json", field="provenance")
+        provenance.update(raw_prov)
+    if "conversion_note" in meta and meta["conversion_note"] is not None:
+        provenance.setdefault("conversion_note", meta["conversion_note"])
+    if "conversion_note" in provenance and provenance["conversion_note"] is not None:
+        note = provenance["conversion_note"]
+        if not isinstance(note, str):
+            raise http_error(400, "API-REQ-001", "ies.error.invalid_json", field="conversion_note")
+        if len(note) > MAX_CONVERSION_NOTE_LENGTH:
+            raise http_error(
+                400,
+                "API-REQ-001",
+                "ies.error.invalid_length",
+                field="conversion_note",
+                max_length=MAX_CONVERSION_NOTE_LENGTH,
+            )
+    provenance.setdefault("source_category", source_category)
+    return source_category, provenance
+
+
 def _commit_version(
     db: Session,
     dataset: DatasetRecord,
@@ -216,9 +246,7 @@ def _commit_version(
     data_object: ObjectHandle | None = None,
 ) -> DatasetVersionRecord:
     """Persist a validated step file and its dataset version in the caller's transaction."""
-    source_category = _upload_source_category(dataset, meta)
-    provenance = dict(meta.get("provenance") or {})
-    provenance.setdefault("source_category", source_category)
+    source_category, provenance = _normalize_upload_provenance(dataset, meta)
     license = meta.get("license") or dataset.default_license
     created_reason = meta.get("created_reason") or "upload"
 

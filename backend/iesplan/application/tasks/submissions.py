@@ -234,6 +234,8 @@ def _evaluation_identity(evaluation: object) -> object:
         "maintenance_expenses": jsonable(evaluation.get("maintenance_expenses")),
         "comparison": jsonable(evaluation.get("comparison", {"mode": "absolute"})),
         "confirmed_by": evaluation.get("confirmed_by"),
+        "confirmation_channel": evaluation.get("confirmation_channel", "web_session"),
+        "mcp_token_id": evaluation.get("mcp_token_id"),
     }
 
 
@@ -567,6 +569,9 @@ def _assemble_snapshot(
     evaluator_registry: Any | None = None,
     algorithm_registry: Any | None = None,
     evaluation: _EvaluationInput | None = None,
+    *,
+    confirmation_channel: str = "web_session",
+    mcp_token_id: int | None = None,
 ) -> CalcSnapshotRecord:
     """组装不可变计算快照(相同输入复用)。
 
@@ -615,6 +620,8 @@ def _assemble_snapshot(
         ],
         "confirmed_by": actor.id,
         "confirmed_at": datetime.now(UTC).isoformat(),
+        "confirmation_channel": confirmation_channel,
+        "mcp_token_id": mcp_token_id,
     }
     if revision:
         calc_config["config_ref"] = {"project_id": project_id, "revision": revision}
@@ -1940,6 +1947,8 @@ def _submit_task(
     evaluator_registry: Any | None = None,
     algorithm_registry: Any | None = None,
     evaluation: Mapping[str, Any] | None = None,
+    confirmation_channel: str = "web_session",
+    mcp_token_id: int | None = None,
 ) -> tuple[TaskRecord, dict[str, bool]]:
     """创建任务(可选幂等检查 → 门禁 → 快照 → INSERT → 入队)。
 
@@ -2020,6 +2029,8 @@ def _submit_task(
             predictor_registry=predictor_registry, solver_registry=solver_registry,
             evaluator_registry=evaluator_registry, algorithm_registry=algorithm_registry,
             evaluation=parsed_evaluation,
+            confirmation_channel=confirmation_channel,
+            mcp_token_id=mcp_token_id,
         )
     # io 类任务(report/export/import/dataset_build): 无快照, 仅幂等键命中复用
 
@@ -2049,18 +2060,22 @@ def _submit_task(
         priority=priority,
         deadline=deadline,
     )
+    queued_context: dict[str, Any] = {
+        "trace_id": trace_id,
+        "queue": pool,
+        "snapshot_id": task.calc_snapshot_id,
+        "parent_task_id": parent_task_id,
+        "confirmation_channel": confirmation_channel,
+    }
+    if mcp_token_id is not None:
+        queued_context["mcp_token_id"] = mcp_token_id
     _write_diagnostic(
         db,
         task.id,
         level=SEVERITY_INFO,
         code=TASK_QUEUED,
         message="任务已排队",
-        context={
-            "trace_id": trace_id,
-            "queue": pool,
-            "snapshot_id": task.calc_snapshot_id,
-            "parent_task_id": parent_task_id,
-        },
+        context=queued_context,
     )
     # 5) 入队(可重建视图; 权威事实 = tasks.status='queued')
     tasks_domain.enqueue(
@@ -2089,6 +2104,8 @@ def submit_task(
     evaluator_registry: Any | None = None,
     algorithm_registry: Any | None = None,
     evaluation: Mapping[str, Any] | None = None,
+    confirmation_channel: str = "web_session",
+    mcp_token_id: int | None = None,
 ) -> tuple[TaskRecord, dict[str, bool]]:
     """提交任务用例(幂等键可选, 计算类任务另需顶层评价确认输入); 本层拥有事务提交/回滚。"""
     try:
@@ -2099,6 +2116,8 @@ def submit_task(
             solver_registry=solver_registry, evaluator_registry=evaluator_registry,
             algorithm_registry=algorithm_registry,
             evaluation=evaluation,
+            confirmation_channel=confirmation_channel,
+            mcp_token_id=mcp_token_id,
         )
         db.commit()
         return result

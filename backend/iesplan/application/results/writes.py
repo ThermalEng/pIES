@@ -392,6 +392,9 @@ def select_result(
     selection_type: str,
     reference_rule: str | None = None,
     reason: str | None = None,
+    *,
+    channel: str = "web_session",
+    mcp_token_id: int | None = None,
 ) -> ResultSelectionRecord:
     """选择结果(追加式, 换选=新行 + 旧行 is_current=false)。
 
@@ -452,6 +455,8 @@ def select_result(
             "result_index_id": index.id,
             "evidence_package_id": package.id,
             "diff_patch": diff_patch,
+            "channel": channel,
+            "mcp_token_id": mcp_token_id,
         },
     )
     return selection
