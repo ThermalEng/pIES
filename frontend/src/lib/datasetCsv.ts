@@ -15,3 +15,7 @@ export const RESOLUTION_OPTIONS: readonly ResolutionOption[] = [
   { value: '30min', timeline: 'custom', minutes: 30 },
   { value: '1h', timeline: 'hourly', minutes: 60 },
 ]
+
+export function resolutionOption(value: string): ResolutionOption {
+  return RESOLUTION_OPTIONS.find((resolution) => resolution.value === value) ?? RESOLUTION_OPTIONS[2]
+}
