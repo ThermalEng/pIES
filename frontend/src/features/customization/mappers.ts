@@ -3,6 +3,7 @@
  */
 
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
+import type { EngineeringLocale, EngineeringSemantics } from '../../types'
 import type {
   ArtifactKindDto,
   LocalArtifactDto,
@@ -47,6 +48,7 @@ export interface DeviceFormPropertyRow {
   unit: string
   min: string
   max: string
+  engineeringSemantics?: EngineeringSemantics
 }
 
 export interface DeviceFormInterfaceRow {
@@ -54,6 +56,7 @@ export interface DeviceFormInterfaceRow {
   type: string
   carrier: string
   unit: string
+  engineeringSemantics?: EngineeringSemantics
 }
 
 export interface DeviceBasicFormState {
@@ -262,6 +265,7 @@ export function parseDeviceFormFromText(rawText: string): DeviceBasicFormState {
         unit: typeof obj.unit === 'string' ? obj.unit : '',
         min: vr.minimum === null || vr.minimum === undefined ? '' : String(vr.minimum),
         max: vr.maximum === null || vr.maximum === undefined ? '' : String(vr.maximum),
+        ...(obj.engineering_semantics ? { engineeringSemantics: obj.engineering_semantics as EngineeringSemantics } : {}),
       }
     })
 
@@ -272,6 +276,7 @@ export function parseDeviceFormFromText(rawText: string): DeviceBasicFormState {
         type: typeof obj.type === 'string' && obj.type.trim() ? obj.type.trim() : 'blind',
         carrier: typeof obj.carrier === 'string' ? obj.carrier : 'electricity',
         unit: typeof obj.unit === 'string' ? obj.unit : 'kW',
+        ...(obj.engineering_semantics ? { engineeringSemantics: obj.engineering_semantics as EngineeringSemantics } : {}),
       }
     })
 
@@ -298,6 +303,21 @@ function parseScalarForYaml(text: string): unknown {
     return num
   }
   return text
+}
+
+export function editEngineeringText(
+  semantics: EngineeringSemantics | undefined,
+  field: 'label' | 'description' | 'direction',
+  locale: EngineeringLocale,
+  value: string,
+): EngineeringSemantics | undefined {
+  const next = { ...semantics }
+  const translations = { ...next[field] }
+  if (value.trim()) translations[locale] = value
+  else delete translations[locale]
+  if (Object.keys(translations).length) next[field] = translations
+  else delete next[field]
+  return Object.keys(next).length ? next : undefined
 }
 
 /** 将常用基础字段表单回写至 device-model YAML，保留 equations 与 inputs 等其余顶层节。 */
@@ -345,6 +365,8 @@ export function applyDeviceFormToText(rawText: string, form: Omit<DeviceBasicFor
       : {}
     existing.value = parseScalarForYaml(row.value)
     existing.unit = row.unit.trim() || '1'
+    if (row.engineeringSemantics) existing.engineering_semantics = row.engineeringSemantics
+    else if ('engineeringSemantics' in row) delete existing.engineering_semantics
     if (row.min.trim() !== '' || row.max.trim() !== '') {
       existing.valid_range = {
         minimum: row.min.trim() === '' ? null : Number(row.min),
@@ -368,6 +390,8 @@ export function applyDeviceFormToText(rawText: string, form: Omit<DeviceBasicFor
     existing.type = row.type.trim() || 'blind'
     existing.carrier = row.carrier.trim() || 'electricity'
     existing.unit = row.unit.trim() || 'kW'
+    if (row.engineeringSemantics) existing.engineering_semantics = row.engineeringSemantics
+    else if ('engineeringSemantics' in row) delete existing.engineering_semantics
     if (!existing.valid_range) {
       existing.valid_range = { minimum: 0, maximum: null }
     }

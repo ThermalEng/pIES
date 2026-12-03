@@ -126,7 +126,7 @@ EXPLICIT_CALC_PATCH = {
     "payload": {
         "mode": "fixed_operation",
         "generator": "ies.generator.highs_milp@3.4.0",
-        "solver": "ies.solver.highs@1.7.2",
+        "solver": "ies.solver.highs@1.7.3",
         "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
     },
 }
@@ -151,7 +151,7 @@ _CALC_PAYLOAD = {
     "mode": "planning",
     "predictions": [],
     "generator": "ies.generator.highs_milp@3.4.0",
-    "solver": "ies.solver.highs@1.7.2",
+    "solver": "ies.solver.highs@1.7.3",
     "algorithm": None,
     "evaluators": [],
     "precision": "medium",

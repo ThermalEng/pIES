@@ -1,0 +1,116 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.chp
+  names:
+    zh-CN: 燃气热电联产机组
+    en-US: Gas CHP Unit
+properties:
+  rated_electric_kw:
+    value: 1000
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: 1000000
+    engineering_semantics:
+      label:
+        zh-CN: 额定发电功率
+        en-US: Rated electric output
+      description:
+        zh-CN: 设备电功率的额定输出上限
+        en-US: Rated upper limit on electric output
+  electric_efficiency:
+    value: 0.4
+    unit: '1'
+    valid_range:
+      minimum: 0.1
+      maximum: 0.7
+    engineering_semantics:
+      label:
+        zh-CN: 发电效率
+        en-US: Electrical efficiency
+      description:
+        zh-CN: 电功率相对于燃料低位热值输入的比值
+        en-US: Electric output divided by fuel input on a lower-heating-value basis
+  thermal_efficiency:
+    value: 0.45
+    unit: '1'
+    valid_range:
+      minimum: 0.1
+      maximum: 0.8
+    engineering_semantics:
+      label:
+        zh-CN: 热效率
+        en-US: Thermal efficiency
+      description:
+        zh-CN: 有效供热功率相对于燃料低位热值输入的比值
+        en-US: Useful heat output divided by fuel input on a lower-heating-value basis
+  lhv_kwh_per_m3:
+    value: 9.97
+    unit: kWh/m3
+    valid_range:
+      minimum: 5
+      maximum: 20
+    engineering_semantics:
+      label:
+        zh-CN: 燃气低位热值
+        en-US: Gas lower heating value
+      description:
+        zh-CN: 每立方米燃气按低位热值计的能量
+        en-US: Energy per cubic meter of gas on a lower-heating-value basis
+interfaces:
+  gas_in:
+    type: in
+    carrier: gas
+    unit: m3/h
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 燃气输入
+        en-US: Gas input
+      description:
+        zh-CN: 进入设备的燃气体积流量
+        en-US: Volumetric gas flow into the device
+      direction:
+        zh-CN: 正值表示流入设备。
+        en-US: Positive values enter the device.
+  electric_out:
+    type: out
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum:
+        property_ref: rated_electric_kw
+    engineering_semantics:
+      label:
+        zh-CN: 电输出
+        en-US: Electric output
+      description:
+        zh-CN: 由设备向电网络供给的有功功率
+        en-US: Active power supplied by the device to the electric network
+      direction:
+        zh-CN: 正值表示设备向网络供给。
+        en-US: Positive values supply the network.
+  heat_out:
+    type: out
+    carrier: heat
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 供热输出
+        en-US: Heat output
+      description:
+        zh-CN: 由设备向热网络供给的热功率
+        en-US: Thermal power supplied by the device to the heat network
+      direction:
+        zh-CN: 正值表示设备向网络供给。
+        en-US: Positive values supply the network.
+equations:
+  variables: {}
+  relations: [{id: electric_generation, expression: 'electric_out[t] = gas_in[t] * lhv_kwh_per_m3 * electric_efficiency'}, {id: heat_generation, expression: 'heat_out[t] = gas_in[t] * lhv_kwh_per_m3 * thermal_efficiency'}]

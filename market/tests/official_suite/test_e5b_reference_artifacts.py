@@ -5,7 +5,7 @@
 2. 4 个参考设备模型（chp / thermal_storage / absorption_chiller / wind_turbine）校验与多能互补装配真实求解；
 3. 4 个参考 Python 插件（seasonal_joint / highspy_ref / economic_dispatch / carbon_reliability）
    `pies_sdk.validate_plugin_package(..., require_market_fields=True)` 全量离线自检；
-4. 真实执行与数值比对：`highspy_ref` 与内置 `ies.solver.highs@1.7.2` 同包同解（`1e-6`），
+4. 真实执行与数值比对：`highspy_ref` 与内置 `ies.solver.highs@1.7.3` 同包同解（`1e-6`），
    `economic_dispatch` 迭代日志 + 工程解投影，`carbon_reliability` 报告校验 + Excel 导出。
 """
 
@@ -201,7 +201,7 @@ def _v1_sol_to_primal_json(sol_text: str) -> dict[str, Any]:
         "best_bound": float(facts["best_bound"]),
         "relative_gap": float(facts["relative_gap"]),
         "receipt": {
-            "solver": "ies.solver.highs@1.7.2",
+            "solver": "ies.solver.highs@1.7.3",
             "solve_domain": facts.get("solve_domain", "original"),
             "original_model_verified": facts.get("original_model_verified", "true") == "true",
         },
@@ -463,8 +463,8 @@ def test_four_reference_device_models_validate_and_solve_multi_energy_assembly(t
     cfg = CalculationConfig(
         mode="planning",
         predictions=(),
-        generator="ies.generator.highs_milp@1.0.0",
-        solver="ies.solver.highs@1.7.2",
+        generator="ies.generator.highs_milp@1.0.1",
+        solver="ies.solver.highs@1.7.3",
         algorithm=None,
         evaluators=(),
         precision="medium",
@@ -516,8 +516,8 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
         report = validate_plugin_package(plugin_dir, require_market_fields=True)
         assert report["plugin_id"] == pid
 
-    # 2. Execute ies.predictor.seasonal_joint@1.0.0 on 2 targets
-    pred_dir = market_dir / "ies.predictor.seasonal_joint" / "1.0.0" / "plugin"
+    # 2. Execute ies.predictor.seasonal_joint@1.0.1 on 2 targets
+    pred_dir = market_dir / "ies.predictor.seasonal_joint" / "1.0.1" / "plugin"
     pred_in = tmp_path / "pred_in"
     pred_out = tmp_path / "pred_out"
     shutil.copytree(pred_dir / "tests" / "joint_multi_target" / "in", pred_in)
@@ -529,13 +529,13 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     }
     assert all(len(p["values"]) == 6 for p in pred_payload["predictions"])
 
-    # 3. Execute ies.solver.highspy_ref@1.0.0 vs built-in ies.solver.highs@1.7.2 on identical MPS bundle
+    # 3. Execute ies.solver.highspy_ref@1.0.1 vs built-in ies.solver.highs@1.7.3 on identical MPS bundle
     artifact, models, materialized, finance, evaluation, _ = _build_multi_energy_inputs(include_tes=False)
     cfg = CalculationConfig(
         mode="planning",
         predictions=(),
-        generator="ies.generator.highs_milp@1.0.0",
-        solver="ies.solver.highs@1.7.2",
+        generator="ies.generator.highs_milp@1.0.1",
+        solver="ies.solver.highs@1.7.3",
         algorithm=None,
         evaluators=(),
         precision="medium",
@@ -547,7 +547,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     bundle = generate_highs_bundle(artifact, models, materialized, finance, cfg, evaluation)
     builtin_primal = _run_builtin_highs(bundle, tmp_path / "parity_builtin", seed=7)
 
-    solver_plugin_dir = market_dir / "ies.solver.highspy_ref" / "1.0.0" / "plugin"
+    solver_plugin_dir = market_dir / "ies.solver.highspy_ref" / "1.0.1" / "plugin"
     solver_in = tmp_path / "solver_in"
     solver_out = tmp_path / "solver_out"
     _write_bundle_to_dir(bundle, solver_in / "bundle")
@@ -601,8 +601,8 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
             eng_r["series"][skey]["values"], rel=1e-6, abs=1e-6
         )
 
-    # 4. Execute ies.algorithm.economic_dispatch@1.0.0 on run_algorithm_stage-shaped input
-    algo_dir = market_dir / "ies.algorithm.economic_dispatch" / "1.0.0" / "plugin"
+    # 4. Execute ies.algorithm.economic_dispatch@1.0.1 on run_algorithm_stage-shaped input
+    algo_dir = market_dir / "ies.algorithm.economic_dispatch" / "1.0.1" / "plugin"
     algo_in = tmp_path / "algo_in"
     algo_out = tmp_path / "algo_out"
     algo_in.mkdir(parents=True)
@@ -620,7 +620,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
             predictions=(),
             generator=None,
             solver=None,
-            algorithm="ies.algorithm.economic_dispatch@1.0.0",
+            algorithm="ies.algorithm.economic_dispatch@1.0.1",
             evaluators=(),
             precision="medium",
             time_limit_seconds=60,
@@ -662,8 +662,8 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     )
     assert algo_proj.compute_result.math_status in ("solved", "feasible")
 
-    # 5. Execute ies.evaluator.carbon_reliability@1.0.0 with explicit semantic selectors
-    eval_dir = market_dir / "ies.evaluator.carbon_reliability" / "1.0.0" / "plugin"
+    # 5. Execute ies.evaluator.carbon_reliability@1.0.1 with explicit semantic selectors
+    eval_dir = market_dir / "ies.evaluator.carbon_reliability" / "1.0.1" / "plugin"
 
     def _run_evaluator(solution_path: Path, name: str, parameters: dict[str, Any]) -> dict[str, Any]:
         eval_in = tmp_path / f"{name}_in"
@@ -674,7 +674,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
         run_plugin(manifest_path=eval_dir / "plugin.yaml", work_in=eval_in, work_out=eval_out)
         doc = json.loads((eval_out / "evaluation_report.json").read_text(encoding="utf-8"))
         return validate_evaluation_report_doc(
-            doc, expected_evaluator="ies.evaluator.carbon_reliability@1.0.0"
+            doc, expected_evaluator="ies.evaluator.carbon_reliability@1.0.1"
         )
 
     # 5a. Solver-restored solution: wind is the renewable source, elec_load the bound demand
@@ -743,7 +743,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
                         "kpis": [],
                         "evaluator_results": [
                             {
-                                "evaluator": "ies.evaluator.carbon_reliability@1.0.0",
+                                "evaluator": "ies.evaluator.carbon_reliability@1.0.1",
                                 "status": "succeeded",
                                 "contract": "ies.evaluation-report@1.0.0",
                                 "error": None,
@@ -759,7 +759,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
             snap = CalcSnapshot(
                 project_version_id=ver.id,
                 dataset_version_ids=[],
-                calc_config_snapshot={"params": {}, "algorithm": "ies.generator.highs_milp@1.0.0"},
+                calc_config_snapshot={"params": {}, "algorithm": "ies.generator.highs_milp@1.0.1"},
                 program_version="1.2.0",
                 extension_versions={},
                 random_seed=7,
@@ -818,7 +818,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
             title_sheet = validated_report["title"][:31]
             assert title_sheet in wb.sheetnames
             text = "\n".join(str(c.value) for row in wb[title_sheet].iter_rows() for c in row)
-            assert "ies.evaluator.carbon_reliability@1.0.0" in text
+            assert "ies.evaluator.carbon_reliability@1.0.1" in text
             assert "Supply Reliability" in text
             assert f"{algo_metrics['total_grid_import_kwh']:g}" in text.split("\n")
     finally:

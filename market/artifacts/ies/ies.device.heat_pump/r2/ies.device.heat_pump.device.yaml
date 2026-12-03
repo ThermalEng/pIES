@@ -1,0 +1,73 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.heat_pump
+  names:
+    zh-CN: 热泵
+    en-US: Heat Pump
+properties:
+  cop:
+    value: 3.2
+    unit: '1'
+    valid_range:
+      minimum: 2.0
+      maximum: 6.5
+    engineering_semantics:
+      label:
+        zh-CN: 性能系数
+        en-US: Coefficient of performance
+      description:
+        zh-CN: 有效热或冷输出功率与输入电功率之比
+        en-US: Useful thermal output divided by electric input
+  rated_heat_kw:
+    value: 500
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: 1000000
+    engineering_semantics:
+      label:
+        zh-CN: 额定供热功率
+        en-US: Rated heating power
+      description:
+        zh-CN: 设备持续供热功率上限
+        en-US: Limit on sustained useful heat output
+interfaces:
+  electricity_in:
+    type: in
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 电输入
+        en-US: Electricity input
+      description:
+        zh-CN: 设备从连接网络吸收的有功电功率
+        en-US: Active electric power drawn by the device
+      direction:
+        zh-CN: 正值表示流入设备。
+        en-US: Positive values enter the device.
+  heat_out:
+    type: out
+    carrier: heat
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum:
+        property_ref: rated_heat_kw
+    engineering_semantics:
+      label:
+        zh-CN: 供热输出
+        en-US: Heat output
+      description:
+        zh-CN: 由设备向热网络供给的热功率
+        en-US: Thermal power supplied by the device to the heat network
+      direction:
+        zh-CN: 正值表示设备向网络供给。
+        en-US: Positive values supply the network.
+equations:
+  variables: {}
+  relations: [{id: heat_conversion, expression: 'heat_out[t] = electricity_in[t] * cop'}]

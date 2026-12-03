@@ -1,0 +1,56 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.electric_load
+  names:
+    zh-CN: 电负荷
+    en-US: Electric Load
+properties:
+  peak_power_kw:
+    value: 0
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: 10000000
+    engineering_semantics:
+      label:
+        zh-CN: 设计峰值电负荷
+        en-US: Design peak electric load
+      description:
+        zh-CN: 可接受的电负荷功率上界
+        en-US: Maximum electric demand power accepted by the model
+interfaces:
+  electricity_in:
+    type: in
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 电输入
+        en-US: Electricity input
+      description:
+        zh-CN: 设备从连接网络吸收的有功电功率
+        en-US: Active electric power drawn by the device
+      direction:
+        zh-CN: 正值表示流入设备。
+        en-US: Positive values enter the device.
+  electricity_demand:
+    type: predefined
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 电负荷序列
+        en-US: Electric demand series
+      description:
+        zh-CN: 每步所需的有功电功率
+        en-US: Active electric power required in each step
+equations:
+  variables: {}
+  relations: [{id: serve, expression: 'electricity_in[t] = electricity_demand[t]'}]

@@ -183,7 +183,7 @@ def _attempt() -> AttemptContext:
 def test_refs_single_source_and_exact_version() -> None:
     """引用与版本唯一来源：生成器声明 == 绑定引用，版本由引用导出。"""
     assert SOLVER_REF == HIGHS_EXECUTABLE_REF
-    assert HIGHS_EXECUTABLE_REF == "ies.solver.highs@1.7.2"
+    assert HIGHS_EXECUTABLE_REF == "ies.solver.highs@1.7.3"
     assert HIGHS_VERSION == "1.7.2"
     assert HIGHS_ADAPTER_PATH.startswith("/") and ".." not in (HIGHS_ADAPTER_PATH)
     pinned = (BACKEND_ROOT / "pyproject.toml").read_text(encoding="utf-8")

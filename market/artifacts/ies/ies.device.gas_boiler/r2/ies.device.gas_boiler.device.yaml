@@ -1,0 +1,86 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.gas_boiler
+  names:
+    zh-CN: 燃气锅炉
+    en-US: Gas Boiler
+properties:
+  rated_heat_kw:
+    value: 500
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: 1000000
+    engineering_semantics:
+      label:
+        zh-CN: 额定供热功率
+        en-US: Rated heating power
+      description:
+        zh-CN: 设备持续供热功率上限
+        en-US: Limit on sustained useful heat output
+  thermal_efficiency:
+    value: 0.9
+    unit: '1'
+    valid_range:
+      minimum: 0.5
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 热效率
+        en-US: Thermal efficiency
+      description:
+        zh-CN: 有效供热功率相对于燃料低位热值输入的比值
+        en-US: Useful heat output divided by fuel input on a lower-heating-value basis
+  lhv_kwh_per_m3:
+    value: 9.97
+    unit: kWh/m3
+    valid_range:
+      minimum: 5
+      maximum: 20
+    engineering_semantics:
+      label:
+        zh-CN: 燃气低位热值
+        en-US: Gas lower heating value
+      description:
+        zh-CN: 每立方米燃气按低位热值计的能量
+        en-US: Energy per cubic meter of gas on a lower-heating-value basis
+interfaces:
+  gas_in:
+    type: in
+    carrier: gas
+    unit: m3/h
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 燃气输入
+        en-US: Gas input
+      description:
+        zh-CN: 进入设备的燃气体积流量
+        en-US: Volumetric gas flow into the device
+      direction:
+        zh-CN: 正值表示流入设备。
+        en-US: Positive values enter the device.
+  heat_out:
+    type: out
+    carrier: heat
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum:
+        property_ref: rated_heat_kw
+    engineering_semantics:
+      label:
+        zh-CN: 供热输出
+        en-US: Heat output
+      description:
+        zh-CN: 由设备向热网络供给的热功率
+        en-US: Thermal power supplied by the device to the heat network
+      direction:
+        zh-CN: 正值表示设备向网络供给。
+        en-US: Positive values supply the network.
+equations:
+  variables: {}
+  relations: [{id: heat_generation, expression: 'heat_out[t] = gas_in[t] * lhv_kwh_per_m3 * thermal_efficiency'}]

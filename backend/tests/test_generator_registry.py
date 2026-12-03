@@ -38,7 +38,7 @@ _NO_OPTIONS_SCHEMA = {
 }
 
 GENERATOR = "acme.generator@1.0.0"
-SOLVER = "ies.solver.highs@1.7.2"
+SOLVER = "ies.solver.highs@1.7.3"
 
 
 _OPTIONS_SCHEMA = {
@@ -136,7 +136,7 @@ def test_check_provider_ref_id_syntax() -> None:
     """稳定 ID 允许 current 点号/下划线/短横线形态；空格空段非法字符即拒绝。"""
     for good in (
         "ies.device.pv@2.0.0",
-        "ies.solver.highs@1.7.2",
+        "ies.solver.highs@1.7.3",
         "acme.generator@1.0.0",
         "acme.generator.highs_milp@1.0.0",
         "vendor.device.foo-bar_baz@0.1.0",

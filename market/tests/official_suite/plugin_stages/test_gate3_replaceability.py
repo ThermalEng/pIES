@@ -12,7 +12,7 @@ from pies_market._contracts import load_plugin_manifest, validate_stage_outputs
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 REF_PLUGIN_DIR = (
-    REPO_ROOT / "market" / "artifacts" / "ies" / "ies.algorithm.economic_dispatch" / "1.0.0" / "plugin"
+    REPO_ROOT / "market" / "artifacts" / "ies" / "ies.algorithm.economic_dispatch" / "1.0.1" / "plugin"
 )
 
 

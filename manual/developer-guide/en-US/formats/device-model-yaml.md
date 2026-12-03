@@ -146,3 +146,7 @@ Regardless of whether a candidate device originates from template instantiation,
 4. Equation variables, symbol references, dimensions, and first-order time indexing.
 
 When creating or saving a model inside a project, validation blocks invalid candidates inside the transaction (aggregating all independent diagnostics from that stage with YAML line/column numbers and field paths); upon passing, it atomically assigns an incrementing `_N` suffix and stores the canonical YAML alongside the validation receipt. Saving a device model does not handle or bundle data files directly; data binding happens during assembly.
+
+### Engineering semantics
+
+Properties and interfaces may declare `engineering_semantics`. Each of `label`, `description`, `direction`, `basis`, and `example` accepts `zh-CN`, `en-US`, or both. Units and bounds still come from `unit` and `valid_range`. A `predefined` interface can declare `quantity_kind: capacity_factor` for a series expressing output as a fraction of rated power.

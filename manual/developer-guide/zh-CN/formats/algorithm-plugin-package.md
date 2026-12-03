@@ -138,3 +138,7 @@ extensions: {}
   - 所有计算环节均以 `--network=none`、只读挂载 `/work/in` 与独立 CPU/内存限额的临时容器运行；内置财务评价器复用同源财务领域规则对标准工程解做正向全量评价（与内置生成器优化目标数学口径严格一致），**平台与自检门禁仅校验公开契约结构合法性，不复核插件物理最优性，也不为任何第三方插件的计算正确性背书**；
   - 仅公共市场远端下载入库前核对 `index.json` 声明的 `sha256`，入库后内部永不存储或重算 `sha256`；
   - 插件停用/卸载直接将其置为 `disabled`，并尽最大努力经 `delete_plugin_image` 物理清理 `pies-plugin/*` 镜像（清理失败仅记告警，不维护后台重试或阻断状态机）。
+
+## 参数工程语义
+
+`parameters_schema` 的参数子 Schema 可用 `engineering_semantics` 提供 `label`、`description`、`direction`、`basis`、`example` 注释。每项声明 `zh-CN`、`en-US` 或两者。注释随公开目录供表单读取，参数值仍按原 JSON Schema 校验。

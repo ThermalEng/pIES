@@ -1,0 +1,73 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.electric_chiller
+  names:
+    zh-CN: 电制冷机
+    en-US: Electric Chiller
+properties:
+  rated_cooling_kw:
+    value: 500
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: 1000000
+    engineering_semantics:
+      label:
+        zh-CN: 额定制冷功率
+        en-US: Rated cooling power
+      description:
+        zh-CN: 最大持续制冷输出
+        en-US: Maximum sustained cooling output
+  cop:
+    value: 4.0
+    unit: '1'
+    valid_range:
+      minimum: 1.5
+      maximum: 8.0
+    engineering_semantics:
+      label:
+        zh-CN: 性能系数
+        en-US: Coefficient of performance
+      description:
+        zh-CN: 有效热或冷输出功率与输入电功率之比
+        en-US: Useful thermal output divided by electric input
+interfaces:
+  electricity_in:
+    type: in
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 电输入
+        en-US: Electricity input
+      description:
+        zh-CN: 设备从连接网络吸收的有功电功率
+        en-US: Active electric power drawn by the device
+      direction:
+        zh-CN: 正值表示流入设备。
+        en-US: Positive values enter the device.
+  cool_out:
+    type: out
+    carrier: cool
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum:
+        property_ref: rated_cooling_kw
+    engineering_semantics:
+      label:
+        zh-CN: 供冷输出
+        en-US: Cooling output
+      description:
+        zh-CN: 设备向冷网络提供的有用制冷功率
+        en-US: Useful cooling power supplied to the cooling network
+      direction:
+        zh-CN: 正值表示设备向网络供给。
+        en-US: Positive values supply the network.
+equations:
+  variables: {}
+  relations: [{id: cooling_generation, expression: 'cool_out[t] = electricity_in[t] * cop'}]

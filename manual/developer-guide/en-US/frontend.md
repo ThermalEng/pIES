@@ -68,3 +68,7 @@ The top-bar "Help Center" reads `manual/` directly during the frontend build (`f
 - Loading, empty, error, conflict, and authorization states remain distinct and preserve unsubmitted edits;
 - Canvas interactions, file exports, deep-link navigation, theme/language persistence, and keyboard/mobile layouts pass Docker Playwright acceptance;
 - User-visible changes update the User Guide and Changelog in the same change.
+
+## Engineering field guidance
+
+Parameter and port guidance uses the active language, then any available translation. Fields without annotations display their identifier and any contract-defined unit and bounds. Open guidance with the keyboard or pointer. The device form edits common annotations in the current language. The YAML editor exposes all annotations and locales.

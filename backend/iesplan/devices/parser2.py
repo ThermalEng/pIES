@@ -510,7 +510,10 @@ def parse_device_model_v2(raw: Mapping[str, Any], *, file: str = "") -> DeviceMo
                     vrange = _check_range_bounds(vr.get("minimum"), vr.get("maximum"), file, fld)
                 except ParseError as exc:
                     diags.append(_diag("SYS-CFG-001", str(exc), file=file, field=f"{fld}.valid_range"))
-        properties[pid] = PropertySpec(id=pid, value=value, unit=unit.strip(), valid_range=vrange)
+        properties[pid] = PropertySpec(
+            id=pid, value=value, unit=unit.strip(), valid_range=vrange,
+            engineering_semantics=praw.get("engineering_semantics"),
+        )
 
     # interfaces
     ifaces_raw = raw.get("interfaces") or {}
@@ -571,6 +574,7 @@ def parse_device_model_v2(raw: Mapping[str, Any], *, file: str = "") -> DeviceMo
         interfaces[iid] = InterfaceSpec(
             id=iid, type=type_, carrier=carrier, unit=unit.strip(), valid_range=vrange,
             minimum_property_ref=lo_ref, maximum_property_ref=hi_ref,
+            engineering_semantics=iraw.get("engineering_semantics"),
         )
 
     # equations

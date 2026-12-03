@@ -1,0 +1,56 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.cooling_load
+  names:
+    zh-CN: 冷负荷
+    en-US: Cooling Load
+properties:
+  peak_cooling_kw:
+    value: 0
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: 10000000
+    engineering_semantics:
+      label:
+        zh-CN: 设计峰值冷负荷
+        en-US: Design peak cooling load
+      description:
+        zh-CN: 可接受的冷负荷功率上界
+        en-US: Maximum cooling demand power accepted by the model
+interfaces:
+  cool_in:
+    type: in
+    carrier: cool
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 冷负荷输入
+        en-US: Cooling received
+      description:
+        zh-CN: 为满足负荷从冷网络接收的制冷功率
+        en-US: Cooling power received by the load
+      direction:
+        zh-CN: 正值表示流入设备。
+        en-US: Positive values enter the device.
+  cool_demand:
+    type: predefined
+    carrier: cool
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 冷负荷序列
+        en-US: Cooling demand series
+      description:
+        zh-CN: 每步所需的制冷功率
+        en-US: Cooling power required in each step
+equations:
+  variables: {}
+  relations: [{id: serve, expression: 'cool_in[t] = cool_demand[t]'}]

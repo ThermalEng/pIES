@@ -67,6 +67,9 @@
           "value": {
             "description": "非时变技术常量；有限 JSON 标量（number/boolean/string），类型从值本身确定。"
           },
+          "engineering_semantics": {
+            "$ref": "#/$defs/engineering_semantics"
+          },
           "unit": {
             "type": "string",
             "minLength": 1
@@ -126,6 +129,9 @@
           "carrier": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "engineering_semantics": {
+            "$ref": "#/$defs/engineering_semantics"
           },
           "unit": {
             "type": "string",
@@ -334,6 +340,30 @@
         "description": "模板专用 input 声明；结构与语义由解析器严格校验。"
       },
       "description": "模板（未实例化阶段）专用的输入声明；实例化后删除，普通模型不得包含。"
+    }
+  },
+  "$defs": {
+    "localized_text": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "zh-CN": { "type": "string", "minLength": 1 },
+        "en-US": { "type": "string", "minLength": 1 }
+      }
+    },
+    "engineering_semantics": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "label": { "$ref": "#/$defs/localized_text" },
+        "description": { "$ref": "#/$defs/localized_text" },
+        "direction": { "$ref": "#/$defs/localized_text" },
+        "basis": { "$ref": "#/$defs/localized_text" },
+        "example": { "$ref": "#/$defs/localized_text" },
+        "quantity_kind": { "const": "capacity_factor" }
+      }
     }
   }
 }
