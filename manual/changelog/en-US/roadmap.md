@@ -33,11 +33,11 @@ Third-Party Attack Surface & Public Boundaries (0.2–0.4)
 
 ### `1.5.0` — MCP Collaborative Workflow
 
-- Expose MCP collaboration via lightweight revocable credentials covering read-only discovery (enabled devices and ports, available plugins and parameter schemas, engineering semantics, dataset profiles, full project validation diagnostics, and sealed result data) and project draft authoring, while keeping formal calculation submission strictly human-confirmed;
-- Enable external AI via MCP to transform non-standard Excel workbooks into contract-compliant datasets with recorded provenance notes, quality diagnostics, and formula-injection protection;
-- Provide public contract lookup, manifest and package layout validation, controlled image builds, and `--network=none` offline self-test diagnostics for device model and algorithm plugin development over the same MCP channel.
+- Expose MCP collaboration via lightweight revocable named credentials covering read-only discovery (enabled devices and ports, available plugins and parameter schemas, engineering semantics, dataset profiles, full project validation diagnostics, and sealed result data) and project draft authoring by default; calculation task submission, cancellation, and retry are gated behind an explicit per-credential opt-in toggle, while project deletion, human result assessment/selection, and instance administration remain strictly web-UI human-only;
+- Enable external AI via MCP—backed by built-in MCP prompts/resources and a standalone downloadable official Skill package—to transform non-standard Excel workbooks into contract-compliant datasets with recorded provenance conversion notes, quality diagnostics, and formula-injection protection across both upload text metadata and spreadsheet exports;
+- Provide public contract lookup, static manifest and package layout validation, and standard local-catalog import, controlled image builds, and `--network=none` offline self-test diagnostics for device model and algorithm plugin development over the same MCP channel.
 
-**Exit Criteria**: UI guidance and MCP consume the same engineering semantic and dataset profile sources; AI can complete non-standard Excel cleaning and import, model and configuration draft authoring, full project validation diagnostics, and device/plugin contract validation, builds, and offline self-test diagnostics via MCP without bypassing human submission of formal runs.
+**Exit Criteria**: UI guidance and MCP consume the same engineering semantic and dataset profile sources; AI can complete non-standard Excel cleaning and import, model and configuration draft authoring, full project validation diagnostics, and device/plugin static contract validation and local-catalog builds/self-tests via MCP; MCP credentials without explicit calculation opt-in cannot submit runs, and no MCP credential can bypass the MCP boundary onto general REST endpoints or perform project deletion, human result assessment/selection, or instance administration.
 
 ### `1.6.0` — Planning–Operation Closed Loop and Specialized Evaluation Ecosystem
 
