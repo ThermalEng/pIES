@@ -560,7 +560,8 @@ class TestComputeChainEndToEnd:
         # Simulate solver plugin disabled/uninstalled from local ecosystem before solve executes
         from iesplan import ecosystem as eco_domain
 
-        solver_rec = eco_domain.get_artifact_by_identity(db, "solver", "ies.solver.highs", "1.7.2")
+        solver_id, solver_version = _CONFIG_BODY["solver"].split("@")
+        solver_rec = eco_domain.get_artifact_by_identity(db, "solver", solver_id, solver_version)
         assert solver_rec is not None
         eco_domain.update_artifact(db, solver_rec.id, install_status="disabled", image_ref=None)
         db.commit()

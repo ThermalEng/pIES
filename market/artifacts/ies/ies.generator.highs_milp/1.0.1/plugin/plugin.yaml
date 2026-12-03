@@ -30,7 +30,7 @@ parameters_schema:
       properties:
         mode:
           type: string
-          enum: [false, on_demand_mutex]
+          enum: ["off", on_demand_mutex]
           default: on_demand_mutex
           engineering_semantics:
             label:

@@ -219,7 +219,7 @@ def _build_multi_energy_inputs(*, include_tes: bool = True) -> tuple[
     documents = {doc.device.id: doc for doc in list_devices()}
 
     for dev_id in _DEVICE_IDS:
-        yaml_path = market_dir / dev_id / "r1" / f"{dev_id}.device.yaml"
+        yaml_path = market_dir / dev_id / "r2" / f"{dev_id}.device.yaml"
         assert yaml_path.is_file(), f"Missing reference device model: {yaml_path}"
         parsed = parse_device_model_v2(yaml_load(yaml_path.read_text(encoding="utf-8")), file=str(yaml_path))
         assert parsed.ok, [(d.code, d.message_key, d.params) for d in parsed.diagnostics]
@@ -511,7 +511,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
 
     # 1. Validate all 4 reference plugins with require_market_fields=True
     for pid in _PLUGIN_IDS:
-        plugin_dir = market_dir / pid / "1.0.0" / "plugin"
+        plugin_dir = market_dir / pid / "1.0.1" / "plugin"
         assert plugin_dir.is_dir(), f"Missing plugin dir: {plugin_dir}"
         report = validate_plugin_package(plugin_dir, require_market_fields=True)
         assert report["plugin_id"] == pid

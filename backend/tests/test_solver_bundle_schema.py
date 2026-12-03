@@ -63,7 +63,7 @@ def _generator_spec(**kwargs) -> StagePluginSpec:
 def _solver_spec(**kwargs) -> StagePluginSpec:
     defaults = {
         "plugin_id": "ies.solver.highs",
-        "version": "1.7.2",
+        "version": "1.7.3",
         "kind": "solver",
         "consumes": (CONTRACT,),
         "produces": ("ies.primal-solution@1.0.0",),

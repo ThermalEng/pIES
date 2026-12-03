@@ -284,7 +284,7 @@ def _create_sample_dataset(client: TestClient, user_id: int, project_id: int) ->
     assert resp.status_code == 201, resp.text
     version = resp.json()["dataset_version"]
     assert version["provenance"]["source_category"] == "builtin_sample"
-    assert version["quality_report"]["checks"]["row_count"]["ok"] is True
+    assert version["quality_report"]["row_count"] == 8760
     return dataset_id, version["id"]
 
 

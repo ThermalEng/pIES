@@ -82,7 +82,7 @@ def _stepped_plugin_catalog() -> dict[str, StagePluginSpec]:
     generator = StagePluginSpec.from_manifest(
         {
             "plugin_id": "ies.generator.highs_milp",
-            "version": "1.0.0",
+            "version": "1.0.1",
             "kind": "generator",
             "consumes": [STAGE_INPUT_CONTRACT],
             "produces": [SOLVER_BUNDLE_MPS_CONTRACT],
@@ -108,7 +108,7 @@ def _stepped_plugin_catalog() -> dict[str, StagePluginSpec]:
     solver = StagePluginSpec.from_manifest(
         {
             "plugin_id": "ies.solver.highs",
-            "version": "1.7.2",
+            "version": "1.7.3",
             "kind": "solver",
             "consumes": [SOLVER_BUNDLE_MPS_CONTRACT],
             "produces": [PRIMAL_SOLUTION_CONTRACT],
@@ -472,7 +472,7 @@ def test_stage_compatibility_consumes_produces_and_slotted_parameters() -> None:
     # Incompatible generator -> solver contract
     lp_solver = StagePluginSpec(
         plugin_id="ies.solver.highs",
-        version="1.7.2",
+        version="1.7.3",
         kind="solver",
         consumes=("ies.solver-bundle.lp@1.0.0",),
         produces=(PRIMAL_SOLUTION_CONTRACT,),
@@ -488,7 +488,7 @@ def test_stage_compatibility_consumes_produces_and_slotted_parameters() -> None:
     # Solver missing ies.primal-solution@1.0.0 output
     bad_solver = StagePluginSpec(
         plugin_id="ies.solver.highs",
-        version="1.7.2",
+        version="1.7.3",
         kind="solver",
         consumes=(SOLVER_BUNDLE_MPS_CONTRACT,),
         produces=("acme.custom-solution@1.0.0",),
@@ -561,7 +561,7 @@ def test_stage_compatibility_consumes_produces_and_slotted_parameters() -> None:
     # Companion constraint mismatch
     companion_gen = StagePluginSpec(
         plugin_id="ies.generator.highs_milp",
-        version="1.0.0",
+        version="1.0.1",
         kind="generator",
         consumes=(STAGE_INPUT_CONTRACT,),
         produces=(SOLVER_BUNDLE_MPS_CONTRACT,),
@@ -602,7 +602,7 @@ def test_stage_compatibility_rejects_missing_capabilities_and_unsupported_contra
             "ies.generator.highs_milp@1.0.1",
             {
                 "plugin_id": "ies.generator.highs_milp",
-                "version": "1.0.0",
+                "version": "1.0.1",
                 "kind": "generator",
                 "consumes": (),
                 "produces": (SOLVER_BUNDLE_MPS_CONTRACT,),
@@ -662,7 +662,7 @@ def test_stage_compatibility_rejects_missing_capabilities_and_unsupported_contra
     # Matching custom namespace bundle contract between generator and solver must be accepted.
     custom_gen = StagePluginSpec(
         plugin_id="ies.generator.highs_milp",
-        version="1.0.0",
+        version="1.0.1",
         kind="generator",
         consumes=(STAGE_INPUT_CONTRACT,),
         produces=("acme.solver-bundle.custom@1.0.0",),
@@ -673,7 +673,7 @@ def test_stage_compatibility_rejects_missing_capabilities_and_unsupported_contra
     )
     custom_sol = StagePluginSpec(
         plugin_id="ies.solver.highs",
-        version="1.7.2",
+        version="1.7.3",
         kind="solver",
         consumes=("acme.solver-bundle.custom@1.0.0",),
         produces=(PRIMAL_SOLUTION_CONTRACT,),
@@ -687,7 +687,7 @@ def test_stage_compatibility_rejects_missing_capabilities_and_unsupported_contra
     # Empty generator produces must still be rejected.
     empty_gen_produces = StagePluginSpec(
         plugin_id="ies.generator.highs_milp",
-        version="1.0.0",
+        version="1.0.1",
         kind="generator",
         consumes=(STAGE_INPUT_CONTRACT,),
         produces=(),
@@ -711,7 +711,7 @@ def test_stage_compatibility_rejects_missing_capabilities_and_unsupported_contra
     ):
         base_kwargs: dict[str, Any] = {
             "plugin_id": "ies.generator.highs_milp",
-            "version": "1.0.0",
+            "version": "1.0.1",
             "kind": "generator",
             "consumes": (STAGE_INPUT_CONTRACT,),
             "produces": (SOLVER_BUNDLE_MPS_CONTRACT,),

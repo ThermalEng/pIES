@@ -124,7 +124,7 @@ test('F1 document -> form -> same-solve named facts -> exact Excel and frozen hi
   await page.locator('#planning-yaml').fill(JSON.stringify(planning, null, 2))
   await page.getByRole('button', { name: /表单编辑|Form editor/ }).click()
   await expect(page.locator('[id^="planning-con-type-"]')).toHaveValue('amount_relation')
-  await page.locator('[id^="planning-var-upper-"]').fill('900')
+  await page.locator('input[id^="planning-var-upper-"]').fill('900')
   await page.getByRole('button', { name: /保存规划配置|Save planning config/ }).click()
   await expect(page.getByText(/规划配置已保存 revision|Planning config saved/)).toBeVisible()
   await page.reload()
