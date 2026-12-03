@@ -400,13 +400,9 @@ def test_docker_selftest_builds_requirements_sets_limits_and_cleans_on_timeout(
     plugin_dir = mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.0.1/plugin"
     (plugin_dir / "requirements.txt").write_text("jsonschema>=4.0\n", encoding="utf-8")
     plugin_yaml = plugin_dir / "plugin.yaml"
-    plugin_yaml.write_text(
-        plugin_yaml.read_text(encoding="utf-8").replace(
-            '  python: "3.12"',
-            '  python: "3.12"\n  requirements: requirements.txt',
-        ),
-        encoding="utf-8",
-    )
+    manifest = load_strict_yaml(plugin_yaml, label=plugin_yaml.name)
+    manifest["runtime"]["requirements"] = "requirements.txt"
+    plugin_yaml.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
 
     calls: list[tuple[list[str], int | None]] = []
 

@@ -9,7 +9,7 @@ The Roadmap tracks undelivered feature plans, release ordering, and exit criteri
 - `1.x`: Feature iterations during pilot testing (proprietary contract markers remain fixed at `1.0.0` prior to `2.0` public release);
 - `2.0.0`: First general public release (compatibility and migration policy established prior to release).
 
-## `1.3.0` Delivered Baseline
+## Delivered Baseline Through `1.4.0`
 
 ```text
 Third-Party Attack Surface & Public Boundaries (0.2–0.4)
@@ -24,19 +24,12 @@ Third-Party Attack Surface & Public Boundaries (0.2–0.4)
   → Unidirectional Computation Pipeline, Bounded Subprocess Restoration & Parallel Evaluators (1.1.6 / F1–F4 & G0)
   → Open Model & Algorithm Plugin Ecosystem, pIES Market, Reference Artifacts & Proportionate-Defense Cleanup (1.2.0 / E1–E5b & ADR-0018)
   → Plugin and device parity, offline suite, project clone, and demos (1.3.0)
+  → Engineering semantics and dimension-aware step dataset profiles (1.4.0)
 ```
 
-*(Note: `0.2.0` through `1.3.0` have been delivered and recorded in the [Changelog](README.md).)*
+*(See the [Changelog](README.md) for releases from `0.2.0` through `1.4.0`.)*
 
-## Post-`1.3.0` `1.x` Evolution Plan
-
-### `1.4.0` — Engineering Semantics and Dataset Profiling
-
-- Support optional locale-keyed engineering semantics (units, physical meaning, sign conventions, calculation basis, valid ranges, and examples) across authoritative parameter domains (device properties and external interfaces, financial and binding rules, planning bounds, and calculation/plugin parameters), linking read/write behavior to the active UI language without requiring bilingual translation on user drafts or third-party packages while publishing updated official artifacts under new revisions or versions with complete bilingual semantics, and excluding self-explanatory plain fields and internal auxiliary variables;
-- Retire legacy headerless timestamp CSV dual-track uploads so dataset preparation, templates, and built-in samples converge solely on calculation-ready `ies.device-data` and `ies.price-series` `step` contracts, alongside optional dataset provenance and conversion notes;
-- Provide read-only statistical quality profiles where physical dimensions govern general statistics and explicit interface semantics gate specialized metrics (time-step-integrated energy and load factor for power series, totals for energy series, price spans and peak-valley spreads for tariff series, peak sun hours integrated over `1000 W/m²` for irradiance, equivalent full-load hours computed solely for interfaces explicitly declaring capacity-factor semantics, temperature extrema and diurnal profiles, plus zero-value and flat-segment hints), rendering monthly bar charts along the project Gregorian calendar only when a deterministic calendar anchor exists while presenting representative windows (peak day/week, valley week, first week) and lossless original-resolution `step` slices for relative-`step` series.
-
-**Exit Criteria**: Domain parameter and port-direction semantics come from a single authoritative source with single-locale fallback, updated official artifacts ship under bumped revisions/versions and surface bilingual guidance across both fresh offline installs and explicit upgrades on existing instances (with bundled offline demo packages kept importable), and custom model editing preserves semantics losslessly; dataset workflows converge exclusively on standard `step` CSV contracts; statistical profiles strictly follow physical dimensions and explicit interface semantics (never computing equivalent full-load hours on generic dimensionless ratios, summing power naively, or integrating temperature), monthly breakdowns require an explicit Gregorian calendar anchor (verified across both leap-year full-horizon series and dateless prediction history series), long-horizon curve previews preserve peak spikes via lossless step windows, and statistical anomalies remain advisory without rejecting structurally valid engineering data.
+## Post-`1.4.0` `1.x` Evolution Plan
 
 ### `1.5.0` — MCP Collaborative Workflow
 
