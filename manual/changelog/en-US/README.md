@@ -15,6 +15,16 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `1.4.0` — Engineering Semantics and Dataset Profiling
 
+### 2026-12-03 — `1.5.0` Slice 2: MCP Project Modeling & Gated Compute Closure, `conversion_note`, and Plain-Text Excel Export Defense
+
+- **When completed**: 2026-12-03 completed `1.5.0-S2` implementation and Docker backend/frontend/Playwright acceptance (product version remains **`1.4.0`** until `1.5.0-S3` closes out `1.5.0`).
+- **What changed**:
+  - Extended `/api/mcp` with default-credential authoring and post-processing tools: project create/clone/archive/unarchive, dataset creation and in-payload (`csv_text` / `csv_base64`, never server paths) `step` CSV upload, semantic draft commands, project-scoped model management, regional `FinanceProfile` registration/binding, finance overrides/planning/calculation config saving, project version creation/restoration, frozen task input inspection, deterministic system assessment (`assess`), and deriving new project versions from solved plans (`apply-result`);
+  - Added six server-gated compute and scheme-decision tools (`submit_task`, `cancel_task`, `retry_task`, `create_result_check_task`, `retry_task_evaluator`, `select_task_result`) requiring `allow_task_submission=true`, enforcing the full mandatory `evaluation` confirmation and snapshot freezing contract while recording channel provenance (`web_session` / `mcp_token` and `mcp_token_id`) in frozen snapshots, task queued diagnostics, and selection audit logs;
+  - Normalized `provenance.conversion_note` upload validation and default provenance inheritance (verbatim free-text storage across REST, MCP, clone, ZIP import/export, and `DataPage`), and unified explicit plain-text cell typing (`data_type="s"`) across all `.xlsx` export sheets including step-series sheets so leading `=`, `+`, `-`, `@` strings never execute as formulas.
+- **What problem it solved**: Completes the end-to-end external AI workflow from blank project authoring and data ingestion to gated computation, sealed result reading, deterministic assessment, and plan application with auditable channel attribution and safe spreadsheet export.
+- **Release status**: `1.5.0-S2` is delivered; next slice `1.5.0-S3` (artifact validation/local import with approval inheritance, methodology-only official Skill package, and `1.5.0` version bump) continues along the [Roadmap](roadmap.md).
+
 ### 2026-12-03 — `1.5.0` Slice 1: Dedicated MCP Credentials, Settings UI, and Stateless Read-Only Discovery
 
 - **When completed**: 2026-12-03 completed `1.5.0-S1` implementation and Docker backend/frontend/Playwright acceptance (product version remains **`1.4.0`** until all `1.5.0` slices close out).

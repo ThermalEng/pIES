@@ -10,7 +10,7 @@ import io
 import json
 import re
 import zipfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -40,6 +40,10 @@ from iesplan.application.configuration import (
 from iesplan.application.configuration import (
     publish_accepted_finance_state as _publish_accepted_finance_state,
 )
+from iesplan.application.datasets import (
+    MAX_CONVERSION_NOTE_LENGTH,
+    validate_conversion_note,
+)
 from iesplan.application.ecosystem import (
     configured_plugin_identities,
     list_user_enabled_device_documents,
@@ -51,6 +55,12 @@ from iesplan.application.models import (
     save_project_model_in_transaction as _save_project_model_in_transaction,
 )
 from iesplan.application.packages.archive import ArchiveBuilder, ArchiveContent
+from iesplan.application.packages.report_series import (
+    append_plain_row as _append_row,
+)
+from iesplan.application.packages.report_series import (
+    excel_plain_cell as _excel_cell,
+)
 from iesplan.application.packages.report_series import write_hourly_sheets
 from iesplan.application.projects import (
     ensure_access,
@@ -1153,6 +1163,23 @@ def _check_version_dependencies(
             raise ImportValidationError([f"包内数据集元数据无法解析: {meta_path}"]) from exc
         if not isinstance(meta, dict) or not isinstance(meta.get("dataset_version_id"), int):
             raise ImportValidationError([f"包内数据集元数据缺 dataset_version_id: {meta_path}"])
+        ver_meta = meta.get("version") or {}
+        if not isinstance(ver_meta, dict):
+            raise ImportValidationError([f"包内数据集版本元数据格式非法: {meta_path}"])
+        prov = ver_meta.get("provenance")
+        if prov is not None:
+            if not isinstance(prov, dict):
+                raise ImportValidationError([f"包内数据集溯源 provenance 须为对象: {meta_path}"])
+            if "conversion_note" in prov and prov["conversion_note"] is not None:
+                try:
+                    validate_conversion_note(prov["conversion_note"])
+                except AppError as exc:
+                    raise ImportValidationError(
+                        [
+                            f"包内数据集 provenance.conversion_note 非法"
+                            f"（须为不超过 {MAX_CONVERSION_NOTE_LENGTH} 字符的字符串）: {meta_path}"
+                        ]
+                    ) from exc
         base = meta_path.removesuffix("/dataset.json")
         for file_meta in meta.get("files") or []:
             kind = (file_meta or {}).get("file_kind")
@@ -1853,26 +1880,9 @@ def _section_rows(section: Any) -> list[tuple[str, Any]]:
     return rows
 
 
-def _excel_cell(ws, value: Any) -> Any:
-    """Force string values to Excel string cell type so leading '=' never parses as a formula."""
-    if isinstance(value, str):
-        cell = WriteOnlyCell(ws, value=value)
-        cell.data_type = "s"
-        return cell
-    return value
-
-
-def _append_row(ws, values: Sequence[Any]) -> None:
-    if not values:
-        ws.append(())
-        return
-    ws.append(tuple(_excel_cell(ws, v) for v in values))
-
-
 def _set_sheet_title(ws, title_zh: str, title_en: str) -> None:
     """写入双语节标题(加粗)。"""
-    cell = WriteOnlyCell(ws, value=f"{title_zh} / {title_en}")
-    cell.data_type = "s"
+    cell = _excel_cell(ws, f"{title_zh} / {title_en}")
     cell.font = Font(bold=True)
     ws.append((cell,))
 
@@ -2560,12 +2570,18 @@ def export_excel(
     note.font = Font(italic=True)
     ws.append((note,))
     _append_row(ws, ("适用单位 / Units: 指标单位以各摘要表注记为准(如 kWh、MW、°C、元/kWh、kgCO₂/kWh)。",))
+    def _format_dataset_source(item: Mapping[str, Any]) -> str:
+        prov = item.get("provenance")
+        note = prov.get("conversion_note") if isinstance(prov, Mapping) else None
+        note_part = f", 说明 {note}" if isinstance(note, str) and note else ""
+        return (
+            f"{item['dataset']} v{item['version_no']}"
+            f"({item['resolution']}, 许可证 {item['license'] or '—'}{note_part})"
+        )
+
     _append_row(ws, ("数据来源 / Data sources: "
         + (
-            "; ".join(
-                f"{d['dataset']} v{d['version_no']}({d['resolution']}, 许可证 {d['license'] or '—'})"
-                for d in dataset_rows
-            )
+            "; ".join(_format_dataset_source(d) for d in dataset_rows)
             or "无绑定数据版本"
         ),))
 

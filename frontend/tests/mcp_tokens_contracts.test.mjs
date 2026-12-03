@@ -138,6 +138,7 @@ function check(name, cond, detail = '') {
 const requiredKeys = [
   'ies.diag.auth.mcp_token_invalid',
   'ies.diag.auth.mcp_scope_denied',
+  'ies.diag.perm.mcp_task_submission_required',
   'ies.mcp.title',
   'ies.mcp.subtitle',
   'ies.mcp.name_label',

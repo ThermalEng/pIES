@@ -1,14 +1,35 @@
 """Stream sealed column-oriented series into a row-oriented Excel worksheet."""
 
 from array import array
+from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import islice
 from tempfile import TemporaryFile
+from typing import Any
+
+from openpyxl.cell import WriteOnlyCell
 
 from iesplan.core.jsonstream import ArrayReader, ObjectFields, project_json
 from iesplan.storage import get_object_content
 
 PAGE_ROWS = 4096
+
+
+def excel_plain_cell(ws, value: Any) -> Any:
+    """Force string values to Excel string cells so '=', '+', '-', '@' never execute as formulas."""
+    if isinstance(value, str):
+        cell = WriteOnlyCell(ws, value=value)
+        cell.data_type = "s"
+        return cell
+    return value
+
+
+def append_plain_row(ws, values: Sequence[Any]) -> None:
+    """Append a row to a write-only worksheet with all strings explicitly marked as plain text."""
+    if not values:
+        ws.append(())
+        return
+    ws.append(tuple(excel_plain_cell(ws, v) for v in values))
 
 
 @dataclass(frozen=True)
@@ -22,7 +43,7 @@ def write_hourly_sheets(db, wb, refs) -> None:
     directory = wb.create_sheet("步序列目录")
     values_sheet = wb.create_sheet("步序列值")
     headings = ("series_id", "kind", "instance_id", "variable_id", "block", "variable", "unit", "rows")
-    directory.append(headings)
+    append_plain_row(directory, headings)
     columns = {}
     with TemporaryFile() as spool:
 
@@ -47,10 +68,13 @@ def write_hourly_sheets(db, wb, refs) -> None:
             for series_id in sorted(doc["data"]):
                 col = doc["data"][series_id]
                 meta = doc["meta"]["series"][series_id]
-                directory.append(tuple(col.rows if key == "rows" else meta.get(key) for key in headings))
+                append_plain_row(
+                    directory,
+                    tuple(col.rows if key == "rows" else meta.get(key) for key in headings),
+                )
                 columns[series_id] = col
         ordered = sorted(columns)
-        values_sheet.append(("step", *ordered))
+        append_plain_row(values_sheet, ("step", *ordered))
         if not ordered:
             return
         for start in range(0, columns[ordered[0]].rows, PAGE_ROWS):

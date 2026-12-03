@@ -50,7 +50,7 @@ BACKEND_GROUPS = {
         "test_architecture_gates.py",
         "test_job_runner_stage_orchestration.py",
     ),
-    "mcp": ("test_mcp_s1.py", "test_architecture_gates.py"),
+    "mcp": ("test_mcp_s1.py", "test_mcp_s2.py", "test_architecture_gates.py"),
 }
 BROWSER_GROUPS = {
     "auth": ("auth-navigation-model.spec.ts", "logout-failure.spec.ts"),
