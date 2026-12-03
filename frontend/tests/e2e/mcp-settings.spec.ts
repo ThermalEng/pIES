@@ -24,10 +24,10 @@ test.describe('1.5.0-S1 MCP 专用凭证管理与协议隔离', () => {
     await page.getByRole('navigation', { name: /项目列表|Projects/i }).getByText(/系统设置|Settings/i).click()
     await expect(page).toHaveURL(/\/settings$/)
 
-    // 2. 签发一个带计算授权的命名凭证
+    // 2. 签发一个记录了计算授权标记的命名凭证
     await page.getByLabel(/凭证名称|Credential name/i).fill('Cursor S1')
     await page.getByLabel(/有效期|Expiration/i).selectOption('30')
-    await page.getByLabel(/允许提交计算任务与方案选定|Allow compute task submission/i).check()
+    await page.getByLabel(/记录计算与方案选定授权标记|Record compute & scheme selection opt-in/i).check()
     await page.getByRole('button', { name: /生成 MCP 凭证|Create MCP credential/i }).click()
 
     const plaintextEl = page.getByTestId('mcp-plaintext-token')
@@ -91,7 +91,7 @@ test.describe('1.5.0-S1 MCP 专用凭证管理与协议隔离', () => {
     await expect(page.getByTestId('mcp-plaintext-token')).toHaveCount(0)
     const itemRow = page.locator('.ies-mcp-item', { hasText: 'Cursor S1' })
     await expect(itemRow).toBeVisible({ timeout: 10_000 })
-    await expect(itemRow.getByText(/含计算与选定授权|Compute & selection enabled/i)).toBeVisible()
+    await expect(itemRow.getByText(/已记录计算授权|Compute opt-in recorded/i)).toBeVisible()
 
     // 6. 撤销凭证后状态立即切换为已撤销，且 /api/mcp 立即返回 401
     await itemRow.getByRole('button', { name: /撤销|Revoke/i }).click()

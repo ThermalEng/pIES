@@ -339,6 +339,21 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
         headers=bob_hdrs,
     ).json()["plaintext_token"]
 
+    # Streamable HTTP 协议解析错误：语法错误 JSON 返回 -32700 + id: null（而非 FastAPI 422 REST 信封）
+    r_bad_json = client.post(
+        "/api/mcp",
+        content=b"{malformed json",
+        headers={
+            "Authorization": f"Bearer {alice_mcp}",
+            "Content-Type": "application/json",
+        },
+    )
+    assert r_bad_json.status_code == 400
+    bad_body = r_bad_json.json()
+    assert bad_body["jsonrpc"] == "2.0"
+    assert bad_body["id"] is None
+    assert bad_body["error"]["code"] == -32700
+
     # Streamable HTTP 无状态方法声明：GET/DELETE → 405 Allow: POST
     r_get = client.get("/api/mcp")
     assert r_get.status_code == 405
@@ -396,6 +411,10 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
         "get_finance_profile",
         "list_projects",
         "get_project",
+        "get_project_finance_profile",
+        "get_project_effective_finance",
+        "get_project_planning_config",
+        "get_project_calculation_config",
         "list_project_datasets",
         "get_dataset_profile",
         "validate_project",
@@ -405,6 +424,46 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
         "get_task_result_series",
     } <= tool_names
     assert not any("delete" in name or "admin" in name or "token" in name for name in tool_names)
+
+    # 工具入参严格按公开 inputSchema 校验：arguments=[] 或未声明字段/错误类型必须返回 -32602
+    r_arr_args = _mcp_post(
+        client,
+        {
+            "jsonrpc": "2.0",
+            "id": 201,
+            "method": "tools/call",
+            "params": {"name": "list_public_contracts", "arguments": []},
+        },
+        token=alice_mcp,
+    )
+    assert r_arr_args.status_code == 200
+    assert r_arr_args.json()["error"]["code"] == -32602
+
+    r_extra_arg = _mcp_post(
+        client,
+        {
+            "jsonrpc": "2.0",
+            "id": 202,
+            "method": "tools/call",
+            "params": {"name": "list_public_contracts", "arguments": {"unexpected": 1}},
+        },
+        token=alice_mcp,
+    )
+    assert r_extra_arg.status_code == 200
+    assert r_extra_arg.json()["error"]["code"] == -32602
+
+    r_bool_id = _mcp_post(
+        client,
+        {
+            "jsonrpc": "2.0",
+            "id": 203,
+            "method": "tools/call",
+            "params": {"name": "get_project", "arguments": {"project_id": True}},
+        },
+        token=alice_mcp,
+    )
+    assert r_bool_id.status_code == 200
+    assert r_bool_id.json()["error"]["code"] == -32602
 
     # resources/list & resources/read（含路径穿越拦截）
     r_res_list = _mcp_post(
@@ -487,12 +546,12 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
         client, alice_mcp, "list_help_docs", {"locale": "zh-CN"}
     )
     assert res_help_list["isError"] is False
-    if help_list["total"] > 0:
-        res_help, help_doc = _mcp_tool_call(
-            client, alice_mcp, "get_help_doc", {"doc_id": "mcp", "locale": "zh-CN"}
-        )
-        assert res_help["isError"] is False
-        assert "MCP" in help_doc["content"]
+    assert help_list["total"] >= 50
+    res_help, help_doc = _mcp_tool_call(
+        client, alice_mcp, "get_help_doc", {"doc_id": "mcp", "locale": "zh-CN"}
+    )
+    assert res_help["isError"] is False
+    assert "MCP" in help_doc["content"]
 
     # 2. 已启用设备、可用插件、地区 FinanceProfile 发现
     res_dev, dev_data = _mcp_tool_call(client, alice_mcp, "list_enabled_devices")
@@ -515,7 +574,15 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
     res_proj, proj_data = _mcp_tool_call(client, alice_mcp, "get_project", {"project_id": project_id})
     assert res_proj["isError"] is False
     assert proj_data["project"]["id"] == project_id
-    assert "configs" in proj_data
+    assert "draft" in proj_data
+    assert "configs" not in proj_data
+
+    # 独立配置查询工具在尚未保存时返回权威 404 诊断，不静默折叠为 null
+    res_cfg_missing, cfg_missing = _mcp_tool_call(
+        client, alice_mcp, "get_project_calculation_config", {"project_id": project_id}
+    )
+    assert res_cfg_missing["isError"] is True
+    assert "error" in cfg_missing
 
     res_ds, ds_data = _mcp_tool_call(
         client, alice_mcp, "list_project_datasets", {"project_id": project_id}
