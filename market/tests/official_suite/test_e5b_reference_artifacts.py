@@ -1,10 +1,10 @@
-"""E5b 参考制品库与 1.3.0 版本收口测试。
+"""E5b 参考制品库与 1.4.0 版本收口测试。
 
 覆盖：
 1. `iesplan.__version__ == "1.4.0"` 与 `pies_job_runner` `app.version == "1.4.0"`；
 2. 4 个参考设备模型（chp / thermal_storage / absorption_chiller / wind_turbine）校验与多能互补装配真实求解；
 3. 4 个参考 Python 插件（seasonal_joint / highspy_ref / economic_dispatch / carbon_reliability）
-   `pies_sdk.validate_plugin_package(..., require_market_fields=True)` 全量离线自检；
+   `pies_market._contracts.validate_plugin_package(..., require_market_fields=True)` 全量离线自检；
 4. 真实执行与数值比对：`highspy_ref` 与内置 `ies.solver.highs@1.7.3` 同包同解（`1e-6`），
    `economic_dispatch` 迭代日志 + 工程解投影，`carbon_reliability` 报告校验 + Excel 导出。
 """
