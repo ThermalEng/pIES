@@ -140,3 +140,4 @@
 
 - **提交设备模型前**：确认通过 `1.0.0` Schema 校验、不含财务/精度/代码字段、具备可读 `<publisher>`（投稿市场时）、许可证与合法样例。
 - **提交算法插件前**：确认 ZIP 根目录直接放置 `plugin.yaml`（`runtime.entrypoint` 声明合法命令数组，`compatibility` 声明 `pies` 版本范围，`consumes`/`produces` 匹配公开契约），并通过本地上传构建或 `pies_market.check_pr --docker-selftest` 完成 `--network=none` 离线自检；向公共市场投稿时附带清晰 `README.md`、明确许可证与至少一个无网络依赖的 `tests` 样例。
+- **经 MCP 辅助开发与入库**：公开契约查询与纯静态校验不改变本地生效目录；正式本地入库独立调用标准导入/上传用例，完整继承上述 `local_upload_requires_approval` 正交审批门禁、单当前生效版本与 `--network=none` 自检规则（详见[MCP 协同适配](mcp.md)）。

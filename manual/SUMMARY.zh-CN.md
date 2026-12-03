@@ -45,6 +45,7 @@
   - [公共契约](developer-guide/zh-CN/contracts.md)
   - [扩展体系](developer-guide/zh-CN/extensions.md)
   - [模型与算法](developer-guide/zh-CN/customization-center.md)
+  - [MCP 协同适配](developer-guide/zh-CN/mcp.md)
   - [前端与帮助中心](developer-guide/zh-CN/frontend.md)
   - [部署与运行](developer-guide/zh-CN/deployment.md)
   - [规范索引与文档边界](developer-guide/zh-CN/normative-index.md)

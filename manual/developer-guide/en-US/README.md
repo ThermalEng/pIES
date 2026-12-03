@@ -14,9 +14,10 @@ Before designing or implementing changes, read the [Architecture Constitution](A
 6. [Public Contracts](contracts.md): HTTP/JSON conventions, error envelopes, unit and time baselines, asynchronous tasks, and result reading contracts.
 7. [Extension System](extensions.md): Extension mechanisms for device content, equation capabilities, computation providers, and storage adapters.
 8. [Models and Algorithms](customization-center.md): Specification for local model library, algorithm plugins, and the independent public pIES Market (delivered in `1.2.0`).
-9. [Frontend and Help Center](frontend.md): Frontend layered architecture, state management, GUI-backend contract boundaries, and Help Center mechanism.
-10. [Deployment and Operations](deployment.md): Docker containerized deployment, unified configuration, worker concurrency and solve isolation, health diagnostics, and backup/recovery.
-11. [Normative Index and Document Boundaries](normative-index.md): Authoritative ownership and maintenance conventions across documents.
+9. [MCP Collaboration Adapter](mcp.md): In-process Streamable HTTP MCP boundary, purpose-scoped credentials, operation permission matrix, file handoff, and official Skill rules.
+10. [Frontend and Help Center](frontend.md): Frontend layered architecture, state management, GUI-backend contract boundaries, and Help Center mechanism.
+11. [Deployment and Operations](deployment.md): Docker containerized deployment, unified configuration, worker concurrency and solve isolation, health diagnostics, and backup/recovery.
+12. [Normative Index and Document Boundaries](normative-index.md): Authoritative ownership and maintenance conventions across documents.
 
 ## Index by Development Task
 
@@ -41,5 +42,6 @@ Before designing or implementing changes, read the [Architecture Constitution](A
 | Domain table ownership, repositories, and database migrations | [Persistence](modules/persistence.md) |
 | Frontend pages, feature layering, browser acceptance, and Help Center | [Frontend and Help Center](frontend.md) |
 | Local model library, algorithm plugins, and pIES Market (delivered in `1.2.0`) | [Models and Algorithms](customization-center.md) |
+| External AI client MCP integration, purpose-scoped credentials, and Skill boundaries | [MCP Collaboration Adapter](mcp.md), [API Adapter](modules/api.md) |
 
 Return to the [Official Documentation Portal](../../README.md) or [Project Entry](../../../README.md).
