@@ -95,6 +95,22 @@ class WindowSessionRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class McpTokenRecord:
+    """专用 MCP 凭证公开视图（mcp_tokens 表；绝不含 token 哈希或明文）。"""
+
+    id: int
+    user_id: int
+    name: str
+    token_prefix: str
+    allow_task_submission: bool
+    credential_version_at_issue: int
+    created_at: str
+    expires_at: str | None = None
+    revoked_at: str | None = None
+    revoked_by: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class AppSettingRecord:
     """应用级键值设置（app_settings 表公开视图）。"""
 
@@ -111,6 +127,12 @@ USER_STATUS_DISABLED = "disabled"
 SESSION_STATUS_ACTIVE = "active"
 SESSION_STATUS_REVOKED = "revoked"
 SESSION_STATUS_EXPIRED = "expired"
+
+#: 专用 MCP 凭证前缀与计算态枚举(mcp_tokens 域唯一权威)。
+MCP_TOKEN_PREFIX = "pies_mcp_"
+MCP_TOKEN_STATUS_ACTIVE = "active"
+MCP_TOKEN_STATUS_REVOKED = "revoked"
+MCP_TOKEN_STATUS_EXPIRED = "expired"
 
 
 # ---------------------------------------------------------------------------
@@ -196,3 +218,19 @@ class BadRequestError(AuthError):
     http_status = 400
     code = "AUTH-BAD-001"
     message_key = "ies.diag.auth.bad_request"
+
+
+class McpTokenInvalidError(AuthError):
+    """MCP 凭证缺失、无效、已过期、已撤销或所属账号/凭证版本已失效(401)。"""
+
+    http_status = 401
+    code = "AUTH-MCP-001"
+    message_key = "ies.diag.auth.mcp_token_invalid"
+
+
+class McpTokenScopeError(AuthError):
+    """MCP 凭证未开启对应能力授权(403)。"""
+
+    http_status = 403
+    code = "PERM-MCP-001"
+    message_key = "ies.diag.auth.mcp_scope_denied"

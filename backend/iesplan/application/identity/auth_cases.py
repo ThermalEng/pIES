@@ -10,10 +10,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any
 
 from sqlalchemy.orm import Session
 
 from iesplan import audit as audit_domain
+from iesplan import identity as identity_domain
 from iesplan import project as project_domain
 from iesplan.application.identity.service import (
     as_utc,
@@ -36,9 +39,17 @@ from iesplan.application.identity.service import (
 )
 from iesplan.application.identity.views import UserView, user_view, user_views
 from iesplan.core.errors import NotFoundError
+from iesplan.core.security import new_session_token, token_hash
 from iesplan.identity.contracts import (
+    MCP_TOKEN_PREFIX,
+    MCP_TOKEN_STATUS_ACTIVE,
+    MCP_TOKEN_STATUS_EXPIRED,
+    MCP_TOKEN_STATUS_REVOKED,
     AuthRequiredError,
+    BadRequestError,
     LoginFailedError,
+    McpTokenInvalidError,
+    McpTokenRecord,
     RegistrationDisabledError,
     SessionInvalidError,
     UserRecord,
@@ -47,11 +58,13 @@ from iesplan.identity.contracts import (
 
 __all__ = [
     "UserWithProjectCount",
+    "create_mcp_token_case",
     "deactivate_user_case",
     "delete_user_case",
     "get_public_auth_settings",
     "get_security_settings",
     "get_user_view_case",
+    "list_mcp_tokens_case",
     "list_users_case",
     "login_case",
     "preview_user_delete_case",
@@ -60,6 +73,8 @@ __all__ = [
     "register_case",
     "reset_password_case",
     "resolve_auth_context",
+    "resolve_mcp_auth_context",
+    "revoke_mcp_token_case",
     "update_security_settings",
 ]
 
@@ -107,9 +122,11 @@ def update_security_settings(
 def resolve_auth_context(
     db: Session, *, token: str | None
 ) -> tuple[UserRecord, WindowSessionRecord]:
-    """解析会话并检查账号、有效期及凭证版本(只读, 不写库)。"""
+    """解析会话并检查账号、有效期及凭证版本(只读, 不写库；拒绝 MCP 专用凭证)。"""
     if not token:
         raise AuthRequiredError()
+    if token.startswith(MCP_TOKEN_PREFIX):
+        raise SessionInvalidError()
     session = get_session_by_token(db, token)
     if session is None:
         raise SessionInvalidError()
@@ -281,3 +298,147 @@ def delete_user_case(
 def get_security_settings(db: Session) -> dict:
     """读取安全设置完整用例: 自助注册开关(数据库权威值)。"""
     return {"registration_enabled": registration_enabled(db)}
+
+
+# ---------------------------------------------------------------------------
+# 专用 MCP 凭证用例(与浏览器窗口会话双向隔离; 鉴权全程只读不写库)
+# ---------------------------------------------------------------------------
+
+
+def _serialize_mcp_token(rec: McpTokenRecord, *, user: UserRecord) -> dict[str, Any]:
+    now = utcnow()
+    expires_at = as_utc(rec.expires_at)
+    if (
+        rec.revoked_at is not None
+        or rec.credential_version_at_issue != user.credential_version
+        or user.status != "active"
+    ):
+        status = MCP_TOKEN_STATUS_REVOKED
+    elif expires_at is not None and expires_at <= now:
+        status = MCP_TOKEN_STATUS_EXPIRED
+    else:
+        status = MCP_TOKEN_STATUS_ACTIVE
+    return {
+        "id": rec.id,
+        "name": rec.name,
+        "token_prefix": rec.token_prefix,
+        "allow_task_submission": rec.allow_task_submission,
+        "status": status,
+        "created_at": rec.created_at,
+        "expires_at": rec.expires_at,
+        "revoked_at": rec.revoked_at,
+    }
+
+
+def resolve_mcp_auth_context(
+    db: Session, *, token: str | None
+) -> tuple[UserRecord, McpTokenRecord]:
+    """解析并校验专用 MCP Bearer 凭证（纯只读不写库；拒绝窗口会话令牌）。"""
+    if not token or not token.startswith(MCP_TOKEN_PREFIX):
+        raise McpTokenInvalidError()
+    rec = identity_domain.get_mcp_token_by_hash(db, token_hash(token))
+    if rec is None or rec.revoked_at is not None:
+        raise McpTokenInvalidError()
+    expires_at = as_utc(rec.expires_at)
+    if expires_at is not None and expires_at <= utcnow():
+        raise McpTokenInvalidError()
+    user = get_user_by_id(db, rec.user_id)
+    if user is None or user.status != "active":
+        raise McpTokenInvalidError()
+    if rec.credential_version_at_issue != user.credential_version:
+        raise McpTokenInvalidError()
+    return user, rec
+
+
+def list_mcp_tokens_case(db: Session, user: UserRecord) -> list[dict[str, Any]]:
+    """列出当前用户的全部 MCP 凭证（不含哈希与明文）。"""
+    rows = identity_domain.list_mcp_tokens(db, user.id)
+    return [_serialize_mcp_token(row, user=user) for row in rows]
+
+
+def create_mcp_token_case(
+    db: Session,
+    user: UserRecord,
+    *,
+    name: str,
+    expires_in_days: int | None = 90,
+    allow_task_submission: bool = False,
+) -> tuple[dict[str, Any], str]:
+    """签发专用命名 MCP 凭证：仅存 SHA-256 哈希，明文仅本次返回一次，写脱敏审计。"""
+    clean_name = (name or "").strip()
+    if not clean_name or len(clean_name) > 100:
+        raise BadRequestError("凭证名称须为 1-100 个字符", params={"field": "name"})
+    if expires_in_days is not None and (
+        isinstance(expires_in_days, bool)
+        or not isinstance(expires_in_days, int)
+        or expires_in_days < 1
+        or expires_in_days > 3650
+    ):
+        raise BadRequestError(
+            "凭证有效期天数须为 1-3650 之间的整数或 null（永不过期）",
+            params={"field": "expires_in_days"},
+        )
+    expires_at = (
+        (utcnow() + timedelta(days=expires_in_days)).isoformat()
+        if expires_in_days is not None
+        else None
+    )
+    plaintext = f"{MCP_TOKEN_PREFIX}{new_session_token()}"
+    token_prefix = plaintext[:16]
+    try:
+        rec = identity_domain.create_mcp_token(
+            db,
+            user_id=user.id,
+            name=clean_name,
+            token_prefix=token_prefix,
+            token_hash=token_hash(plaintext),
+            allow_task_submission=bool(allow_task_submission),
+            credential_version_at_issue=user.credential_version,
+            expires_at=expires_at,
+        )
+        audit_domain.append_entry(
+            db,
+            actor_id=user.id,
+            action=audit_domain.AUDIT_AUTH_MCP_TOKEN_CREATED,
+            entity_type="mcp_token",
+            entity_id=rec.id,
+            actor_type="user",
+            extra={
+                "name": clean_name,
+                "token_prefix": token_prefix,
+                "allow_task_submission": bool(allow_task_submission),
+                "expires_at": expires_at,
+            },
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return _serialize_mcp_token(rec, user=user), plaintext
+
+
+def revoke_mcp_token_case(
+    db: Session, user: UserRecord, *, token_id: int
+) -> dict[str, Any]:
+    """撤销当前用户拥有的指定 MCP 凭证（跨用户不可见，一律 404）。"""
+    rec = identity_domain.get_mcp_token(db, token_id)
+    if rec is None or rec.user_id != user.id:
+        raise NotFoundError(params={"entity_type": "mcp_token", "entity_id": token_id})
+    if rec.revoked_at is not None:
+        return _serialize_mcp_token(rec, user=user)
+    try:
+        revoked = identity_domain.revoke_mcp_token(db, token_id, revoked_by=user.id)
+        audit_domain.append_entry(
+            db,
+            actor_id=user.id,
+            action=audit_domain.AUDIT_AUTH_MCP_TOKEN_REVOKED,
+            entity_type="mcp_token",
+            entity_id=revoked.id,
+            actor_type="user",
+            extra={"name": revoked.name, "token_prefix": revoked.token_prefix},
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return _serialize_mcp_token(revoked, user=user)
