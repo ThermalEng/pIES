@@ -40,6 +40,10 @@ from iesplan.application.configuration import (
 from iesplan.application.configuration import (
     publish_accepted_finance_state as _publish_accepted_finance_state,
 )
+from iesplan.application.datasets import (
+    MAX_CONVERSION_NOTE_LENGTH,
+    validate_conversion_note,
+)
 from iesplan.application.ecosystem import (
     configured_plugin_identities,
     list_user_enabled_device_documents,
@@ -1159,6 +1163,23 @@ def _check_version_dependencies(
             raise ImportValidationError([f"包内数据集元数据无法解析: {meta_path}"]) from exc
         if not isinstance(meta, dict) or not isinstance(meta.get("dataset_version_id"), int):
             raise ImportValidationError([f"包内数据集元数据缺 dataset_version_id: {meta_path}"])
+        ver_meta = meta.get("version") or {}
+        if not isinstance(ver_meta, dict):
+            raise ImportValidationError([f"包内数据集版本元数据格式非法: {meta_path}"])
+        prov = ver_meta.get("provenance")
+        if prov is not None:
+            if not isinstance(prov, dict):
+                raise ImportValidationError([f"包内数据集溯源 provenance 须为对象: {meta_path}"])
+            if "conversion_note" in prov and prov["conversion_note"] is not None:
+                try:
+                    validate_conversion_note(prov["conversion_note"])
+                except AppError as exc:
+                    raise ImportValidationError(
+                        [
+                            f"包内数据集 provenance.conversion_note 非法"
+                            f"（须为不超过 {MAX_CONVERSION_NOTE_LENGTH} 字符的字符串）: {meta_path}"
+                        ]
+                    ) from exc
         base = meta_path.removesuffix("/dataset.json")
         for file_meta in meta.get("files") or []:
             kind = (file_meta or {}).get("file_kind")
