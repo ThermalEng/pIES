@@ -1,9 +1,10 @@
 """无状态 Streamable HTTP MCP 传输适配层（/api/mcp）。
 
 遵循《架构宪法》§4.11、§8、§16 与《MCP 协同适配》规范：
-- 与前端 HTTP REST 平级，直接调用现有 `application.<family>` 公开用例门面；
+- 与前端 HTTP REST 平级，每个工具仅转交单一 `application.<family>` 公开用例门面；
 - 仅接受 `Authorization: Bearer <mcp_token>`，拒绝浏览器会话 Cookie；
-- 纯无状态 JSON-RPC 2.0 POST 入口（Notification 返回 202 空体，GET/DELETE 返回 405）；
+- 纯无状态 JSON-RPC 2.0 POST 入口（畸形 JSON 返回 -32700，Notification 返回 202 空体，GET/DELETE 返回 405）；
+- 工具入参统一按公开 `inputSchema`（Draft 2020-12）校验；
 - 绝不导入 ORM、绝不执行事务提交、绝不回环调用 HTTP、绝不按客户端路径读服务端磁盘。
 """
 
@@ -14,9 +15,11 @@ import logging
 from collections.abc import Callable
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, Depends, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
+from jsonschema import Draft202012Validator
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from iesplan import __version__
 from iesplan.api.deps import get_request_db
@@ -81,6 +84,16 @@ def _extract_mcp_bearer(request: Request) -> str | None:
     return None
 
 
+def _require_mcp_auth(
+    request: Request, db: DbSession
+) -> tuple[UserRecord, McpTokenRecord]:
+    token = _extract_mcp_bearer(request)
+    return identity_app.resolve_mcp_auth_context(db, token=token)
+
+
+McpAuth = Annotated[tuple[UserRecord, McpTokenRecord], Depends(_require_mcp_auth)]
+
+
 def _stage_registries(request: Request) -> dict[str, Any]:
     bootstrap = getattr(request.app.state, "bootstrap_context", None)
     if bootstrap is None:
@@ -124,38 +137,6 @@ def _jsonrpc_err(
     )
 
 
-def _require_int(args: dict[str, Any], key: str, *, minimum: int | None = None) -> int:
-    raw = args.get(key)
-    if isinstance(raw, bool) or not isinstance(raw, int):
-        raise ValueError(f"Parameter '{key}' must be an integer")
-    if minimum is not None and raw < minimum:
-        raise ValueError(f"Parameter '{key}' must be >= {minimum}")
-    return raw
-
-
-def _optional_int(args: dict[str, Any], key: str, *, minimum: int | None = None) -> int | None:
-    raw = args.get(key)
-    if raw is None:
-        return None
-    return _require_int(args, key, minimum=minimum)
-
-
-def _require_str(args: dict[str, Any], key: str) -> str:
-    raw = args.get(key)
-    if not isinstance(raw, str) or not raw.strip():
-        raise ValueError(f"Parameter '{key}' must be a non-empty string")
-    return raw.strip()
-
-
-def _optional_str(args: dict[str, Any], key: str) -> str | None:
-    raw = args.get(key)
-    if raw is None:
-        return None
-    if not isinstance(raw, str):
-        raise ValueError(f"Parameter '{key}' must be a string")
-    return raw.strip() or None
-
-
 def _dataset_version_summary(v: Any) -> dict[str, Any]:
     return {
         "id": v.id,
@@ -189,7 +170,7 @@ def _dataset_summary(ds: Any) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# S1 只读发现工具实现（全部委托 application 公开门面与 core.schemas）
+# S1 只读发现工具实现（每个工具仅委托单一 application 公开门面或 core.schemas）
 # ---------------------------------------------------------------------------
 
 
@@ -197,7 +178,7 @@ def _tool_get_platform_semantics(
     _db: Session, _user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
     data = load_platform_semantics()
-    domain = _optional_str(args, "domain")
+    domain = args.get("domain")
     if domain is None:
         return {"semantics": data}
     domains = data.get("domains") or {}
@@ -227,7 +208,7 @@ def _tool_list_public_contracts(
 def _tool_get_public_contract(
     _db: Session, _user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    filename = _require_str(args, "filename")
+    filename = args["filename"].strip()
     allowed = set(list_contract_schemas())
     if filename not in allowed:
         raise NotFoundError(
@@ -240,7 +221,7 @@ def _tool_get_public_contract(
 def _tool_list_help_docs(
     _db: Session, _user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    locale = _optional_str(args, "locale") or "zh-CN"
+    locale = args.get("locale", "zh-CN")
     docs = list_manual_docs(locale)
     return {"locale": locale, "items": docs, "total": len(docs)}
 
@@ -248,8 +229,8 @@ def _tool_list_help_docs(
 def _tool_get_help_doc(
     _db: Session, _user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    doc_id = _require_str(args, "doc_id")
-    locale = _optional_str(args, "locale") or "zh-CN"
+    doc_id = args["doc_id"].strip()
+    locale = args.get("locale", "zh-CN")
     try:
         return read_manual_doc(doc_id, locale)
     except FileNotFoundError as exc:
@@ -259,7 +240,7 @@ def _tool_get_help_doc(
 def _tool_list_enabled_devices(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    project_id = _optional_int(args, "project_id", minimum=1)
+    project_id = args.get("project_id")
     if project_id is not None:
         return models_app.list_project_device_types(db, user, project_id)
     return models_app.list_device_types(db, user)
@@ -280,50 +261,50 @@ def _tool_list_finance_profiles(
 def _tool_get_finance_profile(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    profile_id = _require_str(args, "profile_id")
-    return config_app.get_finance_profile_case(db, user, profile_id)
+    return config_app.get_finance_profile_case(db, user, args["profile_id"].strip())
 
 
 def _tool_list_projects(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    status = _optional_str(args, "status")
-    if status is not None and status not in ("active", "archived"):
-        raise ValueError("Parameter 'status' must be 'active' or 'archived'")
-    items = projects_app.list_visible_projects(db, user, status=status)
+    items = projects_app.list_visible_projects(db, user, status=args.get("status"))
     return {"projects": items, "total": len(items)}
 
 
 def _tool_get_project(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    project_id = _require_int(args, "project_id", minimum=1)
-    view = projects_app.get_project_view(db, user, project_id)
+    return projects_app.get_project_view(db, user, args["project_id"])
 
-    def _opt(fn: Callable[[], dict[str, Any]]) -> dict[str, Any] | None:
-        try:
-            return fn()
-        except NotFoundError:
-            return None
 
-    return {
-        **view,
-        "configs": {
-            "finance_profile": _opt(lambda: config_app.get_project_profile_case(db, user, project_id)),
-            "effective_finance": _opt(lambda: config_app.get_effective_finance_case(db, user, project_id)),
-            "planning_config": _opt(lambda: config_app.get_planning_config_case(db, user, project_id)),
-            "calculation_config": _opt(
-                lambda: config_app.get_calculation_config_case(db, user, project_id)
-            ),
-        },
-    }
+def _tool_get_project_finance_profile(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return config_app.get_project_profile_case(db, user, args["project_id"])
+
+
+def _tool_get_project_effective_finance(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return config_app.get_effective_finance_case(db, user, args["project_id"])
+
+
+def _tool_get_project_planning_config(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return config_app.get_planning_config_case(db, user, args["project_id"])
+
+
+def _tool_get_project_calculation_config(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return config_app.get_calculation_config_case(db, user, args["project_id"])
 
 
 def _tool_list_project_datasets(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    project_id = _require_int(args, "project_id", minimum=1)
-    items = datasets_app.list_datasets_case(db, user, project_id=project_id)
+    items = datasets_app.list_datasets_case(db, user, project_id=args["project_id"])
     return {
         "datasets": [
             {
@@ -343,100 +324,75 @@ def _tool_list_project_datasets(
 def _tool_get_dataset_profile(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    project_id = _require_int(args, "project_id", minimum=1)
-    dataset_id = _require_int(args, "dataset_id", minimum=1)
-    version_no = _require_int(args, "version_no", minimum=1)
-    column = _optional_str(args, "column")
-    start = _optional_int(args, "start", minimum=0)
-    window = _optional_str(args, "window") or "first_week"
-    if window not in ("first_week", "peak_day", "peak_week", "valley_week"):
-        raise ValueError("Parameter 'window' must be first_week|peak_day|peak_week|valley_week")
     return datasets_app.get_dataset_profile_case(
         db,
         user,
-        project_id=project_id,
-        dataset_id=dataset_id,
-        version_no=version_no,
-        column=column,
-        start=start,
-        window=window,
+        project_id=args["project_id"],
+        dataset_id=args["dataset_id"],
+        version_no=args["version_no"],
+        column=args.get("column"),
+        start=args.get("start"),
+        window=args.get("window", "first_week"),
     )
 
 
 def _tool_validate_project(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    project_id = _require_int(args, "project_id", minimum=1)
-    return validations_app.run_validation_case(db, user, project_id)
+    return validations_app.run_validation_case(db, user, args["project_id"])
 
 
 def _tool_list_project_tasks(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    project_id = _require_int(args, "project_id", minimum=1)
-    task_type = _optional_str(args, "task_type")
-    status = _optional_str(args, "status")
-    outcome = _optional_str(args, "outcome")
-    cursor = _optional_int(args, "cursor", minimum=1)
-    limit = _optional_int(args, "limit", minimum=1) or 20
-    if limit > 100:
-        limit = 100
     return tasks_app.list_tasks(
         db,
         user,
-        project_id,
-        task_type=task_type,
-        status=status,
-        outcome=outcome,
-        cursor=cursor,
-        limit=limit,
+        args["project_id"],
+        task_type=args.get("task_type"),
+        status=args.get("status"),
+        outcome=args.get("outcome"),
+        cursor=args.get("cursor"),
+        limit=args.get("limit", 20),
     )
 
 
 def _tool_get_task_detail(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    project_id = _require_int(args, "project_id", minimum=1)
-    task_id = _require_int(args, "task_id", minimum=1)
-    return {"task": tasks_app.task_detail(db, user, project_id, task_id)}
+    return {"task": tasks_app.task_detail(db, user, args["project_id"], args["task_id"])}
 
 
 def _tool_get_task_result(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    project_id = _require_int(args, "project_id", minimum=1)
-    task_id = _require_int(args, "task_id", minimum=1)
-    return {"result": results_app.result_view(db, user, project_id, task_id)}
+    return {"result": results_app.result_view(db, user, args["project_id"], args["task_id"])}
 
 
 def _tool_get_task_result_series(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    project_id = _require_int(args, "project_id", minimum=1)
-    task_id = _require_int(args, "task_id", minimum=1)
-    field = _require_str(args, "field")
-    start = _optional_int(args, "start", minimum=0)
-    if start is None:
-        start = 0
-    end = _optional_int(args, "end", minimum=0)
-    limit = _optional_int(args, "limit", minimum=1) or 1000
-    if limit > 5000:
-        limit = 5000
-    solution_id = _optional_int(args, "solution_id", minimum=0)
     return results_app.read_task_hourly(
         db,
         user,
-        project_id,
-        task_id,
-        field=field,
-        start=start,
-        end=end,
-        limit=limit,
-        solution_id=solution_id,
+        args["project_id"],
+        args["task_id"],
+        field=args["field"].strip(),
+        start=args.get("start", 0),
+        end=args.get("end"),
+        limit=args.get("limit", 1000),
+        solution_id=args.get("solution_id"),
     )
 
 
 ToolHandler = Callable[[Session, UserRecord, McpTokenRecord, Request, dict[str, Any]], dict[str, Any]]
+
+_PROJECT_ID_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["project_id"],
+    "properties": {"project_id": {"type": "integer", "minimum": 1}},
+    "additionalProperties": False,
+}
 
 _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
     (
@@ -448,6 +404,7 @@ _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
             "properties": {
                 "domain": {
                     "type": "string",
+                    "minLength": 1,
                     "description": (
                         "Optional domain filter (finance, economic_bindings, planning, "
                         "calculation_config, evaluation, modeling)."
@@ -470,7 +427,7 @@ _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
         {
             "type": "object",
             "required": ["filename"],
-            "properties": {"filename": {"type": "string"}},
+            "properties": {"filename": {"type": "string", "minLength": 1}},
             "additionalProperties": False,
         },
         _tool_get_public_contract,
@@ -494,7 +451,7 @@ _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
             "type": "object",
             "required": ["doc_id"],
             "properties": {
-                "doc_id": {"type": "string"},
+                "doc_id": {"type": "string", "minLength": 1},
                 "locale": {"type": "string", "enum": ["zh-CN", "en-US"], "default": "zh-CN"},
             },
             "additionalProperties": False,
@@ -537,7 +494,7 @@ _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
         {
             "type": "object",
             "required": ["profile_id"],
-            "properties": {"profile_id": {"type": "string"}},
+            "properties": {"profile_id": {"type": "string", "minLength": 1}},
             "additionalProperties": False,
         },
         _tool_get_finance_profile,
@@ -554,26 +511,39 @@ _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
     ),
     (
         "get_project",
-        "Read project metadata, current working draft, version history, and saved "
-        "finance/planning/calculation configurations.",
-        {
-            "type": "object",
-            "required": ["project_id"],
-            "properties": {"project_id": {"type": "integer", "minimum": 1}},
-            "additionalProperties": False,
-        },
+        "Read project metadata, current working draft, and version history.",
+        _PROJECT_ID_SCHEMA,
         _tool_get_project,
+    ),
+    (
+        "get_project_finance_profile",
+        "Read the regional FinanceProfile currently referenced by a project.",
+        _PROJECT_ID_SCHEMA,
+        _tool_get_project_finance_profile,
+    ),
+    (
+        "get_project_effective_finance",
+        "Read the merged EffectiveFinanceConfig for a project.",
+        _PROJECT_ID_SCHEMA,
+        _tool_get_project_effective_finance,
+    ),
+    (
+        "get_project_planning_config",
+        "Read the current saved planning configuration revision for a project.",
+        _PROJECT_ID_SCHEMA,
+        _tool_get_project_planning_config,
+    ),
+    (
+        "get_project_calculation_config",
+        "Read the current saved calculation configuration revision for a project.",
+        _PROJECT_ID_SCHEMA,
+        _tool_get_project_calculation_config,
     ),
     (
         "list_project_datasets",
         "List datasets in a project along with each dataset's latest version metadata and "
         "quality report.",
-        {
-            "type": "object",
-            "required": ["project_id"],
-            "properties": {"project_id": {"type": "integer", "minimum": 1}},
-            "additionalProperties": False,
-        },
+        _PROJECT_ID_SCHEMA,
         _tool_list_project_datasets,
     ),
     (
@@ -587,7 +557,7 @@ _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
                 "project_id": {"type": "integer", "minimum": 1},
                 "dataset_id": {"type": "integer", "minimum": 1},
                 "version_no": {"type": "integer", "minimum": 1},
-                "column": {"type": "string"},
+                "column": {"type": "string", "minLength": 1},
                 "start": {"type": "integer", "minimum": 0},
                 "window": {
                     "type": "string",
@@ -603,12 +573,7 @@ _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
         "validate_project",
         "Run full-project assembly, data binding, finance, planning, and calculation config "
         "validation and return structured diagnostics.",
-        {
-            "type": "object",
-            "required": ["project_id"],
-            "properties": {"project_id": {"type": "integer", "minimum": 1}},
-            "additionalProperties": False,
-        },
+        _PROJECT_ID_SCHEMA,
         _tool_validate_project,
     ),
     (
@@ -619,9 +584,9 @@ _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
             "required": ["project_id"],
             "properties": {
                 "project_id": {"type": "integer", "minimum": 1},
-                "task_type": {"type": "string"},
-                "status": {"type": "string"},
-                "outcome": {"type": "string"},
+                "task_type": {"type": "string", "minLength": 1},
+                "status": {"type": "string", "minLength": 1},
+                "outcome": {"type": "string", "minLength": 1},
                 "cursor": {"type": "integer", "minimum": 1},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
             },
@@ -667,7 +632,11 @@ _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
             "properties": {
                 "project_id": {"type": "integer", "minimum": 1},
                 "task_id": {"type": "integer", "minimum": 1},
-                "field": {"type": "string", "description": "series_id from hourly_refs"},
+                "field": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "series_id from hourly_refs",
+                },
                 "start": {"type": "integer", "minimum": 0, "default": 0},
                 "end": {"type": "integer", "minimum": 0},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 5000, "default": 1000},
@@ -679,7 +648,10 @@ _TOOLS: tuple[tuple[str, str, dict[str, Any], ToolHandler], ...] = (
     ),
 )
 
-_TOOL_MAP: dict[str, ToolHandler] = {name: handler for name, _, _, handler in _TOOLS}
+_TOOL_ENTRIES: dict[str, tuple[Draft202012Validator, ToolHandler]] = {
+    name: (Draft202012Validator(schema), handler)
+    for name, _, schema, handler in _TOOLS
+}
 
 
 # ---------------------------------------------------------------------------
@@ -788,7 +760,9 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
                             "platform parameter semantics via `get_platform_semantics`.\n"
                             "2. Review datasets and dimensional profiles via `list_project_datasets` "
                             "and `get_dataset_profile`.\n"
-                            "3. Review regional FinanceProfile options via `list_finance_profiles`.\n"
+                            "3. Review regional FinanceProfile options via `list_finance_profiles` "
+                            "and project saved configs via `get_project_finance_profile`, "
+                            "`get_project_planning_config`, and `get_project_calculation_config`.\n"
                             "4. Run `validate_project` and resolve every blocking diagnostic "
                             "before saving versions or submitting runs."
                         ),
@@ -873,39 +847,14 @@ def _read_resource(uri: str) -> dict[str, Any]:
     raise NotFoundError(f"Unknown MCP resource URI: {uri}", params={"uri": uri})
 
 
-# ---------------------------------------------------------------------------
-# FastAPI Streamable HTTP 路由 (/api/mcp)
-# ---------------------------------------------------------------------------
-
-
-@router.get("/mcp", include_in_schema=False)
-@router.delete("/mcp", include_in_schema=False)
-def mcp_method_not_allowed() -> Response:
-    """无状态 Streamable HTTP 模式明确声明仅支持 POST（不建立 SSE 长连接）。"""
-    return Response(status_code=405, headers={"Allow": "POST"})
-
-
-def _require_mcp_auth(
-    request: Request, db: DbSession
-) -> tuple[UserRecord, McpTokenRecord]:
-    token = _extract_mcp_bearer(request)
-    return identity_app.resolve_mcp_auth_context(db, token=token)
-
-
-McpAuth = Annotated[tuple[UserRecord, McpTokenRecord], Depends(_require_mcp_auth)]
-
-
-@router.post("/mcp", summary="pIES 无状态 Streamable HTTP MCP 入口")
-def mcp_endpoint(
+def _dispatch_rpc(
     request: Request,
-    db: DbSession,
-    auth: McpAuth,
-    raw_body: Annotated[Any, Body()] = None,
+    db: Session,
+    user: UserRecord,
+    mcp_token: McpTokenRecord,
+    raw_body: Any,
 ) -> Response:
-    """处理 JSON-RPC 2.0 MCP 请求（仅接受专用 Bearer MCP 凭证，拒绝浏览器 Cookie）。"""
-    user, mcp_token = auth
-
-    if raw_body is None or not isinstance(raw_body, dict):
+    if not isinstance(raw_body, dict):
         return _jsonrpc_err(None, -32600, "Invalid Request", http_status=400)
     if raw_body.get("jsonrpc") != "2.0" or not isinstance(raw_body.get("method"), str):
         return _jsonrpc_err(raw_body.get("id"), -32600, "Invalid JSON-RPC 2.0 request", http_status=400)
@@ -967,12 +916,36 @@ def mcp_endpoint(
 
     if method == "tools/call":
         tool_name = params.get("name")
-        arguments = params.get("arguments") or {}
-        if not isinstance(tool_name, str) or tool_name not in _TOOL_MAP:
+        if not isinstance(tool_name, str) or tool_name not in _TOOL_ENTRIES:
             return _jsonrpc_err(req_id, -32602, f"Unknown tool: {tool_name!r}")
-        if not isinstance(arguments, dict):
+        if "arguments" not in params or params["arguments"] is None:
+            arguments: dict[str, Any] = {}
+        elif not isinstance(params["arguments"], dict):
             return _jsonrpc_err(req_id, -32602, "Tool arguments must be an object")
-        handler = _TOOL_MAP[tool_name]
+        else:
+            arguments = params["arguments"]
+
+        validator, handler = _TOOL_ENTRIES[tool_name]
+        schema_errors = sorted(validator.iter_errors(arguments), key=lambda e: list(e.path))
+        if schema_errors:
+            first = schema_errors[0]
+            loc = ".".join(str(p) for p in first.path)
+            detail = f"{loc}: {first.message}" if loc else first.message
+            return _jsonrpc_err(
+                req_id,
+                -32602,
+                f"Invalid tool arguments: {detail}",
+                data={
+                    "errors": [
+                        {
+                            "path": ".".join(str(p) for p in err.path),
+                            "message": err.message,
+                        }
+                        for err in schema_errors
+                    ]
+                },
+            )
+
         try:
             data = jsonable(handler(db, user, mcp_token, request, arguments))
             return _jsonrpc_ok(
@@ -1025,21 +998,6 @@ def mcp_endpoint(
                     "isError": True,
                 },
             )
-        except ValueError as exc:
-            err_body = error_envelope(
-                code="API-REQ-001",
-                message_key="ies.error.invalid_request",
-                params={"detail": str(exc)},
-            )
-            return _jsonrpc_ok(
-                req_id,
-                {
-                    "content": [
-                        {"type": "text", "text": json.dumps(jsonable(err_body), ensure_ascii=False)}
-                    ],
-                    "isError": True,
-                },
-            )
         except Exception:
             logger.exception("MCP tool unhandled error: tool=%s user_id=%s", tool_name, user.id)
             err_body = error_envelope(
@@ -1073,14 +1031,47 @@ def mcp_endpoint(
 
     if method == "prompts/get":
         prompt_name = params.get("name")
-        prompt_args = params.get("arguments") or {}
         if not isinstance(prompt_name, str) or not prompt_name.strip():
             return _jsonrpc_err(req_id, -32602, "Prompt name must be a non-empty string")
-        if not isinstance(prompt_args, dict):
+        if "arguments" not in params or params["arguments"] is None:
+            prompt_args: dict[str, Any] = {}
+        elif not isinstance(params["arguments"], dict):
             return _jsonrpc_err(req_id, -32602, "Prompt arguments must be an object")
+        else:
+            prompt_args = params["arguments"]
         try:
             return _jsonrpc_ok(req_id, _render_prompt(prompt_name.strip(), prompt_args))
         except NotFoundError as exc:
             return _jsonrpc_err(req_id, -32602, str(exc))
 
     return _jsonrpc_err(req_id, -32601, f"Method not found: {method}")
+
+
+# ---------------------------------------------------------------------------
+# FastAPI Streamable HTTP 路由 (/api/mcp)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/mcp", include_in_schema=False)
+@router.delete("/mcp", include_in_schema=False)
+def mcp_method_not_allowed() -> Response:
+    """无状态 Streamable HTTP 模式明确声明仅支持 POST（不建立 SSE 长连接）。"""
+    return Response(status_code=405, headers={"Allow": "POST"})
+
+
+@router.post("/mcp", summary="pIES 无状态 Streamable HTTP MCP 入口")
+async def mcp_endpoint(
+    request: Request,
+    db: DbSession,
+    auth: McpAuth,
+) -> Response:
+    """处理 JSON-RPC 2.0 MCP 请求（仅接受专用 Bearer MCP 凭证，拒绝浏览器 Cookie）。"""
+    user, mcp_token = auth
+    body_bytes = await request.body()
+    if not body_bytes:
+        return _jsonrpc_err(None, -32700, "Parse error: empty request body", http_status=400)
+    try:
+        raw_body = json.loads(body_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return _jsonrpc_err(None, -32700, "Parse error", http_status=400)
+    return await run_in_threadpool(_dispatch_rpc, request, db, user, mcp_token, raw_body)

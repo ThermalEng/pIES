@@ -2,7 +2,14 @@
 
 ## Personal Settings
 
-Click **Settings** in the top navigation to switch the interface language, toggle light/dark mode, or change your sign-in password. Changing your password requires entering your current password and confirming the new password twice; after saving, you must sign in again. *(Self-service password recovery is not available in the current GUI; contact an administrator to reset a forgotten password.)*
+Click **Settings** in the top navigation to switch the interface language, toggle light/dark mode, change your sign-in password, or manage personal **MCP Credentials**. Changing your password requires entering your current password and confirming the new password twice; after saving, you must sign in again. *(Self-service password recovery is not available in the current GUI; contact an administrator to reset a forgotten password.)*
+
+### Managing MCP Credentials
+
+1. **Prerequisites**: Sign in and open the **MCP Credentials** card under **Settings** (`/settings`).
+2. **Issue a credential**: Enter a client-identifying **Credential name**, choose an **Expiration** (`30 days`, `90 days`, or `Never expires`), optionally check the compute & scheme selection opt-in flag (off by default), and click **Create MCP credential**.
+3. **Copy one-time token and client snippet**: Upon creation, the page displays the one-time `pies_mcp_` plaintext token and a ready-to-paste Streamable HTTP client JSON snippet pointing to `/api/mcp`; closing or reloading the page hides the plaintext permanently.
+4. **Revocation and current scope**: Click **Revoke** on any active entry to block subsequent `/api/mcp` calls immediately (other active credentials and already-submitted in-flight tasks remain unaffected); changing/resetting passwords or deactivating the account invalidates all MCP credentials for that user. MCP credentials work exclusively with `/api/mcp` (rejected on general REST endpoints). In the current version, `/api/mcp` exposes read-only engineering discovery (semantics, public contracts, Help Center docs, enabled devices and stage plugins, projects and saved configs, dataset profiles, full validation diagnostics, and tasks/sealed results); draft editing and compute submission tools arrive in subsequent slices.
 
 ## Administrator Operations
 
