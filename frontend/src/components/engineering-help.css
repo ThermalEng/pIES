@@ -1,37 +1,122 @@
-.ies-engineering-help {
-  display: inline-block;
-  margin-inline-start: 0.4rem;
-  position: relative;
+.ies-engineering-help__trigger {
+  border-bottom: 1px dotted color-mix(in srgb, currentColor 55%, transparent);
+  cursor: help;
+  display: inline;
+  padding-bottom: 1px;
+  text-underline-offset: 0.2em;
+}
+
+.ies-engineering-help__trigger:hover,
+.ies-engineering-help__trigger:focus-visible {
+  border-bottom-style: solid;
+  border-bottom-color: var(--ies-color-primary, currentColor);
+  outline: none;
+}
+
+.ies-engineering-help__popover {
+  background: var(--ies-color-surface, #ffffff);
+  border: 1px solid var(--ies-color-border-strong, var(--ies-color-border, #cbd5e1));
+  border-radius: 0.5rem;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+  color: var(--ies-color-text, #0f172a);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 1.5;
+  max-height: min(72vh, 28rem);
+  max-width: min(26rem, calc(100vw - 1.5rem));
+  min-width: 17rem;
+  overflow-y: auto;
+  padding: 0.75rem 0.9rem;
+  position: fixed;
   text-align: start;
+  z-index: 1200;
 }
 
-.ies-engineering-help summary {
-  border: 1px solid currentColor;
-  border-radius: 50%;
-  cursor: pointer;
-  display: grid;
+.ies-engineering-help__header {
+  align-items: baseline;
+  border-bottom: 1px solid var(--ies-color-border, #e2e8f0);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.5rem;
+  padding-bottom: 0.4rem;
+}
+
+.ies-engineering-help__title {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.ies-engineering-help__code {
+  color: var(--ies-color-text-secondary, #475569);
   font-size: 0.75rem;
-  height: 1.15rem;
+}
+
+.ies-engineering-help__section {
+  margin-top: 0.45rem;
+}
+
+.ies-engineering-help__section--impact {
+  background: color-mix(in srgb, var(--ies-color-primary, #0e5cad) 6%, transparent);
+  border-left: 2px solid var(--ies-color-primary, #0e5cad);
+  border-radius: 0 0.25rem 0.25rem 0;
+  padding: 0.4rem 0.55rem;
+}
+
+.ies-engineering-help__section-title {
+  color: var(--ies-color-text-secondary, #475569);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  margin-bottom: 0.2rem;
+  text-transform: uppercase;
+}
+
+.ies-engineering-help__body,
+.ies-engineering-help__meta,
+.ies-engineering-help__example {
+  margin: 0.2rem 0;
+}
+
+.ies-engineering-help__example {
+  color: var(--ies-color-text-secondary, #475569);
+  font-size: 0.76rem;
+}
+
+.ies-engineering-help__option-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
   list-style: none;
-  place-items: center;
-  width: 1.15rem;
+  margin: 0.25rem 0 0;
+  padding: 0;
 }
 
-.ies-engineering-help__text {
-  background: var(--ies-color-surface, Canvas);
-  border: 1px solid currentColor;
-  border-radius: 0.35rem;
-  color: var(--ies-color-text, CanvasText);
-  font-weight: normal;
-  inset-inline-start: 0;
-  min-width: 12rem;
-  max-width: 17rem;
-  padding: 0.4rem 0.6rem;
-  position: absolute;
-  width: max-content;
-  z-index: 5;
+.ies-engineering-help__option-item {
+  border: 1px solid var(--ies-color-border, #e2e8f0);
+  border-radius: 0.3rem;
+  padding: 0.35rem 0.5rem;
 }
 
-.ies-engineering-help__text p {
-  margin: 0.25rem 0;
+.ies-engineering-help__option-item--active {
+  background: color-mix(in srgb, var(--ies-color-primary, #0e5cad) 8%, transparent);
+  border-color: var(--ies-color-primary, #0e5cad);
+}
+
+.ies-engineering-help__option-head {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  font-weight: 600;
+}
+
+.ies-engineering-help__option-desc {
+  margin: 0.15rem 0 0;
+}
+
+.ies-engineering-help__option-impact {
+  color: var(--ies-color-text-secondary, #475569);
+  font-size: 0.76rem;
+  margin: 0.15rem 0 0;
 }

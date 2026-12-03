@@ -29,8 +29,11 @@ parameters_schema:
           zh-CN: 求解线程数
           en-US: Solver threads
         description:
-          zh-CN: 为当前求解执行指定的线程数
-          en-US: Number of threads assigned to the solver
+          zh-CN: 分配给 HiGHSpy 求解进程并行搜索的线程数（正整数，受容器 CPU 配额上限约束）。
+          en-US: Number of parallel search threads assigned to the HiGHSpy solver process (positive integer, capped by container CPU quota).
+        impact:
+          zh-CN: 留空按容器核数自动配置；单机测试设 1～4 即可平衡速度与内存占用。
+          en-US: Leave blank for automatic sizing, or set 1–4 to balance speed and memory on a single host.
 resources:
   default:
     cpu: 2

@@ -17,8 +17,11 @@ properties:
         zh-CN: 额定出力
         en-US: Rated output capacity
       description:
-        zh-CN: 满负荷条件下的铭牌有功功率
-        en-US: Nameplate active power at full load
+        zh-CN: 风电机组满发工况下的铭牌有功装机容量 P_rated（单位：kW），满足 electric_out[t] = P_rated · η_avail · CF[t]。
+        en-US: Nameplate active power capacity P_rated at full load (kW), entering electric_out[t] = P_rated · η_avail · CF[t].
+      impact:
+        zh-CN: 按拟建单机或风电场总装机功率填写（如 5 MW 填 5000）；可在规划页设为待优化容量变量。
+        en-US: Enter planned turbine or wind farm nameplate power (e.g., 5000 for 5 MW), or optimize it on the Planning page.
   availability_factor:
     value: 0.98
     unit: '1'
@@ -30,8 +33,11 @@ properties:
         zh-CN: 可用率
         en-US: Availability factor
       description:
-        zh-CN: 应用于资源出力的可用率折减，1 表示完全可用
-        en-US: Availability multiplier applied to resource-driven output, with 1 for fully available
+        zh-CN: 计及设备检修与非计划停运后的综合可利用率折减系数 η_avail（无量纲，区间 [0, 1]）。
+        en-US: Composite equipment availability multiplier η_avail accounting for scheduled maintenance and forced outages (dimensionless, [0, 1]).
+      impact:
+        zh-CN: 按小数填写（98% 填 0.98）；陆上风机工程可研通常取 0.96～0.98，直接按比例缩放全周期发电量。
+        en-US: Enter as a decimal (0.98 for 98%); onshore feasibility studies typically use 0.96–0.98.
 interfaces:
   wind_capacity_factor:
     type: predefined
@@ -45,8 +51,11 @@ interfaces:
         zh-CN: 风能容量因子
         en-US: Wind capacity factor
       description:
-        zh-CN: 给定风资源下逐步出力占额定功率的比例，未应用设备可用率
-        en-US: Resource-driven output in each step as a fraction of rated capacity before applying equipment availability
+        zh-CN: 依据轮毂高度风速与风机功率曲线换算的逐时标幺出力序列 CF[t]（无量纲，区间 [0, 1]，未含可用率折减）。
+        en-US: Step-wise per-unit wind capacity factor CF[t] derived from hub-height wind speed and power curve (dimensionless, [0, 1], pre-availability).
+      impact:
+        zh-CN: 绑定标幺出力 CSV 后，数据画像页会自动按 Σ(CF[t]·Δt) 核算该风资源的等效满发利用小时数。
+        en-US: Binding a capacity-factor CSV enables automatic equivalent full-load hour calculation Σ(CF[t]·Δt) in Dataset Profiling.
       quantity_kind: capacity_factor
   electric_out:
     type: out
@@ -61,11 +70,11 @@ interfaces:
         zh-CN: 电输出
         en-US: Electric output
       description:
-        zh-CN: 由设备向电网络供给的有功功率
-        en-US: Active power supplied by the device to the electric network
+        zh-CN: 风电机组向电母线输出的逐时有功功率（单位：kW）。
+        en-US: Step-wise active electric power delivered to the electric bus (kW).
       direction:
-        zh-CN: 正值表示设备向网络供给。
-        en-US: Positive values supply the network.
+        zh-CN: 正值（+）表示机组向电母线供电输出。
+        en-US: Positive (+) supplies active power to the electric bus.
 equations:
   variables: {}
   relations: [{id: wind_generation, expression: 'electric_out[t] = rated_capacity_kw * availability_factor * wind_capacity_factor[t]'}]

@@ -17,8 +17,11 @@ properties:
         zh-CN: 额定制冷功率
         en-US: Rated cooling power
       description:
-        zh-CN: 最大持续制冷输出
-        en-US: Maximum sustained cooling output
+        zh-CN: 电制冷机组最大持续制冷出力上界 Q_cool,rated（单位：kW），约束 cool_out[t] ≤ Q_cool,rated。
+        en-US: Maximum sustained cooling output ceiling Q_cool,rated (kW), bounding cool_out[t] ≤ Q_cool,rated.
+      impact:
+        zh-CN: 1 冷吨（RT）约合 3.517 kW；按园区夏季设计冷负荷规模填写或设为规划容量变量。
+        en-US: 1 refrigeration ton (RT) is roughly 3.517 kW; size to peak cooling load or optimize as a planning variable.
   cop:
     value: 4.0
     unit: '1'
@@ -30,8 +33,11 @@ properties:
         zh-CN: 性能系数
         en-US: Coefficient of performance
       description:
-        zh-CN: 有效热或冷输出功率与输入电功率之比
-        en-US: Useful thermal output divided by electric input
+        zh-CN: 有效热或冷输出功率与输入电功率之比 COP（无量纲），满足 cool_out[t] = electricity_in[t] · COP。
+        en-US: Useful thermal output divided by electric input (dimensionless COP), satisfying cool_out[t] = electricity_in[t] · COP.
+      impact:
+        zh-CN: 离心式水冷冷水机组综合 COP 通常取 5.0～6.2，螺杆机取 4.2～5.0，风冷机组取 2.8～3.5（含冷却水泵/冷却塔综合能效时宜适当折减）。
+        en-US: Typical COP is 5.0–6.2 for centrifugal water-cooled chillers, 4.2–5.0 for screw chillers, and 2.8–3.5 for air-cooled units (derate if bundling auxiliary pumps/towers).
 interfaces:
   electricity_in:
     type: in
@@ -45,11 +51,11 @@ interfaces:
         zh-CN: 电输入
         en-US: Electricity input
       description:
-        zh-CN: 设备从连接网络吸收的有功电功率
-        en-US: Active electric power drawn by the device
+        zh-CN: 制冷机组从电母线吸收的有功电功率（单位：kW）。
+        en-US: Active electric power drawn by the chiller from the electric bus (kW).
       direction:
-        zh-CN: 正值表示流入设备。
-        en-US: Positive values enter the device.
+        zh-CN: 正值（+）表示电功率流入机组。
+        en-US: Positive (+) enters the chiller from the electric bus.
   cool_out:
     type: out
     carrier: cool
@@ -63,11 +69,11 @@ interfaces:
         zh-CN: 供冷输出
         en-US: Cooling output
       description:
-        zh-CN: 设备向冷网络提供的有用制冷功率
-        en-US: Useful cooling power supplied to the cooling network
+        zh-CN: 机组向冷母线供给的有效制冷功率（单位：kW）。
+        en-US: Useful cooling power delivered to the cooling bus (kW).
       direction:
-        zh-CN: 正值表示设备向网络供给。
-        en-US: Positive values supply the network.
+        zh-CN: 正值（+）表示冷量功率向冷母线供给。
+        en-US: Positive (+) supplies cooling power to the cooling bus.
 equations:
   variables: {}
   relations: [{id: cooling_generation, expression: 'cool_out[t] = electricity_in[t] * cop'}]

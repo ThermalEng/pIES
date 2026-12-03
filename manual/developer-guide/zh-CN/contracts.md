@@ -53,6 +53,7 @@
 - `GET` 只读且幂等；`POST` 用于创建资源或执行命令；`PUT` 完整替换；`PATCH` 显式部分更新；`DELETE` 执行生命周期删除。
 - 异步受理返回 `202`；任务提交可选携带幂等键（显式提供时按幂等键去重）；单主编辑与配置修改按最后写入生效，无需客户端携带 `expected_revision` 乐观锁。
 - 上传端点必须声明媒体类型与大小上限；导出接口返回 `object_id` 与文件名，下载通过 `GET /api/projects/{id}/exports/{kind}/{object_id}/download` 校验当前会话与项目权限后返回受控字节流，客户端不拼接对象存储路径。
+- 平台自有参数工程语义通过公开只读端点 `GET /api/deployment/semantics` 下发，响应采用统一包装键 `{"semantics": {"schema": "ies.platform-semantics", "schema_version": "1.0.0", "domains": {...}}}`（单一权威源为 `contracts/schemas/platform-semantics-1.0.0.json`，包含 `finance`、`economic_bindings`、`planning`、`calculation_config`、`evaluation`、`modeling` 六个领域），供前端工作台与后续自动化客户端共同消费。
 
 | 状态码 | 触发条件 | 典型错误码前缀 |
 |---|---|---|

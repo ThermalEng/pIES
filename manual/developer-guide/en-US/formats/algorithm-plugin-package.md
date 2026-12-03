@@ -141,4 +141,4 @@ extensions: {}
 
 ## Parameter engineering semantics
 
-A parameter subschema in `parameters_schema` can annotate `label`, `description`, `direction`, `basis`, and `example` under `engineering_semantics`. Each annotation supports `zh-CN`, `en-US`, or both. The public catalog exposes the annotations for forms, and the JSON Schema continues to validate parameter values.
+A parameter subschema in `parameters_schema` can annotate `label`, `description` (formal definition), `impact` (practical engineering impact), `direction`, `basis`, `example`, and per-option `options` under `engineering_semantics`. Each annotation supports `zh-CN`, `en-US`, or both. The public catalog exposes the annotations for hover/focus form popovers, and the JSON Schema continues to validate parameter values.

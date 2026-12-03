@@ -374,13 +374,25 @@ export type EnergyCarrier = string
 
 export type EngineeringLocale = 'zh-CN' | 'en-US'
 export type LocalizedEngineeringText = Partial<Record<EngineeringLocale, string>>
+export interface OptionEngineeringSemantics {
+  label?: LocalizedEngineeringText
+  description?: LocalizedEngineeringText
+  impact?: LocalizedEngineeringText
+}
 export interface EngineeringSemantics {
   label?: LocalizedEngineeringText
   description?: LocalizedEngineeringText
+  impact?: LocalizedEngineeringText
   direction?: LocalizedEngineeringText
   basis?: LocalizedEngineeringText
   example?: LocalizedEngineeringText
+  options?: Record<string, OptionEngineeringSemantics>
   quantity_kind?: 'capacity_factor'
+}
+export interface PlatformSemanticsDoc {
+  schema: string
+  schema_version: string
+  domains: Record<string, Record<string, EngineeringSemantics>>
 }
 
 export interface ParameterSpec {

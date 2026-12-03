@@ -17,8 +17,11 @@ properties:
         zh-CN: 装机功率
         en-US: Installed nameplate capacity
       description:
-        zh-CN: 与逐步单位出力相乘得到设备出力
-        en-US: Multiply by per-unit generation at each step to obtain output power
+        zh-CN: 与逐步标幺出力曲线相乘缩放得到设备输出有功功率的额定装机容量 P_inst（单位：kW），满足 electric_out[t] = P_inst · unit_output[t]。
+        en-US: "Installed nameplate power P_inst (kW) scaled by the per-unit output series: electric_out[t] = P_inst · unit_output[t]."
+      impact:
+        zh-CN: 适用于已用 PVsyst、WindPRO 等专业软件算出“每 1 kW 装机逐时出力（kW/kW）”的项目，可直接作为规划变量线性寻优。
+        en-US: Ideal when external tools (PVsyst, WindPRO) already provide normalized per-kW output profiles; directly optimizable as a sizing variable.
 interfaces:
   unit_output:
     type: predefined
@@ -32,8 +35,11 @@ interfaces:
         zh-CN: 单位出力序列
         en-US: Per-unit output series
       description:
-        zh-CN: 每步资源可用出力占装机功率的比例
-        en-US: Available generation in each step as a fraction of rated capacity
+        zh-CN: 每单位装机容量对应的逐时可用出力系数（无量纲，常位于 [0, 1]）。
+        en-US: Step-wise available output per unit of installed capacity (dimensionless, typically [0, 1]).
+      impact:
+        zh-CN: 绑定 CSV 后数据画像页会自动核算该出力曲线的等效满发利用小时数 Σ(unit_output[t]·Δt)。
+        en-US: Dataset Profiling automatically computes equivalent full-load hours Σ(unit_output[t]·Δt) for bound series.
       quantity_kind: capacity_factor
   electric_out:
     type: out
@@ -47,11 +53,11 @@ interfaces:
         zh-CN: 电输出
         en-US: Electric output
       description:
-        zh-CN: 由设备向电网络供给的有功功率
-        en-US: Active power supplied by the device to the electric network
+        zh-CN: 按装机规模缩放后向交流电母线输出的有功功率（单位：kW）。
+        en-US: Active electric power supplied to the electric bus after scaling by installed capacity (kW).
       direction:
-        zh-CN: 正值表示设备向网络供给。
-        en-US: Positive values supply the network.
+        zh-CN: 正值（+）表示设备向电母线供电输出。
+        en-US: Positive (+) supplies active power to the electric bus.
 equations:
   variables: {}
   relations: [{id: normalized_generation, expression: 'electric_out[t] = installed_capacity_kw * unit_output[t]'}]

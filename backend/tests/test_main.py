@@ -369,3 +369,40 @@ def test_deployment_defaults_public(client: TestClient) -> None:
         },
     }
     assert body["calculation_defaults"]["time_limit_seconds"] == 43200
+
+
+def test_deployment_semantics_public(client: TestClient) -> None:
+    """平台自有工程参数语义：单源 JSON 经公开只读接口暴露，覆盖双层定义与枚举选项。"""
+    resp = client.get("/api/deployment/semantics")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert set(body) == {"semantics"}
+    semantics = body["semantics"]
+    assert semantics["schema"] == "ies.platform-semantics"
+    assert semantics["schema_version"] == "1.0.0"
+    domains = semantics["domains"]
+    assert set(domains) == {
+        "finance",
+        "economic_bindings",
+        "planning",
+        "calculation_config",
+        "evaluation",
+        "modeling",
+    }
+    for domain_name, fields in domains.items():
+        assert fields, f"domain {domain_name} must not be empty"
+        for field_name, item in fields.items():
+            assert item["description"]["zh-CN"], f"{domain_name}.{field_name} missing zh description"
+            assert item["description"]["en-US"], f"{domain_name}.{field_name} missing en description"
+            assert item["impact"]["zh-CN"], f"{domain_name}.{field_name} missing zh impact"
+            assert item["impact"]["en-US"], f"{domain_name}.{field_name} missing en impact"
+    assert set(domains["economic_bindings"]["aggregation"]["options"]) == {
+        "integrate_positive",
+        "sum_positive",
+    }
+    assert set(domains["calculation_config"]["precision"]["options"]) == {"low", "medium", "high"}
+    assert set(domains["evaluation"]["comparison"]["options"]) == {
+        "absolute",
+        "difference",
+        "reference",
+    }

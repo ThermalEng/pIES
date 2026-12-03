@@ -17,8 +17,11 @@ properties:
         zh-CN: 额定制冷功率
         en-US: Rated cooling power
       description:
-        zh-CN: 最大持续制冷输出
-        en-US: Maximum sustained cooling output
+        zh-CN: 吸收式制冷机组最大持续制冷出力上界 Q_cool,rated（单位：kW），约束 cool_out[t] ≤ Q_cool,rated。
+        en-US: Maximum sustained cooling output ceiling Q_cool,rated (kW), bounding cool_out[t] ≤ Q_cool,rated.
+      impact:
+        zh-CN: 常与燃气 CHP 或园区废热源配套用于夏季余热制冷；按夏季余热可驱动规模与冷负荷峰值确定。
+        en-US: Commonly paired with gas CHP or waste heat sources for summer cooling; size to available heat and peak cooling load.
   thermal_cop:
     value: 1.2
     unit: '1'
@@ -30,8 +33,11 @@ properties:
         zh-CN: 热力性能系数
         en-US: Thermal COP
       description:
-        zh-CN: 制冷输出功率与驱动热功率之比
-        en-US: Cooling output divided by thermal input
+        zh-CN: 有效制冷功率与驱动热功率输入之比 COP_th（无量纲），满足 cool_out[t] = heat_in[t] · COP_th。
+        en-US: "Ratio of useful cooling output to driving thermal input COP_th (dimensionless): cool_out[t] = heat_in[t] · COP_th."
+      impact:
+        zh-CN: 单效热水型溴化锂机组通常取 0.65～0.80，双效蒸汽/烟气型机组通常取 1.1～1.4。
+        en-US: Single-effect hot-water LiBr units typically achieve 0.65–0.80; double-effect steam/exhaust units achieve 1.1–1.4.
   aux_electric_ratio:
     value: 0.03
     unit: '1'
@@ -43,8 +49,11 @@ properties:
         zh-CN: 辅助用电比
         en-US: Auxiliary electricity ratio
       description:
-        zh-CN: 每单位制冷功率消耗的辅助电功率
-        en-US: Auxiliary electric input per unit of cooling output
+        zh-CN: 单位制冷输出对应的溶液泵、冷剂泵等本体辅机电耗系数（无量纲，kW_e/kW_c），满足 electricity_in[t] = cool_out[t] · aux_electric_ratio。
+        en-US: "Auxiliary electric power per unit of cooling output for solution/refrigerant pumps (dimensionless kW_e/kW_c): electricity_in[t] = cool_out[t] · aux_electric_ratio."
+      impact:
+        zh-CN: 按小数填写（3% 填 0.03）；常规溴化锂机组本体辅机电耗约 0.01～0.03，若将冷却塔与冷却水泵一并折算可取 0.06～0.10。
+        en-US: Enter as a decimal (0.03 for 3%); unit auxiliaries alone are ~0.01–0.03, or 0.06–0.10 if cooling-tower/pump power is bundled.
 interfaces:
   heat_in:
     type: in
@@ -58,11 +67,11 @@ interfaces:
         zh-CN: 热输入
         en-US: Heat input
       description:
-        zh-CN: 设备消耗或转运的热功率
-        en-US: Thermal power consumed or transported by the device
+        zh-CN: 驱动发生器运行的热源热功率（单位：kW）。
+        en-US: Driving thermal power supplied to the generator (kW).
       direction:
-        zh-CN: 正值表示流入设备。
-        en-US: Positive values enter the device.
+        zh-CN: 正值（+）表示热功率流入吸收式制冷机。
+        en-US: Positive (+) enters the absorption chiller.
   electricity_in:
     type: in
     carrier: electricity
@@ -75,11 +84,11 @@ interfaces:
         zh-CN: 电输入
         en-US: Electricity input
       description:
-        zh-CN: 设备从连接网络吸收的有功电功率
-        en-US: Active electric power drawn by the device
+        zh-CN: 机组辅机从交流电母线吸收的有功电功率（单位：kW）。
+        en-US: Auxiliary active electric power drawn from the electric bus (kW).
       direction:
-        zh-CN: 正值表示流入设备。
-        en-US: Positive values enter the device.
+        zh-CN: 正值（+）表示电功率流入机组。
+        en-US: Positive (+) enters the chiller.
   cool_out:
     type: out
     carrier: cool
@@ -93,11 +102,11 @@ interfaces:
         zh-CN: 供冷输出
         en-US: Cooling output
       description:
-        zh-CN: 设备向冷网络提供的有用制冷功率
-        en-US: Useful cooling power supplied to the cooling network
+        zh-CN: 机组向冷母线供给的有效制冷功率（单位：kW）。
+        en-US: Useful cooling power delivered to the cooling bus (kW).
       direction:
-        zh-CN: 正值表示设备向网络供给。
-        en-US: Positive values supply the network.
+        zh-CN: 正值（+）表示冷量功率由机组向冷母线供给。
+        en-US: Positive (+) supplies cooling power to the cooling bus.
 equations:
   variables: {}
   relations: [{id: cooling_generation, expression: 'cool_out[t] = heat_in[t] * thermal_cop'}, {id: auxiliary_power, expression: 'electricity_in[t] = cool_out[t] * aux_electric_ratio'}]

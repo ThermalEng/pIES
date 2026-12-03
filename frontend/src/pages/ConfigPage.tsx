@@ -27,8 +27,9 @@ import {
   saveCalcConfig,
 } from '../features/config'
 import type { PredictionEntry, SchemaFieldSpec, StageCatalogDto, StageCatalogEntryDto } from '../features/config'
+import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import { Alert, Badge, Button, Card, Checkbox, EmptyState, FormField, Input, Select, Spinner, Textarea } from '../components/ui'
-import { EngineeringHelp, engineeringDescription, engineeringText } from '../components/EngineeringHelp'
+import { EngineeringHelp, engineeringText } from '../components/EngineeringHelp'
 import { errorMessage, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
 import { ApiError } from '../types'
@@ -91,6 +92,7 @@ function pretty(value: unknown): string {
 
 export default function ConfigPage(props: ConfigPageProps) {
   const { t } = useI18n()
+  const { domains: platformSemantics, error: semanticsError } = usePlatformSemantics()
   const { id } = useParams()
   const pid = props.projectId ?? (id === undefined ? undefined : Number(id))
 
@@ -336,6 +338,7 @@ export default function ConfigPage(props: ConfigPageProps) {
       {notice ? (
         <Alert variant={notice.kind === 'success' ? 'success' : 'error'}>{notice.text}</Alert>
       ) : null}
+      <PlatformSemanticsAlert error={semanticsError} />
 
       <Card title={pt('ies.config_eco.title')}>
         {catalogError ? (
@@ -382,10 +385,23 @@ export default function ConfigPage(props: ConfigPageProps) {
 
       <Card title={t('ies.config.title')}>
         <div className="ies-form-grid">
-          <FormField label={t('ies.config.mode')} htmlFor="calc-mode" required error={fieldErrors.mode}>
+          <FormField
+            label={t('ies.config.mode')}
+            htmlFor="calc-mode"
+            required
+            error={fieldErrors.mode}
+            semantics={domainSemantics(platformSemantics, 'calculation_config', 'mode')}
+          >
             <Input id="calc-mode" value={mode} onChange={(e) => setMode(e.target.value)} placeholder="planning" invalid={!!fieldErrors.mode} />
           </FormField>
-          <FormField label={t('ies.config.generator')} htmlFor="calc-generator" required={!algorithm.trim()} error={fieldErrors.generator} hint={t('ies.config.hint_refs')}>
+          <FormField
+            label={t('ies.config.generator')}
+            htmlFor="calc-generator"
+            required={!algorithm.trim()}
+            error={fieldErrors.generator}
+            hint={t('ies.config.hint_refs')}
+            semantics={domainSemantics(platformSemantics, 'calculation_config', 'generator')}
+          >
             <Input
               id="calc-generator"
               value={generator}
@@ -394,7 +410,14 @@ export default function ConfigPage(props: ConfigPageProps) {
               invalid={!!fieldErrors.generator}
             />
           </FormField>
-          <FormField label={t('ies.config.solver')} htmlFor="calc-solver" required={!algorithm.trim()} error={fieldErrors.solver} hint={t('ies.config.hint_refs')}>
+          <FormField
+            label={t('ies.config.solver')}
+            htmlFor="calc-solver"
+            required={!algorithm.trim()}
+            error={fieldErrors.solver}
+            hint={t('ies.config.hint_refs')}
+            semantics={domainSemantics(platformSemantics, 'calculation_config', 'solver')}
+          >
             <Input
               id="calc-solver"
               value={solver}
@@ -403,7 +426,13 @@ export default function ConfigPage(props: ConfigPageProps) {
               invalid={!!fieldErrors.solver}
             />
           </FormField>
-          <FormField label={t('ies.config.algorithm')} htmlFor="calc-algorithm" error={fieldErrors.algorithm} hint={t('ies.config.hint_refs')}>
+          <FormField
+            label={t('ies.config.algorithm')}
+            htmlFor="calc-algorithm"
+            error={fieldErrors.algorithm}
+            hint={t('ies.config.hint_refs')}
+            semantics={domainSemantics(platformSemantics, 'calculation_config', 'algorithm')}
+          >
             <Input
               id="calc-algorithm"
               value={algorithm}
@@ -412,7 +441,14 @@ export default function ConfigPage(props: ConfigPageProps) {
               invalid={!!fieldErrors.algorithm}
             />
           </FormField>
-          <FormField label={t('ies.config.precision')} htmlFor="calc-precision" required error={fieldErrors.precision}>
+          <FormField
+            label={t('ies.config.precision')}
+            htmlFor="calc-precision"
+            required
+            error={fieldErrors.precision}
+            semantics={domainSemantics(platformSemantics, 'calculation_config', 'precision')}
+            activeOption={precision}
+          >
             <Select id="calc-precision" value={precision} onChange={(e) => setPrecision(e.target.value as '' | 'low' | 'medium' | 'high')} invalid={!!fieldErrors.precision}>
               <option value="">—</option>
               <option value="low">low</option>
@@ -420,11 +456,13 @@ export default function ConfigPage(props: ConfigPageProps) {
               <option value="high">high</option>
             </Select>
           </FormField>
-          <FormField label={t('ies.config.time_limit')} htmlFor="calc-time-limit" required error={fieldErrors.time_limit_seconds}
-            hint={<EngineeringHelp name={t('ies.config.time_limit')} semantics={engineeringDescription(
-              '以秒计的求解时间上限。是否找到可行解以实际结果为准。',
-              'Solve time limit in seconds. The result reports whether the solver found a feasible solution.',
-            )} />}>
+          <FormField
+            label={t('ies.config.time_limit')}
+            htmlFor="calc-time-limit"
+            required
+            error={fieldErrors.time_limit_seconds}
+            semantics={domainSemantics(platformSemantics, 'calculation_config', 'time_limit_seconds')}
+          >
             <Input
               id="calc-time-limit"
               value={timeLimit}
@@ -433,14 +471,30 @@ export default function ConfigPage(props: ConfigPageProps) {
               invalid={!!fieldErrors.time_limit_seconds}
             />
           </FormField>
-          <FormField label={t('ies.config.seed_optional')} htmlFor="calc-seed" error={fieldErrors.seed}>
+          <FormField
+            label={t('ies.config.seed_optional')}
+            htmlFor="calc-seed"
+            error={fieldErrors.seed}
+            semantics={domainSemantics(platformSemantics, 'calculation_config', 'seed')}
+          >
             <Input id="calc-seed" value={seed} onChange={(e) => setSeed(e.target.value)} inputMode="numeric" invalid={!!fieldErrors.seed} />
           </FormField>
         </div>
-        <FormField label={t('ies.config.outputs')} htmlFor="calc-outputs" required error={fieldErrors.outputs}>
+        <FormField
+          label={t('ies.config.outputs')}
+          htmlFor="calc-outputs"
+          required
+          error={fieldErrors.outputs}
+          semantics={domainSemantics(platformSemantics, 'calculation_config', 'outputs')}
+        >
           <Textarea id="calc-outputs" value={outputsText} onChange={(e) => setOutputsText(e.target.value)} rows={3} invalid={!!fieldErrors.outputs} />
         </FormField>
-        <FormField label={t('ies.config.predictions')} htmlFor="calc-predictions" error={fieldErrors.predictions}>
+        <FormField
+          label={t('ies.config.predictions')}
+          htmlFor="calc-predictions"
+          error={fieldErrors.predictions}
+          semantics={domainSemantics(platformSemantics, 'calculation_config', 'predictions')}
+        >
           <Textarea
             id="calc-predictions"
             value={predictionsText}
@@ -449,7 +503,13 @@ export default function ConfigPage(props: ConfigPageProps) {
             invalid={!!fieldErrors.predictions}
           />
         </FormField>
-        <FormField label={t('ies.config.evaluators')} htmlFor="calc-evaluators" error={fieldErrors.evaluators} hint={t('ies.config.hint_evaluators')}>
+        <FormField
+          label={t('ies.config.evaluators')}
+          htmlFor="calc-evaluators"
+          error={fieldErrors.evaluators}
+          hint={t('ies.config.hint_evaluators')}
+          semantics={domainSemantics(platformSemantics, 'calculation_config', 'evaluators')}
+        >
           <Textarea
             id="calc-evaluators"
             value={evaluatorsText}
@@ -459,7 +519,13 @@ export default function ConfigPage(props: ConfigPageProps) {
             invalid={!!fieldErrors.evaluators}
           />
         </FormField>
-        <FormField label={t('ies.config.options')} htmlFor="calc-options" error={fieldErrors.options} hint={t('ies.config.hint_options')}>
+        <FormField
+          label={t('ies.config.options')}
+          htmlFor="calc-options"
+          error={fieldErrors.options}
+          hint={t('ies.config.hint_options')}
+          semantics={domainSemantics(platformSemantics, 'calculation_config', 'options')}
+        >
           <Textarea
             id="calc-options"
             value={optionsText}
@@ -500,26 +566,28 @@ function SlotSchemaFields({
                 <code>{spec.name}</code>
                 <a href={`#${jsonFieldId}`}>{locale === 'zh' ? '在 JSON 中编辑' : 'Edit in JSON'}</a>
               </div>
-              {spec.guidance.map(({ path, semantics }) => (
-                <div className="ies-flex" key={path}>
-                  <code>{path}</code>
-                  {engineeringText(semantics.label, locale)}
-                  <EngineeringHelp name={path} semantics={semantics} />
-                </div>
-              ))}
+              {spec.guidance.map(({ path, semantics }) => {
+                const textLabel = engineeringText(semantics.label, locale)
+                return (
+                  <div className="ies-flex" key={path}>
+                    <EngineeringHelp name={path} semantics={semantics}>
+                      <code>{path}</code>
+                      {textLabel ? ` · ${textLabel}` : ''}
+                    </EngineeringHelp>
+                  </div>
+                )
+              })}
             </div>
           )
         }
         const current = values[spec.name]
         const inputId = `${idPrefix}-${spec.name}`
         const title = engineeringText(spec.engineeringSemantics?.label, locale) ?? spec.title
-        const help = spec.engineeringSemantics
-          ? <EngineeringHelp name={title} semantics={spec.engineeringSemantics} />
-          : spec.description || undefined
+        const plainHint = spec.engineeringSemantics ? undefined : (spec.description || undefined)
         if (spec.type === 'boolean') {
           const checked = typeof current === 'boolean' ? current : Boolean(spec.defaultValue)
           return (
-            <FormField key={spec.name} label={title} htmlFor={inputId} hint={help}>
+            <FormField key={spec.name} label={title} htmlFor={inputId} hint={plainHint} semantics={spec.engineeringSemantics}>
               <Checkbox
                 id={inputId}
                 checked={checked}
@@ -536,7 +604,15 @@ function SlotSchemaFields({
             : ''
         if (spec.enumValues) {
           return (
-            <FormField key={spec.name} label={title} htmlFor={inputId} required={spec.required} hint={help}>
+            <FormField
+              key={spec.name}
+              label={title}
+              htmlFor={inputId}
+              required={spec.required}
+              hint={plainHint}
+              semantics={spec.engineeringSemantics}
+              activeOption={textVal}
+            >
               <Select
                 id={inputId}
                 value={textVal}
@@ -551,7 +627,14 @@ function SlotSchemaFields({
           )
         }
         return (
-          <FormField key={spec.name} label={title} htmlFor={inputId} required={spec.required} hint={help}>
+          <FormField
+            key={spec.name}
+            label={title}
+            htmlFor={inputId}
+            required={spec.required}
+            hint={plainHint}
+            semantics={spec.engineeringSemantics}
+          >
             <Input
               id={inputId}
               value={textVal}

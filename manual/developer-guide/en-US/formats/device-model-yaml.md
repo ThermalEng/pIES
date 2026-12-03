@@ -149,4 +149,4 @@ When creating or saving a model inside a project, validation blocks invalid cand
 
 ### Engineering semantics
 
-Properties and interfaces may declare `engineering_semantics`. Each of `label`, `description`, `direction`, `basis`, and `example` accepts `zh-CN`, `en-US`, or both. Units and bounds still come from `unit` and `valid_range`. A `predefined` interface can declare `quantity_kind: capacity_factor` for a series expressing output as a fraction of rated power.
+Properties and interfaces may declare `engineering_semantics`. Each of `label`, `description` (formal academic/contract definition), `impact` (practical engineering impact and selection advice), `direction`, `basis`, and `example` accepts `zh-CN`, `en-US`, or both; enumerated parameters may also declare per-option `label`, `description`, and `impact` under `options`. Units and bounds still come from `unit` and `valid_range`. A `predefined` interface can declare `quantity_kind: capacity_factor` for a series expressing output as a fraction of rated power.

@@ -17,8 +17,11 @@ properties:
         zh-CN: 额定供热功率
         en-US: Rated heating power
       description:
-        zh-CN: 设备持续供热功率上限
-        en-US: Limit on sustained useful heat output
+        zh-CN: 燃气锅炉持续有效供热功率上界 Q_rated（单位：kW），约束 heat_out[t] ≤ Q_rated。
+        en-US: Sustained useful heating output ceiling Q_rated (kW), bounding heat_out[t] ≤ Q_rated.
+      impact:
+        zh-CN: 1 蒸吨/小时（t/h）锅炉约合 700 kW（0.7 MW）；常用于与热泵互补承担严寒尖峰热负荷。
+        en-US: 1 t/h steam equivalent is roughly 700 kW (0.7 MW); commonly paired with heat pumps for winter peak heating.
   thermal_efficiency:
     value: 0.9
     unit: '1'
@@ -30,8 +33,11 @@ properties:
         zh-CN: 热效率
         en-US: Thermal efficiency
       description:
-        zh-CN: 有效供热功率相对于燃料低位热值输入的比值
-        en-US: Useful heat output divided by fuel input on a lower-heating-value basis
+        zh-CN: 有效供热功率与燃料低位发热量输入功率之比 η_th（无量纲，区间 [0.5, 1]），满足 heat_out[t] = gas_in[t]·LHV·η_th。
+        en-US: "Useful heat output divided by fuel LHV thermal input η_th (dimensionless, [0.5, 1]): heat_out[t] = gas_in[t]·LHV·η_th."
+      impact:
+        zh-CN: 按小数填写（90% 填 0.9）；常规燃气热水锅炉取 0.88～0.92，全预混冷凝锅炉可取 0.95～0.99（按低位热值计）。
+        en-US: Enter as a decimal (0.9 for 90%); standard boilers run 0.88–0.92 LHV, condensing boilers 0.95–0.99 LHV.
   lhv_kwh_per_m3:
     value: 9.97
     unit: kWh/m3
@@ -43,8 +49,11 @@ properties:
         zh-CN: 燃气低位热值
         en-US: Gas lower heating value
       description:
-        zh-CN: 每立方米燃气按低位热值计的能量
-        en-US: Energy per cubic meter of gas on a lower-heating-value basis
+        zh-CN: 单位标准立方米燃料气的低位发热量 LHV（单位：kWh/m³，1 kWh = 3.6 MJ）。
+        en-US: Lower heating value per cubic meter of fuel gas LHV (kWh/m³, where 1 kWh = 3.6 MJ).
+      impact:
+        zh-CN: 默认 9.97 kWh/m³ 对应约 35.9 MJ/Nm³（8570 kcal/Nm³）的常规管道天然气；若燃气热值不同可按气源化验单换算后填写。
+        en-US: Default 9.97 kWh/m³ (~35.9 MJ/Nm³) reflects standard pipeline natural gas; adjust for local gas composition.
 interfaces:
   gas_in:
     type: in
@@ -58,11 +67,11 @@ interfaces:
         zh-CN: 燃气输入
         en-US: Gas input
       description:
-        zh-CN: 进入设备的燃气体积流量
-        en-US: Volumetric gas flow into the device
+        zh-CN: 进入锅炉的燃料气体积流量（单位：m³/h），按步长积分后即得累计耗气量（m³）。
+        en-US: Volumetric fuel gas flow rate into the boiler (m³/h); integrated over step duration to yield total gas volume (m³).
       direction:
-        zh-CN: 正值表示流入设备。
-        en-US: Positive values enter the device.
+        zh-CN: 正值（+）表示燃气流入锅炉消耗。
+        en-US: Positive (+) denotes fuel gas entering the boiler.
   heat_out:
     type: out
     carrier: heat
@@ -76,11 +85,11 @@ interfaces:
         zh-CN: 供热输出
         en-US: Heat output
       description:
-        zh-CN: 由设备向热网络供给的热功率
-        en-US: Thermal power supplied by the device to the heat network
+        zh-CN: 锅炉向供热母线输出的有效热功率（单位：kW）。
+        en-US: Useful heating power supplied to the heat bus (kW).
       direction:
-        zh-CN: 正值表示设备向网络供给。
-        en-US: Positive values supply the network.
+        zh-CN: 正值（+）表示热功率由锅炉向热母线供给。
+        en-US: Positive (+) supplies thermal power to the heat bus.
 equations:
   variables: {}
   relations: [{id: heat_generation, expression: 'heat_out[t] = gas_in[t] * lhv_kwh_per_m3 * thermal_efficiency'}]

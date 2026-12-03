@@ -17,8 +17,11 @@ properties:
         zh-CN: 设计峰值电负荷
         en-US: Design peak electric load
       description:
-        zh-CN: 可接受的电负荷功率上界
-        en-US: Maximum electric demand power accepted by the model
+        zh-CN: 电负荷节点的设计峰值功率标称常量（单位：kW）；节点逐时平衡方程固定为 electricity_in[t] = electricity_demand[t]。
+        en-US: Nominal design peak electric load constant (kW); hourly balance follows electricity_in[t] = electricity_demand[t].
+      impact:
+        zh-CN: 仅作设计峰值记录或供财务/规划约束引用，不直接截断绑定的逐时负荷序列，常规可填负荷曲线最大值或保持 0。
+        en-US: Recorded for design reference or financial/planning references only; does not clip the bound demand curve.
 interfaces:
   electricity_in:
     type: in
@@ -32,11 +35,11 @@ interfaces:
         zh-CN: 电输入
         en-US: Electricity input
       description:
-        zh-CN: 设备从连接网络吸收的有功电功率
-        en-US: Active electric power drawn by the device
+        zh-CN: 负荷节点从交流电母线吸收的有功电功率（单位：kW）。
+        en-US: Active electric power drawn by the load from the electric bus (kW).
       direction:
-        zh-CN: 正值表示流入设备。
-        en-US: Positive values enter the device.
+        zh-CN: 正值（+）表示电功率由母线流入负荷节点。
+        en-US: Positive (+) flows from the electric bus into the load.
   electricity_demand:
     type: predefined
     carrier: electricity
@@ -49,8 +52,11 @@ interfaces:
         zh-CN: 电负荷序列
         en-US: Electric demand series
       description:
-        zh-CN: 每步所需的有功电功率
-        en-US: Active electric power required in each step
+        zh-CN: 每个时间步必须被严格满足的电负荷有功功率需求（单位：kW）。
+        en-US: Active electric power demand required at every step (kW).
+      impact:
+        zh-CN: 须绑定园区实测或典型电负荷功率 CSV（单位 kW，而非每步电量 kWh），确保装机与电网购电上限大于负荷峰值以免求解不可行。
+        en-US: Bind a power-unit (kW) load CSV and ensure combined supply plus grid import capacity exceeds the demand peak to avoid infeasibility.
 equations:
   variables: {}
   relations: [{id: serve, expression: 'electricity_in[t] = electricity_demand[t]'}]

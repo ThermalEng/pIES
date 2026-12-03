@@ -17,8 +17,11 @@ properties:
         zh-CN: 光伏峰值功率
         en-US: PV peak capacity
       description:
-        zh-CN: 参考辐照和标准温度下的额定功率
-        en-US: Nameplate power at reference irradiance and standard temperature
+        zh-CN: 标准测试条件（STC：辐照度 G_ref、组件温度 T_stc）下的直流/等效铭牌峰值装机功率（单位：kWp）。
+        en-US: Nameplate peak capacity under Standard Test Conditions (irradiance G_ref and temperature T_stc), in kWp.
+      impact:
+        zh-CN: 按拟建屋顶或场地可安装光伏总容量填写（约 8～10 m² 彩钢瓦屋顶装 1 kWp）；参与容量优化时可在规划页将其设为决策变量。
+        en-US: Enter planned installed capacity (~8–10 m² roof area per kWp), or declare it as a sizing variable on the Planning page.
   reference_irradiance:
     value: 1000
     unit: W/m2
@@ -30,8 +33,11 @@ properties:
         zh-CN: 参考辐照度
         en-US: Reference irradiance
       description:
-        zh-CN: 用于将实际太阳辐照度转换为相对出力
-        en-US: Irradiance used to normalize solar input to relative output
+        zh-CN: 标准测试条件（STC）参考太阳辐照度 G_ref（单位：W/m²），用于将入射辐照度归一化为标称出力比 G[t]/G_ref。
+        en-US: Standard Test Condition reference irradiance G_ref (W/m²) normalizing incident irradiance G[t]/G_ref.
+      impact:
+        zh-CN: 国际标准 STC 固定为 1000 W/m²，常规项目保持默认即可，切勿随意改动以免发电量整体成倍缩放。
+        en-US: Fixed at 1000 W/m² under IEC STC; keep 1000 unless using non-STC nameplate ratings.
   temp_coeff:
     value: -0.004
     unit: '1'
@@ -43,8 +49,14 @@ properties:
         zh-CN: 功率温度系数
         en-US: Power temperature coefficient
       description:
-        zh-CN: 温度每升高一度时，相对参考输出的变化率
-        en-US: Fractional output change per degree of temperature increase
+        zh-CN: 温度每升高 1 K（或 1 ℃）时光伏输出功率的相对变化率 α_T（单位：1/K，负值），参与线性修正项 1 + α_T·(T_amb[t] − T_stc)。
+        en-US: Fractional output power change per kelvin temperature rise α_T (1/K, negative), entering 1 + α_T·(T_amb[t] − T_stc).
+      impact:
+        zh-CN: 按小数负数填写：常规单晶硅组件约 -0.0035～-0.004（即 -0.35%/℃～-0.40%/℃），绝对值越大夏季高温发电衰减越明显。
+        en-US: Enter as a negative decimal (-0.0035 to -0.004 for crystalline silicon, i.e., -0.35% to -0.40%/°C).
+      example:
+        zh-CN: 例：-0.004（对应 -0.4%/℃）
+        en-US: "Example: -0.004 (-0.4%/°C)"
   stc_reference_temperature:
     value: 298.15
     unit: K
@@ -56,8 +68,11 @@ properties:
         zh-CN: 标准试验参考温度
         en-US: Standard test reference temperature
       description:
-        zh-CN: 温度修正的起算点
-        en-US: Temperature from which the output correction is measured
+        zh-CN: 标准测试条件（STC）参考热力学温度 T_stc（单位：K，默认 298.15 K），在 SI 温度差 (T_amb[t] − T_stc) 中作为零衰减基准点。
+        en-US: STC thermodynamic reference temperature T_stc (kelvin, standard 298.15 K) serving as the zero-derating baseline in (T_amb[t] − T_stc).
+      impact:
+        zh-CN: 对应工程常用的 25 ℃（25 + 273.15 = 298.15 K）；因温度修正方程在 SI 绝对温标下求值，此处必须填开尔文，常规项目保持默认 298.15 即可。
+        en-US: Equivalent to 25 °C (25 + 273.15 = 298.15 K); must remain in kelvin because the equation evaluates in SI units—keep 298.15 for standard modules.
 interfaces:
   solar_irradiance:
     type: predefined
@@ -71,8 +86,11 @@ interfaces:
         zh-CN: 太阳辐照度
         en-US: Solar irradiance
       description:
-        zh-CN: 每步单位面积入射太阳辐射功率
-        en-US: Incident solar power per unit area for each step
+        zh-CN: 每个时间步入射至光伏组件面的太阳总辐照度（单位：W/m²），须通过数据来源绑定提供。
+        en-US: Plane-of-array or global incident solar irradiance per step (W/m²), supplied via predefined data binding.
+      impact:
+        zh-CN: 优先绑定项目当地倾斜面辐照（POA）或水平面总辐照（GHI）8760h 气象 CSV，夜间应为 0。
+        en-US: Bind local 8760h POA or GHI irradiance CSV; nighttime values should be 0.
   ambient_temperature:
     type: predefined
     carrier: environment
@@ -85,8 +103,11 @@ interfaces:
         zh-CN: 环境温度
         en-US: Ambient temperature
       description:
-        zh-CN: 用于修正光伏出力的逐步温度
-        en-US: Temperature in each step used for PV output correction
+        zh-CN: 每个时间步的室外环境干球温度（单位：°C），编译求解时自动换算为开尔文参与温度效率修正。
+        en-US: Step-wise ambient dry-bulb temperature (°C), automatically converted to kelvin during compilation for temperature derating.
+      impact:
+        zh-CN: 可绑定当地逐时气温序列，若暂缺气温数据可在来源模式选“固定常值”填年均气温（如 18 或 25）。
+        en-US: Bind local hourly temperature series, or select Constant mode with annual mean temperature (e.g., 18 or 25 °C) if unavailable.
   electric_out:
     type: out
     carrier: electricity
@@ -99,11 +120,14 @@ interfaces:
         zh-CN: 电输出
         en-US: Electric output
       description:
-        zh-CN: 由设备向电网络供给的有功功率
-        en-US: Active power supplied by the device to the electric network
+        zh-CN: 光伏阵列经辐照与温度修正后向交流电母线输出的有功功率（单位：kW）。
+        en-US: Active electric power supplied by the PV array to the electric bus after irradiance and temperature adjustment (kW).
       direction:
-        zh-CN: 正值表示设备向网络供给。
-        en-US: Positive values supply the network.
+        zh-CN: 正值（+）表示设备向电母线供电输出。
+        en-US: Positive (+) supplies active power to the electric bus.
+      impact:
+        zh-CN: 连接至园区交流电母线；若系统需允许弃光，可在拓扑或系统方程中配置弃光分流。
+        en-US: Connect to the campus electric bus; model curtailment via bus balance or system equations if required.
 equations:
   variables: {}
   relations: [{id: pv_generation, expression: 'electric_out[t] = rated_capacity_kwp * solar_irradiance[t] / reference_irradiance * (1 + temp_coeff * (ambient_temperature[t] - stc_reference_temperature))'}]

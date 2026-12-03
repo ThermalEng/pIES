@@ -211,15 +211,18 @@ def _flow_range_to_dict(
     }
 
 
+def _thaw_json(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {key: _thaw_json(val) for key, val in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_thaw_json(item) for item in value]
+    return value
+
+
 def engineering_semantics_dict(semantics: Mapping[str, Any] | None) -> dict[str, Any]:
     if semantics is None:
         return {}
-    return {
-        "engineering_semantics": {
-            key: dict(value) if isinstance(value, Mapping) else value
-            for key, value in semantics.items()
-        }
-    }
+    return {"engineering_semantics": _thaw_json(semantics)}
 
 
 def to_dict(document: DeviceModelDocument) -> dict[str, Any]:

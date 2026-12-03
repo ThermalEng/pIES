@@ -53,6 +53,7 @@ All error responses share one uniform structure:
 - `GET` is read-only and idempotent; `POST` creates resources or executes commands; `PUT` replaces completely; `PATCH` performs explicit partial updates; `DELETE` performs lifecycle deletion.
 - Asynchronous acceptance returns `202`; task submissions MAY optionally carry an idempotency key (deduplicating when explicitly provided); single-owner edits and config updates follow last-write-wins without requiring client `expected_revision` optimistic locks.
 - Upload endpoints MUST declare allowed media types and size limits; export endpoints return `object_id` and filename, and downloads authenticate the active session and project permissions via `GET /api/projects/{id}/exports/{kind}/{object_id}/download` to stream controlled bytes—clients never assemble object storage paths.
+- Platform-owned engineering parameter semantics are served by the public read-only endpoint `GET /api/deployment/semantics` with the wrapper shape `{"semantics": {"schema": "ies.platform-semantics", "schema_version": "1.0.0", "domains": {...}}}` (backed by `contracts/schemas/platform-semantics-1.0.0.json` covering the `finance`, `economic_bindings`, `planning`, `calculation_config`, `evaluation`, and `modeling` domains) for both the workbench UI and downstream clients.
 
 | Status Code | Trigger Condition | Typical Error Code Prefix |
 |---|---|---|

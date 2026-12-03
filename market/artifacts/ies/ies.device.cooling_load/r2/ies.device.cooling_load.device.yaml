@@ -17,8 +17,11 @@ properties:
         zh-CN: 设计峰值冷负荷
         en-US: Design peak cooling load
       description:
-        zh-CN: 可接受的冷负荷功率上界
-        en-US: Maximum cooling demand power accepted by the model
+        zh-CN: 冷负荷节点的设计峰值冷功率标称常量（单位：kW）；逐时平衡方程固定为 cool_in[t] = cool_demand[t]。
+        en-US: Nominal design peak cooling load constant (kW); hourly balance follows cool_in[t] = cool_demand[t].
+      impact:
+        zh-CN: 仅作设计参考或约束引用，不截断绑定的逐时冷负荷序列，可按夏季尖峰冷负荷填写或保持 0。
+        en-US: Reference property only; does not clip the bound cooling demand series.
 interfaces:
   cool_in:
     type: in
@@ -32,11 +35,11 @@ interfaces:
         zh-CN: 冷负荷输入
         en-US: Cooling received
       description:
-        zh-CN: 为满足负荷从冷网络接收的制冷功率
-        en-US: Cooling power received by the load
+        zh-CN: 负荷节点从冷母线吸收的有效制冷功率（单位：kW）。
+        en-US: Useful cooling power drawn by the load from the cooling bus (kW).
       direction:
-        zh-CN: 正值表示流入设备。
-        en-US: Positive values enter the device.
+        zh-CN: 正值（+）表示冷量功率由冷母线流入负荷节点。
+        en-US: Positive (+) flows from the cooling bus into the load.
   cool_demand:
     type: predefined
     carrier: cool
@@ -49,8 +52,11 @@ interfaces:
         zh-CN: 冷负荷序列
         en-US: Cooling demand series
       description:
-        zh-CN: 每步所需的制冷功率
-        en-US: Cooling power required in each step
+        zh-CN: 每个时间步必须被严格满足的制冷冷功率需求（单位：kW）。
+        en-US: Cooling power demand required at every step (kW).
+      impact:
+        zh-CN: 绑定建筑/工艺逐时冷负荷功率 CSV（kW），确保制冷机组总出力上限覆盖夏季峰值以免求解不可行。
+        en-US: Bind a cooling power CSV (kW) and ensure chiller capacity covers peak summer demand to avoid infeasibility.
 equations:
   variables: {}
   relations: [{id: serve, expression: 'cool_in[t] = cool_demand[t]'}]

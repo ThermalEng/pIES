@@ -33,8 +33,11 @@ parameters_schema:
           zh-CN: 迭代上限
           en-US: Iteration limit
         description:
-          zh-CN: 一体化算法执行的最大内部迭代次数
-          en-US: Maximum iterations inside the integrated algorithm
+          zh-CN: 拉格朗日对偶二分迭代求解的最大允许轮数（整数 1..100）。
+          en-US: Maximum allowed iterations for Lagrangian dual-bisection dispatch optimization (integer 1..100).
+        impact:
+          zh-CN: 默认 10 轮对参考算例已足够收敛；若结果未达到收敛容差可适当调高至 20～50，几乎不增加明显耗时。
+          en-US: Default 10 rounds suffice for reference cases; raise to 20–50 if the dual residual has not converged within tolerance.
     tolerance:
       type: number
       exclusiveMinimum: 0
@@ -44,8 +47,11 @@ parameters_schema:
           zh-CN: 收敛容差
           en-US: Convergence tolerance
         description:
-          zh-CN: 内部迭代的收敛判据阈值
-          en-US: Threshold used by the algorithm to decide convergence
+          zh-CN: 对偶迭代终止的电量占比残差阈值（无量纲正实数）。
+          en-US: Dimensionless residual threshold terminating the dual-bisection loop.
+        impact:
+          zh-CN: 值越小调度分配越精确但迭代轮数略增；常规分析保持默认 0.001 即可。
+          en-US: Smaller values refine dispatch accuracy with marginally more iterations; keep default 0.001 for standard runs.
     generator_cost_per_kwh:
       type: number
       minimum: 0
@@ -55,8 +61,11 @@ parameters_schema:
           zh-CN: 本地发电单位成本
           en-US: Local generation unit cost
         description:
-          zh-CN: 每千瓦时本地发电量的成本系数
-          en-US: Cost per kilowatt-hour generated locally
+          zh-CN: 本地自备发电机组单位上网/供电边际变动成本（元/kWh）。
+          en-US: Marginal variable operating cost of local generation (currency/kWh).
+        impact:
+          zh-CN: 低于购电单位成本时算法优先安排本地机组出力，直至触及功率上限或发电比例上限。
+          en-US: Whenever lower than grid import cost, local generation is dispatched first up to its capacity or energy share cap.
     grid_import_cost_per_kwh:
       type: number
       minimum: 0
@@ -66,8 +75,11 @@ parameters_schema:
           zh-CN: 购电单位成本
           en-US: Grid import unit cost
         description:
-          zh-CN: 每千瓦时从电网购入电量的成本系数
-          en-US: Cost per kilowatt-hour imported from the grid
+          zh-CN: 从外部公共电网购入单位电量的边际电价（元/kWh）。
+          en-US: Marginal cost per kilowatt-hour imported from the external grid (currency/kWh).
+        impact:
+          zh-CN: 与本地发电单位成本共同决定机组与外购电的经济调度优先级。
+          en-US: Compared against local generation unit cost to determine economic dispatch merit order.
     generator_capacity_kw:
       type: number
       exclusiveMinimum: 0
@@ -77,8 +89,11 @@ parameters_schema:
           zh-CN: 发电功率上限
           en-US: Generator capacity limit
         description:
-          zh-CN: 本地发电机的有功功率上界，单位 kW
-          en-US: Upper bound on local generator output in kW
+          zh-CN: 本地发电机组单步有功出力上界（单位：kW）。
+          en-US: Per-step active power output ceiling of the local generator (kW).
+        impact:
+          zh-CN: 限制各时刻本地机组最大供电能力，超出部分由外部电网补充。
+          en-US: Caps instantaneous local output; any remaining demand is met by grid imports.
     local_energy_share_cap:
       type: number
       minimum: 0
@@ -89,8 +104,11 @@ parameters_schema:
           zh-CN: 本地发电比例上限
           en-US: Local energy share cap
         description:
-          zh-CN: 由本地发电满足的电量比例上限
-          en-US: Maximum share of energy supplied by local generation
+          zh-CN: 全周期内本地发电量占总供电量的最大允许无量纲比例（区间 [0, 1]）。
+          en-US: Maximum dimensionless fraction of total period energy supplied by local generation (range [0, 1]).
+        impact:
+          zh-CN: 按小数填写（如 85% 填 0.85），用于模拟电网最低购电协议或本地自发占比考核上限。
+          en-US: Enter as a decimal (e.g., 0.85 for 85%) to model minimum grid take-or-pay contracts or local generation caps.
 resources:
   default:
     cpu: 1

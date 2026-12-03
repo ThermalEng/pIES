@@ -67,9 +67,25 @@ test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
 
     // 2) 填写并保存 → v1
     await fillConfig(page, 'planning', '600')
-    const guidance = page.getByLabel('acceleration.mode 的工程说明')
-    await guidance.press('Enter')
-    await expect(page.getByText(/off 保留原互斥约束/)).toBeVisible()
+    const guidance = page.locator('[data-engineering-help="acceleration.mode"]')
+    await guidance.hover()
+    const popover = page.getByRole('tooltip')
+    await expect(popover).toBeVisible()
+    await expect(popover).toContainText(/off 保留全量互斥|off emits the full binary MILP/i)
+    await expect(popover).toContainText(/工程影响与选用|Engineering Impact/i)
+    await expect(popover).toContainText(/on_demand_mutex/)
+    await page.keyboard.press('Escape')
+    await expect(popover).toHaveCount(0)
+    // 平台自有枚举参数（如求解精度）支持悬停、键盘聚焦与点击固定，无专门问号图标
+    await page.mouse.move(0, 0)
+    const precisionTrigger = page.locator('label[for="calc-precision"] .ies-engineering-help__trigger')
+    await precisionTrigger.focus()
+    await expect(page.getByRole('tooltip')).toContainText(/medium/)
+    await precisionTrigger.click()
+    await page.mouse.move(0, 0)
+    await expect(page.getByRole('tooltip')).toContainText(/medium/)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
     await expect(page.locator('#calc-slot-generator-acceleration')).toHaveCount(0)
     const generatorOptions = { acceleration: { mode: 'off' } }
     await page.getByRole('link', { name: '在 JSON 中编辑' }).click()

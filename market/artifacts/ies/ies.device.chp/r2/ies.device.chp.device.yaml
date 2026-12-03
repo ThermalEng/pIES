@@ -17,8 +17,11 @@ properties:
         zh-CN: 额定发电功率
         en-US: Rated electric output
       description:
-        zh-CN: 设备电功率的额定输出上限
-        en-US: Rated upper limit on electric output
+        zh-CN: 燃气热电联产机组（内燃机或燃机）额定有功发电上限 P_e,rated（单位：kW），约束 electric_out[t] ≤ P_e,rated。
+        en-US: Rated active electric output ceiling P_e,rated of the gas CHP unit (kW), bounding electric_out[t] ≤ P_e,rated.
+      impact:
+        zh-CN: 机组按固定热电比（thermal_efficiency / electric_efficiency）以热定电或以电定热同步出力，满发时伴随输出热功率 = P_e,rated × (η_th / η_e)。
+        en-US: Electric and heat outputs scale in fixed heat-to-power ratio (η_th / η_e); full electric output co-produces P_e,rated × (η_th / η_e) of heat.
   electric_efficiency:
     value: 0.4
     unit: '1'
@@ -30,8 +33,11 @@ properties:
         zh-CN: 发电效率
         en-US: Electrical efficiency
       description:
-        zh-CN: 电功率相对于燃料低位热值输入的比值
-        en-US: Electric output divided by fuel input on a lower-heating-value basis
+        zh-CN: 净发电功率与燃料低位发热量输入功率之比 η_e（无量纲，区间 [0.1, 0.7]），满足 electric_out[t] = gas_in[t]·LHV·η_e。
+        en-US: "Net electric output divided by fuel LHV input η_e (dimensionless, [0.1, 0.7]): electric_out[t] = gas_in[t]·LHV·η_e."
+      impact:
+        zh-CN: 按小数填写（40% 填 0.4）；燃气内燃机发电效率约 0.38～0.44，小型燃气轮机约 0.28～0.35。
+        en-US: Enter as a decimal (0.4 for 40%); gas engines typically achieve 0.38–0.44, micro/small gas turbines 0.28–0.35.
   thermal_efficiency:
     value: 0.45
     unit: '1'
@@ -43,8 +49,11 @@ properties:
         zh-CN: 热效率
         en-US: Thermal efficiency
       description:
-        zh-CN: 有效供热功率相对于燃料低位热值输入的比值
-        en-US: Useful heat output divided by fuel input on a lower-heating-value basis
+        zh-CN: 缸套水与烟气余热回收有效热功率与燃料低位热值输入之比 η_th（无量纲，区间 [0.1, 0.8]），满足 heat_out[t] = gas_in[t]·LHV·η_th。
+        en-US: "Recovered useful thermal power divided by fuel LHV input η_th (dimensionless, [0.1, 0.8]): heat_out[t] = gas_in[t]·LHV·η_th."
+      impact:
+        zh-CN: 按小数填写；注意综合一次能源利用率 η_e + η_th 应小于 1（常规内燃机三联供总效率约 0.80～0.88）。
+        en-US: Enter as a decimal; keep combined efficiency (η_e + η_th) below 1.0 (typically 0.80–0.88 for gas CHP).
   lhv_kwh_per_m3:
     value: 9.97
     unit: kWh/m3
@@ -56,8 +65,11 @@ properties:
         zh-CN: 燃气低位热值
         en-US: Gas lower heating value
       description:
-        zh-CN: 每立方米燃气按低位热值计的能量
-        en-US: Energy per cubic meter of gas on a lower-heating-value basis
+        zh-CN: 单位标准立方米燃料气的低位发热量 LHV（单位：kWh/m³，1 kWh = 3.6 MJ）。
+        en-US: Lower heating value per cubic meter of fuel gas LHV (kWh/m³, where 1 kWh = 3.6 MJ).
+      impact:
+        zh-CN: 默认 9.97 kWh/m³ 对应常规管道天然气；若采用沼气或煤层气须按实测低位热值调低。
+        en-US: Default 9.97 kWh/m³ matches pipeline natural gas; lower for biogas or coal-bed methane.
 interfaces:
   gas_in:
     type: in
@@ -71,11 +83,11 @@ interfaces:
         zh-CN: 燃气输入
         en-US: Gas input
       description:
-        zh-CN: 进入设备的燃气体积流量
-        en-US: Volumetric gas flow into the device
+        zh-CN: 进入 CHP 机组的燃料气体积流量（单位：m³/h）。
+        en-US: Volumetric fuel gas flow rate entering the CHP unit (m³/h).
       direction:
-        zh-CN: 正值表示流入设备。
-        en-US: Positive values enter the device.
+        zh-CN: 正值（+）表示燃气流入机组消耗。
+        en-US: Positive (+) enters the CHP unit.
   electric_out:
     type: out
     carrier: electricity
@@ -89,11 +101,11 @@ interfaces:
         zh-CN: 电输出
         en-US: Electric output
       description:
-        zh-CN: 由设备向电网络供给的有功功率
-        en-US: Active power supplied by the device to the electric network
+        zh-CN: 机组向交流电母线供给的有功电功率（单位：kW）。
+        en-US: Active electric power supplied to the electric bus (kW).
       direction:
-        zh-CN: 正值表示设备向网络供给。
-        en-US: Positive values supply the network.
+        zh-CN: 正值（+）表示机组向电母线供电。
+        en-US: Positive (+) supplies active power to the electric bus.
   heat_out:
     type: out
     carrier: heat
@@ -106,11 +118,11 @@ interfaces:
         zh-CN: 供热输出
         en-US: Heat output
       description:
-        zh-CN: 由设备向热网络供给的热功率
-        en-US: Thermal power supplied by the device to the heat network
+        zh-CN: 机组余热回收系统向热母线供给的热功率（单位：kW），可直供采暖热负荷或驱动吸收式制冷机。
+        en-US: Recovered thermal power supplied to the heat bus (kW) for heating loads or absorption chillers.
       direction:
-        zh-CN: 正值表示设备向网络供给。
-        en-US: Positive values supply the network.
+        zh-CN: 正值（+）表示热功率由机组向热母线供给。
+        en-US: Positive (+) supplies thermal power to the heat bus.
 equations:
   variables: {}
   relations: [{id: electric_generation, expression: 'electric_out[t] = gas_in[t] * lhv_kwh_per_m3 * electric_efficiency'}, {id: heat_generation, expression: 'heat_out[t] = gas_in[t] * lhv_kwh_per_m3 * thermal_efficiency'}]

@@ -17,7 +17,7 @@ This page records only implemented and accepted changes in reverse chronological
 
 Development verification completed on 2026-12-03 for pilot testing.
 
-- Device models and plugins can declare localized engineering guidance. The custom device editor updates common annotations in the active language. The canvas and calculation forms display guidance from the artifacts.
+- Device models, plugin parameters, and platform configurations share two-layer localized engineering semantics (formal definition + practical engineering impact + per-option notes, with platform guidance served from the single authoritative endpoint `GET /api/deployment/semantics`). Hovering, focusing, or clicking annotated field labels and option paths opens the guidance popover directly without extra question-mark icons, and the custom device editor updates common annotations in the active language while preserving all other fields.
 - Official bilingual artifacts ship as new revisions or plugin releases. Both offline demo packages reference the updated calculation plugins.
 - Data Management uses standard device-data and price-series `step` CSVs. Convert older headerless timestamp CSVs before upload. Dataset versions can record source and conversion notes.
 - Dataset versions show dimension-aware profiles, monthly charts for calendar-aligned series, and original-resolution previews for peak windows and arbitrary start steps.

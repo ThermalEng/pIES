@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import APIRouter
 
 from iesplan.config import settings
+from iesplan.core.schemas import load_platform_semantics
 
 deployment_router = APIRouter(prefix="/api/deployment", tags=["deployment"])
 
@@ -24,3 +25,9 @@ def get_deployment_defaults() -> dict[str, Any]:
             "time_limit_seconds": settings.calc_time_limit_seconds,
         },
     }
+
+
+@deployment_router.get("/semantics", summary="读取平台自有工程参数语义")
+def get_platform_semantics() -> dict[str, Any]:
+    """返回平台自有配置域的单一权威工程参数语义（供界面悬停指引与 MCP 同源消费）。"""
+    return {"semantics": load_platform_semantics()}

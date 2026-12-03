@@ -71,4 +71,4 @@ The top-bar "Help Center" reads `manual/` directly during the frontend build (`f
 
 ## Engineering field guidance
 
-Parameter and port guidance uses the active language, then any available translation. Fields without annotations display their identifier and any contract-defined unit and bounds. Open guidance with the keyboard or pointer. The device form edits common annotations in the current language. The YAML editor exposes all annotations and locales.
+Parameter and port guidance uses the active language, then any available translation. Fields without annotations display their identifier and any contract-defined unit and bounds. Annotated field labels and option paths show a subtle dotted underline and open a two-layer popover ("Definition" + "Engineering Impact" + option breakdowns) on mouse hover, keyboard focus, or click without extra question-mark icons, closing on `Esc` or outside clicks; platform-owned parameter guidance loads from the single authoritative contract endpoint `GET /api/deployment/semantics`. The device form edits common annotations in the current language. The YAML editor exposes all annotations and locales.

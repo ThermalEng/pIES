@@ -17,6 +17,7 @@ import {
 } from '../features/config'
 import type { PlanningConfigBody, PlanningConstraintDto, PlanningVariableDto } from '../features/config'
 import { getModel } from '../features/modeling'
+import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import { errorMessage } from '../i18n'
 import { pt } from '../i18n/pageMessages'
 import { ApiError } from '../types'
@@ -53,6 +54,7 @@ const CONSTRAINT_TYPES = [
 ]
 
 export default function PlanningPage() {
+  const { domains: platformSemantics, error: semanticsError } = usePlatformSemantics()
   const { id } = useParams()
   const projectId = id === undefined ? undefined : Number(id)
   const nextRowId = useRef(0)
@@ -292,6 +294,7 @@ export default function PlanningPage() {
       </div>
       {notice && <Alert variant="success">{notice}</Alert>}
       {formError && <Alert variant="error">{formError}</Alert>}
+      <PlatformSemanticsAlert error={semanticsError} />
 
       {/* A saved/reloaded revision replaces the entire form. Prevent edits in flight. */}
       <fieldset disabled={saving} className="ies-fieldset-reset">
@@ -305,15 +308,26 @@ export default function PlanningPage() {
         </Card>
       ) : (<>
       <Card title={pt('ies.planning.objective')}>
-        <FormField label={pt('ies.planning.sense')} htmlFor="planning-sense" required>
+        <FormField
+          label={pt('ies.planning.sense')}
+          htmlFor="planning-sense"
+          required
+          semantics={domainSemantics(platformSemantics, 'planning', 'sense')}
+          activeOption={sense}
+        >
           <Select id="planning-sense" value={sense} onChange={(e) => setSense(e.target.value as Sense)}>
             <option value="">{pt('ies.planning.choose')}</option>
             <option value="minimize">{pt('ies.planning.minimize')}</option>
             <option value="maximize">{pt('ies.planning.maximize')}</option>
           </Select>
         </FormField>
-        <FormField label={pt('ies.planning.expression')} htmlFor="planning-expression" required
-          hint={pt('ies.planning.expression_hint')}>
+        <FormField
+          label={pt('ies.planning.expression')}
+          htmlFor="planning-expression"
+          required
+          hint={pt('ies.planning.expression_hint')}
+          semantics={domainSemantics(platformSemantics, 'planning', 'objective_expression')}
+        >
           <Textarea id="planning-expression" value={expression} onChange={(e) => setExpression(e.target.value)}
             rows={3} />
         </FormField>
@@ -398,18 +412,18 @@ export default function PlanningPage() {
               <FormField label={pt('ies.planning.parameter')} htmlFor={'planning-var-param-' + row.id} required>
                 <Input id={'planning-var-param-' + row.id} value={row.parameter} onChange={(e) => updateVariable(row.id, { parameter: e.target.value })} />
               </FormField>
-              <FormField label={pt('ies.planning.lower')} htmlFor={'planning-var-lower-' + row.id}
-                hint={<EngineeringHelp name={pt('ies.planning.lower')} semantics={engineeringDescription(
-                  '规划下界采用本行声明的单位，并与设备参数有效域取交集。',
-                  'The planning lower bound uses the unit declared here and is intersected with the device parameter range.',
-                )} />}>
+              <FormField
+                label={pt('ies.planning.lower')}
+                htmlFor={'planning-var-lower-' + row.id}
+                semantics={domainSemantics(platformSemantics, 'planning', 'lower_bound')}
+              >
                 <Input id={'planning-var-lower-' + row.id} value={row.lower_bound} onChange={(e) => updateVariable(row.id, { lower_bound: e.target.value })} />
               </FormField>
-              <FormField label={pt('ies.planning.upper')} htmlFor={'planning-var-upper-' + row.id}
-                hint={<EngineeringHelp name={pt('ies.planning.upper')} semantics={engineeringDescription(
-                  '规划上界采用本行声明的单位，并与设备参数有效域取交集。',
-                  'The planning upper bound uses the unit declared here and is intersected with the device parameter range.',
-                )} />}>
+              <FormField
+                label={pt('ies.planning.upper')}
+                htmlFor={'planning-var-upper-' + row.id}
+                semantics={domainSemantics(platformSemantics, 'planning', 'upper_bound')}
+              >
                 <Input id={'planning-var-upper-' + row.id} value={row.upper_bound} onChange={(e) => updateVariable(row.id, { upper_bound: e.target.value })} />
               </FormField>
               <FormField label={pt('ies.planning.unit')} htmlFor={'planning-var-unit-' + row.id}>
@@ -439,7 +453,13 @@ export default function PlanningPage() {
               <FormField label={pt('ies.planning.name')} htmlFor={'planning-con-name-' + row.id} required>
                 <Input id={'planning-con-name-' + row.id} value={row.name} onChange={(e) => updateConstraint(row.id, { name: e.target.value })} />
               </FormField>
-              <FormField label={pt('ies.planning.constraint_type')} htmlFor={'planning-con-type-' + row.id} required>
+              <FormField
+                label={pt('ies.planning.constraint_type')}
+                htmlFor={'planning-con-type-' + row.id}
+                required
+                semantics={domainSemantics(platformSemantics, 'planning', 'constraint_type')}
+                activeOption={row.type}
+              >
                 <Select id={'planning-con-type-' + row.id} value={row.type} onChange={(e) => updateConstraint(row.id, { type: e.target.value })}>
                   <option value="">{pt('ies.planning.choose')}</option>
                   {CONSTRAINT_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
@@ -475,4 +495,3 @@ export default function PlanningPage() {
     </div>
   )
 }
-import { EngineeringHelp, engineeringDescription } from '../components/EngineeringHelp'

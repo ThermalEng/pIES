@@ -666,3 +666,43 @@ def test_array_item_fields_required_and_extra_rejected():
     )
     assert extra[0] is None
     assert any("未声明字段" in d.params.get("detail", "") for d in extra[1])
+
+
+def test_device_model_engineering_semantics_nested_options_serializable() -> None:
+    import json
+
+    raw = HEAT_PUMP_YAML.replace(
+        "  cop:\n    value: 3.2\n",
+        (
+            "  cop:\n"
+            "    value: 3.2\n"
+            "    engineering_semantics:\n"
+            '      label: { zh-CN: "性能系数", en-US: "COP" }\n'
+            "      description:\n"
+            '        zh-CN: "制热输出与耗电之比。"\n'
+            '        en-US: "Thermal output over electric input."\n'
+            "      impact:\n"
+            '        zh-CN: "越高越省电。"\n'
+            '        en-US: "Higher values reduce power use."\n'
+            "      options:\n"
+            "        standard:\n"
+            '          label: { zh-CN: "标准档", en-US: "Standard mode" }\n'
+            "          description:\n"
+            '            zh-CN: "常规工况。"\n'
+            '            en-US: "Standard operating condition."\n'
+            "          impact:\n"
+            '            zh-CN: "常规场景推荐。"\n'
+            '            en-US: "Recommended for standard cases."\n'
+        ),
+        1,
+    )
+    res = _parse(raw)
+    assert res.ok, res.diagnostics
+    assert res.document is not None
+    as_dict = to_dict(res.document)
+    dumped = json.dumps(as_dict, ensure_ascii=False)
+    assert "Standard mode" in dumped
+    assert "标准档" in dumped
+    canonical = canonical_bytes(res.document).decode("utf-8")
+    assert "Standard mode" in canonical
+    assert "标准档" in canonical

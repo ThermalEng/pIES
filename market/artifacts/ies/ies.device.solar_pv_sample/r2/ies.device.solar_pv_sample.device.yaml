@@ -17,8 +17,11 @@ properties:
         zh-CN: 光伏峰值功率
         en-US: PV peak capacity
       description:
-        zh-CN: 参考辐照和标准温度下的额定功率
-        en-US: Nameplate power at reference irradiance and standard temperature
+        zh-CN: 简化线性光伏模型在参考辐照度 G_ref 下的铭牌峰值功率（单位：kWp），满足 electric_out[t] = P_kwp · G[t] / G_ref。
+        en-US: "Nameplate peak capacity of the simplified linear PV model at G_ref (kWp): electric_out[t] = P_kwp · G[t] / G_ref."
+      impact:
+        zh-CN: 本示例模型不含温度修正，适合快速演示；正式项目建议选用含温度修正的标准光伏（ies.device.pv）。
+        en-US: Simplified demo model without temperature derating; use standard PV (ies.device.pv) for production studies.
   reference_irradiance:
     value: 1000
     unit: W/m2
@@ -30,8 +33,11 @@ properties:
         zh-CN: 参考辐照度
         en-US: Reference irradiance
       description:
-        zh-CN: 用于将实际太阳辐照度转换为相对出力
-        en-US: Irradiance used to normalize solar input to relative output
+        zh-CN: 标准测试条件参考太阳辐照度 G_ref（单位：W/m²）。
+        en-US: Standard Test Condition reference solar irradiance G_ref (W/m²).
+      impact:
+        zh-CN: 国际标准固定为 1000 W/m²，保持默认即可。
+        en-US: Keep the IEC standard value of 1000 W/m².
 interfaces:
   solar_irradiance:
     type: predefined
@@ -45,8 +51,11 @@ interfaces:
         zh-CN: 太阳辐照度
         en-US: Solar irradiance
       description:
-        zh-CN: 每步单位面积入射太阳辐射功率
-        en-US: Incident solar power per unit area for each step
+        zh-CN: 每步单位面积入射太阳辐射功率（单位：W/m²）。
+        en-US: Incident solar irradiance per step (W/m²).
+      impact:
+        zh-CN: 绑定当地太阳辐照度 CSV，夜间应为 0。
+        en-US: Bind local solar irradiance CSV; nighttime steps should be 0.
   electric_out:
     type: out
     carrier: electricity
@@ -59,11 +68,11 @@ interfaces:
         zh-CN: 电输出
         en-US: Electric output
       description:
-        zh-CN: 由设备向电网络供给的有功功率
-        en-US: Active power supplied by the device to the electric network
+        zh-CN: 由光伏组件向电母线供给的有功功率（单位：kW）。
+        en-US: Active power supplied to the electric bus (kW).
       direction:
-        zh-CN: 正值表示设备向网络供给。
-        en-US: Positive values supply the network.
+        zh-CN: 正值（+）表示设备向电母线供电输出。
+        en-US: Positive (+) supplies active power to the electric bus.
 equations:
   variables: {}
   relations: [{id: pv_generation, expression: 'electric_out[t] = rated_capacity_kwp * solar_irradiance[t] / reference_irradiance'}]

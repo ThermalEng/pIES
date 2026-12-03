@@ -17,8 +17,11 @@ properties:
         zh-CN: 设计峰值热负荷
         en-US: Design peak heating load
       description:
-        zh-CN: 可接受的热负荷功率上界
-        en-US: Maximum heating demand power accepted by the model
+        zh-CN: 热负荷节点的设计峰值热功率标称常量（单位：kW）；逐时平衡方程固定为 heat_in[t] = heat_demand[t]。
+        en-US: Nominal design peak heating load constant (kW); hourly balance follows heat_in[t] = heat_demand[t].
+      impact:
+        zh-CN: 仅作设计参考或约束引用，不截断绑定的逐时热负荷序列，可按热负荷峰值填写或保持 0。
+        en-US: Reference property only; does not clip the bound heating demand series.
 interfaces:
   heat_in:
     type: in
@@ -32,11 +35,11 @@ interfaces:
         zh-CN: 热输入
         en-US: Heat input
       description:
-        zh-CN: 设备消耗或转运的热功率
-        en-US: Thermal power consumed or transported by the device
+        zh-CN: 负荷节点从供热母线吸收的热功率（单位：kW）。
+        en-US: Thermal power drawn by the load from the heating bus (kW).
       direction:
-        zh-CN: 正值表示流入设备。
-        en-US: Positive values enter the device.
+        zh-CN: 正值（+）表示热功率由热母线流入负荷节点。
+        en-US: Positive (+) flows from the heat bus into the load.
   heat_demand:
     type: predefined
     carrier: heat
@@ -49,8 +52,11 @@ interfaces:
         zh-CN: 热负荷序列
         en-US: Heat demand series
       description:
-        zh-CN: 每步所需的热功率
-        en-US: Heating power required in each step
+        zh-CN: 每个时间步必须被严格满足的供热热功率需求（单位：kW）。
+        en-US: Heating power demand required at every step (kW).
+      impact:
+        zh-CN: 绑定采暖/工艺热负荷功率 CSV（kW），确保热源总出力上限覆盖严寒峰值负荷以免求解不可行。
+        en-US: Bind a heating power CSV (kW) and ensure total heating capacity covers peak demand to avoid infeasibility.
 equations:
   variables: {}
   relations: [{id: serve, expression: 'heat_in[t] = heat_demand[t]'}]
