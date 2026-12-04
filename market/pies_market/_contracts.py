@@ -25,6 +25,9 @@ from jsonschema import Draft202012Validator
 CURRENT_PIES_VERSION = "1.5.0"
 MARKET_INDEX_SCHEMA = "ies.market-index"
 MARKET_INDEX_VERSION = "1.0.0"
+MARKET_SUBMISSION_SCHEMA = "ies.market-submission"
+MARKET_SUBMISSION_VERSION = "1.0.0"
+_JSON_FENCE_RE = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
 
 PLUGIN_KINDS: tuple[str, ...] = ("predictor", "generator", "solver", "evaluator", "algorithm")
 _FORBIDDEN_FILES = frozenset({"Dockerfile", ".dockerignore"})
@@ -294,6 +297,61 @@ def validate_publishers_registry(pub_data: Mapping[str, Any]) -> dict[str, Any]:
                     f"(got {status!r})"
                 )
     return dict(pub_data)
+
+
+def validate_market_submission(data: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate an `ies.market-submission@1.0.0` metadata payload."""
+    if not isinstance(data, Mapping):
+        raise MarketError("Market submission metadata must be a JSON object")
+    doc = dict(data)
+    check_finite_json(doc, "market_submission")
+    _validate_against_schema(doc, "market-submission-1.0.0.schema.json", "market_submission")
+
+    norm_email = normalize_email(doc["maintainer_email"])
+    if doc["maintainer_email"] != norm_email:
+        raise MarketError("Submission maintainer_email must be normalized lowercase")
+
+    parsed = parse_artifact_id(doc["artifact_id"], kind=doc["kind"], allow_user_namespace=False)
+    if doc["publisher"] != parsed.publisher:
+        raise MarketError(
+            f"Submission publisher {doc['publisher']!r} does not match artifact_id {doc['artifact_id']!r}"
+        )
+    filename = check_relative_path(doc["package_filename"], "package_filename")
+    if "/" in filename:
+        raise MarketError("package_filename must be a basename without directory separators")
+    expected_ext = ".device.yaml" if doc["kind"] == "device_model" else ".algorithm.zip"
+    if not filename.endswith(expected_ext):
+        raise MarketError(
+            f"package_filename {filename!r} must end with {expected_ext!r} for kind {doc['kind']!r}"
+        )
+    return doc
+
+
+def extract_submission_metadata_from_pr_body(body: str | None) -> dict[str, Any] | None:
+    """Extract and validate an `ies.market-submission@1.0.0` JSON block from a PR body."""
+    if not isinstance(body, str) or not body.strip():
+        return None
+    for match in _JSON_FENCE_RE.finditer(body):
+        raw_block = match.group(1).strip()
+        try:
+            parsed = json.loads(raw_block)
+        except ValueError:
+            continue
+        if (
+            not isinstance(parsed, Mapping)
+            or parsed.get("schema") != MARKET_SUBMISSION_SCHEMA
+            or parsed.get("schema_version") != MARKET_SUBMISSION_VERSION
+        ):
+            continue
+        return validate_market_submission(parsed)
+    return None
+
+
+def submission_version_label(submission: Mapping[str, Any]) -> str:
+    """Return canonical version directory label (`r<N>` for device_model, `<semver>` for plugins)."""
+    if submission.get("kind") == "device_model":
+        return f"r{submission['revision']}"
+    return str(submission["version"])
 
 
 def _check_nested_object_schemas(node: Mapping[str, Any], path: str) -> None:

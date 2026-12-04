@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -263,16 +264,19 @@ class GitHubSubmissionClient:
         except GatewayValidationError as exc:
             raise GitHubGatewayError(f"Invalid publishers.yaml payload: {exc}") from exc
 
-    def fetch_publishers_registry(self) -> dict[str, Any]:
+    def fetch_publishers_registry(self, *, timeout: float | None = None) -> dict[str, Any]:
         """Fetch and validate `publishers.yaml` from the configured base branch."""
-        with self._client() as client:
-            url = f"/repos/{self._owner}/{self._repo}/contents/publishers.yaml"
-            resp = client.get(url, params={"ref": self._settings.market_base_branch})
-            if resp.status_code >= 400:
-                raise GitHubGatewayError(
-                    f"Failed to read publishers.yaml from GitHub: HTTP {resp.status_code}"
-                )
-            body = resp.json()
+        try:
+            with self._client(timeout=timeout) as client:
+                url = f"/repos/{self._owner}/{self._repo}/contents/publishers.yaml"
+                resp = client.get(url, params={"ref": self._settings.market_base_branch})
+                if resp.status_code >= 400:
+                    raise GitHubGatewayError(
+                        f"Failed to read publishers.yaml from GitHub: HTTP {resp.status_code}"
+                    )
+                body = resp.json()
+        except httpx.HTTPError as exc:
+            raise GitHubGatewayError(f"Failed to read publishers.yaml from GitHub: {exc}") from exc
         raw_bytes = base64.b64decode(body["content"])
         return self._parse_publishers_bytes(raw_bytes)
 
@@ -594,21 +598,30 @@ class GitHubSubmissionClient:
                 branch=branch_name,
             )
 
-    def get_pull_request(self, pr_number: int) -> dict[str, Any]:
+    def get_pull_request(
+        self, pr_number: int, *, timeout: float | None = None
+    ) -> dict[str, Any]:
         """Fetch live pull request details from GitHub."""
-        with self._client() as client:
-            resp = client.get(f"/repos/{self._owner}/{self._repo}/pulls/{pr_number}")
-            if resp.status_code >= 400:
-                raise GitHubGatewayError(
-                    f"Failed to read PR #{pr_number}: HTTP {resp.status_code}"
-                )
-            data = resp.json()
+        try:
+            with self._client(timeout=timeout) as client:
+                resp = client.get(f"/repos/{self._owner}/{self._repo}/pulls/{pr_number}")
+                if resp.status_code >= 400:
+                    raise GitHubGatewayError(
+                        f"Failed to read PR #{pr_number}: HTTP {resp.status_code}"
+                    )
+                data = resp.json()
+        except httpx.HTTPError as exc:
+            raise GitHubGatewayError(f"Failed to read PR #{pr_number}: {exc}") from exc
         if not isinstance(data, dict):
             raise GitHubGatewayError(f"Unexpected PR #{pr_number} payload")
         return data
 
     def find_open_pr_by_head_sha(
-        self, head_sha: str, *, branch_name: str | None = None
+        self,
+        head_sha: str,
+        *,
+        branch_name: str | None = None,
+        timeout: float | None = None,
     ) -> dict[str, Any] | None:
         """Find an open PR targeting base branch whose live head SHA matches `head_sha`."""
         params: dict[str, Any] = {
@@ -618,11 +631,14 @@ class GitHubSubmissionClient:
         }
         if branch_name:
             params["head"] = f"{self._owner}:{branch_name}"
-        with self._client() as client:
-            resp = client.get(f"/repos/{self._owner}/{self._repo}/pulls", params=params)
-            if resp.status_code >= 400:
-                raise GitHubGatewayError(f"Failed to query open PRs: HTTP {resp.status_code}")
-            pulls = resp.json()
+        try:
+            with self._client(timeout=timeout) as client:
+                resp = client.get(f"/repos/{self._owner}/{self._repo}/pulls", params=params)
+                if resp.status_code >= 400:
+                    raise GitHubGatewayError(f"Failed to query open PRs: HTTP {resp.status_code}")
+                pulls = resp.json()
+        except httpx.HTTPError as exc:
+            raise GitHubGatewayError(f"Failed to query open PRs: {exc}") from exc
         if not isinstance(pulls, list):
             return None
         for pr in pulls:
@@ -633,54 +649,70 @@ class GitHubSubmissionClient:
                 return pr
         return None
 
-    def fetch_workflow_failure_diagnostics(self, run_id: int) -> WorkflowFailureDiagnostics:
+    def fetch_workflow_failure_diagnostics(
+        self, run_id: int, *, budget_seconds: float | None = None
+    ) -> WorkflowFailureDiagnostics:
         """Best-effort extraction of failed job/step names and concise diagnostic lines."""
+        total_budget = (
+            min(3.5, self._settings.http_timeout_seconds)
+            if budget_seconds is None
+            else max(0.0, budget_seconds)
+        )
+        if total_budget < 0.3:
+            return WorkflowFailureDiagnostics()
+        deadline = time.monotonic() + total_budget
+
+        failed_jobs: list[str] = []
+        failed_steps: list[str] = []
+        diagnostic_lines: list[str] = []
+        first_failed_job_id: int | None = None
+
         try:
-            with self._client(timeout=min(10.0, self._settings.http_timeout_seconds)) as client:
+            with self._client(timeout=min(2.0, total_budget), follow_redirects=True) as client:
+                jobs_timeout = min(2.0, max(0.3, deadline - time.monotonic()))
                 jobs_resp = client.get(
                     f"/repos/{self._owner}/{self._repo}/actions/runs/{run_id}/jobs",
                     params={"per_page": 100},
+                    timeout=jobs_timeout,
                 )
                 if jobs_resp.status_code >= 400:
                     return WorkflowFailureDiagnostics()
                 jobs = jobs_resp.json().get("jobs") or []
-        except (httpx.HTTPError, ValueError):
-            return WorkflowFailureDiagnostics()
 
-        failed_jobs: list[str] = []
-        failed_steps: list[str] = []
-        first_failed_job_id: int | None = None
-        for job in jobs:
-            if not isinstance(job, Mapping) or job.get("conclusion") != "failure":
-                continue
-            job_name = str(job.get("name") or "").strip()
-            if job_name:
-                failed_jobs.append(job_name)
-            if first_failed_job_id is None and isinstance(job.get("id"), int):
-                first_failed_job_id = int(job["id"])
-            for step in job.get("steps") or ():
-                if isinstance(step, Mapping) and step.get("conclusion") == "failure":
-                    step_name = str(step.get("name") or "").strip()
-                    if step_name and step_name not in failed_steps:
-                        failed_steps.append(step_name)
+                for job in jobs:
+                    if not isinstance(job, Mapping) or job.get("conclusion") != "failure":
+                        continue
+                    job_name = str(job.get("name") or "").strip()
+                    if job_name:
+                        failed_jobs.append(job_name)
+                    if first_failed_job_id is None and isinstance(job.get("id"), int):
+                        first_failed_job_id = int(job["id"])
+                    for step in job.get("steps") or ():
+                        if isinstance(step, Mapping) and step.get("conclusion") == "failure":
+                            step_name = str(step.get("name") or "").strip()
+                            if step_name and step_name not in failed_steps:
+                                failed_steps.append(step_name)
 
-        diagnostic_lines: list[str] = []
-        if first_failed_job_id is not None:
-            try:
-                with self._client(
-                    timeout=min(10.0, self._settings.http_timeout_seconds),
-                    follow_redirects=True,
-                ) as log_client:
-                    log_resp = log_client.get(
-                        f"/repos/{self._owner}/{self._repo}/actions/jobs/{first_failed_job_id}/logs"
-                    )
-                    if log_resp.status_code == 200:
-                        raw_tail = log_resp.content[-_MAX_LOG_TAIL_BYTES:]
-                        diagnostic_lines = _extract_diagnostic_lines(
-                            raw_tail.decode("utf-8", errors="replace")
+                remaining_for_logs = deadline - time.monotonic()
+                if first_failed_job_id is not None and remaining_for_logs >= 0.4:
+                    try:
+                        log_resp = client.get(
+                            f"/repos/{self._owner}/{self._repo}/actions/jobs/{first_failed_job_id}/logs",
+                            timeout=min(1.5, remaining_for_logs),
                         )
-            except httpx.HTTPError:
-                diagnostic_lines = []
+                        if log_resp.status_code == 200:
+                            raw_tail = log_resp.content[-_MAX_LOG_TAIL_BYTES:]
+                            diagnostic_lines = _extract_diagnostic_lines(
+                                raw_tail.decode("utf-8", errors="replace")
+                            )
+                    except httpx.HTTPError:
+                        diagnostic_lines = []
+        except (httpx.HTTPError, ValueError):
+            return WorkflowFailureDiagnostics(
+                failed_jobs=tuple(failed_jobs),
+                failed_steps=tuple(failed_steps),
+                diagnostic_lines=tuple(diagnostic_lines),
+            )
 
         return WorkflowFailureDiagnostics(
             failed_jobs=tuple(failed_jobs),
@@ -688,14 +720,25 @@ class GitHubSubmissionClient:
             diagnostic_lines=tuple(diagnostic_lines),
         )
 
-    def fetch_pr_feedback_summary(self, pr_number: int) -> str | None:
+    def fetch_pr_feedback_summary(
+        self, pr_number: int, *, budget_seconds: float | None = None
+    ) -> str | None:
         """Best-effort fetch of the latest 1-2 human review/issue comments on a closed PR."""
+        total_budget = (
+            min(3.0, self._settings.http_timeout_seconds)
+            if budget_seconds is None
+            else max(0.0, budget_seconds)
+        )
+        if total_budget < 0.3:
+            return None
+        deadline = time.monotonic() + total_budget
         entries: list[tuple[str, str]] = []
         try:
-            with self._client(timeout=min(10.0, self._settings.http_timeout_seconds)) as client:
+            with self._client(timeout=min(2.0, total_budget)) as client:
                 comments_resp = client.get(
                     f"/repos/{self._owner}/{self._repo}/issues/{pr_number}/comments",
                     params={"per_page": 30},
+                    timeout=min(1.5, max(0.3, deadline - time.monotonic())),
                 )
                 if comments_resp.status_code == 200 and isinstance(comments_resp.json(), list):
                     for item in comments_resp.json():
@@ -706,20 +749,24 @@ class GitHubSubmissionClient:
                             ts = str(item.get("updated_at") or item.get("created_at") or "")
                             entries.append((ts, text))
 
-                reviews_resp = client.get(
-                    f"/repos/{self._owner}/{self._repo}/pulls/{pr_number}/reviews",
-                    params={"per_page": 30},
-                )
-                if reviews_resp.status_code == 200 and isinstance(reviews_resp.json(), list):
-                    for item in reviews_resp.json():
-                        if not isinstance(item, Mapping) or _is_bot_user(item.get("user")):
-                            continue
-                        text = str(item.get("body") or "").strip()
-                        if text:
-                            ts = str(item.get("submitted_at") or "")
-                            entries.append((ts, text))
+                rem = deadline - time.monotonic()
+                if rem >= 0.3:
+                    reviews_resp = client.get(
+                        f"/repos/{self._owner}/{self._repo}/pulls/{pr_number}/reviews",
+                        params={"per_page": 30},
+                        timeout=min(1.5, rem),
+                    )
+                    if reviews_resp.status_code == 200 and isinstance(reviews_resp.json(), list):
+                        for item in reviews_resp.json():
+                            if not isinstance(item, Mapping) or _is_bot_user(item.get("user")):
+                                continue
+                            text = str(item.get("body") or "").strip()
+                            if text:
+                                ts = str(item.get("submitted_at") or "")
+                                entries.append((ts, text))
         except (httpx.HTTPError, ValueError):
-            return None
+            if not entries:
+                return None
 
         if not entries:
             return None
