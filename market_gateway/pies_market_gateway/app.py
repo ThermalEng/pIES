@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -281,18 +282,31 @@ def create_app(
         except GatewayValidationError as exc:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
 
-    def _resolve_notification_recipient(submission: Mapping[str, Any]) -> str:
+    def _resolve_notification_recipient(
+        submission: Mapping[str, Any], *, timeout: float | None = None
+    ) -> str:
         publisher = str(submission["publisher"])
         try:
-            publishers_doc = gh.fetch_publishers_registry()
-            pub_entry = publishers_doc["publishers"].get(publisher)
-            if isinstance(pub_entry, Mapping):
-                raw_email = pub_entry.get("email")
-                if isinstance(raw_email, str) and raw_email.strip():
-                    return normalize_email(raw_email)
-        except (GitHubGatewayError, GatewayValidationError):
-            pass
+            publishers_doc = gh.fetch_publishers_registry(timeout=timeout)
+        except (GitHubGatewayError, GatewayValidationError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Failed to resolve current maintainer email from registry: {exc}",
+            ) from exc
+        pub_entry = publishers_doc["publishers"].get(publisher)
+        if isinstance(pub_entry, Mapping):
+            raw_email = pub_entry.get("email")
+            if isinstance(raw_email, str) and raw_email.strip():
+                return normalize_email(raw_email)
         return normalize_email(str(submission["maintainer_email"]))
+
+    def _matches_pr_check_workflow(wf: Mapping[str, Any]) -> bool:
+        target = cfg.market_pr_check_workflow
+        wf_name = str(wf.get("name") or "").strip()
+        wf_path = str(wf.get("path") or "").strip()
+        if wf_name == target or wf_path == target:
+            return True
+        return target == "Market PR Check" and wf_path == ".github/workflows/pr-check.yml"
 
     @app.post("/v1/submissions", status_code=status.HTTP_201_CREATED)
     async def submit_artifact(
@@ -715,6 +729,10 @@ def create_app(
             wf = payload.get("workflow_run")
             if not isinstance(wf, Mapping):
                 return {"ok": True, "ignored": "missing_workflow_run"}
+            if wf.get("event") != "pull_request":
+                return {"ok": True, "ignored": "workflow_event_ignored"}
+            if not _matches_pr_check_workflow(wf):
+                return {"ok": True, "ignored": "workflow_name_ignored"}
             if wf.get("conclusion") != "failure":
                 return {"ok": True, "ignored": "workflow_not_failure"}
 
@@ -725,73 +743,111 @@ def create_app(
             if not head_sha:
                 return {"ok": True, "ignored": "missing_head_sha"}
 
-            live_pr: dict[str, Any] | None = None
-            trusted_pr = None
-            raw_prs = wf.get("pull_requests")
-            if isinstance(raw_prs, list) and raw_prs:
-                for pr_ref in raw_prs:
-                    if not isinstance(pr_ref, Mapping) or "number" not in pr_ref:
-                        continue
+            deadline = time.monotonic() + cfg.webhook_budget_seconds
+            smtp_reserve = 3.5
+
+            def _remaining() -> float:
+                return max(0.0, deadline - time.monotonic())
+
+            def _gh_timeout() -> float:
+                rem = _remaining()
+                if rem <= 0.3:
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail="Webhook time budget exhausted before GitHub lookup",
+                    )
+                return min(2.5, rem)
+
+            def _process_workflow_run() -> dict[str, Any]:
+                live_pr: dict[str, Any] | None = None
+                trusted_pr = None
+                raw_prs = wf.get("pull_requests")
+                if isinstance(raw_prs, list) and raw_prs:
+                    for pr_ref in raw_prs:
+                        if not isinstance(pr_ref, Mapping) or "number" not in pr_ref:
+                            continue
+                        try:
+                            candidate_pr = gh.get_pull_request(
+                                int(pr_ref["number"]),
+                                timeout=_gh_timeout(),
+                            )
+                        except GitHubGatewayError as exc:
+                            raise HTTPException(
+                                status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
+                            ) from exc
+                        live_pr = candidate_pr
+                        trusted_pr = gh.parse_trusted_submission_pr(candidate_pr)
+                        if trusted_pr is not None:
+                            break
+                if live_pr is None:
                     try:
-                        candidate_pr = gh.get_pull_request(int(pr_ref["number"]))
+                        live_pr = gh.find_open_pr_by_head_sha(
+                            head_sha,
+                            branch_name=head_branch,
+                            timeout=_gh_timeout(),
+                        )
                     except GitHubGatewayError as exc:
                         raise HTTPException(
                             status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
                         ) from exc
-                    live_pr = candidate_pr
-                    trusted_pr = gh.parse_trusted_submission_pr(candidate_pr)
-                    if trusted_pr is not None:
-                        break
-            if live_pr is None:
-                try:
-                    live_pr = gh.find_open_pr_by_head_sha(head_sha, branch_name=head_branch)
-                except GitHubGatewayError as exc:
-                    raise HTTPException(
-                        status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
-                    ) from exc
-                if live_pr is not None:
-                    trusted_pr = gh.parse_trusted_submission_pr(live_pr)
-            if live_pr is None:
-                return {"ok": True, "ignored": "no_matching_pr"}
-            if live_pr.get("state") != "open":
-                return {"ok": True, "ignored": "pr_not_open"}
-            live_head = live_pr.get("head")
-            live_head_sha = str(live_head.get("sha") or "") if isinstance(live_head, Mapping) else ""
-            if live_head_sha != head_sha:
-                return {"ok": True, "ignored": "stale_head_sha"}
-            if trusted_pr is None:
-                return {"ok": True, "ignored": "not_submission_pr"}
-
-            submission = trusted_pr.submission
-            to_email = _resolve_notification_recipient(submission)
-            diagnostics = (
-                gh.fetch_workflow_failure_diagnostics(int(run_id))
-                if isinstance(run_id, int)
-                else None
-            )
-            try:
-                send_ci_failure_email(
-                    settings=cfg,
-                    to_email=to_email,
-                    artifact_id=str(submission["artifact_id"]),
-                    ver_label=submission_version_label(submission),
-                    pr_number=trusted_pr.pr_number,
-                    pr_url=trusted_pr.pr_url,
-                    run_url=run_url,
-                    failed_jobs=diagnostics.failed_jobs if diagnostics else (),
-                    failed_steps=diagnostics.failed_steps if diagnostics else (),
-                    diagnostic_lines=diagnostics.diagnostic_lines if diagnostics else (),
+                    if live_pr is not None:
+                        trusted_pr = gh.parse_trusted_submission_pr(live_pr)
+                if live_pr is None:
+                    return {"ok": True, "ignored": "no_matching_pr"}
+                if live_pr.get("state") != "open":
+                    return {"ok": True, "ignored": "pr_not_open"}
+                live_head = live_pr.get("head")
+                live_head_sha = (
+                    str(live_head.get("sha") or "") if isinstance(live_head, Mapping) else ""
                 )
-            except MailerDeliveryError as exc:
+                if live_head_sha != head_sha:
+                    return {"ok": True, "ignored": "stale_head_sha"}
+                if trusted_pr is None:
+                    return {"ok": True, "ignored": "not_submission_pr"}
+
+                submission = trusted_pr.submission
+                to_email = _resolve_notification_recipient(submission, timeout=_gh_timeout())
+                diag_budget = max(0.0, _remaining() - smtp_reserve)
+                diagnostics = (
+                    gh.fetch_workflow_failure_diagnostics(int(run_id), budget_seconds=diag_budget)
+                    if isinstance(run_id, int) and diag_budget >= 0.4
+                    else None
+                )
+                try:
+                    send_ci_failure_email(
+                        settings=cfg,
+                        to_email=to_email,
+                        artifact_id=str(submission["artifact_id"]),
+                        ver_label=submission_version_label(submission),
+                        pr_number=trusted_pr.pr_number,
+                        pr_url=trusted_pr.pr_url,
+                        run_url=run_url,
+                        failed_jobs=diagnostics.failed_jobs if diagnostics else (),
+                        failed_steps=diagnostics.failed_steps if diagnostics else (),
+                        diagnostic_lines=diagnostics.diagnostic_lines if diagnostics else (),
+                        deadline=deadline,
+                    )
+                except MailerDeliveryError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail="CI failure notification email delivery failed",
+                    ) from exc
+                return {
+                    "ok": True,
+                    "notified": "ci_failure",
+                    "pr_number": trusted_pr.pr_number,
+                }
+
+            try:
+                return await asyncio.wait_for(
+                    asyncio.to_thread(_process_workflow_run),
+                    timeout=cfg.webhook_budget_seconds,
+                )
+            except TimeoutError as exc:
                 raise HTTPException(
                     status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail="CI failure notification email delivery failed",
+                    detail="Webhook notification exceeded time budget",
                 ) from exc
-            return {
-                "ok": True,
-                "notified": "ci_failure",
-                "pr_number": trusted_pr.pr_number,
-            }
 
         # event == "pull_request"
         if payload.get("action") != "closed":
@@ -803,48 +859,82 @@ def create_app(
         if trusted_pr is None:
             return {"ok": True, "ignored": "not_submission_pr"}
 
-        submission = trusted_pr.submission
-        to_email = _resolve_notification_recipient(submission)
-        pr_number = trusted_pr.pr_number
-        pr_url = trusted_pr.pr_url
-        artifact_id = str(submission["artifact_id"])
-        ver_label = submission_version_label(submission)
+        deadline = time.monotonic() + cfg.webhook_budget_seconds
+        smtp_reserve = 3.5
 
-        if bool(pr.get("merged")):
+        def _pr_remaining() -> float:
+            return max(0.0, deadline - time.monotonic())
+
+        def _pr_gh_timeout() -> float:
+            rem = _pr_remaining()
+            if rem <= 0.3:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Webhook time budget exhausted before GitHub lookup",
+                )
+            return min(2.5, rem)
+
+        def _process_pull_request() -> dict[str, Any]:
+            submission = trusted_pr.submission
+            to_email = _resolve_notification_recipient(submission, timeout=_pr_gh_timeout())
+            pr_number = trusted_pr.pr_number
+            pr_url = trusted_pr.pr_url
+            artifact_id = str(submission["artifact_id"])
+            ver_label = submission_version_label(submission)
+
+            if bool(pr.get("merged")):
+                try:
+                    send_pr_merged_email(
+                        settings=cfg,
+                        to_email=to_email,
+                        artifact_id=artifact_id,
+                        ver_label=ver_label,
+                        pr_number=pr_number,
+                        pr_url=pr_url,
+                        market_public_url=cfg.market_public_url,
+                        deadline=deadline,
+                    )
+                except MailerDeliveryError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail="PR merge notification email delivery failed",
+                    ) from exc
+                return {"ok": True, "notified": "pr_merged", "pr_number": pr_number}
+
+            feedback_budget = max(0.0, _pr_remaining() - smtp_reserve)
+            feedback_summary = (
+                gh.fetch_pr_feedback_summary(pr_number, budget_seconds=feedback_budget)
+                if feedback_budget >= 0.4
+                else None
+            )
             try:
-                send_pr_merged_email(
+                send_pr_closed_email(
                     settings=cfg,
                     to_email=to_email,
                     artifact_id=artifact_id,
                     ver_label=ver_label,
                     pr_number=pr_number,
                     pr_url=pr_url,
-                    market_public_url=cfg.market_public_url,
+                    feedback_summary=feedback_summary,
+                    deadline=deadline,
                 )
             except MailerDeliveryError as exc:
                 raise HTTPException(
                     status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail="PR merge notification email delivery failed",
+                    detail="PR close notification email delivery failed",
                 ) from exc
-            return {"ok": True, "notified": "pr_merged", "pr_number": pr_number}
+            return {"ok": True, "notified": "pr_closed", "pr_number": pr_number}
 
-        feedback_summary = gh.fetch_pr_feedback_summary(pr_number)
         try:
-            send_pr_closed_email(
-                settings=cfg,
-                to_email=to_email,
-                artifact_id=artifact_id,
-                ver_label=ver_label,
-                pr_number=pr_number,
-                pr_url=pr_url,
-                feedback_summary=feedback_summary,
+            return await asyncio.wait_for(
+                asyncio.to_thread(_process_pull_request),
+                timeout=cfg.webhook_budget_seconds,
             )
-        except MailerDeliveryError as exc:
+        except TimeoutError as exc:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="PR close notification email delivery failed",
+                detail="Webhook notification exceeded time budget",
             ) from exc
-        return {"ok": True, "notified": "pr_closed", "pr_number": pr_number}
 
     return app
 
