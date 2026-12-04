@@ -20,10 +20,9 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
-from worker_testkit import seal_test_evidence
-
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
+from worker_testkit import seal_test_evidence
 
 from iesplan import configuration as configuration_domain
 from iesplan import project as project_domain
@@ -35,6 +34,7 @@ from iesplan.application import tasks as tasks_uc
 from iesplan.config import settings
 from iesplan.core.errors import NotFoundError
 from iesplan.db import Base
+from iesplan.results.contracts import ResultInvalidRequestError
 from iesplan.storage import put_object
 
 
@@ -340,3 +340,65 @@ def test_results_package_archive_reads_through_domain(db: Session, data_dir: Pat
         ).id,
     )
     assert profile_row is not None and profile_row.content == {"k2": "v2"}
+
+
+def test_select_result_accepts_single_compute_solution_without_candidates(
+    db: Session, data_dir: Path
+) -> None:
+    """单解规划任务仅含 compute_result.outputs.solution（无 candidates）时允许选择 solution_id=0。"""
+    project = _make_project(db)
+    version_id = _make_version(db, project.id)
+    snapshot_id = _make_snapshot(db, version_id)
+    user = SimpleNamespace(id=7)
+
+    # 1) 同版本先后完成任务 A（单解 compute_result.outputs.solution，无 candidates）
+    #    与任务 B（metrics-only，翻旧 A 的 is_latest=False）
+    task_with_sol = _make_task(db, project.id, snapshot_id)
+    hourly_id = _store(db, {"p": [1.0, 2.0]}, "hourly")
+    payload = _evidence_payload(snapshot_id, hourly_id)
+    payload["candidate_indices"] = []
+    payload["content"]["candidate_indices"] = []
+    payload["content"]["candidates"] = []
+    payload["content"]["compute_result"] = {
+        "outputs": {"solution": {"variables": [{"name": "cap", "value": 100.0, "unit": "kWh"}]}}
+    }
+    pkg = seal_test_evidence(db, task_id=task_with_sol, attempt_id=_claim(db, task_with_sol), payload=payload)
+    assessment = results_uc.run_assessment(db, pkg.id)
+    index_a = results_uc.update_result_index(db, task_with_sol, assessment.id)
+
+    task_metrics_only = _make_task(db, project.id, snapshot_id)
+    payload_empty = _evidence_payload(snapshot_id, hourly_id)
+    payload_empty["candidate_indices"] = []
+    payload_empty["content"]["candidate_indices"] = []
+    payload_empty["content"]["candidates"] = []
+    payload_empty["content"]["compute_result"] = {"outputs": {}}
+    pkg_empty = seal_test_evidence(
+        db, task_id=task_metrics_only, attempt_id=_claim(db, task_metrics_only), payload=payload_empty
+    )
+    assessment_empty = results_uc.run_assessment(db, pkg_empty.id)
+    index_b = results_uc.update_result_index(db, task_metrics_only, assessment_empty.id)
+    assert index_b.id != index_a.id
+    assert results_domain.get_index(db, index_a.id).is_latest is False
+
+    # 2) 按指定 task_id 采纳较早的任务 A：必须命中 A 的证据与索引，不串用版本最新任务 B
+    sel = results_uc.select_result(db, user, task_with_sol, 0, "adopt", reason="single-sol")
+    assert sel.is_current is True
+    assert sel.result_index_id == index_a.id
+    from iesplan import audit as audit_domain
+
+    audit_rows = audit_domain.list_entries(
+        db, entity_type="result_selections", entity_id=sel.id, action="result_selected", limit=1
+    )
+    assert audit_rows
+    assert audit_rows[0].after["task_id"] == task_with_sol
+    assert audit_rows[0].after["result_index_id"] == index_a.id
+    assert audit_rows[0].after["evidence_package_id"] == pkg.id
+
+    with pytest.raises(ResultInvalidRequestError) as exc_bad_id:
+        results_uc.select_result(db, user, task_with_sol, 1, "adopt")
+    assert exc_bad_id.value.code == "RES-REQ-004"
+
+    # 3) metrics-only 的任务 B 仍拒绝 solution_id=0
+    with pytest.raises(ResultInvalidRequestError) as exc_empty:
+        results_uc.select_result(db, user, task_metrics_only, 0, "adopt")
+    assert exc_empty.value.code == "RES-REQ-004"

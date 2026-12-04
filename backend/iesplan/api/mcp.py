@@ -871,6 +871,19 @@ def _tool_get_local_artifact(
     }
 
 
+def _tool_install_local_artifact(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return {
+        "artifact": ecosystem_app.install_artifact_for_user_case(
+            db,
+            user,
+            args["artifact_id"],
+            enabled=bool(args.get("enabled", True)),
+        )
+    }
+
+
 ToolHandler = Callable[[Session, UserRecord, McpTokenRecord, Request, dict[str, Any]], dict[str, Any]]
 
 
@@ -1749,6 +1762,22 @@ _TOOLS: tuple[_ToolSpec, ...] = (
         },
         _tool_get_local_artifact,
     ),
+    _ToolSpec(
+        "install_local_artifact",
+        "Install and enable an approved, ready local ecosystem artifact for the current member "
+        "(e.g. after administrator approval or asynchronous wait_for_build=false completion); "
+        "pass enabled=false to disable an existing installation for the current member.",
+        {
+            "type": "object",
+            "required": ["artifact_id"],
+            "properties": {
+                "artifact_id": {"type": "integer", "minimum": 1},
+                "enabled": {"type": "boolean", "default": True},
+            },
+            "additionalProperties": False,
+        },
+        _tool_install_local_artifact,
+    ),
 )
 
 _TOOL_ENTRIES: dict[str, tuple[Draft202012Validator, _ToolSpec]] = {
@@ -1910,8 +1939,10 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
                             "4. When ready, import into the standard local ecosystem catalog via "
                             "`import_device_model` or `import_plugin_package` (which inherits "
                             "`local_upload_requires_approval`, controlled image builds, and "
-                            "`--network=none` offline self-tests) and inspect status or build/self-test "
-                            "diagnostics via `list_local_artifacts` / `get_local_artifact`."
+                            "`--network=none` offline self-tests), inspect status or build/self-test "
+                            "diagnostics via `list_local_artifacts` / `get_local_artifact`, and "
+                            "install/enable approved `ready` artifacts for the current member via "
+                            "`install_local_artifact` when needed."
                         ),
                     },
                 }
