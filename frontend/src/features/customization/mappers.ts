@@ -29,6 +29,7 @@ export interface UnifiedCatalogEntry {
   displayNameEn: string
   description: string
   publisher: string | null
+  maintainerEmail: string | null
   license: string | null
   compatibility: Record<string, string>
   consumes: string[]
@@ -182,6 +183,10 @@ export function mergeCatalogEntries(params: {
         displayNameEn: m.name?.en_us || m.name?.zh_cn || m.id,
         description: m.description,
         publisher: m.publisher,
+        maintainerEmail:
+          typeof m.maintainer_email === 'string' && m.maintainer_email.trim()
+            ? m.maintainer_email.trim()
+            : null,
         license: m.license,
         compatibility: m.compatibility ?? {},
         consumes: Array.isArray(m.consumes) ? m.consumes : Array.isArray(meta.consumes) ? (meta.consumes as string[]) : [],
@@ -213,6 +218,7 @@ export function mergeCatalogEntries(params: {
       displayNameEn: names.en,
       description: typeof meta.description === 'string' ? meta.description : '',
       publisher: null,
+      maintainerEmail: null,
       license: typeof meta.license === 'string' ? meta.license : null,
       compatibility:
         meta.compatibility && typeof meta.compatibility === 'object' && !Array.isArray(meta.compatibility)

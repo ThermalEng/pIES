@@ -423,7 +423,7 @@ def test_local_mode_blocks_remote_market_and_submission_with_zero_network(
             ),
             client.post(
                 "/api/ecosystem/market/submit/otp-request",
-                json={"email": "noleak@example.com"},
+                json={"email": "noleak@example.com", "public_email_consent": True},
                 headers=headers,
             ),
             client.post(
@@ -526,6 +526,7 @@ def test_online_market_index_states_sha256_check_and_trusted_install_bypass(
                 "name": {"zh_cn": "热泵 v2", "en_us": "Heat Pump v2"},
                 "description": "Updated heat pump",
                 "publisher": "acme",
+                "maintainer_email": "maintainer@acme.org",
                 "license": "MPL-2.0",
                 "compatibility": {"pies": ">=1.2.0,<2.0.0"},
                 "url": "artifacts/acme/acme.device.hpump/r2/acme.device.hpump.device.yaml",
@@ -597,6 +598,7 @@ def test_online_market_index_states_sha256_check_and_trusted_install_bypass(
         by_id = {item["id"]: item for item in idx_body["items"]}
 
         assert by_id["acme.device.hpump"]["member_state"] == "local_installed"
+        assert by_id["acme.device.hpump"]["maintainer_email"] == "maintainer@acme.org"
         assert by_id["acme.device.hpump"]["local_artifact_id"] == local_dev["id"]
         assert by_id["acme.device.hpump"]["local_version"] == "1"
         assert by_id["acme.device.hpump"]["update_available"] is True
@@ -610,6 +612,7 @@ def test_online_market_index_states_sha256_check_and_trusted_install_bypass(
         assert by_id["acme.solver.cbc"]["update_available"] is False
 
         assert by_id["acme.evaluator.carbon"]["member_state"] == "remote"
+        assert by_id["acme.evaluator.carbon"]["maintainer_email"] is None
         assert by_id["acme.evaluator.carbon"]["local_artifact_id"] is None
         assert by_id["acme.evaluator.carbon"]["local_version"] is None
 
@@ -706,7 +709,7 @@ def test_stateless_submission_proxy_forwards_otp_and_pr_with_zero_email_persiste
         )
         if request.url.path == "/v1/otp/request":
             body = json.loads(request.content.decode("utf-8"))
-            assert body == {"email": secret_email}
+            assert body == {"email": secret_email, "public_email_consent": True}
             return httpx.Response(200, json={"challenge_token": "chg-tok-1", "expires_in": 600})
         if request.url.path == "/v1/otp/verify":
             body = json.loads(request.content.decode("utf-8"))
@@ -725,6 +728,7 @@ def test_stateless_submission_proxy_forwards_otp_and_pr_with_zero_email_persiste
             return httpx.Response(
                 201,
                 json={
+                    "updated": False,
                     "duplicate": False,
                     "pr_number": 42,
                     "pr_url": "https://github.com/ThermalEng/pIES-Market/pull/42",
@@ -750,9 +754,17 @@ def test_stateless_submission_proxy_forwards_otp_and_pr_with_zero_email_persiste
         with _make_client(db, db_factory) as client:
             headers = login_headers(client, author)
 
+            r_no_consent = client.post(
+                "/api/ecosystem/market/submit/otp-request",
+                json={"email": secret_email, "public_email_consent": False},
+                headers=headers,
+            )
+            assert r_no_consent.status_code == 422
+            assert recorded_gw_requests == []
+
             r1 = client.post(
                 "/api/ecosystem/market/submit/otp-request",
-                json={"email": secret_email},
+                json={"email": secret_email, "public_email_consent": True},
                 headers=headers,
             )
             assert r1.status_code == 200, r1.text
@@ -787,6 +799,7 @@ def test_stateless_submission_proxy_forwards_otp_and_pr_with_zero_email_persiste
             )
             assert r3.status_code == 200, r3.text
             assert r3.json() == {
+                "updated": False,
                 "duplicate": False,
                 "pr_number": 42,
                 "pr_url": "https://github.com/ThermalEng/pIES-Market/pull/42",

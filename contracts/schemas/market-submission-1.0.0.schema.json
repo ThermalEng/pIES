@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "ies.market-submission/1.0.0",
   "title": "ies.market-submission 1.0.0 Contract",
-  "description": "Stateless market submission metadata contract forbidding plaintext emails.",
+  "description": "Stateless market submission metadata contract with public maintainer email.",
   "oneOf": [
     {
       "type": "object",
@@ -13,7 +13,7 @@
         "kind",
         "revision",
         "publisher",
-        "publisher_email_digest",
+        "maintainer_email",
         "package_filename",
         "sha256"
       ],
@@ -25,7 +25,7 @@
         "kind": { "const": "device_model" },
         "revision": { "type": "integer", "minimum": 1 },
         "publisher": { "$ref": "#/$defs/publisher_name" },
-        "publisher_email_digest": { "$ref": "#/$defs/sha256_hex" },
+        "maintainer_email": { "$ref": "#/$defs/email" },
         "package_filename": { "$ref": "#/$defs/relative_path" },
         "sha256": { "$ref": "#/$defs/sha256_hex" },
         "notes": { "type": "string" }
@@ -40,7 +40,7 @@
         "kind",
         "version",
         "publisher",
-        "publisher_email_digest",
+        "maintainer_email",
         "package_filename",
         "sha256"
       ],
@@ -54,7 +54,7 @@
         },
         "version": { "$ref": "#/$defs/semver" },
         "publisher": { "$ref": "#/$defs/publisher_name" },
-        "publisher_email_digest": { "$ref": "#/$defs/sha256_hex" },
+        "maintainer_email": { "$ref": "#/$defs/email" },
         "package_filename": { "$ref": "#/$defs/relative_path" },
         "sha256": { "$ref": "#/$defs/sha256_hex" },
         "notes": { "type": "string" }
@@ -69,6 +69,10 @@
     "publisher_name": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    },
+    "email": {
+      "type": "string",
+      "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
     },
     "semver": {
       "type": "string",

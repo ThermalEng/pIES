@@ -31,7 +31,12 @@ for (const key of [
   'ies.eco.state_local_uninstalled',
   'ies.eco.state_local_installed',
   'ies.eco.market_load_error',
+  'ies.eco.maintainer',
+  'ies.eco.maintainer_hint',
   'ies.eco.submit_market_btn',
+  'ies.eco.submit_email_notice',
+  'ies.eco.submit_email_consent',
+  'ies.eco.submit_pr_updated',
   'ies.admin_eco.title',
   'ies.admin_eco.market_mode',
   'ies.admin_eco.approval_switch',
@@ -115,6 +120,7 @@ assert.equal(resolveArtifactLifecycleStatus({ approval_status: 'approved', insta
       name: { zh_cn: '碳排放评价', en_us: 'Carbon Eval' },
       description: 'Remote carbon evaluator',
       publisher: 'acme',
+      maintainer_email: 'maintainer@acme.org',
       license: 'MIT',
       compatibility: { sdk: '>=1.0.0' },
       consumes: ['solution'],
@@ -200,8 +206,10 @@ assert.equal(resolveArtifactLifecycleStatus({ approval_status: 'approved', insta
   assert.equal(onlineMerged.length, 4, 'historical remote versions must collapse before merge')
   const byId = Object.fromEntries(onlineMerged.map((e) => [e.id, e]))
   assert.equal(byId['acme.carbon'].memberState, 'local_installed')
+  assert.equal(byId['acme.carbon'].maintainerEmail, 'maintainer@acme.org')
   assert.equal(byId['acme.carbon'].updateAvailable, true)
   assert.equal(byId['acme.wind'].memberState, 'remote')
+  assert.equal(byId['acme.wind'].maintainerEmail, null)
   assert.equal(byId['acme.wind'].versionOrRevision, '1.10.0', 'semver collapse must pick 1.10.0 over 1.2.0')
   assert.equal(byId['acme.device.boiler'].versionOrRevision, 'r3', 'revision collapse must pick r3 over r1')
   assert.equal(byId['acme.chiller'].memberState, 'local_uninstalled')

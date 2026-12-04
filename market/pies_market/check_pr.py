@@ -22,6 +22,7 @@ from pies_market._contracts import (
     PLUGIN_KINDS,
     MarketError,
     load_plugin_manifest,
+    load_safe_yaml,
     parse_artifact_id,
     parse_semver,
     read_json_file,
@@ -133,6 +134,7 @@ def _check_publisher_ownership(
     scope: str,
     publisher: str,
     publishers_doc: Mapping[str, Any],
+    require_active: bool = False,
 ) -> None:
     if scope == "official":
         return
@@ -144,10 +146,82 @@ def _check_publisher_ownership(
             f"Unregistered publisher {publisher!r} in publishers.yaml"
         )
     status = reg.get("status")
-    if status != "active":
+    if status not in ("active", "suspended"):
         raise MarketValidationError(
-            f"Publisher {publisher!r} must have explicit status='active' (got {status!r})"
+            f"Publisher {publisher!r} must have explicit status 'active' or 'suspended' "
+            f"(got {status!r})"
         )
+    if require_active and status != "active":
+        raise MarketValidationError(
+            f"Publisher {publisher!r} must have explicit status='active' for new or modified "
+            f"artifacts (got {status!r})"
+        )
+
+
+def _parse_git_diff_name_status(raw: bytes) -> list[tuple[str, str]]:
+    tokens = [tok.decode("utf-8", errors="replace") for tok in raw.split(b"\x00") if tok]
+    if len(tokens) % 2 != 0:
+        raise MarketValidationError("Unexpected git diff --name-status -z output format")
+    return [(tokens[i], tokens[i + 1]) for i in range(0, len(tokens), 2)]
+
+
+def _is_delist_only_meta_change(root: Path, base_ref: str, rel_meta_path: str) -> bool:
+    proc = subprocess.run(
+        ["git", "-C", str(root), "show", f"{base_ref}:{rel_meta_path}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return False
+    try:
+        base_meta = load_safe_yaml(proc.stdout)
+        head_meta = load_strict_yaml(root / rel_meta_path, label=rel_meta_path)
+    except MarketError:
+        return False
+    if not isinstance(base_meta, Mapping) or not isinstance(head_meta, Mapping):
+        return False
+    base_rest = {k: v for k, v in base_meta.items() if k != "delisted"}
+    head_rest = {k: v for k, v in head_meta.items() if k != "delisted"}
+    return base_rest == head_rest and head_meta.get("delisted") is True
+
+
+def _detect_active_required_artifact_dirs(root: Path, base_ref: str) -> set[Path]:
+    proc = subprocess.run(
+        ["git", "-C", str(root), "diff", "--name-status", "--no-renames", "-z", f"{base_ref}...HEAD"],
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise MarketValidationError(f"Failed to compute git diff against {base_ref!r}: {detail}")
+
+    grouped: dict[str, list[tuple[str, str]]] = {}
+    for status, rel_path in _parse_git_diff_name_status(proc.stdout):
+        parts = rel_path.split("/")
+        if len(parts) < 5 or parts[0] != "artifacts":
+            continue
+        publisher = parts[1]
+        if publisher == "ies":
+            continue
+        rel_ver_dir = "/".join(parts[:4])
+        grouped.setdefault(rel_ver_dir, []).append((status, rel_path))
+
+    active_required: set[Path] = set()
+    for rel_ver_dir, changes in grouped.items():
+        ver_dir = (root / rel_ver_dir).resolve()
+        if not ver_dir.is_dir():
+            continue
+        rel_meta = f"{rel_ver_dir}/meta.yaml"
+        if (
+            len(changes) == 1
+            and changes[0][0] == "M"
+            and changes[0][1] == rel_meta
+            and _is_delist_only_meta_change(root, base_ref, rel_meta)
+        ):
+            continue
+        active_required.add(ver_dir)
+    return active_required
 
 
 def _resolve_plugin_source(artifact_dir: Path, art_id: str, version: str) -> Path:
@@ -414,6 +488,7 @@ def scan_and_validate_artifacts(
     market_root: Path,
     *,
     publishers_doc: Mapping[str, Any],
+    active_required_artifact_dirs: set[Path] | None = None,
 ) -> list[MarketArtifactEntry]:
     """Scan `artifacts/<publisher>/<id>/<ver_or_rev>/` and validate every artifact."""
     artifacts_root = market_root / "artifacts"
@@ -476,6 +551,10 @@ def scan_and_validate_artifacts(
                     scope=parsed.scope,
                     publisher=publisher,
                     publishers_doc=publishers_doc,
+                    require_active=bool(
+                        active_required_artifact_dirs is not None
+                        and ver_dir.resolve() in active_required_artifact_dirs
+                    ),
                 )
 
                 localized_name = _validate_localized_name(meta["name"])
@@ -629,13 +708,21 @@ def check_market_pr(
     *,
     docker_selftest: bool = False,
     docker_image: str | None = None,
+    base_ref: str | None = None,
 ) -> dict[str, Any]:
     """Validate an entire market checkout and optionally run `--network=none` Docker self-tests."""
     root = Path(market_root)
     if not root.is_dir():
         raise MarketValidationError(f"Market root does not exist: {root}")
     publishers_doc = _load_and_check_publishers(root)
-    entries = scan_and_validate_artifacts(root, publishers_doc=publishers_doc)
+    active_required_dirs = (
+        _detect_active_required_artifact_dirs(root, base_ref) if base_ref else None
+    )
+    entries = scan_and_validate_artifacts(
+        root,
+        publishers_doc=publishers_doc,
+        active_required_artifact_dirs=active_required_dirs,
+    )
 
     resolved_image = docker_image or _default_docker_image()
     docker_tests_run = 0
@@ -664,6 +751,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--market-root", type=Path, default=Path("."))
     parser.add_argument("--docker-selftest", action="store_true")
     parser.add_argument("--docker-image", default=None)
+    parser.add_argument("--base-ref", default=None)
     parser.add_argument("--json", action="store_true")
     return parser
 
@@ -675,6 +763,7 @@ def main(argv: list[str] | None = None) -> int:
             args.market_root,
             docker_selftest=args.docker_selftest,
             docker_image=args.docker_image,
+            base_ref=args.base_ref,
         )
         if args.json:
             print(json.dumps(summary, ensure_ascii=False, indent=2, sort_keys=True))

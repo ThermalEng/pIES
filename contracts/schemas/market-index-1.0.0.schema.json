@@ -37,6 +37,7 @@
               "name": { "$ref": "#/$defs/localized_name" },
               "description": { "type": "string", "minLength": 1 },
               "publisher": { "$ref": "#/$defs/publisher_name" },
+              "maintainer_email": { "$ref": "#/$defs/email" },
               "license": { "type": "string", "minLength": 1 },
               "compatibility": { "$ref": "#/$defs/compatibility" },
               "url": { "$ref": "#/$defs/relative_path" },
@@ -70,6 +71,7 @@
               "name": { "$ref": "#/$defs/localized_name" },
               "description": { "type": "string", "minLength": 1 },
               "publisher": { "$ref": "#/$defs/publisher_name" },
+              "maintainer_email": { "$ref": "#/$defs/email" },
               "license": { "type": "string", "minLength": 1 },
               "compatibility": { "$ref": "#/$defs/compatibility" },
               "consumes": {
@@ -100,6 +102,10 @@
     "publisher_name": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    },
+    "email": {
+      "type": "string",
+      "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
     },
     "semver": {
       "type": "string",

@@ -247,6 +247,7 @@ test.describe('E5a open ecosystem product integration', () => {
               name: { zh_cn: '碳排放评价器', en_us: 'Carbon Evaluator' },
               description: 'Carbon evaluation plugin',
               publisher: 'acme',
+              maintainer_email: 'maintainer@acme.org',
               license: 'MIT',
               compatibility: { sdk: '>=1.0.0' },
               consumes: ['solution'],
@@ -283,27 +284,45 @@ test.describe('E5a open ecosystem product integration', () => {
         },
       })
     })
+    let otpRequestBody: Record<string, unknown> | null = null
     await page.route('**/api/ecosystem/market/submit/otp-request', async (route) => {
-      await route.fulfill({ json: { challenge_token: 'chal-123', expires_in_seconds: 600 } })
+      otpRequestBody = JSON.parse(route.request().postData() ?? '{}') as Record<string, unknown>
+      await route.fulfill({ json: { challenge_token: 'chal-123', expires_in: 600 } })
     })
     await page.route('**/api/ecosystem/market/submit/otp-verify', async (route) => {
-      await route.fulfill({ json: { submission_token: 'sub-456', expires_in_seconds: 900 } })
+      await route.fulfill({ json: { submission_token: 'sub-456', expires_in: 900 } })
     })
     let submittedMultipart = ''
+    let submitCount = 0
     await page.route('**/api/ecosystem/market/submit', async (route) => {
+      submitCount += 1
       submittedMultipart = (route.request().postDataBuffer() ?? Buffer.alloc(0)).toString('latin1')
       await route.fulfill({
-        json: { pr_number: 42, pr_url: 'https://github.com/acme/market/pull/42', branch: 'submit/carbon', duplicate: false },
+        json: {
+          pr_number: 42,
+          pr_url: 'https://github.com/acme/market/pull/42',
+          branch: 'submit/carbon',
+          updated: submitCount > 1,
+          duplicate: false,
+        },
       })
     })
 
     const sess = await createSession(page, eng.username, eng.password)
     await page.getByRole('link', { name: /^自定义$|^Custom$/i }).click()
 
-    // OTP 投稿向导测试
+    // OTP 投稿向导测试（前置公开邮箱知情勾选 + 创建 PR + 同版本更新 PR 反馈）
     await page.getByRole('button', { name: /投稿到公共市场|Submit to Public Market/i }).click()
     await page.getByPlaceholder('author@example.com').fill('dev@example.com')
-    await page.getByRole('button', { name: /发送验证码|Send OTP/i }).click()
+    const sendOtpBtn = page.getByRole('button', { name: /发送验证码|Send OTP/i })
+    await expect(sendOtpBtn).toBeDisabled()
+    await page.locator('#sub-email-consent').check()
+    await expect(sendOtpBtn).toBeEnabled()
+    await sendOtpBtn.click()
+    await expect.poll(() => otpRequestBody).toEqual({
+      email: 'dev@example.com',
+      public_email_consent: true,
+    })
     await page.getByPlaceholder('6-digit OTP').fill('123456')
     await page.getByRole('button', { name: /验证凭证|Verify OTP/i }).click()
     await page.locator('#sub-kind').selectOption('evaluator')
@@ -328,7 +347,11 @@ test.describe('E5a open ecosystem product integration', () => {
       ),
     })
     await page.getByRole('button', { name: /提交投稿 PR|Submit PR/i }).click()
+    await expect(page.getByText(/已创建公共市场 PR #42|Created public market PR #42/i)).toBeVisible()
     await expect(page.getByText('https://github.com/acme/market/pull/42')).toBeVisible()
+    // 同版本再次提交 -> 展示更新原有 PR 提示
+    await page.getByRole('button', { name: /提交投稿 PR|Submit PR/i }).click()
+    await expect(page.getByText(/已更新原有公共市场 PR #42|Updated existing public market PR #42/i)).toBeVisible()
     expect(submittedMultipart).toMatch(/name="kind"[\r\n]+evaluator/)
     expect(submittedMultipart).toMatch(/name="artifact_id"[\r\n]+acme\.evaluator\.carbon/)
     expect(submittedMultipart).toMatch(/name="version_or_revision"[\r\n]+1\.0\.0/)
@@ -336,9 +359,12 @@ test.describe('E5a open ecosystem product integration', () => {
     expect(submittedMultipart).toContain('plugin_id: acme.evaluator.carbon')
     await page.getByRole('dialog').getByRole('button', { name: /关闭|Close/i }).click()
 
-    // 在线市场三态: remote -> download -> local_uninstalled
+    // 在线市场三态: remote -> download -> local_uninstalled + 维护者邮箱展示
     await page.getByRole('tab', { name: /市场与已安装|Market & Installed/i }).click()
     const mktCard = page.locator('[data-artifact-key="evaluator:acme.evaluator.carbon"]')
+    const maintainerLink = mktCard.locator('[data-testid="catalog-maintainer-email"]')
+    await expect(maintainerLink).toBeVisible()
+    await expect(maintainerLink).toHaveAttribute('href', 'mailto:maintainer@acme.org')
     await expect(mktCard.getByText(/^远端$|^Remote$/i)).toBeVisible()
     await mktCard.getByRole('button', { name: /下载并安装|Download & Install/i }).click()
     await expect(mktCard.getByText(/本地（未安装）|Local \(Uninstalled\)/i)).toBeVisible()

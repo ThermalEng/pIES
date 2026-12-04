@@ -333,6 +333,12 @@ def get_market_index_case(
         readme_rel = entry.get("readme_url")
         raw_name = entry.get("name")
         raw_compat = entry.get("compatibility")
+        raw_maintainer_email = entry.get("maintainer_email")
+        maintainer_email = (
+            raw_maintainer_email.strip().lower()
+            if isinstance(raw_maintainer_email, str) and raw_maintainer_email.strip()
+            else None
+        )
         items.append(
             {
                 "id": art_id,
@@ -342,6 +348,7 @@ def get_market_index_case(
                 "name": dict(raw_name) if isinstance(raw_name, Mapping) else {},
                 "description": str(entry.get("description") or ""),
                 "publisher": str(entry.get("publisher") or ""),
+                "maintainer_email": maintainer_email,
                 "license": str(entry.get("license") or ""),
                 "compatibility": dict(raw_compat) if isinstance(raw_compat, Mapping) else {},
                 "consumes": list(entry.get("consumes") or ()),
@@ -525,22 +532,31 @@ def request_market_otp_case(
     user: UserRecord,
     *,
     email: str,
+    public_email_consent: bool = False,
     http_client: httpx.Client | None = None,
 ) -> dict[str, Any]:
-    """无状态代理：向投稿网关请求邮箱 OTP 挑战（不存储、不审计、不记录任何明文邮箱）。"""
+    """无状态代理：向投稿网关请求邮箱 OTP 挑战（主程序不存储、不记录投稿人邮箱）。"""
     del user
     settings_rec = _require_online_settings(db)
     gateway_url = _require_gateway_url(settings_rec)
+    if public_email_consent is not True:
+        raise http_error(
+            422,
+            "ECO-MARKET-CONSENT-REQUIRED",
+            "ies.diag.ecosystem.gateway_error",
+            detail="Public maintainer email consent is required before requesting a verification code",
+        )
     if not isinstance(email, str) or not email.strip():
         raise EcosystemValidationError("email 不能为空", params={"field": "email"})
 
     endpoint = _gateway_url(gateway_url, "/v1/otp/request")
+    payload = {"email": email, "public_email_consent": True}
     try:
         if http_client is not None:
-            resp = http_client.post(endpoint, json={"email": email})
+            resp = http_client.post(endpoint, json=payload)
         else:
             with build_http_client() as client:
-                resp = client.post(endpoint, json={"email": email})
+                resp = client.post(endpoint, json=payload)
     except httpx.HTTPError as exc:
         raise http_error(
             502,
@@ -670,6 +686,7 @@ def submit_to_market_case(
         raise _gateway_error(resp, code="ECO-MARKET-SUBMIT-FAILED")
     data = resp.json()
     return {
+        "updated": bool(data.get("updated", False)),
         "duplicate": bool(data.get("duplicate", False)),
         "pr_number": int(data["pr_number"]),
         "pr_url": str(data["pr_url"]),

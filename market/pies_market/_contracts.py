@@ -35,6 +35,8 @@ _SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 _CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|!=)?\s*(\d+\.\d+\.\d+)$")
 _SLUG_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _PUB_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,31}$")
+_EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+FORBIDDEN_REGISTRY_PUBLISHERS = frozenset({"user", "admin", "system", "official"})
 
 _FIXED_ZIP_TIME = (2020, 1, 1, 0, 0, 0)
 
@@ -252,11 +254,45 @@ def _validate_against_schema(data: Mapping[str, Any], schema_filename: str, labe
         raise MarketError(f"{label} invalid [{loc}]: {first.message}")
 
 
+def normalize_email(email: object) -> str:
+    if not isinstance(email, str):
+        raise MarketError("Email must be a string")
+    cleaned = email.strip().lower()
+    if not cleaned or not _EMAIL_RE.fullmatch(cleaned):
+        raise MarketError(f"Invalid email address: {email!r}")
+    return cleaned
+
+
 def validate_publishers_registry(pub_data: Mapping[str, Any]) -> dict[str, Any]:
     _validate_against_schema(pub_data, "publishers-1.0.0.schema.json", "publishers.yaml")
-    for pub in (pub_data.get("publishers") or {}):
-        if pub in {"ies", "user", "admin", "system", "official"}:
+    publishers = pub_data.get("publishers") or {}
+    for pub, reg in publishers.items():
+        if pub in FORBIDDEN_REGISTRY_PUBLISHERS:
             raise MarketError(f"Reserved publisher cannot be registered: {pub!r}")
+        if not isinstance(reg, Mapping):
+            raise MarketError(f"Publisher entry {pub!r} must be a mapping")
+        raw_email = reg.get("email")
+        if pub == "ies":
+            if raw_email is not None:
+                norm = normalize_email(raw_email)
+                if raw_email != norm:
+                    raise MarketError(
+                        f"Publisher {pub!r} email must be normalized lowercase: {raw_email!r}"
+                    )
+        else:
+            if not isinstance(raw_email, str) or not raw_email:
+                raise MarketError(f"Publisher {pub!r} must declare a non-empty public email")
+            norm = normalize_email(raw_email)
+            if raw_email != norm:
+                raise MarketError(
+                    f"Publisher {pub!r} email must be normalized lowercase: {raw_email!r}"
+                )
+            status = reg.get("status")
+            if status not in ("active", "suspended"):
+                raise MarketError(
+                    f"Publisher {pub!r} must declare explicit status 'active' or 'suspended' "
+                    f"(got {status!r})"
+                )
     return dict(pub_data)
 
 

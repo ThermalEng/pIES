@@ -312,6 +312,15 @@ a:focus-visible {
   word-break: break-word;
 }
 
+.market-link {
+  color: var(--market-primary);
+  text-decoration: none;
+}
+
+.market-link:hover {
+  text-decoration: underline;
+}
+
 .market-sha-row {
   display: flex;
   align-items: center;
