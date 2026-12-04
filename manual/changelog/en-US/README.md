@@ -6,14 +6,24 @@ This page records only implemented and accepted changes in reverse chronological
 
 | Scope | Current Status |
 |---|---|
-| Repository product version (`backend/pyproject.toml`) | `1.4.0` |
+| Repository product version (`backend/pyproject.toml`) | `1.5.0` |
 | Latest released version | `1.3.0` (2026-12-02 retired standalone SDK, migrated official core stage plugins and base device models into Market, shipped offline demo packages, and synced standalone `pIES-Market`) |
-| General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, and reference artifacts delivered |
-| Next development target | `1.5.0` (MCP Collaborative Workflow) |
-| Limited pilot release version | `1.4.0` |
+| General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, engineering semantics & dataset profiling, and MCP collaborative workflow delivered |
+| Next development target | `1.6.0` (Planning–Operation Closed Loop and Specialized Evaluation Ecosystem) |
+| Limited pilot release version | `1.5.0` |
 | First general public release version | `2.0.0` |
 
-## `1.4.0` — Engineering Semantics and Dataset Profiling
+## `1.5.0` — MCP Collaborative Workflow
+
+### 2026-12-04 — `1.5.0` Slice 3: Artifact Static Validation & Local-Catalog Approval Inheritance, Methodology-Only Official Skill Package, and `1.5.0` Version Bump
+
+- **When completed**: 2026-12-04 completed `1.5.0-S3` implementation, Docker backend/frontend/Playwright acceptance, and full-stack version alignment to release **`1.5.0`**.
+- **What changed**:
+  - Added separate side-effect-free static validation tools (`validate_device_model`, `validate_plugin_package`, accepting `yaml_text`/`yaml_base64` and `zip_base64`/relative `files` maps with zero DB writes or image builds) and standard local-catalog import & diagnostic inspection tools (`import_device_model`, `import_plugin_package`, `list_local_artifacts`, `get_local_artifact`) in `application/ecosystem` and `/api/mcp`, inheriting `local_upload_requires_approval` (non-admin submissions enter `pending` without triggering builds), controlled image builds, `--network=none` offline self-tests, `409` duplicate ready conflicts, and same-version retry after `build_failed`;
+  - Shipped the single-source methodology-only official Skill package under `skills/pies-mcp-workflow/` with deterministic build-time packaging to `frontend/public/skills/pies-mcp-workflow.zip`, added download entries in **Settings** (`SettingsPage`), the Help Center sidebar (`HelpPage`), and bilingual user guides, and added static guard tests ensuring zero duplicated JSON Schemas, parameter dictionaries, standalone validators, or private API clients;
+  - Synced bilingual user guides, changelogs, and roadmaps (moving delivered `1.5.0` into the baseline) and bumped product versions across `backend`, `job_runner`, `market`, `market_gateway`, and Help Center metadata to **`1.5.0`**.
+- **What problem it solved**: Completes contract-first device model and zero-SDK algorithm plugin authoring over MCP without bypassing instance governance or introducing multi-source schema drift, closing all six `1.5.0` end-to-end exit criteria.
+- **Release status**: `1.5.0` (`S1`–`S3`) is fully delivered and versioned; next milestone continues along the [Roadmap](roadmap.md) with **`1.6.0`** (Planning–Operation Closed Loop and Specialized Evaluation Ecosystem).
 
 ### 2026-12-03 — `1.5.0` Slice 2: MCP Project Modeling & Gated Compute Closure, `conversion_note`, and Plain-Text Excel Export Defense
 
@@ -34,6 +44,8 @@ This page records only implemented and accepted changes in reverse chronological
   - Mounted the in-process stateless Streamable HTTP JSON-RPC 2.0 endpoint `/api/mcp` with `inputSchema`-validated read-only discovery tools (platform semantics, public contracts, Help Center docs, enabled devices/plugins, regional FinanceProfiles, projects/saved configs, dataset profiles, validation, tasks, and sealed results/step series) plus built-in `resources` and `prompts`.
 - **What problem it solved**: Establishes a secure, zero-SDK MCP connection and read-only engineering discovery foundation sharing the same authoritative use cases and semantics as the workbench UI.
 - **Release status**: `1.5.0-S1` is delivered; next slices continue along the [Roadmap](roadmap.md) with `1.5.0-S2` (project authoring and compute closure) and `1.5.0-S3` (artifact development and official Skill package).
+
+## `1.4.0` — Engineering Semantics and Dataset Profiling
 
 Development verification for `1.4.0` completed on 2026-12-03 for pilot testing.
 

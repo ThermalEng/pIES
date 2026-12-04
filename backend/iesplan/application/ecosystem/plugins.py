@@ -59,8 +59,10 @@ logger = logging.getLogger(__name__)
 
 PLUGIN_ARCHIVE_MEDIA_TYPE = "application/zip"
 _MAX_ZIP_BYTES = 50 * 1024 * 1024
+MAX_PLUGIN_ZIP_BYTES = _MAX_ZIP_BYTES
 _MAX_UNZIPPED_BYTES = 200 * 1024 * 1024
 _MAX_ZIP_ENTRIES = 1000
+_FIXED_ZIP_DATE_TIME = (2020, 1, 1, 0, 0, 0)
 _FORBIDDEN_FILES = frozenset({"Dockerfile", ".dockerignore"})
 _SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 _CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|!=)?\s*(\d+\.\d+\.\d+)$")
@@ -192,6 +194,100 @@ def inspect_plugin_zip(zip_bytes: bytes) -> tuple[dict[str, Any], dict[str, byte
 
     _validate_manifest_dict(manifest, files=files, dirs=dirs)
     return manifest, files, dirs
+
+
+def build_plugin_zip_from_files(files: Mapping[str, str | bytes]) -> bytes:
+    """将结构化相对路径文件树确定性打包为内存插件 ZIP（严禁路径穿越、禁用文件或超限载荷）。"""
+    if not isinstance(files, Mapping) or not files:
+        raise EcosystemValidationError("插件文件树不能为空")
+    if len(files) > _MAX_ZIP_ENTRIES:
+        raise EcosystemValidationError("插件文件条目数超出上限")
+
+    normalized: list[tuple[str, bytes]] = []
+    seen_lower: dict[str, str] = {}
+    total_uncompressed = 0
+    for raw_path, raw_content in files.items():
+        if not isinstance(raw_path, str):
+            raise EcosystemValidationError("插件文件路径必须为字符串")
+        rel = _normalize_zip_rel(raw_path, is_dir=False)
+        assert rel is not None
+        low = rel.lower()
+        prev = seen_lower.get(low)
+        if prev is not None:
+            raise EcosystemValidationError(f"插件文件树存在路径或大小写碰撞: {prev!r} vs {rel!r}")
+        seen_lower[low] = rel
+        if isinstance(raw_content, str):
+            data = raw_content.encode("utf-8")
+        elif isinstance(raw_content, (bytes, bytearray)):
+            data = bytes(raw_content)
+        else:
+            raise EcosystemValidationError(
+                f"插件文件内容必须为 UTF-8 字符串或字节: {raw_path!r}",
+                params={"entry": raw_path},
+            )
+        total_uncompressed += len(data)
+        if total_uncompressed > _MAX_UNZIPPED_BYTES:
+            raise EcosystemValidationError("插件文件总大小超出上限")
+        normalized.append((rel, data))
+
+    normalized.sort(key=lambda item: item[0])
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for rel, data in normalized:
+            info = zipfile.ZipInfo(filename=rel, date_time=_FIXED_ZIP_DATE_TIME)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = (stat.S_IFREG | 0o644) << 16
+            zf.writestr(info, data)
+    zip_bytes = buf.getvalue()
+    if len(zip_bytes) > _MAX_ZIP_BYTES:
+        raise EcosystemValidationError("插件 ZIP 超出最大体积限制")
+    return zip_bytes
+
+
+def validate_plugin_package_case(
+    *,
+    zip_bytes: bytes | None = None,
+    files: Mapping[str, str | bytes] | None = None,
+) -> dict[str, Any]:
+    """无副作用静态校验算法插件 ZIP 或结构化文件树（不写入数据库、不构建镜像、不改生效目录）。"""
+    try:
+        if (zip_bytes is None) == (files is None):
+            raise EcosystemValidationError("必须且只能提供 zip_bytes 或 files 之一")
+        raw_bytes = (
+            build_plugin_zip_from_files(files) if files is not None else bytes(zip_bytes or b"")
+        )
+        manifest, extracted_files, _ = inspect_plugin_zip(raw_bytes)
+        meta = _extract_metadata_from_manifest(manifest)
+    except EcosystemValidationError as exc:
+        return {
+            "valid": False,
+            "diagnostics": [
+                {
+                    "code": exc.code,
+                    "message": str(exc),
+                    "params": dict(exc.params) if isinstance(exc.params, dict) else {},
+                }
+            ],
+            "summary": None,
+        }
+    return {
+        "valid": True,
+        "diagnostics": [],
+        "summary": {
+            "schema": meta["schema"],
+            "schema_version": meta["schema_version"],
+            "plugin_id": meta["plugin_id"],
+            "version": meta["version"],
+            "kind": meta["kind"],
+            "consumes": meta["consumes"],
+            "produces": meta["produces"],
+            "capabilities": meta["capabilities"],
+            "entrypoint": meta["entrypoint"],
+            "requirements_rel": meta["requirements_rel"],
+            "test_count": len(meta["tests"]),
+            "file_count": len(extracted_files),
+        },
+    }
 
 
 def _parse_semver(version: str) -> tuple[int, int, int]:
@@ -846,7 +942,8 @@ def upload_plugin_zip_case(
     db: Session,
     user: UserRecord,
     *,
-    zip_bytes: bytes,
+    zip_bytes: bytes | None = None,
+    files: Mapping[str, str | bytes] | None = None,
     source_origin: str = "local_upload",
     scheduler: Any | None = None,
     job_runner_client: Any | None = None,
@@ -857,12 +954,14 @@ def upload_plugin_zip_case(
     expected_identity: tuple[str, str, str] | None = None,
     allow_replace_build_failed: bool = False,
 ) -> dict[str, Any]:
-    """上传算法插件 ZIP：归档/清单校验、正交审批拦截、受控构建与断网自检。"""
+    """上传算法插件 ZIP 或文件树：归档/清单校验、正交审批拦截、受控构建与断网自检。"""
     if source_origin not in SOURCE_ORIGINS:
         raise EcosystemValidationError(
             f"source_origin 非法: {source_origin!r}", params={"source_origin": source_origin}
         )
-    raw_bytes = bytes(zip_bytes)
+    if (zip_bytes is None) == (files is None):
+        raise EcosystemValidationError("必须且只能提供 zip_bytes 或 files 之一")
+    raw_bytes = build_plugin_zip_from_files(files) if files is not None else bytes(zip_bytes or b"")
 
     manifest, files, dirs = inspect_plugin_zip(raw_bytes)
     kind = str(manifest["kind"])
@@ -1329,6 +1428,28 @@ def list_catalog_artifacts_case(
             for item in artifacts
         ]
     }
+
+
+def get_catalog_artifact_case(
+    db: Session,
+    user: UserRecord,
+    artifact_id: int,
+) -> dict[str, Any]:
+    """读取单个本地生态目录条目的审批态、构建自检态、诊断日志与成员安装态。"""
+    artifact = ecosystem_domain.get_artifact(db, artifact_id)
+    if artifact is None:
+        raise EcosystemArtifactNotFoundError(
+            "生态制品不存在", params={"artifact_id": artifact_id}
+        )
+    install = next(
+        (
+            rec
+            for rec in ecosystem_domain.list_member_installs(db, user.id, kind=artifact.kind)
+            if rec.artifact_id == artifact.id
+        ),
+        None,
+    )
+    return serialize_artifact(artifact, install=install)
 
 
 def install_artifact_for_user_case(

@@ -20,6 +20,7 @@ dist/
 # 本地设置
 .claude/settings.local.json
 frontend/public/help/manifest.json
+frontend/public/skills/pies-mcp-workflow.zip
 frontend/tsconfig.tsbuildinfo
 
 # 工作痕迹(整体不入库,仅本机保留,不得强制加入跟踪)

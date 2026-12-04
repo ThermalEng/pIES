@@ -152,6 +152,9 @@ const PAGE_MESSAGES_ZH: Record<string, string> = {
   'ies.help.not_found': '章节不存在',
   'ies.help.locale_missing': '当前语言暂未发布对应章节;可用语言: {locales}。返回顶部切换语言。',
   'ies.help.open_toc': '展开目录',
+  'ies.help.skill_title': '官方 MCP Skill 包',
+  'ies.help.skill_desc': '工程建模顺序与 Excel 清洗方法论（可选）',
+  'ies.help.skill_download': '下载 Skill 包 (.zip)',
 
   // -------------------------------------------------------------------------
   // 建模: 模型模板管理 / 模板表单 / 直接 YAML 编辑 / 候选保存(features/modeling)
@@ -596,6 +599,9 @@ const PAGE_MESSAGES_EN: Record<string, string> = {
   'ies.help.not_found': 'Section not found',
   'ies.help.locale_missing': 'This language has no published sections yet; available languages: {locales}. Switch language from the top bar.',
   'ies.help.open_toc': 'Open table of contents',
+  'ies.help.skill_title': 'Official MCP Skill',
+  'ies.help.skill_desc': 'Modeling order & Excel cleaning guide (optional)',
+  'ies.help.skill_download': 'Download Skill (.zip)',
 
   // Modeling: template management / template form / direct YAML / candidate save
   'ies.modeling.new_model': 'New model',

@@ -49,8 +49,9 @@ BACKEND_GROUPS = {
         "test_bootstrap_official_suite.py",
         "test_architecture_gates.py",
         "test_job_runner_stage_orchestration.py",
+        "test_mcp_s3.py",
     ),
-    "mcp": ("test_mcp_s1.py", "test_mcp_s2.py", "test_architecture_gates.py"),
+    "mcp": ("test_mcp_s1.py", "test_mcp_s2.py", "test_mcp_s3.py", "test_architecture_gates.py"),
 }
 BROWSER_GROUPS = {
     "auth": ("auth-navigation-model.spec.ts", "logout-failure.spec.ts"),
@@ -525,6 +526,9 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
         elif path == "frontend/scripts/generate-help.mjs":
             browser.update((SMOKE_BROWSER, HELP_BROWSER))
             frontend.add(HELP_LOGIC)
+        elif path == "frontend/scripts/generate-skill.mjs" or path.startswith("skills/"):
+            browser.update((SMOKE_BROWSER, "mcp-settings.spec.ts"))
+            frontend.add("mcp_tokens_contracts.test.mjs")
         elif path.startswith("frontend/"):
             if path.endswith((".ts", ".tsx", ".js", ".mjs", ".css")):
                 browser.update((SMOKE_BROWSER, *BASIC_SPECS))
