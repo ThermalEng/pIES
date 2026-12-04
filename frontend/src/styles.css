@@ -2048,6 +2048,27 @@ button {
   color: var(--ies-color-text);
 }
 
+.ies-help__skill-box {
+  margin-top: var(--ies-space-4);
+  padding-top: var(--ies-space-3);
+  border-top: 1px solid var(--ies-color-border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ies-space-2);
+}
+
+.ies-help__skill-title {
+  font-size: var(--ies-fs-sm);
+  color: var(--ies-color-text);
+}
+
+.ies-help__skill-desc {
+  margin: 0;
+  font-size: var(--ies-fs-xs);
+  color: var(--ies-color-text-muted);
+  line-height: 1.45;
+}
+
 .ies-help__nav-list .ies-help__nav-list {
   margin-left: var(--ies-space-3);
   border-left: 1px solid var(--ies-color-border);

@@ -1,0 +1,52 @@
+---
+name: pies-mcp-workflow
+description: Operational workflow methodology for collaborating with pIES via its stateless Streamable HTTP MCP server (/api/mcp). Covers live contract discovery, integrated energy system modeling order, non-standard Excel-to-step-CSV cleaning, authorized compute submission with mandatory evaluation confirmation, and contract-first device model / zero-SDK algorithm plugin authoring.
+---
+
+# pIES MCP Engineering Workflow Guide
+
+> **Single-Source Rule**: This skill provides operational methodology, checklists, and minimal workflow examples only. Never rely on memorized schemas, parameter dictionaries, or endpoint layouts. Always fetch authoritative schemas, platform semantics, enabled devices, and available plugins live from `/api/mcp`.
+
+## 1. Live Discovery First (Always Start Here)
+
+Before creating models, datasets, configurations, or extensions, query the live instance:
+
+1. **Platform semantics & docs**: `get_platform_semantics`, `list_help_docs`, `get_help_doc`, `list_finance_profiles`.
+2. **Authoritative schemas**: `list_public_contracts`, `get_public_contract` (or read `pies://contracts/<filename>` resources).
+3. **Active user catalog**: `list_enabled_devices` (port names, carriers, units, sign conventions) and `list_available_plugins` (exact `plugin@version` refs, capabilities, and `parameters_schema`).
+
+## 2. Integrated Energy System Modeling Order
+
+Follow this sequence when building or modifying a project via MCP:
+
+1. **Create or clone project**: `create_project` (confirm `currency`, `baseline_resolution`, `baseline_start_year`) or `clone_project`. Inspect existing state with `get_project`.
+2. **Prepare & upload canonical datasets**:
+   - Clean local spreadsheets into canonical `ies.device-data` or `ies.price-series` step CSV files using [`references/excel-cleaning-checklist.md`](references/excel-cleaning-checklist.md).
+   - Call `create_dataset` then `upload_dataset_version` with inline `csv_text` or `csv_base64` (never pass local filesystem paths) and a concise verbatim `conversion_note`.
+   - Call `get_dataset_profile` and `get_dataset_window` to verify integral energy, peaks, calendar anchors, and quality hints before binding.
+3. **Author topology & bindings**:
+   - Apply ordered semantic commands via `update_project_draft` (`model.upsert_device`, `model.upsert_connection`, `dataset.bind`, `assembly.set_finance_binding`, `assembly.set_tariff_bindings`).
+   - Use `save_project_model` only when a project-scoped custom device model is needed.
+4. **Configure finance, planning, and calculation**:
+   - Bind a regional profile via `set_project_finance_profile` (or register one via `register_finance_profile`), then save `save_project_finance_overrides`.
+   - Save `save_project_planning_config` and `save_project_calculation_config` using exact `plugin@version` refs from `list_available_plugins`.
+   - Snapshot the working state with `create_project_version`.
+5. **Validate until zero blocking diagnostics**:
+   - Call `validate_project` and fix every blocking diagnostic before any calculation.
+6. **Compute & decision loop (requires `allow_task_submission=true`)**:
+   - Confirm with the engineer all mandatory top-level `evaluation` inputs (`evaluation_years`, `construction_period`, `operation_years`, `discount_rate`, `construction_payments`, `maintenance_expenses`, optional `comparison`). Never fabricate engineering-economic assumptions silently.
+   - Submit with `submit_task` (pinning the saved `config_revision`), monitor with `get_task_detail`, and inspect sealed outputs via `get_task_result` and paginated `get_task_result_series`.
+   - Run deterministic four-dimension evaluation with `assess_task_result` and derive follow-up scenarios with `apply_task_result` (both allowed on default credentials).
+   - Use `cancel_task`, `retry_task`, `create_result_check_task`, `retry_task_evaluator`, and `select_task_result` (`adopt` / `reference`) only when authorized and requested.
+
+## 3. Credential Scope & Payload Boundaries
+
+- **Default MCP credentials**: Full read/discovery, project/draft/config/version authoring, payload dataset upload, validation, `assess_task_result`, `apply_task_result`, and artifact validation/local-catalog import.
+- **Compute-authorized credentials (`allow_task_submission=true`)**: Additionally enable `submit_task`, `cancel_task`, `retry_task`, `create_result_check_task`, `retry_task_evaluator`, and `select_task_result`.
+- **Never exposed via MCP**: Project deletion, `/admin` governance/approvals, password changes, and MCP credential management. MCP tokens are rejected on general REST routes.
+- **Pure payload exchange**: Always transmit CSVs, `.device.yaml`, and plugin packages via text, relative `files` map, or Base64 payload; never pass host or server filesystem paths.
+
+## 4. Reference Checklists
+
+- Non-standard Excel cleaning & `conversion_note` guidelines: [`references/excel-cleaning-checklist.md`](references/excel-cleaning-checklist.md)
+- Device model & zero-SDK algorithm plugin authoring workflow: [`references/artifact-authoring-examples.md`](references/artifact-authoring-examples.md)

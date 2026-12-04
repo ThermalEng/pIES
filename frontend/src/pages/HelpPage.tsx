@@ -359,6 +359,18 @@ export default function HelpPage() {
               {interpolate(pt('ies.help.locale_missing'), { locales: manifest.locales.join(', ') })}
             </p>
           )}
+          <div className="ies-help__skill-box">
+            <strong className="ies-help__skill-title">{pt('ies.help.skill_title')}</strong>
+            <p className="ies-help__skill-desc">{pt('ies.help.skill_desc')}</p>
+            <a
+              href="/skills/pies-mcp-workflow.zip"
+              download="pies-mcp-workflow.zip"
+              className="ies-btn ies-btn--secondary ies-btn--sm"
+              data-testid="help-skill-download"
+            >
+              {pt('ies.help.skill_download')}
+            </a>
+          </div>
         </nav>
 
         <main className="ies-help__content">

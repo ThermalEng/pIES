@@ -5,6 +5,9 @@
  *   node scripts/run-logic-tests.mjs mcp_tokens_contracts.test.mjs
  */
 
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { inflateRawSync } from 'node:zlib'
 import {
   buildMcpClientConfigJson,
   createMcpToken,
@@ -14,6 +17,7 @@ import {
 } from '../src/features/auth/index.ts'
 import { messagesZh } from '../src/i18n/messages_zh.ts'
 import { messagesEn } from '../src/i18n/messages_en.ts'
+import { PAGE_MESSAGES_ZH, PAGE_MESSAGES_EN } from '../src/i18n/pageMessages.ts'
 
 let failures = 0
 function check(name, cond, detail = '') {
@@ -167,6 +171,9 @@ const requiredKeys = [
   'ies.mcp.created_at',
   'ies.mcp.revoke',
   'ies.mcp.revoked_notice',
+  'ies.mcp.skill_title',
+  'ies.mcp.skill_desc',
+  'ies.mcp.skill_download',
 ]
 for (const key of requiredKeys) {
   check(
@@ -175,6 +182,93 @@ for (const key of requiredKeys) {
       messagesZh[key].length > 0 &&
       typeof messagesEn[key] === 'string' &&
       messagesEn[key].length > 0,
+  )
+}
+
+for (const key of ['ies.help.skill_title', 'ies.help.skill_desc', 'ies.help.skill_download']) {
+  check(
+    `pageMessages parity: ${key}`,
+    typeof PAGE_MESSAGES_ZH[key] === 'string' &&
+      PAGE_MESSAGES_ZH[key].length > 0 &&
+      typeof PAGE_MESSAGES_EN[key] === 'string' &&
+      PAGE_MESSAGES_EN[key].length > 0,
+  )
+}
+
+// 4. 1.5.0-S3 官方方法论 Skill 包静态分发与防漂移守卫（零复制 JSON Schema / 私有客户端 / 独立脚本）
+function readZipEntries(buf) {
+  const entries = new Map()
+  let offset = 0
+  while (offset + 30 <= buf.length && buf.readUInt32LE(offset) === 0x04034b50) {
+    const method = buf.readUInt16LE(offset + 8)
+    const compSize = buf.readUInt32LE(offset + 18)
+    const nameLen = buf.readUInt16LE(offset + 26)
+    const extraLen = buf.readUInt16LE(offset + 28)
+    const nameStart = offset + 30
+    const name = buf.subarray(nameStart, nameStart + nameLen).toString('utf8')
+    const dataStart = nameStart + nameLen + extraLen
+    const raw = buf.subarray(dataStart, dataStart + compSize)
+    const data = method === 0 ? raw : method === 8 ? inflateRawSync(raw) : null
+    if (data === null) throw new Error(`Unsupported ZIP method ${method} for ${name}`)
+    entries.set(name, data.toString('utf8'))
+    offset = dataStart + compSize
+  }
+  return entries
+}
+
+{
+  const zipPath = resolve(process.cwd(), 'public/skills/pies-mcp-workflow.zip')
+  const zipBuf = readFileSync(zipPath)
+  check('官方 Skill ZIP 魔数合法 (PK\\x03\\x04)', zipBuf.length > 100 && zipBuf.readUInt32LE(0) === 0x04034b50)
+
+  const entries = readZipEntries(zipBuf)
+  const names = [...entries.keys()]
+  check(
+    '官方 Skill 包含 SKILL.md 与两个方法论参考文档',
+    entries.has('pies-mcp-workflow/SKILL.md') &&
+      entries.has('pies-mcp-workflow/references/excel-cleaning-checklist.md') &&
+      entries.has('pies-mcp-workflow/references/artifact-authoring-examples.md'),
+    JSON.stringify(names),
+  )
+
+  const forbiddenExts = ['.py', '.js', '.mjs', '.cjs', '.ts', '.sh', '.json']
+  check(
+    '官方 Skill 不包含独立校验脚本或复制的 JSON Schema 文件',
+    names.every((n) => !forbiddenExts.some((ext) => n.toLowerCase().endsWith(ext))),
+    JSON.stringify(names),
+  )
+
+  const forbiddenSnippets = [
+    '"$schema"',
+    'json-schema.org',
+    'pies_sdk',
+    'requests.post',
+    'httpx.Client',
+    "fetch('/api/",
+    'fetch("/api/',
+  ]
+  for (const [entryName, text] of entries.entries()) {
+    for (const bad of forbiddenSnippets) {
+      check(
+        `官方 Skill 反漂移守卫 (${entryName} 不含 ${bad})`,
+        !text.includes(bad),
+      )
+    }
+  }
+  const skillMd = entries.get('pies-mcp-workflow/SKILL.md') ?? ''
+  check(
+    'SKILL.md 引导实时调用 MCP 发现工具',
+    skillMd.includes('get_public_contract') &&
+      skillMd.includes('get_platform_semantics') &&
+      skillMd.includes('list_enabled_devices') &&
+      skillMd.includes('list_available_plugins'),
+  )
+  const excelMd = entries.get('pies-mcp-workflow/references/excel-cleaning-checklist.md') ?? ''
+  check(
+    'excel-cleaning-checklist.md 明确区分 price-series 禁止 # dataset_id 且涵盖 monthly_daily',
+    excelMd.includes('monthly_daily') &&
+      excelMd.includes('price-series-csv') &&
+      excelMd.includes('do **not** add `# dataset_id`'),
   )
 }
 
