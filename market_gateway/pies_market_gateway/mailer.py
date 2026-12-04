@@ -19,6 +19,7 @@ def _send_email(
     to_email: str,
     subject: str,
     body: str,
+    timeout: float = 15.0,
 ) -> None:
     msg = EmailMessage()
     msg["From"] = settings.smtp_from
@@ -27,7 +28,7 @@ def _send_email(
     msg.set_content(body, charset="utf-8")
 
     try:
-        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as smtp:
+        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=timeout) as smtp:
             if settings.smtp_use_tls:
                 smtp.ehlo()
                 smtp.starttls()
@@ -79,6 +80,7 @@ def send_ci_failure_email(
     failed_jobs: Sequence[str] = (),
     failed_steps: Sequence[str] = (),
     diagnostic_lines: Sequence[str] = (),
+    timeout: float = 15.0,
 ) -> None:
     """Send concise CI validation failure diagnostics and same-version resubmission guidance."""
     lines = [
@@ -114,6 +116,7 @@ def send_ci_failure_email(
         to_email=to_email,
         subject=f"[pIES Market] 自动校验未通过 / CI Failed: {artifact_id} ({ver_label}) PR #{pr_number}",
         body="\n".join(lines) + "\n",
+        timeout=timeout,
     )
 
 
@@ -126,6 +129,7 @@ def send_pr_merged_email(
     pr_number: int,
     pr_url: str,
     market_public_url: str,
+    timeout: float = 15.0,
 ) -> None:
     """Send notification that a submission PR was approved and merged to main."""
     body = (
@@ -146,6 +150,7 @@ def send_pr_merged_email(
             f"{artifact_id} ({ver_label}) PR #{pr_number}"
         ),
         body=body,
+        timeout=timeout,
     )
 
 
@@ -158,6 +163,7 @@ def send_pr_closed_email(
     pr_number: int,
     pr_url: str,
     feedback_summary: str | None = None,
+    timeout: float = 15.0,
 ) -> None:
     """Send notification that a submission PR was closed without merging."""
     lines = [
@@ -180,4 +186,5 @@ def send_pr_closed_email(
         to_email=to_email,
         subject=f"[pIES Market] 投稿已关闭 / Submission Closed: {artifact_id} ({ver_label}) PR #{pr_number}",
         body="\n".join(lines) + "\n",
+        timeout=timeout,
     )

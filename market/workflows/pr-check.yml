@@ -32,9 +32,12 @@ jobs:
       - name: Run read-only market PR validation with --network=none Docker self-tests
         env:
           MARKET_BASE_REF: origin/${{ github.base_ref || 'main' }}
+          PR_HEAD_REF: ${{ github.head_ref }}
+          PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           MKT_WORK="$RUNNER_TEMP/pies-market-${{ github.run_id }}"
           mkdir -p "$MKT_WORK"
+          printf '%s' "$PR_BODY" > "$MKT_WORK/pr_body.txt"
           docker run --rm \
             -v "$(command -v docker):/usr/local/bin/docker:ro" \
             -v /var/run/docker.sock:/var/run/docker.sock \
@@ -45,6 +48,7 @@ jobs:
             -e PIES_PLUGIN_BASE_IMAGE="$PIES_PLUGIN_BASE_IMAGE" \
             -e PIES_RUN_DOCKER_TESTS=1 \
             -e MARKET_BASE_REF="$MARKET_BASE_REF" \
+            -e PR_HEAD_REF="$PR_HEAD_REF" \
             python:3.12-slim \
-            sh -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends git >/dev/null && cp -a /repo /tmp/repo && cd /tmp/repo && git config --global --add safe.directory /tmp/repo && pip install --no-cache-dir ".[dev]" && ruff check pies_market tests && python -m pies_market.check_pr --market-root . --base-ref "$MARKET_BASE_REF" --docker-selftest --json && pytest -vv -ra tests'
+            sh -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends git >/dev/null && cp -a /repo /tmp/repo && cd /tmp/repo && git config --global --add safe.directory /tmp/repo && pip install --no-cache-dir ".[dev]" && ruff check pies_market tests && python -m pies_market.check_pr --market-root . --base-ref "$MARKET_BASE_REF" --pr-head-ref "$PR_HEAD_REF" --pr-body-file /mkt-work/pr_body.txt --docker-selftest --json && pytest -vv -ra tests'
           rm -rf "$MKT_WORK" || true
