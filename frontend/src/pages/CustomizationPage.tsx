@@ -605,6 +605,7 @@ export default function CustomizationPage() {
 
   const handleSubmitMarketPr = async () => {
     if (!isSubmitTokenValidForCurrentEmail || !subFile) return
+    const seq = submitAuthSeqRef.current
     setSubBusy(true)
     setSubError(null)
     setSubResult(null)
@@ -620,11 +621,15 @@ export default function CustomizationPage() {
         readme_markdown: subReadme,
         file: subFile,
       })
+      if (submitAuthSeqRef.current !== seq) return
       setSubResult(res)
     } catch (err) {
+      if (submitAuthSeqRef.current !== seq) return
       setSubError(errorMessage(err))
     } finally {
-      setSubBusy(false)
+      if (submitAuthSeqRef.current === seq) {
+        setSubBusy(false)
+      }
     }
   }
 
