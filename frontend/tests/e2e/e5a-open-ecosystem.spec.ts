@@ -325,6 +325,21 @@ test.describe('E5a open ecosystem product integration', () => {
     })
     await page.getByPlaceholder('6-digit OTP').fill('123456')
     await page.getByRole('button', { name: /验证凭证|Verify OTP/i }).click()
+    await expect(page.locator('#sub-kind')).toBeVisible()
+    // 取消勾选公开同意后必须立即撤销已验证令牌与第 3 步提交区
+    await page.locator('#sub-email-consent').uncheck()
+    await expect(page.locator('#sub-kind')).toBeHidden()
+    // 修改邮箱后也必须重置勾选并重新验证
+    await page.locator('#sub-email-consent').check()
+    await page.getByPlaceholder('author@example.com').fill('dev2@example.com')
+    await expect(page.locator('#sub-email-consent')).not.toBeChecked()
+    await expect(sendOtpBtn).toBeDisabled()
+    // 回到原邮箱重新勾选并验证后完成投稿与同版本更新
+    await page.getByPlaceholder('author@example.com').fill('dev@example.com')
+    await page.locator('#sub-email-consent').check()
+    await sendOtpBtn.click()
+    await page.getByPlaceholder('6-digit OTP').fill('123456')
+    await page.getByRole('button', { name: /验证凭证|Verify OTP/i }).click()
     await page.locator('#sub-kind').selectOption('evaluator')
     await page.locator('#sub-id').fill('acme.evaluator.carbon')
     await page.locator('#sub-ver').fill('1.0.0')

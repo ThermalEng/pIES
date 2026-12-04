@@ -196,6 +196,7 @@ export default function CustomizationPage() {
   const [challengeToken, setChallengeToken] = useState('')
   const [otpCode, setOtpCode] = useState('')
   const [submissionToken, setSubmissionToken] = useState('')
+  const [verifiedEmail, setVerifiedEmail] = useState('')
   const [subKind, setSubKind] = useState<ArtifactKindDto>('device_model')
   const [subArtifactId, setSubArtifactId] = useState('')
   const [subVersion, setSubVersion] = useState('1')
@@ -526,6 +527,33 @@ export default function CustomizationPage() {
     settings && settings.market_mode === 'online' && settings.submission_gateway_url,
   )
 
+  const clearSubmitAuth = () => {
+    setChallengeToken('')
+    setOtpCode('')
+    setSubmissionToken('')
+    setVerifiedEmail('')
+  }
+
+  const handleSubmitEmailChange = (nextEmail: string) => {
+    setSubmitEmail(nextEmail)
+    setPublicEmailConsent(false)
+    clearSubmitAuth()
+    setSubResult(null)
+    setSubError(null)
+  }
+
+  const handlePublicEmailConsentChange = (checked: boolean) => {
+    setPublicEmailConsent(checked)
+    if (!checked) {
+      clearSubmitAuth()
+      setSubResult(null)
+    }
+  }
+
+  const isSubmitTokenValidForCurrentEmail = Boolean(
+    submissionToken && publicEmailConsent && verifiedEmail && verifiedEmail === submitEmail.trim(),
+  )
+
   const handleRequestOtp = async () => {
     if (!submitEmail.trim() || !publicEmailConsent) return
     setSubBusy(true)
@@ -541,16 +569,18 @@ export default function CustomizationPage() {
   }
 
   const handleVerifyOtp = async () => {
-    if (!submitEmail.trim() || !otpCode.trim() || !challengeToken) return
+    const email = submitEmail.trim()
+    if (!email || !publicEmailConsent || !otpCode.trim() || !challengeToken) return
     setSubBusy(true)
     setSubError(null)
     try {
       const res = await verifyMarketSubmitOtp({
-        email: submitEmail.trim(),
+        email,
         otp_code: otpCode.trim(),
         challenge_token: challengeToken,
       })
       setSubmissionToken(res.submission_token)
+      setVerifiedEmail(email)
     } catch (err) {
       setSubError(errorMessage(err))
     } finally {
@@ -559,7 +589,7 @@ export default function CustomizationPage() {
   }
 
   const handleSubmitMarketPr = async () => {
-    if (!submissionToken || !subFile) return
+    if (!isSubmitTokenValidForCurrentEmail || !subFile) return
     setSubBusy(true)
     setSubError(null)
     setSubResult(null)
@@ -845,7 +875,17 @@ export default function CustomizationPage() {
             actions={
               <div className="ies-flex">
                 {canSubmitToMarket ? (
-                  <Button variant="secondary" size="sm" onClick={() => { setSubResult(null); setSubError(null); setSubmitOpen(true) }}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setPublicEmailConsent(false)
+                      clearSubmitAuth()
+                      setSubResult(null)
+                      setSubError(null)
+                      setSubmitOpen(true)
+                    }}
+                  >
                     {pt('ies.eco.submit_market_btn')}
                   </Button>
                 ) : null}
@@ -1354,7 +1394,7 @@ export default function CustomizationPage() {
               <div className="ies-form-row">
                 <Input
                   value={submitEmail}
-                  onChange={(e) => setSubmitEmail(e.target.value)}
+                  onChange={(e) => handleSubmitEmailChange(e.target.value)}
                   placeholder="author@example.com"
                   aria-label={pt('ies.eco.submit_email')}
                 />
@@ -1379,14 +1419,14 @@ export default function CustomizationPage() {
                   id="sub-email-consent"
                   type="checkbox"
                   checked={publicEmailConsent}
-                  onChange={(e) => setPublicEmailConsent(e.target.checked)}
+                  onChange={(e) => handlePublicEmailConsentChange(e.target.checked)}
                 />
                 <span>{pt('ies.eco.submit_email_consent')}</span>
               </label>
             </div>
           </Card>
 
-          {challengeToken ? (
+          {challengeToken && publicEmailConsent ? (
             <Card title={pt('ies.eco.submit_step2')}>
               <div className="ies-form-row">
                 <Input
@@ -1402,7 +1442,7 @@ export default function CustomizationPage() {
             </Card>
           ) : null}
 
-          {submissionToken ? (
+          {isSubmitTokenValidForCurrentEmail ? (
             <Card title={pt('ies.eco.submit_step3')}>
               <div className="ies-form-grid">
                 <FormField label={pt('ies.eco.col_kind')} htmlFor="sub-kind">
