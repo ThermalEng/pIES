@@ -832,22 +832,15 @@ def _tool_import_plugin_package(
 ) -> dict[str, Any]:
     scheduler, job_runner_client, session_factory = _runtime_handles(request)
     wait_for_build = True if scheduler is None else bool(args.get("wait_for_build", True))
-    if "zip_base64" in args:
-        return ecosystem_app.upload_plugin_zip_case(
-            db,
-            user,
-            zip_bytes=_decode_plugin_zip_base64(args["zip_base64"]),
-            source_origin=args.get("source_origin", "local_upload"),
-            scheduler=scheduler,
-            job_runner_client=job_runner_client,
-            session_factory=session_factory,
-            wait_for_build=wait_for_build,
-            allow_replace_build_failed=True,
-        )
+    zip_bytes = (
+        _decode_plugin_zip_base64(args["zip_base64"]) if "zip_base64" in args else None
+    )
+    files = None if zip_bytes is not None else args["files"]
     return ecosystem_app.upload_plugin_zip_case(
         db,
         user,
-        files=args["files"],
+        zip_bytes=zip_bytes,
+        files=files,
         source_origin=args.get("source_origin", "local_upload"),
         scheduler=scheduler,
         job_runner_client=job_runner_client,
