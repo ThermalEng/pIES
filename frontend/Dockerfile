@@ -7,6 +7,9 @@ RUN npm install
 COPY frontend/ ./
 # manual/ 在仓库根(构建上下文), 帮助中心 manifest 生成器消费(FE-DOC-01)
 COPY manual/ /manual/
+# skills/ 在仓库根(构建上下文), 官方 MCP 协同方法论 Skill 包生成器消费(1.5.0-S3)
+COPY skills/ /skills/
+ENV SKILLS_DIR=/skills
 # 产品版本只从后端 pyproject 元数据读取,避免前后端重复维护版本号。
 COPY backend/pyproject.toml /app/backend-pyproject.toml
 ENV PRODUCT_PYPROJECT=/app/backend-pyproject.toml

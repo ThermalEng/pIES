@@ -99,6 +99,14 @@ def _require_mcp_auth(
 McpAuth = Annotated[tuple[UserRecord, McpTokenRecord], Depends(_require_mcp_auth)]
 
 
+def _runtime_handles(request: Request) -> tuple[Any, Any, Any]:
+    bootstrap = getattr(request.app.state, "bootstrap_context", None)
+    scheduler = getattr(request.app.state, "scheduler", None)
+    job_runner_client = getattr(bootstrap, "job_runner_client", None) if bootstrap is not None else None
+    session_factory = getattr(bootstrap, "session_factory", None) if bootstrap is not None else None
+    return scheduler, job_runner_client, session_factory
+
+
 def _stage_registries(request: Request) -> dict[str, Any]:
     bootstrap = getattr(request.app.state, "bootstrap_context", None)
     if bootstrap is None:
@@ -740,6 +748,127 @@ def _tool_select_task_result(
         channel="mcp_token",
         mcp_token_id=tok.id,
     )
+
+
+# ---------------------------------------------------------------------------
+# S3 制品开发静态校验、本地目录标准入库与自检诊断查询工具（默认 MCP 凭证允许）
+# ---------------------------------------------------------------------------
+
+
+def _decode_yaml_payload(args: dict[str, Any]) -> bytes:
+    """将纯载荷 UTF-8 文本或 Base64 字节流解码为设备模型 YAML 字节（严禁服务端路径）。"""
+    max_bytes = ecosystem_app.MAX_DEVICE_YAML_BYTES
+    yaml_text = args.get("yaml_text")
+    yaml_base64 = args.get("yaml_base64")
+    if yaml_text is not None:
+        raw = yaml_text.encode("utf-8")
+    else:
+        assert isinstance(yaml_base64, str)
+        max_b64_chars = ((max_bytes + 2) // 3) * 4 + 16
+        if len(yaml_base64) > max_b64_chars:
+            raise http_error(413, "API-REQ-001", "ies.error.file_too_large", max_bytes=max_bytes)
+        try:
+            raw = base64.b64decode(yaml_base64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise http_error(
+                400, "API-REQ-001", "ies.error.invalid_base64", field="yaml_base64"
+            ) from exc
+    if not raw:
+        raise http_error(400, "API-REQ-001", "ies.error.empty_file")
+    if len(raw) > max_bytes:
+        raise http_error(413, "API-REQ-001", "ies.error.file_too_large", max_bytes=max_bytes)
+    return raw
+
+
+def _decode_plugin_zip_base64(raw_b64: str) -> bytes:
+    """将纯载荷 Base64 字符串解码为插件 ZIP 字节，复用插件归档大小上限（严禁服务端路径）。"""
+    max_bytes = ecosystem_app.MAX_PLUGIN_ZIP_BYTES
+    max_b64_chars = ((max_bytes + 2) // 3) * 4 + 16
+    if len(raw_b64) > max_b64_chars:
+        raise http_error(413, "API-REQ-001", "ies.error.file_too_large", max_bytes=max_bytes)
+    try:
+        raw = base64.b64decode(raw_b64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise http_error(
+            400, "API-REQ-001", "ies.error.invalid_base64", field="zip_base64"
+        ) from exc
+    if not raw:
+        raise http_error(400, "API-REQ-001", "ies.error.empty_file")
+    if len(raw) > max_bytes:
+        raise http_error(413, "API-REQ-001", "ies.error.file_too_large", max_bytes=max_bytes)
+    return raw
+
+
+def _tool_validate_device_model(
+    _db: Session, _user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return ecosystem_app.validate_device_model_case(yaml_text=_decode_yaml_payload(args))
+
+
+def _tool_validate_plugin_package(
+    _db: Session, _user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    if "zip_base64" in args:
+        return ecosystem_app.validate_plugin_package_case(
+            zip_bytes=_decode_plugin_zip_base64(args["zip_base64"])
+        )
+    return ecosystem_app.validate_plugin_package_case(files=args["files"])
+
+
+def _tool_import_device_model(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return ecosystem_app.import_device_model_case(
+        db,
+        user,
+        yaml_text=_decode_yaml_payload(args),
+        revision=args.get("revision", 1),
+        source_origin=args.get("source_origin", "local_upload"),
+    )
+
+
+def _tool_import_plugin_package(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, request: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    scheduler, job_runner_client, session_factory = _runtime_handles(request)
+    wait_for_build = True if scheduler is None else bool(args.get("wait_for_build", True))
+    zip_bytes = (
+        _decode_plugin_zip_base64(args["zip_base64"]) if "zip_base64" in args else None
+    )
+    files = None if zip_bytes is not None else args["files"]
+    return ecosystem_app.upload_plugin_zip_case(
+        db,
+        user,
+        zip_bytes=zip_bytes,
+        files=files,
+        source_origin=args.get("source_origin", "local_upload"),
+        scheduler=scheduler,
+        job_runner_client=job_runner_client,
+        session_factory=session_factory,
+        wait_for_build=wait_for_build,
+        allow_replace_build_failed=True,
+    )
+
+
+def _tool_list_local_artifacts(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return ecosystem_app.list_catalog_artifacts_case(
+        db,
+        user,
+        kind=args.get("kind"),
+        approval_status=args.get("approval_status"),
+    )
+
+
+def _tool_get_local_artifact(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return {
+        "artifact": ecosystem_app.get_catalog_artifact_case(
+            db, user, args["artifact_id"]
+        )
+    }
 
 
 ToolHandler = Callable[[Session, UserRecord, McpTokenRecord, Request, dict[str, Any]], dict[str, Any]]
@@ -1457,6 +1586,169 @@ _TOOLS: tuple[_ToolSpec, ...] = (
         _tool_select_task_result,
         requires_task_submission=True,
     ),
+    # --- S3 制品静态校验、标准本地入库与自检诊断工具（默认 MCP 凭证允许） ---
+    _ToolSpec(
+        "validate_device_model",
+        "Statelessly validate an ies.device-model@1.0.0 YAML payload (yaml_text or yaml_base64) "
+        "against public contracts with zero database writes or catalog changes.",
+        {
+            "type": "object",
+            "properties": {
+                "yaml_text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "UTF-8 .device.yaml text (mutually exclusive with yaml_base64).",
+                },
+                "yaml_base64": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": (
+                        "Base64-encoded .device.yaml bytes (mutually exclusive with yaml_text)."
+                    ),
+                },
+            },
+            "oneOf": [{"required": ["yaml_text"]}, {"required": ["yaml_base64"]}],
+            "additionalProperties": False,
+        },
+        _tool_validate_device_model,
+    ),
+    _ToolSpec(
+        "validate_plugin_package",
+        "Statelessly validate an ies.algorithm-plugin@1.0.0 package from Base64 ZIP (zip_base64) "
+        "or relative file tree map (files) with zero database writes or image builds.",
+        {
+            "type": "object",
+            "properties": {
+                "zip_base64": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Base64-encoded .algorithm.zip bytes (mutually exclusive with files).",
+                },
+                "files": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "additionalProperties": {"type": "string"},
+                    "description": (
+                        "Relative POSIX path to UTF-8 text mapping including plugin.yaml "
+                        "(mutually exclusive with zip_base64; server paths forbidden)."
+                    ),
+                },
+            },
+            "oneOf": [{"required": ["zip_base64"]}, {"required": ["files"]}],
+            "additionalProperties": False,
+        },
+        _tool_validate_plugin_package,
+    ),
+    _ToolSpec(
+        "import_device_model",
+        "Import an ies.device-model@1.0.0 YAML payload into the standard local ecosystem catalog. "
+        "Inherits local_upload_requires_approval (non-admin enters pending approval when enabled), "
+        "single active version upgrades, and 409 conflict on duplicate stable_id+revision.",
+        {
+            "type": "object",
+            "properties": {
+                "yaml_text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "UTF-8 .device.yaml text (mutually exclusive with yaml_base64).",
+                },
+                "yaml_base64": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": (
+                        "Base64-encoded .device.yaml bytes (mutually exclusive with yaml_text)."
+                    ),
+                },
+                "revision": {"type": "integer", "minimum": 1, "default": 1},
+                "source_origin": {
+                    "type": "string",
+                    "enum": ["local_upload", "offline_import"],
+                    "default": "local_upload",
+                },
+            },
+            "oneOf": [{"required": ["yaml_text"]}, {"required": ["yaml_base64"]}],
+            "additionalProperties": False,
+        },
+        _tool_import_device_model,
+    ),
+    _ToolSpec(
+        "import_plugin_package",
+        "Upload an algorithm plugin package (zip_base64 or relative files map) via the standard "
+        "local ecosystem pipeline. Inherits local_upload_requires_approval (non-admin enters pending "
+        "without building), controlled image build, --network=none offline self-test, 409 conflict "
+        "on duplicate ready version, and same-version re-upload after build_failed.",
+        {
+            "type": "object",
+            "properties": {
+                "zip_base64": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Base64-encoded .algorithm.zip bytes (mutually exclusive with files).",
+                },
+                "files": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "additionalProperties": {"type": "string"},
+                    "description": (
+                        "Relative POSIX path to UTF-8 text mapping including plugin.yaml "
+                        "(mutually exclusive with zip_base64; server paths forbidden)."
+                    ),
+                },
+                "source_origin": {
+                    "type": "string",
+                    "enum": ["local_upload", "offline_import"],
+                    "default": "local_upload",
+                },
+                "wait_for_build": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Wait for controlled build and offline self-test when approved.",
+                },
+            },
+            "oneOf": [{"required": ["zip_base64"]}, {"required": ["files"]}],
+            "additionalProperties": False,
+        },
+        _tool_import_plugin_package,
+    ),
+    _ToolSpec(
+        "list_local_artifacts",
+        "List local ecosystem catalog artifacts with approval_status, install_status, diagnostics, "
+        "and current member installation state.",
+        {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "device_model",
+                        "predictor",
+                        "generator",
+                        "solver",
+                        "evaluator",
+                        "algorithm",
+                    ],
+                },
+                "approval_status": {
+                    "type": "string",
+                    "enum": ["pending", "approved", "rejected"],
+                },
+            },
+            "additionalProperties": False,
+        },
+        _tool_list_local_artifacts,
+    ),
+    _ToolSpec(
+        "get_local_artifact",
+        "Inspect a single local ecosystem artifact by artifact_id, including approval_status, "
+        "install_status, image_ref, and build/offline self-test diagnostics.",
+        {
+            "type": "object",
+            "required": ["artifact_id"],
+            "properties": {"artifact_id": {"type": "integer", "minimum": 1}},
+            "additionalProperties": False,
+        },
+        _tool_get_local_artifact,
+    ),
 )
 
 _TOOL_ENTRIES: dict[str, tuple[Draft202012Validator, _ToolSpec]] = {
@@ -1612,8 +1904,14 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
                             "2. Keep device models purely technical (no prices, costs, or code "
                             "paths) and plugins zero-SDK pure CLI processes reading `PIES_WORK_IN` "
                             "(/work/in) and writing `PIES_WORK_OUT` (/work/out).\n"
-                            "3. Validate against public contracts before importing into the local "
-                            "ecosystem catalog."
+                            "3. First run side-effect-free static validation "
+                            "(`validate_device_model` or `validate_plugin_package`) until "
+                            "`valid=true`.\n"
+                            "4. When ready, import into the standard local ecosystem catalog via "
+                            "`import_device_model` or `import_plugin_package` (which inherits "
+                            "`local_upload_requires_approval`, controlled image builds, and "
+                            "`--network=none` offline self-tests) and inspect status or build/self-test "
+                            "diagnostics via `list_local_artifacts` / `get_local_artifact`."
                         ),
                     },
                 }
@@ -1711,8 +2009,10 @@ def _dispatch_rpc(
                 "instructions": (
                     "pIES stateless MCP adapter. Discover engineering semantics, public schemas, "
                     "enabled devices/plugins, author projects, upload step datasets via payload, "
-                    "save configs/versions, validate diagnostics, and (when allow_task_submission "
-                    "is enabled on the credential) submit/manage compute tasks and scheme selection."
+                    "save configs/versions, validate diagnostics, validate/import device models "
+                    "and algorithm plugins via the standard local catalog, and (when "
+                    "allow_task_submission is enabled on the credential) submit/manage compute "
+                    "tasks and scheme selection."
                 ),
             },
         )

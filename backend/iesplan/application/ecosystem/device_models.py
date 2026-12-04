@@ -36,25 +36,19 @@ from iesplan.identity.contracts import UserRecord
 from iesplan.storage import attach, detach, find_refs_by_owner, get_object, put_object
 
 DEVICE_MODEL_MEDIA_TYPE = "application/json"
+MAX_DEVICE_YAML_BYTES = 2 * 1024 * 1024
 
 
-def import_device_model_case(
-    db: Session,
-    user: UserRecord,
-    *,
-    yaml_text: str | bytes,
-    revision: int = 1,
-    source_origin: str = "local_upload",
-    expected_device_id: str | None = None,
-) -> dict[str, Any]:
-    """导入/上传 ies.device-model@1.0.0：严格保留 ID 与 revision，同版本 409 拒绝，异版本覆盖升级。"""
-    if source_origin not in SOURCE_ORIGINS:
-        raise EcosystemValidationError(
-            f"source_origin 非法: {source_origin!r}", params={"source_origin": source_origin}
-        )
-    rev = int(revision)
+def _parse_and_validate_device_model(yaml_text: str | bytes) -> tuple[Any, dict[str, Any]]:
+    """纯静态解析与校验 ies.device-model@1.0.0（零数据库与存储副作用）。"""
     raw_bytes = yaml_text.encode("utf-8") if isinstance(yaml_text, str) else bytes(yaml_text)
-
+    if not raw_bytes:
+        raise EcosystemValidationError("设备模型 YAML 不能为空")
+    if len(raw_bytes) > MAX_DEVICE_YAML_BYTES:
+        raise EcosystemValidationError(
+            "设备模型 YAML 超出最大体积限制",
+            params={"max_bytes": MAX_DEVICE_YAML_BYTES},
+        )
     try:
         text_str = raw_bytes.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -75,6 +69,62 @@ def import_device_model_case(
         )
 
     doc = parsed.document
+    validate_artifact_stable_id(doc.device.id, expected_kind="device_model")
+    summary = {
+        "schema": SCHEMA_ID,
+        "schema_version": SCHEMA_VERSION,
+        "stable_id": doc.device.id,
+        "names": dict(doc.device.names),
+        "properties": sorted(doc.properties.keys()),
+        "interfaces": [
+            {"name": name, "type": iface.type, "carrier": iface.carrier, "unit": iface.unit}
+            for name, iface in doc.interfaces.items()
+        ],
+    }
+    return doc, summary
+
+
+def validate_device_model_case(*, yaml_text: str | bytes) -> dict[str, Any]:
+    """无副作用静态校验 ies.device-model@1.0.0 YAML（不写入数据库、不改变实例生效目录）。"""
+    try:
+        _, summary = _parse_and_validate_device_model(yaml_text)
+    except EcosystemValidationError as exc:
+        raw_diags = exc.params.get("diagnostics") if isinstance(exc.params, dict) else None
+        if isinstance(raw_diags, list) and raw_diags:
+            diagnostics = raw_diags
+        else:
+            diagnostics = [
+                {
+                    "code": exc.code,
+                    "message": str(exc),
+                    "params": dict(exc.params) if isinstance(exc.params, dict) else {},
+                }
+            ]
+        return {"valid": False, "diagnostics": diagnostics, "summary": None}
+    return {"valid": True, "diagnostics": [], "summary": summary}
+
+
+def import_device_model_case(
+    db: Session,
+    user: UserRecord,
+    *,
+    yaml_text: str | bytes,
+    revision: int = 1,
+    source_origin: str = "local_upload",
+    expected_device_id: str | None = None,
+) -> dict[str, Any]:
+    """导入/上传 ies.device-model@1.0.0：严格保留 ID 与 revision，同版本 409 拒绝，异版本覆盖升级。"""
+    if source_origin not in SOURCE_ORIGINS:
+        raise EcosystemValidationError(
+            f"source_origin 非法: {source_origin!r}", params={"source_origin": source_origin}
+        )
+    rev = int(revision)
+    if rev < 1:
+        raise EcosystemValidationError(
+            f"设备模型 revision 须为正整数: {rev!r}", params={"revision": rev}
+        )
+
+    doc, _ = _parse_and_validate_device_model(yaml_text)
     stable_id = doc.device.id
     if expected_device_id is not None and stable_id != expected_device_id:
         raise EcosystemValidationError(
@@ -82,7 +132,6 @@ def import_device_model_case(
             code="ECO-MARKET-IDENTITY-MISMATCH",
             params={"expected_id": expected_device_id, "actual_id": stable_id, "kind": "device_model"},
         )
-    validate_artifact_stable_id(stable_id, expected_kind="device_model")
     canon_bytes = canonical_bytes(doc)
     version_str = str(rev)
 

@@ -311,6 +311,20 @@ export default function SettingsPage() {
           actions={mcpLoading ? <Badge label={t('ies.common.loading')} variant="neutral" /> : undefined}
         >
           <p className="ies-form-message">{t('ies.mcp.subtitle')}</p>
+          <div className="ies-mcp-item" style={{ marginTop: 'var(--ies-space-3)' }}>
+            <div className="ies-mcp-item__meta">
+              <strong>{t('ies.mcp.skill_title')}</strong>
+              <span className="ies-form-message">{t('ies.mcp.skill_desc')}</span>
+            </div>
+            <a
+              href="/skills/pies-mcp-workflow.zip"
+              download="pies-mcp-workflow.zip"
+              className="ies-btn ies-btn--secondary ies-btn--sm"
+              data-testid="mcp-skill-download"
+            >
+              {t('ies.mcp.skill_download')}
+            </a>
+          </div>
           <form onSubmit={handleCreateMcpToken} noValidate style={{ marginTop: 'var(--ies-space-3)' }}>
             <div className="ies-mcp-form-row">
               <FormField label={t('ies.mcp.name_label')} htmlFor="mcp-token-name" required>

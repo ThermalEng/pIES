@@ -1312,7 +1312,7 @@ export const messagesEn: Record<string, string> = {
   'ies.mcp.expiry_90d': '90 days (default)',
   'ies.mcp.expiry_never': 'Never expires',
   'ies.mcp.allow_submit_label': 'Allow compute task submission & scheme selection',
-  'ies.mcp.allow_submit_hint': 'Off by default. Default credentials allow discovery, project modeling, payload dataset uploads, config/version saving, and deterministic assessment. Enabling this option allows /api/mcp to submit, cancel, or retry compute tasks, run result checks, retry evaluators, and mark adopted/reference schemes (enforcing full evaluation confirmation and snapshot freezing).',
+  'ies.mcp.allow_submit_hint': 'Off by default. Default credentials allow discovery, project modeling, payload dataset uploads, config/version saving, deterministic assessment, and artifact validation/local-catalog import. Enabling this option allows /api/mcp to submit, cancel, or retry compute tasks, run result checks, retry evaluators, and mark adopted/reference schemes (enforcing full evaluation confirmation and snapshot freezing).',
   'ies.mcp.create_submit': 'Create MCP credential',
   'ies.mcp.created_warning': 'Copy and store this credential and client snippet now. The plaintext token will not be shown again after closing or reloading.',
   'ies.mcp.plaintext_label': 'One-time credential token',
@@ -1330,6 +1330,9 @@ export const messagesEn: Record<string, string> = {
   'ies.mcp.created_at': 'Issued: {date}',
   'ies.mcp.revoke': 'Revoke',
   'ies.mcp.revoked_notice': 'Revoked credential {name}',
+  'ies.mcp.skill_title': 'Official MCP Workflow Skill Package (Optional)',
+  'ies.mcp.skill_desc': 'Contains modeling order, non-standard Excel cleaning checklists, and extension authoring workflows only; live schemas and semantics always come from /api/mcp.',
+  'ies.mcp.skill_download': 'Download Official Skill (.zip)',
 
   // -------------------------------------------------------------------------
   // Tutorial
