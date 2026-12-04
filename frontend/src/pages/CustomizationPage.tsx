@@ -13,7 +13,7 @@
  *    - 联网读取失败显式报错，绝不伪装为空列表; 本地模式零市场出网请求。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useI18n, translateDiagnostic, errorMessage } from '../i18n'
 import { pt } from '../i18n/pageMessages'
@@ -197,6 +197,7 @@ export default function CustomizationPage() {
   const [otpCode, setOtpCode] = useState('')
   const [submissionToken, setSubmissionToken] = useState('')
   const [verifiedEmail, setVerifiedEmail] = useState('')
+  const submitAuthSeqRef = useRef(0)
   const [subKind, setSubKind] = useState<ArtifactKindDto>('device_model')
   const [subArtifactId, setSubArtifactId] = useState('')
   const [subVersion, setSubVersion] = useState('1')
@@ -528,10 +529,13 @@ export default function CustomizationPage() {
   )
 
   const clearSubmitAuth = () => {
+    submitAuthSeqRef.current += 1
+    setSubBusy(false)
     setChallengeToken('')
     setOtpCode('')
     setSubmissionToken('')
     setVerifiedEmail('')
+    setSubFile(null)
   }
 
   const handleSubmitEmailChange = (nextEmail: string) => {
@@ -555,22 +559,29 @@ export default function CustomizationPage() {
   )
 
   const handleRequestOtp = async () => {
-    if (!submitEmail.trim() || !publicEmailConsent) return
+    const email = submitEmail.trim()
+    if (!email || !publicEmailConsent) return
+    const seq = submitAuthSeqRef.current
     setSubBusy(true)
     setSubError(null)
     try {
-      const res = await requestMarketSubmitOtp(submitEmail.trim(), publicEmailConsent)
+      const res = await requestMarketSubmitOtp(email, publicEmailConsent)
+      if (submitAuthSeqRef.current !== seq) return
       setChallengeToken(res.challenge_token)
     } catch (err) {
+      if (submitAuthSeqRef.current !== seq) return
       setSubError(errorMessage(err))
     } finally {
-      setSubBusy(false)
+      if (submitAuthSeqRef.current === seq) {
+        setSubBusy(false)
+      }
     }
   }
 
   const handleVerifyOtp = async () => {
     const email = submitEmail.trim()
     if (!email || !publicEmailConsent || !otpCode.trim() || !challengeToken) return
+    const seq = submitAuthSeqRef.current
     setSubBusy(true)
     setSubError(null)
     try {
@@ -579,12 +590,16 @@ export default function CustomizationPage() {
         otp_code: otpCode.trim(),
         challenge_token: challengeToken,
       })
+      if (submitAuthSeqRef.current !== seq) return
       setSubmissionToken(res.submission_token)
       setVerifiedEmail(email)
     } catch (err) {
+      if (submitAuthSeqRef.current !== seq) return
       setSubError(errorMessage(err))
     } finally {
-      setSubBusy(false)
+      if (submitAuthSeqRef.current === seq) {
+        setSubBusy(false)
+      }
     }
   }
 

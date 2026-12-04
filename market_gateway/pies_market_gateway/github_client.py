@@ -128,7 +128,10 @@ def _parse_trusted_submission_pr(
         return None
 
     expected_branch = f"submit/{sub['artifact_id']}-{submission_version_label(sub)}"
-    if branch != expected_branch and not branch.startswith(f"{expected_branch}-resubmit-"):
+    if not re.fullmatch(
+        rf"{re.escape(expected_branch)}(?:-resubmit-\d+(?:-[0-9a-f]{{4}})?)?",
+        branch,
+    ):
         return None
 
     merged = bool(pr.get("merged") or pr.get("merged_at"))
@@ -315,7 +318,8 @@ class GitHubSubmissionClient:
         """List open same-repo submission PRs targeting the configured base branch."""
         result: list[SubmissionPullRequest] = []
         with self._client() as client:
-            for page in range(1, 6):
+            page = 1
+            while True:
                 resp = client.get(
                     f"/repos/{self._owner}/{self._repo}/pulls",
                     params={
@@ -337,6 +341,7 @@ class GitHubSubmissionClient:
                             result.append(parsed)
                 if len(pulls) < 100:
                     break
+                page += 1
         return result
 
     def find_closed_submission_pr(
@@ -345,7 +350,8 @@ class GitHubSubmissionClient:
         """Find the latest closed unmerged same-repo submission PR matching `(artifact_id, ver_label)`."""
         matches: list[SubmissionPullRequest] = []
         with self._client() as client:
-            for page in range(1, 6):
+            page = 1
+            while True:
                 resp = client.get(
                     f"/repos/{self._owner}/{self._repo}/pulls",
                     params={
@@ -375,6 +381,7 @@ class GitHubSubmissionClient:
                         matches.append(parsed)
                 if matches or len(pulls) < 100:
                     break
+                page += 1
         if not matches:
             return None
         matches.sort(key=lambda item: item.pr_number, reverse=True)
