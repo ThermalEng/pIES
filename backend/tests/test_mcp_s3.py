@@ -619,7 +619,7 @@ def test_import_device_model_inherits_approval_and_single_active_version(
         client, eng_tok, "install_local_artifact", {"artifact_id": artifact_id}, req_id=210
     )
     assert res_inst_pend["isError"] is True
-    assert "ECO" in body_inst_pend["error"]["code"]
+    assert body_inst_pend["error"]["code"] == "ECO-CONFLICT-001"
 
     # 同稳定 ID + 同 revision 重复提交返回冲突错误
     res_dup, body_dup = _mcp_call(
