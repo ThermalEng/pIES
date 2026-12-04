@@ -30,6 +30,8 @@ class GatewaySettings:
     market_base_branch: str = "main"
     github_token: str = ""
     github_api_base: str = "https://api.github.com"
+    github_webhook_secret: str = ""
+    market_public_url: str = "https://thermaleng.github.io/pIES-Market/"
     smtp_host: str = "localhost"
     smtp_port: int = 1025
     smtp_username: str = ""
@@ -57,6 +59,11 @@ def load_settings_from_env() -> GatewaySettings:
         github_api_base=(
             os.environ.get("GITHUB_API_BASE", "https://api.github.com").strip().rstrip("/")
             or "https://api.github.com"
+        ),
+        github_webhook_secret=os.environ.get("GITHUB_WEBHOOK_SECRET", "").strip(),
+        market_public_url=(
+            os.environ.get("MARKET_PUBLIC_URL", "https://thermaleng.github.io/pIES-Market/").strip()
+            or "https://thermaleng.github.io/pIES-Market/"
         ),
         smtp_host=os.environ.get("SMTP_HOST", "localhost").strip() or "localhost",
         smtp_port=_parse_int(os.environ.get("SMTP_PORT"), default=1025, minimum=1),

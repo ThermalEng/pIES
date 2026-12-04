@@ -27,6 +27,8 @@
       countText: '显示 {shown} / {total} 个制品',
       generatedAt: '索引生成时间：{time}',
       publisher: '发布者',
+      maintainer: '维护者',
+      maintainerHint: '联系维护者交流使用问题与改进建议',
       license: '许可证',
       compatibility: '兼容性',
       size: '文件大小',
@@ -68,6 +70,8 @@
       countText: 'Showing {shown} of {total} artifacts',
       generatedAt: 'Index generated: {time}',
       publisher: 'Publisher',
+      maintainer: 'Maintainer',
+      maintainerHint: 'Contact maintainer for questions or improvements',
       license: 'License',
       compatibility: 'Compatibility',
       size: 'Size',
@@ -245,6 +249,7 @@
         item.name?.en_us,
         item.description,
         item.publisher,
+        item.maintainer_email,
       ]
         .filter((v) => typeof v === 'string')
         .map((v) => v.toLowerCase());
@@ -278,6 +283,23 @@
     ];
   }
 
+  function renderMaintainerRow(email) {
+    if (typeof email !== 'string' || !email.trim()) return [];
+    const cleaned = email.trim();
+    return [
+      el('dt', { textContent: msg('maintainer') }),
+      el('dd', null, [
+        el('a', {
+          className: 'market-link',
+          href: `mailto:${cleaned}`,
+          title: msg('maintainerHint'),
+          'data-testid': 'maintainer-email',
+          textContent: cleaned,
+        }),
+      ]),
+    ];
+  }
+
   function renderArtifactCard(item) {
     const kindsDict = MESSAGES[state.lang].kinds;
     const card = el('article', {
@@ -304,6 +326,7 @@
 
     const kv = el('dl', { className: 'market-kv' }, [
       ...renderKvRow(msg('publisher'), item.publisher ?? '—'),
+      ...renderMaintainerRow(item.maintainer_email),
       ...renderKvRow(msg('license'), item.license ?? '—'),
       ...renderKvRow(msg('compatibility'), formatCompatibility(item.compatibility)),
       ...renderKvRow(msg('size'), formatBytes(item.size_bytes)),
@@ -384,6 +407,7 @@
     for (const node of [
       ...renderKvRow(msg('version'), artifactVersionLabel(item)),
       ...renderKvRow(msg('publisher'), item.publisher ?? '—'),
+      ...renderMaintainerRow(item.maintainer_email),
       ...renderKvRow(msg('license'), item.license ?? '—'),
       ...renderKvRow(msg('compatibility'), formatCompatibility(item.compatibility)),
       ...renderKvRow(msg('size'), `${formatBytes(item.size_bytes)} (${item.size_bytes ?? '—'} B)`),

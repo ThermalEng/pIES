@@ -13,7 +13,7 @@
  *    - 联网读取失败显式报错，绝不伪装为空列表; 本地模式零市场出网请求。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useI18n, translateDiagnostic, errorMessage } from '../i18n'
 import { pt } from '../i18n/pageMessages'
@@ -192,9 +192,12 @@ export default function CustomizationPage() {
   // 公共市场投稿向导弹窗（仅 online + submission_gateway_url 可用）
   const [submitOpen, setSubmitOpen] = useState(false)
   const [submitEmail, setSubmitEmail] = useState('')
+  const [publicEmailConsent, setPublicEmailConsent] = useState(false)
   const [challengeToken, setChallengeToken] = useState('')
   const [otpCode, setOtpCode] = useState('')
   const [submissionToken, setSubmissionToken] = useState('')
+  const [verifiedEmail, setVerifiedEmail] = useState('')
+  const submitAuthSeqRef = useRef(0)
   const [subKind, setSubKind] = useState<ArtifactKindDto>('device_model')
   const [subArtifactId, setSubArtifactId] = useState('')
   const [subVersion, setSubVersion] = useState('1')
@@ -525,40 +528,84 @@ export default function CustomizationPage() {
     settings && settings.market_mode === 'online' && settings.submission_gateway_url,
   )
 
+  const clearSubmitAuth = () => {
+    submitAuthSeqRef.current += 1
+    setSubBusy(false)
+    setChallengeToken('')
+    setOtpCode('')
+    setSubmissionToken('')
+    setVerifiedEmail('')
+    setSubFile(null)
+  }
+
+  const handleSubmitEmailChange = (nextEmail: string) => {
+    setSubmitEmail(nextEmail)
+    setPublicEmailConsent(false)
+    clearSubmitAuth()
+    setSubResult(null)
+    setSubError(null)
+  }
+
+  const handlePublicEmailConsentChange = (checked: boolean) => {
+    setPublicEmailConsent(checked)
+    if (!checked) {
+      clearSubmitAuth()
+      setSubResult(null)
+    }
+  }
+
+  const isSubmitTokenValidForCurrentEmail = Boolean(
+    submissionToken && publicEmailConsent && verifiedEmail && verifiedEmail === submitEmail.trim(),
+  )
+
   const handleRequestOtp = async () => {
-    if (!submitEmail.trim()) return
+    const email = submitEmail.trim()
+    if (!email || !publicEmailConsent) return
+    const seq = submitAuthSeqRef.current
     setSubBusy(true)
     setSubError(null)
     try {
-      const res = await requestMarketSubmitOtp(submitEmail.trim())
+      const res = await requestMarketSubmitOtp(email, publicEmailConsent)
+      if (submitAuthSeqRef.current !== seq) return
       setChallengeToken(res.challenge_token)
     } catch (err) {
+      if (submitAuthSeqRef.current !== seq) return
       setSubError(errorMessage(err))
     } finally {
-      setSubBusy(false)
+      if (submitAuthSeqRef.current === seq) {
+        setSubBusy(false)
+      }
     }
   }
 
   const handleVerifyOtp = async () => {
-    if (!submitEmail.trim() || !otpCode.trim() || !challengeToken) return
+    const email = submitEmail.trim()
+    if (!email || !publicEmailConsent || !otpCode.trim() || !challengeToken) return
+    const seq = submitAuthSeqRef.current
     setSubBusy(true)
     setSubError(null)
     try {
       const res = await verifyMarketSubmitOtp({
-        email: submitEmail.trim(),
+        email,
         otp_code: otpCode.trim(),
         challenge_token: challengeToken,
       })
+      if (submitAuthSeqRef.current !== seq) return
       setSubmissionToken(res.submission_token)
+      setVerifiedEmail(email)
     } catch (err) {
+      if (submitAuthSeqRef.current !== seq) return
       setSubError(errorMessage(err))
     } finally {
-      setSubBusy(false)
+      if (submitAuthSeqRef.current === seq) {
+        setSubBusy(false)
+      }
     }
   }
 
   const handleSubmitMarketPr = async () => {
-    if (!submissionToken || !subFile) return
+    if (!isSubmitTokenValidForCurrentEmail || !subFile) return
+    const seq = submitAuthSeqRef.current
     setSubBusy(true)
     setSubError(null)
     setSubResult(null)
@@ -574,11 +621,15 @@ export default function CustomizationPage() {
         readme_markdown: subReadme,
         file: subFile,
       })
+      if (submitAuthSeqRef.current !== seq) return
       setSubResult(res)
     } catch (err) {
+      if (submitAuthSeqRef.current !== seq) return
       setSubError(errorMessage(err))
     } finally {
-      setSubBusy(false)
+      if (submitAuthSeqRef.current === seq) {
+        setSubBusy(false)
+      }
     }
   }
 
@@ -598,7 +649,14 @@ export default function CustomizationPage() {
     return mergedEntries.filter((entry) => {
       if (kindFilter !== 'all' && entry.kind !== kindFilter) return false
       if (!q) return true
-      return [entry.id, entry.displayNameZh, entry.displayNameEn, entry.description, entry.publisher ?? '']
+      return [
+        entry.id,
+        entry.displayNameZh,
+        entry.displayNameEn,
+        entry.description,
+        entry.publisher ?? '',
+        entry.maintainerEmail ?? '',
+      ]
         .some((v) => v.toLowerCase().includes(q))
     })
   }, [mergedEntries, kindFilter, searchQuery])
@@ -735,6 +793,18 @@ export default function CustomizationPage() {
                     ) : null}
                     <div className="ies-custom-card__meta">
                       {entry.publisher ? <span>{pt('ies.eco.publisher')}: {entry.publisher}</span> : null}
+                      {entry.maintainerEmail ? (
+                        <span>
+                          {pt('ies.eco.maintainer')}:{' '}
+                          <a
+                            href={`mailto:${entry.maintainerEmail}`}
+                            title={pt('ies.eco.maintainer_hint')}
+                            data-testid="catalog-maintainer-email"
+                          >
+                            {entry.maintainerEmail}
+                          </a>
+                        </span>
+                      ) : null}
                       {entry.license ? <span>{pt('ies.eco.license')}: {entry.license}</span> : null}
                       {entry.sha256 ? <span>SHA-256: <code>{entry.sha256.slice(0, 12)}…</code></span> : null}
                     </div>
@@ -825,7 +895,17 @@ export default function CustomizationPage() {
             actions={
               <div className="ies-flex">
                 {canSubmitToMarket ? (
-                  <Button variant="secondary" size="sm" onClick={() => { setSubResult(null); setSubError(null); setSubmitOpen(true) }}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setPublicEmailConsent(false)
+                      clearSubmitAuth()
+                      setSubResult(null)
+                      setSubError(null)
+                      setSubmitOpen(true)
+                    }}
+                  >
                     {pt('ies.eco.submit_market_btn')}
                   </Button>
                 ) : null}
@@ -1312,7 +1392,14 @@ export default function CustomizationPage() {
         <div className="ies-stack">
           {subError ? <Alert variant="error" title={subError} /> : null}
           {subResult ? (
-            <Alert variant="success" title={pt('ies.eco.submit_pr_ok', { pr: subResult.pr_number })}>
+            <Alert
+              variant="success"
+              title={
+                subResult.updated
+                  ? pt('ies.eco.submit_pr_updated', { pr: subResult.pr_number })
+                  : pt('ies.eco.submit_pr_ok', { pr: subResult.pr_number })
+              }
+            >
               <div>
                 {subResult.duplicate ? <span>{pt('ies.eco.submit_duplicate')} · </span> : null}
                 <a href={subResult.pr_url} target="_blank" rel="noopener noreferrer">
@@ -1323,20 +1410,43 @@ export default function CustomizationPage() {
           ) : null}
 
           <Card title={pt('ies.eco.submit_step1')}>
-            <div className="ies-form-row">
-              <Input
-                value={submitEmail}
-                onChange={(e) => setSubmitEmail(e.target.value)}
-                placeholder="author@example.com"
-                aria-label={pt('ies.eco.submit_email')}
-              />
-              <Button size="sm" variant="secondary" loading={subBusy} onClick={() => void handleRequestOtp()}>
-                {pt('ies.eco.send_otp')}
-              </Button>
+            <div className="ies-stack">
+              <div className="ies-form-row">
+                <Input
+                  value={submitEmail}
+                  onChange={(e) => handleSubmitEmailChange(e.target.value)}
+                  placeholder="author@example.com"
+                  aria-label={pt('ies.eco.submit_email')}
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={subBusy}
+                  disabled={!submitEmail.trim() || !publicEmailConsent}
+                  onClick={() => void handleRequestOtp()}
+                >
+                  {pt('ies.eco.send_otp')}
+                </Button>
+              </div>
+              <p className="ies-text-secondary" style={{ margin: 0, fontSize: '0.85rem' }}>
+                {pt('ies.eco.submit_email_notice')}
+              </p>
+              <label
+                htmlFor="sub-email-consent"
+                style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.88rem', cursor: 'pointer' }}
+              >
+                <input
+                  id="sub-email-consent"
+                  type="checkbox"
+                  checked={publicEmailConsent}
+                  onChange={(e) => handlePublicEmailConsentChange(e.target.checked)}
+                />
+                <span>{pt('ies.eco.submit_email_consent')}</span>
+              </label>
             </div>
           </Card>
 
-          {challengeToken ? (
+          {challengeToken && publicEmailConsent ? (
             <Card title={pt('ies.eco.submit_step2')}>
               <div className="ies-form-row">
                 <Input
@@ -1352,7 +1462,7 @@ export default function CustomizationPage() {
             </Card>
           ) : null}
 
-          {submissionToken ? (
+          {isSubmitTokenValidForCurrentEmail ? (
             <Card title={pt('ies.eco.submit_step3')}>
               <div className="ies-form-grid">
                 <FormField label={pt('ies.eco.col_kind')} htmlFor="sub-kind">

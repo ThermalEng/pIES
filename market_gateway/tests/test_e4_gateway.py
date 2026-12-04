@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import ast
 import base64
+import email as email_stdlib
 import hashlib
+import hmac
 import json
 import logging
 import re
@@ -15,7 +17,7 @@ import stat
 import threading
 import time
 import zipfile
-from collections.abc import Callable
+from email.header import decode_header
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -27,7 +29,7 @@ from fastapi.testclient import TestClient
 from pies_market_gateway import GatewaySettings, create_app
 from pies_market_gateway.contracts import (
     GatewayValidationError,
-    compute_publisher_email_digest,
+    extract_submission_metadata_from_pr_body,
     load_safe_yaml,
     validate_device_model_mapping,
     validate_plugin_zip_preflight,
@@ -42,6 +44,7 @@ from pies_market_gateway.tokens import (
 
 GATEWAY_SRC_DIR = Path(__file__).resolve().parents[1] / "pies_market_gateway"
 SECRET = "e4-gateway-test-hmac-secret"
+WEBHOOK_SECRET = "e4-gateway-test-webhook-secret"
 _CROCKFORD_BASE32_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
 _DETERMINISTIC_ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 
@@ -80,12 +83,26 @@ def _pack_plugin_dir(src_dir: Path, out_zip: Path) -> Path:
     return out_zip
 
 
+def _decode_mime_header(raw_val: str | None) -> str:
+    if not raw_val:
+        return ""
+    parts = decode_header(raw_val)
+    out: list[str] = []
+    for chunk, charset in parts:
+        if isinstance(chunk, bytes):
+            out.append(chunk.decode(charset or "utf-8", errors="replace"))
+        else:
+            out.append(str(chunk))
+    return "".join(out)
+
+
 class _LocalSmtpServer:
-    """Minimal real TCP SMTP server capturing OTP messages for E2E verification."""
+    """Minimal real TCP SMTP server capturing messages for E2E verification."""
 
     def __init__(self) -> None:
         outer = self
         self.messages: list[str] = []
+        self.parsed_messages: list[dict[str, str]] = []
 
         class Handler(socketserver.StreamRequestHandler):
             def handle(self) -> None:
@@ -99,7 +116,24 @@ class _LocalSmtpServer:
                         break
                     if in_data:
                         if raw.rstrip(b"\r\n") == b".":
-                            outer.messages.append(b"".join(lines).decode("utf-8", errors="replace"))
+                            raw_bytes = b"".join(lines)
+                            raw_text = raw_bytes.decode("utf-8", errors="replace")
+                            outer.messages.append(raw_text)
+                            msg = email_stdlib.message_from_bytes(raw_bytes)
+                            payload = msg.get_payload(decode=True)
+                            body = (
+                                payload.decode(msg.get_content_charset() or "utf-8", errors="replace")
+                                if isinstance(payload, bytes)
+                                else str(msg.get_payload() or "")
+                            )
+                            outer.parsed_messages.append(
+                                {
+                                    "to": str(msg.get("To") or ""),
+                                    "from": str(msg.get("From") or ""),
+                                    "subject": _decode_mime_header(msg.get("Subject")),
+                                    "body": body,
+                                }
+                            )
                             lines.clear()
                             in_data = False
                             self.wfile.write(b"250 OK\r\n")
@@ -138,14 +172,15 @@ class _LocalSmtpServer:
         self._server.server_close()
 
     def last_otp(self) -> str:
-        assert self.messages, "No SMTP OTP message captured"
-        match = re.search(r"verification code is:\s*(\d{6})", self.messages[-1])
-        assert match is not None, f"OTP not found in SMTP payload: {self.messages[-1]}"
+        assert self.parsed_messages, "No SMTP OTP message captured"
+        body = self.parsed_messages[-1]["body"]
+        match = re.search(r"verification code is:\s*(\d{6})", body)
+        assert match is not None, f"OTP not found in SMTP body: {body}"
         return match.group(1)
 
 
 class _MockGitHubServer:
-    """Real local HTTP mock GitHub REST API supporting Git Data API + Pulls API."""
+    """Real local HTTP mock GitHub REST API supporting Git Data API, Pulls, and Actions."""
 
     def __init__(self, initial_publishers_yaml: str) -> None:
         self.branches: dict[str, dict[str, bytes]] = {
@@ -158,11 +193,13 @@ class _MockGitHubServer:
             "base-sha-001": {"tree": {"sha": "base-tree-001"}, "parents": []}
         }
         self.pulls: list[dict[str, Any]] = []
+        self.run_jobs: dict[int, list[dict[str, Any]]] = {}
+        self.job_logs: dict[int, str] = {}
+        self.issue_comments: dict[int, list[dict[str, Any]]] = {}
+        self.pr_reviews: dict[int, list[dict[str, Any]]] = {}
         self.write_calls: list[tuple[str, str]] = []
         self.fail_next_tree: bool = False
         self.fail_next_pull: bool = False
-        self.on_read_publishers_done: Callable[[], None] | None = None
-        self.on_before_create_ref: Callable[[], None] | None = None
 
     def register_blob(self, content: bytes) -> str:
         bsha = f"blob-{hashlib.sha256(content).hexdigest()[:16]}"
@@ -181,6 +218,18 @@ class _MockGitHubServer:
         self.branch_heads["main"] = csha
         return csha
 
+    def close_pr(self, pr_number: int, *, merged: bool = False) -> dict[str, Any]:
+        for pr in self.pulls:
+            if pr["number"] == pr_number:
+                pr["state"] = "closed"
+                pr["merged"] = merged
+                pr["merged_at"] = "2026-12-04T00:00:00Z" if merged else None
+                if merged:
+                    branch = pr["head"]["ref"]
+                    self.advance_main(self.branches[branch])
+                return pr
+        raise KeyError(pr_number)
+
     def _start_server(self) -> None:
         outer = self
 
@@ -192,6 +241,14 @@ class _MockGitHubServer:
                 body = json.dumps(payload).encode("utf-8")
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _send_text(self, code: int, text: str) -> None:
+                body = text.encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -254,28 +311,34 @@ class _MockGitHubServer:
                     )
                     return
                 if path.startswith("/repos/ThermalEng/pIES-Market/contents/"):
-                    file_path = path.removeprefix("/repos/ThermalEng/pIES-Market/contents/")
+                    file_path = path.removeprefix("/repos/ThermalEng/pIES-Market/contents/").strip("/")
                     ref = qs.get("ref", ["main"])[0]
                     if ref in outer.commits:
                         tree = outer.trees[outer.commits[ref]["tree"]["sha"]]
                     else:
                         tree = outer.branches.get(ref, {})
-                    if file_path not in tree:
-                        self._send(404, {"message": "Not Found"})
+                    if file_path in tree:
+                        raw = tree[file_path]
+                        self._send(
+                            200,
+                            {
+                                "type": "file",
+                                "path": file_path,
+                                "sha": outer.register_blob(raw),
+                                "content": base64.b64encode(raw).decode("ascii"),
+                            },
+                        )
                         return
-                    raw = tree[file_path]
-                    self._send(
-                        200,
-                        {
-                            "path": file_path,
-                            "sha": outer.register_blob(raw),
-                            "content": base64.b64encode(raw).decode("ascii"),
-                        },
-                    )
-                    if file_path == "publishers.yaml" and outer.on_read_publishers_done is not None:
-                        cb = outer.on_read_publishers_done
-                        outer.on_read_publishers_done = None
-                        cb()
+                    dir_prefix = file_path + "/"
+                    children = [
+                        {"type": "file", "path": p}
+                        for p in sorted(tree)
+                        if p.startswith(dir_prefix)
+                    ]
+                    if children:
+                        self._send(200, children)
+                        return
+                    self._send(404, {"message": "Not Found"})
                     return
                 if path == "/repos/ThermalEng/pIES-Market/pulls":
                     state = qs.get("state", ["open"])[0]
@@ -283,9 +346,37 @@ class _MockGitHubServer:
                     matches = [
                         pr
                         for pr in outer.pulls
-                        if pr["state"] == state and (not head or pr["head_label"] == head)
+                        if (state == "all" or pr["state"] == state)
+                        and (not head or pr["head_label"] == head)
                     ]
                     self._send(200, matches)
+                    return
+                if m := re.fullmatch(r"/repos/ThermalEng/pIES-Market/pulls/(\d+)", path):
+                    num = int(m.group(1))
+                    for pr in outer.pulls:
+                        if pr["number"] == num:
+                            self._send(200, pr)
+                            return
+                    self._send(404, {"message": "PR not found"})
+                    return
+                if m := re.fullmatch(r"/repos/ThermalEng/pIES-Market/pulls/(\d+)/reviews", path):
+                    num = int(m.group(1))
+                    self._send(200, outer.pr_reviews.get(num, []))
+                    return
+                if m := re.fullmatch(r"/repos/ThermalEng/pIES-Market/issues/(\d+)/comments", path):
+                    num = int(m.group(1))
+                    self._send(200, outer.issue_comments.get(num, []))
+                    return
+                if m := re.fullmatch(r"/repos/ThermalEng/pIES-Market/actions/runs/(\d+)/jobs", path):
+                    run_id = int(m.group(1))
+                    self._send(200, {"jobs": outer.run_jobs.get(run_id, [])})
+                    return
+                if m := re.fullmatch(r"/repos/ThermalEng/pIES-Market/actions/jobs/(\d+)/logs", path):
+                    job_id = int(m.group(1))
+                    if job_id not in outer.job_logs:
+                        self._send(404, {"message": "Log not found"})
+                        return
+                    self._send_text(200, outer.job_logs[job_id])
                     return
                 self._send(404, {"message": f"Unhandled GET {path}"})
 
@@ -304,7 +395,10 @@ class _MockGitHubServer:
                         return
                     base_tree = dict(outer.trees[str(data["base_tree"])])
                     for entry in data["tree"]:
-                        base_tree[entry["path"]] = outer.blobs[entry["sha"]]
+                        if entry.get("sha") is None:
+                            base_tree.pop(entry["path"], None)
+                        else:
+                            base_tree[entry["path"]] = outer.blobs[entry["sha"]]
                     tsha = f"tree-{len(outer.trees) + 1}"
                     outer.trees[tsha] = base_tree
                     self._send(201, {"sha": tsha})
@@ -312,16 +406,13 @@ class _MockGitHubServer:
                 if path == "/repos/ThermalEng/pIES-Market/git/commits":
                     csha = f"commit-{len(outer.commits) + 1}"
                     outer.commits[csha] = {
+                        "message": str(data.get("message") or ""),
                         "tree": {"sha": str(data["tree"])},
                         "parents": list(data["parents"]),
                     }
                     self._send(201, {"sha": csha})
                     return
                 if path == "/repos/ThermalEng/pIES-Market/git/refs":
-                    if outer.on_before_create_ref is not None:
-                        cb = outer.on_before_create_ref
-                        outer.on_before_create_ref = None
-                        cb()
                     branch = str(data["ref"]).removeprefix("refs/heads/")
                     if branch in outer.branches:
                         self._send(422, {"message": "Reference already exists"})
@@ -337,13 +428,23 @@ class _MockGitHubServer:
                         self._send(502, {"message": "Simulated PR creation failure"})
                         return
                     num = len(outer.pulls) + 1
+                    head_branch = str(data["head"])
                     pr = {
                         "number": num,
                         "html_url": f"https://github.com/ThermalEng/pIES-Market/pull/{num}",
                         "state": "open",
-                        "head": data["head"],
-                        "head_label": f"ThermalEng:{data['head']}",
-                        "base": data["base"],
+                        "merged": False,
+                        "merged_at": None,
+                        "head": {
+                            "ref": head_branch,
+                            "sha": outer.branch_heads[head_branch],
+                            "repo": {"full_name": "ThermalEng/pIES-Market"},
+                        },
+                        "head_label": f"ThermalEng:{head_branch}",
+                        "base": {
+                            "ref": str(data["base"]),
+                            "repo": {"full_name": "ThermalEng/pIES-Market"},
+                        },
                         "title": data["title"],
                         "body": data["body"],
                     }
@@ -354,8 +455,37 @@ class _MockGitHubServer:
 
             def do_PATCH(self) -> None:
                 path = urlparse(self.path).path
-                self._read_json()
+                data = self._read_json()
                 outer.write_calls.append(("PATCH", path))
+                ref_prefix = "/repos/ThermalEng/pIES-Market/git/refs/heads/"
+                if path.startswith(ref_prefix):
+                    branch = path.removeprefix(ref_prefix)
+                    if branch not in outer.branch_heads:
+                        self._send(404, {"message": "Branch not found"})
+                        return
+                    new_sha = str(data["sha"])
+                    force = bool(data.get("force", False))
+                    old_sha = outer.branch_heads[branch]
+                    if not force and old_sha not in outer.commits[new_sha]["parents"]:
+                        self._send(422, {"message": "Update is not a fast forward"})
+                        return
+                    outer.branch_heads[branch] = new_sha
+                    outer.branches[branch] = dict(outer.trees[outer.commits[new_sha]["tree"]["sha"]])
+                    for pr in outer.pulls:
+                        if pr["state"] == "open" and pr["head"]["ref"] == branch:
+                            pr["head"]["sha"] = new_sha
+                    self._send(200, {"ref": f"refs/heads/{branch}", "object": {"sha": new_sha}})
+                    return
+                if m := re.fullmatch(r"/repos/ThermalEng/pIES-Market/pulls/(\d+)", path):
+                    num = int(m.group(1))
+                    for pr in outer.pulls:
+                        if pr["number"] == num:
+                            if "body" in data:
+                                pr["body"] = data["body"]
+                            self._send(200, pr)
+                            return
+                    self._send(404, {"message": "PR not found"})
+                    return
                 self._send(404, {"message": f"Unexpected PATCH {path}"})
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -494,6 +624,8 @@ def _make_settings(smtp_port: int, github_url: str, **overrides: Any) -> Gateway
         "market_base_branch": "main",
         "github_token": "ghp_test_minimal_token",
         "github_api_base": github_url,
+        "github_webhook_secret": WEBHOOK_SECRET,
+        "market_public_url": "https://thermaleng.github.io/pIES-Market/",
         "smtp_host": "127.0.0.1",
         "smtp_port": smtp_port,
         "smtp_from": "noreply@pies-market.local",
@@ -504,18 +636,25 @@ def _make_settings(smtp_port: int, github_url: str, **overrides: Any) -> Gateway
 
 
 def _authenticate_email(client: TestClient, smtp: _LocalSmtpServer, email: str) -> str:
-    req_resp = client.post("/v1/otp/request", json={"email": email})
+    req_resp = client.post(
+        "/v1/otp/request",
+        json={"email": email, "public_email_consent": True},
+    )
     assert req_resp.status_code == 200, req_resp.text
     challenge = req_resp.json()["challenge_token"]
     otp = smtp.last_otp()
     assert otp not in req_resp.text
-    assert email.lower() not in req_resp.text
+    assert "公开联系方式" in smtp.parsed_messages[-1]["body"]
     ver_resp = client.post(
         "/v1/otp/verify",
         json={"email": email, "otp_code": otp, "challenge_token": challenge},
     )
     assert ver_resp.status_code == 200, ver_resp.text
     return str(ver_resp.json()["submission_token"])
+
+
+def _sign_webhook(body_bytes: bytes, secret: str = WEBHOOK_SECRET) -> str:
+    return "sha256=" + hmac.new(secret.encode("utf-8"), body_bytes, hashlib.sha256).hexdigest()
 
 
 def test_stateless_otp_challenge_and_submission_token_roundtrip() -> None:
@@ -526,7 +665,7 @@ def test_stateless_otp_challenge_and_submission_token_roundtrip() -> None:
         ttl_seconds=300,
         now=1000,
     )
-    assert "maintainer" not in challenge.lower()
+    assert "482910" not in challenge
     claims = verify_otp_challenge(
         challenge,
         email="maintainer@acme.org",
@@ -534,9 +673,7 @@ def test_stateless_otp_challenge_and_submission_token_roundtrip() -> None:
         hmac_secret=SECRET,
         now=1100,
     )
-    assert claims["email_digest"] == compute_publisher_email_digest(
-        "maintainer@acme.org", hmac_secret=SECRET
-    )
+    assert claims["email"] == "maintainer@acme.org"
 
     with pytest.raises(GatewayValidationError, match="Invalid OTP code"):
         verify_otp_challenge(
@@ -569,14 +706,13 @@ def test_stateless_otp_challenge_and_submission_token_roundtrip() -> None:
         ttl_seconds=600,
         now=2000,
     )
-    assert "maintainer" not in sub_token.lower()
     sub_claims = verify_submission_token(
         sub_token,
         hmac_secret=SECRET,
         expected_email="Maintainer@Acme.org",
         now=2200,
     )
-    assert sub_claims["email_digest"] == claims["email_digest"]
+    assert sub_claims["email"] == "maintainer@acme.org"
 
     with pytest.raises(GatewayValidationError, match="purpose"):
         verify_submission_token(challenge, hmac_secret=SECRET, now=1100)
@@ -594,10 +730,33 @@ def test_stateless_otp_challenge_and_submission_token_roundtrip() -> None:
         verify_submission_token(sub_token, hmac_secret=SECRET, now=2601)
 
 
-def test_e2e_device_and_plugin_submissions_and_conflict(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+def test_otp_requires_explicit_public_email_consent() -> None:
+    initial_pub = 'schema: ies.publishers\nschema_version: "1.0.0"\npublishers: {}\n'
+    with _LocalSmtpServer() as smtp, _MockGitHubServer(initial_pub) as gh:
+        client = TestClient(create_app(_make_settings(smtp.port, gh.base_url)))
+
+        r_missing = client.post("/v1/otp/request", json={"email": "dev@acme.org"})
+        assert r_missing.status_code == 422
+
+        r_false = client.post(
+            "/v1/otp/request",
+            json={"email": "dev@acme.org", "public_email_consent": False},
+        )
+        assert r_false.status_code == 422
+        assert smtp.parsed_messages == []
+
+        r_ok = client.post(
+            "/v1/otp/request",
+            json={"email": "dev@acme.org", "public_email_consent": True},
+        )
+        assert r_ok.status_code == 200
+        assert len(smtp.parsed_messages) == 1
+        assert smtp.parsed_messages[0]["to"] == "dev@acme.org"
+
+
+def test_e2e_submission_update_stale_cleanup_first_pr_guard_immutability_and_resubmit(
+    tmp_path: Path,
 ) -> None:
-    caplog.set_level(logging.DEBUG)
     initial_pub = 'schema: ies.publishers\nschema_version: "1.0.0"\npublishers: {}\n'
     author_email = "Maintainer@Acme.Example"
     sentinel = tmp_path / "untrusted_plugin_executed.flag"
@@ -609,8 +768,9 @@ def test_e2e_device_and_plugin_submissions_and_conflict(
 
         assert client.get("/healthz").json() == {"status": "ok"}
         token = _authenticate_email(client, smtp, author_email)
+        other_token = issue_submission_token(email="other@rival.example", hmac_secret=SECRET)
 
-        # 1) Submit device model -> 201 PR #1 claiming publisher 'acme'
+        # 1) First submission claims unregistered publisher 'acme' -> 201 PR #1 (updated=False)
         dev_resp = client.post(
             "/v1/submissions",
             headers={"Authorization": f"Bearer {token}"},
@@ -618,30 +778,98 @@ def test_e2e_device_and_plugin_submissions_and_conflict(
                 "kind": "device_model",
                 "revision": "1",
                 "license": "MPL-2.0",
-                "notes": "Compatible with ies.device-model@1.0.0",
+                "notes": "Initial submission",
             },
             files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
         )
         assert dev_resp.status_code == 201, dev_resp.text
         dev_body = dev_resp.json()
-        assert dev_body["duplicate"] is False
+        assert dev_body["updated"] is False
         assert dev_body["pr_number"] == 1
         assert dev_body["branch"] == "submit/acme.device.chp_unit-r1"
+        pr1_first_head = gh.branch_heads[dev_body["branch"]]
 
-        # 2) Repeat device submission while PR #1 is open -> 409 explicit conflict
-        dup_resp = client.post(
+        # Verify PR #1 metadata includes normalized public maintainer_email
+        pr1_meta = extract_submission_metadata_from_pr_body(gh.pulls[0]["body"])
+        assert pr1_meta is not None
+        assert pr1_meta["maintainer_email"] == "maintainer@acme.example"
+
+        # 2) Single-Open-PR rule for unregistered namespace:
+        # 2a) Another email trying to claim 'acme' -> 403
+        r_squat = client.post(
+            "/v1/submissions",
+            headers={"Authorization": f"Bearer {other_token}"},
+            data={"kind": "device_model", "revision": "1"},
+            files={
+                "file": (
+                    "acme.device.chp_unit-r1.device.yaml",
+                    _sample_device_yaml().encode(),
+                )
+            },
+        )
+        assert r_squat.status_code == 403, r_squat.text
+
+        # 2b) Same email submitting a second artifact before initial registration PR #1 merges -> 409
+        r_second_before_merge = client.post(
             "/v1/submissions",
             headers={"Authorization": f"Bearer {token}"},
             data={"kind": "device_model", "revision": "1"},
-            files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
+            files={
+                "file": (
+                    "acme.device.boiler-r1.device.yaml",
+                    _sample_device_yaml("acme.device.boiler").encode(),
+                )
+            },
         )
-        assert dup_resp.status_code == 409, dup_resp.text
+        assert r_second_before_merge.status_code == 409, r_second_before_merge.text
+        assert "#1" in r_second_before_merge.text
+
+        # 3) Same-version update on Open PR #1 replaces version dir, deletes stale files, appends commit
+        # Inject a stale file in PR #1 branch head tree to verify sha:null cleanup
+        stale_path = "artifacts/acme/acme.device.chp_unit/r1/stale_extra.txt"
+        head_tree_sha = gh.commits[pr1_first_head]["tree"]["sha"]
+        gh.trees[head_tree_sha][stale_path] = b"stale"
+        gh.branches[dev_body["branch"]][stale_path] = b"stale"
+
+        updated_yaml = _sample_device_yaml().replace("value: 0.4", "value: 0.42").encode()
+        upd_resp = client.post(
+            "/v1/submissions",
+            headers={"Authorization": f"Bearer {token}"},
+            data={
+                "kind": "device_model",
+                "revision": "1",
+                "license": "MPL-2.0",
+                "notes": "Fixed efficiency value",
+            },
+            files={"file": ("acme.device.chp_unit-r1.device.yaml", updated_yaml)},
+        )
+        assert upd_resp.status_code == 200, upd_resp.text
+        upd_body = upd_resp.json()
+        assert upd_body["updated"] is True
+        assert upd_body["pr_number"] == 1
+        assert upd_body["sha256"] == hashlib.sha256(updated_yaml).hexdigest()
+        pr1_second_head = gh.branch_heads[dev_body["branch"]]
+        assert pr1_second_head != pr1_first_head
+        assert gh.commits[pr1_second_head]["parents"] == [pr1_first_head]
+        assert stale_path not in gh.branches[dev_body["branch"]]
         assert len(gh.pulls) == 1
+        pr1_updated_meta = extract_submission_metadata_from_pr_body(gh.pulls[0]["body"])
+        assert pr1_updated_meta is not None
+        assert pr1_updated_meta["sha256"] == upd_body["sha256"]
+        assert pr1_updated_meta["notes"] == "Fixed efficiency value"
 
-        # Simulate PR #1 merged to main (so acme is now in main publishers.yaml)
-        gh.advance_main(gh.branches[dev_body["branch"]])
+        # 4) Merge PR #1 to main -> exact version r1 is now immutable (409 even for owner)
+        gh.close_pr(1, merged=True)
+        r_immut = client.post(
+            "/v1/submissions",
+            headers={"Authorization": f"Bearer {token}"},
+            data={"kind": "device_model", "revision": "1"},
+            files={"file": ("acme.device.chp_unit-r1.device.yaml", updated_yaml)},
+        )
+        assert r_immut.status_code == 409, r_immut.text
+        assert "already exists" in r_immut.text
 
-        # 3) Submit algorithm plugin ZIP (with matching license & contract@semver) -> 201 PR #2
+        # 5) Submit algorithm plugin ZIP -> 201 PR #2
         plug_resp = client.post(
             "/v1/submissions",
             headers={"Authorization": f"Bearer {token}"},
@@ -650,41 +878,351 @@ def test_e2e_device_and_plugin_submissions_and_conflict(
         )
         assert plug_resp.status_code == 201, plug_resp.text
         plug_body = plug_resp.json()
-        assert plug_body["duplicate"] is False
+        assert plug_body["updated"] is False
         assert plug_body["pr_number"] == 2
         assert plug_body["branch"] == "submit/acme.evaluator.carbon-1.0.0"
         assert not sentinel.exists()
 
-        # Materialize the PR #2 tree on disk and verify committed market layout & schemas!
+        # Verify materialized tree conforms to schemas
         checkout = tmp_path / "pr_checkout"
         for rel_path, content in gh.branches[plug_body["branch"]].items():
             dest = checkout / rel_path
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(content)
-
         pub_doc = validate_publishers_registry(
             load_safe_yaml((checkout / "publishers.yaml").read_text(encoding="utf-8"))
         )
-        assert list(pub_doc["publishers"]) == ["acme"]
-        dev_dir = checkout / "artifacts/acme/acme.device.chp_unit/r1"
-        dev_meta = load_safe_yaml((dev_dir / "meta.yaml").read_text(encoding="utf-8"))
-        assert dev_meta["compatibility"] == {"pies": ">=1.5.0,<2.0.0"}
-        validate_device_model_mapping(
-            load_safe_yaml((dev_dir / "acme.device.chp_unit.device.yaml").read_text(encoding="utf-8"))
+        assert pub_doc["publishers"]["acme"]["email"] == "maintainer@acme.example"
+        dev_yaml_path = (
+            checkout / "artifacts/acme/acme.device.chp_unit/r1/acme.device.chp_unit.device.yaml"
         )
-        plug_dir = checkout / "artifacts/acme/acme.evaluator.carbon/1.0.0"
-        plug_meta = load_safe_yaml((plug_dir / "meta.yaml").read_text(encoding="utf-8"))
-        assert plug_meta["compatibility"] == {"pies": ">=1.3.0,<2.0.0"}
+        validate_device_model_mapping(load_safe_yaml(dev_yaml_path.read_text(encoding="utf-8")))
         parsed_manifest, _ = validate_plugin_zip_preflight(
-            plug_dir / "acme.evaluator.carbon-1.0.0.algorithm.zip"
+            checkout / "artifacts/acme/acme.evaluator.carbon/1.0.0/acme.evaluator.carbon-1.0.0.algorithm.zip"
         )
         assert parsed_manifest.plugin_id == "acme.evaluator.carbon"
 
-        for pr in gh.pulls:
-            assert "maintainer" not in pr["body"].lower()
-            assert "acme.example" not in pr["body"].lower()
-        assert "maintainer" not in caplog.text.lower()
-        assert "acme.example" not in caplog.text.lower()
+        # 6) Close PR #2 unmerged while old branch lingers -> resubmit creates PR #3 on fallback branch
+        gh.close_pr(2, merged=False)
+        resub_resp = client.post(
+            "/v1/submissions",
+            headers={"Authorization": f"Bearer {token}"},
+            data={"kind": "evaluator", "license": "MPL-2.0"},
+            files={"file": ("acme.evaluator.carbon-1.0.0.algorithm.zip", plugin_zip.read_bytes())},
+        )
+        assert resub_resp.status_code == 201, resub_resp.text
+        resub_body = resub_resp.json()
+        assert resub_body["updated"] is False
+        assert resub_body["pr_number"] == 3
+        assert resub_body["branch"] == "submit/acme.evaluator.carbon-1.0.0-resubmit-2"
+
+
+def test_maintainer_handoff_follows_live_main_publishers_yaml() -> None:
+    initial_pub = (
+        'schema: ies.publishers\nschema_version: "1.0.0"\n'
+        "publishers:\n"
+        "  acme:\n"
+        '    email: "old@acme.org"\n'
+        '    created_at: "2026-12-01T00:00:00Z"\n'
+        "    status: active\n"
+    )
+    with _LocalSmtpServer() as smtp, _MockGitHubServer(initial_pub) as gh:
+        client = TestClient(create_app(_make_settings(smtp.port, gh.base_url)))
+        old_token = issue_submission_token(email="old@acme.org", hmac_secret=SECRET)
+        new_token = issue_submission_token(email="new@acme.org", hmac_secret=SECRET)
+
+        # Old maintainer opens PR #1
+        r1 = client.post(
+            "/v1/submissions",
+            headers={"Authorization": f"Bearer {old_token}"},
+            data={"kind": "device_model", "revision": "1"},
+            files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
+        )
+        assert r1.status_code == 201
+
+        # Admin updates main publishers.yaml to hand off acme -> new@acme.org
+        handed_off = initial_pub.replace("old@acme.org", "new@acme.org")
+        gh.advance_main({"publishers.yaml": handed_off.encode("utf-8")})
+
+        # Old maintainer is immediately rejected even with an unexpired token
+        r_old_denied = client.post(
+            "/v1/submissions",
+            headers={"Authorization": f"Bearer {old_token}"},
+            data={"kind": "device_model", "revision": "1"},
+            files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
+        )
+        assert r_old_denied.status_code == 403
+
+        # New maintainer can take over and update the open PR in place
+        r_new_ok = client.post(
+            "/v1/submissions",
+            headers={"Authorization": f"Bearer {new_token}"},
+            data={"kind": "device_model", "revision": "1", "notes": "Updated by new maintainer"},
+            files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
+        )
+        assert r_new_ok.status_code == 200, r_new_ok.text
+        assert r_new_ok.json()["updated"] is True
+        assert r_new_ok.json()["pr_number"] == 1
+        meta = extract_submission_metadata_from_pr_body(gh.pulls[0]["body"])
+        assert meta is not None and meta["maintainer_email"] == "new@acme.org"
+
+
+def test_github_webhook_verification_filtering_and_three_notifications(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    initial_pub = (
+        'schema: ies.publishers\nschema_version: "1.0.0"\n'
+        "publishers:\n"
+        "  acme:\n"
+        '    email: "current@acme.org"\n'
+        '    created_at: "2026-12-01T00:00:00Z"\n'
+        "    status: active\n"
+    )
+    with _LocalSmtpServer() as smtp, _MockGitHubServer(initial_pub) as gh:
+        # 1) Unconfigured webhook secret -> 503
+        no_secret_client = TestClient(
+            create_app(_make_settings(smtp.port, gh.base_url, github_webhook_secret=""))
+        )
+        assert no_secret_client.post("/v1/webhooks/github", content=b"{}").status_code == 503
+
+        client = TestClient(create_app(_make_settings(smtp.port, gh.base_url)))
+
+        # Seed open PR #1 (pretend PR body still has old email to verify main publishers.yaml wins)
+        owner_token = issue_submission_token(email="current@acme.org", hmac_secret=SECRET)
+        sub_resp = client.post(
+            "/v1/submissions",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            data={"kind": "device_model", "revision": "1"},
+            files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
+        )
+        assert sub_resp.status_code == 201
+        pr1 = gh.pulls[0]
+        pr1["body"] = pr1["body"].replace("current@acme.org", "previous@acme.org")
+        live_sha = pr1["head"]["sha"]
+
+        def post_webhook(event: str, payload: dict[str, Any], *, sig: str | None = None) -> Any:
+            raw = json.dumps(payload).encode("utf-8")
+            return client.post(
+                "/v1/webhooks/github",
+                content=raw,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-GitHub-Event": event,
+                    "X-Hub-Signature-256": _sign_webhook(raw) if sig is None else sig,
+                },
+            )
+
+        # 2) Signature & repo validation + ping
+        r_bad_sig = post_webhook(
+            "ping", {"repository": {"full_name": "ThermalEng/pIES-Market"}}, sig="sha256=bad"
+        )
+        assert r_bad_sig.status_code == 401
+        assert post_webhook("ping", {"repository": {"full_name": "Other/Repo"}}).status_code == 403
+        assert post_webhook("ping", {"repository": {"full_name": "ThermalEng/pIES-Market"}}).json() == {
+            "ok": True,
+            "event": "ping",
+        }
+        r_other_ev = post_webhook(
+            "issues", {"repository": {"full_name": "ThermalEng/pIES-Market"}}
+        )
+        assert r_other_ev.json()["ignored"] is True
+
+        # 3) workflow_run ignores cancelled, success, and stale head_sha
+        for conclusion, sha in (("cancelled", live_sha), ("success", live_sha), ("failure", "old-stale-sha")):
+            r_ign = post_webhook(
+                "workflow_run",
+                {
+                    "action": "completed",
+                    "repository": {"full_name": "ThermalEng/pIES-Market"},
+                    "workflow_run": {
+                        "id": 9001,
+                        "conclusion": conclusion,
+                        "head_sha": sha,
+                        "head_branch": pr1["head"]["ref"],
+                        "html_url": "https://github.com/ThermalEng/pIES-Market/actions/runs/9001",
+                        "pull_requests": [{"number": 1}],
+                    },
+                },
+            )
+            assert r_ign.status_code == 200
+            assert "ignored" in r_ign.json()
+        assert smtp.parsed_messages == []
+
+        # 4) workflow_run failure on live head_sha sends diagnostic email to current@acme.org
+        #    Test REAL `python -m pies_market.check_pr --json` multiline JSON error output!
+        gh.run_jobs[9002] = [
+            {
+                "id": 701,
+                "name": "Market PR Check",
+                "conclusion": "failure",
+                "steps": [
+                    {"name": "Checkout", "conclusion": "success"},
+                    {"name": "Run offline self-test", "conclusion": "failure"},
+                ],
+            }
+        ]
+        gh.job_logs[701] = (
+            "2026-12-04T01:02:03.123456Z info line\n"
+            "2026-12-04T01:02:04.100000Z {\n"
+            '2026-12-04T01:02:04.100001Z   "ok": false,\n'
+            '2026-12-04T01:02:04.100002Z   "error": "Docker --network=none self-test failed '
+            'for acme.device.chp_unit"\n'
+            "2026-12-04T01:02:04.100003Z }\n"
+        )
+        r_fail = post_webhook(
+            "workflow_run",
+            {
+                "action": "completed",
+                "repository": {"full_name": "ThermalEng/pIES-Market"},
+                "workflow_run": {
+                    "id": 9002,
+                    "conclusion": "failure",
+                    "head_sha": live_sha,
+                    "head_branch": pr1["head"]["ref"],
+                    "html_url": "https://github.com/ThermalEng/pIES-Market/actions/runs/9002",
+                    "pull_requests": [{"number": 1}],
+                },
+            },
+        )
+        assert r_fail.status_code == 200, r_fail.text
+        assert r_fail.json()["notified"] == "ci_failure"
+        assert len(smtp.parsed_messages) == 1
+        fail_mail = smtp.parsed_messages[-1]
+        assert fail_mail["to"] == "current@acme.org"
+        assert "Market PR Check" in fail_mail["body"]
+        assert "Run offline self-test" in fail_mail["body"]
+        assert "Docker --network=none self-test failed for acme.device.chp_unit" in fail_mail["body"]
+        assert "无需升级版本号" in fail_mail["body"]
+
+        # 4b) Forged fork PR containing valid submission JSON in body MUST be ignored by webhooks
+        forged_fork_pr = {
+            **pr1,
+            "number": 88,
+            "head": {
+                "ref": pr1["head"]["ref"],
+                "sha": "fork-sha-999",
+                "repo": {"full_name": "attacker/pIES-Market"},
+            },
+        }
+        gh.pulls.append(forged_fork_pr)
+        r_fork_closed = post_webhook(
+            "pull_request",
+            {
+                "action": "closed",
+                "repository": {"full_name": "ThermalEng/pIES-Market"},
+                "pull_request": {**forged_fork_pr, "state": "closed", "merged": False},
+            },
+        )
+        assert r_fork_closed.status_code == 200
+        assert r_fork_closed.json()["ignored"] == "not_submission_pr"
+        assert len(smtp.parsed_messages) == 1
+
+        # 5) pull_request closed (not merged) sends reviewer notes (filtering bots)
+        gh.issue_comments[1] = [
+            {
+                "user": {"login": "github-actions[bot]", "type": "Bot"},
+                "body": "Automated bot noise",
+                "created_at": "2026-12-04T02:00:00Z",
+            },
+            {
+                "user": {"login": "maintainer-admin", "type": "User"},
+                "body": "Please clarify the rated power unit in README.md.",
+                "created_at": "2026-12-04T02:05:00Z",
+            },
+        ]
+        r_closed = post_webhook(
+            "pull_request",
+            {
+                "action": "closed",
+                "repository": {"full_name": "ThermalEng/pIES-Market"},
+                "pull_request": {**pr1, "state": "closed", "merged": False},
+            },
+        )
+        assert r_closed.status_code == 200, r_closed.text
+        assert r_closed.json()["notified"] == "pr_closed"
+        closed_mail = smtp.parsed_messages[-1]
+        assert closed_mail["to"] == "current@acme.org"
+        assert "Please clarify the rated power unit" in closed_mail["body"]
+        assert "Automated bot noise" not in closed_mail["body"]
+
+        # 6) pull_request closed + merged sends merged notification with market URL
+        r_merged = post_webhook(
+            "pull_request",
+            {
+                "action": "closed",
+                "repository": {"full_name": "ThermalEng/pIES-Market"},
+                "pull_request": {**pr1, "state": "closed", "merged": True},
+            },
+        )
+        assert r_merged.status_code == 200, r_merged.text
+        assert r_merged.json()["notified"] == "pr_merged"
+        merged_mail = smtp.parsed_messages[-1]
+        assert merged_mail["to"] == "current@acme.org"
+        assert "https://thermaleng.github.io/pIES-Market/" in merged_mail["body"]
+
+        # 7) Non-submission admin PR is ignored cleanly
+        r_admin = post_webhook(
+            "pull_request",
+            {
+                "action": "closed",
+                "repository": {"full_name": "ThermalEng/pIES-Market"},
+                "pull_request": {
+                    "number": 99,
+                    "html_url": "https://github.com/ThermalEng/pIES-Market/pull/99",
+                    "state": "closed",
+                    "merged": True,
+                    "body": "Admin maintenance PR updating README",
+                },
+            },
+        )
+        assert r_admin.status_code == 200
+        assert r_admin.json()["ignored"] == "not_submission_pr"
+
+        # 8) Closed PR ignores late workflow_run failure
+        gh.close_pr(1, merged=False)
+        r_late = post_webhook(
+            "workflow_run",
+            {
+                "action": "completed",
+                "repository": {"full_name": "ThermalEng/pIES-Market"},
+                "workflow_run": {
+                    "id": 9003,
+                    "conclusion": "failure",
+                    "head_sha": live_sha,
+                    "head_branch": pr1["head"]["ref"],
+                    "html_url": "https://github.com/ThermalEng/pIES-Market/actions/runs/9003",
+                    "pull_requests": [{"number": 1}],
+                },
+            },
+        )
+        assert r_late.status_code == 200
+        assert r_late.json()["ignored"] == "pr_not_open"
+
+        # 9) SMTP outage returns 502 so GitHub Deliveries allows Redeliver
+        class BrokenSmtp:
+            def __init__(self, *args: object, **kwargs: object) -> None:
+                del args, kwargs
+
+            def __enter__(self) -> BrokenSmtp:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                del args
+
+            def send_message(self, msg: object) -> None:
+                del msg
+                raise smtplib.SMTPConnectError(421, b"Service unavailable")
+
+        monkeypatch.setattr(smtplib, "SMTP", BrokenSmtp)
+        r_smtp_err = post_webhook(
+            "pull_request",
+            {
+                "action": "closed",
+                "repository": {"full_name": "ThermalEng/pIES-Market"},
+                "pull_request": {**pr1, "state": "closed", "merged": True},
+            },
+        )
+        assert r_smtp_err.status_code == 502
 
 
 def test_missing_publishers_registry_returns_502_without_github_writes() -> None:
@@ -710,14 +1248,12 @@ def test_missing_publishers_registry_returns_502_without_github_writes() -> None
         assert gh.pulls == []
 
 
-def test_git_failure_and_branch_conflict_409(tmp_path: Path) -> None:
-    del tmp_path
-    owner_digest = compute_publisher_email_digest("dev@acme.org", hmac_secret=SECRET)
+def test_git_failure_and_orphan_branch_conflict_409() -> None:
     initial_pub = (
         'schema: ies.publishers\nschema_version: "1.0.0"\n'
         "publishers:\n"
         "  acme:\n"
-        f'    email_digest: "{owner_digest}"\n'
+        '    email: "dev@acme.org"\n'
         '    created_at: "2026-11-28T00:00:00Z"\n'
         "    status: active\n"
     )
@@ -737,7 +1273,7 @@ def test_git_failure_and_branch_conflict_409(tmp_path: Path) -> None:
         assert r1.status_code == 502
         assert branch not in gh.branches
 
-        # 2) Existing branch without an open PR -> explicit 409 without overwriting
+        # 2) Existing orphan branch without any open or closed PR -> explicit 409 without overwriting
         branch_r2 = "submit/acme.device.chp_unit-r2"
         existing_yaml = _sample_device_yaml().replace("0.4", "0.45").encode("utf-8")
         gh.trees["tree-existing-r2"] = {
@@ -761,13 +1297,12 @@ def test_git_failure_and_branch_conflict_409(tmp_path: Path) -> None:
         assert all(method != "PATCH" for method, _ in gh.write_calls)
 
 
-def test_zip_entries_and_zipslip_without_email_scan_or_entry_cap(tmp_path: Path) -> None:
-    owner_digest = compute_publisher_email_digest("owner@acme.org", hmac_secret=SECRET)
+def test_zip_entries_and_zipslip(tmp_path: Path) -> None:
     pub_yaml = (
         'schema: ies.publishers\nschema_version: "1.0.0"\n'
         "publishers:\n"
         "  acme:\n"
-        f'    email_digest: "{owner_digest}"\n'
+        '    email: "owner@acme.org"\n'
         '    created_at: "2026-11-28T00:00:00Z"\n'
         "    status: active\n"
     )
@@ -775,7 +1310,6 @@ def test_zip_entries_and_zipslip_without_email_scan_or_entry_cap(tmp_path: Path)
         client = TestClient(create_app(_make_settings(smtp.port, gh.base_url)))
         owner_token = issue_submission_token(email="owner@acme.org", hmac_secret=SECRET)
 
-        # >256 entries and normal text files containing '@' are allowed
         plugin_zip = _build_plugin_zip(
             tmp_path / "ext_ok",
             plugin_id="acme.evaluator.extok",
@@ -792,7 +1326,6 @@ def test_zip_entries_and_zipslip_without_email_scan_or_entry_cap(tmp_path: Path)
         )
         assert r_ok.status_code == 201, r_ok.text
 
-        # ZipSlip path traversal is still rejected with 422 before extraction
         zipslip = tmp_path / "zipslip.algorithm.zip"
         with zipfile.ZipFile(zipslip, "w") as zf:
             zf.writestr("../escape.txt", b"evil")
@@ -815,7 +1348,6 @@ def test_auth_token_failures_smtp_sanitization_and_otp_cooldown(
         cfg = _make_settings(smtp.port, gh.base_url, otp_cooldown_seconds=60)
         client = TestClient(create_app(cfg))
 
-        # Invalid/expired/tampered OTP & submission tokens -> 401
         expired_challenge = issue_otp_challenge(
             email="dev@acme.org",
             otp_code="123456",
@@ -866,19 +1398,32 @@ def test_auth_token_failures_smtp_sanitization_and_otp_cooldown(
             == 401
         )
 
-        # Simple per-email OTP send cooldown -> 429 on immediate resend for same email,
-        # while a different email still succeeds and /v1/otp/verify is not throttled.
-        assert client.post("/v1/otp/request", json={"email": "u1@acme.org"}).status_code == 200
-        limited = client.post("/v1/otp/request", json={"email": " U1@acme.org "})
+        # Simple per-email OTP send cooldown
+        assert (
+            client.post(
+                "/v1/otp/request",
+                json={"email": "u1@acme.org", "public_email_consent": True},
+            ).status_code
+            == 200
+        )
+        limited = client.post(
+            "/v1/otp/request",
+            json={"email": " U1@acme.org ", "public_email_consent": True},
+        )
         assert limited.status_code == 429
         assert "Retry-After" in limited.headers
-        assert client.post("/v1/otp/request", json={"email": "u2@acme.org"}).status_code == 200
+        assert (
+            client.post(
+                "/v1/otp/request",
+                json={"email": "u2@acme.org", "public_email_consent": True},
+            ).status_code
+            == 200
+        )
 
         verify_payload = {"email": "u2@acme.org", "otp_code": "000000", "challenge_token": "bad.tok"}
         for _ in range(3):
             assert client.post("/v1/otp/verify", json=verify_payload).status_code == 401
 
-        # SMTPRecipientsRefused must be sanitized (zero plaintext email in HTTP response or logs)
         class BrokenSmtp:
             def __init__(self, *args: object, **kwargs: object) -> None:
                 del args, kwargs
@@ -896,24 +1441,28 @@ def test_auth_token_failures_smtp_sanitization_and_otp_cooldown(
         monkeypatch.setattr(smtplib, "SMTP", BrokenSmtp)
         smtp_client = TestClient(create_app(cfg))
         caplog.clear()
-        smtp_err = smtp_client.post("/v1/otp/request", json={"email": "secret_user@private.org"})
+        smtp_err = smtp_client.post(
+            "/v1/otp/request",
+            json={"email": "secret_user@private.org", "public_email_consent": True},
+        )
         assert smtp_err.status_code == 502
         assert "secret_user@private.org" not in smtp_err.text
         assert "secret_user@private.org" not in caplog.text
 
 
 def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
-    owner_digest = compute_publisher_email_digest("owner@acme.org", hmac_secret=SECRET)
-    other_digest = compute_publisher_email_digest("frozen@beta.org", hmac_secret=SECRET)
     pub_yaml = (
         'schema: ies.publishers\nschema_version: "1.0.0"\n'
         "publishers:\n"
+        "  ies:\n"
+        '    email: "official@ies.org"\n'
+        "    status: active\n"
         "  acme:\n"
-        f'    email_digest: "{owner_digest}"\n'
+        '    email: "owner@acme.org"\n'
         '    created_at: "2026-11-28T00:00:00Z"\n'
         "    status: active\n"
         "  beta:\n"
-        f'    email_digest: "{other_digest}"\n'
+        '    email: "frozen@beta.org"\n'
         '    created_at: "2026-11-28T00:00:00Z"\n'
         "    status: suspended\n"
     )
@@ -924,9 +1473,10 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
         owner_token = issue_submission_token(email="owner@acme.org", hmac_secret=SECRET)
         intruder_token = issue_submission_token(email="intruder@evil.org", hmac_secret=SECRET)
         suspended_token = issue_submission_token(email="frozen@beta.org", hmac_secret=SECRET)
+        ies_email_token = issue_submission_token(email="official@ies.org", hmac_secret=SECRET)
         ns = _generate_public_namespace()
 
-        # 1) Wrong publisher digest -> 403
+        # 1) Wrong publisher email -> 403
         assert (
             client.post(
                 "/v1/submissions",
@@ -937,7 +1487,8 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
             == 403
         )
 
-        # 2) Suspended publisher -> 403
+        # 2) Suspended publisher submitting new version -> 403;
+        #    overwriting an already-published version on main -> 409 (immutability precedes suspended)
         beta_yaml = _sample_device_yaml("beta.device.chp").encode()
         assert (
             client.post(
@@ -948,13 +1499,83 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
             ).status_code
             == 403
         )
+        gh.advance_main(
+            {
+                **gh.branches["main"],
+                "artifacts/beta/beta.device.chp/r1/meta.yaml": b"delisted: true\n",
+            }
+        )
+        assert (
+            client.post(
+                "/v1/submissions",
+                headers={"Authorization": f"Bearer {suspended_token}"},
+                data={"kind": "device_model", "revision": "1"},
+                files={"file": ("beta.device.chp.device.yaml", beta_yaml)},
+            ).status_code
+            == 409
+        )
 
-        # 3) Reserved ies.*, admin.*, user.<ns>.* -> 403
-        for forbidden_id in ("ies.device.chp", "admin.device.chp", f"user.{ns}.device.chp"):
+        # 2b) Forged fork PR with valid submission metadata cannot hijack unregistered publisher 'gamma'
+        gh.pulls.append(
+            {
+                "number": 999,
+                "html_url": "https://github.com/ThermalEng/pIES-Market/pull/999",
+                "state": "open",
+                "merged": False,
+                "merged_at": None,
+                "head": {
+                    "ref": "submit/gamma.device.chp-r1",
+                    "sha": "fork-sha",
+                    "repo": {"full_name": "evil/pIES-Market"},
+                },
+                "head_label": "evil:submit/gamma.device.chp-r1",
+                "base": {"ref": "main", "repo": {"full_name": "ThermalEng/pIES-Market"}},
+                "title": "Spoofed fork PR",
+                "body": (
+                    "```json\n"
+                    + json.dumps(
+                        {
+                            "schema": "ies.market-submission",
+                            "schema_version": "1.0.0",
+                            "artifact_id": "gamma.device.chp",
+                            "kind": "device_model",
+                            "revision": 1,
+                            "publisher": "gamma",
+                            "maintainer_email": "evil@attacker.org",
+                            "package_filename": "gamma.device.chp-r1.device.yaml",
+                            "sha256": "0" * 64,
+                        }
+                    )
+                    + "\n```\n"
+                ),
+            }
+        )
+        gamma_token = issue_submission_token(email="real@gamma.org", hmac_secret=SECRET)
+        r_gamma = client.post(
+            "/v1/submissions",
+            headers={"Authorization": f"Bearer {gamma_token}"},
+            data={"kind": "device_model", "revision": "1"},
+            files={
+                "file": (
+                    "gamma.device.chp-r1.device.yaml",
+                    _sample_device_yaml("gamma.device.chp").encode(),
+                )
+            },
+        )
+        assert r_gamma.status_code == 201, r_gamma.text
+        assert r_gamma.json()["updated"] is False
+        gh.write_calls.clear()
+
+        # 3) Reserved ies.* (even if ies has email in publishers.yaml!), admin.*, user.<ns>.* -> 403
+        for tok, forbidden_id in (
+            (ies_email_token, "ies.device.chp"),
+            (intruder_token, "admin.device.chp"),
+            (intruder_token, f"user.{ns}.device.chp"),
+        ):
             forb_yaml = _sample_device_yaml(forbidden_id).encode()
             r_forb = client.post(
                 "/v1/submissions",
-                headers={"Authorization": f"Bearer {intruder_token}"},
+                headers={"Authorization": f"Bearer {tok}"},
                 data={"kind": "device_model", "revision": "1"},
                 files={"file": (f"{forbidden_id}.device.yaml", forb_yaml)},
             )

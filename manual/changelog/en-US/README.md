@@ -15,6 +15,16 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `1.5.0` — MCP Collaborative Workflow
 
+### 2026-12-04 — Public Market Maintainer Contact, In-Place Same-Version PR Updates, and Webhook Email Diagnostics
+
+- **When completed**: 2026-12-04 completed the public market submission & maintainer collaboration upgrade, full-stack Docker verification, and standalone `ThermalEng/pIES-Market` sync readiness.
+- **What changed**:
+  - Updated `publishers-1.0.0`, `market-submission-1.0.0`, and `market-index-1.0.0` schemas to replace namespace-level `email_digest` / `publisher_email_digest` with verified, consented public maintainer emails (`email` / `maintainer_email`), while keeping artifact `sha256` download integrity verification intact and permitting optional `ies` contact registration in `publishers.yaml` (external submissions to `ies.*` remain blocked);
+  - Upgraded stateless `market_gateway/`: enforced mandatory `public_email_consent: true` on OTP requests, exact-version immutability checks against `main` (`409`), single-open-PR registration guards for unregistered namespaces, live `main` `publishers.yaml` maintainer handoff authority, in-place same-version updates on Open PRs (appending a non-force-push commit, cleaning stale files in the version directory, and returning `200` `updated: true`), and closed-PR resubmissions with branch-collision fallback; added `POST /v1/webhooks/github` (dedicated `GITHUB_WEBHOOK_SECRET` verification + stale/closed/cancelled filtering) sending SMTP notifications for concise CI failure diagnostics, PR merged, and PR closed without merge;
+  - Updated `market/pies_market/check_pr.py` (`--base-ref`) to decouple publisher suspension (`status: suspended`) from historical artifact delisting (`delisted: true`) so suspending a publisher never breaks full-repo builds or admin delist PRs; added clickable `mailto:` maintainer links and distinct created-vs-updated PR feedback to both `market/site/` and the pIES Customization Center.
+- **What problem it solved**: Closes the full community collaboration loop from submission and CI failure diagnostics to same-version PR updates, review notifications, and public maintainer contact without adding any gateway database or exposing secrets to untrusted plugin CI.
+- **Release status**: Dedicated post-`1.5.0` market collaboration upgrade; repository version stays `1.5.0`, with **`1.6.0`** next on the [Roadmap](roadmap.md).
+
 ### 2026-12-04 — `1.5.0` Slice 3: Artifact Static Validation & Local-Catalog Approval Inheritance, Methodology-Only Official Skill Package, and `1.5.0` Version Bump
 
 - **When completed**: 2026-12-04 completed `1.5.0-S3` implementation, Docker backend/frontend/Playwright acceptance, and full-stack version alignment to release **`1.5.0`**.

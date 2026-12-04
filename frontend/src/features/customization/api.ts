@@ -291,13 +291,14 @@ export async function installMarketArtifact(
   })
 }
 
-/** 投稿网关第 1 步：请求邮箱一次性验证码（无状态挑战凭证）。 */
+/** 投稿网关第 1 步：请求邮箱一次性验证码（需明确同意公开维护者联系邮箱）。 */
 export async function requestMarketSubmitOtp(
   email: string,
+  publicEmailConsent: boolean,
 ): Promise<MarketOtpRequestResponseDto> {
   return request<MarketOtpRequestResponseDto>('/ecosystem/market/submit/otp-request', {
     method: 'POST',
-    body: { email },
+    body: { email, public_email_consent: publicEmailConsent },
   })
 }
 

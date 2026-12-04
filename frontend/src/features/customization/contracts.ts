@@ -237,6 +237,7 @@ export interface MarketIndexItemDto {
   name: { zh_cn?: string; en_us?: string }
   description: string
   publisher: string
+  maintainer_email?: string | null
   license: string
   compatibility: Record<string, string>
   consumes?: string[]
@@ -288,6 +289,7 @@ export interface MarketOtpVerifyResponseDto {
 }
 
 export interface MarketSubmitResponseDto {
+  updated?: boolean
   duplicate: boolean
   pr_number: number
   pr_url: string

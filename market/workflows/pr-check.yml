@@ -23,11 +23,15 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Pull plugin runtime base image for --network=none self-tests
         run: docker pull "$PIES_PLUGIN_BASE_IMAGE"
 
       - name: Run read-only market PR validation with --network=none Docker self-tests
+        env:
+          MARKET_BASE_REF: origin/${{ github.base_ref || 'main' }}
         run: |
           MKT_WORK="$RUNNER_TEMP/pies-market-${{ github.run_id }}"
           mkdir -p "$MKT_WORK"
@@ -40,6 +44,7 @@ jobs:
             -e PIES_TEST_HOST_ROOT="$MKT_WORK" \
             -e PIES_PLUGIN_BASE_IMAGE="$PIES_PLUGIN_BASE_IMAGE" \
             -e PIES_RUN_DOCKER_TESTS=1 \
+            -e MARKET_BASE_REF="$MARKET_BASE_REF" \
             python:3.12-slim \
-            sh -c 'cp -a /repo /tmp/repo && cd /tmp/repo && pip install --no-cache-dir ".[dev]" && ruff check pies_market tests && python -m pies_market.check_pr --market-root . --docker-selftest --json && pytest -vv -ra tests'
+            sh -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends git >/dev/null && cp -a /repo /tmp/repo && cd /tmp/repo && git config --global --add safe.directory /tmp/repo && pip install --no-cache-dir ".[dev]" && ruff check pies_market tests && python -m pies_market.check_pr --market-root . --base-ref "$MARKET_BASE_REF" --docker-selftest --json && pytest -vv -ra tests'
           rm -rf "$MKT_WORK" || true

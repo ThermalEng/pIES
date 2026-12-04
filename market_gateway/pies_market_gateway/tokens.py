@@ -11,7 +11,7 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
-from pies_market_gateway.contracts import GatewayValidationError, compute_publisher_email_digest
+from pies_market_gateway.contracts import GatewayValidationError, normalize_email
 
 
 def _require_secret_bytes(hmac_secret: str | bytes) -> bytes:
@@ -81,8 +81,8 @@ def _verify_signed_token(
     return payload
 
 
-def _otp_digest(secret: bytes, salt: str, email_digest: str, otp_code: str) -> str:
-    msg = f"otp:{salt}:{email_digest}:{otp_code}".encode()
+def _otp_digest(secret: bytes, salt: str, normalized_email: str, otp_code: str) -> str:
+    msg = f"otp:{salt}:{normalized_email}:{otp_code}".encode()
     return hmac.new(secret, msg, hashlib.sha256).hexdigest()
 
 
@@ -95,7 +95,7 @@ def issue_otp_challenge(
     now: int | None = None,
     salt: str | None = None,
 ) -> str:
-    """Issue a stateless HMAC-signed OTP challenge token bound to email digest and expiry."""
+    """Issue a stateless HMAC-signed OTP challenge token bound to normalized email and expiry."""
     if not isinstance(otp_code, str) or not otp_code.strip():
         raise GatewayValidationError("otp_code must be a non-empty string")
     if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or ttl_seconds < 1:
@@ -105,12 +105,12 @@ def issue_otp_challenge(
     challenge_salt = secrets.token_hex(16) if salt is None else salt
     if not isinstance(challenge_salt, str) or not challenge_salt:
         raise GatewayValidationError("salt must be a non-empty string")
-    email_digest = compute_publisher_email_digest(email, hmac_secret=secret)
+    normalized_email = normalize_email(email)
     payload = {
         "purpose": "otp_challenge",
-        "email_digest": email_digest,
+        "email": normalized_email,
         "salt": challenge_salt,
-        "otp_digest": _otp_digest(secret, challenge_salt, email_digest, otp_code),
+        "otp_digest": _otp_digest(secret, challenge_salt, normalized_email, otp_code),
         "iat": issued_at,
         "exp": issued_at + ttl_seconds,
     }
@@ -135,10 +135,10 @@ def verify_otp_challenge(
         expected_purpose="otp_challenge",
         now=now,
     )
-    email_digest = compute_publisher_email_digest(email, hmac_secret=secret)
-    stored_email_digest = payload.get("email_digest")
-    if not isinstance(stored_email_digest, str) or not hmac.compare_digest(
-        stored_email_digest, email_digest
+    normalized_email = normalize_email(email)
+    stored_email = payload.get("email")
+    if not isinstance(stored_email, str) or not hmac.compare_digest(
+        stored_email, normalized_email
     ):
         raise GatewayValidationError("OTP challenge email mismatch")
 
@@ -146,7 +146,7 @@ def verify_otp_challenge(
     stored_otp_digest = payload.get("otp_digest")
     if not isinstance(salt, str) or not isinstance(stored_otp_digest, str):
         raise GatewayValidationError("Malformed OTP challenge claims")
-    expected_otp_digest = _otp_digest(secret, salt, email_digest, otp_code)
+    expected_otp_digest = _otp_digest(secret, salt, normalized_email, otp_code)
     if not hmac.compare_digest(stored_otp_digest, expected_otp_digest):
         raise GatewayValidationError("Invalid OTP code")
     return payload
@@ -160,7 +160,7 @@ def issue_submission_token(
     now: int | None = None,
     nonce: str | None = None,
 ) -> str:
-    """Issue a short-lived stateless market submission token bound to email digest."""
+    """Issue a short-lived stateless market submission token bound to normalized email."""
     if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or ttl_seconds < 1:
         raise GatewayValidationError("ttl_seconds must be a positive integer")
     secret = _require_secret_bytes(hmac_secret)
@@ -168,9 +168,10 @@ def issue_submission_token(
     token_nonce = secrets.token_hex(16) if nonce is None else nonce
     if not isinstance(token_nonce, str) or not token_nonce:
         raise GatewayValidationError("nonce must be a non-empty string")
+    normalized_email = normalize_email(email)
     payload = {
         "purpose": "market_submission",
-        "email_digest": compute_publisher_email_digest(email, hmac_secret=secret),
+        "email": normalized_email,
         "nonce": token_nonce,
         "iat": issued_at,
         "exp": issued_at + ttl_seconds,
@@ -193,11 +194,11 @@ def verify_submission_token(
         expected_purpose="market_submission",
         now=now,
     )
-    stored_email_digest = payload.get("email_digest")
-    if not isinstance(stored_email_digest, str) or len(stored_email_digest) != 64:
-        raise GatewayValidationError("Submission token missing valid email_digest")
+    stored_email = payload.get("email")
+    if not isinstance(stored_email, str) or stored_email != normalize_email(stored_email):
+        raise GatewayValidationError("Submission token missing valid email")
     if expected_email is not None:
-        expected_digest = compute_publisher_email_digest(expected_email, hmac_secret=secret)
-        if not hmac.compare_digest(stored_email_digest, expected_digest):
+        normalized_expected = normalize_email(expected_email)
+        if not hmac.compare_digest(stored_email, normalized_expected):
             raise GatewayValidationError("Submission token email mismatch")
     return payload

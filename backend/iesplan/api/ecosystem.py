@@ -54,7 +54,10 @@ class MarketInstallRequest(BaseModel):
 
 
 class MarketOtpRequest(BaseModel):
-    email: str = Field(min_length=3, description="投稿人验证邮箱（无状态透传，不持久化）")
+    email: str = Field(min_length=3, description="维护者验证邮箱（无状态透传，不持久化）")
+    public_email_consent: bool = Field(
+        description="是否已阅读并同意公开该邮箱作为维护者联系方式"
+    )
 
 
 class MarketOtpVerifyRequest(BaseModel):
@@ -301,7 +304,12 @@ def market_otp_request_endpoint(
     db: Annotated[Session, Depends(get_request_db)],
     user: CurrentUser,
 ) -> dict[str, Any]:
-    return ecosystem_app.request_market_otp_case(db, user, email=body.email)
+    return ecosystem_app.request_market_otp_case(
+        db,
+        user,
+        email=body.email,
+        public_email_consent=body.public_email_consent,
+    )
 
 
 @router.post("/market/submit/otp-verify", summary="无状态代理向投稿网关核验邮箱 OTP")

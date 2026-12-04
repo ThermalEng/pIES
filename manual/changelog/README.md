@@ -15,6 +15,16 @@
 
 ## `1.5.0` — MCP 开放协同工作流
 
+### 2026-12-04 — 公共市场维护者联系邮箱、同版本更新原 PR 与 Webhook 邮件诊断协同
+
+- **什么时候完成**：2026-12-04 完成公共市场投稿与维护者协同专项升级、全栈 Docker 验收与独立 `ThermalEng/pIES-Market` 同步准备。
+- **更新了什么**：
+  - 演进 `publishers-1.0.0`、`market-submission-1.0.0` 与 `market-index-1.0.0` 公开契约，将命名空间级 `email_digest` / `publisher_email_digest` 替换为经验证并显式同意公开的维护者邮箱 `email` / `maintainer_email`（保留制品 `sha256` 下载完整性校验；允许官方 `ies` 可选登记公开联系邮箱，继续禁止外部投稿 `ies.*`）；
+  - 升级无状态投稿网关 `market_gateway/`：前置强制 `public_email_consent: true` 公开知情勾选；基于 `main` 精确版本目录执行不可变判重（`409`）；实现未注册命名空间单 Open PR 防抢注规则、基于 `main` `publishers.yaml` 的实时维护权交接、同版本 Open PR 追加提交原地更新（非 force-push 并清理遗留旧文件，返回 `200` `updated: true`）以及已关闭 PR 自动避让分支重提；新增 `POST /v1/webhooks/github`（独立 `GITHUB_WEBHOOK_SECRET` 验签与过时事件过滤），统一经 SMTP 发送 CI 失败精简诊断、PR 合入与 PR 关闭拒绝三类邮件；
+  - 改造 `market/pies_market/check_pr.py`（`--base-ref`）解耦发布者停用（`status: suspended`）与历史制品下架（`delisted: true`），停用发布者不再破坏全市场构建与存量下架操作；在 `market/site/` 与 pIES 定制中心同步展示可点击的 `mailto:` 维护者联系入口与新建/更新 PR 结果反馈。
+- **解决了什么问题**：打通“投稿 → CI 失败邮件诊断 → 本地修复同版本重提更新原 PR → 审核合入通知 → 公共市场公开联系维护者交流改进”的完整社区协同闭环，同时保持零数据库网关与不可信自检零密钥隔离边界。
+- **版本进展到哪里**：属于 `1.5.0` 后的公共市场专项完善；产品版本保持 `1.5.0`，下一主线里程碑按 [Roadmap](roadmap.md) 推进 `1.6.0`。
+
 ### 2026-12-04 — `1.5.0` 切片 3：制品静态校验与标准入库审批继承、方法论型官方 Skill 包与 `1.5.0` 升版收口
 
 - **什么时候完成**：2026-12-04 完成 `1.5.0-S3` 开发、Docker 后端/前端/Playwright 验收与全栈版本升版，正式交付 **`1.5.0`**。

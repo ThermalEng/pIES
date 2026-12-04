@@ -1,4 +1,4 @@
-"""Stateless FastAPI app for pIES Market OTP verification and PR submission."""
+"""Stateless FastAPI app for pIES Market OTP verification, PR submission, and GitHub webhooks."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from typing import Annotated, Any
 
 import uvicorn
 import yaml
-from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile, status
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile, status
 from pydantic import BaseModel, ConfigDict
 
 from pies_market_gateway.config import GatewaySettings, load_settings_from_env
@@ -31,10 +31,10 @@ from pies_market_gateway.contracts import (
     RESERVED_PUBLISHERS,
     GatewayValidationError,
     ParsedArtifactIdentity,
-    compute_publisher_email_digest,
     load_safe_yaml,
     normalize_email,
     parse_artifact_id,
+    submission_version_label,
     validate_device_model_mapping,
     validate_market_submission,
     validate_pies_compatibility_map,
@@ -46,7 +46,13 @@ from pies_market_gateway.github_client import (
     GitHubSubmissionClient,
     SubmissionConflictError,
 )
-from pies_market_gateway.mailer import MailerDeliveryError, send_otp_email
+from pies_market_gateway.mailer import (
+    MailerDeliveryError,
+    send_ci_failure_email,
+    send_otp_email,
+    send_pr_closed_email,
+    send_pr_merged_email,
+)
 from pies_market_gateway.tokens import (
     issue_otp_challenge,
     issue_submission_token,
@@ -58,6 +64,7 @@ from pies_market_gateway.tokens import (
 class OtpRequestBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: str
+    public_email_consent: bool
 
 
 class OtpVerifyBody(BaseModel):
@@ -160,12 +167,20 @@ def _reject_reserved_or_user_id(artifact_id: str, kind: str) -> ParsedArtifactId
     return parsed
 
 
+def _verify_github_webhook_signature(secret: str, raw_body: bytes, signature_header: str | None) -> bool:
+    if not signature_header or not signature_header.startswith("sha256="):
+        return False
+    provided_sig = signature_header.removeprefix("sha256=").strip().lower()
+    expected_sig = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(provided_sig, expected_sig)
+
+
 def create_app(
     settings: GatewaySettings | None = None,
     *,
     github_client: GitHubSubmissionClient | None = None,
 ) -> FastAPI:
-    """Create the stateless FastAPI submission gateway application."""
+    """Create the stateless FastAPI submission & notification gateway application."""
     cfg = settings or load_settings_from_env()
     gh = github_client or GitHubSubmissionClient(cfg)
     otp_last_sent: dict[str, float] = {}
@@ -179,19 +194,20 @@ def create_app(
 
     @app.post("/v1/otp/request")
     def request_otp(payload: OtpRequestBody) -> dict[str, Any]:
+        if payload.public_email_consent is not True:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Public maintainer email consent is required before requesting a verification code",
+            )
         try:
             normalized = normalize_email(payload.email)
-            email_digest = compute_publisher_email_digest(
-                normalized,
-                hmac_secret=cfg.market_hmac_secret,
-            )
         except GatewayValidationError as exc:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
         if cfg.otp_cooldown_seconds > 0:
             now_mono = time.monotonic()
             with otp_cooldown_lock:
-                last_sent = otp_last_sent.get(email_digest)
+                last_sent = otp_last_sent.get(normalized)
                 if last_sent is not None:
                     remaining = cfg.otp_cooldown_seconds - (now_mono - last_sent)
                     if remaining > 0:
@@ -218,7 +234,7 @@ def create_app(
 
         if cfg.otp_cooldown_seconds > 0:
             with otp_cooldown_lock:
-                otp_last_sent[email_digest] = time.monotonic()
+                otp_last_sent[normalized] = time.monotonic()
 
         challenge_token = issue_otp_challenge(
             email=normalized,
@@ -265,8 +281,22 @@ def create_app(
         except GatewayValidationError as exc:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
 
+    def _resolve_notification_recipient(submission: Mapping[str, Any]) -> str:
+        publisher = str(submission["publisher"])
+        try:
+            publishers_doc = gh.fetch_publishers_registry()
+            pub_entry = publishers_doc["publishers"].get(publisher)
+            if isinstance(pub_entry, Mapping):
+                raw_email = pub_entry.get("email")
+                if isinstance(raw_email, str) and raw_email.strip():
+                    return normalize_email(raw_email)
+        except (GitHubGatewayError, GatewayValidationError):
+            pass
+        return normalize_email(str(submission["maintainer_email"]))
+
     @app.post("/v1/submissions", status_code=status.HTTP_201_CREATED)
     async def submit_artifact(
+        response: Response,
         kind: Annotated[str, Form()],
         file: Annotated[UploadFile, File()],
         authorization: Annotated[str | None, Header()] = None,
@@ -280,7 +310,7 @@ def create_app(
         notes: Annotated[str | None, Form()] = None,
     ) -> dict[str, Any]:
         claims = _require_submission_claims(authorization)
-        submitter_digest = str(claims["email_digest"])
+        submitter_email = normalize_email(str(claims["email"]))
 
         if kind != "device_model" and kind not in PLUGIN_KINDS:
             raise HTTPException(
@@ -370,7 +400,7 @@ def create_app(
                     "kind": "device_model",
                     "revision": revision,
                     "publisher": publisher,
-                    "publisher_email_digest": submitter_digest,
+                    "maintainer_email": submitter_email,
                     "package_filename": package_filename,
                     "sha256": sha256,
                 }
@@ -453,7 +483,7 @@ def create_app(
                     "kind": kind,
                     "version": ver_label,
                     "publisher": publisher,
-                    "publisher_email_digest": submitter_digest,
+                    "maintainer_email": submitter_email,
                     "package_filename": package_filename,
                     "sha256": sha256,
                 }
@@ -468,25 +498,70 @@ def create_app(
 
         try:
             publishers_doc = gh.fetch_publishers_registry()
+            version_published = gh.version_exists_on_base(base_dir)
+            open_prs = gh.list_open_submission_prs()
         except (GitHubGatewayError, GatewayValidationError) as exc:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
+        if version_published:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Version {ver_label!r} of {artifact_id!r} already exists on "
+                    f"{cfg.market_base_branch}; please bump revision or version"
+                ),
+            )
+
         existing_pub = publishers_doc["publishers"].get(publisher)
+        if existing_pub is not None and existing_pub.get("status") != "active":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Publisher {publisher!r} is suspended and cannot submit artifacts",
+            )
+
+        matching_open_pr = next(
+            (
+                pr
+                for pr in open_prs
+                if pr.submission["artifact_id"] == artifact_id
+                and submission_version_label(pr.submission) == ver_label
+            ),
+            None,
+        )
+
         if existing_pub is not None:
-            if existing_pub.get("status") != "active":
+            authority_email = normalize_email(str(existing_pub["email"]))
+            if not hmac.compare_digest(authority_email, submitter_email):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail=f"Publisher {publisher!r} is not active",
-                )
-            if not hmac.compare_digest(existing_pub["email_digest"], submitter_digest):
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail=f"Publisher namespace {publisher!r} is owned by another verified digest",
+                    detail=f"Publisher namespace {publisher!r} is owned by another maintainer",
                 )
         else:
+            same_pub_open_prs = [pr for pr in open_prs if pr.submission["publisher"] == publisher]
+            if same_pub_open_prs:
+                for pending_pr in same_pub_open_prs:
+                    pending_email = normalize_email(str(pending_pr.submission["maintainer_email"]))
+                    if not hmac.compare_digest(pending_email, submitter_email):
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail=(
+                                f"Publisher namespace {publisher!r} already has an open registration "
+                                f"PR (#{pending_pr.pr_number}) owned by another maintainer"
+                            ),
+                        )
+                if matching_open_pr is None:
+                    first_pr = same_pub_open_prs[0]
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=(
+                            f"Initial registration PR (#{first_pr.pr_number}) for publisher "
+                            f"{publisher!r} is still open; please wait until it is merged before "
+                            "submitting other artifacts"
+                        ),
+                    )
             updated_publishers = dict(publishers_doc["publishers"])
             updated_publishers[publisher] = {
-                "email_digest": submitter_digest,
+                "email": submitter_email,
                 "created_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "status": "active",
             }
@@ -501,7 +576,60 @@ def create_app(
                 new_pub_doc, sort_keys=False, allow_unicode=True
             ).encode("utf-8")
 
+        if matching_open_pr is not None:
+            try:
+                pr_result = gh.update_submission_pr(
+                    pr_number=matching_open_pr.pr_number,
+                    branch_name=matching_open_pr.branch,
+                    base_dir=base_dir,
+                    files=files_to_commit,
+                    submission_metadata=validated_submission,
+                    commit_message=f"market: update {artifact_id} {ver_label}",
+                )
+            except SubmissionConflictError as exc:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+            except GitHubGatewayError as exc:
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+            response.status_code = status.HTTP_200_OK
+            return {
+                "updated": True,
+                "duplicate": False,
+                "pr_number": pr_result.pr_number,
+                "pr_url": pr_result.pr_url,
+                "branch": pr_result.branch,
+                "artifact_id": artifact_id,
+                "publisher": publisher,
+                "sha256": sha256,
+            }
+
+        try:
+            closed_pr = gh.find_closed_submission_pr(artifact_id, ver_label)
+        except GitHubGatewayError as exc:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+        if closed_pr is not None and existing_pub is None:
+            prev_email = normalize_email(str(closed_pr.submission["maintainer_email"]))
+            if not hmac.compare_digest(prev_email, submitter_email):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=(
+                        f"Closed submission PR (#{closed_pr.pr_number}) for {artifact_id!r} "
+                        f"({ver_label}) belongs to another maintainer"
+                    ),
+                )
+
         branch_name = f"submit/{artifact_id}-{ver_label}"
+        if closed_pr is not None:
+            try:
+                if gh.branch_exists(branch_name):
+                    candidate = f"{branch_name}-resubmit-{closed_pr.pr_number}"
+                    if gh.branch_exists(candidate):
+                        candidate = f"{candidate}-{secrets.token_hex(2)}"
+                    branch_name = candidate
+            except GitHubGatewayError as exc:
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
         try:
             pr_result = gh.create_submission_pr(
                 branch_name=branch_name,
@@ -516,6 +644,7 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
         return {
+            "updated": False,
             "duplicate": False,
             "pr_number": pr_result.pr_number,
             "pr_url": pr_result.pr_url,
@@ -524,6 +653,198 @@ def create_app(
             "publisher": publisher,
             "sha256": sha256,
         }
+
+    @app.post("/v1/webhooks/github")
+    async def github_webhook(
+        request: Request,
+        x_github_event: Annotated[str | None, Header(alias="X-GitHub-Event")] = None,
+        x_hub_signature_256: Annotated[str | None, Header(alias="X-Hub-Signature-256")] = None,
+    ) -> dict[str, Any]:
+        if not cfg.github_webhook_secret:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="GitHub webhook secret is not configured",
+            )
+
+        raw_body = await request.body()
+        if not _verify_github_webhook_signature(
+            cfg.github_webhook_secret, raw_body, x_hub_signature_256
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid GitHub webhook signature",
+            )
+
+        try:
+            payload = json.loads(raw_body.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid JSON webhook payload",
+            ) from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Webhook payload must be a JSON object",
+            )
+
+        repo_obj = payload.get("repository")
+        repo_full_name = str(repo_obj.get("full_name") or "") if isinstance(repo_obj, Mapping) else ""
+        if repo_full_name and repo_full_name != cfg.market_repo:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Repository {repo_full_name!r} does not match configured MARKET_REPO",
+            )
+
+        event = (x_github_event or "").strip().lower()
+        if event == "ping":
+            return {"ok": True, "event": "ping"}
+
+        if event not in ("workflow_run", "pull_request"):
+            return {"ok": True, "ignored": True, "event": event}
+
+        if repo_full_name != cfg.market_repo:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Webhook payload missing matching repository.full_name",
+            )
+
+        if event == "workflow_run":
+            if payload.get("action") != "completed":
+                return {"ok": True, "ignored": "workflow_action_ignored"}
+            wf = payload.get("workflow_run")
+            if not isinstance(wf, Mapping):
+                return {"ok": True, "ignored": "missing_workflow_run"}
+            if wf.get("conclusion") != "failure":
+                return {"ok": True, "ignored": "workflow_not_failure"}
+
+            head_sha = str(wf.get("head_sha") or "")
+            head_branch = str(wf.get("head_branch") or "") or None
+            run_id = wf.get("id")
+            run_url = str(wf.get("html_url") or "")
+            if not head_sha:
+                return {"ok": True, "ignored": "missing_head_sha"}
+
+            live_pr: dict[str, Any] | None = None
+            trusted_pr = None
+            raw_prs = wf.get("pull_requests")
+            if isinstance(raw_prs, list) and raw_prs:
+                for pr_ref in raw_prs:
+                    if not isinstance(pr_ref, Mapping) or "number" not in pr_ref:
+                        continue
+                    try:
+                        candidate_pr = gh.get_pull_request(int(pr_ref["number"]))
+                    except GitHubGatewayError as exc:
+                        raise HTTPException(
+                            status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
+                        ) from exc
+                    live_pr = candidate_pr
+                    trusted_pr = gh.parse_trusted_submission_pr(candidate_pr)
+                    if trusted_pr is not None:
+                        break
+            if live_pr is None:
+                try:
+                    live_pr = gh.find_open_pr_by_head_sha(head_sha, branch_name=head_branch)
+                except GitHubGatewayError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
+                    ) from exc
+                if live_pr is not None:
+                    trusted_pr = gh.parse_trusted_submission_pr(live_pr)
+            if live_pr is None:
+                return {"ok": True, "ignored": "no_matching_pr"}
+            if live_pr.get("state") != "open":
+                return {"ok": True, "ignored": "pr_not_open"}
+            live_head = live_pr.get("head")
+            live_head_sha = str(live_head.get("sha") or "") if isinstance(live_head, Mapping) else ""
+            if live_head_sha != head_sha:
+                return {"ok": True, "ignored": "stale_head_sha"}
+            if trusted_pr is None:
+                return {"ok": True, "ignored": "not_submission_pr"}
+
+            submission = trusted_pr.submission
+            to_email = _resolve_notification_recipient(submission)
+            diagnostics = (
+                gh.fetch_workflow_failure_diagnostics(int(run_id))
+                if isinstance(run_id, int)
+                else None
+            )
+            try:
+                send_ci_failure_email(
+                    settings=cfg,
+                    to_email=to_email,
+                    artifact_id=str(submission["artifact_id"]),
+                    ver_label=submission_version_label(submission),
+                    pr_number=trusted_pr.pr_number,
+                    pr_url=trusted_pr.pr_url,
+                    run_url=run_url,
+                    failed_jobs=diagnostics.failed_jobs if diagnostics else (),
+                    failed_steps=diagnostics.failed_steps if diagnostics else (),
+                    diagnostic_lines=diagnostics.diagnostic_lines if diagnostics else (),
+                )
+            except MailerDeliveryError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="CI failure notification email delivery failed",
+                ) from exc
+            return {
+                "ok": True,
+                "notified": "ci_failure",
+                "pr_number": trusted_pr.pr_number,
+            }
+
+        # event == "pull_request"
+        if payload.get("action") != "closed":
+            return {"ok": True, "ignored": "pr_action_ignored"}
+        pr = payload.get("pull_request")
+        if not isinstance(pr, Mapping):
+            return {"ok": True, "ignored": "missing_pull_request"}
+        trusted_pr = gh.parse_trusted_submission_pr(pr)
+        if trusted_pr is None:
+            return {"ok": True, "ignored": "not_submission_pr"}
+
+        submission = trusted_pr.submission
+        to_email = _resolve_notification_recipient(submission)
+        pr_number = trusted_pr.pr_number
+        pr_url = trusted_pr.pr_url
+        artifact_id = str(submission["artifact_id"])
+        ver_label = submission_version_label(submission)
+
+        if bool(pr.get("merged")):
+            try:
+                send_pr_merged_email(
+                    settings=cfg,
+                    to_email=to_email,
+                    artifact_id=artifact_id,
+                    ver_label=ver_label,
+                    pr_number=pr_number,
+                    pr_url=pr_url,
+                    market_public_url=cfg.market_public_url,
+                )
+            except MailerDeliveryError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="PR merge notification email delivery failed",
+                ) from exc
+            return {"ok": True, "notified": "pr_merged", "pr_number": pr_number}
+
+        feedback_summary = gh.fetch_pr_feedback_summary(pr_number)
+        try:
+            send_pr_closed_email(
+                settings=cfg,
+                to_email=to_email,
+                artifact_id=artifact_id,
+                ver_label=ver_label,
+                pr_number=pr_number,
+                pr_url=pr_url,
+                feedback_summary=feedback_summary,
+            )
+        except MailerDeliveryError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="PR close notification email delivery failed",
+            ) from exc
+        return {"ok": True, "notified": "pr_closed", "pr_number": pr_number}
 
     return app
 
