@@ -32,6 +32,21 @@ def _apply_socket_deadline(smtp: smtplib.SMTP, deadline: float | None, fallback:
         sock.settimeout(step_timeout)
 
 
+def _wrap_deadline_smtp(smtp: smtplib.SMTP, deadline: float | None, fallback: float) -> None:
+    """Re-arm socket timeout from the single absolute deadline before every SMTP getreply()."""
+    if deadline is None:
+        return
+    orig_getreply = getattr(smtp, "getreply", None)
+    if not callable(orig_getreply):
+        return
+
+    def _bounded_getreply() -> tuple[int, bytes]:
+        _apply_socket_deadline(smtp, deadline, fallback)
+        return orig_getreply()
+
+    smtp.getreply = _bounded_getreply  # type: ignore[method-assign]
+
+
 def _send_email(
     *,
     settings: GatewaySettings,
@@ -49,19 +64,36 @@ def _send_email(
 
     connect_timeout = _step_timeout(deadline, timeout)
     try:
-        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=connect_timeout) as smtp:
-            if settings.smtp_use_tls:
+        smtp = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=connect_timeout)
+        if deadline is None:
+            with smtp:
+                if settings.smtp_use_tls:
+                    smtp.ehlo()
+                    smtp.starttls()
+                    smtp.ehlo()
+                if settings.smtp_username:
+                    smtp.login(settings.smtp_username, settings.smtp_password)
+                smtp.send_message(msg)
+        else:
+            try:
+                _wrap_deadline_smtp(smtp, deadline, timeout)
+                if settings.smtp_use_tls:
+                    _apply_socket_deadline(smtp, deadline, timeout)
+                    smtp.ehlo()
+                    _apply_socket_deadline(smtp, deadline, timeout)
+                    smtp.starttls()
+                    _apply_socket_deadline(smtp, deadline, timeout)
+                    smtp.ehlo()
+                if settings.smtp_username:
+                    _apply_socket_deadline(smtp, deadline, timeout)
+                    smtp.login(settings.smtp_username, settings.smtp_password)
                 _apply_socket_deadline(smtp, deadline, timeout)
-                smtp.ehlo()
-                _apply_socket_deadline(smtp, deadline, timeout)
-                smtp.starttls()
-                _apply_socket_deadline(smtp, deadline, timeout)
-                smtp.ehlo()
-            if settings.smtp_username:
-                _apply_socket_deadline(smtp, deadline, timeout)
-                smtp.login(settings.smtp_username, settings.smtp_password)
-            _apply_socket_deadline(smtp, deadline, timeout)
-            smtp.send_message(msg)
+                smtp.send_message(msg)
+            finally:
+                # Close socket directly under tight webhook deadlines instead of waiting on QUIT.
+                close_fn = getattr(smtp, "close", None)
+                if callable(close_fn):
+                    close_fn()
     except (smtplib.SMTPException, OSError) as exc:
         raise MailerDeliveryError("Failed to deliver email via SMTP") from exc
 
