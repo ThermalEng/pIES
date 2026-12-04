@@ -21,9 +21,20 @@ test.describe('1.5.0 MCP 专用凭证管理、协议隔离与数据转换说明�
     const page: Page = await context.newPage()
     const session = await createSession(page, username, password)
 
-    // 1. 进入系统设置页
+    // 1. 进入系统设置页并验证官方 Skill 包下载入口与静态分发包
     await page.getByRole('navigation', { name: /项目列表|Projects/i }).getByText(/系统设置|Settings/i).click()
     await expect(page).toHaveURL(/\/settings$/)
+
+    const settingsSkillLink = page.getByTestId('mcp-skill-download')
+    await expect(settingsSkillLink).toBeVisible({ timeout: 10_000 })
+    await expect(settingsSkillLink).toHaveAttribute('href', '/skills/pies-mcp-workflow.zip')
+
+    const skillZipResp = await page.request.get(`${appUrl}/skills/pies-mcp-workflow.zip`)
+    expect(skillZipResp.status()).toBe(200)
+    const skillZipBuf = await skillZipResp.body()
+    expect(skillZipBuf.length).toBeGreaterThan(200)
+    expect(skillZipBuf.readUInt32LE(0)).toBe(0x04034b50)
+    expect(skillZipBuf.toString('latin1')).toContain('pies-mcp-workflow/SKILL.md')
 
     // 2. 先签发一个默认凭证（不勾选计算授权）
     await page.getByLabel(/凭证名称|Credential name/i).fill('Cursor Default')
@@ -198,6 +209,16 @@ test.describe('1.5.0 MCP 专用凭证管理、协议隔离与数据转换说明�
       data: { jsonrpc: '2.0', id: 6, method: 'ping' },
     })
     expect(afterRevoke.status()).toBe(401)
+
+    // 8. 校验帮助中心侧栏官方 Skill 下载入口与 1.5.0 产品版本
+    await page.goto('/help')
+    const helpSkillLink = page.getByTestId('help-skill-download')
+    await expect(helpSkillLink).toBeVisible({ timeout: 10_000 })
+    await expect(helpSkillLink).toHaveAttribute('href', '/skills/pies-mcp-workflow.zip')
+    const helpManifestResp = await page.request.get(`${appUrl}/help/manifest.json`)
+    expect(helpManifestResp.status()).toBe(200)
+    const helpManifest = await helpManifestResp.json()
+    expect(helpManifest.appVersion).toBe('1.5.0')
 
     session.assertNoErrors()
     await context.close()

@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "vite",
     "help:gen": "node scripts/generate-help.mjs",
-    "build": "node scripts/generate-help.mjs && tsc -b && vite build",
+    "skill:gen": "node scripts/generate-skill.mjs",
+    "build": "node scripts/generate-help.mjs && node scripts/generate-skill.mjs && tsc -b && vite build",
     "preview": "vite preview"
   },
   "dependencies": {

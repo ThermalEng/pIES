@@ -1322,7 +1322,7 @@ export const messagesZh: Record<string, string> = {
   'ies.mcp.expiry_90d': '90 天（默认）',
   'ies.mcp.expiry_never': '永不过期',
   'ies.mcp.allow_submit_label': '允许提交计算任务与选定结果方案',
-  'ies.mcp.allow_submit_hint': '默认关闭。默认凭证允许只读发现、项目建模、数据上传、配置/版本保存与确定性评估；勾选后允许经 /api/mcp 提交/取消/重试计算任务、发起检查、重试评价器及标记采纳或参考方案（完整遵守评价确认与快照冻结契约）。',
+  'ies.mcp.allow_submit_hint': '默认关闭。默认凭证允许只读发现、项目建模、数据上传、配置/版本保存、确定性评估及制品静态校验与本地入库；勾选后允许经 /api/mcp 提交/取消/重试计算任务、发起检查、重试评价器及标记采纳或参考方案（完整遵守评价确认与快照冻结契约）。',
   'ies.mcp.create_submit': '生成 MCP 凭证',
   'ies.mcp.created_warning': '请立即复制并妥善保存下方凭证与客户端配置。页面刷新或关闭后，服务端不再展示明文。',
   'ies.mcp.plaintext_label': '一次性凭证原文',
@@ -1340,6 +1340,9 @@ export const messagesZh: Record<string, string> = {
   'ies.mcp.created_at': '签发：{date}',
   'ies.mcp.revoke': '撤销',
   'ies.mcp.revoked_notice': '已撤销凭证 {name}',
+  'ies.mcp.skill_title': '官方 MCP 协同 Skill 包（可选）',
+  'ies.mcp.skill_desc': '仅承载工程建模顺序、非标 Excel 清洗检查表与扩展开发步骤示例；权威 Schema 与语义始终由 /api/mcp 实时提供。',
+  'ies.mcp.skill_download': '下载官方 Skill 包 (.zip)',
 
   // -------------------------------------------------------------------------
   // 使用教程
