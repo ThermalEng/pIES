@@ -263,6 +263,13 @@ function readZipEntries(buf) {
       skillMd.includes('list_enabled_devices') &&
       skillMd.includes('list_available_plugins'),
   )
+  const excelMd = entries.get('pies-mcp-workflow/references/excel-cleaning-checklist.md') ?? ''
+  check(
+    'excel-cleaning-checklist.md 明确区分 price-series 禁止 # dataset_id 且涵盖 monthly_daily',
+    excelMd.includes('monthly_daily') &&
+      excelMd.includes('price-series-csv') &&
+      excelMd.includes('do **not** add `# dataset_id`'),
+  )
 }
 
 console.log()

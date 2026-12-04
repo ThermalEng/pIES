@@ -545,6 +545,28 @@ def test_validate_device_model_and_plugin_package_are_side_effect_free(
     assert body_dk["valid"] is False
     assert "Dockerfile" in body_dk["diagnostics"][0]["message"]
 
+    # 4b. 文件与目录同名冲突（如 assets 同时作为文件和目录前缀）在 files 与 zip_base64 均被静检拒绝
+    bad_tree = dict(plugin_files)
+    bad_tree["assets"] = "blob"
+    bad_tree["assets/config.json"] = "{}"
+    res_tc1, body_tc1 = _mcp_call(
+        client, token, "validate_plugin_package", {"files": bad_tree}, req_id=17
+    )
+    assert res_tc1["isError"] is False
+    assert body_tc1["valid"] is False
+    assert "冲突" in body_tc1["diagnostics"][0]["message"]
+
+    res_tc2, body_tc2 = _mcp_call(
+        client,
+        token,
+        "validate_plugin_package",
+        {"zip_base64": _zip_files_base64(bad_tree)},
+        req_id=18,
+    )
+    assert res_tc2["isError"] is False
+    assert body_tc2["valid"] is False
+    assert "冲突" in body_tc2["diagnostics"][0]["message"]
+
     # 5. 严格验证零数据库写入、零镜像构建
     after_artifacts = [(a.id, a.stable_id, a.version) for a in ecosystem_domain.list_artifacts(db)]
     assert after_artifacts == before_artifacts
@@ -708,3 +730,43 @@ def test_import_plugin_package_approval_build_selftest_and_build_failed_retry(
     )
     assert res_conflict["isError"] is True
     assert "ECO" in body_conflict["error"]["code"]
+
+
+def test_plugin_build_oserror_diagnostics_do_not_leak_server_paths(
+    env_setup: tuple[TestClient, _FakeJobRunnerTransport],
+    db: Session,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """构建暂存阶段出现本地 OSError 时，对外错误与持久化诊断不得泄露服务端绝对路径。"""
+    from iesplan.application.ecosystem import plugins as plugins_mod
+
+    client, _ = env_setup
+    admin = make_user(db, "s3_adm_leak", role="admin", password="Pass1234!")
+    admin_tok = _issue_mcp_token(client, login_headers(client, admin), name="adm_leak")
+
+    secret_path = str(tmp_path / "plugin_builds" / "secret-host-dir")
+
+    def _boom(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError(20, "Not a directory", secret_path)
+
+    monkeypatch.setattr(plugins_mod, "_stage_zip_to_build_dir", _boom)
+
+    files = _sample_plugin_files(plugin_id="acme.evaluator.mcp_leak", version="1.0.0")
+    res_err, body_err = _mcp_call(
+        client, admin_tok, "import_plugin_package", {"files": files}, req_id=40
+    )
+    assert res_err["isError"] is True
+    assert secret_path not in json.dumps(body_err, ensure_ascii=False)
+    assert str(tmp_path) not in json.dumps(body_err, ensure_ascii=False)
+
+    res_list, body_list = _mcp_call(
+        client, admin_tok, "list_local_artifacts", {"kind": "evaluator"}, req_id=41
+    )
+    assert res_list["isError"] is False
+    entry = next(
+        item for item in body_list["items"] if item["stable_id"] == "acme.evaluator.mcp_leak"
+    )
+    assert entry["install_status"] == "build_failed"
+    assert secret_path not in json.dumps(entry["diagnostics"], ensure_ascii=False)
+    assert str(tmp_path) not in json.dumps(entry["diagnostics"], ensure_ascii=False)

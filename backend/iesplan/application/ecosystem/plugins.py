@@ -111,6 +111,43 @@ def _normalize_zip_rel(raw_name: str, *, is_dir: bool) -> str | None:
     return rel
 
 
+def _check_archive_tree_conflicts(files: Mapping[str, Any], dirs: set[str]) -> None:
+    """拒绝归档内同一路径既作为文件又作为目录（含父目录前缀与大小写冲突）。"""
+    dir_lower: dict[str, str] = {}
+    for d in sorted(dirs):
+        parts = d.split("/")
+        for i in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:i])
+            dir_lower.setdefault(prefix.lower(), prefix)
+    for rel in sorted(files.keys()):
+        parts = rel.split("/")
+        for i in range(1, len(parts)):
+            prefix = "/".join(parts[:i])
+            dir_lower.setdefault(prefix.lower(), prefix)
+    for rel in sorted(files.keys()):
+        conflict = dir_lower.get(rel.lower())
+        if conflict is not None:
+            raise EcosystemValidationError(
+                f"插件归档存在文件与目录路径冲突: {rel!r} vs {conflict!r}",
+                params={"file": rel, "directory": conflict},
+            )
+
+
+def _sanitize_build_error_detail(exc: Exception, *, roots: Sequence[Path | None]) -> str:
+    """避免本地暂存或运行异常将服务端绝对路径暴露到持久化诊断或对外响应。"""
+    if isinstance(exc, OSError):
+        reason = exc.strerror or "filesystem error"
+        return f"{type(exc).__name__}: {reason}"
+    text = str(exc)
+    for root in roots:
+        if root is None:
+            continue
+        for candidate in {str(root), str(root.resolve())}:
+            if candidate and candidate in text:
+                text = text.replace(candidate, "<workspace>")
+    return text
+
+
 def _extract_zip_entries_unchecked(zip_bytes: bytes) -> tuple[dict[str, bytes], set[str]]:
     """从已通过入口校验的归档读取文件与目录集合，供延迟构建路径复原源码树（不重复规则校验）。"""
     files: dict[str, bytes] = {}
@@ -183,6 +220,8 @@ def inspect_plugin_zip(zip_bytes: bytes) -> tuple[dict[str, Any], dict[str, byte
                 raise EcosystemValidationError("插件 ZIP 解压总大小超出上限")
             files[rel] = data
 
+    _check_archive_tree_conflicts(files, dirs)
+
     if "plugin.yaml" not in files:
         raise EcosystemValidationError("插件 ZIP 根目录缺少 plugin.yaml")
     try:
@@ -230,6 +269,7 @@ def build_plugin_zip_from_files(files: Mapping[str, str | bytes]) -> bytes:
             raise EcosystemValidationError("插件文件总大小超出上限")
         normalized.append((rel, data))
 
+    _check_archive_tree_conflicts(dict(normalized), set())
     normalized.sort(key=lambda item: item[0])
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -908,12 +948,15 @@ def _execute_plugin_build_and_selftest(
                 logger.warning(
                     "清理失败插件构建镜像告警 (%s@%s): %s", plugin_id, version, del_err
                 )
-        hint = (
-            f"插件 {plugin_id}@{version} 构建或依赖安装失败（{exc}）。请联系管理员安装或配置依赖源"
-            if isinstance(exc, JobRunnerClientError)
-            else f"插件 {plugin_id}@{version} 断网自检失败（{exc}）"
+        safe_detail = _sanitize_build_error_detail(
+            exc, roots=(build_dir, plugin_source_root, stage_root)
         )
-        diag: dict[str, Any] = {"error": hint, "detail": str(exc)}
+        hint = (
+            f"插件 {plugin_id}@{version} 构建或依赖安装失败（{safe_detail}）。请联系管理员安装或配置依赖源"
+            if isinstance(exc, JobRunnerClientError)
+            else f"插件 {plugin_id}@{version} 断网自检失败（{safe_detail}）"
+        )
+        diag: dict[str, Any] = {"error": hint, "detail": safe_detail}
         with session_factory() as db:
             cur = ecosystem_domain.get_artifact(db, artifact_id)
             if cur is not None:
@@ -928,7 +971,7 @@ def _execute_plugin_build_and_selftest(
         if isinstance(exc, EcosystemValidationError):
             raise
         raise EcosystemValidationError(
-            hint, code="ECO-BUILD-001", params={"detail": str(exc)}
+            hint, code="ECO-BUILD-001", params={"detail": safe_detail}
         ) from exc
     finally:
         if build_dir is not None and build_dir.exists():

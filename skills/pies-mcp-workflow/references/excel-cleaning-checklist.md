@@ -11,12 +11,14 @@ Use this methodology whenever transforming raw engineering spreadsheets into `ie
 ## 2. Local Spreadsheet Cleaning Checklist
 
 - **Time grid alignment**: Resample or aggregate raw timestamps to the exact project `baseline_resolution` without silently changing physical quantities (average power/temperature/price; sum energy when aggregating, or divide by step hours when converting interval energy to power).
-- **Zero-based contiguous `step` index**: Emit integer `step` starting at `0` (`0, 1, ..., N-1`) with no missing or duplicated rows. Verify total row count against standard non-leap repeat year (`365 * steps_per_day`) or full calendar span including leap years (`baseline_start_year`).
+- **Zero-based contiguous `step` index**: Emit integer `step` starting at `0` (`0, 1, ..., N-1`) with no missing or duplicated rows. Confirm the exact required step count from the live help doc and target usage: full calendar span (`baseline_start_year`, including leap years), standard 365-day repeat baseline, prediction history series, or one full representative day for `monthly_daily` tariff series.
 - **Explicit units & physical signs**:
   - Convert units explicitly to match the target interface or tariff unit (e.g., `MW` to `kW`, `MWh/h` to `kW`, `CNY/MWh` to `CNY/kWh`).
   - **Preserve legitimate negative engineering values** such as negative ambient temperatures, negative electricity prices, and negative charging/reverse-flow power on bidirectional ports.
 - **Gap & anomaly handling**: Document any interpolation, forward-fill, Feb-29 truncation/expansion, or timezone shift instead of hiding it.
-- **Canonical metadata headers**: Include `# schema`, `# schema_version: 1.0.0`, `# dataset_id` (and required unit/type directives per the live help doc) above the CSV header row.
+- **Contract-specific metadata headers**: Follow the exact header directives returned by `get_help_doc` for the target schema—never mix directives across schemas:
+  - `ies.device-data` (`device-data-csv`): emit only the device-data directives documented in `device-data-csv` (such as `# schema: ies.device-data`, `# schema_version: 1.0.0`, `# dataset_id`, and required column/unit directives).
+  - `ies.price-series` (`price-series-csv`): emit **only** `# schema: ies.price-series`, `# schema_version: 1.0.0`, `# resolution`, and `# unit` (do **not** add `# dataset_id` or extra undeclared header keys, which price parsing rejects).
 
 ## 3. Upload, Provenance & Profile Verification
 
