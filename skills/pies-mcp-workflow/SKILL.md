@@ -23,7 +23,7 @@ Follow this sequence when building or modifying a project via MCP:
 2. **Prepare & upload canonical datasets**:
    - Clean local spreadsheets into canonical `ies.device-data` or `ies.price-series` step CSV files using [`references/excel-cleaning-checklist.md`](references/excel-cleaning-checklist.md).
    - Call `create_dataset` then `upload_dataset_version` with inline `csv_text` or `csv_base64` (never pass local filesystem paths) and a concise verbatim `conversion_note`.
-   - Call `get_dataset_profile` and `get_dataset_window` to verify integral energy, peaks, calendar anchors, and quality hints before binding.
+   - Call `get_dataset_profile` (with optional `column`, `window`, and `start`) to verify integral energy, peaks, calendar anchors, native-resolution representative windows, and quality hints before binding.
 3. **Author topology & bindings**:
    - Apply ordered semantic commands via `update_project_draft` (`model.upsert_device`, `model.upsert_connection`, `dataset.bind`, `assembly.set_finance_binding`, `assembly.set_tariff_bindings`).
    - Use `save_project_model` only when a project-scoped custom device model is needed.

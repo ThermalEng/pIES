@@ -270,6 +270,10 @@ function readZipEntries(buf) {
       excelMd.includes('price-series-csv') &&
       excelMd.includes('do **not** add `# dataset_id`'),
   )
+  check(
+    '官方 Skill 不引用不存在的 get_dataset_window 工具',
+    !skillMd.includes('get_dataset_window') && !excelMd.includes('get_dataset_window'),
+  )
 }
 
 console.log()
