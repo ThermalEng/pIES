@@ -216,6 +216,8 @@ if __name__ == "__main__":
       best_bound: 0,
       relative_gap: 0,
     },
+    construction_units: [],
+    system_series: {},
     series: {
       'grid.electricity_import': {
         instance_id: 'grid',
@@ -587,6 +589,7 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
         name: 'MCP Live Baseline v1',
       })
       expect(verRes.isError, JSON.stringify(verRes.data)).toBe(false)
+      const versionIdA = verRes.data.version.id as number
 
       const valRes = await mcpCall(request, defaultCred.plaintext, 'validate_project', {
         project_id: projectId,
@@ -648,7 +651,70 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
         task_id: taskIdA,
       })
       expect(assessRes.isError, JSON.stringify(assessRes.data)).toBe(false)
-      expect(resultARes.data.result.planning_solution).toBeTruthy()
+
+      const planningSol = resultARes.data.result.planning_solution
+      expect(planningSol, JSON.stringify(resultARes.data.result)).toBeTruthy()
+      const solutionIdA = planningSol.solution_id as number
+      const plannedCap = (planningSol.params as any[]).find(
+        (p) => p.device_ref === 'bat1' && p.parameter === 'capacity_kwh',
+      )
+      expect(plannedCap, JSON.stringify(planningSol.params)).toBeTruthy()
+      expect(typeof plannedCap.value).toBe('number')
+      expect(Number.isFinite(plannedCap.value)).toBe(true)
+
+      // 默认凭证不可直接采纳方案，计算授权凭证可采纳并写入 mcp_token 渠道审计
+      const deniedSel = await mcpCall(request, defaultCred.plaintext, 'select_task_result', {
+        project_id: projectId,
+        task_id: taskIdA,
+        solution_id: solutionIdA,
+        selection_type: 'adopt',
+      })
+      expect(deniedSel.isError).toBe(true)
+      expect(deniedSel.data.error.code).toBe('PERM-DENIED-001')
+
+      const selectRes = await mcpCall(request, computeCred.plaintext, 'select_task_result', {
+        project_id: projectId,
+        task_id: taskIdA,
+        solution_id: solutionIdA,
+        selection_type: 'adopt',
+        reason: 'Live MCP E2E adopted optimal planning scheme',
+      })
+      expect(selectRes.isError, JSON.stringify(selectRes.data)).toBe(false)
+      const selectionId = selectRes.data.selection.id as number
+      const selAudit = await requestJson(
+        request,
+        'GET',
+        `/api/admin/audit?entity_type=result_selections&entity_id=${selectionId}&action=result_selected`,
+        undefined,
+        admSession,
+      )
+      expect(selAudit.items.length, JSON.stringify(selAudit)).toBeGreaterThan(0)
+      expect(selAudit.items[0].after.channel).toBe('mcp_token')
+      expect(selAudit.items[0].after.mcp_token_id).toBe(computeCred.id)
+      expect(selAudit.items[0].after.solution_id).toBe(solutionIdA)
+      expect(selAudit.items[0].after.selection_type).toBe('adopt')
+
+      // 默认凭证回填规划解参数派生新项目版本，并核对派生草稿中的 bat1.capacity_kwh 回填值
+      const applyRes = await mcpCall(request, defaultCred.plaintext, 'apply_task_result', {
+        project_id: projectId,
+        task_id: taskIdA,
+        solution_id: solutionIdA,
+        name: 'MCP Live Applied v2',
+      })
+      expect(applyRes.isError, JSON.stringify(applyRes.data)).toBe(false)
+      expect(applyRes.data.version.name).toBe('MCP Live Applied v2')
+      expect(applyRes.data.version.reason).toBe('apply_result')
+      expect(applyRes.data.version.parent_version_id).toBe(versionIdA)
+
+      const projAfterApply = await mcpCall(request, defaultCred.plaintext, 'get_project', {
+        project_id: projectId,
+      })
+      expect(projAfterApply.isError, JSON.stringify(projAfterApply.data)).toBe(false)
+      const batAfterApply = (projAfterApply.data.draft.content.model.devices as any[]).find(
+        (d) => d.name === 'bat1',
+      )
+      expect(batAfterApply, JSON.stringify(projAfterApply.data.draft.content.model.devices)).toBeTruthy()
+      expect(batAfterApply.params.capacity_kwh).toBeCloseTo(plannedCap.value, 6)
 
       // ------------------------------------------------------------------
       // 场景 B：最小评价器插件静态校验 -> 企业审批入库 -> 真实 Docker 构建与断网自检

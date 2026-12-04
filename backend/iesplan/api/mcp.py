@@ -1765,7 +1765,8 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     _ToolSpec(
         "install_local_artifact",
         "Install and enable an approved, ready local ecosystem artifact for the current member "
-        "(e.g. after administrator approval or asynchronous wait_for_build=false completion).",
+        "(e.g. after administrator approval or asynchronous wait_for_build=false completion); "
+        "pass enabled=false to disable an existing installation for the current member.",
         {
             "type": "object",
             "required": ["artifact_id"],
