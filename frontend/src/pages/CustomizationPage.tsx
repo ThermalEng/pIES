@@ -192,6 +192,7 @@ export default function CustomizationPage() {
   // 公共市场投稿向导弹窗（仅 online + submission_gateway_url 可用）
   const [submitOpen, setSubmitOpen] = useState(false)
   const [submitEmail, setSubmitEmail] = useState('')
+  const [publicEmailConsent, setPublicEmailConsent] = useState(false)
   const [challengeToken, setChallengeToken] = useState('')
   const [otpCode, setOtpCode] = useState('')
   const [submissionToken, setSubmissionToken] = useState('')
@@ -526,11 +527,11 @@ export default function CustomizationPage() {
   )
 
   const handleRequestOtp = async () => {
-    if (!submitEmail.trim()) return
+    if (!submitEmail.trim() || !publicEmailConsent) return
     setSubBusy(true)
     setSubError(null)
     try {
-      const res = await requestMarketSubmitOtp(submitEmail.trim())
+      const res = await requestMarketSubmitOtp(submitEmail.trim(), publicEmailConsent)
       setChallengeToken(res.challenge_token)
     } catch (err) {
       setSubError(errorMessage(err))
@@ -598,7 +599,14 @@ export default function CustomizationPage() {
     return mergedEntries.filter((entry) => {
       if (kindFilter !== 'all' && entry.kind !== kindFilter) return false
       if (!q) return true
-      return [entry.id, entry.displayNameZh, entry.displayNameEn, entry.description, entry.publisher ?? '']
+      return [
+        entry.id,
+        entry.displayNameZh,
+        entry.displayNameEn,
+        entry.description,
+        entry.publisher ?? '',
+        entry.maintainerEmail ?? '',
+      ]
         .some((v) => v.toLowerCase().includes(q))
     })
   }, [mergedEntries, kindFilter, searchQuery])
@@ -735,6 +743,18 @@ export default function CustomizationPage() {
                     ) : null}
                     <div className="ies-custom-card__meta">
                       {entry.publisher ? <span>{pt('ies.eco.publisher')}: {entry.publisher}</span> : null}
+                      {entry.maintainerEmail ? (
+                        <span>
+                          {pt('ies.eco.maintainer')}:{' '}
+                          <a
+                            href={`mailto:${entry.maintainerEmail}`}
+                            title={pt('ies.eco.maintainer_hint')}
+                            data-testid="catalog-maintainer-email"
+                          >
+                            {entry.maintainerEmail}
+                          </a>
+                        </span>
+                      ) : null}
                       {entry.license ? <span>{pt('ies.eco.license')}: {entry.license}</span> : null}
                       {entry.sha256 ? <span>SHA-256: <code>{entry.sha256.slice(0, 12)}…</code></span> : null}
                     </div>
@@ -1312,7 +1332,14 @@ export default function CustomizationPage() {
         <div className="ies-stack">
           {subError ? <Alert variant="error" title={subError} /> : null}
           {subResult ? (
-            <Alert variant="success" title={pt('ies.eco.submit_pr_ok', { pr: subResult.pr_number })}>
+            <Alert
+              variant="success"
+              title={
+                subResult.updated
+                  ? pt('ies.eco.submit_pr_updated', { pr: subResult.pr_number })
+                  : pt('ies.eco.submit_pr_ok', { pr: subResult.pr_number })
+              }
+            >
               <div>
                 {subResult.duplicate ? <span>{pt('ies.eco.submit_duplicate')} · </span> : null}
                 <a href={subResult.pr_url} target="_blank" rel="noopener noreferrer">
@@ -1323,16 +1350,39 @@ export default function CustomizationPage() {
           ) : null}
 
           <Card title={pt('ies.eco.submit_step1')}>
-            <div className="ies-form-row">
-              <Input
-                value={submitEmail}
-                onChange={(e) => setSubmitEmail(e.target.value)}
-                placeholder="author@example.com"
-                aria-label={pt('ies.eco.submit_email')}
-              />
-              <Button size="sm" variant="secondary" loading={subBusy} onClick={() => void handleRequestOtp()}>
-                {pt('ies.eco.send_otp')}
-              </Button>
+            <div className="ies-stack">
+              <div className="ies-form-row">
+                <Input
+                  value={submitEmail}
+                  onChange={(e) => setSubmitEmail(e.target.value)}
+                  placeholder="author@example.com"
+                  aria-label={pt('ies.eco.submit_email')}
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={subBusy}
+                  disabled={!submitEmail.trim() || !publicEmailConsent}
+                  onClick={() => void handleRequestOtp()}
+                >
+                  {pt('ies.eco.send_otp')}
+                </Button>
+              </div>
+              <p className="ies-text-secondary" style={{ margin: 0, fontSize: '0.85rem' }}>
+                {pt('ies.eco.submit_email_notice')}
+              </p>
+              <label
+                htmlFor="sub-email-consent"
+                style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.88rem', cursor: 'pointer' }}
+              >
+                <input
+                  id="sub-email-consent"
+                  type="checkbox"
+                  checked={publicEmailConsent}
+                  onChange={(e) => setPublicEmailConsent(e.target.checked)}
+                />
+                <span>{pt('ies.eco.submit_email_consent')}</span>
+              </label>
             </div>
           </Card>
 

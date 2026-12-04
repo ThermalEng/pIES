@@ -26,7 +26,7 @@
 |---|---|---|
 | 官方 Market 制品 | `ies.<type>.<slug>` | 保留给官方维护与官方发布；每 `(kind, stable_id)` 在实例目录仅保留 1 个当前生效版本或发布 `revision` |
 | 单实例本地个人自建草稿 | `user.<public_namespace>.<type>.<slug>` | `public_namespace` 为系统分配的 12 位随机 Base32 字符串（60 bit 熵），终身不变，用于单实例自建与跨实例离线导包防撞名及账号名脱敏 |
-| 公共市场社区/厂家制品 | `<publisher>.<type>.<slug>` | 投稿公共市场时统一收敛为可读 `<publisher>` 前缀；首次审核通过时在市场仓库静态文件登记 `<publisher>` 与验证邮箱加密哈希绑定（零明文邮箱），后续仅同一验证邮箱可发布该命名空间新版本/新修订 |
+| 公共市场社区/厂家制品 | `<publisher>.<type>.<slug>` | 投稿公共市场时统一收敛为可读 `<publisher>` 前缀；首次审核通过时在市场仓库静态文件 `publishers.yaml` 登记 `<publisher>` 与经验证并同意公开的维护者邮箱，后续仅 `main` 当前登记邮箱可发布或更新该命名空间制品；官方 `ies` 可在 `publishers.yaml` 可选登记公开联系邮箱，但仍禁止外部经投稿网关提交 `ies.*` |
 
 - **跨实例保留原始身份与版本**：从公共市场下载或通过离线包导入制品时，**原样保留其稳定 ID 与发布方分配的版本或整数 `revision`**（纯技术 `.device.yaml` 正文不内嵌版本字段，发布 `revision` 由市场索引或导出元数据携带；无元数据的裸单文件离线导入默认记为 `revision = 1` 或按导入参数指定），绝不重新编号。
 - **冲突拒绝与显式覆盖升级**：本地目录按 `(kind, stable_id)` 仅维护 **1 个当前生效版本**：同一 `(kind, stable_id, version/revision)` 重复提交直接按 `409` 冲突拒绝（**严禁自动改名、自动递增修订号或静默覆盖**）；若提交同一 `(kind, stable_id)` 的新版本，则按显式**覆盖升级**处理——原地替换为新版本并尽最大努力清理旧插件镜像（清理失败仅记日志告警，不影响新版本使用）。**平台不设多版本共存，也不设版本兼容或自动迁移机制**——模型/插件升级到高版本后，既有项目或配置只有两种合法结果：**要么高版本插件/模型自身选择向后兼容低版本输入而继续正常运行，要么按当前契约与校验直接报错**；是否向后兼容完全由高版本插件/模型自身决定，平台不建设中间适配层或跨版本迁移工具。
@@ -62,6 +62,7 @@
       "name": { "zh_cn": "燃气热电联产机组", "en_us": "Gas CHP Unit" },
       "description": "纯技术声明式热电联产设备模型。",
       "publisher": "acme",
+      "maintainer_email": "maintainer@acme.example",
       "license": "MPL-2.0",
       "compatibility": { "pies": ">=1.2.0,<2.0.0" },
       "url": "artifacts/acme.device.chp-r1.device.yaml",
@@ -76,6 +77,7 @@
       "name": { "zh_cn": "CBC MPS 求解器", "en_us": "CBC MPS Solver" },
       "description": "消费标准 MPS 求解包并输出求解器无关原变量解。",
       "publisher": "acme",
+      "maintainer_email": "maintainer@acme.example",
       "license": "MPL-2.0",
       "compatibility": { "pies": ">=1.2.0,<2.0.0" },
       "consumes": ["ies.solver-bundle.mps@1.0.0"],
@@ -90,17 +92,18 @@
 ```
 
 - **版本标识**：`kind: "device_model"` 使用正整数 `revision`；五类算法插件（`predictor` / `generator` / `solver` / `evaluator` / `algorithm`）使用三段式语义化 `version`；同一 `id` 的多个历史版本/修订并列保存在 `artifacts` 中。
+- **维护者公开联系邮箱与治理分离**：`build_index` 按 `publishers.yaml` 实时向每个上架条目投影可选 `maintainer_email`（未配置邮箱的 `ies` 制品省略该键），供静态市场页与 pIES 定制中心展示 `mailto:` 联系入口；发布者 `status: suspended` 仅阻止新增或更新投稿（全量构建与存量制品下架不受影响），单个版本下架独立由对应 `meta.yaml` 的 `delisted: true` 控制。
 - **下架隔离**：公共市场下架仅将对应条目从远端可分发索引移除（或标记停止分发），**绝不远程自动撤销或破坏各 pIES 实例本地已安装的制品**。
 
-### 极薄无状态投稿网关协议
+### 极薄无状态投稿与通知网关协议
 
-投稿网关不引入数据库或账号系统，以 GitHub PR 本身作为持久化审核记录：
+投稿网关不引入数据库或账号系统，以 GitHub PR 与 `main` 分支作为持久化审核与发布事实源：
 
-1. **请求验证码**：提交邮箱地址，经 SMTP 发送短期一次性验证码并返回带服务端 HMAC 签名、绑定邮箱/随机盐与短期过期时间的无状态挑战凭证（可保留简单的验证码发送冷却时间或交由部署层限流，不建设复杂滑动窗口、分布式计数或风控系统）；
-2. **无状态验权**：提交验证码与挑战凭证完成比对后，签发用途绑定且短期过期的无状态投稿凭证；
-3. **上传与前置校验**：携带短期投稿凭证上传 `.device.yaml` 或 `.algorithm.zip` 及投稿说明，网关执行基本 ZIP 路径与总量边界、结构/清单 Schema 校验，并使用目标市场仓库的 `MARKET_HMAC_SECRET` 计算邮箱摘要核对 `publishers.yaml`（不扫描制品全部文本文件防邮箱泄漏）；
-4. **创建 PR**：网关使用最小权限 GitHub App / Token 检查同一 `(id, version/revision)` 无重复未决 PR 后创建分支并提交 PR（已有冲突时明确报错，不建设复杂 GitHub 幂等恢复状态机）；**投稿邮箱仅用于验权与生成非明文绑定摘要，不写入公开 PR 正文或 `index.json`**；
-5. **只读隔离自检与人工审核合并**：PR 触发只读 `pull_request` 工作流（禁用 `pull_request_target`，执行环境零 GitHub 写权限、零 SMTP/发布密钥，自检容器全程 `--network=none`）；人工审核合并后，由独立受信任发布工作流打包计算 `sha256` 并重生成 `index.json` 与纯静态目录页。**责任边界明确为：投稿网关只负责投稿流程与基本入口边界；`pIES-Market` 只负责制品结构、身份与公开契约格式；发布者对公开制品内容与领域正确性负责；第三方代码仅在隔离容器环境内执行。**
+1. **公开邮箱知情同意与验证码**：投稿前须显式勾选公开维护者联系邮箱同意（`public_email_consent: true`）；提交邮箱后，网关经 SMTP 发送短期一次性验证码（含公开联系方式温情提醒），并返回受服务端 `MARKET_HMAC_SECRET` 签名、绑定规范化邮箱与随机盐（OTP 验证码仅存 HMAC 摘要）的无状态挑战凭证（可保留简单 OTP 发送冷却或交由部署层限流）；
+2. **无状态验权**：提交验证码与挑战凭证完成比对后，签发用途绑定、携带已验证规范化邮箱且短期过期的无状态投稿凭证；主程序仅做无状态代理，不将投稿邮箱写入本机业务数据库或日志；
+3. **上传预检、权威归属与版本不可变检查**：携带短期投稿凭证上传 `.device.yaml` 或 `.algorithm.zip` 及投稿说明，网关执行基本 ZIP 路径与总量边界、结构/清单 Schema 校验，并以 `main` 分支精确版本目录判重（已合入 `main` 的版本无论是否下架一律 `409` 拒绝覆盖）及 `main` 当前 `publishers.yaml` 实时核验命名空间维护权（未注册命名空间同时执行单 Open PR 规则防抢注与并发登记冲突）；
+4. **新建 PR 或同版本原地更新**：若同 `(id, version/revision)` 无未决 PR，则创建分支并提交新 PR（返回 `201`，`updated: false`；已关闭未合入 PR 重新投稿时自动避让残留分支）；若存在同版本 Open PR 且提交者为当前权威维护者，则在不 force-push 的前提下向原分支追加新 commit 完整替换该版本目录（自动清理遗留旧文件）并同步刷新 PR 结构化元数据（返回 `200`，`updated: true`）；
+5. **只读隔离自检、Webhook 邮件通知与人工审核合并**：PR 触发只读 `pull_request` 工作流（禁用 `pull_request_target`，执行环境零 GitHub 写权限、零 SMTP/发布密钥，自检容器全程 `--network=none`，并通过 `--base-ref origin/main` 仅对新增或非纯 `delisted` 修改的第三方制品校验 `status: active`）；GitHub Webhook（独立 `GITHUB_WEBHOOK_SECRET` 验签）回调网关 `POST /v1/webhooks/github`，过滤非投稿 PR、已关闭 PR 及旧 `head_sha` 失败后，经同一 SMTP 向当前维护者发送三类通知（CI 失败精简诊断与同版本重提指引、PR 合入通知、PR 关闭拒绝与审核意见摘要）。人工审核合并后，由独立受信任发布工作流打包计算 `sha256` 并重生成 `index.json` 与纯静态目录页。**责任边界明确为：投稿网关只负责投稿流程、Webhook 通知与基本入口边界；`pIES-Market` 只负责制品结构、身份与公开契约格式；发布者对公开制品内容与领域正确性负责；第三方代码仅在隔离容器环境内执行。**
 
 ## 设备模型库规范
 
