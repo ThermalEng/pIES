@@ -570,6 +570,15 @@ class GitHubSubmissionClient:
                 )
             new_commit_sha = str(commit_resp.json()["sha"])
 
+            pr_resp = client.patch(
+                f"/repos/{self._owner}/{self._repo}/pulls/{pr_number}",
+                json={"body": _format_submission_pr_body(submission_metadata)},
+            )
+            if pr_resp.status_code >= 400:
+                raise GitHubGatewayError(
+                    f"Failed to update PR #{pr_number} metadata: HTTP {pr_resp.status_code}"
+                )
+
             ref_resp = client.patch(
                 f"/repos/{self._owner}/{self._repo}/git/refs/heads/{branch_name}",
                 json={"sha": new_commit_sha, "force": False},
@@ -583,14 +592,6 @@ class GitHubSubmissionClient:
                     f"Failed to advance branch {branch_name!r}: HTTP {ref_resp.status_code}"
                 )
 
-            pr_resp = client.patch(
-                f"/repos/{self._owner}/{self._repo}/pulls/{pr_number}",
-                json={"body": _format_submission_pr_body(submission_metadata)},
-            )
-            if pr_resp.status_code >= 400:
-                raise GitHubGatewayError(
-                    f"Failed to update PR #{pr_number} metadata: HTTP {pr_resp.status_code}"
-                )
             pr_data = pr_resp.json()
             return PullRequestResult(
                 pr_number=int(pr_data.get("number", pr_number)),

@@ -1773,6 +1773,35 @@ def test_webhook_diagnostics_degrades_gracefully_within_budget(
             in smtp.parsed_messages[0]["body"]
         )
 
+        # Also verify mailer enforces an absolute monotonic deadline before opening SMTP socket
+        from pies_market_gateway.mailer import MailerDeliveryError, send_pr_merged_email
+
+        with pytest.raises(MailerDeliveryError, match="deadline exceeded"):
+            send_pr_merged_email(
+                settings=cfg,
+                to_email="owner@acme.org",
+                artifact_id="acme.device.chp_unit",
+                ver_label="r1",
+                pr_number=1,
+                pr_url="https://github.com/ThermalEng/pIES-Market/pull/1",
+                market_public_url=cfg.market_public_url,
+                deadline=time.monotonic() - 1.0,
+            )
+
+        # Verify update_submission_pr updates PR body BEFORE advancing branch ref
+        gh.write_calls.clear()
+        upd_resp = client.post(
+            "/v1/submissions",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            data={"kind": "device_model", "revision": "1", "notes": "Updated notes"},
+            files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
+        )
+        assert upd_resp.status_code == 200
+        patch_paths = [path for method, path in gh.write_calls if method == "PATCH"]
+        pr_patch_idx = next(i for i, p in enumerate(patch_paths) if p.endswith("/pulls/1"))
+        ref_patch_idx = next(i for i, p in enumerate(patch_paths) if "/git/refs/heads/" in p)
+        assert pr_patch_idx < ref_patch_idx
+
 
 def test_zero_iesplan_and_database_imports() -> None:
     py_files = sorted(GATEWAY_SRC_DIR.rglob("*.py"))

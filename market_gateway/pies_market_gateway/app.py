@@ -748,6 +748,15 @@ def create_app(
             def _remaining() -> float:
                 return max(0.0, deadline - time.monotonic())
 
+            def _gh_timeout() -> float:
+                rem = _remaining()
+                if rem <= 0.3:
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail="Webhook time budget exhausted before GitHub lookup",
+                    )
+                return min(2.5, rem)
+
             live_pr: dict[str, Any] | None = None
             trusted_pr = None
             raw_prs = wf.get("pull_requests")
@@ -758,7 +767,7 @@ def create_app(
                     try:
                         candidate_pr = gh.get_pull_request(
                             int(pr_ref["number"]),
-                            timeout=min(3.0, max(1.0, _remaining())),
+                            timeout=_gh_timeout(),
                         )
                     except GitHubGatewayError as exc:
                         raise HTTPException(
@@ -773,7 +782,7 @@ def create_app(
                     live_pr = gh.find_open_pr_by_head_sha(
                         head_sha,
                         branch_name=head_branch,
-                        timeout=min(3.0, max(1.0, _remaining())),
+                        timeout=_gh_timeout(),
                     )
                 except GitHubGatewayError as exc:
                     raise HTTPException(
@@ -793,9 +802,7 @@ def create_app(
                 return {"ok": True, "ignored": "not_submission_pr"}
 
             submission = trusted_pr.submission
-            to_email = _resolve_notification_recipient(
-                submission, timeout=min(3.0, max(1.0, _remaining()))
-            )
+            to_email = _resolve_notification_recipient(submission, timeout=_gh_timeout())
             diag_budget = max(0.0, _remaining() - smtp_reserve)
             diagnostics = (
                 gh.fetch_workflow_failure_diagnostics(int(run_id), budget_seconds=diag_budget)
@@ -814,7 +821,7 @@ def create_app(
                     failed_jobs=diagnostics.failed_jobs if diagnostics else (),
                     failed_steps=diagnostics.failed_steps if diagnostics else (),
                     diagnostic_lines=diagnostics.diagnostic_lines if diagnostics else (),
-                    timeout=min(4.0, max(1.5, _remaining())),
+                    deadline=deadline,
                 )
             except MailerDeliveryError as exc:
                 raise HTTPException(
@@ -843,10 +850,17 @@ def create_app(
         def _pr_remaining() -> float:
             return max(0.0, deadline - time.monotonic())
 
+        def _pr_gh_timeout() -> float:
+            rem = _pr_remaining()
+            if rem <= 0.3:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Webhook time budget exhausted before GitHub lookup",
+                )
+            return min(2.5, rem)
+
         submission = trusted_pr.submission
-        to_email = _resolve_notification_recipient(
-            submission, timeout=min(3.0, max(1.0, _pr_remaining()))
-        )
+        to_email = _resolve_notification_recipient(submission, timeout=_pr_gh_timeout())
         pr_number = trusted_pr.pr_number
         pr_url = trusted_pr.pr_url
         artifact_id = str(submission["artifact_id"])
@@ -862,7 +876,7 @@ def create_app(
                     pr_number=pr_number,
                     pr_url=pr_url,
                     market_public_url=cfg.market_public_url,
-                    timeout=min(4.0, max(1.5, _pr_remaining())),
+                    deadline=deadline,
                 )
             except MailerDeliveryError as exc:
                 raise HTTPException(
@@ -886,7 +900,7 @@ def create_app(
                 pr_number=pr_number,
                 pr_url=pr_url,
                 feedback_summary=feedback_summary,
-                timeout=min(4.0, max(1.5, _pr_remaining())),
+                deadline=deadline,
             )
         except MailerDeliveryError as exc:
             raise HTTPException(
