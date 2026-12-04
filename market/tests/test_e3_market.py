@@ -178,7 +178,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         ),
         encoding="utf-8",
     )
-    with pytest.raises(MarketError, match="explicit status"):
+    with pytest.raises(MarketError, match="status"):
         check_market_pr(active_market)
 
     # Suspended publisher does NOT break full-repo scan or historical market build

@@ -438,9 +438,13 @@ class _MockGitHubServer:
                         "head": {
                             "ref": head_branch,
                             "sha": outer.branch_heads[head_branch],
+                            "repo": {"full_name": "ThermalEng/pIES-Market"},
                         },
                         "head_label": f"ThermalEng:{head_branch}",
-                        "base": {"ref": str(data["base"])},
+                        "base": {
+                            "ref": str(data["base"]),
+                            "repo": {"full_name": "ThermalEng/pIES-Market"},
+                        },
                         "title": data["title"],
                         "body": data["body"],
                     }
@@ -1045,6 +1049,7 @@ def test_github_webhook_verification_filtering_and_three_notifications(
         assert smtp.parsed_messages == []
 
         # 4) workflow_run failure on live head_sha sends diagnostic email to current@acme.org
+        #    Test REAL `python -m pies_market.check_pr --json` multiline JSON error output!
         gh.run_jobs[9002] = [
             {
                 "id": 701,
@@ -1058,8 +1063,11 @@ def test_github_webhook_verification_filtering_and_three_notifications(
         ]
         gh.job_logs[701] = (
             "2026-12-04T01:02:03.123456Z info line\n"
-            "2026-12-04T01:02:04.123456Z market check failed: "
-            "Docker --network=none self-test failed for acme.device.chp_unit\n"
+            "2026-12-04T01:02:04.100000Z {\n"
+            '2026-12-04T01:02:04.100001Z   "ok": false,\n'
+            '2026-12-04T01:02:04.100002Z   "error": "Docker --network=none self-test failed '
+            'for acme.device.chp_unit"\n'
+            "2026-12-04T01:02:04.100003Z }\n"
         )
         r_fail = post_webhook(
             "workflow_run",
@@ -1083,8 +1091,31 @@ def test_github_webhook_verification_filtering_and_three_notifications(
         assert fail_mail["to"] == "current@acme.org"
         assert "Market PR Check" in fail_mail["body"]
         assert "Run offline self-test" in fail_mail["body"]
-        assert "market check failed:" in fail_mail["body"]
+        assert "Docker --network=none self-test failed for acme.device.chp_unit" in fail_mail["body"]
         assert "无需升级版本号" in fail_mail["body"]
+
+        # 4b) Forged fork PR containing valid submission JSON in body MUST be ignored by webhooks
+        forged_fork_pr = {
+            **pr1,
+            "number": 88,
+            "head": {
+                "ref": pr1["head"]["ref"],
+                "sha": "fork-sha-999",
+                "repo": {"full_name": "attacker/pIES-Market"},
+            },
+        }
+        gh.pulls.append(forged_fork_pr)
+        r_fork_closed = post_webhook(
+            "pull_request",
+            {
+                "action": "closed",
+                "repository": {"full_name": "ThermalEng/pIES-Market"},
+                "pull_request": {**forged_fork_pr, "state": "closed", "merged": False},
+            },
+        )
+        assert r_fork_closed.status_code == 200
+        assert r_fork_closed.json()["ignored"] == "not_submission_pr"
+        assert len(smtp.parsed_messages) == 1
 
         # 5) pull_request closed (not merged) sends reviewer notes (filtering bots)
         gh.issue_comments[1] = [
@@ -1456,7 +1487,8 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
             == 403
         )
 
-        # 2) Suspended publisher -> 403
+        # 2) Suspended publisher submitting new version -> 403;
+        #    overwriting an already-published version on main -> 409 (immutability precedes suspended)
         beta_yaml = _sample_device_yaml("beta.device.chp").encode()
         assert (
             client.post(
@@ -1467,6 +1499,72 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
             ).status_code
             == 403
         )
+        gh.advance_main(
+            {
+                **gh.branches["main"],
+                "artifacts/beta/beta.device.chp/r1/meta.yaml": b"delisted: true\n",
+            }
+        )
+        assert (
+            client.post(
+                "/v1/submissions",
+                headers={"Authorization": f"Bearer {suspended_token}"},
+                data={"kind": "device_model", "revision": "1"},
+                files={"file": ("beta.device.chp.device.yaml", beta_yaml)},
+            ).status_code
+            == 409
+        )
+
+        # 2b) Forged fork PR with valid submission metadata cannot hijack unregistered publisher 'gamma'
+        gh.pulls.append(
+            {
+                "number": 999,
+                "html_url": "https://github.com/ThermalEng/pIES-Market/pull/999",
+                "state": "open",
+                "merged": False,
+                "merged_at": None,
+                "head": {
+                    "ref": "submit/gamma.device.chp-r1",
+                    "sha": "fork-sha",
+                    "repo": {"full_name": "evil/pIES-Market"},
+                },
+                "head_label": "evil:submit/gamma.device.chp-r1",
+                "base": {"ref": "main", "repo": {"full_name": "ThermalEng/pIES-Market"}},
+                "title": "Spoofed fork PR",
+                "body": (
+                    "```json\n"
+                    + json.dumps(
+                        {
+                            "schema": "ies.market-submission",
+                            "schema_version": "1.0.0",
+                            "artifact_id": "gamma.device.chp",
+                            "kind": "device_model",
+                            "revision": 1,
+                            "publisher": "gamma",
+                            "maintainer_email": "evil@attacker.org",
+                            "package_filename": "gamma.device.chp-r1.device.yaml",
+                            "sha256": "0" * 64,
+                        }
+                    )
+                    + "\n```\n"
+                ),
+            }
+        )
+        gamma_token = issue_submission_token(email="real@gamma.org", hmac_secret=SECRET)
+        r_gamma = client.post(
+            "/v1/submissions",
+            headers={"Authorization": f"Bearer {gamma_token}"},
+            data={"kind": "device_model", "revision": "1"},
+            files={
+                "file": (
+                    "gamma.device.chp-r1.device.yaml",
+                    _sample_device_yaml("gamma.device.chp").encode(),
+                )
+            },
+        )
+        assert r_gamma.status_code == 201, r_gamma.text
+        assert r_gamma.json()["updated"] is False
+        gh.write_calls.clear()
 
         # 3) Reserved ies.* (even if ies has email in publishers.yaml!), admin.*, user.<ns>.* -> 403
         for tok, forbidden_id in (

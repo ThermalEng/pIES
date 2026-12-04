@@ -89,12 +89,48 @@ def _extract_pr_head_ref_and_sha(pr: Mapping[str, Any]) -> tuple[str, str]:
     return str(head or ""), ""
 
 
-def _parse_submission_pr(pr: Mapping[str, Any]) -> SubmissionPullRequest | None:
+def _extract_repo_full_name(ref_obj: Any) -> str:
+    if not isinstance(ref_obj, Mapping):
+        return ""
+    repo_obj = ref_obj.get("repo")
+    if not isinstance(repo_obj, Mapping):
+        return ""
+    return str(repo_obj.get("full_name") or "").strip()
+
+
+def _parse_trusted_submission_pr(
+    pr: Mapping[str, Any],
+    *,
+    expected_repo: str,
+    expected_base: str,
+) -> SubmissionPullRequest | None:
+    """Validate same-repo origin, target base branch, canonical submit branch, and JSON metadata."""
+    base_obj = pr.get("base")
+    if not isinstance(base_obj, Mapping):
+        return None
+    if str(base_obj.get("ref") or "") != expected_base:
+        return None
+    if _extract_repo_full_name(base_obj) != expected_repo:
+        return None
+
+    head_obj = pr.get("head")
+    if not isinstance(head_obj, Mapping):
+        return None
+    # Strictly require same-repository head branch so external fork PRs cannot spoof submissions.
+    if _extract_repo_full_name(head_obj) != expected_repo:
+        return None
+
+    branch = str(head_obj.get("ref") or "")
+    head_sha = str(head_obj.get("sha") or "")
     body = str(pr.get("body") or "")
     sub = extract_submission_metadata_from_pr_body(body)
     if sub is None:
         return None
-    branch, head_sha = _extract_pr_head_ref_and_sha(pr)
+
+    expected_branch = f"submit/{sub['artifact_id']}-{submission_version_label(sub)}"
+    if branch != expected_branch and not branch.startswith(f"{expected_branch}-resubmit-"):
+        return None
+
     merged = bool(pr.get("merged") or pr.get("merged_at"))
     return SubmissionPullRequest(
         pr_number=int(pr["number"]),
@@ -109,22 +145,47 @@ def _parse_submission_pr(pr: Mapping[str, Any]) -> SubmissionPullRequest | None:
 
 
 def _extract_diagnostic_lines(log_text: str) -> list[str]:
+    stripped_lines = [_LOG_TS_PREFIX_RE.sub("", raw).strip() for raw in log_text.splitlines()]
     found: list[str] = []
     total_chars = 0
-    for raw_line in log_text.splitlines():
-        cleaned = _LOG_TS_PREFIX_RE.sub("", raw_line).strip()
+
+    def _add(text: str) -> bool:
+        nonlocal total_chars
+        cleaned = " ".join(text.split()).strip()
+        if not cleaned or cleaned in found:
+            return len(found) < _MAX_DIAGNOSTIC_LINES
+        remaining = _MAX_DIAGNOSTIC_CHARS - total_chars
+        if remaining <= 0:
+            return False
+        clipped = cleaned if len(cleaned) <= remaining else cleaned[: max(1, remaining - 1)] + "…"
+        found.append(clipped)
+        total_chars += len(clipped)
+        return len(found) < _MAX_DIAGNOSTIC_LINES
+
+    # 1) Parse structured `{"ok": false, "error": "..."}` emitted by `pies_market.check_pr --json`.
+    joined = "\n".join(stripped_lines)
+    decoder = json.JSONDecoder()
+    idx = 0
+    while idx < len(joined):
+        brace = joined.find("{", idx)
+        if brace == -1:
+            break
+        try:
+            obj, end = decoder.raw_decode(joined, brace)
+        except ValueError:
+            idx = brace + 1
+            continue
+        idx = end
+        if isinstance(obj, Mapping) and obj.get("ok") is False and isinstance(obj.get("error"), str):
+            if not _add(f"market check failed: {obj['error']}"):
+                return found
+
+    # 2) Also match standard text diagnostic markers.
+    for cleaned in stripped_lines:
         if not cleaned:
             continue
         if any(marker in cleaned for marker in _DIAGNOSTIC_MARKERS):
-            if cleaned in found:
-                continue
-            remaining = _MAX_DIAGNOSTIC_CHARS - total_chars
-            if remaining <= 0:
-                break
-            clipped = cleaned if len(cleaned) <= remaining else cleaned[: max(1, remaining - 1)] + "…"
-            found.append(clipped)
-            total_chars += len(clipped)
-            if len(found) >= _MAX_DIAGNOSTIC_LINES:
+            if not _add(cleaned):
                 break
     return found
 
@@ -242,62 +303,78 @@ class GitHubSubmissionClient:
                 f"Failed to inspect branch {branch_name!r}: HTTP {resp.status_code}"
             )
 
+    def parse_trusted_submission_pr(self, pr: Mapping[str, Any]) -> SubmissionPullRequest | None:
+        """Verify same-repo submission origin and parse structured submission metadata."""
+        return _parse_trusted_submission_pr(
+            pr,
+            expected_repo=self._settings.market_repo,
+            expected_base=self._settings.market_base_branch,
+        )
+
     def list_open_submission_prs(self) -> list[SubmissionPullRequest]:
-        """List open PRs targeting base branch that contain structured market submission metadata."""
-        with self._client() as client:
-            resp = client.get(
-                f"/repos/{self._owner}/{self._repo}/pulls",
-                params={
-                    "state": "open",
-                    "base": self._settings.market_base_branch,
-                    "per_page": 100,
-                },
-            )
-            if resp.status_code >= 400:
-                raise GitHubGatewayError(f"Failed to list open PRs: HTTP {resp.status_code}")
-            pulls = resp.json()
-        if not isinstance(pulls, list):
-            return []
+        """List open same-repo submission PRs targeting the configured base branch."""
         result: list[SubmissionPullRequest] = []
-        for pr in pulls:
-            if isinstance(pr, Mapping):
-                parsed = _parse_submission_pr(pr)
-                if parsed is not None:
-                    result.append(parsed)
+        with self._client() as client:
+            for page in range(1, 6):
+                resp = client.get(
+                    f"/repos/{self._owner}/{self._repo}/pulls",
+                    params={
+                        "state": "open",
+                        "base": self._settings.market_base_branch,
+                        "per_page": 100,
+                        "page": page,
+                    },
+                )
+                if resp.status_code >= 400:
+                    raise GitHubGatewayError(f"Failed to list open PRs: HTTP {resp.status_code}")
+                pulls = resp.json()
+                if not isinstance(pulls, list) or not pulls:
+                    break
+                for pr in pulls:
+                    if isinstance(pr, Mapping):
+                        parsed = self.parse_trusted_submission_pr(pr)
+                        if parsed is not None:
+                            result.append(parsed)
+                if len(pulls) < 100:
+                    break
         return result
 
     def find_closed_submission_pr(
         self, artifact_id: str, ver_label: str
     ) -> SubmissionPullRequest | None:
-        """Find the latest closed unmerged submission PR matching `(artifact_id, ver_label)`."""
-        with self._client() as client:
-            resp = client.get(
-                f"/repos/{self._owner}/{self._repo}/pulls",
-                params={
-                    "state": "closed",
-                    "base": self._settings.market_base_branch,
-                    "sort": "updated",
-                    "direction": "desc",
-                    "per_page": 100,
-                },
-            )
-            if resp.status_code >= 400:
-                raise GitHubGatewayError(f"Failed to list closed PRs: HTTP {resp.status_code}")
-            pulls = resp.json()
-        if not isinstance(pulls, list):
-            return None
+        """Find the latest closed unmerged same-repo submission PR matching `(artifact_id, ver_label)`."""
         matches: list[SubmissionPullRequest] = []
-        for pr in pulls:
-            if not isinstance(pr, Mapping):
-                continue
-            parsed = _parse_submission_pr(pr)
-            if parsed is None or parsed.merged:
-                continue
-            if (
-                parsed.submission["artifact_id"] == artifact_id
-                and submission_version_label(parsed.submission) == ver_label
-            ):
-                matches.append(parsed)
+        with self._client() as client:
+            for page in range(1, 6):
+                resp = client.get(
+                    f"/repos/{self._owner}/{self._repo}/pulls",
+                    params={
+                        "state": "closed",
+                        "base": self._settings.market_base_branch,
+                        "sort": "updated",
+                        "direction": "desc",
+                        "per_page": 100,
+                        "page": page,
+                    },
+                )
+                if resp.status_code >= 400:
+                    raise GitHubGatewayError(f"Failed to list closed PRs: HTTP {resp.status_code}")
+                pulls = resp.json()
+                if not isinstance(pulls, list) or not pulls:
+                    break
+                for pr in pulls:
+                    if not isinstance(pr, Mapping):
+                        continue
+                    parsed = self.parse_trusted_submission_pr(pr)
+                    if parsed is None or parsed.merged:
+                        continue
+                    if (
+                        parsed.submission["artifact_id"] == artifact_id
+                        and submission_version_label(parsed.submission) == ver_label
+                    ):
+                        matches.append(parsed)
+                if matches or len(pulls) < 100:
+                    break
         if not matches:
             return None
         matches.sort(key=lambda item: item.pr_number, reverse=True)

@@ -31,7 +31,6 @@ from pies_market_gateway.contracts import (
     RESERVED_PUBLISHERS,
     GatewayValidationError,
     ParsedArtifactIdentity,
-    extract_submission_metadata_from_pr_body,
     load_safe_yaml,
     normalize_email,
     parse_artifact_id,
@@ -504,13 +503,6 @@ def create_app(
         except (GitHubGatewayError, GatewayValidationError) as exc:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
-        existing_pub = publishers_doc["publishers"].get(publisher)
-        if existing_pub is not None and existing_pub.get("status") != "active":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Publisher {publisher!r} is suspended and cannot submit artifacts",
-            )
-
         if version_published:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -518,6 +510,13 @@ def create_app(
                     f"Version {ver_label!r} of {artifact_id!r} already exists on "
                     f"{cfg.market_base_branch}; please bump revision or version"
                 ),
+            )
+
+        existing_pub = publishers_doc["publishers"].get(publisher)
+        if existing_pub is not None and existing_pub.get("status") != "active":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Publisher {publisher!r} is suspended and cannot submit artifacts",
             )
 
         matching_open_pr = next(
@@ -727,6 +726,7 @@ def create_app(
                 return {"ok": True, "ignored": "missing_head_sha"}
 
             live_pr: dict[str, Any] | None = None
+            trusted_pr = None
             raw_prs = wf.get("pull_requests")
             if isinstance(raw_prs, list) and raw_prs:
                 for pr_ref in raw_prs:
@@ -739,7 +739,9 @@ def create_app(
                             status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
                         ) from exc
                     live_pr = candidate_pr
-                    break
+                    trusted_pr = gh.parse_trusted_submission_pr(candidate_pr)
+                    if trusted_pr is not None:
+                        break
             if live_pr is None:
                 try:
                     live_pr = gh.find_open_pr_by_head_sha(head_sha, branch_name=head_branch)
@@ -747,6 +749,8 @@ def create_app(
                     raise HTTPException(
                         status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
                     ) from exc
+                if live_pr is not None:
+                    trusted_pr = gh.parse_trusted_submission_pr(live_pr)
             if live_pr is None:
                 return {"ok": True, "ignored": "no_matching_pr"}
             if live_pr.get("state") != "open":
@@ -755,11 +759,10 @@ def create_app(
             live_head_sha = str(live_head.get("sha") or "") if isinstance(live_head, Mapping) else ""
             if live_head_sha != head_sha:
                 return {"ok": True, "ignored": "stale_head_sha"}
-
-            submission = extract_submission_metadata_from_pr_body(live_pr.get("body"))
-            if submission is None:
+            if trusted_pr is None:
                 return {"ok": True, "ignored": "not_submission_pr"}
 
+            submission = trusted_pr.submission
             to_email = _resolve_notification_recipient(submission)
             diagnostics = (
                 gh.fetch_workflow_failure_diagnostics(int(run_id))
@@ -772,8 +775,8 @@ def create_app(
                     to_email=to_email,
                     artifact_id=str(submission["artifact_id"]),
                     ver_label=submission_version_label(submission),
-                    pr_number=int(live_pr["number"]),
-                    pr_url=str(live_pr.get("html_url") or ""),
+                    pr_number=trusted_pr.pr_number,
+                    pr_url=trusted_pr.pr_url,
                     run_url=run_url,
                     failed_jobs=diagnostics.failed_jobs if diagnostics else (),
                     failed_steps=diagnostics.failed_steps if diagnostics else (),
@@ -787,7 +790,7 @@ def create_app(
             return {
                 "ok": True,
                 "notified": "ci_failure",
-                "pr_number": int(live_pr["number"]),
+                "pr_number": trusted_pr.pr_number,
             }
 
         # event == "pull_request"
@@ -796,13 +799,14 @@ def create_app(
         pr = payload.get("pull_request")
         if not isinstance(pr, Mapping):
             return {"ok": True, "ignored": "missing_pull_request"}
-        submission = extract_submission_metadata_from_pr_body(pr.get("body"))
-        if submission is None:
+        trusted_pr = gh.parse_trusted_submission_pr(pr)
+        if trusted_pr is None:
             return {"ok": True, "ignored": "not_submission_pr"}
 
+        submission = trusted_pr.submission
         to_email = _resolve_notification_recipient(submission)
-        pr_number = int(pr["number"])
-        pr_url = str(pr.get("html_url") or "")
+        pr_number = trusted_pr.pr_number
+        pr_url = trusted_pr.pr_url
         artifact_id = str(submission["artifact_id"])
         ver_label = submission_version_label(submission)
 
