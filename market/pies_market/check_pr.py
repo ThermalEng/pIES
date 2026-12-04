@@ -21,11 +21,14 @@ from pies_market._common import MarketValidationError, load_strict_yaml
 from pies_market._contracts import (
     PLUGIN_KINDS,
     MarketError,
+    extract_submission_metadata_from_pr_body,
     load_plugin_manifest,
     load_safe_yaml,
+    normalize_email,
     parse_artifact_id,
     parse_semver,
     read_json_file,
+    submission_version_label,
     validate_plugin_package,
     validate_publishers_registry,
     validate_stage_outputs,
@@ -186,7 +189,152 @@ def _is_delist_only_meta_change(root: Path, base_ref: str, rel_meta_path: str) -
     return base_rest == head_rest and head_meta.get("delisted") is True
 
 
-def _detect_active_required_artifact_dirs(root: Path, base_ref: str) -> set[Path]:
+def _path_exists_on_ref(root: Path, base_ref: str, rel_path: str) -> bool:
+    proc = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "--name-only", base_ref, "--", rel_path],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = proc.stderr.strip()
+        raise MarketValidationError(
+            f"Failed to inspect {rel_path!r} on {base_ref!r}: {detail}"
+        )
+    return bool(proc.stdout.strip())
+
+
+def _load_publishers_on_ref(root: Path, base_ref: str) -> dict[str, Any]:
+    proc = subprocess.run(
+        ["git", "-C", str(root), "show", f"{base_ref}:publishers.yaml"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = proc.stderr.strip()
+        raise MarketValidationError(
+            f"Failed to read publishers.yaml from {base_ref!r}: {detail}"
+        )
+    raw = load_safe_yaml(proc.stdout)
+    if not isinstance(raw, Mapping):
+        raise MarketValidationError(f"publishers.yaml on {base_ref!r} must be a YAML mapping")
+    return validate_publishers_registry(raw)
+
+
+def _validate_submission_pr_diff(
+    *,
+    root: Path,
+    base_ref: str,
+    diff_entries: list[tuple[str, str]],
+    head_publishers_doc: Mapping[str, Any],
+    pr_head_ref: str | None,
+    pr_body: str | None,
+) -> None:
+    is_submit_branch = bool(pr_head_ref and pr_head_ref.strip().startswith("submit/"))
+    submission = extract_submission_metadata_from_pr_body(pr_body)
+    if not is_submit_branch and submission is None:
+        return
+    if submission is None:
+        raise MarketValidationError(
+            f"Submission PR on branch {pr_head_ref!r} is missing valid "
+            "ies.market-submission@1.0.0 metadata in PR body"
+        )
+
+    sub_pub = str(submission["publisher"])
+    if sub_pub == "ies":
+        raise MarketValidationError("Official 'ies' namespace cannot be submitted via submission PR")
+    sub_id = str(submission["artifact_id"])
+    sub_ver = submission_version_label(submission)
+    sub_email = normalize_email(str(submission["maintainer_email"]))
+    expected_dir = f"artifacts/{sub_pub}/{sub_id}/{sub_ver}"
+    expected_prefix = f"{expected_dir}/"
+
+    if _path_exists_on_ref(root, base_ref, expected_dir):
+        raise MarketValidationError(
+            f"Published artifact version {expected_dir!r} already exists on {base_ref!r} and is "
+            "immutable; bump the version/revision instead"
+        )
+
+    artifact_additions = 0
+    publishers_touched = False
+    for status, rel_path in diff_entries:
+        if rel_path == "publishers.yaml":
+            publishers_touched = True
+            continue
+        if not rel_path.startswith(expected_prefix):
+            raise MarketValidationError(
+                f"Submission PR for {sub_id!r} ({sub_ver}) may only add files under "
+                f"{expected_prefix!r} (and publishers.yaml on first registration), "
+                f"found {status} {rel_path!r}"
+            )
+        if status != "A":
+            raise MarketValidationError(
+                f"Submission PR may only add new files under {expected_prefix!r}, "
+                f"found {status} {rel_path!r}"
+            )
+        artifact_additions += 1
+
+    if artifact_additions == 0:
+        raise MarketValidationError(
+            f"Submission PR for {sub_id!r} ({sub_ver}) added no files under {expected_prefix!r}"
+        )
+
+    base_publishers_doc = _load_publishers_on_ref(root, base_ref)
+    base_pubs = base_publishers_doc["publishers"]
+    head_pubs = head_publishers_doc["publishers"]
+
+    if sub_pub in base_pubs:
+        if publishers_touched or head_pubs != base_pubs:
+            raise MarketValidationError(
+                f"Registered publisher {sub_pub!r} cannot modify publishers.yaml in a submission PR"
+            )
+        base_reg = base_pubs[sub_pub]
+        if base_reg.get("status") != "active":
+            raise MarketValidationError(
+                f"Publisher {sub_pub!r} has status={base_reg.get('status')!r} on {base_ref!r} "
+                "and cannot merge pending submissions"
+            )
+        base_email = normalize_email(str(base_reg.get("email", "")))
+        if base_email != sub_email:
+            raise MarketValidationError(
+                f"Submission maintainer_email for {sub_pub!r} does not match current maintainer "
+                f"on {base_ref!r}; the current maintainer must resubmit to update this PR"
+            )
+    else:
+        added_pubs = set(head_pubs) - set(base_pubs)
+        removed_pubs = set(base_pubs) - set(head_pubs)
+        if added_pubs != {sub_pub} or removed_pubs:
+            raise MarketValidationError(
+                f"Initial registration PR for {sub_pub!r} may only add {sub_pub!r} to "
+                "publishers.yaml without adding or removing other publishers"
+            )
+        for existing_pub, existing_reg in base_pubs.items():
+            if head_pubs.get(existing_pub) != existing_reg:
+                raise MarketValidationError(
+                    f"Initial registration PR for {sub_pub!r} cannot modify existing publisher "
+                    f"{existing_pub!r} in publishers.yaml"
+                )
+        new_reg = head_pubs[sub_pub]
+        if new_reg.get("status") != "active":
+            raise MarketValidationError(
+                f"Initial registration for {sub_pub!r} must set status='active'"
+            )
+        if normalize_email(str(new_reg.get("email", ""))) != sub_email:
+            raise MarketValidationError(
+                f"Initial registration email for {sub_pub!r} in publishers.yaml does not match "
+                "submission maintainer_email"
+            )
+
+
+def _analyze_pr_diff(
+    root: Path,
+    base_ref: str,
+    *,
+    head_publishers_doc: Mapping[str, Any],
+    pr_head_ref: str | None = None,
+    pr_body: str | None = None,
+) -> set[Path]:
     proc = subprocess.run(
         ["git", "-C", str(root), "diff", "--name-status", "--no-renames", "-z", f"{base_ref}...HEAD"],
         capture_output=True,
@@ -196,8 +344,10 @@ def _detect_active_required_artifact_dirs(root: Path, base_ref: str) -> set[Path
         detail = proc.stderr.decode("utf-8", errors="replace").strip()
         raise MarketValidationError(f"Failed to compute git diff against {base_ref!r}: {detail}")
 
+    diff_entries = _parse_git_diff_name_status(proc.stdout)
+
     grouped: dict[str, list[tuple[str, str]]] = {}
-    for status, rel_path in _parse_git_diff_name_status(proc.stdout):
+    for status, rel_path in diff_entries:
         parts = rel_path.split("/")
         if len(parts) < 5 or parts[0] != "artifacts":
             continue
@@ -209,18 +359,32 @@ def _detect_active_required_artifact_dirs(root: Path, base_ref: str) -> set[Path
 
     active_required: set[Path] = set()
     for rel_ver_dir, changes in grouped.items():
-        ver_dir = (root / rel_ver_dir).resolve()
-        if not ver_dir.is_dir():
-            continue
         rel_meta = f"{rel_ver_dir}/meta.yaml"
-        if (
+        is_delist_only = (
             len(changes) == 1
             and changes[0][0] == "M"
             and changes[0][1] == rel_meta
             and _is_delist_only_meta_change(root, base_ref, rel_meta)
-        ):
-            continue
-        active_required.add(ver_dir)
+        )
+        if _path_exists_on_ref(root, base_ref, rel_ver_dir):
+            if is_delist_only:
+                continue
+            raise MarketValidationError(
+                f"Published artifact version {rel_ver_dir!r} is immutable and cannot be modified "
+                "or deleted (use delisted: true in meta.yaml to delist)"
+            )
+        ver_dir = (root / rel_ver_dir).resolve()
+        if ver_dir.is_dir():
+            active_required.add(ver_dir)
+
+    _validate_submission_pr_diff(
+        root=root,
+        base_ref=base_ref,
+        diff_entries=diff_entries,
+        head_publishers_doc=head_publishers_doc,
+        pr_head_ref=pr_head_ref,
+        pr_body=pr_body,
+    )
     return active_required
 
 
@@ -709,6 +873,8 @@ def check_market_pr(
     docker_selftest: bool = False,
     docker_image: str | None = None,
     base_ref: str | None = None,
+    pr_head_ref: str | None = None,
+    pr_body: str | None = None,
 ) -> dict[str, Any]:
     """Validate an entire market checkout and optionally run `--network=none` Docker self-tests."""
     root = Path(market_root)
@@ -716,7 +882,15 @@ def check_market_pr(
         raise MarketValidationError(f"Market root does not exist: {root}")
     publishers_doc = _load_and_check_publishers(root)
     active_required_dirs = (
-        _detect_active_required_artifact_dirs(root, base_ref) if base_ref else None
+        _analyze_pr_diff(
+            root,
+            base_ref,
+            head_publishers_doc=publishers_doc,
+            pr_head_ref=pr_head_ref,
+            pr_body=pr_body,
+        )
+        if base_ref
+        else None
     )
     entries = scan_and_validate_artifacts(
         root,
@@ -752,6 +926,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--docker-selftest", action="store_true")
     parser.add_argument("--docker-image", default=None)
     parser.add_argument("--base-ref", default=None)
+    parser.add_argument("--pr-head-ref", default=None)
+    parser.add_argument("--pr-body-file", type=Path, default=None)
     parser.add_argument("--json", action="store_true")
     return parser
 
@@ -759,11 +935,18 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
+        pr_body = (
+            args.pr_body_file.read_text(encoding="utf-8")
+            if args.pr_body_file is not None and args.pr_body_file.is_file()
+            else None
+        )
         summary = check_market_pr(
             args.market_root,
             docker_selftest=args.docker_selftest,
             docker_image=args.docker_image,
             base_ref=args.base_ref,
+            pr_head_ref=args.pr_head_ref,
+            pr_body=pr_body,
         )
         if args.json:
             print(json.dumps(summary, ensure_ascii=False, indent=2, sort_keys=True))

@@ -1027,8 +1027,17 @@ def test_github_webhook_verification_filtering_and_three_notifications(
         )
         assert r_other_ev.json()["ignored"] is True
 
-        # 3) workflow_run ignores cancelled, success, and stale head_sha
-        for conclusion, sha in (("cancelled", live_sha), ("success", live_sha), ("failure", "old-stale-sha")):
+        # 3) workflow_run ignores cancelled, success, stale head_sha, non-PR events, and other workflows
+        for wf_override, expected_reason in (
+            ({"conclusion": "cancelled"}, "workflow_not_failure"),
+            ({"conclusion": "success"}, "workflow_not_failure"),
+            ({"head_sha": "old-stale-sha"}, "stale_head_sha"),
+            ({"event": "push"}, "workflow_event_ignored"),
+            (
+                {"name": "Publish Static Market Pages", "path": ".github/workflows/publish.yml"},
+                "workflow_name_ignored",
+            ),
+        ):
             r_ign = post_webhook(
                 "workflow_run",
                 {
@@ -1036,16 +1045,20 @@ def test_github_webhook_verification_filtering_and_three_notifications(
                     "repository": {"full_name": "ThermalEng/pIES-Market"},
                     "workflow_run": {
                         "id": 9001,
-                        "conclusion": conclusion,
-                        "head_sha": sha,
+                        "name": "Market PR Check",
+                        "path": ".github/workflows/pr-check.yml",
+                        "event": "pull_request",
+                        "conclusion": "failure",
+                        "head_sha": live_sha,
                         "head_branch": pr1["head"]["ref"],
                         "html_url": "https://github.com/ThermalEng/pIES-Market/actions/runs/9001",
                         "pull_requests": [{"number": 1}],
+                        **wf_override,
                     },
                 },
             )
             assert r_ign.status_code == 200
-            assert "ignored" in r_ign.json()
+            assert r_ign.json()["ignored"] == expected_reason
         assert smtp.parsed_messages == []
 
         # 4) workflow_run failure on live head_sha sends diagnostic email to current@acme.org
@@ -1076,6 +1089,9 @@ def test_github_webhook_verification_filtering_and_three_notifications(
                 "repository": {"full_name": "ThermalEng/pIES-Market"},
                 "workflow_run": {
                     "id": 9002,
+                    "name": "Market PR Check",
+                    "path": ".github/workflows/pr-check.yml",
+                    "event": "pull_request",
                     "conclusion": "failure",
                     "head_sha": live_sha,
                     "head_branch": pr1["head"]["ref"],
@@ -1187,6 +1203,9 @@ def test_github_webhook_verification_filtering_and_three_notifications(
                 "repository": {"full_name": "ThermalEng/pIES-Market"},
                 "workflow_run": {
                     "id": 9003,
+                    "name": "Market PR Check",
+                    "path": ".github/workflows/pr-check.yml",
+                    "event": "pull_request",
                     "conclusion": "failure",
                     "head_sha": live_sha,
                     "head_branch": pr1["head"]["ref"],
@@ -1197,6 +1216,37 @@ def test_github_webhook_verification_filtering_and_three_notifications(
         )
         assert r_late.status_code == 200
         assert r_late.json()["ignored"] == "pr_not_open"
+
+        # 8b) Registry lookup failure returns 502 instead of silently falling back to stale PR email
+        saved_pub_bytes = gh.branches["main"]["publishers.yaml"]
+        gh.advance_main({})
+        before_count = len(smtp.parsed_messages)
+        r_reg_err = post_webhook(
+            "pull_request",
+            {
+                "action": "closed",
+                "repository": {"full_name": "ThermalEng/pIES-Market"},
+                "pull_request": {**pr1, "state": "closed", "merged": True},
+            },
+        )
+        assert r_reg_err.status_code == 502
+        assert len(smtp.parsed_messages) == before_count
+
+        # 8c) Unregistered publisher (first-time submission PR) still falls back to submission email
+        gh.advance_main(
+            {"publishers.yaml": b'schema: ies.publishers\nschema_version: "1.0.0"\npublishers: {}\n'}
+        )
+        r_first_pub = post_webhook(
+            "pull_request",
+            {
+                "action": "closed",
+                "repository": {"full_name": "ThermalEng/pIES-Market"},
+                "pull_request": {**pr1, "state": "closed", "merged": True},
+            },
+        )
+        assert r_first_pub.status_code == 200
+        assert smtp.parsed_messages[-1]["to"] == "previous@acme.org"
+        gh.advance_main({"publishers.yaml": saved_pub_bytes})
 
         # 9) SMTP outage returns 502 so GitHub Deliveries allows Redeliver
         class BrokenSmtp:
@@ -1644,6 +1694,113 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
             == 413
         )
         assert gh.write_calls == []
+
+
+def test_webhook_diagnostics_degrades_gracefully_within_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When diagnostics budget is exhausted (e.g. tight webhook budget), SMTP still receives its
+    reserved budget and sends the CI failure notice with run URL without timing out."""
+    initial_pub = (
+        'schema: ies.publishers\nschema_version: "1.0.0"\n'
+        'publishers:\n  acme:\n    email: "owner@acme.org"\n    status: active\n'
+    )
+    with _LocalSmtpServer() as smtp, _MockGitHubServer(initial_pub) as gh:
+        cfg = GatewaySettings(
+            market_hmac_secret=SECRET,
+            market_repo="ThermalEng/pIES-Market",
+            market_base_branch="main",
+            github_token="ghp_test_token",
+            github_api_base=gh.base_url,
+            github_webhook_secret=WEBHOOK_SECRET,
+            smtp_host="127.0.0.1",
+            smtp_port=smtp.port,
+            smtp_use_tls=False,
+            smtp_from="noreply@pies.local",
+            webhook_budget_seconds=3.5,
+        )
+        client = TestClient(create_app(cfg))
+        owner_token = issue_submission_token(email="owner@acme.org", hmac_secret=SECRET)
+        sub_resp = client.post(
+            "/v1/submissions",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            data={"kind": "device_model", "revision": "1"},
+            files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
+        )
+        assert sub_resp.status_code == 201
+        pr1 = gh.pulls[0]
+        live_sha = pr1["head"]["sha"]
+
+        from pies_market_gateway.github_client import GitHubSubmissionClient
+
+        def _should_not_fetch_diag(*args: object, **kwargs: object) -> object:
+            raise AssertionError("Diagnostics should be skipped when only SMTP reserve remains")
+
+        monkeypatch.setattr(
+            GitHubSubmissionClient, "fetch_workflow_failure_diagnostics", _should_not_fetch_diag
+        )
+
+        payload = {
+            "action": "completed",
+            "repository": {"full_name": "ThermalEng/pIES-Market"},
+            "workflow_run": {
+                "id": 9100,
+                "name": "Market PR Check",
+                "path": ".github/workflows/pr-check.yml",
+                "event": "pull_request",
+                "conclusion": "failure",
+                "head_sha": live_sha,
+                "head_branch": pr1["head"]["ref"],
+                "html_url": "https://github.com/ThermalEng/pIES-Market/actions/runs/9100",
+                "pull_requests": [{"number": 1}],
+            },
+        }
+        raw = json.dumps(payload).encode("utf-8")
+        resp = client.post(
+            "/v1/webhooks/github",
+            content=raw,
+            headers={
+                "Content-Type": "application/json",
+                "X-GitHub-Event": "workflow_run",
+                "X-Hub-Signature-256": _sign_webhook(raw),
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["notified"] == "ci_failure"
+        assert len(smtp.parsed_messages) == 1
+        assert (
+            "https://github.com/ThermalEng/pIES-Market/actions/runs/9100"
+            in smtp.parsed_messages[0]["body"]
+        )
+
+        # Also verify mailer enforces an absolute monotonic deadline before opening SMTP socket
+        from pies_market_gateway.mailer import MailerDeliveryError, send_pr_merged_email
+
+        with pytest.raises(MailerDeliveryError, match="deadline exceeded"):
+            send_pr_merged_email(
+                settings=cfg,
+                to_email="owner@acme.org",
+                artifact_id="acme.device.chp_unit",
+                ver_label="r1",
+                pr_number=1,
+                pr_url="https://github.com/ThermalEng/pIES-Market/pull/1",
+                market_public_url=cfg.market_public_url,
+                deadline=time.monotonic() - 1.0,
+            )
+
+        # Verify update_submission_pr updates PR body BEFORE advancing branch ref
+        gh.write_calls.clear()
+        upd_resp = client.post(
+            "/v1/submissions",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            data={"kind": "device_model", "revision": "1", "notes": "Updated notes"},
+            files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
+        )
+        assert upd_resp.status_code == 200
+        patch_paths = [path for method, path in gh.write_calls if method == "PATCH"]
+        pr_patch_idx = next(i for i, p in enumerate(patch_paths) if p.endswith("/pulls/1"))
+        ref_patch_idx = next(i for i, p in enumerate(patch_paths) if "/git/refs/heads/" in p)
+        assert pr_patch_idx < ref_patch_idx
 
 
 def test_zero_iesplan_and_database_imports() -> None:

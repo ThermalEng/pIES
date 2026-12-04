@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import smtplib
+import time
 from collections.abc import Sequence
 from email.message import EmailMessage
 
@@ -13,12 +14,47 @@ class MailerDeliveryError(Exception):
     """Sanitized SMTP delivery failure never leaking SMTP credentials or raw recipient lists."""
 
 
+def _step_timeout(deadline: float | None, fallback: float) -> float:
+    if deadline is None:
+        return fallback
+    remaining = deadline - time.monotonic()
+    if remaining <= 0.1:
+        raise MailerDeliveryError("SMTP delivery deadline exceeded")
+    return min(fallback, remaining)
+
+
+def _apply_socket_deadline(smtp: smtplib.SMTP, deadline: float | None, fallback: float) -> None:
+    if deadline is None:
+        return
+    step_timeout = _step_timeout(deadline, fallback)
+    sock = getattr(smtp, "sock", None)
+    if sock is not None and hasattr(sock, "settimeout"):
+        sock.settimeout(step_timeout)
+
+
+def _wrap_deadline_smtp(smtp: smtplib.SMTP, deadline: float | None, fallback: float) -> None:
+    """Re-arm socket timeout from the single absolute deadline before every SMTP getreply()."""
+    if deadline is None:
+        return
+    orig_getreply = getattr(smtp, "getreply", None)
+    if not callable(orig_getreply):
+        return
+
+    def _bounded_getreply() -> tuple[int, bytes]:
+        _apply_socket_deadline(smtp, deadline, fallback)
+        return orig_getreply()
+
+    smtp.getreply = _bounded_getreply  # type: ignore[method-assign]
+
+
 def _send_email(
     *,
     settings: GatewaySettings,
     to_email: str,
     subject: str,
     body: str,
+    timeout: float = 15.0,
+    deadline: float | None = None,
 ) -> None:
     msg = EmailMessage()
     msg["From"] = settings.smtp_from
@@ -26,15 +62,38 @@ def _send_email(
     msg["Subject"] = subject
     msg.set_content(body, charset="utf-8")
 
+    connect_timeout = _step_timeout(deadline, timeout)
     try:
-        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as smtp:
-            if settings.smtp_use_tls:
-                smtp.ehlo()
-                smtp.starttls()
-                smtp.ehlo()
-            if settings.smtp_username:
-                smtp.login(settings.smtp_username, settings.smtp_password)
-            smtp.send_message(msg)
+        smtp = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=connect_timeout)
+        if deadline is None:
+            with smtp:
+                if settings.smtp_use_tls:
+                    smtp.ehlo()
+                    smtp.starttls()
+                    smtp.ehlo()
+                if settings.smtp_username:
+                    smtp.login(settings.smtp_username, settings.smtp_password)
+                smtp.send_message(msg)
+        else:
+            try:
+                _wrap_deadline_smtp(smtp, deadline, timeout)
+                if settings.smtp_use_tls:
+                    _apply_socket_deadline(smtp, deadline, timeout)
+                    smtp.ehlo()
+                    _apply_socket_deadline(smtp, deadline, timeout)
+                    smtp.starttls()
+                    _apply_socket_deadline(smtp, deadline, timeout)
+                    smtp.ehlo()
+                if settings.smtp_username:
+                    _apply_socket_deadline(smtp, deadline, timeout)
+                    smtp.login(settings.smtp_username, settings.smtp_password)
+                _apply_socket_deadline(smtp, deadline, timeout)
+                smtp.send_message(msg)
+            finally:
+                # Close socket directly under tight webhook deadlines instead of waiting on QUIT.
+                close_fn = getattr(smtp, "close", None)
+                if callable(close_fn):
+                    close_fn()
     except (smtplib.SMTPException, OSError) as exc:
         raise MailerDeliveryError("Failed to deliver email via SMTP") from exc
 
@@ -79,6 +138,8 @@ def send_ci_failure_email(
     failed_jobs: Sequence[str] = (),
     failed_steps: Sequence[str] = (),
     diagnostic_lines: Sequence[str] = (),
+    timeout: float = 15.0,
+    deadline: float | None = None,
 ) -> None:
     """Send concise CI validation failure diagnostics and same-version resubmission guidance."""
     lines = [
@@ -114,6 +175,8 @@ def send_ci_failure_email(
         to_email=to_email,
         subject=f"[pIES Market] 自动校验未通过 / CI Failed: {artifact_id} ({ver_label}) PR #{pr_number}",
         body="\n".join(lines) + "\n",
+        timeout=timeout,
+        deadline=deadline,
     )
 
 
@@ -126,6 +189,8 @@ def send_pr_merged_email(
     pr_number: int,
     pr_url: str,
     market_public_url: str,
+    timeout: float = 15.0,
+    deadline: float | None = None,
 ) -> None:
     """Send notification that a submission PR was approved and merged to main."""
     body = (
@@ -146,6 +211,8 @@ def send_pr_merged_email(
             f"{artifact_id} ({ver_label}) PR #{pr_number}"
         ),
         body=body,
+        timeout=timeout,
+        deadline=deadline,
     )
 
 
@@ -158,6 +225,8 @@ def send_pr_closed_email(
     pr_number: int,
     pr_url: str,
     feedback_summary: str | None = None,
+    timeout: float = 15.0,
+    deadline: float | None = None,
 ) -> None:
     """Send notification that a submission PR was closed without merging."""
     lines = [
@@ -180,4 +249,6 @@ def send_pr_closed_email(
         to_email=to_email,
         subject=f"[pIES Market] 投稿已关闭 / Submission Closed: {artifact_id} ({ver_label}) PR #{pr_number}",
         body="\n".join(lines) + "\n",
+        timeout=timeout,
+        deadline=deadline,
     )
