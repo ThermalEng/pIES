@@ -79,7 +79,7 @@ BROWSER_GROUPS = {
     "api": ("error-envelope.spec.ts",),
     "bootstrap": (),
     "ecosystem": ("e5a-open-ecosystem.spec.ts",),
-    "mcp": ("mcp-settings.spec.ts",),
+    "mcp": ("mcp-settings.spec.ts", "mcp-live-closures.spec.ts"),
     "ui": ("page-loading.spec.ts",),
 }
 

@@ -56,7 +56,7 @@ MCP preserves an unbroken workflow across discovery, dataset import, model/confi
 | Run full-project assembly and configuration validation diagnostics | Allowed | Allowed |
 | Trigger deterministic four-dimensional system evidence assessment (`assess`) | Allowed | Allowed |
 | Apply solved planning parameters to derive a new project version and working draft (`apply-result`) | Allowed | Allowed |
-| Static validation of device model YAMLs and plugin packages; standard local-catalog import and self-test diagnostics | Allowed | Allowed |
+| Static validation of device model YAMLs and plugin packages; standard local-catalog import, self-test diagnostics, and member install/enable for approved ready artifacts | Allowed | Allowed |
 | Submit formal computation tasks (`calc`/`optimization`), cancel (`cancel`), and retry failed tasks (`retry`) | Denied | Allowed |
 | Create asynchronous evidence check tasks (`check`) and retry individual failed evaluators (`evaluators/retry`) | Denied | Allowed |
 | Record result adoption or reference baseline selection (`select`: `adopt`/`reference`) | Denied | Allowed |

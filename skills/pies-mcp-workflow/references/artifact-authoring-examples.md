@@ -17,7 +17,7 @@
 5. Import into the standard local catalog when ready:
    - Call `import_device_model(yaml_text=..., revision=1)`.
    - Respect approval and single-active-version rules: if `local_upload_requires_approval` is enabled on the instance, non-admin imports enter `approval_status="pending"` awaiting administrator approval; re-importing the same `stable_id` + `revision` returns a conflict (`409`), while a higher `revision` upgrades the active entry.
-   - Check status anytime via `list_local_artifacts` / `get_local_artifact`.
+   - Check status anytime via `list_local_artifacts` / `get_local_artifact`. Once approved and `install_status == "ready"`, call `install_local_artifact(artifact_id=...)` to install and enable it for your account if it is not yet enabled.
 
 ### Minimal Structural Sketch (Illustrative Only)
 
@@ -62,7 +62,7 @@ equations:
    - Inherited governance rules:
      - When `local_upload_requires_approval` is enabled, non-admin submissions stop at `approval_status="pending"` without building an image until an administrator approves them.
      - When approved (or when approval is disabled / caller is admin), pIES runs controlled image build and `--network=none` offline self-tests.
-     - Inspect build/self-test status and diagnostics with `get_local_artifact(artifact_id=...)`.
+     - Inspect build/self-test status and diagnostics with `get_local_artifact(artifact_id=...)`. Once `approval_status == "approved"` and `install_status == "ready"` (for example after administrator approval or `wait_for_build=false`), call `install_local_artifact(artifact_id=...)` to install and enable the plugin for your account so it appears in `list_available_plugins`.
      - If a build or offline self-test fails (`install_status="build_failed"`), fix the package and re-submit the same version; once `install_status="ready"`, same-version overwrites are rejected (`409`) and updates must bump `version`.
 
 ### Minimal Package Layout (Illustrative Only)

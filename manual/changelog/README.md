@@ -19,7 +19,7 @@
 
 - **什么时候完成**：2026-12-04 完成 `1.5.0-S3` 开发、Docker 后端/前端/Playwright 验收与全栈版本升版，正式交付 **`1.5.0`**。
 - **更新了什么**：
-  - 在 `application/ecosystem` 与 `/api/mcp` 接入分离的纯无副作用静态校验工具（`validate_device_model`、`validate_plugin_package`，支持 `yaml_text`/`yaml_base64` 与 `zip_base64`/结构化相对路径 `files` 映射，零数据库写入、零镜像构建）与本地生态标准入库及诊断查询工具（`import_device_model`、`import_plugin_package`、`list_local_artifacts`、`get_local_artifact`），完整继承 `local_upload_requires_approval` 正交审批开关（需审批实例中非管理员入库进入 `pending` 待审队列不触发构建）、受控镜像构建、`--network=none` 离线自检、`409` 已就绪同版本冲突拒绝及 `build_failed` 同版本修复重传；
+  - 在 `application/ecosystem` 与 `/api/mcp` 接入分离的纯无副作用静态校验工具（`validate_device_model`、`validate_plugin_package`，支持 `yaml_text`/`yaml_base64` 与 `zip_base64`/结构化相对路径 `files` 映射，零数据库写入、零镜像构建）与本地生态标准入库及诊断查询与成员安装启用工具（`import_device_model`、`import_plugin_package`、`list_local_artifacts`、`get_local_artifact`、`install_local_artifact`），完整继承 `local_upload_requires_approval` 正交审批开关（需审批实例中非管理员入库进入 `pending` 待审队列不触发构建）、受控镜像构建、`--network=none` 离线自检、`409` 已就绪同版本冲突拒绝及 `build_failed` 同版本修复重传；
   - 新增仓库内单一来源 `skills/pies-mcp-workflow/` 纯方法论官方 Skill 包及构建期确定性 ZIP 生成器（`frontend/public/skills/pies-mcp-workflow.zip`），在 `SettingsPage` MCP 凭证卡片、帮助中心侧栏与中英文使用者指南提供下载入口，并通过自动化静态门禁守卫零复制 JSON Schema、零参数大字典、零独立校验脚本与零私有 API 客户端代码；
   - 同步双语使用者指南、更新日志与 Roadmap（迁出已交付 `1.5.0`），并将 `backend`、`job_runner`、`market`、`market_gateway` 与帮助中心元数据全栈统一升级至 **`1.5.0`**。
 - **解决了什么问题**：补齐外部 AI 经 MCP 辅助编写、静态校验与合规提交设备模型及零 SDK 算法插件的最后一环，同时通过轻量方法论 Skill 与实时 MCP 发现机制避免多源规范漂移，完成 `1.5.0` 全部六大闭环验收。

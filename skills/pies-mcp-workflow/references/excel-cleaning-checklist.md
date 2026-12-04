@@ -29,4 +29,4 @@ Use this methodology whenever transforming raw engineering spreadsheets into `ie
    - Integral energy (`kWh`/`MWh`) for power series (not raw numerical sum), peak-sun hours for irradiance, min/max/mean for temperature and price;
    - Calendar anchor behavior (monthly bars only for calendar-anchored series; relative `data_predict` series remain unanchored);
    - Quality hints (zero-value share, peak/valley locations, constant-value runs).
-4. Spot-check peak/valley segments via `get_dataset_window` instead of dumping all rows into context, then bind the dataset via `update_project_draft`.
+4. Spot-check native-resolution peak/valley or arbitrary segments via `get_dataset_profile` (using `column`, `window` such as `peak_day` / `peak_week` / `valley_week` / `first_week`, or `start`) instead of dumping all rows into context, then bind the dataset via `update_project_draft`.

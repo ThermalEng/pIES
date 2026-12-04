@@ -410,20 +410,31 @@ def select_result(
         )
     task = _get_task(db, task_id)
     ensure_access(db, user, task.project_id, "edit")
-    index = latest_index(db, task)
-    if index is None:
+    package = results_domain.latest_evidence_for_task(db, task.id)
+    if package is None:
         raise NotFoundError("该任务尚无结果索引, 无法选择结果", params={"task_id": task_id})
-    package = get_evidence(db, index.evidence_package_id)
+    pkg_indices = results_domain.list_package_index(db, package.id)
+    if not pkg_indices:
+        raise NotFoundError("该任务尚无结果索引, 无法选择结果", params={"task_id": task_id})
+    index = max(pkg_indices, key=lambda row: row.id)
     content = results_domain.evidence_inner(evidence_content(db, package))
 
-    # 校验所选解标识在证据候选范围内
+    # 校验所选解标识在证据候选范围内（兼容候选列表与单解 compute_result.outputs.solution）
     candidate_indices = content.get("candidate_indices") or []
     candidates = content.get("candidates") or []
     valid_ids: list[int] = []
     if isinstance(candidates, list) and candidates:
         valid_ids = [int(cand.get("index", i)) for i, cand in enumerate(candidates) if isinstance(cand, dict)]
-    else:
+    elif candidate_indices:
         valid_ids = [int(i) for i in candidate_indices if isinstance(i, int)]
+    else:
+        compute_result = content.get("compute_result")
+        if (
+            isinstance(compute_result, dict)
+            and isinstance(compute_result.get("outputs"), dict)
+            and compute_result["outputs"].get("solution") is not None
+        ):
+            valid_ids = [SINGLE_SOLUTION_ID]
     if solution_id not in valid_ids:
         raise ResultInvalidRequestError(
             "solution_id 不在证据候选解范围内",

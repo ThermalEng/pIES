@@ -444,6 +444,7 @@ def test_s3_product_version_and_tool_surface(
         "import_plugin_package",
         "list_local_artifacts",
         "get_local_artifact",
+        "install_local_artifact",
     ):
         assert name in tools_by_name
         props = set(tools_by_name[name]["inputSchema"].get("properties", {}).keys())
@@ -613,6 +614,13 @@ def test_import_device_model_inherits_approval_and_single_active_version(
     assert res_get["isError"] is False
     assert body_get["artifact"]["approval_status"] == "pending"
 
+    # pending 状态制品不可经 install_local_artifact 绕过审批安装
+    res_inst_pend, body_inst_pend = _mcp_call(
+        client, eng_tok, "install_local_artifact", {"artifact_id": artifact_id}, req_id=210
+    )
+    assert res_inst_pend["isError"] is True
+    assert body_inst_pend["error"]["code"] == "ECO-CONFLICT-001"
+
     # 同稳定 ID + 同 revision 重复提交返回冲突错误
     res_dup, body_dup = _mcp_call(
         client,
@@ -638,6 +646,14 @@ def test_import_device_model_inherits_approval_and_single_active_version(
     assert body_up["install_status"] == "ready"
     assert body_up["version"] == "2"
     assert body_up["upgraded_from"] == "1"
+
+    # 审批就绪后，普通成员可通过 install_local_artifact 安装并启用该制品
+    res_inst_ok, body_inst_ok = _mcp_call(
+        client, eng_tok, "install_local_artifact", {"artifact_id": body_up["id"]}, req_id=24
+    )
+    assert res_inst_ok["isError"] is False
+    assert body_inst_ok["artifact"]["installed"] is True
+    assert body_inst_ok["artifact"]["enabled"] is True
 
 
 def test_import_plugin_package_approval_build_selftest_and_build_failed_retry(
