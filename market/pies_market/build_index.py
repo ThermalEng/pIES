@@ -68,7 +68,15 @@ def build_market_index(
     )
 
     index_artifacts: list[dict[str, Any]] = []
+    publishers_map = publishers_doc.get("publishers") or {}
     for entry in active_entries:
+        pub_entry = publishers_map.get(entry.publisher)
+        raw_email = pub_entry.get("email") if isinstance(pub_entry, dict) else None
+        maintainer_email = (
+            raw_email.strip().lower()
+            if isinstance(raw_email, str) and raw_email.strip()
+            else None
+        )
         if entry.kind == "device_model":
             assert entry.revision is not None
             rel_pkg = f"artifacts/{entry.id}-r{entry.revision}.device.yaml"
@@ -90,6 +98,8 @@ def build_market_index(
                 "sha256": digest,
                 "size_bytes": len(raw_bytes),
             }
+            if maintainer_email:
+                item["maintainer_email"] = maintainer_email
             if entry.readme_path is not None and entry.readme_path.is_file():
                 rel_readme = f"artifacts/{entry.id}-r{entry.revision}.README.md"
                 shutil.copy2(entry.readme_path, output_root / rel_readme)
@@ -141,6 +151,8 @@ def build_market_index(
                 "sha256": digest,
                 "size_bytes": size_bytes,
             }
+            if maintainer_email:
+                item["maintainer_email"] = maintainer_email
             rel_readme = f"artifacts/{entry.id}-{entry.version}.README.md"
             if entry.readme_path is not None and entry.readme_path.is_file():
                 shutil.copy2(entry.readme_path, output_root / rel_readme)

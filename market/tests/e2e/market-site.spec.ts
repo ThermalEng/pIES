@@ -177,7 +177,40 @@ test.describe('pIES-Market static site', () => {
       expect(actualSha, `downloaded sha256 mismatch for ${id}`).toBe(displayedSha)
     }
 
+    // Official ies artifacts without configured email must not render empty maintainer link
+    await expect(solarCard.locator('[data-testid="maintainer-email"]')).toHaveCount(0)
+
     expect(errors).toEqual([])
+  })
+
+  test('renders clickable mailto link when maintainer_email is present', async ({ page }) => {
+    await page.route('**/index.json', async (route) => {
+      const response = await route.fetch()
+      const data = await response.json()
+      data.artifacts = data.artifacts.map((item) =>
+        item.id === 'ies.device.solar_pv_sample'
+          ? { ...item, maintainer_email: 'maintainer@example.org' }
+          : item,
+      )
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json; charset=utf-8',
+        body: JSON.stringify(data),
+      })
+    })
+
+    await page.goto(baseUrl)
+    const solarCard = page.locator('.market-card[data-artifact-id="ies.device.solar_pv_sample"]').first()
+    const cardLink = solarCard.locator('[data-testid="maintainer-email"]')
+    await expect(cardLink).toBeVisible()
+    await expect(cardLink).toHaveText('maintainer@example.org')
+    await expect(cardLink).toHaveAttribute('href', 'mailto:maintainer@example.org')
+
+    await solarCard.locator('[data-action="details"]').click()
+    const modalLink = page.locator('#modal-meta [data-testid="maintainer-email"]')
+    await expect(modalLink).toBeVisible()
+    await expect(modalLink).toHaveAttribute('href', 'mailto:maintainer@example.org')
+    await page.locator('#modal-close').click()
   })
 
   test('shows explicit error state when index.json returns 500', async ({ page }) => {

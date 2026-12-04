@@ -1,9 +1,7 @@
-"""Self-contained YAML, JSON Schema, identity, email digest, and archive preflight helpers."""
+"""Self-contained YAML, JSON Schema, identity, email normalization, and archive preflight helpers."""
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
 import math
 import os
@@ -41,6 +39,7 @@ ARTIFACT_KIND_TYPES: Mapping[str, str] = MappingProxyType(
     }
 )
 RESERVED_PUBLISHERS: frozenset[str] = frozenset({"ies", "user", "admin", "system", "official"})
+FORBIDDEN_REGISTRY_PUBLISHERS: frozenset[str] = frozenset({"user", "admin", "system", "official"})
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _SEGMENT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -259,7 +258,7 @@ def validate_pies_compatibility_map(
 
 
 def normalize_email(email: str) -> str:
-    """Validate and canonicalize an email address for HMAC digest hashing."""
+    """Validate and canonicalize an email address to lowercase trimmed form."""
     if not isinstance(email, str):
         raise GatewayValidationError("Email must be a string")
     cleaned = email.strip().lower()
@@ -268,20 +267,6 @@ def normalize_email(email: str) -> str:
     if not _EMAIL_RE.fullmatch(cleaned):
         raise GatewayValidationError(f"Invalid email format: {email!r}")
     return cleaned
-
-
-def compute_publisher_email_digest(email: str, *, hmac_secret: str | bytes) -> str:
-    """Compute HMAC-SHA256 hex digest of a normalized email without retaining plaintext."""
-    if isinstance(hmac_secret, str):
-        secret = hmac_secret.encode("utf-8")
-    elif isinstance(hmac_secret, (bytes, bytearray)):
-        secret = bytes(hmac_secret)
-    else:
-        raise TypeError("hmac_secret must be str or bytes")
-    if not secret:
-        raise GatewayValidationError("hmac_secret must not be empty")
-    normalized = normalize_email(email)
-    return hmac.new(secret, normalized.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def parse_artifact_id(
@@ -575,18 +560,40 @@ def validate_publishers_registry(data: Any) -> dict[str, Any]:
         loc = "/".join(str(p) for p in first.absolute_path) or "<root>"
         raise GatewayValidationError(f"Publishers registry invalid [{loc}]: {first.message}")
 
-    for pub in doc["publishers"]:
-        if pub in RESERVED_PUBLISHERS:
+    for pub, reg in doc["publishers"].items():
+        if pub in FORBIDDEN_REGISTRY_PUBLISHERS:
             raise GatewayValidationError(f"Reserved publisher prefix {pub!r} cannot be registered")
+        if not isinstance(reg, Mapping):
+            raise GatewayValidationError(f"Publisher entry {pub!r} must be a mapping")
+        raw_email = reg.get("email")
+        if pub == "ies":
+            if raw_email is not None:
+                norm = normalize_email(str(raw_email))
+                if raw_email != norm:
+                    raise GatewayValidationError(
+                        f"Publisher {pub!r} email must be normalized lowercase: {raw_email!r}"
+                    )
+        else:
+            if not isinstance(raw_email, str) or not raw_email:
+                raise GatewayValidationError(f"Publisher {pub!r} must declare a non-empty email")
+            norm = normalize_email(raw_email)
+            if raw_email != norm:
+                raise GatewayValidationError(
+                    f"Publisher {pub!r} email must be normalized lowercase: {raw_email!r}"
+                )
+            pub_status = reg.get("status")
+            if pub_status not in ("active", "suspended"):
+                raise GatewayValidationError(
+                    f"Publisher {pub!r} must declare explicit status 'active' or 'suspended' "
+                    f"(got {pub_status!r})"
+                )
     return doc
 
 
 def validate_market_submission(data: Any) -> dict[str, Any]:
-    """Validate an `ies.market-submission@1.0.0` payload, explicitly forbidding plaintext emails."""
+    """Validate an `ies.market-submission@1.0.0` payload with normalized public maintainer email."""
     if not isinstance(data, Mapping):
         raise GatewayValidationError("Market submission must be a JSON object")
-    if "email" in data:
-        raise GatewayValidationError("Market submission explicitly forbids plaintext 'email'")
     doc = dict(data)
     check_finite_json(doc, "market_submission")
 
@@ -596,6 +603,10 @@ def validate_market_submission(data: Any) -> dict[str, Any]:
         first = errors[0]
         loc = "/".join(str(p) for p in first.absolute_path) or "<root>"
         raise GatewayValidationError(f"Market submission invalid [{loc}]: {first.message}")
+
+    norm_email = normalize_email(str(doc["maintainer_email"]))
+    if doc["maintainer_email"] != norm_email:
+        raise GatewayValidationError("Submission maintainer_email must be normalized lowercase")
 
     parsed = parse_artifact_id(doc["artifact_id"], kind=doc["kind"], allow_user_namespace=False)
     if doc["publisher"] != parsed.publisher:
@@ -611,3 +622,36 @@ def validate_market_submission(data: Any) -> dict[str, Any]:
             f"package_filename {filename!r} must end with {expected_ext!r} for kind {doc['kind']!r}"
         )
     return doc
+
+
+_JSON_FENCE_RE = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
+
+
+def extract_submission_metadata_from_pr_body(body: str | None) -> dict[str, Any] | None:
+    """Extract and validate an `ies.market-submission@1.0.0` JSON block from a PR body."""
+    if not isinstance(body, str) or not body.strip():
+        return None
+    for match in _JSON_FENCE_RE.finditer(body):
+        raw_block = match.group(1).strip()
+        try:
+            parsed = json.loads(raw_block)
+        except ValueError:
+            continue
+        if (
+            not isinstance(parsed, Mapping)
+            or parsed.get("schema") != MARKET_SUBMISSION_SCHEMA
+            or parsed.get("schema_version") != MARKET_SUBMISSION_VERSION
+        ):
+            continue
+        try:
+            return validate_market_submission(parsed)
+        except GatewayValidationError:
+            continue
+    return None
+
+
+def submission_version_label(submission: Mapping[str, Any]) -> str:
+    """Return canonical version directory label (`r<N>` for device_model, `<semver>` for plugins)."""
+    if submission.get("kind") == "device_model":
+        return f"r{submission['revision']}"
+    return str(submission["version"])
