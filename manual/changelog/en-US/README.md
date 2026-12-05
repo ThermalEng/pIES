@@ -9,7 +9,7 @@ This page records only implemented and accepted changes in reverse chronological
 | Repository product version (`backend/pyproject.toml`) | `1.5.0` |
 | Latest released version | `1.3.0` (2026-12-02 retired standalone SDK, migrated official core stage plugins and base device models into Market, shipped offline demo packages, and synced standalone `pIES-Market`) |
 | General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, engineering semantics & dataset profiling, and MCP collaborative workflow delivered |
-| Next development target | `1.6.0` (Planning–Operation Closed Loop and Specialized Evaluation Ecosystem) |
+| Next development target | `1.6.0` (Frontend Visual Design and UX Polish) |
 | Limited pilot release version | `1.5.0` |
 | First general public release version | `2.0.0` |
 

@@ -30,22 +30,23 @@ Third-Party Attack Surface & Public Boundaries (0.2–0.4)
 
 *(See the [Changelog](README.md) for releases from `0.2.0` through `1.5.0`.)*
 
-## Post-`1.5.0` `1.x` Evolution Plan
+## Post-`1.5.0` Evolution Plan
 
-### `1.6.0` — Planning–Operation Closed Loop and Specialized Evaluation Ecosystem
+Feature expansion is frozen as of `1.5.0`; subsequent milestones focus on frontend visual and interaction polish, full-workflow engineering case verification, and public release readiness.
 
-- Support typical-condition capacity sizing and one-click locking of selected build activation states and planned capacities into a derived scheme for full continuous-horizon operational verification;
-- Deliver open plugins for multi-energy levelized energy cost evaluation (electricity, heat, cooling, storage, etc.), standalone equity and debt-financing financial evaluation, and infeasibility slack diagnostics.
+### `1.6.0` — Frontend Visual Design and UX Polish
 
-**Exit Criteria**: Typical-condition sizing locks both build activation states and planned capacities for continuous-horizon verification; distinct financial and levelized-cost perspectives display clearly without conflating baseline-difference tax models; infeasibility diagnostics run independently against frozen inputs without altering source task outcomes.
+- Upgrade global design tokens, typographic hierarchy, light/dark theme visual craft, and shared UI primitives;
+- Refine layout density, visual hierarchy, and interaction details across project lists, modeling canvas, data and configuration editors, task center, results charts, Customization Center, and Help Center while preserving existing public contracts and accessibility.
 
-### `1.7.0` — Batch Sensitivity Sweeps, Multi-Scenario Comparison, and Planning Reports
+**Exit Criteria**: All primary workflow pages deliver cohesive visual styling, clear hierarchy, contrast compliance, and keyboard accessibility across light and dark themes without breaking frontend–backend contracts, passing frontend builds and Docker browser acceptance.
 
-- Support deterministic batch parameter sensitivity sweeps that derive parameter combinations, schedule independent calculation tasks, and map aggregated results;
-- Support side-by-side comparison across completed multi-topology schemes, presenting installed capacities, investments, operating costs, core financial and levelized-cost metrics, carbon emissions, and declared evaluation perspectives;
-- Deterministically export traceable planning reports (supporting both single-scheme and multi-scheme comparisons) from frozen snapshots and structured computation evidence, and expose standardized structured report data packages for external AI narrative drafting via MCP.
+### `1.7.0` — End-to-End Engineering Case Regression and Acceptance
 
-**Exit Criteria**: Batch parameter sweeps execute as independent scheduled tasks with traceable aggregated results; multi-scheme comparison clearly surfaces cross-topology differences and perspective boundaries without forced normalized ranking; all metrics, tables, and chart data in single- and multi-scheme planning reports are deterministically generated from frozen computation evidence, structured report data packages retain task, snapshot, and result references with citable evidence provenance for externally drafted narrative text, and no LLM clients or online document-draft state machines are embedded inside the backend.
+- Re-run complete end-to-end engineering case verification across built-in offline demo packages, multi-scenario integrated energy planning studies, open plugin pipelines, and MCP collaborative workflows against the feature-frozen baseline and refreshed UI;
+- Resolve any UI, computation, import/export, or documentation discrepancies uncovered during full-case testing so long-horizon solving, tax/financial accounting, charts, and exported reports remain consistent end to end.
+
+**Exit Criteria**: All end-to-end engineering cases, full-stack Docker suites, and live browser acceptance tests pass with zero release-blocking defects, and computed outputs, sealed evidence, exports, and bilingual manuals match runtime behavior.
 
 ## `2.0.0`
 
