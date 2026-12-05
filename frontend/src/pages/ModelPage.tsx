@@ -146,6 +146,8 @@ function CarrierEdge({
   return (
     <>
       <BaseEdge id={id} path={edgePath} style={style} markerEnd={markerEnd} />
+      {/* 保证纯水平/纯垂直连线的 SVG <g class="react-flow__edge"> 拥有非零包围盒，避免无障碍与可见性判定失效 */}
+      <rect x={labelX - 1} y={labelY - 1} width={2} height={2} fill="transparent" pointerEvents="none" />
       {label ? (
         <EdgeLabelRenderer>
           <div

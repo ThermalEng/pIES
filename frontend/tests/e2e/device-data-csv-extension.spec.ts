@@ -404,7 +404,7 @@ test.describe('0.15 外部数据 CSV: data_repeat step 文件公开消费链', (
     await expect(page2.getByRole('tab', { name: '总览' })).toBeVisible({ timeout: 60_000 })
 
     // 结果摘要: 任务编号可见, 且“数据版本”解析为 GUI 上传的数据集版本。
-    const summaryCard = page2.locator('section.ies-card', { hasText: '结果摘要' }).first()
+    const summaryCard = page2.locator('section.ies-result-bar').first()
     await expect(summaryCard).toBeVisible()
     await expect(summaryCard.getByText(new RegExp(`任务\\s*#${taskId}\\b`))).toBeVisible()
     await expect(summaryCard.getByText(/e2e-device-data v1/)).toBeVisible()
