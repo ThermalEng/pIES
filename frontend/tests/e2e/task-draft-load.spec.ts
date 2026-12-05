@@ -636,61 +636,23 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     expect(download.suggestedFilename()).toBe(`report-${pid}-${pkg2}.xlsx`)
     await expect(page.getByText(/报告已生成/).first()).toBeVisible({ timeout: 60_000 })
 
-    // ---- GUI 块 11：任务级参数（不确定性 n=1/seed=11）随工作区编辑暂存、重载不丢、提交冻结。
+    // ---- GUI 块 11：任务提交入口仅保留 calc / optimization（不再暴露已退役的 uncertainty / analysis），
+    // 且历史任务 T1 / T2 快照全文保持不可变。
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click({ timeout: 30_000 })
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 30_000 })
-    await page.locator('#task-type').selectOption('uncertainty')
-    await page.locator('#u-samples').fill('1')
-    await page.locator('#u-seed').fill('11')
+    const taskTypeValues = await page.locator('#task-type option').evaluateAll((els) =>
+      els.map((el) => (el as HTMLOptionElement).value),
+    )
+    expect(taskTypeValues).toEqual(['calc', 'optimization'])
     await page.getByRole('dialog').getByRole('button', { name: /取消|Cancel/i }).click({ timeout: 30_000 })
     await expect(page.getByRole('dialog')).toBeHidden({ timeout: 10_000 })
-    await expect
-      .poll(
-        async () =>
-          (await (await page.request.get(`/api/projects/${pid}`)).json() as Json)
-            .draft?.content?.task_working_inputs?.task_params?.params?.n_samples ?? null,
-        { timeout: 30_000 },
-      )
-      .toBe(1)
-    await page.reload()
-    await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click({ timeout: 30_000 })
-    await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
-    await expect(page.getByRole('dialog')).toBeVisible({ timeout: 30_000 })
-    await expect.poll(async () => page.locator('#u-samples').inputValue(), { timeout: 30_000 }).toBe('1')
-    await expect.poll(async () => page.locator('#u-seed').inputValue(), { timeout: 30_000 }).toBe('11')
-    await page.getByRole('dialog').getByRole('button', { name: /提交任务|Submit task/i }).click({ timeout: 30_000 })
-    await expect(page.getByRole('dialog')).toBeHidden({ timeout: 60_000 })
-    expect(creates.length).toBe(4)
-    let uiIds4: number[] = []
-    await expect
-      .poll(async () => {
-        uiIds4 = await taskIdsFromUI(page)
-        return uiIds4.length
-      }, { timeout: 60_000 })
-      .toBe(4)
-    const t4 = uiIds4.find((id) => id !== t1 && id !== t2 && id !== t3) as number
+    expect(creates.length).toBe(3)
 
-    // ---- API 块 K：T4 快照 = 任务级参数 + 当时评价（T2 载入值）；T1/T2 快照全文仍不变。
-    // T4 求解在后台继续，不等待（快照断言不需要完成）。
+    // ---- API 块 K：T1/T2 快照全文仍不变。
     await parkForApi(page)
     token = await loginToken(req, soloUser, soloPass)
-    expect(await taskIds(req, pid, token)).toEqual([t1, t2, t3, t4])
-    const t4inputs = await taskInputs(req, pid, t4, token)
-    // 任务级参数与提交装配同形（{params: 内层}，见 submissions 任务级 config 并入）。
-    expect(t4inputs.snapshot.calc_config_snapshot.task_params).toEqual({
-      params: {
-        mode: 'fixed_reliability',
-        n_samples: 1,
-        distribution: { type: 'normal', noise_pct: 5 },
-        seed: 11,
-      },
-    })
-    expect(t4inputs.snapshot.evaluation).toMatchObject({
-      construction_period: 1,
-      operation_years: 3,
-      discount_rate: 0.08,
-    })
+    expect(await taskIds(req, pid, token)).toEqual([t1, t2, t3])
     expect(JSON.stringify((await taskInputs(req, pid, t1, token)).snapshot)).toBe(t1json)
     expect(JSON.stringify((await taskInputs(req, pid, t2, token)).snapshot)).toBe(t2json)
 

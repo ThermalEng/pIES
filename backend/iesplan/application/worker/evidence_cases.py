@@ -26,19 +26,15 @@ from iesplan import tasks as tasks_domain
 from iesplan.application.results import assess_evidence as results_assess_evidence
 from iesplan.application.worker.lease_cases import point_result_assessment
 from iesplan.results import EvidencePackageRecord, ResultAssessmentRecord
-from iesplan.tasks import SampleTaskRecord, UncertaintySnapshotRecord
 
 __all__ = [
     "CheckAssessment",
     "assess_check_evidence",
-    "create_sample_row",
-    "create_uncertainty_snapshot_record",
     "get_evidence_record",
     "get_latest_evidence_for_project",
     "get_latest_evidence_for_task",
     "load_retry_base_evidence",
     "point_result_assessment",
-    "record_sample_value",
 ]
 
 
@@ -93,58 +89,6 @@ def get_latest_evidence_for_project(db: Session, project_id: int) -> EvidencePac
 def get_evidence_record(db: Session, evidence_package_id: int) -> EvidencePackageRecord | None:
     """按主键取证据包公开视图; 不存在返回 None。"""
     return results_domain.get_evidence(db, evidence_package_id)
-
-
-def create_uncertainty_snapshot_record(
-    db: Session,
-    *,
-    calc_snapshot_id: int,
-    method: str,
-    n_samples: int,
-    random_seed: int,
-    distributions: dict[str, Any],
-    created_by: int,
-) -> UncertaintySnapshotRecord:
-    """创建不确定性快照(不可变; 只 flush 不提交)。"""
-    return tasks_domain.create_uncertainty_snapshot(
-        db, calc_snapshot_id=calc_snapshot_id, method=method, n_samples=n_samples,
-        random_seed=random_seed, distributions=distributions, created_by=created_by,
-    )
-
-
-def create_sample_row(
-    db: Session,
-    *,
-    uncertainty_snapshot_id: int,
-    parent_task_id: int,
-    sample_index: int,
-    status: str,
-    params: dict[str, Any] | None,
-) -> SampleTaskRecord:
-    """创建样本行(执行态 status 直写; 返回公开视图, 只 flush 不提交)。"""
-    return tasks_domain.create_sample_row(
-        db,
-        uncertainty_snapshot_id=uncertainty_snapshot_id,
-        parent_task_id=parent_task_id,
-        sample_index=sample_index,
-        status=status,
-        params=params,
-    )
-
-
-def record_sample_value(
-    db: Session,
-    *,
-    sample_task_id: int,
-    variable_name: str,
-    value: float,
-    unit: str | None,
-) -> None:
-    """记录样本取值(不可变, 只 INSERT; 只 flush 不提交)。"""
-    tasks_domain.record_sample(
-        db, sample_task_id=sample_task_id, variable_name=variable_name,
-        value=value, unit=unit,
-    )
 
 
 def load_retry_base_evidence(db: Session, evidence_package_id: int) -> dict[str, Any]:

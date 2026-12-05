@@ -153,7 +153,6 @@ test.describe('R8: Excel 导出语言', () => {
       config: { config_revision: cfg.revision },
       evaluation: EVALUATION,
       idempotency_key: `exclang-${Date.now()}`,
-      parent_task_id: null,
     }, userToken)
     const taskId: number = task.task.id
     await expect(async () => {

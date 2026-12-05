@@ -97,7 +97,6 @@ from iesplan.tasks.contracts import (
     COMPUTE_TYPES,
     POOL_BY_TYPE,
     SNAPSHOT_SCHEMA_VERSION,
-    TASK_TYPES,
     TERMINAL_STATUSES,
     CalcSnapshotRecord,
     CancelDeniedError,
@@ -1940,7 +1939,6 @@ def _submit_task(
     config: dict[str, Any] | None = None,
     *,
     idempotency_key: str | None = None,
-    parent_task_id: int | None = None,
     generator_registry: Any | None = None,
     predictor_registry: Any | None = None,
     solver_registry: Any | None = None,
@@ -1966,16 +1964,12 @@ def _submit_task(
     project = require_project(db, project_id)
     if project.status != "active":
         raise ConflictError("项目已归档或已删除, 不能提交任务", params={"project_id": project_id})
-    if task_type not in TASK_TYPES:
-        raise InvalidRequestError("未知任务类型", code="TASK-REQ-002", params={"task_type": task_type})
-    if task_type == "analysis":
-        # 批量分析必须有扫描规格(task_params.sweeps)
-        sweeps = (config or {}).get("sweeps")
-        if not isinstance(sweeps, list) or not sweeps:
-            raise InvalidRequestError(
-                "analysis 任务缺少扫描规格(sweeps)",
-                params={"task_type": task_type, "expected": "task_config.sweeps 非空数组"},
-            )
+    if task_type not in (*tasks_domain.SUBMITTABLE_COMPUTE_TYPES, "report"):
+        raise InvalidRequestError(
+            "未知或不支持直接提交的任务类型",
+            code="TASK-REQ-002",
+            params={"task_type": task_type},
+        )
     if idempotency_key is not None and (
         not idempotency_key or not re.fullmatch(_IDEMPOTENCY_KEY_RE, idempotency_key)
     ):
@@ -1984,14 +1978,6 @@ def _submit_task(
             code="TASK-REQ-003",
             params={"idempotency_key": idempotency_key},
         )
-    if parent_task_id is not None:
-        parent = _get_task(db, parent_task_id)
-        if parent.project_id != project_id:
-            raise InvalidRequestError(
-                "父任务不属于该项目",
-                code="TASK-REQ-004",
-                params={"parent_task_id": parent_task_id, "project_id": project_id},
-            )
 
     # 1) 幂等命中(限定项目范围; 同键返回同一任务, 不再解析 revision)
     if idempotency_key is not None:
@@ -2032,7 +2018,7 @@ def _submit_task(
             confirmation_channel=confirmation_channel,
             mcp_token_id=mcp_token_id,
         )
-    # io 类任务(report/export/import/dataset_build): 无快照, 仅幂等键命中复用
+    # io 类任务(report 四维检查): 无快照, 仅幂等键命中复用
 
     priority = 0
     deadline: datetime | None = None
@@ -2064,7 +2050,6 @@ def _submit_task(
         "trace_id": trace_id,
         "queue": pool,
         "snapshot_id": task.calc_snapshot_id,
-        "parent_task_id": parent_task_id,
         "channel": confirmation_channel,
     }
     if task_type in COMPUTE_TYPES:
@@ -2099,7 +2084,6 @@ def submit_task(
     config: dict[str, Any] | None = None,
     *,
     idempotency_key: str | None = None,
-    parent_task_id: int | None = None,
     generator_registry: Any | None = None,
     predictor_registry: Any | None = None,
     solver_registry: Any | None = None,
@@ -2113,7 +2097,7 @@ def submit_task(
     try:
         result = _submit_task(
             db, user, project_id, task_type,
-            config=config, idempotency_key=idempotency_key, parent_task_id=parent_task_id,
+            config=config, idempotency_key=idempotency_key,
             generator_registry=generator_registry, predictor_registry=predictor_registry,
             solver_registry=solver_registry, evaluator_registry=evaluator_registry,
             algorithm_registry=algorithm_registry,
@@ -2140,10 +2124,8 @@ def _cancel_task(
 
     - 终态 → 409 CancelDeniedError;
     - queued(未运行) → 直接 cancelled, 出队;
-    - running → cancelling(权威); 批量父任务传播到未完成子任务
-      (queued 子任务直接取消, running 子任务进 cancelling);
-    - cancelling → 幂等返回。返回待广播的 ID，提交后再发信号，避免 Worker
-      在权威事务提交前停止而无法收拢 attempt/租约/槽位。
+    - running → cancelling(权威);
+    - cancelling → 幂等返回。返回待广播的 ID，提交后再发信号。
     """
     task = _get_task(db, task_id)
     if task.status in TERMINAL_STATUSES:
@@ -2157,26 +2139,10 @@ def _cancel_task(
         tasks_domain.remove(task.id, POOL_BY_TYPE[task.type])
         return task, ()
     if task.status == "cancelling":
-        # 重复请求也可修复上次事务已提交、但停止信号发布失败的情况。
-        children = tasks_domain.list_child_tasks(db, task_id)
-        return task, (task.id,) + tuple(
-            child.id for child in children if child.status == "cancelling"
-        )
+        return task, (task.id,)
 
     task = tasks_domain.set_task_status(db, task.id, "cancelling")
-    signals = [task.id]
-    # 批量传播: uncertainty 父任务 → 未完成子任务
-    children = tasks_domain.list_child_tasks(db, task_id)
-    for child in children:
-        if child.status in TERMINAL_STATUSES:
-            continue
-        if child.status == "queued":
-            tasks_domain.set_task_status(db, child.id, "cancelled")  # 未运行的子任务直接取消
-            tasks_domain.remove(child.id, POOL_BY_TYPE[child.type])
-        else:
-            tasks_domain.set_task_status(db, child.id, "cancelling")  # 运行中子任务由 Worker 收拢
-            signals.append(child.id)
-    return task, tuple(signals)
+    return task, (task.id,)
 
 
 def cancel_task(

@@ -13,7 +13,7 @@ import {
   createSampleDataset,
   datasetProfile,
 } from '../features/datasets'
-import { downloadBlob } from '../shared/http'
+import { downloadBlob } from '../shared/download'
 import { DiagnosticsList } from '../components/DiagnosticsList'
 import { useWorkbench } from './workbench'
 import { BarChart, LineChart } from '../components/charts'

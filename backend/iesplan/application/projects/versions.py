@@ -743,7 +743,8 @@ def load_task_into_draft(
         # 快照 evaluation 在库内为不可变形态(tuple/mappingproxy, 与提交
         # 冻结同值), 仅经 jsonable 归一为可存 JSON(持久化归一, 非显示转换)。
         evaluation = jsonable(snapshot.evaluation)
-        working: dict[str, Any] = {"task_type": task.type}
+        working_type = task.type if task.type in tasks_domain.SUBMITTABLE_COMPUTE_TYPES else "calc"
+        working: dict[str, Any] = {"task_type": working_type}
         for key in _WORKING_EVALUATION_KEYS:
             if key in evaluation:
                 working[key] = evaluation[key]

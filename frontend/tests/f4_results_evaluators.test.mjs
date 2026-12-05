@@ -94,7 +94,6 @@ assert.equal(messagesEn['ies.config.convergence'], undefined)
     solver_summary: null,
     financial_evaluation: null,
     financial_absence: 'evaluator_failed',
-    candidates: [],
     planning_solution: null,
     snapshot_refs: null,
     best: null,
@@ -173,14 +172,14 @@ for (const reason of ['evaluators_empty', 'evaluator_failed']) {
   assert.equal(res.hint, null)
 }
 
-// 6. Child analysis retry task never hijacks default pickedTaskId / evidence selection from source task
+// 6. Child evaluator_retry task never hijacks default pickedTaskId / evidence selection from source task
 {
   const history = [
     { id: 7, type: 'optimization', completed_at: '2026-11-26T10:00:00Z' },
-    { id: 42, type: 'analysis', completed_at: '2026-11-26T10:10:00Z' },
+    { id: 42, type: 'evaluator_retry', completed_at: '2026-11-26T10:10:00Z' },
   ]
   const defaultWinnerId = selectDefaultTaskId(
-    history.filter((tk) => tk.type === 'calc' || tk.type === 'optimization' || tk.type === 'uncertainty'),
+    history.filter((tk) => tk.type === 'calc' || tk.type === 'optimization'),
   )
   assert.equal(defaultWinnerId, 7)
   const sourceDetail = {
@@ -192,7 +191,7 @@ for (const reason of ['evaluators_empty', 'evaluator_failed']) {
   }
   const retryDetail = {
     id: 42,
-    type: 'analysis',
+    type: 'evaluator_retry',
     status: 'completed',
     attempts: [{ attempt_no: 1, finished_at: '2026-11-26T10:10:00Z' }],
     evidence: [],

@@ -70,14 +70,12 @@ export async function createTask(input: TaskCreateInput): Promise<Task> {
   if (input.config_revision !== undefined) config.config_revision = input.config_revision
   if (input.priority !== undefined) config.priority = input.priority
   if (input.deadline !== undefined) config.deadline = input.deadline
-  if (input.params !== undefined) config.params = input.params
   const body: TaskCreateRequestDto = {
-    task_type: input.type,
+    task_type: input.type as 'calc' | 'optimization',
     config: Object.keys(config).length > 0 ? config : null,
     // 评价确认是顶层类型化任务输入, 不混入 config。
     ...(input.evaluation !== undefined ? { evaluation: input.evaluation as Record<string, unknown> } : {}),
     ...(input.idempotency_key !== undefined ? { idempotency_key: input.idempotency_key } : {}),
-    parent_task_id: null,
   }
   const res = await request<TaskCreateResponseDto>(`/projects/${input.project_id}/tasks`, {
     method: 'POST',

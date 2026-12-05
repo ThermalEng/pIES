@@ -27,8 +27,8 @@ from iesplan.core.errors import AppError, ConflictError, NotFoundError
 #: 评价确认值对象公开所有权归 finance（单一定义，此处复用，不复制）；
 #: 任务提交边界仍负责 HTTP 解析、领域校验与 TASK-REQ-015 错误映射。
 from iesplan.finance import (
-    CostComponentShareTerm,
     ConstructionPayment,
+    CostComponentShareTerm,
     EvaluationInput,
     MaintenanceExpense,
     MaintenanceUnitCost,
@@ -419,7 +419,9 @@ def parse_evaluation_input(raw: Mapping[str, Any] | None) -> EvaluationInput:
                 unit = cost["unit"]
                 if not isinstance(unit, str) or not unit:
                     raise _evaluation_fail(
-                        f"{term_field}.unit_cost.unit 须为单位", {"unit": unit}, f"{term_field}.unit_cost.unit"
+                        f"{term_field}.unit_cost.unit 须为单位",
+                        {"unit": unit},
+                        f"{term_field}.unit_cost.unit",
                     )
                 value = ScaleUnitCostTerm(
                     kind=kind, instance_id=term["instance_id"], property=prop,
@@ -625,71 +627,27 @@ class TaskDiagnosticRecord:
     created_at: str | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class UncertaintySnapshotRecord:
-    """不确定性快照（uncertainty_snapshots 表公开视图，不可变）。"""
-
-    id: int
-    calc_snapshot_id: int
-    method: str
-    n_samples: int
-    random_seed: int
-    distributions: dict[str, Any]
-    created_by: int = 0
-
-
-@dataclass(frozen=True, slots=True)
-class SampleTaskRecord:
-    """采样任务（sample_tasks 表公开视图）。"""
-
-    id: int
-    uncertainty_snapshot_id: int
-    sample_index: int
-    status: str
-    parent_task_id: int | None = None
-    parent_sample_id: int | None = None
-    depth: int = 0
-    params: dict[str, Any] | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class SampleRecordRecord:
-    """样本记录（sample_records 表公开视图）。"""
-
-    id: int
-    sample_task_id: int
-    variable_name: str
-    value: float
-    unit: str | None = None
-
-
 # ---------------------------------------------------------------------------
 # 任务类型 / 队列池 / 状态机（单领域规则唯一权威；application 只复用）
 # ---------------------------------------------------------------------------
 
-#: 全部任务类型
+#: 公开提交入口允许的计算任务类型（REST / GUI / MCP 一致）
+SUBMITTABLE_COMPUTE_TYPES: tuple[str, ...] = ("calc", "optimization")
+#: 全部任务类型（含系统内部派生的 evaluator_retry 单评价器重试与 report 四维检查）
 TASK_TYPES: tuple[str, ...] = (
     "calc",
     "optimization",
-    "uncertainty",
-    "analysis",
-    "import",
-    "export",
+    "evaluator_retry",
     "report",
-    "dataset_build",
 )
-#: 计算类任务(必须绑定 calc_snapshot_id)
-COMPUTE_TYPES: tuple[str, ...] = ("calc", "optimization", "uncertainty", "analysis")
+#: 计算池任务(必须绑定 calc_snapshot_id)
+COMPUTE_TYPES: tuple[str, ...] = ("calc", "optimization", "evaluator_retry")
 #: 任务类型 → 队列池
 POOL_BY_TYPE: dict[str, str] = {
     "calc": "compute",
     "optimization": "compute",
-    "uncertainty": "compute",
-    "analysis": "compute",
+    "evaluator_retry": "compute",
     "report": "io",
-    "dataset_build": "io",
-    "export": "io",
-    "import": "io",
 }
 #: 终态(除授权的手动重试迁出外不可再迁移)
 TERMINAL_STATUSES: tuple[str, ...] = ("completed", "cancelled", "timed_out", "failed")
@@ -733,25 +691,6 @@ def check_transition(task: TaskRecord, new_status: str) -> None:
 BUSINESS_OUTCOMES: tuple[str, ...] = (
     "normal_completion",
     "no_recommendation",
-    "no_feasible_multi_objective",
-    "partial_batch",
     "restricted_results",
     "insufficient_evidence",
 )
-
-#: 求解器状态 → 业务结局映射
-_SOLVER_OUTCOME: dict[str, str] = {
-    "OPTIMAL": "normal_completion",
-    "TIME_LIMIT_WITH_INCUMBENT": "restricted_results",
-    "NO_FEASIBLE_FOUND": "no_recommendation",
-    "INFEASIBLE_BY_IRR_FLOOR": "no_recommendation",
-    "BASE_INFEASIBLE": "no_recommendation",
-    "MODEL_AUDIT_FAIL": "insufficient_evidence",
-    "NO_PARETO_FEASIBLE": "no_feasible_multi_objective",
-    "PARTIAL_BATCH": "partial_batch",
-}
-
-
-def map_business_outcome(solver_status: str) -> str:
-    """求解器状态 → 业务结局(未知状态保守视为 normal_completion)。"""
-    return _SOLVER_OUTCOME.get(solver_status, "normal_completion")

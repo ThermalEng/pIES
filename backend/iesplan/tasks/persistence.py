@@ -44,15 +44,12 @@ from iesplan.tasks.contracts import (
     IDEMPOTENCY_KEY_RE,
     POOL_BY_TYPE,
     CalcSnapshotRecord,
-    SampleRecordRecord,
-    SampleTaskRecord,
     TaskAttemptRecord,
     TaskConflictError,
     TaskDiagnosticRecord,
     TaskNotFoundError,
     TaskProgressRecord,
     TaskRecord,
-    UncertaintySnapshotRecord,
 )
 
 
@@ -141,41 +138,6 @@ def _row_to_diagnostic(row: TaskDiagnostic) -> TaskDiagnosticRecord:
         stack_trace=row.stack_trace,
         context=row.context,
         created_at=_iso(row.created_at),
-    )
-
-
-def _row_to_uncertainty_snapshot(row: UncertaintySnapshot) -> UncertaintySnapshotRecord:
-    return UncertaintySnapshotRecord(
-        id=row.id,
-        calc_snapshot_id=row.calc_snapshot_id,
-        method=row.method,
-        n_samples=row.n_samples,
-        random_seed=row.random_seed,
-        distributions=row.distributions,
-        created_by=row.created_by,
-    )
-
-
-def _row_to_sample_task(row: SampleTask) -> SampleTaskRecord:
-    return SampleTaskRecord(
-        id=row.id,
-        uncertainty_snapshot_id=row.uncertainty_snapshot_id,
-        sample_index=row.sample_index,
-        status=row.status,
-        parent_task_id=row.parent_task_id,
-        parent_sample_id=row.parent_sample_id,
-        depth=row.depth,
-        params=row.params,
-    )
-
-
-def _row_to_sample_record(row: SampleRecord) -> SampleRecordRecord:
-    return SampleRecordRecord(
-        id=row.id,
-        sample_task_id=row.sample_task_id,
-        variable_name=row.variable_name,
-        value=float(row.value),
-        unit=row.unit,
     )
 
 
@@ -429,20 +391,6 @@ def has_running_tasks(db: Session, project_id: int) -> bool:
     )
 
 
-def list_child_tasks(db: Session, parent_task_id: int) -> list[TaskRecord]:
-    """批量父任务的子任务（经 sample_tasks 关联；调用方按状态过滤）。"""
-    rows = (
-        db.execute(
-            select(Task)
-            .join(SampleTask, SampleTask.id == Task.id)
-            .where(SampleTask.parent_task_id == parent_task_id)
-        )
-        .scalars()
-        .all()
-    )
-    return [_row_to_task(row) for row in rows]
-
-
 def set_task_status(
     db: Session,
     task_id: int,
@@ -679,116 +627,6 @@ def latest_diagnostic(db: Session, task_id: int, code: str) -> TaskDiagnosticRec
 # ---------------------------------------------------------------------------
 
 
-def create_uncertainty_snapshot(
-    db: Session,
-    *,
-    calc_snapshot_id: int,
-    method: str,
-    n_samples: int,
-    random_seed: int,
-    distributions: dict[str, Any],
-    created_by: int,
-) -> UncertaintySnapshotRecord:
-    """创建不确定性快照（不可变）。"""
-    row = UncertaintySnapshot(
-        calc_snapshot_id=calc_snapshot_id,
-        method=method,
-        n_samples=n_samples,
-        random_seed=random_seed,
-        distributions=distributions,
-        created_by=created_by,
-    )
-    db.add(row)
-    db.flush()
-    return _row_to_uncertainty_snapshot(row)
-
-
-def get_sample_task(db: Session, sample_id: int) -> SampleTaskRecord | None:
-    """按主键取采样任务；不存在返回 None。"""
-    row = db.get(SampleTask, sample_id)
-    return _row_to_sample_task(row) if row is not None else None
-
-
-def create_sample_task(
-    db: Session,
-    *,
-    uncertainty_snapshot_id: int,
-    sample_index: int,
-    parent_task_id: int | None = None,
-    parent_sample_id: int | None = None,
-    params: dict[str, Any] | None = None,
-) -> SampleTaskRecord:
-    """创建采样任务行（初始 queued）。"""
-    row = SampleTask(
-        uncertainty_snapshot_id=uncertainty_snapshot_id,
-        sample_index=sample_index,
-        parent_task_id=parent_task_id,
-        parent_sample_id=parent_sample_id,
-        params=params,
-        status="queued",
-    )
-    db.add(row)
-    db.flush()
-    return _row_to_sample_task(row)
-
-
-def record_sample(
-    db: Session,
-    *,
-    sample_task_id: int,
-    variable_name: str,
-    value: float,
-    unit: str | None = None,
-) -> SampleRecordRecord:
-    """记录样本取值（不可变，只 INSERT）。"""
-    row = SampleRecord(
-        sample_task_id=sample_task_id,
-        variable_name=variable_name,
-        value=value,
-        unit=unit,
-    )
-    db.add(row)
-    db.flush()
-    return _row_to_sample_record(row)
-
-
-def create_sample_row(
-    db: Session,
-    *,
-    uncertainty_snapshot_id: int,
-    parent_task_id: int,
-    sample_index: int,
-    status: str,
-    params: dict[str, Any] | None = None,
-) -> SampleTaskRecord:
-    """创建样本行（执行态 status 直写；顶层单样本，非批量子节点）。"""
-    row = SampleTask(
-        uncertainty_snapshot_id=uncertainty_snapshot_id,
-        parent_task_id=parent_task_id,
-        parent_sample_id=None,
-        sample_index=sample_index,
-        depth=0,
-        params=params,
-        status=status,
-    )
-    db.add(row)
-    db.flush()
-    return _row_to_sample_task(row)
-
-
-def count_completed_samples(db: Session, parent_task_id: int) -> int:
-    """已完成样本数（父任务部分完成判定用；无返回 0）。"""
-    return int(
-        db.execute(
-            select(func.count(SampleTask.id)).where(
-                SampleTask.parent_task_id == parent_task_id,
-                SampleTask.status == "completed",
-            )
-        ).scalar()
-        or 0
-    )
-
-
 def count_tasks_by_status(db: Session) -> dict[str, int]:
     """任务按状态分组计数（运维诊断视图用）。"""
     return {
@@ -824,10 +662,10 @@ TASK_STATUSES: tuple[str, ...] = (
     "queued", "running", "completed", "cancelling", "cancelled", "timed_out", "failed"
 )
 
-#: 业务结局枚举(01 §7.2, 与契约第3节一致)
+#: 业务结局枚举(与契约 BUSINESS_OUTCOMES 一致)
 TASK_OUTCOMES: tuple[str, ...] = (
-    "normal_completion", "no_recommendation", "no_feasible_multi_objective",
-    "partial_batch", "restricted_results", "insufficient_evidence",
+    "normal_completion", "no_recommendation",
+    "restricted_results", "insufficient_evidence",
 )
 
 
@@ -902,8 +740,7 @@ class Task(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "type IN ('calc','optimization','uncertainty','analysis',"
-            "'import','export','report','dataset_build')",
+            "type IN ('calc','optimization','evaluator_retry','report')",
             name="ck_tasks_type",
         ),
         CheckConstraint(
@@ -999,95 +836,8 @@ class TaskDiagnostic(Base):
     )
 
 
-# ---------------------------------------------------------------------------
-# ORM 表定义: Wave2A 由 iesplan.models.uncertainty 迁入, 表真相归本域所有。
-# ---------------------------------------------------------------------------
-
-class UncertaintySnapshot(Base):
-    """不确定性快照(不可变, 01 §9.1)。"""
-
-    __tablename__ = "uncertainty_snapshots"
-
-    id: Mapped[int] = bigint_pk()
-    calc_snapshot_id: Mapped[int] = mapped_column(ForeignKey("calc_snapshots.id"), nullable=False)
-    method: Mapped[str] = mapped_column(Text, nullable=False)
-    n_samples: Mapped[int] = mapped_column(Integer, nullable=False)
-    random_seed: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    distributions: Mapped[dict] = mapped_column(JSONB, nullable=False)
-    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=sa.func.now()
-    )
-
-    __table_args__ = (
-        CheckConstraint(
-            "method IN ('monte_carlo','lhs','scenario','robust')", name="ck_uncertainty_method"
-        ),
-        CheckConstraint("n_samples BETWEEN 1 AND 1000000", name="ck_uncertainty_n_samples"),
-        Index("idx_uncertainty_snapshots_calc", "calc_snapshot_id"),
-    )
-
-
-class SampleTask(Base):
-    """采样任务(父子树形分解, 01 §9.2)。"""
-
-    __tablename__ = "sample_tasks"
-
-    id: Mapped[int] = bigint_pk()
-    uncertainty_snapshot_id: Mapped[int] = mapped_column(
-        ForeignKey("uncertainty_snapshots.id"), nullable=False
-    )
-    parent_task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"))
-    parent_sample_id: Mapped[int | None] = mapped_column(ForeignKey("sample_tasks.id"))
-    sample_index: Mapped[int] = mapped_column(Integer, nullable=False)
-    depth: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa.text("0"))
-    params: Mapped[dict | None] = mapped_column(JSONB)
-    status: Mapped[str] = mapped_column(Text, nullable=False)
-
-    __table_args__ = (
-        CheckConstraint("depth BETWEEN 0 AND 10", name="ck_sample_tasks_depth"),
-        CheckConstraint(f"status IN {TASK_STATUSES!r}", name="ck_sample_tasks_status"),
-        Index(
-            "uq_sample_tasks_top",
-            "uncertainty_snapshot_id",
-            "sample_index",
-            unique=True,
-            postgresql_where=sa.text("parent_sample_id IS NULL"),
-            sqlite_where=sa.text("parent_sample_id IS NULL"),
-        ),
-        Index(
-            "uq_sample_tasks_child",
-            "parent_sample_id",
-            "sample_index",
-            unique=True,
-            postgresql_where=sa.text("parent_sample_id IS NOT NULL"),
-            sqlite_where=sa.text("parent_sample_id IS NOT NULL"),
-        ),
-        Index("idx_sample_tasks_snapshot", "uncertainty_snapshot_id", "status"),
-        Index("idx_sample_tasks_parent", "parent_sample_id"),
-    )
-
-
-class SampleRecord(Base):
-    """样本记录(01 §9.3)。"""
-
-    __tablename__ = "sample_records"
-
-    id: Mapped[int] = bigint_pk()
-    sample_task_id: Mapped[int] = mapped_column(ForeignKey("sample_tasks.id"), nullable=False)
-    variable_name: Mapped[str] = mapped_column(Text, nullable=False)
-    value: Mapped[float] = mapped_column(Numeric(18, 4), nullable=False)
-    unit: Mapped[str | None] = mapped_column(Text)
-
-    __table_args__ = (
-        UniqueConstraint("sample_task_id", "variable_name", name="uq_sample_records_variable"),
-        Index("idx_sample_records_task", "sample_task_id"),
-    )
-
-
 #: 本域拥有的不可变表(仅 INSERT, 禁止 UPDATE/DELETE)
 IMMUTABLE_TABLES: tuple[str, ...] = (
     "calc_snapshots",
     "task_diagnostics",
-    "uncertainty_snapshots",
 )

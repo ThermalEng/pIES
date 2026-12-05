@@ -4,9 +4,9 @@
 - POST   /api/model-templates                    创建模板草稿(模板 ID = YAML 的 device.id);
 - GET    /api/model-templates                    当前用户模板列表(全部状态);
 - GET    /api/model-templates/{template_id}      模板详情(草稿内容 + 聚合诊断);
-- PUT    /api/model-templates/{template_id}      保存草稿(expected_revision 乐观锁);
+- PUT    /api/model-templates/{template_id}      保存草稿(单主最后写入生效);
 - POST   /api/model-templates/{template_id}/validate   模板完整校验(不落盘);
-- POST   /api/model-templates/{template_id}/publish    发布不可变 revision(幂等);
+- POST   /api/model-templates/{template_id}/publish    发布/覆盖当前唯一发布版;
 - POST   /api/model-templates/{template_id}/disable    停用(只影响后续选择);
 - POST   /api/model-templates/{template_id}/enable     重新启用;
 - DELETE /api/model-templates/{template_id}      删除尚未发布的草稿;
@@ -17,10 +17,7 @@
 - 校验失败: validate 返回 200 + {valid: false, diagnostics}(完整聚合诊断);
   保存/发布返回 400 + 标准 8 字段信封(TPL-MDL-002), 诊断明细入
   params.diagnostics; 不落盘、不产生 revision;
-- 草稿乐观锁: expected_revision 与当前 draft_revision 不一致 → 409 标准信封
-  (TPL-MDL-003, 并发编辑不得静默覆盖);
-- 发布: 相同规范内容幂等返回同一 revision(duplicate: true); 幂等键重放
-  返回同一逻辑结果;
+- 发布: 单当前生效版本模型, 再次发布更新当前唯一发布版;
 - 删除: 已发布模板 → 409/400 标准信封(TPL-MDL-007); 未发布草稿整行删除;
 - 所有权: 全部端点只作用于当前用户自己的模板(他人模板 → 404, 不泄露存在性);
 - 所有公开 ID(模板主行 id / revision id / 对象 id)以不透明十进制字符串传输。
@@ -67,7 +64,11 @@ _TEMPLATE_ID_PATTERN = r"^[a-z0-9]+([._-][a-z0-9]+)*$"
 class TemplateCreateRequest(BaseModel):
     """创建模板草稿(客户端提交 slug，后端组合 user.<namespace>.device.<slug>)。"""
 
-    slug: str = Field(min_length=1, max_length=64, description="模板 slug（小写字母/数字，点/下划线/连字符分段）")
+    slug: str = Field(
+        min_length=1,
+        max_length=64,
+        description="模板 slug（小写字母/数字，点/下划线/连字符分段）",
+    )
     model_yaml: str = Field(min_length=1, max_length=2_000_000, description="模板 YAML 文本(含顶层 inputs)")
     description: str | None = Field(default=None, max_length=500, description="简短说明")
     # 客户端不得提交 public_namespace（服务端分配）；若提交则拒绝

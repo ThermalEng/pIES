@@ -5,7 +5,7 @@
  *   POST   /api/model-templates                      创建模板草稿
  *   GET    /api/model-templates                      当前用户模板列表 {templates: [...]}
  *   GET    /api/model-templates/{template_id}        模板详情 {template, document, diagnostics}
- *   PUT    /api/model-templates/{template_id}        保存草稿(expected_revision 乐观锁)
+ *   PUT    /api/model-templates/{template_id}        保存草稿(单主最后写入生效)
  *   POST   /api/model-templates/{template_id}/validate   模板完整校验 {valid, diagnostics}
  *   POST   /api/model-templates/{template_id}/publish    发布/更新唯一当前发布版
  *   POST   /api/model-templates/{template_id}/disable    停用

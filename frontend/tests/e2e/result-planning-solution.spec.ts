@@ -167,8 +167,8 @@ test.describe('S3-A: 规划解参数预览与历史来源', () => {
     await expect(secondBuild.getByRole('cell', { name: '必建', exact: true })).toBeVisible()
     await expect(secondBuild.getByRole('cell', { name: '建设', exact: true })).toBeVisible()
     await expect(secondBuild.getByText(`hp2_cap: ${secondCapacity} kW`, { exact: true })).toBeVisible()
-    // 单解证据无候选列表: 不提供选择, 不伪造候选。
-    await expect(page.getByText('暂无候选')).toBeVisible()
+    // 单解证据不再展示已退役的候选方案列表卡片。
+    await expect(page.getByText('候选方案')).toHaveCount(0)
 
     // 来源按原快照展示(版本 v2 + 样例数据集), 非当前最新(dt/dd 分元素)。
     const kv = page.locator('.ies-kv')

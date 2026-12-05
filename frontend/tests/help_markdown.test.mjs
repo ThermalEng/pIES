@@ -130,10 +130,11 @@ try {
   const enIds = flattenIds(manifest.trees['en-US'])
   check(
     '中英文目录同构且含全部章节 (含 price-series-csv 与 mcp)',
-    zhIds.length === 51 &&
-      enIds.length === 51 &&
+    zhIds.length === 50 &&
+      enIds.length === 50 &&
       zhIds.includes('price-series-csv') &&
       zhIds.includes('mcp') &&
+      !zhIds.includes('analysis') &&
       zhIds.join(',') === enIds.join(','),
     `zh=${zhIds.length}, en=${enIds.length}`,
   )

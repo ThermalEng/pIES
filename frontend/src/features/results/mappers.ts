@@ -31,7 +31,6 @@ export function mapResultViewDtoToModel(dto: TaskResultViewDto): TaskResult {
     solverSummary: dto.solver_summary,
     financial: dto.financial_evaluation,
     financialAbsence: dto.financial_absence,
-    candidates: dto.candidates === null ? [] : dto.candidates.map((c) => ({ index: c.index })),
     planningSolution: dto.planning_solution,
     snapshotRefs: dto.snapshot_refs,
     evaluatorResults: dto.evaluator_results ?? [],

@@ -1,8 +1,8 @@
 """任务执行分派与状态机收拢(计算 Worker / I/O Worker 共用)。
 
 职责:
-- dispatch: 按 task.type 分派(calc/optimization/uncertainty/analysis 走
-  application.worker 计算阶段网关; report 走证据包; io 任务走占位执行器);
+- dispatch: 按 task.type 分派(calc/optimization/evaluator_retry 走
+  application.worker 计算阶段网关; report 走四维评估检查);
 - run_task: 一次尝试的完整执行闭环 —— 阶段网关读任务/快照记录 → 无事务
   执行 → 短事务提交(证据包/四维评估/结果索引/业务结局)或失败/取消收拢,
   全部经由 application.worker 阶段网关的 fencing 协议(03 §4.4: 迟到的写回
@@ -53,10 +53,10 @@ from iesplan.worker.executors import (
 
 logger = logging.getLogger(__name__)
 
-#: 计算类任务(必须绑定 calc_snapshot_id, 03 规格 2.1; 03 §9.7 增补 analysis)
-COMPUTE_TASK_TYPES: tuple[str, ...] = ("calc", "optimization", "uncertainty", "analysis")
-#: io 队列任务类型
-IO_TASK_TYPES: tuple[str, ...] = ("report", "dataset_build", "export", "import")
+#: 计算池任务(必须绑定 calc_snapshot_id)
+COMPUTE_TASK_TYPES: tuple[str, ...] = ("calc", "optimization", "evaluator_retry")
+#: io 队列任务类型(四维结果检查)
+IO_TASK_TYPES: tuple[str, ...] = ("report",)
 
 
 class SnapshotInputError(AppError):
@@ -324,6 +324,12 @@ def _execute_compute(ctx: RunContext) -> tuple[dict, dict | None]:
     retry_req = worker_app.run_worker_transaction(
         ctx.session_factory, worker_app.load_pending_evaluator_retry, ctx.claim,
     )
+    if ctx.task.type == "evaluator_retry":
+        if retry_req is None:
+            raise EngineRunError(
+                f"单项评价器重试任务缺少重试指令(task_id={ctx.task.id})"
+            )
+        return _execute_evaluator_retry(ctx, retry_req)
     if retry_req is not None:
         return _execute_evaluator_retry(ctx, retry_req)
 
@@ -502,12 +508,6 @@ def dispatch(
         return _execute_compute(ctx)
     if task_type == "report":
         return executors.execute_check(ctx), None
-    if task_type == "dataset_build":
-        return executors.execute_dataset_process(ctx), None
-    if task_type == "export":
-        return executors.execute_export(ctx), None
-    if task_type == "import":
-        return executors.execute_package_import(ctx), None
     raise InvalidTaskTypeError(
         "未知任务类型",
         params={"task_type": task_type, "allowed": list(COMPUTE_TASK_TYPES) + list(IO_TASK_TYPES)},
@@ -632,20 +632,12 @@ def run_task(
 def _handle_cancel(
     factory: Callable[[], Session], ctx: RunContext, claim: worker_app.Claim, stage: str,
 ) -> str:
-    """取消收拢(03 §6.1): 部分完成的批量子任务 → partial_batch。"""
+    """取消收拢: 推进尝试与任务进入 cancelled 终态。"""
     task = ctx.task
     logger.info("任务取消: task=%s stage=%s", task.id, stage)
-    outcome = None
-    if task.type == "uncertainty":
-        completed = worker_app.run_worker_transaction(
-            factory, worker_app.count_completed_samples,
-            task.id,
-        )
-        if completed > 0:
-            outcome = "partial_batch"
     try:
         worker_app.run_worker_transaction(
-            factory, worker_app.cancel_attempt, claim, outcome=outcome,
+            factory, worker_app.cancel_attempt, claim, outcome=None,
         )
         return "cancelled"
     except AppError as exc:

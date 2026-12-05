@@ -327,15 +327,15 @@ class TestTerminal:
         assert task.business_outcome == "insufficient_evidence"
 
     def test_cancel_attempt(self, db: Session, env: dict[str, Any]):
-        """取消收拢(03 §6.1): cancelling → cancelled; 批量部分完成 → partial_batch。"""
+        """取消收拢: cancelling → cancelled, business_outcome=None。"""
         claim = _claim(db, env)
         task = env["task"]
         task.status = "cancelling"  # 模拟 API 已发起取消(权威状态变更)
         db.commit()
-        worker_app.cancel_attempt(db, claim, outcome="partial_batch")
+        worker_app.cancel_attempt(db, claim, outcome=None)
         db.commit()
         assert task.status == "cancelled"
-        assert task.business_outcome == "partial_batch"
+        assert task.business_outcome is None
         attempt = db.get(TaskAttempt, claim.attempt_id)
         assert attempt.status == "stopped"
         assert attempt.stop_reason == "cancelled"

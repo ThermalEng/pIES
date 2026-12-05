@@ -1,20 +1,11 @@
-"""I/O 与结果检查任务的执行上下文和入口。
+"""结果检查任务（report）的执行上下文和入口。
 
-计算执行面由组合根装配经 ``RunContext.compute`` 传入；本模块不保留
-求解执行占位或旧引擎。
-
-I/O 任务（dataset_build/export/import）执行入口同样未实现：抛 tasks 域
-明确执行不可用错误，经 runner 收拢为结构化失败（failed +
-TASK-EXEC-001），不得借用 TASK-SOLVE-001 充数，更不伪造成功。
-
-本模块仅保留：
+计算执行面由组合根装配经 ``RunContext.compute`` 传入；本模块仅保留：
 - 任务执行上下文（进度/取消检查点，经 application.worker 用例）；
-- 计算/I/O 入口的明确未实现错误；
 - 结果检查（report）运行编排：按运行时序调用 application.worker
   report 阶段命令（只读定位 → 进度/检查点 → 原子评估 → 上报），证据
   定位/解析/评估/评分/outcome 与 payload 组装由 application 经
-  results/analysis 公开能力与领域规则完成，本模块不解释证据、不复制
-  评分规则，不把回调传入 application。
+  results 公开能力与领域规则完成，本模块不解释证据、不复制评分规则。
 """
 
 from __future__ import annotations
@@ -154,45 +145,3 @@ def execute_check(ctx: RunContext) -> dict:
     if result.assessment is not None:
         ctx.progress(100, "done", {"assessment_id": result.assessment.id})
     return result.payload
-
-
-# ---------------------------------------------------------------------------
-# I/O 任务未实现入口(数据集处理/Excel 导出/项目包导入; 显式不可用)
-# ---------------------------------------------------------------------------
-
-
-def execute_dataset_process(ctx: RunContext) -> dict:
-    """数据集处理(task_type=dataset_build, io 队列)未实现入口。
-
-    真实实现(清洗/构建数据集版本)待后续波次接入; 本波次抛 tasks 域明确
-    执行不可用错误(经 runner 收拢为结构化失败 failed + TASK-EXEC-001),
-    不伪造成功。
-    """
-    raise worker_app.ExecutionUnavailableError(
-        "dataset_build 执行入口未实现",
-        params={"task_id": ctx.task.id, "task_type": ctx.task.type},
-    )
-
-
-def execute_export(ctx: RunContext) -> dict:
-    """Excel/项目包导出(task_type=export, io 队列)未实现入口。
-
-    export_kind(excel_report/raw_data/project_package)参数存储待 tasks.params
-    落地; 抛 tasks 域明确执行不可用错误( failed + TASK-EXEC-001), 不伪造成功。
-    """
-    raise worker_app.ExecutionUnavailableError(
-        "export 执行入口未实现",
-        params={"task_id": ctx.task.id, "task_type": ctx.task.type},
-    )
-
-
-def execute_package_import(ctx: RunContext) -> dict:
-    """项目包导入(task_type=import, io 队列)未实现入口。
-
-    项目包导入与校验由后续实现负责; 抛 tasks 域明确执行不可用错误
-    (failed + TASK-EXEC-001), 不伪造成功。
-    """
-    raise worker_app.ExecutionUnavailableError(
-        "import 执行入口未实现",
-        params={"task_id": ctx.task.id, "task_type": ctx.task.type},
-    )
