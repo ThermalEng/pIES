@@ -11,16 +11,16 @@ Click **View results** in task details or open **Results** from the left navigat
 
 The top summary card and evidence package selector remain pinned at the top of the **Results** page, while result views below are organized into five tabs. High-volume process datasets open on Level-1 pages as native charts; click **View data table** in a card header to drill into a Level-2 paginated table page with breadcrumb navigation and filters:
 
-- **Overview**: Displays **Sealed solver status**, the four independent dimension badges (physical, optimality, financial, reliability), headline sealed financial metrics (`NPV`, perspective-labeled `IRR` and status, static/dynamic payback according to the primary financial evaluator's declared `perspective`) with a cash flow trend preview, **Sealed construction decisions**, and **Planning solution preview**.
+- **Overview**: Displays **Sealed solver status**, headline sealed financial metrics (`NPV`, perspective-labeled `IRR` and status, static/dynamic payback according to the primary financial evaluator's declared `perspective`) with a cash flow trend preview, **Evaluator Execution Status** cards (tracking succeeded/failed/timed-out/cancelled/skipped outcomes with a **Retry Evaluator** button on failed entries without re-running core optimization), the generic **Self-Describing Evaluation Reports** section (`summary`, `metrics`, `line`/`bar`/`area`/`scatter` charts, and `tables` from `ies.evaluation-report@1.0.0`), **Sealed construction decisions**, and **Planning solution preview**.
 - **Financials & Cash Flows**: Presents Level-1 charts for full-horizon net and cumulative cash flows `CF[0..E]`, annual operating breakdowns, frozen baseline comparisons, construction payments, and explicit net cashflows, with **View data table** links to Level-2 paginated tables preserving exact sealed decimals.
 - **Process & Tax**: Presents Level-1 visual cards for calendar-month demand peaks and charges (switchable by meter binding), monthly VAT pool trajectories (switchable by pool), yearly income tax and tax depreciation bar charts, named cost/amount charts grouped by axis/unit, and asset book value curves; each card drills down into a filtered, paginated Level-2 table view.
-- **Engineering & Curves**: Displays computation step curves (with interactive legend toggles and window pagination), a **View step data table** drill-down for exact window rows, and engineering balance, emissions, and reliability metrics; when parallel `evaluators[]` are configured, renders **Evaluator Execution Status** cards (tracking succeeded/failed/timed-out/cancelled/skipped outcomes with a **Retry Evaluator** button on failed entries without re-running core optimization) and the generic **Self-Describing Evaluation Reports** section (`summary`, `metrics`, `line`/`bar`/`area`/`scatter` charts, and `tables` from `ies.evaluation-report@1.0.0`). Historical `1.1.5` evidence packages remain readable verbatim in read-only mode.
-- **Assessments & Export**: Lists immutable assessment history (paginated when needed), system reassessment trigger, and Excel / project package downloads.
+- **Engineering & Curves**: Displays computation step curves (with interactive legend toggles and window pagination), a **View step data table** drill-down for exact window rows, and engineering balance and emissions metrics. Historical `1.1.5` evidence packages remain readable verbatim in read-only mode.
+- **Export**: Provides Excel report (with language selection) and full project package downloads.
 
 ### 1. Solver Status and Key Metrics
 
 - **Sealed solver status**: Explicitly distinguishes **Optimality proven**, feasible without proven optimality (**Results restricted**, e.g., solver time limit reached with a feasible incumbent), and **No usable feasible solution was found**. Objective value, best bound, and solver relative gap display in actual units, or `—` when unavailable.
-- **Energy balance, emissions, and four-dimensional assessment**: Displays electric/heat/cooling balances, emission boundaries, and independent verdicts across physical feasibility, optimality, financial viability, and reliability (a failure in any single dimension is flagged explicitly and never masked by an overall summary).
+- **Energy balance, emissions, and specialized evaluation**: Displays electric/heat/cooling balances and emission boundaries on **Engineering & Curves**, alongside parallel evaluator outputs (financial evaluation, sensitivity, reliability, carbon, or other domain reports) on **Overview**.
 
 ### 2. Financial Evaluation and Cash Flows
 
@@ -40,10 +40,10 @@ When a task was submitted in `reference` or `difference` mode, **Financials & Ca
 
 On **Engineering & Curves**, each window displays up to 1,000 contiguous raw computation steps (supporting **Previous window**, **Next window**, jumping to a starting step, and toggling individual curves via the legend), plus **View step data table** for paginated inspection of raw step values. Device series are grouped by instance and variable name, and auxiliary system series are labeled `System <block>.<variable>`. Visual decimation affects plotting only; exact raw step values are preserved in Excel exports.
 
-## Applying Schemes and System Assessment
+## Applying Schemes and Result Selection
 
 - **Apply scheme**: Click **Apply scheme** next to the planning solution preview. Starting from the project version referenced by the task's snapshot, the system writes solved planning parameters onto device instances and derives a new immutable project version (making it the current workspace; unsealed draft edits made after the task ran are not carried over). A confirmation dialog previews the exact parameter changes before execution.
-- **Reassess / Rerun system assessment**: Re-runs the four-dimensional system checks against the task's sealed evidence and appends an immutable assessment record (manual assessment score entry is not exposed in the current GUI; single-solution adoption/reference markers are recorded via REST API or MCP rather than a separate GUI button).
+- **Adoption / reference selection & evaluators**: Single-solution adoption/reference markers are recorded via REST API or MCP, while specialized post-solve evaluations extend via open `evaluator` plugins (failed evaluators can be re-run individually via **Retry Evaluator** reusing the sealed engineering solution).
 
 ## Exporting Excel Reports and Project Packages
 
@@ -51,9 +51,8 @@ Once generated, downloads authenticate directly against your active session and 
 
 ### Export Excel Report
 
-1. Confirm the selected task is completed and has usable result data.
-2. If no assessment record exists yet, click **Reassess** to generate a system assessment first.
-3. Choose the **Report language** (**Chinese** or **English**) and click **Export Excel report**.
+1. Confirm the selected task is completed and has an available evidence package.
+2. Choose the **Report language** (**Chinese** or **English**) and click **Export Excel report**.
 
 The workbook contains overview, solver status, financial summary (including the primary financial evaluator's declared `perspective`, optional description, and matching IRR label), construction decisions, calendar-month demand bills, named cost/amount breakdowns, and full un-decimated `Step Series Catalog` and `Step Series Values` sheets derived from the same sealed evidence as the UI. In addition, non-financial self-describing evaluation reports (`evaluation_reports`) receive dedicated sanitized `<=31`-character worksheets per evaluator plugin.
 

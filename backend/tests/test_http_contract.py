@@ -613,16 +613,18 @@ def test_results_no_evidence_shapes(
         f"/api/projects/{pid}/tasks/{task_id}/result/hourly?field=p_grid_buy", headers=owner
     )
     _assert_envelope(resp, 404)
-    resp = client.post(
+    # 已退役四维评估与检查端点须返回 404
+    assert client.post(
         f"/api/projects/{pid}/tasks/{task_id}/result/assess", json={}, headers=owner
-    )
-    _assert_envelope(resp, 404)
-    resp = client.post(
+    ).status_code == 404
+    assert client.get(
+        f"/api/projects/{pid}/tasks/{task_id}/result/assessments", headers=owner
+    ).status_code == 404
+    assert client.post(
         f"/api/projects/{pid}/tasks/{task_id}/result/check",
         json={"idempotency_key": f"cr-{uid}-chk"},
         headers=owner,
-    )
-    _assert_envelope(resp, 404)
+    ).status_code == 404
     resp = client.post(
         f"/api/projects/{pid}/tasks/{task_id}/result/select",
         json={"solution_id": 0},
@@ -657,7 +659,7 @@ def test_exports_package_download_and_excel_guard(
     # 无证据 Excel 导出 404 信封
     resp = client.post(
         f"/api/projects/{pid}/exports/excel",
-        json={"evidence_package_id": 999999999, "assessment_id": 999999999},
+        json={"evidence_package_id": 999999999},
         headers=owner,
     )
     _assert_envelope(resp, 404)

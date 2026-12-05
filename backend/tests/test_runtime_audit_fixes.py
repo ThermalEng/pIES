@@ -173,7 +173,7 @@ def test_startup_cleanup_marks_interrupted_attempts_failed_and_cleans_containers
             db, username="recon_db_user", task_type="calc", idempotency_key="recon-calc"
         )
         io_task = tasks_domain.create_task(
-            db, project_id=proj.id, type="report", idempotency_key="recon-io", requested_by=_user.id
+            db, project_id=proj.id, type="optimization", idempotency_key="recon-io", requested_by=_user.id
         )
         finished_task = tasks_domain.create_task(
             db, project_id=proj.id, type="calc", idempotency_key="recon-done", requested_by=_user.id
@@ -875,9 +875,9 @@ def test_embedded_scheduler_stop_never_blocks_past_timeout(
     tasks_domain.force_memory()
     with factory() as db:
         _user, _proj, task = _create_project_and_task(
-            db, username="stop_timeout_user", task_type="report", idempotency_key="stop-to-1"
+            db, username="stop_timeout_user", task_type="calc", idempotency_key="stop-to-1"
         )
-        tasks_domain.enqueue(task.id, "io")
+        tasks_domain.enqueue(task.id, "compute")
         db.commit()
 
     task_entered = threading.Event()
@@ -894,6 +894,7 @@ def test_embedded_scheduler_stop_never_blocks_past_timeout(
         compute_slots=1,
         io_slots=1,
         build_slots=1,
+        compute=object(),
         poll_interval=0.02,
     )
     scheduler.start()

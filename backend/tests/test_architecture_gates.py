@@ -577,7 +577,6 @@ _BUSINESS_DOMAIN_PACKAGES: frozenset[str] = frozenset(
         "engines",
         "finance",
         "identity",
-        "metrics",
         "model",
         "modeling",
         "package",
@@ -590,11 +589,11 @@ _BUSINESS_DOMAIN_PACKAGES: frozenset[str] = frozenset(
 )
 
 #: 门禁 15 的计算执行包集合(Worker 禁止穿透)。
-_COMPUTE_PACKAGES: frozenset[str] = frozenset({"engines", "metrics", "finance", "assembly"})
+_COMPUTE_PACKAGES: frozenset[str] = frozenset({"engines", "finance", "assembly"})
 
 
 def _top_pkg_of(target: str) -> str:
-    """取 iesplan 导入目标的顶层子包名(如 iesplan.metrics.financial → metrics)。"""
+    """取 iesplan 导入目标的顶层子包名(如 iesplan.finance.triplet → finance)。"""
     parts = target.split(".")
     return parts[1] if len(parts) > 1 else ""
 
@@ -604,44 +603,12 @@ def _is_contract_target(target: str) -> bool:
     return ".contracts" in target or "contracts2" in target
 
 
-#: 常设复用豁免: (导入方模块前缀, 公开入口模块全名)。
-#: 四维评估规则归 results 域所有, 其状态词汇与 IRR 分类仍以无状态的
-#: metrics 公开入口(``iesplan.metrics.__init__``)为唯一权威(公开纯类型/
-#: 纯函数复用, 不复制枚举值)。仅豁免 results 域对该公开入口的导入;
-#: 目标必须精确等于公开入口, 对 metrics 子文件的直接导入仍属违规。
-ALLOWED_STATE_MODEL_REUSE: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("iesplan.results", "iesplan.metrics"),
-    }
-)
-
-
 def _is_exempt_reuse(mod: str, target: str, exempt: frozenset[tuple[str, str]]) -> bool:
-    """常设复用豁免判定: 导入方命中豁免条目前缀且目标精确等于公开入口即豁免。
-
-    目标不做前缀匹配: ``iesplan.metrics.validity`` 等子文件穿透不得借
-    公开入口条目放行。
-    """
+    """常设复用豁免判定: 导入方命中豁免条目前缀且目标精确等于公开入口即豁免。"""
     return any(
         (mod == importer or mod.startswith(importer + "."))
         and target == allowed
         for importer, allowed in exempt
-    )
-
-
-def test_public_entry_exemption_is_exact() -> None:
-    """公开入口豁免必须精确命中: 根入口放行, 子文件穿透与域外复用仍拒绝。"""
-    assert _is_exempt_reuse(
-        "iesplan.results.rules", "iesplan.metrics", ALLOWED_STATE_MODEL_REUSE
-    )
-    assert not _is_exempt_reuse(
-        "iesplan.results.rules", "iesplan.metrics.validity", ALLOWED_STATE_MODEL_REUSE
-    )
-    assert not _is_exempt_reuse(
-        "iesplan.results.rules", "iesplan.metrics.financial", ALLOWED_STATE_MODEL_REUSE
-    )
-    assert not _is_exempt_reuse(
-        "iesplan.tasks.foo", "iesplan.metrics", ALLOWED_STATE_MODEL_REUSE
     )
 
 
@@ -754,8 +721,7 @@ def _find_cross_domain_behavior_imports(pkg_root: Path = _PKG_ROOT) -> set[tuple
     """门禁 14: 扫描各业务域对他域行为的直接依赖。返回 (模块, 他域) 集合。
 
     领域间不得直接组合业务: 他域根包/行为子模块导入即违规; 他域 contracts
-    属不可变 contract 复用, 允许; ALLOWED_STATE_MODEL_REUSE 属常设复用, 允许。
-    跨领域授权与工作流归 application。
+    属不可变 contract 复用, 允许。跨领域授权与工作流归 application。
     """
     found: set[tuple[str, str]] = set()
     for domain in sorted(_BUSINESS_DOMAIN_PACKAGES):
@@ -763,7 +729,7 @@ def _find_cross_domain_behavior_imports(pkg_root: Path = _PKG_ROOT) -> set[tuple
         if not scan_root.is_dir():
             continue
         found |= _iter_domain_imports(
-            scan_root, _BUSINESS_DOMAIN_PACKAGES, own_top=domain, exempt=ALLOWED_STATE_MODEL_REUSE
+            scan_root, _BUSINESS_DOMAIN_PACKAGES, own_top=domain
         )
     return found
 
@@ -783,7 +749,7 @@ def test_tasks_finance_confirmation_exemption_is_exact(tmp_path: Path) -> None:
     def forbidden_imports() -> set[tuple[str, str]]:
         return _iter_domain_imports(
             task_root, _BUSINESS_DOMAIN_PACKAGES, own_top="tasks",
-            pkg_root=pkg_root, exempt=ALLOWED_STATE_MODEL_REUSE,
+            pkg_root=pkg_root,
         )
 
     contract.write_text(
@@ -984,8 +950,10 @@ def test_application_no_cross_family_impl_imports():
 
 
 def _find_removed_top_packages(pkg_root: Path = _PKG_ROOT) -> list[str]:
-    """门禁 19: 检查已删除的顶层包(models/engines/analysis)是否重现。返回存在的包名。"""
-    return [name for name in ("models", "engines", "analysis") if (pkg_root / name).exists()]
+    """门禁 19: 检查已删除的顶层包(models/engines/analysis/metrics)是否重现。返回存在的包名。"""
+    return [
+        name for name in ("models", "engines", "analysis", "metrics") if (pkg_root / name).exists()
+    ]
 
 
 def _find_worker_computation_imports(

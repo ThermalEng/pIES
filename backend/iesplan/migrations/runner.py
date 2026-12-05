@@ -21,6 +21,12 @@ from iesplan.migrations.v1_5_0_mcp_tokens import (
     MIGRATION_VERSION as MCP_TOKENS_MIGRATION_VERSION,
 )
 from iesplan.migrations.v1_5_0_mcp_tokens import upgrade_mcp_tokens
+from iesplan.migrations.v1_5_0_retire_builtin_assessment import (
+    MIGRATION_VERSION as RETIRE_BUILTIN_ASSESSMENT_MIGRATION_VERSION,
+)
+from iesplan.migrations.v1_5_0_retire_builtin_assessment import (
+    upgrade_retire_builtin_assessment,
+)
 from iesplan.migrations.v1_5_0_retire_legacy_batch import (
     MIGRATION_VERSION as RETIRE_LEGACY_BATCH_MIGRATION_VERSION,
 )
@@ -32,6 +38,7 @@ MIGRATIONS: tuple[tuple[str, Callable[[Connection], int]], ...] = (
     (ECOSYSTEM_DEFAULTS_MIGRATION_VERSION, upgrade_ecosystem_default_urls),
     (MCP_TOKENS_MIGRATION_VERSION, upgrade_mcp_tokens),
     (RETIRE_LEGACY_BATCH_MIGRATION_VERSION, upgrade_retire_legacy_batch),
+    (RETIRE_BUILTIN_ASSESSMENT_MIGRATION_VERSION, upgrade_retire_builtin_assessment),
 )
 
 

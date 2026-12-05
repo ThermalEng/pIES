@@ -1,24 +1,13 @@
-"""Worker 执行结局与 report 检查行为测试。
+"""Worker 执行结局与安全护栏行为测试。
 
-契约依据: docs/development/backend-decoupling-finalization.md §C / Wave 2。
-只断言公共行为、权限与错误语义, 不复制实现常量、不绑定行号与私有布局:
-
-- 未实现的 I/O 任务(dataset_build/export/import)不得返回成功 outcome,
-  且不得借用求解失败码描述 I/O 不可用;
-- 完成路径必须要求显式、合法的业务 outcome, 缺字段不得默认成功;
-- report 检查由 Worker 编排并经 application.worker report 阶段命令完成:
-  证据定位/解释/评分与业务 outcome 归 results 公开能力所有, Worker 只安排
-  定位 → 检查点 → 评估 → 上报时序并消费显式结果契约, 进度/取消回调不出
-  Worker 层; 失败/取消后不得提交未完成的评估;
-- 运行编排回归: 租约 fencing 与取消收拢不受职责归位破坏。
-
-数据库: SQLite :memory:(StaticPool 共享连接); 队列: IESPLAN_QUEUE=memory;
-对象存储: settings.data_dir → tmp_path(均见 worker_testkit)。
+只断言公共行为、权限与错误语义:
+- 已退役任务类型（含 report/analysis/uncertainty 等）由数据库 CHECK 约束拒绝；
+- 完成路径必须要求显式、合法的业务 outcome, 缺字段不得默认成功；
+- 运行编排回归: 失败诊断保留原始原因与取消收拢。
 """
 
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import Iterator
 from pathlib import Path
@@ -41,32 +30,23 @@ from iesplan.core.diagnostics import (  # noqa: E402
     TASK_SOLVE_FAILED,
 )
 from iesplan.db import Base  # noqa: E402
-from iesplan.results import (  # noqa: E402
-    ASSESSMENT_RULE_VERSION,
-    EVIDENCE_COMPLETE,
-    check_outcome,
-    create_evidence,
-    evaluate_evidence,
-    evidence_inner,
-    latest_assessment,
-)
-from iesplan.storage import put_object  # noqa: E402
 from iesplan.tasks import queue  # noqa: E402
-from iesplan.tasks.persistence import Task, TaskAttempt, TaskDiagnostic  # noqa: E402
+from iesplan.tasks.persistence import Task, TaskDiagnostic  # noqa: E402
 from iesplan.worker import runner  # noqa: E402
 
 #: 已退役任务类型（数据库 CHECK 约束应直接拒绝落库）。
-RETIRED_TASK_TYPES: tuple[str, ...] = ("uncertainty", "analysis", "dataset_build", "export", "import")
-
-
-# ---------------------------------------------------------------------------
-# 测试环境(同 test_worker_lease 形态: 模块级内存引擎 + 函数级会话)
-# ---------------------------------------------------------------------------
+RETIRED_TASK_TYPES: tuple[str, ...] = (
+    "uncertainty",
+    "analysis",
+    "report",
+    "dataset_build",
+    "export",
+    "import",
+)
 
 
 @pytest.fixture(scope="module")
 def engine() -> Iterator[Engine]:
-    """模块级 SQLite 内存引擎(StaticPool: 所有会话共享同一连接)。"""
     eng = create_engine(
         "sqlite+pysqlite://",
         connect_args={"check_same_thread": False},
@@ -79,7 +59,6 @@ def engine() -> Iterator[Engine]:
 
 @pytest.fixture(autouse=True)
 def _clean_state(engine: Engine, db: Session) -> Iterator[None]:
-    """每个测试前重置内存队列, 结束后清空全部表(避免测试间串扰)。"""
     queue.force_memory()
     yield
     with engine.begin() as conn:
@@ -89,7 +68,6 @@ def _clean_state(engine: Engine, db: Session) -> Iterator[None]:
 
 @pytest.fixture()
 def db(engine: Engine) -> Iterator[Session]:
-    """函数级共享会话(服务与测试共用, 提交由调用方控制)。"""
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with factory() as session:
         yield session
@@ -97,91 +75,46 @@ def db(engine: Engine) -> Iterator[Session]:
 
 @pytest.fixture()
 def factory(engine: Engine):
-    """会话工厂(runner.run_task 唯一接受的会话来源)。"""
     return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
 @pytest.fixture()
 def env(db: Session, tmp_path: Path) -> dict[str, Any]:
-    """迷你任务环境(calc 任务, 含快照与数据集; 项目下可挂 I/O 与 report 任务)。"""
     return setup_environment(db, tmp_path, task_type="calc")
 
 
-# ---------------------------------------------------------------------------
-# 工具(仅经公共入口: 领取门面 / application.worker 用例 / results 域门面)
-# ---------------------------------------------------------------------------
-
-
 def _claim_task(db: Session, task_id: int, worker_id: str = "w-outcome") -> worker_app.Claim:
-    """领取任务(占槽 + 建尝试 + 建租约 + running, 事务已提交)。"""
     claim = worker_app.acquire_attempt(db, task_id, worker_id)
     assert claim is not None
     db.commit()
     return claim
 
 
-def _add_task(db: Session, env: dict[str, Any], task_type: str) -> Task:
-    """在环境项目下新增一个 queued 任务并入 io 队列(计算快照无绑定)。"""
-    task = Task(
-        project_id=env["project"].id, type=task_type, status="queued",
-        calc_snapshot_id=None, requested_by=env["user"].id,
-    )
-    db.add(task)
-    db.flush()
-    queue.enqueue(task.id, "io", task_type=task_type, snapshot_id=None)
-    db.commit()
-    return task
-
-
-def _store_evidence(db: Session, env: dict[str, Any], payload: dict[str, Any]):
-    """经 application.worker 对象写入 + results 域门面存一条 complete 证据包。"""
-    return _store_evidence_for(db, env, env["task"].id, payload)
-
-
-def _store_evidence_for(
-    db: Session, env: dict[str, Any], task_id: int, payload: dict[str, Any],
-):
-    """为指定任务存一条 complete 证据包(定位优先级测试用)。"""
-    blob = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    object_id = put_object(
-        db, blob, "application/json", source_category="evidence",
-        purpose="evidence_package", actor_id=env["user"].id,
-    ).id
-    package = create_evidence(
-        db, task_id=task_id, calc_snapshot_id=env["snapshot"].id,
-        object_id=object_id, status=EVIDENCE_COMPLETE, created_by=env["user"].id,
-    )
-    db.commit()
-    return package
-
-
 def _task_view(db: Session, task_id: int):
-    """经 application.worker 公开读取任务视图(状态 + 业务结局)。"""
     return worker_app.get_task_record(db, task_id)
 
 
 def _task_diagnostics(db: Session, task_id: int) -> list[TaskDiagnostic]:
-    """任务全部诊断行(按 id 升序)。"""
     return db.execute(
         select(TaskDiagnostic).where(TaskDiagnostic.task_id == task_id).order_by(TaskDiagnostic.id)
     ).scalars().all()
 
 
-# ---------------------------------------------------------------------------
-# 契约组一: 已退役任务类型不得落库或进入调度
-# ---------------------------------------------------------------------------
-
-
 class TestRetiredTaskTypesRejected:
-    """已退役批量/不确定性与未实现 I/O 任务类型由数据库 CHECK 约束拒绝。"""
+    """已退役批量/不确定性/检查与未实现 I/O 任务类型由数据库 CHECK 约束拒绝。"""
 
     @pytest.mark.parametrize("task_type", RETIRED_TASK_TYPES)
-    def test_retired_task_type_rejected_by_db_check(self, db: Session, env: dict[str, Any], task_type: str):
+    def test_retired_task_type_rejected_by_db_check(
+        self, db: Session, env: dict[str, Any], task_type: str
+    ):
         from sqlalchemy.exc import IntegrityError
 
         task = Task(
-            project_id=env["project"].id, type=task_type, status="queued",
-            calc_snapshot_id=None, requested_by=env["user"].id,
+            project_id=env["project"].id,
+            type=task_type,
+            status="queued",
+            calc_snapshot_id=None,
+            requested_by=env["user"].id,
         )
         db.add(task)
         with pytest.raises(IntegrityError):
@@ -189,26 +122,18 @@ class TestRetiredTaskTypesRejected:
         db.rollback()
 
 
-# ---------------------------------------------------------------------------
-# 契约组二: 完成路径必须要求显式、合法的业务 outcome
-# ---------------------------------------------------------------------------
-
-
 class TestCompletionRequiresExplicitOutcome:
-    """缺 outcome 不得默认成功, 非法 outcome 不得完成。
-
-    非法 outcome 值由任务结局 CHECK 约束失败闭环, 此处锁定为回归。
-    """
+    """缺 outcome 不得默认成功, 非法 outcome 不得完成。"""
 
     def test_outcome_less_handler_result_fails_closed(
         self, db: Session, env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, factory,
     ):
-        """公开执行器返回缺 outcome 载荷 → runner 不得默认成功完成。"""
-        task = _add_task(db, env, "report")
+        task = env["task"]
         claim = _claim_task(db, task.id)
         monkeypatch.setattr(
-            "iesplan.worker.executors.execute_check",
-            lambda ctx: {"result_kind": "external", "status": "ok"},
+            runner,
+            "_execute_compute",
+            lambda ctx: ({"result_kind": "external", "status": "ok"}, None),
         )
 
         status = runner.run_task(factory, claim, worker_id="w-outcome")
@@ -222,12 +147,15 @@ class TestCompletionRequiresExplicitOutcome:
     def test_unknown_outcome_value_fails_closed(
         self, db: Session, env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, factory,
     ):
-        """公开执行器返回非法 outcome → 不得以该值完成(结局 CHECK 约束兜底)。"""
-        task = _add_task(db, env, "report")
+        task = env["task"]
         claim = _claim_task(db, task.id)
         monkeypatch.setattr(
-            "iesplan.worker.executors.execute_check",
-            lambda ctx: {"result_kind": "external", "status": "ok", "outcome": "not_a_real_outcome"},
+            runner,
+            "_execute_compute",
+            lambda ctx: (
+                {"result_kind": "external", "status": "ok", "outcome": "not_a_real_outcome"},
+                None,
+            ),
         )
 
         status = runner.run_task(factory, claim, worker_id="w-outcome")
@@ -239,7 +167,6 @@ class TestCompletionRequiresExplicitOutcome:
         assert view.business_outcome != "not_a_real_outcome", view.business_outcome
 
     def test_submit_without_outcome_raises(self, db: Session, env: dict[str, Any]):
-        """阶段网关提交缺结局参数 → 调用方错误, 不得静默成功。"""
         claim = _claim_task(db, env["task"].id)
         assert claim is not None
 
@@ -250,198 +177,26 @@ class TestCompletionRequiresExplicitOutcome:
         assert view is not None and view.business_outcome != "normal_completion", view
 
 
-# ---------------------------------------------------------------------------
-# 契约组三: report 检查由 Worker 编排、分阶段命令完成
-# ---------------------------------------------------------------------------
-
-
-def _divergent_evidence_payload() -> dict[str, Any]:
-    """分歧证据: 载荷自带全通过评估, 但内容文档残差失败。
-
-    Worker 本地解释(透传载荷评估)与 results 公开能力(评估内容文档)在此分歧:
-    前者判全通过, 后者物理维判失败。纠偏后 Worker 必须以后者为准。
-    """
-    return {
-        "result_kind": "external_check",
-        "content": {
-            "residuals": {
-                "all_passed": False,
-                "items": [{"name": "energy_balance", "passed": False}],
-            },
-        },
-        "assessment": {
-            "dimension_physical": "pass",
-            "dimension_optimality": "pass",
-            "dimension_financial": "pass",
-            "dimension_reliability": "pass",
-        },
-    }
-
-
-class TestReportCheckDelegatedToResultsCapability:
-    """report 检查的证据解释/评分/业务 outcome 归 results 公开能力所有。
-
-    Worker 只安排运行时序并消费显式结果契约, 不在本地复制规则。
-    """
-
-    def test_report_verdict_matches_results_capability(self, db: Session, env: dict[str, Any], factory):
-        payload = _divergent_evidence_payload()
-        package = _store_evidence(db, env, payload)
-        task = _add_task(db, env, "report")
-        claim = _claim_task(db, task.id)
-
-        status = runner.run_task(factory, claim, worker_id="w-report")
-        db.expire_all()
-
-        # 证据不足是显式、合法的业务结局, 不得判成功。
-        assert status == "completed", status
-        view = _task_view(db, task.id)
-        assert view is not None and view.status == "completed", view
-        assert view.business_outcome == "insufficient_evidence", view.business_outcome
-        # 落库评估必须与公开能力对同一证据的裁决一致(维度/得分/规则版本)。
-        persisted = latest_assessment(db, package.id)
-        assert persisted is not None and persisted.assessor == "system", persisted
-        draft = evaluate_evidence(evidence_inner(payload), evidence_status=package.status)
-        assert persisted.dimension_physical == draft.dimensions["physical"], persisted
-        assert persisted.dimension_optimality == draft.dimensions["optimality"], persisted
-        assert persisted.dimension_financial == draft.dimensions["financial"], persisted
-        assert persisted.dimension_reliability == draft.dimensions["reliability"], persisted
-        assert persisted.overall_score == draft.overall_score, persisted
-        assert (persisted.detail or {}).get("definition_version") == ASSESSMENT_RULE_VERSION, (
-            persisted.detail
-        )
-
-
-class TestReportNoEvidencePath:
-    """项目无证据包时 report 显式判证据不足。"""
-
-    def test_report_without_evidence_is_insufficient(self, db: Session, env: dict[str, Any], factory):
-        task = _add_task(db, env, "report")
-        claim = _claim_task(db, task.id)
-
-        status = runner.run_task(factory, claim, worker_id="w-report")
-        db.expire_all()
-
-        assert status == "completed", status
-        view = _task_view(db, task.id)
-        assert view is not None and view.status == "completed", view
-        assert view.business_outcome == "insufficient_evidence", view.business_outcome
-
-
-# ---------------------------------------------------------------------------
-# report 阶段命令: 只读定位与原子评估写分离, 显式结果契约
-# ---------------------------------------------------------------------------
-
-
-class TestReportStageCommands:
-    """report 阶段命令行为(经 application.worker 公开命令推进)。
-
-    锁定新形态: 证据选择优先级、无证据业务 outcome/payload 口径、
-    assessment DTO 组装与失败原子性全部归 application 所有, 只断言公开契约。
-    """
-
-    def test_locate_evidence_priority(self, db: Session, env: dict[str, Any]):
-        """定位优先级: 显式 id → 任务最新 → 项目最新; 均无返回 None。"""
-        first = _store_evidence(db, env, _divergent_evidence_payload())
-        bare = _add_task(db, env, "report")  # 本任务无证据, 回落到项目最新
-        assert worker_app.locate_report_evidence(
-            db, project_id=env["project"].id, task_id=env["task"].id
-        ) == first.id
-        assert worker_app.locate_report_evidence(
-            db, project_id=env["project"].id, task_id=bare.id
-        ) == first.id
-
-        other = _add_task(db, env, "calc")
-        second = _store_evidence_for(db, env, other.id, _divergent_evidence_payload())
-        assert second.id > first.id
-        # 显式 id 优先于更新的项目最新; 任务最新优先于项目最新; 缺省取项目最新
-        assert worker_app.locate_report_evidence(
-            db, project_id=env["project"].id, evidence_package_id=first.id
-        ) == first.id
-        assert worker_app.locate_report_evidence(
-            db, project_id=env["project"].id, task_id=env["task"].id
-        ) == first.id
-        assert worker_app.locate_report_evidence(
-            db, project_id=env["project"].id
-        ) == second.id
-        # 全无证据的项目返回 None(调用方走无证据口径)
-        assert worker_app.locate_report_evidence(db, project_id=999999) is None
-
-    def test_assess_stage_without_evidence_writes_nothing(
-        self, db: Session, env: dict[str, Any]
-    ):
-        """无证据阶段: 返回无证据口径契约, 且不产生任何待提交写库。"""
-        task = _add_task(db, env, "report")
-        claim = _claim_task(db, task.id)
-
-        result = worker_app.assess_report_stage(db, claim, evidence_id=None)
-
-        assert result.evidence_id is None
-        assert result.assessment is None
-        assert result.status == "no_evidence"
-        assert result.outcome == "insufficient_evidence"
-        assert result.outcome in worker_app.BUSINESS_OUTCOMES
-        assert result.payload["status"] == "no_evidence"
-        assert result.payload["evidence_package_id"] is None
-        assert result.payload["assessment"] == {}
-        assert result.payload["outcome"] == "insufficient_evidence"
-        assert not db.new, "无证据阶段不得产生写库"
-
-    def test_assess_stage_payload_matches_results_capability(
-        self, db: Session, env: dict[str, Any]
-    ):
-        """有证据阶段: 载荷 DTO 与 outcome 与 results 公开能力一致。"""
-        payload_in = _divergent_evidence_payload()
-        package = _store_evidence(db, env, payload_in)
-        task = _add_task(db, env, "report")
-        claim = _claim_task(db, task.id)
-
-        result = worker_app.assess_report_stage(db, claim, evidence_id=package.id)
-
-        assert result.evidence_id == package.id
-        assert result.status == "assessed"
-        assert result.assessment is not None
-        dims = {
-            "physical": result.assessment.dimension_physical,
-            "optimality": result.assessment.dimension_optimality,
-            "financial": result.assessment.dimension_financial,
-            "reliability": result.assessment.dimension_reliability,
-        }
-        assert result.outcome == check_outcome(dims)
-        assert result.outcome in worker_app.BUSINESS_OUTCOMES
-        payload = result.payload
-        assert payload["status"] == "assessed"
-        assert payload["evidence_package_id"] == package.id
-        assert payload["outcome"] == result.outcome
-        dto = payload["assessment"]
-        assert set(dto) == {
-            "dimension_physical", "dimension_optimality", "dimension_financial",
-            "dimension_reliability", "overall_score", "comment", "detail",
-        }, dto
-        assert dto["dimension_physical"] == dims["physical"]
-        persisted = latest_assessment(db, package.id)
-        assert persisted is not None and persisted.id == result.assessment.id
-
-
-# ---------------------------------------------------------------------------
-# 回归组: 运行编排(领取/取消/收拢)不受本轮纠偏破坏
-# ---------------------------------------------------------------------------
-
-
 class TestWorkerExecutionGuards:
     """错误语义与取消信号回归。"""
 
-    @pytest.mark.parametrize(("failure", "diagnostic"), [
-        (runner.SnapshotInputError("original diagnostic"), TASK_DATA_SNAPSHOT_MISSING),
-        (worker_app.ComputationUnavailableError("original diagnostic", reason="provider"), TASK_SOLVE_FAILED),
-        (ValueError("original diagnostic"), TASK_SOLVE_FAILED),
-        (MemoryError("original diagnostic"), TASK_RESOURCE_EXHAUSTED),
-        (runner.ResourceExhaustedError("original diagnostic"), TASK_RESOURCE_EXHAUSTED),
-    ])
+    @pytest.mark.parametrize(
+        ("failure", "diagnostic"),
+        [
+            (runner.SnapshotInputError("original diagnostic"), TASK_DATA_SNAPSHOT_MISSING),
+            (
+                worker_app.ComputationUnavailableError("original diagnostic", reason="provider"),
+                TASK_SOLVE_FAILED,
+            ),
+            (ValueError("original diagnostic"), TASK_SOLVE_FAILED),
+            (MemoryError("original diagnostic"), TASK_RESOURCE_EXHAUSTED),
+            (runner.ResourceExhaustedError("original diagnostic"), TASK_RESOURCE_EXHAUSTED),
+        ],
+    )
     def test_failure_keeps_original_diagnostic(
         self, db, env, factory, monkeypatch, failure, diagnostic,
     ):
-        task = _add_task(db, env, "report")
+        task = env["task"]
         claim = _claim_task(db, task.id)
 
         def fail_dispatch(_ctx):
@@ -454,31 +209,16 @@ class TestWorkerExecutionGuards:
         assert all("original diagnostic" in entry.message for entry in recorded)
 
     def test_cancel_signal_closes_run_as_cancelled(self, db: Session, env: dict[str, Any], factory):
-        """取消信号 + cancelling 状态下执行: 收拢为 cancelled。"""
-        task = _add_task(db, env, "report")
+        task = env["task"]
         claim = _claim_task(db, task.id)
-        task.status = "cancelling"  # 模拟 API 已发起取消(权威状态变更)
+        task.status = "cancelling"
         queue.set_cancel(task.id, "test-cancel")
         db.commit()
 
-        status = runner.run_task(factory, claim, worker_id="w-report")
+        status = runner.run_task(factory, claim, worker_id="w-cancel")
         db.expire_all()
 
         assert status == "cancelled", status
         view = _task_view(db, task.id)
         assert view is not None and view.status == "cancelled", view
-        assert queue.get_cancel(task.id) is None  # 取消信号已清除
-
-    def test_uncommitted_cancel_signal_cannot_leave_running_attempt(
-        self, db: Session, env: dict[str, Any], factory,
-    ):
-        """取消信号抢跑且任务未进入 cancelling，按权威状态收拢为失败。"""
-        task = _add_task(db, env, "report")
-        claim = _claim_task(db, task.id)
-        queue.set_cancel(task.id, "early-cancel")
-        db.commit()  # 权威任务并未进入 cancelling
-        assert runner.run_task(factory, claim, worker_id="cw-early") == "failed"
-        db.expire_all()
-        assert db.get(Task, task.id).status == "failed"
-        attempt = db.get(TaskAttempt, claim.attempt_id)
-        assert attempt is not None and attempt.status == "failed"
+        assert queue.get_cancel(task.id) is None

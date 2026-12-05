@@ -321,6 +321,8 @@ def get_task(db: Session, task_id: int) -> TaskRecord | None:
 
 def find_queued_task(db: Session, pool: str) -> int | None:
     types = [kind for kind, owner in POOL_BY_TYPE.items() if owner == pool]
+    if not types:
+        return None
     return db.execute(select(Task.id).where(Task.status == "queued", Task.type.in_(types))
                       .order_by(Task.priority.desc(), Task.created_at, Task.id).limit(1)).scalar()
 
@@ -740,7 +742,7 @@ class Task(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "type IN ('calc','optimization','evaluator_retry','report')",
+            "type IN ('calc','optimization','evaluator_retry')",
             name="ck_tasks_type",
         ),
         CheckConstraint(

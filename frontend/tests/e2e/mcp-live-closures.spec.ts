@@ -646,12 +646,6 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       expect(seriesRes.data.values.length).toBe(24)
       expect(seriesRes.data.values.every((v: unknown) => typeof v === 'number' && Number.isFinite(v))).toBe(true)
 
-      const assessRes = await mcpCall(request, defaultCred.plaintext, 'assess_task_result', {
-        project_id: projectId,
-        task_id: taskIdA,
-      })
-      expect(assessRes.isError, JSON.stringify(assessRes.data)).toBe(false)
-
       const planningSol = resultARes.data.result.planning_solution
       expect(planningSol, JSON.stringify(resultARes.data.result)).toBeTruthy()
       const solutionIdA = planningSol.solution_id as number

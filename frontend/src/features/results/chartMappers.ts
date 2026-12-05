@@ -15,7 +15,7 @@ import type {
   FinancialNamedAmount,
 } from '../../types'
 
-export type ResultTab = 'overview' | 'financial' | 'tax' | 'engineering' | 'assessment'
+export type ResultTab = 'overview' | 'financial' | 'tax' | 'engineering' | 'export'
 
 export type ResultDetail =
   | 'cashflows'
@@ -40,7 +40,7 @@ export const DETAIL_PARENT_TAB: Record<ResultDetail, ResultTab> = {
   hourly: 'engineering',
 }
 
-const VALID_TABS = new Set<ResultTab>(['overview', 'financial', 'tax', 'engineering', 'assessment'])
+const VALID_TABS = new Set<ResultTab>(['overview', 'financial', 'tax', 'engineering', 'export'])
 
 /** 解析结果页 URL 查询参数；无效值安全回落到 overview/null。 */
 export function parseResultNavigation(params: URLSearchParams): {

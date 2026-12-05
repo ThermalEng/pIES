@@ -35,10 +35,9 @@ def _download_response(content: Content, media_type: str, file_name: str) -> Str
 
 
 class ExcelExportRequest(BaseModel):
-    """Excel 报告导出请求(固定引用证据包与评估, 不重新求解)。"""
+    """Excel 报告导出请求(固定引用证据包, 不重新求解)。"""
 
     evidence_package_id: int
-    assessment_id: int
     lang: str = Field(default="zh", pattern="^(zh|en)$", description="报告语言(zh 简体中文 / en 英语)")
 
 
@@ -56,7 +55,7 @@ def export_excel_endpoint(
 ) -> dict:
     """生成固定模板 Excel 报告, 返回导出对象 ID。"""
     return packages_app.export_excel_report(
-        db, user, project_id, payload.evidence_package_id, payload.assessment_id,
+        db, user, project_id, payload.evidence_package_id,
         lang=payload.lang,
     )
 

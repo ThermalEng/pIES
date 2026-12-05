@@ -188,17 +188,11 @@ def _iter_domain_files():
             yield domain, path
 
 
-#: 仅承认两类公开不可变跨域复用；不允许引入整个子模块/域，
+#: 仅承认一类公开不可变跨域复用；不允许引入整个子模块/域，
 #: 不允许其他文件或任意财务业务函数。实际域业务依赖继续交由本门禁阻断。
 _APPROVED_TASK_FINANCE_TYPES = frozenset({
     "ConstructionPayment", "EvaluationInput", "MaintenanceExpense",
     "MaintenanceUnitCost", "ScaleUnitCostTerm", "CostComponentShareTerm",
-})
-_APPROVED_RESULTS_METRICS_NAMES = frozenset({
-    "FinancialValidity", "IRRStatus", "OptimalityValidity",
-    "PhysicalValidity", "ReliabilityStatus", "ValidityLevel",
-    "financial_validity_from_irr", "from_db_value",
-    "summarize_four_dimensions",
 })
 
 
@@ -218,19 +212,12 @@ def _is_approved_public_contract_import(
         and node.module == "iesplan.finance"
     ):
         return all(alias.name in _APPROVED_TASK_FINANCE_TYPES for alias in node.names)
-    if (
-        domain == "results"
-        and path.relative_to(_PKG_ROOT).as_posix() == "results/rules.py"
-        and node.module == "iesplan.metrics"
-    ):
-        return all(alias.name in _APPROVED_RESULTS_METRICS_NAMES for alias in node.names)
     return False
 
 
 def test_approved_cross_domain_contract_imports_are_narrow() -> None:
     """Only the actual owner, public facade and approved names can bypass purity."""
     task_path = _PKG_ROOT / "tasks/contracts.py"
-    results_path = _PKG_ROOT / "results/rules.py"
     def accepted(domain: str, path: Path, source: str) -> bool:
         node = ast.parse(source).body[0]
         return _is_approved_public_contract_import(domain, path, node)
@@ -243,8 +230,6 @@ def test_approved_cross_domain_contract_imports_are_narrow() -> None:
         value_type = getattr(finance, name)
         assert dataclasses.is_dataclass(value_type)
         assert value_type.__dataclass_params__.frozen, name
-    assert accepted("results", results_path,
-                    "from iesplan.metrics import PhysicalValidity, summarize_four_dimensions")
     for source in (
         "from iesplan.finance import EvaluationInput, project_npv",
         "from iesplan.finance.triplet import EvaluationInput",
@@ -254,15 +239,6 @@ def test_approved_cross_domain_contract_imports_are_narrow() -> None:
         assert not accepted("tasks", task_path, source), source
     assert not accepted("tasks", _PKG_ROOT / "tasks/service.py",
                         "from iesplan.finance import EvaluationInput")
-    for source in (
-        "from iesplan.metrics import PhysicalValidity, evaluate_project_investment",
-        "from iesplan.metrics.validity import PhysicalValidity",
-        "from iesplan.metrics import *",
-        "import iesplan.metrics",
-    ):
-        assert not accepted("results", results_path, source), source
-    assert not accepted("results", _PKG_ROOT / "results/other.py",
-                        "from iesplan.metrics import ValidityLevel")
 
 def test_domain_source_purity():
     """域源码纯度：无 ORM/跨层导入，无 commit/rollback；contracts 只靠标准库+core。

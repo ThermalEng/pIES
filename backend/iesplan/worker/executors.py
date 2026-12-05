@@ -1,11 +1,7 @@
-"""结果检查任务（report）的执行上下文和入口。
+"""任务执行上下文与运行异常定义。
 
-计算执行面由组合根装配经 ``RunContext.compute`` 传入；本模块仅保留：
-- 任务执行上下文（进度/取消检查点，经 application.worker 用例）；
-- 结果检查（report）运行编排：按运行时序调用 application.worker
-  report 阶段命令（只读定位 → 进度/检查点 → 原子评估 → 上报），证据
-  定位/解析/评估/评分/outcome 与 payload 组装由 application 经
-  results 公开能力与领域规则完成，本模块不解释证据、不复制评分规则。
+计算执行面由组合根装配经 ``RunContext.compute`` 传入；本模块仅保留
+任务执行上下文（进度/取消检查点，经 application.worker 用例）与确定性异常。
 """
 
 from __future__ import annotations
@@ -70,7 +66,6 @@ class RunContext:
     cancel_event: threading.Event | None = None
     progress_fn: Callable[[float, str, dict | None], None] | None = None
     snapshot: worker_app.CalcSnapshotRecord | None = None  # 计算类任务快照记录; 网关读出
-    io_params: dict[str, Any] = field(default_factory=dict)  # io 任务参数(队列消息扩展)
     compute: worker_app.ComputeExecutionPlane | None = None  # 计算执行面(组合根装配; 无则计算任务不可执行)
     sealed_output_files: dict = field(default_factory=dict)
     prediction_artifacts: dict = field(default_factory=dict)
@@ -105,43 +100,3 @@ class RunContext:
 def _cancel_signal(task_id: int) -> bool:
     """读取取消信号(Redis cancel:{task_id}, 可重建视图; 经 application.worker 用例)。"""
     return worker_app.cancel_requested(task_id)
-
-
-# ---------------------------------------------------------------------------
-# 结果检查（task_type=report，四维评估见 domain-model §快照任务和结果）
-# ---------------------------------------------------------------------------
-
-
-def execute_check(ctx: RunContext) -> dict:
-    """结果检查运行编排: Worker 只安排定位 → 检查点 → 评估 → 上报时序。
-
-    定位与评估均为 application.worker 阶段命令(短会话由本层开, 短事务由
-    application 提交; 只读定位与原子评估写分离): ``locate_report_evidence``
-    做证据定位读, ``assess_report_stage`` 做评估写/无证据口径并返回不可变
-    阶段结果契约。本函数只调阶段命令、自有 progress/checkpoint、消费显式
-    契约的 payload 上报; 证据选择优先级、无证据业务 outcome/payload、
-    assessment DTO 组装全部归 application, 本层不复制。进度与取消回调不
-    出本层, 不传入 application。
-
-    任务参数(存储待 tasks.params 落地): io_params 支持
-    evidence_package_id / task_id; 缺省检查本项目最新证据包。
-    """
-    msg_params = ctx.io_params or {}
-    # 定位阶段: 短会话只读, 读完即关, 不跨越后续检查点与评估写入
-    evidence_id = worker_app.run_worker_transaction(
-        ctx.session_factory, worker_app.locate_report_evidence,
-        project_id=ctx.task.project_id,
-        evidence_package_id=msg_params.get("evidence_package_id"),
-        task_id=msg_params.get("task_id"),
-    )
-
-    ctx.progress(20, "load_evidence", {"evidence_package_id": evidence_id})
-    ctx.checkpoint("load_evidence")
-    # 评估阶段: 独立短会话, 短事务由阶段命令提交后即关
-    result = worker_app.run_worker_transaction(
-        ctx.session_factory, worker_app.assess_report_stage,
-        ctx.claim, evidence_id=evidence_id,
-    )
-    if result.assessment is not None:
-        ctx.progress(100, "done", {"assessment_id": result.assessment.id})
-    return result.payload

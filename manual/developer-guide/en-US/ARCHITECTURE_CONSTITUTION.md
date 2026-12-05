@@ -1,11 +1,11 @@
 # pIES Architecture Constitution
 
 > Status: Effective
-> Version: 1.25.2
+> Version: 1.25.3
 > Effective Date: 2026-08-20
 > Last Updated: 2026-12-05
 > Scope: Repository root entry points, `contracts/`, `manual/`, `docs/`, `backend/`, `frontend/`, `market/`, `market_gateway/`, database, object storage, Worker, tests, and computation plugins
-> Basis: 2026-08-20 Special Architecture Review, ADR-0001 through ADR-0008, 2026-09-07 Regional FinanceProfile Triplet Specification, User-Approved Embedded Tax Computation Ruling on 2026-10-19 (ADR-0011), User-Approved Direct Evaluation Confirmation Transmission Ruling on 2026-10-20 (ADR-0012), ADR-0013 through ADR-0015, User-Approved Unified Backend Orchestration & Ephemeral Computation Container Pipeline Ruling on 2026-11-24 (ADR-0016), User-Approved Single-Chain Stage Handoff & Single-Pass Joint Prediction Ruling on 2026-11-25 (ADR-0017), User-Approved Scientific Engineering Software Positioning & Proportionate Defense Ruling on 2026-11-28 (ADR-0018), User-Approved Standalone SDK Retirement, Backend Flat Input Standardization & Pure Process Plugin Contract Ruling on 2026-11-30, User-Approved In-Process MCP Transport Adapter & Purpose-Scoped Credential Ruling on 2026-12-03, User-Approved 1.5 Feature Freeze & Retirement of Dedicated Batch/Multi-Candidate Mechanisms Ruling on 2026-12-05
+> Basis: 2026-08-20 Special Architecture Review, ADR-0001 through ADR-0008, 2026-09-07 Regional FinanceProfile Triplet Specification, User-Approved Embedded Tax Computation Ruling on 2026-10-19 (ADR-0011), User-Approved Direct Evaluation Confirmation Transmission Ruling on 2026-10-20 (ADR-0012), ADR-0013 through ADR-0015, User-Approved Unified Backend Orchestration & Ephemeral Computation Container Pipeline Ruling on 2026-11-24 (ADR-0016), User-Approved Single-Chain Stage Handoff & Single-Pass Joint Prediction Ruling on 2026-11-25 (ADR-0017), User-Approved Scientific Engineering Software Positioning & Proportionate Defense Ruling on 2026-11-28 (ADR-0018), User-Approved Standalone SDK Retirement, Backend Flat Input Standardization & Pure Process Plugin Contract Ruling on 2026-11-30, User-Approved In-Process MCP Transport Adapter & Purpose-Scoped Credential Ruling on 2026-12-03, User-Approved 1.5 Feature Freeze & Retirement of Dedicated Batch/Multi-Candidate Mechanisms and Built-in Four-Dimensional Assessment Ruling on 2026-12-05
 
 ## 1. Document Precedence
 
@@ -193,9 +193,9 @@ Taxation and tax depreciation are financial rules. Specific methods and paramete
 
 Cost functions, time bases, pricing, and binding rules are defined in [Finance Calculation](modules/finance.md), with field-level definitions in [Finance YAML Contract](formats/finance-yaml.md).
 
-### 4.7 `results`: Sealed Results, Single-Solution Selection, and Assessment
+### 4.7 `results`: Sealed Results and Single-Solution Selection
 
-Owns immutable evidence packages (`EvidencePackage`), result query index projections, single-solution adoption/reference selection, and the domain boundary between four-dimensional system assessment and manual assessment. System assessment and manual assessment MUST be distinct commands and DTOs; silently converting manual input into system assessment is prohibited. Specialized post-solve metrics and charts extend through open `evaluator` plugins, while cross-assumption scheme studies and parameter sensitivity workflows are handled through lightweight project cloning and external MCP orchestration without maintaining dedicated batch/stochastic sample task trees or single-task multi-candidate sets in the platform core.
+Owns immutable evidence packages (`EvidencePackage`), result query index projections, single-solution adoption/reference selection, and read-only result projections (`solver_summary`, parallel `evaluator_results`, financial evaluation facts, and self-describing `evaluation_reports`). Specialized value-added computation and evaluation capabilities—including sensitivity analysis, domain-specific reliability/carbon evaluations, and multi-scheme comparisons—extend through open algorithm and `evaluator` plugins, while cross-project or cross-task orchestration MAY also be performed by external clients via MCP or public APIs. The platform core maintains no built-in four-dimensional assessment engine, no dedicated batch/stochastic sample task tree, and no single-task multi-candidate set.
 
 ### 4.8 `storage`: Objects and Reference Lifecycle
 
@@ -419,7 +419,7 @@ Full rules appear in [Persistence](modules/persistence.md).
 - Tasks MUST bind an immutable `CalcSnapshot` and MUST NOT re-read a changing project draft during execution;
 - When the client explicitly supplies an idempotency key, duplicate submissions sharing that key return the same logical task without re-executing; ordinary manual submissions do not require an idempotency key;
 - Failed outcomes MUST preserve structured diagnostics;
-- Results, evidence, and assessments MUST be traceable to task, attempt, snapshot, and object;
+- Results, evidence packages, and evaluator outputs MUST be traceable to task, attempt, snapshot, and object;
 - Historical results MUST NOT be reinterpreted by re-reading current configuration.
 
 Snapshot contents, attempt sealing, Bundle/receipt semantics, and orchestration are defined in [Domain Model and Traceability Chain](domain-model.md), [Worker](modules/worker.md), and [Computation Generation and Solving](modules/engines.md).

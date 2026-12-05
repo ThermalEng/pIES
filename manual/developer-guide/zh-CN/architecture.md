@@ -77,7 +77,7 @@ pIES 将设备技术模型、拓扑连接、时序数据、财务规则与规划
 | 计算生成 | 装配产物、设备贡献、物化序列、有效财务快照、`CalculationConfig`、评价确认 | Solver Bundle | 能力匹配，求解输入文件、结构化命令、输出与适配器声明完整 |
 | 受控求解 | Solver Bundle、资源与取消上下文 | `ExecutionReceipt` 与原始输出 | 命令在隔离环境执行，退出状态、资源统计和输出完整 |
 | 结果适配 | Bundle、执行回执、原始输出 | `ComputeResult` | 数学状态、业务单位、设备与系统序列、财务事实及版本锁完整 |
-| 评价与封存结果 | 标准工程解、冻结财务与评价确认、并联评价器输出 | 现金流评价、自描述评价报告与四维评估 | 指标口径、状态及证据溯源链完整 |
+| 评价与封存结果 | 标准工程解、冻结财务与评价确认、并联评价器输出 | 求解状态、现金流评价与自描述评价报告 | 指标口径、状态及证据溯源链完整 |
 
 ## 三条核心业务链
 
@@ -97,7 +97,7 @@ pIES 将设备技术模型、拓扑连接、时序数据、财务规则与规划
 | [solver runtime](modules/solver-runtime.md) | 受控进程/容器执行、资源隔离、取消与 `ExecutionReceipt` | 设备语义、问题构建、结果解释 |
 | [computation](modules/engines.md) | 计算阶段公共契约、预测调度、结果适配与 `ComputeResult` | HTTP 会话、ORM 与草稿管理 |
 | [finance](modules/finance.md) | 财务三件套合并、规划财务关系与项目投资现金流评价 | 规划求解调度、界面状态 |
-| results（`backend/iesplan/results/`） | 不可变证据包、结果查询投影、单解采纳与四维系统评估 | HTTP 传输、阶段调度 |
+| results（`backend/iesplan/results/`） | 不可变证据包、结果查询投影与单解采纳 | HTTP 传输、阶段调度 |
 | [storage](modules/storage.md) | 不可变对象读写、Owner 引用生命周期与孤儿清理 | 理解项目版本或数据集业务含义 |
 | [application](modules/application.md) | 权限控制、数据库事务与跨模块用例编排 | 穿透领域模块私有实现 |
 | [api](modules/api.md) | HTTP 路由、认证上下文、DTO 序列化与错误映射 | ORM 查询、领域规则计算 |

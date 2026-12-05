@@ -763,13 +763,13 @@ class TestSingleUnitSeal:
     def test_late_failure_rolls_back_hourly_seal(
         self, client: TestClient, db: Session, engine: Engine, plane, monkeypatch
     ) -> None:
-        """评估写入失败 → 含 hourly 封存在内整笔回滚，无孤立元数据与引用。"""
+        """结果索引写入失败 → 含 hourly 封存在内整笔回滚，无孤立元数据与引用。"""
         import iesplan.application.worker.attempt_cases as attempt_cases  # noqa: E402
 
         def _boom(*args, **kwargs):
-            raise RuntimeError("injected-assessment-failure")
+            raise RuntimeError("injected-index-failure")
 
-        monkeypatch.setattr(attempt_cases, "create_assessment_record", _boom)
+        monkeypatch.setattr(attempt_cases, "publish_result_index", _boom)
         task_id = _submit_calc_task(client, db, dict(_CONFIG_BODY), dict(PLANNING_BODY))
         claim = _claim(db, task_id)
         before = []

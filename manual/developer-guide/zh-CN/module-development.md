@@ -45,7 +45,7 @@ HTTP API ──→ 应用用例 ──→ 上述领域模块 / 对象存储
 | [solver runtime](modules/solver-runtime.md) | 隔离执行受控求解命令 | Solver Bundle、Attempt 上下文 | `ExecutionReceipt` 与原始输出 |
 | [computation](modules/engines.md) | 编排序列物化、预测调度与结果适配 | 装配产物、Provider 与回执 | `ComputeResult` |
 | [finance](modules/finance.md) | 财务三件套合并、规划财务关系与项目评价 | 财务配置、评价确认、同次解 | 财务关系、现金流与评价指标 |
-| results（`backend/iesplan/results/`） | 不可变证据封装、结果投影、单解采纳与四维系统评估 | 标准工程解、并联评价输出、评估命令 | 封存结果视图与四维评估记录 |
+| results（`backend/iesplan/results/`） | 不可变证据封装、结果投影与单解采纳 | 标准工程解、并联评价输出 | 封存结果视图与单解采纳记录 |
 | [storage](modules/storage.md) | 不可变大对象读写、Owner 引用与孤儿对象清理 | 字节流、媒体类型、Owner | `ObjectHandle` 与引用状态 |
 | [application](modules/application.md) | 控制事务边界与跨模块用例编排 | `ActorContext`、用例命令 | 应用结果、事件或后台任务 |
 | [api](modules/api.md) | HTTP 路由、认证适配与 DTO 映射 | HTTP 请求 | 标准化 JSON 响应或错误信封 |

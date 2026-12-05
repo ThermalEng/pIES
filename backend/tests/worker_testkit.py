@@ -231,7 +231,7 @@ def setup_environment(
     """构建迷你任务环境, 返回各实体引用字典。
 
     - 数据集版本(4 行 1h CSV 对象)+ 项目版本内容对象;
-    - 计算快照(calc_config_snapshot 含 task_params = config);
+    - 计算快照;
     - 任务(status 缺省 queued; 计算类绑定快照)并已入队;
     - devices: 自定义设备清单(缺省: 电网 + 电池, 见 mini_content)。
     """
@@ -291,8 +291,7 @@ def setup_environment(
         snapshot = CalcSnapshot(
             project_version_id=version.id,
             dataset_version_ids=[dver_id] if dver_id is not None else [],
-            calc_config_snapshot={"params": {}, "task_params": dict(config or {}),
-                                  "random_seed": None},
+            calc_config_snapshot={"params": {}, "random_seed": None},
             program_version="0.1.0",
             extension_versions={},
             random_seed=int(config.get("seed", 42)) if config else 42,

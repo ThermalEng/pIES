@@ -394,7 +394,7 @@ def test_submit_without_evaluation_400_015(client, db) -> None:  # noqa: F811
 
 
 def test_submit_evaluation_in_config_ignored_015(client, db) -> None:  # noqa: F811
-    """评价确认只走顶层任务输入: 塞进 config 的旧形态不被读取, 仍 400。"""
+    """评价确认只走顶层任务输入: 塞进 config 的未知键直接 400 TASK-REQ-001 拒绝。"""
     from auth_helpers import make_user
     from test_task_config_revision import _prepare_project, _save_config
 
@@ -408,7 +408,7 @@ def test_submit_evaluation_in_config_ignored_015(client, db) -> None:  # noqa: F
         "eval-cfg-1", evaluation=None,
     )
     assert resp.status_code == 400, resp.text
-    assert resp.json()["error"]["code"] == "TASK-REQ-015"
+    assert resp.json()["error"]["code"] == "TASK-REQ-001"
 
 
 def _k1n2(rate=0.08):

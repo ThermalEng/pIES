@@ -34,7 +34,7 @@ Before designing or implementing changes, read the [Architecture Constitution](A
 | Mathematical problem formulation and Solver Bundle generation | [Computation Generators](modules/generators.md), [Solver Bundle](formats/solver-bundle.md) |
 | Isolated execution of solver commands and receipt collection | [Solver Runtime](modules/solver-runtime.md) |
 | Full computation pipeline, prediction algorithms, and result adaptation | [Computation Generation and Solving](modules/engines.md) |
-| Sealed evidence, single-solution selection, and four-dimensional system assessment | [Domain Model and Traceability Chain](domain-model.md), [Public Contracts](contracts.md) |
+| Sealed evidence, single-solution selection, and parallel evaluator outputs | [Domain Model and Traceability Chain](domain-model.md), [Public Contracts](contracts.md) |
 | Immutable object storage, reference lifecycle, and orphan cleanup | [Object Storage](modules/storage.md) |
 | Cross-module use-case orchestration and transaction boundaries | [Application Use Cases](modules/application.md) |
 | HTTP routing, DTO mapping, and error responses | [API Adapter](modules/api.md) |

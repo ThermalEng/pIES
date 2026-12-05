@@ -52,7 +52,7 @@ from iesplan.identity.persistence import User  # noqa: E402
 from iesplan.main import create_app  # noqa: E402
 from iesplan.package.persistence import ImportProposal
 from iesplan.project.persistence import Project  # noqa: E402
-from iesplan.results.persistence import EvidencePackage, ResultAssessment, ResultIndex  # noqa: E402
+from iesplan.results.persistence import EvidencePackage, ResultIndex  # noqa: E402
 from iesplan.storage import put_object
 from iesplan.storage.persistence import ObjectRef  # noqa: E402
 from iesplan.tasks.persistence import CalcSnapshot, Task  # noqa: E402
@@ -187,8 +187,8 @@ def _seed_dataset_version(db: Session, project_id: int, tag: str = "ds") -> int:
 
 def _seed_evidence(
     db: Session, project_id: int, version_id: int, dataset_version_id: int, owner_id: int,
-) -> tuple[int, int]:
-    """直接建任务/快照/证据包/评估/结果索引, 返回 (evidence_package_id, assessment_id)。
+) -> int:
+    """直接建任务/快照/证据包/结果索引, 返回 evidence_package_id。
 
     证据对象内容为 JSON: kpis/财务/环境/工程/适用(Excel 报告的摘要数据来源)。
     """
@@ -238,23 +238,15 @@ def _seed_evidence(
     )
     db.add(package)
     db.flush()
-    assessment = ResultAssessment(
-        evidence_package_id=package.id, assessor="system", assessed_by=owner_id,
-        dimension_physical="pass", dimension_optimality="pass",
-        dimension_financial="pass", dimension_reliability="pass",
-        overall_score=88.5, comment="指标满足要求", detail={},
-    )
-    db.add(assessment)
-    db.flush()
     db.add(
         ResultIndex(
             project_id=project_id, project_version_id=version_id,
-            evidence_package_id=package.id, assessment_id=assessment.id,
+            evidence_package_id=package.id,
             is_latest=True,
         )
     )
     db.commit()
-    return package.id, assessment.id
+    return package.id
 
 
 def _download(
@@ -294,7 +286,7 @@ def test_export_package_owner_only_with_manifest(
     pid = _create_project(client, owner)
     vid = _create_version(client, owner, pid)
     dvid = _seed_dataset_version(db, pid, tag="pkg")
-    ep_id, a_id = _seed_evidence(db, pid, vid, dvid, owner.id)
+    _seed_evidence(db, pid, vid, dvid, owner.id)
 
     # 查看者 / 非成员 → 403
     for user in (viewer, stranger):
@@ -345,15 +337,15 @@ def test_export_package_owner_only_with_manifest(
 def test_owner_can_export_excel_bilingual_and_fixed_reference(
     client: TestClient, db: Session,
 ) -> None:
-    """所有者可导出 Excel(标题中英双语, 固定引用证据包与评估, 不重新求解)。"""
+    """所有者可导出 Excel(标题中英双语, 固定引用证据包, 不重新求解)。"""
     owner = make_user(db, "owner")
     pid = _create_project(client, owner)
     vid = _create_version(client, owner, pid)
     dvid = _seed_dataset_version(db, pid, tag="xls")
-    ep_id, a_id = _seed_evidence(db, pid, vid, dvid, owner.id)
+    ep_id = _seed_evidence(db, pid, vid, dvid, owner.id)
     resp = client.post(
         f"/api/projects/{pid}/exports/excel",
-        json={"evidence_package_id": ep_id, "assessment_id": a_id, "lang": "zh"},
+        json={"evidence_package_id": ep_id, "lang": "zh"},
         headers=_h(client, owner),
     )
     assert resp.status_code == 200, resp.text
@@ -370,14 +362,12 @@ def test_owner_can_export_excel_bilingual_and_fixed_reference(
     title = ws.cell(row=1, column=1).value
     assert "pIES 项目结果报告" in title  # 中文标题
     assert "Project Result Report" in title  # 英文标题
-    # 固定引用证据包与评估
+    # 固定引用证据包
     joined = "\n".join(
         str(ws.cell(row=r, column=1).value or "") + " " + str(ws.cell(row=r, column=2).value or "")
         for r in range(3, 24)
     )
     assert f"evidence_package={ep_id}" in joined
-    assert f"assessment={a_id}" in joined
-    assert "四维结论" in joined
     sheet_names = wb.sheetnames
     assert any("主要指标" in name for name in sheet_names)
     assert any("设备配置" in name for name in sheet_names)
@@ -421,7 +411,7 @@ def test_import_creates_new_identity_owner_and_evidence_source(
     pid = _create_project(client, owner)
     vid = _create_version(client, owner, pid)
     dvid = _seed_dataset_version(db, pid, tag="imp")
-    ep_id, a_id = _seed_evidence(db, pid, vid, dvid, owner.id)
+    ep_id = _seed_evidence(db, pid, vid, dvid, owner.id)
 
     resp = client.post(f"/api/projects/{pid}/exports/package", headers=_h(client, owner))
     zip_bytes = client.get(

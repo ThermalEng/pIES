@@ -633,18 +633,6 @@ def _tool_restore_project_version(
     )
 
 
-def _tool_assess_task_result(
-    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
-) -> dict[str, Any]:
-    return results_app.assess_task_evidence_case(
-        db,
-        user,
-        args["project_id"],
-        args["task_id"],
-        args.get("assessment_type", "full"),
-    )
-
-
 def _tool_apply_task_result(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
@@ -698,21 +686,6 @@ def _tool_retry_task(
         user,
         args["project_id"],
         args["task_id"],
-        channel="mcp_token",
-        mcp_token_id=tok.id,
-    )
-
-
-def _tool_create_result_check_task(
-    db: Session, user: UserRecord, tok: McpTokenRecord, _req: Request, args: dict[str, Any]
-) -> dict[str, Any]:
-    return results_app.create_check_task_case(
-        db,
-        user,
-        args["project_id"],
-        args["task_id"],
-        evidence_package_id=args.get("evidence_package_id"),
-        idempotency_key=args.get("idempotency_key"),
         channel="mcp_token",
         mcp_token_id=tok.id,
     )
@@ -1111,7 +1084,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
     _ToolSpec(
         "list_project_tasks",
-        "List project tasks (calc, optimization, evaluator_retry, and report) "
+        "List project tasks (calc, optimization, and evaluator_retry) "
         "with status and outcome filters.",
         {
             "type": "object",
@@ -1448,26 +1421,6 @@ _TOOLS: tuple[_ToolSpec, ...] = (
         _tool_restore_project_version,
     ),
     _ToolSpec(
-        "assess_task_result",
-        "Run deterministic four-dimension (or single-dimension) system assessment on a "
-        "completed task's latest evidence package.",
-        {
-            "type": "object",
-            "required": ["project_id", "task_id"],
-            "properties": {
-                "project_id": {"type": "integer", "minimum": 1},
-                "task_id": {"type": "integer", "minimum": 1},
-                "assessment_type": {
-                    "type": "string",
-                    "enum": ["full", "physical", "optimality", "financial", "reliability"],
-                    "default": "full",
-                },
-            },
-            "additionalProperties": False,
-        },
-        _tool_assess_task_result,
-    ),
-    _ToolSpec(
         "apply_task_result",
         "Apply sealed planning solution parameters from a completed task back onto its source "
         "version and derive a new project version and working draft.",
@@ -1499,7 +1452,17 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                 "task_type": {"type": "string", "enum": ["calc", "optimization"]},
                 "config": {
                     "type": "object",
-                    "description": "Task config including required saved config_revision integer.",
+                    "required": ["config_revision"],
+                    "properties": {
+                        "config_revision": {"type": "integer", "minimum": 1},
+                        "priority": {"type": "integer"},
+                        "deadline": {"type": "string"},
+                    },
+                    "additionalProperties": False,
+                    "description": (
+                        "Task config with required saved config_revision and optional "
+                        "scheduling fields (priority, deadline)."
+                    ),
                 },
                 "evaluation": {
                     "type": "object",
@@ -1538,24 +1501,6 @@ _TOOLS: tuple[_ToolSpec, ...] = (
         "reusing its frozen snapshot.",
         _TASK_REF_SCHEMA,
         _tool_retry_task,
-        requires_task_submission=True,
-    ),
-    _ToolSpec(
-        "create_result_check_task",
-        "[Requires allow_task_submission] Create an asynchronous result check task for an "
-        "existing evidence package.",
-        {
-            "type": "object",
-            "required": ["project_id", "task_id"],
-            "properties": {
-                "project_id": {"type": "integer", "minimum": 1},
-                "task_id": {"type": "integer", "minimum": 1},
-                "evidence_package_id": {"type": "integer", "minimum": 1},
-                "idempotency_key": _IDEMPOTENCY_KEY_SCHEMA,
-            },
-            "additionalProperties": False,
-        },
-        _tool_create_result_check_task,
         requires_task_submission=True,
     ),
     _ToolSpec(

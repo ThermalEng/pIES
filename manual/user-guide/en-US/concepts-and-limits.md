@@ -34,7 +34,7 @@
 - `1.2.0` delivers the unified `/custom` (Models & Algorithms) dual-tab workspace, `/admin/ecosystem` orthogonal governance, dynamic stage plugin catalog orchestration, parallel retryable evaluation, generic self-describing report rendering, and decoupled `pIES-Market` plus stateless OTP submission gateway;
 - Ecosystem artifacts enforce **Plan B single active version**: per-ID multi-version switching, parallel multi-version installs, historical task version pinning, and cross-version config migration layers are not maintained (`1.1.5 → 1.2.0` uses a one-pass migration for editable configs while keeping historical snapshots/evidence strictly read-only);
 - External digest checks apply the three-way boundary rule (required `sha256` verification on market downloads, check when provided on offline packages, archive/contract checks only on bare offline uploads) without storing or recomputing `sha256` internally;
-- System assessment focuses on automated four-dimensional checks (manual score saving is unsupported), and project package import omits a pending-proposal management queue;
+- Specialized result evaluation (financial, reliability, sensitivity, carbon, and multi-scheme comparisons) extends via open `evaluator` plugins or external MCP/API orchestration rather than a built-in four-dimensional assessment engine; project package import omits a pending-proposal management queue;
 - Dataset **Versions** does not currently preview uploaded rows inline, and administrator **Audit log** provides read-only inspection while maintenance and backup/restore run server-side;
 - Help Center publishes Simplified Chinese and English editions.
 

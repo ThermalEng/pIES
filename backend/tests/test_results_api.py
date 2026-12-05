@@ -54,7 +54,6 @@ from iesplan.main import create_app  # noqa: E402
 from iesplan.results.persistence import EvidencePackage, ResultSelection  # noqa: E402
 from iesplan.storage import put_object
 from iesplan.tasks import queue  # noqa: E402
-from iesplan.tasks.persistence import Task  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # 测试环境
@@ -462,7 +461,7 @@ def _prepare_task_with_evidence(
 
 
 @pytest.mark.parametrize("has_solution", [True, False])
-def test_sealed_solver_summary_view_assessment_and_excel(client, db, has_solution):
+def test_sealed_solver_summary_view_and_excel(client, db, has_solution):
     """投影用已封存小夹具；真实HiGHS状态另由readiness测试验证。"""
     from io import BytesIO
 
@@ -488,11 +487,7 @@ def test_sealed_solver_summary_view_assessment_and_excel(client, db, has_solutio
     response = client.get(f"/api/projects/{pid}/tasks/{tid}/result", headers=_h(client, user))
     assert response.status_code == 200, response.text
     assert response.json()["result"]["solver_summary"] == summary
-    assessment = results_uc.assess_evidence(db, package.id)
-    from iesplan.results import fine_states
-    assert assessment.dimension_optimality == "unknown"
-    assert str(fine_states(assessment)["optimality"]) == ("restricted" if has_solution else "insufficient")
-    doc = export_excel(db, user, pid, package.id, assessment.id)
+    doc = export_excel(db, user, pid, package.id)
     book = load_workbook(BytesIO(doc), data_only=True)
     pairs = dict(book["求解状态"].iter_rows(min_row=3, max_col=2, values_only=True))
     assert pairs["终止原因 / Termination"] == "time_limit"
@@ -501,189 +496,38 @@ def test_sealed_solver_summary_view_assessment_and_excel(client, db, has_solutio
     assert pairs["最优界 / Best bound"] == 8
     assert pairs["求解器相对间隙 / Solver relative gap"] == (0.2 if has_solution else "—")
 
-# ---------------------------------------------------------------------------
 
-
-# ---------------------------------------------------------------------------
-# 评估四维 + 索引 + 历史追加
-# ---------------------------------------------------------------------------
-
-
-def test_assessment_four_dimensions_and_index(client: TestClient, db: Session) -> None:
-    """四维全查: 物理/最优性/财务/可靠性均 pass → usable; 索引指向最新评估;
-    再次评估追加新记录不覆盖, 索引只更新引用指针。"""
-    owner = make_user(db, "owner_assess")
+def test_retired_assessment_and_check_endpoints_return_404(client: TestClient, db: Session) -> None:
+    """内置四维评估与 report 检查接口已彻底退役，请求一律 404，结果视图不含 assessment/best/plan_summary。"""
+    owner = make_user(db, "owner_retired_assess")
     pid, task_id, _claim_ok, pkg, _objs = _prepare_task_with_evidence(client, db, owner)
+    results_uc.update_result_index(db, task_id, pkg.id)
 
-    # 1) 评估前: 结果视图有证据无评估
     resp = client.get(f"/api/projects/{pid}/tasks/{task_id}/result", headers=_h(client, owner))
     assert resp.status_code == 200
     view = resp.json()["result"]
     assert view["task"]["business_outcome"] == "normal_completion"
     assert view["evidence"]["status"] == "complete"
-    assert view["assessment"] is None
+    assert "assessment" not in view
+    assert "best" not in view
+    assert "plan_summary" not in view
     assert view["metrics_summary"]["annual_buy_kwh"] == 1000000.0
     assert len(view["hourly_refs"]) == 1
 
-    # 2) 触发评估: 四维 pass, 细粒度 + 派生摘要
-    resp = client.post(
+    assert client.post(
         f"/api/projects/{pid}/tasks/{task_id}/result/assess",
-        json={"assessment_type": "full"}, headers=_h(client, owner),
-    )
-    assert resp.status_code == 201, resp.text
-    a1 = resp.json()["assessment"]
-    assert a1["dimensions"] == {"physical": "pass", "optimality": "pass",
-                                "financial": "pass", "reliability": "pass"}
-    assert a1["fine_states"]["physical"] == "passed"
-    assert a1["fine_states"]["financial_irr_status"] == "unique"
-    assert a1["summary"]["summary"] == "usable"
-    assert a1["overall_score"] == 100.0
-    assert a1["detail"]["rule_versions"]["physical"] == "1.0.0"
-    assert a1["detail"]["checked"] == ["physical", "optimality", "financial", "reliability"]
-    assert a1["detail"]["checks"]["financial"]["irr_status"] == "unique"
-
-    # 3) 结果索引: 指向该评估, 业务哈希 64 位
-    index = results_uc.latest_index(db, db.get(Task, task_id))
-    assert index is not None
-    assert index.assessment_id == a1["id"]
-    assert index.evidence_package_id == pkg.id
-
-    # 4) 结果视图: 四维结论展示
-    resp = client.get(f"/api/projects/{pid}/tasks/{task_id}/result", headers=_h(client, owner))
-    view = resp.json()["result"]
-    assert view["assessment"]["summary"]["summary"] == "usable"
-    assert view["assessment"]["dimensions"]["physical"] == "pass"
-
-    # 5) 再次评估: 追加新记录不覆盖; 索引仍指向最新(同证据包只更新指针)
-    resp = client.post(
-        f"/api/projects/{pid}/tasks/{task_id}/result/assess",
-        json={"assessment_type": "full"}, headers=_h(client, owner),
-    )
-    assert resp.status_code == 201
-    a2 = resp.json()["assessment"]
-    assert a2["id"] != a1["id"]
-    history = results_uc.list_assessments(db, task_id)
-    assert [a.id for a in history] == [a2["id"], a1["id"]]
-    index2 = results_uc.latest_index(db, db.get(Task, task_id))
-    assert index2.id == index.id  # 索引行未新增
-    assert index2.assessment_id == a2["id"]  # 引用指针已更新
-
-    # 6) 评估历史接口: 不可变追加可见
-    resp = client.get(f"/api/projects/{pid}/tasks/{task_id}/result/assessments", headers=_h(client, owner))
-    assert resp.status_code == 200
-    items = resp.json()["items"]
-    assert len(items) == 2
-    assert items[0]["id"] == a2["id"]
-    assert items[1]["id"] == a1["id"]
-    assert items[1]["summary"]["summary"] == "usable"
-
-
-def test_assessment_dimension_variants(client: TestClient, db: Session) -> None:
-    """四维独立记录: 物理失败→unusable; 时间上限→受限; IRR 多根→受限;
-    可靠性部分/不足/未执行分别表达, 汇总不掩盖任何维度。"""
-    owner = make_user(db, "owner_variant")
-    # 任务保持 running: 变体测试需在同一尝试上追加多份证据
-    pid, task_id, claim, _pkg, objs = _prepare_task_with_evidence(
-        client, db, owner, complete=False
-    )
-    snap = db.get(Task, task_id).calc_snapshot_id
-
-    def assess(content_overrides: dict[str, Any]) -> dict[str, Any]:
-        payload = _build_payload(snap, objs, owner.id, content_overrides=content_overrides)
-        _submit_evidence(db, task_id, claim, payload)
-        resp = client.post(
-            f"/api/projects/{pid}/tasks/{task_id}/result/assess",
-            json={"assessment_type": "full"}, headers=_h(client, owner),
-        )
-        assert resp.status_code == 201, resp.text
-        return resp.json()["assessment"]
-
-    # 1) 物理失败: 残差超容差 → fail → 不可用
-    a = assess({"residuals": {"all_passed": False, "max_normalized": 2.0, "items": [
-        {"name": "电平衡", "normalized": 2.0, "tol": 1e-6, "passed": False,
-         "residual": 1000.0, "scale": 500.0, "tau": 3},
-    ]}})
-    assert a["dimensions"]["physical"] == "fail"
-    assert a["fine_states"]["physical"] == "failed"
-    assert a["summary"]["summary"] == "unusable"
-    assert "physical:failed" in a["summary"]["reasons"]
-
-    # 2) 最优性受限: 时间上限返回 incumbent → restricted → 受限使用
-    a = assess({"solve": {"solver_status": "TIME_LIMIT_WITH_INCUMBENT", "objective": 1200000.0,
-                          "gap": 2.5, "stop_reason": "时间上限", "feasible": True},
-                "stop_condition": {"status": "TIME_LIMIT_WITH_INCUMBENT", "stop_reason": "时间上限",
-                                   "time_limit_s": 600, "mip_rel_gap": 0.001, "gap": 2.5}})
-    assert a["dimensions"]["optimality"] == "unknown"
-    assert a["fine_states"]["optimality"] == "restricted"
-    assert a["summary"]["summary"] == "restricted"
-    assert "optimality:restricted" in a["summary"]["reasons"]
-
-    # 3) 最优性失败: 无可行解 → fail
-    a = assess({"solve": {"solver_status": "NO_FEASIBLE_FOUND", "objective": None,
-                          "gap": None, "stop_reason": "无可行解", "feasible": False},
-                "stop_condition": {"status": "NO_FEASIBLE_FOUND", "stop_reason": "无可行解"}})
-    assert a["dimensions"]["optimality"] == "fail"
-    assert a["summary"]["summary"] == "unusable"
-
-    # 4) 财务受限: IRR 多根 → restricted(保守处理), 细粒度保留 irr_status
-    a = assess({"financial": {"investment": 800000.0, "irr": 0.1, "irr_status": "multiple",
-                              "irr_message": "多次符号变化取最小正根", "npv": None,
-                              "cashflows": [-100.0, 300.0, -200.0, 150.0]}})
-    assert a["dimensions"]["financial"] == "unknown"
-    assert a["fine_states"]["financial"] == "restricted"
-    assert a["fine_states"]["financial_irr_status"] == "multiple"
-    assert a["summary"]["summary"] == "restricted"
-
-    # 5) 财务失败: 无根 → fail
-    a = assess({"financial": {"investment": 800000.0, "irr": None, "irr_status": "none",
-                              "irr_message": "符号无变化", "npv": None, "cashflows": [1.0, 2.0]}})
-    assert a["dimensions"]["financial"] == "fail"
-    assert a["summary"]["summary"] == "unusable"
-
-    # 6) 可靠性部分执行: 部分样本无效 → partial → 受限
-    a = assess({"reliability": {"executed": True, "mode": "fixed_plan", "total_samples": 100,
-                                "valid_samples": 80, "invalid_samples": 20,
-                                "failure_reasons": ["求解超时"], "scope": "年度典型年"}})
-    assert a["dimensions"]["reliability"] == "unknown"
-    assert a["fine_states"]["reliability"] == "partial"
-    assert "reliability:partial" in a["summary"]["reasons"]
-
-    # 7) 可靠性不足: 有效样本低于下限 → insufficient → 不可用
-    a = assess({"reliability": {"executed": True, "mode": "replanning", "total_samples": 10,
-                                "valid_samples": 8, "invalid_samples": 2,
-                                "failure_reasons": ["无效样本"], "scope": "重规划"}})
-    assert a["dimensions"]["reliability"] == "fail"
-    assert a["fine_states"]["reliability"] == "insufficient"
-
-    # 8) 可靠性未执行：结果不要求可靠性评估 → not_executed（不判通过）
-    a = assess({"reliability": {"executed": False}})
-    assert a["dimensions"]["reliability"] == "unknown"
-    assert a["fine_states"]["reliability"] == "not_executed"
-    assert a["summary"]["summary"] == "usable"  # 未执行不算失败, 其余通过 → 可用
-
-
-def test_single_dimension_reassessment(client: TestClient, db: Session) -> None:
-    """单维重查: 只查指定维度, 其余记 unknown; 仍追加新评估记录。"""
-    owner = make_user(db, "owner_single")
-    pid, task_id, _claim_ok, _pkg, _objs = _prepare_task_with_evidence(client, db, owner)
-    resp = client.post(
-        f"/api/projects/{pid}/tasks/{task_id}/result/assess",
-        json={"assessment_type": "physical"}, headers=_h(client, owner),
-    )
-    assert resp.status_code == 201, resp.text
-    a = resp.json()["assessment"]
-    assert a["detail"]["checked"] == ["physical"]
-    assert a["dimensions"]["physical"] == "pass"
-    assert a["dimensions"]["optimality"] == "unknown"
-    assert a["dimensions"]["financial"] == "unknown"
-    assert a["dimensions"]["reliability"] == "unknown"
-    assert a["summary"]["summary"] == "usable"  # 物理 pass, 其余 na → 可用(规则 2)
-    # 未知评估类型 → 400
-    resp = client.post(
-        f"/api/projects/{pid}/tasks/{task_id}/result/assess",
-        json={"assessment_type": "bogus"}, headers=_h(client, owner),
-    )
-    assert resp.status_code == 422
+        json={"assessment_type": "full"},
+        headers=_h(client, owner),
+    ).status_code == 404
+    assert client.get(
+        f"/api/projects/{pid}/tasks/{task_id}/result/assessments",
+        headers=_h(client, owner),
+    ).status_code == 404
+    assert client.post(
+        f"/api/projects/{pid}/tasks/{task_id}/result/check",
+        json={"idempotency_key": "chk-retired"},
+        headers=_h(client, owner),
+    ).status_code == 404
 
 
 # ---------------------------------------------------------------------------
@@ -692,15 +536,10 @@ def test_single_dimension_reassessment(client: TestClient, db: Session) -> None:
 
 
 def test_result_selection_diff_and_preview(client: TestClient, db: Session) -> None:
-    """选择结果: 预览校验一致→201; 校验不符→409; 越界解→400; 换选=追加;
-    差异预览反映所选解容量与来源版本。"""
+    """选择结果: 越界解→400; 换选=追加; 差异预览反映所选解容量与来源版本。"""
     owner = make_user(db, "owner_select")
     pid, task_id, _claim_ok, pkg, _objs = _prepare_task_with_evidence(client, db, owner)
-    resp = client.post(
-        f"/api/projects/{pid}/tasks/{task_id}/result/assess",
-        json={"assessment_type": "full"}, headers=_h(client, owner),
-    )
-    assert resp.status_code == 201
+    results_uc.update_result_index(db, task_id, pkg.id)
 
     # 1) 未选中时差异预览 → 404
     resp = client.get(f"/api/projects/{pid}/tasks/{task_id}/result/diff", headers=_h(client, owner))
@@ -772,11 +611,7 @@ def test_result_select_idor_belongs_check(client: TestClient, db: Session) -> No
     归属 404, URL project_id 与任务归属不一致时存在语义缺口)。"""
     owner = make_user(db, "owner_select_idor")
     pid_a, task_id, _claim_ok, pkg, _objs = _prepare_task_with_evidence(client, db, owner)
-    resp = client.post(
-        f"/api/projects/{pid_a}/tasks/{task_id}/result/assess",
-        json={"assessment_type": "full"}, headers=_h(client, owner),
-    )
-    assert resp.status_code == 201
+    results_uc.update_result_index(db, task_id, pkg.id)
     pid_b = _prepare_project(client, db, owner, name="项目B(非任务归属)")
 
     # 1) 越权: URL project_id=项目 B, task 真实归属项目 A → 404(不泄露任务存在性)
@@ -828,8 +663,9 @@ def test_result_view_no_evidence_explicit_status(client: TestClient, db: Session
     assert view["evidence"] is None
     assert view["metrics_summary"] is None
     assert "candidates" not in view
-    assert view["best"] is None
-    assert view["plan_summary"] is None
+    assert "assessment" not in view
+    assert "best" not in view
+    assert "plan_summary" not in view
     assert view["hourly_refs"] is None
 
     # 逐时查询同样显式 404(不再以空 content 调 read_hourly)
@@ -915,91 +751,6 @@ def test_hourly_pagination(client: TestClient, db: Session) -> None:
     assert len(resp.json()["values"]) == 3
     resp = client.get(url, params={"field": "p_grid_buy", "solution_id": 1}, headers=_h(client, owner))
     assert resp.status_code == 400
-
-
-# ---------------------------------------------------------------------------
-# 检查任务
-# ---------------------------------------------------------------------------
-
-
-def test_run_check_task(client: TestClient, db: Session) -> None:
-    """检查任务: 幂等键可选; 缺键直接建任务; 同键复用; 无证据包 → 404。"""
-    owner = make_user(db, "owner_check")
-    pid, task_id, _claim_ok, pkg, _objs = _prepare_task_with_evidence(client, db, owner)
-    url = f"/api/projects/{pid}/tasks/{task_id}/result/check"
-
-    # 非法幂等键仍拒绝(422)
-    bad = client.post(url, json={"idempotency_key": "bad key!"}, headers=_h(client, owner))
-    assert bad.status_code == 422
-
-    # 缺键直接创建检查任务(201, idempotency_key=None)
-    no_key_resp = client.post(url, json={}, headers=_h(client, owner))
-    assert no_key_resp.status_code == 201, no_key_resp.text
-    assert no_key_resp.json()["task"]["idempotency_key"] is None
-    assert no_key_resp.json()["replayed"] is False
-
-    # 新键 → 201 新检查任务
-    resp = client.post(url, json={"idempotency_key": "chk-1"}, headers=_h(client, owner))
-    assert resp.status_code == 201, resp.text
-    body = resp.json()
-    assert body["replayed"] is False
-    task = body["task"]
-    assert task["type"] == "report"
-    assert task["status"] == "queued"
-    # 检查任务通过服务创建的配置携带证据包引用(队列视图可查)
-    assert pkg.id > 0
-
-    # 同键重试 → 200 同一任务
-    resp = client.post(url, json={"idempotency_key": "chk-1"}, headers=_h(client, owner))
-    assert resp.status_code == 200
-    assert resp.json()["task"]["id"] == task["id"]
-    assert resp.json()["replayed"] is True
-
-    # 新键(显式证据包) → 201 不同任务
-    resp = client.post(
-        url,
-        json={"evidence_package_id": pkg.id, "idempotency_key": "chk-2"},
-        headers=_h(client, owner),
-    )
-    assert resp.status_code == 201
-    assert resp.json()["task"]["id"] != task["id"]
-
-    # 他任务证据包 → 404(归属): 另起项目建任务+证据, 包 id 拿到本任务下使用
-    pid2 = _prepare_project(client, db, owner, name="结果测试项目2")
-    rev2 = _save_config(client, pid2, owner)
-    task_b = _submit_task(client, pid2, owner, idempotency_key=f"res-{pid2}", config_revision=rev2)
-    claim_b = _claim(db, task_b["id"])
-    obj_b = _store_hourly(db, 100)
-    payload_b = _build_payload(task_b["calc_snapshot_id"], [obj_b, obj_b], owner.id)
-    pkg2 = _submit_evidence(db, task_b["id"], claim_b, payload_b)
-    resp = client.post(
-        url,
-        json={"evidence_package_id": pkg2.id, "idempotency_key": "chk-3"},
-        headers=_h(client, owner),
-    )
-    assert resp.status_code == 404
-
-    # 无证据包的任务 → 404
-    pid3 = _prepare_project(client, db, owner, name="无证据项目")
-    rev3 = _save_config(client, pid3, owner)
-    task3 = _submit_task(client, pid3, owner, idempotency_key="check-none", config_revision=rev3)
-    resp = client.post(
-        f"/api/projects/{pid3}/tasks/{task3['id']}/result/check",
-        json={"idempotency_key": "chk-4"}, headers=_h(client, owner),
-    )
-    assert resp.status_code == 404
-
-
-def test_check_task_permission(client: TestClient, db: Session) -> None:
-    """检查任务: 非项目成员提交 → 403(提交用例 edit 门禁)。"""
-    owner = make_user(db, "owner_check_perm")
-    outsider = make_user(db, "outsider_check_perm")
-    pid, task_id, _claim_ok, _pkg, _objs = _prepare_task_with_evidence(client, db, owner)
-    resp = client.post(
-        f"/api/projects/{pid}/tasks/{task_id}/result/check",
-        json={"idempotency_key": "chk-perm-1"}, headers=_h(client, outsider),
-    )
-    assert resp.status_code == 403
 
 
 def test_result_view_permission(client: TestClient, db: Session) -> None:

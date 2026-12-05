@@ -1,39 +1,29 @@
 /**
- * 结果与评估 feature 前端领域模型。
- *
- * 与 HTTP 响应 DTO 区分:
- * - DTO 保留后端原始 dimensions 嵌套与 snake_case 字段;
- * - 模型按界面消费诉求扁平化维度字段, 剥离信封结构。
+ * 结果 feature 前端领域模型。
  */
 
 import type {
-  AssessmentGrade,
   EvaluationReportBlock,
   EvaluatorResultEntry,
   FinancialAbsence,
   FinancialEvaluationBlock,
   MetricValue,
   PlanningSolution,
-  ResultAssessment,
   ResultSelection,
   SnapshotRefs,
   SolverSummary,
 } from '../../types'
 
 export type {
-  AssessmentGrade,
   EvaluationReportBlock,
   EvaluatorResultEntry,
   FinancialAbsence,
   FinancialEvaluationBlock,
   MetricValue,
   PlanningSolution,
-  ResultAssessment,
   ResultSelection,
   SnapshotRefs,
 }
-
-export type AssessmentType = 'full' | 'physical' | 'optimality' | 'financial' | 'reliability'
 
 /** 逐时序列公开元数据(与后端已封存 series 同一身份)。 */
 export type HourlySeriesMeta = { series_id: string; unit: string } & (

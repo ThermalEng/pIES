@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import threading
-import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -573,45 +572,30 @@ def test_embedded_scheduler_enforces_compute_and_io_pool_separation(
                 requested_by=user.id,
             )
             tasks_domain.enqueue(t.id, "compute")
-        for i in range(2):
-            t = tasks_domain.create_task(
-                db,
-                project_id=proj.id,
-                type="report",
-                idempotency_key=f"io-{i}",
-                requested_by=user.id,
-            )
-            tasks_domain.enqueue(t.id, "io")
         db.commit()
 
     lock = threading.Lock()
     db_lock = threading.Lock()
-    active_by_pool = {"compute": 0, "io": 0}
-    max_by_pool = {"compute": 0, "io": 0}
+    active_compute = 0
+    max_compute = 0
     started_threads: list[str] = []
+    compute_saturated = threading.Event()
     release_compute = threading.Event()
-    io_done = threading.Event()
-    io_completed = 0
 
     def fake_run_task(
         _factory: Any,
         claim: worker_app.Claim,
         **_kwargs: Any,
     ) -> str:
-        nonlocal io_completed
-        with db_lock, _factory() as db:
-            task = tasks_domain.get_task(db, claim.task_id)
-            assert task is not None
-            pool = "compute" if task.type == "calc" else "io"
+        nonlocal active_compute, max_compute
         with lock:
             started_threads.append(threading.current_thread().name)
-            active_by_pool[pool] += 1
-            max_by_pool[pool] = max(max_by_pool[pool], active_by_pool[pool])
+            active_compute += 1
+            max_compute = max(max_compute, active_compute)
+            if active_compute == 2:
+                compute_saturated.set()
         try:
-            if pool == "compute":
-                release_compute.wait(timeout=5.0)
-            else:
-                time.sleep(0.02)
+            release_compute.wait(timeout=5.0)
             with db_lock, _factory() as db:
                 worker_app.submit_attempt_result(
                     db,
@@ -619,15 +603,10 @@ def test_embedded_scheduler_enforces_compute_and_io_pool_separation(
                     payload={"outcome": "normal_completion"},
                     outcome="normal_completion",
                 )
-            if pool == "io":
-                with lock:
-                    io_completed += 1
-                    if io_completed == 2:
-                        io_done.set()
             return "completed"
         finally:
             with lock:
-                active_by_pool[pool] -= 1
+                active_compute -= 1
 
     monkeypatch.setattr("iesplan.worker.scheduler.runner.run_task", fake_run_task)
     monkeypatch.setattr(settings, "compute_slots", 2)
@@ -643,13 +622,15 @@ def test_embedded_scheduler_enforces_compute_and_io_pool_separation(
     )
     try:
         scheduler.start()
-        # Wait for IO tasks to complete even while compute slots are blocked!
-        assert io_done.wait(timeout=5.0), "IO pool was blocked by saturated compute pool"
-        assert max_by_pool["compute"] <= 2
-        assert max_by_pool["io"] == 1
+        assert compute_saturated.wait(timeout=5.0), "compute pool failed to saturate"
+        assert max_compute <= 2
         assert scheduler.active_compute_count <= 2
 
-        # Dedicated plugin build executor also works independently of saturated compute pool.
+        # Dedicated IO and plugin build executors work independently of saturated compute pool.
+        io_thread = scheduler.submit_io_job(
+            lambda: threading.current_thread().name
+        ).result(timeout=2.0)
+        assert io_thread.startswith("pies-io")
         build_thread = scheduler.submit_plugin_build(
             lambda: threading.current_thread().name
         ).result(timeout=2.0)
@@ -658,9 +639,8 @@ def test_embedded_scheduler_enforces_compute_and_io_pool_separation(
         release_compute.set()
         scheduler.stop(timeout=5.0)
 
-    assert max_by_pool["compute"] == 2
+    assert max_compute == 2
     assert any(name.startswith("pies-compute") for name in started_threads)
-    assert any(name.startswith("pies-io") for name in started_threads)
 
 
 def test_embedded_scheduler_reconcile_on_startup_cleans_leftovers_and_fails_interrupted(

@@ -19,7 +19,7 @@
 
 成功资源响应顶层采用**一级命名键包装**，以键名直接表达资源语义，禁止使用 `{data, meta}` 等通用包装，也不得在同一端点混用裸对象与包装对象：
 
-- 单资源 / 复合视图：`{project, draft, versions, my_role}`、`{task, replayed, hint}`、`{result}`、`{assessment}`、`{report, stored}` 等；
+- 单资源 / 复合视图：`{project, draft, versions, my_role}`、`{task, replayed, hint}`、`{result}`、`{report, stored}` 等；
 - 列表与分页：`{items, total}` 或 `{items, next_cursor}`；
 - 动作响应：`{ok, ...}`；无正文操作返回 HTTP `204 No Content`。
 

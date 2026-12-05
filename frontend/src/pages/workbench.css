@@ -240,69 +240,6 @@
 }
 
 /* ---------------------------------------------------------------------------
- * 四维结论卡片(物理/最优性/财务/可靠性)
- * ------------------------------------------------------------------------- */
-
-.ies-dims {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: var(--ies-space-4);
-}
-
-@media (max-width: 1280px) {
-  .ies-dims {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-.ies-dim {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ies-space-2);
-  padding: var(--ies-space-4);
-  border: 1px solid var(--ies-color-border);
-  border-left-width: 4px;
-  border-radius: var(--ies-radius-lg);
-  background: var(--ies-color-surface);
-  box-shadow: var(--ies-shadow-sm);
-}
-
-.ies-dim__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ies-space-2);
-}
-
-.ies-dim__title {
-  font-size: var(--ies-fs-sm);
-  font-weight: 700;
-  color: var(--ies-color-text);
-}
-
-.ies-dim__note {
-  font-size: var(--ies-fs-xs);
-  color: var(--ies-color-text-secondary);
-}
-
-.ies-dim--passed {
-  border-left-color: var(--ies-success);
-}
-
-.ies-dim--restricted {
-  border-left-color: var(--ies-warning);
-}
-
-.ies-dim--failed {
-  border-left-color: var(--ies-danger);
-}
-
-.ies-dim--na,
-.ies-dim--insufficient {
-  border-left-color: var(--ies-color-border-strong);
-}
-
-/* ---------------------------------------------------------------------------
  * 诊断列表
  * ------------------------------------------------------------------------- */
 
@@ -360,57 +297,6 @@
   gap: 4px;
   font-size: var(--ies-fs-xs);
   color: var(--ies-info-text);
-}
-
-/* ---------------------------------------------------------------------------
- * 单选卡片(不确定性分析模式)
- * ------------------------------------------------------------------------- */
-
-.ies-radio-cards {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: var(--ies-space-3);
-  margin: var(--ies-space-3) 0;
-}
-
-.ies-radio-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  border: 1px solid var(--ies-color-border-strong);
-  border-radius: var(--ies-radius-md);
-  padding: var(--ies-space-3) var(--ies-space-4);
-  cursor: pointer;
-  font-size: var(--ies-fs-sm);
-  transition: border-color var(--ies-transition), background var(--ies-transition);
-}
-
-.ies-radio-card input {
-  position: absolute;
-  opacity: 0;
-  width: 1px;
-  height: 1px;
-}
-
-.ies-radio-card--checked {
-  border-color: var(--ies-primary);
-  background: var(--ies-primary-subtle);
-}
-
-.ies-radio-card:has(input:focus-visible) {
-  outline: var(--ies-focus-ring-width) solid var(--ies-focus-ring-color);
-  outline-offset: var(--ies-focus-ring-offset);
-}
-
-.ies-radio-card__title {
-  font-weight: 600;
-  color: var(--ies-color-text);
-}
-
-.ies-radio-card__desc {
-  color: var(--ies-color-text-secondary);
-  font-size: var(--ies-fs-xs);
 }
 
 /* ---------------------------------------------------------------------------
@@ -550,46 +436,6 @@
   fill: var(--ies-danger);
   stroke: var(--ies-color-text);
   stroke-width: 2;
-}
-
-/* ---------------------------------------------------------------------------
- * 评估历史
- * ------------------------------------------------------------------------- */
-
-.ies-assess-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ies-space-3);
-}
-
-.ies-assess-item {
-  border: 1px solid var(--ies-color-border);
-  border-radius: var(--ies-radius-md);
-  padding: var(--ies-space-3) var(--ies-space-4);
-  background: var(--ies-color-surface);
-}
-
-.ies-assess-item__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ies-space-2);
-  font-size: var(--ies-fs-xs);
-  color: var(--ies-color-text-secondary);
-  flex-wrap: wrap;
-}
-
-.ies-assess-item__grades {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ies-space-2);
-  margin-top: var(--ies-space-2);
-}
-
-.ies-assess-item__comment {
-  margin-top: var(--ies-space-2);
-  font-size: var(--ies-fs-sm);
-  color: var(--ies-color-text-secondary);
 }
 
 /* ---------------------------------------------------------------------------

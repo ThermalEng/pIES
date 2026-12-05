@@ -15,6 +15,17 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `1.5.0` — MCP Collaborative Workflow
 
+### 2026-12-05 — Pre-Freeze Architecture Cleanup (Pass 2): Retiring Built-in Four-Dimensional Assessment, Converging Free `task_params`, and Fixing Evaluator-Retry Draft Loading
+
+- **When completed**: 2026-12-05 completed full retirement of built-in four-dimensional assessment, Architecture Constitution `1.25.3` amendment, task-parameter convergence, and full-stack Docker verification.
+- **What changed**:
+  - Retired the built-in four-dimensional assessment engine and `report` check task type completely: removed `backend/iesplan/metrics/`, `application/worker/report_cases.py`, `ResultAssessment` ORM/table, `result_index.assessment_id`, `/result/assess`, `/result/assessments`, `/result/check`, and MCP tools `assess_task_result` / `create_result_check_task`; added versioned migration `20261205_150_retire_builtin_assessment` (failing closed if manual assessments or `report` tasks exist, otherwise dropping `result_index.assessment_id` and `result_assessments` and tightening PostgreSQL `ck_tasks_type`); simplified Excel export to reference `evidence_package_id` directly with no assessment prerequisite;
+  - Converged task submission `config` to allow only `config_revision`, `priority`, and `deadline` (rejecting unknown keys with `400 TASK-REQ-001`) and stopped persisting unconsumed `task_params` into frozen snapshots or draft working inputs;
+  - Fixed `load-draft` on `evaluator_retry` tasks to resolve `source_task_id` via the retry directive and restore the source task's true `calc` or `optimization` type instead of falling back to `calc`;
+  - Removed dead result DTO fields (`best`, `plan_summary`), unused i18n keys, and legacy uncertainty radio-card CSS; streamlined the 5th Results tab to **Export**; amended the bilingual Architecture Constitution to `1.25.3` (§4.7 clarifying open algorithm/`evaluator` plugin extension and external MCP/API orchestration), and synced bilingual guides and the official MCP Skill.
+- **What problem it solved**: Eliminated hardcoded four-dimensional assessment logic tied to retired Monte Carlo sampling, removed the unconsumed free-form `task_params` entry point, unified result interpretation around sealed `solver_summary` and open `evaluator` plugins, and streamlined Excel exports.
+- **Release status**: `1.5.0` pre-freeze architecture cleanup is complete; repository version remains `1.5.0`, with **`1.6.0`** (Frontend Visual Design and UX Polish) next on the [Roadmap](roadmap.md).
+
 ### 2026-12-05 — Pre-Freeze Architecture Cleanup: Retiring Legacy Batch/Uncertainty Tasks and Multi-Candidate Remnants
 
 - **When completed**: 2026-12-05 completed pre-freeze full-stack cleanup, Architecture Constitution `1.25.2` amendment, Docker regression, and Playwright real-browser acceptance.

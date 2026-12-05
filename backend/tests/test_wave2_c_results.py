@@ -317,44 +317,7 @@ def _prepare_running(
 
 
 # ---------------------------------------------------------------------------
-# 评估写入: 独立提交 + 维度一致
-# ---------------------------------------------------------------------------
-
-
-def test_run_assessment_commits_and_repeatable(
-    client: TestClient, db: Session, engine: Engine
-) -> None:
-    owner = _user(db, "w2c_res_owner2")
-    pid, task_id, claim, snap = _prepare_running(client, db, owner, "w2c-proj-as", "w2c-as-1")
-    payload = _build_payload(snap, [_store_hourly(db), _store_hourly(db)], owner.id)
-    pkg = seal_test_evidence(db, task_id, claim.attempt_id, payload)
-
-    asm = results_uc.run_assessment(db, pkg.id, "full", user=owner)
-    assert asm.detail["dimensions"]["physical"] == "passed"
-    assert asm.detail["dimensions"]["optimality"] == "passed"
-    assert asm.detail["dimensions"]["financial"] == "passed"
-    assert asm.detail["dimensions"]["reliability"] == "ok"
-    assert asm.overall_score == 100.0
-
-    with _fresh_db(engine) as fresh:
-        got = results_domain.get_assessment(fresh, asm.id)
-        assert got is not None
-
-    # 行为对照: 同证据包评估, 维度与得分一致, 且为追加新行
-    old = results_uc.run_assessment(db, pkg.id, "full", user=owner)
-    assert old.detail["dimensions"] == asm.detail["dimensions"]
-    assert old.overall_score == asm.overall_score
-    assert old.id != asm.id
-
-    # 非法评估类型新旧同码
-    with pytest.raises(results_uc.ResultInvalidRequestError) as e1:
-        results_uc.run_assessment(db, pkg.id, "nope")
-    assert e1.value.code == "RES-REQ-002"
-    db.rollback()
-
-
-# ---------------------------------------------------------------------------
-# index 重建: 落点一致(同证据更新指针 / 新证据转交 latest)
+# index 重建: 落点一致(同证据幂等 / 新证据转交 latest)
 # ---------------------------------------------------------------------------
 
 
@@ -365,26 +328,23 @@ def test_update_result_index_pointer_and_handover(
     pid, task_id, claim, snap = _prepare_running(client, db, owner, "w2c-proj-ix", "w2c-ix-1")
     payload = _build_payload(snap, [_store_hourly(db), _store_hourly(db)], owner.id)
     pkg1 = seal_test_evidence(db, task_id, claim.attempt_id, payload)
-    asm1 = results_uc.run_assessment(db, pkg1.id, "full", user=owner)
 
-    idx1 = results_uc.update_result_index(db, task_id, asm1.id)
+    idx1 = results_uc.update_result_index(db, task_id, pkg1.id)
     assert idx1.is_latest is True
+    assert idx1.evidence_package_id == pkg1.id
     with _fresh_db(engine) as fresh:
         assert results_domain.get_index(fresh, idx1.id) is not None
 
-    # 同证据新评估 → 只更新指针(行数不变)
-    asm2 = results_uc.run_assessment(db, pkg1.id, "physical", user=owner)
-    idx2 = results_uc.update_result_index(db, task_id, asm2.id)
-    assert idx2.id == idx1.id and idx2.assessment_id == asm2.id
+    # 同证据再次更新 → 幂等返回同行(行数不变)
+    idx2 = results_uc.update_result_index(db, task_id, pkg1.id)
+    assert idx2.id == idx1.id and idx2.evidence_package_id == pkg1.id
 
     # 新证据 → 转交 latest(旧行翻转 + 新行)
     pkg2 = seal_test_evidence(db, task_id, claim.attempt_id, payload)
-    asm3 = results_uc.run_assessment(db, pkg2.id, "full", user=owner)
-    idx3 = results_uc.update_result_index(db, task_id, asm3.id)
+    idx3 = results_uc.update_result_index(db, task_id, pkg2.id)
     assert idx3.id != idx1.id and idx3.is_latest is True
     assert results_domain.get_index(db, idx1.id).is_latest is False
 
-    # 同语义: 同证据更新指针返回同行
-    asm4 = results_uc.run_assessment(db, pkg2.id, "physical", user=owner)
-    idx4 = results_uc.update_result_index(db, task_id, asm4.id)
-    assert idx4.id == idx3.id and idx4.assessment_id == asm4.id
+    # 同语义: 同证据返回同行
+    idx4 = results_uc.update_result_index(db, task_id, pkg2.id)
+    assert idx4.id == idx3.id and idx4.evidence_package_id == pkg2.id

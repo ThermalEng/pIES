@@ -517,16 +517,6 @@ test.describe('T3: K1N2 财务评价确认/求解/结果/导出', () => {
     const inputsAfter = await requestJson(page.request, 'GET', `/api/projects/${pid}/tasks/${taskId}/inputs`)
     expect(inputsAfter.inputs.snapshot.evaluation.maintenance_expenses).toEqual(frozenExpenses)
 
-    // 结果页已有系统评估; 显式重评估后再导出, 不重复求解全期模型。
-    await page.getByRole('tab', { name: /评估与导出/ }).click()
-    const historyCard = page.locator('section.ies-card').filter({
-      has: page.getByRole('heading', { name: '评估历史', exact: true }),
-    })
-    await expect(historyCard.locator('.ies-assess-item')).toHaveCount(1, { timeout: 30_000 })
-    await historyCard.getByRole('button', { name: '重新评估', exact: true }).click({ timeout: 30_000 })
-    await page.getByRole('dialog').getByRole('button', { name: /重新运行系统评估|Re-run/i }).click({ timeout: 30_000 })
-    await expect(historyCard.locator('.ies-assess-item')).toHaveCount(2, { timeout: 60_000 })
-
     // 导出页: Excel 报告下载并落盘, 供下载内容验证消费同一封存事实。
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('导出').click({ timeout: 30_000 })
     await expect(page).toHaveURL(/\/export$/)

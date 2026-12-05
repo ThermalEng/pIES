@@ -694,16 +694,7 @@ test.describe('D3: 税务主链(财务页→提交→求解→税额→评估→
     expect(pageRefundIn?.label).not.toMatch(/期后应收|receivable/i)
     expect(taxCard.npv).toContain(fin.evaluation.npv)
 
-    // 系统评估(结果页显式重评估) → 导出页下载 Excel。
-    await page.getByRole('tab', { name: /评估与导出/ }).click()
-    const historyCard = page.locator('section.ies-card').filter({
-      has: page.getByRole('heading', { name: '评估历史', exact: true }),
-    })
-    await historyCard.getByRole('button', { name: '重新评估', exact: true }).click({ timeout: 30_000 })
-    const dialog = page.getByRole('dialog')
-    await expect(dialog).toBeVisible({ timeout: 30_000 })
-    await dialog.getByRole('button', { name: /重新运行系统评估|Re-run/i }).click({ timeout: 30_000 })
-    await expect(historyCard.locator('.ies-assess-item')).toHaveCount(2, { timeout: 60_000 })
+    // 导出页直接按证据包下载 Excel。
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('导出').click({ timeout: 30_000 })
     await expect(page).toHaveURL(/\/export$/)
     const downloadPromise = page.waitForEvent('download', { timeout: 120_000 })

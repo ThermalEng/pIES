@@ -54,7 +54,7 @@ from iesplan.computation.runtime.job_runner_client import JobRunnerClient
 from iesplan.config import settings as app_settings
 from iesplan.db import Base
 from iesplan.main import create_app
-from iesplan.results.persistence import EvidencePackage, ResultAssessment, ResultIndex
+from iesplan.results.persistence import EvidencePackage, ResultIndex
 from iesplan.storage import get_object, put_object
 from iesplan.storage import service as storage_service
 from iesplan.storage.adapters.filesystem import FileSystemBlobStore
@@ -1055,32 +1055,17 @@ def test_excel_export_renders_independent_evaluator_sheets_and_preserves_financi
     )
     db.add(ep)
     db.flush()
-    assess = ResultAssessment(
-        evidence_package_id=ep.id,
-        assessor="system",
-        assessed_by=user.id,
-        dimension_physical="pass",
-        dimension_optimality="pass",
-        dimension_financial="pass",
-        dimension_reliability="pass",
-        overall_score=91.0,
-        comment="ok",
-        detail={},
-    )
-    db.add(assess)
-    db.flush()
     db.add(
         ResultIndex(
             project_id=project_id,
             project_version_id=version_id,
             evidence_package_id=ep.id,
-            assessment_id=assess.id,
             is_latest=True,
         )
     )
     db.commit()
 
-    excel_bytes = export_excel(db, user, project_id, ep.id, assess.id, lang="zh")
+    excel_bytes = export_excel(db, user, project_id, ep.id, lang="zh")
     wb = load_workbook(io.BytesIO(excel_bytes))
 
     # Official financial sheets stay intact

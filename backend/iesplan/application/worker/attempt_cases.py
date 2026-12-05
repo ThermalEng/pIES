@@ -3,7 +3,6 @@
 单进程控制面下的尝试生命周期短事务用例：
 - acquire_attempt：建尝试 + 任务 running + 出队，同事务提交；
 - report_attempt_progress：进度回写，独立短事务提交；
-- assess_report_evidence：report 单步评估写入，独立短事务提交；
 - submit_attempt_result：结果提交全序列，同事务提交；
 - fail_attempt / fail_resource_attempt / cancel_attempt / timeout_attempt：终态收拢，同事务提交；
 - fail_interrupted_attempts：控制面启动时一次性将重启前遗留的 running 尝试与任务标为失败。
@@ -26,7 +25,6 @@ from iesplan.application.worker.compute_cases import (
     result_step_series,
     seal_output_objects,
 )
-from iesplan.application.worker.evidence_cases import CheckAssessment, assess_check_evidence
 from iesplan.application.worker.lease_cases import (
     Claim,
     acquire_task,
@@ -34,7 +32,6 @@ from iesplan.application.worker.lease_cases import (
     cancel_task_record,
     clear_cancel_signal,
     complete_task,
-    create_assessment_record,
     create_evidence_record,
     fail_task,
     finish_attempt_record,
@@ -60,10 +57,8 @@ from iesplan.core.diagnostics import (
 from iesplan.tasks import TaskRecord, TaskStateError, check_transition
 
 __all__ = [
-    "CheckAssessment",
     "SubmitReceipt",
     "acquire_attempt",
-    "assess_report_evidence",
     "cancel_attempt",
     "fail_attempt",
     "fail_interrupted_attempts",
@@ -78,10 +73,9 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class SubmitReceipt:
-    """提交成功回执（证据包/评估/结果索引 id）。"""
+    """提交成功回执（证据包/结果索引 id）。"""
 
     evidence_package_id: int | None
-    assessment_id: int | None
     result_index_id: int | None
     outcome: str
 
@@ -119,25 +113,6 @@ def report_attempt_progress(
         raise
 
 
-def assess_report_evidence(
-    db: Session, claim: Claim, *, evidence_package_id: int
-) -> CheckAssessment:
-    """执行一次检查评估并提交。"""
-    try:
-        attempt = get_attempt_record(db, claim.attempt_id)
-        if attempt is None or attempt.status != "running":
-            raise TaskStateError(
-                "尝试已非运行态，拒绝评估写入",
-                params={"task_id": claim.task_id, "attempt_id": claim.attempt_id},
-            )
-        result = assess_check_evidence(db, evidence_package_id=evidence_package_id)
-        db.commit()
-        return result
-    except Exception:
-        db.rollback()
-        raise
-
-
 def submit_attempt_result(
     db: Session,
     claim: Claim,
@@ -149,7 +124,7 @@ def submit_attempt_result(
     sealed_output_files: Mapping[str, Mapping[str, Mapping[str, object]]] | None = None,
     evidence_task_id: int | None = None,
 ) -> SubmitReceipt:
-    """提交尝试结果：输出封存 + 证据包 + 四维评估 + 结果索引 + 尝试完成 + 任务完成。"""
+    """提交尝试结果：输出封存 + 证据包 + 结果索引 + 尝试完成 + 任务完成。"""
     try:
         attempt_id = claim.attempt_id
         task = get_task_record(db, claim.task_id)
@@ -164,7 +139,6 @@ def submit_attempt_result(
         who = actor_id or task.requested_by
 
         evidence_id: int | None = None
-        assessment_id: int | None = None
         index_id: int | None = None
         snapshot = get_snapshot_record(db, task.calc_snapshot_id) if task.calc_snapshot_id else None
         if snapshot is not None:
@@ -220,27 +194,11 @@ def submit_attempt_result(
             for sealed in sealed_groups.values():
                 attach_evidence_objects(db, evidence_id, sealed, actor_id=who)
 
-            assessment = payload.get("assessment") or {}
-            assessment_id = create_assessment_record(
-                db,
-                evidence_package_id=evidence_id,
-                dimensions={
-                    "physical": _dim(assessment.get("dimension_physical")),
-                    "optimality": _dim(assessment.get("dimension_optimality")),
-                    "financial": _dim(assessment.get("dimension_financial")),
-                    "reliability": _dim(assessment.get("dimension_reliability")),
-                },
-                overall_score=assessment.get("overall_score"),
-                comment=assessment.get("comment"),
-                detail=assessment.get("detail"),
-            )
-
             index_id = publish_result_index(
                 db,
                 project_id=task.project_id,
                 project_version_id=snapshot.project_version_id,
                 evidence_package_id=evidence_id,
-                assessment_id=assessment_id,
                 only_if_latest_owner_task_id=evidence_task_id,
             )
 
@@ -257,10 +215,9 @@ def submit_attempt_result(
                 context={
                     "business_outcome": outcome,
                     "evidence_package_id": evidence_id,
-                    "assessment_id": assessment_id,
                 },
             )
-        receipt = SubmitReceipt(evidence_id, assessment_id, index_id, outcome)
+        receipt = SubmitReceipt(evidence_id, index_id, outcome)
         db.commit()
         logger.info(
             "任务完成: task=%s outcome=%s evidence=%s",
@@ -454,8 +411,3 @@ def fail_interrupted_attempts(db: Session) -> list[int]:
     except Exception:
         db.rollback()
         raise
-
-
-def _dim(value: object) -> str:
-    """四维评估值规范化（01 §8.2 CHECK: pass/fail/unknown）。"""
-    return str(value) if value in ("pass", "fail", "unknown") else "unknown"

@@ -1,22 +1,11 @@
 /**
- * R7 导出不隐式创建评估定向测试（显式任务身份契约）。
+ * Excel 与项目包导出定向单测（固定引用不可变证据包，无内置四维评估前置调用）。
  *
- * 覆盖 `src/api/client.ts` exports.excel 经 resolveAssessmentId 的读取语义：
- * 调用方必须显式传入所选任务 id（与所选证据同源）；评估按该任务真实读取，
- * 不存在包→任务隐式反查，不依赖任何 tasks.get 预热：
- * 1. 新任务无既有评估 → 缺评估业务错，且零写请求（评估 GET 会真实发出）；
- * 2. 评估历史为空 → 缺评估错，不 POST /result/assess、不 POST /exports/excel；
- * 3. 有既有评估 → 引用最新一条 id 发 Excel 请求，不 POST /result/assess；
- *    两组不同任务/包各自走自己的评估 GET 路径，Excel 请求体带精确评估/证据 id；
- * 4. 评估列表读取失败(500) → 原错透传，不伪装成缺评估，不写请求；
- * 5. 项目包下载会话语义不变。
- * fetch 用桩代替（node22 原生 Response/fetch），桩按精确方法+路径匹配，
- * 未知请求一律 500 可见失败，不做子串兜底。
- *
- * 运行（仓库根目录；只在 Docker 构建和执行，复用前端已有 esbuild）：
- *   docker build --target build -f frontend/Dockerfile -t pies-focused-tests .
- *   docker run --rm pies-focused-tests sh -ec './node_modules/.bin/esbuild tests/export_no_implicit_assessment.test.mjs --bundle --platform=node --format=esm --outfile=/tmp/focused.mjs; node /tmp/focused.mjs'
- * 验证后删除自建 pies-focused-tests 镜像，不删除基础镜像。
+ * 验证：
+ * 1. exports.excel 直接 POST /projects/{id}/exports/excel，携带精确 {evidence_package_id, lang}，
+ *    零 /result/assessments 或 /result/assess 请求；
+ * 2. 服务端 500 错误原样透传；
+ * 3. 项目包按对象 ID 下载，零 assess 请求。
  */
 
 import { api } from '../src/api/client.ts'
@@ -27,45 +16,19 @@ function check(name, cond, detail = '') {
   console.log(`[${cond ? 'PASS' : 'FAIL'}] ${name}${detail ? ` — ${detail}` : ''}`)
 }
 
-function assessmentItem(id, pkgId) {
-  return {
-    id,
-    evidence_package_id: pkgId,
-    assessor: 'system',
-    assessed_by: 1,
-    dimensions: { physical: 'pass', optimality: 'pass', financial: 'pass', reliability: 'pass' },
-    overall_score: 90,
-    comment: null,
-    detail: null,
-    created_at: '2026-10-13T00:00:00Z',
-  }
-}
-
-/**
- * 桩：按精确方法+路径匹配；未知请求一律 500 可见失败。
- * assessments 列表内容与状态由调用方给定（按任务 id 区分两组）。
- */
-function installStub({ assessmentsByTask = {}, assessmentsStatus = 200 }) {
+function installStub({ excelStatus = 200 } = {}) {
   const calls = []
+  const bodies = []
   globalThis.fetch = async (url, init = {}) => {
     const text = String(url)
     const method = String(init.method ?? 'GET').toUpperCase()
     const entry = `${method} ${text}`
-    const m = text.match(/\/projects\/(\d+)\/tasks\/(\d+)\/result\/assessments$/)
-    if (method === 'GET' && m) {
-      calls.push(entry)
-      const taskId = Number(m[2])
-      if (assessmentsStatus !== 200) {
-        return new Response('{"detail":"boom"}', { status: assessmentsStatus })
-      }
-      return new Response(JSON.stringify({ items: assessmentsByTask[taskId] ?? [] }), { status: 200 })
-    }
-    if (method === 'POST' && /\/projects\/\d+\/result\/assess$/.test(text)) {
-      calls.push(entry)
-      return new Response(JSON.stringify({ assessment: assessmentItem(99, 0) }), { status: 201 })
-    }
     if (method === 'POST' && /\/projects\/\d+\/exports\/excel$/.test(text)) {
       calls.push(entry)
+      bodies.push(init.body ? JSON.parse(String(init.body)) : null)
+      if (excelStatus !== 200) {
+        return new Response('{"detail":"boom"}', { status: excelStatus })
+      }
       return new Response(JSON.stringify({ object_id: 23, file_name: 'report.xlsx' }), { status: 200 })
     }
     if (method === 'POST' && /\/projects\/\d+\/exports\/package$/.test(text)) {
@@ -83,92 +46,48 @@ function installStub({ assessmentsByTask = {}, assessmentsStatus = 200 }) {
     calls.push(`${entry} [UNMATCHED-STUB-500]`)
     return new Response('{"error":"unexpected"}', { status: 500 })
   }
-  return calls
+  return { calls, bodies }
 }
 
-function excelInput(taskId, packageId) {
-  return { project_id: 5, task_id: taskId, evidence_package_id: packageId, include_hourly: true, lang: 'zh' }
+function excelInput(taskId, packageId, lang = 'zh') {
+  return { project_id: 5, task_id: taskId, evidence_package_id: packageId, include_hourly: true, lang }
 }
 
-function postsOf(calls, from) {
-  return calls.slice(from).filter((c) => c.startsWith('POST'))
-}
-
-async function expectNoAssessment(name, fn, calls) {
-  const before = calls.length
-  try {
-    await fn()
-  } catch (err) {
-    const isBusinessSignal = err?.message_key === 'ies.error.no_assessment_available'
-    check(name, isBusinessSignal, `message_key=${err?.message_key}`)
-    check(`${name}(零写请求)`, postsOf(calls, before).length === 0, calls.slice(before).join(';'))
-    return
-  }
-  check(name, false, '未抛错')
-}
-
-// 1. 新任务无既有评估 → 缺评估错；评估 GET 真实发出（显式任务身份驱动），零写请求。
-{
-  const calls = installStub({ assessmentsByTask: {} })
-  await expectNoAssessment('新任务缺评估', () => api.exports.excel(excelInput(7, 26)), calls)
-  check(
-    '评估GET走显式任务路径',
-    calls.some((c) => c === 'GET /api/projects/5/tasks/7/result/assessments'),
-    calls.join(';'),
-  )
-}
-
-// 2. 评估历史为空 → 缺评估错，不建评估、不导出。
-{
-  const calls = installStub({ assessmentsByTask: { 7: [] } })
-  await expectNoAssessment('空历史缺评估', () => api.exports.excel(excelInput(7, 26)), calls)
-}
-
-// 3. 两组不同任务/包：各自走自己的评估 GET 路径，Excel 请求体带精确评估/证据 id，不建评估。
-for (const [taskId, pkgId, assessId] of [[7, 26, 41], [8, 27, 42]]) {
-  const calls = installStub({ assessmentsByTask: { [taskId]: [assessmentItem(assessId, pkgId)] } })
-  let sentBody = ''
-  const stubFetch = globalThis.fetch
-  globalThis.fetch = async (url, init = {}) => {
-    const text = String(url)
-    if (String(init.method ?? 'GET').toUpperCase() === 'POST' && /\/exports\/excel$/.test(text)) {
-      sentBody = String(init.body ?? '')
-    }
-    return stubFetch(url, init)
-  }
-  const exported = await api.exports.excel(excelInput(taskId, pkgId))
-  globalThis.fetch = stubFetch
+// 1. 直接引用证据包导出 Excel，无任何评估请求
+for (const [taskId, pkgId, lang] of [[7, 26, 'zh'], [8, 27, 'en']]) {
+  const { calls, bodies } = installStub()
+  const exported = await api.exports.excel(excelInput(taskId, pkgId, lang))
   check(`任务${taskId}正常导出文件`, exported.filename === 'report.xlsx' && exported.blob instanceof Blob, exported.filename)
   check(
-    `任务${taskId}评估GET路径精确`,
-    calls.some((c) => c === `GET /api/projects/5/tasks/${taskId}/result/assessments`),
+    `任务${taskId}请求体仅含证据包与语言`,
+    bodies.length === 1 &&
+      bodies[0].evidence_package_id === pkgId &&
+      bodies[0].lang === lang &&
+      !('assessment_id' in bodies[0]),
+    JSON.stringify(bodies),
+  )
+  check(
+    `任务${taskId}零assess请求`,
+    !calls.some((c) => c.includes('/result/assess')),
     calls.join(';'),
   )
-  const body = JSON.parse(sentBody)
-  check(
-    `任务${taskId}请求体精确`,
-    body.assessment_id === assessId && body.evidence_package_id === pkgId,
-    sentBody,
-  )
-  check(`任务${taskId}零assess创建请求`, !calls.some((c) => c.startsWith('POST') && c.includes('/result/assess')), calls.join(';'))
 }
 
-// 4. 评估列表 500 → 原错透传，不伪装缺评估，不写请求。
+// 2. 导出失败 500 原错透传
 {
-  const calls = installStub({ assessmentsStatus: 500 })
-  const before = calls.length
+  const { calls } = installStub({ excelStatus: 500 })
   try {
     await api.exports.excel(excelInput(9, 28))
-    check('列表失败直接抛错', false, '未抛错')
+    check('导出失败直接抛错', false, '未抛错')
   } catch (err) {
-    check('列表失败直接抛错', err?.message_key !== 'ies.error.no_assessment_available', `message_key=${err?.message_key},status=${err?.status}`)
-    check('列表失败零写请求', postsOf(calls, before).length === 0, calls.slice(before).join(';'))
+    check('导出失败透传500状态', err?.status === 500, `status=${err?.status}`)
+    check('导出失败不触发下载', !calls.some((c) => c.includes('/download')), calls.join(';'))
   }
 }
 
-// 5. 项目包按导出对象 ID 下载。
+// 3. 项目包按对象 ID 下载
 {
-  const calls = installStub({})
+  const { calls } = installStub()
   const got = await api.exports.package({ project_id: 5, include_versions: true })
   const bytes = new Uint8Array(await got.blob.arrayBuffer())
   check(
@@ -183,5 +102,5 @@ if (failures > 0) {
   console.error(`${failures} check(s) FAILED`)
   process.exitCode = 1
 } else {
-  console.log('all export no-implicit-assessment checks passed')
+  console.log('all direct evidence export checks passed')
 }

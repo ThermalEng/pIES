@@ -77,7 +77,7 @@ Independent Calculation Config ────────────────�
 | Computation Generation | Assembly artifact, device contributions, materialized series, effective finance snapshot, `CalculationConfig`, evaluation confirmation | Solver Bundle | Capabilities matched; solver input files, structured commands, outputs, and adapter declarations complete |
 | Controlled Solving | Solver Bundle, resource and cancellation context | `ExecutionReceipt` and raw outputs | Commands execute in isolation; exit status, resource metrics, and outputs intact |
 | Result Adaptation | Bundle, execution receipt, raw outputs | `ComputeResult` | Mathematical status, business units, device/system series, financial facts, and version lock complete |
-| Evaluation & Sealed Results | Canonical engineering solution, frozen finance & evaluation confirmation, parallel evaluator outputs | Cash-flow evaluation, self-describing evaluation reports, and four-dimensional assessment | Metric bases, statuses, and evidence provenance chain intact |
+| Evaluation & Sealed Results | Canonical engineering solution, frozen finance & evaluation confirmation, parallel evaluator outputs | Sealed solver status, cash-flow evaluation, and self-describing evaluation reports | Metric bases, statuses, and evidence provenance chain intact |
 
 ## Three Core Business Chains
 
@@ -97,7 +97,7 @@ Independent Calculation Config ────────────────�
 | [solver runtime](modules/solver-runtime.md) | Controlled process/container execution, resource isolation, cancellation, and `ExecutionReceipt` | Device semantics, problem formulation, result interpretation |
 | [computation](modules/engines.md) | Computation stage public contracts, prediction orchestration, result adaptation, and `ComputeResult` | HTTP sessions, ORM, draft management |
 | [finance](modules/finance.md) | Finance triplet merging, planning financial relations, and project-investment cash-flow evaluation | Solver scheduling, UI state |
-| results (`backend/iesplan/results/`) | Immutable evidence packages, result query projections, single-solution selection, and four-dimensional system assessment | HTTP transport, stage orchestration |
+| results (`backend/iesplan/results/`) | Immutable evidence packages, result query projections, and single-solution selection | HTTP transport, stage orchestration |
 | [storage](modules/storage.md) | Immutable object I/O, owner reference lifecycle, and orphan cleanup | Understanding project version or dataset business semantics |
 | [application](modules/application.md) | Authorization checks, database transactions, and cross-module use-case orchestration | Penetrating private domain implementations |
 | [api](modules/api.md) | HTTP routing, authentication context, DTO serialization, and error mapping | ORM queries, domain rule calculations |
