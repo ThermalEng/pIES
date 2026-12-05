@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.exc import IntegrityError
 
 from iesplan.migrations.runner import apply_migrations
 from iesplan.migrations.v1_5_0_retire_builtin_assessment import (
@@ -70,6 +71,20 @@ def test_retire_builtin_assessment_drops_system_assessments_and_column():
         cols = {c["name"] for c in insp.get_columns("result_index")}
         assert "assessment_id" not in cols
         assert cols == {"id", "project_id", "project_version_id", "evidence_package_id", "is_latest"}
+        pk = insp.get_pk_constraint("result_index")
+        assert pk["constrained_columns"] == ["id"]
+        idx_names = {idx["name"] for idx in insp.get_indexes("result_index")}
+        assert {"uq_result_index_latest", "idx_result_index_project"} <= idx_names
+
+        # Verify unique partial index constraint is preserved on SQLite
+        with pytest.raises(IntegrityError):
+            conn.execute(
+                text(
+                    "INSERT INTO result_index "
+                    "(id, project_id, project_version_id, evidence_package_id, is_latest) "
+                    "VALUES (2, 1, 1, 101, 1)"
+                )
+            )
 
         # Idempotent on second pass
         assert upgrade_retire_builtin_assessment(conn) == 0
