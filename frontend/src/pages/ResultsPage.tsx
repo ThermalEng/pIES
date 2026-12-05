@@ -2,11 +2,11 @@
  * 结果分析(ResultsPage)。
  *
  * 采用「顶层摘要 + 五分区 Tab + 一级图表可视化 / 二级分页明细页」架构：
- * - 总览(overview): 求解状态、四维结论、核心财务评价与趋势预览、规划解预览、建设决策、候选方案；
+ * - 总览(overview): 求解状态（封存）、核心财务评价与趋势预览、并联评价器状态与单项重试、自描述评价报告、建设决策、规划解预览与方案应用；
  * - 财务与现金流(financial): 评价现金流组合图、运营年度分量图、建设付款与净现金项、基准比较，支持下钻二级明细表；
  * - 过程与税务(tax): 需量账单、增值税、所得税与折旧、命名成本/金额、具名收付与资产图表，全部支持下钻二级筛选分页表；
- * - 工程与曲线(engineering): 计算步曲线(支持图例开关与窗口翻页)、步序列原始数据表及工程/环境/可靠性指标；
- * - 评估与导出(assessment): 评估历史(支持分页)、重新评估、Excel / 项目包导出。
+ * - 工程与曲线(engineering): 计算步曲线(支持图例开关与窗口翻页)、步序列原始数据表及工程/环境指标；
+ * - 导出(export): Excel 报告导出与完整项目包导出。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -21,7 +21,6 @@ import {
   Dialog,
   EmptyState,
   FormField,
-  Pagination,
   Select,
   Spinner,
   Table,
@@ -39,7 +38,6 @@ import { listDatasets, listVersions as listDatasetVersions } from '../features/d
 import { exportPackage as createPackageExport } from '../features/exports'
 import { applyScheme, listVersions } from '../features/project-versions'
 import {
-  assess,
   buildCashflowChartData,
   buildResultSearchParams,
   DETAIL_PARENT_TAB,
@@ -49,8 +47,6 @@ import {
   FinancialTabView,
   formatEvaluatorDetail,
   getResult,
-  listAssessments,
-  paginateItems,
   parseResultNavigation,
   readHourly,
   ResultDetailView,
@@ -59,15 +55,13 @@ import {
   TaxDetailsTabView,
 } from '../features/results'
 import type { HourlySeriesMeta, ResultDetail, ResultTab } from '../features/results'
-import { exportTaskReport, isNoAssessmentError } from '../application/exportTaskReport'
+import { exportTaskReport } from '../application/exportTaskReport'
 import { translateError, useI18n } from '../i18n'
 import type { Locale } from '../i18n'
 import { formatDateTime, formatNumber, formatPercent } from '../lib/format'
 import { downloadBlob } from '../shared/download'
 import type {
   ApiError,
-  AssessmentDimension,
-  AssessmentGrade,
   Currency,
   EvaluationReportBlock,
   EvaluatorResultEntry,
@@ -78,29 +72,11 @@ import type {
   FinancialEvaluationBlock,
   MetricValue,
   PlanningSolution,
-  ResultAssessment,
   SnapshotRefs,
   SolverSummary,
   TaskOutcome,
 } from '../types'
 import { useEffectiveTaskContext, useWorkbench } from './workbench'
-
-type DimStatus = 'passed' | 'restricted' | 'failed' | 'na' | 'insufficient'
-
-const DIMENSIONS: Array<{ key: AssessmentDimension; labelKey: string }> = [
-  { key: 'physical', labelKey: 'ies.result.dimension_physical' },
-  { key: 'optimality', labelKey: 'ies.result.dimension_optimality' },
-  { key: 'financial', labelKey: 'ies.result.dimension_financial' },
-  { key: 'reliability', labelKey: 'ies.result.dimension_reliability' },
-]
-
-const DIM_STATUS_META: Record<DimStatus, { variant: BadgeVariant; icon: IconName }> = {
-  passed: { variant: 'success', icon: 'check' },
-  restricted: { variant: 'warning', icon: 'warning' },
-  failed: { variant: 'danger', icon: 'cross' },
-  na: { variant: 'neutral', icon: 'question' },
-  insufficient: { variant: 'warning', icon: 'info' },
-}
 
 const EVAL_STATUS_META: Record<EvaluatorRunStatus, { variant: BadgeVariant; icon: IconName }> = {
   succeeded: { variant: 'success', icon: 'check' },
@@ -115,21 +91,7 @@ const TAB_LABEL_KEYS: Record<ResultTab, string> = {
   financial: 'ies.result.tab_financial',
   tax: 'ies.result.tab_tax',
   engineering: 'ies.result.tab_engineering',
-  assessment: 'ies.result.tab_assessment',
-}
-
-function deriveDimStatus(
-  grade: AssessmentGrade | undefined,
-  outcome: TaskOutcome | null | undefined,
-): DimStatus {
-  const restrictedOutcomes: TaskOutcome[] = [
-    'restricted_results',
-    'no_recommendation',
-  ]
-  if (outcome === 'insufficient_evidence') return 'insufficient'
-  if (grade === 'fail') return 'failed'
-  if (grade === 'pass') return restrictedOutcomes.includes(outcome ?? 'normal_completion') ? 'restricted' : 'passed'
-  return restrictedOutcomes.includes(outcome ?? 'normal_completion') ? 'restricted' : 'na'
+  export: 'ies.result.tab_export',
 }
 
 export default function ResultsPage() {
@@ -210,9 +172,6 @@ export default function ResultsPage() {
   const [evalRetryOk, setEvalRetryOk] = useState<string | null>(null)
   const [evalRetryError, setEvalRetryError] = useState<string | null>(null)
   const [noEvidence, setNoEvidence] = useState(false)
-  const [assessments, setAssessments] = useState<ResultAssessment[]>([])
-  const [assessPage, setAssessPage] = useState(1)
-  const [assessPageSize, setAssessPageSize] = useState(10)
   const [hourly, setHourly] = useState<{
     flows: Record<string, number[]>
     series: HourlySeriesMeta[]
@@ -253,18 +212,11 @@ export default function ResultsPage() {
   const hourlySeq = useRef(0)
   const hourlyAbort = useRef<AbortController | null>(null)
 
-  // 重新评估
-  const [assessOpen, setAssessOpen] = useState(false)
-  const [assessBusy, setAssessBusy] = useState(false)
-  const [assessError, setAssessError] = useState<string | null>(null)
-  const [assessOk, setAssessOk] = useState(false)
-
   // 导出
   const [exportLang, setExportLang] = useState<Locale>(locale)
   const [exportBusy, setExportBusy] = useState<'excel' | 'package' | null>(null)
   const [exportError, setExportError] = useState<string | null>(null)
   const [exportOk, setExportOk] = useState(false)
-  const [exportNeedsAssess, setExportNeedsAssess] = useState(false)
 
   // ?package= 直达初始化
   const linkAttemptRef = useRef<number | null>(null)
@@ -298,10 +250,9 @@ export default function ResultsPage() {
     })
   }, [initialPkgParam, linkDone, taskCtx.loading, taskCtx.error, taskCtx.history, selectTaskWithDraft, setSearchParams])
 
-  // 加载选中证据包的结果、评估与逐时曲线
+  // 加载选中证据包的结果与逐时曲线
   useEffect(() => {
     hourlyAbort.current?.abort()
-    setAssessPage(1)
     if (!selectedPkgId) {
       hourlySeq.current += 1
       setMetrics(null)
@@ -313,7 +264,6 @@ export default function ResultsPage() {
       setEvalRetryOk(null)
       setEvalRetryError(null)
       setNoEvidence(false)
-      setAssessments([])
       setHourly(null)
       setHourlyAbsent(false)
       setHourlyError(null)
@@ -334,7 +284,6 @@ export default function ResultsPage() {
     setEvalRetryOk(null)
     setEvalRetryError(null)
     setNoEvidence(false)
-    setAssessments([])
     setHourly(null)
     setHourlyAbsent(false)
     setHourlyError(null)
@@ -355,10 +304,7 @@ export default function ResultsPage() {
     const load = async () => {
       const taskId = pickedTaskId
       try {
-        const [res, ass] = await Promise.all([
-          getResult(projectId, taskId, controller.signal),
-          listAssessments(projectId, taskId, controller.signal),
-        ])
+        const res = await getResult(projectId, taskId, controller.signal)
         if (cancelled) return
         setMetrics(res.metrics)
         setFinEval(res.financial)
@@ -366,7 +312,6 @@ export default function ResultsPage() {
         setEvaluatorResults(res.evaluatorResults)
         setEvaluationReports(res.evaluationReports)
         setNoEvidence(res.evidence_status === 'no_evidence')
-        setAssessments([...ass].sort((a, b) => b.created_at.localeCompare(a.created_at)))
         setPlanSolution(res.planningSolution)
         setSolverSummary(res.solverSummary)
         setSnapRefs(res.snapshotRefs)
@@ -507,24 +452,6 @@ export default function ResultsPage() {
   const selectedPkgStatus =
     selectedEntry?.evidence.find((p) => p.package_id === selectedPkgId)?.status ?? null
 
-  const latestAssessment = useMemo(
-    () => (assessments.length > 0 ? assessments[0] : null),
-    [assessments],
-  )
-
-  const dimStatusOf = useCallback(
-    (key: AssessmentDimension): DimStatus => {
-      const grade = latestAssessment ? latestAssessment[`dimension_${key}`] : undefined
-      return deriveDimStatus(grade, outcome)
-    },
-    [latestAssessment, outcome],
-  )
-
-  const failedDims = useMemo(
-    () => DIMENSIONS.filter((d) => dimStatusOf(d.key) === 'failed').map((d) => t(d.labelKey)),
-    [dimStatusOf, t],
-  )
-
   const openSchemeDialog = useCallback(() => {
     setSchemeError(null)
     setSchemeOk(null)
@@ -582,28 +509,10 @@ export default function ResultsPage() {
     [pickedTaskId, projectId, retryingEvaluator, t],
   )
 
-  const submitAssessment = useCallback(async () => {
-    if (!selectedPkgId) return
-    setAssessError(null)
-    setAssessOk(false)
-    setAssessBusy(true)
-    try {
-      const created = await assess(projectId, pickedTaskId, 'full')
-      setAssessments((prev) => [created, ...prev].sort((a, b) => b.created_at.localeCompare(a.created_at)))
-      setAssessOk(true)
-      setAssessOpen(false)
-    } catch (err) {
-      setAssessError(translateError(err as ApiError))
-    } finally {
-      setAssessBusy(false)
-    }
-  }, [selectedPkgId, projectId, pickedTaskId])
-
   const exportExcel = useCallback(async () => {
     if (!selectedPkgId) return
     setExportError(null)
     setExportOk(false)
-    setExportNeedsAssess(false)
     setExportBusy('excel')
     try {
       const input: ExcelExportInput = {
@@ -618,11 +527,7 @@ export default function ResultsPage() {
       downloadBlob(blob, filename)
       setExportOk(true)
     } catch (err) {
-      if (isNoAssessmentError(err)) {
-        setExportNeedsAssess(true)
-      } else {
-        setExportError(translateError(err as ApiError))
-      }
+      setExportError(translateError(err as ApiError))
     } finally {
       setExportBusy(null)
     }
@@ -645,19 +550,20 @@ export default function ResultsPage() {
 
   const isOwner = project?.role === 'owner'
 
+  const hasFailedEvaluator = useMemo(
+    () => evaluatorResults.some((ev) => ev.status === 'failed' || ev.status === 'timed_out'),
+    [evaluatorResults],
+  )
+
   const tabItems: TabItem<ResultTab>[] = useMemo(
     () => [
-      { id: 'overview', label: t(TAB_LABEL_KEYS.overview), alert: failedDims.length > 0 },
+      { id: 'overview', label: t(TAB_LABEL_KEYS.overview), alert: hasFailedEvaluator },
       { id: 'financial', label: t(TAB_LABEL_KEYS.financial) },
       { id: 'tax', label: t(TAB_LABEL_KEYS.tax) },
       { id: 'engineering', label: t(TAB_LABEL_KEYS.engineering) },
-      {
-        id: 'assessment',
-        label: t(TAB_LABEL_KEYS.assessment),
-        badge: assessments.length > 0 ? assessments.length : undefined,
-      },
+      { id: 'export', label: t(TAB_LABEL_KEYS.export) },
     ],
-    [t, failedDims.length, assessments.length],
+    [t, hasFailedEvaluator],
   )
 
   const overviewCfChart = useMemo(() => (finEval ? buildCashflowChartData(finEval) : null), [finEval])
@@ -669,11 +575,6 @@ export default function ResultsPage() {
       cumulative_discounted: t('ies.result.cf_cumulative_discounted'),
     }),
     [t],
-  )
-
-  const assessSlice = useMemo(
-    () => paginateItems(assessments, assessPage, assessPageSize),
-    [assessments, assessPage, assessPageSize],
   )
 
   if (loading) {
@@ -885,29 +786,6 @@ export default function ResultsPage() {
                     </Card>
                   </div>
                 ) : null}
-
-                <div className="ies-section">
-                  <div className="ies-dims">
-                    {DIMENSIONS.map((d) => {
-                      const status = dimStatusOf(d.key)
-                      const meta = DIM_STATUS_META[status]
-                      return (
-                        <div key={d.key} className={`ies-dim ies-dim--${status}`} role="status">
-                          <div className="ies-dim__head">
-                            <span className="ies-dim__title">{t(d.labelKey)}</span>
-                            <Badge variant={meta.variant} icon={meta.icon} label={t(`ies.result.dim_status_${status}`)} />
-                          </div>
-                          <p className="ies-dim__note">{t('ies.result.dim_summary_note')}</p>
-                        </div>
-                      )
-                    })}
-                  </div>
-                  {failedDims.length > 0 ? (
-                    <div style={{ marginTop: 'var(--ies-space-3)' }}>
-                      <Alert variant="error" title={t('ies.result.dim_failed_alert', { dims: failedDims.join('、') })} />
-                    </div>
-                  ) : null}
-                </div>
 
                 {finEval ? (
                   <Card
@@ -1179,140 +1057,57 @@ export default function ResultsPage() {
               />
             ) : null}
 
-            {activeTab === 'assessment' ? (
-              <div className="ies-grid ies-grid--cols-2">
-                <Card
-                  title={t('ies.result.assessment_history')}
-                  actions={
-                    selectedPkgId ? (
-                      <Button
-                        variant="secondary"
-                        onClick={() => {
-                          setAssessError(null)
-                          setAssessOpen(true)
-                        }}
-                      >
-                        {t('ies.result.reassess')}
-                      </Button>
-                    ) : undefined
-                  }
-                  className="ies-section"
-                >
-                  <p className="ies-text-note" style={{ marginBottom: 'var(--ies-space-3)' }}>
-                    {t('ies.result.assessment_history_note')}
-                  </p>
-                  {assessments.length === 0 ? (
-                    <EmptyState icon="info" title={t('ies.result.no_assessments')} />
-                  ) : (
-                    <>
-                      <ul className="ies-assess-list">
-                        {assessSlice.items.map((a) => (
-                          <li key={a.id} className="ies-assess-item">
-                            <div className="ies-assess-item__head">
-                              <span>
-                                {a.assessor === 'system' ? t('ies.result.assessor_system') : t('ies.result.assessor_human')}
-                                {a.overall_score !== null && a.overall_score !== undefined
-                                  ? ` · ${t('ies.result.overall_score')} ${formatNumber(a.overall_score, { digits: 1 })}`
-                                  : ''}
-                              </span>
-                              <time>{formatDateTime(a.created_at)}</time>
-                            </div>
-                            <div className="ies-assess-item__grades">
-                              {DIMENSIONS.map((d) => (
-                                <Badge
-                                  key={d.key}
-                                  variant={
-                                    a[`dimension_${d.key}`] === 'pass'
-                                      ? 'success'
-                                      : a[`dimension_${d.key}`] === 'fail'
-                                        ? 'danger'
-                                        : 'neutral'
-                                  }
-                                  icon={a[`dimension_${d.key}`] === 'pass' ? 'check' : a[`dimension_${d.key}`] === 'fail' ? 'cross' : 'question'}
-                                  label={t(d.labelKey)}
-                                />
-                              ))}
-                            </div>
-                            {a.comment ? <p className="ies-assess-item__comment">{a.comment}</p> : null}
-                          </li>
-                        ))}
-                      </ul>
-                      <Pagination
-                        page={assessSlice.page}
-                        pageSize={assessSlice.pageSize}
-                        total={assessSlice.total}
-                        onPageChange={setAssessPage}
-                        onPageSizeChange={(next) => {
-                          setAssessPageSize(next)
-                          setAssessPage(1)
-                        }}
-                        pageSizeOptions={[10, 20, 50]}
-                      />
-                    </>
-                  )}
-                </Card>
-
-                <Card title={t('ies.result.export_section')} className="ies-section">
-                  <div className="ies-flex" style={{ alignItems: 'flex-end', marginBottom: 'var(--ies-space-3)' }}>
-                    <FormField label={t('ies.result.export_lang')} htmlFor="export-lang">
-                      <Select
-                        id="export-lang"
-                        value={exportLang}
-                        onChange={(e) => setExportLang(e.target.value as Locale)}
-                        style={{ maxWidth: 180 }}
-                      >
-                        <option value="zh">简体中文</option>
-                        <option value="en">English</option>
-                      </Select>
-                    </FormField>
-                    <Button
-                      icon="download"
-                      loading={exportBusy === 'excel'}
-                      disabled={!selectedPkgId}
-                      onClick={() => void exportExcel()}
+            {activeTab === 'export' ? (
+              <Card title={t('ies.result.export_section')} className="ies-section">
+                <div className="ies-flex" style={{ alignItems: 'flex-end', marginBottom: 'var(--ies-space-3)' }}>
+                  <FormField label={t('ies.result.export_lang')} htmlFor="export-lang">
+                    <Select
+                      id="export-lang"
+                      value={exportLang}
+                      onChange={(e) => setExportLang(e.target.value as Locale)}
+                      style={{ maxWidth: 180 }}
                     >
-                      {t('ies.result.export_excel_btn')}
-                    </Button>
+                      <option value="zh">简体中文</option>
+                      <option value="en">English</option>
+                    </Select>
+                  </FormField>
+                  <Button
+                    icon="download"
+                    loading={exportBusy === 'excel'}
+                    disabled={!selectedPkgId}
+                    onClick={() => void exportExcel()}
+                  >
+                    {t('ies.result.export_excel_btn')}
+                  </Button>
+                </div>
+                <div className="ies-flex">
+                  <Button
+                    variant="secondary"
+                    icon="download"
+                    loading={exportBusy === 'package'}
+                    onClick={() => void exportPackage()}
+                  >
+                    {t('ies.result.export_package_btn')}
+                  </Button>
+                  {!isOwner ? (
+                    <span className="ies-text-note">
+                      {t('ies.result.export_package_owner_only')}
+                    </span>
+                  ) : null}
+                </div>
+                {exportError ? (
+                  <div style={{ marginTop: 'var(--ies-space-3)' }}>
+                    <Alert variant="error">{exportError}</Alert>
                   </div>
-                  <div className="ies-flex">
-                    <Button
-                      variant="secondary"
-                      icon="download"
-                      loading={exportBusy === 'package'}
-                      onClick={() => void exportPackage()}
-                    >
-                      {t('ies.result.export_package_btn')}
-                    </Button>
-                    {!isOwner ? (
-                      <span className="ies-text-note">
-                        {t('ies.result.export_package_owner_only')}
-                      </span>
-                    ) : null}
+                ) : null}
+                {exportOk ? (
+                  <div style={{ marginTop: 'var(--ies-space-3)' }}>
+                    <Alert variant="success" closable onClose={() => setExportOk(false)}>
+                      {t('ies.result.export_ok')}
+                    </Alert>
                   </div>
-                  {exportError ? (
-                    <div style={{ marginTop: 'var(--ies-space-3)' }}>
-                      <Alert variant="error">{exportError}</Alert>
-                    </div>
-                  ) : null}
-                  {exportNeedsAssess ? (
-                    <div style={{ marginTop: 'var(--ies-space-3)' }}>
-                      <Alert variant="warning">{t('ies.result.export_need_assessment')}</Alert>
-                      <div style={{ marginTop: 'var(--ies-space-2)' }}>
-                        <Button variant="secondary" onClick={() => setAssessOpen(true)}>
-                          {t('ies.result.reassess')}
-                        </Button>
-                      </div>
-                    </div>
-                  ) : null}
-                  {exportOk ? (
-                    <div style={{ marginTop: 'var(--ies-space-3)' }}>
-                      <Alert variant="success" closable onClose={() => setExportOk(false)}>
-                        {t('ies.result.export_ok')}
-                      </Alert>
-                    </div>
-                  ) : null}
-                </Card>
-              </div>
+                ) : null}
+              </Card>
             ) : null}
           </div>
         </>
@@ -1378,32 +1173,6 @@ export default function ResultsPage() {
           <div style={{ marginTop: 'var(--ies-space-3)' }}>
             <Alert variant="error">{schemeError}</Alert>
           </div>
-        ) : null}
-      </Dialog>
-
-      {/* 重新运行系统评估对话框 */}
-      <Dialog
-        open={assessOpen}
-        onClose={() => setAssessOpen(false)}
-        title={t('ies.result.assess_dialog_title')}
-        size="md"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setAssessOpen(false)}>
-              {t('ies.common.cancel')}
-            </Button>
-            <Button loading={assessBusy} onClick={() => void submitAssessment()}>
-              {t('ies.result.assess_run')}
-            </Button>
-          </>
-        }
-      >
-        <p className="ies-muted">{t('ies.result.assess_rerun_hint')}</p>
-        {assessError ? <Alert variant="error">{assessError}</Alert> : null}
-        {assessOk ? (
-          <Alert variant="success" closable onClose={() => setAssessOk(false)}>
-            {t('ies.result.assessment_created')}
-          </Alert>
         ) : null}
       </Dialog>
     </div>

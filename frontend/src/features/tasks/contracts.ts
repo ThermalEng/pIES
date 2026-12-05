@@ -163,10 +163,16 @@ export interface TaskRetryResponseDto {
   task: TaskSummaryDto
 }
 
+export interface TaskCreateConfigDto {
+  config_revision?: number
+  priority?: number
+  deadline?: string
+}
+
 /** 提交请求体(与后端 TaskCreateRequest 同形; evaluation 为顶层类型化输入)。 */
 export interface TaskCreateRequestDto {
   task_type: 'calc' | 'optimization'
-  config: Record<string, unknown> | null
+  config: TaskCreateConfigDto | null
   evaluation?: Record<string, unknown>
   idempotency_key?: string | null
 }

@@ -581,9 +581,8 @@ def _assemble_snapshot(
     确认人/确认时间由服务端写入, 存于快照顶层, 不混入配置正文);
     相同输入复用既有快照(快照内容字段逐项相等判定, 含 config_ref 与顶层
     evaluation 年限/建设期/运营期/折现率/付款/维护/确认人; 确认时间不参与
-    复用判定)。任务级 config
-    (除绑定键 config_revision 与顶层输入键 evaluation 外)并入快照的
-    calc_config_snapshot.task_params, 不覆盖配置正文。
+    复用判定)。计算参数全部进入 CalculationConfig 正文及插件参数槽，
+    任务级 config 仅承载配置版本引用与调度字段，不向快照写入自由 task_params。
     """
     project = require_project(db, project_id)
     actor = user or identity_domain.get_user(db, project.owner_id)
@@ -594,11 +593,6 @@ def _assemble_snapshot(
     assert version is not None
     body, revision = calculation_config if calculation_config is not None else ({}, 0)
     calc_config: dict[str, Any] = dict(body)
-    task_params = {
-        k: v for k, v in (config or {}).items() if k not in ("config_revision", "evaluation")
-    }
-    if task_params:
-        calc_config["task_params"] = jsonable(task_params)
     frozen_evaluation: dict[str, Any] = {
         "evaluation_years": evaluation.evaluation_years,
         "construction_period": evaluation.construction_period,
@@ -1964,7 +1958,7 @@ def _submit_task(
     project = require_project(db, project_id)
     if project.status != "active":
         raise ConflictError("项目已归档或已删除, 不能提交任务", params={"project_id": project_id})
-    if task_type not in (*tasks_domain.SUBMITTABLE_COMPUTE_TYPES, "report"):
+    if task_type not in tasks_domain.SUBMITTABLE_COMPUTE_TYPES:
         raise InvalidRequestError(
             "未知或不支持直接提交的任务类型",
             code="TASK-REQ-002",
@@ -1978,6 +1972,24 @@ def _submit_task(
             code="TASK-REQ-003",
             params={"idempotency_key": idempotency_key},
         )
+    if config is not None:
+        if not isinstance(config, Mapping):
+            raise InvalidRequestError(
+                "任务 config 须为对象",
+                code="TASK-REQ-001",
+                location={"object_type": "task", "field": "config"},
+            )
+        unknown_keys = sorted(set(config.keys()) - {"config_revision", "priority", "deadline"})
+        if unknown_keys:
+            raise InvalidRequestError(
+                f"任务 config 包含不支持的未知字段: {', '.join(unknown_keys)}",
+                code="TASK-REQ-001",
+                params={
+                    "unknown_keys": unknown_keys,
+                    "allowed_keys": ["config_revision", "priority", "deadline"],
+                },
+                location={"object_type": "task", "field": "config"},
+            )
 
     # 1) 幂等命中(限定项目范围; 同键返回同一任务, 不再解析 revision)
     if idempotency_key is not None:
@@ -2018,7 +2030,6 @@ def _submit_task(
             confirmation_channel=confirmation_channel,
             mcp_token_id=mcp_token_id,
         )
-    # io 类任务(report 四维检查): 无快照, 仅幂等键命中复用
 
     priority = 0
     deadline: datetime | None = None

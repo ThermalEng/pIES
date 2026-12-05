@@ -164,9 +164,9 @@ test.describe('R8: Excel 导出语言', () => {
     const page = await context.newPage()
     await createSession(page, userName, password)
 
-    // 结果页: 默认中文导出(位于「评估与导出」Tab)。
+    // 结果页: 默认中文导出(位于「导出」Tab)。
     await page.goto(`/projects/${pid}/results`)
-    await page.getByRole('tab', { name: /评估与导出/ }).click()
+    await page.getByRole('tab', { name: /^导出$|^Export$/i }).click()
     await expect(page.getByRole('button', { name: /导出 Excel/i }).first()).toBeEnabled({ timeout: 60_000 })
     const posts = watchExcelPosts(page)
     const zhBuf = await exportAndRead(page, /导出 Excel/i)
@@ -209,16 +209,9 @@ test.describe('R8: Excel 导出语言', () => {
     // 缺省语言: 原始 API 调用不带 lang, 既有 zh 语义生效(不新增默认)。
     // GUI 登录已接管会话, API 再读前重登(此后无 GUI 动作)。
     const freshToken = await loginToken(apiCtx.request, userName, password)
-    const assessments = await requestJson(
-      apiCtx.request, 'GET', `/api/projects/${pid}/tasks/${taskId}/result/assessments`, undefined, freshToken,
-    )
-    const items = assessments.items as Array<{ id: number }>
-    // GUI 导出前序已创建评估: 直接消费真实列表并断言存在, 不补建备用分支。
-    expect(items.length).toBeGreaterThan(0)
-    const assessmentId = (items[0] as { id: number }).id
     const rawExport = await apiCtx.request.post(`${APP}/api/projects/${pid}/exports/excel`, {
       headers: { Authorization: `Bearer ${freshToken}` },
-      data: { evidence_package_id: zhPkg, assessment_id: assessmentId },
+      data: { evidence_package_id: zhPkg },
     })
     expect(rawExport.ok()).toBe(true)
     const { object_id } = await rawExport.json()

@@ -15,6 +15,17 @@
 
 ## `1.5.0` — MCP 开放协同工作流
 
+### 2026-12-05 — `1.5.0` 功能封板前二轮收敛：彻底退役内置四维评估、收敛自由 `task_params` 与修复评价器重试草稿载入
+
+- **什么时候完成**：2026-12-05 完成内置四维评估体系彻底退役、架构宪法修订（`1.25.3`）、任务自由参数收敛与全栈 Docker 验收。
+- **更新了什么**：
+  - 彻底退役内置四维评估体系与 `report` 检查任务：删除 `backend/iesplan/metrics/`、`application/worker/report_cases.py`、`ResultAssessment` ORM/表、`result_index.assessment_id`、`/result/assess`、`/result/assessments`、`/result/check` 及 MCP 工具 `assess_task_result` / `create_result_check_task`；新增版本化迁移 `20261205_150_retire_builtin_assessment`（存在人工评估或 `report` 任务记录时显式中止报错，空或仅系统评估时清理 `result_index.assessment_id` 与 `result_assessments` 并更新 PostgreSQL `ck_tasks_type`）；Excel 导出简化为直接引用不可变 `evidence_package_id`，移除评估前置门槛；
+  - 收敛任务提交 `config` 自由参数：仅允许 `config_revision`、`priority`、`deadline`，未知键显式拒绝（`400 TASK-REQ-001`），不再向计算快照或草稿工作输入写入无消费者的 `task_params`；
+  - 修复 `evaluator_retry` 任务执行 `load-draft` 时工作区 `task_type` 一律回退为 `calc` 的缺陷，改为经重试指令还原源任务的真实计算类型（`calc` / `optimization`）；
+  - 清理剩余前端死字段/文案/样式（结果视图 `best` / `plan_summary`、未用 i18n 键与不确定性单选卡片 CSS），前端结果页第五页签收敛为“导出”；经用户批准将双语《架构宪法》修订至 `1.25.3`（§4.7 明确专业增值计算与评价能力通过开放算法与 `evaluator` 插件扩展，跨项目/跨任务组合编排可由外部 MCP/API 完成），同步更新双语手册与官方 MCP Skill。
+- **解决了什么问题**：彻底清除平台核心中依赖已退役蒙特卡洛样本体系的硬编码四维评估逻辑与第二套无消费计算参数入口，统一由开放 `evaluator` 插件与封存 `solver_summary` 承担结果解释职责，并简化 Excel 导出链路。
+- **版本进展到哪里**：`1.5.0` 功能封板全部架构收敛完成，产品版本保持 `1.5.0`，下一阶段按 [Roadmap](roadmap.md) 推进 `1.6.0`（前端视觉设计与交互体验升级）。
+
 ### 2026-12-05 — `1.5.0` 功能封板前架构收敛：退役遗留批量/不确定性任务体系与单任务多候选解残留
 
 - **什么时候完成**：2026-12-05 完成功能封板前全栈清理、架构宪法修订（`1.25.2`）、Docker 回归与 Playwright 真浏览器验收。

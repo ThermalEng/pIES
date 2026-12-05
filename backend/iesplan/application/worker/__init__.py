@@ -5,30 +5,27 @@ Worker(``iesplan.worker``)只经本包推进, 不再直连 ``services.*`` 与
 
 本包只导出 Worker 真正消费的阶段命令与不可变结果契约, 不导出实现
 模块对象(``attempt_cases``/``lease_cases``/``evidence_cases``/
-``report_cases``/``runner_cases``)与 repository 级原子操作(行级
-领取/完成/失败/证据/索引/诊断原语)。各原子步骤短事务的提交/回滚由
-阶段命令自己拥有(一次长时 attempt 不是一个事务; worker 层不
-commit/rollback)。
+``runner_cases``)与 repository 级原子操作(行级领取/完成/失败/证据/索引/
+诊断原语)。各原子步骤短事务的提交/回滚由阶段命令自己拥有(一次长时
+attempt 不是一个事务; worker 层不 commit/rollback)。
 
 阶段命令:
 - 领取/进度/提交/失败/取消: ``acquire_attempt``/
   ``report_attempt_progress``/
   ``submit_attempt_result``/``fail_attempt``/``cancel_attempt``;
-- 队列/槽/心跳/取消: ``dequeue_task``/``slot_available``/
-  ``publish_heartbeat``/``cancel_requested``;
+- 队列/取消: ``dequeue_task``/``cancel_requested``;
 - 输入装配只读: ``get_task_record``/``get_snapshot_record``/
   ``get_project_content_id``/``load_version_content``/
   ``get_dataset_version_record``/``get_dataset_data_object``/
-  ``load_dataset_blob``/``count_completed_samples``;
-- 计算阶段: ``load_compute_inputs``/``predict_target_round``/
-  ``generate_bundle``/``execute_bundle``/``adapt_result``(配套
-  ``build_attempt_context``/``business_outcome_for``);
-- report 检查: ``locate_report_evidence``/``assess_report_stage``。
+  ``load_dataset_blob``;
+- 计算阶段: ``load_compute_inputs``/``predict_round_stage``/
+  ``generate_bundle``/``execute_saved_bundle``/``restore_core_solution``/
+  ``run_algorithm_stage``/``run_evaluators_stage``/``run_single_evaluator``
+  (配套 ``build_attempt_context``/``business_outcome_for``)。
 
-不可变结果与错误语义: ``Claim``/``SubmitReceipt``/``ReportCheckResult``/
+不可变结果与错误语义: ``Claim``/``SubmitReceipt``/
 ``TaskRecord``/``CalcSnapshotRecord``/``BUSINESS_OUTCOMES``/
-``LeaseRejectedError``/``ExecutionUnavailableError``/
-``ComputationUnavailableError``（0.8 前用于明确拒绝计算 Worker 启动）。
+``ExecutionUnavailableError``/``ComputationUnavailableError``。
 """
 
 from __future__ import annotations
@@ -84,12 +81,10 @@ from iesplan.application.worker.compute_cases import (
     seal_output_objects,
 )
 from iesplan.application.worker.evidence_cases import (
-    assess_check_evidence,
     get_evidence_record,
     get_latest_evidence_for_project,
     get_latest_evidence_for_task,
     load_retry_base_evidence,
-    point_result_assessment,
 )
 from iesplan.application.worker.lease_cases import (
     CalcSnapshotRecord,
@@ -98,11 +93,6 @@ from iesplan.application.worker.lease_cases import (
     dequeue_task,
     get_task_pool,
     list_running_attempts,
-)
-from iesplan.application.worker.report_cases import (
-    ReportCheckResult,
-    assess_report_stage,
-    locate_report_evidence,
 )
 from iesplan.application.worker.runner_cases import (
     get_dataset_data_object,
@@ -143,13 +133,10 @@ __all__ = [
     "EvaluatedStageOutput",
     "ExecutionUnavailableError",
     "HOURLY_OBJECT_PATH",
-    "ReportCheckResult",
     "StageExecutionError",
     "SubmitReceipt",
     "TaskRecord",
     "acquire_attempt",
-    "assess_check_evidence",
-    "assess_report_stage",
     "attach_evidence_objects",
     "build_attempt_context",
     "build_hourly_files",
@@ -165,7 +152,6 @@ __all__ = [
     "load_prediction_checkpoint",
     "load_prediction_checkpoint_for_task",
     "load_retry_base_evidence",
-    "point_result_assessment",
     "restore_core_solution",
     "restore_round",
     "save_algorithm_checkpoint",
@@ -184,7 +170,6 @@ __all__ = [
     "load_compute_inputs",
     "load_dataset_blob",
     "load_version_content",
-    "locate_report_evidence",
     "predict_round_stage",
     "run_algorithm_stage",
     "run_evaluators_stage",

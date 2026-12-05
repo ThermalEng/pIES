@@ -264,7 +264,7 @@ def _submit(db: Session, task_id: int, snapshot_id: int):
     return package
 
 
-def test_results_submit_assess_index_select_flow(db: Session, data_dir: Path) -> None:
+def test_results_submit_index_select_flow(db: Session, data_dir: Path) -> None:
     project = _make_project(db)
     version_id = _make_version(db, project.id)
     snapshot_id = _make_snapshot(db, version_id)
@@ -275,33 +275,17 @@ def test_results_submit_assess_index_select_flow(db: Session, data_dir: Path) ->
     assert results_domain.latest_evidence_for_task(db, task_id).id == package.id
     assert results_uc.latest_evidence(db, task_id).id == package.id
 
-    assessment = results_uc.run_assessment(db, package.id)
-    assert assessment.evidence_package_id == package.id
-    assert assessment.assessor == "system"
-    assert assessment.detail["checked"] == ["physical", "optimality", "financial", "reliability"]
-    assert results_domain.latest_assessment(db, package.id).id == assessment.id
-
-    view = results_uc.assessment_to_dict(db, assessment)
-    assert view["id"] == assessment.id and view["evidence_package_id"] == package.id
-    assert set(view["dimensions"]) == {"physical", "optimality", "financial", "reliability"}
-    assert view["created_at"] == assessment.created_at
-
-    history = results_uc.list_assessments(db, task_id)
-    assert [a.id for a in history] == [assessment.id]
-
-    # 同证据挂接: 不新增索引行, 只更新评估指针
-    index = results_uc.update_result_index(db, task_id, assessment.id)
-    assert index.evidence_package_id == package.id and index.assessment_id == assessment.id
+    # 同证据幂等索引更新
+    index = results_uc.update_result_index(db, task_id, package.id)
+    assert index.evidence_package_id == package.id
     assert results_uc.latest_index(db, tasks_domain.get_task(db, task_id)).id == index.id
 
-    assessment2 = results_uc.run_assessment(db, package.id, assessment_type="physical")
-    index2 = results_uc.update_result_index(db, task_id, assessment2.id)
-    assert index2.id == index.id and index2.assessment_id == assessment2.id
+    index2 = results_uc.update_result_index(db, task_id, package.id)
+    assert index2.id == index.id
 
     # 新证据发布: 转交最新标记并插入新行
     package2 = _submit(db, task_id, snapshot_id)
-    assessment3 = results_uc.run_assessment(db, package2.id)
-    index3 = results_uc.update_result_index(db, task_id, assessment3.id)
+    index3 = results_uc.update_result_index(db, task_id, package2.id)
     assert index3.id != index.id and index3.evidence_package_id == package2.id
     assert results_domain.get_index(db, index.id).is_latest is False
     assert results_domain.latest_index_for_version(db, index3.project_version_id).id == index3.id
@@ -321,14 +305,12 @@ def test_results_package_archive_reads_through_domain(db: Session, data_dir: Pat
     snapshot_id = _make_snapshot(db, version_id)
     task_id = _make_task(db, project.id, snapshot_id)
     package = _submit(db, task_id, snapshot_id)
-    assessment = results_uc.run_assessment(db, package.id)
-    results_uc.update_result_index(db, task_id, assessment.id)
+    results_uc.update_result_index(db, task_id, package.id)
 
     packages = results_domain.list_evidence_for_tasks(db, tasks_domain.list_task_ids(db, project.id))
     assert [p.id for p in packages] == [package.id]
     assert tasks_domain.list_task_ids(db, 999999) == []
     assert results_domain.list_evidence_for_tasks(db, []) == []
-    assert [a.id for a in results_domain.list_package_assessments(db, package.id)] == [assessment.id]
     assert [r.evidence_package_id for r in results_domain.list_package_index(db, package.id)] == [package.id]
 
     obj_id = _store(db, {"profile": True}, "profile")
@@ -362,8 +344,7 @@ def test_select_result_accepts_single_compute_solution_without_candidates(
         "outputs": {"solution": {"variables": [{"name": "cap", "value": 100.0, "unit": "kWh"}]}}
     }
     pkg = seal_test_evidence(db, task_id=task_with_sol, attempt_id=_claim(db, task_with_sol), payload=payload)
-    assessment = results_uc.run_assessment(db, pkg.id)
-    index_a = results_uc.update_result_index(db, task_with_sol, assessment.id)
+    index_a = results_uc.update_result_index(db, task_with_sol, pkg.id)
 
     task_metrics_only = _make_task(db, project.id, snapshot_id)
     payload_empty = _evidence_payload(snapshot_id, hourly_id)
@@ -371,8 +352,7 @@ def test_select_result_accepts_single_compute_solution_without_candidates(
     pkg_empty = seal_test_evidence(
         db, task_id=task_metrics_only, attempt_id=_claim(db, task_metrics_only), payload=payload_empty
     )
-    assessment_empty = results_uc.run_assessment(db, pkg_empty.id)
-    index_b = results_uc.update_result_index(db, task_metrics_only, assessment_empty.id)
+    index_b = results_uc.update_result_index(db, task_metrics_only, pkg_empty.id)
     assert index_b.id != index_a.id
     assert results_domain.get_index(db, index_a.id).is_latest is False
 

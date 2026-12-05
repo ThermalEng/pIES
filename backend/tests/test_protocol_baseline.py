@@ -445,14 +445,17 @@ def test_success_wrappers_tasks_results_domain(client: TestClient, db: Session) 
                 "maintenance_expenses": [],
             }, "idempotency_key": "wrap-task-1"}, headers=_bearer(tok),
     )
-    # 提交/列表/详情/结果视图包装键由独立契约套件锁定, 此处仅保评估列表独有覆盖
+    # 提交/列表/详情/结果视图包装键由独立契约套件锁定; 已退役 /result/assessments 应为 404
     assert resp.status_code == 201, resp.text
     body = resp.json()
     task_id = body["task"]["id"]
     _assert_wrapper(
-        client.get(f"/api/projects/{pid}/tasks/{task_id}/result/assessments", headers=_bearer(tok)),
-        {"items", "total"},
+        client.get(f"/api/projects/{pid}/tasks/{task_id}/result", headers=_bearer(tok)),
+        {"result"},
     )
+    assert client.get(
+        f"/api/projects/{pid}/tasks/{task_id}/result/assessments", headers=_bearer(tok)
+    ).status_code == 404
 
 
 def test_success_wrappers_config_validation_model_domain(client: TestClient, db: Session) -> None:

@@ -491,9 +491,19 @@ def test_idempotent_create_and_snapshot_dedup(client: TestClient, db: Session) -
     assert body["task"]["id"] != task_a["id"]
     assert body["task"]["calc_snapshot_id"] == snapshot_a
 
-    # 4) 不同输入(config 不同 → 快照输入不同, 带新键) → 201 新任务新快照
+    # 4) 不同输入(不同计算配置修订 → 快照输入不同, 带新键) → 201 新任务新快照
+    resp_cfg2 = client.put(
+        f"/api/projects/{pid}/config",
+        json={
+            "calculation_config": {**_CONFIG_BODY, "time_limit_seconds": 900},
+            "expected_revision": rev,
+        },
+        headers=_h(client, owner),
+    )
+    assert resp_cfg2.status_code == 200, resp_cfg2.text
+    rev2 = resp_cfg2.json()["revision"]
     status, body = _submit_task(
-        client, pid, owner, config={"config_revision": rev, "horizon_years": 3},
+        client, pid, owner, config={"config_revision": rev2},
         idempotency_key="op-20260818-def",
     )
     assert status == 201
@@ -1629,18 +1639,16 @@ def test_retry_denied_for_running(client: TestClient, db: Session) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_report_task_goes_to_io_queue(client: TestClient, db: Session) -> None:
-    """report(结果检查)为内部 io 类任务: 无快照, 进入 io 队列; 公共 POST /tasks 拒绝直接提交。"""
+def test_report_task_rejected_everywhere(client: TestClient, db: Session) -> None:
+    """已退役 report 任务类型在用例层与公共 HTTP 端点均被显式拒绝。"""
     from iesplan.application import tasks as tasks_uc
+    from iesplan.tasks.contracts import InvalidRequestError
 
     owner = make_user(db, "owner_report")
     pid = _prepare_project(client, db, owner)
-    task, _flags = tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="rpt-1")
-    assert task.type == "report"
-    assert task.calc_snapshot_id is None
-    # 在 io 队列而非 compute 队列
-    assert queue.dequeue("io") == task.id
-    assert queue.dequeue("compute") is None
+    with pytest.raises(InvalidRequestError) as exc_info:
+        tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="rpt-1")
+    assert exc_info.value.code == "TASK-REQ-002"
 
     # 公共 HTTP 任务创建端点仅接受 calc / optimization
     status, _body = _submit_task(client, pid, owner, task_type="report", idempotency_key="rpt-http")

@@ -143,26 +143,17 @@ def _fresh_db(engine: Engine) -> Session:
 # ---------------------------------------------------------------------------
 
 
-def test_submit_report_task_commits_and_repeatable(
-    client: TestClient, db: Session, engine: Engine
+def test_submit_report_task_rejected(
+    client: TestClient, db: Session
 ) -> None:
-    """io 任务提交: 用例独立提交(新会话可见), 重复提交关键字段一致。"""
+    """已退役 report 任务类型在提交用例层直接报错 TASK-REQ-002。"""
     owner = _user(db, "w2c_owner_report")
     pid = _project(client, owner, "w2c-proj-report")
 
-    task, flags = tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="w2c-rpt-1")
-    assert flags == {"replay": False}
-    assert task.status == "queued" and task.calc_snapshot_id is None
-
-    # 事务提交证明: 新会话可见, 无需调用方 commit
-    with _fresh_db(engine) as fresh:
-        got = tasks_domain.get_task(fresh, task.id)
-        assert got is not None and got.status == "queued"
-
-    # 行为对照: 同类型任务关键字段一致
-    old, old_flags = tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="w2c-rpt-2")
-    assert old_flags == {"replay": False}
-    assert (old.type, old.status, old.calc_snapshot_id) == (task.type, task.status, task.calc_snapshot_id)
+    with pytest.raises(tasks_domain.InvalidRequestError) as exc_info:
+        tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="w2c-rpt-1")
+    assert exc_info.value.code == "TASK-REQ-002"
+    db.rollback()
 
 
 #: 计算配置正文(13 字段契约; 与 test_http_contract._CALC_PAYLOAD 同构)。
@@ -633,12 +624,12 @@ def test_submit_errors_match_old_codes(client: TestClient, db: Session) -> None:
     db.rollback()
 
     with pytest.raises(Exception) as exc:
-        tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="bad key!")
+        tasks_uc.submit_task(db, owner, pid, "calc", idempotency_key="bad key!")
     assert exc.value.code == "TASK-REQ-003"
     db.rollback()
 
-    # 已退役批量/不确定性任务类型 → TASK-REQ-002
-    for retired in ("analysis", "uncertainty"):
+    # 已退役批量/不确定性/检查任务类型 → TASK-REQ-002
+    for retired in ("analysis", "uncertainty", "report"):
         with pytest.raises(Exception) as exc_new:
             tasks_uc.submit_task(db, owner, pid, retired, config={}, idempotency_key=f"w2c-err-{retired}")
         db.rollback()
@@ -650,18 +641,26 @@ def test_submit_errors_match_old_codes(client: TestClient, db: Session) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _seed_queued_task(db: Session, pid: int, owner_id: int, key: str):
+    row = tasks_domain.create_task(
+        db, project_id=pid, type="calc", requested_by=owner_id, idempotency_key=key
+    )
+    db.commit()
+    return row
+
+
 def test_cancel_queued_and_running_flows(client: TestClient, db: Session, engine: Engine) -> None:
     """取消: queued 直接取消; running 经 cancelling; 确认后 cancelled(均已提交)。"""
     owner = _user(db, "w2c_owner_cancel")
     pid = _project(client, owner, "w2c-proj-cancel")
 
-    t1, _ = tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="w2c-c1")
+    t1 = _seed_queued_task(db, pid, owner.id, "w2c-c1")
     cancelled = tasks_uc.cancel_task(db, t1.id)
     assert cancelled.status == "cancelled"
     with _fresh_db(engine) as fresh:
         assert tasks_domain.get_task(fresh, t1.id).status == "cancelled"
 
-    t2, _ = tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="w2c-c2")
+    t2 = _seed_queued_task(db, pid, owner.id, "w2c-c2")
     claim = worker_app.acquire_attempt(db, t2.id, "w2c-worker-1")
     assert claim is not None
     cancelling = tasks_uc.cancel_task(db, t2.id)
@@ -671,9 +670,9 @@ def test_cancel_queued_and_running_flows(client: TestClient, db: Session, engine
         assert tasks_domain.get_task(fresh, t2.id).status == "cancelled"
 
     # 行为对照: 同流程落点一致
-    t3, _ = tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="w2c-c3")
+    t3 = _seed_queued_task(db, pid, owner.id, "w2c-c3")
     assert tasks_uc.cancel_task(db, t3.id).status == "cancelled"
-    t4, _ = tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="w2c-c4")
+    t4 = _seed_queued_task(db, pid, owner.id, "w2c-c4")
     assert tasks_uc.cancel_task(db, t4.id).status == "cancelled"
 
 
@@ -682,14 +681,14 @@ def test_cancel_terminal_denied_consistent(client: TestClient, db: Session) -> N
     owner = _user(db, "w2c_owner_denied")
     pid = _project(client, owner, "w2c-proj-denied")
 
-    t1, _ = tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="w2c-d1")
+    t1 = _seed_queued_task(db, pid, owner.id, "w2c-d1")
     tasks_uc.cancel_task(db, t1.id)
     with pytest.raises(tasks_domain.CancelDeniedError) as e1:
         tasks_uc.cancel_task(db, t1.id)
     assert e1.value.code == "TASK-CANCEL-001"
     db.rollback()
 
-    t2, _ = tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="w2c-d2")
+    t2 = _seed_queued_task(db, pid, owner.id, "w2c-d2")
     tasks_uc.cancel_task(db, t2.id)
     with pytest.raises(tasks_domain.CancelDeniedError) as e2:
         tasks_uc.cancel_task(db, t2.id)
@@ -776,7 +775,7 @@ def test_retry_terminal_task_consistent(client: TestClient, db: Session, engine:
     old_retried = tasks_uc.retry_task(db, owner, t2.id)
     assert (old_retried.status, old_retried.calc_snapshot_id) == ("queued", t2.calc_snapshot_id)
 
-    t3, _ = tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="w2c-t3")
+    t3 = _seed_queued_task(db, pid, owner.id, "w2c-t3")
     with pytest.raises(tasks_domain.TaskStateError) as e1:
         tasks_uc.retry_task(db, owner, t3.id)
     assert e1.value.code == "TASK-STATE-001"

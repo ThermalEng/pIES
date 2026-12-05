@@ -291,7 +291,7 @@ export function EngineeringTabView({
       ) : null}
 
       {hasRel ? (
-        <Card title={t('ies.result.dimension_reliability')} className="ies-section">
+        <Card title={t('ies.result.reliability_card')} className="ies-section">
           <MetricTable metrics={relMetrics} currency={currency} />
           <p className="ies-text-note" style={{ marginTop: 'var(--ies-space-2)' }}>
             {t('ies.result.rel_note')}

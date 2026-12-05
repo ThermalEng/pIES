@@ -66,7 +66,7 @@ export async function createTask(input: TaskCreateInput): Promise<Task> {
   // 数据集版本清单唯一权威是草稿 dataset_bindings(数据页绑定); 提交装配
   // 只读该绑定。对话框不再发送 dataset_ids(旧 config.dataset_ids 后端
   // 从未消费, 为误导性输入, 删除)。
-  const config: Record<string, unknown> = {}
+  const config: { config_revision?: number; priority?: number; deadline?: string } = {}
   if (input.config_revision !== undefined) config.config_revision = input.config_revision
   if (input.priority !== undefined) config.priority = input.priority
   if (input.deadline !== undefined) config.deadline = input.deadline

@@ -1,23 +1,13 @@
-"""结果用例族(application/results): 证据/评估/index/选中/视图/逐时/检查。
+"""结果用例族(application/results): 证据/索引/选中/视图/逐时。
 
-跨域编排的唯一实现(已收敛原 ``services.results`` 语义, 旧服务已删除):
-
-- 证据写入: 写入资格校验(尝试 running + 租约 active + fencing token 未过期)
-  → 载荷清单校验 → 打包落盘 → 证据包行 → 对象引用 → 审计(证据包只 INSERT);
-- 评估写入: 经 results 域四维规则评估 → 新评估记录追加, 不覆盖原记录;
-  汇总只在读取时派生;
-- index 重建: 同证据挂接新评估只更新 assessment_id 指针; 新证据发布转交
-  最新标记并插入新行。
-
-单领域规则(证据/评估状态、结果错误、状态映射、四维评估规则)归 results 域
-所有(``iesplan.results.rules``/``contracts``), 本层直接复用, 不复制。
-本层只拥有事务、步骤顺序与 tasks/project/storage/audit/results 跨域协调。
+跨域编排的唯一实现:
+- 证据读取与查询投影: 从对象存储读封存证据、逐时分页扫描;
+- 索引维护: 版本最新证据索引指向最新证据包;
+- 选中与差异预览: 追加式选中记录与单解追溯补丁。
 
 事务: 顶层用例拥有提交/回滚(``db.commit`` 收尾, 失败 ``db.rollback``);
 内部步骤只经领域公开门面写入 + flush, 不提交。
-
-数据访问只经领域公开门面(tasks/results/project/audit/storage)与公开
-metrics 状态模型; 不导入 ``models.*``。
+数据访问只经领域公开门面(tasks/results/project/audit/storage); 不导入 ``models.*``。
 """
 
 from __future__ import annotations
@@ -35,10 +25,7 @@ from iesplan import results as results_domain
 from iesplan import tasks as tasks_domain
 from iesplan.application.projects import ensure_access
 from iesplan.application.results.content import read_evidence_projection
-from iesplan.application.tasks import (
-    ensure_task_belongs,
-    submit_task,
-)
+from iesplan.application.tasks import ensure_task_belongs
 from iesplan.core.content import Content
 from iesplan.core.errors import AppError, ConflictError, NotFoundError
 from iesplan.core.jsonstream import ArrayReader, JsonReadError, ObjectFields, project_json
@@ -46,7 +33,6 @@ from iesplan.identity.contracts import UserRecord
 from iesplan.results.contracts import (
     SINGLE_SOLUTION_ID,
     EvidencePackageRecord,
-    ResultAssessmentRecord,
     ResultIndexRecord,
     ResultInvalidRequestError,
     ResultSelectionRecord,
@@ -54,17 +40,12 @@ from iesplan.results.contracts import (
 from iesplan.storage import get_object_content
 from iesplan.tasks.contracts import CalcSnapshotRecord, TaskRecord
 
-# 领域规则复导出(application 公开面保持稳定, 权威归 results 域):
-# 证据/评估状态、评估/选中类型、规则版本、评估阈值、结果错误。
+# 领域规则复导出(application 公开面保持稳定, 权威归 results 域)
 EVIDENCE_COMPLETE = results_domain.EVIDENCE_COMPLETE
 EVIDENCE_PARTIAL = results_domain.EVIDENCE_PARTIAL
 EVIDENCE_INVALID = results_domain.EVIDENCE_INVALID
-ASSESSMENT_TYPES = results_domain.ASSESSMENT_TYPES
 SELECTION_TYPES = results_domain.SELECTION_TYPES
-ASSESSMENT_RULE_VERSION = results_domain.ASSESSMENT_RULE_VERSION
 EVIDENCE_SCHEMA_VERSION = results_domain.EVIDENCE_SCHEMA_VERSION
-DEFAULT_MIN_VALID_SAMPLES = results_domain.DEFAULT_MIN_VALID_SAMPLES
-DEFAULT_GAP_THRESHOLD_PCT = results_domain.DEFAULT_GAP_THRESHOLD_PCT
 
 #: 逐时查询默认/上限分页大小(存储读取编排的分页护栏, 归本层)
 DEFAULT_HOURLY_LIMIT = 5000
@@ -161,95 +142,19 @@ def latest_evidence(db: Session, task_id: int) -> EvidencePackageRecord | None:
     return results_domain.latest_evidence_for_task(db, task_id)
 
 
-def latest_assessment(db: Session, evidence_package_id: int) -> ResultAssessmentRecord | None:
-    """证据包最新评估记录。只读。"""
-    return results_domain.latest_assessment(db, evidence_package_id)
-
-
-def list_assessments(db: Session, task_id: int) -> list[ResultAssessmentRecord]:
-    """任务全部证据包上的评估历史(时间倒序)。只读。"""
-    return results_domain.list_assessments_for_task(db, task_id)
-
-
-def assess_evidence(
-    db: Session,
-    evidence_package_id: int,
-    assessment_type: str = "full",
-    user: UserRecord | None = None,
-) -> ResultAssessmentRecord:
-    """执行评估并创建新评估记录(追加式, 不覆盖原记录)。
-
-    跨域编排: 取证据包(tasks/results)→读内容对象(storage)→经 results 域
-    四维规则评估→追加落库(results)。内部步骤只 flush, 由顶层 run_assessment 提交。
-    """
-    package = get_evidence(db, evidence_package_id)
-    content = results_domain.evidence_inner(evidence_content(db, package))
-    draft = results_domain.evaluate_evidence(
-        content,
-        evidence_status=package.status,
-        assessment_type=assessment_type,
-    )
-    return results_domain.create_system_assessment(
-        db,
-        evidence_package_id=package.id,
-        dimensions=draft.dimensions,
-        overall_score=draft.overall_score,
-        detail=draft.detail,
-        assessed_by=user.id if user is not None else None,
-        comment=draft.comment,
-    )
-
-
-def run_assessment(
-    db: Session,
-    evidence_package_id: int,
-    assessment_type: str = "full",
-    user: UserRecord | None = None,
-) -> ResultAssessmentRecord:
-    """执行评估用例; 本层拥有事务提交/回滚。"""
-    try:
-        result = assess_evidence(db, evidence_package_id, assessment_type, user=user)
-        db.commit()
-        return result
-    except Exception:
-        db.rollback()
-        raise
-
-
 # ---------------------------------------------------------------------------
-# 结果索引(复制 services.results.update_result_index 语义; 顶层拥有事务)
+# 结果索引(顶层拥有事务)
 # ---------------------------------------------------------------------------
 
 
 def refresh_result_index(
     db: Session,
     task_id: int,
-    assessment_id: int,
+    evidence_package_id: int,
     business_outcome: str | None = None,
 ) -> ResultIndexRecord:
-    """更新结果索引(仅最新引用)。
-
-    - 同证据包挂接新评估: 只更新最新索引行的 assessment_id 指针;
-    - 新证据包发布: 旧行 is_latest=false, 插入新行;
-    - 索引行经外键可追溯至快照/证据包/评估。内部步骤只 flush,
-      由顶层 update_result_index 提交。
-    """
-    assessment = results_domain.get_assessment(db, assessment_id)
-    if assessment is None:
-        raise NotFoundError(
-            "评估记录不存在",
-            params={"assessment_id": assessment_id},
-            location={"object_type": "result_assessment", "object_id": assessment_id},
-        )
-    package = results_domain.get_evidence(db, assessment.evidence_package_id)
-    if package is None:
-        raise AppError(
-            "评估引用的证据包缺失(数据损坏)",
-            code="SYS-STORE-004",
-            severity="error",
-            message_key="ies.diag.store.corrupt",
-            params={"assessment_id": assessment_id, "evidence_package_id": assessment.evidence_package_id},
-        )
+    """更新结果索引(指向最新证据包)。内部步骤只 flush, 由顶层 update_result_index 提交。"""
+    package = get_evidence(db, evidence_package_id)
     task = _get_task(db, task_id)
     project_version_id = _evidence_project_version(db, task)
     if project_version_id is None:
@@ -257,13 +162,11 @@ def refresh_result_index(
             "项目尚无版本, 结果无法建立索引",
             params={"task_id": task_id, "project_id": task.project_id},
         )
-    # 同证据只更新评估指针, 新证据则转交最新标记并插入新行
     index = results_domain.point_index_latest(
         db,
         project_id=task.project_id,
         project_version_id=project_version_id,
         evidence_package_id=package.id,
-        assessment_id=assessment.id,
     )
     _audit(
         db,
@@ -272,7 +175,6 @@ def refresh_result_index(
         "result_index_updated",
         after={
             "task_id": task_id,
-            "assessment_id": assessment_id,
             "evidence_package_id": package.id,
             "business_outcome": business_outcome,
         },
@@ -283,12 +185,14 @@ def refresh_result_index(
 def update_result_index(
     db: Session,
     task_id: int,
-    assessment_id: int,
+    evidence_package_id: int,
     business_outcome: str | None = None,
 ) -> ResultIndexRecord:
     """更新结果索引用例; 本层拥有事务提交/回滚。"""
     try:
-        result = refresh_result_index(db, task_id, assessment_id, business_outcome=business_outcome)
+        result = refresh_result_index(
+            db, task_id, evidence_package_id, business_outcome=business_outcome
+        )
         db.commit()
         return result
     except Exception:
@@ -297,33 +201,8 @@ def update_result_index(
 
 
 # ---------------------------------------------------------------------------
-# 评估序列化/结果索引读/选中/差异/逐时/视图/检查任务(原 services.results 语义)
+# 结果索引读/选中/差异/逐时/视图
 # ---------------------------------------------------------------------------
-
-
-def assessment_to_dict(db: Session, assessment: ResultAssessmentRecord) -> dict[str, Any]:
-    """评估序列化(含只读派生摘要, 绝不覆盖原始维度)。"""
-    summary = results_domain.summarize_assessment(assessment)
-    states = results_domain.fine_states(assessment)
-    score = assessment.overall_score
-    return {
-        "id": assessment.id,
-        "evidence_package_id": assessment.evidence_package_id,
-        "assessor": assessment.assessor,
-        "assessed_by": assessment.assessed_by,
-        "created_at": assessment.created_at,
-        "dimensions": {
-            "physical": assessment.dimension_physical,
-            "optimality": assessment.dimension_optimality,
-            "financial": assessment.dimension_financial,
-            "reliability": assessment.dimension_reliability,
-        },
-        "fine_states": {k: v.value if hasattr(v, "value") else v for k, v in states.items()},
-        "summary": summary,
-        "overall_score": float(score) if score is not None else None,
-        "comment": assessment.comment,
-        "detail": assessment.detail,
-    }
 
 
 def latest_index(db: Session, task: TaskRecord) -> ResultIndexRecord | None:
@@ -734,16 +613,15 @@ def _financial_absence(
 
 
 def result_view(db: Session, user: UserRecord, project_id: int, task_id: int) -> dict[str, Any]:
-    """结果视图: 四维结论/业务结局/指标摘要/逐时结果引用/当前选中。
+    """结果视图: 封存求解状态/并联评价器输出/指标摘要/逐时结果引用/当前选中。
 
-    四维结论以评估记录为准(细粒度 + 派生摘要), 不做任何重新计算。
-    任务存在但尚无证据包是可查询的正常状态(任务未完成), evidence_status="no_evidence"
-    显式声明; 此时各内容字段一律为 None。只读, 不拥有事务。
+    展示只读聚合，不做任何重新计算。任务存在但尚无证据包是可查询的正常状态
+    (任务未完成), evidence_status="no_evidence" 显式声明; 此时各内容字段一律为 None。
+    只读, 不拥有事务。
     """
     ensure_access(db, user, project_id, "view")
     task = ensure_task_belongs(db, project_id, task_id)
     package = latest_evidence(db, task_id)
-    assessment = latest_assessment(db, package.id) if package is not None else None
     selection = current_selection(db, project_id)
     snapshot_row = (
         tasks_domain.get_snapshot(db, task.calc_snapshot_id) if task.calc_snapshot_id else None
@@ -773,7 +651,6 @@ def result_view(db: Session, user: UserRecord, project_id: int, task_id: int) ->
             if package is not None
             else None
         ),
-        "assessment": assessment_to_dict(db, assessment) if assessment is not None else None,
         "metrics_summary": content.get("metrics") if content else None,
         "solver_summary": compute["outputs"].get("solver_summary") if compute is not None else None,
         # 已封存财务评价(同一证据内容原样投影, 不重算、不读最新配置)。
@@ -810,8 +687,6 @@ def result_view(db: Session, user: UserRecord, project_id: int, task_id: int) ->
             if snapshot_row is not None
             else None
         ),
-        "best": content.get("best") if content else None,
-        "plan_summary": content.get("summary") if content else None,
         "hourly_refs": content.get("hourly_refs") if content else None,
         "selection": (
             {
@@ -825,44 +700,3 @@ def result_view(db: Session, user: UserRecord, project_id: int, task_id: int) ->
             else None
         ),
     }
-
-
-def run_check_task(
-    db: Session,
-    user: UserRecord,
-    project_id: int,
-    task_id: int,
-    evidence_package_id: int | None = None,
-    *,
-    idempotency_key: str | None = None,
-    channel: str = "web_session",
-    mcp_token_id: int | None = None,
-) -> tuple[TaskRecord, dict[str, bool]]:
-    """对已有证据包创建检查任务(report 类型, io 池)。
-
-    evidence_package_id 缺省取该任务最新证据包; 检查任务配置携带证据包引用,
-    io Worker 消费后执行四维复查(本阶段仅创建任务)。幂等键可选,
-    同键重试返回同一逻辑任务。提交由任务提交用例拥有。
-    """
-    ensure_task_belongs(db, project_id, task_id)
-    if evidence_package_id is None:
-        package = latest_evidence(db, task_id)
-        if package is None:
-            raise NotFoundError("任务尚无证据包, 无法创建检查任务", params={"task_id": task_id})
-    else:
-        package = get_evidence(db, evidence_package_id)
-        if package.task_id != task_id:
-            raise NotFoundError(
-                "证据包不属于该任务",
-                params={"evidence_package_id": evidence_package_id, "task_id": task_id},
-            )
-    return submit_task(
-        db,
-        user,
-        project_id,
-        "report",
-        config={"action": "check", "evidence_package_id": package.id, "source_task_id": task_id},
-        idempotency_key=idempotency_key,
-        confirmation_channel=channel,
-        mcp_token_id=mcp_token_id,
-    )

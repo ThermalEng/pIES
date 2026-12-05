@@ -158,7 +158,7 @@ def test_inputs_task_without_snapshot(client: TestClient, db: Session) -> None:
     """无快照任务（非计算任务）返回 snapshot=null，不伪造冻结输入。"""
     owner = make_user(db, "owner_inputs_d")
     pid = _prepare_project(client, db, owner)
-    row = Task(project_id=pid, type="report", status="completed", requested_by=owner.id)
+    row = Task(project_id=pid, type="calc", status="completed", requested_by=owner.id)
     db.add(row)
     db.commit()
     resp = client.get(f"/api/projects/{pid}/tasks/{row.id}/inputs", headers=_h(client, owner))

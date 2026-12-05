@@ -78,7 +78,7 @@ Project Version + Dataset Versions + Planning / Finance / Calc Config Revisions
 
 - Authentication and authorization are enforced exclusively by the backend; frontend route guards provide UX guidance only. The system distinguishes project owners (standard engineers) from trusted operational administrators (managing accounts, storage, and global operational audits).
 - Each account supports multiple independent active sessions: signing out revokes only the current session, whereas changing password or admin deactivation invalidates all existing sessions. Session lifetime is an idle timeout extended by real user actions on visible pages via the session renewal endpoint (background tasks are never cancelled on session expiry); expired, revoked, or credential-rotated sessions require signing in again.
-- Critical operations (permission changes, object cleanup, project/config publication, version restore, system assessments, etc.) write immutable redacted audit logs recording actor, action, target entity, and trace ID without storing passwords, tokens, or large payloads. Administrators inspect audit logs via a read-only cursor-paginated API.
+- Critical operations (permission changes, object cleanup, project/config publication, version restore, result selection, etc.) write immutable redacted audit logs recording actor, action, target entity, and trace ID without storing passwords, tokens, or large payloads. Administrators inspect audit logs via a read-only cursor-paginated API.
 
 ## Modeling and Design Reference
 

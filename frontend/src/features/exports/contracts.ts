@@ -1,7 +1,6 @@
 /** Excel 导出请求。 */
 export interface ExportExcelRequestDto {
   evidence_package_id: number
-  assessment_id: number
   lang: 'zh' | 'en'
 }
 

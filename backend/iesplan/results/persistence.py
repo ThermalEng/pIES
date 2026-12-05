@@ -1,17 +1,15 @@
-"""结果域 repository SQL 实现（证据/评估/索引/选中/报告表，归属 results）。
+"""结果域 repository SQL 实现（证据/索引/选中/报告表，归属 results）。
 
 实现规则：
-- 证据/评估/选中只 INSERT（不可变）；索引 latest 切换与选中 current
-  切换在同事务内完成（旧行翻转 + 新行插入）， savepoint 语义由调用方
-  事务保证；绝不 commit/rollback；
-- 系统评估与人工评估走不同方法，禁止互相转换。
+- 证据包与选中记录只 INSERT（不可变）；索引 latest 切换与选中 current
+  切换在同事务内完成（旧行翻转 + 新行插入），savepoint 语义由调用方
+  事务保证；绝不 commit/rollback。
 """
 
 from __future__ import annotations
 
 from collections.abc import Collection
 from datetime import datetime
-from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy import (
@@ -20,7 +18,6 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
-    Numeric,
     Text,
     func,
     select,
@@ -28,14 +25,12 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from iesplan.db import (
-    JSONB,
     Base,
     bigint_pk,
 )
 from iesplan.results.contracts import (
     EvidencePackageRecord,
     ReportRecord,
-    ResultAssessmentRecord,
     ResultIndexRecord,
     ResultSelectionRecord,
 )
@@ -59,30 +54,12 @@ def _row_to_evidence(row: EvidencePackage) -> EvidencePackageRecord:
     )
 
 
-def _row_to_assessment(row: ResultAssessment) -> ResultAssessmentRecord:
-    return ResultAssessmentRecord(
-        id=row.id,
-        evidence_package_id=row.evidence_package_id,
-        assessor=row.assessor,
-        dimension_physical=row.dimension_physical,
-        dimension_optimality=row.dimension_optimality,
-        dimension_financial=row.dimension_financial,
-        dimension_reliability=row.dimension_reliability,
-        assessed_by=row.assessed_by,
-        overall_score=float(row.overall_score) if row.overall_score is not None else None,
-        comment=row.comment,
-        detail=row.detail,
-        created_at=_iso(row.created_at),
-    )
-
-
 def _row_to_index(row: ResultIndex) -> ResultIndexRecord:
     return ResultIndexRecord(
         id=row.id,
         project_id=row.project_id,
         project_version_id=row.project_version_id,
         evidence_package_id=row.evidence_package_id,
-        assessment_id=row.assessment_id,
         is_latest=row.is_latest,
         created_at=_iso(row.created_at),
     )
@@ -175,20 +152,6 @@ def list_evidence_for_tasks(db: Session, task_ids: Collection[int]) -> list[Evid
     return [_row_to_evidence(row) for row in rows]
 
 
-def list_package_assessments(db: Session, package_id: int) -> list[ResultAssessmentRecord]:
-    """证据包全部评估行（id 升序；项目包导出归档用）。"""
-    rows = (
-        db.execute(
-            select(ResultAssessment)
-            .where(ResultAssessment.evidence_package_id == package_id)
-            .order_by(ResultAssessment.id)
-        )
-        .scalars()
-        .all()
-    )
-    return [_row_to_assessment(row) for row in rows]
-
-
 def list_package_index(db: Session, package_id: int) -> list[ResultIndexRecord]:
     """证据包结果索引行（项目包导出归档用）。"""
     rows = (
@@ -238,131 +201,6 @@ def latest_evidence_for_tasks(db: Session, task_ids: Collection[int]) -> dict[in
 
 
 # ---------------------------------------------------------------------------
-# 评估
-# ---------------------------------------------------------------------------
-
-
-def _insert_assessment(
-    db: Session,
-    *,
-    evidence_package_id: int,
-    assessor: str,
-    dimensions: dict[str, str],
-    overall_score: float | None,
-    detail: dict[str, Any] | None,
-    assessed_by: int | None,
-    comment: str | None,
-) -> ResultAssessmentRecord:
-    row = ResultAssessment(
-        evidence_package_id=evidence_package_id,
-        assessor=assessor,
-        assessed_by=assessed_by,
-        dimension_physical=dimensions["physical"],
-        dimension_optimality=dimensions["optimality"],
-        dimension_financial=dimensions["financial"],
-        dimension_reliability=dimensions["reliability"],
-        overall_score=overall_score,
-        comment=comment,
-        detail=detail,
-    )
-    db.add(row)
-    db.flush()
-    return _row_to_assessment(row)
-
-
-def create_system_assessment(
-    db: Session,
-    *,
-    evidence_package_id: int,
-    dimensions: dict[str, str],
-    overall_score: float | None = None,
-    detail: dict[str, Any] | None = None,
-    assessed_by: int | None = None,
-    comment: str | None = None,
-) -> ResultAssessmentRecord:
-    """写入系统评估（assessor='system'）。"""
-    return _insert_assessment(
-        db,
-        evidence_package_id=evidence_package_id,
-        assessor="system",
-        dimensions=dimensions,
-        overall_score=overall_score,
-        detail=detail,
-        assessed_by=assessed_by,
-        comment=comment,
-    )
-
-
-def create_human_assessment(
-    db: Session,
-    *,
-    evidence_package_id: int,
-    assessed_by: int,
-    dimensions: dict[str, str],
-    overall_score: float | None = None,
-    comment: str | None = None,
-    detail: dict[str, Any] | None = None,
-) -> ResultAssessmentRecord:
-    """写入人工评估（assessor='human'）。"""
-    return _insert_assessment(
-        db,
-        evidence_package_id=evidence_package_id,
-        assessor="human",
-        dimensions=dimensions,
-        overall_score=overall_score,
-        detail=detail,
-        assessed_by=assessed_by,
-        comment=comment,
-    )
-
-
-def get_assessment(db: Session, assessment_id: int) -> ResultAssessmentRecord | None:
-    """按主键取评估；不存在返回 None。"""
-    row = db.get(ResultAssessment, assessment_id)
-    return _row_to_assessment(row) if row is not None else None
-
-
-def latest_assessment(db: Session, evidence_package_id: int) -> ResultAssessmentRecord | None:
-    """取证据包最新评估（id 倒序首个）；无返回 None。"""
-    row = db.execute(
-        select(ResultAssessment)
-        .where(ResultAssessment.evidence_package_id == evidence_package_id)
-        .order_by(ResultAssessment.id.desc())
-        .limit(1)
-    ).scalar_one_or_none()
-    return _row_to_assessment(row) if row is not None else None
-
-
-def list_assessments(db: Session, evidence_package_id: int) -> list[ResultAssessmentRecord]:
-    """取证据包全部评估（id 倒序）。"""
-    rows = (
-        db.execute(
-            select(ResultAssessment)
-            .where(ResultAssessment.evidence_package_id == evidence_package_id)
-            .order_by(ResultAssessment.id.desc())
-        )
-        .scalars()
-        .all()
-    )
-    return [_row_to_assessment(row) for row in rows]
-
-
-def list_assessments_for_task(db: Session, task_id: int) -> list[ResultAssessmentRecord]:
-    """任务全部证据包上的评估历史（id 倒序）。"""
-    rows = (
-        db.execute(
-            select(ResultAssessment)
-            .join(EvidencePackage, EvidencePackage.id == ResultAssessment.evidence_package_id)
-            .where(EvidencePackage.task_id == task_id)
-            .order_by(ResultAssessment.id.desc())
-        )
-        .scalars()
-        .all()
-    )
-    return [_row_to_assessment(row) for row in rows]
-
-
-# ---------------------------------------------------------------------------
 # 索引 / 选中
 # ---------------------------------------------------------------------------
 
@@ -373,9 +211,8 @@ def point_index_latest(
     project_id: int,
     project_version_id: int,
     evidence_package_id: int,
-    assessment_id: int | None = None,
 ) -> ResultIndexRecord:
-    """将版本索引指向新证据（同证据只更新评估指针；新证据则旧 latest 翻转后插入新行）。"""
+    """将版本索引指向新证据（同证据直接返回；新证据则旧 latest 翻转后插入新行）。"""
     existing = db.execute(
         select(ResultIndex).where(
             ResultIndex.project_version_id == project_version_id,
@@ -383,8 +220,6 @@ def point_index_latest(
         )
     ).scalar_one_or_none()
     if existing is not None and existing.evidence_package_id == evidence_package_id:
-        existing.assessment_id = assessment_id
-        db.flush()
         return _row_to_index(existing)
     if existing is not None:
         existing.is_latest = False
@@ -393,7 +228,6 @@ def point_index_latest(
         project_id=project_id,
         project_version_id=project_version_id,
         evidence_package_id=evidence_package_id,
-        assessment_id=assessment_id,
         is_latest=True,
     )
     db.add(row)
@@ -504,7 +338,6 @@ def publish_result_index(
     project_id: int,
     project_version_id: int,
     evidence_package_id: int,
-    assessment_id: int | None,
     only_if_latest_owner_task_id: int | None = None,
 ) -> int:
     """Publish ResultIndex while preserving newer tasks' is_latest on retry."""
@@ -538,7 +371,6 @@ def publish_result_index(
         project_id=project_id,
         project_version_id=project_version_id,
         evidence_package_id=evidence_package_id,
-        assessment_id=assessment_id,
         is_latest=promote_latest,
     )
     db.add(row)
@@ -546,27 +378,9 @@ def publish_result_index(
     return int(row.id)
 
 
-def point_index_assessment(db: Session, evidence_package_id: int, assessment_id: int) -> int:
-    """挂接最新评估引用（同证据包索引行 assessment_id 可 UPDATE；返回行数）。"""
-    rows = (
-        db.execute(
-            select(ResultIndex).where(ResultIndex.evidence_package_id == evidence_package_id)
-        )
-        .scalars()
-        .all()
-    )
-    for row in rows:
-        row.assessment_id = assessment_id
-    db.flush()
-    return len(rows)
-
-
 # ---------------------------------------------------------------------------
 # ORM 表定义: Wave2A 由 iesplan.models.result 迁入, 表真相归本域所有。
 # ---------------------------------------------------------------------------
-
-#: 评估维度取值(01 §8.2)
-DIMENSION_VALUES: tuple[str, ...] = ("pass", "fail", "unknown")
 
 
 class EvidencePackage(Base):
@@ -594,56 +408,8 @@ class EvidencePackage(Base):
     )
 
 
-class ResultAssessment(Base):
-    """结果评估(四维, 不可变, 01 §8.2)。"""
-
-    __tablename__ = "result_assessments"
-
-    id: Mapped[int] = bigint_pk()
-    evidence_package_id: Mapped[int] = mapped_column(
-        ForeignKey("evidence_packages.id"), nullable=False
-    )
-    assessor: Mapped[str] = mapped_column(Text, nullable=False)
-    assessed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
-    dimension_physical: Mapped[str] = mapped_column(Text, nullable=False)
-    dimension_optimality: Mapped[str] = mapped_column(Text, nullable=False)
-    dimension_financial: Mapped[str] = mapped_column(Text, nullable=False)
-    dimension_reliability: Mapped[str] = mapped_column(Text, nullable=False)
-    overall_score: Mapped[float | None] = mapped_column(Numeric(5, 2))
-    comment: Mapped[str | None] = mapped_column(Text)
-    detail: Mapped[dict | None] = mapped_column(JSONB)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=sa.func.now()
-    )
-
-    __table_args__ = (
-        CheckConstraint("assessor IN ('system','human')", name="ck_result_assessments_assessor"),
-        CheckConstraint(
-            f"dimension_physical IN {DIMENSION_VALUES!r}", name="ck_result_assessments_physical"
-        ),
-        CheckConstraint(
-            f"dimension_optimality IN {DIMENSION_VALUES!r}", name="ck_result_assessments_optimality"
-        ),
-        CheckConstraint(
-            f"dimension_financial IN {DIMENSION_VALUES!r}", name="ck_result_assessments_financial"
-        ),
-        CheckConstraint(
-            f"dimension_reliability IN {DIMENSION_VALUES!r}", name="ck_result_assessments_reliability"
-        ),
-        CheckConstraint(
-            "overall_score IS NULL OR overall_score BETWEEN 0 AND 100",
-            name="ck_result_assessments_score",
-        ),
-        Index(
-            "idx_result_assessments_evidence",
-            "evidence_package_id",
-            sa.text("created_at DESC"),
-        ),
-    )
-
-
 class ResultIndex(Base):
-    """结果索引(仅最新评估引用, 01 §8.3)。"""
+    """结果索引(指向版本最新证据包, 01 §8.3)。"""
 
     __tablename__ = "result_index"
 
@@ -651,7 +417,6 @@ class ResultIndex(Base):
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), nullable=False)
     project_version_id: Mapped[int] = mapped_column(ForeignKey("project_versions.id"), nullable=False)
     evidence_package_id: Mapped[int] = mapped_column(ForeignKey("evidence_packages.id"), nullable=False)
-    assessment_id: Mapped[int | None] = mapped_column(ForeignKey("result_assessments.id"))
     is_latest: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=sa.text("true"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=sa.func.now()
@@ -720,7 +485,4 @@ class Report(Base):
 
 
 #: 本域拥有的不可变表(仅 INSERT, 禁止 UPDATE/DELETE)
-IMMUTABLE_TABLES: tuple[str, ...] = (
-    "evidence_packages",
-    "result_assessments",
-)
+IMMUTABLE_TABLES: tuple[str, ...] = ("evidence_packages",)

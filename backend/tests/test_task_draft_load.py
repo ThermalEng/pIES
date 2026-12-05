@@ -286,7 +286,7 @@ def test_load_draft_task_without_snapshot_400(client: TestClient, db: Session) -
     pid = _prepare_project(client, db, owner)
     rev_before = _draft_revision(client, pid, owner)
     versions_before = len(_versions(client, pid, owner))
-    row = Task(project_id=pid, type="report", status="completed", requested_by=owner.id)
+    row = Task(project_id=pid, type="calc", status="completed", requested_by=owner.id)
     db.add(row)
     db.commit()
     resp = client.post(
@@ -348,13 +348,58 @@ def test_load_draft_writes_working_evaluation_and_params(client: TestClient, db:
         {"t": 1, "ratio": "0.4"},
     ]
     assert working["maintenance_expenses"] == [{"year": 2, "amount": "10.5", "currency": "CNY", "terms": []}]
-    assert working["task_params"] == {"priority": 3}
+    assert "task_params" not in working
     # 服务端确认人/时间不进入工作副本（重提时由服务端重写）。
     assert "confirmed_by" not in working
     assert "confirmed_at" not in working
     # 冻结快照本身未被载入改动（确认块仍带确认人/时间）。
     assert snap["evaluation"]["confirmed_by"] == owner.id
     assert isinstance(snap["evaluation"]["confirmed_at"], str)
+
+
+def test_load_draft_evaluator_retry_restores_source_task_type(client: TestClient, db: Session) -> None:
+    """evaluator_retry 任务执行 load-draft 须还原源任务真实计算类型（optimization，而非回落 calc）。"""
+    from iesplan.application.worker import save_evaluator_retry_request
+
+    owner = make_user(db, "owner_loaddraft_retry")
+    pid = _prepare_project(client, db, owner)
+    rev = _save_config(client, pid, owner)
+    status, body = _submit_task(
+        client,
+        pid,
+        owner,
+        task_type="optimization",
+        config={"config_revision": rev},
+        idempotency_key="loaddraft-retry-src",
+    )
+    assert status == 201, body
+    src_task_id = int(body["task"]["id"])
+    src_snap_id = int(body["task"]["calc_snapshot_id"])
+    retry_row = Task(
+        project_id=pid,
+        type="evaluator_retry",
+        status="completed",
+        calc_snapshot_id=src_snap_id,
+        requested_by=owner.id,
+    )
+    db.add(retry_row)
+    db.flush()
+    save_evaluator_retry_request(
+        db,
+        retry_task_id=retry_row.id,
+        source_task_id=src_task_id,
+        evaluator="ies.evaluator.financial@1.0.0",
+        base_evidence_id=1,
+        idempotency_key="loaddraft-retry-ev",
+    )
+    db.commit()
+
+    loaded = client.post(
+        f"/api/projects/{pid}/tasks/{retry_row.id}/load-draft", headers=_h(client, owner)
+    )
+    assert loaded.status_code == 200, loaded.text
+    working = _draft_content(client, pid, owner)["task_working_inputs"]
+    assert working["task_type"] == "optimization"
 
 
 def test_task_set_working_inputs_command(client: TestClient, db: Session) -> None:
