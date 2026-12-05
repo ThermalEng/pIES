@@ -472,6 +472,14 @@ test.describe('E5a open ecosystem product integration', () => {
                 attempt_id: 1,
                 finished_at: '2026-11-28T00:01:00Z',
               },
+              {
+                evaluator: 'acme.evaluator.reliability@1.0.0',
+                status: 'succeeded',
+                contract: 'ies.evaluation-report@1.0.0',
+                error: null,
+                attempt_id: 1,
+                finished_at: '2026-11-28T00:01:05Z',
+              },
             ],
             evaluation_reports: [
               {
@@ -502,6 +510,16 @@ test.describe('E5a open ecosystem product integration', () => {
                   },
                 ],
               },
+              {
+                evaluator: 'acme.evaluator.reliability@1.0.0',
+                schema: 'ies.evaluation-report',
+                schema_version: '1.0.0',
+                title: 'Reliability Self-Describing Report',
+                summary: 'Supply reliability evaluation report',
+                metrics: [{ id: 'lpsp', label: 'LPSP', value: 0.0, unit: '%' }],
+                charts: [],
+                tables: [],
+              },
             ],
           },
         },
@@ -521,14 +539,41 @@ test.describe('E5a open ecosystem product integration', () => {
     })
 
     await page.goto(`/projects/${project.id}/results`)
-    await expect(page.getByText('Carbon Self-Describing Report')).toBeVisible()
-    await expect(page.getByText('Generated directly from schema output')).toBeVisible()
-    await expect(page.locator('[data-eval-report="acme.evaluator.carbon@1.0.0"] svg')).toBeVisible()
-    await expect(page.getByRole('cell', { name: 'Grid' })).toBeVisible()
+    // 多评价器各自生成顶层动态页签, 不在概览页纵向堆叠报告正文
+    const carbonTab = page.getByRole('tab', { name: 'Carbon Self-Describing Report' })
+    const reliabilityTab = page.getByRole('tab', { name: 'Reliability Self-Describing Report' })
+    await expect(carbonTab).toBeVisible()
+    await expect(reliabilityTab).toBeVisible()
+    await expect(page.locator('[data-eval-report="acme.evaluator.carbon@1.0.0"]')).toHaveCount(0)
+    await expect(page.locator('[data-eval-report="acme.evaluator.reliability@1.0.0"]')).toHaveCount(0)
 
+    // 概览页重试失败评价器仍可直接触发
     await page.getByRole('button', { name: /重试评价器|Retry Evaluator/i }).click()
     await expect.poll(() => retried).toBe(true)
     await expect(page.getByText(/已提交评价器.*重试请求|Retry submitted for evaluator/i)).toBeVisible()
+
+    // 切换到第一个评价器动态页签: 仅渲染该评价器图表与明细表
+    await carbonTab.click()
+    await expect(page).toHaveURL(/tab=eval%3Aacme\.evaluator\.carbon%401\.0\.0/)
+    await expect(page.getByText('Generated directly from schema output')).toBeVisible()
+    await expect(page.locator('[data-eval-report="acme.evaluator.carbon@1.0.0"] svg')).toBeVisible()
+    await expect(page.getByRole('cell', { name: 'Grid' })).toBeVisible()
+    await expect(page.locator('[data-eval-report="acme.evaluator.reliability@1.0.0"]')).toHaveCount(0)
+
+    // 切换到第二个评价器动态页签: 仅渲染第二个评价器报告
+    await reliabilityTab.click()
+    await expect(page).toHaveURL(/tab=eval%3Aacme\.evaluator\.reliability%401\.0\.0/)
+    await expect(page.getByText('Supply reliability evaluation report')).toBeVisible()
+    await expect(page.locator('[data-eval-report="acme.evaluator.reliability@1.0.0"]')).toBeVisible()
+    await expect(page.locator('[data-eval-report="acme.evaluator.carbon@1.0.0"]')).toHaveCount(0)
+
+    // URL 直达评价器页签可正常恢复
+    await page.reload()
+    await expect(page.getByRole('tab', { name: 'Reliability Self-Describing Report' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    await expect(page.getByText('Supply reliability evaluation report')).toBeVisible()
 
     // ConfigPage 动态 stage-catalog: 布尔参数往返勾选(true/false) + {target: {instance, interface}, algorithm} 预测保存载荷校验
     let capturedConfigPayload: Record<string, unknown> | null = null

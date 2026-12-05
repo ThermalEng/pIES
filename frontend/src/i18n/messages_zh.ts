@@ -716,6 +716,7 @@ export const messagesZh: Record<string, string> = {
   'ies.result.evaluator_retry_btn': '重试评价器',
   'ies.result.evaluator_retry_ok': '已提交评价器「{evaluator}」重试请求，请稍候刷新查看最新结果',
   'ies.result.eval_reports_title': '评价器报告',
+  'ies.result.open_evaluator_report': '查看报告',
   'ies.result.eval_report_charts_tables': '含 {charts} 个图表、{tables} 张明细表',
   'ies.result.irr_numeric_failure': '数值失败',
   'ies.result.env_card': '环境',
