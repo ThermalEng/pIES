@@ -54,19 +54,55 @@ def upgrade_retire_builtin_assessment(conn: Connection) -> int:
         cols = {col["name"] for col in col_defs}
         if "assessment_id" in cols:
             if is_pg:
+                # 正式部署仅支持 PostgreSQL，ALTER TABLE DROP COLUMN 原生保留主键、其余外键与索引。
                 conn.execute(text("ALTER TABLE result_index DROP COLUMN IF EXISTS assessment_id"))
             else:
-                # SQLite 不允许 DROP 被表级 FOREIGN KEY 引用的列（ORM 建表形态），重建表去列。
-                keep_cols = [col["name"] for col in col_defs if col["name"] != "assessment_id"]
+                # SQLite 仅用于单元测试；其不允许 DROP 被表级 FOREIGN KEY 引用的列，
+                # 重建表并恢复主键与索引约束。
+                has_created_at = "created_at" in cols
+                keep_cols = [
+                    "id",
+                    "project_id",
+                    "project_version_id",
+                    "evidence_package_id",
+                    "is_latest",
+                ]
+                created_col_ddl = ""
+                if has_created_at:
+                    keep_cols.append("created_at")
+                    created_col_ddl = ", created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
                 col_list = ", ".join(keep_cols)
                 conn.execute(
                     text(
-                        f"CREATE TABLE _result_index_migrated AS "
+                        "CREATE TABLE _result_index_migrated ("
+                        "id INTEGER PRIMARY KEY, "
+                        "project_id INTEGER NOT NULL, "
+                        "project_version_id INTEGER NOT NULL, "
+                        "evidence_package_id INTEGER NOT NULL, "
+                        "is_latest BOOLEAN NOT NULL DEFAULT 1"
+                        f"{created_col_ddl})"
+                    )
+                )
+                conn.execute(
+                    text(
+                        f"INSERT INTO _result_index_migrated ({col_list}) "
                         f"SELECT {col_list} FROM result_index"
                     )
                 )
                 conn.execute(text("DROP TABLE result_index"))
                 conn.execute(text("ALTER TABLE _result_index_migrated RENAME TO result_index"))
+                conn.execute(
+                    text(
+                        "CREATE UNIQUE INDEX uq_result_index_latest "
+                        "ON result_index (project_version_id) WHERE is_latest"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "CREATE INDEX idx_result_index_project "
+                        "ON result_index (project_id, project_version_id DESC)"
+                    )
+                )
             dropped += 1
 
     if "result_assessments" in existing_tables:

@@ -1,7 +1,7 @@
 """结果域规则(证据状态、载荷清单与规划解投影，归属 results)。
 
 本模块为纯规则，不触事务、不读写跨域数据：
-- 证据包状态、选中类型、证据内容 schema 版本与载荷必需键；
+- 证据包状态、选中类型、证据内容 schema 版本；
 - 封存解变量 × 同快照冻结规划变量投影。
 
 专业结果评价（财务、可靠性、敏感性、碳排或多方案比选等）统一经开放的
@@ -27,18 +27,6 @@ SELECTION_TYPES: tuple[str, ...] = ("adopt", "reference")
 
 #: 证据内容 schema 版本
 EVIDENCE_SCHEMA_VERSION = "1.0.0"
-
-#: 证据载荷必需字段(清单部分)
-REQUIRED_EVIDENCE_KEYS: tuple[str, ...] = (
-    "snapshot_id",
-    "algorithm",
-    "seed",
-    "stop_condition",
-    "solve",
-    "metrics",
-    "hourly_refs",
-    "content",
-)
 
 
 def evidence_inner(payload: dict[str, Any]) -> dict[str, Any]:

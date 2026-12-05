@@ -60,7 +60,7 @@ from iesplan.devices.parser2 import parse_device_model_v2
 from iesplan.finance import EvaluationInput, effective_from_yaml
 from iesplan.identity import UserRecord
 from iesplan.modeling import build_math_contribution
-from iesplan.results.persistence import EvidencePackage, ResultAssessment, ResultIndex
+from iesplan.results.persistence import EvidencePackage, ResultIndex
 from iesplan.storage import put_object
 from iesplan.storage import service as storage_service
 from iesplan.storage.adapters.filesystem import FileSystemBlobStore
@@ -789,31 +789,16 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
             )
             db.add(ep)
             db.flush()
-            assess = ResultAssessment(
-                evidence_package_id=ep.id,
-                assessor="system",
-                assessed_by=uid,
-                dimension_physical="pass",
-                dimension_optimality="pass",
-                dimension_financial="pass",
-                dimension_reliability="pass",
-                overall_score=95.0,
-                comment="ok",
-                detail={},
-            )
-            db.add(assess)
-            db.flush()
             db.add(
                 ResultIndex(
                     project_id=proj.id,
                     project_version_id=ver.id,
                     evidence_package_id=ep.id,
-                    assessment_id=assess.id,
                     is_latest=True,
                 )
             )
             db.commit()
-            xlsx_bytes = export_excel(db, user, proj.id, ep.id, assess.id, lang="zh")
+            xlsx_bytes = export_excel(db, user, proj.id, ep.id, lang="zh")
             wb = load_workbook(filename=__import__("io").BytesIO(xlsx_bytes))
             title_sheet = validated_report["title"][:31]
             assert title_sheet in wb.sheetnames

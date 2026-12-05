@@ -86,7 +86,7 @@ As campus and building energy systems evolve from single-carrier supply toward m
 
 1. **High-Fidelity Equipment Catalog & Mixed Assets**: Built-in `pv`, `battery`, `heat_pump`, `gas_boiler`, `electric_chiller`, `grid_connection`, `transport_pipe`, and multi-carrier loads, plus project-scoped custom model templates ([Models & Algorithms](manual/developer-guide/en-US/customization-center.md)) and mixed `existing` / `new` sizing.
 2. **8760h Time-Series Validation & Built-In Samples**: Non-leap 365-day CSV ingestion (`step` or fixed UTC offset timestamps) with per-row structural diagnostics and one-click sample dataset generation.
-3. **Full-Lifecycle Finance & 4D Assessment**: Construction installment schedules (`payments`), periodic renewals (`maintenance_expenses`), static/dynamic payback, NPV, classified FIRR states, and [baseline difference comparisons](manual/user-guide/en-US/results-and-exports.md) with explicit tax boundaries ([Concepts, Units, and Limits](manual/user-guide/en-US/concepts-and-limits.md)).
+3. **Full-Lifecycle Finance & Open Evaluator Plugins**: Construction installment schedules (`payments`), periodic renewals (`maintenance_expenses`), static/dynamic payback, NPV, classified FIRR states, and [baseline difference comparisons](manual/user-guide/en-US/results-and-exports.md), extensible in parallel via open evaluator plugins for carbon, reliability, and domain metrics with explicit tax boundaries ([Concepts, Units, and Limits](manual/user-guide/en-US/concepts-and-limits.md)).
 4. **Revision Lineage & Offline Project Packages**: Apply optimal capacities back into immutable project `Revision` snapshots, or export self-contained `.zip` archives with conflict-aware offline import proposals.
 
 ---

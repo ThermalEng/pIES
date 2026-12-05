@@ -407,6 +407,11 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
                     "backend/iesplan/modeling/",
                     "backend/iesplan/assembly/",
                     "backend/iesplan/devices/",
+                    "backend/iesplan/results/",
+                    "backend/iesplan/tasks/",
+                    "backend/iesplan/storage/",
+                    "backend/iesplan/application/packages/",
+                    "backend/iesplan/application/worker/",
                 )
             ):
                 plugins_run = True
@@ -683,6 +688,8 @@ def self_test() -> None:
     assert "test_finance_triplet.py" in pick(["backend/iesplan/finance/triplet.py"])["backend_tests"]
     assert "test_auth_api.py" in pick(["backend/iesplan/api/auth.py"])["backend_tests"]
     assert "test_financial_display.py" in pick(["backend/iesplan/results/rules.py"])["backend_tests"]
+    assert pick(["backend/iesplan/results/persistence.py"])["plugins_run"] == "true"
+    assert pick(["backend/iesplan/application/packages/transfers.py"])["plugins_run"] == "true"
     assert (
         "economic-bindings-issue03.spec.ts"
         in pick(["frontend/src/features/finance/api.ts"])["browser_specs"]
