@@ -6,12 +6,25 @@ This page records only implemented and accepted changes in reverse chronological
 
 | Scope | Current Status |
 |---|---|
-| Repository product version (`backend/pyproject.toml`) | `1.5.0` |
+| Repository product version (`backend/pyproject.toml`) | `1.6.0` |
 | Latest released version | `1.3.0` (2026-12-02 retired standalone SDK, migrated official core stage plugins and base device models into Market, shipped offline demo packages, and synced standalone `pIES-Market`) |
-| General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, engineering semantics & dataset profiling, and MCP collaborative workflow delivered |
-| Next development target | `1.6.0` (Frontend Visual Design and UX Polish) |
-| Limited pilot release version | `1.5.0` |
+| General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, engineering semantics & dataset profiling, MCP collaborative workflow, and full-site visual design & UX polish delivered |
+| Next development target | `1.7.0` (End-to-End Engineering Case Regression and Acceptance) |
+| Limited pilot release version | `1.6.0` |
 | First general public release version | `2.0.0` |
+
+## `1.6.0` — Frontend Visual Design & UX Polish
+
+### 2026-12-06 — Full-Site Visual Design System, Light/Dark Theme Overhaul, Page-by-Page UX Polish, and `1.6.0` Release
+
+- **When completed**: Completed across five incremental stages (S1 60-screenshot visual audit → S2 design tokens & core workbench templates → S3/S4 full-site remaining pages & shared primitives → S5 showcase refresh & version alignment) on 2026-12-05 to 2026-12-06 with full-stack Docker tests, Playwright Chromium E2E, and independent visual QA, formally delivering **`1.6.0`**.
+- **What changed**:
+  - Established `frontend/DESIGN.md` and a single CSS token source (`frontend/src/styles.css`): crisp neutral cool-gray light canvas (`#F5F7FA`) + pure white surfaces (`#FFFFFF`) + subtle borders (`#E2E6ED`), paired with a calm 3-step charcoal dark ladder (`#0F141C → #161D27 → #1E2734`), solid brand-blue primary CTAs with white text, WCAG AA ≥ 4.5:1 `--ies-primary-text` for links and active indicators, decoupled scientific chart palette (`--ies-viz-*`), and energy-carrier palette (`--ies-carrier-*`);
+  - Overhauled core workbench & results templates (S2, PR #113): unified shell, login, segmented project filters, and status badges; improved modeling canvas routing/port clearances and dark dot grid; added `.ies-reading-band` and collapsible snapshots to Finance; fixed diagnostic interpolation and alert nesting on Validation; deduplicated Tasks diagnostics with inline frozen snapshot & config revision traceability; redesigned Results Overview, Financial, and Engineering views with flat KPI strips, full-width cashflow charts, semantic carrier curves, and alternating-dashed overlap notices;
+  - Polished all remaining workbench, standalone, admin, and help pages (S3/S4, PR #114): introduced accessible `<FileInput>` and restrained row-level `danger-outline` buttons, strict single-`<h1>` hierarchy, right-aligned trailing action columns, and collapsible plugin build-log disclosures; upgraded Data, Calc Config (core parameters first), Planning (Objective → Variables → Constraints → System Equations with explicit dual-save clarity), Economic Bindings (compact inline `none` rows and bilingual enum labels), New Model, Customization Center (centered 1280px, compact horizontal market rows), Settings (centered de-boxed layout), Admin Users, Admin Audit (second-precision `HH:mm:ss` timestamps and unified header Refresh), Admin Ecosystem (bounded settings and non-wrapping actions), and Help Center (centered 3-column elevated surfaces and active right on-page TOC);
+  - Preserved zero new frontend runtime dependencies and zero backend/plugin/evaluator/MCP contract changes; refreshed README showcase screenshots and animated tour GIF from the live v1.6.0 stack, and bumped product versions across `backend`, `job_runner`, `market`, `market_gateway`, and Help Center metadata to **`1.6.0`**.
+- **What problem it solved**: Eliminated inconsistent container widths, glaring pastel dark-mode buttons, multi-primary CTA collisions, card-in-card nesting, unstyled OS file inputs, collapsed table action buttons, exposed internal enum codes, and above-the-fold chart clipping, establishing a cohesive engineering-research workbench aesthetic across the entire application.
+- **Release status**: `1.6.0` (S1–S5) is fully delivered and versioned; next milestone continues along the [Roadmap](roadmap.md) with **`1.7.0`** (End-to-End Engineering Case Regression and Acceptance).
 
 ## `1.5.0` — MCP Collaborative Workflow
 

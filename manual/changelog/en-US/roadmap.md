@@ -9,7 +9,7 @@ The Roadmap tracks undelivered feature plans, release ordering, and exit criteri
 - `1.x`: Feature iterations during pilot testing (proprietary contract markers remain fixed at `1.0.0` prior to `2.0` public release);
 - `2.0.0`: First general public release (compatibility and migration policy established prior to release).
 
-## Delivered Baseline Through `1.5.0`
+## Delivered Baseline Through `1.6.0`
 
 ```text
 Third-Party Attack Surface & Public Boundaries (0.2–0.4)
@@ -26,20 +26,14 @@ Third-Party Attack Surface & Public Boundaries (0.2–0.4)
   → Plugin and device parity, offline suite, project clone, and demos (1.3.0)
   → Engineering semantics and dimension-aware step dataset profiles (1.4.0)
   → MCP collaborative workflow, isolated credentials, artifact authoring, and official Skill (1.5.0)
+  → Frontend visual design system, light/dark theme overhaul, and full-site UX polish (1.6.0)
 ```
 
-*(See the [Changelog](README.md) for releases from `0.2.0` through `1.5.0`.)*
+*(See the [Changelog](README.md) for releases from `0.2.0` through `1.6.0`.)*
 
-## Post-`1.5.0` Evolution Plan
+## Post-`1.6.0` Evolution Plan
 
-Feature expansion is frozen as of `1.5.0`; subsequent milestones focus on frontend visual and interaction polish, full-workflow engineering case verification, and public release readiness.
-
-### `1.6.0` — Frontend Visual Design and UX Polish
-
-- Upgrade global design tokens, typographic hierarchy, light/dark theme visual craft, and shared UI primitives;
-- Refine layout density, visual hierarchy, and interaction details across project lists, modeling canvas, data and configuration editors, task center, results charts, Customization Center, and Help Center while preserving existing public contracts and accessibility.
-
-**Exit Criteria**: All primary workflow pages deliver cohesive visual styling, clear hierarchy, contrast compliance, and keyboard accessibility across light and dark themes without breaking frontend–backend contracts, passing frontend builds and Docker browser acceptance.
+Feature expansion is frozen as of `1.5.0` and the full-site frontend visual and UX overhaul is delivered in `1.6.0`; subsequent milestones focus on full-workflow engineering case verification and public release readiness.
 
 ### `1.7.0` — End-to-End Engineering Case Regression and Acceptance
 

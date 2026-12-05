@@ -36,33 +36,33 @@
 
 ## 🎬 Live End-to-End System Tour
 
-All walkthrough frames and UI screenshots below come from a real **Campus Integrated Energy Planning Benchmark** (`20 MW` grid connection + `3,125 kW` PV + `5,000 kWh / 2,500 kW` battery + 14 bound 30-minute load, PV, and monthly TOU tariff CSVs, solved to global optimality at `Gap 0.0%` by built-in **HiGHS 1.7.2 MILP**):
+All walkthrough frames and UI screenshots below are captured directly from a running **pIES v1.6.0** stack on the built-in offline starter project **Campus PV and Gas Heating (`campus-pv-gas.zip`)** (electricity + heat + gas multi-energy topology solved by containerized **HiGHS 1.7.2 MILP** (plugin `ies.solver.highs@1.7.3`) with sealed financial cash flows and engineering dispatch curves):
 
 <p align="center">
-  <img src="frontend/src/assets/brand/pies-workbench-tour.gif" alt="pIES end-to-end workflow tour: custom device template -> 14 30-min datasets bound -> topology & battery parameters -> system equations & objective -> E=26a optimal summary -> 438,288-step dispatch curves" width="90%" />
+  <img src="frontend/src/assets/brand/pies-workbench-tour.gif" alt="pIES v1.6.0 end-to-end workflow tour: multi-energy modeling canvas -> planning configuration -> task traceability -> light results overview & cashflow -> dark engineering curves" width="90%" />
 </p>
 
-### Workbench Gallery (Modeling · Planning · Evaluation · Time-Series Curves)
+### Workbench Gallery (Modeling · Planning · Overview · Dark Engineering Curves)
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="frontend/src/assets/brand/showcase-canvas.png" alt="System Modeling canvas: grid, electric load, PV, and battery topology with parameter inspector drawer" width="100%" /><br />
-      <sub><strong>1. Declarative Multi-Energy Canvas &amp; Inspector</strong> — <code>grid</code> (20 MW), <code>pv_existing</code> (3.125 MW), and <code>battery</code> (5,000 kWh / 2,500 kW) wiring with existing/new asset mixing</sub>
+      <img src="frontend/src/assets/brand/showcase-canvas.png" alt="System Modeling canvas: electricity, heat, and gas multi-energy topology with grouped device library" width="100%" /><br />
+      <sub><strong>1. Declarative Multi-Energy Canvas</strong> — Grouped device palette with carrier-coded electricity (blue), heat (vermilion), and gas (gold) ports and wiring</sub>
     </td>
     <td width="50%" align="center">
-      <img src="frontend/src/assets/brand/showcase-planning.png" alt="Planning Config: declarative system_equations YAML and after-tax NPV maximization objective" width="100%" /><br />
-      <sub><strong>2. System Equations &amp; Optimization Objective</strong> — Explicit <code>system_equations: allocation</code> rules paired with a constrained <code>maximize system.after_tax_npv</code> objective</sub>
+      <img src="frontend/src/assets/brand/showcase-planning.png" alt="Planning Config: optimization objective, device decision variables and bounds, and named constraints" width="100%" /><br />
+      <sub><strong>2. Planning Objective, Variables &amp; Constraints</strong> — Lossless form/YAML switching for explicit objectives, decision variable bounds, and named constraints</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="frontend/src/assets/brand/showcase-results-light.png" alt="Results Summary: 14 bound datasets, proven optimal Gap 0.0%, and E=26 year evaluation parameters" width="100%" /><br />
-      <sub><strong>3. Immutable Solve Evidence &amp; Multi-Year Evaluation</strong> — 14 30-min datasets co-solved over <code>E=26 (K=1, N=25)</code> to proven optimality (<code>Gap 0.0%</code>)</sub>
+      <img src="frontend/src/assets/brand/showcase-results-light.png" alt="Results Overview (Light): solver certification strip, flat financial KPIs, and full-width cashflow bar chart" width="100%" /><br />
+      <sub><strong>3. Immutable Solve Evidence &amp; Overview (Light)</strong> — Solver certification bar, flat financial KPI strip, and full-width sealed evaluation cashflow chart</sub>
     </td>
     <td width="50%" align="center">
-      <img src="frontend/src/assets/brand/showcase-results-dark.png" alt="Engineering Curves: lossless 438,288-step dispatch trajectories across window 0-999" width="100%" /><br />
-      <sub><strong>4. High-Resolution 438,288-Step Dispatch Curves</strong> — Lossless full-resolution window inspection (<code>step 0–999</code>) comparing PV output, grid exchange, and storage cycling</sub>
+      <img src="frontend/src/assets/brand/showcase-results-dark.png" alt="Engineering Curves (Dark): carrier-coded dispatch trajectories with alternating dashed overlap cues" width="100%" /><br />
+      <sub><strong>4. Engineering Dispatch Curves (Dark Theme)</strong> — Calm 3-step charcoal workspace with lossless step browsing and alternating dashed cues for overlapping series</sub>
     </td>
   </tr>
 </table>
