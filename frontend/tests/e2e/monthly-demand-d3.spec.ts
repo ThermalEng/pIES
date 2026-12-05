@@ -405,16 +405,9 @@ test.describe('D3 natural-month demand GUI → task → export', () => {
     expect(fin.annual_operation[0].demand_charge).toBeTruthy()
     expect(Number(fin.annual_operation[0].demand_charge)).toBeGreaterThan(0)
 
-    // Return to Results tabs and open Assessments & Export for Reassess / Export Excel.
+    // Return to Results tabs and open Export tab to download Excel directly.
     await page.getByRole('button', { name: /返回过程与税务|Back to Process & Tax/i }).click()
-    await page.getByRole('tab', { name: /评估与导出|Assessments & Export/i }).click()
-
-    // Excel requires an existing immutable system assessment of this exact
-    // evidence; perform it in the real Results dialog (no implicit bypass).
-    await page.getByRole('button', { name: /重新评估|Reassess/i }).click()
-    const assessmentDialog = page.getByRole('dialog')
-    await assessmentDialog.getByRole('button', { name: /重新运行系统评估|Rerun system assessment/i }).click()
-    await expect(assessmentDialog).toBeHidden()
+    await page.getByRole('tab', { name: /^导出$|^Export$/i }).click()
 
     const seenExports: number[] = []
     page.on('request', (req) => {

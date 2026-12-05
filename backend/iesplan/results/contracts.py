@@ -1,20 +1,18 @@
-"""结果域公开契约(证据/评估/索引/选中/报告表，归属 results)。
+"""结果域公开契约(证据/索引/选中/报告表，归属 results)。
 
-- 证据、评估一经创建不可修改；结果索引只保留最新评估引用；
-- 系统评估与人工评估是不同写入入口（assessor 区分），禁止互相转换；
+- 证据包一经创建不可修改；结果索引只维护版本最新证据引用；
 - 只含不可变值对象与领域错误；不导入 ORM、Session、services 或 application。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 from iesplan.core.errors import AppError, ConflictError, NotFoundError
 
 
 class ResultNotFoundError(NotFoundError):
-    """证据/评估/索引/选中/报告不存在（沿用基类诊断码，不新增码）。"""
+    """证据/索引/选中/报告不存在（沿用基类诊断码，不新增码）。"""
 
 
 class ResultConflictError(ConflictError):
@@ -62,32 +60,13 @@ class EvidencePackageRecord:
 
 
 @dataclass(frozen=True, slots=True)
-class ResultAssessmentRecord:
-    """结果评估（result_assessments 表公开视图，不可变）。"""
-
-    id: int
-    evidence_package_id: int
-    assessor: str
-    dimension_physical: str
-    dimension_optimality: str
-    dimension_financial: str
-    dimension_reliability: str
-    assessed_by: int | None = None
-    overall_score: float | None = None
-    comment: str | None = None
-    detail: dict[str, Any] | None = None
-    created_at: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
 class ResultIndexRecord:
-    """结果索引（result_index 表公开视图，只引用最新评估）。"""
+    """结果索引（result_index 表公开视图，指向版本最新证据包）。"""
 
     id: int
     project_id: int
     project_version_id: int
     evidence_package_id: int
-    assessment_id: int | None = None
     is_latest: bool = True
     created_at: str | None = None
 

@@ -15,8 +15,6 @@ import type {
 } from '../types'
 import {
   getResult,
-  listAssessments,
-  assess as assessResult,
   select as selectResult,
   readHourly,
   retryEvaluator,
@@ -55,8 +53,6 @@ export const api = {
 
   results: {
     result: getResult,
-    assessments: listAssessments,
-    assess: assessResult,
     select: selectResult,
     hourly: readHourly,
     retryEvaluator,

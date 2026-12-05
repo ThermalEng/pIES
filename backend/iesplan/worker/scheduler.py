@@ -207,7 +207,6 @@ class EmbeddedScheduler:
             return
         if self.compute is not None:
             self._fill_pool("compute", self.compute_slots)
-        self._fill_pool("io", self.io_slots)
 
     def _reap_finished(self) -> None:
         with self._lock:

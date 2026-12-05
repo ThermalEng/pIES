@@ -8,10 +8,10 @@ from sqlalchemy.orm import Session
 
 from iesplan import package as package_domain
 from iesplan.application.packages.transfers import export_excel as _export_excel
-from iesplan.core.content import Content
-from iesplan.identity.contracts import UserRecord
 from iesplan.application.projects import ensure_access
+from iesplan.core.content import Content
 from iesplan.core.errors import NotFoundError
+from iesplan.identity.contracts import UserRecord
 from iesplan.storage import add_ref, get_object_content, list_refs, put_object
 
 EXCEL_MEDIA_TYPE = package_domain.EXCEL_MEDIA_TYPE
@@ -30,12 +30,11 @@ def export_excel_report(
     user: UserRecord,
     project_id: int,
     evidence_package_id: int,
-    assessment_id: int,
     lang: str = "zh",
 ) -> dict[str, Any]:
     """生成 Excel 报告并登记对象/引用, 返回导出对象 ID。"""
     excel_bytes = _export_excel(
-        db, user, project_id, evidence_package_id, assessment_id, lang=lang
+        db, user, project_id, evidence_package_id, lang=lang
     )
     try:
         obj = put_object(

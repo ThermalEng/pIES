@@ -167,7 +167,7 @@ def _collect_datasets(db: Session, dataset_version_ids: list[int]) -> list[dict]
 
 
 def _collect_evidence(db: Session, project_id: int) -> list[dict]:
-    """收集项目历史结果证据与评估引用(经任务归属项目，domain-model §快照、任务和结果)。
+    """收集项目历史结果证据引用(经任务归属项目，domain-model §快照、任务和结果)。
 
     任务与快照经 tasks 域公开门面读取, 不直接访问任务表。
     """
@@ -176,7 +176,6 @@ def _collect_evidence(db: Session, project_id: int) -> list[dict]:
     for pkg in packages:
         task = tasks_domain.get_task(db, pkg.task_id)
         snapshot = tasks_domain.get_snapshot(db, pkg.calc_snapshot_id) if pkg.calc_snapshot_id else None
-        assessments = results_domain.list_package_assessments(db, pkg.id)
         index = results_domain.list_package_index(db, pkg.id)
         content: Content | None = None
         obj: dict | None = None
@@ -190,7 +189,6 @@ def _collect_evidence(db: Session, project_id: int) -> list[dict]:
                 "package": pkg,
                 "task": task,
                 "snapshot": snapshot,
-                "assessments": assessments,
                 "index": index,
                 "object": obj,
                 "content": content,
@@ -541,25 +539,9 @@ def _build_package_zip(
                     "canonical_assembly_text": (snapshot.canonical_assembly_text if snapshot else None),
                     "assembly_receipt": snapshot.assembly_receipt if snapshot else None,
                 },
-                "assessments": [
-                    {
-                        "id": a.id,
-                        "assessor": a.assessor,
-                        "dimension_physical": a.dimension_physical,
-                        "dimension_optimality": a.dimension_optimality,
-                        "dimension_financial": a.dimension_financial,
-                        "dimension_reliability": a.dimension_reliability,
-                        "overall_score": float(a.overall_score) if a.overall_score is not None else None,
-                        "comment": a.comment,
-                        "detail": a.detail,
-                        "created_at": a.created_at,
-                    }
-                    for a in item["assessments"]
-                ],
                 "result_index": [
                     {
                         "id": r.id,
-                        "assessment_id": r.assessment_id,
                         "is_latest": r.is_latest,
                         "created_at": r.created_at,
                     }
@@ -1649,7 +1631,6 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
         pkg_meta = doc.get("package") or {}
         task_meta = doc.get("task") or {}
         snapshot_meta = doc.get("snapshot") or {}
-        assessments = doc.get("assessments") or []
         base = evidence_path.removesuffix(".json")
         ref_objects = [
             entry
@@ -1673,22 +1654,6 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
                 "package_id": pkg_meta.get("id"),
                 "task": {k: task_meta.get(k) for k in ("type", "status", "business_outcome")},
                 "snapshot_id": snapshot_meta.get("id"),
-                "assessments": [
-                    {
-                        k: a.get(k)
-                        for k in (
-                            "id",
-                            "assessor",
-                            "dimension_physical",
-                            "dimension_optimality",
-                            "dimension_financial",
-                            "dimension_reliability",
-                            "overall_score",
-                            "comment",
-                        )
-                    }
-                    for a in assessments
-                ],
                 "objects": [
                     {"path": e.get("path"), "object_id": oid}
                     for e, oid in zip(ref_objects, object_ids, strict=False)
@@ -2423,17 +2388,16 @@ def export_excel(
     user: UserRecord,
     project_id: int,
     evidence_package_id: int,
-    assessment_id: int,
     lang: str = "zh",
 ) -> bytes:
     """导出固定模板 Excel 报告(查看者可导出,
     domain-model §快照、任务和结果 / contracts §公共文件契约 / REQ-EXPORT-001)。
 
-    - 固定引用给定证据包与结果评估, 导出时不重新求解(11.2);
+    - 固定引用给定证据包, 导出时不重新求解(11.2);
     - 标题中英双语(默认简体中文); 内容: 项目版本/计算快照/数据版本/计算配置/
-      算法/结果状态/四维结论/主要指标表/设备配置/财务摘要/环境摘要/工程摘要/
-      适用范围与限制;
-    - 注明适用单位与数据来源(数据集版本/溯源/许可证/内容校验值)。
+      算法/结果状态/求解状态/并联评价器结果与自描述评价报告/主要指标表/设备配置/
+      财务摘要/环境摘要/工程摘要/适用范围与限制;
+    - 注明适用单位与数据来源(数据集版本/溯源/许可证)。
     """
     ensure_access(db, user, project_id, "export_excel")
     project = project_domain.require_project(db, project_id)
@@ -2449,13 +2413,6 @@ def export_excel(
         raise NotFoundError(
             "证据包不属于该项目",
             params={"evidence_package_id": evidence_package_id},
-        )
-    assessment = results_domain.get_assessment(db, assessment_id)
-    if assessment is None or assessment.evidence_package_id != evidence.id:
-        raise NotFoundError(
-            "结果评估不存在或与证据包不匹配",
-            params={"assessment_id": assessment_id, "evidence_package_id": evidence.id},
-            location={"object_type": "result_assessments", "object_id": assessment_id},
         )
     snapshot = tasks_domain.get_snapshot(db, evidence.calc_snapshot_id) if evidence.calc_snapshot_id else None
     # Equipment and version metadata belong to the exported task snapshot,
@@ -2538,22 +2495,17 @@ def export_excel(
     overview.append(("计算任务 / Task ID", task.id))
     overview.append(("业务结局 / Business outcome", task.business_outcome or "—"))
     overview.append(("证据包状态 / Evidence status", evidence.status))
-    overview.append(("关联标识 / Reference", f"evidence_package={evidence.id}, assessment={assessment.id}"))
-    overview.append(
-        (
-            "四维结论 / Four-dimension conclusion",
-            f"物理 {assessment.dimension_physical} / 最优 {assessment.dimension_optimality} / "
-            f"财务 {assessment.dimension_financial} / 可靠 {assessment.dimension_reliability}"
-            + (
-                f" | 综合评分 {float(assessment.overall_score)}"
-                if assessment.overall_score is not None
-                else ""
-            ),
+    overview.append(("关联标识 / Reference", f"evidence_package={evidence.id}"))
+    eval_entries = evidence_content.get("evaluator_results") or []
+    if isinstance(eval_entries, list) and eval_entries:
+        eval_summary = "; ".join(
+            f"{entry.get('evaluator', '—')}: {entry.get('status', '—')}"
+            for entry in eval_entries
+            if isinstance(entry, Mapping)
         )
-    )
-    overview.append(("评估意见 / Assessment comment", assessment.comment or "—"))
+        overview.append(("评价器执行 / Evaluators", eval_summary or "—"))
     _write_kv(ws, overview, blank_row=False)
-    # 适用范围与限制(固定引用证据与评估, 不重新求解)
+    # 适用范围与限制(固定引用证据包, 不重新求解)
     applicability = _first_section(evidence_content, "applicability", "scope", "适用")
     ws.append(())
     title = WriteOnlyCell(ws, value="适用范围与限制 / Applicability and limitations")
@@ -2563,8 +2515,8 @@ def export_excel(
     _write_kv(ws, _section_rows(applicability) or [("适用范围", "—")], blank_row=False)
     ws.append(())
     note = WriteOnlyCell(ws,
-        value="本报告固定引用证据包与结果评估, 导出时不重新求解 / "
-        "This report references a fixed evidence package and assessment; no re-solve on export.",
+        value="本报告固定引用不可变证据包, 导出时不重新求解 / "
+        "This report references a fixed immutable evidence package; no re-solve on export.",
     )
     note.data_type = "s"
     note.font = Font(italic=True)
@@ -2681,7 +2633,7 @@ def export_excel(
         audit_domain.AUDIT_PROJECT_EXPORTED,
         "project",
         project.id,
-        result={"kind": "excel", "evidence_package_id": evidence.id, "assessment_id": assessment.id},
+        result={"kind": "excel", "evidence_package_id": evidence.id},
         extra={"lang": lang},
     )
     return buf.getvalue()

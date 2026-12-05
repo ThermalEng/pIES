@@ -448,9 +448,6 @@ test.describe('E5a open ecosystem product integration', () => {
         },
       })
     })
-    await page.route(`**/api/projects/${project.id}/tasks/77/result/assessments`, async (route) => {
-      await route.fulfill({ json: { items: [] } })
-    })
     await page.route(`**/api/projects/${project.id}/tasks/77/result`, async (route) => {
       await route.fulfill({
         json: {
@@ -458,15 +455,12 @@ test.describe('E5a open ecosystem product integration', () => {
             task: { id: 77, type: 'optimization', status: 'completed', business_outcome: 'normal_completion', calc_snapshot_id: 1 },
             evidence_status: 'partial',
             evidence: { id: 770, status: 'partial', object_id: 1, attempt_id: 1, created_at: '2026-11-28T00:01:00Z' },
-            assessment: null,
             metrics_summary: null,
             solver_summary: null,
             financial_evaluation: null,
             financial_absence: 'evaluator_failed',
             planning_solution: null,
             snapshot_refs: null,
-            best: null,
-            plan_summary: null,
             hourly_refs: null,
             selection: null,
             evaluator_results: [

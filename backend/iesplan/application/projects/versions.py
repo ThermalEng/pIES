@@ -658,7 +658,7 @@ def apply_scheme(
 
 
 # 任务提交工作输入的项目侧契约(task_working_inputs, snake_case 业务键):
-# task_type + 评价确认块年份/费率/付款/维护 + 任务级参数 task_params。
+# task_type + 评价确认块年份/费率/付款/维护/比选。
 # 值为冻结业务值原样(数字/清单/定点字符串); 用户编辑中的未完成文本由
 # 前端 mapping 写入同键, 后端只做容器级存放, 不解析、不转显示形态。
 # 评价确认与 FinanceProfile/封闭 CalculationConfig 分离(冻结时去向不变)。
@@ -737,13 +737,30 @@ def load_task_into_draft(
                 )
                 config_revision = row.version
         # 任务提交工作输入: 快照评价确认块(去服务端确认人/时间, 重提时由
-        # 服务端重写)与任务级参数整体替换为本次所选任务的值; 缺席的键不写,
+        # 服务端重写)整体替换为本次所选任务的值; 缺席的键不写,
         # 不沿用草稿旧值、不混入他任务字段。值为冻结业务值原样拷贝(数字/
         # 清单/定点字符串), 显示形态由前端 mapping 负责, 后端不转换。
         # 快照 evaluation 在库内为不可变形态(tuple/mappingproxy, 与提交
         # 冻结同值), 仅经 jsonable 归一为可存 JSON(持久化归一, 非显示转换)。
         evaluation = jsonable(snapshot.evaluation)
-        working_type = task.type if task.type in tasks_domain.SUBMITTABLE_COMPUTE_TYPES else "calc"
+        if task.type in tasks_domain.SUBMITTABLE_COMPUTE_TYPES:
+            working_type = task.type
+        elif task.type == "evaluator_retry":
+            from iesplan.application import worker as worker_app
+
+            directive = worker_app.load_evaluator_retry_directive(db, task.id)
+            source_task = (
+                tasks_domain.get_task(db, int(directive["source_task_id"]))
+                if isinstance(directive, Mapping) and directive.get("source_task_id") is not None
+                else None
+            )
+            working_type = (
+                source_task.type
+                if source_task is not None and source_task.type in tasks_domain.SUBMITTABLE_COMPUTE_TYPES
+                else "calc"
+            )
+        else:
+            working_type = "calc"
         working: dict[str, Any] = {"task_type": working_type}
         for key in _WORKING_EVALUATION_KEYS:
             if key in evaluation:
@@ -753,10 +770,6 @@ def load_task_into_draft(
 
             working["comparison"] = comparison_as_declared(
                 evaluation["comparison"], years=evaluation["evaluation_years"], currency=project.currency)
-        params = body.get("task_params") if isinstance(body, Mapping) else None
-        params = jsonable(params) if isinstance(params, Mapping) else None
-        if isinstance(params, dict) and len(params) > 0:
-            working["task_params"] = params
         draft_content["task_working_inputs"] = working
         new_draft = project_domain.create_draft(
             db,

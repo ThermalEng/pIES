@@ -43,7 +43,7 @@ from iesplan.db import Base  # noqa: E402
 # (与 test_config_api.py / test_integration.py 同一既有做法, 不改生产注册)。
 from iesplan.identity.persistence import User as _UserForDDL  # noqa: E402,F401
 from iesplan.main import create_app  # noqa: E402
-from iesplan.results.persistence import EvidencePackage, ResultAssessment, ResultIndex  # noqa: E402
+from iesplan.results.persistence import EvidencePackage, ResultIndex  # noqa: E402
 from iesplan.storage import get_object, put_object, storage_stats  # noqa: E402
 from iesplan.tasks.persistence import CalcSnapshot, Task  # noqa: E402
 
@@ -138,8 +138,8 @@ def _fresh_db(engine: Engine) -> Session:
 def _seed_evidence(
     db: Session, project_id: int, version_id: int, owner_id: int,
     content_text: bytes | None = None,
-) -> tuple[int, int]:
-    """直接建任务/快照/证据包/评估/结果索引, 返回 (evidence_package_id, assessment_id)。"""
+) -> int:
+    """直接建任务/快照/证据包/结果索引, 返回 evidence_package_id。"""
     content = content_text or json.dumps(
         {
             "kpis": [{"name": "年购电量", "value": 123456.7, "unit": "kWh"}],
@@ -172,20 +172,12 @@ def _seed_evidence(
     )
     db.add(package)
     db.flush()
-    assessment = ResultAssessment(
-        evidence_package_id=package.id, assessor="system", assessed_by=owner_id,
-        dimension_physical="pass", dimension_optimality="pass",
-        dimension_financial="pass", dimension_reliability="pass",
-        overall_score=88.5, comment="ok", detail={},
-    )
-    db.add(assessment)
-    db.flush()
     db.add(ResultIndex(
         project_id=project_id, project_version_id=version_id,
-        evidence_package_id=package.id, assessment_id=assessment.id, is_latest=True,
+        evidence_package_id=package.id, is_latest=True,
     ))
     db.commit()
-    return package.id, assessment.id
+    return package.id
 
 
 # ---------------------------------------------------------------------------
@@ -290,11 +282,11 @@ def test_export_excel_usecase(client: TestClient, db: Session) -> None:
     owner = _user(db, "w2c_xls_owner")
     pid = _project(client, owner, "w2c-Excel项目")
     vid = _version(client, owner, pid)
-    ep_id, a_id = _seed_evidence(db, pid, vid, owner.id)
+    ep_id = _seed_evidence(db, pid, vid, owner.id)
     user = identity_domain.get_user(db, owner.id)
     assert user is not None
 
-    new_bytes = transfers_uc.export_excel(db, user, pid, ep_id, a_id, lang="zh")
+    new_bytes = transfers_uc.export_excel(db, user, pid, ep_id, lang="zh")
     assert new_bytes[:2] == b"PK"
 
     new_title = load_workbook(io.BytesIO(new_bytes))["报告总览"].cell(row=1, column=1).value
@@ -382,11 +374,11 @@ def test_export_excel_renders_sealed_financial_evaluation(
     sealed = json.dumps(
         {"kpis": [], "financial_evaluation": _sealed_k1n2()}, ensure_ascii=False
     ).encode("utf-8")
-    ep_id, a_id = _seed_evidence(db, pid, vid, owner.id, content_text=sealed)
+    ep_id = _seed_evidence(db, pid, vid, owner.id, content_text=sealed)
     user = identity_domain.get_user(db, owner.id)
     assert user is not None
 
-    new_bytes = transfers_uc.export_excel(db, user, pid, ep_id, a_id, lang="zh")
+    new_bytes = transfers_uc.export_excel(db, user, pid, ep_id, lang="zh")
     sheet = load_workbook(io.BytesIO(new_bytes))["财务摘要"]
     text = "\n".join(str(cell.value) for row in sheet.iter_rows() for cell in row)
     assert "评价年限 E" in text and "3" in text
@@ -435,12 +427,12 @@ def test_export_excel_preserves_named_costs_and_amount_values(
          "values": [{"period": 13, "value": "8.1250"}]},
     ]
     before = json.dumps(fin, sort_keys=True)
-    evidence_id, assessment_id = _seed_evidence(
+    evidence_id = _seed_evidence(
         db, pid, vid, owner.id,
         content_text=json.dumps({"financial_evaluation": fin}).encode(),
     )
     user = identity_domain.get_user(db, owner.id)
-    wb = load_workbook(io.BytesIO(transfers_uc.export_excel(db, user, pid, evidence_id, assessment_id)))
+    wb = load_workbook(io.BytesIO(transfers_uc.export_excel(db, user, pid, evidence_id)))
     assert list(wb["命名成本明细"].iter_rows(min_row=3, values_only=True)) == [
         ("first", "shared", "annual_fixed_om", "service", "scalar", 0,
          "25.0000000000000000000001", "27.50", "2.50", "25.0000", "CNY/a"),
@@ -509,10 +501,10 @@ def test_export_excel_preserves_occurrence_payments_assets_and_tax_outlets(
                      "paid": "0.400000000000000001"}],
     }
     original = json.dumps(fin, sort_keys=True)
-    eid, aid = _seed_evidence(db, pid, vid, owner.id,
+    eid = _seed_evidence(db, pid, vid, owner.id,
                               content_text=json.dumps({"financial_evaluation": fin}).encode())
     user = identity_domain.get_user(db, owner.id)
-    wb = load_workbook(io.BytesIO(transfers_uc.export_excel(db, user, pid, eid, aid)))
+    wb = load_workbook(io.BytesIO(transfers_uc.export_excel(db, user, pid, eid)))
     assert list(wb["收付发生项"].iter_rows(min_row=3, values_only=True)) == [
         ("purchase", "financial_year", 0, "outflow", "tax_exclusive", "100.000000000000000000001",
          "110", "10", "100", "0", "110", "66", "CNY"),
@@ -566,9 +558,9 @@ def test_export_excel_preserves_construction_status_and_numeric_scales(
          ]},
     ]
     sealed = json.dumps({"financial_evaluation": fin}, ensure_ascii=False).encode()
-    evidence_id, assessment_id = _seed_evidence(db, pid, vid, owner.id, content_text=sealed)
+    evidence_id = _seed_evidence(db, pid, vid, owner.id, content_text=sealed)
     user = identity_domain.get_user(db, owner.id)
-    raw = transfers_uc.export_excel(db, user, pid, evidence_id, assessment_id)
+    raw = transfers_uc.export_excel(db, user, pid, evidence_id)
     sheet = load_workbook(io.BytesIO(raw))["建设决策"]
     assert list(sheet.iter_rows(min_row=3, values_only=True)) == [
         ("idle", "first", "optional", False, "q0", 0.0, "kW"),
@@ -605,9 +597,9 @@ def test_export_excel_consumes_frozen_monthly_demand_with_units_and_ids(
         },
     ]
     content = json.dumps({"financial_evaluation": fin}, ensure_ascii=False).encode()
-    ep_id, a_id = _seed_evidence(db, pid, vid, owner.id, content_text=content)
+    ep_id = _seed_evidence(db, pid, vid, owner.id, content_text=content)
     user = identity_domain.get_user(db, owner.id)
-    wb = load_workbook(io.BytesIO(transfers_uc.export_excel(db, user, pid, ep_id, a_id)))
+    wb = load_workbook(io.BytesIO(transfers_uc.export_excel(db, user, pid, ep_id)))
     sheet = wb["需量月账单"]
     expected = [
         ["site_import", "peak_fee", 2025, 1, 2, "12.5", "kW", "10", "CNY/kW", "125.00", "CNY"],

@@ -39,7 +39,8 @@ class TaskCreateRequest(BaseModel):
     """提交计算任务请求体。
 
     task_type: calc(方案评价) / optimization(规划优化);
-    config: 任务级参数(如 config_revision / priority / deadline);
+    config: 任务级调度与配置绑定参数(仅允许 config_revision / priority / deadline，
+        未知键拒绝 → 400 TASK-REQ-001);
     evaluation: 计算类任务必填的顶层评价确认输入(类型化任务输入, 不在
         config 内): evaluation_years 必填正整数(含建设期的财务评价总年限,
         须等于 construction_period + operation_years),
@@ -56,7 +57,6 @@ class TaskCreateRequest(BaseModel):
         的 revision 正整数): 后端精确解析该行正文并冻结进快照(含来源
         revision/项目身份), 缺失或形态非法 → 400 TASK-REQ-006, 查无
         (未保存/超出现有/跨项目号码) → 404, 不回退草稿/默认/空字典;
-        task_params 保留任务级参数, 不覆盖配置正文;
     idempotency_key: 可选, 客户端重试去重(格式 ^[A-Za-z0-9._:-]{1,128}$)。
     """
 

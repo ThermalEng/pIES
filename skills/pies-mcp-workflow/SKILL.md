@@ -35,14 +35,14 @@ Follow this sequence when building or modifying a project via MCP:
    - Call `validate_project` and fix every blocking diagnostic before any calculation.
 6. **Compute & decision loop (requires `allow_task_submission=true`)**:
    - Confirm with the engineer all mandatory top-level `evaluation` inputs (`evaluation_years`, `construction_period`, `operation_years`, `discount_rate`, `construction_payments`, `maintenance_expenses`, optional `comparison`). Never fabricate engineering-economic assumptions silently.
-   - Submit with `submit_task` (pinning the saved `config_revision`), monitor with `get_task_detail`, and inspect sealed outputs via `get_task_result` and paginated `get_task_result_series`.
-   - Run deterministic four-dimension evaluation with `assess_task_result` and derive follow-up scenarios with `apply_task_result` (both allowed on default credentials).
-   - Use `cancel_task`, `retry_task`, `create_result_check_task`, `retry_task_evaluator`, and `select_task_result` (`adopt` / `reference`) only when authorized and requested.
+   - Submit with `submit_task` (pinning the saved `config_revision`), monitor with `get_task_detail`, and inspect sealed outputs (`solver_summary`, `financial_evaluation`, `evaluator_results`, `evaluation_reports`) via `get_task_result` and paginated `get_task_result_series`.
+   - Derive follow-up scenarios with `apply_task_result` (allowed on default credentials).
+   - Use `cancel_task`, `retry_task`, `retry_task_evaluator`, and `select_task_result` (`adopt` / `reference`) only when authorized and requested.
 
 ## 3. Credential Scope & Payload Boundaries
 
-- **Default MCP credentials**: Full read/discovery, project/draft/config/version authoring, payload dataset upload, validation, `assess_task_result`, `apply_task_result`, and artifact validation/local-catalog import.
-- **Compute-authorized credentials (`allow_task_submission=true`)**: Additionally enable `submit_task`, `cancel_task`, `retry_task`, `create_result_check_task`, `retry_task_evaluator`, and `select_task_result`.
+- **Default MCP credentials**: Full read/discovery, project/draft/config/version authoring, payload dataset upload, validation, `apply_task_result`, and artifact validation/local-catalog import.
+- **Compute-authorized credentials (`allow_task_submission=true`)**: Additionally enable `submit_task`, `cancel_task`, `retry_task`, `retry_task_evaluator`, and `select_task_result`.
 - **Never exposed via MCP**: Project deletion, `/admin` governance/approvals, password changes, and MCP credential management. MCP tokens are rejected on general REST routes.
 - **Pure payload exchange**: Always transmit CSVs, `.device.yaml`, and plugin packages via text, relative `files` map, or Base64 payload; never pass host or server filesystem paths.
 

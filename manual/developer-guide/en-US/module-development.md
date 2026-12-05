@@ -45,7 +45,7 @@ Domain Repos     ──→ Persistence Adapters ──→ PostgreSQL
 | [solver runtime](modules/solver-runtime.md) | Execute controlled solver commands in isolation | Solver Bundle, Attempt context | `ExecutionReceipt` & raw outputs |
 | [computation](modules/engines.md) | Orchestrate series materialization, predictions, and result adaptation | Assembly artifact, Providers, receipts | `ComputeResult` |
 | [finance](modules/finance.md) | Merge finance triplet, planning financial relations, and project evaluation | Finance config, eval confirmation, same solve | Financial relations, cash flows, evaluation metrics |
-| results (`backend/iesplan/results/`) | Immutable evidence sealing, result projection, single-solution selection, and four-dimensional system assessment | Canonical engineering solution, parallel evaluator outputs, assessment commands | Sealed result views & assessment records |
+| results (`backend/iesplan/results/`) | Immutable evidence sealing, result projection, and single-solution selection | Canonical engineering solution, parallel evaluator outputs | Sealed result views & single-solution selection records |
 | [storage](modules/storage.md) | Immutable large-object I/O, owner references, and orphan cleanup | Byte streams, media types, Owner | `ObjectHandle` & reference state |
 | [application](modules/application.md) | Control transaction boundaries & cross-module use-case orchestration | `ActorContext`, use-case commands | Application results, events, or background tasks |
 | [api](modules/api.md) | HTTP routing, auth adaptation, DTO mapping | HTTP requests | Standardized JSON responses or error envelopes |

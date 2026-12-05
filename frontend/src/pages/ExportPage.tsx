@@ -2,8 +2,8 @@
  * 导出(ExportPage):Excel 报告导出 + 完整项目包导出。
  *
  * - Excel 报告:语言选择(中文/English,默认中文)+ 导出按钮;
- *   固定引用全局所选任务的证据包与最新评估(无显式选择时默认最新完成;
- *   所选任务未完成/无结果时禁用导出且不回退他任务; 评估历史每次真实读取),
+ *   固定引用全局所选任务的不可变证据包(无显式选择时默认最新完成;
+ *   所选任务未完成/无结果时禁用导出且不回退他任务),
  *   通过当前会话下载生成的文件。
  * - 完整项目包:仅项目所有者可导出(后端 403);非所有者时按钮禁用并提示。
  *   包内容为模型/版本/数据/历史结果,不含账号/权限/会话。
@@ -14,10 +14,9 @@
  */
 
 import { useCallback, useState } from 'react'
-import { Link } from 'react-router-dom'
 
 import { downloadBlob } from '../shared/download'
-import { exportTaskReport, isNoAssessmentError } from '../application/exportTaskReport'
+import { exportTaskReport } from '../application/exportTaskReport'
 import { exportPackage as createPackageExport } from '../features/exports'
 import { Alert, Button, Card, FormField, Select, Spinner } from '../components/ui'
 import { translateError, useI18n } from '../i18n'
@@ -31,8 +30,7 @@ type ExportLang = 'zh' | 'en'
 export default function ExportPage() {
   useI18n() // 订阅语言切换,pt() 随全局表联动
   const { projectId, project } = useWorkbench()
-  // 有效任务上下文(与结果页同一规则、同一来源; 只读列表与详情,
-  // 不发任务/评估 POST)。Excel 固定引用所选任务的证据包 + 其最新评估;
+  // 有效任务上下文(与结果页同一规则、同一来源)。Excel 固定引用所选任务的证据包;
   // 项目包导出与任务选择无关。
   const taskCtx = useEffectiveTaskContext()
 
@@ -42,7 +40,7 @@ export default function ExportPage() {
   const [lang, setLang] = useState<ExportLang>('zh')
   /** 证据包 id:null = 无可导出结果,undefined = 解析中。 */
   const evidence = taskCtx.loading ? undefined : taskCtx.picked ? taskCtx.picked.packageId : null
-  /** 所选任务 id(与证据同源; 导出评估按此任务读取)。 */
+  /** 所选任务 id(与证据同源)。 */
   const pickedTaskId = taskCtx.picked ? taskCtx.picked.taskId : 0
   const resolving = taskCtx.loading
   /** 显式选择无可用结果(未完成/无证据): Excel 禁用, 不回退他任务。 */
@@ -51,8 +49,6 @@ export default function ExportPage() {
   const resolveError = taskCtx.error
 
   const [exportError, setExportError] = useState<string | null>(null)
-  /** 导出缺评估引导(无既有评估时置 true, 不隐式创建评估)。 */
-  const [exportNeedsAssess, setExportNeedsAssess] = useState(false)
   /** 当前进行中的导出动作(excel / package / null)。 */
   const [exportBusy, setExportBusy] = useState<'excel' | 'package' | null>(null)
   const [okMsg, setOkMsg] = useState<string | null>(null)
@@ -61,17 +57,13 @@ export default function ExportPage() {
   // 动作
   // -------------------------------------------------------------------------
 
-  /** Excel 报告导出(固定引用证据包 + 最新评估,报告语言可选)。 */
+  /** Excel 报告导出(固定引用不可变证据包,报告语言可选)。 */
   const exportExcel = useCallback(async () => {
     if (evidence === null || evidence === undefined) return
     setExportError(null)
     setOkMsg(null)
-    setExportNeedsAssess(false)
     setExportBusy('excel')
     try {
-      // lang 为契约字段(缺省 zh 由适配层按后端约定补齐)。
-      // 若无既有评估, excel 直接抛缺评估业务错并由本页引导用户先完成
-      // 系统评估, 不隐式创建评估。
       const input: ExcelExportInput = {
         project_id: projectId,
         task_id: pickedTaskId,
@@ -84,11 +76,7 @@ export default function ExportPage() {
       downloadBlob(blob, filename)
       setOkMsg(pt('ies.export.download_ok', { filename }))
     } catch (err) {
-      if (isNoAssessmentError(err)) {
-        setExportNeedsAssess(true)
-      } else {
-        setExportError(translateError(err as ApiError))
-      }
+      setExportError(translateError(err as ApiError))
     } finally {
       setExportBusy(null)
     }
@@ -147,19 +135,6 @@ export default function ExportPage() {
           <Alert variant="error">{resolveError}</Alert>
           <div style={{ marginTop: 'var(--ies-space-2)' }}>
             <Button onClick={() => taskCtx.retry()}>{pt('ies.common.retry')}</Button>
-          </div>
-        </div>
-      ) : null}
-      {exportNeedsAssess ? (
-        <div className="ies-section">
-          <Alert variant="warning">{pt('ies.export.need_assessment')}</Alert>
-          <div style={{ marginTop: 'var(--ies-space-2)' }}>
-            <Link
-              className="ies-btn ies-btn--secondary ies-btn--md"
-              to={evidence == null ? `/projects/${projectId}/results` : `/projects/${projectId}/results?package=${evidence}`}
-            >
-              {pt('ies.export.goto_results')}
-            </Link>
           </div>
         </div>
       ) : null}

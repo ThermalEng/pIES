@@ -25,7 +25,7 @@ from worker_testkit import setup_environment  # noqa: E402
 from iesplan.application import worker as worker_app  # noqa: E402
 from iesplan.core.diagnostics import TASK_TIMEOUT  # noqa: E402
 from iesplan.db import Base  # noqa: E402
-from iesplan.results.persistence import EvidencePackage, ResultAssessment, ResultIndex  # noqa: E402
+from iesplan.results.persistence import EvidencePackage, ResultIndex  # noqa: E402
 from iesplan.tasks import TaskStateError, queue  # noqa: E402
 from iesplan.tasks.persistence import Task, TaskAttempt, TaskDiagnostic  # noqa: E402
 
@@ -212,7 +212,6 @@ class TestSubmit:
                                       actor_id=env["user"].id)
         db.commit()
         assert receipt.evidence_package_id is not None
-        assert receipt.assessment_id is not None
         assert receipt.result_index_id is not None
         task = db.get(Task, env["task"].id)
         assert task.status == "completed"
@@ -226,15 +225,11 @@ class TestSubmit:
         assert package.attempt_id == claim.attempt_id
         assert package.calc_snapshot_id == env["snapshot"].id
         assert package.status == "complete"
-        assessment = db.get(ResultAssessment, receipt.assessment_id)
-        assert assessment is not None
-        assert assessment.assessor == "system"
-        assert assessment.dimension_physical == "pass"
         index = db.get(ResultIndex, receipt.result_index_id)
         assert index is not None
         assert index.is_latest is True
         assert index.project_version_id == env["version"].id
-        assert index.assessment_id == receipt.assessment_id
+        assert index.evidence_package_id == receipt.evidence_package_id
 
     def test_submit_outcome_recorded(self, db: Session, env: dict[str, Any]):
         claim = _claim(db, env)

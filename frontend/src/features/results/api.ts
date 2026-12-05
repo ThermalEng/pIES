@@ -1,10 +1,5 @@
 /**
- * 结果与评估 feature API 客户端(直接消费唯一后端 DTO 契约)。
- *
- * 规范:
- * - 消费对应 contracts 中定义的具体响应 DTO, 不做 oneOf/asList/asRecord 形状猜测;
- * - 错误由底层 request 统一直达标准 ApiError 信封;
- * - 不设立模块级业务缓存, 遵循 0.14 退出标准。
+ * 结果 feature API 客户端(直接消费唯一后端 DTO 契约)。
  */
 
 import { request } from '../../shared/http'
@@ -12,9 +7,6 @@ import { collectHourlyValues } from '../../api/hourlyPages'
 import type { Task } from '../../types'
 import { taskFromSummary } from '../tasks/mappers'
 import type {
-  AssessEnvelopeDto,
-  AssessRequestDto,
-  AssessmentListEnvelopeDto,
   HourlyResponseDto,
   ResultViewEnvelopeDto,
   RetryEvaluatorRequestDto,
@@ -23,21 +15,18 @@ import type {
   SelectResultRequestDto,
 } from './contracts'
 import type {
-  AssessmentType,
   HourlyRead,
   HourlySeriesMeta,
-  ResultAssessment,
   ResultSelection,
   TaskResult,
 } from './model'
 import {
-  mapAssessmentDtoToModel,
   mapResultViewDtoToModel,
   mapSelectionDtoToModel,
 } from './mappers'
 
 /**
- * 获取任务结果视图(四维结论、指标摘要、财务评价与快照引用)。
+ * 获取任务结果视图(求解摘要、并联评价器输出、财务评价与快照引用)。
  */
 export async function getResult(projectId: number, taskId: number, signal?: AbortSignal): Promise<TaskResult> {
   const envelope = await request<ResultViewEnvelopeDto>(
@@ -45,40 +34,6 @@ export async function getResult(projectId: number, taskId: number, signal?: Abor
     { signal },
   )
   return mapResultViewDtoToModel(envelope.result)
-}
-
-/**
- * 获取任务评估历史(不可变追加式, 时间倒序)。
- */
-export async function listAssessments(
-  projectId: number,
-  taskId: number,
-  signal?: AbortSignal,
-): Promise<ResultAssessment[]> {
-  const envelope = await request<AssessmentListEnvelopeDto>(
-    `/projects/${projectId}/tasks/${taskId}/result/assessments`,
-    { signal },
-  )
-  return envelope.items.map(mapAssessmentDtoToModel)
-}
-
-/**
- * 触发系统四维检查(创建新评估记录)。
- */
-export async function assess(
-  projectId: number,
-  taskId: number,
-  assessmentType: AssessmentType = 'full',
-): Promise<ResultAssessment> {
-  const body: AssessRequestDto = { assessment_type: assessmentType }
-  const envelope = await request<AssessEnvelopeDto>(
-    `/projects/${projectId}/tasks/${taskId}/result/assess`,
-    {
-      method: 'POST',
-      body,
-    },
-  )
-  return mapAssessmentDtoToModel(envelope.assessment)
 }
 
 /**

@@ -1,15 +1,14 @@
-"""任务执行分派与状态机收拢(计算 Worker / I/O Worker 共用)。
+"""任务执行分派与状态机收拢(计算 Worker)。
 
 职责:
 - dispatch: 按 task.type 分派(calc/optimization/evaluator_retry 走
-  application.worker 计算阶段网关; report 走四维评估检查);
+  application.worker 单向计算流水线);
 - run_task: 一次尝试的完整执行闭环 —— 阶段网关读任务/快照记录 → 无事务
-  执行 → 短事务提交(证据包/四维评估/结果索引/业务结局)或失败/取消收拢,
+  执行 → 短事务提交(证据包/结果索引/业务结局)或失败/取消收拢,
   全部经由 application.worker 阶段网关的 fencing 协议(03 §4.4: 迟到的写回
   永远不入权威库)。一次长时 attempt 不是一个事务: 任务/快照记录读完即
   关闭读取会话, 求解/分析/导出在无数据库事务状态下运行, 领取/进度/
-  评估写入/提交/失败/取消各自使用新的短会话与 application.worker 短事务
-  用例。
+  提交/失败/取消各自使用新的短会话与 application.worker 短事务用例。
 
 Worker 只按 application.worker 阶段网关结果驱动状态机, 不解释数据集
 字段、不补缺省值、不做 SI 换算、不物化时间轴、不解释装配内容与任务
@@ -42,7 +41,6 @@ from iesplan.core.diagnostics import (
     TASK_SOLVE_FAILED,
 )
 from iesplan.core.errors import AppError
-from iesplan.worker import executors
 from iesplan.worker.executors import (
     EngineRunError,
     ResourceExhaustedError,
@@ -55,8 +53,6 @@ logger = logging.getLogger(__name__)
 
 #: 计算池任务(必须绑定 calc_snapshot_id)
 COMPUTE_TASK_TYPES: tuple[str, ...] = ("calc", "optimization", "evaluator_retry")
-#: io 队列任务类型(四维结果检查)
-IO_TASK_TYPES: tuple[str, ...] = ("report",)
 
 
 class SnapshotInputError(AppError):
@@ -504,11 +500,9 @@ def dispatch(
     task_type = ctx.task.type
     if task_type in COMPUTE_TASK_TYPES:
         return _execute_compute(ctx)
-    if task_type == "report":
-        return executors.execute_check(ctx), None
     raise InvalidTaskTypeError(
         "未知任务类型",
-        params={"task_type": task_type, "allowed": list(COMPUTE_TASK_TYPES) + list(IO_TASK_TYPES)},
+        params={"task_type": task_type, "allowed": list(COMPUTE_TASK_TYPES)},
     )
 
 

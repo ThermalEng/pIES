@@ -211,11 +211,10 @@ export interface ProjectDraft {
  * 任务提交工作输入的项目侧契约(草稿 task_working_inputs)。
  *
  * 键: task_type + 评价确认块(construction_period/operation_years/
- * discount_rate/construction_payments/maintenance_expenses) + 任务级参数
- * task_params({params: 内层}, 与冻结快照同形)。值: 载入时为冻结业务值
- * 原样(数字/清单/定点字符串), 编辑后为用户所填原文(含未完成态); 后端
- * 只做容器级存放、不解析, 提交边界严格解析。评价确认与 FinanceProfile
- * 和封闭 CalculationConfig 分离。
+ * discount_rate/construction_payments/maintenance_expenses/comparison)。
+ * 值: 载入时为冻结业务值原样(数字/清单/定点字符串), 编辑后为用户所填原文
+ * (含未完成态); 后端只做容器级存放、不解析, 提交边界严格解析。
+ * 评价确认与 FinanceProfile 和封闭 CalculationConfig 分离。
  */
 export interface TaskWorkingInputs {
   task_type?: unknown
@@ -225,7 +224,6 @@ export interface TaskWorkingInputs {
   construction_payments?: unknown
   maintenance_expenses?: unknown
   comparison?: unknown
-  task_params?: unknown
 }
 
 /** 项目版本(与后端 project.version_to_dict 一一对应; 详情端点只返回版本元数据)。 */
@@ -564,7 +562,6 @@ export type TaskType =
   | 'calc'
   | 'optimization'
   | 'evaluator_retry'
-  | 'report'
 
 export type TaskStatus =
   | 'queued'
@@ -752,7 +749,7 @@ export interface TaskFrozenSnapshot {
   id: EntityId
   project_version_id: EntityId
   dataset_version_ids: EntityId[]
-  /** 计算配置正文(含 task_params/config_ref，不断言其内部形态)。 */
+  /** 计算配置正文(含 config_ref，不断言其内部形态)。 */
   calc_config_snapshot: Record<string, unknown>
   /** 逐装配实例数学贡献(键为实例 id)。 */
   device_models: Record<string, unknown>
@@ -799,38 +796,11 @@ export interface EvidencePackage {
   created_at: ISO8601
 }
 
-/** 四维有效性评估维度。 */
-export type AssessmentDimension = 'physical' | 'optimality' | 'financial' | 'reliability'
-
-export type AssessmentGrade = 'pass' | 'fail' | 'unknown'
-
-export interface ResultAssessment {
-  id: EntityId
-  evidence_package_id: EntityId
-  assessor: 'system' | 'human'
-  assessed_by: EntityId | null
-  dimension_physical: AssessmentGrade
-  dimension_optimality: AssessmentGrade
-  dimension_financial: AssessmentGrade
-  dimension_reliability: AssessmentGrade
-  overall_score: number | null
-  comment: string | null
-  detail: Record<string, unknown> | null
-  created_at: ISO8601
-}
-
-export interface AssessmentInput {
-  dimensions?: Partial<Record<AssessmentDimension, AssessmentGrade>>
-  overall_score?: number
-  comment?: string
-}
-
 export interface ResultIndex {
   id: EntityId
   project_id: EntityId
   project_version_id: EntityId
   evidence_package_id: EntityId
-  assessment_id: EntityId | null
   is_latest: boolean
   created_at: ISO8601
 }
@@ -1236,7 +1206,7 @@ export interface ValidationResult {
 export interface ExcelExportInput {
   project_id: EntityId
   report_type?: 'excel'
-  /** 报告所属任务(与所选证据同源, 调用方显式传入; 评估按此任务读取)。 */
+  /** 报告所属任务(与所选证据同源)。 */
   task_id: EntityId
   /** 当前所选任务的证据包，不回退到其他任务。 */
   evidence_package_id: EntityId

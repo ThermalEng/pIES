@@ -28,6 +28,7 @@ from iesplan import tasks as tasks_domain
 from iesplan.api.deps import get_request_db
 from iesplan.application import packages as packages_app
 from iesplan.application import projects as projects_app
+from iesplan.application import results as results_app
 from iesplan.application.datasets.lifecycle import _normalize_upload_provenance
 from iesplan.application.packages.transfers import export_excel
 from iesplan.application.tasks.submissions import _evaluation_identity
@@ -481,16 +482,16 @@ def test_mcp_s2_tool_catalog_and_payload_security_boundaries(
         "create_project_version",
         "restore_project_version",
         "get_task_inputs",
-        "assess_task_result",
         "apply_task_result",
         "submit_task",
         "cancel_task",
         "retry_task",
-        "create_result_check_task",
         "retry_task_evaluator",
         "select_task_result",
     }
     assert expected_s2 <= set(tools)
+    assert "assess_task_result" not in tools
+    assert "create_result_check_task" not in tools
 
     # 严禁向 MCP 开放项目删除、/admin、改密或 MCP 凭证管理工具
     assert not any(
@@ -895,22 +896,9 @@ def test_excel_export_plain_text_formula_defense(client: TestClient, db: Session
         object_id=ev_obj.id,
         created_by=alice.id,
     )
-    assessment = results_domain.create_system_assessment(
-        db,
-        evidence_package_id=evidence.id,
-        dimensions={
-            "physical": "pass",
-            "optimality": "pass",
-            "financial": "pass",
-            "reliability": "pass",
-        },
-        overall_score=100.0,
-        comment="=2+2 comment",
-        assessed_by=alice.id,
-    )
     db.commit()
 
-    xlsx_bytes = export_excel(db, alice, pid, evidence.id, assessment.id, lang="zh")
+    xlsx_bytes = export_excel(db, alice, pid, evidence.id, lang="zh")
 
     # 1) 检查底层 OOXML 不存在任何公式节点 <f>
     with zipfile.ZipFile(io.BytesIO(xlsx_bytes), "r") as zf:
@@ -938,7 +926,6 @@ def test_excel_export_plain_text_formula_defense(client: TestClient, db: Session
         built["conversion_note"],
         "=CMD|' /C calc'!A0",
         "=HYPERLINK(1)",
-        "=2+2 comment",
         "=1+1",
         "@kW",
     ):
@@ -981,7 +968,6 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
         ),
         ("cancel_task", {"project_id": pid, "task_id": 1}),
         ("retry_task", {"project_id": pid, "task_id": 1}),
-        ("create_result_check_task", {"project_id": pid, "task_id": 1}),
         (
             "retry_task_evaluator",
             {"project_id": pid, "task_id": 1, "evaluator": "ies.evaluator.finance@1.0.1"},
@@ -1200,18 +1186,8 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
         object_id=ev_obj.id,
         created_by=alice.id,
     )
+    results_app.refresh_result_index(db, mcp_task_id, ev.id)
     db.commit()
-
-    # 默认凭证可触发确定性系统评估 assess_task_result
-    res_assess, assess_body = _mcp_call(
-        client,
-        default_tok,
-        "assess_task_result",
-        {"project_id": pid, "task_id": mcp_task_id, "assessment_type": "full"},
-        req_id=27,
-    )
-    assert res_assess["isError"] is False, assess_body
-    assert assess_body["assessment"]["evidence_package_id"] == ev.id
 
     # 默认凭证可触发 apply_task_result（回填规划解参数派生新版本）
     res_apply, apply_body = _mcp_call(
@@ -1233,39 +1209,6 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
         d for d in proj_after_apply["draft"]["content"]["model"]["devices"] if d["name"] == "bat1"
     )
     assert bess["params"]["capacity_kwh"] == pytest.approx(320.0)
-
-    # 计算授权凭证触发 create_result_check_task，验证排队诊断真实归属 MCP 凭证且不伪造 confirmation_channel
-    res_chk, chk_body = _mcp_call(
-        client,
-        compute2_tok,
-        "create_result_check_task",
-        {
-            "project_id": pid,
-            "task_id": mcp_task_id,
-            "idempotency_key": "mcp-check-1",
-        },
-        req_id=29,
-    )
-    assert res_chk["isError"] is False, chk_body
-    assert chk_body["task"]["type"] == "report"
-    chk_task_id = chk_body["task"]["id"]
-    res_chk_detail, chk_detail = _mcp_call(
-        client,
-        default_tok,
-        "get_task_detail",
-        {"project_id": pid, "task_id": chk_task_id},
-        req_id=291,
-    )
-    assert res_chk_detail["isError"] is False
-    chk_diags = [
-        d
-        for d in chk_detail["task"]["diagnostics"]
-        if d.get("code") == "TASK-QUEUED-001" or d.get("context", {}).get("channel")
-    ]
-    assert chk_diags
-    assert chk_diags[0]["context"]["channel"] == "mcp_token"
-    assert chk_diags[0]["context"]["mcp_token_id"] == compute2_id
-    assert "confirmation_channel" not in chk_diags[0]["context"]
 
     # 计算授权凭证触发 select_task_result，验证审计记录带 channel="mcp_token" + mcp_token_id
     res_sel, sel_body = _mcp_call(

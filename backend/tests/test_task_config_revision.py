@@ -214,7 +214,7 @@ def test_missing_revision_rejected_400(client: TestClient, db: Session) -> None:
     owner = make_user(db, "owner_bind_req")
     pid = _prepare_project(client, db, owner)
     _save_config(client, pid, owner)
-    for config in (None, {}, {"horizon_years": 1}):
+    for config in (None, {}, {"priority": 1}):
         status, body = _submit(client, pid, owner, config, key=f"req-{id(config)}")
         assert status == 400, body
         err = _error(body)
@@ -335,22 +335,40 @@ def test_same_key_replay_returns_same_task(client: TestClient, db: Session) -> N
     assert second["task"]["id"] == first["task"]["id"]
 
 
-def test_task_params_preserved(client: TestClient, db: Session, factory) -> None:
-    """任务级参数保留在 task_params, 不覆盖配置正文, 绑定键不混入。"""
-    owner = make_user(db, "owner_bind_params")
+def test_unknown_config_keys_rejected_400(client: TestClient, db: Session) -> None:
+    """任务级 config 仅允许 config_revision/priority/deadline，未知自由键一律 400 TASK-REQ-001。"""
+    owner = make_user(db, "owner_bind_unknown")
     pid = _prepare_project(client, db, owner)
     rev = _save_config(client, pid, owner)
     status, body = _submit(
         client, pid, owner,
         {"config_revision": rev, "horizon_years": 3, "priority": 5},
+        key="unknown-key-1",
+    )
+    assert status == 400, body
+    err = _error(body)
+    assert err["code"] == "TASK-REQ-001", err
+    assert err["params"]["unknown_keys"] == ["horizon_years"]
+
+
+def test_scheduling_config_accepted_without_task_params(
+    client: TestClient, db: Session, factory
+) -> None:
+    """合法调度字段 priority 正常生效，但不再向快照写入自由 task_params。"""
+    owner = make_user(db, "owner_bind_params")
+    pid = _prepare_project(client, db, owner)
+    rev = _save_config(client, pid, owner)
+    status, body = _submit(
+        client, pid, owner,
+        {"config_revision": rev, "priority": 5},
         key="params-1",
     )
     assert status == 201, body
+    assert body["task"]["priority"] == 5
     snap = tasks_domain.get_snapshot(factory(), body["task"]["calc_snapshot_id"])
     assert snap is not None
     frozen = dict(snap.calc_config_snapshot)
-    assert frozen["task_params"]["horizon_years"] == 3
-    assert "config_revision" not in frozen["task_params"]
+    assert "task_params" not in frozen
     assert frozen["mode"] == "planning" and frozen["generator"] == "ies.generator.highs_milp@1.0.1"
 
 
@@ -368,14 +386,16 @@ def test_detail_shows_config_revision(client: TestClient, db: Session) -> None:
     assert snap["config_project_id"] == pid
 
 
-def test_report_task_needs_no_revision(client: TestClient, db: Session) -> None:
-    """内部 io 类 report 任务无快照, 不要求 config_revision; 公共 POST /tasks 拒绝直接提交。"""
+def test_report_task_rejected(client: TestClient, db: Session) -> None:
+    """已退役 report 任务类型在用例层与公共 POST /tasks 均被显式拒绝。"""
     from iesplan.application import tasks as tasks_uc
+    from iesplan.tasks.contracts import InvalidRequestError
 
     owner = make_user(db, "owner_bind_report")
     pid = _prepare_project(client, db, owner)
-    task, _flags = tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="rpt-bind-1")
-    assert task.calc_snapshot_id is None
+    with pytest.raises(InvalidRequestError) as exc_info:
+        tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="rpt-bind-1")
+    assert exc_info.value.code == "TASK-REQ-002"
     resp = client.post(
         f"/api/projects/{pid}/tasks",
         json={"task_type": "report", "idempotency_key": "rpt-bind-http"},
