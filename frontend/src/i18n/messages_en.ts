@@ -706,6 +706,7 @@ export const messagesEn: Record<string, string> = {
   'ies.result.evaluator_retry_btn': 'Retry Evaluator',
   'ies.result.evaluator_retry_ok': 'Retry submitted for evaluator {evaluator}; refresh shortly for updated results.',
   'ies.result.eval_reports_title': 'Evaluator reports',
+  'ies.result.open_evaluator_report': 'View report',
   'ies.result.eval_report_charts_tables': '{charts} chart(s), {tables} table(s)',
   'ies.result.irr_numeric_failure': 'Numeric failure',
   'ies.result.env_card': 'Environment',

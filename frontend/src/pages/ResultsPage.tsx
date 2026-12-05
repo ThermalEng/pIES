@@ -47,14 +47,22 @@ import {
   FinancialTabView,
   formatEvaluatorDetail,
   getResult,
+  isEvaluatorTab,
   parseResultNavigation,
   readHourly,
+  resolveEvaluatorTabs,
   ResultDetailView,
   retryEvaluator,
   SealedFinancialCore,
   TaxDetailsTabView,
 } from '../features/results'
-import type { HourlySeriesMeta, ResultDetail, ResultTab } from '../features/results'
+import type {
+  EvaluatorResultTab,
+  FixedResultTab,
+  HourlySeriesMeta,
+  ResultDetail,
+  ResultTab,
+} from '../features/results'
 import { exportTaskReport } from '../application/exportTaskReport'
 import { translateError, useI18n } from '../i18n'
 import type { Locale } from '../i18n'
@@ -86,7 +94,7 @@ const EVAL_STATUS_META: Record<EvaluatorRunStatus, { variant: BadgeVariant; icon
   skipped: { variant: 'neutral', icon: 'info' },
 }
 
-const TAB_LABEL_KEYS: Record<ResultTab, string> = {
+const TAB_LABEL_KEYS: Record<FixedResultTab, string> = {
   overview: 'ies.result.tab_overview',
   financial: 'ies.result.tab_financial',
   tax: 'ies.result.tab_tax',
@@ -555,15 +563,52 @@ export default function ResultsPage() {
     [evaluatorResults],
   )
 
+  const evaluatorTabs = useMemo(
+    () => resolveEvaluatorTabs(evaluationReports),
+    [evaluationReports],
+  )
+
+  const evaluatorTabByRef = useMemo(() => {
+    const map = new Map<string, EvaluatorResultTab>()
+    for (const entry of evaluatorTabs) {
+      if (!map.has(entry.evaluator)) map.set(entry.evaluator, entry.id)
+    }
+    return map
+  }, [evaluatorTabs])
+
+  const evaluatorStatusByRef = useMemo(() => {
+    const map = new Map<string, EvaluatorRunStatus>()
+    for (const ev of evaluatorResults) {
+      map.set(ev.evaluator, ev.status)
+    }
+    return map
+  }, [evaluatorResults])
+
+  const activeEvaluatorEntry = useMemo(
+    () => (isEvaluatorTab(activeTab) ? evaluatorTabs.find((et) => et.id === activeTab) ?? null : null),
+    [activeTab, evaluatorTabs],
+  )
+
+  const effectiveTab: ResultTab =
+    isEvaluatorTab(activeTab) && activeEvaluatorEntry === null ? 'overview' : activeTab
+
   const tabItems: TabItem<ResultTab>[] = useMemo(
     () => [
       { id: 'overview', label: t(TAB_LABEL_KEYS.overview), alert: hasFailedEvaluator },
       { id: 'financial', label: t(TAB_LABEL_KEYS.financial) },
       { id: 'tax', label: t(TAB_LABEL_KEYS.tax) },
       { id: 'engineering', label: t(TAB_LABEL_KEYS.engineering) },
+      ...evaluatorTabs.map((et) => {
+        const status = evaluatorStatusByRef.get(et.evaluator)
+        return {
+          id: et.id,
+          label: et.label,
+          alert: status === 'failed' || status === 'timed_out',
+        }
+      }),
       { id: 'export', label: t(TAB_LABEL_KEYS.export) },
     ],
-    [t, hasFailedEvaluator],
+    [t, hasFailedEvaluator, evaluatorTabs, evaluatorStatusByRef],
   )
 
   const overviewCfChart = useMemo(() => (finEval ? buildCashflowChartData(finEval) : null), [finEval])
@@ -748,7 +793,7 @@ export default function ResultsPage() {
         <>
           <Tabs
             items={tabItems}
-            activeId={activeTab}
+            activeId={effectiveTab}
             onChange={handleTabChange}
             ariaLabel={t('ies.result.tabs_label')}
             idPrefix="results"
@@ -756,10 +801,10 @@ export default function ResultsPage() {
 
           <div
             role="tabpanel"
-            id={`results-panel-${activeTab}`}
-            aria-labelledby={`results-tab-${activeTab}`}
+            id={`results-panel-${effectiveTab}`}
+            aria-labelledby={`results-tab-${effectiveTab}`}
           >
-            {activeTab === 'overview' ? (
+            {effectiveTab === 'overview' ? (
               <>
                 {solverSummary ? (
                   <div className="ies-section">
@@ -891,29 +936,34 @@ export default function ResultsPage() {
                                 </Alert>
                               </div>
                             ) : null}
-                            {canRetry ? (
-                              <div style={{ marginTop: 'var(--ies-space-2)' }}>
-                                <Button
-                                  size="sm"
-                                  variant="secondary"
-                                  loading={retryingEvaluator === ev.evaluator}
-                                  disabled={retryingEvaluator !== null}
-                                  onClick={() => void handleRetryEvaluator(ev.evaluator)}
-                                >
-                                  {t('ies.result.evaluator_retry_btn')}
-                                </Button>
+                            {canRetry || evaluatorTabByRef.has(ev.evaluator) ? (
+                              <div className="ies-form-row" style={{ marginTop: 'var(--ies-space-2)' }}>
+                                {evaluatorTabByRef.has(ev.evaluator) ? (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    onClick={() => handleTabChange(evaluatorTabByRef.get(ev.evaluator)!)}
+                                  >
+                                    {t('ies.result.open_evaluator_report')}
+                                  </Button>
+                                ) : null}
+                                {canRetry ? (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    loading={retryingEvaluator === ev.evaluator}
+                                    disabled={retryingEvaluator !== null}
+                                    onClick={() => void handleRetryEvaluator(ev.evaluator)}
+                                  >
+                                    {t('ies.result.evaluator_retry_btn')}
+                                  </Button>
+                                ) : null}
                               </div>
                             ) : null}
                           </li>
                         )
                       })}
                     </ul>
-                  </Card>
-                ) : null}
-
-                {evaluationReports.length > 0 ? (
-                  <Card title={t('ies.result.eval_reports_title')} className="ies-section">
-                    <EvaluationReportSection reports={evaluationReports} />
                   </Card>
                 ) : null}
 
@@ -1022,7 +1072,7 @@ export default function ResultsPage() {
               </>
             ) : null}
 
-            {activeTab === 'financial' ? (
+            {effectiveTab === 'financial' ? (
               <FinancialTabView
                 fin={finEval}
                 finAbsence={finAbsence}
@@ -1033,7 +1083,7 @@ export default function ResultsPage() {
               />
             ) : null}
 
-            {activeTab === 'tax' ? (
+            {effectiveTab === 'tax' ? (
               <TaxDetailsTabView
                 fin={finEval}
                 finAbsence={finAbsence}
@@ -1042,7 +1092,7 @@ export default function ResultsPage() {
               />
             ) : null}
 
-            {activeTab === 'engineering' ? (
+            {effectiveTab === 'engineering' ? (
               <EngineeringTabView
                 hourly={hourly}
                 hourlyAbsent={hourlyAbsent}
@@ -1057,7 +1107,13 @@ export default function ResultsPage() {
               />
             ) : null}
 
-            {activeTab === 'export' ? (
+            {activeEvaluatorEntry ? (
+              <Card title={activeEvaluatorEntry.label} className="ies-section">
+                <EvaluationReportSection reports={[activeEvaluatorEntry.report]} />
+              </Card>
+            ) : null}
+
+            {effectiveTab === 'export' ? (
               <Card title={t('ies.result.export_section')} className="ies-section">
                 <div className="ies-flex" style={{ alignItems: 'flex-end', marginBottom: 'var(--ies-space-3)' }}>
                   <FormField label={t('ies.result.export_lang')} htmlFor="export-lang">
