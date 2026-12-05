@@ -695,7 +695,7 @@ button {
 .ies-input::placeholder,
 .ies-textarea::placeholder {
   color: var(--ies-color-text-muted);
-  opacity: 0.68;
+  opacity: 1;
 }
 
 .ies-input:disabled,

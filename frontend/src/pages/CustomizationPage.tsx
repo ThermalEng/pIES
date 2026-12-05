@@ -452,6 +452,7 @@ export default function CustomizationPage() {
       })
       setEcoActionOk(pt('ies.eco.import_ok', { id: created.stable_id, status: created.approval_status }))
       setImportYaml('')
+      setImportFileName(null)
       setImportSha('')
       await reloadEcosystem()
     } catch (err) {
