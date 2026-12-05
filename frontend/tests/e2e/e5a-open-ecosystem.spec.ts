@@ -552,8 +552,8 @@ test.describe('E5a open ecosystem product integration', () => {
     await expect.poll(() => retried).toBe(true)
     await expect(page.getByText(/已提交评价器.*重试请求|Retry submitted for evaluator/i)).toBeVisible()
 
-    // 切换到第一个评价器动态页签: 仅渲染该评价器图表与明细表
-    await carbonTab.click()
+    // 概览页点击「查看报告」按钮直达第一个评价器动态页签
+    await page.getByRole('button', { name: /查看报告|View report/i }).first().click()
     await expect(page).toHaveURL(/tab=eval%3Aacme\.evaluator\.carbon%401\.0\.0/)
     await expect(page.getByText('Generated directly from schema output')).toBeVisible()
     await expect(page.locator('[data-eval-report="acme.evaluator.carbon@1.0.0"] svg')).toBeVisible()
@@ -574,6 +574,11 @@ test.describe('E5a open ecosystem product integration', () => {
       'true',
     )
     await expect(page.getByText('Supply reliability evaluation report')).toBeVisible()
+
+    // 访问不存在的评价器页签时平滑回落至总览页，不展示残留报告正文
+    await page.goto(`/projects/${project.id}/results?tab=eval:acme.evaluator.missing@1.0.0`)
+    await expect(page.getByRole('tab', { name: /总览|Overview/i })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.locator('[data-eval-report]')).toHaveCount(0)
 
     // ConfigPage 动态 stage-catalog: 布尔参数往返勾选(true/false) + {target: {instance, interface}, algorithm} 预测保存载荷校验
     let capturedConfigPayload: Record<string, unknown> | null = null

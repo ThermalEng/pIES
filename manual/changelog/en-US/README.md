@@ -15,6 +15,16 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `1.5.0` — MCP Collaborative Workflow
 
+### 2026-12-05 — Dynamic Top-Level Result Tabs for Multi-Evaluator Reports (`?tab=eval:<evaluator>`)
+
+- **When completed**: 2026-12-05 completed dynamic multi-evaluator top-level result tabs, frontend unit tests, and dual-evaluator Playwright real-browser acceptance.
+- **What changed**:
+  - Extended `ResultTab` and URL navigation helpers in `frontend/src/features/results/chartMappers.ts` to support `?tab=eval:<evaluator>` deep-linking and reload persistence;
+  - Updated `ResultsPage.tsx` to render each `ies.evaluation-report@1.0.0` report as a dedicated dynamic top-level tab between **Engineering & Curves** and **Export** (labeled by `title || evaluator`); removed stacked report bodies from **Overview**, added **View report** jump buttons on evaluator execution entries, and added automatic fallback to **Overview** when switching to a task without the active evaluator tab;
+  - Synced bilingual user guides (`results-and-exports.md`), unit tests, and Playwright E2E coverage (dual-evaluator isolation, quick jump, URL reload, and missing-tab fallback).
+- **What problem it solved**: Eliminated long vertically stacked evaluator report blocks on the Overview tab when multiple evaluator plugins run on the same task, giving every self-describing evaluator plugin first-class tabbed navigation alongside financial tabs.
+- **Release status**: `1.5.0` functional and navigation polish is complete; next milestone is `1.6.0` (Frontend Visual Design and UX Polish).
+
 ### 2026-12-05 — Pre-Freeze Architecture Cleanup (Pass 2): Retiring Built-in Four-Dimensional Assessment, Converging Free `task_params`, and Fixing Evaluator-Retry Draft Loading
 
 - **When completed**: 2026-12-05 completed full retirement of built-in four-dimensional assessment, Architecture Constitution `1.25.3` amendment, task-parameter convergence, and full-stack Docker verification.

@@ -37,23 +37,16 @@ export function isEvaluatorTab(tab: ResultTab): tab is EvaluatorResultTab {
   return tab.startsWith(EVALUATOR_TAB_PREFIX)
 }
 
-/** 将自描述评价器报告列表映射为唯一有序的动态顶层页签定义。 */
+/** 将自描述评价器报告列表映射为有序的动态顶层页签定义（直接消费公开契约字段）。 */
 export function resolveEvaluatorTabs(
   reports: readonly EvaluationReportBlock[],
 ): EvaluatorTabEntry[] {
-  const seen = new Map<string, number>()
-  return reports.map((report, index) => {
-    const baseRef =
-      typeof report.evaluator === 'string' && report.evaluator.trim()
-        ? report.evaluator.trim()
-        : `report-${index + 1}`
-    const count = (seen.get(baseRef) ?? 0) + 1
-    seen.set(baseRef, count)
-    const id = makeEvaluatorTabId(count === 1 ? baseRef : `${baseRef}#${count}`)
-    const label =
-      typeof report.title === 'string' && report.title.trim() ? report.title.trim() : baseRef
-    return { id, evaluator: baseRef, label, report }
-  })
+  return reports.map((report) => ({
+    id: makeEvaluatorTabId(report.evaluator),
+    evaluator: report.evaluator,
+    label: report.title || report.evaluator,
+    report,
+  }))
 }
 
 export type ResultDetail =

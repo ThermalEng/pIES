@@ -121,12 +121,6 @@ assert.deepEqual(parseResultNavigation(new URLSearchParams('?tab=eval:')), {
       schema_version: '1.0.0',
       title: '',
     },
-    {
-      evaluator: 'acme.evaluator.carbon@1.0.0',
-      schema: 'ies.evaluation-report',
-      schema_version: '1.0.0',
-      title: 'Carbon Report 2',
-    },
   ])
   assert.deepEqual(
     tabs.map((t) => ({ id: t.id, label: t.label, evaluator: t.evaluator })),
@@ -137,7 +131,6 @@ assert.deepEqual(parseResultNavigation(new URLSearchParams('?tab=eval:')), {
         label: 'acme.evaluator.reliability@1.0.0',
         evaluator: 'acme.evaluator.reliability@1.0.0',
       },
-      { id: 'eval:acme.evaluator.carbon@1.0.0#2', label: 'Carbon Report 2', evaluator: 'acme.evaluator.carbon@1.0.0' },
     ],
   )
 }
