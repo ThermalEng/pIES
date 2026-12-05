@@ -100,7 +100,6 @@ test.describe('R5/R6: 计算步序列闭环', () => {
       config: { config_revision: cfg.revision },
       evaluation: EVALUATION,
       idempotency_key: `steps-${Date.now()}`,
-      parent_task_id: null,
     }, userToken)
     const taskId: number = task.task.id
     await expect(async () => {
@@ -191,7 +190,6 @@ test.describe('R5/R6: 计算步序列闭环', () => {
       config: { config_revision: cfgAbsent.revision },
       evaluation: EVALUATION,
       idempotency_key: `steps-metrics-only-${Date.now()}`,
-      parent_task_id: null,
     }, userToken)
     const task2Id: number = task2.task.id
     await expect(async () => {

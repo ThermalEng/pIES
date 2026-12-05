@@ -35,7 +35,6 @@
       - [Computation Generators](developer-guide/en-US/modules/generators.md)
       - [Solver Runtime](developer-guide/en-US/modules/solver-runtime.md)
     - [Finance Calculation](developer-guide/en-US/modules/finance.md)
-    - [Result Analysis](developer-guide/en-US/modules/analysis.md)
     - [Object Storage](developer-guide/en-US/modules/storage.md)
     - [Application Use Cases](developer-guide/en-US/modules/application.md)
     - [API Adapter](developer-guide/en-US/modules/api.md)

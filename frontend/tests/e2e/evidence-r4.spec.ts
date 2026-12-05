@@ -95,7 +95,6 @@ test.describe('R4: 证据收集失败可见', () => {
       config: { config_revision: cfg.revision },
       evaluation: EVALUATION,
       idempotency_key: `r4-${Date.now()}`,
-      parent_task_id: null,
     }, userToken)
     const taskId: number = task.task.id
     await expect(async () => {
@@ -295,7 +294,6 @@ test.describe('R4: 证据收集失败可见', () => {
       config: { config_revision: cfg.revision },
       evaluation: EVALUATION,
       idempotency_key: `r4sw-${Date.now()}`,
-      parent_task_id: null,
     }, userToken)
     const taskId: number = task.task.id
     await expect(async () => {

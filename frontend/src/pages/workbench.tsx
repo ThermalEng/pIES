@@ -257,7 +257,7 @@ export interface EffectiveTaskContext {
 
 /** 默认候选计入的计算类任务类型(与既有默认口径一致)。 */
 function isDefaultCandidateType(type: string): boolean {
-  return type === 'calc' || type === 'optimization' || type === 'uncertainty'
+  return type === 'calc' || type === 'optimization'
 }
 
 /**

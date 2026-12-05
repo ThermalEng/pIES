@@ -56,7 +56,6 @@ function installStub(resultBody) {
       construction_units: constructionUnits,
     },
     financial_absence: null,
-    candidates: [],
     planning_solution: null,
     snapshot_refs: null,
   })
@@ -80,7 +79,6 @@ function installStub(resultBody) {
     metrics_summary: {},
     financial_evaluation: null,
     financial_absence: 'solution_not_requested',
-    candidates: [],
     planning_solution: null,
     snapshot_refs: null,
   })
@@ -99,14 +97,14 @@ function installStub(resultBody) {
   installStub({
     evidence_status: 'no_evidence', evidence: null, metrics_summary: null,
     financial_evaluation: null, financial_absence: 'outcome_not_normal',
-    candidates: null, planning_solution: null, snapshot_refs: null,
+    planning_solution: null, snapshot_refs: null,
   })
   const res = await api.results.result(5, 7)
   check('未完成状态原样保留', res.evidence_status === 'no_evidence')
   check('无证据无伪造id', res.evidence_package_id === null)
   check('无指标保留null', res.metrics === null)
   check('未完成缺席原因保留', res.financialAbsence === 'outcome_not_normal')
-  check('无候选是空集合', res.candidates.length === 0)
+  check('单解视图无遗留 candidates 字段', !('candidates' in res))
 }
 
 if (failures > 0) {

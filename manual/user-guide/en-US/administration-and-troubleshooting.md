@@ -15,11 +15,11 @@ Click **Settings** in the top navigation to switch the interface language, toggl
 ## Administrator Operations
 
 - **Accounts** (**Accounts** in top navigation): View all accounts and deactivate, reactivate, reset passwords for, or delete non-built-in accounts. Resetting a password generates a one-time temporary password and revokes all active sessions for that user. Deleting an account permanently deletes all projects it owns (the confirmation dialog previews the affected project list; export backups beforehand).
-- **Settings** (**Settings** in top navigation): Toggle self-registration on the sign-in page, inspect object storage used space and object count, inspect component health and current product version, and unlock orphaned running tasks left behind after a full host restart.
+- **Settings** (**Settings** in top navigation): Toggle self-registration on the sign-in page, inspect object storage used space and object count, and inspect component health and current product version.
 - **Open Ecosystem** (**Open Ecosystem** in top navigation, `/admin/ecosystem`, admin-only):
   - Manage the **two orthogonal switches**: `market_mode` (`local` offline mode vs `online` public market mode) and `local_upload_requires_approval` (uniformly governing non-admin local `.device.yaml` / `.algorithm.zip` imports across both modes to prevent policy bypasses);
   - Configure single-source external URLs: `pip_index_url` (passed solely via `--index-url` during plugin builds when non-empty), `market_index_url` (pre-configured with the official market `https://thermaleng.github.io/pIES-Market/index.json`), and optional `submission_gateway_url` (pre-configured with the official gateway `https://pies-market-gateway-208262182430.asia-northeast1.run.app`; never contacted in `local` mode);
-  - Review the pending approval queue (approve to trigger build/self-test, or reject with reason) and uninstall plugin images with in-flight task protection (`409 ECO-UNINSTALL-IN-USE` blocks image deletion while preventing new submissions until in-flight tasks finish).
+  - Review the pending approval queue (approve to trigger build/self-test, or reject with reason) and inspect, disable, or uninstall local catalog entries with best-effort plugin image cleanup (historical frozen snapshots and sealed evidence remain unaffected).
 - **Audit log** (**Audit log** in top navigation): Read-only cursor-paginated inspection of key system change audit events filtered by action or entity type/ID (inaccessible to standard engineers). *(Online backup/restore and storage reconciliation buttons are not exposed in the GUI; operators perform those procedures on the server side.)*
 
 ### Upgrading from `1.1.5` / `1.1.6` and Ecosystem Troubleshooting
@@ -40,7 +40,7 @@ Check connection topology and data source bindings in **System Modeling**, datas
 
 ### Task Remains Queued Long or Shows Running After Host Restart
 
-Refresh task details and ask an administrator to check **Service health** on **Settings**; do not submit duplicate tasks. Tasks that continue running across brief network drops or sleep resume publishing under their existing attempt once connectivity returns. If the host restarted and the task process exited, an administrator can unlock the task in **Settings** so it requeues from its original frozen snapshot and resumes from committed stage checkpoints (if interrupted mid-solve, unsaved solver search trees restart from the generated bundle; inspect diagnostics or retry if failed).
+Refresh task details and ask an administrator to check **Service health** on **Settings**; do not submit duplicate tasks. Tasks that continue running across brief network drops or sleep resume publishing under their existing attempt once connectivity returns. If the host or control plane restarted, `backend` automatically sweeps leftover ephemeral containers on startup and marks interrupted active attempts as failed so you can inspect diagnostics and click **Retry task** (resuming from committed stage checkpoints; if interrupted mid-solve, unsaved solver search trees restart from the generated bundle) or submit a new task.
 
 ### Task Failed, Timed Out, or Exhausted Resources
 

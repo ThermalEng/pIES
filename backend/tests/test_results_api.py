@@ -364,22 +364,19 @@ def _base_content(snapshot_id: int, hourly_object_ids: list[int]) -> dict[str, A
                            "time_limit_s": 600, "mip_rel_gap": 0.001, "gap": 0.0},
         "solve": {"solver_status": "OPTIMAL", "objective": 1234567.89, "gap": 0.0,
                   "stop_reason": "求解完成", "feasible": True},
-        "candidate_indices": [0, 1],
-        "candidates": [
-            {"index": 0,
-             "capacities": {"ies.device.pv": 500.0, "ies.device.battery": 200.0},
-             "irr": 0.12, "npv": 123456.0, "capex": 800000.0},
-            {"index": 1, "capacities": {"ies.device.pv": 400.0},
-             "irr": 0.09, "npv": 50000.0, "capex": 600000.0},
-        ],
+        "compute_result": {
+            "outputs": {
+                "solution": {
+                    "variables": [{"name": "cap", "value": 500.0, "unit": "kWh"}],
+                }
+            }
+        },
         "metrics": {"annual_buy_kwh": 1000000.0, "annual_pv_kwh": 500000.0,
                     "total_op_cost": 123456.78, "peak_grid_buy_kw": 250.0,
                     "co2_total_kg": 500000.0},
         "hourly_refs": [
             {"solution_id": 0, "object_id": hourly_object_ids[0], "rows": 100,
              "fields": ["p_grid_buy", "p_grid_sell", "soc"]},
-            {"solution_id": 1, "object_id": hourly_object_ids[1], "rows": 100,
-             "fields": ["p_grid_buy"]},
         ],
         "residuals": {"all_passed": True, "max_normalized": 1.2e-9, "items": [
             {"name": "电平衡", "normalized": 1.2e-9, "tol": 1e-6, "passed": True,
@@ -416,7 +413,6 @@ def _build_payload(
         "seed": content["seed"],
         "stop_condition": content["stop_condition"],
         "solve": content["solve"],
-        "candidate_indices": content["candidate_indices"],
         "metrics": content["metrics"],
         "hourly_refs": content["hourly_refs"],
         "content": content,
@@ -527,7 +523,7 @@ def test_assessment_four_dimensions_and_index(client: TestClient, db: Session) -
     assert view["evidence"]["status"] == "complete"
     assert view["assessment"] is None
     assert view["metrics_summary"]["annual_buy_kwh"] == 1000000.0
-    assert len(view["hourly_refs"]) == 2
+    assert len(view["hourly_refs"]) == 1
 
     # 2) 触发评估: 四维 pass, 细粒度 + 派生摘要
     resp = client.post(
@@ -725,23 +721,26 @@ def test_result_selection_diff_and_preview(client: TestClient, db: Session) -> N
     assert body["diff"]["solution_id"] == 0
     assert body["diff"]["diff_patch"] == expected_diff
     assert body["diff"]["project_version_id"] is not None
-    # 补丁含证据原生容量契约与财务摘要（容量只给 type_id 粒度，不经旧 engines 静态映射解释）
+    # 补丁含单解规划变量列表与财务摘要
     patch = body["diff"]["diff_patch"]["params"]["result_adoption"]
-    assert patch["capacities"]["ies.device.pv"] == 500.0
+    assert patch["solution_index"] == 0
+    assert patch["variables"][0]["name"] == "cap"
+    assert patch["variables"][0]["value"] == 500.0
     assert "capacity_params" not in patch
     assert patch["irr"] == 0.12
 
-    # 3) 越界解标识 → 400
-    resp = client.post(
-        f"/api/projects/{pid}/tasks/{task_id}/result/select",
-        json={"solution_id": 99, "selection_type": "adopt"}, headers=_h(client, owner),
-    )
-    assert resp.status_code == 400
+    # 3) 越界解标识（含已退役的多候选解索引 1）→ 400
+    for bad_sol_id in (1, 99):
+        resp = client.post(
+            f"/api/projects/{pid}/tasks/{task_id}/result/select",
+            json={"solution_id": bad_sol_id, "selection_type": "adopt"}, headers=_h(client, owner),
+        )
+        assert resp.status_code == 400
 
-    # 4) 换选: 新行 + 旧行 is_current=false(历史选中保留)
+    # 4) 换选: 新行 + 旧行 is_current=false(单解切换为参考标记，历史选中保留)
     resp = client.post(
         f"/api/projects/{pid}/tasks/{task_id}/result/select",
-        json={"solution_id": 1, "selection_type": "reference", "reference_rule": "benchmark",
+        json={"solution_id": 0, "selection_type": "reference", "reference_rule": "benchmark",
               "reason": "参考方案"},
         headers=_h(client, owner),
     )
@@ -752,12 +751,12 @@ def test_result_selection_diff_and_preview(client: TestClient, db: Session) -> N
     assert len(selections) == 2
     assert selections[0].is_current is False
     assert selections[1].is_current is True
-    # 差异预览切换到所选解 1
+    # 差异预览反映当前单解 0
     resp = client.get(f"/api/projects/{pid}/tasks/{task_id}/result/diff", headers=_h(client, owner))
     assert resp.status_code == 200
     diff = resp.json()["diff"]
-    assert diff["solution_id"] == 1
-    assert diff["diff_patch"]["params"]["result_adoption"]["capacities"]["ies.device.pv"] == 400.0
+    assert diff["solution_id"] == 0
+    assert diff["diff_patch"]["params"]["result_adoption"]["variables"][0]["value"] == 500.0
 
     # 6) 结果视图展示当前选中
     resp = client.get(f"/api/projects/{pid}/tasks/{task_id}/result", headers=_h(client, owner))
@@ -828,7 +827,7 @@ def test_result_view_no_evidence_explicit_status(client: TestClient, db: Session
     assert view["evidence_status"] == "no_evidence"
     assert view["evidence"] is None
     assert view["metrics_summary"] is None
-    assert view["candidates"] is None
+    assert "candidates" not in view
     assert view["best"] is None
     assert view["plan_summary"] is None
     assert view["hourly_refs"] is None
@@ -909,13 +908,12 @@ def test_hourly_pagination(client: TestClient, db: Session) -> None:
     resp = client.get(url, params={"field": "no_such_field"}, headers=_h(client, owner))
     assert resp.status_code == 400
 
-    # 6) 按解选择数据源: solution_id=1 的引用字段
-    resp = client.get(url, params={"field": "p_grid_buy", "solution_id": 1, "start": 0, "limit": 3},
+    # 6) 按单解 solution_id=0 查询，不存在的解标识 → 400
+    resp = client.get(url, params={"field": "p_grid_buy", "solution_id": 0, "start": 0, "limit": 3},
                       headers=_h(client, owner))
     assert resp.status_code == 200
     assert len(resp.json()["values"]) == 3
-    # 引用内不存在的字段 → 400
-    resp = client.get(url, params={"field": "soc", "solution_id": 1}, headers=_h(client, owner))
+    resp = client.get(url, params={"field": "p_grid_buy", "solution_id": 1}, headers=_h(client, owner))
     assert resp.status_code == 400
 
 
@@ -1047,7 +1045,7 @@ def _prepare_apply_task(client: TestClient, db: Session, user, *, solution_vars=
         content_overrides={"compute_result": {"outputs": {"solution": {"variables": variables}}}},
     )
     pkg = _submit_evidence(db, task_id, claim, payload)
-    _complete_task(db, task_id, outcome=tasks_domain.map_business_outcome("OPTIMAL"))
+    _complete_task(db, task_id, outcome="normal_completion")
     db.commit()
     return pid, task_id, pkg
 
@@ -1168,9 +1166,13 @@ def test_apply_scheme_no_solution_404(client: TestClient, db: Session) -> None:
     obj_a = _store_hourly(db, 100)
     obj_b = _store_hourly(db, 100, fields=["p_grid_buy"])
     _submit_evidence(
-        db, task["id"], claim, _build_payload(task["calc_snapshot_id"], [obj_a, obj_b], owner.id)
+        db, task["id"], claim,
+        _build_payload(
+            task["calc_snapshot_id"], [obj_a, obj_b], owner.id,
+            content_overrides={"compute_result": {"outputs": {}}},
+        ),
     )
-    _complete_task(db, task["id"], outcome=tasks_domain.map_business_outcome("OPTIMAL"))
+    _complete_task(db, task["id"], outcome="normal_completion")
     db.commit()
 
     resp = _apply(client, pid, owner, task["id"])

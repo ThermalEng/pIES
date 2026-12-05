@@ -24,9 +24,9 @@ SAMPLES = (
     / "samples"
     / "calculation-config"
 )
-VALID = SAMPLES / "valid" / "2.0" / "minimal.json"
-VALID_UNIFIED = SAMPLES / "valid" / "2.0" / "unified-minimal.json"
-INVALID = SAMPLES / "invalid" / "2.0"
+VALID = SAMPLES / "valid" / "1.0" / "minimal.json"
+VALID_UNIFIED = SAMPLES / "valid" / "1.0" / "unified-minimal.json"
+INVALID = SAMPLES / "invalid" / "1.0"
 
 GENERATOR = "acme.generator@1.0.0"
 SOLVER = "ies.solver.highs@1.7.3"

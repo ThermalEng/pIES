@@ -5,7 +5,7 @@
  * - BarChart:分组柱状图(正/负值绕零轴展示),支持悬停/键盘聚焦读出精确封存字串。
  * - ComboChart:柱形 + 折线组合图(用于净现金流与累计现金流叠图)。
  * - CategoryLineChart:离散类目多序列折线图(用于月度/年度过程曲线),自适应抽稀横轴刻度。
- * - ScatterChart:Pareto 候选点散点图,支持键盘/鼠标选择。
+ * - ScatterChart:通用二维散点图,支持键盘/鼠标交互查看。
  *
  * 颜色使用设计系统语义色变量,随 styles.css 主题令牌切换。
  */
@@ -848,7 +848,7 @@ export interface ScatterChartProps {
   height?: number
 }
 
-/** Pareto 候选点散点图(可选中点)。 */
+/** 通用二维散点图(可选中点查看提示)。 */
 export function ScatterChart({
   points,
   ariaLabel,

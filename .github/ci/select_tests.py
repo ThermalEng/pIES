@@ -33,9 +33,8 @@ BACKEND_GROUPS = {
     "assembly": ("test_assembly_*.py", "test_wave1_assembly.py"),
     "finance": ("test_finance*.py", "test_financial*.py"),
     "planning": ("test_planning_*.py",),
-    "analysis": ("test_financial_display.py",),
     "computation": ("test_computation_boundary.py", "test_generator_registry.py"),
-    "results": ("test_results_api.py",),
+    "results": ("test_results_api.py", "test_financial_display.py"),
     "tasks": ("test_tasks_api.py", "test_task_inputs_api.py", "test_worker_outcome.py"),
     "worker": ("test_worker_lease.py", "test_worker_outcome.py", "test_worker_compute_chain.py"),
     "storage": ("test_storage_contracts.py", "test_objects_api.py"),
@@ -69,7 +68,6 @@ BROWSER_GROUPS = {
         "finance-comparison-f3.spec.ts",
     ),
     "planning": ("planning-issue05.spec.ts", "result-planning-solution.spec.ts"),
-    "analysis": ("result-planning-solution.spec.ts",),
     "computation": ("result-planning-solution.spec.ts",),
     "results": ("result-planning-solution.spec.ts", "result-switch-failure.spec.ts"),
     "tasks": ("task-draft-load.spec.ts", "task-selection.spec.ts"),
@@ -97,7 +95,7 @@ ALIASES = {
     "model": "modeling", "modeling": "modeling", "assembly": "assembly",
     "assembly_bindings": "assembly",
     "finance": "finance", "evaluation": "finance", "metrics": "finance",
-    "planning": "planning", "analysis": "analysis", "computation": "computation",
+    "planning": "planning", "computation": "computation",
     "price_series": "datasets",
     "results": "results", "result": "results",
     "tasks": "tasks", "task": "tasks", "worker": "worker",
@@ -159,7 +157,6 @@ FRONTEND_GROUPS = {
     "assembly": ("project_draft_commands.test.mjs",),
     "finance": ("export_no_implicit_assessment.test.mjs", "financial_relations.test.mjs"),
     "planning": ("config_validation_mappers.test.mjs",),
-    "analysis": ("result_view_no_synthetic_diagnostics.test.mjs",),
     "computation": ("config_validation_mappers.test.mjs",),
     "results": ("result_view_no_synthetic_diagnostics.test.mjs",
                 "f4_results_evaluators.test.mjs",
@@ -685,7 +682,7 @@ def self_test() -> None:
     assert pick([".github/workflows/docker-ci.yml"])["browser_specs"] == "infra.spec.ts"
     assert "test_finance_triplet.py" in pick(["backend/iesplan/finance/triplet.py"])["backend_tests"]
     assert "test_auth_api.py" in pick(["backend/iesplan/api/auth.py"])["backend_tests"]
-    assert "test_financial_display.py" in pick(["backend/iesplan/analysis/metrics.py"])["backend_tests"]
+    assert "test_financial_display.py" in pick(["backend/iesplan/results/rules.py"])["backend_tests"]
     assert (
         "economic-bindings-issue03.spec.ts"
         in pick(["frontend/src/features/finance/api.ts"])["browser_specs"]

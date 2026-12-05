@@ -107,11 +107,6 @@ export interface HourlyRefGroupDto {
   rows: number
 }
 
-/** 候选解 DTO 条目。 */
-export interface EvidenceCandidateDto {
-  index: number
-}
-
 /** 结果视图主体 DTO(后端 results_app.result_view 输出)。 */
 export interface TaskResultViewDto {
   task: {
@@ -134,7 +129,6 @@ export interface TaskResultViewDto {
   solver_summary: SolverSummary | null
   financial_evaluation: FinancialEvaluationBlock | null
   financial_absence: FinancialAbsence
-  candidates: EvidenceCandidateDto[] | null
   planning_solution: PlanningSolution | null
   snapshot_refs: SnapshotRefs | null
   best: unknown | null

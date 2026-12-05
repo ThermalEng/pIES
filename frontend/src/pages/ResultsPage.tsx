@@ -56,7 +56,6 @@ import {
   ResultDetailView,
   retryEvaluator,
   SealedFinancialCore,
-  select,
   TaxDetailsTabView,
 } from '../features/results'
 import type { HourlySeriesMeta, ResultDetail, ResultTab } from '../features/results'
@@ -64,7 +63,7 @@ import { exportTaskReport, isNoAssessmentError } from '../application/exportTask
 import { translateError, useI18n } from '../i18n'
 import type { Locale } from '../i18n'
 import { formatDateTime, formatNumber, formatPercent } from '../lib/format'
-import { downloadBlob } from '../shared/http'
+import { downloadBlob } from '../shared/download'
 import type {
   ApiError,
   AssessmentDimension,
@@ -73,7 +72,6 @@ import type {
   EvaluationReportBlock,
   EvaluatorResultEntry,
   EvaluatorRunStatus,
-  EvidenceCandidate,
   EvidencePackageSummary,
   ExcelExportInput,
   FinancialAbsence,
@@ -126,9 +124,7 @@ function deriveDimStatus(
 ): DimStatus {
   const restrictedOutcomes: TaskOutcome[] = [
     'restricted_results',
-    'partial_batch',
     'no_recommendation',
-    'no_feasible_multi_objective',
   ]
   if (outcome === 'insufficient_evidence') return 'insufficient'
   if (grade === 'fail') return 'failed'
@@ -237,7 +233,6 @@ export default function ResultsPage() {
     setResultError(null)
   }, [])
 
-  const [candList, setCandList] = useState<EvidenceCandidate[]>([])
   const [planSolution, setPlanSolution] = useState<PlanningSolution | null>(null)
   const [snapRefs, setSnapRefs] = useState<SnapshotRefs | null>(null)
   const [snapSources, setSnapSources] = useState<{
@@ -245,13 +240,6 @@ export default function ResultsPage() {
     datasets: string[]
     error: string | null
   } | null>(null)
-
-  // Pareto 选择与应用
-  const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null)
-  const [applyOpen, setApplyOpen] = useState(false)
-  const [applying, setApplying] = useState(false)
-  const [applyError, setApplyError] = useState<string | null>(null)
-  const [applyOk, setApplyOk] = useState(false)
 
   // 方案应用
   const [schemeOpen, setSchemeOpen] = useState(false)
@@ -331,7 +319,6 @@ export default function ResultsPage() {
       setHourlyError(null)
       setHourlyLoading(false)
       clearResultErrorFor(null)
-      setCandList([])
       setPlanSolution(null)
       setSolverSummary(null)
       setSnapRefs(null)
@@ -353,15 +340,10 @@ export default function ResultsPage() {
     setHourlyError(null)
     setHourlyLoading(false)
     clearResultErrorFor(pickedTaskId === 0 ? null : pickedTaskId)
-    setCandList([])
     setPlanSolution(null)
     setSolverSummary(null)
     setSnapRefs(null)
     setSnapSources(null)
-    setSelectedCandidateId(null)
-    setApplyOpen(false)
-    setApplyOk(false)
-    setApplyError(null)
     setSchemeOpen(false)
     setSchemeError(null)
     setSchemeOk(null)
@@ -385,7 +367,6 @@ export default function ResultsPage() {
         setEvaluationReports(res.evaluationReports)
         setNoEvidence(res.evidence_status === 'no_evidence')
         setAssessments([...ass].sort((a, b) => b.created_at.localeCompare(a.created_at)))
-        setCandList(res.candidates)
         setPlanSolution(res.planningSolution)
         setSolverSummary(res.solverSummary)
         setSnapRefs(res.snapshotRefs)
@@ -421,12 +402,9 @@ export default function ResultsPage() {
           setFinAbsence(null)
           setEvaluatorResults([])
           setEvaluationReports([])
-          setCandList([])
           setPlanSolution(null)
           setSolverSummary(null)
           setSnapRefs(null)
-          setSelectedCandidateId(null)
-          setApplyOpen(false)
           setSchemeOpen(false)
           setSchemeError(null)
           setSchemeOk(null)
@@ -546,36 +524,6 @@ export default function ResultsPage() {
     () => DIMENSIONS.filter((d) => dimStatusOf(d.key) === 'failed').map((d) => t(d.labelKey)),
     [dimStatusOf, t],
   )
-
-  const candidates = useMemo(
-    () => [...candList].sort((a, b) => a.index - b.index),
-    [candList],
-  )
-
-  const selectedCandidate = useMemo(() => {
-    if (!selectedCandidateId) return null
-    const idx = candidates.findIndex((c) => c.index === Number(selectedCandidateId))
-    return idx >= 0 ? candidates[idx] : null
-  }, [selectedCandidateId, candidates])
-
-  const applyCandidate = useCallback(async () => {
-    if (!selectedCandidate) return
-    setApplyError(null)
-    setApplyOk(false)
-    setApplying(true)
-    try {
-      await select(projectId, pickedTaskId, {
-        result_index_id: selectedCandidate.index,
-        reason: 'user-selected-candidate',
-      })
-      setApplyOk(true)
-      setApplyOpen(false)
-    } catch (err) {
-      setApplyError(translateError(err as ApiError))
-    } finally {
-      setApplying(false)
-    }
-  }, [projectId, selectedCandidate, pickedTaskId])
 
   const openSchemeDialog = useCallback(() => {
     setSchemeError(null)
@@ -865,14 +813,6 @@ export default function ResultsPage() {
       {noEvidence || explicitNoResult ? (
         <div className="ies-section">
           <Alert variant="warning">{t('ies.result.no_evidence')}</Alert>
-        </div>
-      ) : null}
-
-      {applyOk ? (
-        <div className="ies-section">
-          <Alert variant="success" closable onClose={() => setApplyOk(false)}>
-            {t('ies.result.select_ok')}
-          </Alert>
         </div>
       ) : null}
 
@@ -1201,49 +1141,6 @@ export default function ResultsPage() {
                     )}
                   </Card>
                 ) : null}
-
-                {!resultError ? (
-                  <Card
-                    title={t('ies.result.candidates_title')}
-                    actions={
-                      candidates.length > 0 && selectedCandidate ? (
-                        <Button icon="check" onClick={() => setApplyOpen(true)}>
-                          {t('ies.result.select_candidate_btn')}
-                        </Button>
-                      ) : undefined
-                    }
-                    className="ies-section"
-                  >
-                    {candidates.length === 0 ? (
-                      <EmptyState
-                        icon="question"
-                        title={t('ies.result.candidates_empty')}
-                        description={t('ies.result.select_candidate')}
-                      />
-                    ) : (
-                      <ul className="ies-cand-list">
-                        {candidates.map((c) => (
-                          <li
-                            key={c.index}
-                            className={`ies-cand-row ${
-                              selectedCandidateId === String(c.index) ? 'ies-cand-row--selected' : ''
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              className="ies-btn ies-btn--ghost ies-btn--sm"
-                              style={{ padding: 0, border: 0, background: 'transparent', minHeight: 0 }}
-                              onClick={() => setSelectedCandidateId(String(c.index))}
-                              aria-pressed={selectedCandidateId === String(c.index)}
-                            >
-                              #{c.index}
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </Card>
-                ) : null}
               </>
             ) : null}
 
@@ -1420,33 +1317,6 @@ export default function ResultsPage() {
           </div>
         </>
       )}
-
-      {/* 选择候选确认 */}
-      <Dialog
-        open={applyOpen}
-        onClose={() => setApplyOpen(false)}
-        title={t('ies.result.select_candidate_btn')}
-        size="sm"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setApplyOpen(false)}>
-              {t('ies.common.cancel')}
-            </Button>
-            <Button loading={applying} onClick={() => void applyCandidate()}>
-              {t('ies.common.confirm')}
-            </Button>
-          </>
-        }
-      >
-        <Alert variant="warning" title={t('ies.result.select_candidate_confirm')}>
-          {selectedCandidate ? `#${selectedCandidate.index}` : ''}
-        </Alert>
-        {applyError ? (
-          <div style={{ marginTop: 'var(--ies-space-3)' }}>
-            <Alert variant="error">{applyError}</Alert>
-          </div>
-        ) : null}
-      </Dialog>
 
       {/* 应用方案确认 */}
       <Dialog

@@ -11,7 +11,7 @@ Validation outcomes are **Passed**, **Warnings**, or **Blocked**. When blocking 
 
 After confirming **Calc Config** is saved, open **Tasks** and click **Submit task**:
 
-1. **Select task type**: Calculation / Optimization / Uncertainty analysis / Batch analysis.
+1. **Select task type**: Calculation / Optimization.
 2. **Enter evaluation confirmation parameters** (all required with no defaults; edits autosave to the draft while composing):
    - **Construction period (`K`)** and **Operating years (`N`)**: A non-negative integer and positive integer respectively; total evaluation years `E = K + N` are derived automatically.
    - **Discount rate**: Decimal value within `0..1` (e.g., `0.08`).
@@ -79,6 +79,6 @@ Click any row in **Task list** to inspect its stage, attempt count, snapshot ref
 ## Cancelling, Retrying, and Failure Troubleshooting
 
 - **Cancel task**: Click **Cancel task** on a queued or running task. The task transitions through **Cancelling** and stops the backend process before entering **Cancelled**.
-- **Task retry vs. single-evaluator retry**: If a task failed due to invalid inputs, infeasibility, or insufficient capacity, fix the root cause and submit a new task. Use **Retry task** only when a transient interruption occurred on unchanged inputs (reusing the original snapshot and stage checkpoints). When the core solve succeeded but individual parallel evaluators failed, click **Retry Evaluator** on the failed evaluator card in **Results** to spawn an independent `analysis` child task reusing the sealed engineering solution without re-solving or displacing newer tasks' latest pointers. If `Resource exhausted` is reported, ask an administrator to adjust container memory limits before retrying.
+- **Task retry vs. single-evaluator retry**: If a task failed due to invalid inputs, infeasibility, or insufficient capacity, fix the root cause and submit a new task. Use **Retry task** only when a transient interruption occurred on unchanged inputs (reusing the original snapshot and stage checkpoints). When the core solve succeeded but individual parallel evaluators failed, click **Retry Evaluator** on the failed evaluator card in **Results** to spawn an independent `evaluator_retry` child task reusing the sealed engineering solution without re-solving or displacing newer tasks' latest pointers. If `Resource exhausted` is reported, ask an administrator to adjust container memory limits before retrying.
 
 Next: [Results and Exports](results-and-exports.md).

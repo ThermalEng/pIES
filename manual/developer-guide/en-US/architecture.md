@@ -50,7 +50,7 @@ Planning Engineer / Administrator
                                               └──→ application.worker Stage Commands
                                                         ├──→ GeneratorProvider ──→ Solver Bundle
                                                         ├──→ SolverRuntime ──→ ResultAdapter
-                                                        └──→ analysis / Task Processing / Evidence & Results
+                                                        └──→ results / Task Processing / Evidence & Results
 ```
 
 - **Web Frontend**: Manages display state and unsubmitted forms; holds no authoritative business state.
@@ -65,7 +65,7 @@ Planning Engineer / Administrator
 Device Technical Definitions → Equation Parsing & Assembly Checks ─┐
 Full-Horizon Series, Finance Rules & Parameters ───────────────────┼→ Computation Generation → Controlled Solving → Result Adaptation
 Independent Calculation Config ────────────────────────────────────┘                                                          ↓
-                                                                                 Financial Evaluation & Result Analysis on Same Solve
+                                                                                 Parallel Evaluation & Sealed Evidence on Same Solve
 ```
 
 | Stage | Input | Output | Downstream Guarantee |
@@ -77,12 +77,12 @@ Independent Calculation Config ────────────────�
 | Computation Generation | Assembly artifact, device contributions, materialized series, effective finance snapshot, `CalculationConfig`, evaluation confirmation | Solver Bundle | Capabilities matched; solver input files, structured commands, outputs, and adapter declarations complete |
 | Controlled Solving | Solver Bundle, resource and cancellation context | `ExecutionReceipt` and raw outputs | Commands execute in isolation; exit status, resource metrics, and outputs intact |
 | Result Adaptation | Bundle, execution receipt, raw outputs | `ComputeResult` | Mathematical status, business units, device/system series, financial facts, and version lock complete |
-| Finance & Analysis | Computation results, frozen finance & evaluation params, analysis commands | Cash-flow evaluation, assessment, and analysis results | Metric bases, statuses, and evidence provenance chain intact |
+| Evaluation & Sealed Results | Canonical engineering solution, frozen finance & evaluation confirmation, parallel evaluator outputs | Cash-flow evaluation, self-describing evaluation reports, and four-dimensional assessment | Metric bases, statuses, and evidence provenance chain intact |
 
 ## Three Core Business Chains
 
 1. **Editing Chain (Draft Evolution)**: `Forms / Canvas → Frontend mapper → HTTP DTO → application use case → Domain validation → New draft revision` (single-owner last-write-wins).
-2. **Computation Chain (Snapshot Freezing and Solving)**: `Submit command → Authorization & assembly → Seal CalcSnapshot → Create Task → Worker claims Attempt → Series materialization → Generate Bundle → Isolated solve → Result adaptation (iterative when coupled predictions apply) → Financial evaluation → Commit Evidence`. Once created, tasks read only frozen snapshots and remain isolated from subsequent draft edits.
+2. **Computation Chain (Snapshot Freezing and Solving)**: `Submit command → Authorization & assembly → Seal CalcSnapshot → Create Task → Worker claims Attempt → Series materialization → Generate Bundle → Isolated solve → Minimal-subprocess engineering restoration → Parallel evaluation (evaluators[]) → Commit Evidence`. Once created, tasks read only frozen snapshots and remain isolated from subsequent draft edits.
 3. **Traceability Chain (Historical Interpretation)**: `Result View → Evidence → Attempt → Task → CalcSnapshot → Project/Data/Config/Provider Versions & Object Refs`. All display, assessment, scheme application, and exports read frozen facts along this chain.
 
 ## Module Responsibilities and Dependency Direction
@@ -97,7 +97,7 @@ Independent Calculation Config ────────────────�
 | [solver runtime](modules/solver-runtime.md) | Controlled process/container execution, resource isolation, cancellation, and `ExecutionReceipt` | Device semantics, problem formulation, result interpretation |
 | [computation](modules/engines.md) | Computation stage public contracts, prediction orchestration, result adaptation, and `ComputeResult` | HTTP sessions, ORM, draft management |
 | [finance](modules/finance.md) | Finance triplet merging, planning financial relations, and project-investment cash-flow evaluation | Solver scheduling, UI state |
-| [analysis](modules/analysis.md) | Sensitivity sweeps, batch comparison, and four-dimensional system assessment | HTTP transport, stage orchestration |
+| results (`backend/iesplan/results/`) | Immutable evidence packages, result query projections, single-solution selection, and four-dimensional system assessment | HTTP transport, stage orchestration |
 | [storage](modules/storage.md) | Immutable object I/O, owner reference lifecycle, and orphan cleanup | Understanding project version or dataset business semantics |
 | [application](modules/application.md) | Authorization checks, database transactions, and cross-module use-case orchestration | Penetrating private domain implementations |
 | [api](modules/api.md) | HTTP routing, authentication context, DTO serialization, and error mapping | ORM queries, domain rule calculations |
@@ -124,7 +124,7 @@ Frontend pre-validation serves immediate interactive feedback only; the backend 
 
 ## Placement and Development Sequence for Cross-Module Features
 
-New capabilities MUST land in modules by responsibility rather than convenience: stateless value rules enter `core`, device technical descriptions enter `devices`, equation syntax enters `modeling`, assembly and network rules enter `assembly`, solver lowering enters `generators`, isolated execution enters `solver runtime`, output mapping enters `result adapter`, economic bases and assessments enter `finance` and `analysis` respectively, and cross-module workflows are orchestrated in `application` and exposed via `api` and the frontend.
+New capabilities MUST land in modules by responsibility rather than convenience: stateless value rules enter `core`, device technical descriptions enter `devices`, equation syntax enters `modeling`, assembly and network rules enter `assembly`, solver lowering enters `generators`, isolated execution enters `solver runtime`, output mapping enters `result adapter`, economic bases and sealed result assessments enter `finance` and `results` respectively, and cross-module workflows are orchestrated in `application` and exposed via `api` and the frontend.
 
 Taking a new plannable device type as an example, proceed and validate independently in this order:
 

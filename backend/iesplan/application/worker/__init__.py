@@ -85,14 +85,11 @@ from iesplan.application.worker.compute_cases import (
 )
 from iesplan.application.worker.evidence_cases import (
     assess_check_evidence,
-    create_sample_row,
-    create_uncertainty_snapshot_record,
     get_evidence_record,
     get_latest_evidence_for_project,
     get_latest_evidence_for_task,
     load_retry_base_evidence,
     point_result_assessment,
-    record_sample_value,
 )
 from iesplan.application.worker.lease_cases import (
     CalcSnapshotRecord,
@@ -108,7 +105,6 @@ from iesplan.application.worker.report_cases import (
     locate_report_evidence,
 )
 from iesplan.application.worker.runner_cases import (
-    count_completed_samples,
     get_dataset_data_object,
     get_dataset_version_record,
     get_project_content_id,
@@ -161,9 +157,6 @@ __all__ = [
     "cancel_attempt",
     "cancel_requested",
     "complete_materialized",
-    "count_completed_samples",
-    "create_sample_row",
-    "create_uncertainty_snapshot_record",
     "dequeue_task",
     "execute_saved_bundle",
     "get_evidence_record",
@@ -173,7 +166,6 @@ __all__ = [
     "load_prediction_checkpoint_for_task",
     "load_retry_base_evidence",
     "point_result_assessment",
-    "record_sample_value",
     "restore_core_solution",
     "restore_round",
     "save_algorithm_checkpoint",

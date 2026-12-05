@@ -49,8 +49,8 @@ Save and task submission gates strictly enforce mutual exclusivity—specifying 
       "parameters": {}
     }
   ],
-  "generator": "ies.generator.highs_milp@1.0.0",
-  "solver": "ies.solver.highs@1.7.2",
+  "generator": "ies.generator.highs_milp@1.0.1",
+  "solver": "ies.solver.highs@1.7.3",
   "algorithm": null,
   "evaluators": [
     {

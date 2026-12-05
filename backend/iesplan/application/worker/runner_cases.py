@@ -20,14 +20,12 @@ from sqlalchemy.orm import Session
 
 from iesplan import dataset as dataset_domain
 from iesplan import project as project_domain
-from iesplan import tasks as tasks_domain
 from iesplan.application.projects import load_content_object
 from iesplan.application.worker.lease_cases import get_snapshot_record, get_task_record
 from iesplan.dataset import DatasetVersionRecord
 from iesplan.storage import get_object
 
 __all__ = [
-    "count_completed_samples",
     "get_dataset_data_object",
     "get_dataset_version_record",
     "get_project_content_id",
@@ -65,8 +63,3 @@ def get_dataset_data_object(db: Session, version_id: int) -> int | None:
         (f for f in files if f.file_kind == "data"), key=lambda f: f.id
     )
     return candidates[0].object_id if candidates else None
-
-
-def count_completed_samples(db: Session, parent_task_id: int) -> int:
-    """已完成样本数(父任务部分完成判定用; 无返回 0)。"""
-    return tasks_domain.count_completed_samples(db, parent_task_id)

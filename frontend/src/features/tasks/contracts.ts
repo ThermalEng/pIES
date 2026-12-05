@@ -126,16 +126,6 @@ export interface CalcSnapshotSummaryDto {
   config_project_id: number | null
 }
 
-/**
- * 批量关系(与 task_detail batch 同形; 子任务状态取任务状态机封闭词汇,
- * 与 TaskStatus 同集, 不另设猜测)。
- */
-export interface TaskBatchDto {
-  parent_task_id: number | null
-  child_task_count: number
-  children: Array<{ id: number; status: TaskStatus }>
-}
-
 /** 任务详情体(摘要全集 + 详情专有块; 无 outcome_note 键)。 */
 export interface TaskDetailDto extends TaskSummaryDto {
   calc_snapshot: CalcSnapshotSummaryDto | null
@@ -143,7 +133,6 @@ export interface TaskDetailDto extends TaskSummaryDto {
   current_lease: TaskLeaseDto | null
   progress: TaskProgressDto
   diagnostics: TaskDiagDto[]
-  batch: TaskBatchDto
 }
 
 /** 详情响应: 精确 {task} 信封。 */
@@ -176,11 +165,10 @@ export interface TaskRetryResponseDto {
 
 /** 提交请求体(与后端 TaskCreateRequest 同形; evaluation 为顶层类型化输入)。 */
 export interface TaskCreateRequestDto {
-  task_type: TaskType
+  task_type: 'calc' | 'optimization'
   config: Record<string, unknown> | null
   evaluation?: Record<string, unknown>
   idempotency_key?: string | null
-  parent_task_id: number | null
 }
 
 // ---------------------------------------------------------------------------

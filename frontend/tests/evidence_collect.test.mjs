@@ -9,7 +9,7 @@
  * 4. 成功 → evidence 包身份（package_id/object_id/status）与桩完全一致。
  * 成功桩与后端 application/tasks/views.py task_summary/task_detail 同形：
  * 摘要全集（priority/attempt_count/max_attempts/created_at 等）、summary 块、
- * progress 全量对象、batch、calc_snapshot。
+ * progress 全量对象、calc_snapshot。
  * fetch 用桩代替（node22 原生 Response/fetch），业务值全为桩内真实内容，
  * 不 mock 成功语义本身之外的任何行为。
  *
@@ -59,7 +59,6 @@ function taskBody({ id, resultAvailable }) {
         source: 'pg',
       },
       diagnostics: [],
-      batch: { parent_task_id: null, child_task_count: 0, children: [] },
     },
   }
 }
@@ -127,7 +126,7 @@ async function expectApiError(name, fn, { status, code }) {
       && d.progress.stage === 'done',
     JSON.stringify(d.progress),
   )
-  check('batch同步', d.batch !== null && d.batch.child_task_count === 0, JSON.stringify(d.batch))
+  check('无遗留batch字段', !('batch' in d), JSON.stringify(d))
   check('快照引用同步', d.calc_snapshot !== null && d.calc_snapshot.id === 3, JSON.stringify(d.calc_snapshot))
 }
 

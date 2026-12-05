@@ -55,8 +55,8 @@ from iesplan.tasks import queue  # noqa: E402
 from iesplan.tasks.persistence import Task, TaskAttempt, TaskDiagnostic  # noqa: E402
 from iesplan.worker import runner  # noqa: E402
 
-#: 未实现的 I/O 任务类型(0.8 真实实现落地前不得产生成功回执)。
-IO_TASK_TYPES: tuple[str, ...] = ("dataset_build", "export", "import")
+#: 已退役任务类型（数据库 CHECK 约束应直接拒绝落库）。
+RETIRED_TASK_TYPES: tuple[str, ...] = ("uncertainty", "analysis", "dataset_build", "export", "import")
 
 
 # ---------------------------------------------------------------------------
@@ -168,31 +168,25 @@ def _task_diagnostics(db: Session, task_id: int) -> list[TaskDiagnostic]:
 
 
 # ---------------------------------------------------------------------------
-# 契约组一: 未实现的 I/O 不得返回成功 outcome
+# 契约组一: 已退役任务类型不得落库或进入调度
 # ---------------------------------------------------------------------------
 
 
-class TestUnimplementedIoNeverSucceeds:
-    """未实现 I/O 失败闭环: 三种 io 任务都不得完成为成功。"""
+class TestRetiredTaskTypesRejected:
+    """已退役批量/不确定性与未实现 I/O 任务类型由数据库 CHECK 约束拒绝。"""
 
-    @pytest.mark.parametrize("task_type", IO_TASK_TYPES)
-    def test_unimplemented_io_fails_closed(self, db: Session, env: dict[str, Any], task_type: str, factory):
-        task = _add_task(db, env, task_type)
-        claim = _claim_task(db, task.id)
+    @pytest.mark.parametrize("task_type", RETIRED_TASK_TYPES)
+    def test_retired_task_type_rejected_by_db_check(self, db: Session, env: dict[str, Any], task_type: str):
+        from sqlalchemy.exc import IntegrityError
 
-        status = runner.run_task(factory, claim, worker_id="w-io")
-        db.expire_all()
-
-        assert status == "failed", (task_type, status)
-        view = _task_view(db, task.id)
-        assert view is not None and view.status == "failed", (task_type, view)
-        assert view.business_outcome != "normal_completion", (task_type, view.business_outcome)
-        # 失败有诊断可查, 且不得借用求解失败码描述 I/O 不可用。
-        diags = _task_diagnostics(db, task.id)
-        assert diags, task_type
-        assert all(d.code != TASK_SOLVE_FAILED for d in diags), [
-            (d.code, d.message) for d in diags
-        ]
+        task = Task(
+            project_id=env["project"].id, type=task_type, status="queued",
+            calc_snapshot_id=None, requested_by=env["user"].id,
+        )
+        db.add(task)
+        with pytest.raises(IntegrityError):
+            db.flush()
+        db.rollback()
 
 
 # ---------------------------------------------------------------------------

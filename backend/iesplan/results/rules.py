@@ -66,7 +66,6 @@ REQUIRED_EVIDENCE_KEYS: tuple[str, ...] = (
     "seed",
     "stop_condition",
     "solve",
-    "candidate_indices",
     "metrics",
     "hourly_refs",
     "content",
@@ -76,13 +75,9 @@ REQUIRED_EVIDENCE_KEYS: tuple[str, ...] = (
 OPTIMALITY_BY_SOLVER: dict[str, str] = {
     "OPTIMAL": "passed",
     "TIME_LIMIT_WITH_INCUMBENT": "restricted",
-    "PARTIAL_BATCH": "restricted",
     "NO_FEASIBLE_FOUND": "failed",
     "INFEASIBLE": "failed",
-    "INFEASIBLE_BY_IRR_FLOOR": "failed",
-    "BASE_INFEASIBLE": "failed",
     "MODEL_AUDIT_FAIL": "failed",
-    "NO_PARETO_FEASIBLE": "failed",
 }
 
 #: 引擎内部状态码 → 最优性细粒度状态
@@ -97,7 +92,7 @@ ENGINE_STATUS_TO_OPTIMALITY: dict[str, str] = {
 
 def evidence_inner(payload: dict[str, Any]) -> dict[str, Any]:
     """证据载荷 → 内容文档: 载荷以 {"content": {...}} 打包,
-    评估消费内容文档(residuals/financial/reliability/candidates)。"""
+    评估消费内容文档(residuals/financial/reliability/compute_result)。"""
     inner = payload.get("content")
     return inner if isinstance(inner, dict) else payload
 

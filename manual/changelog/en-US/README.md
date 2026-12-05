@@ -15,6 +15,17 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `1.5.0` — MCP Collaborative Workflow
 
+### 2026-12-05 — Pre-Freeze Architecture Cleanup: Retiring Legacy Batch/Uncertainty Tasks and Multi-Candidate Remnants
+
+- **When completed**: 2026-12-05 completed pre-freeze full-stack cleanup, Architecture Constitution `1.25.2` amendment, Docker regression, and Playwright real-browser acceptance.
+- **What changed**:
+  - Converged all public task submission surfaces (REST `POST /api/projects/{id}/tasks`, GUI task form, and MCP) uniformly onto `calc` and `optimization`; retired legacy batch/uncertainty task types (`uncertainty`, batch `analysis`, unimplemented async I/O types), `sweeps`, `parent_task_id`, and obsolete outcomes (`partial_batch`, `no_feasible_multi_objective`); and renamed single-evaluator retry child tasks from overloaded `analysis` to explicit `evaluator_retry`;
+  - Added versioned migration `20261205_150_retire_legacy_batch`: verifies `uncertainty_snapshots`, `sample_tasks`, and `sample_records` are empty before dropping them (aborting explicitly if non-empty), migrates historical single-evaluator retry tasks backed by `object_refs` (`ref_type='evaluator_retry'`) to `evaluator_retry` (aborting on any other retired task types or outcomes), and updates PostgreSQL `ck_tasks_type` / `ck_tasks_outcome` constraints;
+  - Converged single-solution result views and adoption boundaries onto `SINGLE_SOLUTION_ID = 0` (removing `candidates` / `candidate_indices`, the legacy frontend Candidates card, `map_business_outcome()`, and `TASK_BASE_INFEASIBLE` while preserving generic `ScatterChart` for `ies.evaluation-report@1.0.0`), extracted `frontend/src/shared/download.ts`, and aligned offline demo ZIPs (`campus-heat-pump.zip`, `campus-pv-gas.zip`) with `ies.generator.highs_milp@1.0.1` and `ies.solver.highs@1.7.3`;
+  - Amended the bilingual Architecture Constitution to `1.25.2` (§4.7 converged to `results`), removed retired `backend/iesplan/analysis/` and `modules/analysis.md`, and synced all bilingual developer and user guides (50 chapters per locale, 100 total in the Help Center).
+- **What problem it solved**: Eliminated pre-freeze contract drift from retired batch-sampling and single-task multi-candidate mechanisms, prevented legacy task types from executing silently as single solves, and established a clean UI and documentation baseline before `1.6.0` frontend polish.
+- **Release status**: `1.5.0` pre-freeze architecture cleanup complete; repository version remains `1.5.0`, with **`1.6.0`** (Frontend Visual Design and UX Polish) next on the [Roadmap](roadmap.md).
+
 ### 2026-12-04 — Public Market Maintainer Contact, In-Place Same-Version PR Updates, and Webhook Email Diagnostics
 
 - **When completed**: 2026-12-04 completed the public market submission & maintainer collaboration upgrade, full-stack Docker verification, and standalone `ThermalEng/pIES-Market` sync readiness.

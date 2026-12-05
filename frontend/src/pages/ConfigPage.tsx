@@ -406,7 +406,7 @@ export default function ConfigPage(props: ConfigPageProps) {
               id="calc-generator"
               value={generator}
               onChange={(e) => setGenerator(e.target.value)}
-              placeholder="ies.generator.highs_milp@1.0.0"
+              placeholder="ies.generator.highs_milp@1.0.1"
               invalid={!!fieldErrors.generator}
             />
           </FormField>
@@ -422,7 +422,7 @@ export default function ConfigPage(props: ConfigPageProps) {
               id="calc-solver"
               value={solver}
               onChange={(e) => setSolver(e.target.value)}
-              placeholder="ies.solver.highs@1.7.2"
+              placeholder="ies.solver.highs@1.7.3"
               invalid={!!fieldErrors.solver}
             />
           </FormField>

@@ -1,7 +1,7 @@
 """0.12-A2: 计算任务绑定已保存 CalculationConfig revision。
 
 约定:
-- 计算类任务(calc/optimization/uncertainty/analysis)提交须在 config 中
+- 计算类任务(calc/optimization)提交须在 config 中
   明确引用本项目已保存 revision(``config_revision`` 正整数);
 - 后端按 (project_id, version) 精确解析行正文并冻结进快照
   (``calc_config_snapshot`` = 正文 + task_params + config_ref), 不读最新
@@ -369,16 +369,19 @@ def test_detail_shows_config_revision(client: TestClient, db: Session) -> None:
 
 
 def test_report_task_needs_no_revision(client: TestClient, db: Session) -> None:
-    """io 类任务无快照, 不要求 config_revision(既有行为不倒退)。"""
+    """内部 io 类 report 任务无快照, 不要求 config_revision; 公共 POST /tasks 拒绝直接提交。"""
+    from iesplan.application import tasks as tasks_uc
+
     owner = make_user(db, "owner_bind_report")
     pid = _prepare_project(client, db, owner)
+    task, _flags = tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="rpt-bind-1")
+    assert task.calc_snapshot_id is None
     resp = client.post(
         f"/api/projects/{pid}/tasks",
-        json={"task_type": "report", "idempotency_key": "rpt-bind-1"},
+        json={"task_type": "report", "idempotency_key": "rpt-bind-http"},
         headers=_h(client, owner),
     )
-    assert resp.status_code == 201, resp.text
-    assert resp.json()["task"]["calc_snapshot_id"] is None
+    assert resp.status_code == 422, resp.text
 
 
 #: 负荷项目装配实例引用(与装配 slug 规则一致, 均为合法本地 id)。

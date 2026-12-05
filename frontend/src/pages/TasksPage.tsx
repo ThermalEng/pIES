@@ -3,13 +3,11 @@
  *
  * - 任务列表:类型、状态徽章、业务结局徽章(与技术状态正交展示)、进度条、
  *   创建时间、发起人。
- * - 提交新任务:方案评价(calc)/ 规划优化(optimization)/ 不确定性分析(uncertainty),
+ * - 提交新任务:方案评价(calc)/ 规划优化(optimization),
  *   展示配置摘要;相同配置任务存在时给出重复提交确认。
  * - 任务详情:技术状态与业务结局、进度、诊断列表(定位 + 修复建议)、取消/重试。
  * - 轮询:5 秒自动刷新(页面隐藏时暂停);浏览器关闭后重开可从 localStorage
  *   恢复上次查看的任务。
- * - 不确定性分析:固定方案可靠性 / 重规划敏感性两种模式互斥(明确提示不可合并),
- *   可配置样本数、随机种子与分布参数。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -41,7 +39,7 @@ import {
 import { getCalcConfig } from '../features/config'
 import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import { runValidation } from '../features/validation'
-import type { CreateForm, DistType, EvaluationField } from '../features/tasks'
+import type { CreateForm, EvaluationField } from '../features/tasks'
 import { getMe } from '../features/auth'
 import { translate, translateDiagnostic, translateError, useI18n } from '../i18n'
 import {
@@ -1060,7 +1058,7 @@ export default function TasksPage() {
           <Select
             id="task-type"
             value={form.type}
-            onChange={(e) => updateForm({ ...form, type: e.target.value as TaskType })}
+            onChange={(e) => updateForm({ ...form, type: e.target.value as 'calc' | 'optimization' })}
           >
             {SUBMITTABLE_TYPES.map((ty) => (
               <option key={ty} value={ty}>
@@ -1226,161 +1224,6 @@ export default function TasksPage() {
           </FormField>
           <p id="task-comparison-contract" className="ies-form-message">{t('ies.task.comparison_hint')}</p>
         </fieldset>
-
-        {form.type === 'uncertainty' ? (
-          <div className="ies-section">
-            <Alert variant="warning">{t('ies.task.mode_exclusive')}</Alert>
-            <div className="ies-radio-cards">
-              {(
-                [
-                  ['fixed_reliability', 'ies.task.mode_fixed_reliability', 'ies.task.mode_fixed_reliability_desc'],
-                  ['replan_sensitivity', 'ies.task.mode_replan_sensitivity', 'ies.task.mode_replan_sensitivity_desc'],
-                ] as const
-              ).map(([mode, titleKey, descKey]) => (
-                <label
-                  key={mode}
-                  className={`ies-radio-card ${
-                    form.uMode === mode ? 'ies-radio-card--checked' : ''
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="u-mode"
-                    value={mode}
-                    checked={form.uMode === mode}
-                    onChange={() => updateForm({ ...form, uMode: mode })}
-                  />
-                  <span className="ies-radio-card__title">{t(titleKey)}</span>
-                  <span className="ies-radio-card__desc">{t(descKey)}</span>
-                </label>
-              ))}
-            </div>
-            <div className="ies-grid ies-grid--cols-2">
-              <FormField label={t('ies.task.n_samples')} htmlFor="u-samples">
-                <Input
-                  id="u-samples"
-                  type="number"
-                  min={1}
-                  max={10000}
-                  value={form.nSamples}
-                  onChange={(e) =>
-                    updateForm({ ...form, nSamples: Math.max(1, Number(e.target.value) || 1) })
-                  }
-                />
-              </FormField>
-              <FormField label={t('ies.task.seed')} htmlFor="u-seed">
-                <Input
-                  id="u-seed"
-                  type="number"
-                  placeholder={t('ies.common.optional')}
-                  value={form.seed}
-                  onChange={(e) => updateForm({ ...form, seed: e.target.value })}
-                />
-              </FormField>
-              <FormField label={t('ies.task.distribution')} htmlFor="u-dist">
-                <Select
-                  id="u-dist"
-                  value={form.distType}
-                  onChange={(e) => updateForm({ ...form, distType: e.target.value as DistType })}
-                >
-                  <option value="normal">{t('ies.task.distribution_normal')}</option>
-                  <option value="triangular">{t('ies.task.distribution_triangular')}</option>
-                  <option value="uniform">{t('ies.task.distribution_uniform')}</option>
-                </Select>
-              </FormField>
-              <FormField label={t('ies.task.noise_pct')} htmlFor="u-noise">
-                <Input
-                  id="u-noise"
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={form.noisePct}
-                  onChange={(e) =>
-                    updateForm({ ...form, noisePct: Math.max(0, Number(e.target.value) || 0) })
-                  }
-                />
-              </FormField>
-            </div>
-          </div>
-        ) : null}
-
-        {form.type === 'analysis' ? (
-          <div className="ies-section">
-            <Alert variant="warning">{t('ies.task.analysis_hint')}</Alert>
-            {form.sweeps.map((sweep, idx) => (
-              <div key={idx} className="ies-grid ies-grid--cols-3">
-                <FormField label={t('ies.task.sweep_path')} htmlFor={`sweep-path-${idx}`}>
-                  <Input
-                    id={`sweep-path-${idx}`}
-                    type="text"
-                    placeholder="calc_config.params.discount_rate"
-                    value={sweep.path}
-                    onChange={(e) =>
-                      updateForm({
-                        ...form,
-                        sweeps: form.sweeps.map((s, i) =>
-                          i === idx ? { ...s, path: e.target.value } : s,
-                        ),
-                      })
-                    }
-                  />
-                </FormField>
-                <FormField label={t('ies.task.sweep_values')} htmlFor={`sweep-values-${idx}`}>
-                  <Input
-                    id={`sweep-values-${idx}`}
-                    type="text"
-                    placeholder="0.06,0.08,0.10"
-                    value={sweep.values}
-                    onChange={(e) =>
-                      updateForm({
-                        ...form,
-                        sweeps: form.sweeps.map((s, i) =>
-                          i === idx ? { ...s, values: e.target.value } : s,
-                        ),
-                      })
-                    }
-                  />
-                </FormField>
-                <FormField label={t('ies.task.sweep_unit')} htmlFor={`sweep-unit-${idx}`}>
-                  <Input
-                    id={`sweep-unit-${idx}`}
-                    type="text"
-                    placeholder="-"
-                    value={sweep.unit}
-                    onChange={(e) =>
-                      updateForm({
-                        ...form,
-                        sweeps: form.sweeps.map((s, i) =>
-                          i === idx ? { ...s, unit: e.target.value } : s,
-                        ),
-                      })
-                    }
-                  />
-                </FormField>
-              </div>
-            ))}
-            <div className="ies-section__actions">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() =>
-                  updateForm({ ...form, sweeps: [...form.sweeps, { path: '', values: '', unit: '' }] })
-                }
-              >
-                {t('ies.task.sweep_add')}
-              </Button>
-              {form.sweeps.length > 1 ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => updateForm({ ...form, sweeps: form.sweeps.slice(0, -1) })}
-                >
-                  {t('ies.task.sweep_remove')}
-                </Button>
-              ) : null}
-            </div>
-          </div>
-        ) : null}
 
         {formError ? (
           <Alert variant="error" title={t('ies.task.create_failed_short', { reason: '' })}>

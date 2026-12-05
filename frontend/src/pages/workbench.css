@@ -553,45 +553,6 @@
 }
 
 /* ---------------------------------------------------------------------------
- * 候选方案列表(Pareto)
- * ------------------------------------------------------------------------- */
-
-.ies-cand-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ies-space-2);
-}
-
-.ies-cand-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ies-space-3);
-  border: 1px solid var(--ies-color-border);
-  border-radius: var(--ies-radius-md);
-  padding: var(--ies-space-2) var(--ies-space-4);
-  font-size: var(--ies-fs-sm);
-  background: var(--ies-color-surface);
-  transition: border-color var(--ies-transition), background var(--ies-transition);
-}
-
-.ies-cand-row:hover {
-  border-color: var(--ies-color-border-strong);
-}
-
-.ies-cand-row--selected {
-  border-color: var(--ies-primary);
-  background: var(--ies-primary-subtle);
-}
-
-.ies-cand-row__vals {
-  display: flex;
-  gap: var(--ies-space-4);
-  font-variant-numeric: tabular-nums;
-  color: var(--ies-color-text-secondary);
-}
-
-/* ---------------------------------------------------------------------------
  * 评估历史
  * ------------------------------------------------------------------------- */
 

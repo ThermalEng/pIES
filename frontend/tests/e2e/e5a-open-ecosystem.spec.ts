@@ -444,7 +444,6 @@ test.describe('E5a open ecosystem product integration', () => {
               source: 'worker',
             },
             diagnostics: [],
-            batch: { parent_task_id: null, child_task_count: 0, children: [] },
           },
         },
       })
@@ -464,7 +463,6 @@ test.describe('E5a open ecosystem product integration', () => {
             solver_summary: null,
             financial_evaluation: null,
             financial_absence: 'evaluator_failed',
-            candidates: [],
             planning_solution: null,
             snapshot_refs: null,
             best: null,

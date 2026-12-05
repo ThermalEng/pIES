@@ -143,7 +143,7 @@ def test_retry_failed_task_pg(pg_client: tuple[TestClient, Session]) -> None:
     assert claim.attempt_no == 2
     attempts = tasks_domain.list_attempts(db, task_id)
     assert [(a.attempt_no, a.status) for a in attempts] == [(1, "failed"), (2, "running")]
-    T._complete_task(db, task_id, outcome=tasks_domain.map_business_outcome("TIME_LIMIT_WITH_INCUMBENT"))
+    T._complete_task(db, task_id, outcome="restricted_results")
     db.commit()
     assert tasks_domain.get_task(db, task_id).business_outcome == "restricted_results"
     snapshots = db.execute(select(CalcSnapshot)).scalars().all()

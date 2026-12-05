@@ -271,12 +271,6 @@ def task_detail(
         }
         for d in diagnostics
     ]
-
-    child_rows = tasks_domain.list_child_tasks(db, task.id)
-    children = [{"id": c.id, "status": c.status} for c in child_rows]
-    parent_sample = tasks_domain.get_sample_task(db, task.id)
-    parent_id = parent_sample.parent_task_id if parent_sample is not None else None
-    detail["batch"] = {"parent_task_id": parent_id, "child_task_count": len(children), "children": children}
     return detail
 
 
@@ -356,7 +350,6 @@ def submit_task_case(
     config: dict[str, Any] | None = None,
     *,
     idempotency_key: str | None = None,
-    parent_task_id: int | None = None,
     generator_registry: Any | None = None,
     predictor_registry: Any | None = None,
     solver_registry: Any | None = None,
@@ -366,10 +359,16 @@ def submit_task_case(
     confirmation_channel: str = "web_session",
     mcp_token_id: int | None = None,
 ) -> dict[str, Any]:
-    """提交任务完整用例(路由原顺序: 提交 → 摘要; 幂等标记同返回)。"""
+    """提交计算任务完整用例(路由原顺序: 提交 → 摘要; 幂等标记同返回)。"""
+    if task_type not in tasks_domain.SUBMITTABLE_COMPUTE_TYPES:
+        raise tasks_domain.InvalidRequestError(
+            "仅支持提交方案评价(calc)或规划优化(optimization)计算任务",
+            code="TASK-REQ-002",
+            params={"task_type": task_type},
+        )
     task, flags = submit_task(
         db, user, project_id, task_type,
-        config=config, idempotency_key=idempotency_key, parent_task_id=parent_task_id,
+        config=config, idempotency_key=idempotency_key,
         generator_registry=generator_registry, predictor_registry=predictor_registry,
         solver_registry=solver_registry, evaluator_registry=evaluator_registry,
         algorithm_registry=algorithm_registry,

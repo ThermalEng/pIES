@@ -50,7 +50,7 @@ pIES 将设备技术模型、拓扑连接、时序数据、财务规则与规划
                                       └──→ application.worker 阶段命令
                                                 ├──→ GeneratorProvider ──→ Solver Bundle
                                                 ├──→ SolverRuntime ──→ ResultAdapter
-                                                └──→ analysis / 任务处理 / 证据与结果
+                                                └──→ results / 任务处理 / 证据与结果
 ```
 
 - **Web 前端**：管理展示状态与未提交表单，不持有权威业务状态。
@@ -65,7 +65,7 @@ pIES 将设备技术模型、拓扑连接、时序数据、财务规则与规划
 设备技术定义 → 方程解析与装配检查 ─┐
 全期序列、财务规则与参数 ──────────┼→ 计算生成 → 受控求解 → 结果适配
 独立计算配置 ────────────────────┘                          ↓
-                                               同次解的财务评价与结果分析
+                                               同次解的并联评价与结果封存
 ```
 
 | 阶段 | 输入 | 输出 | 向下游提供的保证 |
@@ -77,12 +77,12 @@ pIES 将设备技术模型、拓扑连接、时序数据、财务规则与规划
 | 计算生成 | 装配产物、设备贡献、物化序列、有效财务快照、`CalculationConfig`、评价确认 | Solver Bundle | 能力匹配，求解输入文件、结构化命令、输出与适配器声明完整 |
 | 受控求解 | Solver Bundle、资源与取消上下文 | `ExecutionReceipt` 与原始输出 | 命令在隔离环境执行，退出状态、资源统计和输出完整 |
 | 结果适配 | Bundle、执行回执、原始输出 | `ComputeResult` | 数学状态、业务单位、设备与系统序列、财务事实及版本锁完整 |
-| 财务与分析 | 计算结果、冻结财务与评价参数、分析命令 | 现金流评价、评估与分析结果 | 指标口径、状态及证据溯源链完整 |
+| 评价与封存结果 | 标准工程解、冻结财务与评价确认、并联评价器输出 | 现金流评价、自描述评价报告与四维评估 | 指标口径、状态及证据溯源链完整 |
 
 ## 三条核心业务链
 
 1. **编辑链（草稿演进）**：`表单/画布 → 前端 mapper → HTTP DTO → application 用例 → 领域校验 → 新草稿 revision`（单主最后写入生效）。
-2. **计算链（快照冻结与求解）**：`提交命令 → 授权与装配 → 固化 CalcSnapshot → 创建 Task → Worker 领取 Attempt → 序列物化 → 生成 Bundle → 隔离求解 → 结果适配（耦合预测时按需迭代）→ 财务评价 → 提交 Evidence`。任务创建后只消费冻结快照，与后续草稿编辑隔离。
+2. **计算链（快照冻结与求解）**：`提交命令 → 授权与装配 → 固化 CalcSnapshot → 创建 Task → Worker 领取 Attempt → 序列物化 → 生成 Bundle → 隔离求解 → 极简子进程工程解还原 → 并联评价（evaluators[]）→ 提交 Evidence`。任务创建后只消费冻结快照，与后续草稿编辑隔离。
 3. **追溯链（历史解释）**：`结果视图 → Evidence → Attempt → Task → CalcSnapshot → 项目/数据/配置/Provider 版本与对象引用`。任何展示、评估、方案应用与导出均沿此链读取冻结事实。
 
 ## 模块职责与依赖方向
@@ -97,7 +97,7 @@ pIES 将设备技术模型、拓扑连接、时序数据、财务规则与规划
 | [solver runtime](modules/solver-runtime.md) | 受控进程/容器执行、资源隔离、取消与 `ExecutionReceipt` | 设备语义、问题构建、结果解释 |
 | [computation](modules/engines.md) | 计算阶段公共契约、预测调度、结果适配与 `ComputeResult` | HTTP 会话、ORM 与草稿管理 |
 | [finance](modules/finance.md) | 财务三件套合并、规划财务关系与项目投资现金流评价 | 规划求解调度、界面状态 |
-| [analysis](modules/analysis.md) | 敏感性扫描、批量比较与四维系统评估 | HTTP 传输、阶段调度 |
+| results（`backend/iesplan/results/`） | 不可变证据包、结果查询投影、单解采纳与四维系统评估 | HTTP 传输、阶段调度 |
 | [storage](modules/storage.md) | 不可变对象读写、Owner 引用生命周期与孤儿清理 | 理解项目版本或数据集业务含义 |
 | [application](modules/application.md) | 权限控制、数据库事务与跨模块用例编排 | 穿透领域模块私有实现 |
 | [api](modules/api.md) | HTTP 路由、认证上下文、DTO 序列化与错误映射 | ORM 查询、领域规则计算 |
@@ -124,7 +124,7 @@ GUI 表单状态 → 前端 mapper（文本、百分比、展示单位）→ 公
 
 ## 跨模块功能设计落点与开发顺序
 
-新增能力应按职责归属落位，不以“哪个文件方便”为准：基础无关值规则进 `core`，设备技术描述进 `devices`，方程语法进 `modeling`，装配与网络规则进 `assembly`，求解转换进 `generators`，隔离执行进 `solver runtime`，输出映射进 `result adapter`，经济口径与评估分析分别进 `finance` 和 `analysis`，跨模块流程由 `application` 编排并适配至 `api`/前端。
+新增能力应按职责归属落位，不以“哪个文件方便”为准：基础无关值规则进 `core`，设备技术描述进 `devices`，方程语法进 `modeling`，装配与网络规则进 `assembly`，求解转换进 `generators`，隔离执行进 `solver runtime`，输出映射进 `result adapter`，经济口径与结果评估封存分别进 `finance` 和 `results`，跨模块流程由 `application` 编排并适配至 `api`/前端。
 
 以新增一种可规划设备为例，推荐按以下顺序推进并独立验证：
 

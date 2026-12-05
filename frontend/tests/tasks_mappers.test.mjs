@@ -112,7 +112,6 @@ function summary(over = {}) {
         current_lease: null,
         progress: { attempt_no: 1, percent: 100, stage: 'done', detail: {}, updated_at: '2026-10-16T10:05:00Z', source: 'pg' },
         diagnostics: [{ id: 1, level: 'error', code: 'TASK-DATA-001', message: 'boom', stack_trace: null, context: null, attempt_id: 11, created_at: '2026-10-16T10:05:01Z' }],
-        batch: { parent_task_id: null, child_task_count: 0, children: [] },
       },
     },
     4,
@@ -135,7 +134,6 @@ function summary(over = {}) {
         current_lease: null,
         progress: { attempt_no: null, percent: null, stage: null, detail: null, updated_at: null, source: 'pg' },
         diagnostics: [],
-        batch: { parent_task_id: null, child_task_count: 0, children: [] },
       },
     },
     4,
@@ -276,15 +274,10 @@ const PAYMENTS = JSON.stringify([{ t: 0, ratio: '0.6' }, { t: 1, ratio: '0.4' }]
   check('默认人工提交不强制生成幂等键', input.idempotency_key === undefined)
   const noCfg = tk.buildInput(f, 4, null)
   check('无配置不带 revision', noCfg.config_revision === undefined)
-  const u = { ...f, type: 'uncertainty', seed: '42' }
-  const ui = tk.buildInput(u, 4, 2)
-  check('不确定性 params', ui.params !== undefined && ui.params.mode === 'fixed_reliability' && ui.params.seed === 42)
+  const opt = tk.buildInput({ ...f, type: 'optimization' }, 4, 2)
+  check('optimization 无遗留 params', opt.type === 'optimization' && opt.params === undefined)
 }
-// 14. 参数序列化
-{
-  check('serializeParams 键排序', tk.serializeParams({ b: 1, a: 2 }) === '{"a":2,"b":1}')
-}
-// 15. 冻结摘要
+// 14. 冻结摘要
 {
   check(
     '评价摘要',
@@ -296,21 +289,15 @@ const PAYMENTS = JSON.stringify([{ t: 0, ratio: '0.6' }, { t: 1, ratio: '0.4' }]
   check('一体化算法配置摘要', tk.describeFrozenConfig({ mode: 'planning', generator: null, solver: null, algorithm: 'acme.alg@1.0.0', config_ref: { revision: 3 } }) === 'planning · acme.alg@1.0.0 · revision v3')
   check('财务摘要', tk.describeFrozenFinance('rg', 2) === 'rg · revision v2' && tk.describeFrozenFinance(null, null) === '—')
 }
-// 16. hasSavedConfig
+// 15. hasSavedConfig
 {
   check('配置存在性', tk.hasSavedConfig({ project_id: 4, calculation_config: {}, revision: 2 }) === true)
   check('配置缺席', tk.hasSavedConfig(null) === false)
 }
-// 17. 不确定性/批量 working 形态
+// 16. 旧任务类型载入收敛为 calc
 {
-  const u = tk.workingOfForm({ ...tk.DEFAULT_FORM, type: 'uncertainty', seed: ' 7 ' })
-  check('不确定性内层', u.task_params.params.mode === 'fixed_reliability' && u.task_params.params.seed === '7')
-  const back = tk.formFromWorking(u)
-  check('seed 文本往返', back.seed === '7')
-  const an = tk.workingOfForm({ ...tk.DEFAULT_FORM, type: 'analysis', sweeps: [{ path: 'a.b', values: '1,2', unit: '' }] })
-  check('批量 sweeps 原文', an.task_params.params.sweeps[0].values === '1,2')
-  const bp = tk.buildParams({ ...tk.DEFAULT_FORM, type: 'analysis', sweeps: [{ path: 'a.b', values: '1, 2', unit: 'kW' }] })
-  check('批量提交转数值', bp.sweeps[0].values[1] === 2 && bp.sweeps[0].unit === 'kW')
+  const legacy = tk.formFromWorking({ task_type: 'uncertainty', construction_period: '1' })
+  check('旧 task_type 收敛为 calc', legacy.type === 'calc' && legacy.constructionPeriod === '1')
 }
 
 // Field diagnostics and submission parsing share one basic input boundary.

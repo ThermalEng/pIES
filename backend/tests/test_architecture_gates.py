@@ -2,7 +2,7 @@
 
 依赖方向: core 不依赖任何业务模块; application 只做跨域编排与事务,
 不直引 models/ORM 与裸表; api 只调完整 application 用例, 不直引 ORM、
-领域行为, 不持有事务提交; worker/analysis 只消费统一计算结果、回执与
+领域行为, 不持有事务提交; worker 只消费统一计算结果、回执与
 声明输出, 不穿透计算执行, 不驱动引擎; 领域间直接业务依赖禁止,
 跨域组合只归 application, 表真相只归领域 persistence。
 
@@ -36,7 +36,7 @@ _APPLICATION_DIR = _PKG_ROOT / "application"
 #: 架构门禁中视为"业务模块"的 iesplan 顶层子包(core 一律禁止依赖)。
 #: 判定规则见 _is_business_import: 允许根包 iesplan(仅 __version__)与
 #: iesplan.core 子树, 其余 iesplan.* 子包(api/storage/worker/
-#: analysis/…)均视为业务模块。
+#: results/…)均视为业务模块。
 
 # ---------------------------------------------------------------------------
 # 门禁 1: core → 业务模块依赖(硬强制)
@@ -119,7 +119,7 @@ def _is_business_import(module: str) -> bool:
     """门禁 1 判定: module 是否为 core 禁止依赖的业务模块。
 
     允许: 根包 iesplan(仅 __version__)与 iesplan.core 子树;
-    其余 iesplan.* 子包(api/storage/worker/analysis/…)均禁止。
+    其余 iesplan.* 子包(api/storage/worker/results/…)均禁止。
     """
     if not module.startswith("iesplan."):
         return False
@@ -305,12 +305,6 @@ def test_gate_db_connection_detection(tmp_path):
 # iesplan.services.* 导入即失败。
 
 # ---------------------------------------------------------------------------
-# 门禁 7: analysis → 计算执行直接依赖(硬强制)
-# ---------------------------------------------------------------------------
-# analysis 只消费 ComputeResult、ExecutionReceipt 与声明输出; 出现
-# engines/services/assembly.plan 导入即失败。
-
-# ---------------------------------------------------------------------------
 # 门禁 8: 表归属 + 跨表访问允许项
 # ---------------------------------------------------------------------------
 # 顶层混合 models/ 已删除, 表真相归各领域 persistence/tables 所有; 所有者
@@ -375,38 +369,6 @@ def _find_worker_service_imports(
     return found
 
 
-def _find_analysis_engine_imports(
-    scan_root: Path = _PKG_ROOT / "analysis", pkg_root: Path = _PKG_ROOT
-) -> set[tuple[str, str]]:
-    """门禁 7: 扫描 analysis 下 engines/services/assembly.plan 导入。"""
-    found: set[tuple[str, str]] = set()
-    for path, mod in _iter_modules(scan_root, pkg_root):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-                target = node.module
-                if target == "iesplan.engines" or target.startswith("iesplan.engines."):
-                    found.add((mod, target))
-                elif target == "iesplan.services":
-                    found.update((mod, f"iesplan.services.{a.name}") for a in node.names if a.name != "*")
-                elif target.startswith("iesplan.services."):
-                    found.add((mod, target))
-                elif target == "iesplan.assembly.plan" or target.startswith("iesplan.assembly.plan."):
-                    found.add((mod, target))
-            elif isinstance(node, ast.Import):
-                for a in node.names:
-                    if (
-                        a.name == "iesplan.engines"
-                        or a.name.startswith("iesplan.engines.")
-                        or a.name == "iesplan.services"
-                        or a.name.startswith("iesplan.services.")
-                        or a.name == "iesplan.assembly.plan"
-                        or a.name.startswith("iesplan.assembly.plan.")
-                    ):
-                        found.add((mod, a.name))
-    return found
-
-
 def _owner_domains(pkg_root: Path = _PKG_ROOT) -> set[str]:
     """返回表所有者候选域: 含 __init__.py 的顶级包目录, 去掉非所有者。"""
     domains: set[str] = set()
@@ -458,12 +420,6 @@ def test_worker_no_direct_domain_services():
     """架构门禁: Worker 不得直接依赖 services(业务快照读取与编排归 application.worker)。"""
     detected = _find_worker_service_imports()
     assert not detected, f"Worker 直接依赖 services(须经 application.worker 边界): {sorted(detected)}"
-
-
-def test_analysis_no_direct_engine_or_services():
-    """架构门禁: analysis 不得直接驱动引擎/services/拼装 plan(只消费统一计算结果与声明输出)。"""
-    detected = _find_analysis_engine_imports()
-    assert not detected, f"analysis 计算执行直接依赖: {sorted(detected)}"
 
 
 def test_table_ownership_no_new_cross_imports():
@@ -633,13 +589,8 @@ _BUSINESS_DOMAIN_PACKAGES: frozenset[str] = frozenset(
     }
 )
 
-#: 门禁 15/16 的计算执行包集合(Worker/analysis 禁止穿透)。
-_COMPUTE_PACKAGES: frozenset[str] = frozenset({"engines", "metrics", "finance", "analysis", "assembly"})
-
-#: 门禁 16 的 analysis 禁止驱动集合(计算执行包 + services + 任务执行 worker)。
-_ANALYSIS_FORBIDDEN_PACKAGES: frozenset[str] = frozenset(
-    {"engines", "assembly", "services", "finance", "metrics", "worker"}
-)
+#: 门禁 15 的计算执行包集合(Worker 禁止穿透)。
+_COMPUTE_PACKAGES: frozenset[str] = frozenset({"engines", "metrics", "finance", "assembly"})
 
 
 def _top_pkg_of(target: str) -> str:
@@ -690,7 +641,7 @@ def test_public_entry_exemption_is_exact() -> None:
         "iesplan.results.rules", "iesplan.metrics.financial", ALLOWED_STATE_MODEL_REUSE
     )
     assert not _is_exempt_reuse(
-        "iesplan.analysis.foo", "iesplan.metrics", ALLOWED_STATE_MODEL_REUSE
+        "iesplan.tasks.foo", "iesplan.metrics", ALLOWED_STATE_MODEL_REUSE
     )
 
 
@@ -867,16 +818,6 @@ def test_worker_no_compute_penetration():
     assert not detected, f"Worker 计算穿透: {sorted(detected)}"
 
 
-def test_analysis_no_engine_driving():
-    """架构门禁 16: analysis 禁止驱动 engine(不构造 plan、不调用引擎, 只消费统一计算结果)。
-
-    门禁 7 已覆盖 engines/services/assembly.plan 直接导入; 本门禁覆盖
-    finance/metrics/worker 等计算执行穿透。
-    """
-    detected = _iter_domain_imports(_PKG_ROOT / "analysis", _ANALYSIS_FORBIDDEN_PACKAGES)
-    assert not detected, f"analysis 驱动 engine: {sorted(detected)}"
-
-
 def test_stable_allowed_items_still_present():
     """架构门禁 17: 稳定允许项必须仍被对应扫描器命中(消失即失败)。"""
     detected = _find_cross_model_imports()
@@ -1043,8 +984,8 @@ def test_application_no_cross_family_impl_imports():
 
 
 def _find_removed_top_packages(pkg_root: Path = _PKG_ROOT) -> list[str]:
-    """门禁 19: 检查已删除的顶层包(models/engines)是否重现。返回存在的包名。"""
-    return [name for name in ("models", "engines") if (pkg_root / name).exists()]
+    """门禁 19: 检查已删除的顶层包(models/engines/analysis)是否重现。返回存在的包名。"""
+    return [name for name in ("models", "engines", "analysis") if (pkg_root / name).exists()]
 
 
 def _find_worker_computation_imports(

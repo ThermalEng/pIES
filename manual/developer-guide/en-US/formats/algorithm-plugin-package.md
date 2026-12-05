@@ -114,7 +114,7 @@ extensions: {}
 
 | Field | Description and Constraints |
 |---|---|
-| `plugin_id` / `version` | Stable namespaced ID (`ies.*` / `<publisher>.*` / local `user.<public_namespace>.*`) and three-part semantic version; plugin software versions (e.g. `ies.solver.highs@1.7.2`) stay strictly distinct from contract `schema_version` (`1.0.0`) |
+| `plugin_id` / `version` | Stable namespaced ID (`ies.*` / `<publisher>.*` / local `user.<public_namespace>.*`) and three-part semantic version; plugin software versions (e.g. `ies.solver.highs@1.7.3`) stay strictly distinct from contract `schema_version` (`1.0.0`) |
 | `kind` | Closed enum: `predictor` / `generator` / `solver` / `evaluator` / `algorithm` |
 | `compatibility` | Compatible `pies` platform version range (e.g. `pies: ">=1.3.0,<2.0.0"`); mismatches fail explicitly at install and submission gates |
 | `consumes` / `produces` | Public input/output data contract IDs used by the submission gate to verify stage composition compatibility and evaluator roles (primary financial vs. report block) |

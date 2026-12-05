@@ -34,7 +34,7 @@
 | 数学问题构建与 Solver Bundle 生成 | [计算生成器](modules/generators.md)、[Solver Bundle](formats/solver-bundle.md) |
 | 隔离执行求解命令与回执采集 | [求解运行时](modules/solver-runtime.md) |
 | 计算全链路、预测算法与结果适配 | [计算生成与求解](modules/engines.md) |
-| 敏感性、批量扫描与系统四维评估 | [结果分析](modules/analysis.md) |
+| 封存证据、单解采纳与系统四维评估 | [领域模型与追溯链](domain-model.md)、[公共契约](contracts.md) |
 | 不可变对象存储、引用生命周期与孤儿对象清理 | [对象存储](modules/storage.md) |
 | 跨模块业务编排与事务边界 | [应用用例](modules/application.md) |
 | HTTP 路由、DTO 映射与错误响应 | [API 适配](modules/api.md) |

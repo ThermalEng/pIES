@@ -155,7 +155,6 @@ test.describe('审计日志只读查看', () => {
       config: { config_revision: cfg.revision },
       evaluation: EVALUATION,
       idempotency_key: `aud-${Date.now()}`,
-      parent_task_id: null,
     }, ownerToken)
     const taskId: number = task.task.id
     await expect(async () => {

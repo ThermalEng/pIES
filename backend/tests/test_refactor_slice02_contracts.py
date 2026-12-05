@@ -66,7 +66,6 @@ _BANNED_PREFIXES = (
     "iesplan.devices",
     "iesplan.assembly",
     "iesplan.finance",
-    "iesplan.analysis",
     "iesplan.storage",
     "iesplan.metrics",
     "iesplan.planning",

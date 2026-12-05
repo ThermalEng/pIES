@@ -637,11 +637,12 @@ def test_submit_errors_match_old_codes(client: TestClient, db: Session) -> None:
     assert exc.value.code == "TASK-REQ-003"
     db.rollback()
 
-    # analysis 缺 sweeps
-    with pytest.raises(Exception) as exc_new:
-        tasks_uc.submit_task(db, owner, pid, "analysis", config={}, idempotency_key="w2c-err-2")
-    db.rollback()
-    assert exc_new.value.code == "TASK-REQ-001"
+    # 已退役批量/不确定性任务类型 → TASK-REQ-002
+    for retired in ("analysis", "uncertainty"):
+        with pytest.raises(Exception) as exc_new:
+            tasks_uc.submit_task(db, owner, pid, retired, config={}, idempotency_key=f"w2c-err-{retired}")
+        db.rollback()
+        assert exc_new.value.code == "TASK-REQ-002"
 
 
 # ---------------------------------------------------------------------------
@@ -790,13 +791,27 @@ def test_submit_task_without_idempotency_key_creates_distinct_tasks(
     client: TestClient, db: Session
 ) -> None:
     """P2-01: 提交任务不传 idempotency_key 时直接创建独立新任务（idempotency_key=None）。"""
+    from iesplan.application.configuration.calc_config import save_calculation_config_case
+
     owner = _user(db, "w2c_owner_nokey")
     pid = _project(client, owner, "w2c-proj-nokey")
+    _declare_optimization_ready(client, db, owner, pid)
+    saved = save_calculation_config_case(db, owner, pid, dict(_CONFIG_BODY), **_registries(client))
     headers = _h(client, owner)
+    body = {
+        "task_type": "optimization",
+        "config": {"config_revision": saved["revision"]},
+        "evaluation": {
+            "evaluation_years": 1, "construction_period": 0,
+            "operation_years": 1, "discount_rate": 0.08,
+            "construction_payments": [{"t": 0, "ratio": 1}],
+            "maintenance_expenses": [],
+        },
+    }
 
-    r1 = client.post(f"/api/projects/{pid}/tasks", json={"task_type": "report"}, headers=headers)
+    r1 = client.post(f"/api/projects/{pid}/tasks", json=body, headers=headers)
     assert r1.status_code == 201, r1.text
-    r2 = client.post(f"/api/projects/{pid}/tasks", json={"task_type": "report"}, headers=headers)
+    r2 = client.post(f"/api/projects/{pid}/tasks", json=body, headers=headers)
     assert r2.status_code == 201, r2.text
 
     b1, b2 = r1.json(), r2.json()

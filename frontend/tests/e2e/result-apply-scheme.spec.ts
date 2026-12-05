@@ -103,7 +103,6 @@ test.describe('S3-B: 应用方案写回与派生', () => {
       config: { config_revision: cfg.revision },
       evaluation: EVALUATION,
       idempotency_key: `s3b-${Date.now()}`,
-      parent_task_id: null,
     }, token)
     const taskId: number = task.task.id
     await expect(async () => {

@@ -69,7 +69,7 @@ The top panel loads `/api/ecosystem/stage-catalog`, uniformly listing ready algo
 
 ### Official Core & Replaceable Sample Plugins
 
-Alongside the four official baseline plugins installed offline on first cold start (`ies.predictor.naive@1.0.0`, `ies.generator.highs_milp@1.0.0`, `ies.solver.highs@1.7.2`, `ies.evaluator.finance@1.0.0`), you can install official replaceable sample plugins from the market or locally (all running under the zero-SDK pure CLI and file contract):
+Alongside the four official baseline plugins installed offline on first cold start (`ies.predictor.naive@1.0.0`, `ies.generator.highs_milp@1.0.1`, `ies.solver.highs@1.7.3`, `ies.evaluator.finance@1.0.0`), you can install official replaceable sample plugins from the market or locally (all running under the zero-SDK pure CLI and file contract):
 
 - `ies.predictor.seasonal_joint` (`predictor`): Joint multi-target seasonal moving-average forecasting;
 - `ies.solver.highspy_ref` (`solver`): External reference `.mps` Solver Bundle consumer packaged with `requirements.txt` (`highspy==1.7.2`);

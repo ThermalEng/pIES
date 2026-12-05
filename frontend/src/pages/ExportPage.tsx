@@ -16,7 +16,7 @@
 import { useCallback, useState } from 'react'
 import { Link } from 'react-router-dom'
 
-import { downloadBlob } from '../shared/http'
+import { downloadBlob } from '../shared/download'
 import { exportTaskReport, isNoAssessmentError } from '../application/exportTaskReport'
 import { exportPackage as createPackageExport } from '../features/exports'
 import { Alert, Button, Card, FormField, Select, Spinner } from '../components/ui'

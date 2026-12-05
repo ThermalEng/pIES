@@ -286,7 +286,7 @@ def test_load_draft_task_without_snapshot_400(client: TestClient, db: Session) -
     pid = _prepare_project(client, db, owner)
     rev_before = _draft_revision(client, pid, owner)
     versions_before = len(_versions(client, pid, owner))
-    row = Task(project_id=pid, type="export", status="completed", requested_by=owner.id)
+    row = Task(project_id=pid, type="report", status="completed", requested_by=owner.id)
     db.add(row)
     db.commit()
     resp = client.post(

@@ -764,7 +764,7 @@ def save_evaluator_retry_request(
 
 
 def load_evaluator_retry_directive(db: Session, retry_task_id: int) -> dict[str, Any] | None:
-    """Load the durable evaluator retry directive for an independent child analysis task."""
+    """Load the durable evaluator retry directive for an independent evaluator_retry child task."""
     refs = find_refs_by_owner(db, "evaluator_retry", retry_task_id, "tasks")
     for ref in reversed(refs):
         if ref["purpose"] == "evaluator_retry":

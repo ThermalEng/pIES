@@ -275,7 +275,7 @@ def retry_evaluator_case(
     channel: str = "web_session",
     mcp_token_id: int | None = None,
 ) -> dict[str, Any]:
-    """单项评价器重试用例：保留已完成源任务状态不变，派生独立 analysis 子任务重试单个评价器。"""
+    """单项评价器重试用例：保留已完成源任务状态不变，派生独立 evaluator_retry 子任务重试单个评价器。"""
     from iesplan.application.worker import save_evaluator_retry_request
 
     ensure_access(db, user, project_id, "edit")
@@ -350,7 +350,7 @@ def retry_evaluator_case(
         retry_task = tasks_domain.create_task(
             db,
             project_id=project_id,
-            type="analysis",
+            type="evaluator_retry",
             requested_by=user.id,
             idempotency_key=idempotency_key,
             calc_snapshot_id=source_task.calc_snapshot_id,

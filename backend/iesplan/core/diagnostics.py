@@ -55,7 +55,6 @@ TASK_SOLVE_FAILED = "TASK-SOLVE-001"  # 求解失败
 TASK_RESOURCE_EXHAUSTED = "TASK-RESOURCE-001"  # 有直接证据的资源耗尽
 TASK_PROCESS_EXITED = "TASK-EXEC-002"  # 任务进程异常退出，具体原因未确认
 TASK_INFEASIBLE = "TASK-SOLVE-002"  # 无可行解
-TASK_BASE_INFEASIBLE = "TASK-SOLVE-003"  # 基准方案无可行解(02 §5.3)
 TASK_TIMEOUT = "TASK-TIMEOUT-001"  # 超时
 TASK_DATA_SNAPSHOT_MISSING = "TASK-DATA-001"  # 计算快照缺失
 
@@ -275,7 +274,6 @@ DIAG_MESSAGE_KEYS: dict[str, str] = {
     TASK_RESOURCE_EXHAUSTED: "ies.diag.task.resource_exhausted",
     TASK_PROCESS_EXITED: "ies.diag.task.process_exited",
     TASK_INFEASIBLE: "ies.diag.task.infeasible",
-    TASK_BASE_INFEASIBLE: "ies.diag.task.base_infeasible",
     TASK_TIMEOUT: "ies.diag.task.timeout",
     TASK_DATA_SNAPSHOT_MISSING: "ies.diag.task.snapshot_missing",
     RES_MISSING: "ies.diag.res.metric_missing",
@@ -396,7 +394,6 @@ DIAG_FIX_HINT_KEYS: dict[str, str] = {
     TASK_RESOURCE_EXHAUSTED: "ies.fix.task.resource_exhausted",
     TASK_PROCESS_EXITED: "ies.fix.task.process_exited",
     TASK_INFEASIBLE: "ies.fix.task.infeasible",
-    TASK_BASE_INFEASIBLE: "ies.fix.task.base_infeasible",
     TASK_TIMEOUT: "ies.fix.task.timeout",
     TASK_DATA_SNAPSHOT_MISSING: "ies.fix.task.snapshot_missing",
     RES_MISSING: "ies.fix.res.metric_missing",

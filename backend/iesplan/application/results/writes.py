@@ -340,31 +340,34 @@ def current_selection(db: Session, project_id: int) -> ResultSelectionRecord | N
 
 
 def build_diff_patch(content: dict[str, Any], solution_id: int) -> dict[str, Any]:
-    """生成参数差异补丁(选择记录追溯与差异预览用)。
+    """生成单解结果采纳追溯补丁(选择记录审计摘要用)。
 
-    补丁形状: {"params": {"result_adoption": {...}}}。方案应用不再消费
-    浏览器侧补丁, 由服务端从权威任务/快照/证据解析(apply_scheme)。
-    容量只给证据原生契约粒度(type_id → 容量);
-    注册表参数名解释不得经旧 engines 静态映射, 有消费方时经 devices
-    公开能力解析。
+    方案应用不消费浏览器侧补丁, 由服务端从权威任务/快照/证据解析(apply_scheme)。
     """
-    candidates = content.get("candidates")
-    selected: dict[str, Any] | None = None
-    if isinstance(candidates, list):
-        for cand in candidates:
-            if isinstance(cand, dict) and int(cand.get("index", -1)) == solution_id:
-                selected = cand
-                break
-    capacities = selected.get("capacities") if isinstance(selected, dict) else {}
-    if not isinstance(capacities, dict):
-        capacities = {}
+    compute_result = content.get("compute_result")
+    outputs = compute_result.get("outputs") if isinstance(compute_result, dict) else None
+    solution = outputs.get("solution") if isinstance(outputs, dict) else None
+    variables = solution.get("variables") if isinstance(solution, dict) else None
+    fin_eval = content.get("financial_evaluation")
+    eval_block = fin_eval.get("evaluation") if isinstance(fin_eval, dict) else None
+    legacy_fin = content.get("financial") if isinstance(content.get("financial"), dict) else None
+    irr = (
+        eval_block.get("irr")
+        if isinstance(eval_block, dict)
+        else (legacy_fin.get("irr") if legacy_fin else None)
+    )
+    npv = (
+        eval_block.get("npv")
+        if isinstance(eval_block, dict)
+        else (legacy_fin.get("npv") if legacy_fin else None)
+    )
     return {
         "params": {
             "result_adoption": {
                 "solution_index": solution_id,
-                "capacities": capacities,
-                "irr": selected.get("irr") if isinstance(selected, dict) else None,
-                "npv": selected.get("npv") if isinstance(selected, dict) else None,
+                "variables": list(variables) if isinstance(variables, list) else [],
+                "irr": irr,
+                "npv": npv,
             }
         }
     }
@@ -419,27 +422,19 @@ def select_result(
     index = max(pkg_indices, key=lambda row: row.id)
     content = results_domain.evidence_inner(evidence_content(db, package))
 
-    # 校验所选解标识在证据候选范围内（兼容候选列表与单解 compute_result.outputs.solution）
-    candidate_indices = content.get("candidate_indices") or []
-    candidates = content.get("candidates") or []
-    valid_ids: list[int] = []
-    if isinstance(candidates, list) and candidates:
-        valid_ids = [int(cand.get("index", i)) for i, cand in enumerate(candidates) if isinstance(cand, dict)]
-    elif candidate_indices:
-        valid_ids = [int(i) for i in candidate_indices if isinstance(i, int)]
-    else:
-        compute_result = content.get("compute_result")
-        if (
-            isinstance(compute_result, dict)
-            and isinstance(compute_result.get("outputs"), dict)
-            and compute_result["outputs"].get("solution") is not None
-        ):
-            valid_ids = [SINGLE_SOLUTION_ID]
+    # 校验单解可用性（唯一公开解身份 SINGLE_SOLUTION_ID = 0）
+    compute_result = content.get("compute_result")
+    has_solution = (
+        isinstance(compute_result, dict)
+        and isinstance(compute_result.get("outputs"), dict)
+        and compute_result["outputs"].get("solution") is not None
+    )
+    valid_ids = [SINGLE_SOLUTION_ID] if has_solution else []
     if solution_id not in valid_ids:
         raise ResultInvalidRequestError(
-            "solution_id 不在证据候选解范围内",
+            "solution_id 不在证据可用解范围内",
             code="RES-REQ-004",
-            params={"solution_id": solution_id, "candidate_indices": valid_ids},
+            params={"solution_id": solution_id, "valid_solution_ids": valid_ids},
         )
 
     diff_patch = build_diff_patch(content, solution_id)
@@ -802,10 +797,6 @@ def result_view(db: Session, user: UserRecord, project_id: int, task_id: int) ->
         ),
         "evaluation_reports": (
             list(content.get("evaluation_reports") or []) if content else []
-        ),
-        # 证据内容中的候选解列表(方案评价单解 / 规划候选列表, 含 IRR/NPV)
-        "candidates": (
-            content.get("candidates") if content and isinstance(content.get("candidates"), list) else None
         ),
         # 规划解投影(已有材料直接投影; 无解可读即 None, 不伪造)。
         "planning_solution": _planning_solution(task, package, content, snapshot_row),

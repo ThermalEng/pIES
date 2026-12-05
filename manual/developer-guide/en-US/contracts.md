@@ -8,7 +8,7 @@ This chapter defines the transport and business input contracts shared across pr
 
 - **Encoding and media type**: UTF-8, `application/json`.
 - **Naming convention**: Field names and enum values uniformly use lowercase `snake_case`.
-- **Identifiers**: External entity IDs are opaque decimal strings (arithmetic prohibited); extension and provider IDs use versioned namespaced strings (e.g., `ies.generator.highs_milp@1.0.0`).
+- **Identifiers**: External entity IDs are opaque decimal strings (arithmetic prohibited); extension and provider IDs use versioned namespaced strings (e.g., `ies.generator.highs_milp@1.0.1`).
 - **Numeric representation**: Exact monetary amounts and settlement rates use decimal fixed-point strings; continuous physical quantities use finite JSON numbers (`NaN` and `Infinity` prohibited); ratios use normalized `0..1` values; integer counts and years use JSON integers.
 - **Timestamps**: HTTP payloads, events, and metadata uniformly use ISO 8601 UTC strings suffixed with `Z`; calculation series and data CSVs use contiguous `step` indices starting from `0` without time zone semantics.
 - **Long-lived structures**: All declare `schema_version`; missing fields, `null`, and loading failures MUST remain strictly distinct without masking errors via empty arrays or defaults.

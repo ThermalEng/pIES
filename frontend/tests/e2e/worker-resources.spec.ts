@@ -22,7 +22,7 @@ test('任务运行图标旋转、完成进度100%，保留共享资源观测', a
     task_type: 'optimization', config: { config_revision: config.revision },
     evaluation: { evaluation_years: 1, construction_period: 0, operation_years: 1,
       discount_rate: 0.08, construction_payments: [{ t: 0, ratio: 1 }], maintenance_expenses: [] },
-    idempotency_key: uniqueName('resource-task'), parent_task_id: null,
+    idempotency_key: uniqueName('resource-task'),
   })
   const taskId = created.task.id
   await page.reload()

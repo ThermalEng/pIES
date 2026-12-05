@@ -2,7 +2,7 @@
 
 > Code Boundary: `backend/iesplan/worker/`; Governing Spec: [Architecture Constitution](../ARCHITECTURE_CONSTITUTION.md)
 
-`worker` (converged into a lightweight single-process asynchronous scheduling layer inside the `backend` control plane) drives queue discovery and state transitions for long-running background jobs (full-horizon planning solves, sensitivity/batch analyses, and exports/imports), relying on unique task ownership (`TaskAttempt` state) to ensure single effective execution and complete evidence traceability.
+`worker` (converged into a lightweight single-process asynchronous scheduling layer inside the `backend` control plane) drives queue discovery and state transitions for long-running background jobs (full-horizon planning solves, single-evaluator retries, and four-dimensional assessment checks), relying on unique task ownership (`TaskAttempt` state) to ensure single effective execution and complete evidence traceability.
 
 ## Responsibilities and Boundaries
 
