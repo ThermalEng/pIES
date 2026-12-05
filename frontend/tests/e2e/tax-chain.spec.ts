@@ -255,15 +255,11 @@ async function captureTaxCard(page: Page): Promise<{
   npv: string
 }> {
   const card = page.locator('section.ies-card').filter({
-    has: page.getByRole('heading', { name: /评价现金流\(封存\)|Sealed evaluation/i }),
+    has: page.getByRole('heading', { name: /评价现金流[（(]封存[）)]|Sealed evaluation/i }),
   })
   await expect(card).toBeVisible({ timeout: 30_000 })
-  const metricsDl = card.locator(
-    'xpath=.//h3[contains(normalize-space(.), "指标(封存)")]/following-sibling::dl[1]',
-  )
-  const npv = norm(
-    await metricsDl.locator('xpath=./dt[normalize-space()="NPV"]/following-sibling::dd[1]').textContent(),
-  )
+  const npvDd = card.locator('xpath=.//dl[contains(@class,"ies-kpi")][./dt[normalize-space()="NPV"]]/dd')
+  const npv = norm((await npvDd.getAttribute('title')) || (await npvDd.textContent()))
 
   const readMultiRows = async (table: ReturnType<Page['locator']>) => {
     await expect(table).toBeVisible({ timeout: 30_000 })
@@ -572,7 +568,7 @@ test.describe('D3: 税务主链(财务页→提交→求解→税额→评估→
     await submitEvaluationViaUI(page)
     await waitCompleted(page)
     await openResults(page)
-    await expect(page.getByText(/评价现金流\(封存\)|Sealed evaluation/i)).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByText(/评价现金流[（(]封存[）)]|Sealed evaluation/i)).toBeVisible({ timeout: 30_000 })
     const taxCard = await captureTaxCard(page)
 
     // 同任务 oracle 使用当前浏览器会话的只读请求，不另行登录接管会话。
@@ -971,8 +967,9 @@ test.describe('D3: 税务主链(财务页→提交→求解→税额→评估→
 
     // Verify visible rows in ResultsPage across tabs & Level-2 depreciation sub-tab, including the typed source identity.
     await page.getByRole('tab', { name: '财务与现金流' }).click()
-    await expect(page.locator('tr').filter({ hasText: 'replacement_recovery / CF[t=3]' }))
-      .toContainText(receipt.amount + ' ' + fin.currency)
+    const recoveryRow = page.locator('tr').filter({ hasText: 'replacement_recovery / CF[t=3]' })
+    await expect(recoveryRow.locator(`[title="${receipt.amount}"]`)).toBeVisible()
+    await expect(recoveryRow).toContainText(fin.currency)
     await page.getByRole('tab', { name: '过程与税务' }).click()
     await page.locator('section.ies-card').filter({
       has: page.getByRole('heading', { name: '所得税、计税折旧、亏损与派生税费', exact: true }),

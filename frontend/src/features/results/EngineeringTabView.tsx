@@ -32,6 +32,11 @@ export interface EngineeringTabViewProps {
   currency: Currency
 }
 
+/** 仅美化常见工程单位上标（不改变原始单位语义）。 */
+function formatDisplayUnit(unit: string): string {
+  return unit.replace(/\bm3\b/g, 'm³').replace(/\bm2\b/g, 'm²')
+}
+
 export function EngineeringTabView({
   hourly,
   hourlyAbsent,
@@ -46,19 +51,36 @@ export function EngineeringTabView({
 }: EngineeringTabViewProps) {
   const { t } = useI18n()
 
-  const palette = [
-    'var(--ies-primary)',
-    'var(--ies-danger)',
-    'var(--ies-warning)',
-    'var(--ies-success)',
-    'var(--ies-chart-purple)',
-    'var(--ies-chart-teal)',
+  const fallbackPalette = [
+    'var(--ies-viz-1)',
+    'var(--ies-viz-3)',
+    'var(--ies-viz-6)',
+    'var(--ies-viz-5)',
+    'var(--ies-viz-4)',
+    'var(--ies-viz-2)',
   ]
+  const carrierRamps: Record<'electric' | 'heat' | 'cool' | 'gas', string[]> = {
+    electric: ['var(--ies-carrier-electricity)', 'var(--ies-viz-2)', 'var(--ies-viz-4)', 'var(--ies-viz-5)'],
+    heat: ['var(--ies-carrier-heat)', 'var(--ies-viz-3)', 'var(--ies-viz-6)'],
+    cool: ['var(--ies-carrier-cool)', 'var(--ies-viz-5)', 'var(--ies-viz-2)'],
+    gas: ['var(--ies-carrier-gas)', 'var(--ies-viz-1)', 'var(--ies-viz-4)'],
+  }
+  const inferCarrierFamily = (meta: HourlySeriesMeta): 'electric' | 'heat' | 'cool' | 'gas' | null => {
+    const unitLower = meta.unit.toLowerCase()
+    if (unitLower.includes('m3') || unitLower.includes('m³')) return 'gas'
+    const token = (
+      meta.kind === 'device' ? `${meta.instance_id}.${meta.variable_id}` : `${meta.block}.${meta.variable}`
+    ).toLowerCase()
+    if (/gas|fuel|ng_|ch4/.test(token)) return 'gas'
+    if (/heat|thermal|steam|boiler|dhw/.test(token)) return 'heat'
+    if (/cool|chill|cold/.test(token)) return 'cool'
+    if (/elec|power|grid|pv|battery|wind|soc/.test(token)) return 'electric'
+    return null
+  }
 
   const hourlyGroups: { unit: string; series: LineSeries[] }[] = []
   if (hourly) {
-    const groups = new Map<string, { unit: string; series: LineSeries[] }>()
-    let index = 0
+    const groups = new Map<string, { unit: string; series: LineSeries[]; used: Record<string, number> }>()
     for (const meta of hourly.series) {
       const values = hourly.flows[meta.series_id]
       if (!values?.length) continue
@@ -68,18 +90,27 @@ export function EngineeringTabView({
           : `${t('ies.result.system_series')} ${meta.block}.${meta.variable}`
       let group = groups.get(meta.unit)
       if (!group) {
-        group = { unit: meta.unit, series: [] }
+        group = { unit: meta.unit, series: [], used: {} }
         groups.set(meta.unit, group)
+      }
+      const family = inferCarrierFamily(meta)
+      let color: string
+      if (family) {
+        const count = group.used[family] ?? 0
+        group.used[family] = count + 1
+        const ramp = carrierRamps[family]
+        color = ramp[count % ramp.length]
+      } else {
+        color = fallbackPalette[group.series.length % fallbackPalette.length]
       }
       group.series.push({
         key: meta.series_id,
         label,
-        color: palette[index % palette.length],
+        color,
         values,
       })
-      index += 1
     }
-    hourlyGroups.push(...groups.values())
+    hourlyGroups.push(...Array.from(groups.values(), ({ unit, series }) => ({ unit, series })))
   }
 
   let hourlyPointCount = 0
@@ -144,14 +175,18 @@ export function EngineeringTabView({
               })}
             </p>
             {hourly ? (
-              <div className="ies-form-row" style={{ marginBottom: 'var(--ies-space-2)' }}>
+              <div className="ies-form-row" style={{ marginBottom: 'var(--ies-space-3)' }}>
                 <Button
+                  variant="secondary"
+                  size="sm"
                   disabled={hourlyLoading || hourly.start === 0}
                   onClick={() => onRetryHourly(Math.max(0, hourly.start - 1000))}
                 >
                   {t('ies.result.hourly_previous')}
                 </Button>
                 <Button
+                  variant="secondary"
+                  size="sm"
                   disabled={hourlyLoading || hourly.end >= hourly.totalRows}
                   onClick={() => onRetryHourly(hourly.end)}
                 >
@@ -169,6 +204,8 @@ export function EngineeringTabView({
                   />
                 </label>
                 <Button
+                  variant="secondary"
+                  size="sm"
                   disabled={
                     hourlyLoading ||
                     hourlyJump === '' ||
@@ -184,19 +221,26 @@ export function EngineeringTabView({
                 {hourlyError ? <Alert variant="error">{hourlyError}</Alert> : null}
               </div>
             ) : null}
-            {hourlyGroups.map((group) => (
-              <div className="ies-section" key={group.unit}>
-                <LineChart
-                  series={group.series}
-                  ariaLabel={`${t('ies.result.hourly_chart')} (${group.unit})`}
-                  yLabel={group.unit}
-                  xLabel={t('ies.result.hourly_step_axis')}
-                  xOffset={hourly?.start ?? 0}
-                  toggleable
-                  showAllLabel={t('ies.result.show_all_series')}
-                />
-              </div>
-            ))}
+            {hourlyGroups.map((group) => {
+              const displayUnit = formatDisplayUnit(group.unit)
+              return (
+                <div className="ies-chart__group" key={group.unit}>
+                  <h3 className="ies-chart__group-title">
+                    <span className="ies-chart__group-unit">{displayUnit}</span>
+                  </h3>
+                  <LineChart
+                    series={group.series}
+                    ariaLabel={`${t('ies.result.hourly_chart')} (${displayUnit})`}
+                    yLabel={displayUnit}
+                    xLabel={t('ies.result.hourly_step_axis')}
+                    xOffset={hourly?.start ?? 0}
+                    toggleable
+                    showAllLabel={t('ies.result.show_all_series')}
+                    overlapHintTemplate={t('ies.result.overlap_curves_hint')}
+                  />
+                </div>
+              )
+            })}
           </Card>
         ) : (
           <Card title={t('ies.result.hourly_chart')} className="ies-section">

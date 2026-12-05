@@ -20,13 +20,21 @@ import type { DragEvent as ReactDragEvent } from 'react'
 import {
   Background,
   BackgroundVariant,
+  BaseEdge,
   Controls,
+  EdgeLabelRenderer,
+  getSmoothStepPath,
   MarkerType,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
 } from '@xyflow/react'
-import type { Edge as RFEdge, Connection as RFConnection, Node as RFNode } from '@xyflow/react'
+import type {
+  Edge as RFEdge,
+  EdgeProps as RFEdgeProps,
+  Connection as RFConnection,
+  Node as RFNode,
+} from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { useNavigate } from 'react-router-dom'
 
@@ -99,6 +107,66 @@ const CARRIER_COLOR: Record<string, string> = {
   gas: 'var(--ies-carrier-gas)',
 }
 
+/** 自定义载能连线：通过 EdgeLabelRenderer 把标签渲染在所有连线 SVG 之上，并按载能分层走线避免邻线穿越标签。 */
+const CARRIER_OFFSET: Record<string, number> = {
+  electricity: 24,
+  heat: 52,
+  cool: 36,
+  gas: 18,
+}
+
+function CarrierEdge({
+  id,
+  sourceX,
+  sourceY,
+  targetX,
+  targetY,
+  sourcePosition,
+  targetPosition,
+  style,
+  markerEnd,
+  label,
+  data,
+}: RFEdgeProps) {
+  const carrier = typeof data?.carrier === 'string' ? data.carrier : ''
+  const offset = CARRIER_OFFSET[carrier] ?? 28
+  const [edgePath, labelX, labelY] = getSmoothStepPath({
+    sourceX,
+    sourceY,
+    sourcePosition,
+    targetX,
+    targetY,
+    targetPosition,
+    offset,
+    borderRadius: 8,
+  })
+  const color = typeof data?.color === 'string' ? data.color : 'var(--ies-color-text-secondary)'
+  // 若为燃气短连线且相邻热力线绕行同侧，稍微上移标签避开邻线折角
+  const nudgeY = carrier === 'gas' ? -20 : 0
+  return (
+    <>
+      <BaseEdge id={id} path={edgePath} style={style} markerEnd={markerEnd} />
+      {/* 保证纯水平/纯垂直连线的 SVG <g class="react-flow__edge"> 拥有非零包围盒，避免无障碍与可见性判定失效 */}
+      <rect x={labelX - 1} y={labelY - 1} width={2} height={2} fill="transparent" pointerEvents="none" />
+      {label ? (
+        <EdgeLabelRenderer>
+          <div
+            className="mp-edge-pill nodrag nopan"
+            style={{
+              color,
+              transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY + nudgeY}px)`,
+            }}
+          >
+            {label}
+          </div>
+        </EdgeLabelRenderer>
+      ) : null}
+    </>
+  )
+}
+
+const edgeTypes = { carrier: CarrierEdge }
+
 // ===========================================================================
 // 主页面
 // ===========================================================================
@@ -158,7 +226,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
   // 命中节点而非句柄, 见 QA-E2E-01 场景 3 专项调试)。
   // 设备数量增加沿触发: 首个设备由 ReactFlow prop 负责, 删除/reload 不触发;
   // duration: 0 消除 300ms 动画期间下一次拖放坐标换算的竞态。
-  const AUTO_FIT_OPTIONS = useMemo(() => ({ padding: 0.2, maxZoom: 1 }) as const, [])
+  const AUTO_FIT_OPTIONS = useMemo(() => ({ padding: 0.14, maxZoom: 1 }) as const, [])
   const previousDeviceCount = useRef(0)
   useEffect(() => {
     const previous = previousDeviceCount.current
@@ -485,7 +553,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
     (carrier: LocalConnection['carrier']): string => {
       const key = carrierLabelKey(carrier)
       if (key === null) return carrier
-      return key === 'port.solar' ? lt(key) : t(key)
+      return key.startsWith('port.') ? lt(key) : t(key)
     },
     [t],
   )
@@ -730,21 +798,22 @@ function ModelCanvas({ projectId }: { projectId: number }) {
 
   const edges: RFEdge[] = useMemo(
     () =>
-      connections.map((c) => ({
-        id: c.id,
-        source: c.fromDeviceId,
-        sourceHandle: c.fromHandle,
-        target: c.toDeviceId,
-        targetHandle: c.toHandle,
-        label: connectionLabel(c.carrier),
-        labelStyle: { fontSize: 10, fontWeight: 600, fill: CARRIER_COLOR[c.carrier] ?? 'var(--ies-color-text-secondary)' },
-        labelBgStyle: { fill: 'var(--ies-color-surface)', fillOpacity: 0.95 },
-        labelBgPadding: [4, 2] as [number, number],
-        labelBgBorderRadius: 3,
-        markerEnd: { type: MarkerType.ArrowClosed, color: CARRIER_COLOR[c.carrier] ?? 'var(--ies-color-text-secondary)' },
-        style: { stroke: CARRIER_COLOR[c.carrier] ?? 'var(--ies-color-text-secondary)', strokeWidth: 1.8 },
-        selected: c.id === selectedConnId,
-      })),
+      connections.map((c) => {
+        const color = CARRIER_COLOR[c.carrier] ?? 'var(--ies-color-text-secondary)'
+        return {
+          id: c.id,
+          source: c.fromDeviceId,
+          sourceHandle: c.fromHandle,
+          target: c.toDeviceId,
+          targetHandle: c.toHandle,
+          label: connectionLabel(c.carrier),
+          type: 'carrier',
+          data: { color, carrier: c.carrier },
+          markerEnd: { type: MarkerType.ArrowClosed, color },
+          style: { stroke: color, strokeWidth: 1.8 },
+          selected: c.id === selectedConnId,
+        }
+      }),
     [connections, selectedConnId, connectionLabel],
   )
 
@@ -756,8 +825,8 @@ function ModelCanvas({ projectId }: { projectId: number }) {
     <div className="mp-page">
       <div className="mp-topbar">
         <div className="mp-topbar__left">
-          <h2 className="mp-topbar__title">{t('ies.modeling.title')}</h2>
-          <SaveStateChip state={saveState} />
+          <h2 className="ies-page-title">{t('ies.modeling.title')}</h2>
+          {saveState !== 'idle' ? <SaveStateChip state={saveState} /> : null}
         </div>
         <div className="mp-toolbar">
           <Button
@@ -768,11 +837,25 @@ function ModelCanvas({ projectId }: { projectId: number }) {
           >
             {pt('ies.modeling.new_model')}
           </Button>
-          <IconButton aria-label={lt('toolbar.fit')} onClick={() => void fitView({ padding: 0.2, duration: 300 })}>
-            <Icon name="info" size={15} />
-          </IconButton>
           <Button
             variant="secondary"
+            size="sm"
+            aria-label={lt('toolbar.fit')}
+            title={lt('toolbar.fit')}
+            onClick={() => void fitView({ padding: 0.2, duration: 300 })}
+          >
+            <Icon name="fit" size={14} />
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void reloadGraph()}
+            disabled={loading || saveState === 'saving'}
+          >
+            {t('ies.common.refresh')}
+          </Button>
+          <Button
+            variant="primary"
             size="sm"
             icon={validating ? undefined : 'check'}
             loading={validating}
@@ -780,14 +863,6 @@ function ModelCanvas({ projectId }: { projectId: number }) {
             disabled={validating || readBlocked}
           >
             {t('ies.modeling.graph_validate')}
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => void reloadGraph()}
-            disabled={loading || saveState === 'saving'}
-          >
-            {t('ies.common.refresh')}
           </Button>
         </div>
       </div>
@@ -845,6 +920,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
               nodes={nodes}
               edges={edges}
               nodeTypes={nodeTypes}
+              edgeTypes={edgeTypes}
               nodesDraggable={!readBlocked}
               nodesConnectable={!readBlocked}
               elementsSelectable={!readBlocked}
@@ -872,10 +948,11 @@ function ModelCanvas({ projectId }: { projectId: number }) {
               minZoom={0.2}
               maxZoom={2.5}
               deleteKeyCode={null}
-              defaultEdgeOptions={{ type: 'default' }}
+              proOptions={{ hideAttribution: true }}
+              defaultEdgeOptions={{ type: 'smoothstep' }}
             >
               <Background variant={BackgroundVariant.Dots} gap={18} size={1} />
-              <Controls showInteractive={false} />
+              <Controls showInteractive={false} showFitView={false} />
             </ReactFlow>
           </div>
           {!hasDevices && !loading ? <div className="mp-canvas-empty">{lt('canvas.placeholder')}</div> : null}
@@ -1002,12 +1079,28 @@ function Palette({
   error: boolean
   onRetry: () => void
 }) {
-  const { locale } = useI18n()
+  const { t, locale } = useI18n()
+  const carrierDisplay = (carrier: string): string => {
+    const key = carrierLabelKey(carrier as Parameters<typeof carrierLabelKey>[0])
+    if (key === null) return carrier
+    return key.startsWith('port.') ? lt(key) : t(key)
+  }
+  const [query, setQuery] = useState('')
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return specs
+    return specs.filter((s) =>
+      s.name_zh.toLowerCase().includes(q)
+      || s.name_en.toLowerCase().includes(q)
+      || s.type_id.toLowerCase().includes(q)
+      || s.energy_carriers.some((c) => c.toLowerCase().includes(q)),
+    )
+  }, [specs, query])
   if (loading) {
     return (
       <aside className="mp-palette" aria-label={lt('panel.title')}>
         <div className="mp-palette__head">
-          <h3 className="mp-palette__title">{lt('panel.title')}</h3>
+          <h2 className="mp-palette__title">{lt('panel.title')}</h2>
         </div>
         <div className="mp-palette__list">
           <Spinner size="md" />
@@ -1019,7 +1112,7 @@ function Palette({
     return (
       <aside className="mp-palette" aria-label={lt('panel.title')}>
         <div className="mp-palette__head">
-          <h3 className="mp-palette__title">{lt('panel.title')}</h3>
+          <h2 className="mp-palette__title">{lt('panel.title')}</h2>
         </div>
         <div className="mp-palette__list">
           <p>{lt('panel.load_failed')}</p>
@@ -1033,14 +1126,24 @@ function Palette({
   return (
     <aside className="mp-palette" aria-label={lt('panel.title')}>
       <div className="mp-palette__head">
-        <h3 className="mp-palette__title">{lt('panel.title')}</h3>
+        <h2 className="mp-palette__title">{lt('panel.title')}</h2>
         <p className="mp-palette__hint">{lt('panel.hint')}</p>
+        {specs.length > 5 ? (
+          <input
+            type="search"
+            className="ies-input mp-palette__search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={locale === 'zh' ? '筛选设备…' : 'Filter devices…'}
+            aria-label={locale === 'zh' ? '筛选设备' : 'Filter devices'}
+          />
+        ) : null}
       </div>
       <div className="mp-palette__list">
-        {specs.length === 0 ? <p>{lt('panel.none')}</p> : null}
-        {specs.map((spec) => {
+        {filtered.length === 0 ? <p className="ies-text-note">{lt('panel.none')}</p> : null}
+        {filtered.map((spec) => {
           const name = locale === 'zh' ? spec.name_zh : spec.name_en
-          const carriers = spec.energy_carriers.join(' / ')
+          const carriers = spec.energy_carriers.map(carrierDisplay).join(' / ')
           return (
             <div
               key={spec.type_id}
@@ -1054,9 +1157,22 @@ function Palette({
               aria-label={`${lt('canvas.drop_new', { type: name })} [${spec.type_id}]`}
               title={`${lt('canvas.drop_new', { type: name })} [${spec.type_id}]`}
             >
-              <span className="mp-palette-item__name">{name}</span>
-              <code className="mp-palette-item__id">{spec.type_id}</code>
-              <span className="mp-palette-item__meta">{carriers}</span>
+              <div className="mp-palette-item__row">
+                <span className="mp-palette-item__name">{name}</span>
+                <span className="mp-palette-item__dots" aria-hidden="true">
+                  {spec.energy_carriers.map((c) => (
+                    <span
+                      key={c}
+                      className="mp-palette-item__dot"
+                      style={{ background: CARRIER_COLOR[c as keyof typeof CARRIER_COLOR] ?? 'var(--ies-color-text-muted)' }}
+                    />
+                  ))}
+                </span>
+              </div>
+              <div className="mp-palette-item__sub">
+                <span className="mp-palette-item__meta">{carriers}</span>
+                <code className="mp-palette-item__id">{spec.type_id.replace(/^ies\.device\./, '')}</code>
+              </div>
             </div>
           )
         })}

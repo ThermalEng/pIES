@@ -1,12 +1,12 @@
 /**
  * 结果分析(ResultsPage)。
  *
- * 采用「顶层摘要 + 五分区 Tab + 一级图表可视化 / 二级分页明细页」架构：
- * - 总览(overview): 求解状态（封存）、核心财务评价与趋势预览、并联评价器状态与单项重试、自描述评价报告、建设决策、规划解预览与方案应用；
+ * 采用「顶层紧凑摘要栏（含一键 Excel 导出与导出中心入口）+ 动态分区 Tab + 一级图表可视化 / 二级分页明细页」架构：
+ * - 总览(overview): 求解状态（封存）、核心财务 KPI 卡片与趋势预览、并联评价器状态与单项重试、自描述评价报告、建设决策、规划解预览与方案应用；
  * - 财务与现金流(financial): 评价现金流组合图、运营年度分量图、建设付款与净现金项、基准比较，支持下钻二级明细表；
  * - 过程与税务(tax): 需量账单、增值税、所得税与折旧、命名成本/金额、具名收付与资产图表，全部支持下钻二级筛选分页表；
  * - 工程与曲线(engineering): 计算步曲线(支持图例开关与窗口翻页)、步序列原始数据表及工程/环境指标；
- * - 导出(export): Excel 报告导出与完整项目包导出。
+ * - 动态评价器 Tab（eval:<evaluator>）: 每个自描述评价器报告独立展示。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -20,7 +20,6 @@ import {
   Card,
   Dialog,
   EmptyState,
-  FormField,
   Select,
   Spinner,
   Table,
@@ -35,7 +34,6 @@ import {
 } from '../components/ui'
 import type { BadgeVariant, IconName, TabItem } from '../components/ui'
 import { listDatasets, listVersions as listDatasetVersions } from '../features/datasets'
-import { exportPackage as createPackageExport } from '../features/exports'
 import { applyScheme, listVersions } from '../features/project-versions'
 import {
   buildCashflowChartData,
@@ -99,7 +97,6 @@ const TAB_LABEL_KEYS: Record<FixedResultTab, string> = {
   financial: 'ies.result.tab_financial',
   tax: 'ies.result.tab_tax',
   engineering: 'ies.result.tab_engineering',
-  export: 'ies.result.tab_export',
 }
 
 export default function ResultsPage() {
@@ -541,23 +538,6 @@ export default function ResultsPage() {
     }
   }, [projectId, selectedPkgId, pickedTaskId, exportLang])
 
-  const exportPackage = useCallback(async () => {
-    setExportError(null)
-    setExportOk(false)
-    setExportBusy('package')
-    try {
-      const { blob, filename } = await createPackageExport({ project_id: projectId, include_versions: true })
-      downloadBlob(blob, filename)
-      setExportOk(true)
-    } catch (err) {
-      setExportError(translateError(err as ApiError))
-    } finally {
-      setExportBusy(null)
-    }
-  }, [projectId])
-
-  const isOwner = project?.role === 'owner'
-
   const hasFailedEvaluator = useMemo(
     () => evaluatorResults.some((ev) => ev.status === 'failed' || ev.status === 'timed_out'),
     [evaluatorResults],
@@ -606,7 +586,6 @@ export default function ResultsPage() {
           alert: status === 'failed' || status === 'timed_out',
         }
       }),
-      { id: 'export', label: t(TAB_LABEL_KEYS.export) },
     ],
     [t, hasFailedEvaluator, evaluatorTabs, evaluatorStatusByRef],
   )
@@ -671,84 +650,140 @@ export default function ResultsPage() {
   const evidenceBadgeVariant: BadgeVariant =
     selectedPkgStatus === 'complete' ? 'success' : selectedPkgStatus === 'partial' ? 'warning' : 'danger'
 
+  const isNormalComplete =
+    selectedEntry.status === 'completed'
+    && outcome === 'normal_completion'
+    && selectedPkgStatus === 'complete'
+
   return (
-    <div>
+    <div className="ies-stack">
+      <div className="ies-page-header" style={{ marginBottom: 0 }}>
+        <div>
+          <h2 className="ies-page-title">{t('ies.nav.results')}</h2>
+        </div>
+        <div className="ies-result-bar__actions">
+          {options.length > 1 ? (
+            <Select
+              aria-label={t('ies.result.evidence_status')}
+              value={selectedPkgId ?? ''}
+              disabled={schemeBusy || draftLoadingTaskId !== null}
+              onChange={(e) => {
+                const pkgId = Number(e.target.value)
+                const hit = options.find((x) => x.packageId === pkgId) ?? null
+                setResultError(null)
+                resultErrorTaskRef.current = null
+                setLinkDone(true)
+                void selectTaskWithDraft(hit ? hit.taskId : null).then((res) => {
+                  if (res.error !== null) {
+                    if (hit) resultErrorTaskRef.current = hit.taskId
+                    setResultError(res.error)
+                  }
+                })
+              }}
+              className="ies-result-bar__select"
+              style={{ maxWidth: 240 }}
+            >
+              {options.map((o) => (
+                <option key={o.packageId} value={o.packageId}>
+                  #{o.packageId} · {o.taskId} · {o.status}
+                </option>
+              ))}
+            </Select>
+          ) : null}
+          <label className="ies-inline-field" htmlFor="export-lang">
+            <span>{t('ies.result.export_lang')}</span>
+            <Select
+              id="export-lang"
+              value={exportLang}
+              onChange={(e) => setExportLang(e.target.value as Locale)}
+              className="ies-result-bar__select"
+            >
+              <option value="zh">简体中文</option>
+              <option value="en">English</option>
+            </Select>
+          </label>
+          <Button
+            size="sm"
+            variant="primary"
+            icon="download"
+            loading={exportBusy === 'excel'}
+            disabled={!selectedPkgId}
+            onClick={() => void exportExcel()}
+          >
+            {t('ies.result.export_excel_btn')}
+          </Button>
+          <Link
+            className="ies-btn ies-btn--secondary ies-btn--sm"
+            to={`/projects/${projectId}/export`}
+          >
+            {t('ies.result.open_export_center')}
+          </Link>
+        </div>
+      </div>
+
       {loadErrorBlock}
 
-      {/* 持久化结果摘要头 */}
-      <div className="ies-section">
-        <Card
-          title={t('ies.result.summary')}
-          actions={
-            options.length > 1 ? (
-              <Select
-                aria-label={t('ies.result.evidence_status')}
-                value={selectedPkgId ?? ''}
-                disabled={schemeBusy || draftLoadingTaskId !== null}
-                onChange={(e) => {
-                  const pkgId = Number(e.target.value)
-                  const hit = options.find((x) => x.packageId === pkgId) ?? null
-                  setResultError(null)
-                  resultErrorTaskRef.current = null
-                  setLinkDone(true)
-                  void selectTaskWithDraft(hit ? hit.taskId : null).then((res) => {
-                    if (res.error !== null) {
-                      if (hit) resultErrorTaskRef.current = hit.taskId
-                      setResultError(res.error)
-                    }
-                  })
-                }}
-                style={{ maxWidth: 260 }}
-              >
-                {options.map((o) => (
-                  <option key={o.packageId} value={o.packageId}>
-                    #{o.packageId} · {o.taskId} · {o.status}
-                  </option>
-                ))}
-              </Select>
-            ) : undefined
-          }
-        >
-          <dl className="ies-kv ies-kv--compact">
+      {/* 持久化结果紧凑摘要栏 */}
+      <section className="ies-result-bar" aria-label={t('ies.result.summary')}>
+        <dl className="ies-result-bar__meta">
+          <div className="ies-result-bar__pair">
+            <dt>{t('ies.common.id')}</dt>
+            <dd className="ies-mono">
+              {t('ies.result.task_package_ref', {
+                task_id: selectedEntry.id,
+                package_id: selectedPkgId ?? '—',
+              })}
+            </dd>
+          </div>
+          <div className="ies-result-bar__pair">
             <dt>{t('ies.result.project_version')}</dt>
-            <dd>{snapSources ? snapSources.projectVersion : '—'}</dd>
+            <dd className="ies-mono">{snapSources ? snapSources.projectVersion : '—'}</dd>
+          </div>
+          <div className="ies-result-bar__pair">
             <dt>{t('ies.result.data_versions')}</dt>
             <dd>{snapSources && snapSources.datasets.length > 0 ? snapSources.datasets.join('、') : '—'}</dd>
-            {snapSources?.error ? (
-              <>
-                <dt>{t('ies.result.source_error')}</dt>
-                <dd>{snapSources.error}</dd>
-              </>
-            ) : null}
+          </div>
+          <div className="ies-result-bar__pair">
             <dt>{t('ies.result.calc_config')}</dt>
-            <dd>
+            <dd className="ies-mono">
               {snapshot ? `#${snapshot.id}` : '—'}
               {snapshot?.random_seed !== null && snapshot?.random_seed !== undefined
                 ? ` · seed ${snapshot.random_seed}`
                 : ''}
             </dd>
-            <dt>{t('ies.common.status')}</dt>
-            <dd>
-              <div className="ies-form-row">
-                <TaskStatusBadge status={selectedEntry.status} />
-                <Badge
-                  variant={evidenceBadgeVariant}
-                  icon={evidenceBadgeVariant === 'success' ? 'check' : 'warning'}
-                  label={t(`ies.result.evidence_status_${selectedPkgStatus ?? 'invalid'}`)}
-                />
-              </div>
-            </dd>
-            <dt>{t('ies.result.business_outcome')}</dt>
-            <dd>
+          </div>
+          {snapSources?.error ? (
+            <div className="ies-result-bar__pair">
+              <dt>{t('ies.result.source_error')}</dt>
+              <dd>{snapSources.error}</dd>
+            </div>
+          ) : null}
+        </dl>
+        <div className="ies-form-row">
+          <TaskStatusBadge status={selectedEntry.status} />
+          {!isNormalComplete ? (
+            <>
               <TaskOutcomeBadge outcome={outcome} />
-            </dd>
-            <dt>{t('ies.common.id')}</dt>
-            <dd>
-              任务 #{selectedEntry.id} · 证据包 #{selectedPkgId}
-            </dd>
-          </dl>
-        </Card>
-      </div>
+              <Badge
+                variant={evidenceBadgeVariant}
+                icon={evidenceBadgeVariant === 'success' ? 'check' : 'warning'}
+                label={t(`ies.result.evidence_status_${selectedPkgStatus ?? 'invalid'}`)}
+              />
+            </>
+          ) : null}
+        </div>
+      </section>
+
+      {exportError ? (
+        <Alert variant="error" closable onClose={() => setExportError(null)}>
+          {exportError}
+        </Alert>
+      ) : null}
+      {exportOk ? (
+        <Alert variant="success" closable onClose={() => setExportOk(false)}>
+          {t('ies.result.export_ok')}
+        </Alert>
+      ) : null}
 
       {resultError ? (
         <div className="ies-section">
@@ -806,32 +841,6 @@ export default function ResultsPage() {
           >
             {effectiveTab === 'overview' ? (
               <>
-                {solverSummary ? (
-                  <div className="ies-section">
-                    <Card title={t('ies.result.solver_summary')}>
-                      <Alert variant={solverSummary.math_status === 'solved' ? 'success' : 'warning'}>
-                        {t(`ies.result.math_${solverSummary.math_status}`)}
-                      </Alert>
-                      <dl className="ies-kv" style={{ marginTop: 'var(--ies-space-3)' }}>
-                        <dt>{t('ies.result.solver_termination')}</dt>
-                        <dd>{t(`ies.result.termination_${solverSummary.termination_reason}`)}</dd>
-                        <dt>{t('ies.result.solver_objective')}</dt>
-                        <dd>
-                          {solverSummary.objective_value === null ? '—' : formatNumber(solverSummary.objective_value)}{' '}
-                          {solverSummary.objective_unit}
-                        </dd>
-                        <dt>{t('ies.result.solver_bound')}</dt>
-                        <dd>
-                          {solverSummary.best_bound === null ? '—' : formatNumber(solverSummary.best_bound)}{' '}
-                          {solverSummary.objective_unit}
-                        </dd>
-                        <dt>{t('ies.result.solver_gap')}</dt>
-                        <dd>{solverSummary.relative_gap === null ? '—' : formatPercent(solverSummary.relative_gap)}</dd>
-                      </dl>
-                    </Card>
-                  </div>
-                ) : null}
-
                 {finEval ? (
                   <Card
                     title={t('ies.result.fin_sealed_title')}
@@ -847,9 +856,9 @@ export default function ResultsPage() {
                     }
                     className="ies-section"
                   >
-                    <SealedFinancialCore fin={finEval} />
+                    <SealedFinancialCore fin={finEval} compact />
                     {overviewCfChart && overviewCfChart.categories.length > 0 ? (
-                      <div style={{ marginTop: 'var(--ies-space-4)' }}>
+                      <div className="ies-subblock">
                         <h3 className="ies-section-subtitle">
                           {t('ies.result.fin_overview_chart_title')}
                         </h3>
@@ -860,7 +869,7 @@ export default function ResultsPage() {
                           ariaLabel={t('ies.result.fin_overview_chart_title')}
                           yLabel={finEval.currency}
                           unit={finEval.currency}
-                          height={220}
+                          height={200}
                           hoverHint={t('ies.result.chart_hover_hint')}
                         />
                       </div>
@@ -868,6 +877,67 @@ export default function ResultsPage() {
                   </Card>
                 ) : finAbsence ? (
                   <FinancialAbsenceAlert finAbsence={finAbsence} outcome={outcome} />
+                ) : null}
+
+                {solverSummary ? (
+                  <details className="ies-solver-strip ies-section">
+                    <summary className="ies-solver-strip__summary">
+                      <div className="ies-solver-strip__lead">
+                        <Badge
+                          variant={solverSummary.math_status === 'solved' ? 'success' : 'warning'}
+                          icon={solverSummary.math_status === 'solved' ? 'check' : 'warning'}
+                          label={t(`ies.result.termination_${solverSummary.termination_reason}`)}
+                        />
+                        <div className="ies-solver-strip__metrics">
+                          <span>
+                            {t('ies.result.solver_objective')}:{' '}
+                            <strong>
+                              {solverSummary.objective_value === null ? '—' : formatNumber(solverSummary.objective_value, { digits: 2 })}{' '}
+                              {solverSummary.objective_unit}
+                            </strong>
+                          </span>
+                          <span>
+                            {t('ies.result.solver_bound')}:{' '}
+                            <strong>
+                              {solverSummary.best_bound === null ? '—' : formatNumber(solverSummary.best_bound, { digits: 2 })}{' '}
+                              {solverSummary.objective_unit}
+                            </strong>
+                          </span>
+                          <span>
+                            {t('ies.result.solver_gap')}:{' '}
+                            <strong>
+                              {solverSummary.relative_gap === null ? '—' : formatPercent(solverSummary.relative_gap)}
+                            </strong>
+                          </span>
+                        </div>
+                      </div>
+                      <span className="ies-solver-strip__toggle">{t('ies.result.solver_details_toggle')}</span>
+                    </summary>
+                    <div className="ies-solver-strip__body">
+                      <Alert variant={solverSummary.math_status === 'solved' ? 'success' : 'warning'}>
+                        {t(`ies.result.math_${solverSummary.math_status}`)}
+                      </Alert>
+                      <p className="ies-text-note" style={{ marginTop: 'var(--ies-space-2)' }}>
+                        {t('ies.result.solver_vs_econ_note')}
+                      </p>
+                      <dl className="ies-kv" style={{ marginTop: 'var(--ies-space-3)' }}>
+                        <dt>{t('ies.result.solver_termination')}</dt>
+                        <dd>{t(`ies.result.termination_${solverSummary.termination_reason}`)}</dd>
+                        <dt>{t('ies.result.solver_objective')}</dt>
+                        <dd>
+                          {solverSummary.objective_value === null ? '—' : formatNumber(solverSummary.objective_value, { digits: 2 })}{' '}
+                          {solverSummary.objective_unit}
+                        </dd>
+                        <dt>{t('ies.result.solver_bound')}</dt>
+                        <dd>
+                          {solverSummary.best_bound === null ? '—' : formatNumber(solverSummary.best_bound, { digits: 2 })}{' '}
+                          {solverSummary.objective_unit}
+                        </dd>
+                        <dt>{t('ies.result.solver_gap')}</dt>
+                        <dd>{solverSummary.relative_gap === null ? '—' : formatPercent(solverSummary.relative_gap)}</dd>
+                      </dl>
+                    </div>
+                  </details>
                 ) : null}
 
                 {evaluatorResults.length > 0 ? (
@@ -886,13 +956,13 @@ export default function ResultsPage() {
                         </Alert>
                       </div>
                     ) : null}
-                    <ul className="ies-diag-list">
+                    <ul className="ies-eval-list">
                       {evaluatorResults.map((ev) => {
                         const meta = EVAL_STATUS_META[ev.status]
                         const canRetry =
                           ev.status === 'failed' || ev.status === 'timed_out' || ev.status === 'cancelled'
                         return (
-                          <li key={ev.evaluator} className="ies-diag">
+                          <li key={ev.evaluator} className="ies-eval-item">
                             <div className="ies-diag__head">
                               <strong>{ev.evaluator}</strong>
                               <Badge
@@ -1026,7 +1096,7 @@ export default function ResultsPage() {
                     className="ies-section"
                     actions={
                       planSolution && planSolution.params.length > 0 ? (
-                        <Button onClick={() => void openSchemeDialog()}>
+                        <Button variant="secondary" size="sm" onClick={() => void openSchemeDialog()}>
                           {t('ies.result.apply_scheme_btn')}
                         </Button>
                       ) : undefined
@@ -1039,17 +1109,17 @@ export default function ResultsPage() {
                             <TR>
                               <TH>{t('ies.result.plan_solution_variable')}</TH>
                               <TH>{t('ies.result.plan_solution_device')}</TH>
-                              <TH>{t('ies.result.plan_solution_parameter')}</TH>
-                              <TH>{t('ies.result.plan_solution_value')}</TH>
-                            </TR>
-                          </THead>
-                          <TBody>
-                            {planSolution.params.map((p) => (
-                              <TR key={p.variable}>
-                                <TD>{p.variable}</TD>
-                                <TD>{p.device_ref}</TD>
-                                <TD>{p.parameter}</TD>
-                                <TD>{`${formatNumber(p.value, { digits: 4 })} ${p.unit}`}</TD>
+                                <TH>{t('ies.result.plan_solution_parameter')}</TH>
+                                <TH style={{ textAlign: 'right' }}>{t('ies.result.plan_solution_value')}</TH>
+                              </TR>
+                            </THead>
+                            <TBody>
+                              {planSolution.params.map((p) => (
+                                <TR key={p.variable}>
+                                  <TD className="ies-mono">{p.variable}</TD>
+                                  <TD className="ies-mono">{p.device_ref}</TD>
+                                  <TD className="ies-mono">{p.parameter}</TD>
+                                  <TD className="ies-num">{`${formatNumber(p.value, { digits: 4 })} ${p.unit}`}</TD>
                               </TR>
                             ))}
                           </TBody>
@@ -1110,59 +1180,6 @@ export default function ResultsPage() {
             {activeEvaluatorEntry ? (
               <Card title={activeEvaluatorEntry.label} className="ies-section">
                 <EvaluationReportSection reports={[activeEvaluatorEntry.report]} />
-              </Card>
-            ) : null}
-
-            {effectiveTab === 'export' ? (
-              <Card title={t('ies.result.export_section')} className="ies-section">
-                <div className="ies-flex" style={{ alignItems: 'flex-end', marginBottom: 'var(--ies-space-3)' }}>
-                  <FormField label={t('ies.result.export_lang')} htmlFor="export-lang">
-                    <Select
-                      id="export-lang"
-                      value={exportLang}
-                      onChange={(e) => setExportLang(e.target.value as Locale)}
-                      style={{ maxWidth: 180 }}
-                    >
-                      <option value="zh">简体中文</option>
-                      <option value="en">English</option>
-                    </Select>
-                  </FormField>
-                  <Button
-                    icon="download"
-                    loading={exportBusy === 'excel'}
-                    disabled={!selectedPkgId}
-                    onClick={() => void exportExcel()}
-                  >
-                    {t('ies.result.export_excel_btn')}
-                  </Button>
-                </div>
-                <div className="ies-flex">
-                  <Button
-                    variant="secondary"
-                    icon="download"
-                    loading={exportBusy === 'package'}
-                    onClick={() => void exportPackage()}
-                  >
-                    {t('ies.result.export_package_btn')}
-                  </Button>
-                  {!isOwner ? (
-                    <span className="ies-text-note">
-                      {t('ies.result.export_package_owner_only')}
-                    </span>
-                  ) : null}
-                </div>
-                {exportError ? (
-                  <div style={{ marginTop: 'var(--ies-space-3)' }}>
-                    <Alert variant="error">{exportError}</Alert>
-                  </div>
-                ) : null}
-                {exportOk ? (
-                  <div style={{ marginTop: 'var(--ies-space-3)' }}>
-                    <Alert variant="success" closable onClose={() => setExportOk(false)}>
-                      {t('ies.result.export_ok')}
-                    </Alert>
-                  </div>
-                ) : null}
               </Card>
             ) : null}
           </div>

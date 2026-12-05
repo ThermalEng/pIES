@@ -94,11 +94,13 @@ function FrozenInputsView({
   inputs,
   versions,
   datasetNames,
+  locale,
   labels,
 }: {
   inputs: TaskInputs
   versions: ProjectVersion[]
   datasetNames: string[]
+  locale: 'zh' | 'en'
   labels: {
     snapshot: string
     version: string
@@ -114,6 +116,11 @@ function FrozenInputsView({
   if (!snap) return null
   const versionHit = versions.find((v) => v.id === snap.project_version_id)
   const modelIds = Object.keys(snap.device_models)
+  const rawEval = describeFrozenEvaluation(snap.evaluation, locale)
+  const displayEval = rawEval.replace(
+    /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/,
+    (iso) => formatDateTime(iso),
+  )
   return (
     <dl className="ies-kv">
       <dt>{labels.snapshot}</dt>
@@ -127,7 +134,7 @@ function FrozenInputsView({
       <dt>{labels.datasets}</dt>
       <dd>{datasetNames.length > 0 ? datasetNames.join('、') : '—'}</dd>
       <dt>{labels.evaluation}</dt>
-      <dd>{describeFrozenEvaluation(snap.evaluation)}</dd>
+      <dd title={rawEval}>{displayEval}</dd>
       <dt>{labels.config}</dt>
       <dd>{describeFrozenConfig(snap.calc_config_snapshot)}</dd>
       <dt>{labels.planning}</dt>
@@ -181,7 +188,7 @@ function DiagnosticItem({ diag }: { diag: Diagnostic }) {
       : String(loc.row)
     : null
   return (
-    <li className="ies-diag">
+    <li className={`ies-diag ies-diag--${diag.severity}`}>
       <div className="ies-diag__head">
         <SeverityBadge severity={diag.severity} />
         <span className="ies-diag__code">{diag.code}</span>
@@ -209,7 +216,7 @@ function DiagnosticItem({ diag }: { diag: Diagnostic }) {
 }
 
 export default function TasksPage() {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const { domains: platformSemantics, error: semanticsError } = usePlatformSemantics()
   // 全局任务选择(结果/导出页同选择; 仅记录选择, 打开表单/切换选择不创建任务)
   const {
@@ -354,14 +361,22 @@ export default function TasksPage() {
     }
   }, [hasActiveTasks, loadList])
 
+  // 派生列表与只读检视目标(默认展示最新任务, 不自动修改全局 selectedTaskId 也不触发草稿载入)
+  const visibleTasks = useMemo(() => {
+    if (!tasks) return null
+    return typeFilter === 'all' ? tasks : tasks.filter((tk) => tk.type === typeFilter)
+  }, [tasks, typeFilter])
+
+  const inspectedId = selectedId ?? (visibleTasks && visibleTasks.length > 0 ? visibleTasks[0].id : null)
+
   // -------------------------------------------------------------------------
-  // 详情加载与按需轮询(仅当前选中任务处于活跃态时 5s 刷新)
+  // 详情加载与按需轮询(仅当前检视任务处于活跃态时 5s 刷新)
   // -------------------------------------------------------------------------
   const loadDetail = useCallback(async () => {
-    if (!selectedId) return
+    if (!inspectedId) return
     setDetailLoading(true)
     try {
-      const d = await getTaskDetail(projectId, selectedId)
+      const d = await getTaskDetail(projectId, inspectedId)
       setDetail(d)
       setDetailError(null)
     } catch (err) {
@@ -369,19 +384,19 @@ export default function TasksPage() {
     } finally {
       setDetailLoading(false)
     }
-  }, [projectId, selectedId])
+  }, [projectId, inspectedId])
 
   useEffect(() => {
-    if (!selectedId) {
+    if (!inspectedId) {
       setDetail(null)
       setDetailError(null)
       return
     }
     void loadDetail()
-  }, [selectedId, loadDetail])
+  }, [inspectedId, loadDetail])
 
   const detailActive =
-    detail !== null && detail.id === selectedId && ACTIVE_STATUSES.includes(detail.status)
+    detail !== null && detail.id === inspectedId && ACTIVE_STATUSES.includes(detail.status)
 
   useEffect(() => {
     if (!detailActive) return
@@ -397,7 +412,7 @@ export default function TasksPage() {
   // 冻结输入视图(所选任务快照只读投影; 名称按冻结 id 解析, 缺失显精确引用)
   // -------------------------------------------------------------------------
   useEffect(() => {
-    if (!selectedId) {
+    if (!inspectedId) {
       setFrozenInputs(null)
       setFrozenError(null)
       setFrozenDatasetNames([])
@@ -408,7 +423,7 @@ export default function TasksPage() {
       setFrozenLoading(true)
       setFrozenError(null)
       try {
-        const inputs = await getTaskInputs(projectId, selectedId)
+        const inputs = await getTaskInputs(projectId, inspectedId)
         if (cancelled) return
         setFrozenInputs(inputs)
         // 数据集名称按冻结版本 id 匹配现有数据集版本(只读查询, 不建任务);
@@ -451,8 +466,8 @@ export default function TasksPage() {
     return () => {
       cancelled = true
     }
-    // datasets 就绪后重解名称(只读); 输入本身随选择变化重读。
-  }, [selectedId, projectId, datasets])
+    // datasets 就绪后重解名称(只读); 输入本身随检视目标变化重读。
+  }, [inspectedId, projectId, datasets])
 
   // -------------------------------------------------------------------------
   // 工作输入暂存与水合: 表单是草稿 task_working_inputs 的可编辑镜像
@@ -645,13 +660,13 @@ export default function TasksPage() {
       setFlash(t('ies.task.cancel_ok', { task_id: targetId }))
       await Promise.all([
         loadList(),
-        targetId === selectedId ? loadDetail() : Promise.resolve(),
+        targetId === inspectedId ? loadDetail() : Promise.resolve(),
       ])
     } catch (err) {
       setActionError(translateError(err as ApiError))
       setCancelTarget(null)
     }
-  }, [cancelTarget, loadDetail, loadList, projectId, selectedId, t])
+  }, [cancelTarget, inspectedId, loadDetail, loadList, projectId, t])
 
   const doRetry = useCallback(async () => {
     if (!retryTarget) return
@@ -663,21 +678,13 @@ export default function TasksPage() {
       setFlash(t('ies.task.retry_ok'))
       await Promise.all([
         loadList(),
-        targetId === selectedId ? loadDetail() : Promise.resolve(),
+        targetId === inspectedId ? loadDetail() : Promise.resolve(),
       ])
     } catch (err) {
       setActionError(translateError(err as ApiError))
       setRetryTarget(null)
     }
-  }, [loadDetail, loadList, projectId, retryTarget, selectedId, t])
-
-  // -------------------------------------------------------------------------
-  // 派生数据
-  // -------------------------------------------------------------------------
-  const visibleTasks = useMemo(() => {
-    if (!tasks) return null
-    return typeFilter === 'all' ? tasks : tasks.filter((tk) => tk.type === typeFilter)
-  }, [tasks, typeFilter])
+  }, [inspectedId, loadDetail, loadList, projectId, retryTarget, t])
 
   const cancellable = detail && (detail.status === 'queued' || detail.status === 'running' || detail.status === 'cancelling')
   const retryable = detail && (detail.status === 'failed' || detail.status === 'timed_out' || detail.status === 'cancelled')
@@ -694,292 +701,331 @@ export default function TasksPage() {
   }
 
   return (
-    <div className="ies-task-layout">
-      {/* 列表 */}
-      <section className="ies-section">
-        <Card
-          title={t('ies.task.task_list')}
-          actions={
-            <Button
-              icon="plus"
-              disabled={!mountSynced || (project !== null && !workingReady)}
-              onClick={() => setCreateOpen(true)}
-            >
-              {t('ies.task.submit')}
-            </Button>
-          }
-          flush
+    <div className="ies-stack">
+      <div className="ies-page-header" style={{ marginBottom: 0 }}>
+        <div>
+          <h2 className="ies-page-title">{t('ies.nav.tasks')}</h2>
+        </div>
+        <Button
+          icon="plus"
+          disabled={!mountSynced || (project !== null && !workingReady)}
+          onClick={() => setCreateOpen(true)}
         >
-          <div className="ies-flex" style={{ padding: 'var(--ies-space-3) var(--ies-space-4)' }}>
-            <Select
-              aria-label={t('ies.common.filter')}
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value as 'all' | TaskType)}
-              style={{ maxWidth: 220 }}
-            >
-              <option value="all">{t('ies.task.filter_all')}</option>
-              {SUBMITTABLE_TYPES.map((ty) => (
-                <option key={ty} value={ty}>
-                  {t(`ies.task.type_${ty}`)}
-                </option>
-              ))}
-            </Select>
-          </div>
-          {loadError ? (
-            <div style={{ padding: 'var(--ies-space-4)' }}>
-              <Alert variant="error">{loadError}</Alert>
-            </div>
-          ) : null}
-          {visibleTasks === null ? (
-            <div style={{ padding: 'var(--ies-space-8)' }}>
-              <Spinner size="lg" />
-            </div>
-          ) : visibleTasks.length === 0 ? (
-            <EmptyState
-              icon="clock"
-              title={t('ies.task.no_tasks')}
-              description={t('ies.task.no_tasks_hint')}
-            />
-          ) : (
-            <Table>
-              <THead>
-                <TR>
-                  <TH>{t('ies.common.id')}</TH>
-                  <TH>{t('ies.common.type')}</TH>
-                  <TH>{t('ies.common.status')}</TH>
-                  <TH>{t('ies.task.percent')}</TH>
-                  <TH>{t('ies.common.created_at')}</TH>
-                  <TH>{t('ies.task.requester')}</TH>
-                </TR>
-              </THead>
-              <TBody>
-                {visibleTasks.map((tk) => (
-                  <TR
-                    key={tk.id}
-                    clickable
-                    className={selectedId === tk.id ? 'ies-table__row--active' : undefined}
-                    onClick={() => {
-                      if (draftLoadingTaskId !== null || tk.id === selectedId) return
-                      setActionError(null)
-                      dirtyRef.current = false
-                      void selectTaskWithDraft(tk.id).then((res) => {
-                        if (res.error !== null) {
-                          setActionError(res.error)
-                        } else if (res.loaded) {
-                          setFlash(t('ies.task.draft_loaded', { task_id: tk.id }))
-                        }
-                      })
-                    }}
-                  >
-                    <TD>#{tk.id}</TD>
-                    <TD>{t(`ies.task.type_${tk.type}`)}</TD>
-                    <TD>
-                      <div className="ies-flex" style={{ flexWrap: 'wrap', gap: 'var(--ies-space-2)' }}>
-                        <TaskStatusBadge status={tk.status} />
-                        <TaskOutcomeBadge outcome={tk.business_outcome} />
-                      </div>
-                    </TD>
-                    <TD>
-                      <ProgressBar
-                        percent={progressOf(tk)}
-                        running={tk.status === 'running' || tk.status === 'queued'}
-                      />
-                    </TD>
-                    <TD title={formatDateTime(tk.requested_at)}>
-                      {formatRelativeTime(tk.requested_at)}
-                    </TD>
-                    <TD>{tk.requested_by === me?.id ? t('ies.task.me') : `#${tk.requested_by}`}</TD>
-                  </TR>
+          {t('ies.task.submit')}
+        </Button>
+      </div>
+
+      <div className="ies-task-layout">
+        {/* 列表 */}
+        <section className="ies-section" style={{ marginBottom: 0 }}>
+          <Card
+            title={t('ies.task.task_list')}
+            actions={
+              <Select
+                aria-label={t('ies.common.filter')}
+                value={typeFilter}
+                onChange={(e) => setTypeFilter(e.target.value as 'all' | TaskType)}
+                style={{ width: 'auto', minWidth: 160 }}
+              >
+                <option value="all">{t('ies.task.filter_all')}</option>
+                {SUBMITTABLE_TYPES.map((ty) => (
+                  <option key={ty} value={ty}>
+                    {t(`ies.task.type_${ty}`)}
+                  </option>
                 ))}
-              </TBody>
-            </Table>
-          )}
-        </Card>
-      </section>
-
-      {/* 详情 */}
-      <section className="ies-task-detail">
-        <Card
-          title={t('ies.task.detail')}
-          actions={detailLoading ? <Spinner size="sm" /> : null}
-        >
-          {!selectedId ? (
-            <EmptyState icon="info" title={t('ies.task.select_task_hint')} />
-          ) : detailError ? (
-            <Alert variant="error" title={t('ies.common.load_failed', { reason: '' })}>
-              {detailError}
-            </Alert>
-          ) : !detail ? (
-            <div style={{ padding: 'var(--ies-space-8)' }}>
-              <Spinner size="lg" />
-            </div>
-          ) : (
-            <>
-              <div className="ies-flex" style={{ flexWrap: 'wrap', marginBottom: 'var(--ies-space-3)' }}>
-                <TaskStatusBadge status={detail.status} />
-                <TaskOutcomeBadge outcome={detail.business_outcome} />
-                <span className="ies-badge ies-badge--neutral ies-badge--shape-square">
-                  <span className="ies-badge__label">#{detail.id}</span>
-                </span>
+              </Select>
+            }
+            flush
+          >
+            {loadError ? (
+              <div style={{ padding: 'var(--ies-space-4)' }}>
+                <Alert variant="error">{loadError}</Alert>
               </div>
-
-              <dl className="ies-kv">
-                <dt>{t('ies.common.type')}</dt>
-                <dd>{t(`ies.task.type_${detail.type}`)}</dd>
-                <dt>{t('ies.task.requester')}</dt>
-                <dd>{detail.requested_by === me?.id ? t('ies.task.me') : `#${detail.requested_by}`}</dd>
-                <dt>{t('ies.common.created_at')}</dt>
-                <dd>{formatDateTime(detail.requested_at)}</dd>
-                <dt>{t('ies.task.attempt')}</dt>
-                <dd>
-                  {detail.attempt_count}/{detail.max_attempts}
-                </dd>
-                {detail.progress?.stage ? (
-                  <>
-                    <dt>{t('ies.task.stage')}</dt>
-                    <dd>{detail.progress.stage}</dd>
-                  </>
-                ) : null}
-                {detail.calc_snapshot ? (
-                  <>
-                    <dt>{t('ies.task.snapshot')}</dt>
-                    <dd>
-                      #{detail.calc_snapshot.id}
-                      {detail.calc_snapshot.random_seed !== null &&
-                      detail.calc_snapshot.random_seed !== undefined
-                        ? ` · seed ${detail.calc_snapshot.random_seed}`
-                        : ''}
-                      {detail.calc_snapshot.config_revision !== null &&
-                      detail.calc_snapshot.config_revision !== undefined
-                        ? ` · ${t('ies.task.snapshot_config_revision', { revision: detail.calc_snapshot.config_revision })}`
-                        : ''}
-                    </dd>
-                  </>
-                ) : null}
-              </dl>
-
-              <WorkerResourcesView resources={detail.progress?.detail.worker_resources} />
-
-              {/* 冻结输入: 所选任务快照的只读投影(非当前草稿); 失败可见, 不回退草稿 */}
-              <h3 style={{ fontSize: 'var(--ies-fs-sm)', fontWeight: 700, margin: 'var(--ies-space-4) 0 var(--ies-space-2)' }}>
-                {t('ies.task.frozen_inputs')}
-              </h3>
-              {frozenLoading ? (
-                <div style={{ padding: 'var(--ies-space-2)' }}>
-                  <Spinner size="sm" />
-                </div>
-              ) : frozenError ? (
-                <Alert variant="error">{frozenError}</Alert>
-              ) : !frozenInputs ? null : frozenInputs.snapshot === null ? (
-                <p style={{ fontSize: 'var(--ies-fs-sm)', color: 'var(--ies-color-text-secondary)' }}>
-                  {t('ies.task.frozen_no_snapshot')}
-                </p>
-              ) : (
-                <FrozenInputsView
-                  inputs={frozenInputs}
-                  versions={versions}
-                  datasetNames={frozenDatasetNames}
-                  labels={{
-                    snapshot: t('ies.task.frozen_snapshot'),
-                    version: t('ies.task.frozen_version'),
-                    datasets: t('ies.task.frozen_datasets'),
-                    evaluation: t('ies.task.frozen_evaluation'),
-                    config: t('ies.task.frozen_config'),
-                    planning: t('ies.task.frozen_planning'),
-                    finance: t('ies.task.frozen_finance'),
-                    models: t('ies.task.frozen_models'),
-                  }}
-                />
-              )}
-
-              <div style={{ margin: 'var(--ies-space-3) 0' }}>
-                <ProgressBar
-                  percent={progressOf(detail)}
-                  running={detail.status === 'running' || detail.status === 'queued'}
-                />
+            ) : null}
+            {visibleTasks === null ? (
+              <div style={{ padding: 'var(--ies-space-8)' }}>
+                <Spinner size="lg" />
               </div>
-
-              {detail.outcome_note ? (
-                <Alert variant="info" title={t('ies.task.outcome_note')}>
-                  {detail.outcome_note}
-                </Alert>
-              ) : null}
-
-              {detail.attempts.length > 1 ? (
-                <details style={{ margin: 'var(--ies-space-3) 0' }}>
-                  <summary className="ies-summary">{t('ies.task.attempts')}</summary>
-                  <Table>
-                    <THead>
-                      <TR>
-                        <TH>{t('ies.task.attempt')}</TH>
-                        <TH>{t('ies.common.status')}</TH>
-                        <TH>{t('ies.common.updated_at')}</TH>
-                      </TR>
-                    </THead>
-                    <TBody>
-                      {detail.attempts.map((a) => (
-                        <TR key={a.attempt_no}>
-                          <TD>{a.attempt_no}</TD>
-                          <TD>
-                            <Badge variant="neutral" label={a.status} />
-                          </TD>
-                          <TD>{formatDateTime(a.finished_at ?? a.started_at)}</TD>
-                        </TR>
-                      ))}
-                    </TBody>
-                  </Table>
-                </details>
-              ) : null}
-
-              <h3 style={{ fontSize: 'var(--ies-fs-sm)', fontWeight: 700, margin: 'var(--ies-space-4) 0 var(--ies-space-2)' }}>
-                {t('ies.task.diagnostics')}
-              </h3>
-              {detail.diagnostics.length > 0 ? (
-                <ul className="ies-diag-list">
-                  {detail.diagnostics.map((d, i) => (
-                    <DiagnosticItem key={`${d.code}-${i}`} diag={d} />
+            ) : visibleTasks.length === 0 ? (
+              <EmptyState
+                icon="clock"
+                title={t('ies.task.no_tasks')}
+                description={t('ies.task.no_tasks_hint')}
+              />
+            ) : (
+              <Table>
+                <THead>
+                  <TR>
+                    <TH>{t('ies.common.id')}</TH>
+                    <TH>{t('ies.common.type')}</TH>
+                    <TH>{t('ies.common.status')}</TH>
+                    <TH>{t('ies.task.percent')}</TH>
+                    <TH>{t('ies.common.created_at')}</TH>
+                    <TH>{t('ies.task.requester')}</TH>
+                  </TR>
+                </THead>
+                <TBody>
+                  {visibleTasks.map((tk) => (
+                    <TR
+                      key={tk.id}
+                      clickable
+                      className={inspectedId === tk.id ? 'ies-table__row--active' : undefined}
+                      onClick={() => {
+                        if (draftLoadingTaskId !== null || tk.id === selectedId) return
+                        setActionError(null)
+                        dirtyRef.current = false
+                        void selectTaskWithDraft(tk.id).then((res) => {
+                          if (res.error !== null) {
+                            setActionError(res.error)
+                          } else if (res.loaded) {
+                            setFlash(t('ies.task.draft_loaded', { task_id: tk.id }))
+                          }
+                        })
+                      }}
+                    >
+                      <TD className="ies-mono">#{tk.id}</TD>
+                      <TD>{t(`ies.task.type_${tk.type}`)}</TD>
+                      <TD>
+                        <div className="ies-form-row">
+                          <TaskStatusBadge status={tk.status} />
+                          {!(tk.status === 'completed' && tk.business_outcome === 'normal_completion') ? (
+                            <TaskOutcomeBadge outcome={tk.business_outcome} />
+                          ) : null}
+                        </div>
+                      </TD>
+                      <TD>
+                        <ProgressBar
+                          percent={progressOf(tk)}
+                          running={tk.status === 'running' || tk.status === 'queued'}
+                        />
+                      </TD>
+                      <TD title={formatDateTime(tk.requested_at)}>
+                        {formatRelativeTime(tk.requested_at)}
+                      </TD>
+                      <TD>{tk.requested_by === me?.id ? t('ies.task.me') : `#${tk.requested_by}`}</TD>
+                    </TR>
                   ))}
-                </ul>
-              ) : (
-                <p style={{ fontSize: 'var(--ies-fs-sm)', color: 'var(--ies-color-text-secondary)' }}>
-                  {t('ies.task.no_diagnostics')}
-                </p>
-              )}
+                </TBody>
+              </Table>
+            )}
+          </Card>
+        </section>
 
-              {detail.evidence.length > 0 ? (
-                <div className="ies-flex" style={{ marginTop: 'var(--ies-space-3)' }}>
-                  <Link
-                    className="ies-btn ies-btn--secondary ies-btn--md"
-                    to={`/projects/${projectId}/results?package=${detail.evidence[0].package_id}`}
-                  >
-                    {t('ies.task.view_results')}
-                  </Link>
-                </div>
-              ) : null}
-
-              {actionError ? (
-                <div style={{ marginTop: 'var(--ies-space-3)' }}>
-                  <Alert variant="error">{actionError}</Alert>
-                </div>
-              ) : null}
-
-              <div className="ies-flex" style={{ marginTop: 'var(--ies-space-4)' }}>
-                {cancellable ? (
-                  <Button variant="danger" onClick={() => setCancelTarget(detail)}>
-                    <Icon name="stop" size={14} />
-                    {t('ies.task.cancel')}
-                  </Button>
-                ) : null}
-                {retryable ? (
-                  <Button variant="secondary" onClick={() => setRetryTarget(detail)}>
-                    {t('ies.task.retry')}
-                  </Button>
-                ) : null}
+        {/* 详情 */}
+        <section className="ies-task-detail">
+          <Card
+            title={t('ies.task.detail')}
+            actions={detailLoading ? <Spinner size="sm" /> : null}
+          >
+            {!inspectedId ? (
+              <EmptyState icon="info" title={t('ies.task.select_task_hint')} />
+            ) : detailError ? (
+              <Alert variant="error" title={t('ies.common.load_failed', { reason: '' })}>
+                {detailError}
+              </Alert>
+            ) : !detail ? (
+              <div style={{ padding: 'var(--ies-space-8)' }}>
+                <Spinner size="lg" />
               </div>
+            ) : (
+              <>
+                <div className="ies-flex ies-flex--between ies-flex--wrap" style={{ marginBottom: 'var(--ies-space-3)' }}>
+                  <div className="ies-form-row">
+                    <TaskStatusBadge status={detail.status} />
+                    {!(detail.status === 'completed' && detail.business_outcome === 'normal_completion') ? (
+                      <TaskOutcomeBadge outcome={detail.business_outcome} />
+                    ) : null}
+                    <span className="ies-badge ies-badge--neutral ies-badge--shape-square ies-mono">
+                      <span className="ies-badge__label">#{detail.id}</span>
+                    </span>
+                  </div>
+                  {detail.evidence.length > 0 ? (
+                    <Link
+                      className="ies-btn ies-btn--secondary ies-btn--sm"
+                      to={`/projects/${projectId}/results?package=${detail.evidence[0].package_id}`}
+                    >
+                      {t('ies.task.view_results')}
+                    </Link>
+                  ) : null}
+                </div>
+
+                {detail.status === 'running' || detail.status === 'queued' || detail.status === 'cancelling' ? (
+                  <div style={{ marginBottom: 'var(--ies-space-3)' }}>
+                    <ProgressBar
+                      percent={progressOf(detail)}
+                      running={detail.status === 'running' || detail.status === 'queued'}
+                    />
+                  </div>
+                ) : null}
+
+                <dl className="ies-kv">
+                  <dt>{t('ies.common.type')}</dt>
+                  <dd>{t(`ies.task.type_${detail.type}`)}</dd>
+                  <dt>{t('ies.task.requester')}</dt>
+                  <dd>{detail.requested_by === me?.id ? t('ies.task.me') : `#${detail.requested_by}`}</dd>
+                  <dt>{t('ies.common.created_at')}</dt>
+                  <dd className="ies-mono">{formatDateTime(detail.requested_at)}</dd>
+                  {(() => {
+                    const lastAttempt = detail.attempts[detail.attempts.length - 1]
+                    if (!lastAttempt?.started_at || !lastAttempt?.finished_at) return null
+                    const sec = Math.max(
+                      0,
+                      Math.round((new Date(lastAttempt.finished_at).getTime() - new Date(lastAttempt.started_at).getTime()) / 1000),
+                    )
+                    if (!Number.isFinite(sec)) return null
+                    return (
+                      <>
+                        <dt>{t('ies.task.duration')}</dt>
+                        <dd className="ies-mono">{sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`}</dd>
+                      </>
+                    )
+                  })()}
+                  {detail.progress?.stage && detail.status !== 'completed' ? (
+                    <>
+                      <dt>{t('ies.task.stage')}</dt>
+                      <dd>{detail.progress.stage}</dd>
+                    </>
+                  ) : null}
+                </dl>
+
+                {detail.outcome_note ? (
+                  <div style={{ marginTop: 'var(--ies-space-3)' }}>
+                    <Alert variant="info" title={t('ies.task.outcome_note')}>
+                      {detail.outcome_note}
+                    </Alert>
+                  </div>
+                ) : null}
+
+                <div className="ies-subblock">
+                  <h3>{t('ies.task.diagnostics')}</h3>
+                  {detail.diagnostics.length > 0 ? (
+                    <ul className="ies-diag-list">
+                      {detail.diagnostics.map((d, i) => (
+                        <DiagnosticItem key={`${d.code}-${i}`} diag={d} />
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="ies-text-secondary">
+                      {t('ies.task.no_diagnostics')}
+                    </p>
+                  )}
+                </div>
+
+                {/* 冻结输入: 所选任务快照的只读投影(非当前草稿); 保持可见支持可追溯验证 */}
+                <div className="ies-subblock">
+                  <h3>{t('ies.task.frozen_inputs')}</h3>
+                  {frozenLoading ? (
+                    <div style={{ padding: 'var(--ies-space-2)' }}>
+                      <Spinner size="sm" />
+                    </div>
+                  ) : frozenError ? (
+                    <Alert variant="error">{frozenError}</Alert>
+                  ) : !frozenInputs ? null : frozenInputs.snapshot === null ? (
+                    <p className="ies-text-secondary">
+                      {t('ies.task.frozen_no_snapshot')}
+                    </p>
+                  ) : (
+                    <FrozenInputsView
+                      inputs={frozenInputs}
+                      versions={versions}
+                      datasetNames={frozenDatasetNames}
+                      locale={locale}
+                      labels={{
+                        snapshot: t('ies.task.frozen_snapshot'),
+                        version: t('ies.task.frozen_version'),
+                        datasets: t('ies.task.frozen_datasets'),
+                        evaluation: t('ies.task.frozen_evaluation'),
+                        config: t('ies.task.frozen_config'),
+                        planning: t('ies.task.frozen_planning'),
+                        finance: t('ies.task.frozen_finance'),
+                        models: t('ies.task.frozen_models'),
+                      }}
+                    />
+                  )}
+                </div>
+
+                {/* 次要技术信息(运行资源与尝试历史)默认折叠, 按需展开 */}
+                {(detail.progress?.detail.worker_resources || detail.attempts.length > 0 || detail.calc_snapshot) ? (
+                  <details className="ies-disclosure" style={{ marginTop: 'var(--ies-space-4)' }}>
+                    <summary className="ies-disclosure__summary">{t('ies.task.tech_details')}</summary>
+                    <div className="ies-disclosure__body">
+                      <dl className="ies-kv">
+                        <dt>{t('ies.task.attempt')}</dt>
+                        <dd className="ies-mono">
+                          {detail.attempt_count}/{detail.max_attempts}
+                        </dd>
+                        {detail.calc_snapshot ? (
+                          <>
+                            <dt>{t('ies.task.snapshot')}</dt>
+                            <dd className="ies-mono">
+                              #{detail.calc_snapshot.id}
+                              {detail.calc_snapshot.random_seed !== null &&
+                              detail.calc_snapshot.random_seed !== undefined
+                                ? ` · seed ${detail.calc_snapshot.random_seed}`
+                                : ''}
+                              {detail.calc_snapshot.config_revision !== null &&
+                              detail.calc_snapshot.config_revision !== undefined
+                                ? ` · ${t('ies.task.snapshot_config_revision', { revision: detail.calc_snapshot.config_revision })}`
+                                : ''}
+                            </dd>
+                          </>
+                        ) : null}
+                      </dl>
+                      <WorkerResourcesView resources={detail.progress?.detail.worker_resources} />
+                      {detail.attempts.length > 1 ? (
+                        <div style={{ marginTop: 'var(--ies-space-3)' }}>
+                          <Table>
+                            <THead>
+                              <TR>
+                                <TH>{t('ies.task.attempt')}</TH>
+                                <TH>{t('ies.common.status')}</TH>
+                                <TH>{t('ies.common.updated_at')}</TH>
+                              </TR>
+                            </THead>
+                            <TBody>
+                              {detail.attempts.map((a) => (
+                                <TR key={a.attempt_no}>
+                                  <TD className="ies-mono">{a.attempt_no}</TD>
+                                  <TD>
+                                    <Badge variant="neutral" label={a.status} />
+                                  </TD>
+                                  <TD className="ies-mono">{formatDateTime(a.finished_at ?? a.started_at)}</TD>
+                                </TR>
+                              ))}
+                            </TBody>
+                          </Table>
+                        </div>
+                      ) : null}
+                    </div>
+                  </details>
+                ) : null}
+
+                {actionError ? (
+                  <div style={{ marginTop: 'var(--ies-space-3)' }}>
+                    <Alert variant="error">{actionError}</Alert>
+                  </div>
+                ) : null}
+
+                {cancellable || retryable ? (
+                  <div className="ies-form-actions">
+                    {cancellable ? (
+                      <Button variant="danger" onClick={() => setCancelTarget(detail)}>
+                        <Icon name="stop" size={14} />
+                        {t('ies.task.cancel')}
+                      </Button>
+                    ) : null}
+                    {retryable ? (
+                      <Button variant="secondary" onClick={() => setRetryTarget(detail)}>
+                        {t('ies.task.retry')}
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
             </>
           )}
         </Card>
       </section>
+      </div>
 
       {/* 提交任务对话框(关闭即把脏工作输入后台落草稿, 不建任务;
           对话框立即关闭以便继续导航/选择, 不被网络停顿的保存卡住;

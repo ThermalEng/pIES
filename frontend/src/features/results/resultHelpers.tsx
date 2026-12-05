@@ -130,6 +130,27 @@ export function MetricGroup({
   )
 }
 
+/** 格式化封存财务十进制字符串（展示用千分位与合理精度，绝不修改原始封存值）。 */
+export function formatSealedDecimal(
+  raw: string | number | null | undefined,
+  maxDigits = 2,
+): string {
+  if (raw === null || raw === undefined || raw === '') return '—'
+  const n = typeof raw === 'number' ? raw : Number(String(raw).trim())
+  if (!Number.isFinite(n)) return String(raw)
+  return formatNumber(n, { digits: maxDigits })
+}
+
+/** 格式化封存财务价格口径。 */
+export function formatPriceBasis(
+  basis: string | null | undefined,
+  t: (key: string) => string,
+): string {
+  if (basis === 'tax_inclusive') return t('ies.result.price_basis_tax_inclusive')
+  if (basis === 'tax_exclusive') return t('ies.result.price_basis_tax_exclusive')
+  return basis ?? '—'
+}
+
 /** 格式化封存财务评价视角（原样尊重插件声明，不写死为“项目投资收益”）。 */
 export function formatFinancialPerspective(
   perspective: string | null | undefined,
@@ -157,8 +178,15 @@ export function financialIrrLabel(
   return t('ies.result.irr_generic')
 }
 
-/** 已封存财务评价头与核心四指标（保持 direct <dt>/<dd> DOM 结构）。 */
-export function SealedFinancialCore({ fin }: { fin: FinancialEvaluationBlock }) {
+/** 已封存财务评价头与核心四指标（核心 KPI 采用 4 列网格卡片，仍保持 <dl>/<dt>/<dd> 语义结构）。 */
+export function SealedFinancialCore({
+  fin,
+  compact = false,
+}: {
+  fin: FinancialEvaluationBlock
+  /** 总览页精简模式：仅呈现 4 列核心 KPI 卡片与精简口径条，完整明细留给财务标签页。 */
+  compact?: boolean
+}) {
   const { t } = useI18n()
   const ev = fin?.evaluation
   if (!ev) return null
@@ -171,49 +199,38 @@ export function SealedFinancialCore({ fin }: { fin: FinancialEvaluationBlock }) 
     t,
   )
   const irrLabel = financialIrrLabel(fin.perspective, t)
+  const discountDisplay =
+    fin.discount_rate === null || fin.discount_rate === undefined
+      ? '—'
+      : Number.isFinite(fin.discount_rate)
+        ? formatPercent(fin.discount_rate)
+        : String(fin.discount_rate)
+  const npvRaw = ev.npv === null || ev.npv === undefined ? '' : `${ev.npv} ${ev.npv_unit ?? ''}`.trim()
+  const constructionRaw =
+    fin.construction_total === null || fin.construction_total === undefined
+      ? ''
+      : `${fin.construction_total} ${fin.construction_total_unit ?? ''}`.trim()
+  const irrDisplay =
+    ev.irr === null || ev.irr === undefined
+      ? '—'
+      : Number.isFinite(ev.irr)
+        ? formatPercent(ev.irr)
+        : String(ev.irr)
 
   return (
     <>
-      <dl className="ies-kv">
-        {fin.perspective ? (
-          <>
-            <dt>{t('ies.result.fin_perspective')}</dt>
-            <dd>{perspectiveLabel}</dd>
-          </>
-        ) : null}
-        <dt>{t('ies.result.fin_e')}</dt>
-        <dd>{fin.evaluation_years}</dd>
-        <dt>{t('ies.result.fin_k')}</dt>
-        <dd>{fin.construction_period}</dd>
-        <dt>{t('ies.result.fin_n')}</dt>
-        <dd>{fin.operation_years}</dd>
-        <dt>{t('ies.result.fin_construction_total')}</dt>
-        <dd>
-          {fin.construction_total} {fin.construction_total_unit}
-        </dd>
-        <dt>{t('ies.result.fin_discount')}</dt>
-        <dd>{fin.discount_rate}</dd>
-        <dt>{t('ies.result.fin_basis')}</dt>
-        <dd>
-          {fin.price_basis} / {t('ies.result.fin_base_year')}: {fin.base_year}
-        </dd>
-      </dl>
-      <p className="ies-text-secondary" style={{ marginTop: 'var(--ies-space-2)' }}>
-        {t('ies.result.fin_axis_note')}
-      </p>
-      <div style={{ marginTop: 'var(--ies-space-3)' }}>
-        <h3 className="ies-section-subtitle">
-          {t('ies.result.fin_metrics')}
-        </h3>
-        <dl className="ies-kv">
+      <div className="ies-kpi-grid" role="region" aria-label={t('ies.result.fin_metrics')}>
+        <dl className="ies-kpi">
           <dt>NPV</dt>
-          <dd>
-            {ev.npv} {ev.npv_unit}
+          <dd title={npvRaw}>
+            {formatSealedDecimal(ev.npv, 2)}
+            {ev.npv_unit ? <span className="ies-kpi__unit">{ev.npv_unit}</span> : null}
           </dd>
+        </dl>
+        <dl className="ies-kpi">
           <dt>{irrLabel}</dt>
-          <dd>{ev.irr ?? '—'}</dd>
-          <dt>{t('ies.result.irr_status')}</dt>
-          <dd>
+          <dd title={ev.irr === null || ev.irr === undefined ? '' : String(ev.irr)}>{irrDisplay}</dd>
+          <div style={{ marginTop: 2 }}>
             {irrKey ? (
               <Badge
                 variant={irrKey === 'unique' ? 'success' : 'warning'}
@@ -221,23 +238,95 @@ export function SealedFinancialCore({ fin }: { fin: FinancialEvaluationBlock }) 
                 label={t(`ies.result.irr_${irrKey}`)}
               />
             ) : (
+              <span className="ies-kpi__sub">—</span>
+            )}
+          </div>
+          {irrKey && irrKey !== 'unique' ? (
+            <p className="ies-kpi__explain">{t(`ies.result.irr_explain_${irrKey}`)}</p>
+          ) : null}
+        </dl>
+        <dl className="ies-kpi">
+          <dt>{t('ies.result.fin_payback_static')}</dt>
+          <dd title={staticPb.value === null || staticPb.value === undefined ? '' : String(staticPb.value)}>
+            {staticPb.value !== null && staticPb.value !== undefined ? (
+              <>
+                {formatSealedDecimal(staticPb.value, 2)}
+                <span className="ies-kpi__unit">{t('ies.result.fin_year_unit')}</span>
+              </>
+            ) : (
               '—'
             )}
           </dd>
-          <dt>{t('ies.result.fin_payback_static')}</dt>
-          <dd>
-            {staticPb.value ?? '—'}{' '}
-            {staticPb.value !== null && staticPb.value !== undefined ? t('ies.result.fin_year_unit') : ''}{' '}
-            {staticPb.status ? t(`ies.result.fin_pb_${staticPb.status}`) : ''}
-          </dd>
+          <span className="ies-kpi__sub">
+            {staticPb.status ? t(`ies.result.fin_pb_${staticPb.status}`) : '—'}
+          </span>
+        </dl>
+        <dl className="ies-kpi">
           <dt>{t('ies.result.fin_payback_dynamic')}</dt>
-          <dd>
-            {dynamicPb.value ?? '—'}{' '}
-            {dynamicPb.value !== null && dynamicPb.value !== undefined ? t('ies.result.fin_year_unit') : ''}{' '}
-            {dynamicPb.status ? t(`ies.result.fin_pb_${dynamicPb.status}`) : ''}
+          <dd title={dynamicPb.value === null || dynamicPb.value === undefined ? '' : String(dynamicPb.value)}>
+            {dynamicPb.value !== null && dynamicPb.value !== undefined ? (
+              <>
+                {formatSealedDecimal(dynamicPb.value, 2)}
+                <span className="ies-kpi__unit">{t('ies.result.fin_year_unit')}</span>
+              </>
+            ) : (
+              '—'
+            )}
           </dd>
+          <span className="ies-kpi__sub">
+            {dynamicPb.status ? t(`ies.result.fin_pb_${dynamicPb.status}`) : '—'}
+          </span>
         </dl>
       </div>
+
+      <dl className="ies-fin-meta">
+        {fin.perspective ? (
+          <div className="ies-fin-meta__item">
+            <dt>{t('ies.result.fin_perspective')}</dt>
+            <dd>{perspectiveLabel}</dd>
+          </div>
+        ) : null}
+        <div className="ies-fin-meta__item">
+          <dt>{t('ies.result.fin_construction_total')}</dt>
+          <dd title={constructionRaw}>
+            {formatSealedDecimal(fin.construction_total, 2)} {fin.construction_total_unit}
+          </dd>
+        </div>
+        <div className="ies-fin-meta__item">
+          <dt>{t('ies.result.fin_discount')}</dt>
+          <dd title={fin.discount_rate === null || fin.discount_rate === undefined ? '' : String(fin.discount_rate)}>
+            {discountDisplay}
+          </dd>
+        </div>
+        <div className="ies-fin-meta__item">
+          <dt>{t('ies.result.fin_basis')}</dt>
+          <dd title={`${fin.price_basis} / ${t('ies.result.fin_base_year')}: ${fin.base_year}`}>
+            {formatPriceBasis(fin.price_basis, t)} · {t('ies.result.fin_base_year')}: {fin.base_year}
+          </dd>
+        </div>
+        {!compact ? (
+          <>
+            <div className="ies-fin-meta__item">
+              <dt>{t('ies.result.fin_e')}</dt>
+              <dd>{fin.evaluation_years}</dd>
+            </div>
+            <div className="ies-fin-meta__item">
+              <dt>{t('ies.result.fin_k')}</dt>
+              <dd>{fin.construction_period}</dd>
+            </div>
+            <div className="ies-fin-meta__item">
+              <dt>{t('ies.result.fin_n')}</dt>
+              <dd>{fin.operation_years}</dd>
+            </div>
+          </>
+        ) : null}
+      </dl>
+
+      {!compact ? (
+        <p className="ies-text-note" style={{ marginTop: 'var(--ies-space-2)' }}>
+          {t('ies.result.fin_axis_note')}
+        </p>
+      ) : null}
     </>
   )
 }

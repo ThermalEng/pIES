@@ -192,6 +192,8 @@ export function carrierLabelKey(carrier: EnergyCarrier): string | null {
       return 'ies.modeling.port_fuel'
     case 'solar':
       return 'port.solar' // 页面级文案(text.ts)
+    case 'environment':
+      return 'port.environment' // 页面级文案(text.ts)
     default:
       return null
   }

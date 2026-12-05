@@ -16,6 +16,7 @@
  */
 
 import { useCallback, useState } from 'react'
+import { Link } from 'react-router-dom'
 
 import { runValidation as runValidationRequest } from '../features/validation'
 import { DiagnosticsList } from '../components/DiagnosticsList'
@@ -23,6 +24,7 @@ import { Alert, Badge, Button, Card, EmptyState } from '../components/ui'
 import type { BadgeVariant, IconName } from '../components/ui'
 import { translateError, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
+import { formatDateTime } from '../lib/format'
 import type { ApiError, Diagnostic, ValidationResult } from '../types'
 import { useWorkbench } from './workbench'
 
@@ -50,13 +52,14 @@ function ValidationStatusBadge({ status }: { status: ValidationStatus }) {
 
 export default function ValidationPage() {
   useI18n() // 订阅语言切换,pt() 随全局表联动
-  const { projectId } = useWorkbench()
+  const { projectId, currentVersion } = useWorkbench()
 
   // -------------------------------------------------------------------------
   // 数据状态
   // -------------------------------------------------------------------------
   const [result, setResult] = useState<ValidationResult | null>(null)
   const [status, setStatus] = useState<ValidationStatus | null>(null)
+  const [checkedAt, setCheckedAt] = useState<string | null>(null)
   const [running, setRunning] = useState(false)
   const [runError, setRunError] = useState<string | null>(null)
 
@@ -72,6 +75,7 @@ export default function ValidationPage() {
       const res = await runValidationRequest(projectId)
       setResult(res)
       setStatus(deriveStatus(res.diagnostics))
+      setCheckedAt(new Date().toISOString())
     } catch (err) {
       setRunError(translateError(err as ApiError))
     } finally {
@@ -79,23 +83,55 @@ export default function ValidationPage() {
     }
   }, [projectId])
 
+  const locateDiagnosticHref = useCallback(
+    (diag: Diagnostic): string | null => {
+      const objType = diag.location?.object_type
+      if (!objType) return null
+      if (objType === 'device' || objType === 'connection' || objType === 'model') {
+        return `/projects/${projectId}/model`
+      }
+      if (objType === 'dataset' || objType === 'timeseries' || objType === 'data') {
+        return `/projects/${projectId}/data`
+      }
+      if (objType === 'config' || objType === 'calc_config') {
+        return `/projects/${projectId}/config`
+      }
+      if (objType === 'planning') return `/projects/${projectId}/planning`
+      if (objType === 'finance' || objType === 'tariff') return `/projects/${projectId}/finance`
+      if (objType === 'binding' || objType === 'economic_binding') return `/projects/${projectId}/bindings`
+      return null
+    },
+    [projectId],
+  )
+
   const blocked = status === 'blocked'
+  const canProceed = status === 'ok' || status === 'warnings'
   const blockingCount = result ? result.diagnostics.filter((d) => d.blocking || d.severity === 'blocking').length : 0
 
   // -------------------------------------------------------------------------
   // 渲染
   // -------------------------------------------------------------------------
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--ies-space-4)' }}>
-      <div className="ies-page-header">
+    <div className="ies-stack ies-reading-band">
+      <div className="ies-page-header" style={{ marginBottom: 0 }}>
         <div>
-          <h1 className="ies-page-title">{pt('ies.validation.title')}</h1>
+          <h2 className="ies-page-title">{pt('ies.validation.title')}</h2>
           <p className="ies-page-subtitle">{pt('ies.validation.subtitle')}</p>
         </div>
         <div className="ies-flex">
-          <Button icon="check" onClick={() => void runValidation()} loading={running}>
+          <Button
+            variant={canProceed ? 'secondary' : 'primary'}
+            icon="check"
+            onClick={() => void runValidation()}
+            loading={running}
+          >
             {running ? pt('ies.validation.running') : pt('ies.validation.run')}
           </Button>
+          {canProceed ? (
+            <Link className="ies-btn ies-btn--primary ies-btn--md" to={`/projects/${projectId}/tasks`}>
+              {pt('ies.validation.goto_tasks')}
+            </Link>
+          ) : null}
         </div>
       </div>
 
@@ -118,13 +154,25 @@ export default function ValidationPage() {
           />
         ) : (
           <>
-            <div className="ies-flex" style={{ flexWrap: 'wrap', gap: 'var(--ies-space-2)', alignItems: 'center' }}>
-              <ValidationStatusBadge status={status} />
-              <span className="ies-badge ies-badge--neutral ies-badge--shape-square">
-                <span className="ies-badge__label">
-                  {result.diagnostics.length} {pt('ies.validation.diag_count_suffix')}
+            <div className="ies-flex ies-flex--between ies-flex--wrap" style={{ gap: 'var(--ies-space-3)' }}>
+              <div className="ies-form-row">
+                <ValidationStatusBadge status={status} />
+                <span className="ies-badge ies-badge--neutral ies-badge--shape-square ies-mono">
+                  <span className="ies-badge__label">
+                    {result.diagnostics.length} {pt('ies.validation.diag_count_suffix')}
+                  </span>
                 </span>
-              </span>
+                {currentVersion ? (
+                  <span className="ies-text-note ies-mono">
+                    {pt('ies.validation.checked_version')}: v{currentVersion.version_no}
+                  </span>
+                ) : null}
+                {checkedAt ? (
+                  <span className="ies-text-note ies-mono">
+                    {pt('ies.validation.checked_at')}: {formatDateTime(checkedAt)}
+                  </span>
+                ) : null}
+              </div>
             </div>
 
             {blocked ? (
@@ -135,13 +183,13 @@ export default function ValidationPage() {
               </div>
             ) : null}
             {status === 'warnings' ? (
-              <div style={{ marginTop: 'var(--ies-space-3)' }}>
-                <Alert variant="warning">{pt('ies.validation.warnings_note')}</Alert>
-              </div>
+              <p className="ies-text-secondary" style={{ marginTop: 'var(--ies-space-2)' }}>
+                {pt('ies.validation.warnings_note')}
+              </p>
             ) : null}
 
             <div style={{ marginTop: 'var(--ies-space-3)' }}>
-              <DiagnosticsList diagnostics={result.diagnostics} />
+              <DiagnosticsList diagnostics={result.diagnostics} locateHref={locateDiagnosticHref} />
             </div>
           </>
         )}

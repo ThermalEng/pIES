@@ -49,6 +49,8 @@ export type IconName =
   | 'trash'
   | 'sun'
   | 'moon'
+  | 'logout'
+  | 'fit'
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42" /></>,
@@ -97,6 +99,18 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
       <path d="M10 11v6M14 11v6" />
     </>
   ),
+  logout: (
+    <>
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <polyline points="16 17 21 12 16 7" />
+      <line x1="21" y1="12" x2="9" y2="12" />
+    </>
+  ),
+  fit: (
+    <>
+      <path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3" />
+    </>
+  ),
 }
 
 /** 内联 SVG 图标。 */
@@ -109,7 +123,7 @@ export function Icon({ name, size = 16, label }: { name: IconName; size?: number
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="2"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden={label ? undefined : 'true'}
@@ -511,8 +525,8 @@ export function TaskOutcomeBadge({ outcome }: { outcome: TaskOutcome | null }) {
 /** 项目状态徽章。 */
 export function ProjectStatusBadge({ status }: { status: ProjectStatus }) {
   const { t } = useI18n()
-  const map: Record<ProjectStatus, { variant: BadgeVariant; icon: IconName }> = {
-    active: { variant: 'success', icon: 'check' },
+  const map: Record<ProjectStatus, { variant: BadgeVariant; icon?: IconName }> = {
+    active: { variant: 'primary' },
     archived: { variant: 'neutral', icon: 'clock' },
     deleted: { variant: 'danger', icon: 'cross' },
   }

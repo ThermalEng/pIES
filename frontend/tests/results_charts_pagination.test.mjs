@@ -63,12 +63,16 @@ assert.equal(parseChartNumber(NaN), null)
   assert.deepEqual(emptyRange, { yMin: 0, yMax: 1, ticks: [0, 0.25, 0.5, 0.75, 1] })
 
   const mixedRange = computeAxisRange([-100, 50, 200], true)
-  assert.ok(mixedRange.yMin < -100 && mixedRange.yMax > 200)
-  assert.equal(mixedRange.ticks.length, 5)
+  assert.ok(mixedRange.yMin <= -100 && mixedRange.yMax >= 200)
+  assert.ok(mixedRange.ticks.includes(0))
+  assert.ok(mixedRange.ticks.length >= 4 && mixedRange.ticks.length <= 8)
 
   const positiveOnly = computeAxisRange([10, 50], true)
   assert.equal(positiveOnly.yMin, 0)
-  assert.ok(positiveOnly.yMax > 50)
+  assert.ok(positiveOnly.yMax >= 50)
+
+  const nonNegWithoutZero = computeAxisRange([1, 25], false)
+  assert.ok(nonNegWithoutZero.yMin >= 0)
 }
 
 assert.deepEqual(pickTickIndices(0, 8), [])
