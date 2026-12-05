@@ -77,6 +77,9 @@ export function translate(
 
 /** 将后端诊断对象渲染为文案(消息 + 可选修复建议)。 */
 export function translateDiagnostic(diag: Diagnostic): string {
+  if (diag.code === 'CONN-NODE-001' && diag.location?.field === 'incoming') {
+    return translate('ies.diag.conn.node_no_incoming', diag.params)
+  }
   return translate(diag.message_key, diag.params)
 }
 

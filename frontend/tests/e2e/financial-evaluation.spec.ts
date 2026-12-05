@@ -185,22 +185,13 @@ interface SealedCardSnapshot {
  * 校验 Tab 分区、一级 SVG 图表可视化与二级分页明细表同源。
  */
 async function captureSealedCard(page: Page): Promise<SealedCardSnapshot> {
-  await page.getByRole('tab', { name: '总览' }).click()
+  // 完整口径元数据(E/K/N/建设总额/折现率/价格口径)与核心 KPI 在「财务与现金流」Tab 全量呈现
+  await page.getByRole('tab', { name: '财务与现金流' }).click()
   const card = page.locator('section.ies-card').filter({
-    has: page.getByRole('heading', { name: /评价现金流\(封存\)|Sealed evaluation/i }),
+    has: page.getByRole('heading', { name: /评价现金流[（(]封存[）)]|Sealed evaluation/i }),
   })
   await expect(card).toBeVisible({ timeout: 30_000 })
 
-  const block = (heading: string, tag: 'dl' | 'table') =>
-    card.locator(
-      `xpath=.//h3[contains(normalize-space(.), "${heading}")]/following-sibling::${tag}[1]`,
-    )
-  const dd = async (scope: Locator, label: string) =>
-    norm(
-      await scope
-        .locator(`xpath=./dt[normalize-space()="${label}"]/following-sibling::dd[1]`)
-        .textContent(),
-    )
   const readMultiRows = async (table: Locator) => {
     await expect(table).toBeVisible({ timeout: 30_000 })
     const count = await table.locator('tbody tr').count()
@@ -220,27 +211,53 @@ async function captureSealedCard(page: Page): Promise<SealedCardSnapshot> {
     return rows
   }
 
-  const headerDl = card.locator('dl.ies-kv').first()
-  const header: Record<string, string> = {}
-  for (const label of [
-    '评价年限 E',
-    '建设期 K',
-    '运营年限 N',
-    '建设总额 C',
-    '折现率(冻结)',
-    '价格口径',
-  ]) {
-    header[label] = await dd(headerDl, label)
+  const metaDd = async (label: string, preferTitle = false) => {
+    const el = card.locator(
+      `xpath=.//dl[contains(@class,"ies-fin-meta")]//dt[normalize-space()="${label}"]/following-sibling::dd[1]`,
+    )
+    if (preferTitle) {
+      const title = await el.getAttribute('title')
+      if (title && title.trim()) return norm(title)
+    }
+    return norm(await el.textContent())
   }
-  const metricsDl = block('指标(封存)', 'dl')
-  const npv = await dd(metricsDl, 'NPV')
-  const irr = await dd(metricsDl, '项目投资 IRR')
-  const irrStatus = await dd(metricsDl, 'IRR 计算状态')
-  const staticPayback = await dd(metricsDl, '静态回收期')
-  const dynamicPayback = await dd(metricsDl, '动态回收期')
+  const kpiBlock = (label: string) =>
+    card.locator(`xpath=.//dl[contains(@class,"ies-kpi")][./dt[normalize-space()="${label}"]]`)
 
-  // 切到「财务与现金流」Tab: 校验一级图表渲染，再分别下钻二级明细表并返回
-  await page.getByRole('tab', { name: '财务与现金流' }).click()
+  const header: Record<string, string> = {
+    '评价年限 E': await metaDd('评价年限 E'),
+    '建设期 K': await metaDd('建设期 K'),
+    '运营年限 N': await metaDd('运营年限 N'),
+    '建设总额 C': await metaDd('建设总额 C', true),
+    '折现率(冻结)': await metaDd('折现率(冻结)', true),
+    '价格口径': await metaDd('价格口径', true),
+  }
+
+  const npvDd = kpiBlock('NPV').locator('dd')
+  const npv = norm((await npvDd.getAttribute('title')) || (await npvDd.textContent()))
+  const irrKpi = kpiBlock('项目投资 IRR')
+  const irrDd = irrKpi.locator('dd')
+  const irrTitle = (await irrDd.getAttribute('title')) ?? ''
+  const irr = irrTitle.trim() ? norm(irrTitle) : norm(await irrDd.textContent())
+  const irrStatus = norm(await irrKpi.locator('.ies-badge__label').textContent())
+
+  const readPayback = async (label: string) => {
+    const kpi = kpiBlock(label)
+    const ddEl = kpi.locator('dd')
+    const rawVal = ((await ddEl.getAttribute('title')) ?? '').trim()
+    const visibleDd = norm(await ddEl.textContent())
+    const sub = norm(await kpi.locator('.ies-kpi__sub').textContent())
+    if (rawVal) {
+      expect(visibleDd).toContain('年')
+      return `${rawVal} 年 ${sub}`
+    }
+    expect(visibleDd).toBe('—')
+    return `— ${sub}`
+  }
+  const staticPayback = await readPayback('静态回收期')
+  const dynamicPayback = await readPayback('动态回收期')
+
+  // 校验「财务与现金流」Tab 一级图表渲染，再分别下钻二级明细表并返回
   const cfCard = page.locator('section.ies-card').filter({
     has: page.getByRole('heading', { name: /逐年现金流 CF\[0\.\.E\]/ }),
   })
@@ -441,7 +458,8 @@ test.describe('T3: K1N2 财务评价确认/求解/结果/导出', () => {
 
     // 详情 → 结果页封存卡(同一封存事实展示)
     await openResults(page)
-    await expect(page.getByText(/评价现金流\(封存\)|Sealed evaluation/i)).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByText(/评价现金流[（(]封存[）)]|Sealed evaluation/i)).toBeVisible({ timeout: 30_000 })
+    await page.getByRole('tab', { name: '财务与现金流' }).click()
     await expect(page.getByText(/t=K\+j/).first()).toBeVisible()
     // 会话内读取封存卡实际展示(与 HTTP oracle 的对账在其后完成)。
     const snapshot = await captureSealedCard(page)

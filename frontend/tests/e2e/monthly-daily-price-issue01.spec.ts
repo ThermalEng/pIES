@@ -259,7 +259,7 @@ test.describe('ISSUE-01 月份日曲线财务页面与真实计费', () => {
     await expect(overrideKind).toHaveValue('constant')
     await overrideKind.selectOption('monthly_daily')
     await page.locator('#overrides-price-grid_import-month-1').fill('synthetic-day-ref')
-    await page.getByRole('button', { name: /全部月份引用一月曲线/ }).last().click()
+    await page.getByRole('region', { name: '项目月份日价格配置' }).getByRole('button', { name: /全部月份引用一月曲线/ }).click()
     const put = page.waitForResponse(r =>
       r.url().includes(`/projects/${pid}/finance-overrides`) && r.request().method() === 'PUT')
     await page.getByRole('button', { name: /保存覆盖|Save overrides/i }).click()

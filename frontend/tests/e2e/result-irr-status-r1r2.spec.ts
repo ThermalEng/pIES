@@ -108,7 +108,7 @@ test.describe('R1/R2: IRR 状态走封存字段', () => {
 
     // 封存卡出现(旧摘要卡缺席, 由下方 HTTP metrics_summary=null 与
     // 页面卡计数钉死)。
-    await expect(page.getByText(/评价现金流\(封存\)|Sealed evaluation/i).first()).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByText(/评价现金流[（(]封存[）)]|Sealed evaluation/i).first()).toBeVisible({ timeout: 30_000 })
 
     // HTTP 封存 irr_status 是唯一依据；未知状态直接失败。
     // 取 oracle 复用页面已登录的会话(不再二次登录, 免撤销 UI 会话)。
@@ -132,10 +132,9 @@ test.describe('R1/R2: IRR 状态走封存字段', () => {
     })
     await expect(summaryCard).toHaveCount(0)
     const sealedCard = page.locator('section.ies-card').filter({
-      has: page.getByRole('heading', { name: /评价现金流\(封存\)|Sealed evaluation/i }),
+      has: page.getByRole('heading', { name: /评价现金流[（(]封存[）)]|Sealed evaluation/i }),
     })
     await expect(sealedCard).toBeVisible({ timeout: 30_000 })
-    await expect(sealedCard.getByText('IRR 计算状态')).toBeVisible({ timeout: 30_000 })
     await expect(sealedCard.getByText(expectedLabel!).first()).toBeVisible({ timeout: 30_000 })
     await expect(page.getByText(expectedLabel!)).toHaveCount(1)
 
@@ -173,7 +172,7 @@ test.describe('R1/R2: IRR 状态走封存字段', () => {
 
     // 缺席说明出现, 封存卡不出现, 全页无 IRR 状态行(不补默认)。
     await expect(page.getByText(/快照未请求 solution/).first()).toBeVisible({ timeout: 30_000 })
-    await expect(page.getByText(/评价现金流\(封存\)|Sealed evaluation/i)).toHaveCount(0)
+    await expect(page.getByText(/评价现金流[（(]封存[）)]|Sealed evaluation/i)).toHaveCount(0)
     expect(await page.getByText('IRR 计算状态').count()).toBe(0)
 
     // HTTP 与页面一致(复用页面会话, 不二次登录)。

@@ -9,6 +9,7 @@
  */
 
 import type { ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 
 import { translate, translateDiagnostic, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
@@ -23,6 +24,8 @@ export interface DiagnosticsListProps {
   emptyText?: string
   /** 列表前附加说明(如来源标注)。 */
   note?: ReactNode
+  /** 可选：根据诊断位置返回工作台定位跳转链接。 */
+  locateHref?: (diag: Diagnostic) => string | null
 }
 
 /** 对象类型文案:优先本地化键,缺失回退原始键名。 */
@@ -46,7 +49,7 @@ export function diagnosticLocationText(loc: DiagnosticLocation | null): string |
   return parts.length > 0 ? `${pt('ies.diag.location')}: ${parts.join(' · ')}` : null
 }
 
-function DiagnosticItem({ diag }: { diag: Diagnostic }) {
+function DiagnosticItem({ diag, href }: { diag: Diagnostic; href: string | null }) {
   const loc = diagnosticLocationText(diag.location)
   return (
     <li className="ies-diagnostics__item">
@@ -54,12 +57,20 @@ function DiagnosticItem({ diag }: { diag: Diagnostic }) {
         <SeverityBadge severity={diag.severity} />
         <span className="ies-diagnostics__code">{diag.code}</span>
         {diag.source ? <span className="ies-diagnostics__source">{diag.source}</span> : null}
+        {href ? (
+          <Link to={href} className="ies-btn ies-btn--secondary ies-btn--sm ies-diagnostics__locate">
+            {pt('ies.validation.locate_issue')}
+          </Link>
+        ) : null}
       </div>
       <p className="ies-diagnostics__message">{translateDiagnostic(diag)}</p>
       {loc ? <p className="ies-diagnostics__loc">{loc}</p> : null}
       {diag.fix_hint_key ? (
         <p className="ies-diagnostics__fix">
-          {pt('ies.diag.fix_hint')}: {translate(diag.fix_hint_key, diag.params)}
+          {pt('ies.diag.fix_hint')}:{' '}
+          {diag.code === 'CONN-NODE-001' && diag.location?.field === 'incoming'
+            ? translate('ies.fix.conn.node_no_incoming', diag.params)
+            : translate(diag.fix_hint_key, diag.params)}
         </p>
       ) : null}
     </li>
@@ -67,7 +78,7 @@ function DiagnosticItem({ diag }: { diag: Diagnostic }) {
 }
 
 /** 按严重度分组的诊断列表。 */
-export function DiagnosticsList({ diagnostics, emptyText, note }: DiagnosticsListProps) {
+export function DiagnosticsList({ diagnostics, emptyText, note, locateHref }: DiagnosticsListProps) {
   const { t } = useI18n()
   const active = diagnostics.filter((d) => !d.suppressed)
   if (active.length === 0) {
@@ -91,15 +102,18 @@ export function DiagnosticsList({ diagnostics, emptyText, note }: DiagnosticsLis
           className={`ies-diagnostics__group ies-diagnostics__group--${group.severity}`}
           aria-label={`${t(`ies.severity.${group.severity}`)} (${group.items.length})`}
         >
-          <h4 className="ies-diagnostics__group-title">
-            <SeverityBadge severity={group.severity} />
-            <span className="ies-diagnostics__count">{group.items.length}</span>
-          </h4>
+          {groups.length > 1 ? (
+            <h4 className="ies-diagnostics__group-title">
+              <SeverityBadge severity={group.severity} />
+              <span className="ies-diagnostics__count">{group.items.length}</span>
+            </h4>
+          ) : null}
           <ul className="ies-diagnostics__list">
             {group.items.map((diag, idx) => (
               <DiagnosticItem
                 key={diag.trace_id ?? `${diag.code}-${diag.occurred_at}-${idx}`}
                 diag={diag}
+                href={locateHref ? locateHref(diag) : null}
               />
             ))}
           </ul>

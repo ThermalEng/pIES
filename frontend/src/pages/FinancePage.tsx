@@ -294,13 +294,15 @@ export default function FinancePage(props: FinancePageProps) {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--ies-space-4)' }}>
-      <div className="ies-page-header">
+    <div className="ies-stack ies-reading-band">
+      <div className="ies-page-header" style={{ marginBottom: 0 }}>
         <div>
-          <h1 className="ies-page-title">{pt('ies.finance.title')}</h1>
+          <h2 className="ies-page-title">{pt('ies.finance.title')}</h2>
           <p className="ies-page-subtitle">{pt('ies.finance.subtitle')}</p>
         </div>
       </div>
+
+      <Alert variant="info">{t('ies.finance.manual_save_note')}</Alert>
 
       {error ? (
         <Alert variant="error" closable onClose={() => setError(null)}>
@@ -324,12 +326,13 @@ export default function FinancePage(props: FinancePageProps) {
       ) : null}
       <PlatformSemanticsAlert error={semanticsError} />
 
+      {/* 1. 选择地区财务模板 */}
       <Card title={pt('ies.finance.profile_section')}>
         <dl className="ies-kv">
           <dt>{pt('ies.finance.profile_current')}</dt>
-          <dd>{boundId ? `${boundId}${boundRegion ? ` (${boundRegion})` : ''}` : pt('ies.finance.profile_unbound')}</dd>
+          <dd className="ies-mono">{boundId ? `${boundId}${boundRegion ? ` (${boundRegion})` : ''}` : pt('ies.finance.profile_unbound')}</dd>
         </dl>
-        <div style={{ marginTop: 'var(--ies-space-3)' }}>
+        <div className="ies-flex" style={{ marginTop: 'var(--ies-space-3)', alignItems: 'flex-end', flexWrap: 'wrap' }}>
           <FormField
             label={pt('ies.finance.profile_select')}
             htmlFor="finance-profile-select"
@@ -340,6 +343,7 @@ export default function FinancePage(props: FinancePageProps) {
               disabled={overridesLocked}
               value={selectedId}
               onChange={(e) => setSelectedId(e.target.value)}
+              style={{ minWidth: 280 }}
             >
               <option value="">{pt('ies.finance.profile_choose')}</option>
               {options.map((opt) => (
@@ -349,16 +353,100 @@ export default function FinancePage(props: FinancePageProps) {
               ))}
             </Select>
           </FormField>
-          <div style={{ marginTop: 'var(--ies-space-2)' }}>
-            <Button onClick={() => void bindSelected()} loading={binding} disabled={overridesLocked || !selectedId}>
-              {pt('ies.finance.profile_bind')}
-            </Button>
-          </div>
+          <Button variant="secondary" onClick={() => void bindSelected()} loading={binding} disabled={overridesLocked || !selectedId}>
+            {pt('ies.finance.profile_bind')}
+          </Button>
         </div>
       </Card>
 
+      {/* 2. 修改本项目参数（表单置顶，原始覆盖 JSON 降为下方高级区） */}
+      <Card title={pt('ies.finance.overrides_section')}>
+        {overridesAbsent ? (
+          <p className="ies-text-secondary">
+            {pt('ies.finance.overrides_none')}
+          </p>
+        ) : (
+          <dl className="ies-kv">
+            <dt>{pt('ies.finance.overrides_revision')}</dt>
+            <dd className="ies-mono">r{overridesRevision ?? '—'}</dd>
+          </dl>
+        )}
+        <DemandRateEditor
+          mode="overrides"
+          text={overridesText}
+          onChange={setOverridesText}
+          disabled={overridesLocked}
+          profileId={boundId}
+          profileCharges={(boundProfile?.demand_charges ?? {}) as Record<string, { rate: { value: string; unit: string } }>}
+          demandRateSemantics={domainSemantics(platformSemantics, 'finance', 'demand_rate')}
+        />
+        <MonthlyDailyPriceEditor
+          mode="overrides"
+          text={overridesText}
+          onChange={setOverridesText}
+          disabled={overridesLocked}
+          profileId={boundId}
+          profilePrices={(boundProfile?.energy_prices ?? {}) as Record<string, {
+            kind: string; carrier?: string; direction?: string;
+            value?: { value: string; unit: string };
+            ref?: string; series_meta?: { resolution: string; point_count: number; unit: string };
+            months?: Record<string, { ref: string; series_meta: { resolution: string; point_count: number; unit: string } }>;
+          }>}
+          priceKindSemantics={domainSemantics(platformSemantics, 'finance', 'price_kind')}
+        />
+        <div className="ies-subblock">
+          <FormField
+            label={pt('ies.finance.overrides_doc')}
+            htmlFor="finance-overrides-doc"
+            semantics={domainSemantics(platformSemantics, 'finance', 'overrides_doc')}
+          >
+            <Textarea
+              id="finance-overrides-doc"
+              className="ies-code-textarea"
+              disabled={overridesLocked}
+              rows={8}
+              value={overridesText}
+              onChange={(e) => setOverridesText(e.target.value)}
+              placeholder={pt('ies.finance.overrides_doc_placeholder')}
+            />
+          </FormField>
+        </div>
+        <div className="ies-form-actions">
+          <Button onClick={() => void saveOverridesDoc()} loading={savingOverrides} disabled={overridesLocked}>
+            {pt('ies.finance.save_btn')}
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={() => void clearOverrides()}
+            loading={savingOverrides}
+            disabled={overridesLocked || overridesRevision === null}
+          >
+            {pt('ies.finance.clear_btn')}
+          </Button>
+        </div>
+      </Card>
+
+      {/* 3. 当前生效配置（只读，顶层折叠卡去套卡） */}
+      {effectiveText === null ? (
+        <Card title={pt('ies.finance.effective_section')}>
+          <p className="ies-text-secondary">
+            {pt('ies.finance.effective_absent')}
+          </p>
+        </Card>
+      ) : (
+        <details className="ies-disclosure ies-disclosure--card">
+          <summary className="ies-disclosure__summary">
+            <span>{pt('ies.finance.effective_section')}</span>
+          </summary>
+          <div className="ies-disclosure__body">
+            <pre className="ies-pre">{effectiveText}</pre>
+          </div>
+        </details>
+      )}
+
+      {/* 4. 高级：登记新地区财务模板 */}
       <Card title={pt('ies.finance.register_section')}>
-        <p style={{ fontSize: 'var(--ies-fs-sm)', color: 'var(--ies-color-text-secondary)' }}>
+        <p className="ies-text-secondary">
           {pt('ies.finance.register_desc')}
         </p>
         <div style={{ marginTop: 'var(--ies-space-3)' }}>
@@ -369,8 +457,9 @@ export default function FinancePage(props: FinancePageProps) {
           >
             <Textarea
               id="finance-profile-doc"
+              className="ies-code-textarea"
               disabled={registering}
-              rows={10}
+              rows={6}
               value={registerText}
               onChange={(e) => setRegisterText(e.target.value)}
               placeholder={pt('ies.finance.profile_doc_placeholder')}
@@ -390,79 +479,12 @@ export default function FinancePage(props: FinancePageProps) {
             disabled={registering}
             priceKindSemantics={domainSemantics(platformSemantics, 'finance', 'price_kind')}
           />
-          <div style={{ marginTop: 'var(--ies-space-2)' }}>
-            <Button onClick={() => void registerDoc()} loading={registering} disabled={registering}>
-              {pt('ies.finance.register_btn')}
-            </Button>
-          </div>
         </div>
-      </Card>
-
-      <Card title={pt('ies.finance.overrides_section')}>
-        {overridesAbsent ? (
-          <p style={{ fontSize: 'var(--ies-fs-sm)', color: 'var(--ies-color-text-secondary)' }}>
-            {pt('ies.finance.overrides_none')}
-          </p>
-        ) : (
-          <dl className="ies-kv">
-            <dt>{pt('ies.finance.overrides_revision')}</dt>
-            <dd>{overridesRevision ?? '—'}</dd>
-          </dl>
-        )}
-        <div style={{ marginTop: 'var(--ies-space-3)' }}>
-          <FormField
-            label={pt('ies.finance.overrides_doc')}
-            htmlFor="finance-overrides-doc"
-            semantics={domainSemantics(platformSemantics, 'finance', 'overrides_doc')}
-          >
-            <Textarea
-              id="finance-overrides-doc"
-              disabled={overridesLocked}
-              rows={10}
-              value={overridesText}
-              onChange={(e) => setOverridesText(e.target.value)}
-              placeholder={pt('ies.finance.overrides_doc_placeholder')}
-            />
-          </FormField>
-          <DemandRateEditor mode="overrides" text={overridesText} onChange={setOverridesText}
-            disabled={overridesLocked}
-            profileId={boundId}
-            profileCharges={(boundProfile?.demand_charges ?? {}) as Record<string, { rate: { value: string; unit: string } }>}
-            demandRateSemantics={domainSemantics(platformSemantics, 'finance', 'demand_rate')} />
-          <MonthlyDailyPriceEditor mode="overrides" text={overridesText} onChange={setOverridesText}
-            disabled={overridesLocked}
-            profileId={boundId}
-            profilePrices={(boundProfile?.energy_prices ?? {}) as Record<string, {
-              kind: string; carrier?: string; direction?: string;
-              value?: { value: string; unit: string };
-              ref?: string; series_meta?: { resolution: string; point_count: number; unit: string };
-              months?: Record<string, { ref: string; series_meta: { resolution: string; point_count: number; unit: string } }>;
-            }>}
-            priceKindSemantics={domainSemantics(platformSemantics, 'finance', 'price_kind')} />
-          <div className="ies-flex" style={{ marginTop: 'var(--ies-space-2)', gap: 'var(--ies-space-2)' }}>
-            <Button onClick={() => void saveOverridesDoc()} loading={savingOverrides} disabled={overridesLocked}>
-              {pt('ies.finance.save_btn')}
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() => void clearOverrides()}
-              loading={savingOverrides}
-              disabled={overridesLocked || overridesRevision === null}
-            >
-              {pt('ies.finance.clear_btn')}
-            </Button>
-          </div>
+        <div className="ies-form-actions">
+          <Button variant="secondary" onClick={() => void registerDoc()} loading={registering} disabled={registering}>
+            {pt('ies.finance.register_btn')}
+          </Button>
         </div>
-      </Card>
-
-      <Card title={pt('ies.finance.effective_section')}>
-        {effectiveText === null ? (
-          <p style={{ fontSize: 'var(--ies-fs-sm)', color: 'var(--ies-color-text-secondary)' }}>
-            {pt('ies.finance.effective_absent')}
-          </p>
-        ) : (
-          <pre className="ies-pre">{effectiveText}</pre>
-        )}
       </Card>
     </div>
   )

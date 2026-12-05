@@ -32,6 +32,7 @@ import {
   Alert,
   Badge,
   Button,
+  Card,
   Dialog,
   EmptyState,
   FormField,
@@ -330,24 +331,26 @@ export default function ProjectsPage() {
         </div>
       ) : null}
 
-      <div className="ies-projects__toolbar" role="group" aria-label={t('ies.common.filter')}>
-        {(
-          [
-            ['all', t('ies.common.all')],
-            ['active', t('ies.project.status_active')],
-            ['archived', t('ies.project.status_archived')],
-          ] as const
-        ).map(([value, label]) => (
-          <Button
-            key={value}
-            variant={statusFilter === value ? 'primary' : 'ghost'}
-            size="sm"
-            aria-pressed={statusFilter === value}
-            onClick={() => setStatusFilter(value)}
-          >
-            {label}
-          </Button>
-        ))}
+      <div className="ies-projects__toolbar">
+        <div className="ies-segmented" role="group" aria-label={t('ies.common.filter')}>
+          {(
+            [
+              ['all', t('ies.common.all')],
+              ['active', t('ies.project.status_active')],
+              ['archived', t('ies.project.status_archived')],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className={`ies-segmented__btn${statusFilter === value ? ' is-active' : ''}`}
+              aria-pressed={statusFilter === value}
+              onClick={() => setStatusFilter(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {loading ? (
@@ -369,114 +372,120 @@ export default function ProjectsPage() {
           />
         ) : null
       ) : (
-        <Table>
-          <THead>
-            <TR>
-              <TH>{t('ies.common.name')}</TH>
-              <TH>{t('ies.project.role')}</TH>
-              <TH>{t('ies.common.status')}</TH>
-              <TH>{t('ies.common.updated_at')}</TH>
-              <TH>{t('ies.project.latest_task')}</TH>
-              <TH>{t('ies.common.actions')}</TH>
-            </TR>
-          </THead>
-          <TBody>
-            {sortedProjects.map((project) => {
-              const archived = project.status === 'archived'
-              const rowBusy = busy?.id === project.id
-              const latest = latestTasks[project.id]
-              return (
-                <TR
-                  key={project.id}
-                  className="ies-projects__row"
-                  tabIndex={0}
-                  onClick={() => openProject(project)}
-                  onKeyDown={(event) => handleRowKeyDown(event, project)}
-                  aria-label={t('ies.project.open_project', { name: project.name })}
-                >
-                  <TD>
-                    <div className="ies-projects__name">{project.name}</div>
-                    {project.description ? (
-                      <div className="ies-projects__desc">{project.description}</div>
-                    ) : null}
-                  </TD>
-                  <TD>
-                    <Badge label={t('ies.project.owner_role')} variant="primary" icon="check" />
-                  </TD>
-                  <TD>
-                    <ProjectStatusBadge status={project.status} />
-                  </TD>
-                  <TD>
-                    <span title={formatDateTime(project.updated_at ?? project.created_at)}>
-                      {formatRelativeTime(project.updated_at ?? project.created_at)}
-                    </span>
-                  </TD>
-                  <TD>
-                    {latest === undefined ? (
-                      '—'
-                    ) : latest === null ? (
-                      <span className="ies-projects__muted">{t('ies.project.no_tasks')}</span>
-                    ) : (
-                      <div className="ies-projects__task-cell">
-                        <TaskStatusBadge status={latest.status} />
-                        <TaskOutcomeBadge outcome={latest.business_outcome} />
-                      </div>
-                    )}
-                  </TD>
-                  <TD>
-                    <div className="ies-projects__actions" onClick={stopRow}>
-                      <Button size="sm" variant="secondary" onClick={() => openProject(project)}>
-                        {t('ies.project.open')}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={rowBusy}
-                        onClick={() => setCloneTarget(project)}
-                      >
-                        {t('ies.project.clone')}
-                      </Button>
-                      {archived ? (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={rowBusy}
-                          loading={rowBusy && busy?.op === 'unarchive'}
-                          onClick={() =>
-                            void runOp('unarchive', project, () => unarchiveProject(project.id), 'ies.project.unarchive_ok')
-                          }
-                        >
-                          {t('ies.project.unarchive')}
-                        </Button>
+        <Card flush>
+          <Table>
+            <THead>
+              <TR>
+                <TH>{t('ies.common.name')}</TH>
+                <TH>{t('ies.project.role')}</TH>
+                <TH>{t('ies.common.status')}</TH>
+                <TH>{t('ies.common.updated_at')}</TH>
+                <TH>{t('ies.project.latest_task')}</TH>
+                <TH>{t('ies.common.actions')}</TH>
+              </TR>
+            </THead>
+            <TBody>
+              {sortedProjects.map((project) => {
+                const archived = project.status === 'archived'
+                const rowBusy = busy?.id === project.id
+                const latest = latestTasks[project.id]
+                const showOutcome =
+                  latest &&
+                  latest.business_outcome &&
+                  !(latest.status === 'completed' && latest.business_outcome === 'normal_completion')
+                return (
+                  <TR
+                    key={project.id}
+                    className="ies-projects__row"
+                    tabIndex={0}
+                    onClick={() => openProject(project)}
+                    onKeyDown={(event) => handleRowKeyDown(event, project)}
+                    aria-label={t('ies.project.open_project', { name: project.name })}
+                  >
+                    <TD>
+                      <div className="ies-projects__name">{project.name}</div>
+                      {project.description ? (
+                        <div className="ies-projects__desc">{project.description}</div>
+                      ) : null}
+                    </TD>
+                    <TD>
+                      <Badge label={t('ies.project.owner_role')} variant="neutral" />
+                    </TD>
+                    <TD>
+                      <ProjectStatusBadge status={project.status} />
+                    </TD>
+                    <TD>
+                      <span title={formatDateTime(project.updated_at ?? project.created_at)}>
+                        {formatRelativeTime(project.updated_at ?? project.created_at)}
+                      </span>
+                    </TD>
+                    <TD>
+                      {latest === undefined ? (
+                        '—'
+                      ) : latest === null ? (
+                        <span className="ies-projects__muted">{t('ies.project.no_tasks')}</span>
                       ) : (
+                        <div className="ies-projects__task-cell">
+                          <TaskStatusBadge status={latest.status} />
+                          {showOutcome ? <TaskOutcomeBadge outcome={latest.business_outcome} /> : null}
+                        </div>
+                      )}
+                    </TD>
+                    <TD>
+                      <div className="ies-projects__actions" onClick={stopRow}>
+                        <Button size="sm" variant="secondary" onClick={() => openProject(project)}>
+                          {t('ies.project.open')}
+                        </Button>
                         <Button
                           size="sm"
                           variant="ghost"
                           disabled={rowBusy}
-                          loading={rowBusy && busy?.op === 'archive'}
-                          onClick={() => setArchiveTarget(project)}
+                          onClick={() => setCloneTarget(project)}
                         >
-                          {t('ies.project.archive')}
+                          {t('ies.project.clone')}
                         </Button>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        disabled={rowBusy}
-                        loading={rowBusy && busy?.op === 'delete'}
-                        onClick={() => {
-                          setDeleteTarget(project)
-                        }}
-                      >
-                        {t('ies.project.delete')}
-                      </Button>
-                    </div>
-                  </TD>
-                </TR>
-              )
-            })}
-          </TBody>
-        </Table>
+                        {archived ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={rowBusy}
+                            loading={rowBusy && busy?.op === 'unarchive'}
+                            onClick={() =>
+                              void runOp('unarchive', project, () => unarchiveProject(project.id), 'ies.project.unarchive_ok')
+                            }
+                          >
+                            {t('ies.project.unarchive')}
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={rowBusy}
+                            loading={rowBusy && busy?.op === 'archive'}
+                            onClick={() => setArchiveTarget(project)}
+                          >
+                            {t('ies.project.archive')}
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={rowBusy}
+                          loading={rowBusy && busy?.op === 'delete'}
+                          onClick={() => {
+                            setDeleteTarget(project)
+                          }}
+                        >
+                          {t('ies.project.delete')}
+                        </Button>
+                      </div>
+                    </TD>
+                  </TR>
+                )
+              })}
+            </TBody>
+          </Table>
+        </Card>
       )}
 
       {nextCursor && !loading ? (
@@ -530,6 +539,7 @@ export default function ProjectsPage() {
           label={t('ies.project.baseline_start_year')}
           htmlFor="pp-create-start-year"
           required
+          hint={t('ies.project.immutable_after_create')}
           error={createStartYearError}
         >
           <Input
@@ -544,7 +554,11 @@ export default function ProjectsPage() {
             }}
           />
         </FormField>
-        <FormField label={t('ies.project.baseline_resolution')} htmlFor="pp-create-resolution">
+        <FormField
+          label={t('ies.project.baseline_resolution')}
+          htmlFor="pp-create-resolution"
+          hint={t('ies.project.immutable_after_create')}
+        >
           <Select
             id="pp-create-resolution"
             value={createResolution}

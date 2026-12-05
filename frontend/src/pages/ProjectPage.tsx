@@ -29,19 +29,44 @@ interface NavItem {
   icon: NavIconName
 }
 
-/** 侧边导航项(路径即子页面路由名,与 WorkbenchPage 路由一致)。 */
-const NAV_ITEMS: NavItem[] = [
-  { path: 'model', labelKey: 'ies.nav.model', icon: 'model' },
-  { path: 'data', labelKey: 'ies.nav.data', icon: 'data' },
-  { path: 'config', labelKey: 'ies.nav.config', icon: 'config' },
-  { path: 'planning', labelKey: 'ies.nav.planning', icon: 'config' },
-  { path: 'finance', labelKey: 'ies.nav.finance', icon: 'finance' },
-  { path: 'bindings', labelKey: 'ies.nav.bindings', icon: 'finance' },
-  { path: 'validation', labelKey: 'ies.nav.validation', icon: 'validation' },
-  { path: 'tasks', labelKey: 'ies.nav.tasks', icon: 'tasks' },
-  { path: 'versions', labelKey: 'ies.nav.versions', icon: 'versions' },
-  { path: 'results', labelKey: 'ies.nav.results', icon: 'results' },
-  { path: 'export', labelKey: 'ies.nav.exports', icon: 'export' },
+interface NavGroup {
+  labelKey: string
+  items: NavItem[]
+}
+
+/** 侧边导航按工程流分 4 组(路径即子页面路由名,与 WorkbenchPage 路由一致)。 */
+const NAV_GROUPS: NavGroup[] = [
+  {
+    labelKey: 'ies.nav.group_model',
+    items: [
+      { path: 'model', labelKey: 'ies.nav.model', icon: 'model' },
+      { path: 'data', labelKey: 'ies.nav.data', icon: 'data' },
+    ],
+  },
+  {
+    labelKey: 'ies.nav.group_config',
+    items: [
+      { path: 'config', labelKey: 'ies.nav.config', icon: 'config' },
+      { path: 'planning', labelKey: 'ies.nav.planning', icon: 'config' },
+      { path: 'finance', labelKey: 'ies.nav.finance', icon: 'finance' },
+      { path: 'bindings', labelKey: 'ies.nav.bindings', icon: 'finance' },
+    ],
+  },
+  {
+    labelKey: 'ies.nav.group_compute',
+    items: [
+      { path: 'validation', labelKey: 'ies.nav.validation', icon: 'validation' },
+      { path: 'tasks', labelKey: 'ies.nav.tasks', icon: 'tasks' },
+    ],
+  },
+  {
+    labelKey: 'ies.nav.group_output',
+    items: [
+      { path: 'results', labelKey: 'ies.nav.results', icon: 'results' },
+      { path: 'versions', labelKey: 'ies.nav.versions', icon: 'versions' },
+      { path: 'export', labelKey: 'ies.nav.exports', icon: 'export' },
+    ],
+  },
 ]
 
 const NAV_ICON_PATHS: Record<NavIconName, ReactNode> = {
@@ -118,7 +143,7 @@ function NavIcon({ name }: { name: NavIconName }) {
       height="16"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.8"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -174,49 +199,59 @@ export default function ProjectPage() {
   const [cloneOpen, setCloneOpen] = useState(false)
 
   const projectName = project?.name ?? t('ies.nav.workbench')
+  const currencyLabel = project
+    ? (() => {
+        const localized = project.currency === 'CNY' ? t('ies.unit.cny') : t('ies.unit.usd')
+        return localized === project.currency ? project.currency : `${localized} (${project.currency})`
+      })()
+    : null
 
   return (
     <div className="wb">
       <aside className="wb-sidebar">
         <nav className="wb-sidebar__nav" aria-label={t('ies.nav.workbench')}>
-          {NAV_ITEMS.map((item) => (
-            <NavLink
-              key={item.path}
-              to={`/projects/${projectId}/${item.path}`}
-              className={({ isActive }) =>
-                `wb-nav-item ${isActive ? 'wb-nav-item--active' : ''}`.trim()
-              }
-            >
-              <NavIcon name={item.icon} />
-              <span>{t(item.labelKey)}</span>
-            </NavLink>
+          {NAV_GROUPS.map((group) => (
+            <div key={group.labelKey} className="wb-nav-group">
+              <div className="wb-nav-group__label">{t(group.labelKey)}</div>
+              {group.items.map((item) => (
+                <NavLink
+                  key={item.path}
+                  to={`/projects/${projectId}/${item.path}`}
+                  className={({ isActive }) =>
+                    `wb-nav-item ${isActive ? 'wb-nav-item--active' : ''}`.trim()
+                  }
+                >
+                  <NavIcon name={item.icon} />
+                  <span>{t(item.labelKey)}</span>
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
       </aside>
       <div className="wb-main">
         <header className="wb-header">
           <div className="wb-header__info">
-            <h1 className="wb-header__title">{projectName}</h1>
+            <h1 className="wb-header__title" title={projectName}>{projectName}</h1>
             {project ? (
               <div className="wb-header__meta">
-                <span>
-                  {t('ies.workbench.version')}: v{currentVersion?.version_no ?? '—'}
+                <span className="wb-header__chip">
+                  {t('ies.workbench.version')}:{' '}
+                  <strong className="ies-mono">v{currentVersion?.version_no ?? '—'}</strong>
                 </span>
-                <span>
-                  {t('ies.workbench.currency')}:{' '}
-                  {project.currency === 'CNY' ? t('ies.unit.cny') : t('ies.unit.usd')}(
-                  {project.currency})
+                <span className="wb-header__chip">
+                  {t('ies.workbench.currency')}: {currencyLabel}
                 </span>
               </div>
             ) : null}
           </div>
           <div className="wb-header__status">
+            <AutosaveIndicator status={autosave} />
             {project && project.role === 'owner' ? (
               <Button size="sm" variant="secondary" onClick={() => setCloneOpen(true)}>
                 {t('ies.project.clone_title')}
               </Button>
             ) : null}
-            <AutosaveIndicator status={autosave} />
           </div>
         </header>
         <main className="wb-content">

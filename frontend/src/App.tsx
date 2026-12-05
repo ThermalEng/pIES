@@ -172,7 +172,13 @@ function AppShell() {
           <span className="ies-topbar__brand-name">{t('ies.nav.app_title')}</span>
         </Link>
         <nav className="ies-topbar__nav" aria-label={t('ies.nav.projects')}>
-          <NavLink to="/" end className="ies-topbar__link">
+          <NavLink
+            to="/"
+            end
+            className={({ isActive }) =>
+              `ies-topbar__link${isActive || location.pathname.startsWith('/projects/') ? ' ies-topbar__link--active' : ''}`
+            }
+          >
             {t('ies.nav.projects')}
           </NavLink>
           <NavLink to="/custom" className="ies-topbar__link">
@@ -207,7 +213,7 @@ function AppShell() {
           </Button>
           <ThemeToggle />
           <Button variant="secondary" size="sm" onClick={handleLogout}>
-            <Icon name="cross" size={13} />
+            <Icon name="logout" size={14} />
             {t('ies.nav.logout')}
           </Button>
         </div>

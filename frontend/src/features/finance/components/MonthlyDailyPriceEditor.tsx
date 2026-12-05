@@ -158,11 +158,12 @@ export default function MonthlyDailyPriceEditor({
 
   return (
     <section aria-label={mode === 'profile' ? '画像月份日价格配置' : '项目月份日价格配置'}
-      style={{ marginTop: 'var(--ies-space-3)', padding: 'var(--ies-space-3)', border: '1px solid var(--ies-color-border)', borderRadius: 8 }}>
+      className="ies-subblock">
       <h3>能源价格来源：常数／全期序列／月份日曲线</h3>
       <p style={{ fontSize: 'var(--ies-fs-sm)' }}>月份日曲线使用已上传的价格对象 ID；完整配置 1—12 月，每日重用且闰日使用二月曲线。覆盖时整项替换，不按月继承。</p>
       {!valid && <Alert variant="error">价格 JSON 条目结构不完整，请在文本框中修正后继续编辑；当前草稿会原样保留。</Alert>}
       {valid && !Object.keys(candidates).length && <p>请先填写画像的能源价格条目，或选择项目画像。</p>}
+      <div className="ies-price-grid">
       {Object.entries(candidates).sort(([a], [b]) => a.localeCompare(b)).map(([id, baseline]) => {
         const isOverridden = mode === 'overrides' && Object.hasOwn(safeSpecified, id)
         const current = isOverridden ? safeSpecified[id] : baseline
@@ -174,10 +175,9 @@ export default function MonthlyDailyPriceEditor({
         const unit = source?.['1']?.series_meta?.unit ?? priceUnit(baseline)
         const prefix = `${mode}-price-${id}`
         return (
-          <div key={id} style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--ies-color-border)' }}>
-            <h4>{id} {baseline.direction ? `(${baseline.direction})` : ''}</h4>
+          <div key={id} className={monthlyEntry ? 'ies-price-grid__item ies-price-grid__item--wide' : 'ies-price-grid__item'}>
             <FormField
-              label={`${id} 价格来源`}
+              label={`${id}${baseline.direction ? ` (${baseline.direction})` : ''}`}
               htmlFor={`${prefix}-kind`}
               semantics={priceKindSemantics}
               activeOption={kindValue}
@@ -236,6 +236,7 @@ export default function MonthlyDailyPriceEditor({
           </div>
         )
       })}
+      </div>
     </section>
   )
 }

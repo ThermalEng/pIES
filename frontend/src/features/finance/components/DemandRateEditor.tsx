@@ -84,7 +84,7 @@ export default function DemandRateEditor({
 
   const rows = mode === 'profile' ? charges : profileCharges
   return (
-    <div style={{ marginTop: 'var(--ies-space-3)', padding: 'var(--ies-space-3)', border: '1px solid var(--ies-color-border)', borderRadius: 8 }}>
+    <div className="ies-subblock">
       <h3>{pt(mode === 'profile' ? 'ies.finance.demand_profile_title' : 'ies.finance.demand_override_title')}</h3>
       <p>{pt(mode === 'profile' ? 'ies.finance.demand_profile_help' : 'ies.finance.demand_override_help')}</p>
       {message && <Alert variant="error">{message}</Alert>}

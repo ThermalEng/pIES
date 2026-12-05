@@ -130,7 +130,7 @@ test.describe('C2/C3: 结果失败可见与切换状态归属', () => {
     const aRow = page.locator('.ies-table__body .ies-table__row', { hasText: 'hp_cap' })
     await expect(aRow).toBeVisible({ timeout: 30_000 })
     await expect(aRow.getByText(/50\.0000/)).toBeVisible()
-    const kv = page.locator('.ies-kv')
+    const kv = page.locator('.ies-result-bar__meta')
     await expect(kv.getByText('v2', { exact: true })).toBeVisible()
     // C3-2: 等足 B 的 6s 迟到响应到达(已发出必达), 再断言 A 不被覆盖。
     await page.waitForTimeout(9000)

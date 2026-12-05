@@ -213,8 +213,11 @@ export function frozenStr(v: unknown): string | null {
   return typeof v === 'string' && v !== '' ? v : null
 }
 
-/** 冻结评价确认块 → 单行摘要(缺席项以 — 占位, 不猜测)。 */
-export function describeFrozenEvaluation(evaluation: Record<string, unknown>): string {
+/** 冻结评价确认块 → 单行摘要(缺席项以 — 占位, 不猜测; 默认中文兼容单测与契约)。 */
+export function describeFrozenEvaluation(
+  evaluation: Record<string, unknown>,
+  locale: 'zh' | 'en' = 'zh',
+): string {
   const parts: string[] = []
   const years = frozenNumText(evaluation.evaluation_years)
   const period = frozenNumText(evaluation.construction_period)
@@ -225,15 +228,26 @@ export function describeFrozenEvaluation(evaluation: Record<string, unknown>): s
   if (operation !== null) parts.push(`N${operation}`)
   if (rate !== null) parts.push(`r${rate}`)
   if (Array.isArray(evaluation.construction_payments)) {
-    parts.push(`付款${evaluation.construction_payments.length}笔`)
+    const n = evaluation.construction_payments.length
+    parts.push(locale === 'en' ? `${n} payment${n === 1 ? '' : 's'}` : `付款${n}笔`)
   }
   if (Array.isArray(evaluation.maintenance_expenses)) {
-    parts.push(`维护${evaluation.maintenance_expenses.length}笔`)
+    const n = evaluation.maintenance_expenses.length
+    parts.push(locale === 'en' ? `${n} maintenance` : `维护${n}笔`)
   }
   const by = evaluation.confirmed_by
-  if (typeof by === 'number' && Number.isFinite(by)) parts.push(`确认人#${by}`)
+  if (typeof by === 'number' && Number.isFinite(by)) {
+    parts.push(locale === 'en' ? `confirmed by #${by}` : `确认人#${by}`)
+  }
   const at = frozenStr(evaluation.confirmed_at)
-  if (at !== null) parts.push(at)
+  if (at !== null) {
+    if (locale === 'en') {
+      const parsed = new Date(at)
+      parts.push(Number.isNaN(parsed.getTime()) ? at : parsed.toISOString().slice(0, 16).replace('T', ' ') + ' UTC')
+    } else {
+      parts.push(at)
+    }
+  }
   return parts.length > 0 ? parts.join(' · ') : '—'
 }
 

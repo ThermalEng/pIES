@@ -21,6 +21,7 @@ import type { ResultDetail } from './chartMappers'
 import {
   FinancialAbsenceAlert,
   financialIrrLabel,
+  formatSealedDecimal,
   irrStatusToKey,
   MetricGroup,
   MetricTable,
@@ -125,8 +126,35 @@ export function FinancialTabView({
                 ariaLabel={t('ies.result.fin_cf_table')}
                 yLabel={fin.currency ?? ''}
                 unit={fin.currency ?? ''}
+                height={240}
                 hoverHint={t('ies.result.chart_hover_hint')}
               />
+              {evalRows.length > 0 && evalRows.length <= 12 ? (
+                <div className="ies-table-wrap ies-subblock">
+                  <table className="ies-metric-table ies-metric-table--numeric">
+                    <thead>
+                      <tr>
+                        <th>{t('ies.result.cf_year_col')}</th>
+                        <th>{t('ies.result.cf_net')} ({fin.currency ?? ''})</th>
+                        <th>{t('ies.result.cf_discounted')} ({fin.currency ?? ''})</th>
+                        <th>{t('ies.result.cf_cumulative')} ({fin.currency ?? ''})</th>
+                        <th>{t('ies.result.cf_cumulative_discounted')} ({fin.currency ?? ''})</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {evalRows.map((r) => (
+                        <tr key={r.year}>
+                          <td className="ies-mono">CF[t={r.year}]</td>
+                          <td title={String(r.net ?? '')}>{formatSealedDecimal(r.net, 2)}</td>
+                          <td title={String(r.discounted ?? '')}>{formatSealedDecimal(r.discounted, 2)}</td>
+                          <td title={String(r.cumulative ?? '')}>{formatSealedDecimal(r.cumulative, 2)}</td>
+                          <td title={String(r.cumulative_discounted ?? '')}>{formatSealedDecimal(r.cumulative_discounted, 2)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
             </Card>
           ) : null}
 
@@ -150,8 +178,39 @@ export function FinancialTabView({
                 ariaLabel={t('ies.result.fin_yearly')}
                 yLabel={fin.currency ?? ''}
                 unit={fin.currency ?? ''}
+                height={230}
                 hoverHint={t('ies.result.chart_hover_hint')}
               />
+              {annualOperation.length > 0 && annualOperation.length <= 12 ? (
+                <div className="ies-table-wrap ies-subblock">
+                  <table className="ies-metric-table ies-metric-table--numeric">
+                    <thead>
+                      <tr>
+                        <th>{t('ies.result.op_year_col')}</th>
+                        <th>{t('ies.result.op_energy_net')} ({fin.currency ?? ''})</th>
+                        <th>{t('ies.result.op_variable_om')} ({fin.currency ?? ''})</th>
+                        <th>{t('ies.result.op_fixed_om')} ({fin.currency ?? ''})</th>
+                        <th>{t('ies.result.op_maintenance')} ({fin.currency ?? ''})</th>
+                        <th>{t('ies.result.op_demand_charge')} ({fin.currency ?? ''})</th>
+                        <th>{t('ies.result.op_net')} ({fin.currency ?? ''})</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {annualOperation.map((a, idx) => (
+                        <tr key={a.financial_year}>
+                          <td>{t('ies.result.fin_year_row', { j: idx + 1, year: a.financial_year })}</td>
+                          <td title={String(a.energy_net ?? '')}>{formatSealedDecimal(a.energy_net, 2)}</td>
+                          <td title={String(a.variable_om ?? '')}>{formatSealedDecimal(a.variable_om, 2)}</td>
+                          <td title={String(a.fixed_om ?? '')}>{formatSealedDecimal(a.fixed_om, 2)}</td>
+                          <td title={String(a.maintenance ?? '')}>{formatSealedDecimal(a.maintenance, 2)}</td>
+                          <td title={String(a.demand_charge ?? '')}>{formatSealedDecimal(a.demand_charge, 2)}</td>
+                          <td title={String(a.net ?? '')}>{formatSealedDecimal(a.net, 2)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
             </Card>
           ) : null}
 
@@ -162,13 +221,13 @@ export function FinancialTabView({
                   {t('ies.result.fin_payments')}
                 </h3>
                 {paymentsApplied.length > 0 ? (
-                  <table className="ies-metric-table">
+                  <table className="ies-metric-table ies-metric-table--flush">
                     <tbody>
                       {paymentsApplied.map((p, index) => (
                         <tr key={`${p.t ?? index}-${index}`}>
                           <td>{t('ies.result.fin_t_payment', { year: p.t ?? '—' })}</td>
-                          <td>
-                            {p.ratio ?? '—'} × C = {p.amount ?? '—'} {fin.currency ?? ''}
+                          <td title={p.amount === null || p.amount === undefined ? undefined : String(p.amount)}>
+                            {p.ratio ?? '—'} × C = {formatSealedDecimal(p.amount, 2)} {fin.currency ?? ''}
                           </td>
                         </tr>
                       ))}
@@ -195,8 +254,8 @@ export function FinancialTabView({
                               ? t(`ies.result.fin_net_${item.direction}`)
                               : (item.direction ?? '—')}
                           </td>
-                          <td>
-                            {item.amount ?? '—'} {fin.currency ?? ''}
+                          <td title={item.amount === null || item.amount === undefined ? undefined : String(item.amount)}>
+                            {formatSealedDecimal(item.amount, 2)} {fin.currency ?? ''}
                           </td>
                         </tr>
                       ))}
@@ -211,46 +270,63 @@ export function FinancialTabView({
             </div>
           </Card>
 
-          <Card
-            title={t('ies.result.comparison')}
-            actions={
-              fin.comparison && fin.comparison.mode && fin.comparison.mode !== 'absolute' ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => onOpenDetail('comparison')}
+          {(() => {
+            const cmp = fin.comparison
+            if (cmp && cmp.mode && cmp.mode !== 'absolute') {
+              const modeStr: string = cmp.mode
+              return (
+                <Card
+                  title={t('ies.result.comparison')}
+                  actions={
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => onOpenDetail('comparison')}
+                    >
+                      {t('ies.result.view_detail_generic')}
+                    </Button>
+                  }
+                  className="ies-section"
                 >
-                  {t('ies.result.view_detail_generic')}
-                </Button>
-              ) : undefined
+                  <p className="ies-text-secondary" style={{ marginBottom: 'var(--ies-space-2)' }}>
+                    {modeStr === 'reference'
+                      ? t('ies.result.comparison_mode_reference')
+                      : modeStr === 'difference'
+                        ? t('ies.result.comparison_mode_difference')
+                        : modeStr}
+                  </p>
+                  <p className="ies-text-note">
+                    {cmp.comparability?.service_basis}
+                  </p>
+                  <p className="ies-text-note" style={{ marginBottom: 'var(--ies-space-3)' }}>
+                    {cmp.comparability?.differences}
+                  </p>
+                  {cmpChart && cmpChart.categories.length > 0 ? (
+                    <CategoryLineChart
+                      categories={cmpChart.categories}
+                      series={cmpChart.series.map((s) => ({ ...s, label: cmpLabelMap[s.key] ?? s.label }))}
+                      ariaLabel={t('ies.result.comparison')}
+                      yLabel={fin.currency ?? ''}
+                      unit={fin.currency ?? ''}
+                      showAllLabel={t('ies.result.show_all_series')}
+                      hoverHint={t('ies.result.chart_hover_hint')}
+                    />
+                  ) : null}
+                </Card>
+              )
             }
-            className="ies-section"
-          >
-            <p className="ies-text-secondary" style={{ marginBottom: 'var(--ies-space-2)' }}>
-              {fin.comparison?.mode || '—'}
-            </p>
-            {fin.comparison && fin.comparison.mode && fin.comparison.mode !== 'absolute' ? (
-              <>
-                <p className="ies-text-note">
-                  {fin.comparison.comparability?.service_basis}
-                </p>
-                <p className="ies-text-note" style={{ marginBottom: 'var(--ies-space-3)' }}>
-                  {fin.comparison.comparability?.differences}
-                </p>
-                {cmpChart && cmpChart.categories.length > 0 ? (
-                  <CategoryLineChart
-                    categories={cmpChart.categories}
-                    series={cmpChart.series.map((s) => ({ ...s, label: cmpLabelMap[s.key] ?? s.label }))}
-                    ariaLabel={t('ies.result.comparison')}
-                    yLabel={fin.currency ?? ''}
-                    unit={fin.currency ?? ''}
-                    showAllLabel={t('ies.result.show_all_series')}
-                    hoverHint={t('ies.result.chart_hover_hint')}
-                  />
-                ) : null}
-              </>
-            ) : null}
-          </Card>
+            const fallbackMode: string | undefined = cmp?.mode
+            return (
+              <section className="ies-inline-card-bar ies-section">
+                <h2 className="ies-card__title">{t('ies.result.comparison')}</h2>
+                <span className="ies-text-secondary">
+                  {fallbackMode === 'absolute'
+                    ? t('ies.result.comparison_mode_absolute')
+                    : (fallbackMode ?? '—')}
+                </span>
+              </section>
+            )
+          })()}
         </>
       ) : finAbsence ? (
         <FinancialAbsenceAlert finAbsence={finAbsence} outcome={outcome} />

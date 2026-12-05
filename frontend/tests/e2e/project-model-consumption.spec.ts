@@ -429,13 +429,15 @@ test.describe('项目已保存模型消费链', () => {
     await submitEvaluationViaUI(page)
     await waitCompleted(page)
     await openResults(page)
-    await expect(page.getByText(/评价现金流\(封存\)|Sealed evaluation/i)).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByText(/评价现金流[（(]封存[）)]|Sealed evaluation/i)).toBeVisible({ timeout: 30_000 })
     // 会话内读取封存卡展示的建设总额, 与 HTTP oracle 对账在其后完成
     // (重新登录取 token 会顶掉 UI 会话, 故所有 UI 读取先于取 token)。
     const ctorLabel = page.getByText(/建设总额|Construction total/i).first()
     await expect(ctorLabel).toBeVisible({ timeout: 30_000 })
+    const ctorDd = ctorLabel.locator('xpath=following-sibling::dd[1]')
+    const pageConstructionTotalVisible = ((await ctorDd.textContent()) ?? '').trim()
     const pageConstructionTotal = (
-      (await ctorLabel.locator('xpath=following-sibling::dd[1]').textContent()) ?? ''
+      (await ctorDd.getAttribute('title')) ?? pageConstructionTotalVisible
     ).trim()
     // UI 阶段到此结束: 噪声检查与关闭 context 都须在重新取 token 之前。
     // 重新登录取 token 会顶掉 UI 会话, 仍打开的结果页后台请求随即 401,
@@ -538,6 +540,7 @@ test.describe('项目已保存模型消费链', () => {
 
     // 结果页封存卡展示与 oracle 同一手算事实(建设总额), 非只检查页面可达。
     expect(pageConstructionTotal).toContain(fin.construction_total)
+    expect(pageConstructionTotalVisible).toContain(fin.construction_total_unit)
 
     // 证据落盘(本地, 不入库)。
     const outDir = process.env.E2E_OUTPUT_DIR ?? '/app/e2e/test-results'

@@ -51,7 +51,7 @@ function PortHandles({ device, spec }: { device: LocalDevice; spec: DeviceTypeSp
   const labelOf = (carrier: EnergyCarrier): string => {
     const key = carrierLabelKey(carrier)
     if (key === null) return carrier
-    return key === 'port.solar' ? lt(key) : t(key)
+    return key.startsWith('port.') ? lt(key) : t(key)
   }
   return (
     <>
@@ -119,15 +119,15 @@ function DeviceNodeView({ data }: NodeProps<Node<DeviceNodeData, 'device'>>) {
       }}
     >
       <header className="mp-node__head">
-        <span className="mp-node__name" title={device.name}>
-          {device.name}
+        <span className="mp-node__name" title={typeLabel}>
+          {typeLabel}
         </span>
         <span className={`mp-node__kind ${kind.cls}`} title={t('ies.modeling.kind')}>
           <Icon name={kind.icon} size={11} />
           {lt(kind.labelKey)}
         </span>
       </header>
-      <div className="mp-node__type">{typeLabel}</div>
+      <div className="mp-node__type ies-mono" title={device.name}>{device.name}</div>
       <div className="mp-node__meta">
         <span className="mp-node__capacity" title={lt('node.capacity')}>
           {capacityValue !== null

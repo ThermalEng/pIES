@@ -16,7 +16,7 @@ import type {
   FinancialNamedAmount,
 } from '../../types'
 
-export type FixedResultTab = 'overview' | 'financial' | 'tax' | 'engineering' | 'export'
+export type FixedResultTab = 'overview' | 'financial' | 'tax' | 'engineering'
 export type EvaluatorResultTab = `eval:${string}`
 export type ResultTab = FixedResultTab | EvaluatorResultTab
 
@@ -77,7 +77,6 @@ const VALID_FIXED_TABS = new Set<FixedResultTab>([
   'financial',
   'tax',
   'engineering',
-  'export',
 ])
 
 /** 解析结果页 URL 查询参数；支持固定页签与动态评价器页签（eval:<evaluator>），无效值安全回落到 overview/null。 */
@@ -169,12 +168,12 @@ function toSeriesData(
 }
 
 const CHART_COLORS = [
-  'var(--ies-primary)',
-  'var(--ies-success)',
-  'var(--ies-warning)',
-  'var(--ies-danger)',
-  'var(--ies-chart-purple)',
-  'var(--ies-chart-teal)',
+  'var(--ies-viz-1)',
+  'var(--ies-viz-2)',
+  'var(--ies-viz-3)',
+  'var(--ies-viz-4)',
+  'var(--ies-viz-5)',
+  'var(--ies-viz-6)',
 ]
 
 /** 构造 CF[0..E] 现金流组合图数据（柱：当期净额/折现；线：累计/累计折现）。 */
@@ -196,15 +195,15 @@ export function buildCashflowChartData(fin: FinancialEvaluationBlock): {
         {
           key: 'net',
           label: 'net',
-          color: 'var(--ies-primary)',
-          positiveColor: 'var(--ies-success)',
-          negativeColor: 'var(--ies-danger)',
+          color: 'var(--ies-viz-1)',
+          positiveColor: 'var(--ies-viz-pos)',
+          negativeColor: 'var(--ies-viz-neg)',
           ...netData,
         },
         {
           key: 'discounted',
           label: 'discounted',
-          color: 'var(--ies-brand-secondary)',
+          color: 'var(--ies-viz-2)',
           ...discData,
         },
       ],
@@ -212,13 +211,13 @@ export function buildCashflowChartData(fin: FinancialEvaluationBlock): {
         {
           key: 'cumulative',
           label: 'cumulative',
-          color: 'var(--ies-warning)',
+          color: 'var(--ies-viz-3)',
           ...cumData,
         },
         {
           key: 'cumulative_discounted',
           label: 'cumulative_discounted',
-          color: 'var(--ies-chart-purple)',
+          color: 'var(--ies-viz-4)',
           dashed: true,
           ...cumDiscData,
         },
@@ -235,9 +234,9 @@ export function buildCashflowChartData(fin: FinancialEvaluationBlock): {
         {
           key: 'net',
           label: 'net',
-          color: 'var(--ies-primary)',
-          positiveColor: 'var(--ies-success)',
-          negativeColor: 'var(--ies-danger)',
+          color: 'var(--ies-viz-1)',
+          positiveColor: 'var(--ies-viz-pos)',
+          negativeColor: 'var(--ies-viz-neg)',
           ...netData,
         },
       ],
@@ -258,12 +257,12 @@ export function buildAnnualOperationChartData(fin: FinancialEvaluationBlock): {
   return {
     categories,
     series: [
-      { key: 'energy_net', label: 'energy_net', color: 'var(--ies-primary)', ...toSeriesData(annual.map((a) => a.energy_net)) },
-      { key: 'variable_om', label: 'variable_om', color: 'var(--ies-brand-secondary)', ...toSeriesData(annual.map((a) => a.variable_om)) },
-      { key: 'fixed_om', label: 'fixed_om', color: 'var(--ies-warning)', ...toSeriesData(annual.map((a) => a.fixed_om)) },
-      { key: 'maintenance', label: 'maintenance', color: 'var(--ies-chart-purple)', ...toSeriesData(annual.map((a) => a.maintenance)) },
-      { key: 'demand_charge', label: 'demand_charge', color: 'var(--ies-danger)', ...toSeriesData(annual.map((a) => a.demand_charge)) },
-      { key: 'net', label: 'net', color: 'var(--ies-success)', ...toSeriesData(annual.map((a) => a.net)) },
+      { key: 'energy_net', label: 'energy_net', color: 'var(--ies-viz-1)', ...toSeriesData(annual.map((a) => a.energy_net)) },
+      { key: 'variable_om', label: 'variable_om', color: 'var(--ies-viz-2)', ...toSeriesData(annual.map((a) => a.variable_om)) },
+      { key: 'fixed_om', label: 'fixed_om', color: 'var(--ies-viz-3)', ...toSeriesData(annual.map((a) => a.fixed_om)) },
+      { key: 'maintenance', label: 'maintenance', color: 'var(--ies-viz-4)', ...toSeriesData(annual.map((a) => a.maintenance)) },
+      { key: 'demand_charge', label: 'demand_charge', color: 'var(--ies-viz-6)', ...toSeriesData(annual.map((a) => a.demand_charge)) },
+      { key: 'net', label: 'net', color: 'var(--ies-viz-5)', ...toSeriesData(annual.map((a) => a.net)) },
     ],
   }
 }
@@ -352,10 +351,10 @@ export function buildVatPoolChartData(
     activePool,
     categories,
     series: [
-      { key: 'paid', label: 'paid', color: 'var(--ies-danger)', ...toSeriesData(rows.map((r) => r.paid)) },
-      { key: 'refund_arrived', label: 'refund_arrived', color: 'var(--ies-success)', ...toSeriesData(rows.map((r) => r.refund_arrived)) },
-      { key: 'carry', label: 'carry', color: 'var(--ies-primary)', ...toSeriesData(rows.map((r) => r.carry)) },
-      { key: 'receivable', label: 'receivable', color: 'var(--ies-warning)', dashed: true, ...toSeriesData(rows.map((r) => r.receivable)) },
+      { key: 'paid', label: 'paid', color: 'var(--ies-viz-6)', ...toSeriesData(rows.map((r) => r.paid)) },
+      { key: 'refund_arrived', label: 'refund_arrived', color: 'var(--ies-viz-5)', ...toSeriesData(rows.map((r) => r.refund_arrived)) },
+      { key: 'carry', label: 'carry', color: 'var(--ies-viz-1)', ...toSeriesData(rows.map((r) => r.carry)) },
+      { key: 'receivable', label: 'receivable', color: 'var(--ies-viz-3)', dashed: true, ...toSeriesData(rows.map((r) => r.receivable)) },
     ],
   }
 }
@@ -388,9 +387,9 @@ export function buildIncomeTaxChartData(
     activeRule,
     categories,
     series: [
-      { key: 'taxable_base', label: 'taxable_base', color: 'var(--ies-primary)', ...toSeriesData(rows.map((r) => r.taxable_base)) },
-      { key: 'loss_used', label: 'loss_used', color: 'var(--ies-warning)', ...toSeriesData(rows.map((r) => r.loss_used)) },
-      { key: 'tax', label: 'tax', color: 'var(--ies-danger)', ...toSeriesData(rows.map((r) => r.tax)) },
+      { key: 'taxable_base', label: 'taxable_base', color: 'var(--ies-viz-1)', ...toSeriesData(rows.map((r) => r.taxable_base)) },
+      { key: 'loss_used', label: 'loss_used', color: 'var(--ies-viz-3)', ...toSeriesData(rows.map((r) => r.loss_used)) },
+      { key: 'tax', label: 'tax', color: 'var(--ies-viz-6)', ...toSeriesData(rows.map((r) => r.tax)) },
     ],
   }
 }
@@ -451,9 +450,9 @@ export function buildComparisonChartData(fin: FinancialEvaluationBlock): {
   return {
     categories,
     series: [
-      { key: 'candidate', label: 'candidate', color: 'var(--ies-primary)', ...toSeriesData(netFlows) },
+      { key: 'candidate', label: 'candidate', color: 'var(--ies-viz-1)', ...toSeriesData(netFlows) },
       { key: 'baseline', label: 'baseline', color: 'var(--ies-neutral)', dashed: true, ...toSeriesData(Array.isArray(fin.comparison.baseline_net_flows) ? fin.comparison.baseline_net_flows : []) },
-      { key: 'difference', label: 'difference', color: 'var(--ies-success)', ...toSeriesData(Array.isArray(fin.comparison.evaluation_net_flows) ? fin.comparison.evaluation_net_flows : []) },
+      { key: 'difference', label: 'difference', color: 'var(--ies-viz-5)', ...toSeriesData(Array.isArray(fin.comparison.evaluation_net_flows) ? fin.comparison.evaluation_net_flows : []) },
     ],
   }
 }
@@ -527,9 +526,9 @@ export function buildNamedAmountChartGroups(amounts: readonly FinancialNamedAmou
         series: [{
           key: 'scalar',
           label: unit,
-          color: 'var(--ies-primary)',
-          positiveColor: 'var(--ies-primary)',
-          negativeColor: 'var(--ies-danger)',
+          color: 'var(--ies-viz-1)',
+          positiveColor: 'var(--ies-viz-pos)',
+          negativeColor: 'var(--ies-viz-neg)',
           values: rawValues.map((v) => parseChartNumber(v)),
           rawValues,
         }],
@@ -604,8 +603,8 @@ export function buildCostItemChartGroups(
       truncated,
       categories,
       series: [
-        { key: 'net_basis', label: 'net_basis', color: 'var(--ies-primary)', ...toSeriesData(visible.map((it) => it.net_basis)) },
-        { key: 'gross', label: 'gross', color: 'var(--ies-brand-secondary)', ...toSeriesData(visible.map((it) => it.gross)) },
+        { key: 'net_basis', label: 'net_basis', color: 'var(--ies-viz-1)', ...toSeriesData(visible.map((it) => it.net_basis)) },
+        { key: 'gross', label: 'gross', color: 'var(--ies-viz-2)', ...toSeriesData(visible.map((it) => it.gross)) },
       ],
     })
   }

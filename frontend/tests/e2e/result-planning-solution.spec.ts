@@ -145,12 +145,11 @@ test.describe('S3-A: 规划解参数预览与历史来源', () => {
     // 结果页规划解预览: 双实例值与绑定同源。
     await page.getByRole('link', { name: /查看结果|View results/i }).click({ timeout: 30_000 })
     await expect(page).toHaveURL(/\/results/)
-    const solverCard = page.locator('.ies-card').filter({
-      has: page.getByRole('heading', { name: '求解状态（封存）', exact: true }),
-    })
-    await expect(solverCard).toBeVisible()
-    await expect(solverCard).toContainText('已找到可行解，并已证明最优。')
-    await expect(solverCard).toContainText('0.0%')
+    const solverStrip = page.locator('.ies-solver-strip')
+    await expect(solverStrip).toBeVisible()
+    await expect(solverStrip).toContainText('0.0%')
+    await solverStrip.locator('summary').click()
+    await expect(solverStrip).toContainText('已找到可行解，并已证明最优。')
     await expect(page.getByText('规划解参数预览')).toBeVisible({ timeout: 30_000 })
     const hp1Row = page.locator('.ies-table__body .ies-table__row', { hasText: 'hp1_cap' })
     const hp2Row = page.locator('.ies-table__body .ies-table__row', { hasText: 'hp2_cap' })
@@ -171,7 +170,7 @@ test.describe('S3-A: 规划解参数预览与历史来源', () => {
     await expect(page.getByText('候选方案')).toHaveCount(0)
 
     // 来源按原快照展示(版本 v2 + 样例数据集), 非当前最新(dt/dd 分元素)。
-    const kv = page.locator('.ies-kv')
+    const kv = page.locator('.ies-result-bar__meta')
     await expect(kv.getByText('项目版本')).toBeVisible({ timeout: 30_000 })
     await expect(kv.getByText('v2', { exact: true })).toBeVisible()
     await expect(kv.getByText(/e2e-sample v1/)).toBeVisible()
@@ -232,7 +231,7 @@ test.describe('S3-A: 规划解参数预览与历史来源', () => {
     await expect(page).toHaveURL(/\/results/)
     await expect(page.getByText('规划解参数预览')).toBeVisible({ timeout: 30_000 })
     await expect(page.locator('.ies-table__body .ies-table__row', { hasText: 'hp1_cap' })).toBeVisible({ timeout: 10_000 })
-    const kv2 = page.locator('.ies-kv')
+    const kv2 = page.locator('.ies-result-bar__meta')
     await expect(kv2.getByText('v2', { exact: true })).toBeVisible({ timeout: 30_000 })
     await expect(kv2.getByText(/e2e-sample v1/)).toBeVisible()
 
