@@ -136,7 +136,11 @@ def _evidence_payload(snapshot_id: int, hourly_object_id: int, *, seed: int = 42
         "seed": seed,
         "stop_condition": {"status": "OPTIMAL", "gap_threshold_pct": 0.1},
         "solve": {"solver_status": "OPTIMAL", "gap": 0.01, "feasible": True},
-        "candidate_indices": [0],
+        "compute_result": {
+            "outputs": {
+                "solution": {"variables": [{"name": "cap", "value": 100.0, "unit": "kWh"}]},
+            }
+        },
         "metrics": {"npv": 1.0},
         "hourly_refs": [{"object_id": hourly_object_id, "fields": ["p"], "rows": 2}],
         "residuals": {
@@ -146,7 +150,6 @@ def _evidence_payload(snapshot_id: int, hourly_object_id: int, *, seed: int = 42
         "constraints": {},
         "financial": {"irr": 0.08, "irr_status": "unique", "npv": 1.0},
         "reliability": {"executed": True, "total_samples": 30, "valid_samples": 30},
-        "candidates": [{"index": 0, "capacities": {}, "irr": 0.08, "npv": 1.0}],
         "content": {},
     }
     return {
@@ -155,7 +158,6 @@ def _evidence_payload(snapshot_id: int, hourly_object_id: int, *, seed: int = 42
         "seed": seed,
         "stop_condition": content["stop_condition"],
         "solve": content["solve"],
-        "candidate_indices": [0],
         "metrics": content["metrics"],
         "hourly_refs": content["hourly_refs"],
         "content": content,
@@ -356,9 +358,6 @@ def test_select_result_accepts_single_compute_solution_without_candidates(
     task_with_sol = _make_task(db, project.id, snapshot_id)
     hourly_id = _store(db, {"p": [1.0, 2.0]}, "hourly")
     payload = _evidence_payload(snapshot_id, hourly_id)
-    payload["candidate_indices"] = []
-    payload["content"]["candidate_indices"] = []
-    payload["content"]["candidates"] = []
     payload["content"]["compute_result"] = {
         "outputs": {"solution": {"variables": [{"name": "cap", "value": 100.0, "unit": "kWh"}]}}
     }
@@ -368,9 +367,6 @@ def test_select_result_accepts_single_compute_solution_without_candidates(
 
     task_metrics_only = _make_task(db, project.id, snapshot_id)
     payload_empty = _evidence_payload(snapshot_id, hourly_id)
-    payload_empty["candidate_indices"] = []
-    payload_empty["content"]["candidate_indices"] = []
-    payload_empty["content"]["candidates"] = []
     payload_empty["content"]["compute_result"] = {"outputs": {}}
     pkg_empty = seal_test_evidence(
         db, task_id=task_metrics_only, attempt_id=_claim(db, task_metrics_only), payload=payload_empty

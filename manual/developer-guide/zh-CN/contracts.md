@@ -8,7 +8,7 @@
 
 - 编码与媒体类型：UTF-8、`application/json`。
 - 命名约定：字段名与枚举值统一使用小写 `snake_case`。
-- 标识符：对外实体 ID 为不透明十进制字符串（禁止算术运算）；扩展与 Provider ID 使用带版本号的命名空间字符串（如 `ies.generator.highs_milp@1.0.0`）。
+- 标识符：对外实体 ID 为不透明十进制字符串（禁止算术运算）；扩展与 Provider ID 使用带版本号的命名空间字符串（如 `ies.generator.highs_milp@1.0.1`）。
 - 数值表示：精确金额与结算费率使用十进制定点字符串；连续物理量使用有限 JSON number（禁止 `NaN`、`Infinity`）；比例统一使用 `0..1` 规范值；整数计数与年份使用 JSON integer。
 - 时间戳：HTTP、事件与元数据统一使用带 `Z` 的 ISO 8601 UTC 字符串；计算序列与数据 CSV 使用从 `0` 开始的连续 `step` 序号，不引入时区语义。
 - 长期结构：均声明 `schema_version`；缺失、`null` 与加载失败必须严格区分，不得用空数组或默认值掩盖错误。

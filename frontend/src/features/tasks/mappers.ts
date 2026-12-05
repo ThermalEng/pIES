@@ -134,7 +134,6 @@ export function taskDetailFromServer(body: TaskDetailResponseDto, projectId: num
       source: p.source === 'redis' ? 'redis' : 'pg',
       retry: false,
     },
-    batch: d.batch,
     // 后端详情无 outcome_note 键: 恒为 null, 不猜测。
     outcome_note: null,
     diagnostics: d.diagnostics.map(taskDiagFromServer),

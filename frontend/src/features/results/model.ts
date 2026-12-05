@@ -10,7 +10,6 @@ import type {
   AssessmentGrade,
   EvaluationReportBlock,
   EvaluatorResultEntry,
-  EvidenceCandidate,
   FinancialAbsence,
   FinancialEvaluationBlock,
   MetricValue,
@@ -25,7 +24,6 @@ export type {
   AssessmentGrade,
   EvaluationReportBlock,
   EvaluatorResultEntry,
-  EvidenceCandidate,
   FinancialAbsence,
   FinancialEvaluationBlock,
   MetricValue,
@@ -54,8 +52,6 @@ export interface TaskResult {
   financial: FinancialEvaluationBlock | null
   /** 缺块原因(有块为 null; 后端按可观察事实判定)。 */
   financialAbsence: FinancialAbsence
-  /** 真实候选列表(选择用 index)。 */
-  candidates: EvidenceCandidate[]
   /** 规划解读取(无可用解为 null)。 */
   planningSolution: PlanningSolution | null
   /** 原快照资源引用。 */

@@ -6,7 +6,7 @@ import { messagesZh } from '../src/i18n/messages_zh.ts'
 const dto = {
   evidence_status: 'available', evidence: { id: 7 }, metrics_summary: null,
   financial_evaluation: null, financial_absence: 'outcome_not_normal',
-  candidates: null, planning_solution: null, snapshot_refs: null,
+  planning_solution: null, snapshot_refs: null,
 }
 for (const summary of [
   null,

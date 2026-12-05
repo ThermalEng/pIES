@@ -17,14 +17,12 @@ export {
 export { WorkerResourcesView } from './WorkerResourcesView'
 export {
   buildInput,
-  buildParams,
   DEFAULT_FORM,
   deriveEvaluationYears,
   formFromWorking,
   evaluationFieldErrors,
   hasSavedConfig,
   parseEvaluation,
-  serializeParams,
   SUBMITTABLE_TYPES,
   workingOfForm,
 } from './form'
@@ -49,15 +47,11 @@ export {
 export type {
   CreateForm,
   EvaluationField,
-  DistType,
   ParsedEvaluation,
-  SweepRow,
-  UncertaintyMode,
 } from './form'
 export type {
   LoadDraftResponseDto,
   TaskAttemptDto,
-  TaskBatchDto,
   TaskCancelResponseDto,
   TaskCreateRequestDto,
   TaskCreateResponseDto,

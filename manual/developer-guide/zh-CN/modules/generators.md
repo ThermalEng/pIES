@@ -1,6 +1,6 @@
 # 计算生成器
 
-> 代码边界：`backend/iesplan/computation/generators/`；交接格式：[Solver Bundle](../formats/solver-bundle.md)
+> 代码边界：`backend/iesplan/computation/generators/` 与 `market/artifacts/ies/ies.generator.highs_milp/`；交接格式：[Solver Bundle](../formats/solver-bundle.md)
 
 生成器承担“模型编译器”的角色：接收经装配与上游校验的可信输入，完成数学关系降级、统一上下界推导与唯一一次业务单位到求解内部单位的换算，确定性地生成求解器输入文件、结构化命令、参数记录与结果映射声明，打包发布为 [Solver Bundle](../formats/solver-bundle.md)。
 
@@ -8,7 +8,7 @@
 
 - **负责**：`GeneratorDescriptor` 声明与独立注册；直接消费六项冻结输入构建数学模型；合并技术贡献、规划目标约束、财务与税务关系；业务单位向求解内部单位换算；输出规范 Bundle（分块文件流、命令、输出清单及配套 `ResultAdapter` 引用）。
 - **不负责**：数据库查询、对象存储读写、网络访问、启动求解器进程、任务调度与业务结果发布。
-- **统一临时容器边界（`1.1.5` 目标）**：内置与第三方组装器统一遵循[算法插件包](../formats/algorithm-plugin-package.md)（`kind: generator`）契约，在由 `job_runner` 拉起的独立断网临时容器中消费 `/work/in` 冻结输入并将标准 `Solver Bundle` 流式输出至 `/work/out`，保持构模、求解与评价边界严格隔离。
+- **统一临时容器边界**：内置与第三方组装器统一遵循[算法插件包](../formats/algorithm-plugin-package.md)（`kind: generator`）契约，在由 `job_runner` 拉起的独立断网临时容器中消费 `/work/in` 冻结输入并将标准 `Solver Bundle` 流式输出至 `/work/out`，保持构模、求解与评价边界严格隔离。
 
 ## 直接输入与能力门禁
 
@@ -68,17 +68,17 @@
 
 ### 求解加速结构元数据导出
 
-生成器保持纯内存确定性编译边界（禁止在 `generate` 内启动求解或搜索进程）。当 `CalculationConfig.options` 启用求解器内建结构加速时（内置 `ies.generator.highs_milp@1.0.0` 默认开启 `"on_demand_mutex"`，可显式设 `"off"` 关闭），生成器随 Bundle 导出经编译期核验的结构元数据，供求解执行器在不破坏原模型列序映射与约束完整性的前提下执行结构加速与原模型容差核查（详见[计算生成与求解](engines.md#求解器内建结构加速)）。
+生成器保持纯内存确定性编译边界（禁止在 `generate` 内启动求解或搜索进程）。当 `CalculationConfig.options` 启用求解器内建结构加速时（官方 `ies.generator.highs_milp@1.0.1` 默认开启 `"on_demand_mutex"`，可显式设 `"off"` 关闭），生成器随 Bundle 导出经编译期核验的结构元数据，供求解执行器在不破坏原模型列序映射与约束完整性的前提下执行结构加速与原模型容差核查（详见[计算生成与求解](engines.md#求解器内建结构加速)）。
 
 ### 生成阶段协作停止
 
 常规生成接口保持纯输入签名；支持长时构模中断的 Provider 可实现 `generate_with_stop(..., stop)` 扩展。当外部任务取消、超时或管理员撤销租约时，停止探针返回停止原因，生成器及时中止构模与文件流出并抛出带对应原因的 `ComputationUnavailableError`，避免继续消耗资源或产出半成品 Bundle。
 
-## 内置生成器：`ies.generator.highs_milp@1.0.0`
+## 官方默认生成器：`ies.generator.highs_milp@1.0.1`
 
 | 协议项 | 约束与语义 |
 |---|---|
-| 配套组件 | 求解器 `ies.solver.highs@1.7.2`、执行器 `ies.executor.local_process@1.0.0`、适配器 `ies.result-adapter.highs@1.0.0` |
+| 配套组件 | 求解器 `ies.solver.highs@1.7.3`（经 `job_runner` 临时断网容器执行，由 `backend` 内置 `ResultAdapter` 极简子进程还原标准工程解） |
 | 计算支持 | `mode: planning`、`precision: medium`、`options.acceleration.mode` 默认 `"on_demand_mutex"`（可设 `"off"` 关闭）、`outputs` 支持 `solution` 与 `metrics`；`seed` 为 `null` 时固定取 `0` |
 | 数学表达 | 仿射关系、有限非负界下的 `x * y = 0` 精确 Big-M 互斥、一阶状态 `[t]`/`[t-1]`、建设激活与财务税务分段关系（不支持变量乘变量的双线性关系） |
 | 单位与坐标 | 物理量换算至 SI 内部计算，金额保持冻结财务币种；目标常数以 `objective_offset` 单独传递 |

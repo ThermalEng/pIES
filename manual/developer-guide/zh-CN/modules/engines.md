@@ -33,7 +33,7 @@ ValidatedAssemblyArtifact + CalculationConfig
 
 面向大规模长周期规划算例，结构加速作为官方内置求解器（`ies.solver.highs`）的内建能力提供，通过冻结的 [CalculationConfig](../formats/calculation-config.md) `options.generator` 控制开关与参数，不改变[计算生成](generators.md) → [求解运行时](solver-runtime.md) → `backend` 极简子进程还原的职责隔离；第三方求解路线直接遵循 `ies.algorithm-plugin`（`generator` / `solver` / `algorithm`）公开容器契约接入。
 
-- **配置与隔离契约**：加速开关与策略随 `CalcSnapshot` 冻结并受 `parameters_schema` 约束；内置 `ies.generator.highs_milp@1.0.0` 默认开启无损结构加速（`acceleration.mode: "on_demand_mutex"`），显式设 `"off"` 时严格直通原始模型求解。
+- **配置与隔离契约**：加速开关与策略随 `CalcSnapshot` 冻结并受 `parameters_schema` 约束；官方 `ies.generator.highs_milp@1.0.1` 默认开启无损结构加速（`acceleration.mode: "on_demand_mutex"`），显式设 `"off"` 时严格直通原始模型求解。
 - **合法结构松弛与原模型权威性**：[生成器](generators.md#求解加速结构元数据导出)仅随模型导出经编译期证明可安全松弛的独立辅助结构元数据，不越界启动求解；内置 `ies-highs-solver` 仅在开启 `on_demand_mutex` 并实际松弛互斥对的迭代过程中，在**求解器自身内部**核查被松弛互斥对与原模型容差（`off` 未改写路径与第三方求解器不做纯 Python LP 复验）；连续需量上包络紧度由生成器自身建模证明保障，不再在求解器侧重验。
 - **时限、保解与状态诚实性**：全阶段严格遵守总时间预算不超限续发，并在截止前保全已通过核查的最佳合法可行解；内置求解器仅在无损原域或合法松弛达容差最优且通过核查时输出 `solved`，凡时限提前停止或搜索域受限统一输出 `feasible` 且未经认证的原域全局 `best_bound` 与 `relative_gap` 置 `null`。
 

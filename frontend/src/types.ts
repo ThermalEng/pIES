@@ -563,12 +563,8 @@ export interface CalcConfigInput {
 export type TaskType =
   | 'calc'
   | 'optimization'
-  | 'uncertainty'
-  | 'analysis'
-  | 'import'
-  | 'export'
+  | 'evaluator_retry'
   | 'report'
-  | 'dataset_build'
 
 export type TaskStatus =
   | 'queued'
@@ -583,8 +579,6 @@ export type TaskStatus =
 export type TaskOutcome =
   | 'normal_completion'
   | 'no_recommendation'
-  | 'no_feasible_multi_objective'
-  | 'partial_batch'
   | 'restricted_results'
   | 'insufficient_evidence'
 
@@ -683,8 +677,6 @@ export interface TaskCreateInput {
   deadline?: ISO8601
   /** 客户端重试幂等键(可选, 项目作用域)。 */
   idempotency_key?: string | null
-  /** 任务附加参数(如不确定性采样数)。 */
-  params?: Record<string, unknown>
 }
 
 export interface TaskAttempt {
@@ -731,12 +723,6 @@ export interface TaskProgress {
   retry?: boolean
 }
 
-export interface TaskBatch {
-  parent_task_id: EntityId | null
-  child_task_count: number
-  children: Array<{ id: EntityId; status: TaskStatus }>
-}
-
 export interface CalcSnapshotSummary {
   id: EntityId
   random_seed: number | null
@@ -755,7 +741,6 @@ export interface TaskDetail extends Task {
   attempts: TaskAttempt[]
   current_lease: TaskLease | null
   progress: TaskProgress | null
-  batch: TaskBatch | null
   outcome_note: string | null
   diagnostics: Diagnostic[]
   evidence: EvidencePackageSummary[]
@@ -1190,11 +1175,6 @@ export interface EvaluationReportBlock {
   charts: unknown[]
   tables: unknown[]
   [key: string]: unknown
-}
-
-/** 证据候选(真实候选列表项; 选择用 index, 不按指标键反解)。 */
-export interface EvidenceCandidate {
-  index: number
 }
 
 /** 原快照资源引用(历史来源展示唯一依据; 无快照为 null)。 */

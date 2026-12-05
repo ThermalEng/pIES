@@ -317,7 +317,6 @@ test.describe('0.15 外部数据 CSV: data_repeat step 文件公开消费链', (
       config: { config_revision: cfg.revision },
       evaluation: EVALUATION,
       idempotency_key: `csv-${Date.now()}`,
-      parent_task_id: null,
     }, token)
     const taskId: number = task.task.id
     await expect(async () => {

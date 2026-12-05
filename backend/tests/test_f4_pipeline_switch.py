@@ -598,7 +598,7 @@ def test_parallel_evaluators_partial_failure_single_retry_and_hardlinks(tmp_path
         assert retry_body["source_task_id"] == task_id
         assert retry_body["evaluator"] == "ies.evaluator.finance@1.0.0"
         assert retry_task_id != task_id
-        assert retry_body["task"]["type"] == "analysis"
+        assert retry_body["task"]["type"] == "evaluator_retry"
         assert retry_body["task"]["status"] == "queued"
 
         # Source task remains completed & usable as baseline while child retry is active.
@@ -655,7 +655,11 @@ def test_parallel_evaluators_partial_failure_single_retry_and_hardlinks(tmp_path
             src_row = tasks_store.get_task(check_db, task_id)
             child_row = tasks_store.get_task(check_db, retry_task_id)
             assert src_row is not None and src_row.status == "completed" and src_row.attempt_count == 1
-            assert child_row is not None and child_row.status == "completed" and child_row.type == "analysis"
+            assert (
+                child_row is not None
+                and child_row.status == "completed"
+                and child_row.type == "evaluator_retry"
+            )
     finally:
         env["db"].close()
         env["engine"].dispose()

@@ -163,17 +163,17 @@ def _base_content(snapshot_id: int, hourly_object_ids: list[int]) -> dict[str, A
                            "time_limit_s": 600, "mip_rel_gap": 0.001, "gap": 0.0},
         "solve": {"solver_status": "OPTIMAL", "objective": 1234567.89, "gap": 0.0,
                   "stop_reason": "求解完成", "feasible": True},
-        "candidate_indices": [0, 1],
-        "candidates": [
-            {"index": 0, "capacities": {"ies.device.pv": 500.0}, "irr": 0.12, "npv": 123456.0},
-            {"index": 1, "capacities": {"ies.device.pv": 400.0}, "irr": 0.09, "npv": 50000.0},
-        ],
+        "compute_result": {
+            "outputs": {
+                "solution": {
+                    "variables": [{"name": "pv_cap", "value": 500.0, "unit": "kW"}],
+                }
+            }
+        },
         "metrics": {"annual_buy_kwh": 1000000.0},
         "hourly_refs": [
             {"solution_id": 0, "object_id": hourly_object_ids[0], "rows": 100,
              "fields": ["p_grid_buy", "p_grid_sell", "soc"]},
-            {"solution_id": 1, "object_id": hourly_object_ids[1], "rows": 100,
-             "fields": ["p_grid_buy"]},
         ],
         "residuals": {"all_passed": True, "max_normalized": 1.2e-9, "items": [
             {"name": "电平衡", "normalized": 1.2e-9, "tol": 1e-6, "passed": True,
@@ -196,7 +196,6 @@ def _build_payload(snapshot_id: int, hourly_object_ids: list[int], created_by: i
         "seed": content["seed"],
         "stop_condition": content["stop_condition"],
         "solve": content["solve"],
-        "candidate_indices": content["candidate_indices"],
         "metrics": content["metrics"],
         "hourly_refs": content["hourly_refs"],
         "content": content,

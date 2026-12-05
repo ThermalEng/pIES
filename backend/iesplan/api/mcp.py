@@ -1111,7 +1111,8 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
     _ToolSpec(
         "list_project_tasks",
-        "List computation and analysis tasks in a project with status and outcome filters.",
+        "List project tasks (calc, optimization, evaluator_retry, and report) "
+        "with status and outcome filters.",
         {
             "type": "object",
             "required": ["project_id"],

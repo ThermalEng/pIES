@@ -244,7 +244,7 @@ class TestDependencyDirection:
         facade_roots = {"iesplan.finance", "iesplan.modeling"}
         forbidden_tops = {
             "services", "engines", "worker", "api", "application",
-            "models", "storage", "tasks", "analysis", "metrics",
+            "models", "storage", "tasks", "metrics",
             "planning", "results", "package", "project", "dataset",
             "identity", "configuration", "model", "modeling", "audit",
         }

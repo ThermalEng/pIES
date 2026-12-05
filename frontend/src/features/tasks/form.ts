@@ -15,44 +15,23 @@ import type {
   EvaluationMaintenanceExpense,
   EvaluationComparison,
   TaskCreateInput,
-  TaskType,
 } from '../../types'
 
-/** 可提交的任务类型(方案评价 / 规划优化 / 不确定性分析 / 批量扫描)。 */
-export const SUBMITTABLE_TYPES: TaskType[] = ['calc', 'optimization', 'uncertainty', 'analysis']
-
-export type UncertaintyMode = 'fixed_reliability' | 'replan_sensitivity'
-export type DistType = 'normal' | 'triangular' | 'uniform'
-
-/** 批量分析扫描规格行(param_path → 扫描值列表; 后端 03 §8.2 task_params.sweeps)。 */
-export interface SweepRow {
-  /** 参数路径(如 calc_config.params.discount_rate)。 */
-  path: string
-  /** 逗号分隔的扫描值(如 0.06,0.08,0.10)。 */
-  values: string
-  /** 可选单位(如 -、%、CNY/kWh)。 */
-  unit: string
-}
+/** 可提交的计算任务类型(方案评价 / 规划优化)。 */
+export const SUBMITTABLE_TYPES: Array<'calc' | 'optimization'> = ['calc', 'optimization']
 
 /**
  * 提交对话框工作表单(草稿 task_working_inputs 的可编辑镜像; 数据集版本
- * 清单唯一权威是草稿 dataset_bindings, 不在此选择——旧 datasetIds 勾选
- * 后端从未消费, 已删除)。
+ * 清单唯一权威是草稿 dataset_bindings, 不在此选择)。
  */
 export interface CreateForm {
-  type: TaskType
+  type: 'calc' | 'optimization'
   constructionPeriod: string
   operationYears: string
   discountRate: string
   constructionPayments: string
   maintenanceExpenses: string
   comparison: string
-  uMode: UncertaintyMode
-  nSamples: number
-  seed: string
-  distType: DistType
-  noisePct: number
-  sweeps: SweepRow[]
 }
 
 export const DEFAULT_FORM: CreateForm = {
@@ -63,25 +42,16 @@ export const DEFAULT_FORM: CreateForm = {
   constructionPayments: '',
   maintenanceExpenses: '',
   comparison: '',
-  uMode: 'fixed_reliability',
-  nSamples: 200,
-  seed: '',
-  distType: 'normal',
-  noisePct: 5,
-  sweeps: [{ path: '', values: '', unit: '' }],
 }
 
 /**
  * 表单 → 草稿工作输入(键为 snake_case 业务名, 值是用户所填原文; 不含数据集选择)。
  *
  * 后端只做容器级存放、不解析: 未完成的编辑态(空串/非法 JSON)如实存放,
- * 提交时由边界严格解析, 不在此预判。task_params 与冻结快照同形
- * ({params: 内层}, 见提交装配): 不确定性/批量分析写内层, 其他类型省略
- * (与冻结缺席一致); seed 存原文(提交时再转数值), sweeps 行存原文
- * (读取时文本直用、数组 join)。
+ * 提交时由边界严格解析, 不在此预判。
  */
 export function workingOfForm(f: CreateForm): Record<string, unknown> {
-  const working: Record<string, unknown> = {
+  return {
     task_type: f.type,
     construction_period: f.constructionPeriod,
     operation_years: f.operationYears,
@@ -89,70 +59,6 @@ export function workingOfForm(f: CreateForm): Record<string, unknown> {
     construction_payments: f.constructionPayments,
     maintenance_expenses: f.maintenanceExpenses,
     comparison: f.comparison,
-  }
-  if (f.type === 'uncertainty') {
-    const inner: Record<string, unknown> = {
-      mode: f.uMode,
-      n_samples: f.nSamples,
-      distribution: { type: f.distType, noise_pct: f.noisePct },
-    }
-    if (f.seed.trim() !== '') inner.seed = f.seed.trim()
-    working.task_params = { params: inner }
-  } else if (f.type === 'analysis') {
-    working.task_params = {
-      params: {
-        sweeps: f.sweeps.map((s) => ({ param_path: s.path, values: s.values, unit: s.unit })),
-      },
-    }
-  }
-  return working
-}
-
-/**
- * 工作输入任务级参数 → 表单类型相关字段(未知/非法取默认, 不猜测)。
- *
- * 读冻结同形({params: 内层}; 内层键与提交装配一致)。seed 接受文本(自存)
- * 与数值(冻结), 提交时统一转数值; sweeps 值接受文本(自存)与数组(冻结)。
- */
-export function applyWorkingTaskParams(next: CreateForm, type: TaskType, tp: Record<string, unknown>): void {
-  const rawInner = tp.params
-  const inner =
-    typeof rawInner === 'object' && rawInner !== null ? (rawInner as Record<string, unknown>) : null
-  if (inner === null) return
-  if (type === 'uncertainty') {
-    if (inner.mode === 'fixed_reliability' || inner.mode === 'replan_sensitivity') next.uMode = inner.mode
-    if (typeof inner.n_samples === 'number' && Number.isInteger(inner.n_samples) && inner.n_samples > 0) {
-      next.nSamples = inner.n_samples
-    }
-    if (typeof inner.seed === 'string') next.seed = inner.seed
-    else if (typeof inner.seed === 'number' && Number.isFinite(inner.seed)) next.seed = String(inner.seed)
-    const dist = inner.distribution
-    if (typeof dist === 'object' && dist !== null) {
-      const dd = dist as Record<string, unknown>
-      if (dd.type === 'normal' || dd.type === 'triangular' || dd.type === 'uniform') next.distType = dd.type
-      if (typeof dd.noise_pct === 'number' && Number.isFinite(dd.noise_pct)) next.noisePct = dd.noise_pct
-    }
-  }
-  if (type === 'analysis' && Array.isArray(inner.sweeps)) {
-    const rows: SweepRow[] = []
-    for (const s of inner.sweeps) {
-      if (typeof s !== 'object' || s === null) continue
-      const r = s as Record<string, unknown>
-      if (typeof r.param_path !== 'string') continue
-      const values =
-        typeof r.values === 'string'
-          ? r.values
-          : Array.isArray(r.values)
-            ? (r.values as unknown[]).map((x) => String(x)).join(',')
-            : null
-      if (values === null) continue
-      rows.push({
-        path: r.param_path,
-        values,
-        unit: typeof r.unit === 'string' ? r.unit : '',
-      })
-    }
-    if (rows.length > 0) next.sweeps = rows
   }
 }
 
@@ -186,12 +92,9 @@ export function formFromWorking(working: Record<string, unknown>): CreateForm {
     })
     return JSON.stringify(rows)
   }
-  const next: CreateForm = {
-    ...DEFAULT_FORM,
-    sweeps: DEFAULT_FORM.sweeps.map((s) => ({ ...s })),
-  }
+  const next: CreateForm = { ...DEFAULT_FORM }
   if ((SUBMITTABLE_TYPES as string[]).includes(working.task_type as string)) {
-    next.type = working.task_type as TaskType
+    next.type = working.task_type as 'calc' | 'optimization'
   }
   next.constructionPeriod = text(working.construction_period)
   next.operationYears = text(working.operation_years)
@@ -201,63 +104,12 @@ export function formFromWorking(working: Record<string, unknown>): CreateForm {
   const comparison = working.comparison
   next.comparison = comparison !== null && typeof comparison === 'object' && !Array.isArray(comparison)
     ? JSON.stringify(comparison, null, 2) : text(comparison)
-  const tp = working.task_params
-  if (typeof tp === 'object' && tp !== null) {
-    applyWorkingTaskParams(next, next.type, tp as Record<string, unknown>)
-  }
   return next
 }
 
-/**
- * 已保存配置存在性(A1 仅判存在: revision 只是配置版本链序号, 不是可提交
- * 的配置 id, 不得映射、不随任务发送; 任务引用绑定为 0.12-A2 范围)。
- */
+/** 已保存计算配置存在性判定。 */
 export function hasSavedConfig(cfg: CalcConfig | null): boolean {
   return cfg !== null && typeof cfg.revision === 'number' && cfg.revision > 0
-}
-
-/** 序列化任务附加参数(键排序,保证相同输入产生相同签名)。 */
-export function serializeParams(params: Record<string, unknown> | undefined): string {
-  if (!params) return ''
-  const sorted: Record<string, unknown> = {}
-  for (const key of Object.keys(params).sort()) {
-    sorted[key] = params[key]
-  }
-  return JSON.stringify(sorted)
-}
-
-/** 表单任务附加参数装配(不确定性/批量分析; 其余类型无附加参数)。 */
-export function buildParams(f: CreateForm): Record<string, unknown> | undefined {
-  if (f.type === 'uncertainty') {
-    const params: Record<string, unknown> = {
-      mode: f.uMode,
-      n_samples: f.nSamples,
-      distribution: { type: f.distType, noise_pct: f.noisePct },
-    }
-    const seed = Number(f.seed.trim())
-    if (Number.isFinite(seed)) params.seed = seed
-    return params
-  }
-  if (f.type === 'analysis') {
-    // 批量扫描: 构造 task_params.sweeps(03 §8.2), 与后端 executors 格式一致
-    const sweeps = f.sweeps
-      .filter((s) => s.path.trim() && s.values.trim())
-      .map((s) => {
-        const sweep: Record<string, unknown> = {
-          param_path: s.path.trim(),
-          values: s.values
-            .split(',')
-            .map((v) => v.trim())
-            .filter((v) => v !== '')
-            .map((v) => Number(v)),
-        }
-        if (s.unit.trim()) sweep.unit = s.unit.trim()
-        return sweep
-      })
-    if (sweeps.length === 0) return { sweeps: [] }
-    return { sweeps }
-  }
-  return undefined
 }
 
 /** 评价确认解析结果(提交边界必填形态)。 */
@@ -344,13 +196,11 @@ export function buildInput(
   projectId: number,
   savedRevision: number | null,
 ): TaskCreateInput {
-  const params = buildParams(f)
   const evaluation = parseEvaluation(f)
   return {
     project_id: projectId,
     type: f.type,
     ...(savedRevision !== null ? { config_revision: savedRevision } : {}),
     ...(evaluation ? { evaluation } : {}),
-    ...(params ? { params } : {}),
   }
 }

@@ -35,7 +35,6 @@
       - [计算生成器](developer-guide/zh-CN/modules/generators.md)
       - [求解运行时](developer-guide/zh-CN/modules/solver-runtime.md)
     - [财务计算](developer-guide/zh-CN/modules/finance.md)
-    - [结果分析](developer-guide/zh-CN/modules/analysis.md)
     - [对象存储](developer-guide/zh-CN/modules/storage.md)
     - [应用用例](developer-guide/zh-CN/modules/application.md)
     - [API 适配](developer-guide/zh-CN/modules/api.md)

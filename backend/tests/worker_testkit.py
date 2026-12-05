@@ -38,8 +38,8 @@ from iesplan.tasks.persistence import CalcSnapshot, Task  # noqa: E402
 #: 环境序号(保证同库内用户名/项目名唯一, 避免跨环境 UNIQUE 冲突)
 _env_seq = 0
 
-#: 计算类任务(与 runner.COMPUTE_TASK_TYPES 一致)
-COMPUTE_TYPES: tuple[str, ...] = ("calc", "optimization", "uncertainty")
+#: 计算类任务(与 runner.COMPUTE_TASK_TYPES 中可提交类型一致)
+COMPUTE_TYPES: tuple[str, ...] = ("calc", "optimization")
 
 #: 迷你数据集 CSV(4 行 1h; 单位: 负荷 kWh/步, 电价 元/kWh, 排放因子 kg/kWh,
 #: 午后 ghi=600 W/m² 供光伏算例)

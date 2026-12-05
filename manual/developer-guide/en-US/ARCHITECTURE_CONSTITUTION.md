@@ -1,11 +1,11 @@
 # pIES Architecture Constitution
 
 > Status: Effective
-> Version: 1.25.1
+> Version: 1.25.2
 > Effective Date: 2026-08-20
-> Last Updated: 2026-12-03
+> Last Updated: 2026-12-05
 > Scope: Repository root entry points, `contracts/`, `manual/`, `docs/`, `backend/`, `frontend/`, `market/`, `market_gateway/`, database, object storage, Worker, tests, and computation plugins
-> Basis: 2026-08-20 Special Architecture Review, ADR-0001 through ADR-0008, 2026-09-07 Regional FinanceProfile Triplet Specification, User-Approved Embedded Tax Computation Ruling on 2026-10-19 (ADR-0011), User-Approved Direct Evaluation Confirmation Transmission Ruling on 2026-10-20 (ADR-0012), ADR-0013 through ADR-0015, User-Approved Unified Backend Orchestration & Ephemeral Computation Container Pipeline Ruling on 2026-11-24 (ADR-0016), User-Approved Single-Chain Stage Handoff & Single-Pass Joint Prediction Ruling on 2026-11-25 (ADR-0017), User-Approved Scientific Engineering Software Positioning & Proportionate Defense Ruling on 2026-11-28 (ADR-0018), User-Approved Standalone SDK Retirement, Backend Flat Input Standardization & Pure Process Plugin Contract Ruling on 2026-11-30, User-Approved In-Process MCP Transport Adapter & Purpose-Scoped Credential Ruling on 2026-12-03
+> Basis: 2026-08-20 Special Architecture Review, ADR-0001 through ADR-0008, 2026-09-07 Regional FinanceProfile Triplet Specification, User-Approved Embedded Tax Computation Ruling on 2026-10-19 (ADR-0011), User-Approved Direct Evaluation Confirmation Transmission Ruling on 2026-10-20 (ADR-0012), ADR-0013 through ADR-0015, User-Approved Unified Backend Orchestration & Ephemeral Computation Container Pipeline Ruling on 2026-11-24 (ADR-0016), User-Approved Single-Chain Stage Handoff & Single-Pass Joint Prediction Ruling on 2026-11-25 (ADR-0017), User-Approved Scientific Engineering Software Positioning & Proportionate Defense Ruling on 2026-11-28 (ADR-0018), User-Approved Standalone SDK Retirement, Backend Flat Input Standardization & Pure Process Plugin Contract Ruling on 2026-11-30, User-Approved In-Process MCP Transport Adapter & Purpose-Scoped Credential Ruling on 2026-12-03, User-Approved 1.5 Feature Freeze & Retirement of Dedicated Batch/Multi-Candidate Mechanisms Ruling on 2026-12-05
 
 ## 1. Document Precedence
 
@@ -187,15 +187,15 @@ Details of generation, execution, and result adaptation are defined in [Computat
 
 Financial facts are organized into three layers: regional `FinanceProfile`, project `FinanceOverrides`, and the deterministic merger output—immutable `EffectiveFinanceConfig` (the sole finance snapshot consumed by assembly, planning, and financial calculation). Computation MUST NOT inherit profiles dynamically at runtime, read latest regional prices, or invent silent defaults.
 
-Taxation and tax depreciation are financial rules. Specific methods and parameters are expressed in finance configuration, and decision-affecting relations participate in the same full-horizon planning solve; after-tax objectives, final evaluation, UI pages, and exports use the same frozen rules and the same single solve. Scope is project-investment after-tax optimization and evaluation; debt financing, equity evaluation, and tax filing are left to separate future planning.
+Taxation and tax depreciation are financial rules. Specific methods and parameters are expressed in finance configuration, and decision-affecting relations participate in the same full-horizon planning solve; after-tax objectives, final evaluation, UI pages, and exports use the same frozen rules and the same single solve. Core scope is project-investment after-tax optimization and evaluation; specialized value-added perspectives (such as levered equity/debt financing or levelized energy costs) extend independently through open evaluator plugins (`evaluator`) without altering core tax and cash-flow rules.
 
 `finance` owns financial rules and cash-flow semantics, `GeneratorProvider` incorporates decision-affecting relations into objectives and constraints, and `SolverRuntime` does not interpret tax policy. `finance` MUST NOT read prices from device technical definitions, depend on HTTP, databases, or frontend code, or depend back on application services. Classification of tax relations and amount/time bases follow [Finance Calculation](modules/finance.md#taxation-in-planning-and-cash-flows).
 
 Cost functions, time bases, pricing, and binding rules are defined in [Finance Calculation](modules/finance.md), with field-level definitions in [Finance YAML Contract](formats/finance-yaml.md).
 
-### 4.7 `analysis`: Result Analysis
+### 4.7 `results`: Sealed Results, Single-Solution Selection, and Assessment
 
-Pure analysis capabilities responsible for sensitivity, batch sweeps, metrics, and assessment. System assessment and manual assessment MUST be distinct commands and DTOs; silently converting manual input into system assessment is prohibited.
+Owns immutable evidence packages (`EvidencePackage`), result query index projections, single-solution adoption/reference selection, and the domain boundary between four-dimensional system assessment and manual assessment. System assessment and manual assessment MUST be distinct commands and DTOs; silently converting manual input into system assessment is prohibited. Specialized post-solve metrics and charts extend through open `evaluator` plugins, while cross-assumption scheme studies and parameter sensitivity workflows are handled through lightweight project cloning and external MCP orchestration without maintaining dedicated batch/stochastic sample task trees or single-task multi-candidate sets in the platform core.
 
 ### 4.8 `storage`: Objects and Reference Lifecycle
 
@@ -304,7 +304,7 @@ pIES/
 
 The official product documentation directory MUST use the proper English spelling `manual/`—never the misspelled `mannal/`. `README.md` remains the project entry point without introducing competing site roots.
 
-The backend is organized by stable business boundaries: `bootstrap` (composition root and startup validation), `core` (stateless common foundation), `devices`/`modeling`/`assembly`/`computation`/`finance`/`analysis` (domain capabilities), `storage` (objects and references), `application` (cross-module orchestration), `api` (HTTP adapters), `worker` (asynchronous scheduling and stage orchestration), and `migrations` (versioned database migrations). Runtime persistent services converge to `web`, `backend`, `job_runner`, `postgres`, and `redis`, while heavy computation stages launch ephemeral network-disabled containers on demand. The frontend is sliced vertically by feature: `app/pages` handles route-level composition, `features` own each business capability's contracts, models, forms, mappers, queries, and components, and `shared` contains only business-agnostic utilities.
+The backend is organized by stable business boundaries: `bootstrap` (composition root and startup validation), `core` (stateless common foundation), `devices`/`modeling`/`assembly`/`computation`/`finance`/`results` (domain capabilities), `storage` (objects and references), `application` (cross-module orchestration), `api` (HTTP adapters), `worker` (asynchronous scheduling and stage orchestration), and `migrations` (versioned database migrations). Runtime persistent services converge to `web`, `backend`, `job_runner`, `postgres`, and `redis`, while heavy computation stages launch ephemeral network-disabled containers on demand. The frontend is sliced vertically by feature: `app/pages` handles route-level composition, `features` own each business capability's contracts, models, forms, mappers, queries, and components, and `shared` contains only business-agnostic utilities.
 
 Dependency direction MUST flow strictly as: backend `api/worker → application → domain modules → core`, with persistence belonging solely to each domain owner; frontend `app/pages → features → shared`, where features MUST NOT import each other's internal files and cross-feature workflows live in pages or explicit application hooks.
 

@@ -1162,8 +1162,6 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
     tasks_domain.set_task_status(db, mcp_task_id, "completed", business_outcome="normal_completion")
     evidence_content = {
         "schema_version": "1.0.0",
-        "candidate_indices": [0],
-        "candidates": [{"index": 0, "params": {"cap": 320.0}}],
         "compute_result": {
             "outputs": {
                 "solver_summary": {
@@ -1377,7 +1375,7 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
     assert res_ev_retry["isError"] is False, ev_retry_body
     assert ev_retry_body["replayed"] is False
     ev_retry_task_id = ev_retry_body["task"]["id"]
-    assert ev_retry_body["task"]["type"] == "analysis"
+    assert ev_retry_body["task"]["type"] == "evaluator_retry"
     assert ev_retry_body["task"]["status"] == "queued"
 
     res_ev_detail, ev_detail = _mcp_call(

@@ -428,13 +428,22 @@ def _fail_task(db: Session, task_id: int, *, code: str | None = None, message: s
     return task
 
 
+_TEST_OUTCOME_BY_SOLVER = {
+    "OPTIMAL": "normal_completion",
+    "TIME_LIMIT_WITH_INCUMBENT": "restricted_results",
+    "INFEASIBLE": "no_recommendation",
+}
+
+
 def _run_task(
     db: Session, task_id: int, worker_id: str = "fake-exec-1", solver_status: str = "OPTIMAL"
 ) -> Task:
     """假执行器: 完整推进一次任务(领取 → 进度 → 完成)。"""
     _claim(db, task_id, worker_id)
     _record_task_progress(db, task_id, "solve", 50.0, {"iterations": 1})
-    task = _complete_task(db, task_id, outcome=tasks_domain.map_business_outcome(solver_status))
+    task = _complete_task(
+        db, task_id, outcome=_TEST_OUTCOME_BY_SOLVER.get(solver_status, "normal_completion")
+    )
     db.commit()
     return task
 
@@ -1350,12 +1359,12 @@ def test_state_advance_with_fake_executor(client: TestClient, db: Session) -> No
     assert running.json()["task"]["progress"]["stage"] == "solve"
 
     # 完成: OPTIMAL → normal_completion; 尝试 succeeded
-    completed = _complete_task(db, task_id, outcome=tasks_domain.map_business_outcome("OPTIMAL"))
+    completed = _complete_task(db, task_id, outcome="normal_completion")
     db.commit()
     assert completed.status == "completed"
     assert completed.business_outcome == "normal_completion"
     # 重复完成幂等
-    again = _complete_task(db, task_id, outcome=tasks_domain.map_business_outcome("OPTIMAL"))
+    again = _complete_task(db, task_id, outcome="normal_completion")
     db.commit()
     assert again.status == "completed"
 
@@ -1561,7 +1570,7 @@ def test_retry_reuses_same_snapshot(client: TestClient, db: Session) -> None:
     task = db.get(Task, task_id)
     assert task.attempt_count == 2
     # 第二次完成
-    _complete_task(db, task_id, outcome=tasks_domain.map_business_outcome("TIME_LIMIT_WITH_INCUMBENT"))
+    _complete_task(db, task_id, outcome="restricted_results")
     db.commit()
     assert db.get(Task, task_id).status == "completed"
     assert db.get(Task, task_id).business_outcome == "restricted_results"
@@ -1621,17 +1630,21 @@ def test_retry_denied_for_running(client: TestClient, db: Session) -> None:
 
 
 def test_report_task_goes_to_io_queue(client: TestClient, db: Session) -> None:
-    """report(结果检查)为 io 类任务: 无快照, 进入 io 队列。"""
+    """report(结果检查)为内部 io 类任务: 无快照, 进入 io 队列; 公共 POST /tasks 拒绝直接提交。"""
+    from iesplan.application import tasks as tasks_uc
+
     owner = make_user(db, "owner_report")
     pid = _prepare_project(client, db, owner)
-    status, body = _submit_task(client, pid, owner, task_type="report", idempotency_key="rpt-1")
-    assert status == 201
-    task = body["task"]
-    assert task["type"] == "report"
-    assert task["calc_snapshot_id"] is None
+    task, _flags = tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="rpt-1")
+    assert task.type == "report"
+    assert task.calc_snapshot_id is None
     # 在 io 队列而非 compute 队列
-    assert queue.dequeue("io") == task["id"]
+    assert queue.dequeue("io") == task.id
     assert queue.dequeue("compute") is None
+
+    # 公共 HTTP 任务创建端点仅接受 calc / optimization
+    status, _body = _submit_task(client, pid, owner, task_type="report", idempotency_key="rpt-http")
+    assert status == 422
 
 
 def test_queue_dequeue_and_cancel(db: Session) -> None:
@@ -1654,35 +1667,18 @@ def test_queue_dequeue_and_cancel(db: Session) -> None:
 
 
 # ---------------------------------------------------------------------------
-# analysis 任务类型(03 §8 / §9.7: 批量分析注册与执行)
+# 已退役批量/不确定性任务类型（1.5 功能封板后显式拒绝）
 # ---------------------------------------------------------------------------
 
 
-def test_analysis_task_type_registered(client: TestClient, db: Session) -> None:
-    """analysis 任务类型: 创建成功、入 compute 队列、快照绑定。"""
-    owner = make_user(db, "owner_analysis")
+@pytest.mark.parametrize("retired_type", ("uncertainty", "analysis", "evaluator_retry"))
+def test_retired_and_internal_task_types_rejected_at_http(
+    client: TestClient, db: Session, retired_type: str
+) -> None:
+    """公共 POST /tasks 仅接受 calc/optimization，拒绝已退役与内部任务类型。"""
+    owner = make_user(db, f"owner_retired_{retired_type}")
     pid = _prepare_project(client, db, owner)
-    rev = _save_config(client, pid, owner)
-    status, body = _submit_task(
-        client, pid, owner, task_type="analysis",
-        config={"config_revision": rev,
-                "sweeps": [{"param_path": "calc_config.irr_floor",
-                            "values": [0.06, 0.08], "unit": "-"}]},
-        idempotency_key="analysis-1",
+    status, _body = _submit_task(
+        client, pid, owner, task_type=retired_type, config={}, idempotency_key=f"ret-{retired_type}"
     )
-    assert status == 201, body
-    task = body["task"]
-    assert task["type"] == "analysis"
-    assert task["calc_snapshot_id"] is not None  # 计算类任务绑定快照
-    assert queue.dequeue("compute") == task["id"]
-
-
-def test_analysis_task_rejected_without_sweeps(client: TestClient, db: Session) -> None:
-    """analysis 任务缺 sweeps → 400(参数非法)。"""
-    owner = make_user(db, "owner_analysis_bad")
-    pid = _prepare_project(client, db, owner)
-    status, body = _submit_task(
-        client, pid, owner, task_type="analysis", config={}, idempotency_key="analysis-bad"
-    )
-    assert status == 400
-    assert body["error"]["code"] == "TASK-REQ-001"
+    assert status == 422

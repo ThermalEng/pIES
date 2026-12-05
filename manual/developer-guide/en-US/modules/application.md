@@ -8,7 +8,7 @@
 
 - **Owns**: Accepting `ActorContext` and use-case commands; verifying business permissions and optional idempotency keys (when explicitly provided by clients); coordinating multiple domain public facades; owning database `commit`/`rollback` boundaries; and coordinating object references, task creation, and immutable audit logs.
 - **Does not own**: Device equation or financial math evaluation, cross-module ORM table definitions, HTTP cookie/response transport details, or the internal execution state machine of long-running computation tasks.
-- **Scheduler staged commands (`application.worker`)**: Long-running jobs MUST NOT hold one multi-hour database transaction open across solving. `application.worker` exposes short-transaction public commands to the embedded control-plane scheduler for task claiming, progress updates, stage checkpoint commits, and invoking computation/analysis domain facades; streaming file scans and solver execution hold no database connection.
+- **Scheduler staged commands (`application.worker`)**: Long-running jobs MUST NOT hold one multi-hour database transaction open across solving. `application.worker` exposes short-transaction public commands to the embedded control-plane scheduler for task claiming, progress updates, stage checkpoint commits, and invoking computation/results domain facades; streaming file scans and solver execution hold no database connection.
 
 ## Standard Use-Case Execution Model
 

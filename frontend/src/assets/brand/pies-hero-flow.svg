@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 340" role="img" aria-labelledby="hero-title hero-desc">
   <title id="hero-title">pIES — Integrated Energy System Planning &amp; Decision Pipeline</title>
-  <desc id="hero-desc">Animated architecture diagram illustrating multi-energy topology assembly, HiGHS 1.7.2 MILP optimization, tax-aware financial evaluation, and immutable revision export.</desc>
+  <desc id="hero-desc">Animated architecture diagram illustrating multi-energy topology assembly, HiGHS 1.7.3 MILP optimization, tax-aware financial evaluation, and immutable revision export.</desc>
 
   <defs>
     <linearGradient id="bg-grad" x1="0" y1="0" x2="1" y2="1">
@@ -177,7 +177,7 @@
     <g transform="translate(16, 132)">
       <rect x="0" y="0" width="254" height="114" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
       <circle cx="18" cy="20" r="5" fill="#1e7d32" class="pulse-dot"/>
-      <text x="30" y="24" class="sans card-title" style="font-size:12px;">ies.solver.highs@1.7.2</text>
+      <text x="30" y="24" class="sans card-title" style="font-size:12px;">ies.solver.highs@1.7.3</text>
       <rect x="184" y="10" width="58" height="18" rx="9" fill="#e6f4ea"/>
       <text x="192" y="22.5" class="mono" style="font-size:9.5px;font-weight:700;fill:#17632a;">Gap 0.0%</text>
 

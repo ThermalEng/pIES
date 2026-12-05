@@ -35,7 +35,6 @@ async function submitOptimization(
     config: { config_revision: cfg.revision },
     evaluation: EVALUATION,
     idempotency_key: key,
-    parent_task_id: null,
   }, token)
   return task.task.id as number
 }

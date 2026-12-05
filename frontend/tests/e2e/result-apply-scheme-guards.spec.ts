@@ -110,7 +110,6 @@ test.describe('C1/C2: 应用方案修订与请求生命周期', () => {
         config: { config_revision: cfg.revision },
         evaluation: EVALUATION,
         idempotency_key: `${key}-${Date.now()}`,
-        parent_task_id: null,
       }, token)
       const taskId: number = task.task.id
       await expect(async () => {

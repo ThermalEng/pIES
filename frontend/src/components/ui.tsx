@@ -504,7 +504,7 @@ export function TaskOutcomeBadge({ outcome }: { outcome: TaskOutcome | null }) {
   const { t } = useI18n()
   if (!outcome) return null
   const variant: BadgeVariant =
-    outcome === 'normal_completion' ? 'success' : outcome === 'partial_batch' ? 'warning' : 'neutral'
+    outcome === 'normal_completion' ? 'success' : outcome === 'restricted_results' ? 'warning' : 'neutral'
   return <Badge label={t(`ies.task.outcome_${outcome}`)} variant={variant} icon={outcome === 'normal_completion' ? 'check' : 'warning'} />
 }
 

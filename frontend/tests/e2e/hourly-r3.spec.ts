@@ -97,7 +97,6 @@ test.describe('R3: 曲线读取失败可见', () => {
       config: { config_revision: cfg.revision },
       evaluation: EVALUATION,
       idempotency_key: `r3fail-${Date.now()}`,
-      parent_task_id: null,
     }, userToken)
     const taskId: number = task.task.id
     await expect(async () => {
@@ -267,7 +266,6 @@ test.describe('R3: 曲线读取失败可见', () => {
       config: { config_revision: cfg.revision },
       evaluation: EVALUATION,
       idempotency_key: `r3slow-${Date.now()}`,
-      parent_task_id: null,
     }, userToken)
     const taskId: number = task.task.id
     await expect(async () => {
