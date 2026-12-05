@@ -245,8 +245,14 @@ async function captureSealedCard(page: Page): Promise<SealedCardSnapshot> {
     const kpi = kpiBlock(label)
     const ddEl = kpi.locator('dd')
     const rawVal = ((await ddEl.getAttribute('title')) ?? '').trim()
+    const visibleDd = norm(await ddEl.textContent())
     const sub = norm(await kpi.locator('.ies-kpi__sub').textContent())
-    return rawVal ? `${rawVal} 年 ${sub}` : `— ${sub}`
+    if (rawVal) {
+      expect(visibleDd).toContain('年')
+      return `${rawVal} 年 ${sub}`
+    }
+    expect(visibleDd).toBe('—')
+    return `— ${sub}`
   }
   const staticPayback = await readPayback('静态回收期')
   const dynamicPayback = await readPayback('动态回收期')

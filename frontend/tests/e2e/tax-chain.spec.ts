@@ -967,9 +967,9 @@ test.describe('D3: 税务主链(财务页→提交→求解→税额→评估→
 
     // Verify visible rows in ResultsPage across tabs & Level-2 depreciation sub-tab, including the typed source identity.
     await page.getByRole('tab', { name: '财务与现金流' }).click()
-    await expect(
-      page.locator('tr').filter({ hasText: 'replacement_recovery / CF[t=3]' }).locator(`[title="${receipt.amount}"]`),
-    ).toBeVisible()
+    const recoveryRow = page.locator('tr').filter({ hasText: 'replacement_recovery / CF[t=3]' })
+    await expect(recoveryRow.locator(`[title="${receipt.amount}"]`)).toBeVisible()
+    await expect(recoveryRow).toContainText(fin.currency)
     await page.getByRole('tab', { name: '过程与税务' }).click()
     await page.locator('section.ies-card').filter({
       has: page.getByRole('heading', { name: '所得税、计税折旧、亏损与派生税费', exact: true }),

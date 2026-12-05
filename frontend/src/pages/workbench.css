@@ -615,7 +615,7 @@
 .ies-summary {
   font-size: var(--ies-fs-sm);
   font-weight: 600;
-  color: var(--ies-primary);
+  color: var(--ies-primary-text);
   cursor: pointer;
   margin-bottom: var(--ies-space-2);
 }
@@ -1080,7 +1080,7 @@
 .ies-chart__legend-reset {
   border: 0;
   background: transparent;
-  color: var(--ies-primary);
+  color: var(--ies-primary-text);
   font-size: var(--ies-fs-xs);
   cursor: pointer;
   padding: 2px var(--ies-space-1);

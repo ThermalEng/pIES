@@ -1299,9 +1299,9 @@ button {
 
 .ies-tutorial__nav-link[aria-current='true'] {
   background: var(--ies-primary-subtle);
-  color: var(--ies-primary);
+  color: var(--ies-primary-text);
   font-weight: 600;
-  border-left-color: var(--ies-primary);
+  border-left-color: var(--ies-primary-text);
 }
 
 /* 右侧内容 */
@@ -1382,7 +1382,7 @@ button {
   height: 26px;
   border-radius: var(--ies-radius-full);
   background: var(--ies-primary-subtle);
-  color: var(--ies-primary);
+  color: var(--ies-primary-text);
   font-weight: 700;
   font-size: var(--ies-fs-sm);
   display: inline-flex;
@@ -1595,7 +1595,7 @@ button {
 }
 
 .ies-login__locale:hover {
-  background: var(--ies-color-surface-3);
+  background: var(--ies-color-surface);
   border-color: var(--ies-color-border-strong);
   color: var(--ies-color-text);
 }
@@ -2222,9 +2222,9 @@ button {
 
 .ies-help__nav-link[aria-current='page'] {
   background: var(--ies-primary-subtle);
-  color: var(--ies-primary);
+  color: var(--ies-primary-text);
   font-weight: 600;
-  border-left-color: var(--ies-primary);
+  border-left-color: var(--ies-primary-text);
 }
 
 .ies-help__missing {
@@ -2312,7 +2312,7 @@ button {
   background: var(--ies-color-surface-2);
   border: 1px solid var(--ies-color-border);
   border-radius: var(--ies-radius-sm);
-  color: var(--ies-primary);
+  color: var(--ies-primary-text);
 }
 
 .ies-help__code {
@@ -2356,7 +2356,7 @@ button {
 }
 
 .ies-help__link {
-  color: var(--ies-primary);
+  color: var(--ies-primary-text);
   text-decoration: none;
 }
 

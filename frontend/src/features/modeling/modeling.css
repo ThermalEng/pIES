@@ -38,12 +38,12 @@
 }
 
 .ies-modeling__tab:hover {
-  color: var(--ies-primary);
+  color: var(--ies-primary-text);
 }
 
 .ies-modeling__tab.is-active {
-  color: var(--ies-primary);
-  border-bottom-color: var(--ies-primary);
+  color: var(--ies-primary-text);
+  border-bottom-color: var(--ies-primary-text);
   font-weight: 600;
 }
 
@@ -407,7 +407,7 @@
 .ies-modeling__saved-toggle {
   border: 0;
   background: transparent;
-  color: var(--ies-primary);
+  color: var(--ies-primary-text);
   cursor: pointer;
   font-size: var(--ies-fs-sm);
   padding: 0;

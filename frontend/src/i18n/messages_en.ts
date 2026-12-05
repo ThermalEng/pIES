@@ -621,7 +621,7 @@ export const messagesEn: Record<string, string> = {
   'ies.result.open_export_center': 'Export center',
   'ies.result.solver_details_toggle': 'Solver details',
   'ies.result.solver_vs_econ_note': 'Solver status reflects mathematical convergence only, independent of project profitability or payback.',
-  'ies.result.irr_explain_no_solution': 'Cash flows do not cross break-even in the evaluation horizon; IRR does not exist mathematically (solver succeeded).',
+  'ies.result.irr_explain_no_solution': 'No internal rate of return satisfies the domain for this sealed cashflow (does not indicate a solver failure); refer to NPV and cashflows.',
   'ies.result.irr_explain_multiple': 'Multiple sign changes produce non-unique IRRs; evaluate alongside NPV and cash flows.',
   'ies.result.irr_explain_degenerate': 'Degenerate or all-zero cash flows; IRR is undefined.',
   'ies.result.irr_explain_out_of_domain': 'IRR falls outside the valid numerical domain; refer to NPV.',

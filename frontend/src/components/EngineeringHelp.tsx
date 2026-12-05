@@ -134,23 +134,31 @@ export function EngineeringHelp({ name, semantics, activeOption, children }: Eng
     const cardWidth = popoverRef.current?.offsetWidth ?? 360
     const margin = 12
     const gap = 8
-    const spaceBelow = Math.max(0, window.innerHeight - anchorBottom - gap - margin)
+    const spaceBelowControl = Math.max(0, window.innerHeight - anchorBottom - gap - margin)
     const spaceAbove = Math.max(0, rect.top - gap - margin)
     const cssCap = Math.min(window.innerHeight * 0.72, 448)
     const measuredHeight = popoverRef.current?.scrollHeight ?? 240
     const desiredHeight = Math.min(measuredHeight, cssCap)
-    const headerClearance = 168
-    const usableAbove = Math.max(0, spaceAbove - headerClearance)
+    // 优先展开在关联控件下方(不遮页头也不遮聚焦控件); 下方空间不足时取实际更大侧, 并严守视口边界
     const placement: 'bottom' | 'top' =
-      usableAbove >= desiredHeight || (usableAbove >= 160 && usableAbove >= spaceBelow * 0.7)
-        ? 'top'
-        : 'bottom'
-    const available = placement === 'bottom' ? spaceBelow : Math.max(120, usableAbove)
-    const maxHeight = Math.min(cssCap, available)
+      spaceBelowControl >= Math.min(desiredHeight, 180)
+        ? 'bottom'
+        : spaceAbove >= spaceBelowControl
+          ? 'top'
+          : 'bottom'
+    const bottomAnchor = placement === 'bottom' && spaceBelowControl < 120 ? rect.bottom : anchorBottom
+    const available =
+      placement === 'bottom'
+        ? Math.max(0, window.innerHeight - bottomAnchor - gap - margin)
+        : spaceAbove
+    const maxHeight = Math.max(80, Math.min(cssCap, available || window.innerHeight - margin * 2))
     const effectiveHeight = Math.min(measuredHeight, maxHeight)
-    const top = placement === 'bottom'
-      ? anchorBottom + gap
-      : Math.max(margin, rect.top - effectiveHeight - gap)
+    const rawTop =
+      placement === 'bottom'
+        ? bottomAnchor + gap
+        : rect.top - effectiveHeight - gap
+    const maxTop = Math.max(margin, window.innerHeight - effectiveHeight - margin)
+    const top = Math.min(Math.max(margin, rawTop), maxTop)
     const left = Math.min(Math.max(margin, rect.left), Math.max(margin, window.innerWidth - cardWidth - margin))
     setPos({ top, left, maxHeight, placement })
   }, [])

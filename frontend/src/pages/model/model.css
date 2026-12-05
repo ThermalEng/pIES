@@ -634,9 +634,9 @@
 }
 
 .mp-kind-option--active {
-  border-color: var(--ies-primary);
+  border-color: var(--ies-primary-text);
   background: var(--ies-primary-subtle);
-  color: var(--ies-primary);
+  color: var(--ies-primary-text);
 }
 
 .mp-kind-option--active.mp-kind-option--existing {

@@ -631,7 +631,7 @@ export const messagesZh: Record<string, string> = {
   'ies.result.open_export_center': '导出中心',
   'ies.result.solver_details_toggle': '展开求解细节',
   'ies.result.solver_vs_econ_note': '数学求解状态反映优化/仿真本身是否收敛，独立于财务评价的盈亏与回收表现。',
-  'ies.result.irr_explain_no_solution': '评价期内现金流未出现正负回本拐点，数学上不存在内部收益率（不代表求解失败）。',
+  'ies.result.irr_explain_no_solution': '封存评价结果中不存在满足定义域的内部收益率解（不代表求解失败），请结合 NPV 与现金流评估。',
   'ies.result.irr_explain_multiple': '现金流多次变号导致存在多个内部收益率，请结合 NPV 与现金流表综合判断。',
   'ies.result.irr_explain_degenerate': '现金流接近全零或退化，内部收益率无定义。',
   'ies.result.irr_explain_out_of_domain': '内部收益率超出可解域，请结合 NPV 评估。',

@@ -660,13 +660,13 @@ export default function TasksPage() {
       setFlash(t('ies.task.cancel_ok', { task_id: targetId }))
       await Promise.all([
         loadList(),
-        targetId === selectedId ? loadDetail() : Promise.resolve(),
+        targetId === inspectedId ? loadDetail() : Promise.resolve(),
       ])
     } catch (err) {
       setActionError(translateError(err as ApiError))
       setCancelTarget(null)
     }
-  }, [cancelTarget, loadDetail, loadList, projectId, selectedId, t])
+  }, [cancelTarget, inspectedId, loadDetail, loadList, projectId, t])
 
   const doRetry = useCallback(async () => {
     if (!retryTarget) return
@@ -678,13 +678,13 @@ export default function TasksPage() {
       setFlash(t('ies.task.retry_ok'))
       await Promise.all([
         loadList(),
-        targetId === selectedId ? loadDetail() : Promise.resolve(),
+        targetId === inspectedId ? loadDetail() : Promise.resolve(),
       ])
     } catch (err) {
       setActionError(translateError(err as ApiError))
       setRetryTarget(null)
     }
-  }, [loadDetail, loadList, projectId, retryTarget, selectedId, t])
+  }, [inspectedId, loadDetail, loadList, projectId, retryTarget, t])
 
   const cancellable = detail && (detail.status === 'queued' || detail.status === 'running' || detail.status === 'cancelling')
   const retryable = detail && (detail.status === 'failed' || detail.status === 'timed_out' || detail.status === 'cancelled')
