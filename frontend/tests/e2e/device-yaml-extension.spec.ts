@@ -272,8 +272,10 @@ test.describe('外部设备 YAML 制品', () => {
     // (重新登录取 token 会顶掉 UI 会话, 故所有 UI 读取先于取 token)。
     const ctorLabel = page.getByText(/建设总额|Construction total/i).first()
     await expect(ctorLabel).toBeVisible({ timeout: 30_000 })
+    const ctorDd = ctorLabel.locator('xpath=following-sibling::dd[1]')
+    const pageConstructionTotalVisible = ((await ctorDd.textContent()) ?? '').trim()
     const pageConstructionTotal = (
-      (await ctorLabel.locator('xpath=following-sibling::dd[1]').textContent()) ?? ''
+      (await ctorDd.getAttribute('title')) ?? pageConstructionTotalVisible
     ).trim()
 
     // HTTP oracle: 快照身份 + 结果身份 + 可手算关键量。
@@ -370,6 +372,7 @@ test.describe('外部设备 YAML 制品', () => {
 
     // 结果页封存卡展示与 oracle 同一手算事实(建设总额), 非只检查页面可达。
     expect(pageConstructionTotal).toContain(fin.construction_total)
+    expect(pageConstructionTotalVisible).toContain(fin.construction_total_unit)
 
     // 证据落盘(本地, 不入库)。
     const outDir = process.env.E2E_OUTPUT_DIR ?? '/app/e2e/test-results'
