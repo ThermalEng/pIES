@@ -36,33 +36,33 @@
 
 ## 🎬 真实系统全流程动态演示
 
-以下动态演示与界面截图全部来自 **园区综合能源规划项目** 实测算例（电网 `20 MW` + 光伏 `3,125 kW` + 储能 `5,000 kWh / 2,500 kW` + 14 组 30 分钟负荷/光伏/分月电价 CSV，内置 **HiGHS 1.7.2 MILP** 全局优化至 `Gap 0.0%`）：
+以下动态演示与界面截图全部采集自 **pIES v1.6.0** 运行中的内置离线示范项目 **园区光伏与燃气供热（`campus-pv-gas.zip`）**（电网 + 光伏 + 燃气锅炉 + 燃气源 + 热负荷多能拓扑，内置 **HiGHS 1.7.3 MILP** 容器化求解并生成完整财务现金流与工程调度曲线）：
 
 <p align="center">
-  <img src="frontend/src/assets/brand/pies-workbench-tour.gif" alt="pIES 真实操作工作流动态演示：自定义设备模板 → 14 组 30min 时序数据绑定 → 拓扑与储能参数 → 系统方程与优化目标 → E=26 年求解总览 → 438,288 步出力曲线" width="90%" />
+  <img src="frontend/src/assets/brand/pies-workbench-tour.gif" alt="pIES v1.6.0 真实操作工作流动态演示：系统建模多能画布 → 规划配置 → 任务中心快照溯源 → 浅色结果总览与现金流 → 深色工程调度曲线" width="90%" />
 </p>
 
-### 实景界面速览（建模 · 规划 · 求解 · 时序曲线）
+### 实景界面速览（建模 · 规划 · 结果总览 · 深色工程曲线）
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="frontend/src/assets/brand/showcase-canvas.png" alt="系统建模画布：电网、电负荷、光伏与电池储能拓扑及右侧参数抽屉" width="100%" /><br />
-      <sub><strong>1. 声明式多能网络画布与参数抽屉</strong> — <code>grid</code>（20 MW）、<code>pv_existing</code>（3.125 MW）、<code>battery</code>（5,000 kWh / 2,500 kW）连接与存量/新增混装</sub>
+      <img src="frontend/src/assets/brand/showcase-canvas.png" alt="系统建模画布：电网、光伏、燃气锅炉、燃气源与热负荷电/热/气多能拓扑" width="100%" /><br />
+      <sub><strong>1. 声明式多能网络画布</strong> — 左侧设备库按载能分组，画布以电（蓝）/ 热（朱橙）/ 气（暖金）区分接口与多能流向</sub>
     </td>
     <td width="50%" align="center">
-      <img src="frontend/src/assets/brand/showcase-planning.png" alt="规划配置：系统技术方程 system_equations YAML 与最大化税后 NPV 目标" width="100%" /><br />
-      <sub><strong>2. 系统技术方程与规划目标</strong> — 显式声明 <code>system_equations: allocation</code> 分配规则与 <code>maximize system.after_tax_npv</code> 优化目标</sub>
+      <img src="frontend/src/assets/brand/showcase-planning.png" alt="规划配置：规划目标、设备决策变量与边界、命名规划约束及系统技术方程" width="100%" /><br />
+      <sub><strong>2. 规划目标、决策变量与约束</strong> — 表单与完整 YAML 视图无损切换，显式声明规划目标、设备变量边界与命名约束</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="frontend/src/assets/brand/showcase-results-light.png" alt="结果分析总览：14 组数据绑定、已证明最优 Gap 0.0% 与 E=26 年评价参数" width="100%" /><br />
-      <sub><strong>3. 不可变求解证据与长周期评价</strong> — 14 组 30min 数据同次优化，<code>E=26 (K=1, N=25)</code> 收敛至 <code>Gap 0.0%</code> 与最优性认证</sub>
+      <img src="frontend/src/assets/brand/showcase-results-light.png" alt="结果分析总览：扁平财务 KPI 条、求解状态认证与全宽评价现金流柱状图" width="100%" /><br />
+      <sub><strong>3. 不可变求解证据与财务总览（浅色）</strong> — 求解状态认证、扁平化核心财务 KPI 指标与封存评价现金流柱状图</sub>
     </td>
     <td width="50%" align="center">
-      <img src="frontend/src/assets/brand/showcase-results-dark.png" alt="工程与曲线：438,288 步全周期调度窗口 0–999 多设备出力与储能充放波形" width="100%" /><br />
-      <sub><strong>4. 438,288 步高分辨率调度曲线</strong> — 原始步长不抽稀窗口浏览（<code>step 0–999</code>），直观观测光伏峰值、电网交互与储能协同波形</sub>
+      <img src="frontend/src/assets/brand/showcase-results-dark.png" alt="工程与曲线（深色）：多能载能语义曲线与重合曲线交替虚线提示" width="100%" /><br />
+      <sub><strong>4. 工程调度曲线与深色科研主题（深色）</strong> — 3 阶炭灰深色工作台，原始步长不抽稀窗口浏览与重合曲线双色交替虚线提示</sub>
     </td>
   </tr>
 </table>
