@@ -8,11 +8,18 @@
 
 import { useEffect, useState } from 'react'
 
-import { Alert, Button, EmptyState, FormField, Input, Spinner, Table, TBody, TD, TH, THead, TR } from '../../../components/ui'
+import { Alert, Badge, Button, Card, EmptyState, FormField, Input, Spinner, Table, TBody, TD, TH, THead, TR } from '../../../components/ui'
 import { useI18n } from '../../../i18n'
-import { formatDateTime } from '../../../lib/format'
 import type { AuditEntry } from '../../../types'
 import { useAdminAudit } from '../hooks/useAdminAudit'
+
+/** 审计时间精确到秒（YYYY-MM-DD HH:mm:ss），便于区分同分钟内连续事件顺序。 */
+function formatAuditDateTime(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
 
 /** 操作者展示: 类型恒保留(如 system), ID 缺席仅省略、不伪造用户。 */
 function actorText(entry: AuditEntry): string {
@@ -30,8 +37,9 @@ function traceText(entry: AuditEntry): string {
   return entry.request_id ?? entry.trace_id ?? '—'
 }
 
-export function AdminAuditPanel() {
-  const { t } = useI18n()
+export function AdminAuditPanel({ title, subtitle }: { title?: string; subtitle?: string } = {}) {
+  const { t, locale } = useI18n()
+  const zh = locale === 'zh'
   const { state, actions } = useAdminAudit()
   const [action, setAction] = useState('')
   const [entityType, setEntityType] = useState('')
@@ -74,13 +82,37 @@ export function AdminAuditPanel() {
   const showInitialLoading = state.loading && state.entries === null && state.error === null
 
   return (
-    <div>
-      <div className="ies-projects__toolbar" role="group" aria-label={t('ies.audit.filters')}>
+    <>
+      {title ? (
+        <div className="ies-page-header" style={{ marginBottom: 0 }}>
+          <div>
+            <h1 className="ies-page-title">{title}</h1>
+            {subtitle ? <p className="ies-page-subtitle">{subtitle}</p> : null}
+          </div>
+          <Button variant="secondary" size="sm" loading={state.loading} onClick={applyFilters}>
+            {t('ies.common.refresh')}
+          </Button>
+        </div>
+      ) : null}
+      <Card
+        title={zh ? '审计记录' : 'Audit records'}
+        flush
+        actions={
+          state.entries !== null ? (
+            <Badge
+              label={zh ? `已加载 ${state.entries.length} 条` : `${state.entries.length} loaded`}
+              variant="neutral"
+              size="sm"
+            />
+          ) : undefined
+        }
+      >
+      <div className="ies-audit-toolbar" role="group" aria-label={t('ies.audit.filters')}>
         <FormField label={t('ies.admin.audit_action')} htmlFor="audit-filter-action">
           <Input
             id="audit-filter-action"
             value={action}
-            placeholder="project.version_created"
+            placeholder={zh ? '例如：project.version_created' : 'e.g. project.version_created'}
             onChange={(event) => setAction(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter') applyFilters()
@@ -91,7 +123,7 @@ export function AdminAuditPanel() {
           <Input
             id="audit-filter-entity-type"
             value={entityType}
-            placeholder="project_version"
+            placeholder={zh ? '例如：project_version' : 'e.g. project_version'}
             onChange={(event) => setEntityType(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter') applyFilters()
@@ -102,6 +134,7 @@ export function AdminAuditPanel() {
           <Input
             id="audit-filter-entity-id"
             value={entityId}
+            placeholder={zh ? '数字 ID' : 'Numeric ID'}
             inputMode="numeric"
             invalid={entityIdError !== null}
             onChange={(event) => {
@@ -113,28 +146,30 @@ export function AdminAuditPanel() {
             }}
           />
         </FormField>
-        <div>
-          <Button variant="primary" size="sm" onClick={applyFilters}>
+        <div className="ies-flex">
+          <Button variant="secondary" size="md" onClick={applyFilters}>
             {t('ies.audit.apply_filters')}
           </Button>
-          <Button variant="secondary" size="sm" onClick={resetFilters}>
+          <Button variant="ghost" size="md" onClick={resetFilters}>
             {t('ies.audit.reset_filters')}
           </Button>
         </div>
       </div>
 
       {showInitialLoading ? (
-        <div role="status">
+        <div className="ies-page-placeholder" role="status">
           <Spinner label={t('ies.common.loading')} />
         </div>
       ) : null}
 
       {state.error !== null && state.entries === null ? (
-        <Alert variant="error" title={t('ies.common.load_failed', { reason: state.error })}>
-          <Button variant="secondary" size="sm" onClick={actions.retry}>
-            {t('ies.common.retry')}
-          </Button>
-        </Alert>
+        <div style={{ padding: 'var(--ies-space-4)' }}>
+          <Alert variant="error" title={t('ies.common.load_failed', { reason: state.error })}>
+            <Button variant="secondary" size="sm" onClick={actions.retry}>
+              {t('ies.common.retry')}
+            </Button>
+          </Alert>
+        </div>
       ) : null}
 
       {state.entries !== null && state.entries.length === 0 && state.error === null ? (
@@ -155,13 +190,13 @@ export function AdminAuditPanel() {
           <TBody>
             {state.entries.map((entry) => (
               <TR key={entry.id} data-entry-id={entry.id}>
-                <TD>
-                  <span title={entry.occurred_at}>{formatDateTime(entry.occurred_at)}</span>
+                <TD className="ies-col-nowrap ies-mono">
+                  <span title={entry.occurred_at}>{formatAuditDateTime(entry.occurred_at)}</span>
                 </TD>
-                <TD>{entry.action}</TD>
-                <TD>{actorText(entry)}</TD>
-                <TD>{entityText(entry)}</TD>
-                <TD>{traceText(entry)}</TD>
+                <TD className="ies-mono">{entry.action}</TD>
+                <TD className="ies-col-nowrap ies-mono">{actorText(entry)}</TD>
+                <TD className="ies-col-nowrap ies-mono">{entityText(entry)}</TD>
+                <TD className="ies-mono ies-text-note">{traceText(entry)}</TD>
               </TR>
             ))}
           </TBody>
@@ -169,20 +204,23 @@ export function AdminAuditPanel() {
       ) : null}
 
       {state.error !== null && state.entries !== null ? (
-        <Alert variant="error" title={t('ies.common.load_failed', { reason: state.error })}>
-          <Button variant="secondary" size="sm" onClick={actions.retry}>
-            {t('ies.common.retry')}
-          </Button>
-        </Alert>
+        <div style={{ padding: 'var(--ies-space-4)' }}>
+          <Alert variant="error" title={t('ies.common.load_failed', { reason: state.error })}>
+            <Button variant="secondary" size="sm" onClick={actions.retry}>
+              {t('ies.common.retry')}
+            </Button>
+          </Alert>
+        </div>
       ) : null}
 
       {state.nextCursor !== null && state.error === null ? (
-        <div className="ies-projects__loadmore">
+        <div className="ies-projects__loadmore" style={{ padding: 'var(--ies-space-4)' }}>
           <Button variant="secondary" loading={state.loadingMore} onClick={actions.loadMore}>
             {t('ies.common.more')}
           </Button>
         </div>
       ) : null}
-    </div>
+      </Card>
+    </>
   )
 }

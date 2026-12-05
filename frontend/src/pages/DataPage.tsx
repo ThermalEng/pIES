@@ -24,6 +24,7 @@ import {
   Card,
   Dialog,
   EmptyState,
+  FileInput,
   FormField,
   Input,
   Select,
@@ -44,11 +45,19 @@ import {
 import { formatDateTime, formatPercent } from '../lib/format'
 import type { Dataset, DatasetVersion, Diagnostic, Project } from '../types'
 
-function provenanceSummary(provenance: Record<string, unknown> | null): string {
+const SOURCE_CATEGORY_LABELS: Record<string, [string, string]> = {
+  builtin_sample: ['内置样例', 'Built-in sample'],
+  user_upload: ['用户上传', 'User upload'],
+  mcp_upload: ['MCP 上传', 'MCP upload'],
+  imported: ['项目包导入', 'Package import'],
+}
+
+function provenanceSummary(provenance: Record<string, unknown> | null, zh: boolean): string {
   if (!provenance) return '—'
-  return [provenance.source_category, provenance.conversion_note]
-    .filter((value): value is string => typeof value === 'string' && value.length > 0)
-    .join(' · ') || '—'
+  const rawCategory = typeof provenance.source_category === 'string' ? provenance.source_category : ''
+  const category = rawCategory ? (SOURCE_CATEGORY_LABELS[rawCategory]?.[zh ? 0 : 1] ?? rawCategory) : ''
+  const note = typeof provenance.conversion_note === 'string' ? provenance.conversion_note : ''
+  return [category, note].filter((v) => v.length > 0).join(' · ') || '—'
 }
 
 /** 最新版本质量摘要徽章(文字 + 图标 + 形状三重编码)。 */
@@ -346,7 +355,7 @@ function UploadDialog({ projectId, open, onClose, onUploaded }: UploadDialogProp
                 id="dset-name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. 园区负荷 2025"
+                placeholder={locale === 'zh' ? '例如：园区负荷 2025' : 'e.g. Campus Load 2025'}
               />
             </FormField>
             {fileResolution ? (
@@ -376,11 +385,20 @@ function UploadDialog({ projectId, open, onClose, onUploaded }: UploadDialogProp
               {pt('ies.data.price_file_note')}
             </Alert>
           ) : null}
-          <FormField label={pt('ies.data.file')} required htmlFor="dset-file">
-            <Input
+          <FormField
+            label={pt('ies.data.file')}
+            required
+            htmlFor="dset-file"
+            hint={
+              locale === 'zh'
+                ? '仅支持带标准元数据头的 ies.device-data 或 ies.price-series CSV（分辨率须与项目基准一致）。'
+                : 'Supports ies.device-data or ies.price-series CSV with schema header matching project resolution.'
+            }
+          >
+            <FileInput
               id="dset-file"
-              type="file"
               accept=".csv,text/csv"
+              fileName={file?.name ?? null}
               onChange={(e) => inspectFile(e.target.files?.[0] ?? null)}
             />
           </FormField>
@@ -808,20 +826,20 @@ function PreviewDialog({ dataset, versions, projectId, onClose }: {
               </Select>
             </FormField>
           </div>
-          <form className="ies-flex" onSubmit={(event) => { event.preventDefault(); setAppliedStart(start) }}>
+          <form className="ies-form-row--end ies-mb-3" onSubmit={(event) => { event.preventDefault(); setAppliedStart(start) }}>
             <FormField label={zh ? '指定起始 step' : 'Start step'} htmlFor="profile-start">
               <Input id="profile-start" type="number" min={0} max={profile.row_count - 1} step={1} value={start}
                 onChange={(event) => setStart(event.target.value)} />
             </FormField>
-            <Button type="submit" variant="secondary">{zh ? '定位' : 'Go to step'}</Button>
+            <Button type="submit" variant="secondary" size="md">{zh ? '定位' : 'Go to step'}</Button>
           </form>
           <LineChart ariaLabel={zh ? '原分辨率曲线' : 'Original-resolution curve'} xLabel="step"
             xOffset={profile.start_step} yLabel={profile.unit}
             maxPoints={profile.values.length} series={[{ key: label, label, color, values: profile.values }]} />
-          <p>step {profile.start_step}–{profile.start_step + profile.values.length - 1} / {profile.row_count}</p>
-          <dl>
+          <p className="ies-text-note ies-mono ies-mt-2">step {profile.start_step}–{profile.start_step + profile.values.length - 1} / {profile.row_count}</p>
+          <dl className="ies-kv-grid">
             {Object.entries(profile.summary).map(([key, value]) => (
-              <div className="ies-flex" key={key}>
+              <div className="ies-kv-grid__item" key={key}>
                 <dt>
                   {PROFILE_METRICS[key]?.[zh ? 0 : 1] ?? key}
                   {PROFILE_SERIES_UNIT_METRICS.has(key) && ` (${profile.unit})`}
@@ -855,7 +873,8 @@ export function DataPage() {
   // project 为 null 时以 projectLoading/projectError 区分加载中与失败,
   // 不把 null 解读为正常项目, 不猜默认值。
   const { projectId: pid, project, projectLoading, projectError, refreshDetailed } = useWorkbench()
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+  const zh = locale === 'zh'
 
   const [datasets, setDatasets] = useState<Dataset[] | null>(null)
   const [versions, setVersions] = useState<Record<number, DatasetVersion[]>>({})
@@ -1013,23 +1032,22 @@ export function DataPage() {
   }
 
   return (
-    <div>
+    <div className="ies-stack">
       <div className="ies-page-header">
         <div>
-          <h1 className="ies-page-title">{t('ies.data.title')}</h1>
+          <h2 className="ies-page-title">{t('ies.data.title')}</h2>
           <p className="ies-page-subtitle">
-            {`${proj.name} · `}
-            {pt('ies.data.resolution')} · {proj.project_baseline.resolution}
+            {pt('ies.data.resolution')} · <span className="ies-mono">{proj.project_baseline.resolution}</span>
           </p>
         </div>
-        <div className="ies-flex">
-          <Button variant="secondary" size="md" icon="download" loading={templateBusy} onClick={() => void downloadTemplate('device')}>
+        <div className="ies-flex ies-flex--wrap">
+          <Button variant="secondary" size="sm" icon="download" loading={templateBusy} onClick={() => void downloadTemplate('device')}>
             {pt('ies.data.step_file_mode')} · {t('ies.data.template')}
           </Button>
-          <Button variant="secondary" size="md" icon="download" loading={templateBusy} onClick={() => void downloadTemplate('price')}>
+          <Button variant="secondary" size="sm" icon="download" loading={templateBusy} onClick={() => void downloadTemplate('price')}>
             {pt('ies.data.price_file_mode')} · {t('ies.data.template')}
           </Button>
-          <Button variant="secondary" size="md" icon="plus" disabled={busyBind !== null} onClick={() => setSampleOpen(true)}>
+          <Button variant="secondary" size="sm" icon="plus" disabled={busyBind !== null} onClick={() => setSampleOpen(true)}>
             {pt('ies.data.sample_generate')}
           </Button>
           <Button variant="primary" size="md" icon="upload" disabled={busyBind !== null} onClick={() => setUploadOpen(true)}>
@@ -1065,7 +1083,7 @@ export function DataPage() {
                 <TH>{pt('ies.data.provenance_source')}</TH>
                 <TH>{pt('ies.data.license')}</TH>
                 <TH>{pt('ies.data.binding')}</TH>
-                <TH>{t('ies.common.actions')}</TH>
+                <TH className="ies-th-right">{t('ies.common.actions')}</TH>
               </TR>
             </THead>
             <TBody>
@@ -1093,7 +1111,7 @@ export function DataPage() {
                       <QualityBadge version={v} />
                     </TD>
                     <TD>
-                      <span className="ies-mono">{provenanceSummary(v?.provenance ?? null)}</span>
+                      <span>{provenanceSummary(v?.provenance ?? null, zh)}</span>
                     </TD>
                     <TD>{v?.license ?? '—'}</TD>
                     <TD>
@@ -1112,8 +1130,8 @@ export function DataPage() {
                         )
                       })()}
                     </TD>
-                    <TD>
-                      <div className="ies-flex">
+                    <TD align="right" className="ies-col-nowrap">
+                      <div className="ies-table__actions">
                         <Button
                           variant="secondary"
                           size="sm"
@@ -1124,10 +1142,10 @@ export function DataPage() {
                         >
                           {pt('ies.data.bind')}
                         </Button>
-                        <Button variant="ghost" size="sm" onClick={() => setVersionsTarget(ds)}>
+                        <Button variant="secondary" size="sm" onClick={() => setVersionsTarget(ds)}>
                           {t('ies.data.versions')}
                         </Button>
-                        <Button variant="ghost" size="sm" onClick={() => setPreviewTarget(ds)}>
+                        <Button variant="secondary" size="sm" onClick={() => setPreviewTarget(ds)}>
                           {t('ies.data.sample')}
                         </Button>
                       </div>

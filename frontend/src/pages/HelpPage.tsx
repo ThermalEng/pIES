@@ -13,7 +13,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Link, NavLink, useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 
 import { useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
@@ -66,14 +66,14 @@ function TreeNode({
   const isActive = id === current
   return (
     <li className="ies-help__nav-item">
-      <NavLink
+      <Link
         to={`/help/${locale}/${id}`}
         className="ies-help__nav-link"
         aria-current={isActive ? 'page' : undefined}
         onClick={onNavigate}
       >
         {node.title}
-      </NavLink>
+      </Link>
       {node.children.length > 0 && (
         <ul className="ies-help__nav-list">
           {node.children.map((child, i) => (
@@ -149,31 +149,35 @@ function renderInline(text: string, key: number, locale: string): ReactNode {
   return <span key={key}>{text}</span>
 }
 
+/** 生成标题锚点 ID（稳定且避免重名）。 */
+function headingAnchorId(index: number): string {
+  return `help-sec-${index}`
+}
+
 /** Markdown 块渲染器(标题/段落/列表/表格/引用/代码块)。
  *
  * locale 用于把相对 .md 内部链接解析为 /help/{locale}/{pageId} 客户端路由
- * (FE-DOC-01 §12.3); useCaptureClicks 捕获后经 onLink 导航, 不整页刷新。
+ * (FE-DOC-01 §12.3); 跳过正文首行与页面标题重复的 # H1，保持全页唯一 H1。
  */
-function MarkdownContent({ content, locale }: { content: string; locale: string }) {
-  const blocks = useMemo(() => splitBlocks(content), [content])
+function MarkdownContent({ blocks, locale }: { blocks: Block[]; locale: string }) {
   return (
     <div className="ies-help__markdown">
       {blocks.map((block, i) => (
-        <MarkdownBlock key={i} block={block} locale={locale} />
+        <MarkdownBlock key={i} block={block} index={i} locale={locale} />
       ))}
     </div>
   )
 }
 
 /** 渲染单个块。 */
-function MarkdownBlock({ block, locale }: { block: Block; locale: string }) {
+function MarkdownBlock({ block, index, locale }: { block: Block; index: number; locale: string }) {
   switch (block.type) {
     case 'h1':
-      return <h1 className="ies-help__h1">{renderInline(block.raw, 0, locale)}</h1>
+      return <h2 id={headingAnchorId(index)} className="ies-help__h2">{renderInline(block.raw, 0, locale)}</h2>
     case 'h2':
-      return <h2 className="ies-help__h2">{renderInline(block.raw, 0, locale)}</h2>
+      return <h2 id={headingAnchorId(index)} className="ies-help__h2">{renderInline(block.raw, 0, locale)}</h2>
     case 'h3':
-      return <h3 className="ies-help__h3">{renderInline(block.raw, 0, locale)}</h3>
+      return <h3 id={headingAnchorId(index)} className="ies-help__h3">{renderInline(block.raw, 0, locale)}</h3>
     case 'h4':
       return <h4 className="ies-help__h4">{renderInline(block.raw, 0, locale)}</h4>
     case 'h5':
@@ -254,6 +258,7 @@ export default function HelpPage() {
   const { lang, pageId } = useParams<{ lang?: string; pageId?: string }>()
   const [manifest, setManifest] = useState<HelpManifest | null>(null)
   const [navOpen, setNavOpen] = useState(false)
+  const [activeTocId, setActiveTocId] = useState<string | null>(null)
 
   useEffect(() => {
     let alive = true
@@ -303,6 +308,30 @@ export default function HelpPage() {
 
   const currentPage =
     manifest && currentLocale && currentId ? manifest.pages[`${currentLocale}/${currentId}`] : null
+
+  const renderedBlocks = useMemo(() => {
+    if (!currentPage) return []
+    const all = splitBlocks(currentPage.content)
+    // 首块为 # H1 时避免与页面顶部 <h1 className="ies-help__title"> 重复渲染双重 H1
+    return all.length > 0 && all[0].type === 'h1' ? all.slice(1) : all
+  }, [currentPage])
+
+  const tocItems = useMemo(
+    () =>
+      renderedBlocks
+        .map((block, index) => ({ block, index }))
+        .filter(({ block }) => block.type === 'h2' || block.type === 'h3')
+        .map(({ block, index }) => ({
+          id: headingAnchorId(index),
+          level: block.type === 'h3' ? 3 : 2,
+          text: block.raw.replace(/`([^`]+)`/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1'),
+        })),
+    [renderedBlocks],
+  )
+
+  useEffect(() => {
+    setActiveTocId(tocItems[0]?.id ?? null)
+  }, [tocItems])
 
   // 章节定位(当前目录树中位置)
   const position = useMemo(() => {
@@ -375,27 +404,47 @@ export default function HelpPage() {
 
         <main className="ies-help__content">
           {currentPage ? (
-            <article className="ies-help__article">
-              <h1 className="ies-help__title">{currentPage.title}</h1>
-              <MarkdownContent content={currentPage.content} locale={currentLocale!} />
-              <nav className="ies-help__pager" aria-label={pt('ies.help.pager')}>
-                {position.prev && (
-                  <Link to={`/help/${currentLocale}/${position.prev}`} className="ies-btn ies-btn--ghost ies-btn--sm">
-                    ← {pt('ies.help.prev')}
-                  </Link>
-                )}
-                <span className="ies-help__meta">
-                  {interpolate(pt('ies.help.updated'), {
-                    date: new Date(currentPage.updatedAt).toLocaleDateString(locale === 'en' ? 'en-US' : 'zh-CN'),
-                  })}
-                </span>
-                {position.next && (
-                  <Link to={`/help/${currentLocale}/${position.next}`} className="ies-btn ies-btn--ghost ies-btn--sm">
-                    {pt('ies.help.next')} →
-                  </Link>
-                )}
-              </nav>
-            </article>
+            <div className="ies-help__main-grid">
+              <article className="ies-help__article">
+                <h1 className="ies-help__title">{currentPage.title}</h1>
+                <MarkdownContent blocks={renderedBlocks} locale={currentLocale!} />
+                <nav className="ies-help__pager" aria-label={pt('ies.help.pager')}>
+                  {position.prev && (
+                    <Link to={`/help/${currentLocale}/${position.prev}`} className="ies-btn ies-btn--ghost ies-btn--sm">
+                      ← {pt('ies.help.prev')}
+                    </Link>
+                  )}
+                  <span className="ies-help__meta">
+                    {interpolate(pt('ies.help.updated'), {
+                      date: new Date(currentPage.updatedAt).toLocaleDateString(locale === 'en' ? 'en-US' : 'zh-CN'),
+                    })}
+                  </span>
+                  {position.next && (
+                    <Link to={`/help/${currentLocale}/${position.next}`} className="ies-btn ies-btn--ghost ies-btn--sm">
+                      {pt('ies.help.next')} →
+                    </Link>
+                  )}
+                </nav>
+              </article>
+              {tocItems.length >= 2 ? (
+                <aside className="ies-help__toc" aria-label={locale === 'en' ? 'On this page' : '本页目录'}>
+                  <h2 className="ies-help__toc-title">{locale === 'en' ? 'On this page' : '本页目录'}</h2>
+                  <ul className="ies-help__toc-list">
+                    {tocItems.map((item) => (
+                      <li key={item.id}>
+                        <a
+                          href={`#${item.id}`}
+                          className={`ies-help__toc-link ${item.level === 3 ? 'ies-help__toc-link--h3' : 'ies-help__toc-link--h2'}${activeTocId === item.id ? ' is-active' : ''}`}
+                          onClick={() => setActiveTocId(item.id)}
+                        >
+                          {item.text}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </aside>
+              ) : null}
+            </div>
           ) : (
             <div className="ies-page-placeholder">
               <h1 className="ies-page-title">{pt('ies.help.not_found')}</h1>

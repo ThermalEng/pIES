@@ -18,7 +18,7 @@ import {
 import type { PlanningConfigBody, PlanningConstraintDto, PlanningVariableDto } from '../features/config'
 import { getModel } from '../features/modeling'
 import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
-import { errorMessage } from '../i18n'
+import { errorMessage, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
 import { ApiError } from '../types'
 import SystemEquationsEditor from './SystemEquationsEditor'
@@ -54,6 +54,8 @@ const CONSTRAINT_TYPES = [
 ]
 
 export default function PlanningPage() {
+  const { locale } = useI18n()
+  const zh = locale === 'zh'
   const { domains: platformSemantics, error: semanticsError } = usePlatformSemantics()
   const { id } = useParams()
   const projectId = id === undefined ? undefined : Number(id)
@@ -272,10 +274,10 @@ export default function PlanningPage() {
   if (loadError) return <div className="ies-page-placeholder"><Alert variant="error">{loadError}</Alert></div>
 
   return (
-    <div className="ies-stack">
+    <div className="ies-stack ies-reading-band">
       <div className="ies-page-header">
         <div>
-          <h1 className="ies-page-title">{pt('ies.planning.title')}</h1>
+          <h2 className="ies-page-title">{pt('ies.planning.title')}</h2>
           <p className="ies-page-subtitle">
             {revision === null ? pt('ies.planning.unsaved') : pt('ies.planning.revision', { revision })}
           </p>
@@ -284,13 +286,28 @@ export default function PlanningPage() {
           {pt('ies.planning.save')}
         </Button>
       </div>
-      <p>{pt('ies.planning.intro')}</p>
-      <SystemEquationsEditor key={projectId} projectId={projectId} />
-      <div className="ies-flex" role="group" aria-label={pt('ies.planning.view_label')}>
-        <Button variant={view === 'form' ? 'primary' : 'secondary'} disabled={saving}
-          onClick={() => switchView('form')}>{pt('ies.planning.form_tab')}</Button>
-        <Button variant={view === 'document' ? 'primary' : 'secondary'} disabled={saving}
-          onClick={() => switchView('document')}>{pt('ies.planning.document_tab')}</Button>
+      <p className="ies-text-secondary" style={{ margin: 0 }}>{pt('ies.planning.intro')}</p>
+      <div className="ies-flex ies-flex--between ies-flex--wrap">
+        <div className="ies-segmented" role="group" aria-label={pt('ies.planning.view_label')}>
+          <button
+            type="button"
+            className={`ies-segmented__btn${view === 'form' ? ' is-active' : ''}`}
+            aria-pressed={view === 'form'}
+            disabled={saving}
+            onClick={() => switchView('form')}
+          >
+            {pt('ies.planning.form_tab')}
+          </button>
+          <button
+            type="button"
+            className={`ies-segmented__btn${view === 'document' ? ' is-active' : ''}`}
+            aria-pressed={view === 'document'}
+            disabled={saving}
+            onClick={() => switchView('document')}
+          >
+            {pt('ies.planning.document_tab')}
+          </button>
+        </div>
       </div>
       {notice && <Alert variant="success">{notice}</Alert>}
       {formError && <Alert variant="error">{formError}</Alert>}
@@ -302,25 +319,27 @@ export default function PlanningPage() {
         <Card title={pt('ies.planning.document_tab')}>
           <FormField label={pt('ies.planning.document_label')} htmlFor="planning-yaml"
             hint={pt('ies.planning.document_hint')}>
-            <Textarea id="planning-yaml" value={documentText} spellCheck={false}
-              onChange={(e) => setDocumentText(e.target.value)} rows={24} />
+            <Textarea id="planning-yaml" className="ies-code-textarea" value={documentText} spellCheck={false}
+              onChange={(e) => setDocumentText(e.target.value)} rows={18} />
           </FormField>
         </Card>
       ) : (<>
       <Card title={pt('ies.planning.objective')}>
-        <FormField
-          label={pt('ies.planning.sense')}
-          htmlFor="planning-sense"
-          required
-          semantics={domainSemantics(platformSemantics, 'planning', 'sense')}
-          activeOption={sense}
-        >
-          <Select id="planning-sense" value={sense} onChange={(e) => setSense(e.target.value as Sense)}>
-            <option value="">{pt('ies.planning.choose')}</option>
-            <option value="minimize">{pt('ies.planning.minimize')}</option>
-            <option value="maximize">{pt('ies.planning.maximize')}</option>
-          </Select>
-        </FormField>
+        <div className="ies-form-grid--bounded">
+          <FormField
+            label={pt('ies.planning.sense')}
+            htmlFor="planning-sense"
+            required
+            semantics={domainSemantics(platformSemantics, 'planning', 'sense')}
+            activeOption={sense}
+          >
+            <Select id="planning-sense" value={sense} onChange={(e) => setSense(e.target.value as Sense)}>
+              <option value="">{pt('ies.planning.choose')}</option>
+              <option value="minimize">{pt('ies.planning.minimize')}</option>
+              <option value="maximize">{pt('ies.planning.maximize')}</option>
+            </Select>
+          </FormField>
+        </div>
         <FormField
           label={pt('ies.planning.expression')}
           htmlFor="planning-expression"
@@ -328,18 +347,18 @@ export default function PlanningPage() {
           hint={pt('ies.planning.expression_hint')}
           semantics={domainSemantics(platformSemantics, 'planning', 'objective_expression')}
         >
-          <Textarea id="planning-expression" value={expression} onChange={(e) => setExpression(e.target.value)}
-            rows={3} />
+          <Textarea id="planning-expression" className="ies-code-textarea ies-textarea--compact" value={expression} onChange={(e) => setExpression(e.target.value)}
+            rows={2} />
         </FormField>
       </Card>
 
       <Card title={pt('ies.planning.variables')}>
-        <p>{pt('ies.planning.variables_help')}</p>
+        <p className="ies-text-secondary ies-mb-2">{pt('ies.planning.variables_help')}</p>
         {variables.map((row, index) => (
           <div key={row.id} className="ies-item-divider">
-            <div className="ies-flex ies-flex--between" style={{ marginBottom: 'var(--ies-space-2)' }}>
+            <div className="ies-flex ies-flex--between ies-mb-2">
               <strong>{pt('ies.planning.variable_number', { number: index + 1 })}</strong>
-              <Button size="sm" variant="secondary" onClick={() => setVariables((current) => current.filter((x) => x.id !== row.id))}>
+              <Button size="sm" variant="danger-outline" onClick={() => setVariables((current) => current.filter((x) => x.id !== row.id))}>
                 {pt('ies.planning.remove')}
               </Button>
             </div>
@@ -356,7 +375,7 @@ export default function PlanningPage() {
                     <Input
                       id={'planning-var-device-' + row.id}
                       value={row.device_ref}
-                      placeholder="手动输入实例引用 (如 pv_new)"
+                      placeholder={zh ? '手动输入实例引用（如 pv_new）' : 'Enter instance ref (e.g. pv_new)'}
                       onChange={(e) => updateVariable(row.id, { device_ref: e.target.value })}
                     />
                   </div>
@@ -369,7 +388,7 @@ export default function PlanningPage() {
                     >
                       <option value="">{pt('ies.planning.choose')}</option>
                       {row.device_ref && !devices.some((d) => d.ref === row.device_ref) && (
-                        <option value={row.device_ref}>{`${row.device_ref} (当前引用)`}</option>
+                        <option value={row.device_ref}>{zh ? `${row.device_ref}（当前引用）` : `${row.device_ref} (current)`}</option>
                       )}
                       {devices.map((d) => (
                         <option key={d.ref} value={d.ref}>
@@ -377,13 +396,13 @@ export default function PlanningPage() {
                         </option>
                       ))}
                     </Select>
-                    <div style={{ marginTop: 'var(--ies-space-1)' }}>
+                    <div className="ies-mt-2">
                       <button
                         type="button"
                         className="ies-link-button"
                         onClick={() => updateVariable(row.id, { manual: true })}
                       >
-                        手动输入引用
+                        {zh ? '手动输入引用' : 'Enter ref manually'}
                       </button>
                     </div>
                   </div>
@@ -392,17 +411,17 @@ export default function PlanningPage() {
                     <Input
                       id={'planning-var-device-' + row.id}
                       value={row.device_ref}
-                      placeholder="输入实例引用 (如 pv_new)"
+                      placeholder={zh ? '输入实例引用（如 pv_new）' : 'Enter instance ref (e.g. pv_new)'}
                       onChange={(e) => updateVariable(row.id, { device_ref: e.target.value })}
                     />
                     {devices.length > 0 && (
-                      <div style={{ marginTop: 'var(--ies-space-1)' }}>
+                      <div className="ies-mt-2">
                         <button
                           type="button"
                           className="ies-link-button"
                           onClick={() => updateVariable(row.id, { manual: false })}
                         >
-                          从设备列表选择
+                          {zh ? '从设备列表选择' : 'Pick from device list'}
                         </button>
                       </div>
                     )}
@@ -432,7 +451,7 @@ export default function PlanningPage() {
             </div>
           </div>
         ))}
-        <div style={{ marginTop: 'var(--ies-space-3)' }}>
+        <div className="ies-mt-3">
           <Button variant="secondary" onClick={() => setVariables((current) => [...current, {
             id: newId(), name: '', device_ref: '', parameter: '', lower_bound: '', upper_bound: '', unit: '',
           }])}>{pt('ies.planning.add_variable')}</Button>
@@ -440,12 +459,17 @@ export default function PlanningPage() {
       </Card>
 
       <Card title={pt('ies.planning.constraints')}>
-        <p>{pt('ies.planning.constraints_help')}</p>
+        <p className="ies-text-secondary ies-mb-2">{pt('ies.planning.constraints_help')}</p>
+        {constraints.length === 0 ? (
+          <p className="ies-text-note" style={{ margin: 0 }}>
+            {zh ? '当前尚未添加命名规划约束，可按需点击下方按钮新增。' : 'No named planning constraints yet. Click below to add one if needed.'}
+          </p>
+        ) : null}
         {constraints.map((row, index) => (
           <div key={row.id} className="ies-item-divider">
-            <div className="ies-flex ies-flex--between" style={{ marginBottom: 'var(--ies-space-2)' }}>
+            <div className="ies-flex ies-flex--between ies-mb-2">
               <strong>{pt('ies.planning.constraint_number', { number: index + 1 })}</strong>
-              <Button size="sm" variant="secondary" onClick={() => setConstraints((current) => current.filter((x) => x.id !== row.id))}>
+              <Button size="sm" variant="danger-outline" onClick={() => setConstraints((current) => current.filter((x) => x.id !== row.id))}>
                 {pt('ies.planning.remove')}
               </Button>
             </div>
@@ -473,18 +497,18 @@ export default function PlanningPage() {
               </FormField>
             </div>
             <FormField label={pt('ies.planning.expression')} htmlFor={'planning-con-expression-' + row.id} required>
-              <Textarea id={'planning-con-expression-' + row.id} value={row.expression}
+              <Textarea id={'planning-con-expression-' + row.id} className="ies-code-textarea" value={row.expression}
                 onChange={(e) => updateConstraint(row.id, { expression: e.target.value })} rows={2} />
             </FormField>
             {row.type === 'step_relation' && (
-              <p>{pt('ies.planning.step_references_hint')}</p>
+              <p className="ies-text-note">{pt('ies.planning.step_references_hint')}</p>
             )}
             {row.type === 'amount_relation' && (
-              <p>{pt('ies.planning.amount_references_hint')}</p>
+              <p className="ies-text-note">{pt('ies.planning.amount_references_hint')}</p>
             )}
           </div>
         ))}
-        <div style={{ marginTop: 'var(--ies-space-3)' }}>
+        <div className="ies-mt-3">
           <Button variant="secondary" onClick={() => setConstraints((current) => [...current, {
             id: newId(), name: '', type: '', expression: '', enabled: true,
           }])}>{pt('ies.planning.add_constraint')}</Button>
@@ -492,6 +516,7 @@ export default function PlanningPage() {
       </Card>
       </>)}
       </fieldset>
+      <SystemEquationsEditor key={projectId} projectId={projectId} />
     </div>
   )
 }

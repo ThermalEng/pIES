@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { parseDocument, stringify } from 'yaml'
 import { getProject, putDraftCommands } from '../features/projects'
-import { Alert, Button, Card, FormField, Textarea } from '../components/ui'
+import { Alert, Badge, Button, Card, FormField, Textarea } from '../components/ui'
 import { errorMessage, useI18n } from '../i18n'
 
 /** Complete document view, not an allocation-policy or device-specific form. */
 export default function SystemEquationsEditor({ projectId }: { projectId: number }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const [text, setText] = useState('')
   const [revision, setRevision] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
@@ -45,15 +45,34 @@ export default function SystemEquationsEditor({ projectId }: { projectId: number
     finally { setBusy(false) }
   }
 
-  return <Card title={t('ies.system.title')}>
-    <p>{t('ies.system.hint')}</p>
-    {error && <Alert variant="error">{error}</Alert>}
-    {saved && <Alert variant="success">{t('ies.system.saved')}</Alert>}
-    <FormField label={t('ies.system.document')} htmlFor="system-equations-yaml">
-      <Textarea id="system-equations-yaml" value={text} rows={18} spellCheck={false}
-        disabled={busy || revision === null} onChange={(event) => { setText(event.target.value); setSaved(false) }} />
-    </FormField>
-    <Button disabled={busy || revision === null} onClick={() => void save()}>{t('ies.system.save')}</Button>
-    <Button variant="secondary" disabled={busy} onClick={() => void load()}>{t('ies.system.reload')}</Button>
-  </Card>
+  return (
+    <Card
+      title={t('ies.system.title')}
+      actions={<Badge size="sm" variant="neutral" label={locale === 'zh' ? '独立保存至项目草稿' : 'Saves separately to project draft'} />}
+    >
+      <p className="ies-text-secondary ies-mb-2">{t('ies.system.hint')}</p>
+      {error && <Alert variant="error">{error}</Alert>}
+      {saved && <Alert variant="success">{t('ies.system.saved')}</Alert>}
+      <FormField label={t('ies.system.document')} htmlFor="system-equations-yaml">
+        <Textarea
+          id="system-equations-yaml"
+          className="ies-code-textarea"
+          value={text}
+          rows={7}
+          spellCheck={false}
+          disabled={busy || revision === null}
+          onChange={(event) => { setText(event.target.value); setSaved(false) }}
+        />
+      </FormField>
+      <div className="ies-flex ies-flex--wrap ies-mt-3">
+        <Button variant="secondary" disabled={busy || revision === null} onClick={() => void save()}>{t('ies.system.save')}</Button>
+        <Button variant="secondary" disabled={busy} onClick={() => void load()}>{t('ies.system.reload')}</Button>
+        <span className="ies-text-note">
+          {locale === 'zh'
+            ? '系统方程独立保存至项目草稿，与上方「保存规划配置」互不影响。'
+            : 'Saved separately to the project draft, independent of "Save planning config".'}
+        </span>
+      </div>
+    </Card>
+  )
 }

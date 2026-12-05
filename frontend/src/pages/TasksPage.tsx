@@ -880,6 +880,22 @@ export default function TasksPage() {
                       </>
                     )
                   })()}
+                  {detail.calc_snapshot ? (
+                    <>
+                      <dt>{t('ies.task.snapshot')}</dt>
+                      <dd className="ies-mono">
+                        #{detail.calc_snapshot.id}
+                        {detail.calc_snapshot.random_seed !== null &&
+                        detail.calc_snapshot.random_seed !== undefined
+                          ? ` · seed ${detail.calc_snapshot.random_seed}`
+                          : ''}
+                        {detail.calc_snapshot.config_revision !== null &&
+                        detail.calc_snapshot.config_revision !== undefined
+                          ? ` · ${t('ies.task.snapshot_config_revision', { revision: detail.calc_snapshot.config_revision })}`
+                          : ''}
+                      </dd>
+                    </>
+                  ) : null}
                   {detail.progress?.stage && detail.status !== 'completed' ? (
                     <>
                       <dt>{t('ies.task.stage')}</dt>
@@ -945,7 +961,7 @@ export default function TasksPage() {
                 </div>
 
                 {/* 次要技术信息(运行资源与尝试历史)默认折叠, 按需展开 */}
-                {(detail.progress?.detail.worker_resources || detail.attempts.length > 0 || detail.calc_snapshot) ? (
+                {(detail.progress?.detail.worker_resources || detail.attempts.length > 0) ? (
                   <details className="ies-disclosure" style={{ marginTop: 'var(--ies-space-4)' }}>
                     <summary className="ies-disclosure__summary">{t('ies.task.tech_details')}</summary>
                     <div className="ies-disclosure__body">
@@ -954,22 +970,6 @@ export default function TasksPage() {
                         <dd className="ies-mono">
                           {detail.attempt_count}/{detail.max_attempts}
                         </dd>
-                        {detail.calc_snapshot ? (
-                          <>
-                            <dt>{t('ies.task.snapshot')}</dt>
-                            <dd className="ies-mono">
-                              #{detail.calc_snapshot.id}
-                              {detail.calc_snapshot.random_seed !== null &&
-                              detail.calc_snapshot.random_seed !== undefined
-                                ? ` · seed ${detail.calc_snapshot.random_seed}`
-                                : ''}
-                              {detail.calc_snapshot.config_revision !== null &&
-                              detail.calc_snapshot.config_revision !== undefined
-                                ? ` · ${t('ies.task.snapshot_config_revision', { revision: detail.calc_snapshot.config_revision })}`
-                                : ''}
-                            </dd>
-                          </>
-                        ) : null}
                       </dl>
                       <WorkerResourcesView resources={detail.progress?.detail.worker_resources} />
                       {detail.attempts.length > 1 ? (

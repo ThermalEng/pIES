@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { Link } from 'react-router-dom'
 
-import { Alert, Button, Card, FormField, Input, Select, Spinner } from '../components/ui'
+import { Alert, Badge, Button, Card, FormField, Input, Select, Spinner } from '../components/ui'
 import { getBindingDraft, saveBindings } from '../features/assembly-bindings'
 import type { BindingDraft, CostBindingDto, DriverTargetDto, TariffBindingDto, DemandBindingDto } from '../features/assembly-bindings'
 import { getEffectiveFinance } from '../features/finance'
@@ -15,7 +15,7 @@ import { listDeviceTypes } from '../features/modeling'
 import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import { ApiError } from '../types'
 import type { DeviceTypeSpec } from '../types'
-import { errorMessage } from '../i18n'
+import { errorMessage, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
 
 type Aggregation = '' | 'integrate_positive' | 'sum_positive'
@@ -74,7 +74,33 @@ function declaredDrivers(catalog: EffectiveCatalog | null, financeType: string):
 }
 
 export default function EconomicBindingsPage() {
+  const { locale } = useI18n()
+  const zh = locale === 'zh'
   const { domains: platformSemantics, error: semanticsError } = usePlatformSemantics()
+  const kindLabel = (kind?: string) => {
+    if (kind === 'existing') return zh ? '存量' : 'Existing'
+    if (kind === 'new') return zh ? '新建' : 'New'
+    return kind ?? ''
+  }
+  const aggLabel = (agg: Exclude<Aggregation, ''>) => {
+    if (agg === 'integrate_positive') return zh ? '正向积分（integrate_positive）' : 'Integrate positive'
+    if (agg === 'sum_positive') return zh ? '正向求和（sum_positive）' : 'Sum positive'
+    return agg
+  }
+  const carrierLabel = (carrier: string) => {
+    const map: Record<string, [string, string]> = {
+      electricity: ['电', 'Electricity'],
+      heat: ['热', 'Heat'],
+      gas: ['燃气', 'Gas'],
+      cool: ['冷', 'Cooling'],
+    }
+    return map[carrier]?.[zh ? 0 : 1] ?? carrier
+  }
+  const dirLabel = (dir: string) => {
+    if (dir === 'purchase') return zh ? '购入' : 'Purchase'
+    if (dir === 'sale') return zh ? '售出' : 'Sale'
+    return dir
+  }
   const { id } = useParams()
   const projectId = id === undefined ? undefined : Number(id)
   const counter = useRef(0)
@@ -286,10 +312,10 @@ export default function EconomicBindingsPage() {
   if (loadError) return <Alert variant="error">{loadError}</Alert>
 
   return (
-    <div className="ies-stack">
+    <div className="ies-stack ies-reading-band">
       <div className="ies-page-header">
         <div>
-          <h1 className="ies-page-title">{pt('ies.bindings.title')}</h1>
+          <h2 className="ies-page-title">{pt('ies.bindings.title')}</h2>
           <p className="ies-page-subtitle">{pt('ies.bindings.revision', { revision: revision ?? '—' })}</p>
         </div>
         <div className="ies-flex">
@@ -297,10 +323,10 @@ export default function EconomicBindingsPage() {
           <Button onClick={() => void save()} loading={busy === 'save'} disabled={busy !== null || !catalog}>{pt('ies.bindings.save')}</Button>
         </div>
       </div>
-      <p>{pt('ies.bindings.intro')}</p>
+      <p className="ies-text-secondary" style={{ margin: 0 }}>{pt('ies.bindings.intro')}</p>
       {catalog === null && (
         <Alert variant="warning">
-          {pt('ies.bindings.no_effective')} <Link to={'/projects/' + projectId + '/finance'}>{pt('ies.bindings.finance_link')}</Link>
+          {pt('ies.bindings.no_effective')} <Link to={'/projects/' + projectId + '/finance'} className="ies-inline-link">{pt('ies.bindings.finance_link')}</Link>
         </Alert>
       )}
       {notice && <Alert variant="success">{notice}</Alert>}
@@ -309,11 +335,11 @@ export default function EconomicBindingsPage() {
       {devices.length === 0 && <Alert variant="info">{pt('ies.bindings.no_devices')}</Alert>}
       {orphans.length > 0 && (
         <Card title={pt('ies.bindings.orphans')}>
-          <p>{pt('ies.bindings.orphans_hint')}</p>
+          <p className="ies-text-secondary ies-mb-2">{pt('ies.bindings.orphans_hint')}</p>
           {orphans.map((name) => (
-            <div key={name} className="ies-flex">
-              <strong>{name}</strong>
-              <Button size="sm" variant="secondary" disabled={busy !== null}
+            <div key={name} className="ies-flex ies-flex--between ies-item-divider">
+              <strong className="ies-mono">{name}</strong>
+              <Button size="sm" variant="danger-outline" disabled={busy !== null}
                 onClick={() => setOrphans((current) => current.filter((v) => v !== name))}>
                 {pt('ies.bindings.remove')}
               </Button>
@@ -324,54 +350,62 @@ export default function EconomicBindingsPage() {
 
       <fieldset disabled={busy !== null} className="ies-fieldset-reset">
         <Card title={pt('ies.bindings.cost_title')}>
-          <p>{pt('ies.bindings.cost_help')}</p>
+          <p className="ies-text-secondary ies-mb-2">{pt('ies.bindings.cost_help')}</p>
           {costs.map((cost) => {
             const device = devices.find((d) => d.name === cost.instance)
             const spec = deviceSpec(cost.instance)
             const driverNames = declaredDrivers(catalog, cost.financeType)
             return (
               <div key={cost.instance} className="ies-item-divider">
-                <h3 className="ies-section-subtitle">
-                  {cost.instance} <span className="ies-text-note">({device?.device_type}, {device?.kind})</span>
-                </h3>
-                <div className="ies-form-grid--compact">
-                  <FormField
-                    label={pt('ies.bindings.cost_mode')}
-                    htmlFor={'binding-mode-' + cost.instance}
-                    required
-                    semantics={domainSemantics(platformSemantics, 'economic_bindings', 'cost_mode')}
-                    activeOption={cost.mode}
-                  >
-                    <Select id={'binding-mode-' + cost.instance} value={cost.mode}
-                      onChange={(e) => updateCost(cost.instance, { mode: e.target.value as CostRow['mode'] })}>
-                      <option value="">{pt('ies.bindings.choose')}</option>
-                      <option value="none">{pt('ies.bindings.none')}</option>
-                      <option value="costed">{pt('ies.bindings.costed')}</option>
-                    </Select>
-                  </FormField>
-                  {cost.mode === 'costed' && (
+                <div className="ies-binding-device__row">
+                  <div className="ies-binding-device__id">
+                    <strong className="ies-mono">{cost.instance}</strong>
+                    {device?.device_type ? <Badge size="sm" variant="neutral" label={device.device_type} /> : null}
+                    {device?.kind ? <Badge size="sm" variant="neutral" label={kindLabel(device.kind)} /> : null}
+                  </div>
+                  <div className="ies-binding-device__controls">
                     <FormField
-                      label={pt('ies.bindings.finance_type')}
-                      htmlFor={'binding-finance-' + cost.instance}
+                      label={pt('ies.bindings.cost_mode')}
+                      htmlFor={'binding-mode-' + cost.instance}
                       required
-                      semantics={domainSemantics(platformSemantics, 'economic_bindings', 'finance_type')}
+                      semantics={domainSemantics(platformSemantics, 'economic_bindings', 'cost_mode')}
+                      activeOption={cost.mode}
                     >
-                      <Select id={'binding-finance-' + cost.instance} value={cost.financeType}
-                        onChange={(e) => updateCost(cost.instance, { financeType: e.target.value })}>
+                      <Select id={'binding-mode-' + cost.instance} value={cost.mode}
+                        onChange={(e) => updateCost(cost.instance, { mode: e.target.value as CostRow['mode'] })}>
                         <option value="">{pt('ies.bindings.choose')}</option>
-                        {cost.financeType && !Object.hasOwn(catalog?.financeTypes ?? {}, cost.financeType) &&
-                          <option value={cost.financeType}>{cost.financeType}</option>}
-                        {Object.keys(catalog?.financeTypes ?? {}).sort().map((name) => <option key={name} value={name}>{name}</option>)}
+                        <option value="none">{pt('ies.bindings.none')}</option>
+                        <option value="costed">{pt('ies.bindings.costed')}</option>
                       </Select>
                     </FormField>
-                  )}
+                    {cost.mode === 'costed' && (
+                      <FormField
+                        label={pt('ies.bindings.finance_type')}
+                        htmlFor={'binding-finance-' + cost.instance}
+                        required
+                        semantics={domainSemantics(platformSemantics, 'economic_bindings', 'finance_type')}
+                      >
+                        <Select id={'binding-finance-' + cost.instance} value={cost.financeType}
+                          onChange={(e) => updateCost(cost.instance, { financeType: e.target.value })}>
+                          <option value="">{pt('ies.bindings.choose')}</option>
+                          {cost.financeType && !Object.hasOwn(catalog?.financeTypes ?? {}, cost.financeType) &&
+                            <option value={cost.financeType}>{cost.financeType}</option>}
+                          {Object.keys(catalog?.financeTypes ?? {}).sort().map((name) => <option key={name} value={name}>{name}</option>)}
+                        </Select>
+                      </FormField>
+                    )}
+                  </div>
                 </div>
-                {cost.mode === 'costed' && <>
-                  <p className="ies-text-note" style={{ marginBottom: 'var(--ies-space-2)' }}>
+                {cost.mode === 'costed' && <div className="ies-binding-driver-list">
+                  <p className="ies-text-note ies-mb-2">
                     {pt('ies.bindings.available_drivers', { names: driverNames.join(', ') || '—' })}
                   </p>
-                  {cost.drivers.map((row) => (
+                  {cost.drivers.map((row, idx) => (
                     <div key={row.id} className="ies-item-divider--dashed">
+                      <div className="ies-flex ies-flex--between ies-mb-2">
+                        <span className="ies-text-note">{zh ? `驱动因子 #${idx + 1}` : `Driver #${idx + 1}`}</span>
+                        <Button size="sm" variant="danger-outline" onClick={() => updateCost(cost.instance, { drivers: cost.drivers.filter((d) => d.id !== row.id) })}>{pt('ies.bindings.remove_driver')}</Button>
+                      </div>
                       <div className="ies-form-grid--compact">
                         <FormField label={pt('ies.bindings.driver_name')} htmlFor={'binding-driver-' + row.id} required>
                           <Input id={'binding-driver-' + row.id} list={'binding-driver-choices-' + cost.instance} value={row.name}
@@ -387,8 +421,8 @@ export default function EconomicBindingsPage() {
                           <Select id={'binding-source-' + row.id} value={row.source}
                             onChange={(e) => updateDriver(cost.instance, row.id, { source: e.target.value as DriverRow['source'], target: '', aggregation: '' })}>
                             <option value="">{pt('ies.bindings.choose')}</option>
-                            <option value="property">property</option>
-                            <option value="interface">interface</option>
+                            <option value="property">{zh ? '设备属性（property）' : 'Property'}</option>
+                            <option value="interface">{zh ? '设备接口（interface）' : 'Interface'}</option>
                           </Select>
                         </FormField>
                         <FormField label={pt('ies.bindings.driver_target')} htmlFor={'binding-target-' + row.id} required>
@@ -406,33 +440,34 @@ export default function EconomicBindingsPage() {
                           <Select id={'binding-agg-' + row.id} value={row.aggregation}
                             onChange={(e) => updateDriver(cost.instance, row.id, { aggregation: e.target.value as Aggregation })}>
                             <option value="">{pt('ies.bindings.choose')}</option>
-                            {AGGREGATIONS.map((a) => <option key={a} value={a}>{a}</option>)}
+                            {AGGREGATIONS.map((a) => <option key={a} value={a}>{aggLabel(a)}</option>)}
                           </Select>
                         </FormField>}
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 'var(--ies-space-1)' }}>
-                        <Button size="sm" variant="secondary" onClick={() => updateCost(cost.instance, { drivers: cost.drivers.filter((d) => d.id !== row.id) })}>{pt('ies.bindings.remove_driver')}</Button>
                       </div>
                     </div>
                   ))}
                   <datalist id={'binding-driver-choices-' + cost.instance}>{driverNames.map((n) => <option key={n} value={n} />)}</datalist>
                   <datalist id={'binding-props-' + cost.instance}>{Object.keys(spec?.parameters ?? {}).map((n) => <option key={n} value={n} />)}</datalist>
                   <datalist id={'binding-ports-' + cost.instance}>{(spec?.ports ?? []).map((p) => <option key={p.name} value={p.name} />)}</datalist>
-                  <div style={{ marginTop: 'var(--ies-space-2)' }}>
+                  <div className="ies-mt-2">
                     <Button variant="secondary" size="sm" onClick={() => updateCost(cost.instance, { drivers: [...cost.drivers, { id: newId(), name: '', source: '', target: '', aggregation: '' }] })}>{pt('ies.bindings.add_driver')}</Button>
                   </div>
-                </>}
+                </div>}
               </div>
             )
           })}
         </Card>
 
         <Card title={pt('ies.bindings.tariff_title')}>
-          <p>{pt('ies.bindings.tariff_help')}</p>
-          {tariffs.map((row) => {
+          <p className="ies-text-secondary ies-mb-2">{pt('ies.bindings.tariff_help')}</p>
+          {tariffs.map((row, idx) => {
             const spec = deviceSpec(row.instance)
             return (
               <div key={row.id} className="ies-item-divider">
+                <div className="ies-flex ies-flex--between ies-mb-2">
+                  <strong className="ies-mono">{row.bindingId || `#${idx + 1}`}</strong>
+                  <Button size="sm" variant="danger-outline" onClick={() => setTariffs((all) => all.filter((v) => v.id !== row.id))}>{pt('ies.bindings.remove')}</Button>
+                </div>
                 <div className="ies-form-grid--compact">
                   <FormField label={pt('ies.bindings.binding_id')} htmlFor={'tariff-id-' + row.id} required>
                     <Input id={'tariff-id-' + row.id} value={row.bindingId} onChange={(e) => updateTariff(row.id, { bindingId: e.target.value })} />
@@ -447,7 +482,7 @@ export default function EconomicBindingsPage() {
                       <option value="">{pt('ies.bindings.choose')}</option>
                       {row.price && !Object.hasOwn(catalog?.prices ?? {}, row.price) && <option value={row.price}>{row.price}</option>}
                       {Object.entries(catalog?.prices ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([id, p]) =>
-                        <option key={id} value={id}>{id} ({p.carrier}, {p.direction})</option>)}
+                        <option key={id} value={id}>{id}（{carrierLabel(p.carrier)} · {dirLabel(p.direction)}）</option>)}
                     </Select>
                   </FormField>
                   <FormField label={pt('ies.bindings.instance')} htmlFor={'tariff-instance-' + row.id} required>
@@ -458,7 +493,10 @@ export default function EconomicBindingsPage() {
                     </Select>
                   </FormField>
                   <FormField label={pt('ies.bindings.interface')} htmlFor={'tariff-interface-' + row.id} required
-                    hint={(spec?.ports ?? []).filter((p) => p.direction === 'in' || p.direction === 'out').map((p) => p.name).join(', ') || undefined}>
+                    hint={(() => {
+                      const portsText = (spec?.ports ?? []).filter((p) => p.direction === 'in' || p.direction === 'out').map((p) => p.name).join(', ')
+                      return portsText ? `${zh ? '可选接口：' : 'Available ports: '}${portsText}` : undefined
+                    })()}>
                     <Input id={'tariff-interface-' + row.id} list={'tariff-ports-' + row.id} value={row.interfaceId}
                       onChange={(e) => updateTariff(row.id, { interfaceId: e.target.value })} />
                   </FormField>
@@ -471,32 +509,33 @@ export default function EconomicBindingsPage() {
                   >
                     <Select id={'tariff-agg-' + row.id} value={row.aggregation} onChange={(e) => updateTariff(row.id, { aggregation: e.target.value as Aggregation })}>
                       <option value="">{pt('ies.bindings.choose')}</option>
-                      {AGGREGATIONS.map((a) => <option key={a} value={a}>{a}</option>)}
+                      {AGGREGATIONS.map((a) => <option key={a} value={a}>{aggLabel(a)}</option>)}
                     </Select>
                   </FormField>
                 </div>
                 <datalist id={'tariff-ports-' + row.id}>{(spec?.ports ?? []).filter((p) => p.direction === 'in' || p.direction === 'out').map((p) => <option key={p.name} value={p.name} />)}</datalist>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 'var(--ies-space-1)' }}>
-                  <Button size="sm" variant="secondary" onClick={() => setTariffs((all) => all.filter((v) => v.id !== row.id))}>{pt('ies.bindings.remove')}</Button>
-                </div>
               </div>
             )
           })}
-          <div style={{ marginTop: 'var(--ies-space-3)' }}>
+          <div className="ies-mt-3">
             <Button variant="secondary" onClick={() => setTariffs((all) => [...all, { id: newId(), bindingId: '', price: '', instance: '', interfaceId: '', aggregation: '' }])}>{pt('ies.bindings.add_tariff')}</Button>
           </div>
         </Card>
 
         <Card title={pt('ies.bindings.demand_title')}>
-          <p>{pt('ies.bindings.demand_help')}</p>
-          {demands.length === 0 && <p>{pt('ies.bindings.demand_empty')}</p>}
-          {demands.map((row) => {
+          <p className="ies-text-secondary ies-mb-2">{pt('ies.bindings.demand_help')}</p>
+          {demands.length === 0 && <p className="ies-text-note">{pt('ies.bindings.demand_empty')}</p>}
+          {demands.map((row, idx) => {
             const spec = deviceSpec(row.instance)
             // Public descriptor supplies identity, carrier, direction and unit;
             // assembly remains authoritative for power dimension and nonnegativity.
             const ports = (spec?.ports ?? []).filter((p) => p.direction === 'out' && p.energy_carrier === 'electricity')
             return (
               <div key={row.id} className="ies-item-divider">
+                <div className="ies-flex ies-flex--between ies-mb-2">
+                  <strong className="ies-mono">{row.billingId || `#${idx + 1}`}</strong>
+                  <Button size="sm" variant="danger-outline" onClick={() => setDemands((all) => all.filter((v) => v.id !== row.id))}>{pt('ies.bindings.remove')}</Button>
+                </div>
                 <div className="ies-form-grid--compact">
                   <FormField
                     label={pt('ies.bindings.demand_id')}
@@ -529,14 +568,11 @@ export default function EconomicBindingsPage() {
                     </Select>
                   </FormField>
                 </div>
-                {row.instance && ports.length === 0 && <p>{pt('ies.bindings.demand_no_ports')}</p>}
-                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 'var(--ies-space-1)' }}>
-                  <Button size="sm" variant="secondary" onClick={() => setDemands((all) => all.filter((v) => v.id !== row.id))}>{pt('ies.bindings.remove')}</Button>
-                </div>
+                {row.instance && ports.length === 0 && <p className="ies-text-note">{pt('ies.bindings.demand_no_ports')}</p>}
               </div>
             )
           })}
-          <div style={{ marginTop: 'var(--ies-space-3)' }}>
+          <div className="ies-mt-3">
             <Button variant="secondary" onClick={() => setDemands((all) => [...all, { id: newId(), billingId: '', charge: '', instance: '', interfaceId: '' }])}>{pt('ies.bindings.add_demand')}</Button>
           </div>
         </Card>
