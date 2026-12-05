@@ -10,12 +10,44 @@
 import { parseChartNumber } from '../../components/charts'
 import type { CategorySeries } from '../../components/charts'
 import type {
+  EvaluationReportBlock,
   FinancialCostItem,
   FinancialEvaluationBlock,
   FinancialNamedAmount,
 } from '../../types'
 
-export type ResultTab = 'overview' | 'financial' | 'tax' | 'engineering' | 'export'
+export type FixedResultTab = 'overview' | 'financial' | 'tax' | 'engineering' | 'export'
+export type EvaluatorResultTab = `eval:${string}`
+export type ResultTab = FixedResultTab | EvaluatorResultTab
+
+export const EVALUATOR_TAB_PREFIX = 'eval:' as const
+
+export interface EvaluatorTabEntry {
+  id: EvaluatorResultTab
+  evaluator: string
+  label: string
+  report: EvaluationReportBlock
+}
+
+export function makeEvaluatorTabId(evaluator: string): EvaluatorResultTab {
+  return `${EVALUATOR_TAB_PREFIX}${evaluator}`
+}
+
+export function isEvaluatorTab(tab: ResultTab): tab is EvaluatorResultTab {
+  return tab.startsWith(EVALUATOR_TAB_PREFIX)
+}
+
+/** 将自描述评价器报告列表映射为有序的动态顶层页签定义（直接消费公开契约字段）。 */
+export function resolveEvaluatorTabs(
+  reports: readonly EvaluationReportBlock[],
+): EvaluatorTabEntry[] {
+  return reports.map((report) => ({
+    id: makeEvaluatorTabId(report.evaluator),
+    evaluator: report.evaluator,
+    label: report.title || report.evaluator,
+    report,
+  }))
+}
 
 export type ResultDetail =
   | 'cashflows'
@@ -28,7 +60,7 @@ export type ResultDetail =
   | 'transactions'
   | 'hourly'
 
-export const DETAIL_PARENT_TAB: Record<ResultDetail, ResultTab> = {
+export const DETAIL_PARENT_TAB: Record<ResultDetail, FixedResultTab> = {
   cashflows: 'financial',
   operation: 'financial',
   comparison: 'financial',
@@ -40,9 +72,15 @@ export const DETAIL_PARENT_TAB: Record<ResultDetail, ResultTab> = {
   hourly: 'engineering',
 }
 
-const VALID_TABS = new Set<ResultTab>(['overview', 'financial', 'tax', 'engineering', 'export'])
+const VALID_FIXED_TABS = new Set<FixedResultTab>([
+  'overview',
+  'financial',
+  'tax',
+  'engineering',
+  'export',
+])
 
-/** 解析结果页 URL 查询参数；无效值安全回落到 overview/null。 */
+/** 解析结果页 URL 查询参数；支持固定页签与动态评价器页签（eval:<evaluator>），无效值安全回落到 overview/null。 */
 export function parseResultNavigation(params: URLSearchParams): {
   tab: ResultTab
   detail: ResultDetail | null
@@ -51,9 +89,12 @@ export function parseResultNavigation(params: URLSearchParams): {
   if (rawDetail && rawDetail in DETAIL_PARENT_TAB) {
     return { tab: DETAIL_PARENT_TAB[rawDetail], detail: rawDetail }
   }
-  const rawTab = params.get('tab') as ResultTab | null
-  if (rawTab && VALID_TABS.has(rawTab)) {
-    return { tab: rawTab, detail: null }
+  const rawTab = params.get('tab')
+  if (rawTab && VALID_FIXED_TABS.has(rawTab as FixedResultTab)) {
+    return { tab: rawTab as FixedResultTab, detail: null }
+  }
+  if (rawTab && rawTab.startsWith(EVALUATOR_TAB_PREFIX) && rawTab.length > EVALUATOR_TAB_PREFIX.length) {
+    return { tab: rawTab as EvaluatorResultTab, detail: null }
   }
   return { tab: 'overview', detail: null }
 }

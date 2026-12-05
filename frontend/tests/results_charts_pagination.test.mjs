@@ -32,6 +32,7 @@ const {
 const {
   parseResultNavigation,
   buildResultSearchParams,
+  resolveEvaluatorTabs,
   paginateItems,
   buildCashflowChartData,
   buildAnnualOperationChartData,
@@ -90,6 +91,49 @@ assert.deepEqual(parseResultNavigation(new URLSearchParams('?tab=unknown&detail=
   tab: 'overview',
   detail: null,
 })
+assert.deepEqual(
+  parseResultNavigation(new URLSearchParams('?tab=eval:acme.evaluator.carbon@1.0.0')),
+  { tab: 'eval:acme.evaluator.carbon@1.0.0', detail: null },
+)
+assert.deepEqual(parseResultNavigation(new URLSearchParams('?tab=eval:')), {
+  tab: 'overview',
+  detail: null,
+})
+
+{
+  const evalBuilt = buildResultSearchParams(new URLSearchParams('?package=7'), {
+    tab: 'eval:acme.evaluator.carbon@1.0.0',
+    detail: null,
+  })
+  assert.equal(evalBuilt.get('package'), null)
+  assert.equal(evalBuilt.get('tab'), 'eval:acme.evaluator.carbon@1.0.0')
+
+  const tabs = resolveEvaluatorTabs([
+    {
+      evaluator: 'acme.evaluator.carbon@1.0.0',
+      schema: 'ies.evaluation-report',
+      schema_version: '1.0.0',
+      title: 'Carbon Report',
+    },
+    {
+      evaluator: 'acme.evaluator.reliability@1.0.0',
+      schema: 'ies.evaluation-report',
+      schema_version: '1.0.0',
+      title: '',
+    },
+  ])
+  assert.deepEqual(
+    tabs.map((t) => ({ id: t.id, label: t.label, evaluator: t.evaluator })),
+    [
+      { id: 'eval:acme.evaluator.carbon@1.0.0', label: 'Carbon Report', evaluator: 'acme.evaluator.carbon@1.0.0' },
+      {
+        id: 'eval:acme.evaluator.reliability@1.0.0',
+        label: 'acme.evaluator.reliability@1.0.0',
+        evaluator: 'acme.evaluator.reliability@1.0.0',
+      },
+    ],
+  )
+}
 
 {
   const fromPkg = new URLSearchParams('?package=42&tab=financial')
