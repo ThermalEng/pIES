@@ -36,7 +36,7 @@
 
 ## 🎬 Live End-to-End System Tour
 
-All walkthrough frames and UI screenshots below are captured directly from a running **pIES v1.6.0** stack on the built-in offline starter project **Campus PV and Gas Heating (`campus-pv-gas.zip`)** (electricity + heat + gas multi-energy topology solved by containerized **HiGHS 1.7.3 MILP** with sealed financial cash flows and engineering dispatch curves):
+All walkthrough frames and UI screenshots below are captured directly from a running **pIES v1.6.0** stack on the built-in offline starter project **Campus PV and Gas Heating (`campus-pv-gas.zip`)** (electricity + heat + gas multi-energy topology solved by containerized **HiGHS 1.7.2 MILP** (plugin `ies.solver.highs@1.7.3`) with sealed financial cash flows and engineering dispatch curves):
 
 <p align="center">
   <img src="frontend/src/assets/brand/pies-workbench-tour.gif" alt="pIES v1.6.0 end-to-end workflow tour: multi-energy modeling canvas -> planning configuration -> task traceability -> light results overview & cashflow -> dark engineering curves" width="90%" />
