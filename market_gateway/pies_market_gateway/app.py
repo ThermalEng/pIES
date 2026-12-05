@@ -187,7 +187,7 @@ def create_app(
     otp_last_sent: dict[str, float] = {}
     otp_cooldown_lock = threading.Lock()
 
-    app = FastAPI(title="pIES Market Submission Gateway", version="1.5.0")
+    app = FastAPI(title="pIES Market Submission Gateway", version="1.6.0")
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

@@ -293,7 +293,7 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       expect(initResp.status()).toBe(200)
       const initJson = await initResp.json()
       expect(initJson.result.serverInfo.name).toBe('pIES')
-      expect(initJson.result.serverInfo.version).toBe('1.5.0')
+      expect(initJson.result.serverInfo.version).toBe('1.6.0')
 
       const notifResp = await mcpRpc(
         request,
