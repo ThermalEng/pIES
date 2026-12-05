@@ -2488,7 +2488,6 @@ def export_excel(
         overview.append(("计算快照 / Calc snapshot", "—"))
     overview.append(("数据版本 / Data versions", len(dataset_rows)))
     calc_config = snapshot.calc_config_snapshot if snapshot else {}
-    overview.append(("计算配置 / Calc config", f"{len(calc_config.get('params') or {})} 参数 / parameters"))
     algorithm = calc_config.get("algorithm") or calc_config.get("solver")
     overview.append(("算法 / Algorithm", algorithm or "—"))
     overview.append(("结果状态 / Result status", task.status))
