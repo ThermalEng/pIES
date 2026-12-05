@@ -28,8 +28,8 @@ import { useEffectiveTaskContext, useWorkbench } from './workbench'
 type ExportLang = 'zh' | 'en'
 
 export default function ExportPage() {
-  useI18n() // 订阅语言切换,pt() 随全局表联动
-  const { projectId, project } = useWorkbench()
+  const { t } = useI18n() // 订阅语言切换,pt() 随全局表联动
+  const { projectId, project, selectTaskWithDraft, draftLoadingTaskId } = useWorkbench()
   // 有效任务上下文(与结果页同一规则、同一来源)。Excel 固定引用所选任务的证据包;
   // 项目包导出与任务选择无关。
   const taskCtx = useEffectiveTaskContext()
@@ -107,10 +107,10 @@ export default function ExportPage() {
   // 渲染
   // -------------------------------------------------------------------------
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--ies-space-4)' }}>
-      <div className="ies-page-header">
+    <div className="ies-stack ies-reading-band">
+      <div className="ies-page-header" style={{ marginBottom: 0 }}>
         <div>
-          <h1 className="ies-page-title">{pt('ies.export.title')}</h1>
+          <h2 className="ies-page-title">{pt('ies.export.title')}</h2>
           <p className="ies-page-subtitle">{pt('ies.export.subtitle')}</p>
         </div>
       </div>
@@ -139,14 +139,40 @@ export default function ExportPage() {
         </div>
       ) : null}
 
+      <div className="ies-grid ies-grid--cols-2">
       {/* Excel 报告导出 */}
       <Card title={pt('ies.export.excel')}>
-        <p style={{ fontSize: 'var(--ies-fs-sm)', color: 'var(--ies-color-text-secondary)' }}>
+        <p className="ies-text-secondary">
           {pt('ies.export.excel_desc')}
         </p>
         <div className="ies-flex" style={{ marginTop: 'var(--ies-space-3)', flexWrap: 'wrap', gap: 'var(--ies-space-3)', alignItems: 'flex-end' }}>
+          {taskCtx.history.length > 0 ? (
+            <FormField label={pt('ies.export.target_task')} htmlFor="export-task">
+              <Select
+                id="export-task"
+                value={pickedTaskId || ''}
+                disabled={resolving || draftLoadingTaskId !== null || exportBusy !== null}
+                onChange={(e) => {
+                  const nextId = Number(e.target.value)
+                  if (Number.isFinite(nextId) && nextId > 0) {
+                    setExportError(null)
+                    void selectTaskWithDraft(nextId).then((res) => {
+                      if (res.error) setExportError(res.error)
+                    })
+                  }
+                }}
+                style={{ minWidth: 220 }}
+              >
+                {taskCtx.history.map((tk) => (
+                  <option key={tk.id} value={tk.id}>
+                    #{tk.id} · {t(`ies.task.type_${tk.type}`)}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+          ) : null}
           <FormField label={pt('ies.export.lang')} htmlFor="export-lang">
-            <Select id="export-lang" value={lang} onChange={(e) => setLang(e.target.value as ExportLang)}>
+            <Select id="export-lang" value={lang} onChange={(e) => setLang(e.target.value as ExportLang)} style={{ minWidth: 140 }}>
               <option value="zh">{pt('ies.export.lang_zh')}</option>
               <option value="en">{pt('ies.export.lang_en')}</option>
             </Select>
@@ -161,6 +187,11 @@ export default function ExportPage() {
           </Button>
           {resolving ? <Spinner size="sm" /> : null}
         </div>
+        {excelReady ? (
+          <p className="ies-text-note ies-mono" style={{ marginTop: 'var(--ies-space-2)' }}>
+            {pt('ies.export.target_task_option', { task_id: pickedTaskId, package_id: evidence })}
+          </p>
+        ) : null}
         {!resolving && !excelReady && !resolveError ? (
           <div style={{ marginTop: 'var(--ies-space-3)' }}>
             <Alert variant="warning">
@@ -192,6 +223,7 @@ export default function ExportPage() {
           </Button>
         </div>
       </Card>
+      </div>
     </div>
   )
 }

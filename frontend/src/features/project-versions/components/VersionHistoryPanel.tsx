@@ -20,6 +20,11 @@ import { buildCreateRequest, VersionFormError } from '../mappers'
 import type { VersionCreateForm, VersionDetailState, VersionModel } from '../model'
 import type { UseProjectVersions } from '../hooks/useProjectVersions'
 
+function formatVersionReason(reason: string, t: (key: string) => string): string {
+  const known = new Set(['snapshot_freeze', 'imported', 'manual', 'restore', 'apply_scheme'])
+  return known.has(reason) ? t(`ies.versions.reason_${reason}`) : reason
+}
+
 /** 创建对话框(受控表单; 失败保留输入, 由调用方关闭)。 */
 function CreateDialog({
   open,
@@ -133,7 +138,7 @@ function DetailDialog({
           <dt>{t('ies.versions.field_description')}</dt>
           <dd>{detail.version.description ?? '—'}</dd>
           <dt>{t('ies.versions.col_reason')}</dt>
-          <dd>{detail.version.reason}</dd>
+          <dd>{formatVersionReason(detail.version.reason, t)}</dd>
           <dt>{t('ies.versions.col_source')}</dt>
           <dd>
             {detail.version.source_draft_id === null || detail.version.source_draft_revision === null
@@ -269,21 +274,24 @@ export function VersionHistoryPanel({
   }
 
   return (
-    <div className="ies-versions">
-      <Card
-        title={t('ies.versions.history_title')}
-        actions={
-          <Button variant="primary" onClick={openCreate}>
-            {t('ies.versions.create_open')}
-          </Button>
-        }
-      >
+    <div className="ies-stack ies-versions ies-reading-band">
+      <div className="ies-page-header" style={{ marginBottom: 0 }}>
+        <div>
+          <h2 className="ies-page-title">{t('ies.versions.history_title')}</h2>
+        </div>
+        <Button variant="primary" onClick={openCreate}>
+          {t('ies.versions.create_open')}
+        </Button>
+      </div>
+      <Card flush>
         {store.loadError ? (
-          <Alert variant="error" title={t('ies.versions.load_failed')}>
-            {store.loadError}
-          </Alert>
+          <div style={{ padding: 'var(--ies-space-4)' }}>
+            <Alert variant="error" title={t('ies.versions.load_failed')}>
+              {store.loadError}
+            </Alert>
+          </div>
         ) : store.versions === null || store.reloading ? (
-          <div role="status"><Spinner size="md" /> {t('ies.common.loading')}</div>
+          <div style={{ padding: 'var(--ies-space-4)' }} role="status"><Spinner size="md" /> {t('ies.common.loading')}</div>
         ) : store.versions.length === 0 ? (
           <EmptyState
             title={t('ies.versions.empty_title')}
@@ -303,22 +311,23 @@ export function VersionHistoryPanel({
                 <TH>{t('ies.versions.col_created')}</TH>
                 <TH>{t('ies.versions.col_reason')}</TH>
                 <TH>{t('ies.versions.col_source')}</TH>
-                <TH>{t('ies.versions.col_current')}</TH>
               </TR>
             </THead>
             <TBody>
               {store.versions.map((v) => (
                 <TR key={v.id} clickable onClick={() => store.openDetail(v.id)}>
-                  <TD>v{v.version_no}</TD>
-                  <TD>{v.name}</TD>
-                  <TD>{formatDateTime(v.created_at)}</TD>
-                  <TD>{v.reason}</TD>
-                  <TD>{v.source_draft_revision === null ? '—' : `r${v.source_draft_revision}`}</TD>
-                  <TD>
-                    {v.id === currentVersionId ? (
-                      <Badge variant="primary" label={t('ies.versions.current_badge')} />
-                    ) : null}
+                  <TD className="ies-mono">
+                    <div className="ies-form-row">
+                      <span>v{v.version_no}</span>
+                      {v.id === currentVersionId ? (
+                        <Badge variant="primary" label={t('ies.versions.current_badge')} />
+                      ) : null}
+                    </div>
                   </TD>
+                  <TD>{v.name}</TD>
+                  <TD className="ies-mono">{formatDateTime(v.created_at)}</TD>
+                  <TD>{formatVersionReason(v.reason, t)}</TD>
+                  <TD className="ies-mono">{v.source_draft_revision === null ? '—' : `r${v.source_draft_revision}`}</TD>
                 </TR>
               ))}
             </TBody>

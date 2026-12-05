@@ -13,8 +13,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--ies-space-3);
-  height: calc(100vh - var(--ies-topbar-height) - 150px);
-  min-height: 480px;
+  height: calc(100vh - var(--ies-topbar-height) - 108px);
+  min-height: 500px;
 }
 
 .mp-topbar {
@@ -89,7 +89,7 @@
 
 /* 设备面板 */
 .mp-palette {
-  width: 248px;
+  width: 232px;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -100,47 +100,54 @@
 }
 
 .mp-palette__head {
-  padding: var(--ies-space-3) var(--ies-space-4);
+  padding: var(--ies-space-3);
   border-bottom: 1px solid var(--ies-color-border);
 }
 
 .mp-palette__title {
   font-size: var(--ies-fs-sm);
-  font-weight: 700;
+  font-weight: 600;
   color: var(--ies-color-text);
 }
 
 .mp-palette__hint {
   margin-top: 2px;
   font-size: var(--ies-fs-xs);
-  color: var(--ies-color-text-secondary);
+  color: var(--ies-color-text-muted);
+}
+
+.mp-palette__search {
+  margin-top: var(--ies-space-2);
+  min-height: 28px;
+  padding: 4px var(--ies-space-2);
+  font-size: var(--ies-fs-xs);
 }
 
 .mp-palette__list {
   flex: 1;
   overflow-y: auto;
-  padding: var(--ies-space-3);
+  padding: var(--ies-space-2) var(--ies-space-2) var(--ies-space-5);
   display: flex;
   flex-direction: column;
-  gap: var(--ies-space-2);
+  gap: 6px;
 }
 
 .mp-palette-item {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: var(--ies-space-2) var(--ies-space-3);
+  gap: 3px;
+  padding: 7px var(--ies-space-2);
   border: 1px solid var(--ies-color-border);
   border-radius: var(--ies-radius-md);
   background: var(--ies-color-surface-2);
   cursor: grab;
   user-select: none;
-  transition: border-color var(--ies-transition), box-shadow var(--ies-transition);
+  transition: border-color var(--ies-transition), background var(--ies-transition);
 }
 
 .mp-palette-item:hover {
-  border-color: var(--ies-color-border-strong);
-  box-shadow: var(--ies-shadow-sm);
+  border-color: var(--ies-primary-text);
+  background: var(--ies-color-surface);
 }
 
 .mp-palette-item:active {
@@ -157,20 +164,55 @@
   cursor: default;
 }
 
+.mp-palette-item__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ies-space-2);
+}
+
 .mp-palette-item__name {
   font-size: var(--ies-fs-sm);
   font-weight: 600;
   color: var(--ies-color-text);
+  line-height: 1.3;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.mp-palette-item__dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.mp-palette-item__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.mp-palette-item__sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ies-space-2);
+  min-width: 0;
 }
 
 .mp-palette-item__meta {
-  font-size: var(--ies-fs-xs);
-  color: var(--ies-color-text-muted);
+  font-size: 11px;
+  color: var(--ies-color-text-secondary);
+  white-space: nowrap;
 }
 
 .mp-palette-item__id {
   font-family: var(--ies-font-mono);
-  font-size: 0.6875rem;
+  font-size: 10.5px;
   color: var(--ies-color-text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -192,7 +234,7 @@
   width: 100%;
   height: 100%;
   --xy-background-color: var(--ies-color-surface);
-  --xy-background-pattern-dots-color: var(--ies-color-border-strong);
+  --xy-background-pattern-dots-color: var(--ies-canvas-dot);
   --xy-controls-button-background-color: var(--ies-color-surface);
   --xy-controls-button-background-color-hover: var(--ies-color-surface-2);
   --xy-controls-button-color: var(--ies-color-text);
@@ -241,11 +283,12 @@
 
 .mp-node {
   position: relative;
-  min-width: 190px;
-  max-width: 240px;
-  padding: var(--ies-space-2) var(--ies-space-3) var(--ies-space-3);
-  background: var(--ies-color-surface);
-  border: 2px solid var(--ies-color-border-strong);
+  min-width: 196px;
+  max-width: 248px;
+  padding: var(--ies-space-3);
+  background: var(--ies-color-surface-2);
+  border: 1px solid var(--ies-color-border-strong);
+  border-top: 3px solid var(--ies-color-border-strong);
   border-radius: var(--ies-radius-md);
   box-shadow: var(--ies-shadow-sm);
   font-size: var(--ies-fs-xs);
@@ -253,11 +296,11 @@
 }
 
 .mp-node[data-kind='new'] {
-  border-color: var(--ies-primary);
+  border-top-color: var(--ies-primary);
 }
 
 .mp-node[data-kind='existing'] {
-  border-color: var(--ies-neutral);
+  border-top-color: var(--ies-brand-secondary);
 }
 
 .react-flow__node.selected .mp-node {
@@ -273,12 +316,14 @@
 }
 
 .mp-node__name {
-  font-size: var(--ies-fs-sm);
+  font-size: var(--ies-fs-md);
   font-weight: 700;
   color: var(--ies-color-text);
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   min-width: 0;
 }
 
@@ -296,7 +341,7 @@
 
 .mp-node__kind--new {
   background: var(--ies-primary-subtle);
-  color: var(--ies-primary);
+  color: var(--ies-primary-text);
 }
 
 .mp-node__kind--existing {
@@ -305,7 +350,7 @@
 }
 
 .mp-node__type {
-  margin-top: 2px;
+  margin-top: 3px;
   font-size: var(--ies-fs-xs);
   color: var(--ies-color-text-secondary);
   /* 类型徽标仅作信息展示:不拦截指针事件,避免盖住同节点端口手柄的连线手势 */
@@ -327,6 +372,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: var(--ies-fs-xs);
   color: var(--ies-color-text-secondary);
 }
 
@@ -342,11 +388,11 @@
 }
 
 .mp-handle--electricity {
-  background: var(--ies-primary);
+  background: var(--ies-carrier-electricity);
 }
 
 .mp-handle--heat {
-  background: var(--ies-danger);
+  background: var(--ies-carrier-heat);
 }
 
 .mp-handle--cool {
@@ -357,7 +403,8 @@
   background: var(--ies-warning);
 }
 
-.mp-handle--solar {
+.mp-handle--solar,
+.mp-handle--environment {
   background: var(--ies-color-text-muted);
 }
 
@@ -365,7 +412,21 @@
   transform: scale(1.35);
 }
 
-/* 连接线标签 */
+/* 连接线标签（通过 EdgeLabelRenderer 渲染在所有连线路径之上） */
+.mp-edge-pill {
+  position: absolute;
+  pointer-events: none;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  background: var(--ies-color-surface);
+  border: 1px solid var(--ies-color-border);
+  border-radius: 4px;
+  box-shadow: var(--ies-shadow-xs, 0 1px 2px rgba(0, 0, 0, 0.06));
+}
+
 .mp-edge-label {
   font-size: 10px;
   font-weight: 600;

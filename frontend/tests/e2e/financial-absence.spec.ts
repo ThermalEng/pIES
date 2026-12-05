@@ -85,7 +85,7 @@ test.describe('缺席验收: 未评价不伪装通过', () => {
 
     // 页面: 缺席说明出现, 封存财务卡与现金流明细不出现。
     await expect(page.getByText(/快照未请求 solution/).first()).toBeVisible({ timeout: 30_000 })
-    await expect(page.getByText(/评价现金流\(封存\)|Sealed evaluation/i)).toHaveCount(0)
+    await expect(page.getByText(/评价现金流[（(]封存[）)]|Sealed evaluation/i)).toHaveCount(0)
     await expect(page.getByText(/CF\[t=/)).toHaveCount(0)
 
     // HTTP 与页面一致。
@@ -139,7 +139,7 @@ test.describe('缺席验收: 未评价不伪装通过', () => {
     // 页面: 真实任务结局“无推荐方案”徽章 + 非正常缺席说明; 无封存卡。
     await expect(page.getByText('无推荐方案').first()).toBeVisible({ timeout: 30_000 })
     await expect(page.getByText(/本证据未封存财务评价/).first()).toBeVisible({ timeout: 30_000 })
-    await expect(page.getByText(/评价现金流\(封存\)|Sealed evaluation/i)).toHaveCount(0)
+    await expect(page.getByText(/评价现金流[（(]封存[）)]|Sealed evaluation/i)).toHaveCount(0)
     await expect(page.getByText(/CF\[t=/)).toHaveCount(0)
 
     // HTTP 与页面一致。

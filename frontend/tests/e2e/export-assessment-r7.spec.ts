@@ -97,12 +97,8 @@ test.describe('R7: 直接按证据包导出 Excel', () => {
     await waitCompleted(page)
     await openResults(page)
 
-    await page.getByRole('tab', { name: /^导出$|^Export$/i }).click()
-    const exportCard = page.locator('section.ies-card').filter({
-      has: page.getByRole('heading', { name: '导出', exact: true }),
-    })
     const downloadPromise = page.waitForEvent('download', { timeout: 120_000 })
-    await exportCard.getByRole('button', { name: '导出 Excel', exact: true }).click({ timeout: 30_000 })
+    await page.getByRole('button', { name: '导出 Excel', exact: true }).click({ timeout: 30_000 })
     const download = await downloadPromise
     expect(download.suggestedFilename()).toMatch(/\.xlsx$/)
 

@@ -12,8 +12,8 @@
 
 import { useEffect, useMemo, useState } from 'react'
 
-const W = 880
-const PAD = { top: 14, right: 20, bottom: 32, left: 66 }
+const W = 1160
+const PAD = { top: 16, right: 24, bottom: 42, left: 76 }
 
 export interface LineSeries {
   key: string
@@ -51,6 +51,8 @@ export interface LineChartProps {
   toggleable?: boolean
   /** 全部恢复显示按钮文案。 */
   showAllLabel?: string
+  /** 当检测到完全重合曲线时的提示模板（包含 {pairs} 占位）。 */
+  overlapHintTemplate?: string
 }
 
 /** 将后端字符串/数字安全转换为用于 SVG 几何定位的有限数字；无效/缺失返回 null，永不伪造为 0。 */
@@ -63,7 +65,20 @@ export function parseChartNumber(raw: string | number | null | undefined): numbe
   return Number.isFinite(parsed) ? parsed : null
 }
 
-/** 根据非空有限数值计算绘图 Y 轴上下界与 5 个均匀刻度。 */
+/** 计算规整步长（1 / 2 / 2.5 / 5 × 10^k），生成易读的工程坐标刻度。 */
+function niceStep(rawStep: number): number {
+  if (!Number.isFinite(rawStep) || rawStep <= 0) return 1
+  const exp = Math.floor(Math.log10(rawStep))
+  const mag = 10 ** exp
+  const frac = rawStep / mag
+  if (frac <= 1) return 1 * mag
+  if (frac <= 2) return 2 * mag
+  if (frac <= 2.5) return 2.5 * mag
+  if (frac <= 5) return 5 * mag
+  return 10 * mag
+}
+
+/** 根据非空有限数值计算规整 Y 轴上下界与优雅刻度（非负数据不产生无意义负刻度，跨零时必含 0）。 */
 export function computeAxisRange(
   values: (number | null)[],
   includeZero = true,
@@ -78,32 +93,35 @@ export function computeAxisRange(
   if (!Number.isFinite(min) || !Number.isFinite(max)) {
     return { yMin: 0, yMax: 1, ticks: [0, 0.25, 0.5, 0.75, 1] }
   }
+  const allNonNegative = min >= 0
   if (includeZero) {
     min = Math.min(min, 0)
     max = Math.max(max, 0)
   }
-  let yMin: number
-  let yMax: number
   if (min === max) {
     if (min === 0) {
-      yMin = 0
-      yMax = 1
-    } else {
-      const pad = Math.abs(min) * 0.15
-      yMin = includeZero ? Math.min(0, min - pad) : min - pad
-      yMax = includeZero ? Math.max(0, max + pad) : max + pad
+      return { yMin: 0, yMax: 1, ticks: [0, 0.25, 0.5, 0.75, 1] }
     }
+    const pad = Math.abs(min) * 0.2
+    min = allNonNegative ? Math.max(0, min - pad) : min - pad
+    max = max + pad
   } else {
     const span = max - min
-    yMin = includeZero && min === 0 ? 0 : min - span * 0.08
-    yMax = includeZero && max === 0 ? 0 : max + span * 0.08
+    min = allNonNegative ? Math.max(0, min - span * 0.05) : min - span * 0.06
+    max = max + span * 0.06
   }
-  if (yMin >= yMax) {
-    yMin -= 0.5
-    yMax += 0.5
+  const step = niceStep((max - min) / 4)
+  let yMin = Math.floor(min / step) * step
+  if (allNonNegative && yMin < 0) yMin = 0
+  let yMax = Math.ceil(max / step) * step
+  if (yMax <= yMin) yMax = yMin + step
+  const ticks: number[] = []
+  const tickCount = Math.min(8, Math.round((yMax - yMin) / step))
+  for (let i = 0; i <= tickCount; i += 1) {
+    const val = yMin + i * step
+    ticks.push(Math.abs(val) < step * 1e-9 ? 0 : Number(val.toPrecision(12)))
   }
-  const ticks = Array.from({ length: 5 }, (_, i) => yMin + ((yMax - yMin) / 4) * i)
-  return { yMin, yMax, ticks }
+  return { yMin: ticks[0], yMax: ticks[ticks.length - 1], ticks }
 }
 
 /** 为密集离散横轴均匀挑选刻度下标，始终保留首末标签。 */
@@ -171,12 +189,21 @@ function toPolylineSegments(
   return segments
 }
 
-function formatAxisValue(v: number): string {
+function formatAxisValue(v: number, decimalPlaces?: number): string {
   const abs = Math.abs(v)
   if (abs >= 1e9 || (abs > 0 && abs < 0.01)) return v.toExponential(1).replace('e+', 'e')
   if (abs >= 1e6) return `${Number((v / 1e6).toFixed(2))}M`
   if (abs >= 1e4) return `${Number((v / 1e3).toFixed(1))}k`
+  if (decimalPlaces !== undefined && decimalPlaces > 0) return v.toFixed(decimalPlaces)
   return String(Math.round(v * 100) / 100)
+}
+
+function tickDecimals(ticks: number[]): number {
+  if (ticks.length < 2) return 0
+  const step = Math.abs(ticks[1] - ticks[0])
+  if (step >= 1 || step === 0) return 0
+  if (step >= 0.1) return 1
+  return 2
 }
 
 function formatReadoutValue(s: CategorySeries, idx: number, unit?: string): string {
@@ -190,6 +217,53 @@ function formatReadoutValue(s: CategorySeries, idx: number, unit?: string): stri
   return unit ? `${text} ${unit}` : text
 }
 
+/** 为数值步序横轴生成规整刻度下标（如 0/200/400/600/800/999），始终含首末点。 */
+function pickNiceStepIndices(length: number, maxTicks = 6): number[] {
+  if (length <= 0) return []
+  if (length <= maxTicks || maxTicks <= 1) return pickTickIndices(length, maxTicks)
+  const last = length - 1
+  const step = Math.max(1, Math.round(niceStep(last / (maxTicks - 1))))
+  const out: number[] = [0]
+  for (let v = step; v < last; v += step) {
+    if (last - v >= step * 0.35) out.push(v)
+  }
+  out.push(last)
+  return out
+}
+
+/** 检测数值完全重合的序列对（仅比对有限数值，零业务假设）。 */
+function findOverlappingPairs(series: LineSeries[]): [string, string][] {
+  const pairs: [string, string][] = []
+  for (let i = 0; i < series.length; i += 1) {
+    for (let j = i + 1; j < series.length; j += 1) {
+      const a = series[i].values
+      const b = series[j].values
+      const len = Math.min(a.length, b.length)
+      if (len === 0) continue
+      let comparable = 0
+      let identical = true
+      for (let k = 0; k < len; k += 1) {
+        const va = a[k]
+        const vb = b[k]
+        if (va === null && vb === null) continue
+        if (va === null || vb === null) {
+          identical = false
+          break
+        }
+        comparable += 1
+        if (Math.abs(va - vb) > 1e-9 * Math.max(1, Math.abs(va), Math.abs(vb))) {
+          identical = false
+          break
+        }
+      }
+      if (identical && comparable > 0) {
+        pairs.push([series[i].label, series[j].label])
+      }
+    }
+  }
+  return pairs
+}
+
 /** 多序列折线图。 */
 export function LineChart({
   series,
@@ -198,9 +272,10 @@ export function LineChart({
   xLabel,
   xOffset = 0,
   maxPoints = 1000,
-  height = 240,
+  height = 280,
   toggleable = false,
   showAllLabel = '显示全部',
+  overlapHintTemplate,
 }: LineChartProps) {
   const seriesSignature = useMemo(() => series.map((s) => s.key).join('\0'), [series])
   const [hiddenKeys, setHiddenKeys] = useState<Set<string>>(() => new Set())
@@ -220,10 +295,18 @@ export function LineChart({
     const sampledVisible = activeSeries.map((s) => ({ ...s, values: downsample(s.values, step) }))
     const rangeSource = sampledVisible.length > 0 ? sampledVisible : sampledAll
     const flatValues: (number | null)[] = []
+    let hasFinite = false
+    let allNonNegative = true
     for (const s of rangeSource) {
-      for (const v of s.values) flatValues.push(v)
+      for (const v of s.values) {
+        flatValues.push(v)
+        if (v !== null && Number.isFinite(v)) {
+          hasFinite = true
+          if (v < 0) allNonNegative = false
+        }
+      }
     }
-    const { yMin, yMax, ticks } = computeAxisRange(flatValues, false)
+    const { yMin, yMax, ticks } = computeAxisRange(flatValues, hasFinite && allNonNegative)
     const count = sampledAll.reduce((m, s) => Math.max(m, s.values.length), 0)
     return { sampledAll, sampledVisible, step, yMin, yMax, ticks, count }
   }, [series, activeSeries, maxPoints])
@@ -243,8 +326,26 @@ export function LineChart({
     })
   }
 
+  const isolateKey = (key: string) => {
+    setHiddenKeys((prev) => {
+      const allOthers = series.filter((s) => s.key !== key).map((s) => s.key)
+      const alreadyIsolated = allOthers.length > 0 && allOthers.every((k) => prev.has(k)) && !prev.has(key)
+      return alreadyIsolated ? new Set() : new Set(allOthers)
+    })
+  }
+
+  const overlapPairs = useMemo(() => findOverlappingPairs(sampledAll), [sampledAll])
+
   return (
     <figure className="ies-chart">
+      {overlapPairs.length > 0 && overlapHintTemplate ? (
+        <div className="ies-chart__overlap-note" role="status">
+          {overlapHintTemplate.replace(
+            '{pairs}',
+            overlapPairs.map(([a, b]) => `${a} = ${b}`).join('；'),
+          )}
+        </div>
+      ) : null}
       {sampledAll.length > 0 ? (
         <figcaption className="ies-chart__legend">
           {sampledAll.map((s) => {
@@ -256,7 +357,9 @@ export function LineChart({
                   type="button"
                   className={`ies-chart__legend-item ies-chart__legend-btn${hidden ? ' ies-chart__legend-btn--hidden' : ''}`}
                   aria-pressed={!hidden}
+                  title={s.label}
                   onClick={() => toggleKey(s.key)}
+                  onDoubleClick={() => isolateKey(s.key)}
                 >
                   <span className="ies-chart__swatch" style={{ background: s.color }} aria-hidden="true" />
                   {s.label}
@@ -282,28 +385,38 @@ export function LineChart({
         </figcaption>
       ) : null}
       <svg viewBox={`0 0 ${W} ${height}`} className="ies-chart__svg" role="img" aria-label={ariaLabel}>
-        {ticks.map((tv, i) => (
-          <g key={i}>
-            <line
-              x1={PAD.left}
-              x2={W - PAD.right}
-              y1={y(tv)}
-              y2={y(tv)}
-              className="ies-chart__grid"
-            />
-            <text x={PAD.left - 6} y={y(tv) + 3} className="ies-chart__tick" textAnchor="end">
-              {formatAxisValue(tv)}
-            </text>
-          </g>
-        ))}
+        {(() => {
+          const dp = tickDecimals(ticks)
+          return ticks.map((tv, i) => (
+            <g key={i}>
+              <line
+                x1={PAD.left}
+                x2={W - PAD.right}
+                y1={y(tv)}
+                y2={y(tv)}
+                className="ies-chart__grid"
+              />
+              <text x={PAD.left - 6} y={y(tv) + 3} className="ies-chart__tick" textAnchor="end">
+                {formatAxisValue(tv, dp)}
+              </text>
+            </g>
+          ))
+        })()}
+        <line
+          x1={PAD.left}
+          x2={W - PAD.right}
+          y1={PAD.top + innerH}
+          y2={PAD.top + innerH}
+          className="ies-chart__axis"
+        />
         {count > 0
-          ? [0, Math.max(0, count - 1)].map((i) => (
+          ? pickNiceStepIndices(count, 6).map((i, idx, arr) => (
               <text
                 key={i}
                 x={x(i)}
-                y={height - 6}
+                y={height - 17}
                 className="ies-chart__tick"
-                textAnchor={i === 0 ? 'start' : 'end'}
+                textAnchor={idx === 0 ? 'start' : idx === arr.length - 1 ? 'end' : 'middle'}
               >
                 {xOffset + Math.round(i * step)}
               </text>
@@ -312,8 +425,8 @@ export function LineChart({
         {xLabel ? (
           <text
             x={W / 2}
-            y={height - 6}
-            className="ies-chart__tick"
+            y={height - 2}
+            className="ies-chart__axis-title"
             textAnchor="middle"
           >
             {xLabel}
@@ -330,13 +443,14 @@ export function LineChart({
             {yLabel}
           </text>
         ) : null}
-        {sampledVisible.map((s) => (
+        {sampledVisible.map((s, idx) => (
           <polyline
             key={s.key}
             className="ies-chart__line"
             fill="none"
             stroke={s.color}
-            strokeWidth="1.5"
+            strokeWidth={idx % 2 === 1 ? '1.8' : '2'}
+            strokeDasharray={idx % 2 === 1 ? '6 3' : undefined}
             strokeLinejoin="round"
             strokeLinecap="round"
             points={toPoints(s.values, x, y)}
@@ -440,7 +554,7 @@ export function ComboChart({
   const groupW = slotW * 0.76
   const barW =
     seriesCount > 0
-      ? Math.min(32, Math.max(3, (groupW - barGap * (seriesCount - 1)) / seriesCount))
+      ? Math.min(44, Math.max(4, (groupW - barGap * (seriesCount - 1)) / seriesCount))
       : 0
   const actualGroupW =
     seriesCount > 0 ? seriesCount * barW + Math.max(0, seriesCount - 1) * barGap : 0
@@ -451,7 +565,15 @@ export function ComboChart({
       <figcaption className="ies-chart__legend">
         {allSeries.map((s) => (
           <span key={s.key} className="ies-chart__legend-item">
-            <span className="ies-chart__swatch" style={{ background: s.color }} aria-hidden="true" />
+            {s.positiveColor && s.negativeColor ? (
+              <span
+                className="ies-chart__swatch ies-chart__swatch--split"
+                style={{ background: `linear-gradient(135deg, ${s.positiveColor} 50%, ${s.negativeColor} 50%)` }}
+                aria-hidden="true"
+              />
+            ) : (
+              <span className="ies-chart__swatch" style={{ background: s.color }} aria-hidden="true" />
+            )}
             {s.label}
           </span>
         ))}

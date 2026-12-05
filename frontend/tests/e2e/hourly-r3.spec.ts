@@ -145,10 +145,10 @@ test.describe('R3: 曲线读取失败可见', () => {
     await page.goto(`/projects/${pid}/results`)
     await expect(page.getByRole('tab', { name: '工程与曲线' })).toBeVisible({ timeout: 60_000 })
     // 财务摘要保留: 先核对总览/财务与现金流中封存财务关键值原样可见。
-    await expect(page.getByText('评价现金流(封存)').first()).toBeVisible()
-    await expect(page.getByText(totalLine).first()).toBeVisible()
+    await expect(page.getByText(/评价现金流[（(]封存[）)]/).first()).toBeVisible()
+    await expect(page.locator(`[title="${totalLine}"]`).first()).toBeVisible()
     await page.getByRole('tab', { name: '财务与现金流' }).click()
-    await expect(page.getByText(payLine).first()).toBeVisible()
+    await expect(page.locator(`[title="${String(firstPay.amount)}"]`).first()).toBeVisible()
 
     await page.getByRole('tab', { name: '工程与曲线' }).click()
     const card = page.locator('.ies-section', { hasText: '计算步曲线' }).first()
@@ -178,8 +178,8 @@ test.describe('R3: 曲线读取失败可见', () => {
     expect(note).toContain(`全周期 ${refs[0].rows} 步`)
     // 重试后封存财务关键值仍原样保留。
     await page.getByRole('tab', { name: '财务与现金流' }).click()
-    await expect(page.getByText(totalLine).first()).toBeVisible()
-    await expect(page.getByText(payLine).first()).toBeVisible()
+    await expect(page.locator(`[title="${totalLine}"]`).first()).toBeVisible()
+    await expect(page.locator(`[title="${String(firstPay.amount)}"]`).first()).toBeVisible()
     expect(writePosts).toEqual([])
 
     // 首个序列失败即停止整组读取，不再向其余序列发请求。
@@ -317,7 +317,7 @@ test.describe('R3: 曲线读取失败可见', () => {
       await expect.poll(async () => entered.length, { timeout: 30_000 }).toBeGreaterThan(0)
 
       // 挂起期间: 总览封存财务与规划解变量已立即显示; 切至工程与曲线 Tab 见加载态且无图表。
-      await expect(page.getByText(totalLine).first()).toBeVisible({ timeout: 30_000 })
+      await expect(page.locator(`[title="${totalLine}"]`).first()).toBeVisible({ timeout: 30_000 })
       await expect(page.getByText('hp1_cap').first()).toBeVisible({ timeout: 30_000 })
       await page.getByRole('tab', { name: '工程与曲线' }).click()
       const card = page.locator('.ies-section', { hasText: '计算步曲线' }).first()

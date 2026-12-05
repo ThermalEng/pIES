@@ -127,21 +127,29 @@ export function EngineeringHelp({ name, semantics, activeOption, children }: Eng
     const trigger = triggerRef.current
     if (!trigger) return
     const rect = trigger.getBoundingClientRect()
+    const controlEl = trigger.closest('.ies-form-field')?.querySelector('.ies-form-control')
+    const anchorBottom = controlEl
+      ? Math.max(rect.bottom, controlEl.getBoundingClientRect().bottom)
+      : rect.bottom
     const cardWidth = popoverRef.current?.offsetWidth ?? 360
     const margin = 12
     const gap = 8
-    const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - gap - margin)
+    const spaceBelow = Math.max(0, window.innerHeight - anchorBottom - gap - margin)
     const spaceAbove = Math.max(0, rect.top - gap - margin)
     const cssCap = Math.min(window.innerHeight * 0.72, 448)
     const measuredHeight = popoverRef.current?.scrollHeight ?? 240
     const desiredHeight = Math.min(measuredHeight, cssCap)
+    const headerClearance = 168
+    const usableAbove = Math.max(0, spaceAbove - headerClearance)
     const placement: 'bottom' | 'top' =
-      spaceBelow >= desiredHeight || spaceBelow >= spaceAbove ? 'bottom' : 'top'
-    const available = placement === 'bottom' ? spaceBelow : spaceAbove
+      usableAbove >= desiredHeight || (usableAbove >= 160 && usableAbove >= spaceBelow * 0.7)
+        ? 'top'
+        : 'bottom'
+    const available = placement === 'bottom' ? spaceBelow : Math.max(120, usableAbove)
     const maxHeight = Math.min(cssCap, available)
     const effectiveHeight = Math.min(measuredHeight, maxHeight)
     const top = placement === 'bottom'
-      ? rect.bottom + gap
+      ? anchorBottom + gap
       : Math.max(margin, rect.top - effectiveHeight - gap)
     const left = Math.min(Math.max(margin, rect.left), Math.max(margin, window.innerWidth - cardWidth - margin))
     setPos({ top, left, maxHeight, placement })

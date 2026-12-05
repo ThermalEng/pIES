@@ -267,7 +267,7 @@ test.describe('外部设备 YAML 制品', () => {
     await submitEvaluationViaUI(page)
     await waitCompleted(page)
     await openResults(page)
-    await expect(page.getByText(/评价现金流\(封存\)|Sealed evaluation/i)).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByText(/评价现金流[（(]封存[）)]|Sealed evaluation/i)).toBeVisible({ timeout: 30_000 })
     // 会话内读取封存卡展示的建设总额, 与 HTTP oracle 对账在其后完成
     // (重新登录取 token 会顶掉 UI 会话, 故所有 UI 读取先于取 token)。
     const ctorLabel = page.getByText(/建设总额|Construction total/i).first()

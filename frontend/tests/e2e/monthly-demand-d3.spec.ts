@@ -405,9 +405,8 @@ test.describe('D3 natural-month demand GUI → task → export', () => {
     expect(fin.annual_operation[0].demand_charge).toBeTruthy()
     expect(Number(fin.annual_operation[0].demand_charge)).toBeGreaterThan(0)
 
-    // Return to Results tabs and open Export tab to download Excel directly.
+    // Return to Results tabs and download Excel directly from the Results header action bar.
     await page.getByRole('button', { name: /返回过程与税务|Back to Process & Tax/i }).click()
-    await page.getByRole('tab', { name: /^导出$|^Export$/i }).click()
 
     const seenExports: number[] = []
     page.on('request', (req) => {

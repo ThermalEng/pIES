@@ -422,7 +422,7 @@ test.describe('0.15 外部数据 CSV: data_repeat step 文件公开消费链', (
 
     // 封存卡: 总览可见封存评价核心，切到「财务与现金流」→ 二级「运营年度分量」核对逐行同源。
     const sealedCard = page2.locator('section.ies-card').filter({
-      has: page2.getByRole('heading', { name: /评价现金流\(封存\)|Sealed evaluation/i }),
+      has: page2.getByRole('heading', { name: /评价现金流[（(]封存[）)]|Sealed evaluation/i }),
     })
     await expect(sealedCard).toBeVisible({ timeout: 30_000 })
     await page2.getByRole('tab', { name: '财务与现金流' }).click()
