@@ -9,13 +9,18 @@ import { useI18n } from '../i18n'
 import { AdminAuditPanel } from '../features/admin-audit'
 
 export default function AdminAuditPage() {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+  const zh = locale === 'zh'
   return (
-    <div className="ies-content--wide">
-      <div className="ies-page-header">
-        <h1 className="ies-page-title">{t('ies.admin.audit')}</h1>
-      </div>
-      <AdminAuditPanel />
+    <div className="ies-admin-page ies-stack">
+      <AdminAuditPanel
+        title={t('ies.admin.audit')}
+        subtitle={
+          zh
+            ? '按时间倒序记录系统关键操作、操作者身份与请求追溯标识（只读）。'
+            : 'Chronological read-only log of system actions, actors, and trace identifiers.'
+        }
+      />
     </div>
   )
 }

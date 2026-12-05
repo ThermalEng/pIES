@@ -5,6 +5,7 @@
  * 模板列表是服务器事实(feature query), 选择项是瞬时 UI 状态。
  */
 
+import { useI18n } from '../../../i18n'
 import { pt } from '../../../i18n/pageMessages'
 import type { TemplateSummary } from '../model'
 import { Alert, Badge, Button, Card, EmptyState, Spinner } from '../../../components/ui'
@@ -19,6 +20,7 @@ export interface TemplateListPanelProps {
 }
 
 export function TemplateListPanel({ templates, loading, error, selectedId, onSelect, onRetry }: TemplateListPanelProps) {
+  const { locale } = useI18n()
   if (loading && templates === null) {
     return (
       <Card title={pt('ies.modeling.template_list')}>
@@ -42,7 +44,11 @@ export function TemplateListPanel({ templates, loading, error, selectedId, onSel
   return (
     <Card title={pt('ies.modeling.template_list')}>
       {templates && templates.length === 0 ? (
-        <EmptyState icon="info" title={pt('ies.modeling.template_list_empty')} description={pt('ies.modeling.template_select_hint')} />
+        <EmptyState
+          icon="info"
+          title={pt('ies.modeling.template_list_empty')}
+          description={locale === 'zh' ? '请先在「自定义」中发布设备模型模板，或使用右侧直接编辑 YAML。' : 'Publish a template under Custom first, or edit YAML directly.'}
+        />
       ) : (
         <ul className="ies-modeling__template-list" role="listbox" aria-label={pt('ies.modeling.template_list')}>
           {(templates ?? []).map((t) => (

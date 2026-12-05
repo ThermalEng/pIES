@@ -11,7 +11,7 @@
 
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 
 import { Button, Icon, Spinner } from '../components/ui'
 import { CloneProjectDialog } from '../features/projects'
@@ -195,6 +195,8 @@ function AutosaveIndicator({ status }: { status: AutosaveStatus }) {
 export default function ProjectPage() {
   const { t } = useI18n()
   const navigate = useNavigate()
+  const location = useLocation()
+  const isCandidatePage = location.pathname.endsWith('/model/new')
   const { projectId, project, currentVersion, autosave } = useWorkbench()
   const [cloneOpen, setCloneOpen] = useState(false)
 
@@ -246,7 +248,7 @@ export default function ProjectPage() {
             ) : null}
           </div>
           <div className="wb-header__status">
-            <AutosaveIndicator status={autosave} />
+            {!isCandidatePage ? <AutosaveIndicator status={autosave} /> : null}
             {project && project.role === 'owner' ? (
               <Button size="sm" variant="secondary" onClick={() => setCloneOpen(true)}>
                 {t('ies.project.clone_title')}

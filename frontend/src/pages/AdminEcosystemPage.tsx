@@ -18,7 +18,7 @@ import {
   updateEcosystemSettings,
 } from '../features/customization'
 import type { LocalArtifactDto, MarketModeDto } from '../features/customization'
-import { errorMessage } from '../i18n'
+import { errorMessage, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
 import { ApiError } from '../types'
 import {
@@ -41,6 +41,8 @@ import {
 } from '../components/ui'
 
 export default function AdminEcosystemPage() {
+  const { locale } = useI18n()
+  const zh = locale === 'zh'
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
@@ -179,8 +181,8 @@ export default function AdminEcosystemPage() {
   }
 
   return (
-    <div className="ies-stack">
-      <div className="ies-page-header">
+    <div className="ies-stack ies-admin-page">
+      <div className="ies-page-header" style={{ marginBottom: 0 }}>
         <div>
           <h1 className="ies-page-title">{pt('ies.admin_eco.title')}</h1>
           <p className="ies-page-subtitle">{pt('ies.admin_eco.desc')}</p>
@@ -214,55 +216,61 @@ export default function AdminEcosystemPage() {
           </Button>
         }
       >
-        <div className="ies-form-grid">
-          <FormField label={pt('ies.admin_eco.market_mode')} htmlFor="eco-market-mode">
-            <Select
-              id="eco-market-mode"
-              value={marketMode}
-              onChange={(e) => setMarketMode(e.target.value as MarketModeDto)}
-            >
-              <option value="local">{pt('ies.eco.mode_local')}</option>
-              <option value="online">{pt('ies.eco.mode_online')}</option>
-            </Select>
-          </FormField>
-          <FormField label={pt('ies.admin_eco.approval_switch')} htmlFor="eco-approval-switch">
+        <div className="ies-eco-settings-top">
+          <div className="ies-eco-settings-top__mode">
+            <FormField label={zh ? '市场运行模式' : 'Market mode'} htmlFor="eco-market-mode">
+              <Select
+                id="eco-market-mode"
+                value={marketMode}
+                onChange={(e) => setMarketMode(e.target.value as MarketModeDto)}
+              >
+                <option value="local">{pt('ies.eco.mode_local')}</option>
+                <option value="online">{pt('ies.eco.mode_online')}</option>
+              </Select>
+            </FormField>
+          </div>
+          <div className="ies-eco-settings-top__approval">
             <Checkbox
               id="eco-approval-switch"
               checked={requiresApproval}
               onChange={(e) => setRequiresApproval(e.target.checked)}
-              label={pt('ies.admin_eco.approval_switch_label')}
+              label={zh ? '非管理员本地上传或离线导入须经管理员审批' : 'Require admin approval for non-admin local uploads & imports'}
             />
-          </FormField>
-          <FormField label="pip_index_url" htmlFor="eco-pip-url">
-            <Input
-              id="eco-pip-url"
-              value={pipIndexUrl}
-              onChange={(e) => setPipIndexUrl(e.target.value)}
-              placeholder="https://pypi.org/simple"
-            />
-          </FormField>
-          <FormField label="market_index_url" htmlFor="eco-market-url">
-            <Input
-              id="eco-market-url"
-              value={marketIndexUrl}
-              onChange={(e) => setMarketIndexUrl(e.target.value)}
-              placeholder="https://thermaleng.github.io/pIES-Market/index.json"
-            />
-          </FormField>
-          <FormField label="submission_gateway_url" htmlFor="eco-gateway-url">
-            <Input
-              id="eco-gateway-url"
-              value={gatewayUrl}
-              onChange={(e) => setGatewayUrl(e.target.value)}
-              placeholder="https://pies-market-gateway-208262182430.asia-northeast1.run.app"
-            />
-          </FormField>
+          </div>
+        </div>
+        <div className="ies-subblock">
+          <div className="ies-form-grid">
+            <FormField label={zh ? 'Python 依赖源地址' : 'Python Package Index URL'} htmlFor="eco-pip-url">
+              <Input
+                id="eco-pip-url"
+                value={pipIndexUrl}
+                onChange={(e) => setPipIndexUrl(e.target.value)}
+                placeholder="https://pypi.org/simple"
+              />
+            </FormField>
+            <FormField label={zh ? '公共市场索引地址' : 'Market Index URL'} htmlFor="eco-market-url">
+              <Input
+                id="eco-market-url"
+                value={marketIndexUrl}
+                onChange={(e) => setMarketIndexUrl(e.target.value)}
+                placeholder="https://thermaleng.github.io/pIES-Market/index.json"
+              />
+            </FormField>
+            <FormField label={zh ? '公共投稿网关地址' : 'Submission Gateway URL'} htmlFor="eco-gateway-url">
+              <Input
+                id="eco-gateway-url"
+                value={gatewayUrl}
+                onChange={(e) => setGatewayUrl(e.target.value)}
+                placeholder="https://pies-market-gateway-208262182430.asia-northeast1.run.app"
+              />
+            </FormField>
+          </div>
         </div>
       </Card>
 
-      <Card title={pt('ies.admin_eco.pending_title', { count: pendingQueue.length })}>
+      <Card title={pt('ies.admin_eco.pending_title', { count: pendingQueue.length })} flush={pendingQueue.length > 0}>
         {pendingQueue.length === 0 ? (
-          <p className="ies-text-secondary">{pt('ies.admin_eco.pending_empty')}</p>
+          <p className="ies-text-secondary" style={{ margin: 0 }}>{pt('ies.admin_eco.pending_empty')}</p>
         ) : (
           <Table>
             <THead>
@@ -271,21 +279,21 @@ export default function AdminEcosystemPage() {
                 <TH>{pt('ies.eco.col_kind')}</TH>
                 <TH>{pt('ies.eco.col_version')}</TH>
                 <TH>{pt('ies.admin_eco.col_origin')}</TH>
-                <TH>{pt('ies.eco.col_actions')}</TH>
+                <TH className="ies-th-right">{pt('ies.eco.col_actions')}</TH>
               </TR>
             </THead>
             <TBody>
               {pendingQueue.map((art) => (
                 <TR key={art.id} data-pending-artifact={art.stable_id}>
-                  <TD><code>{art.stable_id}</code></TD>
-                  <TD>{pt(`ies.eco.kind.${art.kind}`)}</TD>
-                  <TD>{art.kind === 'device_model' ? `r${art.version}` : art.version}</TD>
-                  <TD>{art.source_origin}</TD>
-                  <TD>
-                    <div className="ies-flex">
+                  <TD className="ies-col-nowrap"><code className="ies-mono">{art.stable_id}</code></TD>
+                  <TD className="ies-col-nowrap">{pt(`ies.eco.kind.${art.kind}`)}</TD>
+                  <TD className="ies-col-nowrap ies-mono">{art.kind === 'device_model' ? `r${art.version}` : art.version}</TD>
+                  <TD className="ies-col-nowrap">{art.source_origin}</TD>
+                  <TD align="right" className="ies-col-nowrap">
+                    <div className="ies-table__actions">
                       <Button
                         size="sm"
-                        variant="primary"
+                        variant="secondary"
                         loading={busyKey === `approve-${art.id}`}
                         disabled={busyKey !== null}
                         onClick={() => void handleApprove(art)}
@@ -294,7 +302,7 @@ export default function AdminEcosystemPage() {
                       </Button>
                       <Button
                         size="sm"
-                        variant="danger"
+                        variant="danger-outline"
                         disabled={busyKey !== null}
                         onClick={() => {
                           setRejectTarget(art)
@@ -312,9 +320,9 @@ export default function AdminEcosystemPage() {
         )}
       </Card>
 
-      <Card title={pt('ies.admin_eco.catalog_title')}>
+      <Card title={pt('ies.admin_eco.catalog_title')} flush={artifacts.length > 0}>
         {artifacts.length === 0 ? (
-          <p className="ies-text-secondary">{pt('ies.eco.submissions_empty')}</p>
+          <p className="ies-text-secondary" style={{ margin: 0 }}>{pt('ies.eco.submissions_empty')}</p>
         ) : (
           <Table>
             <THead>
@@ -324,7 +332,7 @@ export default function AdminEcosystemPage() {
                 <TH>{pt('ies.eco.col_version')}</TH>
                 <TH>{pt('ies.eco.col_status')}</TH>
                 <TH>{pt('ies.eco.col_diag')}</TH>
-                <TH>{pt('ies.eco.col_actions')}</TH>
+                <TH className="ies-th-right">{pt('ies.eco.col_actions')}</TH>
               </TR>
             </THead>
             <TBody>
@@ -333,27 +341,41 @@ export default function AdminEcosystemPage() {
                 const diagText = formatArtifactDiagnostics(art.diagnostics)
                 return (
                   <TR key={art.id} data-admin-artifact={art.stable_id}>
-                    <TD><code>{art.stable_id}</code></TD>
-                    <TD>{pt(`ies.eco.kind.${art.kind}`)}</TD>
-                    <TD>{art.kind === 'device_model' ? `r${art.version}` : art.version}</TD>
-                    <TD>
+                    <TD className="ies-col-nowrap"><code className="ies-mono">{art.stable_id}</code></TD>
+                    <TD className="ies-col-nowrap">{pt(`ies.eco.kind.${art.kind}`)}</TD>
+                    <TD className="ies-col-nowrap ies-mono">{art.kind === 'device_model' ? `r${art.version}` : art.version}</TD>
+                    <TD className="ies-col-nowrap">
                       <Badge
                         variant={life === 'ready' ? 'success' : life === 'build_failed' || life === 'rejected' ? 'danger' : 'warning'}
                         size="sm"
+                        icon={life === 'ready' ? 'check' : life === 'build_failed' || life === 'rejected' ? 'cross' : 'clock'}
                         label={pt(`ies.eco.life.${life}`)}
                       />
                     </TD>
-                    <TD>{diagText ?? '—'}</TD>
-                    <TD>
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        loading={busyKey === `uninstall-${art.id}`}
-                        disabled={busyKey !== null}
-                        onClick={() => void handleAdminUninstall(art)}
-                      >
-                        {pt('ies.admin_eco.uninstall_cleanup')}
-                      </Button>
+                    <TD className="ies-col-diag">
+                      {diagText && diagText.length > 80 ? (
+                        <details className="ies-diag-disclosure">
+                          <summary>
+                            {art.diagnostics?.selftest === 'passed'
+                              ? (zh ? '自检通过（查看构建日志）' : 'Selftest passed (view logs)')
+                              : `${diagText.slice(0, 56)}…`}
+                          </summary>
+                          <pre className="ies-diag-disclosure__pre">{diagText}</pre>
+                        </details>
+                      ) : (diagText ?? '—')}
+                    </TD>
+                    <TD align="right" className="ies-col-nowrap">
+                      <div className="ies-table__actions">
+                        <Button
+                          size="sm"
+                          variant="danger-outline"
+                          loading={busyKey === `uninstall-${art.id}`}
+                          disabled={busyKey !== null}
+                          onClick={() => void handleAdminUninstall(art)}
+                        >
+                          {pt('ies.admin_eco.uninstall_cleanup')}
+                        </Button>
+                      </div>
                     </TD>
                   </TR>
                 )

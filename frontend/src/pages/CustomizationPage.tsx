@@ -22,8 +22,10 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   Dialog,
   EmptyState,
+  FileInput,
   FormField,
   Input,
   Select,
@@ -183,6 +185,7 @@ export default function CustomizationPage() {
 
   // 本地 .device.yaml 导入 & .algorithm.zip 上传
   const [importYaml, setImportYaml] = useState('')
+  const [importFileName, setImportFileName] = useState<string | null>(null)
   const [importRevision, setImportRevision] = useState('1')
   const [importSha, setImportSha] = useState('')
   const [pluginFile, setPluginFile] = useState<File | null>(null)
@@ -449,6 +452,7 @@ export default function CustomizationPage() {
       })
       setEcoActionOk(pt('ies.eco.import_ok', { id: created.stable_id, status: created.approval_status }))
       setImportYaml('')
+      setImportFileName(null)
       setImportSha('')
       await reloadEcosystem()
     } catch (err) {
@@ -715,26 +719,29 @@ export default function CustomizationPage() {
           ) : null}
 
           <Card>
-            <div className="ies-form-row" style={{ flexWrap: 'wrap', gap: 'var(--ies-space-3)' }}>
-              <Input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={pt('ies.eco.search_placeholder')}
-                aria-label={pt('ies.eco.search_placeholder')}
-              />
-              <div className="ies-flex" style={{ flexWrap: 'wrap' }} role="group" aria-label={pt('ies.eco.filter_kind')}>
+            <div className="ies-form-row" style={{ gap: 'var(--ies-space-3)' }}>
+              <div style={{ flex: '1 1 220px', minWidth: '200px' }}>
+                <Input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={pt('ies.eco.search_placeholder')}
+                  aria-label={pt('ies.eco.search_placeholder')}
+                />
+              </div>
+              <div className="ies-segmented" role="group" aria-label={pt('ies.eco.filter_kind')}>
                 {ARTIFACT_KINDS.map((kind) => (
-                  <Button
+                  <button
                     key={kind}
-                    size="sm"
-                    variant={kindFilter === kind ? 'primary' : 'secondary'}
+                    type="button"
+                    className={`ies-segmented__btn${kindFilter === kind ? ' is-active' : ''}`}
+                    aria-pressed={kindFilter === kind}
                     onClick={() => setKindFilter(kind)}
                   >
                     {pt(`ies.eco.kind.${kind}`)}
-                  </Button>
+                  </button>
                 ))}
               </div>
-              <Button size="sm" variant="ghost" onClick={() => void reloadEcosystem()} loading={ecoLoading}>
+              <Button size="sm" variant="secondary" onClick={() => void reloadEcosystem()} loading={ecoLoading}>
                 {pt('ies.eco.refresh')}
               </Button>
             </div>
@@ -769,117 +776,132 @@ export default function CustomizationPage() {
                       ? 'info'
                       : 'warning'
                 return (
-                  <div key={entry.key} className="ies-custom-card" data-artifact-key={entry.key}>
-                    <div className="ies-custom-card__head">
-                      <div>
-                        <strong>{title}</strong>{' '}
-                        <code className="ies-code">{entry.id}</code>
-                      </div>
-                      <div className="ies-flex">
-                        <Badge variant="neutral" size="sm" label={pt(`ies.eco.kind.${entry.kind}`)} />
-                        <Badge variant="neutral" size="sm" label={entry.versionOrRevision} />
-                        {localLife && localLife !== 'ready' ? (
-                          <Badge variant={lifeVariant} size="sm" label={pt(`ies.eco.life.${localLife}`)} />
-                        ) : (
-                          <Badge variant={stateVariant} size="sm" label={stateLabel} />
-                        )}
-                        {entry.localArtifact && entry.memberState === 'local_installed' && !entry.localArtifact.enabled ? (
-                          <Badge variant="warning" size="sm" label={pt('ies.custom.status.disabled')} />
+                  <div key={entry.key} className="ies-custom-card ies-custom-card--compact" data-artifact-key={entry.key}>
+                    <div className="ies-custom-card__row">
+                      <div className="ies-custom-card__title-col">
+                        <strong>{title}</strong>
+                        <span className="ies-custom-card__id-line">
+                          {entry.id}
+                          {entry.publisher ? ` · ${entry.publisher}` : ''}
+                          {entry.description ? ` — ${entry.description}` : ''}
+                        </span>
+                        {(entry.maintainerEmail || entry.license || entry.sha256) ? (
+                          <div className="ies-custom-card__meta" style={{ marginTop: 2 }}>
+                            {entry.maintainerEmail ? (
+                              <span>
+                                {pt('ies.eco.maintainer')}：{' '}
+                                <a
+                                  href={`mailto:${entry.maintainerEmail}`}
+                                  className="ies-inline-link"
+                                  title={pt('ies.eco.maintainer_hint')}
+                                  data-testid="catalog-maintainer-email"
+                                >
+                                  {entry.maintainerEmail}
+                                </a>
+                              </span>
+                            ) : null}
+                            {entry.license ? <span>{pt('ies.eco.license')}：{entry.license}</span> : null}
+                            {entry.sha256 ? <span>SHA-256：<code>{entry.sha256.slice(0, 12)}…</code></span> : null}
+                          </div>
                         ) : null}
                       </div>
-                    </div>
-                    {entry.description ? (
-                      <p className="ies-text-secondary" style={{ margin: '6px 0' }}>{entry.description}</p>
-                    ) : null}
-                    <div className="ies-custom-card__meta">
-                      {entry.publisher ? <span>{pt('ies.eco.publisher')}: {entry.publisher}</span> : null}
-                      {entry.maintainerEmail ? (
-                        <span>
-                          {pt('ies.eco.maintainer')}:{' '}
-                          <a
-                            href={`mailto:${entry.maintainerEmail}`}
-                            title={pt('ies.eco.maintainer_hint')}
-                            data-testid="catalog-maintainer-email"
-                          >
-                            {entry.maintainerEmail}
-                          </a>
-                        </span>
-                      ) : null}
-                      {entry.license ? <span>{pt('ies.eco.license')}: {entry.license}</span> : null}
-                      {entry.sha256 ? <span>SHA-256: <code>{entry.sha256.slice(0, 12)}…</code></span> : null}
-                    </div>
-                    <div className="ies-custom-card__actions">
-                      {isLocalReady && entry.memberState === 'remote' ? (
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          loading={ecoBusyKey === `remote_install-${entry.key}`}
-                          disabled={ecoBusyKey !== null}
-                          onClick={() => void handleCatalogAction(entry, 'remote_install')}
-                        >
-                          {pt('ies.eco.download_install')}
-                        </Button>
-                      ) : null}
-                      {isLocalReady && entry.memberState === 'local_uninstalled' && entry.localArtifact ? (
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          loading={ecoBusyKey === `local_install-${entry.key}`}
-                          disabled={ecoBusyKey !== null}
-                          onClick={() => void handleCatalogAction(entry, 'local_install')}
-                        >
-                          {pt('ies.eco.install')}
-                        </Button>
-                      ) : null}
-                      {isLocalReady && entry.memberState === 'local_installed' && entry.localArtifact ? (
-                        <>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            loading={ecoBusyKey === `${entry.localArtifact.enabled ? 'disable' : 'enable'}-${entry.key}`}
-                            disabled={ecoBusyKey !== null}
-                            onClick={() =>
-                              void handleCatalogAction(
-                                entry,
-                                entry.localArtifact?.enabled ? 'disable' : 'enable',
-                              )
-                            }
-                          >
-                            {entry.localArtifact.enabled ? pt('ies.custom.disable') : pt('ies.custom.enable')}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            loading={ecoBusyKey === `uninstall-${entry.key}`}
-                            disabled={ecoBusyKey !== null}
-                            onClick={() => void handleCatalogAction(entry, 'uninstall')}
-                          >
-                            {pt('ies.eco.uninstall')}
-                          </Button>
-                        </>
-                      ) : null}
-                      {isLocalReady && entry.updateAvailable ? (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          loading={ecoBusyKey === `remote_install-${entry.key}`}
-                          disabled={ecoBusyKey !== null}
-                          onClick={() => void handleCatalogAction(entry, 'remote_install')}
-                        >
-                          {pt('ies.eco.upgrade_to', { ver: entry.remoteVersionOrRevision ?? '' })}
-                        </Button>
-                      ) : null}
-                      {entry.kind === 'device_model' && entry.localArtifact ? (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          loading={ecoBusyKey === `export-${entry.localArtifact.id}`}
-                          disabled={ecoBusyKey !== null}
-                          onClick={() => void handleExportDevice(entry.localArtifact!.id)}
-                        >
-                          {pt('ies.eco.export_device')}
-                        </Button>
-                      ) : null}
+                      <div className="ies-custom-card__right">
+                        <div className="ies-flex">
+                          <Badge variant="neutral" size="sm" label={pt(`ies.eco.kind.${entry.kind}`)} />
+                          <Badge variant="neutral" size="sm" label={entry.versionOrRevision} />
+                          {localLife && localLife !== 'ready' ? (
+                            <Badge
+                              variant={lifeVariant}
+                              size="sm"
+                              icon={localLife === 'build_failed' || localLife === 'rejected' ? 'cross' : 'clock'}
+                              label={pt(`ies.eco.life.${localLife}`)}
+                            />
+                          ) : (
+                            <Badge
+                              variant={stateVariant}
+                              size="sm"
+                              icon={entry.memberState === 'local_installed' ? 'check' : 'info'}
+                              label={stateLabel}
+                            />
+                          )}
+                          {entry.localArtifact && entry.memberState === 'local_installed' && !entry.localArtifact.enabled ? (
+                            <Badge variant="warning" size="sm" icon="warning" label={pt('ies.custom.status.disabled')} />
+                          ) : null}
+                        </div>
+                        <div className="ies-table__actions">
+                          {isLocalReady && entry.memberState === 'remote' ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              loading={ecoBusyKey === `remote_install-${entry.key}`}
+                              disabled={ecoBusyKey !== null}
+                              onClick={() => void handleCatalogAction(entry, 'remote_install')}
+                            >
+                              {pt('ies.eco.download_install')}
+                            </Button>
+                          ) : null}
+                          {isLocalReady && entry.memberState === 'local_uninstalled' && entry.localArtifact ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              loading={ecoBusyKey === `local_install-${entry.key}`}
+                              disabled={ecoBusyKey !== null}
+                              onClick={() => void handleCatalogAction(entry, 'local_install')}
+                            >
+                              {pt('ies.eco.install')}
+                            </Button>
+                          ) : null}
+                          {isLocalReady && entry.memberState === 'local_installed' && entry.localArtifact ? (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                loading={ecoBusyKey === `${entry.localArtifact.enabled ? 'disable' : 'enable'}-${entry.key}`}
+                                disabled={ecoBusyKey !== null}
+                                onClick={() =>
+                                  void handleCatalogAction(
+                                    entry,
+                                    entry.localArtifact?.enabled ? 'disable' : 'enable',
+                                  )
+                                }
+                              >
+                                {entry.localArtifact.enabled ? pt('ies.custom.disable') : pt('ies.custom.enable')}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="danger-outline"
+                                loading={ecoBusyKey === `uninstall-${entry.key}`}
+                                disabled={ecoBusyKey !== null}
+                                onClick={() => void handleCatalogAction(entry, 'uninstall')}
+                              >
+                                {pt('ies.eco.uninstall')}
+                              </Button>
+                            </>
+                          ) : null}
+                          {isLocalReady && entry.updateAvailable ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              loading={ecoBusyKey === `remote_install-${entry.key}`}
+                              disabled={ecoBusyKey !== null}
+                              onClick={() => void handleCatalogAction(entry, 'remote_install')}
+                            >
+                              {pt('ies.eco.upgrade_to', { ver: entry.remoteVersionOrRevision ?? '' })}
+                            </Button>
+                          ) : null}
+                          {entry.kind === 'device_model' && entry.localArtifact ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              loading={ecoBusyKey === `export-${entry.localArtifact.id}`}
+                              disabled={ecoBusyKey !== null}
+                              onClick={() => void handleExportDevice(entry.localArtifact!.id)}
+                            >
+                              {pt('ies.eco.export_device')}
+                            </Button>
+                          ) : null}
+                        </div>
+                      </div>
                     </div>
                   </div>
                 )
@@ -957,7 +979,7 @@ export default function CustomizationPage() {
                           </Button>
                         </>
                       ) : (
-                        <Button variant="danger" size="sm" disabled={busy} onClick={() => void handleDelete(tpl)}>
+                        <Button variant="danger-outline" size="sm" disabled={busy} onClick={() => void handleDelete(tpl)}>
                           {pt('ies.custom.delete')}
                         </Button>
                       )}
@@ -1007,7 +1029,8 @@ export default function CustomizationPage() {
                 )}
 
                 {showBasicForm && deviceForm.valid ? (
-                  <Card title={pt('ies.eco.basic_form_title')}>
+                  <div className="ies-subblock">
+                    <h3>{pt('ies.eco.basic_form_title')}</h3>
                     <div className="ies-form-grid">
                       <FormField label="device.id" htmlFor="ies-device-form-id">
                         <Input
@@ -1180,7 +1203,7 @@ export default function CustomizationPage() {
                         </div>
                       ))}
                     </div>
-                  </Card>
+                  </div>
                 ) : null}
 
                 <label className="ies-form-label" htmlFor="ies-custom-yaml">
@@ -1245,28 +1268,33 @@ export default function CustomizationPage() {
           </Card>
 
           {/* 2. 本地 .device.yaml 导入与 .algorithm.zip 上传 */}
-          <div className="ies-grid ies-grid--cols-2">
+          <div className="ies-grid ies-grid--cols-2 ies-grid--equal">
             <Card title={pt('ies.eco.import_device_title')}>
               <FormField label={pt('ies.eco.yaml_file_or_text')} htmlFor="ies-eco-import-yaml">
-                <input
-                  type="file"
-                  accept=".yaml,.yml"
-                  aria-label={pt('ies.eco.choose_device_file')}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0]
-                    if (file) void file.text().then((txt) => setImportYaml(txt))
-                  }}
-                />
-                <Textarea
-                  id="ies-eco-import-yaml"
-                  value={importYaml}
-                  onChange={(e) => setImportYaml(e.target.value)}
-                  rows={5}
-                  placeholder="schema: ies.device-model"
-                />
+                <div className="ies-stack--sm">
+                  <FileInput
+                    id="ies-eco-import-file"
+                    accept=".yaml,.yml"
+                    fileName={importFileName}
+                    ariaLabel={pt('ies.eco.choose_device_file')}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0]
+                      setImportFileName(file?.name ?? null)
+                      if (file) void file.text().then((txt) => setImportYaml(txt))
+                    }}
+                  />
+                  <Textarea
+                    id="ies-eco-import-yaml"
+                    className="ies-code-textarea"
+                    value={importYaml}
+                    onChange={(e) => setImportYaml(e.target.value)}
+                    rows={4}
+                    placeholder="schema: ies.device-model"
+                  />
+                </div>
               </FormField>
               <div className="ies-form-grid">
-                <FormField label="revision" htmlFor="ies-eco-import-rev">
+                <FormField label={locale === 'zh' ? '修订号' : 'Revision'} htmlFor="ies-eco-import-rev">
                   <Input
                     id="ies-eco-import-rev"
                     value={importRevision}
@@ -1283,23 +1311,25 @@ export default function CustomizationPage() {
                   />
                 </FormField>
               </div>
-              <Button
-                variant="primary"
-                size="sm"
-                loading={uploadBusy}
-                disabled={uploadBusy || !importYaml.trim()}
-                onClick={() => void handleImportDevice()}
-              >
-                {pt('ies.eco.import_device_btn')}
-              </Button>
+              <div className="ies-card-footer-action">
+                <Button
+                  variant="secondary"
+                  size="md"
+                  loading={uploadBusy}
+                  disabled={uploadBusy || !importYaml.trim()}
+                  onClick={() => void handleImportDevice()}
+                >
+                  {pt('ies.eco.import_device_btn')}
+                </Button>
+              </div>
             </Card>
 
             <Card title={pt('ies.eco.upload_plugin_title')}>
               <FormField label={pt('ies.eco.plugin_zip_file')} htmlFor="ies-eco-plugin-file">
-                <input
+                <FileInput
                   id="ies-eco-plugin-file"
-                  type="file"
                   accept=".zip"
+                  fileName={pluginFile?.name ?? null}
                   onChange={(e) => setPluginFile(e.target.files?.[0] ?? null)}
                 />
               </FormField>
@@ -1311,22 +1341,24 @@ export default function CustomizationPage() {
                   placeholder="64-hex sha256"
                 />
               </FormField>
-              <Button
-                variant="primary"
-                size="sm"
-                loading={uploadBusy}
-                disabled={uploadBusy || !pluginFile}
-                onClick={() => void handleUploadPlugin()}
-              >
-                {pt('ies.eco.upload_plugin_btn')}
-              </Button>
+              <div className="ies-card-footer-action">
+                <Button
+                  variant="secondary"
+                  size="md"
+                  loading={uploadBusy}
+                  disabled={uploadBusy || !pluginFile}
+                  onClick={() => void handleUploadPlugin()}
+                >
+                  {pt('ies.eco.upload_plugin_btn')}
+                </Button>
+              </div>
             </Card>
           </div>
 
           {/* 3. 本地上传/导入提交状态与诊断 */}
-          <Card title={pt('ies.eco.submissions_title')}>
+          <Card title={pt('ies.eco.submissions_title')} flush={localArtifacts.length > 0}>
             {localArtifacts.length === 0 ? (
-              <p className="ies-text-secondary">{pt('ies.eco.submissions_empty')}</p>
+              <p className="ies-text-secondary" style={{ margin: 0 }}>{pt('ies.eco.submissions_empty')}</p>
             ) : (
               <Table>
                 <THead>
@@ -1336,7 +1368,7 @@ export default function CustomizationPage() {
                     <TH>{pt('ies.eco.col_version')}</TH>
                     <TH>{pt('ies.eco.col_status')}</TH>
                     <TH>{pt('ies.eco.col_diag')}</TH>
-                    <TH>{pt('ies.eco.col_actions')}</TH>
+                    <TH className="ies-th-right">{pt('ies.eco.col_actions')}</TH>
                   </TR>
                 </THead>
                 <TBody>
@@ -1353,14 +1385,38 @@ export default function CustomizationPage() {
                             : 'info'
                     return (
                       <TR key={art.id}>
-                        <TD><code>{art.stable_id}</code></TD>
-                        <TD>{pt(`ies.eco.kind.${art.kind}`)}</TD>
-                        <TD>{art.kind === 'device_model' ? `r${art.version}` : art.version}</TD>
-                        <TD>
-                          <Badge variant={badgeVariant} size="sm" label={pt(`ies.eco.life.${life}`)} />
+                        <TD className="ies-col-nowrap"><code className="ies-mono">{art.stable_id}</code></TD>
+                        <TD className="ies-col-nowrap">{pt(`ies.eco.kind.${art.kind}`)}</TD>
+                        <TD className="ies-col-nowrap ies-mono">{art.kind === 'device_model' ? `r${art.version}` : art.version}</TD>
+                        <TD className="ies-col-nowrap">
+                          <Badge
+                            variant={badgeVariant}
+                            size="sm"
+                            icon={
+                              life === 'ready'
+                                ? 'check'
+                                : life === 'build_failed' || life === 'rejected'
+                                  ? 'cross'
+                                  : life === 'disabled'
+                                    ? 'warning'
+                                    : 'clock'
+                            }
+                            label={pt(`ies.eco.life.${life}`)}
+                          />
                         </TD>
-                        <TD>{diagText ?? '—'}</TD>
-                        <TD>
+                        <TD className="ies-col-diag">
+                          {diagText && diagText.length > 80 ? (
+                            <details className="ies-diag-disclosure">
+                              <summary>
+                                {art.diagnostics?.selftest === 'passed'
+                                  ? (locale === 'zh' ? '自检通过（查看构建日志）' : 'Selftest passed (view logs)')
+                                  : `${diagText.slice(0, 56)}…`}
+                              </summary>
+                              <pre className="ies-diag-disclosure__pre">{diagText}</pre>
+                            </details>
+                          ) : (diagText ?? '—')}
+                        </TD>
+                        <TD align="right" className="ies-col-nowrap">
                           {art.kind === 'device_model' ? (
                             <Button
                               size="sm"
@@ -1431,18 +1487,12 @@ export default function CustomizationPage() {
               <p className="ies-text-secondary" style={{ margin: 0, fontSize: '0.85rem' }}>
                 {pt('ies.eco.submit_email_notice')}
               </p>
-              <label
-                htmlFor="sub-email-consent"
-                style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.88rem', cursor: 'pointer' }}
-              >
-                <input
-                  id="sub-email-consent"
-                  type="checkbox"
-                  checked={publicEmailConsent}
-                  onChange={(e) => handlePublicEmailConsentChange(e.target.checked)}
-                />
-                <span>{pt('ies.eco.submit_email_consent')}</span>
-              </label>
+              <Checkbox
+                id="sub-email-consent"
+                checked={publicEmailConsent}
+                onChange={(e) => handlePublicEmailConsentChange(e.target.checked)}
+                label={pt('ies.eco.submit_email_consent')}
+              />
             </div>
           </Card>
 
@@ -1492,7 +1542,11 @@ export default function CustomizationPage() {
                 <Textarea id="sub-readme" value={subReadme} onChange={(e) => setSubReadme(e.target.value)} rows={4} />
               </FormField>
               <FormField label="Package File" htmlFor="sub-file">
-                <input id="sub-file" type="file" onChange={(e) => setSubFile(e.target.files?.[0] ?? null)} />
+                <FileInput
+                  id="sub-file"
+                  fileName={subFile?.name ?? null}
+                  onChange={(e) => setSubFile(e.target.files?.[0] ?? null)}
+                />
               </FormField>
               <Button variant="primary" size="sm" loading={subBusy} disabled={!subFile} onClick={() => void handleSubmitMarketPr()}>
                 {pt('ies.eco.submit_pr_btn')}
