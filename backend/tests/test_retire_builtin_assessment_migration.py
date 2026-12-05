@@ -36,8 +36,9 @@ def _create_legacy_tables(conn) -> None:
             "project_id INTEGER NOT NULL, "
             "project_version_id INTEGER NOT NULL, "
             "evidence_package_id INTEGER NOT NULL, "
-            "assessment_id INTEGER REFERENCES result_assessments(id), "
-            "is_latest BOOLEAN NOT NULL)"
+            "assessment_id INTEGER, "
+            "is_latest BOOLEAN NOT NULL, "
+            "FOREIGN KEY(assessment_id) REFERENCES result_assessments(id))"
         )
     )
 

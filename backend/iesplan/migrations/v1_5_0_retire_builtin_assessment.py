@@ -50,12 +50,23 @@ def upgrade_retire_builtin_assessment(conn: Connection) -> int:
             )
 
     if "result_index" in existing_tables:
-        cols = {col["name"] for col in inspector.get_columns("result_index")}
+        col_defs = inspector.get_columns("result_index")
+        cols = {col["name"] for col in col_defs}
         if "assessment_id" in cols:
             if is_pg:
                 conn.execute(text("ALTER TABLE result_index DROP COLUMN IF EXISTS assessment_id"))
             else:
-                conn.execute(text("ALTER TABLE result_index DROP COLUMN assessment_id"))
+                # SQLite 不允许 DROP 被表级 FOREIGN KEY 引用的列（ORM 建表形态），重建表去列。
+                keep_cols = [col["name"] for col in col_defs if col["name"] != "assessment_id"]
+                col_list = ", ".join(keep_cols)
+                conn.execute(
+                    text(
+                        f"CREATE TABLE _result_index_migrated AS "
+                        f"SELECT {col_list} FROM result_index"
+                    )
+                )
+                conn.execute(text("DROP TABLE result_index"))
+                conn.execute(text("ALTER TABLE _result_index_migrated RENAME TO result_index"))
             dropped += 1
 
     if "result_assessments" in existing_tables:

@@ -513,7 +513,7 @@ def _build_package_zip(
             version_configs_meta[key] = dep_paths
         files_meta["version_configs"] = version_configs_meta
 
-        # 历史结果证据与评估引用(证据数据 + 评估四维结论; 不重新求解)
+        # 历史结果证据引用(含密封计算与评价器输出; 不重新求解)
         for item in evidence_list:
             pkg = item["package"]
             task = item["task"]
@@ -583,7 +583,7 @@ def export_package(db: Session, user: UserRecord, project_id: int) -> PackageExp
     """导出完整项目包(仅所有者，架构宪法 §12/domain-model §对象生命周期)。
 
     流程: 权限校验 → 组装 zip(模型/配置/草稿/版本/数据集版本与溯源/历史结果
-    证据与评估引用) → 对象存储对象登记 →
+    证据引用) → 对象存储对象登记 →
     业务引用 + 审计 → 短期单对象下载授权。
 
     包内不含: 账号/权限与查看者名单/会话/全局系统配置/部署环境密钥。
@@ -1360,7 +1360,7 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
     - 配置: 消费提案已接受的包内规划/财务配置发布 revision 行(上传边界
       是唯一正式校验, 确认只消费及保存; 失败 → 整个事务回滚, 不落任何行);
     - 证据: 历史结果作为证据来源保留 — 登记对象引用(imported_evidence)与
-      评估摘要, 不创建本地任务(不伪造本地任务, domain-model §快照、任务和结果)。
+      任务/快照摘要, 不创建本地任务(不伪造本地任务, domain-model §快照、任务和结果)。
 
     导入约束: 不得静默覆盖(名称去重 + 新项目身份); 账号/权限/会话不随包导入;
     导入者成为新项目所有者; 原授权关系不迁移。确认重放返回同一已应用项目。

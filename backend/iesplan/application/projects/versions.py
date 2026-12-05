@@ -743,24 +743,14 @@ def load_task_into_draft(
         # 快照 evaluation 在库内为不可变形态(tuple/mappingproxy, 与提交
         # 冻结同值), 仅经 jsonable 归一为可存 JSON(持久化归一, 非显示转换)。
         evaluation = jsonable(snapshot.evaluation)
-        if task.type in tasks_domain.SUBMITTABLE_COMPUTE_TYPES:
-            working_type = task.type
-        elif task.type == "evaluator_retry":
+        if task.type == "evaluator_retry":
             from iesplan.application import worker as worker_app
 
             directive = worker_app.load_evaluator_retry_directive(db, task.id)
-            source_task = (
-                tasks_domain.get_task(db, int(directive["source_task_id"]))
-                if isinstance(directive, Mapping) and directive.get("source_task_id") is not None
-                else None
-            )
-            working_type = (
-                source_task.type
-                if source_task is not None and source_task.type in tasks_domain.SUBMITTABLE_COMPUTE_TYPES
-                else "calc"
-            )
+            source_task = tasks_domain.get_task(db, int(directive["source_task_id"]))
+            working_type = source_task.type
         else:
-            working_type = "calc"
+            working_type = task.type
         working: dict[str, Any] = {"task_type": working_type}
         for key in _WORKING_EVALUATION_KEYS:
             if key in evaluation:

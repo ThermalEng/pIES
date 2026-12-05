@@ -1452,7 +1452,17 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                 "task_type": {"type": "string", "enum": ["calc", "optimization"]},
                 "config": {
                     "type": "object",
-                    "description": "Task config including required saved config_revision integer.",
+                    "required": ["config_revision"],
+                    "properties": {
+                        "config_revision": {"type": "integer", "minimum": 1},
+                        "priority": {"type": "integer"},
+                        "deadline": {"type": "string"},
+                    },
+                    "additionalProperties": False,
+                    "description": (
+                        "Task config with required saved config_revision and optional "
+                        "scheduling fields (priority, deadline)."
+                    ),
                 },
                 "evaluation": {
                     "type": "object",

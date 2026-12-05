@@ -19,7 +19,7 @@ This chapter defines the transport and business input contracts shared across pr
 
 Successful resource responses wrap top-level JSON objects using **named top-level resource keys** rather than generic wrappers like `{data, meta}`, and MUST NOT mix bare objects with wrapped objects on the same endpoint:
 
-- Single resource / composite views: `{project, draft, versions, my_role}`, `{task, replayed, hint}`, `{result}`, `{assessment}`, `{report, stored}`, etc.;
+- Single resource / composite views: `{project, draft, versions, my_role}`, `{task, replayed, hint}`, `{result}`, `{report, stored}`, etc.;
 - Lists and pagination: `{items, total}` or `{items, next_cursor}`;
 - Action responses: `{ok, ...}`; bodyless mutations return HTTP `204 No Content`.
 
