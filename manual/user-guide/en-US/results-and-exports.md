@@ -40,11 +40,10 @@ When a task was submitted in `reference` or `difference` mode, **Financials & Ca
 
 On **Engineering & Curves**, each window displays up to 1,000 contiguous raw computation steps (supporting **Previous window**, **Next window**, jumping to a starting step, and toggling individual curves via the legend), plus **View step data table** for paginated inspection of raw step values. Device series are grouped by instance and variable name, and auxiliary system series are labeled `System <block>.<variable>`. Visual decimation affects plotting only; exact raw step values are preserved in Excel exports.
 
-## Adopting Results, Applying Schemes, and System Assessment
+## Applying Schemes and System Assessment
 
-- **Select result**: Records adoption or reference status on the current task's single solution without altering project versions.
 - **Apply scheme**: Click **Apply scheme** next to the planning solution preview. Starting from the project version referenced by the task's snapshot, the system writes solved planning parameters onto device instances and derives a new immutable project version (making it the current workspace; unsealed draft edits made after the task ran are not carried over). A confirmation dialog previews the exact parameter changes before execution.
-- **Reassess / Rerun system assessment**: Re-runs the four-dimensional system checks against the task's sealed evidence and appends an immutable assessment record (manual assessment score entry is not exposed in the current GUI).
+- **Reassess / Rerun system assessment**: Re-runs the four-dimensional system checks against the task's sealed evidence and appends an immutable assessment record (manual assessment score entry is not exposed in the current GUI; single-solution adoption/reference markers are recorded via REST API or MCP rather than a separate GUI button).
 
 ## Exporting Excel Reports and Project Packages
 

@@ -15,6 +15,17 @@
 
 ## `1.5.0` — MCP 开放协同工作流
 
+### 2026-12-05 — `1.5.0` 功能封板前架构收敛：退役遗留批量/不确定性任务体系与单任务多候选解残留
+
+- **什么时候完成**：2026-12-05 完成功能封板前全栈清理、架构宪法修订（`1.25.2`）、Docker 回归与 Playwright 真浏览器验收。
+- **更新了什么**：
+  - 统一将公开任务提交入口（REST `POST /api/projects/{id}/tasks`、前端任务表单与 MCP）收敛为 `calc` 与 `optimization`，退役历史专用批量/不确定性任务类型（`uncertainty`、批量 `analysis`、未实现异步 I/O 类型）、`sweeps`、`parent_task_id` 与旧业务结局（`partial_batch`、`no_feasible_multi_objective`），并将单项评价器重试子任务由复用的 `analysis` 正名为显式 `evaluator_retry`；
+  - 新增版本化迁移 `20261205_150_retire_legacy_batch`：仅在 `uncertainty_snapshots`、`sample_tasks`、`sample_records` 均为空表时删除三张遗留表（含数据时显式中止报错拒绝静默删除），依据持久化 `object_refs` 将历史单项评价器重试任务正名为 `evaluator_retry`（其余退役任务类型或结局显式中止），并同步更新 PostgreSQL `ck_tasks_type` / `ck_tasks_outcome` 约束；
+  - 收敛单解结果视图与选择边界至 `SINGLE_SOLUTION_ID = 0`（移除 `candidates` / `candidate_indices`、前端候选方案卡片、`map_business_outcome()` 与 `TASK_BASE_INFEASIBLE`，保留通用 `ScatterChart` 供 `ies.evaluation-report@1.0.0` 渲染），抽取前端 `shared/download.ts`，并将示范项目包 `campus-heat-pump.zip` / `campus-pv-gas.zip` 对齐至 `ies.generator.highs_milp@1.0.1` 与 `ies.solver.highs@1.7.3`；
+  - 经用户批准将双语《架构宪法》修订至 `1.25.2`（§4.7 收敛为 `results`），删除已退役的 `backend/iesplan/analysis/` 与 `modules/analysis.md` 并同步更新双语开发者/使用者指南（帮助中心中英文各 50 章，共 100 章）。
+- **解决了什么问题**：消除 `1.5.0` 功能封板前遗留的旧批量采样与单任务多候选解契约漂移，杜绝旧入口将 `uncertainty`/`analysis` 静默当作单次计算执行的风险，同时在进入 `1.6.0` 前端视觉美化前收口全部页面与文档边界。
+- **版本进展到哪里**：`1.5.0` 功能封板清理完成，产品版本保持 `1.5.0`，下一阶段按 [Roadmap](roadmap.md) 推进 `1.6.0`（前端视觉设计与交互体验升级）。
+
 ### 2026-12-04 — 公共市场维护者联系邮箱、同版本更新原 PR 与 Webhook 邮件诊断协同
 
 - **什么时候完成**：2026-12-04 完成公共市场投稿与维护者协同专项升级、全栈 Docker 验收与独立 `ThermalEng/pIES-Market` 同步准备。

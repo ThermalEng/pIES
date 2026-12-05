@@ -272,9 +272,3 @@ export async function requestBlob(path: string, opts: RequestOptions = {}): Prom
     cleanup()
   }
 }
-
-// ---------------------------------------------------------------------------
-// 下载辅助
-// ---------------------------------------------------------------------------
-
-export { downloadBlob } from './download'

@@ -321,16 +321,14 @@ def _execute_evaluator_retry(ctx: RunContext, retry_req: Mapping[str, Any]) -> t
 
 def _execute_compute(ctx: RunContext) -> tuple[dict, dict | None]:
     """1.2.0 单向计算流水线: 单趟预测 → 核心求解/还原 → 0..N 并联评价器 → 不可变证据。"""
-    retry_req = worker_app.run_worker_transaction(
-        ctx.session_factory, worker_app.load_pending_evaluator_retry, ctx.claim,
-    )
     if ctx.task.type == "evaluator_retry":
+        retry_req = worker_app.run_worker_transaction(
+            ctx.session_factory, worker_app.load_pending_evaluator_retry, ctx.claim,
+        )
         if retry_req is None:
             raise EngineRunError(
                 f"单项评价器重试任务缺少重试指令(task_id={ctx.task.id})"
             )
-        return _execute_evaluator_retry(ctx, retry_req)
-    if retry_req is not None:
         return _execute_evaluator_retry(ctx, retry_req)
 
     task = ctx.task

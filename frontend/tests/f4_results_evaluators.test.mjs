@@ -120,7 +120,7 @@ for (const reason of ['evaluators_empty', 'evaluator_failed']) {
   assert.ok(html.includes(messagesZh[`ies.result.fin_absence_${reason}`]), `missing rendered text for ${reason}`)
 }
 
-// 4. Single-evaluator retry API sends exact path & payload and handles child analysis retry response
+// 4. Single-evaluator retry API sends exact path & payload and handles child evaluator_retry response
 {
   let captured = null
   globalThis.fetch = async (url, init = {}) => {
@@ -129,7 +129,7 @@ for (const reason of ['evaluators_empty', 'evaluator_failed']) {
       JSON.stringify({
         task: {
           id: 42,
-          type: 'analysis',
+          type: 'evaluator_retry',
           status: 'queued',
           business_outcome: null,
           priority: 0,
@@ -164,7 +164,7 @@ for (const reason of ['evaluators_empty', 'evaluator_failed']) {
     idempotency_key: 'eval-retry-7-abc-123',
   })
   assert.equal(res.task.id, 42)
-  assert.equal(res.task.type, 'analysis')
+  assert.equal(res.task.type, 'evaluator_retry')
   assert.equal(res.task.project_id, 5)
   assert.equal(res.source_task_id, 7)
   assert.equal(res.evaluator, 'ies.evaluator.finance@1.0.0')
