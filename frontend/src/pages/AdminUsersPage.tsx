@@ -23,7 +23,13 @@ import { Alert, Badge, Button, Card, Dialog, FormField, Input, Table, TBody, TD,
 import type { AdminUserRow, UserDeletePreview } from '../types'
 
 export default function AdminUsersPage() {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+  const zh = locale === 'zh'
+  const roleLabel = (role: string) => {
+    if (role === 'admin') return zh ? '管理员' : 'Admin'
+    if (role === 'engineer') return zh ? '工程师' : 'Engineer'
+    return role
+  }
 
   const [users, setUsers] = useState<AdminUserRow[] | null>(null)
   const [usersError, setUsersError] = useState<string | null>(null)
@@ -175,10 +181,15 @@ export default function AdminUsersPage() {
   }
 
   return (
-    <div className="ies-page">
-      <header className="ies-page-header">
-        <h1 className="ies-page-title">{t('ies.admin.accounts')}</h1>
-        <p className="ies-page-subtitle">{t('ies.admin.title')}</p>
+    <div className="ies-page ies-admin-page ies-stack">
+      <header className="ies-page-header" style={{ marginBottom: 0 }}>
+        <div>
+          <h1 className="ies-page-title">{t('ies.admin.accounts')}</h1>
+          <p className="ies-page-subtitle">{t('ies.admin.delete_hint')}</p>
+        </div>
+        <Button variant="secondary" size="sm" onClick={loadUsers} loading={usersBusy}>
+          {t('ies.common.refresh')}
+        </Button>
       </header>
 
       {usersNotice ? (
@@ -192,28 +203,34 @@ export default function AdminUsersPage() {
         </Alert>
       ) : null}
 
-      <Card title={t('ies.admin.users')}>
+      <Card
+        title={t('ies.admin.users')}
+        flush={users !== null}
+        actions={users !== null ? <Badge label={String(users.length)} variant="neutral" /> : undefined}
+      >
         {users === null && !usersError ? (
-          <p role="status">{t('ies.common.loading')}</p>
+          <p role="status" className="ies-text-secondary">{t('ies.common.loading')}</p>
         ) : users !== null ? (
           <Table>
             <THead>
               <TR>
                 <TH>{t('ies.admin.username')}</TH>
                 <TH>{t('ies.admin.status')}</TH>
-                <TH>{t('ies.admin.project_count')}</TH>
+                <TH style={{ textAlign: 'right' }}>{t('ies.admin.project_count')}</TH>
                 <TH>{t('ies.admin.roles')}</TH>
-                <TH>{t('ies.admin.actions')}</TH>
+                <TH className="ies-th-right">{t('ies.admin.actions')}</TH>
               </TR>
             </THead>
             <TBody>
               {users.map((u) => (
                 <TR key={u.id}>
-                  <TD>
+                  <TD style={{ fontWeight: 600 }}>
                     {u.display_name}
-                    <span className="ies-mono"> ({u.username})</span>
+                    {u.display_name !== u.username ? (
+                      <span className="ies-mono ies-text-note" style={{ fontWeight: 400 }}> ({u.username})</span>
+                    ) : null}
                   </TD>
-                  <TD>
+                  <TD className="ies-col-nowrap">
                     <Badge
                       label={
                         u.status === 'active'
@@ -226,15 +243,18 @@ export default function AdminUsersPage() {
                         u.status === 'active'
                           ? 'success'
                           : u.status === 'disabled'
-                            ? 'danger'
+                            ? 'neutral'
                             : 'warning'
                       }
+                      icon={u.status === 'active' ? 'check' : u.status === 'disabled' ? 'minus' : 'warning'}
                     />
                   </TD>
-                  <TD>{u.project_count}</TD>
-                  <TD>{u.role}</TD>
-                  <TD>
-                    <div className="ies-flex" style={{ gap: 'var(--ies-space-1)' }}>
+                  <TD align="right" className="ies-num">{u.project_count}</TD>
+                  <TD className="ies-col-nowrap">
+                    <Badge label={roleLabel(u.role)} variant="neutral" size="sm" />
+                  </TD>
+                  <TD align="right" className="ies-col-nowrap">
+                    <div className="ies-table__actions">
                       <Button
                         variant="secondary"
                         size="sm"
@@ -257,7 +277,7 @@ export default function AdminUsersPage() {
                         {t('ies.admin.reset_password')}
                       </Button>
                       <Button
-                        variant="danger"
+                        variant="danger-outline"
                         size="sm"
                         disabled={usersBusy}
                         onClick={() => void handlePreviewDeleteUser(u)}
@@ -271,7 +291,6 @@ export default function AdminUsersPage() {
             </TBody>
           </Table>
         ) : null}
-        <p className="ies-form-message">{t('ies.admin.delete_hint')}</p>
       </Card>
 
       {/* 重置密码(管理员): 签发临时密码, 目标用户全部会话失效, 下次登录须改密 */}
@@ -337,7 +356,7 @@ export default function AdminUsersPage() {
           <>
             <Alert variant="success">{t('ies.admin.reset_done_desc', { username: resetDone.username })}</Alert>
             <div className="ies-flex" style={{ gap: 'var(--ies-space-2)', alignItems: 'center', margin: 'var(--ies-space-3) 0' }}>
-              <code className="ies-mono" style={{ fontSize: '1.1em', padding: 'var(--ies-space-2)', background: 'var(--ies-color-bg-muted)', borderRadius: 'var(--ies-radius-sm)', flex: 1, wordBreak: 'break-all' }}>
+              <code className="ies-mono" style={{ fontSize: '1.1em', padding: 'var(--ies-space-2)', background: 'var(--ies-color-surface-2)', border: '1px solid var(--ies-color-border)', borderRadius: 'var(--ies-radius-sm)', flex: 1, wordBreak: 'break-all' }}>
                 {resetDone.password}
               </code>
               <Button variant="secondary" size="sm" onClick={() => void handleCopyResetPassword()}>

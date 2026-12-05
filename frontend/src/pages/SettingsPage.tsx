@@ -32,7 +32,7 @@ import {
 } from '../features/admin'
 import type { StorageStatus } from '../features/admin'
 import { errorMessage, useI18n } from '../i18n'
-import { Alert, Badge, Button, Card, FormField, Input } from '../components/ui'
+import { Alert, Badge, Button, Card, Checkbox, FormField, Input, Select } from '../components/ui'
 import { formatBytes } from '../lib/format'
 import type { HealthStatus } from '../types'
 
@@ -221,74 +221,92 @@ export default function SettingsPage() {
     }
   }
 
+  const zh = locale === 'zh'
+
   return (
-    <div className="ies-page">
+    <div className="ies-page ies-settings-page">
       <header className="ies-page-header">
-        <h1 className="ies-page-title">{t('ies.nav.settings')}</h1>
-        {isAdmin === true ? <p className="ies-page-subtitle">{t('ies.admin.title')}</p> : null}
+        <div>
+          <h1 className="ies-page-title">{t('ies.nav.settings')}</h1>
+          {isAdmin === true ? <p className="ies-page-subtitle">{t('ies.admin.title')}</p> : null}
+        </div>
       </header>
 
       <div className="ies-settings-grid">
-        <Card title={t('ies.nav.language')}>
-          <div
-            className="ies-settings__lang"
-            role="group"
-            aria-label={t('ies.nav.language')}
-          >
-            <Button
-              type="button"
-              variant={locale === 'zh' ? 'primary' : 'secondary'}
-              aria-pressed={locale === 'zh'}
-              onClick={() => setLocale('zh')}
+        <div className="ies-settings-section-label">
+          {zh ? '个人偏好与账户安全' : 'Preferences & Account Security'}
+        </div>
+
+        <Card className="ies-settings-card--wide">
+          <div className="ies-settings-inline-row">
+            <div>
+              <strong style={{ fontSize: 'var(--ies-fs-md)' }}>{t('ies.nav.language')}</strong>
+              <p className="ies-form-message" style={{ margin: '2px 0 0' }}>
+                {zh ? '切换界面显示语言（与顶栏语言开关同步）。' : 'Switch interface display language (synced with top bar).'}
+              </p>
+            </div>
+            <div
+              className="ies-segmented"
+              role="group"
+              aria-label={t('ies.nav.language')}
             >
-              {t('ies.nav.lang_zh')}
-            </Button>
-            <Button
-              type="button"
-              variant={locale === 'en' ? 'primary' : 'secondary'}
-              aria-pressed={locale === 'en'}
-              onClick={() => setLocale('en')}
-            >
-              {t('ies.nav.lang_en')}
-            </Button>
+              <button
+                type="button"
+                className={`ies-segmented__btn${locale === 'zh' ? ' is-active' : ''}`}
+                aria-pressed={locale === 'zh'}
+                onClick={() => setLocale('zh')}
+              >
+                {t('ies.nav.lang_zh')}
+              </button>
+              <button
+                type="button"
+                className={`ies-segmented__btn${locale === 'en' ? ' is-active' : ''}`}
+                aria-pressed={locale === 'en'}
+                onClick={() => setLocale('en')}
+              >
+                {t('ies.nav.lang_en')}
+              </button>
+            </div>
           </div>
         </Card>
 
-        <Card title={t('ies.auth.change_password')}>
+        <Card title={t('ies.auth.change_password')} className="ies-settings-card--wide">
           <form onSubmit={handleChangePassword} noValidate>
-            <FormField label={t('ies.auth.old_password')} htmlFor="settings-old-password" required>
-              <Input
-                id="settings-old-password"
-                name="old_password"
-                type="password"
-                value={oldPassword}
-                onChange={(event) => setOldPassword(event.target.value)}
-                autoComplete="current-password"
-                disabled={busy}
-              />
-            </FormField>
-            <FormField label={t('ies.auth.new_password')} htmlFor="settings-new-password" required>
-              <Input
-                id="settings-new-password"
-                name="new_password"
-                type="password"
-                value={newPassword}
-                onChange={(event) => setNewPassword(event.target.value)}
-                autoComplete="new-password"
-                disabled={busy}
-              />
-            </FormField>
-            <FormField label={t('ies.auth.confirm_password')} htmlFor="settings-confirm-password" required>
-              <Input
-                id="settings-confirm-password"
-                name="confirm_password"
-                type="password"
-                value={confirmPassword}
-                onChange={(event) => setConfirmPassword(event.target.value)}
-                autoComplete="new-password"
-                disabled={busy}
-              />
-            </FormField>
+            <div className="ies-form-grid">
+              <FormField label={t('ies.auth.old_password')} htmlFor="settings-old-password" required>
+                <Input
+                  id="settings-old-password"
+                  name="old_password"
+                  type="password"
+                  value={oldPassword}
+                  onChange={(event) => setOldPassword(event.target.value)}
+                  autoComplete="current-password"
+                  disabled={busy}
+                />
+              </FormField>
+              <FormField label={t('ies.auth.new_password')} htmlFor="settings-new-password" required>
+                <Input
+                  id="settings-new-password"
+                  name="new_password"
+                  type="password"
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                  autoComplete="new-password"
+                  disabled={busy}
+                />
+              </FormField>
+              <FormField label={t('ies.auth.confirm_password')} htmlFor="settings-confirm-password" required>
+                <Input
+                  id="settings-confirm-password"
+                  name="confirm_password"
+                  type="password"
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  autoComplete="new-password"
+                  disabled={busy}
+                />
+              </FormField>
+            </div>
             {error ? (
               <Alert variant="error" title={error} closable onClose={() => setError(null)} />
             ) : null}
@@ -298,12 +316,16 @@ export default function SettingsPage() {
               </Alert>
             ) : null}
             <div className="ies-settings__actions">
-              <Button type="submit" variant="primary" loading={busy}>
+              <Button type="submit" variant="secondary" loading={busy}>
                 {t('ies.auth.change_password')}
               </Button>
             </div>
           </form>
         </Card>
+
+        <div className="ies-settings-section-label">
+          {zh ? '开发者与 AI 协同' : 'Developer & AI Integration'}
+        </div>
 
         <Card
           title={t('ies.mcp.title')}
@@ -311,7 +333,7 @@ export default function SettingsPage() {
           actions={mcpLoading ? <Badge label={t('ies.common.loading')} variant="neutral" /> : undefined}
         >
           <p className="ies-form-message">{t('ies.mcp.subtitle')}</p>
-          <div className="ies-mcp-item" style={{ marginTop: 'var(--ies-space-3)' }}>
+          <div className="ies-mcp-banner">
             <div className="ies-mcp-item__meta">
               <strong>{t('ies.mcp.skill_title')}</strong>
               <span className="ies-form-message">{t('ies.mcp.skill_desc')}</span>
@@ -325,7 +347,7 @@ export default function SettingsPage() {
               {t('ies.mcp.skill_download')}
             </a>
           </div>
-          <form onSubmit={handleCreateMcpToken} noValidate style={{ marginTop: 'var(--ies-space-3)' }}>
+          <form onSubmit={handleCreateMcpToken} noValidate className="ies-subblock">
             <div className="ies-mcp-form-row">
               <FormField label={t('ies.mcp.name_label')} htmlFor="mcp-token-name" required>
                 <Input
@@ -338,9 +360,8 @@ export default function SettingsPage() {
                 />
               </FormField>
               <FormField label={t('ies.mcp.expiry_label')} htmlFor="mcp-token-expiry">
-                <select
+                <Select
                   id="mcp-token-expiry"
-                  className="ies-input"
                   value={mcpExpiry}
                   onChange={(event) => setMcpExpiry(event.target.value as '30' | '90' | 'never')}
                   disabled={mcpCreating}
@@ -348,33 +369,34 @@ export default function SettingsPage() {
                   <option value="30">{t('ies.mcp.expiry_30d')}</option>
                   <option value="90">{t('ies.mcp.expiry_90d')}</option>
                   <option value="never">{t('ies.mcp.expiry_never')}</option>
-                </select>
+                </Select>
               </FormField>
             </div>
 
-            <div className="ies-settings__toggle-row" style={{ marginTop: 'var(--ies-space-2)' }}>
-              <input
+            <div className="ies-mt-2">
+              <Checkbox
                 id="mcp-token-allow-submit"
-                type="checkbox"
                 checked={mcpAllowSubmit}
                 disabled={mcpCreating}
                 onChange={(event) => setMcpAllowSubmit(event.target.checked)}
+                label={t('ies.mcp.allow_submit_label')}
               />
-              <label className="ies-checkbox-label" htmlFor="mcp-token-allow-submit">
-                {t('ies.mcp.allow_submit_label')}
-              </label>
             </div>
-            <p className="ies-form-message" style={{ marginTop: 'var(--ies-space-1)' }}>
+            <p className="ies-form-message ies-mt-2">
               {t('ies.mcp.allow_submit_hint')}
             </p>
 
             {mcpError ? (
-              <Alert variant="error" title={mcpError} closable onClose={() => setMcpError(null)} />
+              <div className="ies-mt-2">
+                <Alert variant="error" title={mcpError} closable onClose={() => setMcpError(null)} />
+              </div>
             ) : null}
             {mcpNotice ? (
-              <Alert variant="success" closable onClose={() => setMcpNotice(null)}>
-                {mcpNotice}
-              </Alert>
+              <div className="ies-mt-2">
+                <Alert variant="success" closable onClose={() => setMcpNotice(null)}>
+                  {mcpNotice}
+                </Alert>
+              </div>
             ) : null}
 
             <div className="ies-settings__actions">
@@ -389,7 +411,7 @@ export default function SettingsPage() {
               <Alert variant="warning" closable onClose={() => setCreatedMcp(null)}>
                 {t('ies.mcp.created_warning')}
               </Alert>
-              <div style={{ marginTop: 'var(--ies-space-3)' }}>
+              <div className="ies-mt-3">
                 <div className="ies-mcp-item__head">
                   <strong>{t('ies.mcp.plaintext_label')}</strong>
                   <Button
@@ -406,7 +428,7 @@ export default function SettingsPage() {
                 </code>
               </div>
 
-              <div style={{ marginTop: 'var(--ies-space-3)' }}>
+              <div className="ies-mt-3">
                 <div className="ies-mcp-item__head">
                   <strong>{t('ies.mcp.config_snippet_label')}</strong>
                   <Button
@@ -439,7 +461,7 @@ export default function SettingsPage() {
                   <div className="ies-mcp-item__meta">
                     <div className="ies-mcp-item__head">
                       <strong>{item.name}</strong>
-                      <code>{item.token_prefix}…</code>
+                      <code className="ies-mono">{item.token_prefix}…</code>
                       <Badge
                         label={t(`ies.mcp.status_${item.status}`)}
                         variant={
@@ -459,7 +481,7 @@ export default function SettingsPage() {
                         variant={item.allow_task_submission ? 'info' : 'neutral'}
                       />
                     </div>
-                    <span className="ies-form-message">
+                    <span className="ies-form-message ies-mono">
                       {t('ies.mcp.created_at', { date: formatDate(item.created_at) })} ·{' '}
                       {item.expires_at
                         ? t('ies.mcp.expires_at', { date: formatDate(item.expires_at) })
@@ -470,7 +492,7 @@ export default function SettingsPage() {
                     <Button
                       type="button"
                       size="sm"
-                      variant="danger"
+                      variant="danger-outline"
                       loading={mcpRevokingId === item.id}
                       onClick={() => void handleRevokeMcpToken(item)}
                     >
@@ -485,79 +507,76 @@ export default function SettingsPage() {
 
         {isAdmin === true ? (
           <>
-            <Card title={t('ies.admin.security')}>
-          {securityError ? (
-            <Alert variant="error" title={securityError} closable onClose={() => setSecurityError(null)} />
-          ) : null}
-          {registrationEnabled === null ? (
-            <p>{t('ies.common.loading')}</p>
-          ) : (
-            <div className="ies-settings__toggle-row">
-              <label className="ies-checkbox-label" htmlFor="settings-registration">
-                {t('ies.admin.open_registration')}
-              </label>
-              <input
-                id="settings-registration"
-                type="checkbox"
-                checked={registrationEnabled}
-                disabled={securityBusy}
-                onChange={(event) => handleToggleRegistration(event.target.checked)}
-              />
+            <div className="ies-settings-section-label">
+              {zh ? '系统运维与安全' : 'System Administration'}
             </div>
-          )}
-          <p className="ies-form-message">{t('ies.admin.registration_hint')}</p>
-        </Card>
 
-        <Card title={t('ies.admin.health')} actions={healthBusy ? <Badge label={t('ies.common.loading')} variant="neutral" /> : undefined}>
-          {healthError ? (
-            <Alert variant="error" title={healthError} closable onClose={() => setHealthError(null)}>
-              <Button variant="secondary" size="sm" onClick={() => void loadHealth()}>
-                {t('ies.common.retry')}
-              </Button>
-            </Alert>
-          ) : storage === null || health === null ? (
-            <p>{t('ies.common.loading')}</p>
-          ) : (
-            <>
-              <div className="ies-meta-grid">
-                <div>
-                  <h4 className="ies-config-section-title">{t('ies.admin.storage')}</h4>
-                  <div className="ies-flex" style={{ flexWrap: 'wrap', gap: 'var(--ies-space-2)' }}>
-                    <span className="ies-form-message">
-                      {t('ies.admin.storage_used')}: {formatBytes(storage.total_bytes)}
-                    </span>
-                    <span className="ies-form-message">
-                      {t('ies.admin.object_count')}: {storage.object_count}
-                    </span>
-                  </div>
-                </div>
-                <div>
-                  <h4 className="ies-config-section-title">{t('ies.admin.health')}</h4>
-                  <div className="ies-flex" style={{ flexWrap: 'wrap', gap: 'var(--ies-space-2)' }}>
-                    <Badge
-                      label={t(`ies.admin.health_${health.status ?? 'down'}`)}
-                      variant={health.status === 'ok' ? 'success' : health.status === 'degraded' ? 'warning' : 'danger'}
-                      icon={health.status === 'ok' ? 'check' : 'warning'}
-                    />
-                  </div>
+            <Card title={t('ies.admin.security')}>
+              {securityError ? (
+                <Alert variant="error" title={securityError} closable onClose={() => setSecurityError(null)} />
+              ) : null}
+              {registrationEnabled === null ? (
+                <p className="ies-text-secondary">{t('ies.common.loading')}</p>
+              ) : (
+                <Checkbox
+                  id="settings-registration"
+                  checked={registrationEnabled}
+                  disabled={securityBusy}
+                  onChange={(event) => handleToggleRegistration(event.target.checked)}
+                  label={t('ies.admin.open_registration')}
+                />
+              )}
+              <p className="ies-form-message ies-mt-2">{t('ies.admin.registration_hint')}</p>
+            </Card>
+
+            <div className="ies-settings-card-wrap">
+              <Card title={t('ies.admin.health')} actions={healthBusy ? <Badge label={t('ies.common.loading')} variant="neutral" /> : undefined}>
+              {healthError ? (
+                <Alert variant="error" title={healthError} closable onClose={() => setHealthError(null)}>
+                  <Button variant="secondary" size="sm" onClick={() => void loadHealth()}>
+                    {t('ies.common.retry')}
+                  </Button>
+                </Alert>
+              ) : storage === null || health === null ? (
+                <p className="ies-text-secondary">{t('ies.common.loading')}</p>
+              ) : (
+                <>
+                  <dl className="ies-health-strip">
+                    <div className="ies-kv-grid__item">
+                      <dt>{zh ? '运行状态' : 'Status'}</dt>
+                      <dd>
+                        <Badge
+                          label={t(`ies.admin.health_${health.status ?? 'down'}`)}
+                          variant={health.status === 'ok' ? 'success' : health.status === 'degraded' ? 'warning' : 'danger'}
+                          icon={health.status === 'ok' ? 'check' : 'warning'}
+                        />
+                      </dd>
+                    </div>
+                    <div className="ies-kv-grid__item">
+                      <dt>{t('ies.admin.storage_used')}</dt>
+                      <dd className="ies-mono">{formatBytes(storage.total_bytes)}</dd>
+                    </div>
+                    <div className="ies-kv-grid__item">
+                      <dt>{t('ies.admin.object_count')}</dt>
+                      <dd className="ies-mono">{storage.object_count}</dd>
+                    </div>
+                    <div className="ies-kv-grid__item">
+                      <dt>{t('ies.admin.version')}</dt>
+                      <dd className="ies-mono">v{health.version}</dd>
+                    </div>
+                  </dl>
                   {health.status === 'degraded' ? (
-                    <p className="ies-form-message" style={{ marginTop: 'var(--ies-space-1)' }}>
+                    <p className="ies-form-message ies-mt-2">
                       {t('ies.admin.health_degraded_hint')}
                     </p>
                   ) : null}
-                  <p className="ies-form-message" style={{ marginTop: 'var(--ies-space-1)' }}>
+                  <p className="ies-form-message ies-mt-2">
                     {t('ies.admin.health_hint')}
                   </p>
-                </div>
-              </div>
-              <div style={{ marginTop: 'var(--ies-space-3)', borderTop: '1px solid var(--ies-color-border)', paddingTop: 'var(--ies-space-2)' }}>
-                <span className="ies-form-message">
-                  {t('ies.admin.version')}: v{health.version}
-                </span>
-              </div>
-            </>
-          )}
-        </Card>
+                </>
+              )}
+              </Card>
+            </div>
           </>
         ) : null}
       </div>

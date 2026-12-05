@@ -91,7 +91,7 @@ function pretty(value: unknown): string {
 }
 
 export default function ConfigPage(props: ConfigPageProps) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const { domains: platformSemantics, error: semanticsError } = usePlatformSemantics()
   const { id } = useParams()
   const pid = props.projectId ?? (id === undefined ? undefined : Number(id))
@@ -320,10 +320,10 @@ export default function ConfigPage(props: ConfigPageProps) {
   }
 
   return (
-    <div className="ies-stack">
+    <div className="ies-stack ies-reading-band">
       <div className="ies-page-header">
         <div>
-          <h1 className="ies-page-title">{t('ies.config.title')}</h1>
+          <h2 className="ies-page-title">{t('ies.config.title')}</h2>
           <p className="ies-page-subtitle">
             {revision === null ? t('ies.config.unsaved') : `${t('ies.config.revision')}: v${revision}`}
           </p>
@@ -339,6 +339,58 @@ export default function ConfigPage(props: ConfigPageProps) {
         <Alert variant={notice.kind === 'success' ? 'success' : 'error'}>{notice.text}</Alert>
       ) : null}
       <PlatformSemanticsAlert error={semanticsError} />
+
+      <Card title={locale === 'zh' ? '基础计算参数' : 'Core calculation parameters'}>
+        <div className="ies-form-grid">
+          <FormField
+            label={t('ies.config.mode')}
+            htmlFor="calc-mode"
+            required
+            error={fieldErrors.mode}
+            semantics={domainSemantics(platformSemantics, 'calculation_config', 'mode')}
+          >
+            <Input id="calc-mode" value={mode} onChange={(e) => setMode(e.target.value)} placeholder="planning" invalid={!!fieldErrors.mode} />
+          </FormField>
+          <FormField
+            label={t('ies.config.precision')}
+            htmlFor="calc-precision"
+            required
+            error={fieldErrors.precision}
+            semantics={domainSemantics(platformSemantics, 'calculation_config', 'precision')}
+            activeOption={precision}
+          >
+            <Select id="calc-precision" value={precision} onChange={(e) => setPrecision(e.target.value as '' | 'low' | 'medium' | 'high')} invalid={!!fieldErrors.precision}>
+              <option value="">—</option>
+              <option value="low">{locale === 'zh' ? '低（low）' : 'Low'}</option>
+              <option value="medium">{locale === 'zh' ? '中（medium）' : 'Medium'}</option>
+              <option value="high">{locale === 'zh' ? '高（high）' : 'High'}</option>
+            </Select>
+          </FormField>
+          <FormField
+            label={t('ies.config.time_limit')}
+            htmlFor="calc-time-limit"
+            required
+            error={fieldErrors.time_limit_seconds}
+            semantics={domainSemantics(platformSemantics, 'calculation_config', 'time_limit_seconds')}
+          >
+            <Input
+              id="calc-time-limit"
+              value={timeLimit}
+              onChange={(e) => setTimeLimit(e.target.value)}
+              inputMode="numeric"
+              invalid={!!fieldErrors.time_limit_seconds}
+            />
+          </FormField>
+          <FormField
+            label={t('ies.config.seed_optional')}
+            htmlFor="calc-seed"
+            error={fieldErrors.seed}
+            semantics={domainSemantics(platformSemantics, 'calculation_config', 'seed')}
+          >
+            <Input id="calc-seed" value={seed} onChange={(e) => setSeed(e.target.value)} inputMode="numeric" invalid={!!fieldErrors.seed} />
+          </FormField>
+        </div>
+      </Card>
 
       <Card title={pt('ies.config_eco.title')}>
         {catalogError ? (
@@ -383,17 +435,8 @@ export default function ConfigPage(props: ConfigPageProps) {
         ) : null}
       </Card>
 
-      <Card title={t('ies.config.title')}>
+      <Card title={locale === 'zh' ? '插件精确引用与高级 JSON 参数' : 'Exact plugin references & advanced JSON'}>
         <div className="ies-form-grid">
-          <FormField
-            label={t('ies.config.mode')}
-            htmlFor="calc-mode"
-            required
-            error={fieldErrors.mode}
-            semantics={domainSemantics(platformSemantics, 'calculation_config', 'mode')}
-          >
-            <Input id="calc-mode" value={mode} onChange={(e) => setMode(e.target.value)} placeholder="planning" invalid={!!fieldErrors.mode} />
-          </FormField>
           <FormField
             label={t('ies.config.generator')}
             htmlFor="calc-generator"
@@ -441,44 +484,6 @@ export default function ConfigPage(props: ConfigPageProps) {
               invalid={!!fieldErrors.algorithm}
             />
           </FormField>
-          <FormField
-            label={t('ies.config.precision')}
-            htmlFor="calc-precision"
-            required
-            error={fieldErrors.precision}
-            semantics={domainSemantics(platformSemantics, 'calculation_config', 'precision')}
-            activeOption={precision}
-          >
-            <Select id="calc-precision" value={precision} onChange={(e) => setPrecision(e.target.value as '' | 'low' | 'medium' | 'high')} invalid={!!fieldErrors.precision}>
-              <option value="">—</option>
-              <option value="low">low</option>
-              <option value="medium">medium</option>
-              <option value="high">high</option>
-            </Select>
-          </FormField>
-          <FormField
-            label={t('ies.config.time_limit')}
-            htmlFor="calc-time-limit"
-            required
-            error={fieldErrors.time_limit_seconds}
-            semantics={domainSemantics(platformSemantics, 'calculation_config', 'time_limit_seconds')}
-          >
-            <Input
-              id="calc-time-limit"
-              value={timeLimit}
-              onChange={(e) => setTimeLimit(e.target.value)}
-              inputMode="numeric"
-              invalid={!!fieldErrors.time_limit_seconds}
-            />
-          </FormField>
-          <FormField
-            label={t('ies.config.seed_optional')}
-            htmlFor="calc-seed"
-            error={fieldErrors.seed}
-            semantics={domainSemantics(platformSemantics, 'calculation_config', 'seed')}
-          >
-            <Input id="calc-seed" value={seed} onChange={(e) => setSeed(e.target.value)} inputMode="numeric" invalid={!!fieldErrors.seed} />
-          </FormField>
         </div>
         <FormField
           label={t('ies.config.outputs')}
@@ -487,7 +492,7 @@ export default function ConfigPage(props: ConfigPageProps) {
           error={fieldErrors.outputs}
           semantics={domainSemantics(platformSemantics, 'calculation_config', 'outputs')}
         >
-          <Textarea id="calc-outputs" value={outputsText} onChange={(e) => setOutputsText(e.target.value)} rows={3} invalid={!!fieldErrors.outputs} />
+          <Textarea id="calc-outputs" className="ies-code-textarea" value={outputsText} onChange={(e) => setOutputsText(e.target.value)} rows={2} invalid={!!fieldErrors.outputs} />
         </FormField>
         <FormField
           label={t('ies.config.predictions')}
@@ -497,9 +502,10 @@ export default function ConfigPage(props: ConfigPageProps) {
         >
           <Textarea
             id="calc-predictions"
+            className="ies-code-textarea"
             value={predictionsText}
             onChange={(e) => setPredictionsText(e.target.value)}
-            rows={5}
+            rows={3}
             invalid={!!fieldErrors.predictions}
           />
         </FormField>
@@ -512,9 +518,10 @@ export default function ConfigPage(props: ConfigPageProps) {
         >
           <Textarea
             id="calc-evaluators"
+            className="ies-code-textarea"
             value={evaluatorsText}
             onChange={(e) => setEvaluatorsText(e.target.value)}
-            rows={4}
+            rows={evaluatorsText.trim() ? Math.min(8, Math.max(4, evaluatorsText.split('\n').length + 1)) : 3}
             placeholder='[{"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}}]'
             invalid={!!fieldErrors.evaluators}
           />
@@ -528,9 +535,10 @@ export default function ConfigPage(props: ConfigPageProps) {
         >
           <Textarea
             id="calc-options"
+            className="ies-code-textarea"
             value={optionsText}
             onChange={(e) => setOptionsText(e.target.value)}
-            rows={4}
+            rows={3}
             placeholder='{"generator": {}, "solver": {}}'
             invalid={!!fieldErrors.options}
           />
@@ -556,22 +564,35 @@ function SlotSchemaFields({
   const { locale } = useI18n()
   const fields = extractSchemaFields(schema)
   if (fields.length === 0) return null
+  const isCompactSingle = fields.length <= 2 && fields.every((f) => f.type !== 'json')
   return (
-    <div className="ies-form-grid">
+    <div className={isCompactSingle ? 'ies-form-grid--bounded' : 'ies-form-grid'}>
       {fields.map((spec) => {
         if (spec.type === 'json') {
+          const rootGuide = spec.guidance.find((g) => g.path === spec.name)
+          const subGuides = spec.guidance.filter((g) => g.path !== spec.name)
+          const rootLabel = rootGuide ? engineeringText(rootGuide.semantics.label, locale) : undefined
           return (
-            <div key={spec.name}>
-              <div className="ies-flex">
-                <code>{spec.name}</code>
-                <a href={`#${jsonFieldId}`}>{locale === 'zh' ? '在 JSON 中编辑' : 'Edit in JSON'}</a>
+            <div key={spec.name} className="ies-json-field-inline">
+              <div className="ies-json-field-inline__head">
+                {rootGuide ? (
+                  <EngineeringHelp name={spec.name} semantics={rootGuide.semantics}>
+                    <code className="ies-mono">{spec.name}</code>
+                    {rootLabel ? ` · ${rootLabel}` : ''}
+                  </EngineeringHelp>
+                ) : (
+                  <code className="ies-mono">{spec.name}</code>
+                )}
+                <a href={`#${jsonFieldId}`} className="ies-inline-link">
+                  {locale === 'zh' ? '在 JSON 中编辑' : 'Edit in JSON'}
+                </a>
               </div>
-              {spec.guidance.map(({ path, semantics }) => {
+              {subGuides.map(({ path, semantics }) => {
                 const textLabel = engineeringText(semantics.label, locale)
                 return (
-                  <div className="ies-flex" key={path}>
+                  <div className="ies-flex ies-text-note" key={path}>
                     <EngineeringHelp name={path} semantics={semantics}>
-                      <code>{path}</code>
+                      <code className="ies-mono">{path}</code>
                       {textLabel ? ` · ${textLabel}` : ''}
                     </EngineeringHelp>
                   </div>
@@ -671,6 +692,13 @@ function StageCatalogPanel(props: {
   onChangeEvaluatorsText: (next: string) => void
   onChangeOptionsText: (next: string) => void
 }) {
+  const { locale } = useI18n()
+  const sourceLabel = (src: string) => {
+    if (src === 'builtin') return locale === 'zh' ? '内置' : 'Built-in'
+    if (src === 'ecosystem') return locale === 'zh' ? '生态插件' : 'Ecosystem'
+    if (src === 'local') return locale === 'zh' ? '本地插件' : 'Local'
+    return src
+  }
   const {
     catalog,
     generator,
@@ -788,7 +816,7 @@ function StageCatalogPanel(props: {
   }
 
   return (
-    <div className="ies-stack">
+    <div className="ies-stack--sm">
       <div className="ies-form-grid">
         <FormField label={pt('ies.config_eco.pick_generator')} htmlFor="calc-catalog-generator">
           <Select id="calc-catalog-generator" value={generator} onChange={(e) => onSelectGenerator(e.target.value)}>
@@ -825,7 +853,7 @@ function StageCatalogPanel(props: {
       {activeSlots.map(({ slot, entry }) => {
         if (extractSchemaFields(entry.parameters_schema).length === 0) return null
         return (
-          <div key={slot} className="ies-section">
+          <div key={slot} className="ies-subblock--tight">
             <h3 className="ies-section-subtitle">
               {pt('ies.config_eco.slot_params', { slot, ref: entry.ref })}
             </h3>
@@ -841,8 +869,8 @@ function StageCatalogPanel(props: {
       })}
 
       {catalog.predictors.length > 0 ? (
-        <div className="ies-stack">
-          <div className="ies-form-row" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}>
+        <div className="ies-subblock--tight">
+          <div className="ies-form-row--end">
             <FormField label={pt('ies.config_eco.pick_predictor')} htmlFor="calc-catalog-predictor">
               <Select
                 id="calc-catalog-predictor"
@@ -872,12 +900,12 @@ function StageCatalogPanel(props: {
                 placeholder="power_out"
               />
             </FormField>
-            <Button size="sm" variant="secondary" onClick={handleAddPredictor}>
+            <Button size="md" variant="secondary" onClick={handleAddPredictor}>
               {pt('ies.config_eco.add_predictor')}
             </Button>
           </div>
           {parsedPredictions.length > 0 ? (
-            <div className="ies-stack">
+            <div className="ies-mt-3">
               <h3 className="ies-section-subtitle">
                 {pt('ies.config_eco.predictions_list', { count: parsedPredictions.length })}
               </h3>
@@ -888,18 +916,18 @@ function StageCatalogPanel(props: {
                   ? `${predRow.target.instance}.${predRow.target.interface}`
                   : `#${idx + 1}`
                 return (
-                  <div key={`${targetLabel}-${idx}`} className="ies-custom-card">
-                    <div className="ies-custom-card__head">
+                  <div key={`${targetLabel}-${idx}`} className="ies-item-divider">
+                    <div className="ies-flex ies-flex--between ies-flex--wrap">
                       <div className="ies-flex">
-                        <strong>{targetLabel}</strong>
+                        <strong className="ies-mono">{targetLabel}</strong>
                         <Badge size="sm" variant="neutral" label={ref} />
                       </div>
-                      <Button size="sm" variant="danger" onClick={() => handleRemovePrediction(idx)}>
+                      <Button size="sm" variant="danger-outline" onClick={() => handleRemovePrediction(idx)}>
                         {pt('ies.config_eco.remove')}
                       </Button>
                     </div>
                     {predSpec ? (
-                      <div style={{ marginTop: 'var(--ies-space-2)' }}>
+                      <div className="ies-mt-2">
                         <SlotSchemaFields
                           idPrefix={`calc-pred-${idx}`}
                           jsonFieldId="calc-predictions"
@@ -918,8 +946,8 @@ function StageCatalogPanel(props: {
       ) : null}
 
       {catalog.evaluators.length > 0 ? (
-        <div className="ies-stack">
-          <div className="ies-form-row" style={{ alignItems: 'flex-end' }}>
+        <div className="ies-subblock--tight">
+          <div className="ies-form-row--end">
             <FormField label={pt('ies.config_eco.pick_evaluator')} htmlFor="calc-catalog-evaluator">
               <Select
                 id="calc-catalog-evaluator"
@@ -933,12 +961,12 @@ function StageCatalogPanel(props: {
                 ))}
               </Select>
             </FormField>
-            <Button size="sm" variant="secondary" onClick={handleAddEvaluator}>
+            <Button size="md" variant="secondary" onClick={handleAddEvaluator}>
               {pt('ies.config_eco.add_evaluator')}
             </Button>
           </div>
           {parsedEvaluators.length > 0 ? (
-            <div className="ies-stack">
+            <div className="ies-mt-3">
               <h3 className="ies-section-subtitle">
                 {pt('ies.config_eco.evaluators_list', { count: parsedEvaluators.length })}
               </h3>
@@ -946,18 +974,18 @@ function StageCatalogPanel(props: {
                 const ref = evRow?.evaluator ?? ''
                 const evSpec = ref ? entryFor(catalog.evaluators, ref) : null
                 return (
-                  <div key={`${ref}-${idx}`} className="ies-custom-card">
-                    <div className="ies-custom-card__head">
+                  <div key={`${ref}-${idx}`} className="ies-item-divider">
+                    <div className="ies-flex ies-flex--between ies-flex--wrap">
                       <div className="ies-flex">
-                        <strong>{ref}</strong>
-                        {evSpec ? <Badge size="sm" variant="neutral" label={evSpec.source} /> : null}
+                        <strong className="ies-mono">{ref}</strong>
+                        {evSpec ? <Badge size="sm" variant="neutral" label={sourceLabel(evSpec.source)} /> : null}
                       </div>
-                      <Button size="sm" variant="danger" onClick={() => handleRemoveEvaluator(idx)}>
+                      <Button size="sm" variant="danger-outline" onClick={() => handleRemoveEvaluator(idx)}>
                         {pt('ies.config_eco.remove')}
                       </Button>
                     </div>
                     {evSpec ? (
-                      <div style={{ marginTop: 'var(--ies-space-2)' }}>
+                      <div className="ies-mt-2">
                         <SlotSchemaFields
                           idPrefix={`calc-eval-${idx}`}
                           jsonFieldId="calc-evaluators"

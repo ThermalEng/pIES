@@ -139,7 +139,7 @@ export function Icon({ name, size = 16, label }: { name: IconName; size?: number
 // 按钮
 // ---------------------------------------------------------------------------
 
-export type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'ghost'
+export type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'danger-outline' | 'ghost'
 export type ButtonSize = 'sm' | 'md' | 'lg'
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -265,6 +265,59 @@ export function Select({ id, className, invalid, children, ...rest }: SelectHTML
     <select id={id} className={`ies-select ${invalid ? 'ies-input--invalid' : ''} ${className ?? ''}`.trim()} aria-invalid={invalid || undefined} {...rest}>
       {children}
     </select>
+  )
+}
+
+/** 统一文件选择控件(保留原生 input[type=file] 与 id 供读屏与 E2E setInputFiles，统一浅/深色与中英文表现)。 */
+export interface FileInputProps {
+  id?: string
+  accept?: string
+  disabled?: boolean
+  fileName?: string | null
+  buttonLabel?: string
+  emptyLabel?: string
+  ariaLabel?: string
+  onChange: InputHTMLAttributes<HTMLInputElement>['onChange']
+}
+
+export function FileInput({
+  id,
+  accept,
+  disabled,
+  fileName,
+  buttonLabel,
+  emptyLabel,
+  ariaLabel,
+  onChange,
+}: FileInputProps) {
+  const { locale } = useI18n()
+  const generatedId = useId()
+  const inputId = id ?? generatedId
+  const zh = locale === 'zh'
+  const btnText = buttonLabel ?? (zh ? '选择文件' : 'Choose file')
+  const placeholder = emptyLabel ?? (zh ? '未选择文件' : 'No file selected')
+  return (
+    <div className={`ies-file-input${disabled ? ' ies-file-input--disabled' : ''}`}>
+      <input
+        id={inputId}
+        type="file"
+        accept={accept}
+        disabled={disabled}
+        aria-label={ariaLabel}
+        className="ies-file-input__native"
+        onChange={onChange}
+      />
+      <label
+        htmlFor={inputId}
+        className={`ies-btn ies-btn--secondary ies-btn--sm ies-file-input__btn${disabled ? ' ies-file-input__btn--disabled' : ''}`}
+      >
+        <Icon name="upload" size={14} />
+        <span>{btnText}</span>
+      </label>
+      <span className={`ies-file-input__name${fileName ? ' ies-file-input__name--selected' : ''}`} title={fileName ?? undefined}>
+        {fileName || placeholder}
+      </span>
+    </div>
   )
 }
 

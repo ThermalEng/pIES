@@ -327,7 +327,7 @@ export const messagesEn: Record<string, string> = {
   // Data
   // -------------------------------------------------------------------------
   'ies.data.title': 'Data Management',
-  'ies.data.dataset': 'Dataset',
+  'ies.data.dataset': 'Datasets',
   'ies.data.new_dataset': 'New dataset',
   'ies.data.upload': 'Upload data',
   'ies.data.upload_ok': 'Uploaded successfully',

@@ -44,7 +44,7 @@ const YAML_SKELETON = buildYamlSkeleton()
 
 export default function NewModelPage() {
   const { projectId } = useWorkbench()
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const [tab, setTab] = useState<CreateTab>('template')
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null)
 
@@ -129,9 +129,11 @@ export default function NewModelPage() {
 
   return (
     <div className="ies-modeling__page">
-      <div className="ies-modeling__header">
-        <h2>{pt('ies.modeling.new_model')}</h2>
-        <p className="ies-modeling__subtitle">{pt('ies.modeling.new_model_desc')}</p>
+      <div className="ies-page-header">
+        <div>
+          <h2 className="ies-page-title">{pt('ies.modeling.new_model')}</h2>
+          <p className="ies-page-subtitle">{pt('ies.modeling.new_model_desc')}</p>
+        </div>
       </div>
 
       <nav className="ies-modeling__tabs" role="tablist" aria-label={pt('ies.modeling.new_model')}>
@@ -181,7 +183,22 @@ export default function NewModelPage() {
               <Alert variant="error" title={pt('ies.modeling.template_load_error', { reason: detail.error })} />
             ) : null}
             {!detail.loading && !detail.error && !detail.document ? (
-              <p className="ies-modeling__hint">{pt('ies.modeling.template_select_hint')}</p>
+              <div className="ies-modeling__form-panel ies-modeling__empty-panel">
+                <p className="ies-modeling__hint" style={{ margin: 0 }}>
+                  {templates.templates && templates.templates.length === 0
+                    ? (locale === 'zh'
+                        ? '当前尚无已发布模板，可直接编写完整设备 YAML，经后端校验后即可保存到项目。'
+                        : 'No published templates yet. You can write device YAML directly and save after validation.')
+                    : (locale === 'zh'
+                        ? '在左侧选择一个已发布模板即可生成参数表单，或直接编写完整设备 YAML。'
+                        : 'Select a published template on the left to generate the parameter form, or write device YAML directly.')}
+                </p>
+                <div className="ies-mt-3">
+                  <Button variant="secondary" size="sm" onClick={() => handleTabChange('yaml')}>
+                    {pt('ies.modeling.yaml_tab')}
+                  </Button>
+                </div>
+              </div>
             ) : null}
             {detail.document ? (
               <div className="ies-modeling__form-panel">
@@ -226,7 +243,7 @@ export default function NewModelPage() {
         >
           {pt('ies.modeling.candidate.submit')}
         </Button>
-        <Link className="ies-button ies-button--secondary ies-button--sm" to={backToModelUrl}>
+        <Link className="ies-btn ies-btn--secondary ies-btn--md" to={backToModelUrl}>
           {pt('ies.modeling.back_to_model')}
         </Link>
       </div>
