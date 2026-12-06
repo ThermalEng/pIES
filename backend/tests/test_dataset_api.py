@@ -208,6 +208,7 @@ def test_api_upload_valid_version(client: TestClient, session: Session, data_dir
     )
     assert resp.status_code == 201, resp.text
     body = resp.json()
+    assert set(body) == {"dataset_version", "diagnostics", "quality_report"}
     version = body["dataset_version"]
     assert version["version_no"] == 1
     assert version["resolution"] == "1h"

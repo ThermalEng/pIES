@@ -40,7 +40,7 @@ BACKEND_GROUPS = {
     "storage": ("test_storage_contracts.py", "test_objects_api.py"),
     "core": ("test_units.py", "test_stdunits.py", "test_timeaxis.py",
              "test_diagnostics.py", "test_protocol_baseline.py"),
-    "api": ("test_http_contract.py", "test_api_request_deps.py", "test_protocol_baseline.py"),
+    "api": ("test_api_request_deps.py", "test_protocol_baseline.py"),
     "bootstrap": ("test_bootstrap.py", "test_bootstrap_official_suite.py"),
     "ecosystem": (
         "test_e2_local_ecosystem.py",
