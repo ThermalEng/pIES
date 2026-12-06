@@ -40,7 +40,6 @@ export type {
   DraftContentDeviceDto,
   DraftContentDto,
   DraftContentModelDto,
-  DraftUpdateRequestDto,
   DraftUpdateResponseDto,
   DraftViewDto,
   ProjectBaselineDto,

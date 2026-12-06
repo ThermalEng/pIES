@@ -9,7 +9,7 @@
  * formats/calculation-config.md 同形); 本文件只声明传输信封。
  *
  * 依赖方向: features/config/contracts → ../../types(共享领域类型);
- * mappers/api 只依赖 contracts/types/shared, 不导入 api/client 聚合器。
+ * mappers/api 只依赖 contracts/types/shared, 不依赖旧业务聚合层。
  */
 
 import type { CalculationConfigBody } from '../../types'

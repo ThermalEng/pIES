@@ -114,18 +114,6 @@ export interface User {
   last_login_at: ISO8601 | null
 }
 
-export interface LoginRequest {
-  username: string
-  password: string
-}
-
-export interface RegisterRequest {
-  username: string
-  display_name: string
-  email?: string
-  password: string
-}
-
 /** 登录页公开设置(无需认证; 不包含任何内部细节)。 */
 export interface PublicAuthSettings {
   registration_enabled: boolean
@@ -489,17 +477,6 @@ export interface DatasetVersion {
   created_reason: string | null
 }
 
-export interface DatasetFile {
-  id: EntityId
-  object_id: EntityId
-  dataset_version_id: EntityId
-  file_kind: 'data' | 'header' | 'manifest' | 'metadata'
-  format: 'parquet' | 'csv' | 'json'
-  row_count: number
-  size_bytes: number
-  created_at: ISO8601
-}
-
 export interface DatasetUploadInput {
   project_id?: EntityId
   name: string
@@ -785,26 +762,6 @@ export interface TaskDraftLoadResult {
 // 结果(U09 结果写入单元)
 // ---------------------------------------------------------------------------
 
-export interface EvidencePackage {
-  id: EntityId
-  task_id: EntityId
-  attempt_id: EntityId | null
-  calc_snapshot_id: EntityId
-  object_id: EntityId
-  status: 'complete' | 'partial' | 'invalid'
-  created_by: EntityId
-  created_at: ISO8601
-}
-
-export interface ResultIndex {
-  id: EntityId
-  project_id: EntityId
-  project_version_id: EntityId
-  evidence_package_id: EntityId
-  is_latest: boolean
-  created_at: ISO8601
-}
-
 export interface ResultSelection {
   id: EntityId
   project_id: EntityId
@@ -824,34 +781,6 @@ export interface MetricValue {
   unit: string | null
   precision: Fidelity | null
   bounds?: [number, number]
-}
-
-/** 逐时流(字段名与 02 §8 一致;数组形状 (n,),n=8760 或分辨率对应长度)。 */
-export interface HourlyFlow {
-  p_grid_buy?: Array<number | null>
-  p_grid_sell?: Array<number | null>
-  p_pv?: Array<number | null>
-  p_bat_ch?: Array<number | null>
-  p_bat_dis?: Array<number | null>
-  soc?: Array<number | null>
-  p_hp_heat?: Array<number | null>
-  p_hp_cool?: Array<number | null>
-  p_boiler?: Array<number | null>
-  p_chiller?: Array<number | null>
-  e_load?: Array<number | null>
-  h_load?: Array<number | null>
-  c_load?: Array<number | null>
-  [field: string]: Array<number | null> | undefined
-}
-
-/** 结果包(证据包 + 指标 + 可选逐时流 + 诊断)。 */
-export interface ResultBundle {
-  evidence_package: EvidencePackage
-  kpi: Record<string, MetricValue>
-  hourly?: HourlyFlow
-  /** 逐时时间轴元数据。 */
-  axis?: { resolution: string; n: number; fixed_utc_offset_minutes: number }
-  diagnostics: Diagnostic[]
 }
 
 /** 已封存财务评价块(0.12-T2; 后端原样投影, 前端只展示不重算)。 */
@@ -1243,13 +1172,6 @@ export interface AdminUserListParams {
   status?: UserStatus
   cursor?: string
   limit?: number
-}
-
-export interface StorageStats {
-  total_bytes: number
-  used_bytes: number
-  object_count: number
-  by_format: Record<string, number>
 }
 
 export interface HealthCheckEntry {

@@ -18,7 +18,7 @@
  * (调用方不得猜测, 缺席语义见 mappers)。
  *
  * 依赖方向: features/tasks/contracts → ../../types(共享领域类型);
- * mappers/api 只依赖 contracts/types/shared, 不导入 api/client 聚合器。
+ * mappers/api 只依赖 contracts/types/shared, 不依赖旧业务聚合层。
  */
 
 import type { TaskOutcome, TaskStatus, TaskType, WorkerResourceUsage } from '../../types'
@@ -212,14 +212,6 @@ export interface TaskInputsBodyDto {
 /** 冻结输入响应: 精确 {inputs} 信封。 */
 export interface TaskInputsResponseDto {
   inputs: TaskInputsBodyDto
-}
-
-/** 载入响应: 精确 {draft, config_revision}(draft 为 draft_to_dict, 只消费 revision)。 */
-export interface LoadDraftResponseDto {
-  draft: {
-    revision: number
-  }
-  config_revision: number | null
 }
 
 // ---------------------------------------------------------------------------

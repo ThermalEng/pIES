@@ -40,7 +40,7 @@ BACKEND_GROUPS = {
     "storage": ("test_storage_contracts.py", "test_objects_api.py"),
     "core": ("test_units.py", "test_stdunits.py", "test_timeaxis.py",
              "test_diagnostics.py", "test_protocol_baseline.py"),
-    "api": ("test_http_contract.py", "test_api_request_deps.py", "test_protocol_baseline.py"),
+    "api": ("test_api_request_deps.py", "test_protocol_baseline.py"),
     "bootstrap": ("test_bootstrap.py", "test_bootstrap_official_suite.py"),
     "ecosystem": (
         "test_e2_local_ecosystem.py",
@@ -488,7 +488,7 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
         elif path.startswith("frontend/src/"):
             area = find_area(path, "frontend/src/")
             if path.startswith(
-                ("frontend/src/shared/http", "frontend/src/api/client", "frontend/src/features/auth/")
+                ("frontend/src/shared/http", "frontend/src/features/auth/")
             ):
                 browser.update((SMOKE_BROWSER, *BASIC_SPECS, "auth-navigation-model.spec.ts",
                                 "config-revision.spec.ts", "error-envelope.spec.ts"))

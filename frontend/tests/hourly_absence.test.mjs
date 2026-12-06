@@ -1,7 +1,7 @@
 /**
  * R3 逐时缺席/失败语义定向测试。
  *
- * 覆盖 `src/api/client.ts` results.hourly 的整组失败与合法缺席区分：
+ * 覆盖 `features/results` readHourly 的整组失败与合法缺席区分：
  * 1. `hourly_refs: null` → `{absent:true}`，不发任何 `/result/hourly` 请求；
  * 2. `hourly_refs: []` → `{absent:true}`，不发分页请求；
  * 3. 引用存在但 `series: []`（空集合）→ `{absent:true}`；
@@ -18,7 +18,7 @@
  * 验证后删除自建 pies-focused-tests 镜像，不删除基础镜像。
  */
 
-import { api } from '../src/api/client.ts'
+import { readHourly } from '../src/features/results'
 
 let failures = 0
 function check(name, cond, detail = '') {
@@ -89,7 +89,7 @@ async function expectReject(name, fn) {
 // 1. null 引用 → 缺席，不发分页请求。
 {
   const calls = installStub({ refs: null })
-  const out = await api.results.hourly(7, 9)
+  const out = await readHourly(7, 9)
   check('null引用判缺席', out.absent === true, JSON.stringify(out))
   check('缺席不发分页请求', calls.length === 0, String(calls.length))
 }
@@ -97,7 +97,7 @@ async function expectReject(name, fn) {
 // 2. 空数组引用 → 缺席。
 {
   const calls = installStub({ refs: [] })
-  const out = await api.results.hourly(11, 3)
+  const out = await readHourly(11, 3)
   check('空数组引用判缺席', out.absent === true, JSON.stringify(out))
   check('空数组不发分页请求', calls.length === 0, String(calls.length))
 }
@@ -105,7 +105,7 @@ async function expectReject(name, fn) {
 // 3. 空序列集合 → 缺席。
 {
   const calls = installStub({ refs: refOf([]) })
-  const out = await api.results.hourly(11, 4)
+  const out = await readHourly(11, 4)
   check('空序列集合判缺席', out.absent === true, JSON.stringify(out))
   check('空序列不发分页请求', calls.length === 0, String(calls.length))
 }
@@ -113,26 +113,26 @@ async function expectReject(name, fn) {
 // 4. 单序列分页失败 → 整组 reject，不缩水。
 {
   installStub({ refs: refOf([SERIES[0]]), failAt: { field: 'a.x', start: 0 } })
-  await expectReject('单序列失败整组抛错', () => api.results.hourly(7, 10))
+  await expectReject('单序列失败整组抛错', () => readHourly(7, 10))
 }
 
 // 5. 第二序列后续页失败 → 整组 reject，无部分成功。
 {
   installStub({ refs: refOf(), failAt: { field: 'b.y', start: 2 } })
   // 完整读取 a.x 后读取 b.y；b.y 第二页 start=2 失败。
-  await expectReject('后续页失败整组抛错', () => api.results.hourly(7, 11))
+  await expectReject('后续页失败整组抛错', () => readHourly(7, 11))
 }
 
 // 6. 对象缺失 404 → 读取失败，不误判缺席。
 {
   installStub({ refs: refOf(), missingObject: true })
-  await expectReject('对象缺失404判失败非缺席', () => api.results.hourly(7, 12))
+  await expectReject('对象缺失404判失败非缺席', () => readHourly(7, 12))
 }
 
 // 7. 成功 → 非缺席且值身份完整。
 {
   installStub({ refs: refOf() })
-  const out = await api.results.hourly(7, 13)
+  const out = await readHourly(7, 13)
   check('成功非缺席', out.absent === false, JSON.stringify(out.absent))
   check(
     '成功值身份完整',

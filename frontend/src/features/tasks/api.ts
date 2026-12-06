@@ -1,5 +1,5 @@
 /**
- * 任务 feature 请求(传输层实现, 供 api/client 聚合器委托)。
+ * 任务 feature 请求(传输层实现, 供页面与应用用例调用)。
  *
  * 全部请求经 shared/http request 发出, 成功正文按 contracts 具名键直接
  * 消费后交 mappers 映射; 畸形体自然抛错可见, 不做形状并集猜测。

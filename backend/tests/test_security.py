@@ -60,10 +60,9 @@ class TestSessionToken:
         assert token_hash(t) == token_hash(t)
 
     def test_idgen_helpers(self):
-        from iesplan.core.idgen import new_id, new_idempotency_key, sha256_hex
+        from iesplan.core.idgen import new_id, sha256_hex
 
         assert new_id() != new_id()
         assert new_id("prj-").startswith("prj-")
-        assert new_idempotency_key().startswith("idem-")
         assert len(sha256_hex(b"abc")) == 64
         assert sha256_hex(b"abc") == sha256_hex(b"abc")

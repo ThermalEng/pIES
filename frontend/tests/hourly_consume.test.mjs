@@ -1,7 +1,7 @@
 /**
  * R5/R6 逐时适配消费回归：17 条序列全量可达。
  *
- * 覆盖 `src/api/client.ts` results.hourly 对已封存 `hourly_refs.series`
+ * 覆盖 `features/results` readHourly 对已封存 `hourly_refs.series`
  * 的直接类型化消费：声明列表有多少取多少（无静默截断），每条的值、
  * 身份、单位与桩给定的真实内容一致；第 17 条必须真实返回。
  * 成功返回 `{absent:false, flows, series}`（缺席/失败语义见 hourly_absence）。
@@ -14,8 +14,7 @@
  * 验证后删除自建 pies-focused-tests 镜像，不删除基础镜像。
  */
 
-import { api } from '../src/api/client.ts'
-import { readHourly } from '../src/features/results/api.ts'
+import { readHourly } from '../src/features/results'
 
 let failures = 0
 function check(name, cond, detail = '') {
@@ -83,7 +82,7 @@ globalThis.fetch = async (url) => {
   return new Response('{"error": "unexpected "}', { status: 500 })
 }
 
-const out = await api.results.hourly(7, 9)
+const out = await readHourly(7, 9)
 const window = await readHourly(7, 9, { start: 5, limit: 3 })
 check('窗口保留真实全周期行号', window.start === 5 && window.end === 8 && window.totalRows === ROWS)
 check('窗口不删除序列', window.series.length === SERIES.length)

@@ -2,7 +2,7 @@
  * 管理维护 feature API 客户端(直接消费唯一后端 DTO 契约)。
  *
  * 规范:
- * - 仅导入 shared/http.ts 通用请求, 禁止反向依赖 api/client.ts;
+ * - 通用请求归 shared/http.ts 所有;
  * - 严格对齐后端契约, 移除旧 asList/asItems/asRecord 形状猜测;
  * - 正确区分真实字段与展示模型。
  */

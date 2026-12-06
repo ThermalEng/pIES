@@ -15,7 +15,6 @@ import type {
   DraftConnectionDto,
   DraftDeviceDto,
   ModelDiagnosticDto,
-  ProjectModelDto,
   TemplateDetailDto,
   TemplateRevisionDetailDto,
   TemplateRevisionDto,
@@ -28,7 +27,6 @@ import type {
   CandidateModel,
   InputNode,
   ModelDiagnostic,
-  ProjectModelSummary,
   SavedModelInfo,
   TemplateDetail,
   TemplateRevision,
@@ -61,12 +59,6 @@ export function parseFiniteNumber(text: string): number | null {
   const value = Number(trimmed)
   if (typeof value !== 'number' || !Number.isFinite(value)) return null
   return value
-}
-
-/** 数值 → 表单文本(用于默认值初始化; null → 空串)。 */
-export function formatNumberText(value: number | null): string {
-  if (value === null || value === undefined) return ''
-  return String(value)
 }
 
 /** 校验数值是否落在闭区间内(null 边界表示无界)。 */
@@ -449,24 +441,6 @@ function buildArrayItem(
 // 模板 / 保存结果 / 诊断解析(严格形状校验, 不符抛 MapperError)
 // ---------------------------------------------------------------------------
 
-/** 显示名解析: 精确 locale → locale 前缀(如 en → en-US) → zh-CN → en-US → 首个名称 → 空串。 */
-export function localeName(names: Record<string, string> | null | undefined, locale: string): string {
-  if (!names) return ''
-  const exact = names[locale]
-  if (typeof exact === 'string' && exact) return exact
-  for (const [key, value] of Object.entries(names)) {
-    if (key.startsWith(`${locale}-`) && typeof value === 'string' && value) return value
-  }
-  const zh = names['zh-CN']
-  if (typeof zh === 'string' && zh) return zh
-  const en = names['en-US']
-  if (typeof en === 'string' && en) return en
-  for (const value of Object.values(names)) {
-    if (typeof value === 'string' && value) return value
-  }
-  return ''
-}
-
 /** 后端模板列表项 → 前端 TemplateSummary(模板 ID 即展示名; schema_version 来自权威 revision)。 */
 export function templateSummaryFromServer(dto: TemplateSummaryDto, locale?: string): TemplateSummary {
   void locale
@@ -527,26 +501,6 @@ export function templateDetailFromServer(
     inputs,
     diagnostics: body.diagnostics.map(diagFromServer),
     raw: document ?? {},
-  }
-}
-
-/** 项目模型清单行 → 前端领域形态(编号对用户可见, 严格按后端 project_model_to_dict 映射)。 */
-export function projectModelFromServer(dto: ProjectModelDto): ProjectModelSummary {
-  return {
-    id: dto.id,
-    project_id: dto.project_id,
-    device_id: dto.device_id,
-    base_device_id: dto.base_device_id,
-    suffix: dto.suffix,
-    revision: dto.revision,
-    project_revision: dto.project_revision,
-    model_object_id: dto.model_object_id,
-    receipt_object_id: dto.receipt_object_id,
-    source: dto.source,
-    template_id: dto.template_id,
-    template_revision: dto.template_revision,
-    created_by: dto.created_by,
-    created_at: dto.created_at,
   }
 }
 

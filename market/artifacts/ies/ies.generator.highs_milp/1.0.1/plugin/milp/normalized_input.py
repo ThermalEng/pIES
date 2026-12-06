@@ -9,7 +9,6 @@ graph algorithms, ZERO dependency-graph builders, and ZERO calendar/month bucket
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -866,13 +865,6 @@ def load_series_from_manifest(
             )
         )
     return tuple(series_out), tuple(prices_out)
-
-
-def env_work_dirs() -> tuple[Path, Path]:
-    return (
-        Path(os.environ.get("PIES_WORK_IN", "/work/in")),
-        Path(os.environ.get("PIES_WORK_OUT", "/work/out")),
-    )
 
 
 def load_artifact_doc_and_receipt(artifact: Mapping[str, Any]) -> tuple[Mapping[str, Any], Mapping[str, Any]]:

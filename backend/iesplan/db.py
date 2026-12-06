@@ -38,8 +38,6 @@ class Base(DeclarativeBase):
 # SQLite 编译为恒真 ``CHECK (1=1)``;正则语义校验由应用层保证。
 # ---------------------------------------------------------------------------
 
-#: 64 位小写十六进制(对象 id 等随机标识格式; 无业务归属的通用格式)
-HASH64_RE: str = "^[0-9a-f]{64}$"
 
 class JSONB(sa.types.TypeDecorator):
     """JSONB 类型: PostgreSQL 原生 JSONB, SQLite 回退 JSON(仅测试)。"""

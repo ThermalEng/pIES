@@ -2,7 +2,7 @@
  * 认证 feature API 客户端(直接消费唯一后端 DTO 契约)。
  *
  * 依赖规范:
- * - 仅导入 shared/http.ts 通用请求与会话操作, 禁止反向依赖 api/client.ts;
+ * - 通用请求与会话操作归 shared/http.ts 所有;
  * - 不做兼容形状猜测, 移除旧 normalizeUser 中的虚构默认值。
  */
 

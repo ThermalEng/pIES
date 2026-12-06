@@ -133,25 +133,6 @@ export interface SavedModelInfo {
   duplicate: boolean
 }
 
-/** 项目模型清单行(编号对用户可见)。 */
-export interface ProjectModelSummary {
-  id: string
-  project_id: string
-  device_id: string
-  base_device_id: string
-  suffix: number
-  revision: number
-  project_revision: number
-  model_object_id: string
-  receipt_object_id: string
-  /** 后端来源值(direct_yaml | template)。 */
-  source: 'direct_yaml' | 'template'
-  template_id: string | null
-  template_revision: number | null
-  created_by: string
-  created_at: string | null
-}
-
 /** 校验失败诊断(前端领域形态: 字段路径 + YAML 行列 + expected/actual)。 */
 export interface ModelDiagnostic {
   code: string

@@ -32,7 +32,6 @@ export {
   uploadPluginZip,
   validateTemplateYaml,
   verifyMarketSubmitOtp,
-  TemplateSaveError,
 } from './api'
 
 export {
@@ -74,19 +73,15 @@ export type {
   MemberArtifactStateDto,
   MemberUninstallResponseDto,
   ModelDiagnosticDto,
-  RejectArtifactRequestDto,
   TemplateDeleteResponseDto,
   TemplateDetailDto,
   TemplateDetailResponseDto,
-  TemplateDraftRequestDto,
   TemplateDto,
   TemplateListResponseDto,
   TemplateMutationResponseDto,
-  TemplatePublishRequestDto,
   TemplatePublishResponseDto,
   TemplateRevisionDetailResponseDto,
   TemplateRevisionDto,
   TemplateStatusDto,
-  TemplateValidateRequestDto,
   TemplateValidateResponseDto,
 } from './contracts'
