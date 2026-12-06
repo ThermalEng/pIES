@@ -62,6 +62,7 @@ test('任务运行图标旋转、完成进度100%，保留共享资源观测', a
   await expect(detail.getByRole('heading', { name: '任务详情', exact: true })).toBeVisible()
   await expect(detail.getByText(`#${taskId}`, { exact: true })).toBeVisible()
   await expect(detail.getByText('已完成', { exact: true })).toBeVisible()
+  await detail.getByText('运行资源与尝试记录', { exact: true }).click()
   const resources = page.getByRole('region', { name: '运行资源（最近阶段观测）' })
   await expect(resources).toBeVisible()
   await expect(resources).toContainText('不是任务独享额度')
