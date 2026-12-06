@@ -457,6 +457,163 @@ assert.equal(
   assert.equal(catCx.length, 3)
   const catRatio = (catCx[1] - catCx[0]) / (catCx[2] - catCx[0])
   assert.ok(Math.abs(catRatio - 0.5) < 0.002, `expected string category midpoint 0.5, got ${catRatio}`)
+
+  // 6c. Repeated / constant numeric X groups coincident samples into accessible distinct-X hover bands
+  const extractHoverBands = (html) =>
+    Array.from(html.matchAll(/<rect[^>]*class="ies-chart__hover-band"[^>]*aria-label="([^"]+)"/g)).map((m) => m[1])
+
+  const constXHtml = renderToStaticMarkup(
+    createElement(
+      I18nProvider,
+      null,
+      createElement(EvaluationReportSection, {
+        reports: [
+          {
+            evaluator: 'acme.evaluator.sensitivity@1.0.0',
+            schema: 'ies.evaluation-report',
+            schema_version: '1.0.0',
+            title: 'Constant X Report',
+            metrics: [],
+            charts: [
+              {
+                id: 'const_x',
+                title: 'Constant X Samples',
+                chart_type: 'line',
+                x_label: 'Param',
+                y_label: 'Value',
+                y_unit: 'kW',
+                x_values: [5, 5, 5],
+                series: [{ id: 's', label: 'Power', values: [10, 20, 30] }],
+              },
+            ],
+            tables: [],
+          },
+        ],
+      }),
+    ),
+  )
+  const constBands = extractHoverBands(constXHtml)
+  assert.equal(constBands.length, 1, 'constant numeric X should collapse into one full-width band')
+  assert.ok(
+    constBands[0].includes('10 kW / 20 kW / 30 kW'),
+    `constant X band must expose all coincident samples, got: ${constBands[0]}`,
+  )
+
+  const dupInteriorHtml = renderToStaticMarkup(
+    createElement(
+      I18nProvider,
+      null,
+      createElement(EvaluationReportSection, {
+        reports: [
+          {
+            evaluator: 'acme.evaluator.sensitivity@1.0.0',
+            schema: 'ies.evaluation-report',
+            schema_version: '1.0.0',
+            title: 'Duplicate Interior X Report',
+            metrics: [],
+            charts: [
+              {
+                id: 'dup_x',
+                title: 'Interior Duplicates',
+                chart_type: 'line',
+                x_label: 'Param',
+                y_label: 'Value',
+                y_unit: 'kW',
+                x_values: [0, 1, 1, 1, 2],
+                series: [{ id: 's', label: 'Power', values: [5, 10, 20, 30, 40] }],
+              },
+            ],
+            tables: [],
+          },
+        ],
+      }),
+    ),
+  )
+  const dupBands = extractHoverBands(dupInteriorHtml)
+  assert.equal(dupBands.length, 3, 'interior duplicate X must produce one band per distinct X')
+  assert.ok(
+    dupBands[1].includes('10 kW / 20 kW / 30 kW'),
+    `interior duplicate X band must expose all 3 samples, got: ${dupBands[1]}`,
+  )
+
+  // 6d. Fractional numeric X range preserves distinguishable tick precision + numeric area & multi-series scatter viz fills
+  const fracHtml = renderToStaticMarkup(
+    createElement(
+      I18nProvider,
+      null,
+      createElement(EvaluationReportSection, {
+        reports: [
+          {
+            evaluator: 'acme.evaluator.sensitivity@1.0.0',
+            schema: 'ies.evaluation-report',
+            schema_version: '1.0.0',
+            title: 'Fractional & Area/Scatter Report',
+            metrics: [],
+            charts: [
+              {
+                id: 'frac_line',
+                title: 'Small Fractional Range',
+                chart_type: 'line',
+                x_label: 'Rate',
+                y_label: 'NPV',
+                y_unit: 'CNY',
+                x_values: [0.01, 0.015, 0.02],
+                series: [{ id: 'npv', label: 'NPV', values: [100, 95, 90] }],
+              },
+              {
+                id: 'const_frac',
+                title: 'Single Constant Fractional X',
+                chart_type: 'line',
+                x_label: 'Rate',
+                y_label: 'NPV',
+                y_unit: 'CNY',
+                x_values: [0.0125, 0.0125],
+                series: [{ id: 'npv', label: 'NPV', values: [100, 105] }],
+              },
+              {
+                id: 'num_area',
+                title: 'Numeric Area',
+                chart_type: 'area',
+                x_label: 'Carbon Price',
+                y_label: 'Cost',
+                y_unit: 'CNY',
+                x_values: [0, 10, 100],
+                series: [{ id: 'c', label: 'Cost', values: [10, 20, 50] }],
+              },
+              {
+                id: 'multi_scatter',
+                title: 'Multi-series Scatter',
+                chart_type: 'scatter',
+                x_label: 'X',
+                y_label: 'Y',
+                y_unit: '1',
+                x_values: [1, 2],
+                series: [
+                  { id: 's1', label: 'Series 1', values: [10, 20] },
+                  { id: 's2', label: 'Series 2', values: [15, 25] },
+                ],
+              },
+            ],
+            tables: [],
+          },
+        ],
+      }),
+    ),
+  )
+  for (const expectedTick of ['>0.01<', '>0.012<', '>0.014<', '>0.016<', '>0.018<', '>0.02<', '>0.0125<']) {
+    assert.ok(fracHtml.includes(expectedTick), `missing fractional numeric X tick ${expectedTick}`)
+  }
+  const polyMatch = fracHtml.match(/<polygon[^>]*points="([^"]+)"/)
+  assert.ok(polyMatch, 'numeric area chart must render polygon')
+  const polyXs = polyMatch[1]
+    .trim()
+    .split(/\s+/)
+    .map((pt) => Number(pt.split(',')[0]))
+  // points format: firstX,base x0,y0 x1,y1 x2,y2 lastX,base -> indices 1,2,3 are x=0,10,100
+  const areaRatio = (polyXs[2] - polyXs[1]) / (polyXs[3] - polyXs[1])
+  assert.ok(Math.abs(areaRatio - 0.1) < 0.002, `expected numeric area x=10 at 10% span, got ${areaRatio}`)
+  assert.ok(fracHtml.includes('fill:var(--ies-viz-1)'), 'scatter series 1 must use --ies-viz-1')
+  assert.ok(fracHtml.includes('fill:var(--ies-viz-2)'), 'scatter series 2 must use --ies-viz-2')
 }
 
 // 7. Slice 1: financial perspective display & IRR label adapt to declared perspective
