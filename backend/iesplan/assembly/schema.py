@@ -81,15 +81,6 @@ class AssemblyDevice:
     predefined: dict[str, dict[str, object]] = field(default_factory=dict)
 
 
-def prop_map(device: AssemblyDevice) -> dict[str, object]:
-    """属性标量映射({name: value}，供规则层数值读取)。"""
-    out: dict[str, object] = {}
-    for name, entry in device.properties.items():
-        if isinstance(entry, dict) and "value" in entry:
-            out[name] = entry["value"]
-    return out
-
-
 @dataclass(slots=True, frozen=True)
 class AssemblyEdge:
     """理想连接:from/to 实际端口加入同一公共母线，不单独分配流量。

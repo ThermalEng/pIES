@@ -449,24 +449,6 @@ function buildArrayItem(
 // 模板 / 保存结果 / 诊断解析(严格形状校验, 不符抛 MapperError)
 // ---------------------------------------------------------------------------
 
-/** 显示名解析: 精确 locale → locale 前缀(如 en → en-US) → zh-CN → en-US → 首个名称 → 空串。 */
-export function localeName(names: Record<string, string> | null | undefined, locale: string): string {
-  if (!names) return ''
-  const exact = names[locale]
-  if (typeof exact === 'string' && exact) return exact
-  for (const [key, value] of Object.entries(names)) {
-    if (key.startsWith(`${locale}-`) && typeof value === 'string' && value) return value
-  }
-  const zh = names['zh-CN']
-  if (typeof zh === 'string' && zh) return zh
-  const en = names['en-US']
-  if (typeof en === 'string' && en) return en
-  for (const value of Object.values(names)) {
-    if (typeof value === 'string' && value) return value
-  }
-  return ''
-}
-
 /** 后端模板列表项 → 前端 TemplateSummary(模板 ID 即展示名; schema_version 来自权威 revision)。 */
 export function templateSummaryFromServer(dto: TemplateSummaryDto, locale?: string): TemplateSummary {
   void locale
