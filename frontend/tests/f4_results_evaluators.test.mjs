@@ -571,6 +571,26 @@ assert.equal(
                 series: [{ id: 'npv', label: 'NPV', values: [100, 105] }],
               },
               {
+                id: 'narrow_large_k',
+                title: 'Narrow Large Range (k)',
+                chart_type: 'line',
+                x_label: 'Capex',
+                y_label: 'NPV',
+                y_unit: 'CNY',
+                x_values: [10000, 10050, 10100],
+                series: [{ id: 'npv', label: 'NPV', values: [50, 45, 40] }],
+              },
+              {
+                id: 'narrow_large_m',
+                title: 'Narrow Large Range (M)',
+                chart_type: 'line',
+                x_label: 'Budget',
+                y_label: 'NPV',
+                y_unit: 'CNY',
+                x_values: [1000000, 1000050, 1000100],
+                series: [{ id: 'npv', label: 'NPV', values: [50, 45, 40] }],
+              },
+              {
                 id: 'num_area',
                 title: 'Numeric Area',
                 chart_type: 'area',
@@ -600,8 +620,23 @@ assert.equal(
       }),
     ),
   )
-  for (const expectedTick of ['>0.01<', '>0.012<', '>0.014<', '>0.016<', '>0.018<', '>0.02<', '>0.0125<']) {
-    assert.ok(fracHtml.includes(expectedTick), `missing fractional numeric X tick ${expectedTick}`)
+  for (const expectedTick of [
+    '>0.01<',
+    '>0.012<',
+    '>0.014<',
+    '>0.016<',
+    '>0.018<',
+    '>0.02<',
+    '>0.0125<',
+    '>10000<',
+    '>10020<',
+    '>10080<',
+    '>10100<',
+    '>1000000<',
+    '>1000020<',
+    '>1000100<',
+  ]) {
+    assert.ok(fracHtml.includes(expectedTick), `missing numeric X tick ${expectedTick}`)
   }
   const polyMatch = fracHtml.match(/<polygon[^>]*points="([^"]+)"/)
   assert.ok(polyMatch, 'numeric area chart must render polygon')

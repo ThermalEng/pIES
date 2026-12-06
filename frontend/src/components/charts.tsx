@@ -217,20 +217,38 @@ function formatReadoutValue(s: CategorySeries, idx: number, unit?: string): stri
   return unit ? `${text} ${unit}` : text
 }
 
-/** 格式化数值横轴刻度，自动保留足以区分刻度间距与端点的小数精度。 */
+/** 格式化数值横轴刻度，仅在缩写不损失刻度区分度时使用 k/M，并保留足够小数/有效数字精度。 */
 function formatNumericXTick(v: number, ticks: number[]): string {
   if (!Number.isFinite(v)) return ''
-  const abs = Math.abs(v)
-  if (abs >= 1e9 || (abs > 0 && abs < 1e-4)) return v.toExponential(2).replace('e+', 'e')
-  if (abs >= 1e6) return `${Number((v / 1e6).toFixed(2))}M`
-  if (abs >= 1e4) return `${Number((v / 1e3).toFixed(1))}k`
-  if (ticks.length <= 1) return String(Number(v.toPrecision(6)))
   let minGap = Infinity
   for (let i = 1; i < ticks.length; i += 1) {
     const gap = Math.abs(ticks[i] - ticks[i - 1])
     if (gap > 0 && gap < minGap) minGap = gap
   }
-  if (!Number.isFinite(minGap)) return String(Number(v.toPrecision(6)))
+  const hasGap = ticks.length >= 2 && Number.isFinite(minGap)
+  const abs = Math.abs(v)
+  if (abs >= 1e9 || (abs > 0 && abs < 1e-4)) {
+    const sig = hasGap
+      ? Math.min(8, Math.max(2, Math.ceil(Math.log10(Math.max(abs, minGap) / minGap)) + 1))
+      : 4
+    return v
+      .toExponential(Math.max(0, sig - 1))
+      .replace(/(\.\d*?[1-9])0+e/, '$1e')
+      .replace(/\.0+e/, 'e')
+      .replace('e+', 'e')
+  }
+  if (abs >= 1e6) {
+    const canAbbrevM = hasGap
+      ? minGap >= 1e4 && Math.abs(v - Math.round(v / 1e4) * 1e4) < minGap * 1e-4
+      : Math.abs(v - Math.round(v / 1e4) * 1e4) < 1e-6
+    if (canAbbrevM) return `${Number((v / 1e6).toFixed(2))}M`
+  } else if (abs >= 1e4) {
+    const canAbbrevK = hasGap
+      ? minGap >= 100 && Math.abs(v - Math.round(v / 100) * 100) < minGap * 1e-4
+      : Math.abs(v - Math.round(v / 100) * 100) < 1e-6
+    if (canAbbrevK) return `${Number((v / 1e3).toFixed(1))}k`
+  }
+  if (!hasGap) return String(Number(v.toPrecision(8)))
   let dp = minGap >= 1 ? 0 : Math.min(6, Math.max(0, Math.ceil(-Math.log10(minGap))))
   while (dp < 6 && Math.abs(Number(v.toFixed(dp)) - v) > minGap * 1e-4) {
     dp += 1
