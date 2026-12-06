@@ -99,7 +99,7 @@ test.describe('S2: 恢复历史版本', () => {
     const rowV3 = page.locator('.ies-table__body .ies-table__row', { hasText: '恢复: v1带光伏' })
     await expect(rowV3).toBeVisible({ timeout: 30_000 })
     await expect(rowV3.getByText('v3', { exact: true })).toBeVisible()
-    await expect(rowV3.getByText('restore')).toBeVisible()
+    await expect(rowV3.getByText('版本恢复', { exact: true })).toBeVisible()
     await expect(rowV3.getByText('当前版本')).toBeVisible()
     await expect(page.locator('.ies-table__body .ies-table__row')).toHaveCount(3)
     await expect(page.locator('.wb-header__meta').getByText(/版本: v3/)).toBeVisible()
