@@ -488,7 +488,7 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
         elif path.startswith("frontend/src/"):
             area = find_area(path, "frontend/src/")
             if path.startswith(
-                ("frontend/src/shared/http", "frontend/src/api/client", "frontend/src/features/auth/")
+                ("frontend/src/shared/http", "frontend/src/features/auth/")
             ):
                 browser.update((SMOKE_BROWSER, *BASIC_SPECS, "auth-navigation-model.spec.ts",
                                 "config-revision.spec.ts", "error-envelope.spec.ts"))

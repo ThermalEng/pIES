@@ -114,18 +114,6 @@ export interface User {
   last_login_at: ISO8601 | null
 }
 
-export interface LoginRequest {
-  username: string
-  password: string
-}
-
-export interface RegisterRequest {
-  username: string
-  display_name: string
-  email?: string
-  password: string
-}
-
 /** 登录页公开设置(无需认证; 不包含任何内部细节)。 */
 export interface PublicAuthSettings {
   registration_enabled: boolean
@@ -487,17 +475,6 @@ export interface DatasetVersion {
   created_by: EntityId
   created_at: ISO8601
   created_reason: string | null
-}
-
-export interface DatasetFile {
-  id: EntityId
-  object_id: EntityId
-  dataset_version_id: EntityId
-  file_kind: 'data' | 'header' | 'manifest' | 'metadata'
-  format: 'parquet' | 'csv' | 'json'
-  row_count: number
-  size_bytes: number
-  created_at: ISO8601
 }
 
 export interface DatasetUploadInput {

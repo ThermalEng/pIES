@@ -1244,8 +1244,6 @@ def test_bootstrap_missing_registries_fails_explicitly(
 def test_market_index_allows_extensible_fields_and_cross_origin_urls(
     db: Session,
 ) -> None:
-    from iesplan.application.ecosystem.common import validate_ingest_source_origin
-
     admin = make_user(db, "e5a_ext_admin", role="admin")
     member = make_user(db, "e5a_ext_user", role="engineer")
     db.commit()
@@ -1257,7 +1255,6 @@ def test_market_index_allows_extensible_fields_and_cross_origin_urls(
         local_upload_requires_approval=True,
         market_index_url="https://market.example.test/index.json",
     )
-    assert validate_ingest_source_origin("online_market") == "online_market"
 
     ext_index = {
         "schema": "ies.market-index",

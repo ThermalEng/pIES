@@ -46,8 +46,6 @@ check('数字: 十六进制拒绝', md.parseFiniteNumber('0x10') === null)
 check('数字: 二进制拒绝', md.parseFiniteNumber('0b101') === null)
 check('数字: 千分位拒绝', md.parseFiniteNumber('1,000') === null)
 check('数字: 混合字符串拒绝', md.parseFiniteNumber('12abc') === null)
-check('数字: 空串格式化', md.formatNumberText(null) === '')
-check('数字: 值格式化', md.formatNumberText(3.5) === '3.5')
 
 // ---------------------------------------------------------------------------
 // valid_range 与范围校验
@@ -353,12 +351,6 @@ check('保存: 真实全零回执计数正确保留', (() => {
   return s.summary.property_count === 0 && s.summary.interface_count === 0 && s.summary.relation_count === 0
 })())
 check('保存: direct_yaml 来源', md.savedModelFromServer({ ...saveBody, project_model: { ...saveBody.project_model, source: 'direct_yaml', template_id: null } }).source === 'direct_yaml')
-
-// 项目模型清单行(projectModelFromServer)
-const rowSummary = md.projectModelFromServer(saveBody.project_model)
-check('清单: device_id 与编号', rowSummary.device_id === 'ies.test.sample_1' && rowSummary.suffix === 1)
-check('清单: 模板溯源透传', rowSummary.template_id === 'ies.test.sample' && rowSummary.template_revision === 1)
-check('清单: source 判别', rowSummary.source === 'template')
 
 // ---------------------------------------------------------------------------
 // 诊断解析(字段路径 / YAML 行列 / expected/actual)

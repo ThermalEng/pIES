@@ -1,7 +1,7 @@
 /**
  * R1/R2 结果视图无合成诊断定向测试。
  *
- * 覆盖 `src/api/client.ts` results.result 的读取语义：
+ * 覆盖 `features/results` getResult 的读取语义：
  * 1. 后端结果视图不带 diagnostics 字段时，适配层不得合成 `diagnostics: []`
  *    伪装“无诊断”；返回对象无该键。
  * 2. 有封存财务块时，financial 原样透传（含 evaluation.irr_status），
@@ -17,7 +17,7 @@
  * 验证后删除自建 pies-focused-tests 镜像，不删除基础镜像。
  */
 
-import { api } from '../src/api/client.ts'
+import { getResult } from '../src/features/results'
 
 let failures = 0
 function check(name, cond, detail = '') {
@@ -59,7 +59,7 @@ function installStub(resultBody) {
     planning_solution: null,
     snapshot_refs: null,
   })
-  const res = await api.results.result(5, 7)
+  const res = await getResult(5, 7)
   check('结果视图无diagnostics合成键', !('diagnostics' in res), Object.keys(res).join(','))
   check(
     '封存irr_status原样透传',
@@ -82,7 +82,7 @@ function installStub(resultBody) {
     planning_solution: null,
     snapshot_refs: null,
   })
-  const res = await api.results.result(5, 7)
+  const res = await getResult(5, 7)
   check('无块时亦无diagnostics合成键', !('diagnostics' in res), Object.keys(res).join(','))
   check('无块时financial为null', res.financial === null, String(res.financial))
   check(
@@ -99,7 +99,7 @@ function installStub(resultBody) {
     financial_evaluation: null, financial_absence: 'outcome_not_normal',
     planning_solution: null, snapshot_refs: null,
   })
-  const res = await api.results.result(5, 7)
+  const res = await getResult(5, 7)
   check('未完成状态原样保留', res.evidence_status === 'no_evidence')
   check('无证据无伪造id', res.evidence_package_id === null)
   check('无指标保留null', res.metrics === null)

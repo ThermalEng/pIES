@@ -24,9 +24,6 @@ if TYPE_CHECKING:
     from iesplan.computation.contracts.compatibility import StagePluginSpec
 
 SCHEMA_FILE = "solver-bundle-1.0.0.schema.json"
-RESERVED_MANIFEST_PATHS = frozenset({"bundle.yaml"})
-INPUT_PATH_PREFIX = "input/"
-OUTPUT_PATH_PREFIX = "output/"
 PRIMAL_SOLUTION_OUTPUT_PATH = "output/primal_solution.json"
 PARAMETERS_PATH = "input/parameters.json"
 VARIABLE_MAP_SCHEMA = "ies.variable-map"
@@ -132,10 +129,7 @@ def export_bundle_files(bundle: SolverBundle) -> dict[str, Content]:
 
 
 __all__ = [
-    "INPUT_PATH_PREFIX",
-    "OUTPUT_PATH_PREFIX",
     "PRIMAL_SOLUTION_OUTPUT_PATH",
-    "RESERVED_MANIFEST_PATHS",
     "export_bundle_files",
     "load_bundle_schema",
     "manifest_to_yaml_bytes",

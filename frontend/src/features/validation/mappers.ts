@@ -1,5 +1,5 @@
 /**
- * 校验 feature 纯 mapper: 后端校验报告/确认 → 前端 ValidationResult。
+ * 校验 feature 纯 mapper: 后端校验报告 → 前端 ValidationResult。
  *
  * 纯函数, 不访问网络、缓存或 React 状态, 不导入 HTTP 层。
  * 报告诊断条目与前端 Diagnostic 同形(后端 core/diagnostics.Diagnostic
@@ -8,7 +8,7 @@
  */
 
 import type { ValidationResult } from '../../types'
-import type { BaselineConfirmResponseDto, ValidationRunResponseDto } from './contracts'
+import type { ValidationRunResponseDto } from './contracts'
 
 /** 完整预检响应 {report, stored} → 前端 ValidationResult。 */
 export function validationResultFromServer(body: ValidationRunResponseDto): ValidationResult {
@@ -17,12 +17,4 @@ export function validationResultFromServer(body: ValidationRunResponseDto): Vali
     valid: report.blocks_submit !== true,
     diagnostics: report.diagnostics,
   }
-}
-
-/** 基准确认响应 → {confirmed, diagnostics}(确认人/时间暂无消费者, 不伪装诊断)。 */
-export function baselineConfirmFromServer(body: BaselineConfirmResponseDto): {
-  confirmed: boolean
-  diagnostics: ValidationResult['diagnostics']
-} {
-  return { confirmed: body.confirmed === true, diagnostics: [] }
 }

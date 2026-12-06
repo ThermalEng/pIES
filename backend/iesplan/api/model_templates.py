@@ -53,7 +53,6 @@ router = APIRouter(prefix="/api/model-templates", tags=["model-templates"])
 
 DbSession = Annotated[Session, Depends(get_request_db)]
 
-_TEMPLATE_ID_PATTERN = r"^[a-z0-9]+([._-][a-z0-9]+)*$"
 
 
 # ---------------------------------------------------------------------------

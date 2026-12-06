@@ -40,17 +40,6 @@ export interface ValidRangeDto {
   maximum: number | null
 }
 
-/** 模板 inputs 叶子声明(与后端 TemplateInputSpec 字段一一对应)。 */
-export interface TemplateInputSpecDto {
-  /** 点分路径, 如 "properties.peak_power_kw.value"; array 子项以 "[]" 分段。 */
-  path: string
-  type: ModelInputNodeType
-  unit?: string | null
-  valid_range?: ValidRangeDto | null
-  /** object(fields)/array(items) 子声明。 */
-  children?: TemplateInputSpecDto[]
-}
-
 // ---------------------------------------------------------------------------
 // 模板(模型库)
 // ---------------------------------------------------------------------------
@@ -126,14 +115,8 @@ export interface TemplateRevisionDetailDto {
 /** 候选来源(与后端 ModelSaveRequest.source 一致): 模板实例化 / 直接 YAML 编辑。 */
 export type CandidateSource = 'direct_yaml' | 'template'
 
-/** 候选校验响应: 精确 {valid: boolean, diagnostics: [...]}。 */
-export interface CandidateValidateResponseDto {
-  valid: boolean
-  diagnostics: ModelDiagnosticDto[]
-}
-
 /**
- * 候选校验/保存请求(判别字段 source):
+ * 候选保存请求(判别字段 source):
  * - source=template: template_id + template_inputs;
  *   后端读取当前发布版权威模板内容并实例化;
  * - source=yaml: model_yaml(候选 YAML 文本)由后端直接解析校验。
@@ -164,11 +147,6 @@ export interface ProjectModelDto {
   template_revision: number | null
   created_by: string
   created_at: string | null
-}
-
-/** 项目模型清单响应信封: 精确 {project_models: [...]}。 */
-export interface ProjectModelListResponseDto {
-  project_models: ProjectModelDto[]
 }
 
 /** 校验回执统计(与 backend devices.contracts2.canonical_receipt 结构统计一致)。 */
@@ -246,12 +224,6 @@ export interface DraftConnectionDto {
   from_port: string
   to_device: string
   to_port: string
-}
-
-/** 草稿模型节(与视图 content.model 同形)。 */
-export interface DraftModelSectionDto {
-  devices: DraftDeviceDto[]
-  connections: DraftConnectionDto[]
 }
 
 // ---------------------------------------------------------------------------

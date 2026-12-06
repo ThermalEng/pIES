@@ -41,10 +41,6 @@ class ExecutorDescriptor:
         """执行器精确引用(``<稳定ID>@<语义化版本>`` 形态)。"""
         return f"{self.executor_id}@{self.version}"
 
-    def supports_executable(self, executable_ref: str) -> bool:
-        """是否支持该 executable 精确引用(精确相等，无前缀匹配)。"""
-        return executable_ref in self.executables
-
     def to_dict(self) -> dict[str, Any]:
         """序列化为 JSON 兼容独立副本。"""
         return {

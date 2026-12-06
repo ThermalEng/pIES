@@ -77,14 +77,6 @@ const val = require('/tmp/b1-validation.cjs')
   check('通过口径', ok.valid === true && ok.diagnostics.length === 0)
 }
 
-// 3. 基准确认
-{
-  const r = val.baselineConfirmFromServer({ confirmed: true, confirmed_by: 3, confirmed_at: '2026-10-16T10:00:00Z' })
-  check('确认映射', r.confirmed === true && Array.isArray(r.diagnostics) && r.diagnostics.length === 0)
-  const n = val.baselineConfirmFromServer({ confirmed: false, confirmed_by: null, confirmed_at: null })
-  check('未确认映射', n.confirmed === false)
-}
-
 if (failures > 0) {
   console.error(`FAILURES: ${failures}`)
   process.exit(1)
