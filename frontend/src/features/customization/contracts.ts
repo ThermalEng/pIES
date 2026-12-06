@@ -96,21 +96,6 @@ export interface TemplateRevisionDetailResponseDto {
   diagnostics: ModelDiagnosticDto[]
 }
 
-/** 创建/保存草稿请求。 */
-export interface TemplateDraftRequestDto {
-  slug: string
-  model_yaml: string
-  description?: string | null
-}
-
-/** 发布请求。 */
-export interface TemplatePublishRequestDto {}
-
-/** 校验请求(直接提交候选 YAML)。 */
-export interface TemplateValidateRequestDto {
-  model_yaml: string
-}
-
 /** 后端诊断条目(与 backend/core/diagnostics 对应)。 */
 export interface ModelDiagnosticDto {
   code: string
@@ -214,11 +199,6 @@ export interface DeviceModelExportResponseDto {
   filename: string
   yaml_text: string
   metadata: Record<string, unknown>
-}
-
-/** 管理员拒绝制品请求(POST /api/ecosystem/artifacts/{id}/reject)。 */
-export interface RejectArtifactRequestDto {
-  reason: string
 }
 
 /** 管理员卸载镜像响应(POST /api/ecosystem/admin/artifacts/{id}/uninstall-image)。 */

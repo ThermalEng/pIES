@@ -8,7 +8,7 @@ globalThis.require = createRequire(import.meta.url)
 
 const { createElement } = await import('react')
 const { renderToStaticMarkup } = await import('react-dom/server')
-const { api } = await import('../src/api/client.ts')
+const { retryEvaluator } = await import('../src/features/results/index.ts')
 const { mapResultViewDtoToModel } = await import('../src/features/results/mappers.ts')
 const { selectDefaultTaskId, selectEvidencePackage } = await import('../src/lib/taskSelection.ts')
 const {
@@ -150,7 +150,7 @@ for (const reason of ['evaluators_empty', 'evaluator_failed']) {
       { status: 201 },
     )
   }
-  const res = await api.results.retryEvaluator(5, 7, {
+  const res = await retryEvaluator(5, 7, {
     evaluator: 'ies.evaluator.finance@1.0.0',
     idempotency_key: 'eval-retry-7-abc-123',
   })

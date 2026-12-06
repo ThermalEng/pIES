@@ -194,11 +194,6 @@ export interface DraftCommandInput {
   payload: Record<string, unknown>
 }
 
-/** PUT draft 请求: 精确 {commands}。 */
-export interface DraftUpdateRequestDto {
-  commands: DraftCommandDto[]
-}
-
 /** PUT draft 响应: 精确 {revision}(后端恒返新修订号, 缺席即抛错, 不回显期望值)。 */
 export interface DraftUpdateResponseDto {
   revision: number

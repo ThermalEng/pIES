@@ -4,7 +4,7 @@
  * 当前能力(均复用既有 API 与消息键):
  *   - 语言偏好:切换 zh/en,持久化到 localStorage,与全局 I18nProvider 联动;
  *   - 修改密码:调用 POST /api/auth/change-password。后端在改密后轮换凭证版本,
- *     当前会话随即失效——下一次请求由全局 401 处理器(api/client + App)引导重新登录,
+ *     当前会话随即失效——下一次请求由全局 401 处理器(shared/http + App)引导重新登录,
  *     因此成功后仅提示(ies.auth.password_changed)并清空表单;
  *   - 安全设置(仅管理员): 自助注册开关
  *   - 服务健康(仅管理员):存储用量/对象数 + 健康状态

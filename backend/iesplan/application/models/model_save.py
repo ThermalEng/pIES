@@ -99,10 +99,6 @@ class CandidateValidation:
     #: 模板溯源(模板稳定 ID / 精确 revision / schema_version; 模板来源时非空)
     template_provenance: dict[str, Any] | None = None
 
-    @property
-    def blocking_diags(self) -> list[Diagnostic]:
-        return [d for d in self.diagnostics if d.severity in ("error", "blocking")]
-
 
 def _diag(
     code: str,

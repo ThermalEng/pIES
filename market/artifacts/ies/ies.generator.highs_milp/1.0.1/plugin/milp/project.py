@@ -191,15 +191,6 @@ def _refs_of(node: object, offset: int | None = None) -> set[str]:
     return set()
 
 
-def _relation_refs(contribution: DeviceMathContribution) -> set[str]:
-    """贡献全部关系引用的裸名集合。"""
-    names: set[str] = set()
-    for relation in contribution.relations:
-        names |= _refs_of(relation.ast.lhs_root)
-        names |= _refs_of(relation.ast.rhs_root)
-    return names
-
-
 class _AffineAcc:
     """构造期仿射累加（const + lp 名 → 系数），出口冻结。"""
 

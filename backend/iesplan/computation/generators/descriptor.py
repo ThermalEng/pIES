@@ -140,10 +140,6 @@ class GeneratorDescriptor:
         """生成器精确引用(``<稳定ID>@<语义化版本>``)。"""
         return f"{self.generator_id}@{self.version}"
 
-    def supports_evaluator(self, evaluator_ref: str) -> bool:
-        """该 provider 是否兼容给定 evaluator 精确引用。"""
-        return evaluator_ref in self.evaluators
-
     def to_stage_spec(self) -> Any:
         """投影为统一阶段契约 ``StagePluginSpec``。"""
         from iesplan.computation.contracts.compatibility import StagePluginSpec

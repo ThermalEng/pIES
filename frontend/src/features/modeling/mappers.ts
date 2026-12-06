@@ -15,7 +15,6 @@ import type {
   DraftConnectionDto,
   DraftDeviceDto,
   ModelDiagnosticDto,
-  ProjectModelDto,
   TemplateDetailDto,
   TemplateRevisionDetailDto,
   TemplateRevisionDto,
@@ -28,7 +27,6 @@ import type {
   CandidateModel,
   InputNode,
   ModelDiagnostic,
-  ProjectModelSummary,
   SavedModelInfo,
   TemplateDetail,
   TemplateRevision,
@@ -61,12 +59,6 @@ export function parseFiniteNumber(text: string): number | null {
   const value = Number(trimmed)
   if (typeof value !== 'number' || !Number.isFinite(value)) return null
   return value
-}
-
-/** 数值 → 表单文本(用于默认值初始化; null → 空串)。 */
-export function formatNumberText(value: number | null): string {
-  if (value === null || value === undefined) return ''
-  return String(value)
 }
 
 /** 校验数值是否落在闭区间内(null 边界表示无界)。 */
@@ -509,26 +501,6 @@ export function templateDetailFromServer(
     inputs,
     diagnostics: body.diagnostics.map(diagFromServer),
     raw: document ?? {},
-  }
-}
-
-/** 项目模型清单行 → 前端领域形态(编号对用户可见, 严格按后端 project_model_to_dict 映射)。 */
-export function projectModelFromServer(dto: ProjectModelDto): ProjectModelSummary {
-  return {
-    id: dto.id,
-    project_id: dto.project_id,
-    device_id: dto.device_id,
-    base_device_id: dto.base_device_id,
-    suffix: dto.suffix,
-    revision: dto.revision,
-    project_revision: dto.project_revision,
-    model_object_id: dto.model_object_id,
-    receipt_object_id: dto.receipt_object_id,
-    source: dto.source,
-    template_id: dto.template_id,
-    template_revision: dto.template_revision,
-    created_by: dto.created_by,
-    created_at: dto.created_at,
   }
 }
 

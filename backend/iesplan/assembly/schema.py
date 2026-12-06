@@ -9,18 +9,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-#: 设备存量/新增
+#: 设备实例默认存量状态
 DEVICE_KIND_EXISTING = "existing"
-DEVICE_KIND_NEW = "new"
 
-#: 端口物理量枚举
+#: 连接端口使用的物理量
 QUANTITY_POWER = "power"  # W
-QUANTITY_ENERGY = "energy"  # J
 QUANTITY_FLOW = "flow"  # m3/s(燃气/水)
-QUANTITY_TEMPERATURE = "temperature"  # K
-QUANTITY_SOC = "soc"  # 0..1
-QUANTITY_RATIO = "ratio"  # 无量纲
-QUANTITY_PRICE = "price"  # CNY/J
 QUANTITY_SIGNAL = "signal"  # 控制信号(无量纲)
 
 #: 载体 → (默认物理量, 标准单位)(solar 为环境侧, 无连接端口)
@@ -31,19 +25,6 @@ CARRIER_DEFAULT_QUANTITY_UNIT: dict[str, tuple[str, str]] = {
     "gas": (QUANTITY_FLOW, "m3/s"),
     "water": (QUANTITY_FLOW, "m3/s"),
     "data": (QUANTITY_SIGNAL, "-"),
-}
-
-#: 标准单位 → 表达式引擎量纲标签(core/expression.py DIM_* 同构)
-#: 公开名称(供 assembly 上下文/规则层消费)。
-QUANTITY_DIMS: dict[str, dict[str, int]] = {
-    QUANTITY_POWER: {"power": 1},
-    QUANTITY_ENERGY: {"energy": 1},
-    QUANTITY_FLOW: {"flow": 1},
-    QUANTITY_TEMPERATURE: {"temperature": 1},
-    QUANTITY_SOC: {},
-    QUANTITY_RATIO: {},
-    QUANTITY_PRICE: {"currency": 1, "energy": -1},
-    QUANTITY_SIGNAL: {},
 }
 
 

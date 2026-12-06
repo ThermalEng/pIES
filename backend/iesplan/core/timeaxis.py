@@ -24,8 +24,6 @@ from iesplan.core.diagnostics import (
 
 #: 标准年天数(非闰年)
 DAYS_IN_YEAR: int = 365
-#: 每月天数表(非闰年)
-_MONTH_DAYS: tuple[int, ...] = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 #: 每月起始的年内天偏移(0 基)
 _MONTH_START: tuple[int, ...] = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
 

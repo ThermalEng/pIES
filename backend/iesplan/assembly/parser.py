@@ -57,7 +57,6 @@ TOP_SECTIONS: tuple[str, ...] = (
 
 _ASSEMBLY_KEYS: tuple[str, ...] = ("id", "name")
 _BASELINE_KEYS: tuple[str, ...] = ("resolution", "start_year", "scenario_mode")
-_SOURCE_KINDS: tuple[str, ...] = ("relative_file", "object")
 #: 设备实例键(ies.device-model 2.0 纯技术契约):定义引用/存量新增身份/
 #: 非时变技术常量覆盖/预定义接口来源声明；旧 model/parameters/data 一律未知键拒绝
 _DEVICE_KEYS: tuple[str, ...] = ("definition", "asset_origin", "properties", "predefined_interfaces")

@@ -127,17 +127,6 @@ export async function getPublishedTemplate(
   )
 }
 
-/** 400 校验失败: 抛携带诊断的错误(输入必须保留)。 */
-export class TemplateSaveError extends Error {
-  readonly diagnostics: ModelDiagnosticDto[]
-
-  constructor(diagnostics: ModelDiagnosticDto[], message = '模板校验失败') {
-    super(message)
-    this.name = 'TemplateSaveError'
-    this.diagnostics = diagnostics
-  }
-}
-
 /** 从 ApiError 信封 params.diagnostics 提取诊断列表。 */
 export function diagnosticsFromApiError(err: unknown): ModelDiagnosticDto[] {
   if (err instanceof ApiError) {
