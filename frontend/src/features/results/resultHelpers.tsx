@@ -12,7 +12,6 @@ import type {
   MetricValue,
   TaskOutcome,
 } from '../../types'
-import { paginateItems } from './chartMappers'
 
 export type IrrStatusKey =
   | 'unique'
@@ -21,8 +20,6 @@ export type IrrStatusKey =
   | 'degenerate'
   | 'out_of_domain'
   | 'numeric_failure'
-
-export const DEFAULT_PAGE_SIZE = 20
 
 /** 封存 evaluation.irr_status → 徽章键(唯一权威映射, 摘要与封存卡共用)。 */
 export function irrStatusToKey(irrStatus: string): IrrStatusKey | null {
@@ -362,9 +359,4 @@ export function FinancialAbsenceAlert({
 export function formatEvaluatorDetail(detail: unknown): string | null {
   if (detail === undefined || detail === null || detail === '') return null
   return typeof detail === 'string' ? detail : JSON.stringify(detail)
-}
-
-/** 通用静态数组分页辅助，确保所有组件共用一致默认页大小与边界裁剪。 */
-export function slicePage<T>(items: readonly T[], page: number, pageSize = DEFAULT_PAGE_SIZE) {
-  return paginateItems(items, page, pageSize)
 }

@@ -182,17 +182,6 @@ def _check_range_bounds_ref(
     return (lo, hi), lo_ref, hi_ref
 
 
-def _check_interface_source(iface_id: str, type_: str, source: object, file: str) -> None:
-    """interface 不得承载项目来源（2.2.0：所有 interface 禁止 source/mode/value/data_ref/target_type）。
-
-    ``predefined`` 槽为纯技术声明，项目来源由装配实例绑定。
-    """
-    if source is not None:
-        raise ParseError(
-            f"interfaces.{iface_id} 禁止声明 source（设备模型不得预设序列来源，绑定在装配中声明）"
-        )
-
-
 # ---------------------------------------------------------------------------
 # equations 校验
 # ---------------------------------------------------------------------------

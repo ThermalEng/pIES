@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import pathlib
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -18,7 +17,7 @@ from iesplan.computation.protocols import (
     check_finite_json,
 )
 from iesplan.core.content import Content, MemoryContent
-from iesplan.core.schemas import contract_schema_path, load_contract_schema
+from iesplan.core.schemas import load_contract_schema
 from iesplan.core.yamlmini import dump as _yaml_dump
 
 if TYPE_CHECKING:
@@ -37,10 +36,6 @@ VARIABLE_MAP_VERSION = "1.0.0"
 def load_bundle_schema() -> dict[str, Any]:
     """加载发布的 Bundle JSON Schema（单源 contracts/schemas/）。"""
     return load_contract_schema(SCHEMA_FILE)
-
-
-def bundle_schema_path() -> pathlib.Path:
-    return contract_schema_path(SCHEMA_FILE)
 
 
 def normalize_bundle(data: Mapping[str, Any]) -> dict[str, Any]:
