@@ -426,6 +426,25 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
     } <= tool_names
     assert not any("delete" in name or "admin" in name or "token" in name for name in tool_names)
 
+    # get_task_result_series 已收敛为单解契约，不暴露 solution_id 且传入时返回 -32602
+    series_tool = next(t for t in r_tools.json()["result"]["tools"] if t["name"] == "get_task_result_series")
+    assert "solution_id" not in series_tool["inputSchema"]["properties"]
+    r_series_legacy_sol = _mcp_post(
+        client,
+        {
+            "jsonrpc": "2.0",
+            "id": 200,
+            "method": "tools/call",
+            "params": {
+                "name": "get_task_result_series",
+                "arguments": {"project_id": 1, "task_id": 1, "field": "p_grid_buy", "solution_id": 0},
+            },
+        },
+        token=alice_mcp,
+    )
+    assert r_series_legacy_sol.status_code == 200
+    assert r_series_legacy_sol.json()["error"]["code"] == -32602
+
     # 工具入参严格按公开 inputSchema 校验：arguments=[] / null 或未声明字段/错误类型必须返回 -32602
     r_arr_args = _mcp_post(
         client,
