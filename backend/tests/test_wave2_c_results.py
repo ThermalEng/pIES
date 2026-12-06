@@ -264,7 +264,7 @@ def _declare_optimization_ready(
     assert resp.status_code == 200, resp.text
 
 
-#: 计算配置正文(13 字段契约; 与 test_http_contract._CALC_PAYLOAD 同构)。
+#: 当前 CalculationConfig 的最小有效正文。
 _CONFIG_BODY: dict = {
     "schema": "ies.calculation-config",
     "schema_version": "1.0.0",

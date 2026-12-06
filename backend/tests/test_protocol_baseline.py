@@ -1,36 +1,13 @@
-"""0.3.0 C4: 集成/静态门禁测试 —— 错误信封形状 + 成功响应包装键锁定。
+"""HTTP 响应契约与静态门禁测试。
 
-本文件属集成层(非独立 HTTP 契约): 直接使用 ORM 建表(Base.metadata.create_all)、
-dependency_overrides 替换 get_request_db、私有测试 helper(auth_helpers/
-assembly_fixture)与应用内模块导入, 不得计为 0.11 独立 HTTP 契约测试。
-独立契约层见 tests/test_http_contract.py(专用开关 IESPLAN_HTTP_CONTRACT=1
-独立进程运行, 仅经公开 HTTP 准备与断言)。
+使用 SQLite 内存库与当前插件夹具准备项目，经 create_app() 的公开 HTTP
+入口断言错误信封、各域成功响应包装键与请求体校验。业务行为回归分别由
+test_auth_api、test_project_api、test_dataset_api、test_config_api、
+test_tasks_api、test_results_api、test_package_api 覆盖。
 
-目标: 把「错误信封 8 字段形状」与「各域成功响应包装键」固化为可 CI 运行的
-集成门禁, 禁止形状漂移。与独立契约套件完全同义的简单包装键断言已移至
-test_http_contract.py, 此处仅保留独有覆盖。覆盖:
-
-1. test_error_envelope_shape_all_error_paths: 全库代表性错误路径(422/400/404/500/403 权限/401/业务错误),
-   每个非 2xx 响应必须为标准信封
-   {"error": {code, message_key, severity, blocking, params, location,
-   fix_hint_key, ref_ids}} 8 字段且字段集精确(不多不少)。
-2. test_success_wrapper_*: 锁定各域成功响应顶层包装键(命名键现状, 用户决策
-   2026-08-23: 不迁移通用 {"data","meta"} 包装)。以实际为准, 期望与任务书
-   不符处以注释记录差异。与 test_http_contract.py 完全同义(同端点同键集)
-   的简单断言已删除, 此处只保留独立契约套件未覆盖的端点。
-3. test_no_bare_vs_wrapped_duplication: 静态门禁(AST 扫描 backend/iesplan/api/):
-   同一端点函数的全部 dict 形状返回必须相互为子集/超集, 禁止「有时裸返回、
-   有时包装返回」的两版响应。
-4. test_frontend_contract_adapters_consistent: 对照 frontend/src/api/client.ts
-   的 asItems/oneOf 适配规则抽查, 确认实际响应与前端适配假设一致。
-5. test_pydantic_request_validation_422_uses_envelope: FastAPI 请求体校验
-   (RequestValidationError)的 422 走标准 8 字段信封(code API-REQ-001),
-   无裸 {"detail": [...]} 偏差(0.3.0 已收口; 旧名 test_pydantic_422_is_bare_detail
-   的偏差记录已失效, 以本条 runtime 断言为准)。
-
-运行方式: 与 test_security_regression 同构 —— create_app() 挂载全部业务路由,
-SQLite :memory:(StaticPool) + dependency_overrides 替换 get_request_db,
-raise_server_exceptions=False(500 路径断言需要)。
+错误响应固定为 {"error": {code, message_key, severity, blocking, params,
+location, fix_hint_key, ref_ids}}；成功响应按各域公开契约保留命名包装键。
+静态 AST 门禁检查同一端点的裸返回与包装返回是否混用。
 """
 
 from __future__ import annotations
@@ -315,9 +292,9 @@ def test_error_envelope_shape_all_error_paths(
     make_user(db, "proto_admin", role="admin")
     owner_tok = _login(client, "proto_owner")
     viewer_tok = _login(client, "proto_viewer")
-    _login(client, "proto_admin")
+    admin_tok = _login(client, "proto_admin")
 
-    # --- 1) config PUT 422(CONFIG-VAL-001): 非 12 字段契约触发输入校验失败 ---
+    # config PUT 422: 不完整 CalculationConfig 触发输入校验失败。
     pid = _create_project(client, owner_tok, "协议项目")
     _add_device(client, owner_tok, pid)
     resp = client.put(
@@ -386,9 +363,24 @@ def test_error_envelope_shape_all_error_paths(
     resp = client.post("/api/auth/login", json={"username": "proto_owner", "password": "wrong-pass"})
     assert_error_envelope(resp, 401, code="AUTH-LOGIN-001", message_key="ies.diag.auth.login_failed")
 
+    with TestClient(client.app, raise_server_exceptions=False) as anon:
+        assert_error_envelope(anon.get("/api/auth/me"), 401, code="AUTH-REQ-001")
+
+    # 注册重名冲突也必须使用标准信封。
+    resp = client.put(
+        "/api/auth/settings",
+        json={"registration_enabled": True},
+        headers=_bearer(admin_tok),
+    )
+    assert resp.status_code == 200, resp.text
+    resp = client.post(
+        "/api/auth/register", json={"username": "proto_owner", "password": PASSWORD},
+    )
+    assert_error_envelope(resp, 409, code="AUTH-USER-002")
+
 
 # ---------------------------------------------------------------------------
-# 2. 成功响应包装键锁定(命名键现状; 实际与任务书期望的差异以注释记录)
+# 2. 成功响应包装键锁定
 # ---------------------------------------------------------------------------
 
 
@@ -401,12 +393,7 @@ def _assert_wrapper(resp, expected: set[str]) -> dict:
 
 
 def test_success_wrappers_projects_domain(client: TestClient, db: Session) -> None:
-    """projects 域: 创建/列表/详情包装键锁定。
-
-    差异记录: 任务书期望 GET /api/projects/{id} → {"project", "my_role"};
-    实际为 {"project", "draft", "versions", "my_role"}(项目视图含草稿摘要与
-    版本列表, services/project.get_project_view)。以实际为准锁定。
-    """
+    """projects 域: 创建、列表、详情与版本列表包装键锁定。"""
     make_user(db, "wrap_proj")
     tok = _login(client, "wrap_proj")
     resp = client.post(
@@ -419,15 +406,21 @@ def test_success_wrappers_projects_domain(client: TestClient, db: Session) -> No
         },
         headers=_bearer(tok),
     )
-    # 创建/列表/详情包装键由独立契约套件锁定, 此处仅保版本列表独有覆盖
     assert resp.status_code == 201, resp.text
-    body = resp.json()
+    body = _assert_wrapper(resp, {"project", "my_role"})
+    _assert_wrapper(client.get("/api/projects", headers=_bearer(tok)), {"projects"})
     pid = body["project"]["id"]
+    view = _assert_wrapper(
+        client.get(f"/api/projects/{pid}", headers=_bearer(tok)),
+        {"project", "draft", "versions", "my_role"},
+    )
+    assert isinstance(view["draft"], dict) and "revision" in view["draft"]
+    assert isinstance(view["my_role"], str)
     _assert_wrapper(client.get(f"/api/projects/{pid}/versions", headers=_bearer(tok)), {"versions"})
 
 
 def test_success_wrappers_tasks_results_domain(client: TestClient, db: Session) -> None:
-    """tasks/results 域: 提交/列表/详情 + 结果视图/评估列表包装键锁定。"""
+    """tasks/results 域: 当前任务列表与结果视图包装键锁定。"""
     from stage_testkit import seed_official_stage_plugins
 
     user = make_user(db, "wrap_task")
@@ -445,27 +438,35 @@ def test_success_wrappers_tasks_results_domain(client: TestClient, db: Session) 
                 "maintenance_expenses": [],
             }, "idempotency_key": "wrap-task-1"}, headers=_bearer(tok),
     )
-    # 提交/列表/详情/结果视图包装键由独立契约套件锁定; 已退役 /result/assessments 应为 404
     assert resp.status_code == 201, resp.text
-    body = resp.json()
+    body = _assert_wrapper(resp, {"hint", "replayed", "task"})
+    assert body["replayed"] is False
     task_id = body["task"]["id"]
     _assert_wrapper(
+        client.get(f"/api/projects/{pid}/tasks/{task_id}", headers=_bearer(tok)), {"task"},
+    )
+    _assert_wrapper(
+        client.get(f"/api/projects/{pid}/planning-config", headers=_bearer(tok)),
+        {"planning_config", "revision"},
+    )
+    listing = _assert_wrapper(
+        client.get(f"/api/projects/{pid}/tasks", headers=_bearer(tok)),
+        {"items", "next_cursor"},
+    )
+    assert isinstance(listing["items"], list)
+    assert [task["id"] for task in listing["items"]] == [task_id]
+    result = _assert_wrapper(
         client.get(f"/api/projects/{pid}/tasks/{task_id}/result", headers=_bearer(tok)),
         {"result"},
     )
+    assert result["result"]["evidence_status"] == "no_evidence"
     assert client.get(
         f"/api/projects/{pid}/tasks/{task_id}/result/assessments", headers=_bearer(tok)
     ).status_code == 404
 
 
 def test_success_wrappers_config_validation_model_domain(client: TestClient, db: Session) -> None:
-    """config/validation/model 域包装键锁定。
-
-    0.12-A1 起 config 收敛为 CalculationConfig revision: 未保存读 404;
-    PUT/GET 均为 {"calculation_config", "revision"}。旧 1.0 路由
-    (validate/default)与算法注册表已退役。
-    2.0 建模面: 模型读经项目视图(含草稿内容), 校验读经校验报告。
-    """
+    """配置、校验报告与设备目录的当前包装键。"""
     from stage_testkit import seed_official_stage_plugins
 
     user = make_user(db, "wrap_cfg")
@@ -482,36 +483,39 @@ def test_success_wrappers_config_validation_model_domain(client: TestClient, db:
         headers=_bearer(tok),
     )
     _assert_wrapper(resp, {"calculation_config", "revision"})
-    _assert_wrapper(
+    cfg = _assert_wrapper(
         client.get(f"/api/projects/{pid}/config", headers=_bearer(tok)),
         {"calculation_config", "revision"},
     )
-    # validation/run 包装键由独立契约套件锁定
-    _assert_wrapper(client.get("/api/registry/device-types", headers=_bearer(tok)), {"items"})
-    # 项目详情包装键由独立契约套件锁定, 此处仅保校验报告读独有覆盖
+    assert cfg["revision"] == 1
+    assert cfg["calculation_config"] == _CALC_PAYLOAD
+    _assert_wrapper(client.get("/api/finance-profiles", headers=_bearer(tok)), {"items", "count"})
+    _assert_wrapper(
+        client.post(f"/api/projects/{pid}/validation/run", headers=_bearer(tok)),
+        {"report", "stored"},
+    )
+    registry = _assert_wrapper(client.get("/api/registry/device-types", headers=_bearer(tok)), {"items"})
+    assert isinstance(registry["items"], list)
     _assert_wrapper(client.get(f"/api/projects/{pid}/validation", headers=_bearer(tok)), {"report", "stored"})
 
 
-def test_success_wrappers_datasets_auth_admin_exports_domain(client: TestClient, db: Session) -> None:
-    """datasets/auth/admin/objects/exports 域包装键锁定。
-
-    差异记录:
-    - auth 登录实际返回 {"token", "token_type", "user"}
-      (AuthResponse 模型), 非任务书假设的 {"ok", ...}; 登出为 {"ok"}。
-    - /api/admin/storage 直接返回存储容量、对象和引用的状态视图。
-    """
+def test_success_wrappers_datasets_auth_admin_domain(client: TestClient, db: Session) -> None:
+    """数据集、认证与管理端点的当前包装键。"""
     make_user(db, "wrap_ds")
     make_user(db, "wrap_adm", role="admin")
     tok = _login(client, "wrap_ds")
     adm_tok = _login(client, "wrap_adm")
     pid = _create_project(client, tok, "数据集包装项目")
 
-    # datasets 创建包装键由独立契约套件锁定, 此处仅保列表独有覆盖
+    # 数据集创建、列表与详情。
     resp = client.post(f"/api/projects/{pid}/datasets", json={"name": "D1"}, headers=_bearer(tok))
     assert resp.status_code == 201, resp.text
+    dataset = _assert_wrapper(resp, {"dataset"})["dataset"]
     _assert_wrapper(client.get(f"/api/projects/{pid}/datasets", headers=_bearer(tok)), {"datasets"})
-
-    # exports 项目包包装键由独立契约套件锁定(含对象下载, 此处不再重复)
+    _assert_wrapper(
+        client.get(f"/api/projects/{pid}/datasets/{dataset['id']}", headers=_bearer(tok)),
+        {"dataset", "versions"},
+    )
 
     # auth(登录响应是 AuthResponse 模型; 登出为 {"ok"})
     resp = client.post("/api/auth/login", json={"username": "wrap_ds", "password": PASSWORD})
@@ -639,62 +643,7 @@ def test_no_bare_vs_wrapped_duplication() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 4. 前端适配契约一致性抽查(client.ts asItems/oneOf 适配假设 ↔ 实际响应)
-# ---------------------------------------------------------------------------
-
-
-def test_frontend_contract_adapters_consistent(client: TestClient, db: Session) -> None:
-    """抽查 2-3 组端点的实际响应与 frontend/src/api/client.ts 适配规则一致。
-
-    client.ts 适配规则: asItems(body, key) 优先读 rec.items、其次 rec[key];
-    oneOf(body, key) 读 rec[key]; asList(body, key) 同理。以下断言保证
-    后端形状与适配假设不漂移。
-    """
-    from stage_testkit import seed_official_stage_plugins
-
-    user = make_user(db, "wrap_fe")
-    seed_official_stage_plugins(db, [user])
-    tok = _login(client, "wrap_fe")
-    pid = _create_project(client, tok, "前端契约项目")
-    _declare_explicit_calc(client, db, tok, pid, user.id)
-    rev = _save_config(client, tok, pid)
-
-    # (1) 任务列表 {"items", "next_cursor"} ↔ asItems(body, 'tasks')(client.ts:1483)
-    resp = client.post(
-        f"/api/projects/{pid}/tasks",
-        json={"task_type": "calc", "config": {"config_revision": rev}, "evaluation": {
-                "evaluation_years": 1, "construction_period": 0,
-                "operation_years": 1, "discount_rate": 0.08,
-                "construction_payments": [{"t": 0, "ratio": 1}],
-                "maintenance_expenses": [],
-            }, "idempotency_key": "wrap-fe-1"}, headers=_bearer(tok),
-    )
-    assert resp.status_code == 201, resp.text
-    body = client.get(f"/api/projects/{pid}/tasks", headers=_bearer(tok)).json()
-    assert set(body) == {"items", "next_cursor"}, "asItems(body,'tasks') 依赖 rec.items"
-    assert isinstance(body["items"], list)
-
-    # (2) 项目视图 {"project","draft","versions","my_role"} ↔ projectFromServer
-    #     (client.ts:481 读 rec.project / rec.my_role / rec.draft)
-    view = client.get(f"/api/projects/{pid}", headers=_bearer(tok)).json()
-    assert "project" in view and "my_role" in view and "draft" in view
-    assert isinstance(view["draft"], dict) and "revision" in view["draft"]
-    assert isinstance(view["my_role"], str)
-
-    # (3) 配置 GET {"calculation_config","revision"} ↔
-    #     configFromServer(读 env.calculation_config / env.revision)
-    # 配置已在任务提交准备阶段保存(rev=1, 200 已断言), 此处直接读回验证信封。
-    cfg = client.get(f"/api/projects/{pid}/config", headers=_bearer(tok)).json()
-    assert set(cfg) == {"calculation_config", "revision"}
-    assert cfg["revision"] == 1 and isinstance(cfg["calculation_config"], dict)
-
-    # (4) 设备类型注册表 {"items"} ↔ asList(body, 'items')(client.ts:1340)
-    reg = client.get("/api/registry/device-types", headers=_bearer(tok)).json()
-    assert set(reg) == {"items"} and isinstance(reg["items"], list)
-
-
-# ---------------------------------------------------------------------------
-# 5. FastAPI/Pydantic 请求体校验 422 → 标准 8 字段信封(0.3.0 收口)
+# 4. FastAPI/Pydantic 请求体校验 422 → 标准 8 字段信封(0.3.0 收口)
 # ---------------------------------------------------------------------------
 
 
@@ -712,10 +661,10 @@ def test_pydantic_request_validation_422_uses_envelope(
     tok = _login(client, "wrap_pyd")
     pid = _create_project(client, tok, "pydantic 422 项目")
 
-    # config PUT 请求体本身非法(config 应为 dict)→ 422 标准信封
+    # config PUT 请求体本身非法(calculation_config 应为 dict)→ 422 标准信封
     resp = client.put(
         f"/api/projects/{pid}/config",
-        json={"config": "not-a-dict"},
+        json={"calculation_config": "not-a-dict"},
         headers=_bearer(tok),
     )
     assert resp.status_code == 422
@@ -727,7 +676,7 @@ def test_pydantic_request_validation_422_uses_envelope(
     assert err["severity"] == "error"
     assert err["params"]["count"] >= 1
     assert isinstance(err["params"]["errors"], list)
-    assert any("config" in e["loc"] for e in err["params"]["errors"])
+    assert any("calculation_config" in e["loc"] for e in err["params"]["errors"])
     assert err["location"]["path"].endswith("/config")
     assert err["location"]["method"] == "PUT"
 

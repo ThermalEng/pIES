@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from iesplan import __version__
+from iesplan.core.errors import AppError, ForbiddenError
 from iesplan.main import _app_error_response, create_app
 
 
@@ -206,20 +207,18 @@ def test_method_not_allowed_uses_registered_envelope(client: TestClient) -> None
 # ---------------------------------------------------------------------------
 
 
-class _FakeAppError(Exception):
-    """契约形状的 AppError 替身 (core/errors 尚未就绪时使用)。"""
-
-    code = "DATA-TS-001"
-    severity = "blocking"
-    blocking = True
-    message_key = "ies.diag.data.ts_dup"
-    params = {"row": 3}
-    location = {"object_type": "timeseries", "field": "t0"}
-
-
 def test_app_error_response_envelope() -> None:
     """AppError 应映射为 400 + 诊断 JSON (属性驱动, 与具体实现解耦)。"""
-    resp = _app_error_response(_FakeAppError("boom"))
+    exc = AppError(
+        "boom",
+        code="DATA-TS-001",
+        severity="blocking",
+        message_key="ies.diag.data.ts_dup",
+        params={"row": 3},
+        location={"object_type": "timeseries", "field": "t0"},
+    )
+    exc.http_status = 400
+    resp = _app_error_response(exc)
     assert resp.status_code == 400
     err = json.loads(resp.body)["error"]
     assert err["code"] == "DATA-TS-001"
@@ -244,7 +243,7 @@ def test_app_error_response_envelope() -> None:
 
 def test_app_error_to_dict_envelope_isomorphic() -> None:
     """AppError.to_dict 与 _error_envelope 输出同一形状(权威源 core.errors)。"""
-    from iesplan.core.errors import AppError, error_envelope
+    from iesplan.core.errors import error_envelope
 
     class _Err(AppError):
         code = "DATA-TS-001"
@@ -281,10 +280,8 @@ def test_app_error_to_dict_envelope_isomorphic() -> None:
 
 
 def test_app_error_mapping_integration() -> None:
-    """core/errors 就绪后, 路由抛出的 AppError 应按 http_status 映射为 400。"""
-    errors = pytest.importorskip("iesplan.core.errors")
-
-    class _BoomError(errors.AppError):
+    """路由抛出的 AppError 应按 http_status 映射为 400。"""
+    class _BoomError(AppError):
         http_status = 400
 
     application = create_app()
@@ -305,17 +302,13 @@ def test_app_error_mapping_integration() -> None:
 
 
 def test_app_error_subclass_status_integration() -> None:
-    """ForbiddenError 应映射为 403, 且透出契约字段 (core/errors 就绪后生效)。"""
-    errors = pytest.importorskip("iesplan.core.errors")
-    forbidden = getattr(errors, "ForbiddenError", None)
-    if forbidden is None:
-        pytest.skip("ForbiddenError 尚未实现")
+    """ForbiddenError 应映射为 403, 且透出契约字段。"""
 
     application = create_app()
 
     @application.get("/api/_test/forbidden")
     def _boom() -> None:
-        raise forbidden("forbidden")
+        raise ForbiddenError("forbidden")
 
     with TestClient(application, raise_server_exceptions=False) as test_client:
         resp = test_client.get("/api/_test/forbidden")

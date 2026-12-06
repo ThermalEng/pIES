@@ -297,6 +297,7 @@ def test_export_package_owner_only_with_manifest(
     resp = client.post(f"/api/projects/{pid}/exports/package", headers=_h(client, owner))
     assert resp.status_code == 200, resp.text
     body = resp.json()
+    assert set(body) == {"file_name", "manifest", "media_type", "object_id", "oid", "size_bytes"}
     assert body["object_id"]
     assert body["manifest"]["format_version"] == "1.0.0"
     assert body["file_name"].endswith(".zip")
