@@ -27,6 +27,7 @@ const {
   LineChart,
   parseChartNumber,
   computeAxisRange,
+  computeNumericXTicks,
   pickTickIndices,
 } = await import('../src/components/charts.tsx')
 const {
@@ -77,6 +78,10 @@ assert.equal(parseChartNumber(NaN), null)
 
 assert.deepEqual(pickTickIndices(0, 8), [])
 assert.deepEqual(pickTickIndices(4, 8), [0, 1, 2, 3])
+assert.deepEqual(computeNumericXTicks(0, 100, 6), [0, 20, 40, 60, 80, 100])
+assert.deepEqual(computeNumericXTicks(10, 100, 6), [10, 20, 40, 60, 80, 100])
+assert.deepEqual(computeNumericXTicks(-0.2, 0.2, 6), [-0.2, -0.1, 0, 0.1, 0.2])
+assert.deepEqual(computeNumericXTicks(5, 5, 6), [5])
 {
   const dense = pickTickIndices(240, 8)
   assert.equal(dense[0], 0)

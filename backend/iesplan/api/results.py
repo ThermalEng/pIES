@@ -124,7 +124,6 @@ def hourly_endpoint(
     db: Annotated[Session, Depends(get_request_db)],
     user: CurrentUser,
     field: str = Query(description="逐时字段名(如 p_grid_buy)"),
-    solution_id: int | None = Query(default=None, description="逐时结果引用所属解(缺省第一份)"),
     start: int = Query(default=0, ge=0, description="起始行号(含)"),
     end: int | None = Query(default=None, ge=0, description="结束行号(不含, 缺省到末尾)"),
     limit: int = Query(default=5000, ge=1, le=50000, description="每页行数"),
@@ -133,7 +132,7 @@ def hourly_endpoint(
     返回 values + next_start 供翻页。任务尚无证据包 → 404(不再以空内容查询)。"""
     return results_app.read_task_hourly(
         db, user, project_id, task_id, field,
-        start=start, end=end, limit=limit, solution_id=solution_id,
+        start=start, end=end, limit=limit,
     )
 
 

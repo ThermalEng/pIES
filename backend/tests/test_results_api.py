@@ -744,13 +744,16 @@ def test_hourly_pagination(client: TestClient, db: Session) -> None:
     resp = client.get(url, params={"field": "no_such_field"}, headers=_h(client, owner))
     assert resp.status_code == 400
 
-    # 6) 按单解 solution_id=0 查询，不存在的解标识 → 400
-    resp = client.get(url, params={"field": "p_grid_buy", "solution_id": 0, "start": 0, "limit": 3},
+    # 6) 单解逐时查询由任务唯一确定，不再依赖或暴露 solution_id 查询参数
+    resp = client.get(url, params={"field": "p_grid_buy", "start": 0, "limit": 3},
                       headers=_h(client, owner))
     assert resp.status_code == 200
     assert len(resp.json()["values"]) == 3
-    resp = client.get(url, params={"field": "p_grid_buy", "solution_id": 1}, headers=_h(client, owner))
-    assert resp.status_code == 400
+    openapi_hourly = client.app.openapi()["paths"][
+        "/api/projects/{project_id}/tasks/{task_id}/result/hourly"
+    ]["get"]
+    param_names = {p["name"] for p in openapi_hourly.get("parameters", [])}
+    assert "solution_id" not in param_names
 
 
 def test_result_view_permission(client: TestClient, db: Session) -> None:

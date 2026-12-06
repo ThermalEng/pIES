@@ -143,7 +143,6 @@ def read_task_hourly(
     start: int = 0,
     end: int | None = None,
     limit: int = 5000,
-    solution_id: int | None = None,
 ) -> dict[str, Any]:
     """逐时查询(路由原顺序: view 权限 → 归属 → 最新证据包 → 内容 → 分页读)。"""
     ensure_access(db, user, project_id, "view")
@@ -156,7 +155,7 @@ def read_task_hourly(
             location={"object_type": "evidence_package", "object_id": None},
         )
     content = results_writes.evidence_content(db, package)
-    prepared = results_writes.prepare_hourly_read(db, content, field, solution_id)
+    prepared = results_writes.prepare_hourly_read(db, content, field)
     # 本用例只有读操作；身份活跃时间已由认证用例单独提交。
     # 内容源独立于 Session，大对象扫描不占用请求的数据库连接。
     db.rollback()
@@ -175,7 +174,10 @@ def retry_evaluator_case(
     mcp_token_id: int | None = None,
 ) -> dict[str, Any]:
     """单项评价器重试用例：保留已完成源任务状态不变，派生独立 evaluator_retry 子任务重试单个评价器。"""
-    from iesplan.application.worker import save_evaluator_retry_request
+    from iesplan.application.worker import (
+        list_evaluator_retry_requests,
+        save_evaluator_retry_request,
+    )
 
     ensure_access(db, user, project_id, "edit")
     try:
@@ -201,6 +203,22 @@ def retry_evaluator_case(
                 "仅已完成任务支持单项评价器重试",
                 params={"task_id": task_id, "status": source_task.status},
             )
+
+        for existing_req in list_evaluator_retry_requests(db, source_task.id):
+            existing_retry_id = existing_req.get("retry_task_id")
+            if not isinstance(existing_retry_id, int):
+                continue
+            child_task = tasks_domain.get_task(db, existing_retry_id)
+            if child_task is not None and child_task.status not in tasks_domain.TERMINAL_STATUSES:
+                raise TaskConflictError(
+                    "该任务已有未结束的评价器重试，请等待完成后再提交",
+                    params={
+                        "task_id": task_id,
+                        "active_retry_task_id": child_task.id,
+                        "active_retry_evaluator": existing_req.get("evaluator"),
+                        "active_retry_status": child_task.status,
+                    },
+                )
 
         package = results_writes.latest_evidence(db, task_id)
         if package is None:
