@@ -430,20 +430,6 @@ def selection_diff(db: Session, project_id: int) -> dict[str, Any] | None:
     }
 
 
-def _pick_hourly_ref(refs: list[dict[str, Any]], solution_id: int | None) -> dict[str, Any]:
-    """选取逐时结果引用: 显式 solution_id 优先, 缺省第一份。"""
-    if solution_id is not None:
-        for ref in refs:
-            if int(ref.get("solution_id", -1)) == solution_id:
-                return ref
-        raise ResultInvalidRequestError(
-            "solution_id 无对应逐时结果引用",
-            code="RES-REQ-006",
-            params={"solution_id": solution_id},
-        )
-    return refs[0]
-
-
 @dataclass(frozen=True)
 class HourlyReadSource:
     source: Content
@@ -455,13 +441,12 @@ def prepare_hourly_read(
     db: Session,
     content: dict[str, Any],
     field: str,
-    solution_id: int | None = None,
 ) -> HourlyReadSource:
     """检查公开查询字段并解析会话独立的内容源，尚不扫描文件。"""
     refs = content.get("hourly_refs")
     if not isinstance(refs, list) or not refs:
         raise NotFoundError("证据包无逐时结果引用", params={"reason": "no_hourly_refs"})
-    ref = _pick_hourly_ref(refs, solution_id)
+    ref = refs[0]
     fields = ref.get("fields") or []
     if field not in fields:
         raise ResultInvalidRequestError(

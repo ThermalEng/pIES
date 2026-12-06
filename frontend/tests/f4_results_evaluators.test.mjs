@@ -374,6 +374,89 @@ assert.equal(
   assert.ok(reportHtml.includes('Unsupported chart_type: radar'))
   assert.ok(reportHtml.includes('<table'), 'self-describing table must render HTML table')
   assert.ok(reportHtml.includes('Grid Electricity'))
+  assert.ok(reportHtml.includes('var(--ies-viz-1)'), 'EvaluationReportSection must use unified --ies-viz-* palette')
+  assert.ok(!reportHtml.includes('var(--ies-success)'), 'EvaluationReportSection must not use legacy status colors')
+  assert.ok(!reportHtml.includes('var(--ies-warning)'), 'EvaluationReportSection must not use legacy status colors')
+  assert.ok(!reportHtml.includes('var(--ies-danger)'), 'EvaluationReportSection must not use legacy status colors')
+}
+
+// 6b. Numeric x_values on line/area preserve true numeric spacing; string x_values remain discrete category axis
+{
+  const extractCircleCx = (html) => Array.from(html.matchAll(/<circle[^>]*cx="([0-9.]+)"/g)).map((m) => Number(m[1]))
+
+  const numericHtml = renderToStaticMarkup(
+    createElement(
+      I18nProvider,
+      null,
+      createElement(EvaluationReportSection, {
+        reports: [
+          {
+            evaluator: 'acme.evaluator.sensitivity@1.0.0',
+            schema: 'ies.evaluation-report',
+            schema_version: '1.0.0',
+            title: 'Sensitivity Report',
+            metrics: [],
+            charts: [
+              {
+                id: 'sens_line',
+                title: 'Tariff Sensitivity',
+                chart_type: 'line',
+                x_label: 'Carbon Price',
+                x_unit: 'CNY/t',
+                y_label: 'NPV',
+                y_unit: 'CNY',
+                x_values: [0, 10, 100],
+                series: [{ id: 'npv', label: 'NPV', values: [100, 90, 20] }],
+              },
+            ],
+            tables: [],
+          },
+        ],
+      }),
+    ),
+  )
+  assert.ok(numericHtml.includes('data-x-axis-mode="numeric"'), 'numeric x_values must enable numeric X-axis')
+  const numCx = extractCircleCx(numericHtml)
+  assert.equal(numCx.length, 3)
+  const numRatio = (numCx[1] - numCx[0]) / (numCx[2] - numCx[0])
+  assert.ok(Math.abs(numRatio - 0.1) < 0.002, `expected x=10 at 10% of [0,100] span, got ${numRatio}`)
+  assert.ok(numericHtml.includes('>20<') && numericHtml.includes('>80<'), 'numeric axis should render nice ticks')
+
+  const categoryHtml = renderToStaticMarkup(
+    createElement(
+      I18nProvider,
+      null,
+      createElement(EvaluationReportSection, {
+        reports: [
+          {
+            evaluator: 'acme.evaluator.sensitivity@1.0.0',
+            schema: 'ies.evaluation-report',
+            schema_version: '1.0.0',
+            title: 'Categorical Report',
+            metrics: [],
+            charts: [
+              {
+                id: 'cat_line',
+                title: 'Scenario Labels',
+                chart_type: 'line',
+                x_label: 'Scenario',
+                y_label: 'NPV',
+                y_unit: 'CNY',
+                x_values: ['0', '10', '100'],
+                series: [{ id: 'npv', label: 'NPV', values: [100, 90, 20] }],
+              },
+            ],
+            tables: [],
+          },
+        ],
+      }),
+    ),
+  )
+  assert.ok(categoryHtml.includes('data-x-axis-mode="category"'), 'string x_values must remain discrete category axis')
+  const catCx = extractCircleCx(categoryHtml)
+  assert.equal(catCx.length, 3)
+  const catRatio = (catCx[1] - catCx[0]) / (catCx[2] - catCx[0])
+  assert.ok(Math.abs(catRatio - 0.5) < 0.002, `expected string category midpoint 0.5, got ${catRatio}`)
 }
 
 // 7. Slice 1: financial perspective display & IRR label adapt to declared perspective

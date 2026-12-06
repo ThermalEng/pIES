@@ -394,7 +394,6 @@ def _tool_get_task_result_series(
         start=args.get("start", 0),
         end=args.get("end"),
         limit=args.get("limit", 1000),
-        solution_id=args.get("solution_id"),
     )
 
 
@@ -1138,7 +1137,6 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                 "start": {"type": "integer", "minimum": 0, "default": 0},
                 "end": {"type": "integer", "minimum": 0},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 5000, "default": 1000},
-                "solution_id": {"type": "integer", "minimum": 0},
             },
             "additionalProperties": False,
         },

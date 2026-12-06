@@ -2272,3 +2272,134 @@ def test_r1_strict_output_contracts_and_variable_map_stream_invariants(tmp_path:
     unclosed_rec.write_text(json.dumps(["expression", 0, 1.0]) + "\n", encoding="utf-8")
     with pytest.raises(ComputationUnavailableError, match="未闭合"):
         _recover_variable_map_records(unclosed_rec, primals, expected_columns=1)
+
+
+def test_concurrent_evaluator_retry_rejected_until_previous_retry_finishes(tmp_path: Path) -> None:
+    """同一源任务同时只允许一个未结束的评价器重试，避免先后重试基于旧证据互相覆盖结果。"""
+    report_eval_ref = "acme.evaluator.report@1.0.0"
+    custom_eval_spec = StagePluginSpec(
+        plugin_id="acme.evaluator.report",
+        version="1.0.0",
+        kind="evaluator",
+        consumes=("ies.engineering-solution@1.0.0",),
+        produces=(EVALUATION_REPORT_CONTRACT,),
+        outputs=("solution", "metrics"),
+        parameters_schema={"type": "object", "additionalProperties": False, "properties": {}},
+    )
+    custom_stage_desc = StageContainerDescriptor(
+        plugin_id="acme.evaluator.report",
+        version="1.0.0",
+        kind="evaluator",
+        image="pies-plugin/acme.evaluator.report:1.0.0",
+        entrypoint=("python3", "report.py"),
+    )
+
+    fail_state = {"finance": True, "report": True}
+
+    def _finance_handler(work_in: Path, work_out: Path) -> None:
+        if fail_state["finance"]:
+            raise RuntimeError("transient finance error")
+        run_official_finance_evaluator(work_in, work_out)
+
+    def _report_handler(work_in: Path, work_out: Path) -> None:
+        if fail_state["report"]:
+            raise RuntimeError("transient report error")
+        report_doc = {
+            "schema": "ies.evaluation-report",
+            "schema_version": "1.0.0",
+            "title": "Recovered Carbon Report",
+            "evaluator": report_eval_ref,
+            "metrics": [{"id": "co2", "label": "CO2", "value": 8.2, "unit": "t"}],
+            "charts": [],
+            "tables": [],
+        }
+        (work_out / "evaluation_report.json").write_text(json.dumps(report_doc), encoding="utf-8")
+
+    env = _setup_pipeline_env(tmp_path, extra_evaluators=(custom_eval_spec,))
+    try:
+        specs = get_official_stage_specs()
+        eval_reg = build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF], custom_eval_spec))
+        plane = build_test_compute_plane(
+            tmp_path / "stages",
+            evaluator_registry=eval_reg,
+            extra_descriptors=(custom_stage_desc,),
+            evaluator_handlers={
+                "pies-plugin/ies.evaluator.finance:1.0.0": _finance_handler,
+                "test://acme.evaluator.report@1.0.0": _report_handler,
+            },
+        )
+        cfg = _valid_13_config(
+            evaluators=[
+                {"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}},
+                {"evaluator": report_eval_ref, "parameters": {}},
+            ]
+        )
+        task_id = _save_and_submit(env, cfg, idempotency_key="f4-dual-fail")
+        assert _run(env["engine"], _claim(env["db"], task_id), plane) == "completed"
+
+        headers = login_headers(env["client"], env["user"])
+        retry_url = f"/api/projects/{env['pid']}/tasks/{task_id}/result/evaluators/retry"
+
+        # 1) Submit retry A (finance) -> 201 queued
+        r_a = env["client"].post(
+            retry_url,
+            json={"evaluator": "ies.evaluator.finance@1.0.0", "idempotency_key": "retry-a-1"},
+            headers=headers,
+        )
+        assert r_a.status_code == 201, r_a.text
+        retry_a_id = r_a.json()["task"]["id"]
+
+        # Same idempotency key still replays cleanly while retry A is active
+        r_a_replay = env["client"].post(
+            retry_url,
+            json={"evaluator": "ies.evaluator.finance@1.0.0", "idempotency_key": "retry-a-1"},
+            headers=headers,
+        )
+        assert r_a_replay.status_code == 200 and r_a_replay.json()["replayed"] is True
+
+        # 2) Submit retry B while retry A is queued -> 409 Conflict
+        r_b_while_queued = env["client"].post(
+            retry_url,
+            json={"evaluator": report_eval_ref, "idempotency_key": "retry-b-while-queued"},
+            headers=headers,
+        )
+        assert r_b_while_queued.status_code == 409, r_b_while_queued.text
+
+        # 3) Claim retry A (running); retry B is still rejected with 409 Conflict
+        claim_a = _claim(env["db"], retry_a_id)
+        r_b_while_running = env["client"].post(
+            retry_url,
+            json={"evaluator": report_eval_ref, "idempotency_key": "retry-b-while-running"},
+            headers=headers,
+        )
+        assert r_b_while_running.status_code == 409, r_b_while_running.text
+
+        # 4) Complete retry A -> E1 has finance succeeded, report still failed
+        fail_state["finance"] = False
+        assert _run(env["engine"], claim_a, plane) == "completed"
+
+        # 5) Now retry B is allowed, bases on E1, and completes without overwriting A
+        r_b = env["client"].post(
+            retry_url,
+            json={"evaluator": report_eval_ref, "idempotency_key": "retry-b-after-a"},
+            headers=headers,
+        )
+        assert r_b.status_code == 201, r_b.text
+        retry_b_id = r_b.json()["task"]["id"]
+        fail_state["report"] = False
+        assert _run(env["engine"], _claim(env["db"], retry_b_id), plane) == "completed"
+
+        final_res = env["client"].get(
+            f"/api/projects/{env['pid']}/tasks/{task_id}/result", headers=headers
+        )
+        assert final_res.status_code == 200, final_res.text
+        final_body = final_res.json()["result"]
+        by_eval = {e["evaluator"]: e for e in final_body["evaluator_results"]}
+        assert by_eval["ies.evaluator.finance@1.0.0"]["status"] == "succeeded"
+        assert by_eval[report_eval_ref]["status"] == "succeeded"
+        assert final_body["financial_evaluation"] is not None
+        assert len(final_body["evaluation_reports"]) == 1
+        assert final_body["evaluation_reports"][0]["title"] == "Recovered Carbon Report"
+    finally:
+        env["db"].close()
+        env["engine"].dispose()

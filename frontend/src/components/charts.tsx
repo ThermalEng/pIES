@@ -217,6 +217,25 @@ function formatReadoutValue(s: CategorySeries, idx: number, unit?: string): stri
   return unit ? `${text} ${unit}` : text
 }
 
+/** 为数值横轴生成覆盖 [xMin, xMax] 的规整刻度值，始终包含起止端点且避免邻近端点拥挤。 */
+export function computeNumericXTicks(xMin: number, xMax: number, maxTicks = 6): number[] {
+  if (!Number.isFinite(xMin) || !Number.isFinite(xMax)) return []
+  if (xMax <= xMin || maxTicks <= 1) return [xMin]
+  const span = xMax - xMin
+  const step = niceStep(span / (maxTicks - 1))
+  const out: number[] = [xMin]
+  const firstInterior = Math.ceil(xMin / step) * step
+  for (let k = 0; k <= 20; k += 1) {
+    const v = firstInterior + k * step
+    if (v >= xMax) break
+    if (v - xMin >= step * 0.35 && xMax - v >= step * 0.35) {
+      out.push(Math.abs(v) < step * 1e-9 ? 0 : Number(v.toPrecision(12)))
+    }
+  }
+  out.push(xMax)
+  return out
+}
+
 /** 为数值步序横轴生成规整刻度下标（如 0/200/400/600/800/999），始终含首末点。 */
 function pickNiceStepIndices(length: number, maxTicks = 6): number[] {
   if (length <= 0) return []
@@ -720,6 +739,8 @@ export function ComboChart({
 
 export interface CategoryLineChartProps {
   categories: string[]
+  /** 可选数值横轴坐标（长度与 categories 一致且全为有限数时按真实数值间距映射）。 */
+  xValues?: number[]
   series: CategorySeries[]
   ariaLabel: string
   yLabel?: string
@@ -733,9 +754,10 @@ export interface CategoryLineChartProps {
   hoverHint?: string
 }
 
-/** 离散类目折线图(自适应横轴抽稀 + 图例开关 + 交互精确数值条)。 */
+/** 类目/数值横轴多序列折线图(支持真实数值间距、离散类目自适应抽稀、图例开关与交互精确数值条)。 */
 export function CategoryLineChart({
   categories,
+  xValues,
   series,
   ariaLabel,
   yLabel,
@@ -761,6 +783,26 @@ export function CategoryLineChart({
     [series, toggleable, hiddenKeys],
   )
   const count = categories.length
+  const isNumericX = useMemo(
+    () =>
+      Array.isArray(xValues) &&
+      xValues.length === count &&
+      count > 0 &&
+      xValues.every((v) => typeof v === 'number' && Number.isFinite(v)),
+    [xValues, count],
+  )
+  const numericXDomain = useMemo(() => {
+    if (!isNumericX || !xValues) return null
+    let xMin = Infinity
+    let xMax = -Infinity
+    for (const v of xValues) {
+      if (v < xMin) xMin = v
+      if (v > xMax) xMax = v
+    }
+    const xTicks = computeNumericXTicks(xMin, xMax, 6)
+    return { xMin, xMax, xTicks }
+  }, [isNumericX, xValues])
+
   const plot = useMemo(() => {
     const source = activeSeries.length > 0 ? activeSeries : series
     const flat: (number | null)[] = []
@@ -777,9 +819,41 @@ export function CategoryLineChart({
   const { yMin, yMax, ticks } = plot
   const innerW = W - PAD.left - PAD.right
   const innerH = height - PAD.top - PAD.bottom
-  const x = (i: number) => PAD.left + (count <= 1 ? innerW / 2 : (i / (count - 1)) * innerW)
+  const xForNumericValue = (v: number) => {
+    if (!numericXDomain || numericXDomain.xMax <= numericXDomain.xMin) {
+      return PAD.left + innerW / 2
+    }
+    return PAD.left + ((v - numericXDomain.xMin) / (numericXDomain.xMax - numericXDomain.xMin)) * innerW
+  }
+  const x = (i: number) => {
+    if (isNumericX && xValues) return xForNumericValue(xValues[i])
+    return PAD.left + (count <= 1 ? innerW / 2 : (i / (count - 1)) * innerW)
+  }
   const y = (v: number) => PAD.top + ((yMax - v) / (yMax - yMin)) * innerH
   const bandW = count <= 1 ? innerW : innerW / count
+  const hoverBands = (() => {
+    if (!isNumericX || !numericXDomain || count <= 1 || numericXDomain.xMax <= numericXDomain.xMin) {
+      return categories.map((_, idx) => ({
+        idx,
+        x: count <= 1 ? PAD.left : Math.max(PAD.left, x(idx) - bandW / 2),
+        width: bandW,
+      }))
+    }
+    const ordered = Array.from({ length: count }, (_, idx) => ({ idx, px: x(idx) })).sort(
+      (a, b) => a.px - b.px || a.idx - b.idx,
+    )
+    return ordered.map((item, rank) => {
+      const left = rank === 0 ? PAD.left : (ordered[rank - 1].px + item.px) / 2
+      const right =
+        rank === ordered.length - 1 ? PAD.left + innerW : (item.px + ordered[rank + 1].px) / 2
+      return {
+        idx: item.idx,
+        x: left,
+        width: Math.max(1, right - left),
+      }
+    })
+  })()
+  const xTickY = xLabel ? height - 17 : height - 10
 
   const toggleKey = (key: string) => {
     setHiddenKeys((prev) => {
@@ -826,7 +900,13 @@ export function CategoryLineChart({
           </button>
         ) : null}
       </figcaption>
-      <svg viewBox={`0 0 ${W} ${height}`} className="ies-chart__svg" role="img" aria-label={ariaLabel}>
+      <svg
+        viewBox={`0 0 ${W} ${height}`}
+        className="ies-chart__svg"
+        role="img"
+        aria-label={ariaLabel}
+        data-x-axis-mode={isNumericX ? 'numeric' : 'category'}
+      >
         {ticks.map((tv, i) => (
           <g key={i}>
             <line x1={PAD.left} x2={W - PAD.right} y1={y(tv)} y2={y(tv)} className="ies-chart__grid" />
@@ -838,19 +918,40 @@ export function CategoryLineChart({
         {yMin <= 0 && yMax >= 0 ? (
           <line x1={PAD.left} x2={W - PAD.right} y1={y(0)} y2={y(0)} className="ies-chart__zero" />
         ) : null}
-        {tickIndices.map((idx) => (
-          <text
-            key={idx}
-            x={x(idx)}
-            y={height - 10}
-            className="ies-chart__tick"
-            textAnchor={idx === 0 && count > 1 ? 'start' : idx === count - 1 && count > 1 ? 'end' : 'middle'}
-          >
-            {categories[idx]}
-          </text>
-        ))}
+        {isNumericX && numericXDomain
+          ? (() => {
+              const xDp = tickDecimals(numericXDomain.xTicks)
+              return numericXDomain.xTicks.map((tv, idx, arr) => (
+                <text
+                  key={`x-${idx}`}
+                  x={xForNumericValue(tv)}
+                  y={xTickY}
+                  className="ies-chart__tick"
+                  textAnchor={
+                    idx === 0 && arr.length > 1
+                      ? 'start'
+                      : idx === arr.length - 1 && arr.length > 1
+                        ? 'end'
+                        : 'middle'
+                  }
+                >
+                  {formatAxisValue(tv, xDp)}
+                </text>
+              ))
+            })()
+          : tickIndices.map((idx) => (
+              <text
+                key={idx}
+                x={x(idx)}
+                y={xTickY}
+                className="ies-chart__tick"
+                textAnchor={idx === 0 && count > 1 ? 'start' : idx === count - 1 && count > 1 ? 'end' : 'middle'}
+              >
+                {categories[idx]}
+              </text>
+            ))}
         {xLabel ? (
-          <text x={W / 2} y={height - 1} className="ies-chart__axis-title" textAnchor="middle">
+          <text x={W / 2} y={height - 2} className="ies-chart__axis-title" textAnchor="middle">
             {xLabel}
           </text>
         ) : null}
@@ -865,21 +966,24 @@ export function CategoryLineChart({
             {yLabel}
           </text>
         ) : null}
-        {categories.map((cat, idx) => (
-          <rect
-            key={`band-${idx}`}
-            x={count <= 1 ? PAD.left : Math.max(PAD.left, x(idx) - bandW / 2)}
-            y={PAD.top}
-            width={bandW}
-            height={innerH}
-            className={`ies-chart__hover-band${activeIdx === idx ? ' ies-chart__hover-band--active' : ''}`}
-            tabIndex={0}
-            role="button"
-            aria-label={`${cat}: ${activeSeries.map((s) => `${s.label} ${formatReadoutValue(s, idx, unit)}`).join(', ')}`}
-            onMouseEnter={() => setActiveIdx(idx)}
-            onFocus={() => setActiveIdx(idx)}
-          />
-        ))}
+        {hoverBands.map((band) => {
+          const cat = categories[band.idx]
+          return (
+            <rect
+              key={`band-${band.idx}`}
+              x={band.x}
+              y={PAD.top}
+              width={band.width}
+              height={innerH}
+              className={`ies-chart__hover-band${activeIdx === band.idx ? ' ies-chart__hover-band--active' : ''}`}
+              tabIndex={0}
+              role="button"
+              aria-label={`${cat}: ${activeSeries.map((s) => `${s.label} ${formatReadoutValue(s, band.idx, unit)}`).join(', ')}`}
+              onMouseEnter={() => setActiveIdx(band.idx)}
+              onFocus={() => setActiveIdx(band.idx)}
+            />
+          )
+        })}
         {activeSeries.map((s) => {
           const segs = toPolylineSegments(s.values, x, y)
           const baselineY = y(Math.min(Math.max(0, yMin), yMax))
@@ -957,6 +1061,7 @@ export interface ScatterPoint {
   x: number
   y: number
   label: string
+  color?: string
 }
 
 export interface ScatterChartProps {
@@ -1088,6 +1193,7 @@ export function ScatterChart({
             cx={x(p.x)}
             cy={y(p.y)}
             r={selected ? 6 : 4}
+            style={!selected && p.color ? { fill: p.color } : undefined}
             className={
               selected
                 ? 'ies-scatter__point ies-scatter__point--selected'

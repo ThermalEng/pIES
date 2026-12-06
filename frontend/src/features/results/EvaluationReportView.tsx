@@ -10,12 +10,12 @@ import { useI18n } from '../../i18n'
 import type { EvaluationReportBlock } from '../../types'
 
 const REPORT_COLORS = [
-  'var(--ies-primary)',
-  'var(--ies-success)',
-  'var(--ies-warning)',
-  'var(--ies-chart-purple)',
-  'var(--ies-chart-teal)',
-  'var(--ies-danger)',
+  'var(--ies-viz-1)',
+  'var(--ies-viz-2)',
+  'var(--ies-viz-3)',
+  'var(--ies-viz-4)',
+  'var(--ies-viz-5)',
+  'var(--ies-viz-6)',
 ]
 
 interface RawReportChart {
@@ -114,6 +114,12 @@ export function EvaluationReportSection({ reports }: { reports: EvaluationReport
                 Array.isArray(chart.x_values) && chart.x_values.length > 0
                   ? chart.x_values.map((v) => String(v))
                   : Array.from({ length: maxLen }, (_, i) => String(i))
+              const numericXValues =
+                Array.isArray(chart.x_values) &&
+                chart.x_values.length === maxLen &&
+                chart.x_values.every((v) => typeof v === 'number' && Number.isFinite(v))
+                  ? (chart.x_values as number[])
+                  : undefined
               const series: CategorySeries[] = rawSeries.map((s, sIdx) => {
                 const vals = Array.isArray(s.values)
                   ? s.values.map((v) => (typeof v === 'number' && Number.isFinite(v) ? v : null))
@@ -146,6 +152,7 @@ export function EvaluationReportSection({ reports }: { reports: EvaluationReport
                       x: xVal,
                       y: yVal,
                       label: `${String(s.label ?? s.id)} (${xVal}, ${yVal})`,
+                      color: REPORT_COLORS[sIdx % REPORT_COLORS.length],
                     })
                   }
                 }
@@ -187,6 +194,7 @@ export function EvaluationReportSection({ reports }: { reports: EvaluationReport
                   ) : (
                     <CategoryLineChart
                       categories={categories}
+                      xValues={numericXValues}
                       series={series}
                       ariaLabel={chart.title}
                       xLabel={xAxisLabel}
