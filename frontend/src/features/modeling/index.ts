@@ -2,14 +2,13 @@
  * 建模 feature 公开入口(页面组合真正需要的请求、类型与纯映射)。
  *
  * 草稿模型写经 features/projects 唯一公开草稿传输发送, 本家族只准备
- * 业务 payload; 模板目录/候选校验保存在 api.ts(已走 shared/http)。
+ * 业务 payload; 模板目录和候选保存请求经 shared/http 发送。
  */
 
 export {
   getModel,
   getTemplate,
   listDeviceTypes,
-  listProjectModels,
   listTemplates,
   removeConnection,
   removeDevice,
@@ -17,7 +16,6 @@ export {
   sendCommands,
   upsertConnection,
   upsertDevice,
-  validateCandidate,
   validateModel,
 } from './api'
 export * from './components'
@@ -39,17 +37,14 @@ export {
 export type {
   CandidateSaveRequestDto,
   CandidateSaveResultDto,
-  CandidateValidateResponseDto,
   CatalogResponseDto,
   DeviceParameterSpecDto,
   DeviceTypeDto,
   DeviceTypeListResponseDto,
   DraftConnectionDto,
   DraftDeviceDto,
-  DraftModelSectionDto,
   ModelDiagnosticDto,
   ProjectModelDto,
-  ProjectModelListResponseDto,
   TemplateDetailDto,
   TemplateRevisionDetailDto,
   TemplateRevisionDto,
@@ -58,7 +53,6 @@ export type {
 export type {
   CandidateModel,
   ModelDiagnostic,
-  ProjectModelSummary,
   SavedModelInfo,
   TemplateDetail,
   TemplateRevision,

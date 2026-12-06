@@ -3,7 +3,7 @@
 覆盖切片 C 发现缺口（宪法 §10–§13 + persistence/storage 手册）：
 - attach/detach/list_owners 引用语义与幂等；
 - reconcile/safe_cleanup 幂等且不误删有引用对象；
-- audit_log 不可变（更新/删除被 DB 约束或触发器拒绝）。
+- audit_log 登记于不可变表清单（写入约束由 Repository 契约与架构门禁守卫）。
 
 只测试公开门面（storage.__init__、contracts、service），不拼内部路径；
 数据/模型门禁等由 test_model_template_api 等已覆盖。
@@ -49,15 +49,19 @@ def test_attach_detach_list_owners():
     r1 = attach(db, h.id, "projects", 1, ref_entity_type="projects")
     r2 = attach(db, h.id, "projects", 1, ref_entity_type="projects")
     assert r1 is not None
-    # 重复返回既有
-    assert r2 is None or getattr(r2, "ref_entity_id", None) == "1" or r2.ref_entity_id == "1" if hasattr(r2, "ref_entity_id") else r2["ref_entity_id"] == "1"
+    # 当前公开门面重复返回同一引用视图。
+    assert r2 is not None
+    assert r2.id == r1.id
+    assert r2.object_id == h.id
+    assert r2.ref_entity_id == "1"
     refs = find_refs_by_owner(db, "projects", 1, ref_entity_type="projects")
-    assert any(str(x["object_id"]) == str(h.id) for x in refs)
+    assert len(refs) == 1
+    assert refs[0]["object_id"] == h.id
     # detach
     detach(db, h.id, "projects", 1, ref_entity_type="projects")
     db.flush()
     refs2 = find_refs_by_owner(db, "projects", 1, ref_entity_type="projects")
-    assert not any(str(x["object_id"]) == str(h.id) for x in refs2)
+    assert refs2 == []
     db.close()
 
 def test_safe_cleanup_does_not_delete_referenced():

@@ -13,6 +13,16 @@ This page records only implemented and accepted changes in reverse chronological
 | Limited pilot release version | `1.6.0` |
 | First general public release version | `2.0.0` |
 
+## Unreleased — Maintenance Cleanup
+
+### 2026-12-06 — Unused Code and Legacy Frontend API Aggregator Removal
+
+- **When completed**: Static call analysis and focused Docker regressions completed on 2026-12-06.
+- **What changed**: Removed the API aggregator no longer consumed by pages, unused request wrappers and related types, redundant backend helpers and constants, and uncalled official generator helpers. Result, hourly-series, evaluator-retry, and export tests now exercise the current public entries directly.
+- **Test cleanup**: Removed two standalone smoke scripts tied to retired contracts, the opt-in HTTP suite that still assumed built-in plugins, and a permanently skipped scenario superseded by current configuration and financial workflow acceptance tests. Moved useful response-shape assertions into regularly executed HTTP gates and domain API tests; removed duplicate aggregator checks, obsolete skip branches, and permissive legacy return-shape assertions.
+- **What problem it solved**: Reduced orphaned implementations and duplicate declarations, aligning maintenance and regression coverage with runtime paths.
+- **Release status**: Product version remains `1.6.0`; user workflows and HTTP, MCP, and plugin file contracts remain consistent.
+
 ## `1.6.0` — Frontend Visual Design & UX Polish
 
 ### 2026-12-06 — Full-Site Visual Design System, Light/Dark Theme Overhaul, Page-by-Page UX Polish, and `1.6.0` Release

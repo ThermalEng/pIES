@@ -146,8 +146,9 @@ test.describe('S3-B: 应用方案写回与派生', () => {
     const hp1Row = page.locator('.ies-table__body .ies-table__row', { hasText: 'hp1_cap' })
     await expect(hp1Row).toBeVisible({ timeout: 10_000 })
     await expect(hp1Row.getByText(/50\.0000/)).toBeVisible()
-    const kv = page.locator('.ies-kv')
-    await expect(kv.getByText('v2', { exact: true })).toBeVisible({ timeout: 30_000 })
+    const sourceVersion = page.getByText('项目版本', { exact: true })
+      .locator('xpath=following-sibling::dd[1]')
+    await expect(sourceVersion).toHaveText('v2', { timeout: 30_000 })
 
     // 确认框展示真实参数/来源/影响; 取消零请求。
     await page.getByRole('button', { name: '应用方案' }).click({ timeout: 10_000 })

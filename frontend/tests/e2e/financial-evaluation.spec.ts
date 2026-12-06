@@ -15,7 +15,7 @@
 //     不注入页面状态跳过求解。
 //
 // 业务步骤(确认/提交/详情/结果/导出)全部走 UI; 项目/画像/模型/装配/
-// 冻结/配置脚手架走 API(与场景 6 同模式); 不注入前端状态, 不 mock
+// 冻结/配置脚手架走 API; 不注入前端状态, 不 mock
 // 求解。R1!=R2 已由后端链测试覆盖, 本用例断言 CF 形态、付款比例与
 // 同年维护合计及页面/导出的同一封存事实展示。
 
@@ -30,7 +30,7 @@ import { createEngineer, loginToken, requestJson } from './setup/api'
 import { APP, scaffoldProject } from './financial-scaffold'
 
 // 公开任务列表/结果视图的契约形态(后端返回 {items, next_cursor},
-// 列表项为 task_summary 含 id; 与前端 client 的 asItems 接线一致)。
+// 列表项为 task_summary 含 id, 由任务功能 API 直接读取)。
 interface TaskListItem {
   id: number
 }

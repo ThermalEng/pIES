@@ -13,7 +13,6 @@ from dataclasses import dataclass, field
 
 from iesplan.assembly.schema import (
     CARRIER_DEFAULT_QUANTITY_UNIT,
-    QUANTITY_DIMS,
     QUANTITY_SIGNAL,
     AssemblyDevice,
     AssemblyPort,
@@ -22,7 +21,6 @@ from iesplan.assembly.schema import (
 from iesplan.core import units
 from iesplan.core.contracts import is_leap_year
 from iesplan.core.errors import AppError
-from iesplan.core.expression import Dimensions
 from iesplan.devices import DeviceModelDocument as DeviceTypeSpec
 
 # ---------------------------------------------------------------------------
@@ -218,33 +216,6 @@ def units_compatible(u1: str | None, u2: str | None) -> bool:
     return False
 
 
-UNIT_CATEGORY_DIMS: dict[str, dict[str, int]] = {
-    "power": {"power": 1},
-    "energy": {"energy": 1},
-    "temperature": {"temperature": 1},
-    "currency": {"currency": 1},
-    "duration": {"time": 1},
-    "angle": {"angle": 1},
-}
-
-
-def unit_dims(unit: str | None, quantity: str | None = None) -> Dimensions:
-    """单位 → 表达式量纲(先查 core/units 注册表类别,未注册按物理量回退)。"""
-    from collections import Counter
-
-    u = (unit or "").strip()
-    if u in ("", "-", "1"):
-        return Counter()
-    from iesplan.core.units import ALIAS_MAP, UNITS
-
-    uid = ALIAS_MAP.get(u.lower())
-    if uid is not None and uid in UNITS:
-        cat = UNITS[uid].category
-        return Counter(UNIT_CATEGORY_DIMS.get(cat, {}))
-    # 未注册单位(如 m3/s、CNY/J):按端口物理量回退
-    return Counter(QUANTITY_DIMS.get(quantity or "", {}))
-
-
 def to_watts(value: float | None, unit: str | None) -> float | None:
     """业务单位数值 → W(仅当单位可换算到 W;否则 None)。"""
     if value is None:
@@ -257,7 +228,6 @@ def to_watts(value: float | None, unit: str | None) -> float | None:
 
 __all__ = [
     "steps_for_year",
-    "UNIT_CATEGORY_DIMS",
     "CheckContext",
     "BusSummary",
     "AssemblySpec",
@@ -271,6 +241,5 @@ __all__ = [
     "ensure_ports",
     "unit_category",
     "units_compatible",
-    "unit_dims",
     "to_watts",
 ]

@@ -366,19 +366,6 @@ def lookup(unit: str) -> UnitSpec:
     return _lookup(unit)
 
 
-def canonical_of(unit: str) -> str:
-    """单一单位 → 规范形(如 kWp → kW、元 → CNY、℃ → C)。
-
-    异常:
-        UnitError: 未注册。
-    """
-    key = unit.strip().lower()
-    uid = ALIAS_MAP.get(key)
-    if uid is None:
-        raise UnitError(f"未注册的单位: {unit!r}", params={"unit": unit, "expected": "已注册单位"})
-    return uid
-
-
 # ---------------------------------------------------------------------------
 # 单位串解析(01 §3:复合单位文法;实现于 core/unitparse.py,经模块级
 # __getattr__ 惰性转发 —— unitparse 反向依赖本模块,避免循环导入)
@@ -645,20 +632,6 @@ def unit_meta(unit: str) -> dict:
         "symbol_zh": canonical,
         "symbol_en": canonical,
     }
-
-
-#: 单位注册表对外的换算系数表快照(unit_meta 批量导出 / 前端镜像数据源,只读)。
-#: 惰性构建:unit_meta 依赖 core/unitparse,而 unitparse 反向依赖本模块
-#: (循环导入,见 _unitparse);首次访问时才构建并缓存。
-UNIT_META_TABLE: dict[str, dict] | None = None
-
-
-def unit_meta_table() -> dict[str, dict]:
-    """单位注册表换算系数表快照(unit_meta 批量导出 / 前端镜像数据源)。"""
-    global UNIT_META_TABLE
-    if UNIT_META_TABLE is None:
-        UNIT_META_TABLE = {uid: unit_meta(uid) for uid in UNITS}
-    return UNIT_META_TABLE
 
 
 def is_known_unit(unit: str) -> bool:

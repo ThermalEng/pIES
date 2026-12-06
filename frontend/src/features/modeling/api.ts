@@ -6,8 +6,6 @@
  *   GET  /api/model-templates/{template_id}/published    当前唯一发布版详情
  *   GET  /api/projects/{pid}/device-types                公开目录 ∪ 本项目已保存模型
  *                                                        → {items: [...]}
- *   GET  /api/projects/{pid}/models                      项目模型清单 → {project_models: [...]}
- *   POST /api/projects/{pid}/models/validate             候选模型门禁 → {valid, diagnostics}
  *   POST /api/projects/{pid}/models                      正式保存:
  *        source=template: {template_id, template_inputs}
  *        source=yaml:     {model_yaml}
@@ -27,10 +25,8 @@ import { ApiError } from '../../types'
 import type { ConnectionInput, DeviceInput, DeviceTypeSpec, DraftModelSection, ValidationResult } from '../../types'
 import type {
   CandidateSaveResultDto,
-  CandidateValidateResponseDto,
   CatalogResponseDto,
   DeviceTypeListResponseDto,
-  ProjectModelListResponseDto,
   TemplateRevisionDetailDto,
 } from './contracts'
 import {
@@ -38,14 +34,12 @@ import {
   connectionName,
   deviceTypeListFromServer,
   diagnosticsFromError,
-  diagFromServer,
   modelSectionFromView,
-  projectModelFromServer,
   savedModelFromServer,
   templateDetailFromServer,
   templateSummaryFromServer,
 } from './mappers'
-import type { CandidateModel, ModelDiagnostic, ProjectModelSummary, SavedModelInfo, TemplateDetail, TemplateSummary } from './model'
+import type { CandidateModel, ModelDiagnostic, SavedModelInfo, TemplateDetail, TemplateSummary } from './model'
 import { CandidateSaveError } from './model'
 
 /** 可用模板目录(已发布且启用; 列表信封 {items: [...]} 直读)。 */
@@ -67,31 +61,6 @@ export async function getTemplate(
     `/model-templates/${encodeURIComponent(templateId)}/published`,
   )
   return templateDetailFromServer(body, locale)
-}
-
-/** 项目模型清单(最新在前; 编号对用户可见)。 */
-export async function listProjectModels(projectId: number): Promise<ProjectModelSummary[]> {
-  const body = await request<ProjectModelListResponseDto>(`/projects/${projectId}/models`)
-  return body.project_models.map(projectModelFromServer)
-}
-
-/**
- * 候选校验(不保存): 返回 {valid, diagnostics}。
- * 校验失败在 validate 端点以 200 + {valid: false, diagnostics} 表达;
- * 传输/服务器错误原样抛出 ApiError。
- */
-export async function validateCandidate(
-  projectId: number,
-  candidate: CandidateModel,
-): Promise<{ valid: boolean; diagnostics: ModelDiagnostic[] }> {
-  const body = await request<CandidateValidateResponseDto>(`/projects/${projectId}/models/validate`, {
-    method: 'POST',
-    body: buildCandidateRequest(candidate),
-  })
-  return {
-    valid: body.valid,
-    diagnostics: body.diagnostics.map(diagFromServer),
-  }
 }
 
 /**

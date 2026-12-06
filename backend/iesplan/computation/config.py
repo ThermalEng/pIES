@@ -215,18 +215,6 @@ class EvaluatorRegistry(_BaseStageSpecRegistry):
     _label = "评价器"
     _collection_key = "evaluators"
 
-    def resolve_all(self, config: CalculationConfig) -> tuple[StagePluginSpec, ...]:
-        resolved: list[StagePluginSpec] = []
-        for idx, entry in enumerate(config.evaluators):
-            spec = self.get(str(entry["evaluator"]))
-            check_parameters_against_schema(
-                spec.parameters_schema,
-                entry["parameters"],  # type: ignore[arg-type]
-                location_label=f"evaluators/{idx}/parameters",
-            )
-            resolved.append(spec)
-        return tuple(resolved)
-
 
 def _build_stage_registry(
     candidates: Iterable[StagePluginSpec],
@@ -366,12 +354,6 @@ class AlgorithmDescriptor:
     def ref(self) -> str:
         """一体化算法精确引用(``<稳定ID>@<语义化版本>``)。"""
         return f"{self.algorithm_id}@{self.version}"
-
-    def supports_evaluator(self, evaluator_ref: str) -> bool:
-        """该算法是否兼容给定 evaluator 精确引用。"""
-        if not self.evaluators:
-            return True
-        return evaluator_ref in self.evaluators
 
     def to_stage_spec(self) -> StagePluginSpec:
         """投影为统一阶段契约 ``StagePluginSpec``。"""

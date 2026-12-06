@@ -476,7 +476,9 @@ def test_idempotent_create_and_snapshot_dedup(client: TestClient, db: Session) -
         client, pid, owner, config={"config_revision": rev}, idempotency_key="op-20260818-abc"
     )
     assert status == 200
+    assert set(body) == {"hint", "replayed", "task"}
     assert body["replayed"] is True
+    assert body["hint"]
     assert body["task"]["id"] == task_a["id"]
     assert body["task"]["calc_snapshot_id"] == snapshot_a
 
@@ -1471,6 +1473,7 @@ def test_cancel_flow(client: TestClient, db: Session) -> None:
     assert queue.queue_position(queued_id, "compute") == 0
     resp = client.post(f"/api/projects/{pid}/tasks/{queued_id}/cancel", headers=_h(client, owner))
     assert resp.status_code == 200
+    assert set(resp.json()) == {"cancel_status", "diagnostic", "task"}
     assert resp.json()["cancel_status"] == "cancelled"
     assert queue.queue_position(queued_id, "compute") is None
 

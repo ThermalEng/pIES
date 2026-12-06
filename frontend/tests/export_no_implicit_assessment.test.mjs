@@ -8,7 +8,8 @@
  * 3. 项目包按对象 ID 下载，零 assess 请求。
  */
 
-import { api } from '../src/api/client.ts'
+import { exportTaskReport } from '../src/application/exportTaskReport'
+import { exportPackage } from '../src/features/exports'
 
 let failures = 0
 function check(name, cond, detail = '') {
@@ -56,7 +57,7 @@ function excelInput(taskId, packageId, lang = 'zh') {
 // 1. 直接引用证据包导出 Excel，无任何评估请求
 for (const [taskId, pkgId, lang] of [[7, 26, 'zh'], [8, 27, 'en']]) {
   const { calls, bodies } = installStub()
-  const exported = await api.exports.excel(excelInput(taskId, pkgId, lang))
+  const exported = await exportTaskReport(excelInput(taskId, pkgId, lang))
   check(`任务${taskId}正常导出文件`, exported.filename === 'report.xlsx' && exported.blob instanceof Blob, exported.filename)
   check(
     `任务${taskId}请求体仅含证据包与语言`,
@@ -77,7 +78,7 @@ for (const [taskId, pkgId, lang] of [[7, 26, 'zh'], [8, 27, 'en']]) {
 {
   const { calls } = installStub({ excelStatus: 500 })
   try {
-    await api.exports.excel(excelInput(9, 28))
+    await exportTaskReport(excelInput(9, 28))
     check('导出失败直接抛错', false, '未抛错')
   } catch (err) {
     check('导出失败透传500状态', err?.status === 500, `status=${err?.status}`)
@@ -88,7 +89,7 @@ for (const [taskId, pkgId, lang] of [[7, 26, 'zh'], [8, 27, 'en']]) {
 // 3. 项目包按对象 ID 下载
 {
   const { calls } = installStub()
-  const got = await api.exports.package({ project_id: 5, include_versions: true })
+  const got = await exportPackage({ project_id: 5, include_versions: true })
   const bytes = new Uint8Array(await got.blob.arrayBuffer())
   check(
     '按对象 ID 下载包文件',

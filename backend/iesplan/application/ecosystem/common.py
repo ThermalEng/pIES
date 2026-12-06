@@ -14,7 +14,6 @@ from iesplan.core.errors import ForbiddenError
 from iesplan.core.namespace import is_valid_namespace, is_valid_slug
 from iesplan.ecosystem import (
     ARTIFACT_KINDS,
-    SOURCE_ORIGINS,
     EcosystemSettingsRecord,
     EcosystemValidationError,
     LocalArtifactRecord,
@@ -149,16 +148,6 @@ def validate_artifact_stable_id(stable_id: str, *, expected_kind: str) -> None:
         raise EcosystemValidationError(
             f"制品 slug 格式非法: {slug!r}", params={"stable_id": stable_id}
         )
-
-
-def validate_ingest_source_origin(source_origin: str) -> str:
-    """校验导入/上传来源属于已知 SOURCE_ORIGINS。"""
-    if source_origin not in SOURCE_ORIGINS:
-        raise EcosystemValidationError(
-            f"source_origin 非法: {source_origin!r}",
-            params={"source_origin": source_origin},
-        )
-    return source_origin
 
 
 def initial_approval_status(
