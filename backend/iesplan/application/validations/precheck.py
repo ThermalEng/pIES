@@ -211,11 +211,11 @@ def validate_project(
     project = project_domain.require_project(db, project_id)
     content = _current_draft_content(db, project_id)
     diags: list[Diagnostic] = []
-    _check_model(db, project_id, diags, user_id=user_id, content=content)
+    device_documents = _check_model(db, project_id, diags, user_id=user_id, content=content)
     _check_outputs(content, diags)
     _check_config(db, project_id, diags)
     if include_data:
-        _check_data(db, project, diags, content=content)
+        _check_data(db, project, diags, content=content, device_documents=device_documents)
     _check_readiness(project, diags)
     # 统一标记: 阻断错误保持阻断(与严重度一致), 警告不降级也不升级。
     # Diagnostic 为深度不可变类型, 上下文/阻断标记经 replace 生成新对象。
@@ -609,7 +609,7 @@ def _check_model(
     *,
     user_id: int | None = None,
     content: dict | None = None,
-) -> None:
+) -> dict[str, DeviceTypeSpec]:
     """模型完整性: 拓扑/设备参数/负荷/载体供给(草稿内容 2.0 名键事实)。"""
     if content is None:
         content = _current_draft_content(db, project_id)
@@ -671,6 +671,52 @@ def _check_model(
             )
         )
     _check_topology(devices, conns, specs, diags)
+    return device_documents
+
+
+def _tariff_references_dataset(value: Any) -> bool:
+    """递归检查电价绑定中是否存在引用数据集版本的声明。"""
+    if isinstance(value, Mapping):
+        if "dataset_version_id" in value or "dataset_id" in value:
+            return True
+        if value.get("mode") in ("data_repeat", "data_full", "data_predict", "monthly_daily"):
+            return True
+        return any(_tariff_references_dataset(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_tariff_references_dataset(item) for item in value)
+    return False
+
+
+def _project_uses_only_non_dataset_sources(
+    content: Mapping[str, Any] | None,
+    device_documents: Mapping[str, DeviceTypeSpec] | None,
+) -> bool:
+    """当项目存在预定义接口且全部显式声明为有限常量标量、且无电价数据集引用时返回 True。"""
+    if not isinstance(content, Mapping) or not device_documents:
+        return False
+    devices, _ = _model_section(dict(content))
+    if not devices:
+        return False
+    if _tariff_references_dataset(content.get("tariff_bindings")):
+        return False
+    predefined_count = 0
+    for dev in devices:
+        spec = _device_spec(dev, device_documents)
+        if spec is None:
+            return False
+        params = dev.get("params") if isinstance(dev.get("params"), Mapping) else {}
+        for iface_name, iface in spec.interfaces.items():
+            if iface.type != "predefined":
+                continue
+            predefined_count += 1
+            if iface_name not in params:
+                return False
+            val = params[iface_name]
+            if isinstance(val, (bool, Mapping)) or not isinstance(val, (int, float)):
+                return False
+            if not math.isfinite(float(val)):
+                return False
+    return predefined_count > 0
 
 
 # ---------------------------------------------------------------------------
@@ -759,8 +805,9 @@ def _check_data(
     diags: list[Diagnostic],
     *,
     content: dict | None = None,
+    device_documents: Mapping[str, DeviceTypeSpec] | None = None,
 ) -> None:
-    """数据集: 当前草稿至少绑定一个版本; 绑定版本有效且属于本项目; UTC 偏移一致。
+    """数据集: 当存在需要数据集的来源时至少绑定一个版本; 绑定版本有效且属于本项目; UTC 偏移一致。
 
     绑定来源以当前草稿内容文档的 dataset_bindings 为权威(U03 dataset.bind),
     不推断"项目名下数据集的最新版本"——那可能与项目实际计算输入不一致。
@@ -772,6 +819,8 @@ def _check_data(
         raw_bindings = content.get("dataset_bindings")
         bindings = [b for b in raw_bindings if isinstance(b, dict)] if isinstance(raw_bindings, list) else []
     if not bindings:
+        if _project_uses_only_non_dataset_sources(content, device_documents):
+            return
         diags.append(
             make_diag(
                 VALID_DATA_NO_BINDING,

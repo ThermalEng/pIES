@@ -890,3 +890,82 @@ def test_proven_fixed_values_exports_exact_zero_only_and_keeps_declared_nonzero(
     assert dict(direct.fixed_values) == {"x_inferred_zero": 0.0, "x_declared_nonzero": 7.5}
     assert list(direct.model.column_names()) == ["x_inferred_nonzero"]
     assert direct.model.objective.constant == pytest.approx(15.0)
+
+
+def test_f01_large_model_fallback_never_mutates_threads_after_first_run(
+    tmp_path: Path,
+) -> None:
+    """F-01 regression: resolving threads once before the first handle.run() prevents
+    HiGHS 1.7.2 global-scheduler kError when falling back from LP/IPM to MIP."""
+    import subprocess
+    import sys
+
+    mod = _load_solver()
+    assert mod._resolve_solver_threads(None, num_col=mod._LARGE_MIP_SINGLE_THREAD_COLS) == 1
+    assert mod._resolve_solver_threads(4, num_col=mod._LARGE_MIP_SINGLE_THREAD_COLS) == 4
+    assert mod._resolve_solver_threads(None, num_col=10) is None
+
+    raw = LinearModel(
+        variables=(
+            LinearVariable("x", 0.0, 10.0, "continuous"),
+            LinearVariable("y", 0.0, 10.0, "continuous"),
+            LinearVariable("z", 0.0, 1.0, "binary"),
+        ),
+        constraints=(
+            LinearConstraint("mx_x", LinearExpression(((("x", 0), 1.0), (("z", 0), -10.0)), 0.0), "le", 0.0),
+            LinearConstraint("mx_y", LinearExpression(((("y", 0), 1.0), (("z", 0), 10.0)), 0.0), "le", 10.0),
+            LinearConstraint("sum_min", LinearExpression(((("x", 0), 1.0), (("y", 0), 1.0)), 0.0), "ge", 4.0),
+            LinearConstraint("both_x", LinearExpression(((("x", 0), 1.0),), 0.0), "le", 3.0),
+        ),
+        objective=LinearExpression(((("x", 0), 1.0), (("y", 0), 1.0)), 0.0),
+        sense="minimize",
+    )
+    model = SparseModel.from_public(raw)
+    mps_text, _ = write_mps(model)
+    mps_path = tmp_path / "f01.mps"
+    accel_path = tmp_path / "f01.json"
+    sol_path = tmp_path / "f01.sol"
+    mps_path.write_text(mps_text, encoding="utf-8")
+    row_pos = {name: i for i, name in enumerate(model.row_names())}
+    accel = {
+        "schema": "ies.solver-acceleration",
+        "schema_version": "1.0.0",
+        "num_columns": len(model.columns),
+        "num_rows": len(model.rows),
+        "technical_mutex_pairs": [[
+            model.column_position("z"),
+            model.column_position("x"),
+            model.column_position("y"),
+            row_pos["mx_x"],
+            row_pos["mx_y"],
+        ]],
+        "complementarity_families": [{
+            "family_id": "test_mutex",
+            "kind": "technical",
+            "pairs": [[
+                model.column_position("z"),
+                model.column_position("x"),
+                model.column_position("y"),
+                row_pos["mx_x"],
+                row_pos["mx_y"],
+            ]],
+        }],
+        "non_mutex_integer_cols": {"strategic": [], "step": []},
+    }
+    accel_path.write_text(json.dumps(accel), encoding="utf-8")
+    # Run in a fresh subprocess so HiGHS initializes its process-global scheduler
+    # strictly from our solver's own upfront thread configuration (zero pytest bleed).
+    probe = (
+        f"import importlib.util, highspy; "
+        f"spec = importlib.util.spec_from_file_location('s', {str(mod.__file__)!r}); "
+        f"mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); "
+        f"mod._LARGE_MIP_SINGLE_THREAD_COLS = 2; mod._IPM_LP_MIN_COLS = 2; "
+        f"_h, st, state = mod._run_accelerated_solve("
+        f"{str(mps_path)!r}, {str(sol_path)!r}, 10.0, 0, "
+        f"acceleration_mode='on_demand_mutex', acceleration_file={str(accel_path)!r}, "
+        f"report_model_columns=True, max_rounds=1); "
+        f"assert st == highspy.HighsModelStatus.kOptimal, st; "
+        f"assert abs(state.best_obj - 4.0) < 1e-6, state.best_obj"
+    )
+    proc = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"

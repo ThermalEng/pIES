@@ -464,6 +464,21 @@ def _read_model(handle, mps_path: str) -> tuple[tuple[int, int], ...]:
     return tuple(pairs)
 
 
+def _resolve_solver_threads(explicit_threads: int | None, *, num_col: int) -> int | None:
+    """Resolve HiGHS thread count once before the first ``handle.run()``.
+
+    HiGHS 1.7.2 initializes a process-global thread scheduler on the first solve
+    and rejects any later ``threads`` change with ``kError`` (``highspy`` does
+    not expose ``resetGlobalScheduler``). Setting the thread budget upfront
+    keeps LP/IPM/MIP stages consistent and avoids memory spikes on huge models.
+    """
+    if explicit_threads is not None:
+        return explicit_threads
+    if num_col >= _LARGE_MIP_SINGLE_THREAD_COLS:
+        return 1
+    return None
+
+
 def _solve_model(
     mps_path: str,
     time_limit: float,
@@ -479,11 +494,13 @@ def _solve_model(
     with _timed_stage("read_model"):
         if handle.readModel(mps_path) != highspy.HighsStatus.kOk:
             raise RuntimeError(f"MPS 读取失败: {mps_path!r}")
+    num_col = int(handle.getNumCol())
     _set_highs_option(handle, "random_seed", seed)
-    if threads is not None:
-        _set_highs_option(handle, "threads", threads)
+    resolved_threads = _resolve_solver_threads(threads, num_col=num_col)
+    if resolved_threads is not None:
+        _set_highs_option(handle, "threads", resolved_threads)
     _set_highs_option(handle, "time_limit", time_limit)
-    _write_initial_status(initial_solution_path, int(handle.getNumCol()))
+    _write_initial_status(initial_solution_path, num_col)
     with _timed_stage("run"):
         if handle.run() == highspy.HighsStatus.kError:
             if initial_solution_path is not None:
@@ -830,8 +847,8 @@ def _prepare_mip_run(
     import highspy
 
     _check_highs_ok(handle.clearSolver(), "clearSolver(pre-mip)")
-    if explicit_threads is None and num_col >= _LARGE_MIP_SINGLE_THREAD_COLS:
-        _set_highs_option(handle, "threads", 1)
+    # Thread count is fixed once upfront by _resolve_solver_threads before the
+    # first handle.run(); never mutate `threads` mid-process in HiGHS 1.7.2.
     if incumbent_primals is not None and len(incumbent_primals) == num_col:
         warm = list(incumbent_primals)
         for col in relaxed_bin_cols:
@@ -1099,7 +1116,7 @@ def _resolve_degenerate_lp_conflicts(
     tiebreak_budget = (
         min(raw_tiebreak_budget, tiebreak_time_limit)
         if tiebreak_time_limit is not None
-        else raw_tiebreak_budget
+        else raw_tiebreak_budget * 0.65
     )
 
     num_col = int(handle.getNumCol())
@@ -2405,8 +2422,6 @@ def _run_sos1_solve(handle, sol_path, deadline, sos1, plan, state, *,
             if budget is None:
                 pending.append((cuts, inherited_bound))
                 break
-            if threads is None and int(handle.getNumCol()) >= _LARGE_MIP_SINGLE_THREAD_COLS:
-                _set_highs_option(handle, "threads", 1)
             # The first native node has runtime zero. Thereafter retain its
             # LP/MIP clock type before bound changes invalidate HiGHS info.
             _set_highs_time_limit(handle, budget, cumulative=not native_mip)
@@ -2443,8 +2458,6 @@ def _run_sos1_solve(handle, sol_path, deadline, sos1, plan, state, *,
                 try:
                     is_mip = native_mip or (plan is not None and bool(
                         plan.pairs or plan.strategic_int_cols or plan.step_int_cols))
-                    if is_mip and threads is None and int(handle.getNumCol()) >= _LARGE_MIP_SINGLE_THREAD_COLS:
-                        _set_highs_option(handle, "threads", 1)
                     _set_highs_time_limit(handle, budget, cumulative=not is_mip)
                     if handle.run() == highspy.HighsStatus.kError:
                         raise RuntimeError("SOS1 歧义节点判别失败")
@@ -2575,8 +2588,9 @@ def _run_accelerated_solve(
         model_num_columns=model_num_columns,
     )
     _set_highs_option(handle, "random_seed", seed)
-    if threads is not None:
-        _set_highs_option(handle, "threads", threads)
+    resolved_threads = _resolve_solver_threads(threads, num_col=num_col)
+    if resolved_threads is not None:
+        _set_highs_option(handle, "threads", resolved_threads)
 
     if sos1:
         plan = (_load_structured_acceleration(

@@ -418,3 +418,90 @@ def test_codex_p1_out_to_out_bus_merge_allowed_and_handler_cmd_location(db: Sess
     diags: list[Any] = []
     precheck_uc._check_outputs({"outputs": {}}, diags)
     assert all(d.message_key == "ies.diag.asm.syntax.missing_field" for d in diags)
+
+
+def test_f02_f03_f04_constant_source_validation_plugin_catalog_and_traceback_strip(db: Session) -> None:
+    """F-02: 纯常量项目不被 VALID-DATA-001 阻断；F-03: 目录投影清单能力；F-04: 公开错误剥离 Python 栈帧。"""
+    from types import SimpleNamespace
+
+    from iesplan.application.worker.checkpoints import _format_public_stage_error
+
+    # F-02: 纯常量项目满足 predefined 接口声明时不触发 VALID-DATA-001
+    user = make_user(db, username="f02_eng", role="engineer")
+    proj = projects_lifecycle.create_project(
+        db, user, name="pure-constant-proj", currency="CNY",
+        baseline_resolution="1h", baseline_start_year=2026, baseline_scenario_mode="single",
+    )
+    projects_lifecycle.update_draft(
+        db,
+        user,
+        proj.id,
+        [
+            {
+                "id": "d-grid",
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {
+                    "name": "grid",
+                    "device_type": "ies.device.grid_connection",
+                    "kind": "existing",
+                    "params": {},
+                },
+            },
+            {
+                "id": "d-load",
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {
+                    "name": "eload",
+                    "device_type": "ies.device.electric_load",
+                    "kind": "existing",
+                    "params": {"electricity_demand": 1.0},
+                },
+            },
+            {
+                "id": "c-gl",
+                "unit": "model",
+                "type": "model.upsert_connection",
+                "payload": {
+                    "name": "c1",
+                    "from_device": "grid",
+                    "from_port": "electricity",
+                    "to_device": "eload",
+                    "to_port": "electricity_in",
+                },
+            },
+        ],
+    )
+    report = precheck_uc.validate_project(db, proj.id, include_data=True, user_id=user.id)
+    assert "VALID-DATA-001" not in {d.code for d in report.diagnostics}
+    # 若存在未声明常量或数据集电价引用，仍应返回 False（要求绑定数据集）
+    dummy_doc = SimpleNamespace(
+        interfaces={"demand": SimpleNamespace(type="predefined")},
+    )
+    assert not precheck_uc._project_uses_only_non_dataset_sources(
+        {
+            "model": {
+                "devices": [
+                    {"name": "d1", "device_type": "acme.device.dummy", "params": {"demand": 1.0}}
+                ]
+            },
+            "tariff_bindings": [{"mode": "monthly_daily", "dataset_version_id": 1}],
+        },
+        {"acme.device.dummy": dummy_doc},
+    )
+
+    # F-04: 公开阶段错误剥离 File "..." 与 Python Traceback 帧，保留真实原因
+    raw_stderr = (
+        'Traceback (most recent call last):\n'
+        '  File "/plugin/solver_stage.py", line 417, in main\n'
+        '    run(work_in, work_out)\n'
+        '  File "/plugin/solver_stage.py", line 397, in run\n'
+        '    raise RuntimeError(\n'
+        'RuntimeError: ies-highs-solver failed with exit code 2: HiGHS 求解执行错误\n'
+    )
+    cleaned = _format_public_stage_error(raw_stderr, "fallback")
+    assert 'File "' not in cleaned
+    assert "/plugin/solver_stage.py" not in cleaned
+    assert "Traceback" not in cleaned
+    assert "ies-highs-solver failed with exit code 2" in cleaned

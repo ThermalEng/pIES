@@ -180,6 +180,32 @@ def _stage_status_to_receipt_status(status: str, termination_reason: str | None)
     return "process_failed", "exited"
 
 
+def _format_public_stage_error(stderr: str, fallback: str) -> str:
+    """Strip internal Python traceback frames while preserving public stage diagnostics."""
+    cleaned: list[str] = []
+    skip_next_code_line = False
+    for raw_line in stderr.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            skip_next_code_line = False
+            continue
+        if stripped == "Traceback (most recent call last):":
+            skip_next_code_line = False
+            continue
+        if stripped.startswith('File "') and ", line " in stripped:
+            skip_next_code_line = True
+            continue
+        if skip_next_code_line:
+            skip_next_code_line = False
+            if raw_line[:1] in (" ", "\t"):
+                continue
+        if set(stripped) <= {"^", "~"}:
+            continue
+        cleaned.append(stripped)
+    text = "\n".join(cleaned).strip()
+    return text or fallback
+
+
 def _build_receipt_from_stage(
     *,
     attempt: AttemptContext,
@@ -240,10 +266,11 @@ def _build_receipt_from_stage(
     stderr = str(meta_dict.get("stderr") or getattr(stage_result, "stderr_tail", "") or "")
     error_msg = ""
     if status != "succeeded":
-        error_msg = stderr.strip() or (
+        fallback = (
             f"solver container finished with status={stage_result.status} "
             f"(reason={termination_reason})"
         )
+        error_msg = _format_public_stage_error(stderr, fallback)
     return ExecutionReceipt(
         receipt_id=f"receipt-{attempt.attempt_id}-{stage_result.stage_id}",
         bundle_id=attempt.bundle_id,
