@@ -2137,15 +2137,6 @@ def _run_accelerated_solve(
             expected_num_col=num_col,
             expected_num_row=num_row,
         )
-        _log_stage(
-            "metadata_load",
-            "end",
-            status=(
-                f"cols={num_col},rows={num_row},pairs={len(plan.pairs)},"
-                f"families={len(plan.family_names)},strategic={len(plan.strategic_int_cols)},"
-                f"step_ints={len(plan.step_int_cols)},rss_kib={_max_rss_kib()}"
-            ),
-        )
         if plan.pairs or plan.strategic_int_cols or plan.step_int_cols:
             row_bounds = _snapshot_mutex_row_bounds(handle, plan.pairs)
             last_status = _run_structured_milp(

@@ -447,8 +447,8 @@ def test_income_loss_expiry_and_order(tmp_path) -> None:
     prefix = "inc__income_gen"
     assert solved[f"{prefix}__profit__y2"] == pytest.approx(0.0, abs=1e-6)
     assert solved[f"{prefix}__gen__y2"] == pytest.approx(1100.0, rel=1e-6)
-    assert solved[f"{prefix}__use__y2__v0"] == pytest.approx(0.0, abs=1e-6)
-    assert solved[f"{prefix}__use__y2__v1"] == pytest.approx(0.0, abs=1e-6)
+    assert solved.get(f"{prefix}__use__y2__v0", 0.0) == pytest.approx(0.0, abs=1e-6)
+    assert solved.get(f"{prefix}__use__y2__v1", 0.0) == pytest.approx(0.0, abs=1e-6)
     assert solved[f"{prefix}__use__y3__v1"] == pytest.approx(800.0, rel=1e-6)
     assert solved[f"{prefix}__use__y3__v2"] == pytest.approx(1100.0, rel=1e-6)
     expected = _gen_pretax_npv(GEN_CAP_MAX) - tax / Decimal(str(1.0 + RATE)) ** 3

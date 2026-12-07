@@ -764,3 +764,88 @@ def test_structured_solver_strategic_fathoming_uses_certified_root_bound(
     sol_text = sol_path.read_text(encoding="utf-8")
     assert "model_status: HighsModelStatus.kOptimal" in sol_text
     assert "best_bound: 25.0" in sol_text
+
+
+def test_presolve_and_freeze_bit_identical_to_posthoc_presolve() -> None:
+    """Direct assembly-time presolve_and_freeze matches SparseModel.freeze + presolve_fixed_columns."""
+    from milp.matrix import MatrixColumns, MatrixRows
+    from milp.presolve import presolve_and_freeze, remap_raw_sources, remap_sources
+    from milp.relation_storage import AffineRows, BoundTable
+    from milp.sources import SourceTrace
+
+    def _make_raw():
+        bounds = BoundTable()
+        trace = SourceTrace()
+        trace.targets = {}
+        cols = MatrixColumns(bounds, trace=trace)
+        rows = MatrixRows(AffineRows(cols.symbols), trace=trace)
+        trace.targets["column"] = cols.symbols.names
+        trace.targets["row"] = rows.names
+        trace.activate("dev:a", "var", "step", 0)
+        cols.declare("z_fixed_zero", 0.0, 0.0, "continuous")
+        trace.activate("dev:a", "var", "step", 1)
+        cols.declare("a_active", 0.0, 100.0, "continuous")
+        trace.activate("dev:a", "var", "step", 2)
+        cols.declare("m_fixed_nz", 7.5, 7.5, "continuous")
+        trace.activate("dev:a", "var", "step", 3)
+        cols.declare("b_proven", 0.0, 50.0, "continuous")
+        trace.activate("dev:a", "var", "step", 4)
+        cols.declare("c_bin", 0.0, 1.0, "binary")
+        trace.activate("dev:a", "rel", "step", 0)
+        rows.append(
+            LinearConstraint(
+                "r_taut",
+                LinearExpression(((("z_fixed_zero", 0), 3.0), (("m_fixed_nz", 0), 2.0)), -15.0),
+                "eq",
+                0.0,
+            )
+        )
+        trace.activate("dev:a", "rel", "step", 1)
+        rows.append(
+            LinearConstraint(
+                "r_keep_b",
+                LinearExpression(((("a_active", 0), 1.0), (("m_fixed_nz", 0), 2.0), (("b_proven", 0), -1.0)), 0.0),
+                "ge",
+                20.0,
+            )
+        )
+        trace.activate("dev:a", "rel", "step", 2)
+        rows.append(
+            LinearConstraint(
+                "r_keep_a",
+                LinearExpression(((("c_bin", 0), 5.0), (("a_active", 0), -1.0)), 0.0),
+                "le",
+                0.0,
+            )
+        )
+        obj = LinearExpression(
+            ((("z_fixed_zero", 0), 9.0), (("m_fixed_nz", 0), 4.0), (("b_proven", 0), 2.0), (("a_active", 0), 3.0)),
+            10.0,
+        )
+        return cols, rows, obj, trace.export({})
+
+    proven = {"b_proven": 4.0}
+    cols1, rows1, obj1, src1 = _make_raw()
+    raw_model = SparseModel.freeze(cols1, rows1, obj1, "minimize")
+    post = presolve_fixed_columns(raw_model, proven_fixed=proven)
+    post_src = remap_sources(raw_model, src1, post)
+
+    cols2, rows2, obj2, src2 = _make_raw()
+    direct = presolve_and_freeze(cols2, rows2, obj2, "minimize", proven_fixed=proven)
+    direct_src = remap_raw_sources(src2, direct)
+
+    assert dict(direct.fixed_values) == dict(post.fixed_values)
+    assert direct.eliminated_cols == post.eliminated_cols == 3
+    assert direct.eliminated_rows == post.eliminated_rows == 1
+    assert list(direct.model.column_names()) == list(post.model.column_names())
+    assert list(direct.model.row_names()) == list(post.model.row_names())
+    assert direct.model.objective == post.model.objective
+    assert write_mps(direct.model)[0] == write_mps(post.model)[0]
+    assert len(direct_src["groups"]) == len(post_src["groups"])
+    for dg, pg in zip(direct_src["groups"], post_src["groups"], strict=True):
+        assert dg["role"] == pg["role"]
+        assert list(dg["targets"]) == list(pg["targets"])
+        assert list(dg["targets"].solver_positions(direct.model, dg["role"].partition(":")[0])) == list(
+            pg["targets"].solver_positions(post.model, pg["role"].partition(":")[0])
+        )
+        assert dg["indices"] == pg["indices"]

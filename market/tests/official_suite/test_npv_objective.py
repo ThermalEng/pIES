@@ -880,7 +880,17 @@ def _solve_bundle(bundle, tmp_path) -> tuple[float, float]:
     metadata = json.loads(materialized_file(bundle, "input/parameters.json").decode("utf-8"))
     order = _mps_column_order(mps_text)
     assert len(primals) == len(order)
-    cap = primals[order.index("gen_cap")]
+    if "gen_cap" in order:
+        cap = primals[order.index("gen_cap")]
+    else:
+        from legacy_solve_testkit import read_bundle_records
+
+        recs = read_bundle_records(bundle)
+        pvs = (recs.get("financial_facts") or {}).get("planning_variables") or ()
+        entry = next(pv for pv in pvs if pv.get("planning_variable_id") == "gen_cap")
+        eid = int(entry["value"]["expression"])
+        const, terms = recs["expressions"][eid]
+        cap = float(const) + sum(float(coeff) * float(primals[idx]) for idx, coeff in terms)
     return float(facts["objective_value"]) + metadata["objective_offset"], cap
 
 

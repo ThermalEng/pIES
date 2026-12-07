@@ -235,10 +235,26 @@ def build_project_model_with_facts(artifact, models, materialized, finance, *arg
 
 
 def build_project_model_package(
-    artifact, models, materialized, finance, *args, config=None, evaluation=None, stop=None, epigraphs=None,
+    artifact,
+    models,
+    materialized,
+    finance,
+    *args,
+    config=None,
+    evaluation=None,
+    stop=None,
+    epigraphs=None,
+    presolve_fixed: bool = False,
+    fixed_values_out: dict[str, float] | None = None,
 ):
     request = _model_request(artifact, models, materialized, finance, args, config, evaluation)
-    return project.build_project_model_package_from_normalized(request, stop=stop, epigraphs=epigraphs)
+    return project.build_project_model_package_from_normalized(
+        request,
+        stop=stop,
+        epigraphs=epigraphs,
+        presolve_fixed=presolve_fixed,
+        fixed_values_out=fixed_values_out,
+    )
 
 
 def make_project_builder(artifact, models, materialized, finance, *args, config=None, evaluation=None, stop=None):

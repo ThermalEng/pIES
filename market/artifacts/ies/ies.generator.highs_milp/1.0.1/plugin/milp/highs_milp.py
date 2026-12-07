@@ -33,7 +33,6 @@ from .normalized_input import (
     read_stop_reason,
 )
 from .parameters import RECORD_ITEMS, RECORDS_PATH
-from .presolve import presolve_fixed_columns, remap_sources
 from .project import build_project_model_package_from_normalized
 
 GENERATOR_ID = "ies.generator.highs_milp"
@@ -387,25 +386,17 @@ def generate_highs_bundle_from_normalized(
 
     units = UnitTable(stage_input["unit_conversions"])
     epigraphs: list[tuple[str, tuple[str, ...]]] = []
-    proven_fixed: dict[str, float] = {}
-    raw_model, unit_map, objective_unit, facts, components, series, raw_sources = (
+    fixed_values: dict[str, float] = {}
+    model, unit_map, objective_unit, facts, components, series, sources = (
         build_project_model_package_from_normalized(
             stage_input,
             work_in=work_in,
             stop=stop,
             epigraphs=epigraphs,
-            proven_fixed=proven_fixed,
+            presolve_fixed=True,
+            fixed_values_out=fixed_values,
         )
     )
-    _check_stop(stop)
-
-    presolve = presolve_fixed_columns(
-        raw_model, proven_fixed=proven_fixed, checkpoint=partial(_check_stop, stop)
-    )
-    model = presolve.model
-    fixed_values = presolve.fixed_values
-    sources = remap_sources(raw_model, raw_sources, presolve, checkpoint=partial(_check_stop, stop))
-    del raw_model, raw_sources, presolve, proven_fixed
     _check_stop(stop)
 
     mps_content = GeneratedContent(partial(iter_mps_chunks, model, stop=stop))

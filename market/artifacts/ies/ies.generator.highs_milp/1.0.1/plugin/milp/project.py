@@ -127,6 +127,7 @@ from .normalized_input import (
     read_stop_reason,
     system_relations_from_block,
 )
+from .presolve import presolve_and_freeze, remap_raw_sources
 from .relation_storage import AffineRows, BoundTable
 from .sources import SourceTrace
 from .templates import (
@@ -256,6 +257,8 @@ def build_project_model_package_from_normalized(
     stop: StopProbe | None = None,
     epigraphs: list[tuple[str, tuple[str, ...]]] | None = None,
     proven_fixed: dict[str, float] | None = None,
+    presolve_fixed: bool = False,
+    fixed_values_out: dict[str, float] | None = None,
 ) -> tuple[
     SparseModel, Mapping[str, str], str, Mapping[str, object],
     Mapping[str, Mapping[str, object]], tuple[Mapping[str, object], ...],
@@ -263,6 +266,21 @@ def build_project_model_package_from_normalized(
 ]:
     """一次建模取得 MPS、财务事实、分量与时序声明，不重复展开月峰。"""
     builder = _new_builder_from_normalized(stage_input, work_in=work_in, stop=stop)
+    if presolve_fixed:
+        model, unit_map, objective_unit, direct = builder.build_presolved()
+        if epigraphs is not None:
+            epigraphs.extend(builder.demand_epigraphs())
+        if fixed_values_out is not None:
+            fixed_values_out.update(direct.fixed_values)
+        if proven_fixed is not None:
+            proven_fixed.update(direct.fixed_values)
+        sources = remap_raw_sources(builder.model_sources(), direct, checkpoint=builder._checkpoint)
+        return (
+            model, unit_map, objective_unit,
+            builder.financial_facts(), builder.finance_components(),
+            builder.step_series(),
+            sources,
+        )
     model, unit_map, objective_unit = builder.build()
     if epigraphs is not None:
         epigraphs.extend(builder.demand_epigraphs())
@@ -5117,7 +5135,15 @@ class _ProjectBuilder:
         return tuple(self._demand_epigraphs)
 
     def proven_fixed_values(self) -> dict[str, float]:
-        """Return exact fixed values proven by bound inference (empty on conflict)."""
+        """Return exact proven-zero fixed values from bound inference (empty on conflict).
+
+        Nonzero inferred equalities from floating-point interval arithmetic
+        (e.g. ``7000.0 / 0.9``) may carry 1-ULP rounding that amplifies across
+        many rows or tight big-M scalings; only exact ``0.0`` inferred bounds
+        are exported here. Exact user-declared fixed columns (``lower == upper``
+        on ``MatrixColumns``, including nonzero constants) are still eliminated
+        directly by presolve.
+        """
         if self.analysis is None or self.analysis.inference.conflicts:
             return {}
         out: dict[str, float] = {}
@@ -5126,8 +5152,8 @@ class _ProjectBuilder:
         for decl in range(len(self.variables.slots)):
             slot = self.variables.slots[decl]
             eff_lo, eff_hi = bounds.endpoints(slot)
-            if eff_lo is not None and eff_hi is not None and math.isfinite(eff_lo) and eff_lo == eff_hi:
-                out[names[slot]] = 0.0 if eff_lo == 0.0 else float(eff_lo)
+            if eff_lo == 0.0 and eff_hi == 0.0:
+                out[names[slot]] = 0.0
         return out
 
     def build(self) -> tuple[SparseModel, Mapping[str, str], str]:
@@ -5143,7 +5169,18 @@ class _ProjectBuilder:
             self._vat_iterators.clear()
             self._income_iterators.clear()
 
-    def _build(self) -> tuple[SparseModel, Mapping[str, str], str]:
+    def build_presolved(self):
+        try:
+            return self._build_presolved()
+        except LoweringUnsupportedError as exc:
+            if exc.model_source is None:
+                exc.model_source = self.source_trace.location()
+            raise
+        finally:
+            self._vat_iterators.clear()
+            self._income_iterators.clear()
+
+    def _assemble_raw_matrix(self):
         if self.stop is not None:
             reason = read_stop_reason(self.stop)
             if reason is not None:
@@ -5210,6 +5247,10 @@ class _ProjectBuilder:
                 objective, objective_unit = self._build_objective()
         self._checkpoint()
         self._component_declarations = self.finance_components()
+        return objective, objective_unit
+
+    def _build(self) -> tuple[SparseModel, Mapping[str, str], str]:
+        objective, objective_unit = self._assemble_raw_matrix()
         model = SparseModel.freeze(
             self.variables, self.rows, objective.freeze(),
             self.doc["planning"]["objective"]["sense"], self._checkpoint,
@@ -5218,6 +5259,27 @@ class _ProjectBuilder:
             model,
             MappingProxyType(dict(sorted(self.unit_map.items()))),
             objective_unit,
+        )
+
+    def _build_presolved(self):
+        objective, objective_unit = self._assemble_raw_matrix()
+        timer = time.perf_counter()
+        direct = presolve_and_freeze(
+            self.variables,
+            self.rows,
+            objective.freeze(),
+            self.doc["planning"]["objective"]["sense"],
+            proven_fixed=self.proven_fixed_values(),
+            checkpoint=self._checkpoint,
+        )
+        self.template_stats["direct_presolve_freeze_ms"] = round(
+            (time.perf_counter() - timer) * 1000, 3,
+        )
+        return (
+            direct.model,
+            MappingProxyType(dict(sorted(self.unit_map.items()))),
+            objective_unit,
+            direct,
         )
 
 

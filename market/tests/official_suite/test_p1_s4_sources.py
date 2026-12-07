@@ -19,7 +19,7 @@ from test_project_model import TANK_YAML, _contribution, _inputs
 @pytest.fixture(scope="module")
 def generated():
     inputs = _campus_inputs()
-    model, units, _, _, _, _, sources = build_project_model_package(*inputs)
+    model, units, _, _, _, _, sources = build_project_model_package(*inputs, presolve_fixed=True)
     bundle = HIGHS_MILP_PROVIDER.generate(*inputs)
     published = json.loads(materialized_file(bundle, "input/parameters.json"))["model_sources"]
     assert published == json.loads(b"".join(json_chunks(sources)))

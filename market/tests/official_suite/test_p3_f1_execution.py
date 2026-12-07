@@ -368,14 +368,18 @@ def test_monthly_system_tariff_demand_and_conditional_cost_share_the_main_soluti
     result = _solve(bundle, tmp_path)
     assert result.math_status == "solved"
     assert result.outputs["system_series"] == {}
+    from _compiler_testkit import build_project_model_package
     from legacy_solve_testkit import read_bundle_records
 
     col_names = read_bundle_records(bundle)["column_names"]
     parsed_sol = parse_highs_solution((tmp_path / "values.sol").read_bytes())
     vals_by_col = dict(zip(col_names, parsed_sol["primals"], strict=True))
+    fixed_vals: dict[str, float] = {}
+    build_project_model_package(*new_inputs, presolve_fixed=True, fixed_values_out=fixed_vals)
+    vals_by_col.update(fixed_vals)
     dispatch_cols = sorted(
         (int(name.rsplit("__t", 1)[1]), name)
-        for name in col_names
+        for name in vals_by_col
         if name.startswith("system:account__dispatch__t")
     )
     sc_kw, off_kw = linear_conversion_for_unit("kW")
