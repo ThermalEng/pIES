@@ -89,6 +89,7 @@ export interface PlanningConstraintDto {
 export interface PlanningConfigBody {
   objective: { sense: string; expression: string }
   variables: Record<string, PlanningVariableDto>
+  construction_units?: Record<string, { device_ref: string; scales?: Record<string, unknown> }>
   constraints?: Record<string, PlanningConstraintDto>
 }
 

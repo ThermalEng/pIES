@@ -298,3 +298,16 @@ def test_p2_5_baseline_start_year_rejects_zero_and_out_of_range(
     )
     assert resp_ok.status_code == 201, resp_ok.text
     assert resp_ok.json()["project"]["project_baseline"]["start_year"] == 2026
+
+
+def test_p2_1_ecosystem_validation_error_surfaces_detail_param() -> None:
+    """P2-1 (WEB-003): 非法 stable_id 抛出 ECO-VAL-001 时在 params.detail 中保留可读命名约束。"""
+    from iesplan.application.ecosystem.common import validate_artifact_stable_id
+    from iesplan.ecosystem.contracts import EcosystemValidationError
+
+    with pytest.raises(EcosystemValidationError) as exc:
+        validate_artifact_stable_id("web.acceptance.clean_pv", expected_kind="device_model")
+    assert exc.value.code == "ECO-VAL-001"
+    detail = str(exc.value.params.get("detail") or "")
+    assert "device" in detail
+    assert "acceptance" in detail

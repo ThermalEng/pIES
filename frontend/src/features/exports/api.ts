@@ -10,8 +10,10 @@ async function exportFile(
   body?: ExportExcelRequestDto,
 ): Promise<{ blob: Blob; filename: string }> {
   const path = `/projects/${projectId}/exports/${kind}`
-  const artifact = await request<ExportArtifactDto>(path, { method: 'POST', body })
-  const blob = await requestBlob(`${path}/${artifact.object_id}/download`)
+  // 长周期（如 25 年 438,288 步）Excel/项目包导出耗时超过默认 60s，与 nginx 300s 代理超时对齐。
+  const timeoutMs = 300_000
+  const artifact = await request<ExportArtifactDto>(path, { method: 'POST', body, timeoutMs })
+  const blob = await requestBlob(`${path}/${artifact.object_id}/download`, { timeoutMs })
   return { blob, filename: artifact.file_name }
 }
 

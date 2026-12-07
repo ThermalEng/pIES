@@ -53,6 +53,18 @@ class EcosystemValidationError(AppError):
     severity = "error"
     message_key = "ies.diag.ecosystem.validation_failed"
 
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        params: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        merged_params = dict(params or {})
+        if message and "detail" not in merged_params:
+            merged_params["detail"] = message
+        super().__init__(message, params=merged_params, **kwargs)
+
 
 @dataclass(frozen=True, slots=True)
 class EcosystemSettingsRecord:

@@ -409,7 +409,7 @@ export function applyDeviceFormToText(rawText: string, form: Omit<DeviceBasicFor
     doc.equations = { variables: {}, relations: [] }
   }
 
-  return stringifyYaml(doc)
+  return stringifyYaml(doc, { lineWidth: 0 })
 }
 
 /** 提取本地制品诊断摘要文本（拒绝原因/构建报错等）。 */

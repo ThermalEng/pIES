@@ -1112,6 +1112,7 @@ export const messagesZh: Record<string, string> = {
   'ies.error.export_failed_reason': '导出失败:{reason}',
   'ies.error.operation_failed': '操作失败',
   'ies.error.operation_failed_with_code': '操作失败 ({code})',
+  'ies.diag.ecosystem.validation_failed': '生态制品校验失败：请检查稳定 ID 命名（ies.<type>.<slug> / <publisher>.<type>.<slug> / user.<ns>.<type>.<slug>）与文件格式',
   'ies.diag.param.invalid': '{detail}',
   'ies.diag.conn.type_unregistered': '设备 {device_id} 的类型 {type_id} 未在注册表中注册',
   'ies.diag.conn.node_orphan': '设备 {device_name} 未连接到任何节点',

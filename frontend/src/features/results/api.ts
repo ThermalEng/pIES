@@ -42,11 +42,18 @@ export async function getResult(projectId: number, taskId: number, signal?: Abor
 export async function select(
   projectId: number,
   taskId: number,
-  input: { result_index_id: number; reason?: string },
+  input: {
+    solution_id?: number
+    result_index_id?: number
+    selection_type?: 'adopt' | 'reference'
+    reference_rule?: string | null
+    reason?: string
+  },
 ): Promise<ResultSelection> {
   const body: SelectResultRequestDto = {
-    solution_id: input.result_index_id,
-    selection_type: 'adopt',
+    solution_id: input.solution_id ?? input.result_index_id ?? 0,
+    selection_type: input.selection_type ?? 'adopt',
+    reference_rule: input.reference_rule ?? null,
     reason: input.reason ?? null,
   }
   const envelope = await request<SelectResultEnvelopeDto>(

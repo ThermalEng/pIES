@@ -1102,6 +1102,7 @@ export const messagesEn: Record<string, string> = {
   'ies.error.export_failed_reason': 'Export failed: {reason}',
   'ies.error.operation_failed': 'Operation failed',
   'ies.error.operation_failed_with_code': 'Operation failed ({code})',
+  'ies.diag.ecosystem.validation_failed': 'Ecosystem artifact validation failed: check stable ID naming (ies.<type>.<slug>, <publisher>.<type>.<slug>, or user.<ns>.<type>.<slug>) and document format.',
   'ies.diag.param.invalid': '{detail}',
   'ies.diag.conn.type_unregistered': 'The type {type_id} of device {device_id} is not registered.',
   'ies.diag.conn.node_orphan': 'Device {device_name} is not connected to any node.',
