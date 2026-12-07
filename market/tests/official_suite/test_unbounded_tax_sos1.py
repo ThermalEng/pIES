@@ -270,3 +270,55 @@ def test_standard_unmarked_sos1_crlf_never_builds_name_hash_or_copies_lp(tmp_pat
     )
     assert status == highspy.HighsModelStatus.kOptimal
     assert state.best_obj == pytest.approx(0.0)
+
+
+def test_solve_state_record_upgrades_bound_on_same_incumbent_and_cleans_pending(tmp_path):
+    solver = _load_solver()
+    sol_path = tmp_path / "bound_upgrade.sol"
+    state = solver._SolveState(sense="maximize", sol_path=str(sol_path), model_num_columns=2)
+    assert state.record(
+        objective_value=-100.0,
+        primals=[1.0, 0.0],
+        model_status="HighsModelStatus.kTimeLimit",
+        best_bound=None,
+        relative_gap=None,
+        solve_domain="restricted",
+        original_model_verified=True,
+    )
+    assert state.record(
+        objective_value=-100.0,
+        primals=[1.0, 0.0],
+        model_status="HighsModelStatus.kTimeLimit",
+        best_bound=-90.0,
+        relative_gap=0.1,
+        solve_domain="valid_relaxation",
+        original_model_verified=True,
+    )
+    text = sol_path.read_text(encoding="utf-8")
+    assert "best_bound: -90.0" in text
+    assert "relative_gap: 0.1" in text
+    assert "solve_domain: valid_relaxation" in text
+    # Worse bound must not overwrite tighter bound.
+    assert not state.record(
+        objective_value=-100.0,
+        primals=[1.0, 0.0],
+        model_status="HighsModelStatus.kTimeLimit",
+        best_bound=-80.0,
+        relative_gap=0.2,
+        solve_domain="valid_relaxation",
+        original_model_verified=True,
+    )
+    # Failed atomic replace must not leave a stale .pending file behind.
+    bad_dir = tmp_path / "dir_target"
+    bad_dir.mkdir()
+    with pytest.raises(OSError):
+        solver._write_solution_v1(
+            str(bad_dir),
+            model_status="HighsModelStatus.kOptimal",
+            feasible=True,
+            objective=0.0,
+            best_bound=0.0,
+            relative_gap=0.0,
+            primals=[0.0],
+        )
+    assert not (tmp_path / "dir_target.pending").exists()

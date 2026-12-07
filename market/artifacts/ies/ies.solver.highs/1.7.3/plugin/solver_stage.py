@@ -375,12 +375,21 @@ def run(work_in: Path, work_out: Path) -> None:
                 check=False,
                 timeout=time_limit,
             )
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as exc:
             # This is the plugin's own algorithmic deadline, not a container
             # timeout/cancellation/OOM. Only the child's atomically published
             # complete status is available; a pending write is never consumed.
             if not sol_path.is_file():
                 raise
+            if exc.stderr:
+                err_text = (
+                    exc.stderr.decode("utf-8", errors="replace")
+                    if isinstance(exc.stderr, bytes)
+                    else exc.stderr
+                )
+                sys.stderr.write(err_text)
+                if not err_text.endswith("\n"):
+                    sys.stderr.write("\n")
             budget_exhausted = True
             sys.stderr.write("ies-highs-solver: internal time budget exhausted\n")
         else:

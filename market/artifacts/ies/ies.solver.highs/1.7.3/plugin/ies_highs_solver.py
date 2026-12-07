@@ -172,9 +172,13 @@ def remaining_solve_budget(
 def _write_text(sol_path: str, content: str) -> None:
     target = Path(sol_path)
     pending = target.with_name(target.name + ".pending")
-    with pending.open("w", encoding="utf-8") as stream:
-        stream.write(content)
-    os.replace(pending, target)
+    try:
+        with pending.open("w", encoding="utf-8") as stream:
+            stream.write(content)
+        os.replace(pending, target)
+    except BaseException:
+        pending.unlink(missing_ok=True)
+        raise
 
 
 def _write_solution_v1(
@@ -199,23 +203,27 @@ def _write_solution_v1(
         return
     target = Path(sol_path)
     pending = target.with_name(target.name + ".pending")
-    with pending.open("w", encoding="utf-8") as stream:
-        for line in _iter_solution_v1_lines(
-            model_status=model_status,
-            feasible=feasible,
-            objective=objective,
-            best_bound=best_bound,
-            relative_gap=relative_gap,
-            primals=primals,
-            solve_domain=solve_domain,
-            original_model_verified=original_model_verified,
-            subdomain_status=subdomain_status,
-            subdomain_best_bound=subdomain_best_bound,
-            subdomain_relative_gap=subdomain_relative_gap,
-            model_num_columns=model_num_columns,
-        ):
-            stream.write(line)
-    os.replace(pending, target)
+    try:
+        with pending.open("w", encoding="utf-8") as stream:
+            for line in _iter_solution_v1_lines(
+                model_status=model_status,
+                feasible=feasible,
+                objective=objective,
+                best_bound=best_bound,
+                relative_gap=relative_gap,
+                primals=primals,
+                solve_domain=solve_domain,
+                original_model_verified=original_model_verified,
+                subdomain_status=subdomain_status,
+                subdomain_best_bound=subdomain_best_bound,
+                subdomain_relative_gap=subdomain_relative_gap,
+                model_num_columns=model_num_columns,
+            ):
+                stream.write(line)
+        os.replace(pending, target)
+    except BaseException:
+        pending.unlink(missing_ok=True)
+        raise
 
 
 def _write_initial_status(sol_path: str | None, num_col: int) -> None:
@@ -282,11 +290,21 @@ class _SolveState:
             tol = 1e-7 * max(1.0, abs(self.best_obj))
             if self.sense == "minimize":
                 strictly_better = obj < self.best_obj
-                status_upgrade = is_optimal and not self.best_is_optimal and obj <= self.best_obj + tol
+                same_or_better = obj <= self.best_obj + tol
+                better_bound = (
+                    best_bound is not None
+                    and (self.best_bound is None or best_bound > self.best_bound + tol)
+                )
             else:
                 strictly_better = obj > self.best_obj
-                status_upgrade = is_optimal and not self.best_is_optimal and obj >= self.best_obj - tol
-            if not strictly_better and not status_upgrade:
+                same_or_better = obj >= self.best_obj - tol
+                better_bound = (
+                    best_bound is not None
+                    and (self.best_bound is None or best_bound < self.best_bound - tol)
+                )
+            status_upgrade = is_optimal and not self.best_is_optimal and same_or_better
+            bound_upgrade = not self.best_is_optimal and same_or_better and better_bound
+            if not strictly_better and not status_upgrade and not bound_upgrade:
                 return False
         target_path = sol_path if sol_path is not None else self.sol_path
         if target_path is not None:
@@ -2387,6 +2405,8 @@ def _run_sos1_solve(handle, sol_path, deadline, sos1, plan, state, *,
             if budget is None:
                 pending.append((cuts, inherited_bound))
                 break
+            if threads is None and int(handle.getNumCol()) >= _LARGE_MIP_SINGLE_THREAD_COLS:
+                _set_highs_option(handle, "threads", 1)
             # The first native node has runtime zero. Thereafter retain its
             # LP/MIP clock type before bound changes invalidate HiGHS info.
             _set_highs_time_limit(handle, budget, cumulative=not native_mip)
@@ -2399,6 +2419,12 @@ def _run_sos1_solve(handle, sol_path, deadline, sos1, plan, state, *,
         bound = child.best_bound if child.best_bound is not None else inherited_bound
         if node_count == 1:
             root_bound = bound
+            if prunable(root_bound):
+                closed_bounds = [root_bound]
+                pending.clear()
+                unresolved_bounds.clear()
+                final_status = highspy.HighsModelStatus.kOptimal
+                break
         if status == highspy.HighsModelStatus.kInfeasible:
             continue
         unbounded = status in (highspy.HighsModelStatus.kUnbounded,
@@ -2417,6 +2443,8 @@ def _run_sos1_solve(handle, sol_path, deadline, sos1, plan, state, *,
                 try:
                     is_mip = native_mip or (plan is not None and bool(
                         plan.pairs or plan.strategic_int_cols or plan.step_int_cols))
+                    if is_mip and threads is None and int(handle.getNumCol()) >= _LARGE_MIP_SINGLE_THREAD_COLS:
+                        _set_highs_option(handle, "threads", 1)
                     _set_highs_time_limit(handle, budget, cumulative=not is_mip)
                     if handle.run() == highspy.HighsStatus.kError:
                         raise RuntimeError("SOS1 歧义节点判别失败")

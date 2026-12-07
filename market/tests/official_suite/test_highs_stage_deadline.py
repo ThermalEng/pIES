@@ -101,3 +101,18 @@ def test_deadline_does_not_promote_a_completed_candidate_to_solved(tmp_path):
     assert result["math_status"] == "feasible"
     assert result["termination_reason"] == "time_limit"
     assert result["best_bound"] is None and result["relative_gap"] is None
+
+
+def test_internal_deadline_forwards_child_stage_stderr(tmp_path, monkeypatch, capsys):
+    work_in, work_out = _stage_input(tmp_path)
+    body = (
+        "sys.stderr.write('ies-highs-solver: stage=root_pdlp event=start\\n')\n"
+        "sys.stderr.flush()\n"
+        "publish(True, 0.0)\n"
+        "time.sleep(30)\n"
+    )
+    monkeypatch.setattr(solver_stage, "HIGHS_SOLVER_SCRIPT", _child(tmp_path, body))
+    solver_stage.run(work_in, work_out)
+    err = capsys.readouterr().err
+    assert "stage=root_pdlp event=start" in err
+    assert "internal time budget exhausted" in err
