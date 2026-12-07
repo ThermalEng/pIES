@@ -104,9 +104,13 @@ def _create_project(
         raise InvalidRequestError("项目名称不能为空", code="PROJ-CMD-001")
     if currency not in ("CNY", "USD"):
         raise InvalidRequestError("币种仅支持 CNY/USD", params={"currency": currency})
-    if not isinstance(baseline_start_year, int) or isinstance(baseline_start_year, bool):
+    if (
+        not isinstance(baseline_start_year, int)
+        or isinstance(baseline_start_year, bool)
+        or not (1 <= baseline_start_year <= 9999)
+    ):
         raise InvalidRequestError(
-            "项目计算基线必须显式提供 start_year(公历整数年)",
+            "项目计算基线必须显式提供有效公历整数年 start_year (1..9999)",
             code="PROJ-BASE-001",
             params={"baseline_start_year": baseline_start_year},
         )
@@ -451,17 +455,21 @@ def _update_draft(
 
     results: list[dict] = []
     changed = False
-    for cmd in commands:
+    for idx, cmd in enumerate(commands):
         if not isinstance(cmd, dict):
-            raise InvalidRequestError("命令必须是对象", code="PROJ-CMD-004")
+            raise InvalidRequestError(
+                "命令必须是对象",
+                code="PROJ-CMD-004",
+                location={"field": f"commands[{idx}]"},
+            )
         cid = cmd.get("id") if isinstance(cmd.get("id"), str) and cmd.get("id") else None
-        _validate_command_scope(cmd, project_id)
+        _validate_command_scope(cmd, project_id, command_index=idx)
         if cmd.get("type") == "dataset.bind" and isinstance(cmd.get("payload"), dict):
             _validate_dataset_bind(db, project_id, cmd["payload"])
         if cmd.get("type") == "model.upsert_device" and isinstance(cmd.get("payload"), dict):
             _validate_device_type_ref(db, content, cmd["payload"], user_id=user.id)
             cmd = _with_created_source_bindings(db, content, cmd)
-        result = _apply_command(content, cmd)
+        result = _apply_command(content, cmd, command_index=idx)
         changed = True
         results.append(
             {
@@ -501,37 +509,59 @@ def update_draft(
         raise
 
 
-def _validate_command_scope(cmd: dict, project_id: int) -> None:
+def _validate_command_scope(cmd: dict, project_id: int, *, command_index: int = 0) -> None:
     """校验命令携带的项目标识与唯一写入单元(架构宪法 §4.9、domain-model §项目聚合)。"""
+    loc = {"field": f"commands[{command_index}]"}
     pid = cmd.get("project_id")
     if pid is not None and pid != project_id:
         raise InvalidRequestError(
             "命令中的项目标识与目标项目不一致",
             code="PROJ-CMD-001",
             params={"project_id": pid, "expected": project_id},
+            location={**loc, "sub_field": "project_id"},
         )
     if not isinstance(cmd.get("unit"), str) or not cmd["unit"]:
-        raise InvalidRequestError("命令缺少唯一写入单元(unit)", code="PROJ-CMD-001")
+        raise InvalidRequestError(
+            "命令缺少唯一写入单元(unit)",
+            code="PROJ-CMD-001",
+            location={**loc, "sub_field": "unit"},
+        )
 
 
-def _apply_command(content: dict, cmd: dict) -> dict:
+def _apply_command(content: dict, cmd: dict, *, command_index: int = 0) -> dict:
     """按命令类型分派并应用到草稿内容文档(返回 JSON 安全的结果摘要)。"""
+    loc = {"field": f"commands[{command_index}]"}
     ctype = cmd.get("type")
     if not isinstance(ctype, str) or "." not in ctype:
-        raise InvalidRequestError("命令类型非法", code="PROJ-CMD-002", params={"type": ctype})
+        raise InvalidRequestError(
+            "命令类型非法",
+            code="PROJ-CMD-002",
+            params={"type": ctype},
+            location={**loc, "sub_field": "type"},
+        )
     prefix, _rest = ctype.split(".", 1)
     if cmd.get("unit") != prefix:
         raise InvalidRequestError(
             "命令唯一写入单元与命令类型前缀不一致",
             code="PROJ-CMD-002",
             params={"unit": cmd.get("unit"), "type": ctype},
+            location={**loc, "sub_field": "unit"},
         )
     payload = cmd.get("payload")
     if not isinstance(payload, dict):
-        raise InvalidRequestError("命令负载必须是对象", code="PROJ-CMD-005")
+        raise InvalidRequestError(
+            "命令负载必须是对象",
+            code="PROJ-CMD-005",
+            location={**loc, "sub_field": "payload"},
+        )
     handler = _COMMAND_HANDLERS.get(ctype)
     if handler is None:
-        raise InvalidRequestError("不支持的命令类型", code="PROJ-CMD-003", params={"type": ctype})
+        raise InvalidRequestError(
+            "不支持的命令类型",
+            code="PROJ-CMD-003",
+            params={"type": ctype},
+            location={**loc, "sub_field": "type"},
+        )
     return handler(content, payload)
 
 

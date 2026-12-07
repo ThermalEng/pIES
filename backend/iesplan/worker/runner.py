@@ -156,6 +156,7 @@ def _solve_round(
         solution_refs = saved.files["solution"]
     else:
         assert config.solver is not None
+        ctx.progress(45.0, "solve", None)
         receipt, collected, solution_refs = worker_app.execute_saved_bundle(
             plane=plane,
             bundle=bundle,

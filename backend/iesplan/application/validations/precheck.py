@@ -212,6 +212,7 @@ def validate_project(
     content = _current_draft_content(db, project_id)
     diags: list[Diagnostic] = []
     _check_model(db, project_id, diags, user_id=user_id, content=content)
+    _check_outputs(content, diags)
     _check_config(db, project_id, diags)
     if include_data:
         _check_data(db, project, diags, content=content)
@@ -519,11 +520,62 @@ def _check_topology(
             )
         )
 
-    # 4) 重复连接(同两端同端口)
+    # 4) 重复连接(同两端同端口) + 连接端点字段与端口方向一致性(与提交闸门 ASM-SYN-004 / ASM-EDGE-001 对齐)
     seen: dict[tuple, str] = {}
     for c in sorted(conns, key=lambda c: str(c.get("name") or "")):
-        key = (c.get("from_device"), c.get("from_port"), c.get("to_device"), c.get("to_port"))
-        cname = c.get("name")
+        f_dev, f_port = c.get("from_device"), c.get("from_port")
+        t_dev, t_port = c.get("to_device"), c.get("to_port")
+        cname = str(c.get("name") or "")
+        for field_name, val in (
+            ("from_device", f_dev),
+            ("from_port", f_port),
+            ("to_device", t_dev),
+            ("to_port", t_port),
+        ):
+            if not isinstance(val, str) or not val.strip():
+                diags.append(
+                    make_diag(
+                        "ASM-SYN-004",
+                        severity=SEVERITY_ERROR,
+                        params={"field": f"connections.{cname}.{field_name}"},
+                        location={"object_type": "connection", "object_id": cname, "field": field_name},
+                    )
+                )
+        f_spec = specs.get(f_dev) if isinstance(f_dev, str) else None
+        t_spec = specs.get(t_dev) if isinstance(t_dev, str) else None
+        if f_spec is not None and isinstance(f_port, str) and f_port in f_spec.interfaces:
+            f_iface = f_spec.interfaces[f_port]
+            f_dir = "in" if f_iface.type == "predefined" else f_iface.type
+            if f_dir not in ("out", "bidirectional"):
+                diags.append(
+                    make_diag(
+                        "ASM-EDGE-001",
+                        severity=SEVERITY_ERROR,
+                        params={
+                            "connection": cname,
+                            "from": f"{f_dev}.{f_port}",
+                            "direction": f_dir,
+                        },
+                        location={"object_type": "connection", "object_id": cname, "field": "from_port"},
+                    )
+                )
+        if t_spec is not None and isinstance(t_port, str) and t_port in t_spec.interfaces:
+            t_iface = t_spec.interfaces[t_port]
+            t_dir = "in" if t_iface.type == "predefined" else t_iface.type
+            if t_dir not in ("in", "bidirectional"):
+                diags.append(
+                    make_diag(
+                        "ASM-EDGE-001",
+                        severity=SEVERITY_ERROR,
+                        params={
+                            "connection": cname,
+                            "to": f"{t_dev}.{t_port}",
+                            "direction": t_dir,
+                        },
+                        location={"object_type": "connection", "object_id": cname, "field": "to_port"},
+                    )
+                )
+        key = (f_dev, f_port, t_dev, t_port)
         if key in seen:
             diags.append(
                 make_diag(
@@ -617,6 +669,52 @@ def _check_model(
 # ---------------------------------------------------------------------------
 # 检查项 b/d: 参数/变量/目标/约束/算法兼容(复用 U06)
 # ---------------------------------------------------------------------------
+
+
+def _check_outputs(content: Mapping[str, Any], diags: list[Diagnostic]) -> None:
+    """草稿 outputs 声明结构校验（与提交闸门 assembly parser ASM-SYN-004/005 对齐）。"""
+    if "outputs" not in content:
+        return
+    outputs = content.get("outputs")
+    if not isinstance(outputs, Mapping):
+        diags.append(
+            make_diag(
+                "ASM-SYN-005",
+                severity=SEVERITY_ERROR,
+                params={"field": "outputs", "reason": "expected_map"},
+                location={"object_type": "outputs", "field": "outputs"},
+            )
+        )
+        return
+    for list_key in ("series", "metrics"):
+        arr = outputs.get(list_key)
+        if arr is None:
+            diags.append(
+                make_diag(
+                    "ASM-SYN-004",
+                    severity=SEVERITY_ERROR,
+                    params={"field": f"outputs.{list_key}", "reason": "missing_field", "key": list_key},
+                    location={"object_type": "outputs", "field": f"outputs.{list_key}"},
+                )
+            )
+        elif not isinstance(arr, list):
+            diags.append(
+                make_diag(
+                    "ASM-SYN-005",
+                    severity=SEVERITY_ERROR,
+                    params={"field": f"outputs.{list_key}", "reason": "expected_list"},
+                    location={"object_type": "outputs", "field": f"outputs.{list_key}"},
+                )
+            )
+    if "system_series" in outputs and not isinstance(outputs["system_series"], list):
+        diags.append(
+            make_diag(
+                "ASM-SYN-005",
+                severity=SEVERITY_ERROR,
+                params={"field": "outputs.system_series", "reason": "expected_list"},
+                location={"object_type": "outputs", "field": "outputs.system_series"},
+            )
+        )
 
 
 def _check_config(db: Session, project_id: int, diags: list[Diagnostic]) -> None:

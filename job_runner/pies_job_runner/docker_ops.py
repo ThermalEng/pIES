@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import multiprocessing
@@ -40,6 +41,7 @@ LABEL_ATTEMPT_ID = "pies.attempt_id"
 LABEL_STAGE_ID = "pies.stage_id"
 LABEL_STAGE_EXECUTION_ID = "pies.stage_execution_id"
 LABEL_WORKSPACE_REL = "pies.workspace_rel"
+LABEL_RUNNER_NAMESPACE = "pies.runner_namespace"
 
 
 class JobRunnerError(Exception):
@@ -307,10 +309,42 @@ class DockerJobRunnerService:
         except UnsafePathError:
             return None
 
+    def _runner_namespace(self) -> str:
+        prefix = self.settings.container_name_prefix.strip()
+        if prefix:
+            return prefix
+        root = str(self.settings.host_stage_root or self.settings.stage_root)
+        return hashlib.sha256(root.encode("utf-8")).hexdigest()[:8]
+
+    def _stage_container_name(self, stage_execution_id: str) -> str:
+        prefix = self.settings.container_name_prefix.strip()
+        if prefix:
+            return f"{prefix}-{stage_execution_id}"
+        return f"pies-stage-{self._runner_namespace()}-{stage_execution_id}"
+
+    @staticmethod
+    def _container_labels(container: Any) -> dict[str, Any]:
+        attrs = getattr(container, "attrs", None) or {}
+        labels = (attrs.get("Config") or {}).get("Labels") or getattr(container, "labels", None) or {}
+        return dict(labels)
+
     def _find_container_by_execution_id(self, stage_execution_id: str) -> Any | None:
         client = self._get_client()
+        ns = self._runner_namespace()
         try:
             matches = client.containers.list(
+                all=True,
+                filters={
+                    "label": [
+                        f"{LABEL_MANAGED}=true",
+                        f"{LABEL_STAGE_EXECUTION_ID}={stage_execution_id}",
+                        f"{LABEL_RUNNER_NAMESPACE}={ns}",
+                    ]
+                },
+            )
+            if matches:
+                return matches[0]
+            legacy_matches = client.containers.list(
                 all=True,
                 filters={
                     "label": [
@@ -321,7 +355,10 @@ class DockerJobRunnerService:
             )
         except DockerException as exc:
             raise DockerUnavailableError(f"docker list failed: {exc}") from exc
-        return matches[0] if matches else None
+        for container in legacy_matches:
+            if not self._container_labels(container).get(LABEL_RUNNER_NAMESPACE):
+                return container
+        return None
 
     def _build_inspect_response(
         self,
@@ -383,6 +420,17 @@ class DockerJobRunnerService:
             iterations = read_iterations_summary(Path("/nonexistent-out-dir"), tail_limit=0)
             output_files = []
 
+        stderr_tail = ""
+        if not running and status in ("exited", "dead") and (exit_code is None or exit_code != 0):
+            try:
+                raw_logs = container.logs(stdout=False, stderr=True, tail=25)
+                if isinstance(raw_logs, bytes):
+                    stderr_tail = raw_logs.decode("utf-8", errors="replace").strip()[-1200:]
+                elif isinstance(raw_logs, str):
+                    stderr_tail = raw_logs.strip()[-1200:]
+            except Exception:
+                stderr_tail = ""
+
         return StageInspectResponse(
             stage_execution_id=str(labels.get(LABEL_STAGE_EXECUTION_ID) or ""),
             attempt_id=str(labels.get(LABEL_ATTEMPT_ID) or ""),
@@ -401,6 +449,7 @@ class DockerJobRunnerService:
             resources=resources,
             iterations=iterations,
             output_files=output_files,
+            stderr_tail=stderr_tail,
         )
 
     def build_plugin(self, request: BuildPluginRequest) -> BuildPluginResponse:
@@ -602,9 +651,12 @@ class DockerJobRunnerService:
             raise BadRequestError("cpu_cores must be at least 0.001")
         mem_spec = f"{request.memory_mb}m"
 
+        ns = self._runner_namespace()
+        container_name = self._stage_container_name(stage_execution_id)
+
         run_kwargs: dict[str, Any] = {
             "image": request.image,
-            "name": f"pies-stage-{stage_execution_id}",
+            "name": container_name,
             "detach": True,
             "network_mode": "none",
             "user": self.settings.container_user,
@@ -638,6 +690,7 @@ class DockerJobRunnerService:
                 LABEL_STAGE_ID: request.stage_id,
                 LABEL_STAGE_EXECUTION_ID: stage_execution_id,
                 LABEL_WORKSPACE_REL: workspace_rel,
+                LABEL_RUNNER_NAMESPACE: ns,
             },
         }
         if request.command is not None:
@@ -706,6 +759,7 @@ class DockerJobRunnerService:
         except DockerException as exc:
             raise DockerUnavailableError(f"docker list failed: {exc}") from exc
 
+        ns = self._runner_namespace()
         items = [
             self._build_inspect_response(
                 container,
@@ -713,6 +767,7 @@ class DockerJobRunnerService:
                 iterations_tail=iterations_tail,
             )
             for container in containers
+            if (self._container_labels(container).get(LABEL_RUNNER_NAMESPACE) or ns) == ns
         ]
         items.sort(key=lambda item: (item.started_at or "", item.stage_execution_id))
         return StageListResponse(items=items, total=len(items))

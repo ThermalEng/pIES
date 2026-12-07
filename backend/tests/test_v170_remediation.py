@@ -1,0 +1,300 @@
+"""pIES 1.7.0 缺陷修复专项回归测试（P0-3 / P0-5 / P1-1 / P1-2 / P1-3 / P2-5）。"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
+os.environ.setdefault("IESPLAN_QUEUE", "memory")
+
+import pytest  # noqa: E402
+from auth_helpers import login_headers, make_user  # noqa: E402
+from device_testkit import seed_official_devices  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy.engine import Engine  # noqa: E402
+from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
+from sqlalchemy.pool import StaticPool  # noqa: E402
+
+from iesplan.api import mcp as mcp_api  # noqa: E402
+from iesplan.api.deps import get_request_db  # noqa: E402
+from iesplan.application.datasets import lifecycle as datasets_lifecycle  # noqa: E402
+from iesplan.application.projects import lifecycle as projects_lifecycle  # noqa: E402
+from iesplan.application.validations import precheck as precheck_uc  # noqa: E402
+from iesplan.application.worker.checkpoints import _build_receipt_from_stage  # noqa: E402
+from iesplan.application.worker.compute_cases import StageExecutionError, _raise_stage_error  # noqa: E402
+from iesplan.computation import AttemptContext  # noqa: E402
+from iesplan.config import settings  # noqa: E402
+from iesplan.core.errors import AppError  # noqa: E402
+from iesplan.db import Base  # noqa: E402
+from iesplan.main import create_app  # noqa: E402
+
+
+@pytest.fixture(scope="session")
+def engine() -> Iterator[Engine]:
+    eng = create_engine(
+        "sqlite+pysqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(eng)
+    yield eng
+    eng.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _clean_state(engine: Engine) -> Iterator[None]:
+    yield
+    with engine.begin() as conn:
+        for table in reversed(Base.metadata.sorted_tables):
+            conn.execute(table.delete())
+
+
+@pytest.fixture()
+def db(engine: Engine, tmp_path: Path) -> Iterator[Session]:
+    settings.data_dir = tmp_path
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    with factory() as session:
+        yield session
+
+
+@pytest.fixture()
+def client(db: Session) -> Iterator[TestClient]:
+    app = create_app()
+    app.dependency_overrides[get_request_db] = lambda: db
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.clear()
+
+
+def test_p0_3_oom_receipt_without_exit_code_137_does_not_raise() -> None:
+    """P0-3: 容器 OOMKilled=true 但 ExitCode=1 (signal_number=None) 时正确映射为 oom + signal 9。"""
+    now = datetime.now(UTC)
+    attempt = AttemptContext(
+        attempt_id="5",
+        bundle_id="bundle-1",
+        assembly_id="asm-1",
+        calculation_config_id="cfg-1",
+    )
+    bundle = SimpleNamespace(
+        manifest=SimpleNamespace(
+            outputs=(),
+            bundle={"generator": "ies.generator.highs_milp@1.0.1"},
+        )
+    )
+    stage_result = SimpleNamespace(
+        stage_id="solve",
+        status="oom",
+        termination_reason="oom",
+        exit_code=1,
+        signal_number=None,
+        started_at=now.isoformat(),
+        finished_at=now.isoformat(),
+        wall_seconds=12.5,
+        peak_rss_mb=16384.0,
+        cpu_seconds=11.0,
+        oom_killed=True,
+        container_id="cid-oom",
+        image="pies-plugin/ies.solver.highs:1.7.3",
+        output_files=(),
+        stderr_tail="Killed",
+        resources={"peak_rss_mb": 16384.0},
+    )
+    receipt = _build_receipt_from_stage(
+        attempt=attempt,
+        bundle=bundle,
+        solver_ref="ies.solver.highs@1.7.3",
+        stage_result=stage_result,
+        outputs={},
+        meta=None,
+    )
+    assert receipt.status == "process_failed"
+    assert receipt.termination_reason == "oom"
+    assert receipt.signal_number == 9
+    assert receipt.exit_code is None
+
+
+def test_p0_5_raise_stage_error_surfaces_stderr_excerpt() -> None:
+    """P0-5: 插件非零退出时 _raise_stage_error 把根因异常文本透出到 detail。"""
+    stage_result = SimpleNamespace(
+        status="process_failed",
+        termination_reason="failed",
+        exit_code=1,
+        signal_number=None,
+        stderr_tail=(
+            "Traceback (most recent call last):\n"
+            "  File \"/plugin/milp/project.py\", line 3886, in build\n"
+            "milp.linear.LoweringUnsupportedError: VAT 池 'main_pool' 第 13 月缺有限界\n"
+        ),
+        resources={},
+    )
+    with pytest.raises(StageExecutionError) as exc:
+        _raise_stage_error("generate", stage_result)
+    assert "LoweringUnsupportedError" in exc.value.detail
+    assert "main_pool" in exc.value.detail
+
+
+def test_p1_1_mcp_update_project_draft_schema_and_command_location(db: Session) -> None:
+    """P1-1: MCP update_project_draft 工具声明命令信封结构，非法命令带 commands[i] 定位。"""
+    tools = {spec.name: spec for spec in mcp_api._TOOLS}
+    draft_tool = tools["update_project_draft"]
+    items_schema = draft_tool.input_schema["properties"]["commands"]["items"]
+    assert set(items_schema["required"]) == {"unit", "type", "payload"}
+    assert "unit" in items_schema["properties"]
+    assert "type" in items_schema["properties"]
+    assert "payload" in items_schema["properties"]
+
+    user = make_user(db, "cmd_user")
+    proj = projects_lifecycle.create_project(
+        db,
+        user,
+        name="cmd_proj",
+        baseline_resolution="1h",
+        baseline_start_year=2026,
+        baseline_scenario_mode="single",
+    )
+    with pytest.raises(AppError) as exc:
+        projects_lifecycle.update_draft(
+            db,
+            user,
+            proj.id,
+            [{"type": "model.upsert_device", "payload": {}}],
+        )
+    assert exc.value.code == "PROJ-CMD-001"
+    assert exc.value.location is not None
+    assert exc.value.location["field"] == "commands[0]"
+
+
+def test_p1_2_validate_project_catches_outputs_and_port_direction(db: Session) -> None:
+    """P1-2: validate_project 在提交前检出缺少 outputs.series/metrics 与错误端口方向。"""
+    user = make_user(db, "val_user")
+    seed_official_devices(db, user.id)
+    db.commit()
+    proj = projects_lifecycle.create_project(
+        db,
+        user,
+        name="val_proj",
+        baseline_resolution="1h",
+        baseline_start_year=2026,
+        baseline_scenario_mode="single",
+    )
+    # 先通过正常命令写入两台设备与一条反向连接（electric_load.electricity_in 为 in，不得作为 from_port）
+    projects_lifecycle.update_draft(
+        db,
+        user,
+        proj.id,
+        [
+            {
+                "id": "d1",
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {
+                    "name": "eload",
+                    "device_type": "ies.device.electric_load",
+                    "kind": "existing",
+                    "params": {},
+                },
+            },
+            {
+                "id": "d2",
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {
+                    "name": "grid",
+                    "device_type": "ies.device.grid_connection",
+                    "kind": "existing",
+                    "params": {},
+                },
+            },
+            {
+                "id": "c1",
+                "unit": "model",
+                "type": "model.upsert_connection",
+                "payload": {
+                    "name": "c_rev",
+                    "from_device": "eload",
+                    "from_port": "electricity_in",
+                    "to_device": "grid",
+                    "to_port": "electricity",
+                },
+            },
+        ],
+    )
+    report = precheck_uc.validate_project(db, proj.id, include_data=False, user_id=user.id)
+    codes = {d.code for d in report.diagnostics if d.blocking}
+    assert "ASM-EDGE-001" in codes
+
+    # 直接检查 _check_outputs 对缺 series/metrics 的阻断
+    diags: list[Any] = []
+    precheck_uc._check_outputs({"outputs": {}}, diags)
+    out_codes = [(d.code, d.params.get("field")) for d in diags]
+    assert ("ASM-SYN-004", "outputs.series") in out_codes
+    assert ("ASM-SYN-004", "outputs.metrics") in out_codes
+
+
+def test_p1_3_create_dataset_preserves_caller_created_by(db: Session) -> None:
+    """P1-3: 非 1 号工程师创建数据集时 created_by 记录真实调用人 ID。"""
+    _first = make_user(db, "first_user")
+    engineer = make_user(db, "second_engineer")
+    assert engineer.id != 1
+    proj = projects_lifecycle.create_project(
+        db,
+        engineer,
+        name="ds_proj",
+        baseline_resolution="1h",
+        baseline_start_year=2026,
+        baseline_scenario_mode="single",
+    )
+    ds = datasets_lifecycle.create_dataset_case(
+        db, engineer, project_id=proj.id, name="eng_load_ds"
+    )
+    assert ds.created_by == engineer.id
+
+
+def test_p2_5_baseline_start_year_rejects_zero_and_out_of_range(
+    client: TestClient, db: Session
+) -> None:
+    """P2-5: baseline_start_year=0 或超出 [1, 9999] 在创建项目边界被明确拒绝。"""
+    user = make_user(db, "year_user")
+    headers = login_headers(client, user)
+    resp_zero = client.post(
+        "/api/projects",
+        json={
+            "name": "bad_year_0",
+            "baseline_resolution": "1h",
+            "baseline_start_year": 0,
+            "baseline_scenario_mode": "single",
+        },
+        headers=headers,
+    )
+    assert resp_zero.status_code in (400, 422), resp_zero.text
+
+    resp_neg = client.post(
+        "/api/projects",
+        json={
+            "name": "bad_year_neg",
+            "baseline_resolution": "1h",
+            "baseline_start_year": -10,
+            "baseline_scenario_mode": "single",
+        },
+        headers=headers,
+    )
+    assert resp_neg.status_code in (400, 422), resp_neg.text
+
+    resp_ok = client.post(
+        "/api/projects",
+        json={
+            "name": "good_year_2026",
+            "baseline_resolution": "1h",
+            "baseline_start_year": 2026,
+            "baseline_scenario_mode": "single",
+        },
+        headers=headers,
+    )
+    assert resp_ok.status_code == 201, resp_ok.text
+    assert resp_ok.json()["project"]["project_baseline"]["start_year"] == 2026

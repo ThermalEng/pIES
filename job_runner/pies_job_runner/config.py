@@ -51,6 +51,7 @@ class JobRunnerSettings(BaseSettings):
     docker_host: str | None = Field(default=None)
     cgroup_root: Path = Field(default=Path("/sys/fs/cgroup"))
     container_user: str = Field(default="10001:10001")
+    container_name_prefix: str = Field(default="")
     required_images: str = Field(default="")
     default_build_timeout_seconds: int = Field(default=600, ge=10, le=3600)
 
