@@ -555,7 +555,7 @@ def _check_topology(
                         severity=SEVERITY_ERROR,
                         message_key="ies.diag.asm.edge.bad_source",
                         params={
-                            "connection": cname,
+                            "edge": cname,
                             "from": f"{f_dev}.{f_port}",
                             "direction": f_dir,
                         },
@@ -574,7 +574,7 @@ def _check_topology(
                         severity=SEVERITY_ERROR,
                         message_key="ies.diag.asm.edge.bad_sink",
                         params={
-                            "connection": cname,
+                            "edge": cname,
                             "to": f"{t_dev}.{t_port}",
                             "from_direction": f_dir,
                             "to_direction": t_dir,
