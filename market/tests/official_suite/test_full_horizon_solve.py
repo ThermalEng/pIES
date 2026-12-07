@@ -30,7 +30,6 @@ import pytest  # type: ignore[import-untyped]
 from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model  # noqa: E402
 from assembly_fixture import declare_compute_device  # noqa: E402
 from auth_helpers import make_user  # noqa: E402
-from bundle_testkit import materialized_file
 from device_testkit import validate_project_export  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from iesplan.api import projects as projects_api  # noqa: E402
