@@ -133,8 +133,10 @@ test('cost and tariff GUI: no inferred cost, atomic draft save, reload, last-wri
   await page.reload()
   await expect(page.locator('input[id^="tariff-id-"]')).toHaveCount(1)
   await expect(page.locator('input[id^="tariff-id-"]')).toHaveValue('edited_meter')
-  assertMainErrors()
-  assertSecondErrors()
+  // Planning has not been saved in this fixture. The public read contract
+  // returns 404; only that exact response on each page load is expected.
+  assertMainErrors([{ method: 'GET', path: `/api/projects/${pid}/planning-config`, status: 404, times: 3 }])
+  assertSecondErrors([{ method: 'GET', path: `/api/projects/${pid}/planning-config`, status: 404, times: 1 }])
   await context.close()
 })
 
@@ -221,6 +223,8 @@ test('empty model: explicitly remove orphan cost and tariff bindings, then persi
   await expect(page.locator('#binding-mode-grid1')).toHaveCount(0)
   await expect(page.locator('input[id^="tariff-id-"]')).toHaveCount(0)
   await expect(page.getByText(/原草稿存在已移除的设备绑定|Bindings for removed instances/)).toHaveCount(0)
-  session.assertNoErrors()
+  session.assertNoErrors([
+    { method: 'GET', path: `/api/projects/${pid}/planning-config`, status: 404, times: 2 },
+  ])
   await context.close()
 })
