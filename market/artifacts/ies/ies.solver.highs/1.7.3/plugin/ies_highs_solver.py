@@ -218,6 +218,17 @@ def _write_solution_v1(
     os.replace(pending, target)
 
 
+def _write_initial_status(sol_path: str | None, num_col: int) -> None:
+    if sol_path is None:
+        return
+    import highspy
+
+    with _timed_stage("initial_status_write"):
+        _write_solution_v1(sol_path, model_status=highspy.HighsModelStatus.kNotset,
+                           feasible=False, objective=None, best_bound=None, relative_gap=None,
+                           primals=(), original_model_verified=False, model_num_columns=num_col)
+
+
 def _normalize_sense(sense: object) -> str:
     sense_name = str(sense)
     if sense_name in ("minimize", "ObjSense.kMinimize"):
@@ -337,7 +348,13 @@ _SOS_HEADER = re.compile(rb"(?m)^SOS[ \t]*\r?$")
 
 
 def _has_sos1(mps_path: str) -> bool:
-    with open(mps_path, "rb") as source:
+    try:
+        source = open(mps_path, "rb")
+    except OSError:
+        # Feature detection does not own model I/O errors. The real reader
+        # reports them within its read_model stage, for native and SOS paths.
+        return False
+    with source:
         prefix = source.read(256)
         if b"\n* PIES_SOS1\n" in prefix:
             return True
@@ -444,16 +461,16 @@ def _solve_model(
     with _timed_stage("read_model"):
         if handle.readModel(mps_path) != highspy.HighsStatus.kOk:
             raise RuntimeError(f"MPS 读取失败: {mps_path!r}")
-    _write_solution_v1(initial_solution_path, model_status=highspy.HighsModelStatus.kNotset,
-                       feasible=False, objective=None, best_bound=None, relative_gap=None,
-                       primals=(), original_model_verified=False,
-                       model_num_columns=int(handle.getNumCol()))
     _set_highs_option(handle, "random_seed", seed)
     if threads is not None:
         _set_highs_option(handle, "threads", threads)
     _set_highs_option(handle, "time_limit", time_limit)
+    _write_initial_status(initial_solution_path, int(handle.getNumCol()))
     with _timed_stage("run"):
         if handle.run() == highspy.HighsStatus.kError:
+            if initial_solution_path is not None:
+                # Only this run's empty initial status has been published.
+                Path(initial_solution_path).unlink()
             raise RuntimeError("HiGHS 求解执行错误")
     return handle, handle.getModelStatus()
 
@@ -2544,9 +2561,7 @@ def _run_accelerated_solve(
         )
     else:
         plan = None
-    _write_solution_v1(sol_path, model_status=highspy.HighsModelStatus.kNotset,
-                       feasible=False, objective=None, best_bound=None, relative_gap=None,
-                       primals=(), original_model_verified=False, model_num_columns=num_col)
+    _write_initial_status(sol_path, num_col)
 
     if sos1:
         last_status = _run_sos1_solve(

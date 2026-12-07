@@ -584,7 +584,7 @@ def test_stage_timing_logs_cover_success_read_and_write_failures(tmp_path: Path)
     mps_text = _tiny_model(lower=0.0, upper=5.0, obj_coeff=1.0)
     (tmp_path / "problem.mps").write_text(mps_text, encoding="utf-8")
 
-    # 正常完成：read_model -> run -> solution_write 三阶段均写 start/end 与 status=ok
+    # 正常完成：读模、初始状态、求解、最终写解均记录 start/end。
     ok_proc = subprocess.run(
         [
             HIGHS_ADAPTER_PATH,
@@ -607,6 +607,8 @@ def test_stage_timing_logs_cover_success_read_and_write_failures(tmp_path: Path)
     assert [(r["stage"], r["event"]) for r in ok_records] == [
         ("read_model", "start"),
         ("read_model", "end"),
+        ("initial_status_write", "start"),
+        ("initial_status_write", "end"),
         ("run", "start"),
         ("run", "end"),
         ("solution_write", "start"),
@@ -646,7 +648,7 @@ def test_stage_timing_logs_cover_success_read_and_write_failures(tmp_path: Path)
     assert read_records[1]["status"] == "error"
     assert float(read_records[1]["elapsed_seconds"]) >= 0.0
 
-    # 写解失败：read_model/run 为 ok，solution_write 报 status=error
+    # 初始状态写出失败时即终止，不启动求解。
     err_write = subprocess.run(
         [
             HIGHS_ADAPTER_PATH,
@@ -669,12 +671,10 @@ def test_stage_timing_logs_cover_success_read_and_write_failures(tmp_path: Path)
     assert [(r["stage"], r["event"]) for r in write_records] == [
         ("read_model", "start"),
         ("read_model", "end"),
-        ("run", "start"),
-        ("run", "end"),
-        ("solution_write", "start"),
-        ("solution_write", "end"),
+        ("initial_status_write", "start"),
+        ("initial_status_write", "end"),
     ]
-    assert [r["status"] for r in write_records if r["event"] == "end"] == ["ok", "ok", "error"]
+    assert [r["status"] for r in write_records if r["event"] == "end"] == ["ok", "error"]
 
 
 def _knapsack_mps(*, n: int, m: int, rhs: float, seed: int) -> str:
