@@ -98,11 +98,14 @@ def presolve_fixed_columns(
     fixed_by_pos = array("d", [0.0]) * orig_num_cols
     fixed_count = 0
     proven = proven_fixed or {}
+    sos_members = {name for _, x, y in model.sos1 for name in (x, y)}
 
     for orig_pos, decl in enumerate(col_order):
         if checkpoint is not None and orig_pos % 4096 == 0:
             checkpoint()
         name, lo, hi, kind = columns.values_at(decl)
+        if name in sos_members:
+            continue
         val: float | None = None
         if lo is not None and hi is not None and math.isfinite(lo) and lo == hi:
             val = float(lo)
@@ -223,6 +226,7 @@ def presolve_fixed_columns(
         row_positions=new_row_order,
         objective=new_objective,
         sense=model.sense,
+        sos1=model.sos1,
     )
     return PresolveResult(
         model=new_model,
@@ -270,6 +274,7 @@ def presolve_and_freeze(
     *,
     proven_fixed: Mapping[str, float] | None = None,
     checkpoint: Callable[[], None] | None = None,
+    sos1: Sequence[tuple[str, str, str]] = (),
 ) -> DirectPresolveResult:
     """Substitute proven fixed columns directly during final sparse matrix assembly.
 
@@ -281,7 +286,7 @@ def presolve_and_freeze(
     orig_num_rows = len(rows)
     num_symbols = len(columns.symbols)
     if orig_num_cols == 0:
-        frozen = SparseModel.freeze(columns, rows, objective, sense, checkpoint)
+        frozen = SparseModel.freeze(columns, rows, objective, sense, checkpoint, sos1=sos1)
         return DirectPresolveResult(
             model=frozen,
             fixed_values={},
@@ -302,6 +307,7 @@ def presolve_and_freeze(
     slot_fixed_val = array("d", [0.0]) * num_symbols
     surviving_decls: list[int] = []
     fixed_values: dict[str, float] = {}
+    sos_members = {name for _, x, y in sos1 for name in (x, y)}
 
     for decl in range(orig_num_cols):
         if checkpoint is not None and decl % 4096 == 0:
@@ -320,6 +326,8 @@ def presolve_and_freeze(
             cand = float(proven[name])
             if math.isfinite(cand) and (lo is None or cand >= lo) and (hi is None or cand <= hi):
                 val = cand
+        if name in sos_members:
+            val = None
         if val is not None and col_kinds[decl] and val not in (0.0, 1.0):
             # Never silently eliminate an infeasible non-integer binary bound.
             val = None
@@ -334,7 +342,7 @@ def presolve_and_freeze(
 
     fixed_count = len(fixed_values)
     if fixed_count == 0 or not surviving_decls:
-        frozen = SparseModel.freeze(columns, rows, objective, sense, checkpoint)
+        frozen = SparseModel.freeze(columns, rows, objective, sense, checkpoint, sos1=sos1)
         slot_to_pos = array("q", [-1]) * num_symbols
         for decl in range(orig_num_cols):
             slot_to_pos[col_slots[decl]] = frozen.column_positions[decl]
@@ -458,6 +466,7 @@ def presolve_and_freeze(
         row_positions=new_row_positions,
         objective=new_objective,
         sense=sense,
+        sos1=tuple(sos1),
     )
     return DirectPresolveResult(
         model=new_model,

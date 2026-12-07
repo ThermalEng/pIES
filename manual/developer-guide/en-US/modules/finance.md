@@ -44,7 +44,7 @@ Here `t=0..H` covers construction and operating periods, `R_gross` is tax-inclus
 
 ### Solver Capability Boundaries
 
-Products of known constants (tax rates, prices, fixed depreciation factors) and decision variables stay linear or pre-merged; `max`/`min` piecewise tax branches and cross-period balances use exact linearization encodings requiring finite bounds over tax bases and cumulative balances; unsupported nonlinearities or unmet capabilities fail cleanly with capability diagnostics at submission.
+Products of known constants (tax rates, prices, fixed depreciation factors) and decision variables stay linear or pre-merged. Generators encode tax branches and cross-period balances exactly. VAT paid/credit and income profit/generated-loss splits can use sign elimination or two-member SOS1 without unrelated capacity limits; other Big-M relations still require their necessary finite bounds. See [Computation Generators](generators.md#unified-bounds) for encoding and diagnostic boundaries.
 
 ## Project Evaluation, Construction Timeline, and Sealed Results
 

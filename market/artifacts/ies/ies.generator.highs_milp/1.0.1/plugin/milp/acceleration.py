@@ -315,6 +315,12 @@ def build_acceleration_payload(
         if fam["kind"] == "technical":
             technical_pairs.extend(fam["pairs"])
     technical_pairs.sort(key=lambda item: item[0])
+    global_continuous = sorted({
+        int(col) for group in sources.get("groups", ())
+        if group.get("role") == "column:planning"
+        for col in _iter_group_col_positions(model, group["targets"])
+        if model.columns.values_at(model.column_order[col])[3] == "continuous"
+    })
     return {
         "schema": ACCELERATION_SCHEMA,
         "schema_version": ACCELERATION_SCHEMA_VERSION,
@@ -323,6 +329,7 @@ def build_acceleration_payload(
         "technical_mutex_pairs": technical_pairs,
         "complementarity_families": families,
         "non_mutex_integer_cols": non_mutex_ints,
+        "global_continuous_cols": global_continuous,
     }
 
 

@@ -52,6 +52,8 @@ On the **Cost & tariff bindings** page, associate device instances with financia
 4. **System technical equations (optional)**: To declare cross-device energy allocation, source accounts, or auxiliary system output series, edit `system_equations` and `outputs` in **System technical equations** and save to the draft (see [Network Boundaries and System Equations](../../developer-guide/en-US/formats/network-relations.md)).
 5. Click **Save planning config** to generate a new revision.
 
+With the official generator, positive/negative VAT and income-tax splits do not require artificial capacity limits. Technical relations and other financial constraints still need their necessary bounds. A time-limited task with a feasible plan can be viewed and evaluated, but feasibility does not prove the chosen capacity is optimal; an uncertified bound or Gap is shown as `—`.
+
 ---
 
 ## 4. Calculation Config (13-Field Contract, Stage Plugin Catalog & Parallel Evaluators)

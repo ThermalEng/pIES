@@ -32,12 +32,18 @@ from __future__ import annotations
 import itertools
 import json
 import math
+import mmap
+import os
+import re
 import resource
 import sys
+import tempfile
 import time
 from array import array
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from pathlib import Path
 from typing import NamedTuple
 
 
@@ -104,6 +110,7 @@ _ACCELERATION_SCHEMA_VERSION = "1.0.0"
 _MUTEX_CONFLICT_TOLERANCE = 1e-7
 _IPM_LP_MIN_COLS = 10_000
 _LARGE_MIP_SINGLE_THREAD_COLS = 1_000_000
+_FIRST_ORDER_LP_MIN_COLS = 5_000_000
 _MAX_STRATEGIC_ENUM_BINARIES = 4
 _INTEGER_TOLERANCE = 1e-6
 _TIEBREAK_MAX_REL_GAP = 1e-6
@@ -131,6 +138,20 @@ def _set_highs_time_limit(handle, budget_seconds: float, *, cumulative: bool = T
     _set_highs_option(handle, "time_limit", elapsed + budget_seconds)
 
 
+def _set_root_lp_solver(handle, num_col: int) -> str:
+    """Keep huge LP roots out of IPX's long basis-construction phase.
+
+    PDLP uses the same original matrix and HiGHS feasibility checks. Its
+    incomplete iterates never become feasible solutions or certified bounds.
+    Restricted LP polishing still uses IPM after the integer/idle fixes.
+    """
+    method = "pdlp" if num_col >= _FIRST_ORDER_LP_MIN_COLS else "ipm"
+    if method == "pdlp":
+        _set_highs_option(handle, "pdlp_d_gap_tol", 1e-9)
+    _set_highs_option(handle, "solver", method)
+    return method
+
+
 def remaining_solve_budget(
     deadline: float,
     *,
@@ -149,12 +170,15 @@ def remaining_solve_budget(
 
 
 def _write_text(sol_path: str, content: str) -> None:
-    with open(sol_path, "w", encoding="utf-8") as stream:
+    target = Path(sol_path)
+    pending = target.with_name(target.name + ".pending")
+    with pending.open("w", encoding="utf-8") as stream:
         stream.write(content)
+    os.replace(pending, target)
 
 
 def _write_solution_v1(
-    sol_path: str,
+    sol_path: str | None,
     *,
     model_status: object,
     feasible: bool,
@@ -169,7 +193,13 @@ def _write_solution_v1(
     subdomain_relative_gap: float | None = None,
     model_num_columns: int | None = None,
 ) -> None:
-    with open(sol_path, "w", encoding="utf-8") as stream:
+    # Internal SOS1 nodes retain their incumbent in _SolveState; only the
+    # outer original-domain solve owns a public solution file.
+    if sol_path is None:
+        return
+    target = Path(sol_path)
+    pending = target.with_name(target.name + ".pending")
+    with pending.open("w", encoding="utf-8") as stream:
         for line in _iter_solution_v1_lines(
             model_status=model_status,
             feasible=feasible,
@@ -185,6 +215,7 @@ def _write_solution_v1(
             model_num_columns=model_num_columns,
         ):
             stream.write(line)
+    os.replace(pending, target)
 
 
 def _normalize_sense(sense: object) -> str:
@@ -205,6 +236,7 @@ class _SolveState:
         sense: object = "minimize",
         sol_path: str | None = None,
         model_num_columns: int | None = None,
+        retain_primals: bool = False,
     ) -> None:
         self.sense = _normalize_sense(sense)
         self.sol_path = sol_path
@@ -212,6 +244,9 @@ class _SolveState:
         self.best_obj: float | None = None
         self.best_is_optimal = False
         self.written = False
+        self.retain_primals = retain_primals
+        self.best_primals: array | None = None
+        self.best_bound: float | None = None
 
     def record(
         self,
@@ -260,6 +295,9 @@ class _SolveState:
                 model_num_columns=self.model_num_columns,
             )
         self.best_obj = obj
+        self.best_bound = best_bound
+        if self.retain_primals:
+            self.best_primals = array("d", primals)
         if is_optimal:
             self.best_is_optimal = True
         self.written = True
@@ -295,12 +333,109 @@ class _SolveState:
         )
 
 
+_SOS_HEADER = re.compile(rb"(?m)^SOS[ \t]*\r?$")
+
+
+def _has_sos1(mps_path: str) -> bool:
+    with open(mps_path, "rb") as source:
+        prefix = source.read(256)
+        if b"\n* PIES_SOS1\n" in prefix:
+            return True
+        if not prefix:
+            return False
+        # The comment is only a fast hint; ordinary third-party MPS files
+        # can declare SOS1 without any pIES-specific marker.
+        with mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
+            return _SOS_HEADER.search(mapped) is not None
+
+
+def _read_model(handle, mps_path: str) -> tuple[tuple[int, int], ...]:
+    """Read the official standard SOS1 tail separately from HiGHS's LP reader.
+
+    HiGHS 1.7 does not parse SOS. Only the small marked tail is parsed here;
+    the matrix prefix is copied in bounded chunks, without a Python matrix
+    copy or changes to column order. SOS constraints are solved below by
+    the exact disjunction x == 0 OR y == 0.
+    """
+    if not _has_sos1(mps_path):
+        _check_highs_ok(handle.readModel(mps_path), "readModel")
+        return ()
+    with open(mps_path, "rb") as source, tempfile.TemporaryDirectory(prefix="pies-sos1-") as tmp:
+        size = source.seek(0, 2)
+        window = min(size, 65536)
+        while True:
+            source.seek(size - window)
+            tail = source.read(window)
+            match = _SOS_HEADER.search(tail)
+            if match is not None:
+                offset = size - window + match.start()
+                break
+            if window == size:
+                raise ValueError("PIES_SOS1 标记缺少 SOS 节")
+            window = min(size, 2 * window)
+        lines = tail[match.end():].lstrip(b"\r\n").splitlines(keepends=True)
+        names: list[tuple[str, str]] = []
+        members: list[str] = []
+        rest_at = len(lines)
+        for at, line in enumerate(lines):
+            if not line.strip() or line.startswith(b"*"):
+                continue
+            if line[:1] not in (b" ", b"\t"):
+                rest_at = at
+                break
+            parts = line.split()
+            if parts and parts[0] == b"S1":
+                if members:
+                    if len(members) != 2:
+                        raise ValueError("官方 SOS1 须有两个成员")
+                    names.append(tuple(members))
+                members = []
+            elif len(parts) == 2:
+                members.append(parts[0].decode("utf-8"))
+            else:
+                raise ValueError("非法 SOS1 记录")
+        if len(members) != 2:
+            raise ValueError("官方 SOS1 须有两个成员")
+        names.append(tuple(members))
+        clean_path = str(Path(tmp) / "linear.mps")
+        source.seek(0)
+        with open(clean_path, "wb") as clean:
+            remaining = offset
+            while remaining:
+                block = source.read(min(1048576, remaining))
+                clean.write(block)
+                remaining -= len(block)
+            clean.writelines(lines[rest_at:])
+        _check_highs_ok(handle.readModel(clean_path), "readModel(SOS1 relaxation)")
+    wanted = {name for pair in names for name in pair}
+    positions = {}
+    # getColByName builds a model-wide hash. HiGHS 1.7 copies that hash into
+    # presolve and clears its retained buckets on EVERY row-bound change.
+    # Index lookup avoids this quadratic work and stores only SOS members.
+    for col in range(int(handle.getNumCol())):
+        status, name = handle.getColName(col)
+        _check_highs_ok(status, "getColName(SOS1)")
+        if name in wanted:
+            positions[name] = col
+            if len(positions) == len(wanted):
+                break
+    if wanted - positions.keys():
+        raise ValueError("SOS1 引用了未知求解列")
+    pairs = []
+    for x, y in names:
+        if x == y:
+            raise ValueError("SOS1 两个成员须不同")
+        pairs.append((positions[x], positions[y]))
+    return tuple(pairs)
+
+
 def _solve_model(
     mps_path: str,
     time_limit: float,
     seed: int,
     *,
     threads: int | None = None,
+    initial_solution_path: str | None = None,
 ):
     """读 MPS 并真实求解，返回 ``(h, model_status)``；失败抛异常。"""
     import highspy
@@ -309,6 +444,10 @@ def _solve_model(
     with _timed_stage("read_model"):
         if handle.readModel(mps_path) != highspy.HighsStatus.kOk:
             raise RuntimeError(f"MPS 读取失败: {mps_path!r}")
+    _write_solution_v1(initial_solution_path, model_status=highspy.HighsModelStatus.kNotset,
+                       feasible=False, objective=None, best_bound=None, relative_gap=None,
+                       primals=(), original_model_verified=False,
+                       model_num_columns=int(handle.getNumCol()))
     _set_highs_option(handle, "random_seed", seed)
     if threads is not None:
         _set_highs_option(handle, "threads", threads)
@@ -343,6 +482,7 @@ class _AccelerationPlan(NamedTuple):
     strategic_int_cols: tuple[int, ...]
     step_int_cols: tuple[int, ...]
     has_explicit_int_metadata: bool
+    global_continuous_cols: tuple[int, ...] = ()
 
 
 def _validate_pair_list(
@@ -471,6 +611,12 @@ def _load_structured_acceleration(
                 seen_ints.add(c_int)
                 target.append(c_int)
 
+    globals_raw = doc.get("global_continuous_cols", [])
+    if (not isinstance(globals_raw, list)
+            or any(not _is_strict_int(col) or not 0 <= col < expected_num_col
+                   for col in globals_raw)
+            or len(set(globals_raw)) != len(globals_raw)):
+        raise ValueError("acceleration global_continuous_cols 须为不重复的合法列索引数组")
     return _AccelerationPlan(
         pairs=tuple(pairs),
         pair_families=tuple(pair_families),
@@ -478,6 +624,7 @@ def _load_structured_acceleration(
         strategic_int_cols=tuple(sorted(strategic_cols)),
         step_int_cols=tuple(sorted(step_cols)),
         has_explicit_int_metadata=has_explicit_int,
+        global_continuous_cols=tuple(sorted(globals_raw)),
     )
 
 
@@ -533,11 +680,10 @@ def _relax_mutex_pairs_in_place(
         handle.changeColsBounds(n, bin_cols, zeros, zeros),
         "changeColsBounds(relax)",
     )
-    ch_row = handle.changeRowBounds
-    inf = math.inf
-    for _bin_col, _x_col, _y_col, row_x, row_y in pairs:
-        _check_highs_ok(ch_row(row_x, row_bounds[row_x][0], inf), "changeRowBounds(relax row_x)")
-        _check_highs_ok(ch_row(row_y, row_bounds[row_y][0], inf), "changeRowBounds(relax row_y)")
+    for pair in pairs:
+        for row in pair[3:5]:
+            _check_highs_ok(handle.changeRowBounds(row, row_bounds[row][0], math.inf),
+                            "changeRowBounds(relax)")
 
 
 def _restore_mutex_pairs_in_place(
@@ -560,13 +706,10 @@ def _restore_mutex_pairs_in_place(
         handle.changeColsBounds(n, bin_cols, [0.0] * n, [1.0] * n),
         "changeColsBounds(restore)",
     )
-    ch_row = handle.changeRowBounds
     for idx in indices:
-        _bin_col, _x_col, _y_col, row_x, row_y = pairs[idx]
-        lo_x, hi_x = row_bounds[row_x]
-        lo_y, hi_y = row_bounds[row_y]
-        _check_highs_ok(ch_row(row_x, lo_x, hi_x), "changeRowBounds(restore row_x)")
-        _check_highs_ok(ch_row(row_y, lo_y, hi_y), "changeRowBounds(restore row_y)")
+        for row in pairs[idx][3:5]:
+            _check_highs_ok(handle.changeRowBounds(row, *row_bounds[row]),
+                            "changeRowBounds(restore)")
 
 
 def _verify_relaxed_mutex_pairs(
@@ -672,7 +815,7 @@ def _run_lp_polish_incumbent(
     handle,
     *,
     num_col: int,
-    primals: Sequence[float],
+    primals: Sequence[float] | None,
     pairs: Sequence[tuple[int, int, int, int, int]],
     active_pair_indices: Sequence[int],
     relaxed_indices: Sequence[int],
@@ -681,6 +824,7 @@ def _run_lp_polish_incumbent(
     row_bounds: Mapping[int, tuple[float, float]],
     budget: float,
     tol: float,
+    zero_cols: Sequence[int] = (),
 ) -> tuple[float, array] | None:
     """Project LP primal onto active binaries/ints and solve one fast restricted LP for an incumbent."""
     import highspy
@@ -689,6 +833,7 @@ def _run_lp_polish_incumbent(
     fix_vals: list[float] = []
     orig_lo: list[float] = []
     orig_hi: list[float] = []
+    orig_integrality = []
     seen: set[int] = set()
 
     for idx in active_pair_indices:
@@ -696,18 +841,20 @@ def _run_lp_polish_incumbent(
         if bin_col in seen:
             continue
         seen.add(bin_col)
-        z_val = 1.0 if float(primals[x_col]) >= float(primals[y_col]) else 0.0
+        z_val = (1.0 if primals is not None and float(primals[x_col]) >= float(primals[y_col])
+                 else 0.0)
         fix_cols.append(bin_col)
         fix_vals.append(z_val)
         orig_lo.append(0.0)
         orig_hi.append(1.0)
+        orig_integrality.append(highspy.HighsVarType.kInteger)
 
     for col in non_mutex_int_cols:
         if col in seen:
             continue
         seen.add(col)
         lo, hi = non_mutex_bounds[col]
-        rounded = float(round(float(primals[col])))
+        rounded = float(round(float(primals[col]))) if primals is not None else 0.0
         if math.isfinite(lo):
             rounded = max(rounded, math.ceil(lo - 1e-9))
         if math.isfinite(hi):
@@ -716,6 +863,21 @@ def _run_lp_polish_incumbent(
         fix_vals.append(rounded)
         orig_lo.append(lo)
         orig_hi.append(hi)
+        orig_integrality.append(highspy.HighsVarType.kInteger)
+
+    zero_bounds = _fetch_col_bounds(handle, zero_cols)
+    for col in zero_cols:
+        if col in seen:
+            continue
+        lo, hi = zero_bounds[col]
+        if not lo <= 0.0 <= hi:
+            return None
+        seen.add(col)
+        fix_cols.append(col)
+        fix_vals.append(0.0)
+        orig_lo.append(lo)
+        orig_hi.append(hi)
+        orig_integrality.append(highspy.HighsVarType.kContinuous)
 
     if not fix_cols or budget <= 0.0:
         return None
@@ -762,9 +924,12 @@ def _run_lp_polish_incumbent(
             "changeColsBounds(polish_restore)",
         )
         _check_highs_ok(
-            handle.changeColsIntegrality(n, fix_cols, [highspy.HighsVarType.kInteger] * n),
+            handle.changeColsIntegrality(n, fix_cols, orig_integrality),
             "changeColsIntegrality(polish_restore)",
         )
+        # The restricted LP basis must not suppress presolve of the restored
+        # full domain (in particular before PDLP, which cannot use free rows).
+        _check_highs_ok(handle.clearSolver(), "clearSolver(polish_restore)")
 
     elapsed = time.monotonic() - started
     _log_stage(
@@ -1113,7 +1278,7 @@ def _run_on_demand_mutex_recovery(
         _set_highs_time_limit(handle, solve_budget, cumulative=is_pure_lp_round)
         round_started = time.monotonic()
         if use_ipm:
-            _set_highs_option(handle, "solver", "ipm")
+            _set_root_lp_solver(handle, num_col)
         try:
             if handle.run() == highspy.HighsStatus.kError:
                 raise RuntimeError("HiGHS 求解执行错误")
@@ -1547,6 +1712,22 @@ def _fetch_col_bounds(handle, cols: Sequence[int]) -> dict[int, tuple[float, flo
     return bounds
 
 
+def _seed_zero_columns(plan):
+    """Try an idle largest family; this is only a checked primal heuristic.
+
+    Fixing both complementary flows can expose otherwise long chains of
+    zero equalities to presolve. Family size comes from matrix metadata,
+    without interpreting devices, names, units, or engineering semantics.
+    """
+    if not plan.pair_families:
+        return plan.global_continuous_cols
+    family = Counter(plan.pair_families).most_common(1)[0][0]
+    return sorted(set(plan.global_continuous_cols) | {
+        col for pair, current in zip(plan.pairs, plan.pair_families, strict=True)
+        if current == family for col in pair[1:3]
+    })
+
+
 def _run_structured_milp(
     handle,
     sol_path: str,
@@ -1570,6 +1751,27 @@ def _run_structured_milp(
     step_cols = plan.step_int_cols
     all_non_mutex_ints = sorted(set(strategic_cols) | set(step_cols))
 
+    seed = None
+    seed_budget = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
+    if (sol_path is not None and num_col >= _LARGE_MIP_SINGLE_THREAD_COLS
+            and len(pairs) >= 100_000 and plan.has_explicit_int_metadata
+            and seed_budget is not None):
+        seed = _run_lp_polish_incumbent(
+            handle, num_col=num_col, primals=None, pairs=pairs,
+            active_pair_indices=range(len(pairs)), relaxed_indices=(),
+            non_mutex_int_cols=all_non_mutex_ints,
+            non_mutex_bounds=_fetch_col_bounds(handle, all_non_mutex_ints),
+            row_bounds=row_bounds, budget=min(120.0, seed_budget * 0.5),
+            tol=_MUTEX_CONFLICT_TOLERANCE,
+            zero_cols=_seed_zero_columns(plan),
+        )
+        if seed is not None:
+            seed_obj, seed_primals = seed
+            state.record(objective_value=seed_obj, primals=seed_primals,
+                         model_status=highspy.HighsModelStatus.kTimeLimit,
+                         solve_domain="restricted", original_model_verified=True,
+                         sol_path=sol_path)
+
     if not all_non_mutex_ints:
         return _run_on_demand_mutex_recovery(
             handle,
@@ -1586,6 +1788,7 @@ def _run_structured_milp(
             family_names=plan.family_names,
             has_non_mutex_int=(False if plan.has_explicit_int_metadata else None),
             explicit_threads=explicit_threads,
+            initial_incumbent=seed[1] if seed is not None else None,
         )
 
     non_mutex_bounds = _fetch_col_bounds(handle, all_non_mutex_ints)
@@ -1613,25 +1816,27 @@ def _run_structured_milp(
             "changeColsIntegrality(root_restore)",
         )
         _restore_mutex_pairs_in_place(handle, pairs, list(range(len(pairs))), row_bounds)
-        _write_solution_v1(
-            sol_path,
-            model_status=highspy.HighsModelStatus.kTimeLimit,
-            feasible=False,
-            objective=None,
-            best_bound=None,
-            relative_gap=None,
-            primals=(),
-            solve_domain="valid_relaxation",
-            original_model_verified=True,
-            model_num_columns=state.model_num_columns,
-        )
+        if not state.written:
+            _write_solution_v1(
+                sol_path,
+                model_status=highspy.HighsModelStatus.kTimeLimit,
+                feasible=False,
+                objective=None,
+                best_bound=None,
+                relative_gap=None,
+                primals=(),
+                solve_domain="valid_relaxation",
+                original_model_verified=True,
+                model_num_columns=state.model_num_columns,
+            )
         return highspy.HighsModelStatus.kTimeLimit
 
     use_ipm = num_col >= _IPM_LP_MIN_COLS
     _set_highs_time_limit(handle, root_budget, cumulative=True)
     root_started = time.monotonic()
+    root_method = "simplex"
     if use_ipm:
-        _set_highs_option(handle, "solver", "ipm")
+        root_method = _set_root_lp_solver(handle, num_col)
     try:
         if handle.run() == highspy.HighsStatus.kError:
             raise RuntimeError("HiGHS 根节点 LP 松弛求解错误")
@@ -1643,7 +1848,7 @@ def _run_structured_milp(
             _set_highs_option(handle, "solver", "choose")
 
     _log_stage(
-        "root_ipm",
+        f"root_{root_method}",
         "end",
         elapsed_seconds=root_elapsed,
         status=(
@@ -1761,7 +1966,7 @@ def _run_structured_milp(
                     use_branch_ipm = num_col >= _IPM_LP_MIN_COLS
                     _set_highs_time_limit(handle, branch_budget, cumulative=True)
                     if use_branch_ipm:
-                        _set_highs_option(handle, "solver", "ipm")
+                        _set_root_lp_solver(handle, num_col)
                     try:
                         if handle.run() == highspy.HighsStatus.kError:
                             raise RuntimeError("HiGHS 战略分支 LP 求解错误")
@@ -1916,21 +2121,16 @@ def _run_structured_milp(
                 rel_gap = max(0.0, best_branch_obj - global_bound) / max(1.0, abs(best_branch_obj))
             else:
                 rel_gap = max(0.0, global_bound - best_branch_obj) / max(1.0, abs(best_branch_obj))
-            _write_solution_v1(
-                sol_path,
+            state.record(
+                sol_path=sol_path,
                 model_status=highspy.HighsModelStatus.kOptimal,
-                feasible=True,
-                objective=best_branch_obj,
+                objective_value=best_branch_obj,
                 best_bound=global_bound,
                 relative_gap=rel_gap,
                 primals=best_branch_primals,
                 solve_domain="valid_relaxation",
                 original_model_verified=True,
-                model_num_columns=state.model_num_columns,
             )
-            state.best_obj = best_branch_obj
-            state.best_is_optimal = True
-            state.written = True
             return highspy.HighsModelStatus.kOptimal
 
         final_status = (
@@ -2086,6 +2286,210 @@ def _run_structured_milp(
     return mip_status
 
 
+def _run_sos1_solve(handle, sol_path, deadline, sos1, plan, state, *,
+                    acceleration_mode, min_guard, io_margin, max_rounds, threads):
+    """Exact SOS1 branch-and-bound on zero bounds, with one shared deadline.
+
+    Every node relaxes only the unresolved SOS1 sets. The children x=0 and
+    y=0 cover that set exactly, even when either variable is unbounded.
+    A node's certified relaxation bound can prune it; only primals satisfying
+    every original SOS1 set may become an incumbent.
+    """
+    import highspy
+
+    members = sorted({col for pair in sos1 for col in pair})
+    bounds = _fetch_col_bounds(handle, members)
+    row_bounds = _snapshot_mutex_row_bounds(handle, plan.pairs) if plan is not None else {}
+    pending = [(frozenset(), None)]
+    closed_bounds = []
+    unresolved_bounds = []
+    best_primals = None
+    best_obj = None
+    root_bound = None
+    node_count = 0
+    previous_cuts = frozenset()
+    minimizing = state.sense == "minimize"
+    final_status = highspy.HighsModelStatus.kTimeLimit
+    native_mip = False
+
+    def prunable(bound):
+        if bound is None or best_obj is None:
+            return False
+        tol = max(_FATHOM_ABS_TOL, _FATHOM_REL_TOL * max(1.0, abs(best_obj)))
+        return bound >= best_obj - tol if minimizing else bound <= best_obj + tol
+
+    seed_budget = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
+    if (plan is not None and int(handle.getNumCol()) >= _LARGE_MIP_SINGLE_THREAD_COLS
+            and len(plan.pairs) >= 100_000 and plan.has_explicit_int_metadata
+            and seed_budget is not None):
+        zero_sos = sorted({x for x, _ in sos1})
+        if all(bounds[col][0] <= 0.0 <= bounds[col][1] for col in zero_sos):
+            try:
+                for col in zero_sos:
+                    _check_highs_ok(handle.changeColBounds(col, 0.0, 0.0), "seed SOS1 zero part")
+                ints = sorted(set(plan.strategic_int_cols) | set(plan.step_int_cols))
+                seed = _run_lp_polish_incumbent(
+                    handle, num_col=int(handle.getNumCol()), primals=None, pairs=plan.pairs,
+                    active_pair_indices=range(len(plan.pairs)), relaxed_indices=(),
+                    non_mutex_int_cols=ints, non_mutex_bounds=_fetch_col_bounds(handle, ints),
+                    row_bounds=row_bounds, budget=min(120.0, seed_budget * 0.5),
+                    tol=_MUTEX_CONFLICT_TOLERANCE, zero_cols=_seed_zero_columns(plan),
+                )
+            finally:
+                for col in zero_sos:
+                    _check_highs_ok(handle.changeColBounds(col, *bounds[col]), "restore SOS1 seed")
+            if seed is not None:
+                best_obj, best_primals = seed
+                state.record(objective_value=best_obj, primals=best_primals,
+                             model_status=highspy.HighsModelStatus.kTimeLimit,
+                             solve_domain="restricted", original_model_verified=True,
+                             sol_path=sol_path)
+
+    while pending and remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin):
+        cuts, inherited_bound = pending.pop()
+        if prunable(inherited_bound):
+            closed_bounds.append(inherited_bound)
+            continue
+        if any(not (bounds[col][0] <= 0.0 <= bounds[col][1]) for col in cuts):
+            continue
+        for col in previous_cuts - cuts:
+            _check_highs_ok(handle.changeColBounds(col, *bounds[col]), "restore SOS1 branch")
+        for col in cuts - previous_cuts:
+            _check_highs_ok(handle.changeColBounds(col, 0.0, 0.0), "fix SOS1 branch")
+        previous_cuts = cuts
+        child = _SolveState(sense=state.sense, retain_primals=True)
+        node_started = time.monotonic()
+        if plan is not None and (plan.pairs or plan.strategic_int_cols or plan.step_int_cols):
+            status = _run_structured_milp(
+                handle, None, deadline, acceleration_mode, plan, row_bounds, child,
+                min_guard=min_guard, io_margin=io_margin, max_rounds=max_rounds,
+                explicit_threads=threads,
+            )
+        else:
+            budget = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
+            if budget is None:
+                pending.append((cuts, inherited_bound))
+                break
+            # The first native node has runtime zero. Thereafter retain its
+            # LP/MIP clock type before bound changes invalidate HiGHS info.
+            _set_highs_time_limit(handle, budget, cumulative=not native_mip)
+            if handle.run() == highspy.HighsStatus.kError:
+                raise RuntimeError("SOS1 节点求解失败")
+            status = handle.getModelStatus()
+            native_mip = native_mip or handle.getInfo().mip_node_count >= 0
+            child.record_from_handle(handle, status, solve_domain="valid_relaxation")
+        node_count += 1
+        bound = child.best_bound if child.best_bound is not None else inherited_bound
+        if node_count == 1:
+            root_bound = bound
+        if status == highspy.HighsModelStatus.kInfeasible:
+            continue
+        unbounded = status in (highspy.HighsModelStatus.kUnbounded,
+                               highspy.HighsModelStatus.kUnboundedOrInfeasible)
+        free_pair = (next(((x, y) for x, y in sos1 if x not in cuts and y not in cuts), None)
+                     if unbounded else None)
+        if status == highspy.HighsModelStatus.kUnboundedOrInfeasible and free_pair is None:
+            # Presolve can leave an integer-infeasible leaf ambiguous when its
+            # LP relaxation is unbounded. Resolve that leaf without presolve;
+            # an ambiguous leaf cannot terminate the rest of the SOS1 tree.
+            budget = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
+            if budget is not None:
+                option_status, presolve = handle.getOptionValue("presolve")
+                _check_highs_ok(option_status, "read SOS1 presolve option")
+                _set_highs_option(handle, "presolve", "off")
+                try:
+                    is_mip = native_mip or (plan is not None and bool(
+                        plan.pairs or plan.strategic_int_cols or plan.step_int_cols))
+                    _set_highs_time_limit(handle, budget, cumulative=not is_mip)
+                    if handle.run() == highspy.HighsStatus.kError:
+                        raise RuntimeError("SOS1 歧义节点判别失败")
+                    status = handle.getModelStatus()
+                    native_mip = native_mip or handle.getInfo().mip_node_count >= 0
+                    child = _SolveState(sense=state.sense, retain_primals=True)
+                    child.record_from_handle(handle, status, solve_domain="valid_relaxation")
+                    bound = child.best_bound if child.best_bound is not None else inherited_bound
+                finally:
+                    _set_highs_option(handle, "presolve", presolve)
+            if status == highspy.HighsModelStatus.kInfeasible:
+                continue
+            if status == highspy.HighsModelStatus.kUnboundedOrInfeasible:
+                unresolved_bounds.append(bound)
+                continue
+        if status == highspy.HighsModelStatus.kUnbounded and free_pair is None:
+            final_status = status
+            break
+        primals = child.best_primals
+        conflicts = ([(x, y) for x, y in sos1
+                      if abs(primals[x]) > _MUTEX_CONFLICT_TOLERANCE
+                      and abs(primals[y]) > _MUTEX_CONFLICT_TOLERANCE]
+                     if primals is not None else [])
+        _log_stage("sos1_node", "end", elapsed_seconds=time.monotonic() - node_started,
+                   status=f"node={node_count},status={status},conflicts={len(conflicts)}")
+        if primals is not None and not conflicts:
+            obj = child.best_obj
+            if best_obj is None or (obj < best_obj if minimizing else obj > best_obj):
+                best_obj, best_primals = obj, primals
+                gap = (abs(obj - root_bound) / max(1.0, abs(obj))
+                       if root_bound is not None else None)
+                state.record(objective_value=obj, primals=primals,
+                             model_status=highspy.HighsModelStatus.kTimeLimit,
+                             best_bound=root_bound, relative_gap=gap,
+                             solve_domain="valid_relaxation", original_model_verified=True,
+                             sol_path=sol_path)
+            if prunable(root_bound):
+                closed_bounds = [root_bound]
+                pending.clear()
+                unresolved_bounds.clear()
+                final_status = highspy.HighsModelStatus.kOptimal
+                break
+            if free_pair is not None:
+                pending.append((cuts | {free_pair[1]}, bound))
+                pending.append((cuts | {free_pair[0]}, bound))
+            elif child.best_is_optimal:
+                closed_bounds.append(bound)
+            else:
+                unresolved_bounds.append(bound)
+            continue
+        if not conflicts:
+            if free_pair is not None:
+                conflicts = [free_pair]
+            else:
+                unresolved_bounds.append(bound)
+                continue
+        x, y = max(conflicts, key=lambda pair: min(abs(primals[pair[0]]), abs(primals[pair[1]]))) if primals is not None else conflicts[0]
+        # Depth first: first zero the smaller part of the relaxation solution.
+        first, second = ((x, y) if primals is None or abs(primals[x]) <= abs(primals[y]) else (y, x))
+        pending.append((cuts | {second}, bound))
+        pending.append((cuts | {first}, bound))
+    else:
+        if not pending and not unresolved_bounds:
+            final_status = (highspy.HighsModelStatus.kOptimal if best_obj is not None
+                            else highspy.HighsModelStatus.kInfeasible)
+
+    for col in previous_cuts:
+        _check_highs_ok(handle.changeColBounds(col, *bounds[col]), "restore SOS1 original bounds")
+    all_bounds = closed_bounds + unresolved_bounds + [bound for _, bound in pending]
+    global_bound = ((min(all_bounds) if minimizing else max(all_bounds))
+                    if all_bounds and all(bound is not None for bound in all_bounds) else root_bound)
+    original_unbounded = final_status == highspy.HighsModelStatus.kUnbounded
+    if original_unbounded:
+        global_bound = None
+    if best_primals is not None and not original_unbounded:
+        gap = (abs(best_obj - global_bound) / max(1.0, abs(best_obj))
+               if global_bound is not None else None)
+        state.record(objective_value=best_obj, primals=best_primals,
+                     model_status=final_status, best_bound=global_bound, relative_gap=gap,
+                     solve_domain="valid_relaxation", original_model_verified=True,
+                     sol_path=sol_path)
+    else:
+        _write_solution_v1(sol_path, model_status=str(final_status), feasible=False,
+                           objective=None, best_bound=global_bound, relative_gap=None,
+                           primals=(), solve_domain="original" if original_unbounded else "valid_relaxation",
+                           original_model_verified=(final_status != highspy.HighsModelStatus.kTimeLimit),
+                           model_num_columns=state.model_num_columns)
+    return final_status
+
+
 def _run_accelerated_solve(
     mps_path: str,
     sol_path: str,
@@ -2104,17 +2508,16 @@ def _run_accelerated_solve(
     """正式加速求解路径：统一单调截止时钟 + 按需互斥恢复 + 被松弛互斥对轻量核查。"""
     import highspy
 
-    if acceleration_mode not in _ACCELERATION_MODES or acceleration_mode == "off":
+    if acceleration_mode not in _ACCELERATION_MODES:
         raise ValueError(f"非法加速模式: {acceleration_mode!r}")
     if max_rounds <= 0:
         raise ValueError(f"max_rounds 须为正整数: {max_rounds!r}")
-    if stages is None and acceleration_file is None:
+    if acceleration_mode != "off" and stages is None and acceleration_file is None:
         raise ValueError("acceleration_mode=on_demand_mutex 需要 --acceleration_file")
     deadline = time.monotonic() + time_limit
     handle = highspy.Highs()
     with _timed_stage("read_model"):
-        if handle.readModel(mps_path) != highspy.HighsStatus.kOk:
-            raise RuntimeError(f"MPS 读取失败: {mps_path!r}")
+        sos1 = _read_model(handle, mps_path)
     sense_status, obj_sense = handle.getObjectiveSense()
     if sense_status != highspy.HighsStatus.kOk:
         raise RuntimeError(f"HiGHS 无法读取目标方向 (status={sense_status})")
@@ -2130,13 +2533,31 @@ def _run_accelerated_solve(
     if threads is not None:
         _set_highs_option(handle, "threads", threads)
 
-    if stages is None:
+    if sos1:
+        plan = (_load_structured_acceleration(
+            acceleration_file, expected_num_col=num_col, expected_num_row=num_row,
+        ) if acceleration_mode != "off" and acceleration_file is not None else None)
+    elif stages is None:
         assert acceleration_file is not None
         plan = _load_structured_acceleration(
-            acceleration_file,
-            expected_num_col=num_col,
-            expected_num_row=num_row,
+            acceleration_file, expected_num_col=num_col, expected_num_row=num_row,
         )
+    else:
+        plan = None
+    _write_solution_v1(sol_path, model_status=highspy.HighsModelStatus.kNotset,
+                       feasible=False, objective=None, best_bound=None, relative_gap=None,
+                       primals=(), original_model_verified=False, model_num_columns=num_col)
+
+    if sos1:
+        last_status = _run_sos1_solve(
+            handle, sol_path, deadline, sos1, plan, state,
+            acceleration_mode=acceleration_mode, min_guard=min_guard, io_margin=io_margin,
+            max_rounds=max_rounds, threads=threads,
+        )
+        return handle, last_status, state
+
+    if stages is None:
+        assert plan is not None
         if plan.pairs or plan.strategic_int_cols or plan.step_int_cols:
             row_bounds = _snapshot_mutex_row_bounds(handle, plan.pairs)
             last_status = _run_structured_milp(
@@ -2249,7 +2670,7 @@ def _write_unrecorded_terminal_solution(
 def _write_solution(
     handle,
     model_status,
-    sol_path: str,
+    sol_path: str | None,
     *,
     solve_domain: str = "original",
     original_model_verified: bool = True,
@@ -2259,6 +2680,8 @@ def _write_solution(
     model_num_columns: int | None = None,
 ) -> None:
     """生成 ``HIGHS_SOLUTION_V1`` 内容并写出声明文件；失败抛异常。"""
+    if sol_path is None:
+        return
     with _timed_stage("solution_write"):
         if (
             solve_domain == "original"
@@ -2498,12 +2921,13 @@ def _cmd_solve(args: list[str]) -> int:
     except ValueError as exc:
         return _fail(str(exc))
     try:
-        if acceleration_mode == "off":
+        if acceleration_mode == "off" and not _has_sos1(mps_path):
             handle, model_status = _solve_model(
                 mps_path,
                 time_limit,
                 seed,
                 threads=threads,
+                initial_solution_path=sol_path,
             )
             model_num_columns = int(handle.getNumCol()) if report_model_columns else None
             _write_solution(

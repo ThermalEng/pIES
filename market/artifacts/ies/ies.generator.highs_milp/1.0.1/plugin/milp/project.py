@@ -453,6 +453,7 @@ class _ProjectBuilder:
         self._fact_vat: list[dict[str, Any]] = []
         self._fact_refunds: list[dict[str, Any]] = []
         self._fact_income: list[dict[str, Any]] = []
+        self._tax_sos1: list[tuple[str, str, str]] = []
         self._fact_depr: list[dict[str, Any]] = []
         self._fact_balances: list[dict[str, Any]] = []
         self._fact_net_cashflows: list[dict[str, Any]] = []
@@ -3868,6 +3869,39 @@ class _ProjectBuilder:
                                                        "deductible_input")], 1.0)
         return out, inp
 
+    def _tax_split_bounds(self, base, label, relation, period):
+        """Bound max(base, 0) and max(-base, 0), requiring M only across zero.
+
+        A proven one-sided expression is already affine. Its nonzero part
+        may be unbounded; the equality and a fixed-zero opposite part still
+        encode it exactly, for every objective.
+        """
+        lo = self.analysis.affine_side(
+            base, side="min", label=label, relation=relation, period=period,
+            required=False,
+        )
+        hi = self.analysis.affine_side(
+            base, side="max", label=label, relation=relation, period=period,
+            required=False,
+        )
+        if hi is not None and hi <= 0.0:
+            return 0.0, None if lo is None else max(-lo, 0.0)
+        if lo is not None and lo >= 0.0:
+            return None if hi is None else max(hi, 0.0), 0.0
+        return None if hi is None else max(hi, 0.0), None if lo is None else max(-lo, 0.0)
+
+    def _tax_mutex(self, name, x, y, relation, period):
+        """Use standard SOS1 for unbounded nonnegative tax parts; no invented M."""
+        _, x_hi = self.analysis.variable_bounds(x)
+        _, y_hi = self.analysis.variable_bounds(y)
+        if x_hi is None or y_hi is None:
+            self._tax_sos1.append((name, x, y))
+            return
+        mutex = self.analysis.mutex(name, x, y, relation=relation, period=period)
+        for variable in mutex.variables:
+            self.variables[variable.name] = variable
+        self.rows.extend(mutex.constraints)
+
     def _build_vat(self) -> _AffineAcc | None:
         for operation in self.analysis.relations("vat"):
             self._ensure_vat_period(operation.payload.pool_id, 12 * self.evaluation.evaluation_years)
@@ -3911,9 +3945,8 @@ class _ProjectBuilder:
                         "amount": self._money_to_internal(refund.amount),
                     }
                 )
-            cumulative_hi = periods[0].payload.opening_credit if periods else 0.0
             previous = _AffineAcc()
-            previous.add_const(cumulative_hi)
+            previous.add_const(periods[0].payload.opening_credit if periods else 0.0)
             for period_relation in periods:
                 period = period_relation.payload
                 month = period.month
@@ -3921,28 +3954,12 @@ class _ProjectBuilder:
                 self._source(period_relation.identity, "vat", "month", month)
                 location = f"VAT 池 {pool_id!r} 第 {month} 月"
                 output, eligible_input = self._vat_period_bases(period)
-                out_max = self.analysis.affine_side(
-                    output, side="max", label=location,
-                    relation=period_relation, period=month,
+                net = output.snapshot()
+                net.add_scaled(eligible_input, -1.0)
+                net.add_scaled(previous, -1.0)
+                paid_hi, carry_hi = self._tax_split_bounds(
+                    net, location, period_relation, month,
                 )
-                out_min = self.analysis.affine_side(
-                    output, side="min", label=location,
-                    relation=period_relation, period=month,
-                )
-                in_max = self.analysis.affine_side(
-                    eligible_input, side="max", label=location,
-                    relation=period_relation, period=month,
-                )
-                in_min = self.analysis.affine_side(
-                    eligible_input, side="min", label=location,
-                    relation=period_relation, period=month,
-                )
-                cumulative_hi += max(in_max - out_min, 0.0)
-                paid_hi = max(out_max - in_min, 0.0)
-                if not math.isfinite(paid_hi):
-                    raise LoweringUnsupportedError(
-                        f"VAT 池 {pool_id!r} 第 {month} 月实缴无有限上界"
-                    )
                 paid_name = f"vat__{pool_id}__paid__m{month}"
                 carry_name = f"vat__{pool_id}__carry__m{month}"
                 for name in (paid_name, carry_name):
@@ -3954,16 +3971,13 @@ class _ProjectBuilder:
                     paid_name, lower=0.0, upper=paid_hi,
                 )
                 self.variables[carry_name] = LinearVariable(
-                    carry_name, lower=0.0, upper=cumulative_hi,
+                    carry_name, lower=0.0, upper=carry_hi,
                 )
-                if paid_hi > 0.0 and cumulative_hi > 0.0:
-                    mutex = self.analysis.mutex(
+                if paid_hi != 0.0 and carry_hi != 0.0:
+                    self._tax_mutex(
                         f"vat__{pool_id}__m{month}", paid_name, carry_name,
-                        relation=period_relation, period=month,
+                        period_relation, month,
                     )
-                    binary = mutex.variables[0]
-                    self.variables[binary.name] = binary
-                    self.rows.extend(mutex.constraints)
                 equation = _AffineAcc()
                 equation.add_term(paid_name, 1.0)
                 equation.add_term(carry_name, -1.0)
@@ -4332,7 +4346,7 @@ class _ProjectBuilder:
         def discount(year: int) -> float:
             return (1.0 + tax_rate_default) ** year
 
-        def declare(name: str, upper: float, binary: bool = False) -> None:
+        def declare(name: str, upper: float | None, binary: bool = False) -> None:
             if name in self.variables:
                 raise LoweringUnsupportedError(
                     f"所得税内部列名与已有变量冲突 {name!r}"
@@ -4403,14 +4417,9 @@ class _ProjectBuilder:
                 base = self._income_base_for(rule_id, year)
                 self._source(year_relation.identity, "income", "year", year)
                 base_kept = base.snapshot()
-                base_hi = self.analysis.affine_side(
-                    base, side="max", label=location, relation=year_relation, period=year,
+                profit_hi, gen_hi = self._tax_split_bounds(
+                    base, location, year_relation, year,
                 )
-                base_lo = self.analysis.affine_side(
-                    base, side="min", label=location, relation=year_relation, period=year,
-                )
-                profit_hi = max(base_hi, 0.0)
-                gen_hi = max(-base_lo, 0.0)
                 profit_name = f"inc__{rule_id}__profit__y{year}"
                 gen_name = f"inc__{rule_id}__gen__y{year}"
                 declare(profit_name, profit_hi)
@@ -4420,14 +4429,11 @@ class _ProjectBuilder:
                 equation.add_term(gen_name, -1.0)
                 equation.add_scaled(base, -1.0)
                 constrain(f"inc__{rule_id}__eq__y{year}", equation, "eq", 0.0)
-                if profit_hi > 0.0 and gen_hi > 0.0:
-                    mutex = self.analysis.mutex(
+                if profit_hi != 0.0 and gen_hi != 0.0:
+                    self._tax_mutex(
                         f"inc__{rule_id}__m{year}", profit_name, gen_name,
-                        relation=year_relation, period=year,
+                        year_relation, year,
                     )
-                    binary = mutex.variables[0]
-                    self.variables[binary.name] = binary
-                    self.rows.extend(mutex.constraints)
                 declared_origins = {
                     (relation.payload.origin_kind, relation.payload.origin_index)
                     for relation in claim_relations
@@ -4451,10 +4457,21 @@ class _ProjectBuilder:
                     use_name = f"inc__{rule_id}__use__y{year}__v{seq}"
                     used_names.append(use_name)
                     order_name = f"inc__{rule_id}__ord__y{year}__v{seq}"
-                    use_upper = min(profit_hi, vintage["init_upper"])
+                    if profit_hi == 0.0 or vintage["init_upper"] == 0.0:
+                        declare(use_name, 0.0)
+                        continue
+                    need_hi = self.analysis.affine_side(
+                        need, side="max", label=location,
+                        relation=year_relation, period=year,
+                    )
+                    balance_hi = self.analysis.affine_side(
+                        vintage["rem"], side="max", label=location,
+                        relation=year_relation, period=year,
+                    )
+                    use_upper = min(need_hi, balance_hi)
                     declare(use_name, use_upper)
                     declare(order_name, 1.0, binary=True)
-                    big_m = profit_hi + vintage["init_upper"]
+                    big_m = need_hi + balance_hi
                     take_cap = _AffineAcc()
                     take_cap.add_term(use_name, 1.0)
                     take_cap.add_scaled(need, -1.0)
@@ -4504,7 +4521,7 @@ class _ProjectBuilder:
                         "profit": profit_name,
                     }
                 )
-                if gen_hi > 0.0:
+                if gen_hi != 0.0:
                     # 上界为零则实现恒为零，B0 亦不追加余额；跳过以保持
                     # 序号与 B0 对齐（上界非零而实现为零的年份不受影响，
                     # 其后年份的可用集与 B0 一致）。
@@ -5254,6 +5271,7 @@ class _ProjectBuilder:
         model = SparseModel.freeze(
             self.variables, self.rows, objective.freeze(),
             self.doc["planning"]["objective"]["sense"], self._checkpoint,
+            sos1=self._tax_sos1,
         )
         return (
             model,
@@ -5271,6 +5289,7 @@ class _ProjectBuilder:
             self.doc["planning"]["objective"]["sense"],
             proven_fixed=self.proven_fixed_values(),
             checkpoint=self._checkpoint,
+            sos1=self._tax_sos1,
         )
         self.template_stats["direct_presolve_freeze_ms"] = round(
             (time.perf_counter() - timer) * 1000, 3,

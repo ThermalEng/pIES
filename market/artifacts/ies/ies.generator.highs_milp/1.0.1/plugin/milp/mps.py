@@ -45,6 +45,8 @@ def _mps_records(model: SparseModel, stop: StopProbe | None) -> Iterator[str]:
 
     checkpoint()
     yield f"NAME          {_MODEL_NAME}"
+    if model.sos1:
+        yield "* PIES_SOS1"
     yield "ROWS"
     yield f" N  {_OBJECTIVE_ROW}"
     rows = model.rows
@@ -118,6 +120,12 @@ def _mps_records(model: SparseModel, stop: StopProbe | None) -> Iterator[str]:
         yield f" LO       {_BOUND_NAME}  {name}  {_num(lower)}"
         if upper is not None:
             yield f" UP       {_BOUND_NAME}  {name}  {_num(upper)}"
+    if model.sos1:
+        yield "SOS"
+        for name, x, y in model.sos1:
+            yield f" S1 {name}"
+            yield f"    {x}  1"
+            yield f"    {y}  2"
     yield "OBJSENSE"
     yield " MAX" if model.sense == "maximize" else " MIN"
     yield "ENDATA"

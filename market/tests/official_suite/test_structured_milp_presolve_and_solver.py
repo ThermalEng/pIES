@@ -557,7 +557,7 @@ def test_structured_solver_zero_getlp_family_recovery_and_strategic_branching(
     assert status == highspy.HighsModelStatus.kOptimal
     assert state.written
     assert state.best_obj == pytest.approx(ref_obj, rel=1e-6, abs=1e-6)
-    assert "stage=root_ipm event=end" in stderr
+    assert "stage=root_simplex event=end" in stderr
     assert "stage=strategic_branch event=end" in stderr
     # Family B (20 VAT pairs) must NOT be restored when Family A (120 grid pairs) conflicts!
     # Check that sol_path reports kOptimal with valid primal values satisfying ALL 140 pairs.

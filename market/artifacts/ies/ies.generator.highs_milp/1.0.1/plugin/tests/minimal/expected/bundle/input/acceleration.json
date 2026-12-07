@@ -1,1 +1,1 @@
-{"schema":"ies.solver-acceleration","schema_version":"1.0.0","num_columns":3,"num_rows":17524,"technical_mutex_pairs":[],"complementarity_families":[],"non_mutex_integer_cols":{"strategic":[2],"step":[]}}
+{"schema":"ies.solver-acceleration","schema_version":"1.0.0","num_columns":2,"num_rows":17522,"technical_mutex_pairs":[],"complementarity_families":[],"non_mutex_integer_cols":{"strategic":[],"step":[]},"global_continuous_cols":[0]}

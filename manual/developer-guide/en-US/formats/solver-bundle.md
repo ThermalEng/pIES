@@ -42,6 +42,12 @@ outputs:
 extensions: {}
 ```
 
+### Native MPS Complementarity and Structural Hints
+
+`problem.mps` may contain standard two-member SOS1 sets: at most one member may be nonzero, and members need not have finite upper bounds. Such models require a solver that supports SOS1 or an equivalent exact branching method; unsupported constraints must be rejected, never ignored. The official solver executes the complete `x = 0` or `y = 0` disjunction within one container and publishes only primals satisfying every native SOS1 set. `off` disables optional acceleration while retaining all MPS constraints. Column values retain the original `COLUMNS` order.
+
+The optional official `input/acceleration.json` uses `ies.solver-acceleration@1.0.0` and original 0-based MPS positions to describe verified finite-bound complementarity families, global/step non-mutex integer columns, and optional global continuous planning columns in `global_continuous_cols`. These hints help construct an initial feasible candidate without adding model constraints. Temporary bounds and integrality changes must be restored. Candidates must satisfy the original model; restricted candidates do not prove global optimality.
+
 ### Chunked Content and Lifecycle
 
 All input and output files inside a Bundle adhere to a repeatable, read-only chunked content protocol (`Content.iter_chunks() -> Iterator[bytes]`) so large payloads never require full in-memory assembly during generation, checkpointing, runtime staging, or result adaptation:

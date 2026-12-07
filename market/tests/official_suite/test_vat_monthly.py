@@ -44,7 +44,7 @@ from legacy_solve_testkit import (
     succeeded_receipt as _receipt,
 )
 from milp.highs_milp import GENERATOR_REF
-from milp.linear import LoweringUnsupportedError
+from milp.mps import write_mps
 
 NPV_MARKER = "system.after_tax_npv"
 
@@ -1072,12 +1072,15 @@ equations:
 """
 
 
-def test_vat_unbounded_flow_is_unsupported() -> None:
-    """缺有限界即明确不支持：无界交易流无法精确互斥，不猜大常量。"""
+def test_vat_unbounded_flow_uses_exact_sos1() -> None:
+    """无界税务分段使用 SOS1；交易流与规划变量不添加猜测上界。"""
     artifact, models, materialized, finance, config, evaluation = _inputs(heater_yaml=HEATER_UNBOUNDED_YAML,
                                                                 load_yaml=LOAD_UNBOUNDED_YAML)
-    with pytest.raises(LoweringUnsupportedError):
-        build_project_model(artifact, models, materialized, finance, config, evaluation)
+    model, _, _ = build_project_model(artifact, models, materialized, finance, config, evaluation)
+    assert model.sos1
+    assert all(model.columns[x].upper is None or model.columns[y].upper is None
+               for _, x, y in model.sos1)
+    assert "\nSOS\n" in write_mps(model)[0]
 
 
 def test_generate_accepts_income_tax_with_vat() -> None:
