@@ -255,6 +255,7 @@ def build_project_model_package_from_normalized(
     work_in: Path | None = None,
     stop: StopProbe | None = None,
     epigraphs: list[tuple[str, tuple[str, ...]]] | None = None,
+    proven_fixed: dict[str, float] | None = None,
 ) -> tuple[
     SparseModel, Mapping[str, str], str, Mapping[str, object],
     Mapping[str, Mapping[str, object]], tuple[Mapping[str, object], ...],
@@ -265,6 +266,8 @@ def build_project_model_package_from_normalized(
     model, unit_map, objective_unit = builder.build()
     if epigraphs is not None:
         epigraphs.extend(builder.demand_epigraphs())
+    if proven_fixed is not None:
+        proven_fixed.update(builder.proven_fixed_values())
     return (
         model, unit_map, objective_unit,
         builder.financial_facts(), builder.finance_components(),
@@ -539,6 +542,15 @@ class _ProjectBuilder:
         """声明 LP 变量（同名复现即取首次；调用方保证同一事实）。"""
         self._checkpoint()
         if name not in self.variables:
+            if (
+                self.analysis is not None
+                and not self.analysis.inference.conflicts
+                and name in self.symbol_slots.slots
+            ):
+                slot = self.symbol_slots.slots[name]
+                if slot in self.analysis.inference.mutex_forced_zeros:
+                    lower = 0.0 if lower is None else max(lower, 0.0)
+                    upper = 0.0 if upper is None else min(upper, 0.0)
             name = self.variables.declare(name, lower, upper, kind)
             if unit is not None:
                 self.unit_map[name] = unit
@@ -2098,6 +2110,22 @@ class _ProjectBuilder:
             self.inventory, self.variables, checkpoint=self._checkpoint,
             bounds=self.symbol_slots, rows=self.rows.data,
         )
+        if not self.analysis.inference.conflicts:
+            # Propagate complementarity-implied zero bounds onto already-declared global columns.
+            forced_zeros = self.analysis.inference.mutex_forced_zeros
+            if forced_zeros:
+                for decl in range(len(self.variables.slots)):
+                    slot = self.variables.slots[decl]
+                    if slot not in forced_zeros:
+                        continue
+                    cur_lo = None if math.isnan(self.variables.lower[decl]) else self.variables.lower[decl]
+                    cur_hi = None if math.isnan(self.variables.upper[decl]) else self.variables.upper[decl]
+                    new_lo = 0.0 if cur_lo is None else max(cur_lo, 0.0)
+                    new_hi = 0.0 if cur_hi is None else min(cur_hi, 0.0)
+                    if new_lo > new_hi:
+                        continue
+                    self.variables.lower[decl] = new_lo
+                    self.variables.upper[decl] = new_hi
         self._register_sources()
         self._check_amount_measurements()
 
@@ -5087,6 +5115,20 @@ class _ProjectBuilder:
     def demand_epigraphs(self) -> tuple[tuple[str, tuple[str, ...]], ...]:
         """连续上包络峰值与同月实际流量列名（供结果适配器检验候选紧度）。"""
         return tuple(self._demand_epigraphs)
+
+    def proven_fixed_values(self) -> dict[str, float]:
+        """Return exact fixed values proven by bound inference (empty on conflict)."""
+        if self.analysis is None or self.analysis.inference.conflicts:
+            return {}
+        out: dict[str, float] = {}
+        bounds = self.symbol_slots
+        names = bounds.names
+        for decl in range(len(self.variables.slots)):
+            slot = self.variables.slots[decl]
+            eff_lo, eff_hi = bounds.endpoints(slot)
+            if eff_lo is not None and eff_hi is not None and math.isfinite(eff_lo) and eff_lo == eff_hi:
+                out[names[slot]] = 0.0 if eff_lo == 0.0 else float(eff_lo)
+        return out
 
     def build(self) -> tuple[SparseModel, Mapping[str, str], str]:
         try:

@@ -68,6 +68,7 @@ _VARIABLE_MAP_RECORD_TAGS = frozenset(
         "facts",
         "series",
         "positions",
+        "fixed_values",
         "series_end",
         "sources",
         "source_group",
@@ -737,6 +738,20 @@ def _recover_variable_map_records(
                         col = check_col(pos, f"series.{sid}.positions[{idx}]")
                         vals.append(
                             _apply_affine(primals[col], scale=sc, offset=off, label=f"series.{sid}[{col}]")
+                        )
+                elif tag == "fixed_values":
+                    if current_series is None:
+                        _fail("fixed_values 缺少前置 series")
+                    if len(record) < 2 or not isinstance(record[1], list):
+                        _fail("fixed_values 记录须包含固定值列表")
+                    sc = current_series["scale"]
+                    off = current_series["offset"]
+                    sid = current_series["series_id"]
+                    vals = current_series["values"]
+                    for idx, raw_val in enumerate(record[1]):
+                        num = _require_finite_float(raw_val, f"series.{sid}.fixed_values[{idx}]")
+                        vals.append(
+                            _apply_affine(num, scale=sc, offset=off, label=f"series.{sid}.fixed[{idx}]")
                         )
                 elif tag == "series_end":
                     if current_series is None:

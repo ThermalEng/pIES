@@ -479,6 +479,35 @@ def lower_mutex(
     if any(entry[1] == 0 and entry[2] == 0 for entry in entries.values()):
         return LoweredRelation()
 
+    # 若任一因子已证明严格非零（0 ∉ [lower, upper]），则 x*y=0 精确等价于
+    # 另一因子恒为零，无需引入辅助二元列，也不要求任何有限上界。
+    def _strictly_nonzero(entry: SymbolEntry) -> bool:
+        lo, hi = entry[1], entry[2]
+        return (lo is not None and lo > 0) or (hi is not None and hi < 0)
+
+    if _strictly_nonzero(entries[x_key]):
+        return LoweredRelation(
+            constraints=(
+                LinearConstraint(
+                    name=f"{name}__mutex_y_zero",
+                    expression=LinearExpression(((y_key, 1.0),), 0.0),
+                    sense="eq",
+                    rhs=0.0,
+                ),
+            ),
+        )
+    if _strictly_nonzero(entries[y_key]):
+        return LoweredRelation(
+            constraints=(
+                LinearConstraint(
+                    name=f"{name}__mutex_x_zero",
+                    expression=LinearExpression(((x_key, 1.0),), 0.0),
+                    sense="eq",
+                    rhs=0.0,
+                ),
+            ),
+        )
+
     bounds: dict[tuple[str, int], float] = {}
     for key, entry in entries.items():
         lower, upper = entry[1], entry[2]

@@ -190,9 +190,8 @@ class AffineRows:
     def __len__(self) -> int:
         return len(self.constants)
 
-    def append(
-        self, terms: Iterable[tuple[str, float]], constant: float, sense: str,
-        source: SourceLocation | None, relation_id: str | None, axis: str, index: int,
+    def ensure_origin(
+        self, source: SourceLocation | None, relation_id: str | None, axis: str,
     ) -> int:
         key = (source, relation_id, axis)
         origin = self._origin_slots.get(key)
@@ -202,6 +201,13 @@ class AffineRows:
             self.origins.append(RelationOrigin(
                 source, self.symbols.source_slot(source), relation_id, axis,
             ))
+        return origin
+
+    def append(
+        self, terms: Iterable[tuple[str, float]], constant: float, sense: str,
+        source: SourceLocation | None, relation_id: str | None, axis: str, index: int,
+    ) -> int:
+        origin = self.ensure_origin(source, relation_id, axis)
         row = len(self)
         for name, coefficient in terms:
             self.columns.append(self.symbols.ensure(name))
@@ -211,6 +217,22 @@ class AffineRows:
         self.senses.append(self.SENSES.index(sense))
         self.origin_slots.append(origin)
         self.indices.append(index)
+        return row
+
+    def append_slots(
+        self, slot_terms: Iterable[tuple[int, float]], constant: float, sense_idx: int,
+    ) -> int:
+        """Fast numeric append over already-registered symbol slots (used by presolve)."""
+        origin = self.ensure_origin(None, None, "scalar")
+        row = len(self)
+        for slot, coefficient in slot_terms:
+            self.columns.append(slot)
+            self.coefficients.append(coefficient)
+        self.offsets.append(len(self.columns))
+        self.constants.append(constant)
+        self.senses.append(sense_idx)
+        self.origin_slots.append(origin)
+        self.indices.append(0)
         return row
 
     def terms(self, row: int) -> Iterator[tuple[int, float]]:

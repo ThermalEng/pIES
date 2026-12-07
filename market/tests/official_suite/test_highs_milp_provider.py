@@ -192,10 +192,17 @@ def test_campus_generate_full_bundle() -> None:
     assert isinstance(metadata["objective_offset"], float)
     assert metadata["objective_unit"] == "CNY"
     artifact, models, materialized, finance, config, evaluation = _campus_inputs()
-    model, unit_map, objective_unit = build_project_model(
-        artifact, models, materialized, finance, config, evaluation
+    from _compiler_testkit import _model_request  # noqa: E402
+    from milp.presolve import presolve_fixed_columns  # noqa: E402
+    from milp.project import build_project_model_package_from_normalized  # noqa: E402
+
+    proven_fixed: dict[str, float] = {}
+    req = _model_request(artifact, models, materialized, finance, (), config=config, evaluation=evaluation)
+    model, unit_map, objective_unit, _, _, _, _ = build_project_model_package_from_normalized(
+        req, proven_fixed=proven_fixed
     )
-    mps_text, offset = write_mps(model)
+    presolved = presolve_fixed_columns(model, proven_fixed=proven_fixed)
+    mps_text, offset = write_mps(presolved.model)
     assert materialized_file(bundle, "input/problem.mps") == mps_text.encode("utf-8")
     assert metadata["objective_offset"] == pytest.approx(offset)
     assert metadata["objective_unit"] == objective_unit == "CNY"
@@ -465,11 +472,14 @@ def test_step_series_declared_from_variable_path() -> None:
             assert unit_map[column] == d["unit"], column
     assert len(lengths) == 1
     metadata = json.loads(materialized_file(bundle, "input/parameters.json").decode("utf-8"))
-    assert [
-        {k: entry[k] for k in ("columns", "instance_id", "series_id", "unit", "variable_id")}
-        for entry in metadata["step_series"]
-    ] == [dict(d) for d in decls]
-    for entry in metadata["step_series"]:
+    assert len(metadata["step_series"]) == len(decls)
+    for entry, decl in zip(metadata["step_series"], decls, strict=True):
+        assert {k: entry[k] for k in ("instance_id", "series_id", "unit", "variable_id")} == {
+            k: decl[k] for k in ("instance_id", "series_id", "unit", "variable_id")
+        }
+        assert len(entry["columns"]) + entry.get("fixed_count", 0) == len(decl["columns"])
+        decl_set = set(decl["columns"])
+        assert all(col in decl_set for col in entry["columns"])
         assert isinstance(entry["scale"], float) and isinstance(entry["offset"], float)
     assert metadata["generator"] == GENERATOR_REF == "ies.generator.highs_milp@1.0.1"
     assert bundle.manifest.bundle["generator"] == GENERATOR_REF

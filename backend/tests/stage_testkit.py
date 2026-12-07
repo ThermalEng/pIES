@@ -552,9 +552,11 @@ def stored_parameters(db: Any, files: Mapping[str, Any]) -> dict[str, Any]:
         record = json.loads(raw_line)
         kind = record[0]
         if kind == "series":
-            entry = dict(record[1], columns=[])
+            entry = dict(record[1], columns=[], fixed_count=0)
         elif kind == "positions" and entry is not None:
             entry["columns"].extend(names[index] for index in record[1] if index < len(names))
+        elif kind == "fixed_values" and entry is not None:
+            entry["fixed_count"] += len(record[1])
         elif kind == "series_end" and entry is not None:
             doc["system_series" if "block" in entry else "step_series"].append(entry)
             entry = None

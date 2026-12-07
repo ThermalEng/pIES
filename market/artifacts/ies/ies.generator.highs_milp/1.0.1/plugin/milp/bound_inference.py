@@ -42,7 +42,7 @@ from .relation_storage import (
     SparseRowIndex,
     TechnicalRowCache,
 )
-from .templates import bind_technical, compile_technical
+from .templates import bind_technical, compile_technical, resolve_mutex_pair
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +106,13 @@ class BoundInferenceEngine:
         self.equality_rows = array("q")
         self._equality_count = 0
         self.inequalities = array("I")
+        # Complementarity pairs x * y = 0 collected from technical mutex templates
+        # for algebraic fixed-point propagation (0 not in [lo_x, hi_x] => y = 0).
+        self.mutex_x = array("I")
+        self.mutex_y = array("I")
+        self.mutex_origin_slots = array("I")
+        self.mutex_indices = array("I")
+        self.mutex_forced_zeros: set[int] = set()
         self.conflicts: list[dict[str, Any]] = []
         self.budget_exhausted = False
         self.incomplete_symbols: frozenset[str] = frozenset()
@@ -136,6 +143,7 @@ class BoundInferenceEngine:
         self._propagate(budget=max(budget, 4 * len(self.relations)))
         if self.conflicts:
             self.bounds.restore(declared_bounds)
+            self.mutex_forced_zeros.clear()
 
     def _init_bounds(self) -> None:
         # Load from inventory.bound_facts
@@ -478,6 +486,28 @@ class BoundInferenceEngine:
                 def resolve(key: tuple[str, int], inst=inst, step=step) -> tuple[str, int]:
                     name, offset = key
                     return (self._column(inst, name, step + offset), 0)
+                if template.lhs_mutex is not None or template.rhs_mutex is not None:
+                    where = f"关系 {template.relation_id!r} 实例 {inst!r} step {step}: "
+                    try:
+                        pair = resolve_mutex_pair(
+                            template, step=step, known=known, initial=initial, where=where,
+                        )
+                    except LoweringUnsupportedError:
+                        pair = None
+                    if pair is not None:
+                        x_key, y_key = pair
+                        sx = self.bounds.ensure(self._column(inst, x_key[0], step + x_key[1]))
+                        sy = self.bounds.ensure(self._column(inst, y_key[0], step + y_key[1]))
+                        origin_slot = self.rows.ensure_origin(
+                            family.source, family.identity, family.domain.kind,
+                        )
+                        self.mutex_x.append(sx)
+                        self.mutex_y.append(sy)
+                        self.mutex_origin_slots.append(origin_slot)
+                        self.mutex_indices.append(step)
+                        if cached is not None:
+                            cached.rows.append(-1)
+                        continue
                 try:
                     lowered = bind_technical(
                         template, instance=inst, step=step, known=known,
@@ -538,6 +568,39 @@ class BoundInferenceEngine:
             return rounded if math.isfinite(rounded) else None
 
         uses = SparseRowIndex(self.rows, self.relations, self.checkpoint)
+        # Compact CSR index mapping symbol_slot -> mutex pair indices.
+        mutex_count = len(self.mutex_x)
+        if mutex_count:
+            sym_count = len(self.bounds)
+            m_offsets = array("Q", [0]) * (sym_count + 1)
+            for idx in range(mutex_count):
+                if self.checkpoint is not None and idx % 4096 == 0:
+                    self.checkpoint()
+                sx = self.mutex_x[idx]
+                sy = self.mutex_y[idx]
+                m_offsets[sx + 1] += 1
+                if sy != sx:
+                    m_offsets[sy + 1] += 1
+            for s in range(sym_count):
+                if self.checkpoint is not None and s % 4096 == 0:
+                    self.checkpoint()
+                m_offsets[s + 1] += m_offsets[s]
+            m_entries = array("I", [0]) * m_offsets[-1]
+            m_cursor = m_offsets[:-1]
+            for idx in range(mutex_count):
+                if self.checkpoint is not None and idx % 4096 == 0:
+                    self.checkpoint()
+                sx = self.mutex_x[idx]
+                sy = self.mutex_y[idx]
+                m_entries[m_cursor[sx]] = idx
+                m_cursor[sx] += 1
+                if sy != sx:
+                    m_entries[m_cursor[sy]] = idx
+                    m_cursor[sy] += 1
+        else:
+            m_offsets = array("Q", [0])
+            m_entries = array("I")
+
         initial_count = len(self.relations)
         # Visit the initial range lazily. Only already-visited dependents need
         # a numeric FIFO entry and pending bit; no millions of boxed integers
@@ -568,6 +631,72 @@ class BoundInferenceEngine:
                 budget_exhausted=self.budget_exhausted,
                 incomplete_symbols=tuple(sorted(self.incomplete_symbols)),
             )
+
+        def propagate_mutex_for(symbol_slot: int) -> bool:
+            """Apply complementarity x*y=0 for all mutex pairs touching symbol_slot.
+
+            Returns False on a proven contradiction (both sides strictly nonzero).
+            """
+            nonlocal bound_updates, requeues, dependent_requeues, max_queue_size
+            if not mutex_count or symbol_slot + 1 >= len(m_offsets):
+                return True
+            stack = [symbol_slot]
+            while stack:
+                cur = stack.pop()
+                if cur + 1 >= len(m_offsets):
+                    continue
+                cur_lo, cur_hi = self.bounds.endpoints(cur)
+                if not ((cur_lo is not None and cur_lo > 0.0) or (cur_hi is not None and cur_hi < 0.0)):
+                    continue
+                for at in range(m_offsets[cur], m_offsets[cur + 1]):
+                    midx = m_entries[at]
+                    sx = self.mutex_x[midx]
+                    sy = self.mutex_y[midx]
+                    other = sy if cur == sx else sx
+                    other_lo, other_hi = self.bounds.endpoints(other)
+                    next_lo = 0.0 if other_lo is None else max(other_lo, 0.0)
+                    next_hi = 0.0 if other_hi is None else min(other_hi, 0.0)
+                    if next_lo > next_hi:
+                        origin = self.rows.origins[self.mutex_origin_slots[midx]]
+                        self.conflicts.append({
+                            "symbol": self.bounds.names[other],
+                            "relation_id": origin.relation_id,
+                            "source": origin.source,
+                            "axis": origin.axis,
+                            "index": self.mutex_indices[midx],
+                            "prior_sources": self.provenance.get(self.bounds.names[other], (None, None)),
+                        })
+                        return False
+                    if next_lo == other_lo and next_hi == other_hi:
+                        continue
+                    self.bounds.set_endpoints(other, next_lo, next_hi)
+                    self.mutex_forced_zeros.add(other)
+                    bound_updates += 1
+                    origin = self.rows.origins[self.mutex_origin_slots[midx]]
+                    self.bounds.has_sources[other] = 1
+                    if next_lo != other_lo:
+                        self.bounds.lower_sources[other] = origin.source_slot
+                    if next_hi != other_hi:
+                        self.bounds.upper_sources[other] = origin.source_slot
+                    for dependent in uses.rows_for(other):
+                        if dependent < next_initial and not pending[dependent]:
+                            queue.append(dependent)
+                            pending[dependent] = 1
+                            requeues += 1
+                            dependent_requeues += 1
+                    max_queue_size = max(
+                        max_queue_size, initial_count - next_initial + len(queue) - head,
+                    )
+            return True
+
+        # Initial complementarity pass for symbols already strictly nonzero from declared bounds.
+        if mutex_count:
+            for midx in range(mutex_count):
+                if self.checkpoint is not None and midx % 4096 == 0:
+                    self.checkpoint()
+                if not propagate_mutex_for(self.mutex_x[midx]) or not propagate_mutex_for(self.mutex_y[midx]):
+                    finish()
+                    return
 
         while (next_initial < initial_count or head < len(queue)) and steps < step_limit:
             if self.checkpoint is not None:
@@ -694,6 +823,9 @@ class BoundInferenceEngine:
                 max_queue_size = max(
                     max_queue_size, initial_count - next_initial + len(queue) - head,
                 )
+                if mutex_count and not propagate_mutex_for(target):
+                    finish()
+                    return
         if next_initial < initial_count or head < len(queue):
             self.budget_exhausted = True
             self.incomplete_symbols = frozenset(

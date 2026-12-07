@@ -29,6 +29,7 @@ solution 文件格式 ``HIGHS_SOLUTION_V1``（ResultAdapter 按此解析）： :
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import resource
@@ -37,6 +38,7 @@ import time
 from array import array
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from typing import NamedTuple
 
 
 def _fail(message: str) -> int:
@@ -101,11 +103,17 @@ _ACCELERATION_SCHEMA = "ies.solver-acceleration"
 _ACCELERATION_SCHEMA_VERSION = "1.0.0"
 _MUTEX_CONFLICT_TOLERANCE = 1e-7
 _IPM_LP_MIN_COLS = 10_000
+_LARGE_MIP_SINGLE_THREAD_COLS = 1_000_000
+_MAX_STRATEGIC_ENUM_BINARIES = 4
+_INTEGER_TOLERANCE = 1e-6
 _TIEBREAK_MAX_REL_GAP = 1e-6
+_FATHOM_REL_TOL = 1e-7
+_FATHOM_ABS_TOL = 1e-6
 _SIMPLEX_STRATEGY_PRIMAL = 4
 _DEFAULT_MAX_MUTEX_ROUNDS = 5
 _DEFAULT_MIN_SOLVE_GUARD_SECONDS = 0.05
 _DEFAULT_IO_MARGIN_SECONDS = 0.05
+_HIGHS_QUERY_CHUNK = 65_536
 
 
 def _set_highs_option(handle, key: str, value) -> None:
@@ -202,6 +210,7 @@ class _SolveState:
         self.sol_path = sol_path
         self.model_num_columns = model_num_columns
         self.best_obj: float | None = None
+        self.best_is_optimal = False
         self.written = False
 
     def record(
@@ -222,10 +231,16 @@ class _SolveState:
         obj = float(objective_value)
         if not math.isfinite(obj):
             raise ValueError(f"目标值非有限: {objective_value!r}")
+        is_optimal = str(model_status) == "HighsModelStatus.kOptimal"
         if self.best_obj is not None:
-            if self.sense == "minimize" and obj >= self.best_obj:
-                return False
-            if self.sense == "maximize" and obj <= self.best_obj:
+            tol = 1e-7 * max(1.0, abs(self.best_obj))
+            if self.sense == "minimize":
+                strictly_better = obj < self.best_obj
+                status_upgrade = is_optimal and not self.best_is_optimal and obj <= self.best_obj + tol
+            else:
+                strictly_better = obj > self.best_obj
+                status_upgrade = is_optimal and not self.best_is_optimal and obj >= self.best_obj - tol
+            if not strictly_better and not status_upgrade:
                 return False
         target_path = sol_path if sol_path is not None else self.sol_path
         if target_path is not None:
@@ -245,6 +260,8 @@ class _SolveState:
                 model_num_columns=self.model_num_columns,
             )
         self.best_obj = obj
+        if is_optimal:
+            self.best_is_optimal = True
         self.written = True
         return True
 
@@ -317,13 +334,58 @@ def _max_rss_kib() -> int:
     return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
 
 
-def _load_acceleration_metadata(
+class _AccelerationPlan(NamedTuple):
+    """Validated structured complementarity and non-mutex integer metadata."""
+
+    pairs: tuple[tuple[int, int, int, int, int], ...]
+    pair_families: tuple[int, ...]
+    family_names: tuple[str, ...]
+    strategic_int_cols: tuple[int, ...]
+    step_int_cols: tuple[int, ...]
+    has_explicit_int_metadata: bool
+
+
+def _validate_pair_list(
+    raw_pairs: object,
+    *,
+    label: str,
+    expected_num_col: int,
+    expected_num_row: int,
+    seen_bins: set[int],
+) -> list[tuple[int, int, int, int, int]]:
+    if not isinstance(raw_pairs, list):
+        raise ValueError(f"acceleration {label} 须为列表")
+    pairs: list[tuple[int, int, int, int, int]] = []
+    for idx, entry in enumerate(raw_pairs):
+        if not isinstance(entry, (list, tuple)) or len(entry) != 5:
+            raise ValueError(f"{label}[{idx}] 须为 5 元组")
+        if not all(_is_strict_int(v) for v in entry):
+            raise ValueError(f"{label}[{idx}] 元素须为整数")
+        bin_col, x_col, y_col, row_x, row_y = (int(v) for v in entry)
+        if not (
+            0 <= bin_col < expected_num_col
+            and 0 <= x_col < expected_num_col
+            and 0 <= y_col < expected_num_col
+        ):
+            raise ValueError(f"{label}[{idx}] 列索引越界")
+        if not (0 <= row_x < expected_num_row and 0 <= row_y < expected_num_row):
+            raise ValueError(f"{label}[{idx}] 行索引越界")
+        if len({bin_col, x_col, y_col}) != 3 or row_x == row_y:
+            raise ValueError(f"{label}[{idx}] 存在重复列或行索引")
+        if bin_col in seen_bins:
+            raise ValueError(f"{label} 存在重复 bin_col={bin_col}")
+        seen_bins.add(bin_col)
+        pairs.append((bin_col, x_col, y_col, row_x, row_y))
+    return pairs
+
+
+def _load_structured_acceleration(
     path: str,
     *,
     expected_num_col: int,
     expected_num_row: int,
-) -> tuple[tuple[int, int, int, int, int], ...]:
-    """Load and validate ``input/acceleration.json`` technical mutex metadata."""
+) -> _AccelerationPlan:
+    """Load and validate ``input/acceleration.json`` (families + non-mutex integers)."""
     with open(path, encoding="utf-8") as stream:
         doc = json.load(stream)
     if not isinstance(doc, Mapping):
@@ -342,53 +404,113 @@ def _load_acceleration_metadata(
         raise ValueError(
             f"acceleration num_rows={num_rows!r} 与模型行数 {expected_num_row} 不一致"
         )
-    raw_pairs = doc.get("technical_mutex_pairs")
-    if not isinstance(raw_pairs, list):
-        raise ValueError("acceleration technical_mutex_pairs 须为列表")
+
+    # Always validate technical_mutex_pairs for schema integrity.
+    tech_seen: set[int] = set()
+    tech_pairs = _validate_pair_list(
+        doc.get("technical_mutex_pairs"),
+        label="technical_mutex_pairs",
+        expected_num_col=expected_num_col,
+        expected_num_row=expected_num_row,
+        seen_bins=tech_seen,
+    )
 
     pairs: list[tuple[int, int, int, int, int]] = []
-    seen_bins: set[int] = set()
-    for idx, entry in enumerate(raw_pairs):
-        if not isinstance(entry, (list, tuple)) or len(entry) != 5:
-            raise ValueError(f"technical_mutex_pairs[{idx}] 须为 5 元组")
-        if not all(_is_strict_int(v) for v in entry):
-            raise ValueError(f"technical_mutex_pairs[{idx}] 元素须为整数")
-        bin_col, x_col, y_col, row_x, row_y = (int(v) for v in entry)
-        if not (
-            0 <= bin_col < expected_num_col
-            and 0 <= x_col < expected_num_col
-            and 0 <= y_col < expected_num_col
-        ):
-            raise ValueError(f"technical_mutex_pairs[{idx}] 列索引越界")
-        if not (0 <= row_x < expected_num_row and 0 <= row_y < expected_num_row):
-            raise ValueError(f"technical_mutex_pairs[{idx}] 行索引越界")
-        if len({bin_col, x_col, y_col}) != 3 or row_x == row_y:
-            raise ValueError(f"technical_mutex_pairs[{idx}] 存在重复列或行索引")
-        if bin_col in seen_bins:
-            raise ValueError(f"technical_mutex_pairs 存在重复 bin_col={bin_col}")
-        seen_bins.add(bin_col)
-        pairs.append((bin_col, x_col, y_col, row_x, row_y))
-    return tuple(pairs)
+    pair_families: list[int] = []
+    family_names: list[str] = []
+
+    raw_families = doc.get("complementarity_families")
+    if raw_families is not None:
+        if not isinstance(raw_families, list):
+            raise ValueError("acceleration complementarity_families 须为列表")
+        seen_bins: set[int] = set()
+        for f_idx, fam in enumerate(raw_families):
+            if not isinstance(fam, Mapping):
+                raise ValueError(f"complementarity_families[{f_idx}] 须为对象")
+            fid = fam.get("family_id")
+            if not isinstance(fid, str) or not fid:
+                raise ValueError(f"complementarity_families[{f_idx}].family_id 非法")
+            fam_pairs = _validate_pair_list(
+                fam.get("pairs"),
+                label=f"complementarity_families[{f_idx}].pairs",
+                expected_num_col=expected_num_col,
+                expected_num_row=expected_num_row,
+                seen_bins=seen_bins,
+            )
+            if not fam_pairs:
+                continue
+            fam_ordinal = len(family_names)
+            family_names.append(fid)
+            for pair in fam_pairs:
+                pairs.append(pair)
+                pair_families.append(fam_ordinal)
+    elif tech_pairs:
+        family_names.append("technical")
+        for pair in tech_pairs:
+            pairs.append(pair)
+            pair_families.append(0)
+
+    strategic_cols: list[int] = []
+    step_cols: list[int] = []
+    has_explicit_int = "non_mutex_integer_cols" in doc
+    if has_explicit_int:
+        raw_ints = doc["non_mutex_integer_cols"]
+        if not isinstance(raw_ints, Mapping):
+            raise ValueError("acceleration non_mutex_integer_cols 须为对象")
+        seen_ints: set[int] = set()
+        for bucket_name, target in (("strategic", strategic_cols), ("step", step_cols)):
+            raw_list = raw_ints.get(bucket_name, [])
+            if not isinstance(raw_list, list):
+                raise ValueError(f"non_mutex_integer_cols.{bucket_name} 须为列表")
+            for idx, col in enumerate(raw_list):
+                if not _is_strict_int(col) or not (0 <= col < expected_num_col):
+                    raise ValueError(f"non_mutex_integer_cols.{bucket_name}[{idx}] 越界: {col!r}")
+                c_int = int(col)
+                if c_int in seen_ints:
+                    raise ValueError(f"non_mutex_integer_cols 存在重复列: {c_int}")
+                seen_ints.add(c_int)
+                target.append(c_int)
+
+    return _AccelerationPlan(
+        pairs=tuple(pairs),
+        pair_families=tuple(pair_families),
+        family_names=tuple(family_names),
+        strategic_int_cols=tuple(sorted(strategic_cols)),
+        step_int_cols=tuple(sorted(step_cols)),
+        has_explicit_int_metadata=has_explicit_int,
+    )
+
+
+def _load_acceleration_metadata(
+    path: str,
+    *,
+    expected_num_col: int,
+    expected_num_row: int,
+) -> tuple[tuple[int, int, int, int, int], ...]:
+    """Load and validate ``input/acceleration.json`` complementarity pairs."""
+    return _load_structured_acceleration(
+        path,
+        expected_num_col=expected_num_col,
+        expected_num_row=expected_num_row,
+    ).pairs
 
 
 def _snapshot_mutex_row_bounds(
     handle,
     pairs: Sequence[tuple[int, int, int, int, int]],
 ) -> dict[int, tuple[float, float]]:
-    """Snapshot original bounds for mutex rows using a single LP metadata read."""
-    lp = handle.getLp()
-    try:
-        row_lower = lp.row_lower_
-        row_upper = lp.row_upper_
-        row_bounds: dict[int, tuple[float, float]] = {}
-        for _bin_col, _x_col, _y_col, row_x, row_y in pairs:
-            if row_x not in row_bounds:
-                row_bounds[row_x] = (float(row_lower[row_x]), float(row_upper[row_x]))
-            if row_y not in row_bounds:
-                row_bounds[row_y] = (float(row_lower[row_y]), float(row_upper[row_y]))
-        return row_bounds
-    finally:
-        del lp
+    """Snapshot original bounds for mutex rows using targeted ``getRows`` (zero ``getLp`` copy)."""
+    if not pairs:
+        return {}
+    unique_rows = sorted({r for _b, _x, _y, rx, ry in pairs for r in (rx, ry)})
+    row_bounds: dict[int, tuple[float, float]] = {}
+    for start in range(0, len(unique_rows), _HIGHS_QUERY_CHUNK):
+        chunk = unique_rows[start : start + _HIGHS_QUERY_CHUNK]
+        status, _num, row_lower, row_upper, _nnz = handle.getRows(len(chunk), chunk)
+        _check_highs_ok(status, "getRows(snapshot)")
+        for idx, r in enumerate(chunk):
+            row_bounds[r] = (float(row_lower[idx]), float(row_upper[idx]))
+    return row_bounds
 
 
 def _relax_mutex_pairs_in_place(
@@ -456,12 +578,10 @@ def _verify_relaxed_mutex_pairs(
     *,
     tol: float = _MUTEX_CONFLICT_TOLERANCE,
 ) -> bool:
-    """Verify reconstructed binaries and original row bounds only on relaxed mutex pairs."""
-    import highspy
-
+    """Verify reconstructed binaries and original row bounds using targeted ``getRowsEntries``."""
     if not relaxed_indices:
         return True
-    target_rows: set[int] = set()
+    target_rows_set: set[int] = set()
     for idx in relaxed_indices:
         bin_col, x_col, y_col, row_x, row_y = pairs[idx]
         b_val = float(reconstructed[bin_col])
@@ -473,81 +593,37 @@ def _verify_relaxed_mutex_pairs(
             return False
         if x_val > tol and y_val > tol:
             return False
-        target_rows.add(row_x)
-        target_rows.add(row_y)
+        target_rows_set.add(row_x)
+        target_rows_set.add(row_y)
 
-    lp = handle.getLp()
-    try:
-        num_col = int(lp.num_col_)
-        matrix = lp.a_matrix_
-        starts = matrix.start_
-        p_end = matrix.p_end_
-        indices = matrix.index_
-        values = matrix.value_
-        row_sum: dict[int, float] = {r: 0.0 for r in target_rows}
-        row_comp: dict[int, float] = {r: 0.0 for r in target_rows}
-        row_abs: dict[int, float] = {r: 0.0 for r in target_rows}
-
-        if matrix.format_ == highspy.MatrixFormat.kColwise:
-            for col in range(num_col):
-                x_val = float(reconstructed[col])
-                if not math.isfinite(x_val):
+    sorted_rows = sorted(target_rows_set)
+    for start in range(0, len(sorted_rows), _HIGHS_QUERY_CHUNK):
+        chunk = sorted_rows[start : start + _HIGHS_QUERY_CHUNK]
+        status, starts, col_indices, values = handle.getRowsEntries(len(chunk), chunk)
+        _check_highs_ok(status, "getRowsEntries(verify)")
+        total_nz = len(col_indices)
+        chunk_len = len(chunk)
+        for i, r in enumerate(chunk):
+            begin = int(starts[i])
+            end = int(starts[i + 1]) if i + 1 < chunk_len else total_nz
+            terms: list[float] = []
+            scale_terms: list[float] = []
+            for pos in range(begin, end):
+                val = float(reconstructed[int(col_indices[pos])])
+                if not math.isfinite(val):
                     return False
-                if x_val == 0.0:
-                    continue
-                begin = int(starts[col])
-                end = (
-                    int(p_end[col])
-                    if len(p_end) > col
-                    else (int(starts[col + 1]) if col + 1 < len(starts) else len(indices))
-                )
-                for pos in range(begin, end):
-                    r = int(indices[pos])
-                    if r not in target_rows:
-                        continue
-                    term = float(values[pos]) * x_val
-                    row_abs[r] += abs(term)
-                    s = row_sum[r]
-                    t = s + term
-                    if abs(s) >= abs(term):
-                        row_comp[r] += (s - t) + term
-                    else:
-                        row_comp[r] += (term - t) + s
-                    row_sum[r] = t
-        elif matrix.format_ == highspy.MatrixFormat.kRowwise:
-            for r in target_rows:
-                begin = int(starts[r])
-                end = (
-                    int(p_end[r])
-                    if len(p_end) > r
-                    else (int(starts[r + 1]) if r + 1 < len(starts) else len(indices))
-                )
-                terms = []
-                scale_terms = []
-                for pos in range(begin, end):
-                    val = float(reconstructed[int(indices[pos])])
-                    if not math.isfinite(val):
-                        return False
-                    prod = float(values[pos]) * val
-                    terms.append(prod)
-                    scale_terms.append(abs(prod))
-                row_sum[r] = math.fsum(terms)
-                row_abs[r] = math.fsum(scale_terms)
-        else:
-            raise ValueError(f"未知 HiGHS 矩阵存储格式: {matrix.format_!r}")
-    finally:
-        del lp
-
-    for r in target_rows:
-        act = row_sum[r] + row_comp[r]
-        if not math.isfinite(act):
-            return False
-        lo, hi = row_bounds[r]
-        row_scale = row_abs[r]
-        if lo > -math.inf and act < lo - (tol + 1e-12 * max(row_scale, abs(lo))):
-            return False
-        if hi < math.inf and act > hi + (tol + 1e-12 * max(row_scale, abs(hi))):
-            return False
+                prod = float(values[pos]) * val
+                terms.append(prod)
+                scale_terms.append(abs(prod))
+            act = math.fsum(terms)
+            if not math.isfinite(act):
+                return False
+            lo, hi = row_bounds[r]
+            row_scale = math.fsum(scale_terms)
+            if lo > -math.inf and act < lo - (tol + 1e-12 * max(row_scale, abs(lo))):
+                return False
+            if hi < math.inf and act > hi + (tol + 1e-12 * max(row_scale, abs(hi))):
+                return False
     return True
 
 
@@ -564,9 +640,150 @@ def _reconstruct_mutex_primals(
     return reconstructed
 
 
+def _prepare_mip_run(
+    handle,
+    *,
+    num_col: int,
+    explicit_threads: int | None,
+    incumbent_primals: Sequence[float] | None = None,
+    relaxed_bin_cols: Sequence[int] = (),
+) -> None:
+    """Release LP solver working buffers, clamp MIP threads on huge models, and inject warm start."""
+    import highspy
+
+    _check_highs_ok(handle.clearSolver(), "clearSolver(pre-mip)")
+    if explicit_threads is None and num_col >= _LARGE_MIP_SINGLE_THREAD_COLS:
+        _set_highs_option(handle, "threads", 1)
+    if incumbent_primals is not None and len(incumbent_primals) == num_col:
+        warm = list(incumbent_primals)
+        for col in relaxed_bin_cols:
+            warm[col] = 0.0
+        sol = highspy.HighsSolution()
+        sol.col_value = warm
+        status = handle.setSolution(sol)
+        _log_stage(
+            "mip_warmstart",
+            "applied",
+            status=f"status={status},rss_kib={_max_rss_kib()}",
+        )
+
+
+def _run_lp_polish_incumbent(
+    handle,
+    *,
+    num_col: int,
+    primals: Sequence[float],
+    pairs: Sequence[tuple[int, int, int, int, int]],
+    active_pair_indices: Sequence[int],
+    relaxed_indices: Sequence[int],
+    non_mutex_int_cols: Sequence[int],
+    non_mutex_bounds: Mapping[int, tuple[float, float]],
+    row_bounds: Mapping[int, tuple[float, float]],
+    budget: float,
+    tol: float,
+) -> tuple[float, array] | None:
+    """Project LP primal onto active binaries/ints and solve one fast restricted LP for an incumbent."""
+    import highspy
+
+    fix_cols: list[int] = []
+    fix_vals: list[float] = []
+    orig_lo: list[float] = []
+    orig_hi: list[float] = []
+    seen: set[int] = set()
+
+    for idx in active_pair_indices:
+        bin_col, x_col, y_col, _rx, _ry = pairs[idx]
+        if bin_col in seen:
+            continue
+        seen.add(bin_col)
+        z_val = 1.0 if float(primals[x_col]) >= float(primals[y_col]) else 0.0
+        fix_cols.append(bin_col)
+        fix_vals.append(z_val)
+        orig_lo.append(0.0)
+        orig_hi.append(1.0)
+
+    for col in non_mutex_int_cols:
+        if col in seen:
+            continue
+        seen.add(col)
+        lo, hi = non_mutex_bounds[col]
+        rounded = float(round(float(primals[col])))
+        if math.isfinite(lo):
+            rounded = max(rounded, math.ceil(lo - 1e-9))
+        if math.isfinite(hi):
+            rounded = min(rounded, math.floor(hi + 1e-9))
+        fix_cols.append(col)
+        fix_vals.append(rounded)
+        orig_lo.append(lo)
+        orig_hi.append(hi)
+
+    if not fix_cols or budget <= 0.0:
+        return None
+
+    n = len(fix_cols)
+    started = time.monotonic()
+    polish_obj: float | None = None
+    polish_primals: array | None = None
+    use_ipm = num_col >= _IPM_LP_MIN_COLS
+    try:
+        _check_highs_ok(
+            handle.changeColsIntegrality(n, fix_cols, [highspy.HighsVarType.kContinuous] * n),
+            "changeColsIntegrality(polish)",
+        )
+        _check_highs_ok(
+            handle.changeColsBounds(n, fix_cols, fix_vals, fix_vals),
+            "changeColsBounds(polish)",
+        )
+        if use_ipm:
+            _set_highs_option(handle, "solver", "ipm")
+        _set_highs_time_limit(handle, budget, cumulative=False)
+        if handle.run() != highspy.HighsStatus.kError:
+            st = handle.getModelStatus()
+            feasible, obj, _bb, _gap, cand_primals = _extract_solution_data(handle, st)
+            if feasible and obj is not None and len(cand_primals) == num_col:
+                conf = [
+                    idx
+                    for idx in relaxed_indices
+                    if float(cand_primals[pairs[idx][1]]) > tol
+                    and float(cand_primals[pairs[idx][2]]) > tol
+                ]
+                if not conf:
+                    reconstructed = _reconstruct_mutex_primals(cand_primals, pairs, relaxed_indices, tol)
+                    if _verify_relaxed_mutex_pairs(
+                        handle, reconstructed, pairs, relaxed_indices, row_bounds, tol=tol
+                    ):
+                        polish_obj = float(obj)
+                        polish_primals = reconstructed
+    finally:
+        if use_ipm:
+            _set_highs_option(handle, "solver", "choose")
+        _check_highs_ok(
+            handle.changeColsBounds(n, fix_cols, orig_lo, orig_hi),
+            "changeColsBounds(polish_restore)",
+        )
+        _check_highs_ok(
+            handle.changeColsIntegrality(n, fix_cols, [highspy.HighsVarType.kInteger] * n),
+            "changeColsIntegrality(polish_restore)",
+        )
+
+    elapsed = time.monotonic() - started
+    _log_stage(
+        "lp_polish",
+        "end",
+        elapsed_seconds=elapsed,
+        status=(
+            f"fixed={n},feasible={polish_primals is not None},"
+            f"obj={polish_obj if polish_obj is not None else 'none'},rss_kib={_max_rss_kib()}"
+        ),
+    )
+    if polish_obj is not None and polish_primals is not None:
+        return polish_obj, polish_primals
+    return None
+
+
 def _run_original_fallback(
     handle,
-    sol_path: str,
+    sol_path: str | None,
     deadline: float,
     acceleration_mode: str,
     pairs: Sequence[tuple[int, int, int, int, int]],
@@ -578,6 +795,9 @@ def _run_original_fallback(
     min_guard: float,
     io_margin: float,
     reason: str | None = None,
+    explicit_threads: int | None = None,
+    incumbent_primals: Sequence[float] | None = None,
+    write_terminal_on_empty: bool = True,
 ):
     import highspy
 
@@ -591,9 +811,9 @@ def _run_original_fallback(
         _log_stage(
             "acceleration",
             "fallback",
-            status=f"{status_parts},rounds={round_count},restored={restored_total}",
+            status=f"{status_parts},rounds={round_count},restored={restored_total},rss_kib={_max_rss_kib()}",
         )
-        if not state.written:
+        if write_terminal_on_empty and not state.written and sol_path is not None:
             _write_solution_v1(
                 sol_path,
                 model_status=highspy.HighsModelStatus.kTimeLimit,
@@ -614,7 +834,14 @@ def _run_original_fallback(
     _log_stage(
         "acceleration",
         "fallback",
-        status=f"{status_parts},rounds={round_count},restored={restored_total}",
+        status=f"{status_parts},rounds={round_count},restored={restored_total},rss_kib={_max_rss_kib()}",
+    )
+    num_col = int(handle.getNumCol())
+    _prepare_mip_run(
+        handle,
+        num_col=num_col,
+        explicit_threads=explicit_threads,
+        incumbent_primals=incumbent_primals,
     )
     _set_highs_time_limit(handle, fallback_budget, cumulative=False)
     with _timed_stage("run"):
@@ -628,7 +855,7 @@ def _run_original_fallback(
         original_model_verified=True,
         sol_path=sol_path,
     )
-    if not state.written:
+    if write_terminal_on_empty and not state.written and sol_path is not None:
         _write_unrecorded_terminal_solution(
             handle,
             fallback_status,
@@ -658,38 +885,48 @@ def _resolve_degenerate_lp_conflicts(
     round_elapsed: float,
     acceleration_mode: str,
     restored_count: int,
+    tiebreak_time_limit: float | None = None,
 ):
-    """Break zero-cost degenerate optimal LP conflicts with warm Primal Simplex."""
+    """Break zero-cost degenerate optimal LP conflicts with warm Primal Simplex (zero ``getLp``)."""
     import highspy
 
     basis = handle.getBasis()
     if not bool(getattr(basis, "valid", False)):
         return None
-    tiebreak_budget = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
-    if tiebreak_budget is None:
+    raw_tiebreak_budget = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
+    if raw_tiebreak_budget is None:
         return None
+    tiebreak_budget = (
+        min(raw_tiebreak_budget, tiebreak_time_limit)
+        if tiebreak_time_limit is not None
+        else raw_tiebreak_budget
+    )
 
-    lp = handle.getLp()
-    num_col = int(lp.num_col_)
-    orig_cost = list(lp.col_cost_)
-    orig_offset = float(lp.offset_)
-    del lp
-    nz_cost_cols = [c for c, val in enumerate(orig_cost) if val != 0.0]
-    max_abs_cost = max((abs(orig_cost[c]) for c in nz_cost_cols), default=0.0)
-    eps = max(1e-10, min(1e-8, 1e-6 * max_abs_cost)) if max_abs_cost > 0.0 else 1e-8
-    sign = 1.0 if sense == "minimize" else -1.0
-
-    tie_cols: list[int] = []
-    seen_cols: set[int] = set()
+    num_col = int(handle.getNumCol())
+    tie_cols_set: set[int] = set()
     for idx in relaxed_indices:
-        for col in (pairs[idx][1], pairs[idx][2]):
-            if col not in seen_cols:
-                seen_cols.add(col)
-                tie_cols.append(col)
+        tie_cols_set.add(pairs[idx][1])
+        tie_cols_set.add(pairs[idx][2])
+    tie_cols = sorted(tie_cols_set)
     if not tie_cols:
         return None
-    tie_costs = [orig_cost[c] + sign * eps for c in tie_cols]
-    orig_tie_costs = [orig_cost[c] for c in tie_cols]
+
+    orig_tie_costs: list[float] = []
+    max_abs_cost = 0.0
+    for start in range(0, len(tie_cols), _HIGHS_QUERY_CHUNK):
+        chunk = tie_cols[start : start + _HIGHS_QUERY_CHUNK]
+        st, _n, col_cost, _lo, _hi, _nnz = handle.getCols(len(chunk), chunk)
+        _check_highs_ok(st, "getCols(tiebreak)")
+        for val in col_cost:
+            fval = float(val)
+            orig_tie_costs.append(fval)
+            aval = abs(fval)
+            if aval > max_abs_cost:
+                max_abs_cost = aval
+
+    eps = max(1e-10, min(1e-8, 1e-6 * max_abs_cost)) if max_abs_cost > 0.0 else 1e-8
+    sign = 1.0 if sense == "minimize" else -1.0
+    tie_costs = [c + sign * eps for c in orig_tie_costs]
 
     opt_status, raw_strategy = handle.getOptionValue("simplex_strategy")
     orig_strategy = int(raw_strategy) if opt_status == highspy.HighsStatus.kOk else 1
@@ -698,6 +935,7 @@ def _resolve_degenerate_lp_conflicts(
     tie_dual_tol = min(orig_dual_tol, max(1e-10, 0.05 * eps))
 
     primals: list[float] | None = None
+    perturbed_obj: float | None = None
     tie_started = time.monotonic()
     try:
         _check_highs_ok(
@@ -714,6 +952,7 @@ def _resolve_degenerate_lp_conflicts(
         sol = handle.getSolution()
         if sol.value_valid and len(sol.col_value) == num_col:
             primals = list(sol.col_value)
+            perturbed_obj = float(handle.getObjectiveValue())
     finally:
         _check_highs_ok(
             handle.changeColsCost(len(tie_cols), tie_cols, orig_tie_costs),
@@ -725,7 +964,7 @@ def _resolve_degenerate_lp_conflicts(
         _set_highs_option(handle, "presolve", "choose")
     tie_elapsed = time.monotonic() - tie_started
 
-    if primals is None:
+    if primals is None or perturbed_obj is None or not math.isfinite(perturbed_obj):
         _log_stage(
             "mutex_tiebreak",
             "end",
@@ -734,7 +973,10 @@ def _resolve_degenerate_lp_conflicts(
         )
         return None
 
-    true_obj = orig_offset + math.fsum(orig_cost[c] * primals[c] for c in nz_cost_cols)
+    # Exact objective recovery without copying the full cost vector:
+    # perturbed_obj = true_obj + sign * eps * sum(primals[c] for c in tie_cols).
+    tie_sum = math.fsum(float(primals[c]) for c in tie_cols)
+    true_obj = perturbed_obj - sign * eps * tie_sum
     if sense == "minimize":
         rel_gap = max(0.0, true_obj - z_star) / max(1.0, abs(true_obj))
         dual_bound = min(z_star, true_obj)
@@ -751,7 +993,10 @@ def _resolve_degenerate_lp_conflicts(
         "mutex_tiebreak",
         "end",
         elapsed_seconds=tie_elapsed,
-        status=f"conflicts_before={len(conf_before)},conflicts_after={len(conf_after)},rel_gap={rel_gap:.3e}",
+        status=(
+            f"conflicts_before={len(conf_before)},conflicts_after={len(conf_after)},"
+            f"rel_gap={rel_gap:.3e},rss_kib={_max_rss_kib()}"
+        ),
     )
 
     if rel_gap > _TIEBREAK_MAX_REL_GAP:
@@ -795,7 +1040,7 @@ def _resolve_degenerate_lp_conflicts(
 
 def _run_on_demand_mutex_recovery(
     handle,
-    sol_path: str,
+    sol_path: str | None,
     deadline: float,
     acceleration_mode: str,
     pairs: Sequence[tuple[int, int, int, int, int]],
@@ -805,6 +1050,17 @@ def _run_on_demand_mutex_recovery(
     min_guard: float,
     io_margin: float,
     max_rounds: int,
+    pair_families: Sequence[int] | None = None,
+    family_names: Sequence[str] | None = None,
+    has_non_mutex_int: bool | None = None,
+    non_mutex_int_cols: Sequence[int] = (),
+    non_mutex_bounds: Mapping[int, tuple[float, float]] | None = None,
+    explicit_threads: int | None = None,
+    initial_incumbent: Sequence[float] | None = None,
+    write_terminal_on_empty: bool = True,
+    cutoff_bound: float | None = None,
+    out_domain: list[str] | None = None,
+    out_pruned_bound: list[float] | None = None,
 ):
     import highspy
 
@@ -814,12 +1070,30 @@ def _run_on_demand_mutex_recovery(
     prev_conflicts: int | None = None
     last_status = highspy.HighsModelStatus.kTimeLimit
     tol = _MUTEX_CONFLICT_TOLERANCE
+    num_col = int(handle.getNumCol())
+
+    if pair_families is not None and len(pair_families) == total_pairs:
+        fam_of = tuple(pair_families)
+        num_families = (max(fam_of) + 1) if fam_of else 0
+    else:
+        fam_of = (0,) * total_pairs
+        num_families = 1 if total_pairs else 0
+    fam_totals = [0] * num_families
+    fam_restored = [0] * num_families
+    for f in fam_of:
+        fam_totals[f] += 1
 
     _relax_mutex_pairs_in_place(handle, pairs, row_bounds)
-    lp_meta = handle.getLp()
-    num_col = int(lp_meta.num_col_)
-    has_non_mutex_int = any(t == highspy.HighsVarType.kInteger for t in lp_meta.integrality_)
-    del lp_meta
+    if has_non_mutex_int is None:
+        # Legacy callers (tests without non_mutex_integer_cols metadata) fall back once.
+        lp_meta = handle.getLp()
+        has_non_mutex_int = any(t == highspy.HighsVarType.kInteger for t in lp_meta.integrality_)
+        del lp_meta
+
+    best_incumbent_primals: array | None = (
+        array("d", initial_incumbent) if initial_incumbent is not None else None
+    )
+    root_dual_bound: float | None = None
 
     for round_idx in range(max_rounds):
         solve_budget = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
@@ -828,6 +1102,14 @@ def _run_on_demand_mutex_recovery(
             break
         is_pure_lp_round = restored_count == 0 and not has_non_mutex_int
         use_ipm = is_pure_lp_round and num_col >= _IPM_LP_MIN_COLS
+        if not is_pure_lp_round:
+            _prepare_mip_run(
+                handle,
+                num_col=num_col,
+                explicit_threads=explicit_threads,
+                incumbent_primals=best_incumbent_primals,
+                relaxed_bin_cols=[pairs[idx][0] for idx in relaxed_indices],
+            )
         _set_highs_time_limit(handle, solve_budget, cumulative=is_pure_lp_round)
         round_started = time.monotonic()
         if use_ipm:
@@ -851,14 +1133,15 @@ def _run_on_demand_mutex_recovery(
                 elapsed_seconds=round_elapsed,
                 status=f"round={round_idx},conflicts=0,added=0,rss_kib={_max_rss_kib()}",
             )
-            _write_solution(
-                handle,
-                model_status,
-                sol_path,
-                solve_domain="valid_relaxation",
-                original_model_verified=True,
-                model_num_columns=state.model_num_columns,
-            )
+            if write_terminal_on_empty and sol_path is not None:
+                _write_solution(
+                    handle,
+                    model_status,
+                    sol_path,
+                    solve_domain="valid_relaxation",
+                    original_model_verified=True,
+                    model_num_columns=state.model_num_columns,
+                )
             return last_status
 
         if model_status in (
@@ -874,6 +1157,8 @@ def _run_on_demand_mutex_recovery(
                     f"added={len(relaxed_indices)},rss_kib={_max_rss_kib()}"
                 ),
             )
+            if out_domain is not None:
+                out_domain.append("original")
             return _run_original_fallback(
                 handle,
                 sol_path,
@@ -887,6 +1172,9 @@ def _run_on_demand_mutex_recovery(
                 min_guard=min_guard,
                 io_margin=io_margin,
                 reason="relaxation_unbounded",
+                explicit_threads=explicit_threads,
+                incumbent_primals=best_incumbent_primals,
+                write_terminal_on_empty=write_terminal_on_empty,
             )
         if not feasible:
             _log_stage(
@@ -897,6 +1185,31 @@ def _run_on_demand_mutex_recovery(
             )
             break
 
+        if round_idx == 0 and is_pure_lp_round and model_status == highspy.HighsModelStatus.kOptimal:
+            root_dual_bound = float(objective) if objective is not None else None
+            # Branch-and-bound fathoming: if this branch's valid LP relaxation bound is
+            # already no better than an incumbent from an earlier branch, prune immediately.
+            if cutoff_bound is not None and root_dual_bound is not None:
+                cutoff_tol = _FATHOM_REL_TOL * max(1.0, abs(cutoff_bound))
+                fathomed = (
+                    (state.sense == "minimize" and root_dual_bound >= cutoff_bound - cutoff_tol)
+                    or (state.sense == "maximize" and root_dual_bound <= cutoff_bound + cutoff_tol)
+                )
+                if fathomed:
+                    _log_stage(
+                        "mutex_round",
+                        "end",
+                        elapsed_seconds=round_elapsed,
+                        status=(
+                            f"round={round_idx},pruned_by_bound=true,"
+                            f"bound={root_dual_bound},cutoff={cutoff_bound},rss_kib={_max_rss_kib()}"
+                        ),
+                    )
+                    if out_pruned_bound is not None:
+                        out_pruned_bound.append(root_dual_bound)
+                    return highspy.HighsModelStatus.kOptimal
+
+        # Always check ALL remaining relaxed pairs across ALL families.
         conflicting = [
             idx
             for idx in relaxed_indices
@@ -1014,6 +1327,8 @@ def _run_on_demand_mutex_recovery(
                 )
                 return last_status
 
+            if out_domain is not None:
+                out_domain.append("original")
             return _run_original_fallback(
                 handle,
                 sol_path,
@@ -1027,15 +1342,136 @@ def _run_on_demand_mutex_recovery(
                 min_guard=min_guard,
                 io_margin=io_margin,
                 reason="verification_failed",
+                explicit_threads=explicit_threads,
+                incumbent_primals=best_incumbent_primals,
+                write_terminal_on_empty=write_terminal_on_empty,
             )
 
-        next_restored = restored_count + conflicts
+        # Family-wise restoration decision:
+        # If one family exceeds 50% conflict rate (with >=100 pairs), promote ONLY that
+        # family rather than globally restoring unrelated zero-conflict families.
+        fam_conf: dict[int, list[int]] = {}
+        for idx in conflicting:
+            fam_conf.setdefault(fam_of[idx], []).append(idx)
+
+        to_restore_set: set[int] = set(conflicting)
+        for f, f_indices in fam_conf.items():
+            f_total = fam_totals[f]
+            if f_total >= 100 and (fam_restored[f] + len(f_indices)) * 2 > f_total:
+                for idx in relaxed_indices:
+                    if fam_of[idx] == f:
+                        to_restore_set.add(idx)
+
+        to_restore = sorted(to_restore_set)
+        all_would_be_restored = (
+            total_pairs >= 100 and (restored_count + len(to_restore)) >= total_pairs
+        )
+        single_family_bailout = (
+            num_families <= 1
+            and total_pairs >= 100
+            and (restored_count + conflicts) * 2 > total_pairs
+        )
         bailout = (
             (round_idx + 1 >= max_rounds)
             or (round_idx >= 2 and prev_conflicts is not None and conflicts >= prev_conflicts)
-            or (total_pairs >= 100 and next_restored * 2 > total_pairs)
+            or all_would_be_restored
+            or single_family_bailout
             or (remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin) is None)
         )
+
+        # Before entering MIP B&B (either next round or fallback), try one fast LP polish
+        # projected from the LP relaxation so a verified incumbent is persisted & warm-started.
+        if is_pure_lp_round and best_incumbent_primals is None:
+            polish_avail = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
+            if polish_avail is not None and polish_avail > 1.0:
+                polish_active = list(range(total_pairs)) if bailout else sorted(
+                    set(range(total_pairs)) - (set(relaxed_indices) - to_restore_set)
+                )
+                polish_relaxed = [] if bailout else [
+                    idx for idx in relaxed_indices if idx not in to_restore_set
+                ]
+                _restore_mutex_pairs_in_place(handle, pairs, to_restore, row_bounds)
+                if bailout:
+                    rem = [idx for idx in relaxed_indices if idx not in to_restore_set]
+                    _restore_mutex_pairs_in_place(handle, pairs, rem, row_bounds)
+                polish_res = _run_lp_polish_incumbent(
+                    handle,
+                    num_col=num_col,
+                    primals=primals,
+                    pairs=pairs,
+                    active_pair_indices=polish_active,
+                    relaxed_indices=polish_relaxed,
+                    non_mutex_int_cols=non_mutex_int_cols,
+                    non_mutex_bounds=non_mutex_bounds or {},
+                    row_bounds=row_bounds,
+                    budget=min(polish_avail * 0.25, 120.0),
+                    tol=tol,
+                )
+                if polish_res is not None:
+                    p_obj, p_primals = polish_res
+                    best_incumbent_primals = p_primals
+                    p_gap = None
+                    if root_dual_bound is not None:
+                        if state.sense == "minimize":
+                            p_gap = max(0.0, p_obj - root_dual_bound) / max(1.0, abs(p_obj))
+                        else:
+                            p_gap = max(0.0, root_dual_bound - p_obj) / max(1.0, abs(p_obj))
+                    state.record(
+                        objective_value=p_obj,
+                        primals=p_primals,
+                        model_status=highspy.HighsModelStatus.kTimeLimit,
+                        best_bound=root_dual_bound,
+                        relative_gap=p_gap,
+                        solve_domain="valid_relaxation" if root_dual_bound is not None else "restricted",
+                        original_model_verified=True,
+                        sol_path=sol_path,
+                    )
+                if bailout:
+                    # Pairs were already restored above for polish; pass empty relaxed_indices.
+                    _log_stage(
+                        "mutex_round",
+                        "end",
+                        elapsed_seconds=round_elapsed,
+                        status=(
+                            f"round={round_idx},conflicts={conflicts},"
+                            f"added={len(relaxed_indices)},rss_kib={_max_rss_kib()}"
+                        ),
+                    )
+                    if out_domain is not None:
+                        out_domain.append("original")
+                    return _run_original_fallback(
+                        handle,
+                        sol_path,
+                        deadline,
+                        acceleration_mode,
+                        pairs,
+                        [],
+                        row_bounds,
+                        state,
+                        round_count=round_idx + 1,
+                        min_guard=min_guard,
+                        io_margin=io_margin,
+                        explicit_threads=explicit_threads,
+                        incumbent_primals=best_incumbent_primals,
+                        write_terminal_on_empty=write_terminal_on_empty,
+                    )
+                # Not bailing out: to_restore already restored; update bookkeeping & continue.
+                for idx in to_restore:
+                    fam_restored[fam_of[idx]] += 1
+                relaxed_indices = [idx for idx in relaxed_indices if idx not in to_restore_set]
+                restored_count += len(to_restore)
+                prev_conflicts = conflicts
+                _log_stage(
+                    "mutex_round",
+                    "end",
+                    elapsed_seconds=round_elapsed,
+                    status=(
+                        f"round={round_idx},conflicts={conflicts},"
+                        f"added={len(to_restore)},rss_kib={_max_rss_kib()}"
+                    ),
+                )
+                continue
+
         if bailout:
             _log_stage(
                 "mutex_round",
@@ -1046,6 +1482,8 @@ def _run_on_demand_mutex_recovery(
                     f"added={len(relaxed_indices)},rss_kib={_max_rss_kib()}"
                 ),
             )
+            if out_domain is not None:
+                out_domain.append("original")
             return _run_original_fallback(
                 handle,
                 sol_path,
@@ -1058,21 +1496,28 @@ def _run_on_demand_mutex_recovery(
                 round_count=round_idx + 1,
                 min_guard=min_guard,
                 io_margin=io_margin,
+                explicit_threads=explicit_threads,
+                incumbent_primals=best_incumbent_primals,
+                write_terminal_on_empty=write_terminal_on_empty,
             )
 
-        _restore_mutex_pairs_in_place(handle, pairs, conflicting, row_bounds)
-        conflicting_set = set(conflicting)
-        relaxed_indices = [idx for idx in relaxed_indices if idx not in conflicting_set]
-        restored_count += conflicts
+        _restore_mutex_pairs_in_place(handle, pairs, to_restore, row_bounds)
+        for idx in to_restore:
+            fam_restored[fam_of[idx]] += 1
+        relaxed_indices = [idx for idx in relaxed_indices if idx not in to_restore_set]
+        restored_count += len(to_restore)
         prev_conflicts = conflicts
         _log_stage(
             "mutex_round",
             "end",
             elapsed_seconds=round_elapsed,
-            status=f"round={round_idx},conflicts={conflicts},added={conflicts},rss_kib={_max_rss_kib()}",
+            status=(
+                f"round={round_idx},conflicts={conflicts},"
+                f"added={len(to_restore)},rss_kib={_max_rss_kib()}"
+            ),
         )
 
-    if not state.written:
+    if write_terminal_on_empty and not state.written and sol_path is not None:
         _write_solution_v1(
             sol_path,
             model_status=last_status,
@@ -1086,6 +1531,559 @@ def _run_on_demand_mutex_recovery(
             model_num_columns=state.model_num_columns,
         )
     return last_status
+
+
+def _fetch_col_bounds(handle, cols: Sequence[int]) -> dict[int, tuple[float, float]]:
+    if not cols:
+        return {}
+    sorted_cols = sorted(set(cols))
+    bounds: dict[int, tuple[float, float]] = {}
+    for start in range(0, len(sorted_cols), _HIGHS_QUERY_CHUNK):
+        chunk = sorted_cols[start : start + _HIGHS_QUERY_CHUNK]
+        st, _n, _cost, lo, hi, _nnz = handle.getCols(len(chunk), chunk)
+        _check_highs_ok(st, "getCols(bounds)")
+        for i, col in enumerate(chunk):
+            bounds[col] = (float(lo[i]), float(hi[i]))
+    return bounds
+
+
+def _run_structured_milp(
+    handle,
+    sol_path: str,
+    deadline: float,
+    acceleration_mode: str,
+    plan: _AccelerationPlan,
+    row_bounds: Mapping[int, tuple[float, float]],
+    state: _SolveState,
+    *,
+    min_guard: float,
+    io_margin: float,
+    max_rounds: int,
+    explicit_threads: int | None,
+):
+    """Unified structured MILP pipeline: Universal Root IPM -> Strategic Branching / LP Polishing -> Lazy Complementarity."""
+    import highspy
+
+    num_col = int(handle.getNumCol())
+    pairs = plan.pairs
+    strategic_cols = plan.strategic_int_cols
+    step_cols = plan.step_int_cols
+    all_non_mutex_ints = sorted(set(strategic_cols) | set(step_cols))
+
+    if not all_non_mutex_ints:
+        return _run_on_demand_mutex_recovery(
+            handle,
+            sol_path,
+            deadline,
+            acceleration_mode,
+            pairs,
+            row_bounds,
+            state,
+            min_guard=min_guard,
+            io_margin=io_margin,
+            max_rounds=max_rounds,
+            pair_families=plan.pair_families,
+            family_names=plan.family_names,
+            has_non_mutex_int=(False if plan.has_explicit_int_metadata else None),
+            explicit_threads=explicit_threads,
+        )
+
+    non_mutex_bounds = _fetch_col_bounds(handle, all_non_mutex_ints)
+    can_enum_strategic = (
+        len(step_cols) == 0
+        and 1 <= len(strategic_cols) <= _MAX_STRATEGIC_ENUM_BINARIES
+        and all(
+            non_mutex_bounds[c][0] == 0.0 and non_mutex_bounds[c][1] == 1.0
+            for c in strategic_cols
+        )
+    )
+
+    # Stage 2: Universal Root LP Relaxation (relax ALL complementarity pairs AND all non-mutex ints).
+    _relax_mutex_pairs_in_place(handle, pairs, row_bounds)
+    n_int = len(all_non_mutex_ints)
+    _check_highs_ok(
+        handle.changeColsIntegrality(n_int, all_non_mutex_ints, [highspy.HighsVarType.kContinuous] * n_int),
+        "changeColsIntegrality(root_relax)",
+    )
+
+    root_budget = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
+    if root_budget is None:
+        _check_highs_ok(
+            handle.changeColsIntegrality(n_int, all_non_mutex_ints, [highspy.HighsVarType.kInteger] * n_int),
+            "changeColsIntegrality(root_restore)",
+        )
+        _restore_mutex_pairs_in_place(handle, pairs, list(range(len(pairs))), row_bounds)
+        _write_solution_v1(
+            sol_path,
+            model_status=highspy.HighsModelStatus.kTimeLimit,
+            feasible=False,
+            objective=None,
+            best_bound=None,
+            relative_gap=None,
+            primals=(),
+            solve_domain="valid_relaxation",
+            original_model_verified=True,
+            model_num_columns=state.model_num_columns,
+        )
+        return highspy.HighsModelStatus.kTimeLimit
+
+    use_ipm = num_col >= _IPM_LP_MIN_COLS
+    _set_highs_time_limit(handle, root_budget, cumulative=True)
+    root_started = time.monotonic()
+    if use_ipm:
+        _set_highs_option(handle, "solver", "ipm")
+    try:
+        if handle.run() == highspy.HighsStatus.kError:
+            raise RuntimeError("HiGHS 根节点 LP 松弛求解错误")
+        root_elapsed = time.monotonic() - root_started
+        root_status = handle.getModelStatus()
+        root_feasible, root_obj, _rb, _rg, root_primals = _extract_solution_data(handle, root_status)
+    finally:
+        if use_ipm:
+            _set_highs_option(handle, "solver", "choose")
+
+    _log_stage(
+        "root_ipm",
+        "end",
+        elapsed_seconds=root_elapsed,
+        status=(
+            f"model_status={root_status},feasible={root_feasible},"
+            f"obj={root_obj if root_obj is not None else 'none'},"
+            f"strategic={len(strategic_cols)},step={len(step_cols)},"
+            f"pairs={len(pairs)},rss_kib={_max_rss_kib()}"
+        ),
+    )
+
+    if root_status == highspy.HighsModelStatus.kInfeasible:
+        _check_highs_ok(
+            handle.changeColsIntegrality(n_int, all_non_mutex_ints, [highspy.HighsVarType.kInteger] * n_int),
+            "changeColsIntegrality(root_restore)",
+        )
+        _write_solution(
+            handle,
+            root_status,
+            sol_path,
+            solve_domain="valid_relaxation",
+            original_model_verified=True,
+            model_num_columns=state.model_num_columns,
+        )
+        return root_status
+
+    root_dual_bound: float | None = (
+        float(root_obj)
+        if (root_status == highspy.HighsModelStatus.kOptimal and root_feasible and root_obj is not None)
+        else None
+    )
+
+    # NOTE: Never round a near-integer root LP solution without fixing all integer columns
+    # and solving the full fixed LP on `handle` (rounding even 5e-7 can violate large-M rows
+    # and invalidate the unrounded LP objective). Case B checks every fixed branch via a full
+    # LP solve; Case C checks via `_run_lp_polish_incumbent` below.
+
+    # Case B: Exact low-dimensional strategic binary enumeration (<= 4 binaries, 0 step ints).
+    if can_enum_strategic:
+        root_vals = (
+            [float(root_primals[c]) for c in strategic_cols]
+            if (root_feasible and len(root_primals) == num_col)
+            else [0.5] * len(strategic_cols)
+        )
+        combos = sorted(
+            itertools.product((0.0, 1.0), repeat=len(strategic_cols)),
+            key=lambda combo: sum(abs(combo[i] - root_vals[i]) for i in range(len(strategic_cols))),
+        )
+        best_branch_obj: float | None = None
+        best_branch_primals: array | None = None
+        branch_dual_bounds: list[float] = []
+        all_proven = True
+        fathomed_globally = False
+        proven_unbounded = False
+        terminal_non_opt_status = None
+        k_strat = len(strategic_cols)
+        strat_list = list(strategic_cols)
+
+        try:
+            for branch_idx, combo in enumerate(combos):
+                branch_budget = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
+                if branch_budget is None:
+                    all_proven = False
+                    terminal_non_opt_status = highspy.HighsModelStatus.kTimeLimit
+                    break
+                _check_highs_ok(handle.clearSolver(), "clearSolver(branch)")
+                vals = list(combo)
+                _check_highs_ok(
+                    handle.changeColsBounds(k_strat, strat_list, vals, vals),
+                    "changeColsBounds(branch_fix)",
+                )
+                branch_state = _SolveState(
+                    sense=state.sense,
+                    sol_path=None,
+                    model_num_columns=state.model_num_columns,
+                )
+                branch_primals_holder: list[array] = []
+                branch_bound_holder: list[float | None] = [None]
+                branch_domain: list[str] = []
+                branch_pruned_bound: list[float] = []
+                orig_record = branch_state.record
+
+                def _capture_record(*args, _orig=orig_record, _ph=branch_primals_holder, _bh=branch_bound_holder, **kwargs):
+                    ok = _orig(*args, **kwargs)
+                    if ok:
+                        _ph.clear()
+                        _ph.append(array("d", kwargs["primals"]))
+                        _bh[0] = kwargs.get("best_bound")
+                    return ok
+
+                branch_state.record = _capture_record  # type: ignore[method-assign]
+                branch_started = time.monotonic()
+                if pairs:
+                    b_status = _run_on_demand_mutex_recovery(
+                        handle,
+                        None,
+                        deadline,
+                        acceleration_mode,
+                        pairs,
+                        row_bounds,
+                        branch_state,
+                        min_guard=min_guard,
+                        io_margin=io_margin,
+                        max_rounds=max_rounds,
+                        pair_families=plan.pair_families,
+                        family_names=plan.family_names,
+                        has_non_mutex_int=False,
+                        explicit_threads=explicit_threads,
+                        write_terminal_on_empty=False,
+                        cutoff_bound=best_branch_obj,
+                        out_domain=branch_domain,
+                        out_pruned_bound=branch_pruned_bound,
+                    )
+                else:
+                    branch_domain.append("original")
+                    use_branch_ipm = num_col >= _IPM_LP_MIN_COLS
+                    _set_highs_time_limit(handle, branch_budget, cumulative=True)
+                    if use_branch_ipm:
+                        _set_highs_option(handle, "solver", "ipm")
+                    try:
+                        if handle.run() == highspy.HighsStatus.kError:
+                            raise RuntimeError("HiGHS 战略分支 LP 求解错误")
+                        b_status = handle.getModelStatus()
+                        b_feas, b_obj, b_bb, b_gap, b_primals = _extract_solution_data(handle, b_status)
+                    finally:
+                        if use_branch_ipm:
+                            _set_highs_option(handle, "solver", "choose")
+                    if b_feas and b_obj is not None:
+                        branch_state.record(
+                            objective_value=b_obj,
+                            primals=b_primals,
+                            model_status=b_status,
+                            best_bound=b_bb,
+                            relative_gap=b_gap,
+                            solve_domain="original",
+                            original_model_verified=True,
+                        )
+                branch_elapsed = time.monotonic() - branch_started
+                _log_stage(
+                    "strategic_branch",
+                    "end",
+                    elapsed_seconds=branch_elapsed,
+                    status=(
+                        f"branch={branch_idx}/{len(combos)},combo={combo},"
+                        f"model_status={b_status},obj={branch_state.best_obj},"
+                        f"pruned={bool(branch_pruned_bound)},rss_kib={_max_rss_kib()}"
+                    ),
+                )
+                if b_status == highspy.HighsModelStatus.kInfeasible:
+                    continue
+                if b_status == highspy.HighsModelStatus.kUnbounded and "original" in branch_domain:
+                    # A proven unbounded ray on an original-domain fixed-integer branch
+                    # proves the original MILP itself is unbounded.
+                    proven_unbounded = True
+                    all_proven = False
+                    break
+                if branch_pruned_bound:
+                    branch_dual_bounds.append(branch_pruned_bound[0])
+                    continue
+                if branch_state.best_obj is not None and branch_primals_holder:
+                    cand_obj = branch_state.best_obj
+                    is_better = (
+                        best_branch_obj is None
+                        or (state.sense == "minimize" and cand_obj < best_branch_obj)
+                        or (state.sense == "maximize" and cand_obj > best_branch_obj)
+                    )
+                    if is_better:
+                        best_branch_obj = cand_obj
+                        best_branch_primals = branch_primals_holder[0]
+                        cur_gap = None
+                        if root_dual_bound is not None:
+                            if state.sense == "minimize":
+                                cur_gap = max(0.0, cand_obj - root_dual_bound) / max(1.0, abs(cand_obj))
+                            else:
+                                cur_gap = max(0.0, root_dual_bound - cand_obj) / max(1.0, abs(cand_obj))
+                        state.record(
+                            objective_value=cand_obj,
+                            primals=best_branch_primals,
+                            model_status=highspy.HighsModelStatus.kTimeLimit,
+                            best_bound=root_dual_bound,
+                            relative_gap=cur_gap,
+                            solve_domain="valid_relaxation",
+                            original_model_verified=True,
+                            sol_path=sol_path,
+                        )
+                if b_status == highspy.HighsModelStatus.kOptimal and branch_state.best_obj is not None:
+                    b_bound = branch_bound_holder[0] if branch_bound_holder[0] is not None else branch_state.best_obj
+                    branch_dual_bounds.append(float(b_bound))
+                    # Global fathoming: if a verified original-model integer solution closes
+                    # against the certified global root bound along the original objective
+                    # direction within optimality tolerance, all remaining combinations are fathomed.
+                    if root_dual_bound is not None and best_branch_obj is not None and branch_idx + 1 < len(combos):
+                        opt_tol = max(_FATHOM_ABS_TOL, _FATHOM_REL_TOL * abs(root_dual_bound))
+                        if state.sense == "minimize":
+                            closed = best_branch_obj <= root_dual_bound + opt_tol
+                            signed_gap = (best_branch_obj - root_dual_bound) / max(1.0, abs(best_branch_obj))
+                        else:
+                            closed = best_branch_obj >= root_dual_bound - opt_tol
+                            signed_gap = (root_dual_bound - best_branch_obj) / max(1.0, abs(best_branch_obj))
+                        if closed:
+                            fathomed_globally = True
+                            _log_stage(
+                                "strategic_branch",
+                                "fathomed",
+                                status=(
+                                    f"branch={branch_idx}/{len(combos)},obj={best_branch_obj},"
+                                    f"root_bound={root_dual_bound},signed_rel_gap={signed_gap:.3e}"
+                                ),
+                            )
+                            break
+                else:
+                    all_proven = False
+                    terminal_non_opt_status = b_status
+        finally:
+            _check_highs_ok(
+                handle.changeColsBounds(k_strat, strat_list, [0.0] * k_strat, [1.0] * k_strat),
+                "changeColsBounds(branch_restore)",
+            )
+            _check_highs_ok(
+                handle.changeColsIntegrality(
+                    k_strat, strat_list, [highspy.HighsVarType.kInteger] * k_strat
+                ),
+                "changeColsIntegrality(branch_restore)",
+            )
+
+        if proven_unbounded:
+            _write_solution_v1(
+                sol_path,
+                model_status=highspy.HighsModelStatus.kUnbounded,
+                feasible=False,
+                objective=None,
+                best_bound=None,
+                relative_gap=None,
+                primals=(),
+                solve_domain="original",
+                original_model_verified=True,
+                model_num_columns=state.model_num_columns,
+            )
+            state.written = True
+            return highspy.HighsModelStatus.kUnbounded
+
+        if all_proven:
+            if best_branch_obj is None or best_branch_primals is None:
+                _write_solution_v1(
+                    sol_path,
+                    model_status=highspy.HighsModelStatus.kInfeasible,
+                    feasible=False,
+                    objective=None,
+                    best_bound=None,
+                    relative_gap=None,
+                    primals=(),
+                    solve_domain="valid_relaxation",
+                    original_model_verified=True,
+                    model_num_columns=state.model_num_columns,
+                )
+                return highspy.HighsModelStatus.kInfeasible
+            if fathomed_globally:
+                assert root_dual_bound is not None
+                # When stopped early before enumerating all combinations, ONLY the certified
+                # global root relaxation bound is a valid global dual bound.
+                global_bound = root_dual_bound
+            elif state.sense == "minimize":
+                global_bound = min(min(branch_dual_bounds), best_branch_obj)
+                if root_dual_bound is not None:
+                    global_bound = max(global_bound, min(root_dual_bound, best_branch_obj))
+            else:
+                global_bound = max(max(branch_dual_bounds), best_branch_obj)
+                if root_dual_bound is not None:
+                    global_bound = min(global_bound, max(root_dual_bound, best_branch_obj))
+            if state.sense == "minimize":
+                rel_gap = max(0.0, best_branch_obj - global_bound) / max(1.0, abs(best_branch_obj))
+            else:
+                rel_gap = max(0.0, global_bound - best_branch_obj) / max(1.0, abs(best_branch_obj))
+            _write_solution_v1(
+                sol_path,
+                model_status=highspy.HighsModelStatus.kOptimal,
+                feasible=True,
+                objective=best_branch_obj,
+                best_bound=global_bound,
+                relative_gap=rel_gap,
+                primals=best_branch_primals,
+                solve_domain="valid_relaxation",
+                original_model_verified=True,
+                model_num_columns=state.model_num_columns,
+            )
+            state.best_obj = best_branch_obj
+            state.best_is_optimal = True
+            state.written = True
+            return highspy.HighsModelStatus.kOptimal
+
+        final_status = (
+            terminal_non_opt_status
+            if terminal_non_opt_status is not None
+            else highspy.HighsModelStatus.kTimeLimit
+        )
+        if not state.written:
+            _write_solution_v1(
+                sol_path,
+                model_status=final_status,
+                feasible=False,
+                objective=None,
+                best_bound=root_dual_bound,
+                relative_gap=None,
+                primals=(),
+                solve_domain="valid_relaxation",
+                original_model_verified=True,
+                model_num_columns=state.model_num_columns,
+            )
+        return final_status
+
+    # Case C: General MILP (>4 strategic ints or step ints) ->
+    # Stage 3 LP Polishing warm start (fixes all non-mutex ints and solves full LP to verify
+    # every original row/bound and recompute exact objective).
+    incumbent_primals: array | None = None
+    if root_feasible and len(root_primals) == num_col:
+        polish_avail = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
+        if polish_avail is not None and polish_avail > 1.0:
+            polish_res = _run_lp_polish_incumbent(
+                handle,
+                num_col=num_col,
+                primals=root_primals,
+                pairs=pairs,
+                active_pair_indices=(),
+                relaxed_indices=list(range(len(pairs))),
+                non_mutex_int_cols=all_non_mutex_ints,
+                non_mutex_bounds=non_mutex_bounds,
+                row_bounds=row_bounds,
+                budget=min(polish_avail * 0.2, 60.0),
+                tol=_MUTEX_CONFLICT_TOLERANCE,
+            )
+            if polish_res is not None:
+                p_obj, p_primals = polish_res
+                incumbent_primals = p_primals
+                p_gap = None
+                if root_dual_bound is not None:
+                    if state.sense == "minimize":
+                        p_gap = max(0.0, p_obj - root_dual_bound) / max(1.0, abs(p_obj))
+                    else:
+                        p_gap = max(0.0, root_dual_bound - p_obj) / max(1.0, abs(p_obj))
+                # Only conclude kOptimal when the FULL fixed-integer LP solved to optimal,
+                # all relaxed pairs verified, AND recomputed p_obj matches root_dual_bound.
+                if root_dual_bound is not None and p_gap is not None and p_gap <= _FATHOM_REL_TOL:
+                    _check_highs_ok(
+                        handle.changeColsIntegrality(
+                            n_int, all_non_mutex_ints, [highspy.HighsVarType.kInteger] * n_int
+                        ),
+                        "changeColsIntegrality(general_restore)",
+                    )
+                    certified_bound = (
+                        min(root_dual_bound, p_obj) if state.sense == "minimize" else max(root_dual_bound, p_obj)
+                    )
+                    state.record(
+                        objective_value=p_obj,
+                        primals=p_primals,
+                        model_status=highspy.HighsModelStatus.kOptimal,
+                        best_bound=certified_bound,
+                        relative_gap=p_gap,
+                        solve_domain="valid_relaxation",
+                        original_model_verified=True,
+                        sol_path=sol_path,
+                    )
+                    return highspy.HighsModelStatus.kOptimal
+                state.record(
+                    objective_value=p_obj,
+                    primals=p_primals,
+                    model_status=highspy.HighsModelStatus.kTimeLimit,
+                    best_bound=root_dual_bound,
+                    relative_gap=p_gap,
+                    solve_domain="valid_relaxation" if root_dual_bound is not None else "restricted",
+                    original_model_verified=True,
+                    sol_path=sol_path,
+                )
+
+    _check_highs_ok(
+        handle.changeColsIntegrality(n_int, all_non_mutex_ints, [highspy.HighsVarType.kInteger] * n_int),
+        "changeColsIntegrality(general_restore)",
+    )
+    if pairs:
+        return _run_on_demand_mutex_recovery(
+            handle,
+            sol_path,
+            deadline,
+            acceleration_mode,
+            pairs,
+            row_bounds,
+            state,
+            min_guard=min_guard,
+            io_margin=io_margin,
+            max_rounds=max_rounds,
+            pair_families=plan.pair_families,
+            family_names=plan.family_names,
+            has_non_mutex_int=True,
+            non_mutex_int_cols=all_non_mutex_ints,
+            non_mutex_bounds=non_mutex_bounds,
+            explicit_threads=explicit_threads,
+            initial_incumbent=incumbent_primals,
+        )
+
+    solve_budget = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
+    if solve_budget is None:
+        if not state.written:
+            _write_solution_v1(
+                sol_path,
+                model_status=highspy.HighsModelStatus.kTimeLimit,
+                feasible=False,
+                objective=None,
+                best_bound=root_dual_bound,
+                relative_gap=None,
+                primals=(),
+                solve_domain="valid_relaxation",
+                original_model_verified=True,
+                model_num_columns=state.model_num_columns,
+            )
+        return highspy.HighsModelStatus.kTimeLimit
+    _prepare_mip_run(
+        handle,
+        num_col=num_col,
+        explicit_threads=explicit_threads,
+        incumbent_primals=incumbent_primals,
+    )
+    _set_highs_time_limit(handle, solve_budget, cumulative=False)
+    with _timed_stage("run"):
+        if handle.run() == highspy.HighsStatus.kError:
+            raise RuntimeError("HiGHS MIP 求解执行错误")
+    mip_status = handle.getModelStatus()
+    state.record_from_handle(
+        handle,
+        mip_status,
+        solve_domain="original",
+        original_model_verified=True,
+        sol_path=sol_path,
+    )
+    if not state.written:
+        _write_unrecorded_terminal_solution(
+            handle,
+            mip_status,
+            sol_path,
+            solve_domain="original",
+            model_num_columns=state.model_num_columns,
+        )
+    return mip_status
 
 
 def _run_accelerated_solve(
@@ -1134,24 +2132,34 @@ def _run_accelerated_solve(
 
     if stages is None:
         assert acceleration_file is not None
-        pairs = _load_acceleration_metadata(
+        plan = _load_structured_acceleration(
             acceleration_file,
             expected_num_col=num_col,
             expected_num_row=num_row,
         )
-        if pairs:
-            row_bounds = _snapshot_mutex_row_bounds(handle, pairs)
-            last_status = _run_on_demand_mutex_recovery(
+        _log_stage(
+            "metadata_load",
+            "end",
+            status=(
+                f"cols={num_col},rows={num_row},pairs={len(plan.pairs)},"
+                f"families={len(plan.family_names)},strategic={len(plan.strategic_int_cols)},"
+                f"step_ints={len(plan.step_int_cols)},rss_kib={_max_rss_kib()}"
+            ),
+        )
+        if plan.pairs or plan.strategic_int_cols or plan.step_int_cols:
+            row_bounds = _snapshot_mutex_row_bounds(handle, plan.pairs)
+            last_status = _run_structured_milp(
                 handle,
                 sol_path,
                 deadline,
                 acceleration_mode,
-                pairs,
+                plan,
                 row_bounds,
                 state,
                 min_guard=min_guard,
                 io_margin=io_margin,
                 max_rounds=max_rounds,
+                explicit_threads=threads,
             )
             return handle, last_status, state
 
