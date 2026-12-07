@@ -342,23 +342,9 @@ class DockerJobRunnerService:
                     ]
                 },
             )
-            if matches:
-                return matches[0]
-            legacy_matches = client.containers.list(
-                all=True,
-                filters={
-                    "label": [
-                        f"{LABEL_MANAGED}=true",
-                        f"{LABEL_STAGE_EXECUTION_ID}={stage_execution_id}",
-                    ]
-                },
-            )
         except DockerException as exc:
             raise DockerUnavailableError(f"docker list failed: {exc}") from exc
-        for container in legacy_matches:
-            if not self._container_labels(container).get(LABEL_RUNNER_NAMESPACE):
-                return container
-        return None
+        return matches[0] if matches else None
 
     def _build_inspect_response(
         self,
@@ -747,7 +733,11 @@ class DockerJobRunnerService:
         iterations_tail: int = 20,
     ) -> StageListResponse:
         """List managed stage containers, optionally filtered by labels."""
-        label_filters = [f"{LABEL_MANAGED}=true"]
+        ns = self._runner_namespace()
+        label_filters = [
+            f"{LABEL_MANAGED}=true",
+            f"{LABEL_RUNNER_NAMESPACE}={ns}",
+        ]
         if attempt_id is not None:
             label_filters.append(f"{LABEL_ATTEMPT_ID}={attempt_id}")
         if stage_id is not None:
@@ -759,7 +749,6 @@ class DockerJobRunnerService:
         except DockerException as exc:
             raise DockerUnavailableError(f"docker list failed: {exc}") from exc
 
-        ns = self._runner_namespace()
         items = [
             self._build_inspect_response(
                 container,
@@ -767,7 +756,6 @@ class DockerJobRunnerService:
                 iterations_tail=iterations_tail,
             )
             for container in containers
-            if (self._container_labels(container).get(LABEL_RUNNER_NAMESPACE) or ns) == ns
         ]
         items.sort(key=lambda item: (item.started_at or "", item.stage_execution_id))
         return StageListResponse(items=items, total=len(items))

@@ -463,13 +463,18 @@ def _update_draft(
                 location={"field": f"commands[{idx}]"},
             )
         cid = cmd.get("id") if isinstance(cmd.get("id"), str) and cmd.get("id") else None
-        _validate_command_scope(cmd, project_id, command_index=idx)
-        if cmd.get("type") == "dataset.bind" and isinstance(cmd.get("payload"), dict):
-            _validate_dataset_bind(db, project_id, cmd["payload"])
-        if cmd.get("type") == "model.upsert_device" and isinstance(cmd.get("payload"), dict):
-            _validate_device_type_ref(db, content, cmd["payload"], user_id=user.id)
-            cmd = _with_created_source_bindings(db, content, cmd)
-        result = _apply_command(content, cmd, command_index=idx)
+        try:
+            _validate_command_scope(cmd, project_id, command_index=idx)
+            if cmd.get("type") == "dataset.bind" and isinstance(cmd.get("payload"), dict):
+                _validate_dataset_bind(db, project_id, cmd["payload"])
+            if cmd.get("type") == "model.upsert_device" and isinstance(cmd.get("payload"), dict):
+                _validate_device_type_ref(db, content, cmd["payload"], user_id=user.id)
+                cmd = _with_created_source_bindings(db, content, cmd)
+            result = _apply_command(content, cmd, command_index=idx)
+        except InvalidRequestError as exc:
+            if exc.location is None:
+                exc.location = {"field": f"commands[{idx}]"}
+            raise
         changed = True
         results.append(
             {

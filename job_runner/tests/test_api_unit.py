@@ -462,6 +462,7 @@ def test_docker_attrs_resource_observation_and_unknown_fallback(tmp_path: Path) 
         encoding="utf-8",
     )
 
+    ns = DockerJobRunnerService(settings, client=fake_docker)._runner_namespace()  # type: ignore[arg-type]
     container = _FakeContainer(
         container_id=cid,
         name="pies-stage-exec-cg",
@@ -472,6 +473,7 @@ def test_docker_attrs_resource_observation_and_unknown_fallback(tmp_path: Path) 
             LABEL_STAGE_ID: "solver",
             LABEL_STAGE_EXECUTION_ID: "exec-cg",
             LABEL_WORKSPACE_REL: "exec-cg",
+            LABEL_RUNNER_NAMESPACE: ns,
         },
         host_config={"Memory": 536870912, "NanoCpus": 1_000_000_000},
     )
@@ -954,6 +956,7 @@ def test_inspect_stage_captures_stderr_tail_on_nonzero_exit(tmp_path: Path) -> N
     client, fake_docker, settings = _make_client(tmp_path)
     (settings.stage_root / "exec-err" / "in").mkdir(parents=True)
     err_msg = b"Traceback...\nLoweringUnsupportedError: VAT pool missing upper bound\n"
+    ns = DockerJobRunnerService(settings, client=fake_docker)._runner_namespace()  # type: ignore[arg-type]
     container = _FakeContainer(
         container_id="cid-err-1",
         name="pies-stage-exec-err",
@@ -964,6 +967,7 @@ def test_inspect_stage_captures_stderr_tail_on_nonzero_exit(tmp_path: Path) -> N
             LABEL_STAGE_ID: "generate",
             LABEL_STAGE_EXECUTION_ID: "exec-err",
             LABEL_WORKSPACE_REL: "exec-err",
+            LABEL_RUNNER_NAMESPACE: ns,
         },
         state={
             "Status": "exited",

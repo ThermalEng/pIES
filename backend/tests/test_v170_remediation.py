@@ -311,3 +311,110 @@ def test_p2_1_ecosystem_validation_error_surfaces_detail_param() -> None:
     detail = str(exc.value.params.get("detail") or "")
     assert "device" in detail
     assert "acceptance" in detail
+
+
+def test_codex_p1_out_to_out_bus_merge_allowed_and_handler_cmd_location(db: Session) -> None:
+    """Codex 复核回归：out->out 公共母线汇合不被预检误拒；命令处理器错误携带 commands[idx] 定位。"""
+    user = make_user(db, "bus_user")
+    seed_official_devices(db, user.id)
+    db.commit()
+    proj = projects_lifecycle.create_project(
+        db,
+        user,
+        name="bus_proj",
+        baseline_resolution="1h",
+        baseline_start_year=2026,
+        baseline_scenario_mode="single",
+    )
+    # 1) out -> out 汇合连接（pv1.electricity_out -> pv2.electricity_out）应被放行，不触发 ASM-EDGE-001/002
+    projects_lifecycle.update_draft(
+        db,
+        user,
+        proj.id,
+        [
+            {
+                "id": "d1",
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {"name": "pv1", "device_type": "ies.device.pv", "kind": "existing", "params": {}},
+            },
+            {
+                "id": "d2",
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {"name": "pv2", "device_type": "ies.device.pv", "kind": "existing", "params": {}},
+            },
+            {
+                "id": "d3",
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {
+                    "name": "eload",
+                    "device_type": "ies.device.electric_load",
+                    "kind": "existing",
+                    "params": {},
+                },
+            },
+            {
+                "id": "c_merge",
+                "unit": "model",
+                "type": "model.upsert_connection",
+                "payload": {
+                    "name": "pv_bus_merge",
+                    "from_device": "pv1",
+                    "from_port": "electricity_out",
+                    "to_device": "pv2",
+                    "to_port": "electricity_out",
+                },
+            },
+            {
+                "id": "c_load",
+                "unit": "model",
+                "type": "model.upsert_connection",
+                "payload": {
+                    "name": "pv_to_load",
+                    "from_device": "pv2",
+                    "from_port": "electricity_out",
+                    "to_device": "eload",
+                    "to_port": "electricity_in",
+                },
+            },
+        ],
+    )
+    report = precheck_uc.validate_project(db, proj.id, include_data=False, user_id=user.id)
+    edge_codes = {d.code for d in report.diagnostics if d.code in ("ASM-EDGE-001", "ASM-EDGE-002")}
+    assert edge_codes == set()
+
+    # 2) 命令处理器内部错误（如 commands[1] 删除不存在设备）也应带 commands[1] 定位
+    with pytest.raises(AppError) as exc:
+        projects_lifecycle.update_draft(
+            db,
+            user,
+            proj.id,
+            [
+                {
+                    "id": "ok-0",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "pv3",
+                        "device_type": "ies.device.pv",
+                        "kind": "existing",
+                        "params": {},
+                    },
+                },
+                {
+                    "id": "bad-1",
+                    "unit": "model",
+                    "type": "model.remove_device",
+                    "payload": {"name": "does_not_exist"},
+                },
+            ],
+        )
+    assert exc.value.code == "PROJ-CMD-005"
+    assert exc.value.location == {"field": "commands[1]"}
+
+    # 3) _check_outputs 使用可渲染的 ies.diag.asm.* message_key
+    diags: list[Any] = []
+    precheck_uc._check_outputs({"outputs": {}}, diags)
+    assert all(d.message_key == "ies.diag.asm.syntax.missing_field" for d in diags)

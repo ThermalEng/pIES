@@ -849,3 +849,44 @@ def test_presolve_and_freeze_bit_identical_to_posthoc_presolve() -> None:
             pg["targets"].solver_positions(post.model, pg["role"].partition(":")[0])
         )
         assert dg["indices"] == pg["indices"]
+
+
+def test_proven_fixed_values_exports_exact_zero_only_and_keeps_declared_nonzero() -> None:
+    """Codex regression: bound-inferred nonzero floats (e.g. 7000/0.9) are NOT exported as proven_fixed,
+    while exact inferred 0.0 and user-declared nonzero lower==upper columns ARE eliminated cleanly."""
+    from types import SimpleNamespace
+
+    from milp.matrix import MatrixColumns, MatrixRows
+    from milp.presolve import presolve_and_freeze
+    from milp.project import _ProjectBuilder
+    from milp.relation_storage import AffineRows, BoundTable
+
+    bounds = BoundTable()
+    cols = MatrixColumns(bounds)
+    rows = MatrixRows(AffineRows(cols.symbols))
+    # 1. Exact inferred zero (declared [0, 100], inferred [0.0, 0.0])
+    cols.declare("x_inferred_zero", 0.0, 100.0, "continuous")
+    bounds.set_endpoints(bounds.ensure("x_inferred_zero"), 0.0, 0.0)
+    # 2. Inexact inferred nonzero (declared [0, 20000], inferred 7000.0/0.9 == 7000.0/0.9)
+    inexact = 7000.0 / 0.9
+    cols.declare("x_inferred_nonzero", 0.0, 20000.0, "continuous")
+    bounds.set_endpoints(bounds.ensure("x_inferred_nonzero"), inexact, inexact)
+    # 3. User-declared exact nonzero fixed column (lower == upper == 7.5)
+    cols.declare("x_declared_nonzero", 7.5, 7.5, "continuous")
+    bounds.set_endpoints(bounds.ensure("x_declared_nonzero"), 7.5, 7.5)
+
+    stub = SimpleNamespace(
+        analysis=SimpleNamespace(inference=SimpleNamespace(conflicts=[])),
+        symbol_slots=bounds,
+        variables=cols,
+    )
+    pf = _ProjectBuilder.proven_fixed_values(stub)  # type: ignore[arg-type]
+    assert pf == {"x_inferred_zero": 0.0}
+    assert "x_inferred_nonzero" not in pf
+
+    direct = presolve_and_freeze(
+        cols, rows, LinearExpression(((("x_declared_nonzero", 0), 2.0),), 0.0), "minimize", proven_fixed=pf
+    )
+    assert dict(direct.fixed_values) == {"x_inferred_zero": 0.0, "x_declared_nonzero": 7.5}
+    assert list(direct.model.column_names()) == ["x_inferred_nonzero"]
+    assert direct.model.objective.constant == pytest.approx(15.0)

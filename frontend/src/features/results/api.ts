@@ -44,14 +44,13 @@ export async function select(
   taskId: number,
   input: {
     solution_id?: number
-    result_index_id?: number
     selection_type?: 'adopt' | 'reference'
     reference_rule?: string | null
     reason?: string
   },
 ): Promise<ResultSelection> {
   const body: SelectResultRequestDto = {
-    solution_id: input.solution_id ?? input.result_index_id ?? 0,
+    solution_id: input.solution_id ?? 0,
     selection_type: input.selection_type ?? 'adopt',
     reference_rule: input.reference_rule ?? null,
     reason: input.reason ?? null,

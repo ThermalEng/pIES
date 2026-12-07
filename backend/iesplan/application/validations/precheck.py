@@ -537,12 +537,14 @@ def _check_topology(
                     make_diag(
                         "ASM-SYN-004",
                         severity=SEVERITY_ERROR,
+                        message_key="ies.diag.asm.syntax.missing_field",
                         params={"field": f"connections.{cname}.{field_name}"},
                         location={"object_type": "connection", "object_id": cname, "field": field_name},
                     )
                 )
         f_spec = specs.get(f_dev) if isinstance(f_dev, str) else None
         t_spec = specs.get(t_dev) if isinstance(t_dev, str) else None
+        f_dir: str | None = None
         if f_spec is not None and isinstance(f_port, str) and f_port in f_spec.interfaces:
             f_iface = f_spec.interfaces[f_port]
             f_dir = "in" if f_iface.type == "predefined" else f_iface.type
@@ -551,6 +553,7 @@ def _check_topology(
                     make_diag(
                         "ASM-EDGE-001",
                         severity=SEVERITY_ERROR,
+                        message_key="ies.diag.asm.edge.bad_source",
                         params={
                             "connection": cname,
                             "from": f"{f_dev}.{f_port}",
@@ -562,15 +565,19 @@ def _check_topology(
         if t_spec is not None and isinstance(t_port, str) and t_port in t_spec.interfaces:
             t_iface = t_spec.interfaces[t_port]
             t_dir = "in" if t_iface.type == "predefined" else t_iface.type
-            if t_dir not in ("in", "bidirectional"):
+            # 与装配规则 connection.py:74-90 保持一致：out/bidirectional -> out 为合法公共母线汇合，
+            # 仅当起点为 in 且终点非输入/双向端口时阻断。
+            if t_dir not in ("in", "bidirectional") and f_dir == "in":
                 diags.append(
                     make_diag(
-                        "ASM-EDGE-001",
+                        "ASM-EDGE-002",
                         severity=SEVERITY_ERROR,
+                        message_key="ies.diag.asm.edge.bad_sink",
                         params={
                             "connection": cname,
                             "to": f"{t_dev}.{t_port}",
-                            "direction": t_dir,
+                            "from_direction": f_dir,
+                            "to_direction": t_dir,
                         },
                         location={"object_type": "connection", "object_id": cname, "field": "to_port"},
                     )
@@ -681,6 +688,7 @@ def _check_outputs(content: Mapping[str, Any], diags: list[Diagnostic]) -> None:
             make_diag(
                 "ASM-SYN-005",
                 severity=SEVERITY_ERROR,
+                message_key="ies.diag.asm.syntax.bad_type",
                 params={"field": "outputs", "reason": "expected_map"},
                 location={"object_type": "outputs", "field": "outputs"},
             )
@@ -693,6 +701,7 @@ def _check_outputs(content: Mapping[str, Any], diags: list[Diagnostic]) -> None:
                 make_diag(
                     "ASM-SYN-004",
                     severity=SEVERITY_ERROR,
+                    message_key="ies.diag.asm.syntax.missing_field",
                     params={"field": f"outputs.{list_key}", "reason": "missing_field", "key": list_key},
                     location={"object_type": "outputs", "field": f"outputs.{list_key}"},
                 )
@@ -702,6 +711,7 @@ def _check_outputs(content: Mapping[str, Any], diags: list[Diagnostic]) -> None:
                 make_diag(
                     "ASM-SYN-005",
                     severity=SEVERITY_ERROR,
+                    message_key="ies.diag.asm.syntax.bad_type",
                     params={"field": f"outputs.{list_key}", "reason": "expected_list"},
                     location={"object_type": "outputs", "field": f"outputs.{list_key}"},
                 )
@@ -711,6 +721,7 @@ def _check_outputs(content: Mapping[str, Any], diags: list[Diagnostic]) -> None:
             make_diag(
                 "ASM-SYN-005",
                 severity=SEVERITY_ERROR,
+                message_key="ies.diag.asm.syntax.bad_type",
                 params={"field": "outputs.system_series", "reason": "expected_list"},
                 location={"object_type": "outputs", "field": "outputs.system_series"},
             )
