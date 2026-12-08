@@ -368,34 +368,6 @@ def evaluate_bundle_expressions(
             "value": raw_val * scale + offset,
             "unit": str(entry.get("unit") or "1"),
         })
-    for series in (*recs.get("step_series", ()), *recs.get("system_series", ())):
-        step_entries = series.get("step_entries") or ()
-        if not step_entries:
-            continue
-        if "block" in series:
-            prefix = f"system:{series['block']}__{series['variable']}__t"
-        else:
-            prefix = f"{series['instance_id']}__{series['variable_id']}__t"
-        scale = float(series.get("scale", 1.0))
-        offset = float(series.get("offset", 0.0))
-        unit = str(series.get("unit") or "1")
-        for step_idx, (kind, payload) in enumerate(step_entries):
-            vname = f"{prefix}{step_idx}"
-            if vname in seen_var_names:
-                continue
-            if kind == "pos":
-                raw_val = float(primals[payload])
-            elif kind == "fixed":
-                raw_val = float(payload)
-            else:
-                c0, terms_a = payload
-                raw_val = float(c0) + sum(float(c) * float(primals[i]) for i, c in terms_a)
-            seen_var_names.add(vname)
-            variables.append({
-                "name": vname,
-                "value": raw_val * scale + offset,
-                "unit": unit,
-            })
 
     components = {}
     for cname, decl in recs["components"].items():

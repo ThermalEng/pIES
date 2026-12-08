@@ -19,7 +19,6 @@ from iesplan.finance import FinanceProfile, merge_effective
 from iesplan.modeling import build_math_contribution
 from legacy_solve_testkit import (
     SOLUTION_PATH,
-    evaluate_bundle_expressions,
     read_bundle_records,
     restore_bundle_solution,
     succeeded_receipt,
@@ -261,7 +260,7 @@ def test_route_capacity_and_losses_survive_public_generation_and_real_solve(
     )
     assert result.returncode == 0, result.stderr
     sol_bytes = (tmp_path / "values.sol").read_bytes()
-    adapted, _eng_sol = restore_bundle_solution(
+    adapted, eng_sol = restore_bundle_solution(
         bundle,
         succeeded_receipt(bundle=bundle),
         {SOLUTION_PATH: sol_bytes},
@@ -270,15 +269,14 @@ def test_route_capacity_and_losses_survive_public_generation_and_real_solve(
     assert adapted.math_status == expected
     if expected == "solved":
         total = demand + (parallel or 0.0)
-        exprs = evaluate_bundle_expressions(bundle, {SOLUTION_PATH: sol_bytes})
-        values = {item["name"]: item["value"] for item in exprs["variables"]}
-        assert values["source__power_out__t0"] == pytest.approx(total / 0.8)
-        assert values["route__power_in__t0"] == pytest.approx(total / 0.8)
-        assert values["route__power_out__t0"] == pytest.approx(total)
-        assert values["source__power_out__t8759"] == pytest.approx(total / 0.8)
-        assert values["load__electricity_in__t0"] == pytest.approx(demand)
+        series = eng_sol["series"]
+        assert series["source.power_out"]["values"][0] == pytest.approx(total / 0.8)
+        assert series["route.power_in"]["values"][0] == pytest.approx(total / 0.8)
+        assert series["route.power_out"]["values"][0] == pytest.approx(total)
+        assert series["source.power_out"]["values"][8759] == pytest.approx(total / 0.8)
+        assert series["load.electricity_in"]["values"][0] == pytest.approx(demand)
         if parallel is not None:
-            assert values["load_two__electricity_in__t0"] == pytest.approx(parallel)
+            assert series["load_two.electricity_in"]["values"][0] == pytest.approx(parallel)
     parameters = read_bundle_records(bundle)
     buses = [source for source in parameters["model_sources"]["sources"].values() if source["kind"] == "bus"]
     downstream = (("load.electricity_in", "route.power_out") if parallel is None else
