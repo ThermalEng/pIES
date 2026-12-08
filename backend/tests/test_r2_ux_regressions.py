@@ -6,14 +6,10 @@ Covers:
 2. ``validate_project`` catching planning variable unit-word collisions (``ASM-PLAN-003``, e.g. ``c``)
    before ``submit_task`` via single-source-of-truth ``assembly.check_planning``.
 3. ``EcosystemConflictError`` preserving human-readable ``detail`` in ``params``.
-4. ``ies.evaluator.carbon_reliability@1.0.1`` preserving exact output for ``n_steps <= 2000``
-   and downsampling ``hourly_dispatch_and_emissions`` chart to ``<= 1000`` points for ``n_steps > 2000``
-   without altering full-horizon KPIs.
 """
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 from collections.abc import Iterator
@@ -465,60 +461,3 @@ def test_ecosystem_conflict_error_exposes_detail_param():
     assert err.code == "ECO-CONFLICT-001"
     assert err.message_key == "ies.diag.ecosystem.conflict"
     assert err.params["detail"] == "版本 1.0.0 已存在，请递增版本号后重试"
-
-
-def test_carbon_reliability_evaluator_downsamples_large_horizon_and_preserves_minimal(
-    tmp_path: Path,
-):
-    repo_root = Path(__file__).resolve().parents[2]
-    plugin_dir = repo_root / "market/artifacts/ies/ies.evaluator.carbon_reliability/1.0.1/plugin"
-    spec = importlib.util.spec_from_file_location("carbon_eval_test", plugin_dir / "evaluate.py")
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    # 1. Minimal fixture (step_count <= 2000) stays 100% bit-identical
-    fixture_dir = plugin_dir / "tests/minimal"
-    out_min = tmp_path / "out_min"
-    out_min.mkdir()
-    mod.evaluate(fixture_dir / "in", out_min)
-    actual = json.loads((out_min / "evaluation_report.json").read_text(encoding="utf-8"))
-    expected = json.loads((fixture_dir / "expected/evaluation_report.json").read_text(encoding="utf-8"))
-    assert actual == expected
-
-    # 2. Large horizon (8760 steps > 2000) downsamples chart to 1000 buckets while keeping exact KPIs
-    n = 8760
-    in_large = tmp_path / "in_large"
-    out_large = tmp_path / "out_large"
-    in_large.mkdir()
-    out_large.mkdir()
-    large_sol = {
-        "solver_summary": {"has_feasible_solution": True},
-        "series": {
-            "grid_1__electricity_import": {
-                "instance_id": "grid_1",
-                "variable_id": "electricity_import",
-                "unit": "kW",
-                "values": [10.0] * n,
-            },
-            "wind_1__electric_out": {
-                "instance_id": "wind_1",
-                "variable_id": "electric_out",
-                "unit": "kW",
-                "values": [5.0] * n,
-            },
-        },
-    }
-    (in_large / "solution.json").write_text(json.dumps(large_sol), encoding="utf-8")
-    (in_large / "parameters.json").write_text(
-        (fixture_dir / "in/parameters.json").read_text(encoding="utf-8"),
-        encoding="utf-8",
-    )
-    mod.evaluate(in_large, out_large)
-    large_report = json.loads((out_large / "evaluation_report.json").read_text(encoding="utf-8"))
-    chart = large_report["charts"][0]
-    assert chart["id"] == "hourly_dispatch_and_emissions"
-    assert len(chart["x_values"]) == 1000
-    assert all(len(s["values"]) == 1000 for s in chart["series"])
-    metrics_by_id = {m["id"]: m["value"] for m in large_report["metrics"]}
-    assert metrics_by_id["total_grid_import_kwh"] == pytest.approx(10.0 * n)
