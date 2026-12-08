@@ -48,6 +48,34 @@ def _read_solver_bundle(work_in: Path) -> tuple[dict[str, Any], Path]:
     return manifest, bundle_dir
 
 
+def _container_cpu_limit() -> int | None:
+    """Return integer container CPU quota from cgroup v2/v1 when bounded, else None."""
+    try:
+        parts = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(parts) == 2 and parts[0] != "max":
+            quota, period = int(parts[0]), int(parts[1])
+            if quota > 0 and period > 0:
+                return max(1, quota // period)
+    except (OSError, ValueError):
+        pass
+    try:
+        quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+        period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+        if quota > 0 and period > 0:
+            return max(1, quota // period)
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _resolve_stage_threads(explicit_threads: int | None) -> int | None:
+    """Clamp explicit threads to container CPU quota, or auto-size to that quota."""
+    quota = _container_cpu_limit()
+    if explicit_threads is not None:
+        return min(explicit_threads, quota) if quota is not None else explicit_threads
+    return quota
+
+
 def _extract_runtime_options(work_in: Path) -> tuple[float, int, int | None]:
     """Read time_limit_seconds, seed, and threads from /work/in request/parameters/config."""
     time_limit: float = float(_DEFAULT_TIME_LIMIT)
@@ -354,8 +382,9 @@ def run(work_in: Path, work_out: Path) -> None:
                 "input/acceleration.json",
             ]
         )
-    if threads is not None:
-        arguments.extend(["--threads", str(threads)])
+    resolved_threads = _resolve_stage_threads(threads)
+    if resolved_threads is not None:
+        arguments.extend(["--threads", str(resolved_threads)])
 
     run_dir = Path(tempfile.mkdtemp(prefix="ies-highs-run-"))
     try:

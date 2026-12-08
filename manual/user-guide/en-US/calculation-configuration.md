@@ -74,7 +74,7 @@ The top panel loads `/api/ecosystem/stage-catalog`, uniformly listing ready algo
 Alongside the four official baseline plugins installed offline on first cold start (`ies.predictor.naive@1.0.0`, `ies.generator.highs_milp@1.0.1`, `ies.solver.highs@1.7.3`, `ies.evaluator.finance@1.0.0`), you can install official replaceable sample plugins from the market or locally (all running under the zero-SDK pure CLI and file contract):
 
 - `ies.predictor.seasonal_joint` (`predictor`): Joint multi-target seasonal moving-average forecasting;
-- `ies.solver.highspy_ref` (`solver`): External reference `.mps` Solver Bundle consumer packaged with `requirements.txt` (`highspy==1.7.2`);
+- `ies.solver.highspy_ref` (`solver`): External reference `.mps` Solver Bundle consumer packaged with `requirements.txt` (`highspy==1.16.1`);
 - `ies.algorithm.economic_dispatch` (`algorithm`): Iterative economic dispatch algorithm emitting `iterations.jsonl` and `solution.json`;
 - `ies.evaluator.carbon_reliability` / `ies.evaluator.sample_carbon` (`evaluator`): Self-describing evaluators emitting carbon and reliability KPIs, charts, and tables (`ies.evaluation-report@1.0.0`).
 

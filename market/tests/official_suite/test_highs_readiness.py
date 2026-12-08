@@ -185,11 +185,12 @@ def test_refs_single_source_and_exact_version() -> None:
     assert HIGHS_EXECUTABLE_REF == "ies.solver.highs@1.7.3"
     assert HIGHS_ADAPTER_PATH.startswith("/") and ".." not in (HIGHS_ADAPTER_PATH)
     pinned = (BACKEND_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert '"highspy==1.7.2"' in pinned
+    assert '"highspy==1.16.1"' in pinned
+    assert '"highspy-extras==1.16.1"' in pinned
 
 
 def test_adapter_reports_exact_version() -> None:
-    """固定路径可执行并原样报告精确版本 1.7.2，且不污染 stderr。"""
+    """固定路径可执行并原样报告精确版本 1.16.1，且不污染 stderr。"""
     completed = subprocess.run(
         [HIGHS_ADAPTER_PATH, "--version"],
         capture_output=True,
@@ -197,7 +198,7 @@ def test_adapter_reports_exact_version() -> None:
         check=False,
     )
     assert completed.returncode == 0
-    assert completed.stdout.decode("utf-8").strip() == "1.7.2"
+    assert completed.stdout.decode("utf-8").strip() == "1.16.1"
     assert completed.stderr == b""
 
 
@@ -282,7 +283,12 @@ def test_end_to_end_campus_bundle() -> None:
     assert receipt.outputs[0]["path"] == PRIMAL_SOLUTION_OUTPUT_PATH
     assert receipt.outputs[0]["size_bytes"] == len(read_content(outputs[PRIMAL_SOLUTION_OUTPUT_PATH]))
     stage_records = _parse_stage_logs(receipt.stderr)
-    assert [(r["stage"], r["event"]) for r in stage_records] == [
+    core_stages = [
+        (r["stage"], r["event"])
+        for r in stage_records
+        if r["stage"] not in ("lp_equilibrate", "mip_equilibrate", "benders_lp")
+    ]
+    assert core_stages == [
         ("read_model", "start"),
         ("read_model", "end"),
         ("initial_status_write", "start"),

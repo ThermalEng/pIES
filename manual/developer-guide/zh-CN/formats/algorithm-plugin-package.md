@@ -121,7 +121,7 @@ extensions: {}
 | `capabilities` | 公开能力标识列表（唯一字符串数组，如 `finance.vat`、`finance.frozen_baseline`、`solver.milp` 等）；任务提交与对比门禁只读取本清单声明，禁止按插件 ID 推断能力；能力声明仅表示插件自称支持范围，不构成平台正确性认证 |
 | `modes` / `precisions` / `outputs` | 插件支持的计算模式（如 `planning`）、计算精度（`low` / `medium` / `high`）与输出类型（如 `solution`、`metrics`）；其中 `generator` / `algorithm` 必须显式声明三项，`evaluator` 必须显式声明 `outputs` |
 | `composition` | **可选组合约束段**：声明 `companions`、`solvers` / `evaluators` 兼容白名单，以及预测器结构属性（`depends_on_solve_result`、`accepts_any_target_type`、`target_types`、`needs_history`） |
-| `runtime` | 必填 `entrypoint` 非空字符串命令数组（如 `["python3", "solve.py"]`，容器工作目录固定为 `/plugin`，不经 shell 解析，读写 `PIES_WORK_IN` 默认 `/work/in` 与 `PIES_WORK_OUT` 默认 `/work/out`），及可选 `language`、`python`、`requirements` 相对路径；`pies-plugin-base`（`docker/Dockerfile.plugin-base`）仅提供通用基础运行时（`python:3.12-slim` + `numpy` + `highspy==1.7.2` + `pyyaml`），零 pIES 私有包且无预设 runner `ENTRYPOINT`，未声明额外依赖时直接以 `--network=none` 构建 |
+| `runtime` | 必填 `entrypoint` 非空字符串命令数组（如 `["python3", "solve.py"]`，容器工作目录固定为 `/plugin`，不经 shell 解析，读写 `PIES_WORK_IN` 默认 `/work/in` 与 `PIES_WORK_OUT` 默认 `/work/out`），及可选 `language`、`python`、`requirements` 相对路径；`pies-plugin-base`（`docker/Dockerfile.plugin-base`）仅提供通用基础运行时（`python:3.12-slim` + `numpy` + `highspy==1.16.1` + `highspy-extras==1.16.1` + `pyyaml`），零 pIES 私有包且无预设 runner `ENTRYPOINT`，未声明额外依赖时直接以 `--network=none` 构建 |
 | `parameters_schema` | 内联 Draft 2020-12 JSON Schema，对应本插件在 `predictions[].parameters`、`options.<kind>` 或 `evaluators[].parameters` 中的专属参数槽（运行期由 `backend` 写入 `/work/in/parameters.json`） |
 | `resources` | 默认与上限资源建议，最终受部署策略上限强制裁决 |
 | `advanced` | **可选高级扩展段**：流式分块声明与受信任二进制求解器参数模板（组合约束 `companions` 归属顶层 `composition.companions`） |

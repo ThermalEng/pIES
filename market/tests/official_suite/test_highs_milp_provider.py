@@ -477,9 +477,11 @@ def test_step_series_declared_from_variable_path() -> None:
         assert {k: entry[k] for k in ("instance_id", "series_id", "unit", "variable_id")} == {
             k: decl[k] for k in ("instance_id", "series_id", "unit", "variable_id")
         }
-        assert len(entry["columns"]) + entry.get("fixed_count", 0) == len(decl["columns"])
-        decl_set = set(decl["columns"])
-        assert all(col in decl_set for col in entry["columns"])
+        assert (
+            len(entry["columns"]) + entry.get("fixed_count", 0) + entry.get("affine_count", 0)
+            == len(decl["columns"])
+        )
+        assert all(col in model_names for col in entry["columns"])
         assert isinstance(entry["scale"], float) and isinstance(entry["offset"], float)
     assert metadata["generator"] == GENERATOR_REF == "ies.generator.highs_milp@1.0.1"
     assert bundle.manifest.bundle["generator"] == GENERATOR_REF

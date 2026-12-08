@@ -33,6 +33,7 @@ from .normalized_input import (
     read_stop_reason,
 )
 from .parameters import RECORD_ITEMS, RECORDS_PATH
+from .presolve import AffineSubstitutions
 from .project import build_project_model_package_from_normalized
 
 GENERATOR_ID = "ies.generator.highs_milp"
@@ -88,19 +89,42 @@ def _attach_scale_conversions(fact_refs: dict[str, Any], units: UnitTable) -> di
     return fact_refs
 
 
+def _resolve_unit_alias_pos(
+    model: SparseModel,
+    name: str,
+    fixed: Mapping[str, float],
+    affine_subs: AffineSubstitutions | None,
+) -> int | None:
+    if name in fixed:
+        return None
+    if affine_subs is not None:
+        entry = affine_subs.get_entry(name)
+        if entry is not None:
+            if affine_subs.constant_at(entry) == 0.0:
+                start = affine_subs.offsets[entry]
+                end = affine_subs.offsets[entry + 1]
+                if end - start == 1 and float(affine_subs.coefficients[start]) == 1.0:
+                    return int(affine_subs.columns[start])
+            return None
+    return int(model.column_position(name))
+
+
 def _iter_series_records(
     model: SparseModel,
     columns: Sequence[str],
     fixed_values: Mapping[str, float],
+    affine_substitutions: AffineSubstitutions | None = None,
 ) -> Iterator[list[Any]]:
-    """Emit interleaved ``positions`` (active cols) and ``fixed_values`` (eliminated steps)."""
-    if not fixed_values:
+    """Emit interleaved ``positions``, ``fixed_values``, and ``affine_values`` in step order."""
+    has_affine = bool(affine_substitutions)
+    if not fixed_values and not has_affine:
         for batch in _batches(columns):
             yield ["positions", [model.column_position(name) for name in batch]]
         return
 
     active_buf: list[int] = []
     fixed_buf: list[float] = []
+    affine_buf: list[list[int | float]] = []
 
     def flush_active() -> list[Any] | None:
         if not active_buf:
@@ -116,29 +140,68 @@ def _iter_series_records(
         fixed_buf.clear()
         return payload
 
+    def flush_affine() -> list[Any] | None:
+        if not affine_buf:
+            return None
+        payload = ["affine_values", affine_buf.copy()]
+        affine_buf.clear()
+        return payload
+
+    sub_index = affine_substitutions.index if affine_substitutions is not None else {}
+    sub_const = affine_substitutions.constants if affine_substitutions is not None else None
+    sub_offsets = affine_substitutions.offsets if affine_substitutions is not None else None
+    sub_cols = affine_substitutions.columns if affine_substitutions is not None else None
+    sub_coeffs = affine_substitutions.coefficients if affine_substitutions is not None else None
+
     for name in columns:
         fixed = fixed_values.get(name)
         if fixed is not None:
-            rec = flush_active()
-            if rec is not None:
-                yield rec
+            for rec in (flush_active(), flush_affine()):
+                if rec is not None:
+                    yield rec
             fixed_buf.append(fixed)
             if len(fixed_buf) >= RECORD_ITEMS:
                 yield flush_fixed()  # type: ignore[misc]
-        else:
-            rec = flush_fixed()
+            continue
+
+        entry = sub_index.get(name) if has_affine else None
+        if entry is not None:
+            assert sub_const is not None and sub_offsets is not None
+            assert sub_cols is not None and sub_coeffs is not None
+            start = sub_offsets[entry]
+            end = sub_offsets[entry + 1]
+            c0 = float(sub_const[entry])
+            if c0 == 0.0 and end - start == 1 and float(sub_coeffs[start]) == 1.0:
+                # Exact identity alias x == y: emit compactly as a direct position!
+                for rec in (flush_fixed(), flush_affine()):
+                    if rec is not None:
+                        yield rec
+                active_buf.append(int(sub_cols[start]))
+                if len(active_buf) >= RECORD_ITEMS:
+                    yield flush_active()  # type: ignore[misc]
+            else:
+                for rec in (flush_active(), flush_fixed()):
+                    if rec is not None:
+                        yield rec
+                flat: list[int | float] = [c0]
+                for pos in range(start, end):
+                    flat.append(int(sub_cols[pos]))
+                    flat.append(float(sub_coeffs[pos]))
+                affine_buf.append(flat)
+                if len(affine_buf) >= RECORD_ITEMS:
+                    yield flush_affine()  # type: ignore[misc]
+            continue
+
+        for rec in (flush_fixed(), flush_affine()):
             if rec is not None:
                 yield rec
-            active_buf.append(model.column_position(name))
-            if len(active_buf) >= RECORD_ITEMS:
-                yield flush_active()  # type: ignore[misc]
+        active_buf.append(model.column_position(name))
+        if len(active_buf) >= RECORD_ITEMS:
+            yield flush_active()  # type: ignore[misc]
 
-    rec = flush_active()
-    if rec is not None:
-        yield rec
-    rec = flush_fixed()
-    if rec is not None:
-        yield rec
+    for rec in (flush_active(), flush_fixed(), flush_affine()):
+        if rec is not None:
+            yield rec
 
 
 def target_parameter_records(
@@ -152,9 +215,11 @@ def target_parameter_records(
     epigraphs: Sequence[tuple[str, tuple[str, ...]]] = (),
     *,
     fixed_values: Mapping[str, float] | None = None,
+    affine_substitutions: AffineSubstitutions | None = None,
 ) -> Iterator[list[Any]]:
     """Yield ordered ``ies.variable-map@1.0.0`` NDJSON records with 0-based column positions."""
     fixed = fixed_values or {}
+    subs = affine_substitutions if affine_substitutions else None
     expressions: list[Mapping[str, Any]] = []
     identities: dict[tuple[int, str], int] = {}
 
@@ -163,14 +228,19 @@ def target_parameter_records(
     for batch in _batches(model.row_names()):
         yield ["row_names", batch]
     for peak_name, flow_names in epigraphs:
-        if peak_name in fixed:
+        peak_pos = _resolve_unit_alias_pos(model, peak_name, fixed, subs)
+        if peak_pos is None:
             continue
-        active_flows = [name for name in flow_names if name not in fixed]
+        active_flows = [
+            pos
+            for name in flow_names
+            if (pos := _resolve_unit_alias_pos(model, name, fixed, subs)) is not None
+        ]
         if not active_flows:
             continue
-        yield ["epigraph", model.column_position(peak_name)]
+        yield ["epigraph", peak_pos]
         for batch in _batches(active_flows):
-            yield ["epigraph_flows", [model.column_position(name) for name in batch]]
+            yield ["epigraph_flows", batch]
         yield ["epigraph_end"]
 
     def register_expr(node: Mapping[str, Any]) -> int:
@@ -186,18 +256,39 @@ def target_parameter_records(
     ]
     fact_refs = _attach_scale_conversions(_expression_refs(facts, register_expr), units)  # type: ignore[arg-type]
     for number, node in enumerate(expressions):
-        if fixed:
+        if fixed or subs is not None:
             const_parts = [float(node["constant"])]
-            active_items: list[tuple[int, float]] = []
+            active_map: dict[int, float] = {}
             for name, coeff in node["terms"].items():
                 fcoeff = float(coeff)
+                if fcoeff == 0.0:
+                    continue
                 fval = fixed.get(name)
                 if fval is not None:
                     const_parts.append(fcoeff * fval)
+                    continue
+                entry = subs.get_entry(name) if subs is not None else None
+                if entry is not None:
+                    assert subs is not None
+                    c0 = subs.constant_at(entry)
+                    if c0 != 0.0:
+                        const_parts.append(fcoeff * c0)
+                    for sc, scoeff in subs.iter_terms(entry):
+                        nxt = active_map.get(sc, 0.0) + fcoeff * scoeff
+                        if nxt == 0.0:
+                            active_map.pop(sc, None)
+                        else:
+                            active_map[sc] = nxt
+                    continue
+                pos = model.column_position(name)
+                nxt = active_map.get(pos, 0.0) + fcoeff
+                if nxt == 0.0:
+                    active_map.pop(pos, None)
                 else:
-                    active_items.append((model.column_position(name), fcoeff))
+                    active_map[pos] = nxt
             folded_const = math.fsum(const_parts)
             yield ["expression", number, 0.0 if folded_const == 0.0 else folded_const]
+            active_items = sorted(active_map.items())
             for batch in _batches(active_items):
                 yield ["terms", [[pos, coeff] for pos, coeff in batch]]
             yield ["expression_end"]
@@ -207,10 +298,11 @@ def target_parameter_records(
                 yield ["terms", [[model.column_position(name), float(coeff)] for name, coeff in batch]]
             yield ["expression_end"]
 
+    sub_index = subs.index if subs is not None else {}
     unit_entries = (
         [model.column_position(name), unit, *units.linear_conversion(unit)]
         for name, unit in sorted(unit_map.items())
-        if name not in fixed
+        if name not in fixed and name not in sub_index
     )
     for batch in _batches(unit_entries):
         yield ["units", batch]
@@ -225,7 +317,7 @@ def target_parameter_records(
         meta["scale"] = scale
         meta["offset"] = offset
         yield ["series", meta]
-        yield from _iter_series_records(model, entry["columns"], fixed)
+        yield from _iter_series_records(model, entry["columns"], fixed, subs)
         yield ["series_end"]
 
     yield ["sources", {key: value for key, value in sources.items() if key != "groups"}]
@@ -255,6 +347,7 @@ def target_parameter_chunks(
     epigraphs: Sequence[tuple[str, tuple[str, ...]]] = (),
     *,
     fixed_values: Mapping[str, float] | None = None,
+    affine_substitutions: AffineSubstitutions | None = None,
     stop: StopProbe | None = None,
 ) -> Iterator[bytes]:
     """Stream deterministic NDJSON bytes for ``input/parameters.jsonl``."""
@@ -268,6 +361,7 @@ def target_parameter_chunks(
         units,
         epigraphs=epigraphs,
         fixed_values=fixed_values,
+        affine_substitutions=affine_substitutions,
     ):
         reason = read_stop_reason(stop)
         if reason is not None:
@@ -284,17 +378,24 @@ def epigraphs_bytes(
     epigraphs: Sequence[tuple[str, tuple[str, ...]]],
     *,
     fixed_values: Mapping[str, float] | None = None,
+    affine_substitutions: AffineSubstitutions | None = None,
 ) -> bytes:
     """Serialize 0-based demand epigraph groups for solver-internal tightness checking."""
     fixed = fixed_values or {}
+    subs = affine_substitutions if affine_substitutions else None
     groups = []
     for peak_name, flow_names in epigraphs:
-        if peak_name in fixed:
+        peak_pos = _resolve_unit_alias_pos(model, peak_name, fixed, subs)
+        if peak_pos is None:
             continue
-        flow_cols = [model.column_position(name) for name in flow_names if name not in fixed]
+        flow_cols = [
+            pos
+            for name in flow_names
+            if (pos := _resolve_unit_alias_pos(model, name, fixed, subs)) is not None
+        ]
         if not flow_cols:
             continue
-        groups.append({"peak_col": model.column_position(peak_name), "flow_cols": flow_cols})
+        groups.append({"peak_col": peak_pos, "flow_cols": flow_cols})
     payload = {
         "schema": SOLVER_EPIGRAPH_SCHEMA,
         "schema_version": SOLVER_EPIGRAPH_VERSION,
@@ -387,6 +488,7 @@ def generate_highs_bundle_from_normalized(
     units = UnitTable(stage_input["unit_conversions"])
     epigraphs: list[tuple[str, tuple[str, ...]]] = []
     fixed_values: dict[str, float] = {}
+    affine_subs_holder: list[AffineSubstitutions] = []
     model, unit_map, objective_unit, facts, components, series, sources = (
         build_project_model_package_from_normalized(
             stage_input,
@@ -395,8 +497,10 @@ def generate_highs_bundle_from_normalized(
             epigraphs=epigraphs,
             presolve_fixed=True,
             fixed_values_out=fixed_values,
+            affine_substitutions_out=affine_subs_holder,
         )
     )
+    affine_subs = affine_subs_holder[0] if affine_subs_holder else AffineSubstitutions.empty()
     _check_stop(stop)
 
     mps_content = GeneratedContent(partial(iter_mps_chunks, model, stop=stop))
@@ -433,6 +537,7 @@ def generate_highs_bundle_from_normalized(
                 units,
                 epigraphs=tuple(epigraphs),
                 fixed_values=fixed_values,
+                affine_substitutions=affine_subs,
                 stop=stop,
             )
         ),
@@ -441,7 +546,12 @@ def generate_highs_bundle_from_normalized(
         _check_stop(stop)
         inputs.append({"path": EPIGRAPHS_PATH, "media_type": "application/json"})
         files[EPIGRAPHS_PATH] = MemoryContent(
-            epigraphs_bytes(model, epigraphs, fixed_values=fixed_values)
+            epigraphs_bytes(
+                model,
+                epigraphs,
+                fixed_values=fixed_values,
+                affine_substitutions=affine_subs,
+            )
         )
 
     gen_opts: Mapping[str, Any] = (

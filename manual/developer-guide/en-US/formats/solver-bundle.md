@@ -77,7 +77,7 @@ All input and output files inside a Bundle adhere to a repeatable, read-only chu
 | `units, [[col, unit, scale, offset], ...]` | Solver column positions, business units, and explicit linear conversion coefficients (`business_value = scale * primal + offset`) for publishable variables |
 | `component, identity, unit, caliber, expression_id` | Links financial components to shared expressions |
 | `facts, object` | Structured financial facts skeleton (monetary nodes reference `{expression: id}`) |
-| `series, object` / `positions, [col, ...]` / `series_end` | Exact device or system step-series metadata (including linear `scale` and `offset`) and column positions across contiguous `step` indices |
+| `series, object` / `positions, [col, ...]` / `fixed_values, [val, ...]` / `affine_values, [[const, col0, coeff0, ...], ...]` / `series_end` | Exact device or system step-series metadata (including linear `scale` and `offset`) and surviving column positions, presolve-eliminated fixed raw values, or exact affine substitution formulas across contiguous `step` indices (all three tags may interleave and convert through the same linear scaling) |
 | `sources, object` / `source_group, ...` / `targets` / `indices` / `source_group_end` | Model source table and compressed row/column provenance mappings |
 
 ## Step Series Result Mapping

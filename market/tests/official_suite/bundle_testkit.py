@@ -159,11 +159,13 @@ def materialized_file(bundle, path):
         elif kind == "facts":
             doc["financial_facts"] = refs(record[1])
         elif kind == "series":
-            entry = dict(record[1], columns=[], fixed_count=0)
+            entry = dict(record[1], columns=[], fixed_count=0, affine_count=0)
         elif kind == "positions":
             entry["columns"].extend(names[index] for index in record[1])
         elif kind == "fixed_values":
             entry["fixed_count"] += len(record[1])
+        elif kind == "affine_values":
+            entry["affine_count"] += len(record[1])
         elif kind == "series_end":
             doc["system_series" if "block" in entry else "step_series"].append(entry)
         elif kind == "sources":

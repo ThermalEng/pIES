@@ -147,7 +147,7 @@ def test_unbounded_vat_credit_stays_exact_when_objective_rewards_tax_paid(tmp_pa
     assert state.best_obj == pytest.approx(0.0)
 
 
-def test_idle_family_polish_restores_continuous_domains_and_integer_switch():
+def test_lp_polish_restores_integer_bounds_and_integrality():
     solver = _load_solver()
     h = highspy.Highs()
     h.setOptionValue("output_flag", False)
@@ -160,10 +160,10 @@ def test_idle_family_polish_restores_continuous_domains_and_integer_switch():
     h.addRow(-highspy.kHighsInf, 10.0, 2, [0, 2], [10.0, 1.0])
     h.addRow(-highspy.kHighsInf, 2.0, 1, [3], [1.0])
     result = solver._run_lp_polish_incumbent(
-        h, num_col=4, primals=None, pairs=((0, 1, 2, 0, 1),),
+        h, num_col=4, primals=(0.0, 0.0, 0.0, 0.0), pairs=((0, 1, 2, 0, 1),),
         active_pair_indices=(0,), relaxed_indices=(), non_mutex_int_cols=(),
         non_mutex_bounds={}, row_bounds={0: (-highspy.kHighsInf, 0.0), 1: (-highspy.kHighsInf, 10.0)},
-        budget=1.0, tol=1e-7, zero_cols=(1, 2, 3),
+        budget=1.0, tol=1e-7,
     )
     assert result is not None and result[0] == pytest.approx(0.0)
     assert solver._fetch_col_bounds(h, (0, 1, 2)) == {0: (0.0, 1.0), 1: (0.0, 10.0), 2: (0.0, 10.0)}

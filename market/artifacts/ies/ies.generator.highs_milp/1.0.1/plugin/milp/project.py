@@ -259,6 +259,7 @@ def build_project_model_package_from_normalized(
     proven_fixed: dict[str, float] | None = None,
     presolve_fixed: bool = False,
     fixed_values_out: dict[str, float] | None = None,
+    affine_substitutions_out: list[Any] | None = None,
 ) -> tuple[
     SparseModel, Mapping[str, str], str, Mapping[str, object],
     Mapping[str, Mapping[str, object]], tuple[Mapping[str, object], ...],
@@ -274,6 +275,8 @@ def build_project_model_package_from_normalized(
             fixed_values_out.update(direct.fixed_values)
         if proven_fixed is not None:
             proven_fixed.update(direct.fixed_values)
+        if affine_substitutions_out is not None:
+            affine_substitutions_out.append(direct.affine_substitutions)
         sources = remap_raw_sources(builder.model_sources(), direct, checkpoint=builder._checkpoint)
         return (
             model, unit_map, objective_unit,
@@ -2829,50 +2832,68 @@ class _ProjectBuilder:
             # that are not published step-series columns.
             return (self._tech_name(inst, name, current_step + offset), 0)
 
+        var_bound_sources: list[tuple[str, str | None, Sequence[str] | None]] = []
+        for name, entry in statics["symbols"].items():
+            if entry[0] != "var":
+                continue
+            prop_col = self.inventory.property_bindings.get((inst, name))
+            if prop_col is not None:
+                var_bound_sources.append((name, prop_col, None))
+            else:
+                var_bound_sources.append((name, None, self.inventory.step_columns[(inst, name)]))
+        var_bounds_fn = self.analysis.variable_bounds
+        family_items = [
+            (
+                family,
+                self._technical_templates[family.identity],
+                f"{inst}__{family.relation.id}__t",
+                self.analysis.inference.technical_rows.get(family.identity),
+            )
+            for family in families
+        ]
+        append_existing = self.rows.append_existing
+        stats = self.template_stats
+
         for block in self._blocks():
-            self.template_stats["technical_blocks"] += 1
+            stats["technical_blocks"] += 1
             for step in block:
                 current_step = step
                 self._checkpoint()
-                for name, values in series_by_name.items():
-                    known[name] = values[step]
-                bounds = {}
-                for name, entry in statics["symbols"].items():
-                    if entry[0] != "var":
-                        continue
-                    column = self.inventory.property_bindings.get((inst, name))
-                    if column is None:
-                        column = self.inventory.step_columns[(inst, name)][step]
-                    bounds[name] = self.analysis.variable_bounds(column)
-                for family in families:
-                    template = self._technical_templates[family.identity]
+                if series_by_name:
+                    for name, values in series_by_name.items():
+                        known[name] = values[step]
+                bounds: dict[str, tuple[float | None, float | None]] | None = None
+                for family, template, row_prefix, row_cache in family_items:
                     self._source(family.identity, "equation", "step", step, kind="technical")
-                    reused = self.analysis.technical_row_slot(family.identity, step)
-                    if reused is not None:
+                    reused = None if row_cache is None else int(row_cache.rows[step])
+                    if reused is not None and reused != -1:
                         if reused >= 0:
-                            self.rows.append_existing(
-                                f"{inst}__{family.relation.id}__t{step}", reused,
-                            )
-                        self.template_stats["technical_reuses"] += 1
-                        self.template_stats["affine_direct_rows"] += int(reused >= 0)
+                            append_existing(f"{row_prefix}{step}", reused)
+                            stats["affine_direct_rows"] += 1
+                        stats["technical_reuses"] += 1
                         continue
+                    if bounds is None:
+                        bounds = {
+                            name: var_bounds_fn(prop_col if prop_col is not None else step_cols[step])
+                            for name, prop_col, step_cols in var_bound_sources
+                        }
                     lowered = bind_technical(
                         template, instance=inst, step=step, known=known,
                         initial=initial, bound=bounds,
                         affine_column=global_column,
-                        affine_row_name=f"{inst}__{family.relation.id}__t{step}",
+                        affine_row_name=f"{row_prefix}{step}",
                     )
-                    self.template_stats["technical_binds"] += 1
+                    stats["technical_binds"] += 1
                     if lowered.variables:
                         self._source(family.identity, "mutex", "step", step, kind="technical")
                         # Exact Big-M mutex lowering still requires declaring
                         # and qualifying its new auxiliary binary column.
-                        self.template_stats["mutex_fallback_relations"] += 1
+                        stats["mutex_fallback_relations"] += 1
                         self._emit_lowered(inst, family.relation.id, step, lowered)
                     else:
                         # Affine rows are already fully qualified and validated.
                         # Constant tautologies produce no row as before.
-                        self.template_stats["affine_direct_rows"] += len(lowered.constraints)
+                        stats["affine_direct_rows"] += len(lowered.constraints)
                         self.rows.extend(lowered.constraints)
 
     def _series_si(

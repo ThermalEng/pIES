@@ -77,7 +77,7 @@ Bundle 内输入与输出文件统一采用可重复按块读取的只读内容�
 | `units, [[col, unit, scale, offset], ...]` | 可发布变量的求解列位置、业务单位及显式线性换算系数（`business_value = scale * primal + offset`） |
 | `component, identity, unit, caliber, expression_id` | 财务分量与共享表达式关联 |
 | `facts, object` | 结构化财务事实骨架（金额节点以 `{expression: id}` 引用） |
-| `series, object` / `positions, [col, ...]` / `fixed_values, [val, ...]` / `series_end` | 设备或系统步序列精确元数据（含线性换算 `scale` 与 `offset`）与完整连续 `step` 对应列位置或预解消元固定原值（两者可交错出现，按相同线性换算还原） |
+| `series, object` / `positions, [col, ...]` / `fixed_values, [val, ...]` / `affine_values, [[const, col0, coeff0, ...], ...]` / `series_end` | 设备或系统步序列精确元数据（含线性换算 `scale` 与 `offset`）与完整连续 `step` 对应存活列位置、预解消元固定原值或精确仿射代换公式（三类记录可交错出现，统一按相同线性换算还原） |
 | `sources, object` / `source_group, ...` / `targets` / `indices` / `source_group_end` | 模型来源表与按分组压缩的行列索引映射 |
 
 ## 步序列结果映射

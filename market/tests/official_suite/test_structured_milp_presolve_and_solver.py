@@ -264,7 +264,7 @@ def test_presolve_interleaved_series_nonzero_fixed_and_single_counted_objective(
     presolved = presolve_fixed_columns(raw_sparse)
 
     assert presolved.eliminated_cols == 3
-    assert presolved.eliminated_rows == 1  # taut dropped
+    assert presolved.eliminated_rows == 3  # taut dropped + cap1/cap3 singletons absorbed into col bounds
     assert list(presolved.model.column_names()) == ["s_1", "s_3"]
     assert presolved.model.objective.constant == pytest.approx(34510.0)
 
@@ -836,7 +836,7 @@ def test_presolve_and_freeze_bit_identical_to_posthoc_presolve() -> None:
 
     assert dict(direct.fixed_values) == dict(post.fixed_values)
     assert direct.eliminated_cols == post.eliminated_cols == 3
-    assert direct.eliminated_rows == post.eliminated_rows == 1
+    assert direct.eliminated_rows == post.eliminated_rows == 2  # r_taut dropped + r_keep_b singleton absorbed
     assert list(direct.model.column_names()) == list(post.model.column_names())
     assert list(direct.model.row_names()) == list(post.model.row_names())
     assert direct.model.objective == post.model.objective
@@ -896,13 +896,13 @@ def test_f01_large_model_fallback_never_mutates_threads_after_first_run(
     tmp_path: Path,
 ) -> None:
     """F-01 regression: resolving threads once before the first handle.run() prevents
-    HiGHS 1.7.2 global-scheduler kError when falling back from LP/IPM to MIP."""
+    HiGHS global-scheduler kError when falling back from LP/IPM (HiPO) to MIP."""
     import subprocess
     import sys
 
     mod = _load_solver()
-    assert mod._resolve_solver_threads(None, num_col=mod._LARGE_MIP_SINGLE_THREAD_COLS) == 1
-    assert mod._resolve_solver_threads(4, num_col=mod._LARGE_MIP_SINGLE_THREAD_COLS) == 4
+    assert mod._resolve_solver_threads(None, num_col=2_000_000) is None
+    assert mod._resolve_solver_threads(4, num_col=2_000_000) == 4
     assert mod._resolve_solver_threads(None, num_col=10) is None
 
     raw = LinearModel(
@@ -959,7 +959,7 @@ def test_f01_large_model_fallback_never_mutates_threads_after_first_run(
         f"import importlib.util, highspy; "
         f"spec = importlib.util.spec_from_file_location('s', {str(mod.__file__)!r}); "
         f"mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); "
-        f"mod._LARGE_MIP_SINGLE_THREAD_COLS = 2; mod._IPM_LP_MIN_COLS = 2; "
+        f"mod._IPM_LP_MIN_COLS = 2; "
         f"_h, st, state = mod._run_accelerated_solve("
         f"{str(mps_path)!r}, {str(sol_path)!r}, 10.0, 0, "
         f"acceleration_mode='on_demand_mutex', acceleration_file={str(accel_path)!r}, "
@@ -969,3 +969,522 @@ def test_f01_large_model_fallback_never_mutates_threads_after_first_run(
     )
     proc = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+
+
+# ---------------------------------------------------------------------------
+# 9. Phase B: Algebraic presolve (Pass 1b/2/3/4), bit-exact bound helpers,
+#    ResultAdapter affine_values, and exact power-of-2 LP/MIP equilibration
+# ---------------------------------------------------------------------------
+
+
+def test_algebraic_presolve_cascaded_singleton_chain_and_affine_postsolve() -> None:
+    """Pass 1b O(nnz) worklist folds cascaded singleton-fixed chains, Pass 2 eliminates
+    singleton slacks, Pass 3 eliminates doubletons/free-3-term aliases with exact reverse
+    topological AffineSubstitutions and identical optimal objective."""
+    from milp.presolve import presolve_and_freeze
+
+    bounds = BoundTable()
+    cols = MatrixColumns(bounds)
+    rows = MatrixRows(AffineRows(cols.symbols))
+
+    # Chain of 200 fixed steps: s_0 == 5.0, s_t - s_{t-1} == 0.0 -> all 200 fold cleanly.
+    chain_len = 200
+    for i in range(chain_len):
+        cols.declare(f"s_{i}", 0.0, 100.0, "continuous")
+    rows.append(
+        LinearConstraint("fix_s0", LinearExpression(((("s_0", 0), 1.0),), 0.0), "eq", 5.0)
+    )
+    for i in range(1, chain_len):
+        rows.append(
+            LinearConstraint(
+                f"chain_{i}",
+                LinearExpression((( (f"s_{i}", 0), 1.0), ((f"s_{i - 1}", 0), -1.0)), 0.0),
+                "eq",
+                0.0,
+            )
+        )
+
+    # Free alias w = x + y (degree 2), doubleton alias u = 2*x + 1, one-sided slack sl >= 0:
+    # u + y + sl == 20, x in [0, 8], y in [0, 10], maximize 3*w + u - 2*y.
+    cols.declare("x", 0.0, 8.0, "continuous")
+    cols.declare("y", 0.0, 10.0, "continuous")
+    cols.declare("w", None, None, "continuous")
+    cols.declare("u", 0.0, 30.0, "continuous")
+    cols.declare("sl", 0.0, None, "continuous")
+    rows.append(
+        LinearConstraint(
+            "def_w",
+            LinearExpression(((("w", 0), 1.0), (("x", 0), -1.0), (("y", 0), -1.0)), 0.0),
+            "eq",
+            0.0,
+        )
+    )
+    rows.append(
+        LinearConstraint(
+            "def_u",
+            LinearExpression(((("u", 0), 1.0), (("x", 0), -2.0)), 0.0),
+            "eq",
+            1.0,
+        )
+    )
+    rows.append(
+        LinearConstraint(
+            "cap_row",
+            LinearExpression(((("u", 0), 1.0), (("y", 0), 1.0), (("sl", 0), 1.0)), 0.0),
+            "eq",
+            20.0,
+        )
+    )
+    # Upper bound row referencing last fixed chain element: x - s_199 <= 0 => x <= 5.0
+    rows.append(
+        LinearConstraint(
+            "x_le_chain",
+            LinearExpression(((("x", 0), 1.0), ((f"s_{chain_len - 1}", 0), -1.0)), 0.0),
+            "le",
+            0.0,
+        )
+    )
+
+    obj = LinearExpression(
+        ((("w", 0), 3.0), (("u", 0), 1.0), (("y", 0), -2.0), (("s_0", 0), 4.0)),
+        10.0,
+    )
+    raw_model = SparseModel.freeze(cols, rows, obj, "maximize")
+    direct = presolve_and_freeze(cols, rows, obj, "maximize")
+
+    # All 200 chain cols fixed; sl, w, and one of (u, x) eliminated into AffineSubstitutions!
+    for i in range(chain_len):
+        assert direct.fixed_values[f"s_{i}"] == pytest.approx(5.0)
+    assert "sl" in direct.affine_substitutions
+    assert "w" in direct.affine_substitutions
+    assert ("u" in direct.affine_substitutions) ^ ("x" in direct.affine_substitutions)
+    assert len(direct.model.columns) == 2  # only 2 variables survive!
+
+    raw_mps, _ = write_mps(raw_model)
+    pre_mps, _ = write_mps(direct.model)
+    st_r, obj_r, prim_r = _solve_mps_with_highs(raw_mps)
+    st_p, obj_p, prim_p = _solve_mps_with_highs(pre_mps)
+    assert st_r == highspy.HighsModelStatus.kOptimal
+    assert st_p == highspy.HighsModelStatus.kOptimal
+    assert obj_r is not None and obj_p is not None
+    assert (obj_p + direct.model.objective.constant) == pytest.approx(
+        obj_r + raw_model.objective.constant, rel=1e-12, abs=1e-9
+    )
+
+    # Restore every substituted variable from surviving primals and check exact match!
+    for name in direct.affine_substitutions.index:
+        entry = direct.affine_substitutions.get_entry(name)
+        assert entry is not None
+        val = direct.affine_substitutions.constant_at(entry) + sum(
+            c * prim_p[p] for p, c in direct.affine_substitutions.iter_terms(entry)
+        )
+        raw_val = prim_r[raw_model.column_position(name)]
+        assert val == pytest.approx(raw_val, abs=1e-7)
+
+
+def test_presolve_pass4_conditional_bigm_tightening_preserves_milp_optimum() -> None:
+    """Pass 4 conditional probing tightens M_x = upper(x | y=0) via shared sparse row
+    while strictly preserving the MILP feasible set and optimal objective."""
+    from milp.presolve import presolve_and_freeze
+
+    bounds = BoundTable()
+    cols = MatrixColumns(bounds)
+    rows = MatrixRows(AffineRows(cols.symbols))
+    cols.declare("x", 0.0, 20.0, "continuous")
+    cols.declare("y", 0.0, 20.0, "continuous")
+    cols.declare("gen", 0.0, 6.0, "continuous")
+    cols.declare("z", 0.0, 1.0, "binary")
+    # Bus balance: x - y - gen == -4  => when y = 0, x = gen - 4 <= 2 (much tighter than M_x = 10!)
+    rows.append(
+        LinearConstraint(
+            "bus",
+            LinearExpression(((("x", 0), 1.0), (("y", 0), -1.0), (("gen", 0), -1.0)), 0.0),
+            "eq",
+            -4.0,
+        )
+    )
+    rows.append(
+        LinearConstraint("mx_x", LinearExpression(((("x", 0), 1.0), (("z", 0), -10.0)), 0.0), "le", 0.0)
+    )
+    rows.append(
+        LinearConstraint("mx_y", LinearExpression(((("y", 0), 1.0), (("z", 0), 10.0)), 0.0), "le", 10.0)
+    )
+    obj = LinearExpression(((("x", 0), 5.0), (("y", 0), -1.0), (("gen", 0), 0.5)), 0.0)
+
+    raw_model = SparseModel.freeze(cols, rows, obj, "maximize")
+    direct = presolve_and_freeze(cols, rows, obj, "maximize")
+
+    # Verify M_x coeff on z in mx_x tightened from -10.0 to ~ -2.0 (strictly >= -2.001)
+    mx_decl = direct.model.row_order[list(direct.model.row_names()).index("mx_x")]
+    z_pos = direct.model.column_position("z")
+    z_coeff = dict(direct.model.row_terms(mx_decl))[z_pos]
+    assert -2.01 < z_coeff < -1.99
+
+    raw_mps, _ = write_mps(raw_model)
+    pre_mps, _ = write_mps(direct.model)
+    st_r, obj_r, _ = _solve_mps_with_highs(raw_mps)
+    st_p, obj_p, _ = _solve_mps_with_highs(pre_mps)
+    assert st_r == highspy.HighsModelStatus.kOptimal
+    assert st_p == highspy.HighsModelStatus.kOptimal
+    assert obj_p == pytest.approx(obj_r, rel=1e-12, abs=1e-9)
+
+
+def test_result_adapter_affine_values_restoration_and_validation(tmp_path: Path) -> None:
+    """ResultAdapter streaming decoder accurately restores interleaved positions, fixed_values,
+    and affine_values with linear scaling, and rejects malformed affine_values records."""
+    from array import array as py_array
+
+    from iesplan.computation.errors import ComputationUnavailableError
+    from iesplan.computation.result_adapters.adapter import _recover_variable_map_records
+
+    rec_path = tmp_path / "valid.jsonl"
+    records = [
+        ["column_names", ["x", "y"]],
+        ["row_names", ["r0"]],
+        ["facts", {"construction_units": []}],
+        [
+            "series",
+            {
+                "series_id": "s0",
+                "instance_id": "dev",
+                "variable_id": "power",
+                "unit": "kW",
+                "scale": 0.001,
+                "offset": 1.0,
+            },
+        ],
+        ["positions", [0]],
+        ["fixed_values", [5000.0]],
+        ["affine_values", [[100.0, 0, 2.0, 1, -0.5], [250.0]]],
+        ["series_end"],
+    ]
+    rec_path.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+    primals = py_array("d", [1000.0, 400.0])
+    out = _recover_variable_map_records(rec_path, primals, expected_columns=2)
+    vals = out["series"]["s0"]["values"]
+    # Step 0: 0.001*1000 + 1 = 2.0
+    # Step 1: 0.001*5000 + 1 = 6.0
+    # Step 2: 0.001*(100 + 2*1000 - 0.5*400) + 1 = 0.001*1900 + 1 = 2.9
+    # Step 3: 0.001*250 + 1 = 1.25
+    assert vals == pytest.approx([2.0, 6.0, 2.9, 1.25], abs=1e-12)
+
+    # Malformed affine_values: odd-length formula [const, col_without_coeff]
+    bad_path = tmp_path / "bad.jsonl"
+    bad_records = records[:6] + [["affine_values", [[100.0, 0]]], ["series_end"]]
+    bad_path.write_text("\n".join(json.dumps(r) for r in bad_records) + "\n", encoding="utf-8")
+    with pytest.raises((ComputationUnavailableError, ValueError)):
+        _recover_variable_map_records(bad_path, primals, expected_columns=2)
+
+
+def test_dekker_and_shewchuk_outward_helpers_bit_exact_against_fraction() -> None:
+    """Bit-exact parity check of _outward_mul_exact, _outward_div_exact, _outward_fsum_exact,
+    and _exact_fraction_fsum against exact Python Fraction + directed rounding."""
+    import math
+    from fractions import Fraction
+
+    from milp.bound_inference import (
+        _exact_fraction_fsum,
+        _outward_div_exact,
+        _outward_fsum_exact,
+        _outward_mul_exact,
+        _two_prod_exact,
+    )
+
+    def ref_outward(val: Fraction, upper: bool) -> float:
+        r = float(val)
+        re = Fraction.from_float(r)
+        if upper and re < val:
+            return math.nextafter(r, math.inf)
+        if (not upper) and re > val:
+            return math.nextafter(r, -math.inf)
+        return 0.0 if r == 0.0 else r
+
+    samples = [
+        0.0, 1.0, -1.0, 1.0 / 3.0, -7.0 / 9.0, 0.9, 0.98, 1620.0,
+        1800.0 / 0.98, 1.8e10, -2.5e6, 2.0**-54, 1.0 + 2.0**-52, 1e-12, 1e12,
+    ]
+    for a in samples:
+        for b in samples:
+            for upper in (False, True):
+                mul_res = _outward_mul_exact(a, b, upper)
+                if mul_res is not None:
+                    assert mul_res == ref_outward(Fraction.from_float(a) * Fraction.from_float(b), upper)
+                tp = _two_prod_exact(a, b)
+                if tp is not None:
+                    assert Fraction.from_float(tp[0]) + Fraction.from_float(tp[1]) == (
+                        Fraction.from_float(a) * Fraction.from_float(b)
+                    )
+                if b != 0.0:
+                    div_res = _outward_div_exact(a, b, upper)
+                    if div_res is not None:
+                        assert div_res == ref_outward(Fraction.from_float(a) / Fraction.from_float(b), upper)
+
+    sum_cases = [
+        [1.0, 2.0**-54],
+        [1.0, 2.0**-53 + 2.0**-54],
+        [1e10, 1.0 / 3.0, -1e10, -0.1, 2.0**-52],
+        [3760000.0, -1828733.500599978, -2500000.0, 0.0],
+        [-1.8e10, 1620.0 * 2.5e6, -1836.734693877551 * 1.1e6],
+    ]
+    for vals in sum_cases:
+        exact_sum = sum((Fraction.from_float(v) for v in vals), Fraction(0))
+        assert _exact_fraction_fsum(vals) == exact_sum
+        for upper in (False, True):
+            res = _outward_fsum_exact(vals, upper)
+            assert res == ref_outward(exact_sum, upper)
+
+
+def test_equilibrate_lp_and_mip_zero_getlp_and_original_unit_tiebreak() -> None:
+    """Exact power-of-2 Ruiz equilibration preserves LP & MIP objectives/bounds/integrality
+    with zero handle.getLp() calls, and original-unit uniform tiebreak clears heterogeneous-exponent ties."""
+    mod = _load_solver()
+
+    # 1. Poorly scaled MILP (1e10 continuous bound vs 1e-5 cost + binary variable + nonzero offset)
+    for sense in (highspy.ObjSense.kMinimize, highspy.ObjSense.kMaximize):
+        h = highspy.Highs()
+        h.setOptionValue("output_flag", False)
+        h.addVar(0.0, 1e10)   # x0 continuous
+        h.addVar(0.0, 1e6)    # x1 continuous
+        h.addVar(0.0, 1.0)    # z binary
+        h.changeColsIntegrality(1, [2], [highspy.HighsVarType.kInteger])
+        sign = 1.0 if sense == highspy.ObjSense.kMinimize else -1.0
+        h.changeObjectiveSense(sense)
+        h.changeObjectiveOffset(123456.75)
+        h.changeColsCost(3, [0, 1, 2], [sign * 1e-5, sign * 2e-2, sign * 500.0])
+        h.addRow(1e9, 1e10, 2, [0, 1], [1.0, 1000.0])
+        h.addRow(-1e30, 0.0, 2, [1, 2], [1.0, -5e5])
+
+        # Reference solve on original handle
+        h_ref = highspy.Highs()
+        h_ref.setOptionValue("output_flag", False)
+        h_ref.passModel(h.getLp())
+        assert h_ref.run() != highspy.HighsStatus.kError
+        ref_obj = float(h_ref.getObjectiveValue())
+
+        # Poison getLp() on h to guarantee ZERO getLp() calls during equilibration!
+        class _NoGetLp:
+            def __init__(self, inner):
+                self._inner = inner
+            def getLp(self):
+                raise AssertionError("handle.getLp() must not be called")
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+        ctx = mod._try_equilibrate_model(
+            _NoGetLp(h), time_limit=30.0, integer_cols=[2], is_mip=True
+        )
+        assert ctx is not None
+        assert int(ctx.col_exp[2]) == 0  # integer col must remain unscaled!
+        assert ctx.scaled_handle.run() != highspy.HighsStatus.kError
+        st = ctx.scaled_handle.getModelStatus()
+        assert st == highspy.HighsModelStatus.kOptimal
+        feas, obj, bb, gap, prim = mod._extract_equilibrated_solution(ctx, st)
+        assert feas and obj is not None and bb is not None and gap is not None
+        assert obj == pytest.approx(ref_obj, rel=1e-9, abs=1e-4)
+        assert bb == pytest.approx(ref_obj, rel=1e-9, abs=1e-4)
+        assert prim[2] in (0.0, 1.0) or abs(prim[2] - round(prim[2])) < 1e-6
+
+    # 2. Original-unit uniform tiebreak on heterogeneous-exponent Ruiz-scaled LP:
+    # Mimics heterogeneous scaling between two complementary variables (32x matrix scale ratio):
+    # uniform scaled eps fails, while original-unit eps clears all zero-cost conflicts!
+    h2 = highspy.Highs()
+    h2.setOptionValue("output_flag", False)
+    h2.addVar(0.0, 3e4)   # 0: paid_1
+    h2.addVar(0.0, 3e4)   # 1: paid_2
+    h2.addVar(0.0, 1e6)   # 2: carry_1 (32x smaller matrix coeff -> +5 larger col_exp under Ruiz)
+    h2.changeObjectiveSense(highspy.ObjSense.kMaximize)
+    h2.changeColsCost(3, [0, 1, 2], [-0.6, -0.6, 0.0])
+    # paid_1 - (1/32)*carry_1 == 5000; paid_2 + (1/32)*carry_1 == 15000
+    h2.addRow(5000.0, 5000.0, 2, [0, 2], [1.0, -1.0 / 32.0])
+    h2.addRow(15000.0, 15000.0, 2, [1, 2], [1.0, 1.0 / 32.0])
+    ctx2 = mod._try_equilibrate_model(h2, time_limit=30.0, is_mip=False)
+    assert ctx2 is not None
+    assert int(ctx2.col_exp[2]) > int(ctx2.col_exp[0])
+    assert ctx2.scaled_handle.run() != highspy.HighsStatus.kError
+    pairs = ((0, 0, 2, 0, 1),)  # dummy bin/rows; x=paid_1 (col 0), y=carry_1 (col 2)
+    prim2, obj2, _dt = mod._run_primal_simplex_tiebreak(
+        ctx2.scaled_handle, pairs, [0], sense="maximize", budget=10.0, equilibrated=ctx2
+    )
+    assert prim2 is not None and obj2 is not None
+    assert obj2 == pytest.approx(-12000.0, rel=1e-12)
+    assert float(prim2[2]) == pytest.approx(0.0, abs=1e-7)  # carry_1 driven strictly to 0!
+    assert float(prim2[0]) == pytest.approx(5000.0, abs=1e-7)
+    assert float(prim2[1]) == pytest.approx(15000.0, abs=1e-7)
+
+
+def test_benders_dense_lp_exact_minimize_maximize_2d_and_warm_polish() -> None:
+    """Exact Benders / Kelley cutting-plane LP decomposition matches direct HiGHS optimum
+    for both maximize & minimize senses (1D and 2D linking columns), warm-start polish,
+    and certified dual-bound early stop under non-convex conflicts."""
+    mod = _load_solver()
+
+    # 1D & 2D sizing LPs with piecewise-linear concave/convex recourse and unbounded linking cols.
+    for sense in (highspy.ObjSense.kMaximize, highspy.ObjSense.kMinimize):
+        sign = 1.0 if sense == highspy.ObjSense.kMaximize else -1.0
+        h = highspy.Highs()
+        h.setOptionValue("output_flag", False)
+        # Linking vars: col 0 (P1 in [0, inf)), col 1 (P2 in [0, inf))
+        # Recourse vars: cols 2..5 (step outputs x_t <= P_k, bounded by step demands)
+        h.addVar(0.0, highspy.kHighsInf)   # 0: P1 (capex -4.5)
+        h.addVar(0.0, highspy.kHighsInf)   # 1: P2 (capex -3.0)
+        h.addVar(0.0, 2e6)                 # 2: x0 (high value +10, cap 2e6)
+        h.addVar(0.0, 5e6)                 # 3: x1 (med value +6, cap 5e6)
+        h.addVar(0.0, 3e6)                 # 4: y0 (high value +8, cap 3e6)
+        h.addVar(0.0, 4e6)                 # 5: y1 (low value +2, cap 4e6)
+        h.changeObjectiveSense(sense)
+        h.changeObjectiveOffset(10000.0)
+        h.changeColsCost(
+            6,
+            [0, 1, 2, 3, 4, 5],
+            [sign * -4.5, sign * -3.0, sign * 10.0, sign * 6.0, sign * 8.0, sign * 2.0],
+        )
+        # x0 <= P1, x1 <= P1, y0 <= P2, y1 <= P2, x0 + y0 <= 4e6
+        h.addRow(-highspy.kHighsInf, 0.0, 2, [2, 0], [1.0, -1.0])
+        h.addRow(-highspy.kHighsInf, 0.0, 2, [3, 0], [1.0, -1.0])
+        h.addRow(-highspy.kHighsInf, 0.0, 2, [4, 1], [1.0, -1.0])
+        h.addRow(-highspy.kHighsInf, 0.0, 2, [5, 1], [1.0, -1.0])
+        h.addRow(-highspy.kHighsInf, 4e6, 2, [2, 4], [1.0, 1.0])
+
+        # Exact reference solve on unscaled handle
+        h_ref = highspy.Highs()
+        h_ref.setOptionValue("output_flag", False)
+        h_ref.passModel(h.getLp())
+        assert h_ref.run() != highspy.HighsStatus.kError
+        assert h_ref.getModelStatus() == highspy.HighsModelStatus.kOptimal
+        ref_obj = float(h_ref.getObjectiveValue())
+
+        # Equilibrate and force dense_free_cols=(0, 1) to exercise 2D Kelley Benders
+        base_ctx = mod._try_equilibrate_model(h, time_limit=30.0, is_mip=False)
+        assert base_ctx is not None
+        ctx_2d = base_ctx._replace(dense_free_cols=(0, 1))
+        st, feas, obj, bb, gap, prim = mod._run_equilibrated_lp(ctx_2d, time_limit=30.0)
+        assert st == highspy.HighsModelStatus.kOptimal
+        assert feas and obj is not None and bb is not None and gap is not None
+        assert obj == pytest.approx(ref_obj, rel=1e-4, abs=1.0)
+        assert bb == pytest.approx(ref_obj, rel=1e-4, abs=1.0)
+        # Certified dual bound must be strictly conservative (zero anti-conservative error!)
+        if sense == highspy.ObjSense.kMaximize:
+            assert bb >= ref_obj - 1e-9 * max(1.0, abs(ref_obj))
+        else:
+            assert bb <= ref_obj + 1e-9 * max(1.0, abs(ref_obj))
+
+        # Test warm-start polish mode starting AWAY from optimum (must improve & not claim kOptimal!)
+        off_opt_warm = [1e6, 1e6, 0.0, 0.0, 0.0, 0.0]
+        st_w, feas_w, obj_w, bb_w, _gap_w, prim_w = mod._run_equilibrated_lp(
+            ctx_2d, time_limit=30.0, warm_primals=off_opt_warm
+        )
+        assert st_w == highspy.HighsModelStatus.kTimeLimit  # candidate polish, NOT global optimal
+        assert feas_w and obj_w is not None and bb_w is None and len(prim_w) == 6
+
+        # Test early-stop under non-convex conflicts: still returns strictly valid global bound!
+        st_c, feas_c, obj_c, bb_c, _gap_c, _prim_c = mod._run_equilibrated_lp(
+            ctx_2d, time_limit=30.0, conflict_probe=lambda _p: True
+        )
+        assert st_c == highspy.HighsModelStatus.kTimeLimit
+        assert feas_c and obj_c is not None and bb_c is not None
+        if sense == highspy.ObjSense.kMaximize:
+            assert bb_c >= ref_obj - 1e-9 * max(1.0, abs(ref_obj))
+        else:
+            assert bb_c <= ref_obj + 1e-9 * max(1.0, abs(ref_obj))
+
+    # Codex P1 #1 regression: tiny SI gradient 1e-10 on [0, 1e12] linking column (true opt = 101.0)
+    # must NOT be dropped by master LP small_matrix_value!
+    h_small = highspy.Highs()
+    h_small.setOptionValue("output_flag", False)
+    h_small.addVar(0.0, 1e12)  # col 0: linking var x with tiny gradient 1e-10
+    h_small.addVar(0.0, 1.0)   # col 1: recourse var y
+    h_small.changeObjectiveSense(highspy.ObjSense.kMaximize)
+    h_small.changeColsCost(2, [0, 1], [1e-10, 1.0])
+    h_small.addRow(-highspy.kHighsInf, 1.0, 2, [0, 1], [0.0, 1.0])
+    base_sm = mod._try_equilibrate_model(h_small, time_limit=30.0, is_mip=False)
+    assert base_sm is not None
+    ctx_sm = base_sm._replace(dense_free_cols=(0,))
+    st_sm, feas_sm, obj_sm, bb_sm, gap_sm, prim_sm = mod._run_equilibrated_lp(
+        ctx_sm, time_limit=30.0
+    )
+    assert st_sm == highspy.HighsModelStatus.kOptimal
+    assert feas_sm and obj_sm is not None and bb_sm is not None and gap_sm is not None
+    assert obj_sm == pytest.approx(101.0, rel=1e-6)
+    assert bb_sm >= 101.0 - 1e-6
+    assert float(prim_sm[0]) == pytest.approx(1e12, rel=1e-6)
+
+
+def test_codex_p1_unit_two_term_cancellation_and_pass4_approx_bigm_regressions() -> None:
+    """Codex P1 #2 & #3 regressions:
+    1. Two-term unit relation x - y == 0 with x in [-1e12, 1e12], y = 0.1 must derive exact
+       [0.1, 0.1] for x without floating-point sum-subtraction cancellation.
+    2. Pass 4 must NOT tighten approximate Big-M row y + 1e8*b <= 1e8 + 1e-5 as exact mutex,
+       preserving feasible point (x=1, y=1e-6, b=1) under x - 1e6*y == 0."""
+    from milp.compiler_ir import (
+        BoundFact,
+        CompilerAnalysis,
+        CompilerInventory,
+        IndexDomain,
+        PlanningRule,
+        SemanticRelation,
+        SourceLocation,
+    )
+    from milp.presolve import presolve_and_freeze
+
+    # Regression 1 (P1 #2): x - y == 0, x in [-1e12, 1e12], y in [0.1, 0.1]
+    inv = CompilerInventory()
+    eq_row = LinearConstraint(
+        "eq_xy",
+        LinearExpression(terms=((("x", 0), 1.0), (("y", 0), -1.0)), constant=0.0),
+        "eq",
+        0.0,
+    )
+    inv.collect(
+        SemanticRelation(
+            "planning.eq_xy",
+            "planning_scalar",
+            IndexDomain("scalar"),
+            PlanningRule("eq_xy", eq_row, False, {}),
+            SourceLocation("planning.constraints.eq_xy"),
+            input_symbols=("x", "y"),
+        )
+    )
+    inv.register_bound_fact(BoundFact("x", lower=-1e12, upper=1e12))
+    inv.register_bound_fact(BoundFact("y", lower=0.1, upper=0.1))
+    inv.seal()
+    ana = CompilerAnalysis(inv, {})
+    assert not ana.inference.conflicts
+    assert ana.variable_bounds("x") == (0.1, 0.1)
+
+    # Regression 2 (P1 #3): x - 1e8*b <= 0, y + 1e8*b <= 1e8 + 1e-5, x - 1e6*y == 0
+    bounds = BoundTable()
+    cols = MatrixColumns(bounds)
+    rows = MatrixRows(AffineRows(cols.symbols))
+    cols.declare("x", 0.0, 1e8, "continuous")
+    cols.declare("y", 0.0, 1e8, "continuous")
+    cols.declare("b", 0.0, 1.0, "binary")
+    rows.append(
+        LinearConstraint("r_x", LinearExpression(((("x", 0), 1.0), (("b", 0), -1e8)), 0.0), "le", 0.0)
+    )
+    rows.append(
+        LinearConstraint(
+            "r_y",
+            LinearExpression(((("y", 0), 1.0), (("b", 0), 1e8)), 0.0),
+            "le",
+            1e8 + 1e-5,
+        )
+    )
+    rows.append(
+        LinearConstraint("r_link", LinearExpression(((("x", 0), 1.0), (("y", 0), -1e6)), 0.0), "eq", 0.0)
+    )
+    obj = LinearExpression(((("x", 0), 1.0),), 0.0)
+    raw_model = SparseModel.freeze(cols, rows, obj, "maximize")
+    direct = presolve_and_freeze(cols, rows, obj, "maximize")
+    raw_mps, _ = write_mps(raw_model)
+    pre_mps, _ = write_mps(direct.model)
+    st_r, obj_r, _ = _solve_mps_with_highs(raw_mps)
+    st_p, obj_p, _ = _solve_mps_with_highs(pre_mps)
+    assert st_r == highspy.HighsModelStatus.kOptimal
+    assert st_p == highspy.HighsModelStatus.kOptimal
+    assert obj_r is not None and obj_p is not None
+    # True optimum has b=1, y=(1e8+1e-5)-1e8, x=1e6*y (~9.9987 > 9.0; point (1, 1e-6, 1) feasible!)
+    expected_x = 1e6 * ((1e8 + 1e-5) - 1e8)
+    assert obj_r == pytest.approx(expected_x, rel=1e-6)
+    assert obj_p == pytest.approx(obj_r, rel=1e-9)
+
+

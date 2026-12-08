@@ -267,24 +267,60 @@ class SparseRowIndex:
         self, rows: AffineRows, row_ids: array,
         checkpoint: Callable[[], None] | None,
     ) -> None:
-        self.offsets = array("Q", [0]) * (len(rows.symbols) + 1)
-        for row in row_ids:
-            if checkpoint is not None:
+        r_offsets = rows.offsets
+        r_columns = rows.columns
+        r_coeffs = rows.coefficients
+        offsets = array("Q", [0]) * (len(rows.symbols) + 1)
+        for idx_r, row in enumerate(row_ids):
+            if checkpoint is not None and (idx_r & 255) == 0:
                 checkpoint()
-            for slot, _ in rows.terms(row):
-                self.offsets[slot + 1] += 1
+            st = r_offsets[row]
+            en = r_offsets[row + 1]
+            prev = -1
+            tot = 0.0
+            for at in range(st, en):
+                slot = r_columns[at]
+                c = r_coeffs[at]
+                if slot != prev:
+                    if tot:
+                        offsets[prev + 1] += 1
+                    prev = slot
+                    tot = c
+                else:
+                    tot += c
+            if tot:
+                offsets[prev + 1] += 1
         for slot in range(len(rows.symbols)):
-            if checkpoint is not None and slot % 4096 == 0:
+            if checkpoint is not None and (slot & 4095) == 0:
                 checkpoint()
-            self.offsets[slot + 1] += self.offsets[slot]
-        self.entries = array("I", [0]) * self.offsets[-1]
-        cursor = self.offsets[:-1]
+            offsets[slot + 1] += offsets[slot]
+        self.offsets = offsets
+        entries = array("I", [0]) * offsets[-1]
+        cursor = offsets[:-1]
         for ordinal, row in enumerate(row_ids):
-            if checkpoint is not None:
+            if checkpoint is not None and (ordinal & 255) == 0:
                 checkpoint()
-            for slot, _ in rows.terms(row):
-                self.entries[cursor[slot]] = ordinal
-                cursor[slot] += 1
+            st = r_offsets[row]
+            en = r_offsets[row + 1]
+            prev = -1
+            tot = 0.0
+            for at in range(st, en):
+                slot = r_columns[at]
+                c = r_coeffs[at]
+                if slot != prev:
+                    if tot:
+                        pos = cursor[prev]
+                        entries[pos] = ordinal
+                        cursor[prev] = pos + 1
+                    prev = slot
+                    tot = c
+                else:
+                    tot += c
+            if tot:
+                pos = cursor[prev]
+                entries[pos] = ordinal
+                cursor[prev] = pos + 1
+        self.entries = entries
 
     def rows_for(self, slot: int) -> Iterator[int]:
         # Exact lowering may append auxiliary symbols after this analysis

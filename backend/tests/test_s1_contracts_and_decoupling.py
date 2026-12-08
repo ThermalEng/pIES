@@ -554,7 +554,8 @@ def test_base_dockerfile_and_compose_invariants() -> None:
         pytest.skip("Repository root not mounted inside isolated backend image")
     base_df = (repo_root / "docker" / "Dockerfile.plugin-base").read_text(encoding="utf-8")
     assert "numpy" in base_df
-    assert "highspy==1.7.2" in base_df
+    assert "highspy==1.16.1" in base_df
+    assert "highspy-extras==1.16.1" in base_df
     assert "COPY backend" not in base_df
     assert "iesplan" not in base_df.split("FROM ", 1)[1]
 

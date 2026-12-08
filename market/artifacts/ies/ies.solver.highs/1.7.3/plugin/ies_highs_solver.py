@@ -40,7 +40,6 @@ import sys
 import tempfile
 import time
 from array import array
-from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -109,8 +108,6 @@ _ACCELERATION_SCHEMA = "ies.solver-acceleration"
 _ACCELERATION_SCHEMA_VERSION = "1.0.0"
 _MUTEX_CONFLICT_TOLERANCE = 1e-7
 _IPM_LP_MIN_COLS = 10_000
-_LARGE_MIP_SINGLE_THREAD_COLS = 1_000_000
-_FIRST_ORDER_LP_MIN_COLS = 5_000_000
 _MAX_STRATEGIC_ENUM_BINARIES = 4
 _INTEGER_TOLERANCE = 1e-6
 _TIEBREAK_MAX_REL_GAP = 1e-6
@@ -121,6 +118,842 @@ _DEFAULT_MAX_MUTEX_ROUNDS = 5
 _DEFAULT_MIN_SOLVE_GUARD_SECONDS = 0.05
 _DEFAULT_IO_MARGIN_SECONDS = 0.05
 _HIGHS_QUERY_CHUNK = 65_536
+_EQUIL_INF_THRESHOLD = 1e30
+_BENDERS_MIN_ROWS = 100_000
+_BENDERS_MIN_COL_DEG = 50_000
+_BENDERS_MAX_COLS = 4
+_HIPO_AUGMENTED_MIN_COL_DEG = 10_000
+
+
+class _EquilibratedLpContext(NamedTuple):
+    """Exact power-of-2 Ruiz-equilibrated LP/MIP copy (zero mantissa rounding error)."""
+
+    scaled_handle: object
+    col_exp: object
+    obj_exp: int
+    orig_cost: object
+    orig_lo: object
+    orig_hi: object
+    orig_offset: float
+    unscaled_offset_rem: float
+    sense: str
+    dense_free_cols: tuple[int, ...] = ()
+    init_primal_shift: int = 0
+
+
+def _try_equilibrate_model(
+    handle,
+    *,
+    time_limit: float,
+    integer_cols: Sequence[int] = (),
+    is_mip: bool = False,
+    warm_primals: Sequence[float] | None = None,
+    relaxed_bin_cols: Sequence[int] = (),
+) -> _EquilibratedLpContext | None:
+    """Build an exact power-of-2 Ruiz-equilibrated LP or MIP copy when conditioning is poor.
+
+    Uses only chunked ``getCols`` / ``getColsEntries`` / ``getRows`` queries (zero
+    ``handle.getLp()`` full copy) and exact IEEE-754 power-of-2 shifts (``ldexp``),
+    preserving all 53 mantissa bits with zero domain or device heuristics.
+    Integer columns keep ``col_exp == 0`` so integrality is preserved exactly.
+    Returns ``None`` when the model is already well-conditioned.
+    """
+    import highspy
+    import numpy as np
+
+    n_col = int(handle.getNumCol())
+    n_row = int(handle.getNumRow())
+    if n_col == 0 or n_row == 0:
+        return None
+
+    col_cost = np.empty(n_col, dtype=np.float64)
+    col_lo = np.empty(n_col, dtype=np.float64)
+    col_hi = np.empty(n_col, dtype=np.float64)
+    for start in range(0, n_col, _HIGHS_QUERY_CHUNK):
+        end = min(n_col, start + _HIGHS_QUERY_CHUNK)
+        chunk = list(range(start, end))
+        st, _n, c_arr, lo_arr, hi_arr, _nnz = handle.getCols(len(chunk), chunk)
+        _check_highs_ok(st, "getCols(equilibrate)")
+        col_cost[start:end] = c_arr
+        col_lo[start:end] = lo_arr
+        col_hi[start:end] = hi_arr
+
+    fin_lo = np.abs(col_lo) < _EQUIL_INF_THRESHOLD
+    fin_hi = np.abs(col_hi) < _EQUIL_INF_THRESHOLD
+    b_mag = np.zeros(n_col, dtype=np.float64)
+    b_mag = np.where(fin_lo, np.maximum(b_mag, np.abs(col_lo)), b_mag)
+    b_mag = np.where(fin_hi, np.maximum(b_mag, np.abs(col_hi)), b_mag)
+    max_bound = float(np.max(b_mag)) if n_col else 0.0
+    nz_cost_abs = np.abs(col_cost[col_cost != 0.0])
+    min_cost = float(np.min(nz_cost_abs)) if len(nz_cost_abs) else 0.0
+    max_cost = float(np.max(nz_cost_abs)) if len(nz_cost_abs) else 0.0
+
+    needs_scaling = (
+        max_bound > 1e5
+        or (min_cost > 0.0 and max_bound / min_cost > 1e8)
+        or (min_cost > 0.0 and max_cost / min_cost > 1e6)
+    )
+    if not needs_scaling:
+        return None
+
+    t0 = time.monotonic()
+    row_lo = np.empty(n_row, dtype=np.float64)
+    row_hi = np.empty(n_row, dtype=np.float64)
+    for start in range(0, n_row, _HIGHS_QUERY_CHUNK):
+        end = min(n_row, start + _HIGHS_QUERY_CHUNK)
+        chunk = list(range(start, end))
+        st, _n, rl_arr, ru_arr, _nnz = handle.getRows(len(chunk), chunk)
+        _check_highs_ok(st, "getRows(equilibrate)")
+        row_lo[start:end] = rl_arr
+        row_hi[start:end] = ru_arr
+
+    a_start = np.empty(n_col + 1, dtype=np.int64)
+    idx_chunks = []
+    val_chunks = []
+    nnz_cursor = 0
+    for start in range(0, n_col, _HIGHS_QUERY_CHUNK):
+        end = min(n_col, start + _HIGHS_QUERY_CHUNK)
+        chunk = list(range(start, end))
+        st, starts_arr, idx_arr, val_arr = handle.getColsEntries(len(chunk), chunk)
+        _check_highs_ok(st, "getColsEntries(equilibrate)")
+        a_start[start:end] = np.asarray(starts_arr, dtype=np.int64) + nnz_cursor
+        chunk_nnz = len(val_arr)
+        if chunk_nnz:
+            idx_chunks.append(np.asarray(idx_arr, dtype=np.int32))
+            val_chunks.append(np.asarray(val_arr, dtype=np.float64))
+            nnz_cursor += chunk_nnz
+    a_start[n_col] = nnz_cursor
+    a_idx = np.concatenate(idx_chunks) if idx_chunks else np.empty(0, dtype=np.int32)
+    a_val = np.concatenate(val_chunks) if val_chunks else np.empty(0, dtype=np.float64)
+    del idx_chunks, val_chunks
+
+    col_deg = np.diff(a_start)
+    col_of_nz = np.repeat(np.arange(n_col, dtype=np.int32), col_deg)
+    fin_rl = np.abs(row_lo) < _EQUIL_INF_THRESHOLD
+    fin_ru = np.abs(row_hi) < _EQUIL_INF_THRESHOLD
+
+    is_int = np.zeros(n_col, dtype=bool)
+    int_set: set[int] = set()
+    if is_mip and integer_cols:
+        int_set = {int(c) for c in integer_cols}
+        is_int[list(int_set)] = True
+
+    fixed_zero = fin_lo & fin_hi & (col_lo == 0.0) & (col_hi == 0.0)
+    abs_a = np.abs(a_val)
+
+    # Compute a single scalar initial primal shift s0 from median positive finite RHS/bounds.
+    # Initializing continuous col_exp = +s0 and row_exp = -s0 leaves continuous matrix entries
+    # EXACTLY invariant while normalizing RHS, continuous bounds, and binary Big-M coefficients.
+    rhs_parts = []
+    for arr, fin in ((row_lo, fin_rl), (row_hi, fin_ru)):
+        vals = np.abs(arr[fin])
+        vals = vals[vals > 0.0]
+        if len(vals):
+            rhs_parts.append(vals)
+    non_int_active = (~fixed_zero) & (~is_int)
+    for arr, fin in ((col_lo, fin_lo), (col_hi, fin_hi)):
+        mask = fin & non_int_active
+        vals = np.abs(arr[mask])
+        vals = vals[vals > 0.0]
+        if len(vals):
+            rhs_parts.append(vals)
+    init_shift = (
+        int(round(math.log2(float(np.median(np.concatenate(rhs_parts)))))) if rhs_parts else 0
+    )
+    init_shift = max(-25, min(25, init_shift))
+
+    col_exp = np.where(non_int_active, init_shift, 0).astype(np.int32)
+    row_exp = np.full(n_row, -init_shift, dtype=np.int32)
+
+    # Geometric-mean Ruiz equilibration on active nonzeros (excluding fixed-zero columns so
+    # relaxed Big-M binaries never distort row scales, and keeping bounded/unbounded columns balanced).
+    active_nz = (abs_a > 0.0) & (~fixed_zero[col_of_nz])
+    act_rows = a_idx[active_nz]
+    act_cols = col_of_nz[active_nz]
+    act_abs = abs_a[active_nz]
+    for _ in range(6):
+        if len(act_abs) == 0:
+            break
+        sc = act_abs * np.ldexp(1.0, row_exp[act_rows] + col_exp[act_cols])
+        r_max = np.zeros(n_row, dtype=np.float64)
+        r_min = np.full(n_row, np.inf, dtype=np.float64)
+        np.maximum.at(r_max, act_rows, sc)
+        np.minimum.at(r_min, act_rows, sc)
+        ok_r = np.isfinite(r_min) & (r_max > 0.0)
+        if np.any(ok_r):
+            dr = -np.round(0.5 * (np.log2(r_min[ok_r]) + np.log2(r_max[ok_r]))).astype(np.int32)
+            row_exp[ok_r] = np.clip(row_exp[ok_r] + dr, -35, 35)
+
+        sc = act_abs * np.ldexp(1.0, row_exp[act_rows] + col_exp[act_cols])
+        c_max = np.zeros(n_col, dtype=np.float64)
+        c_min = np.full(n_col, np.inf, dtype=np.float64)
+        np.maximum.at(c_max, act_cols, sc)
+        np.minimum.at(c_min, act_cols, sc)
+        ok_c = np.isfinite(c_min) & (c_max > 0.0) & non_int_active
+        if np.any(ok_c):
+            dc = -np.round(0.5 * (np.log2(c_min[ok_c]) + np.log2(c_max[ok_c]))).astype(np.int32)
+            col_exp[ok_c] = np.clip(col_exp[ok_c] + dc, -35, 35)
+
+    # Center fixed-zero columns by geometric mean so passModel never sees extreme dummy entries.
+    fz_nz = (abs_a > 0.0) & fixed_zero[col_of_nz]
+    if np.any(fz_nz):
+        sc_fz = abs_a[fz_nz] * np.ldexp(1.0, row_exp[a_idx[fz_nz]])
+        c_fz_min = np.full(n_col, np.inf, dtype=np.float64)
+        c_fz_max = np.zeros(n_col, dtype=np.float64)
+        np.minimum.at(c_fz_min, col_of_nz[fz_nz], sc_fz)
+        np.maximum.at(c_fz_max, col_of_nz[fz_nz], sc_fz)
+        ok_fz = fixed_zero & np.isfinite(c_fz_min) & (c_fz_max > 0.0)
+        if np.any(ok_fz):
+            col_exp[ok_fz] = np.clip(
+                -np.round(0.5 * (np.log2(c_fz_min[ok_fz]) + np.log2(c_fz_max[ok_fz]))).astype(
+                    np.int32
+                ),
+                -35,
+                35,
+            )
+
+    # Safety guard against small_matrix_value drops in any remaining high-dynamic-range active row.
+    if len(act_abs):
+        scaled_nz = act_abs * np.ldexp(1.0, row_exp[act_rows] + col_exp[act_cols])
+        r_min = np.full(n_row, np.inf, dtype=np.float64)
+        np.minimum.at(r_min, act_rows, scaled_nz)
+        r_max_f = np.zeros(n_row, dtype=np.float64)
+        np.maximum.at(r_max_f, act_rows, scaled_nz)
+        low_rows = np.isfinite(r_min) & (r_min < 1e-8) & (r_max_f > 0.0)
+        if np.any(low_rows):
+            need_up = np.ceil(np.log2(1e-8 / r_min[low_rows])).astype(np.int32)
+            max_up = np.maximum(0, np.floor(np.log2(1e7 / r_max_f[low_rows])).astype(np.int32))
+            shift = np.minimum(need_up, max_up)
+            row_exp[low_rows] = np.clip(row_exp[low_rows] + shift, -35, 35)
+
+    max_col_deg = int(np.max(col_deg)) if n_col else 0
+    dense_free_cols: tuple[int, ...] = ()
+    if not is_mip and n_row >= _BENDERS_MIN_ROWS:
+        deg_thresh = max(_BENDERS_MIN_COL_DEG, n_row // 5)
+        cand_dense = [
+            int(c)
+            for c in np.nonzero(col_deg > deg_thresh)[0]
+            if (not is_int[c]) and (col_hi[c] > col_lo[c] + 1e-12)
+        ]
+        if 1 <= len(cand_dense) <= _BENDERS_MAX_COLS:
+            dense_free_cols = tuple(cand_dense)
+
+    c_scaled = col_cost * np.ldexp(1.0, col_exp)
+    nz_cs = np.abs(c_scaled[c_scaled != 0.0])
+    obj_exp = int(-round(math.log2(float(np.median(nz_cs))))) if len(nz_cs) else 0
+    obj_exp = max(-30, min(30, obj_exp))
+
+    a_val_s = a_val * np.ldexp(1.0, row_exp[a_idx] + col_exp[col_of_nz])
+    col_lo_s = np.where(fin_lo, col_lo * np.ldexp(1.0, -col_exp), col_lo)
+    col_hi_s = np.where(fin_hi, col_hi * np.ldexp(1.0, -col_exp), col_hi)
+    row_lo_s = np.where(fin_rl, row_lo * np.ldexp(1.0, row_exp), row_lo)
+    row_hi_s = np.where(fin_ru, row_hi * np.ldexp(1.0, row_exp), row_hi)
+    col_cost_s = col_cost * np.ldexp(1.0, col_exp + obj_exp)
+
+    sense_st, obj_sense = handle.getObjectiveSense()
+    _check_highs_ok(sense_st, "getObjectiveSense(equilibrate)")
+    off_st, orig_offset = handle.getObjectiveOffset()
+    _check_highs_ok(off_st, "getObjectiveOffset(equilibrate)")
+    orig_offset_f = float(orig_offset)
+    scaled_offset = orig_offset_f * math.ldexp(1.0, obj_exp)
+    use_scaled_offset = math.isfinite(scaled_offset)
+
+    lp2 = highspy.HighsLp()
+    lp2.num_col_ = n_col
+    lp2.num_row_ = n_row
+    lp2.sense_ = obj_sense
+    lp2.offset_ = scaled_offset if use_scaled_offset else 0.0
+    lp2.col_cost_ = col_cost_s
+    lp2.col_lower_ = col_lo_s
+    lp2.col_upper_ = col_hi_s
+    lp2.row_lower_ = row_lo_s
+    lp2.row_upper_ = row_hi_s
+    if is_mip and int_set:
+        lp2.integrality_ = [
+            highspy.HighsVarType.kInteger if c in int_set else highspy.HighsVarType.kContinuous
+            for c in range(n_col)
+        ]
+    lp2.a_matrix_.format_ = highspy.MatrixFormat.kColwise
+    lp2.a_matrix_.start_ = a_start
+    lp2.a_matrix_.index_ = a_idx
+    lp2.a_matrix_.value_ = a_val_s
+
+    scaled_handle = highspy.Highs()
+    # Lower small_matrix_value before passModel so extreme-range rows never drop real nonzeros.
+    scaled_handle.setOptionValue("small_matrix_value", 1e-12)
+    _check_highs_ok(scaled_handle.passModel(lp2), "passModel(equilibrate)")
+    seed_st, seed_val = handle.getOptionValue("random_seed")
+    if seed_st == highspy.HighsStatus.kOk:
+        _set_highs_option(scaled_handle, "random_seed", int(seed_val))
+    th_st, th_val = handle.getOptionValue("threads")
+    if th_st == highspy.HighsStatus.kOk and int(th_val) > 0:
+        _set_highs_option(scaled_handle, "threads", int(th_val))
+    out_st, out_val = handle.getOptionValue("output_flag")
+    if out_st == highspy.HighsStatus.kOk:
+        scaled_handle.setOptionValue("output_flag", bool(out_val))
+    scaled_handle.setOptionValue("parallel", "on")
+    if is_mip:
+        gap_st, gap_val = handle.getOptionValue("mip_rel_gap")
+        if gap_st == highspy.HighsStatus.kOk:
+            scaled_handle.setOptionValue("mip_rel_gap", float(gap_val))
+        if n_col >= _IPM_LP_MIN_COLS:
+            # Use parallel sparse Cholesky HiPO (fallback IPX IPM) for basis-free
+            # MIP root/restart LPs while keeping warm Dual Simplex for B&B nodes.
+            if scaled_handle.setOptionValue("mip_ipm_solver", "hipo") == highspy.HighsStatus.kOk:
+                scaled_handle.setOptionValue("mip_lp_solver", "hipo")
+                method = "mip_hipo"
+            else:
+                scaled_handle.setOptionValue("mip_lp_solver", "ipm")
+                method = "mip_ipm"
+        else:
+            method = "mip"
+        if warm_primals is not None and len(warm_primals) == n_col:
+            warm_arr = np.asarray(warm_primals, dtype=np.float64).copy()
+            for col in relaxed_bin_cols:
+                warm_arr[col] = 0.0
+            sol = highspy.HighsSolution()
+            sol.col_value = (warm_arr * np.ldexp(1.0, -col_exp)).tolist()
+            ws_status = scaled_handle.setSolution(sol)
+            _log_stage(
+                "mip_warmstart",
+                "applied",
+                status=f"status={ws_status},equilibrated=true,rss_kib={_max_rss_kib()}",
+            )
+    else:
+        method = _set_root_lp_solver(scaled_handle)
+    if max_col_deg > _HIPO_AUGMENTED_MIN_COL_DEG:
+        scaled_handle.setOptionValue("hipo_system", "augmented")
+    _set_highs_option(scaled_handle, "time_limit", time_limit)
+    _log_stage(
+        "lp_equilibrate" if not is_mip else "mip_equilibrate",
+        "end",
+        elapsed_seconds=time.monotonic() - t0,
+        status=(
+            f"method={method},ints={len(int_set)},obj_exp={obj_exp},"
+            f"dense_cols={len(dense_free_cols)},rss_kib={_max_rss_kib()}"
+        ),
+    )
+    return _EquilibratedLpContext(
+        scaled_handle=scaled_handle,
+        col_exp=col_exp,
+        obj_exp=obj_exp,
+        orig_cost=col_cost,
+        orig_lo=col_lo,
+        orig_hi=col_hi,
+        orig_offset=orig_offset_f,
+        unscaled_offset_rem=0.0 if use_scaled_offset else orig_offset_f,
+        sense=_normalize_sense(obj_sense),
+        dense_free_cols=dense_free_cols,
+        init_primal_shift=init_shift,
+    )
+
+
+def _unscale_equilibrated_primals(ctx: _EquilibratedLpContext, scaled_col_value):
+    """Unscale primals and snap sub-tolerance box-bound overshoots onto exact bounds."""
+    import numpy as np
+
+    primals_np = np.asarray(scaled_col_value, dtype=np.float64) * np.ldexp(1.0, ctx.col_exp)
+    lo_tol = 1e-8 * np.maximum(1.0, np.abs(ctx.orig_lo))
+    hi_tol = 1e-8 * np.maximum(1.0, np.abs(ctx.orig_hi))
+    snap_lo = (
+        (ctx.orig_lo > -_EQUIL_INF_THRESHOLD)
+        & (primals_np < ctx.orig_lo)
+        & (primals_np >= ctx.orig_lo - lo_tol)
+    )
+    snap_hi = (
+        (ctx.orig_hi < _EQUIL_INF_THRESHOLD)
+        & (primals_np > ctx.orig_hi)
+        & (primals_np <= ctx.orig_hi + hi_tol)
+    )
+    if np.any(snap_lo):
+        primals_np = np.where(snap_lo, ctx.orig_lo, primals_np)
+    if np.any(snap_hi):
+        primals_np = np.where(snap_hi, ctx.orig_hi, primals_np)
+    return primals_np
+
+
+def _try_equilibrate_lp(handle, *, time_limit: float) -> _EquilibratedLpContext | None:
+    """Backward-compatible wrapper for pure LP exact power-of-2 Ruiz equilibration."""
+    return _try_equilibrate_model(handle, time_limit=time_limit, is_mip=False)
+
+
+def _extract_equilibrated_solution(ctx: _EquilibratedLpContext, model_status):
+    """Unscale primals, objective, and MIP dual bound from an equilibrated LP/MIP."""
+    import highspy
+
+    scaled_handle = ctx.scaled_handle
+    solution = scaled_handle.getSolution()
+    info = scaled_handle.getInfo()
+    feasible = (
+        model_status in (highspy.HighsModelStatus.kOptimal, highspy.HighsModelStatus.kTimeLimit)
+        and solution.value_valid
+        and info.primal_solution_status == highspy.SolutionStatus.kSolutionStatusFeasible
+    )
+    inv_obj_scale = math.ldexp(1.0, -ctx.obj_exp)
+    mip_dual: float | None = None
+    if info.mip_node_count >= 0 and math.isfinite(info.mip_dual_bound):
+        cand_bb = float(info.mip_dual_bound) * inv_obj_scale + ctx.unscaled_offset_rem
+        if math.isfinite(cand_bb):
+            mip_dual = cand_bb
+    if not feasible:
+        return False, None, mip_dual, None, []
+    primals_np = _unscale_equilibrated_primals(ctx, solution.col_value)
+    objective = float(scaled_handle.getObjectiveValue()) * inv_obj_scale + ctx.unscaled_offset_rem
+    if not math.isfinite(objective):
+        return False, None, mip_dual, None, []
+    if info.mip_node_count >= 0:
+        best_bound = mip_dual
+        if best_bound is not None:
+            if ctx.sense == "minimize":
+                gap: float | None = max(0.0, objective - best_bound) / max(1.0, abs(objective))
+            else:
+                gap = max(0.0, best_bound - objective) / max(1.0, abs(objective))
+        else:
+            gap = float(info.mip_gap) if math.isfinite(info.mip_gap) else None
+    elif model_status == highspy.HighsModelStatus.kOptimal:
+        best_bound = objective
+        gap = 0.0
+    else:
+        best_bound = None
+        gap = None
+    return True, objective, best_bound, gap, primals_np
+
+
+def _run_equilibrated_lp(
+    ctx: _EquilibratedLpContext,
+    *,
+    time_limit: float,
+    warm_primals: Sequence[float] | None = None,
+    conflict_probe: Callable[[Sequence[float]], bool] | None = None,
+):
+    """Run an equilibrated pure LP, using exact Benders cutting-plane decomposition when
+    1..4 super-dense continuous linking columns would otherwise stall IPM central-path steps.
+
+    Returns ``(model_status, feasible, objective, best_bound, relative_gap, primals)``.
+    """
+    import highspy
+
+    sh = ctx.scaled_handle
+    if not ctx.dense_free_cols:
+        if sh.run() == highspy.HighsStatus.kError:
+            raise RuntimeError("HiGHS 均衡 LP 求解执行错误")
+        st = sh.getModelStatus()
+        feas, obj, bb, gap, prim = _extract_equilibrated_solution(ctx, st)
+        return st, feas, obj, bb, gap, prim
+
+    dense_cols = ctx.dense_free_cols
+    d = len(dense_cols)
+    maximizing = ctx.sense == "maximize"
+    obj_sense = highspy.ObjSense.kMaximize if maximizing else highspy.ObjSense.kMinimize
+    started = time.monotonic()
+    deadline = started + max(1.0, time_limit)
+    orig_lo = [float(ctx.orig_lo[c]) for c in dense_cols]
+    orig_hi = [float(ctx.orig_hi[c]) for c in dense_cols]
+    fin_lo = [abs(v) < _EQUIL_INF_THRESHOLD for v in orig_lo]
+    fin_hi = [abs(v) < _EQUIL_INF_THRESHOLD for v in orig_hi]
+    scaled_orig_lo = [
+        orig_lo[i] * math.ldexp(1.0, -int(ctx.col_exp[c])) if fin_lo[i] else orig_lo[i]
+        for i, c in enumerate(dense_cols)
+    ]
+    scaled_orig_hi = [
+        orig_hi[i] * math.ldexp(1.0, -int(ctx.col_exp[c])) if fin_hi[i] else orig_hi[i]
+        for i, c in enumerate(dense_cols)
+    ]
+    inv_obj_scale = math.ldexp(1.0, -ctx.obj_exp)
+    rc_scales = [math.ldexp(1.0, -(int(ctx.col_exp[c]) + ctx.obj_exp)) for c in dense_cols]
+
+    def _clamp_vec(vec: Sequence[float]) -> list[float]:
+        out = []
+        for i, val in enumerate(vec):
+            v = float(val)
+            if fin_lo[i]:
+                v = max(v, orig_lo[i])
+            if fin_hi[i]:
+                v = min(v, orig_hi[i])
+            out.append(v)
+        return out
+
+    def _eval_sub(
+        x_vec: Sequence[float],
+        *,
+        crossover: bool,
+        tol: float,
+        sub_budget: float,
+    ):
+        if sub_budget <= 1.0:
+            return False, highspy.HighsModelStatus.kTimeLimit, None, None, None
+        sh.clearSolver()
+        sh.setOptionValue("run_crossover", "on" if crossover else "off")
+        sh.setOptionValue("ipm_optimality_tolerance", tol)
+        sh.setOptionValue("hipo_system", "augmented")
+        sc_vals = [
+            float(x_vec[i]) * math.ldexp(1.0, -int(ctx.col_exp[c]))
+            for i, c in enumerate(dense_cols)
+        ]
+        _check_highs_ok(
+            sh.changeColsBounds(d, list(dense_cols), sc_vals, sc_vals),
+            "changeColsBounds(benders_fix)",
+        )
+        _set_highs_time_limit(sh, sub_budget, cumulative=True)
+        if sh.run() == highspy.HighsStatus.kError:
+            raise RuntimeError("HiGHS Benders 子问题求解执行错误")
+        st = sh.getModelStatus()
+        sol = sh.getSolution()
+        info = sh.getInfo()
+        ok = (
+            st == highspy.HighsModelStatus.kOptimal
+            and sol.value_valid
+            and sol.dual_valid
+            and info.primal_solution_status == highspy.SolutionStatus.kSolutionStatusFeasible
+        )
+        if not ok:
+            return False, st, None, None, None
+        obj = float(sh.getObjectiveValue()) * inv_obj_scale + ctx.unscaled_offset_rem
+        grad = [float(sol.col_dual[c]) * rc_scales[i] for i, c in enumerate(dense_cols)]
+        if not (math.isfinite(obj) and all(math.isfinite(g) for g in grad)):
+            return False, st, None, None, None
+        primals = _unscale_equilibrated_primals(ctx, sol.col_value)
+        return True, st, obj, grad, primals
+
+    def _is_better(cand: float, best: float | None) -> bool:
+        if best is None:
+            return True
+        return (cand > best) if maximizing else (cand < best)
+
+    def _solve_master(cuts):
+        # Solve the tiny (d+1)-var master LP in power-of-2 equilibrated coordinates so
+        # small SI gradients (e.g. 1e-10 on 1e12 variables) are O(1) and never dropped
+        # by HiGHS small_matrix_value. If any nonzero cut gradient still falls outside
+        # safe matrix range, refuse to certify a bound so the caller falls back cleanly.
+        max_obj_mag = max((max(1.0, abs(ok)) for _xk, ok, _gk, _m in cuts), default=1.0)
+        m_obj_exp = max(-60, min(60, -int(round(math.log2(max_obj_mag)))))
+        m_col_exp: list[int] = []
+        for i in range(d):
+            nz_g = [abs(gk[i]) * math.ldexp(1.0, m_obj_exp) for _xk, _ok, gk, _m in cuts if gk[i] != 0.0]
+            if nz_g:
+                e_i = -int(round(0.5 * (math.log2(min(nz_g)) + math.log2(max(nz_g)))))
+            else:
+                e_i = int(ctx.col_exp[dense_cols[i]])
+            m_col_exp.append(max(-60, min(60, e_i)))
+
+        m = highspy.Highs()
+        m.setOptionValue("output_flag", False)
+        m.setOptionValue("small_matrix_value", 1e-15)
+        m.changeObjectiveSense(obj_sense)
+        for i in range(d):
+            inv_s = math.ldexp(1.0, -m_col_exp[i])
+            lo_i = orig_lo[i] * inv_s if fin_lo[i] else -highspy.kHighsInf
+            hi_i = orig_hi[i] * inv_s if fin_hi[i] else highspy.kHighsInf
+            if (fin_lo[i] and abs(lo_i) > 1e20) or (fin_hi[i] and abs(hi_i) > 1e20):
+                return highspy.HighsModelStatus.kNotset, None, None
+            m.addVar(lo_i, hi_i)
+        m.addVar(-highspy.kHighsInf, highspy.kHighsInf)  # scaled theta (col d)
+        m.changeColCost(d, 1.0)
+        cols_idx = list(range(d + 1))
+        obj_s = math.ldexp(1.0, m_obj_exp)
+        for xk, ok, gk, margin in cuts:
+            g_scaled = [gk[i] * math.ldexp(1.0, m_col_exp[i] + m_obj_exp) for i in range(d)]
+            for i, gs in enumerate(g_scaled):
+                if gk[i] != 0.0 and (abs(gs) < 1e-12 or abs(gs) > 1e12 or not math.isfinite(gs)):
+                    return highspy.HighsModelStatus.kNotset, None, None
+            ok_adj = (ok + margin) if maximizing else (ok - margin)
+            rhs_terms = [ok_adj * obj_s] + [
+                -g_scaled[i] * (xk[i] * math.ldexp(1.0, -m_col_exp[i])) for i in range(d)
+            ]
+            rhs_val = math.fsum(rhs_terms)
+            if not math.isfinite(rhs_val) or abs(rhs_val) > 1e20:
+                return highspy.HighsModelStatus.kNotset, None, None
+            coeffs = [-g_scaled[i] for i in range(d)] + [1.0]
+            if maximizing:
+                m.addRow(-highspy.kHighsInf, rhs_val, d + 1, cols_idx, coeffs)
+            else:
+                m.addRow(rhs_val, highspy.kHighsInf, d + 1, cols_idx, coeffs)
+        m.run()
+        mst = m.getModelStatus()
+        if mst != highspy.HighsModelStatus.kOptimal:
+            return mst, None, None
+        msol = m.getSolution()
+        x_next = _clamp_vec(
+            [float(msol.col_value[i]) * math.ldexp(1.0, m_col_exp[i]) for i in range(d)]
+        )
+        theta_bound = float(msol.col_value[d]) * math.ldexp(1.0, -m_obj_exp)
+        if not math.isfinite(theta_bound):
+            return highspy.HighsModelStatus.kNotset, None, None
+        return mst, x_next, theta_bound
+
+    evals = 0
+    best_obj: float | None = None
+    best_primals = None
+    best_x: list[float] | None = None
+    best_had_crossover = False
+    last_eval_x: list[float] | None = None
+    certified_bound: float | None = None
+    cuts: list[tuple[list[float], float, list[float], float]] = []
+
+    try:
+        # Warm-start mode (e.g. LP polishing with integer schedule fixed): start at the
+        # relaxation sizing x_warm directly with crossover for an immediate vertex incumbent.
+        if warm_primals is not None and len(warm_primals) == len(ctx.orig_lo):
+            x_warm = _clamp_vec([float(warm_primals[c]) for c in dense_cols])
+            rem = deadline - time.monotonic()
+            last_eval_x = x_warm
+            ok_w, st_w, obj_w, grad_w, prim_w = _eval_sub(
+                x_warm, crossover=True, tol=1e-6, sub_budget=min(max(0.0, rem - 2.0), 360.0)
+            )
+            evals += 1
+            if ok_w and obj_w is not None and prim_w is not None:
+                best_obj, best_primals, best_x, best_had_crossover = obj_w, prim_w, x_warm, True
+                # Optional single damped polish step if gradient shows meaningful gain & budget permits.
+                rem = deadline - time.monotonic()
+                if rem > 220.0 and grad_w is not None:
+                    potential = sum(
+                        abs(grad_w[i]) * max(1.0, abs(x_warm[i])) for i in range(d)
+                    )
+                    if potential > 0.005 * max(1.0, abs(obj_w)):
+                        step0 = max(1.0, math.ldexp(1.0, ctx.init_primal_shift))
+                        x_try = list(x_warm)
+                        for i in range(d):
+                            improving_up = grad_w[i] > 0.0 if maximizing else grad_w[i] < 0.0
+                            improving_dn = grad_w[i] < 0.0 if maximizing else grad_w[i] > 0.0
+                            if improving_up:
+                                x_try[i] = (
+                                    x_warm[i] * 1.35 if abs(x_warm[i]) > 1e-6 else x_warm[i] + step0
+                                )
+                            elif improving_dn:
+                                x_try[i] = x_warm[i] * 0.70
+                        x_try = _clamp_vec(x_try)
+                        if any(abs(x_try[i] - x_warm[i]) > 1e-6 for i in range(d)):
+                            last_eval_x = x_try
+                            ok_2, _st2, obj_2, _g2, prim_2 = _eval_sub(
+                                x_try,
+                                crossover=True,
+                                tol=1e-6,
+                                sub_budget=min(max(0.0, rem - 5.0), 300.0),
+                            )
+                            evals += 1
+                            if ok_2 and obj_2 is not None and prim_2 is not None:
+                                w_conf = bool(conflict_probe(prim_w)) if conflict_probe else False
+                                t_conf = bool(conflict_probe(prim_2)) if conflict_probe else False
+                                if (not t_conf and w_conf) or (
+                                    t_conf == w_conf and _is_better(obj_2, best_obj)
+                                ):
+                                    best_obj, best_primals, best_x = obj_2, prim_2, x_try
+            _log_stage(
+                "benders_lp",
+                "end",
+                elapsed_seconds=time.monotonic() - started,
+                status=(
+                    f"mode=warm_polish,cols={d},evals={evals},feasible={best_primals is not None},"
+                    f"obj={best_obj if best_obj is not None else 'none'},rss_kib={_max_rss_kib()}"
+                ),
+            )
+            if best_primals is not None and best_obj is not None:
+                # Warm polish evaluates fixed linking-column candidates only (not a global LP optimum).
+                return (
+                    highspy.HighsModelStatus.kTimeLimit,
+                    True,
+                    best_obj,
+                    None,
+                    None,
+                    best_primals,
+                )
+            return st_w, False, None, None, None, []
+
+        # Full exact Benders cutting-plane decomposition.
+        step0 = max(1.0, math.ldexp(1.0, ctx.init_primal_shift))
+        x0 = _clamp_vec([0.0] * d)
+        x1 = _clamp_vec(
+            [
+                (
+                    orig_lo[i] + 0.5 * (orig_hi[i] - orig_lo[i])
+                    if (fin_lo[i] and fin_hi[i] and (orig_hi[i] - orig_lo[i]) < 2.0 * step0)
+                    else x0[i] + step0
+                )
+                for i in range(d)
+            ]
+        )
+
+        def _record_probe(
+            x_pt: list[float], *, crossover: bool = False, tol: float = 1e-4, cap: float = 240.0
+        ):
+            nonlocal evals, best_obj, best_primals, best_x, best_had_crossover, last_eval_x
+            rem = deadline - time.monotonic()
+            if rem <= 5.0:
+                return False, None
+            last_eval_x = x_pt
+            ok, _st, obj, grad, prim = _eval_sub(
+                x_pt, crossover=crossover, tol=tol, sub_budget=min(rem - 2.0, cap)
+            )
+            evals += 1
+            if not ok or obj is None or grad is None or prim is None:
+                return False, None
+            margin = 0.0 if crossover else tol * max(1.0, abs(obj))
+            cuts.append((x_pt, obj, grad, margin))
+            promote_vertex = (
+                crossover
+                and not best_had_crossover
+                and best_obj is not None
+                and abs(obj - best_obj) <= 1e-2 * max(1.0, abs(best_obj))
+            )
+            if _is_better(obj, best_obj) or promote_vertex or (
+                crossover
+                and best_obj is not None
+                and abs(obj - best_obj) <= 1e-5 * max(1.0, abs(best_obj))
+            ):
+                best_obj = obj
+                best_primals = prim
+                best_x = x_pt
+                best_had_crossover = crossover
+            return True, grad
+
+        _ok0, g0 = _record_probe(x0)
+        if any(abs(x1[i] - x0[i]) > 1e-9 for i in range(d)):
+            _ok1, g_cur = _record_probe(x1)
+        else:
+            g_cur = g0
+
+        # Bracket improving unbounded directions geometrically before running the master LP.
+        min_iter_rem = min(45.0, max(1.0, time_limit * 0.10))
+        min_cross_rem = min(60.0, max(1.0, time_limit * 0.15))
+        x_cur = list(x1)
+        for _ in range(4):
+            if g_cur is None or (deadline - time.monotonic()) <= min_iter_rem:
+                break
+            mst_chk, _xn, _tb = _solve_master(cuts)
+            if mst_chk == highspy.HighsModelStatus.kOptimal:
+                break
+            x_next_exp = list(x_cur)
+            moved = False
+            for i in range(d):
+                imp_up = g_cur[i] > 1e-7 if maximizing else g_cur[i] < -1e-7
+                imp_dn = g_cur[i] < -1e-7 if maximizing else g_cur[i] > 1e-7
+                if imp_up and (not fin_hi[i] or x_cur[i] < orig_hi[i] - 1e-9):
+                    cand = x_cur[i] * 4.0 if x_cur[i] > 0.0 else x_cur[i] + 4.0 * step0
+                    x_next_exp[i] = min(cand, orig_hi[i]) if fin_hi[i] else cand
+                    moved = True
+                elif imp_dn and (not fin_lo[i]) and x_cur[i] <= 0.0:
+                    cand = x_cur[i] * 4.0 if x_cur[i] < 0.0 else x_cur[i] - 4.0 * step0
+                    x_next_exp[i] = cand
+                    moved = True
+            if not moved:
+                # Multi-dimensional fallback: expand all unbounded rays simultaneously so a
+                # single cut bounds the entire orthant.
+                for i in range(d):
+                    if not fin_hi[i]:
+                        x_next_exp[i] = x_cur[i] * 4.0 if x_cur[i] > 0.0 else x_cur[i] + 4.0 * step0
+                        moved = True
+                    elif not fin_lo[i]:
+                        x_next_exp[i] = x_cur[i] * 4.0 if x_cur[i] < 0.0 else x_cur[i] - 4.0 * step0
+                        moved = True
+            x_next_exp = _clamp_vec(x_next_exp)
+            if not moved or all(abs(x_next_exp[i] - x_cur[i]) <= 1e-9 for i in range(d)):
+                break
+            ok_e, g_cur = _record_probe(x_next_exp)
+            if not ok_e:
+                break
+            x_cur = x_next_exp
+
+        # Kelley cutting-plane master loop.
+        rel_gap: float | None = None
+        converged_clean = False
+        has_conflicts = False
+        master_untrusted = False
+        for _it in range(8):
+            if not cuts or best_obj is None or best_primals is None:
+                break
+            mst, x_next, theta_bound = _solve_master(cuts)
+            if mst == highspy.HighsModelStatus.kNotset:
+                master_untrusted = True
+                certified_bound = None
+                break
+            if mst != highspy.HighsModelStatus.kOptimal or x_next is None or theta_bound is None:
+                break
+            certified_bound = theta_bound
+            rel_gap = abs(theta_bound - best_obj) / max(1.0, abs(best_obj))
+            if rel_gap <= 1e-2:
+                # Obtain an exact basic vertex solution (crossover=True) before evaluating
+                # complementarity conflicts: interior-point non-crossover iterates have tiny
+                # strictly-positive (x, y) noise on every complementary pair, which would
+                # falsely mark clean families as conflicting.
+                if (not best_had_crossover) and (deadline - time.monotonic()) > min_cross_rem:
+                    ok_v, _gv = _record_probe(x_next, crossover=True, tol=1e-6, cap=360.0)
+                    if ok_v:
+                        mst_f, _xf, tb_f = _solve_master(cuts)
+                        if mst_f == highspy.HighsModelStatus.kOptimal and tb_f is not None:
+                            certified_bound = tb_f
+                            rel_gap = abs(tb_f - best_obj) / max(1.0, abs(best_obj))
+                has_conflicts = bool(conflict_probe(best_primals)) if conflict_probe else False
+                if has_conflicts and rel_gap <= 5e-3:
+                    # Non-convex mutex conflicts exist on the vertex solution: stop LP
+                    # tightening with our certified global dual bound and move to MIP/polish.
+                    break
+                if (not has_conflicts) and rel_gap <= 5e-4:
+                    converged_clean = True
+                    break
+            if (deadline - time.monotonic()) <= min_iter_rem:
+                break
+            if best_x is not None and all(
+                abs(x_next[i] - best_x[i]) <= 1e-6 * max(1.0, abs(best_x[i])) for i in range(d)
+            ):
+                if (not best_had_crossover) and (deadline - time.monotonic()) > min_cross_rem:
+                    _record_probe(x_next, crossover=True, tol=1e-6, cap=360.0)
+                has_conflicts = bool(conflict_probe(best_primals)) if conflict_probe else False
+                converged_clean = (not has_conflicts) and (rel_gap <= 1e-3)
+                break
+            ok_n, _gn = _record_probe(x_next)
+            if not ok_n:
+                break
+
+        _log_stage(
+            "benders_lp",
+            "end",
+            elapsed_seconds=time.monotonic() - started,
+            status=(
+                f"mode=kelley,cols={d},evals={evals},feasible={best_primals is not None},"
+                f"obj={best_obj if best_obj is not None else 'none'},"
+                f"bound={certified_bound if certified_bound is not None else 'none'},"
+                f"rel_gap={f'{rel_gap:.3e}' if rel_gap is not None else 'none'},"
+                f"conflicts={has_conflicts},rss_kib={_max_rss_kib()}"
+            ),
+        )
+        if (not master_untrusted) and best_primals is not None and best_obj is not None:
+            is_exact_opt = (
+                converged_clean
+                and certified_bound is not None
+                and rel_gap is not None
+                and rel_gap <= 1e-4
+            )
+            ret_status = (
+                highspy.HighsModelStatus.kOptimal
+                if is_exact_opt
+                else highspy.HighsModelStatus.kTimeLimit
+            )
+            ret_bound = certified_bound
+            ret_gap = rel_gap if ret_bound is not None else None
+            return ret_status, True, best_obj, ret_bound, ret_gap, best_primals
+
+        # Fallback: direct unfixed solve if every Benders probe failed.
+        rem_fb = deadline - time.monotonic()
+        if rem_fb > 5.0:
+            sh.clearSolver()
+            sh.setOptionValue("run_crossover", "on")
+            sh.setOptionValue("ipm_optimality_tolerance", 1e-7)
+            _check_highs_ok(
+                sh.changeColsBounds(d, list(dense_cols), scaled_orig_lo, scaled_orig_hi),
+                "changeColsBounds(benders_fallback)",
+            )
+            _set_highs_time_limit(sh, rem_fb, cumulative=True)
+            if sh.run() == highspy.HighsStatus.kError:
+                raise RuntimeError("HiGHS Benders 回退求解执行错误")
+            st = sh.getModelStatus()
+            feas, obj, bb, gap, prim = _extract_equilibrated_solution(ctx, st)
+            return st, feas, obj, bb, gap, prim
+        return highspy.HighsModelStatus.kTimeLimit, False, None, certified_bound, None, []
+    finally:
+        sh.setOptionValue("run_crossover", "on")
+        sh.setOptionValue("ipm_optimality_tolerance", 1e-7)
+        if not (best_had_crossover and best_x is not None and last_eval_x == best_x):
+            sh.changeColsBounds(d, list(dense_cols), scaled_orig_lo, scaled_orig_hi)
 
 
 def _set_highs_option(handle, key: str, value) -> None:
@@ -138,18 +971,14 @@ def _set_highs_time_limit(handle, budget_seconds: float, *, cumulative: bool = T
     _set_highs_option(handle, "time_limit", elapsed + budget_seconds)
 
 
-def _set_root_lp_solver(handle, num_col: int) -> str:
-    """Keep huge LP roots out of IPX's long basis-construction phase.
+def _set_root_lp_solver(handle) -> str:
+    """Select direct sparse interior-point solver (HiPO) when available, else IPX IPM."""
+    import highspy
 
-    PDLP uses the same original matrix and HiGHS feasibility checks. Its
-    incomplete iterates never become feasible solutions or certified bounds.
-    Restricted LP polishing still uses IPM after the integer/idle fixes.
-    """
-    method = "pdlp" if num_col >= _FIRST_ORDER_LP_MIN_COLS else "ipm"
-    if method == "pdlp":
-        _set_highs_option(handle, "pdlp_d_gap_tol", 1e-9)
-    _set_highs_option(handle, "solver", method)
-    return method
+    if handle.setOptionValue("solver", "hipo") == highspy.HighsStatus.kOk:
+        return "hipo"
+    _set_highs_option(handle, "solver", "ipm")
+    return "ipm"
 
 
 def remaining_solve_budget(
@@ -464,19 +1293,16 @@ def _read_model(handle, mps_path: str) -> tuple[tuple[int, int], ...]:
     return tuple(pairs)
 
 
-def _resolve_solver_threads(explicit_threads: int | None, *, num_col: int) -> int | None:
+def _resolve_solver_threads(explicit_threads: int | None, *, num_col: int = 0) -> int | None:
     """Resolve HiGHS thread count once before the first ``handle.run()``.
 
-    HiGHS 1.7.2 initializes a process-global thread scheduler on the first solve
-    and rejects any later ``threads`` change with ``kError`` (``highspy`` does
-    not expose ``resetGlobalScheduler``). Setting the thread budget upfront
-    keeps LP/IPM/MIP stages consistent and avoids memory spikes on huge models.
+    HiGHS initializes a process-global thread scheduler on the first solve and
+    rejects a mismatched ``threads`` setting on subsequent solves. Explicit
+    ``--threads`` (including container CPU quota resolved by ``solver_stage``)
+    is applied upfront without artificial model-size thread clamps.
     """
-    if explicit_threads is not None:
-        return explicit_threads
-    if num_col >= _LARGE_MIP_SINGLE_THREAD_COLS:
-        return 1
-    return None
+    _ = num_col
+    return explicit_threads
 
 
 def _solve_model(
@@ -843,12 +1669,12 @@ def _prepare_mip_run(
     incumbent_primals: Sequence[float] | None = None,
     relaxed_bin_cols: Sequence[int] = (),
 ) -> None:
-    """Release LP solver working buffers, clamp MIP threads on huge models, and inject warm start."""
+    """Release LP solver working buffers and inject warm start."""
     import highspy
 
     _check_highs_ok(handle.clearSolver(), "clearSolver(pre-mip)")
     # Thread count is fixed once upfront by _resolve_solver_threads before the
-    # first handle.run(); never mutate `threads` mid-process in HiGHS 1.7.2.
+    # first handle.run(); never mutate `threads` mid-process.
     if incumbent_primals is not None and len(incumbent_primals) == num_col:
         warm = list(incumbent_primals)
         for col in relaxed_bin_cols:
@@ -861,6 +1687,112 @@ def _prepare_mip_run(
             "applied",
             status=f"status={status},rss_kib={_max_rss_kib()}",
         )
+
+
+def _run_primal_simplex_tiebreak(
+    solve_handle,
+    pairs: Sequence[tuple[int, int, int, int, int]],
+    target_indices: Sequence[int],
+    *,
+    sense: str,
+    budget: float,
+    equilibrated: _EquilibratedLpContext | None = None,
+) -> tuple[Sequence[float] | None, float | None, float]:
+    """Perturb target complementarity columns uniformly in original units and warm-run Primal Simplex.
+
+    Returns ``(primals, true_obj, elapsed_seconds)``; ``(None, None, elapsed)`` on unavailable basis/failure.
+    """
+    import highspy
+
+    basis = solve_handle.getBasis()
+    if not bool(getattr(basis, "valid", False)) or budget <= 0.0:
+        return None, None, 0.0
+
+    num_col = int(solve_handle.getNumCol())
+    tie_cols_set: set[int] = set()
+    for idx in target_indices:
+        tie_cols_set.add(pairs[idx][1])
+        tie_cols_set.add(pairs[idx][2])
+    tie_cols = sorted(tie_cols_set)
+    if not tie_cols:
+        return None, None, 0.0
+
+    orig_tie_costs: list[float] = []
+    max_abs_cost = 0.0
+    for start in range(0, len(tie_cols), _HIGHS_QUERY_CHUNK):
+        chunk = tie_cols[start : start + _HIGHS_QUERY_CHUNK]
+        st, _n, col_cost, _lo, _hi, _nnz = solve_handle.getCols(len(chunk), chunk)
+        _check_highs_ok(st, "getCols(tiebreak)")
+        for val in col_cost:
+            fval = float(val)
+            orig_tie_costs.append(fval)
+            aval = abs(fval)
+            if aval > max_abs_cost:
+                max_abs_cost = aval
+
+    sign = 1.0 if sense == "minimize" else -1.0
+    if equilibrated is not None:
+        # Preserve strictly uniform penalty in original variable units across columns
+        # with different Ruiz power-of-2 exponents: eps_scaled[j] = eps_max * 2^(e_j - max_e).
+        col_exps = [int(equilibrated.col_exp[c]) for c in tie_cols]
+        max_exp = max(col_exps)
+        min_exp = min(col_exps)
+        eps_max = max(1e-8, min(1e-5, 1e-6 * max_abs_cost)) if max_abs_cost > 0.0 else 1e-6
+        eps_min = eps_max * math.ldexp(1.0, min_exp - max_exp)
+        tie_costs = [
+            c + sign * eps_max * math.ldexp(1.0, e - max_exp)
+            for c, e in zip(orig_tie_costs, col_exps, strict=True)
+        ]
+        eps = eps_min
+    else:
+        eps = max(1e-10, min(1e-8, 1e-6 * max_abs_cost)) if max_abs_cost > 0.0 else 1e-8
+        tie_costs = [c + sign * eps for c in orig_tie_costs]
+
+    opt_status, raw_strategy = solve_handle.getOptionValue("simplex_strategy")
+    orig_strategy = int(raw_strategy) if opt_status == highspy.HighsStatus.kOk else 1
+    dual_tol_status, raw_dual_tol = solve_handle.getOptionValue("dual_feasibility_tolerance")
+    orig_dual_tol = float(raw_dual_tol) if dual_tol_status == highspy.HighsStatus.kOk else 1e-7
+    tie_dual_tol = min(orig_dual_tol, max(1e-10, 0.05 * eps))
+
+    primals: Sequence[float] | None = None
+    true_obj: float | None = None
+    tie_started = time.monotonic()
+    try:
+        _check_highs_ok(
+            solve_handle.changeColsCost(len(tie_cols), tie_cols, tie_costs),
+            "changeColsCost(tiebreak)",
+        )
+        _set_highs_option(solve_handle, "presolve", "off")
+        _set_highs_option(solve_handle, "solver", "simplex")
+        _set_highs_option(solve_handle, "simplex_strategy", _SIMPLEX_STRATEGY_PRIMAL)
+        _set_highs_option(solve_handle, "dual_feasibility_tolerance", tie_dual_tol)
+        _set_highs_time_limit(solve_handle, budget)
+        if solve_handle.run() == highspy.HighsStatus.kError:
+            raise RuntimeError("HiGHS Primal Simplex 消退化精修错误")
+        sol = solve_handle.getSolution()
+        if sol.value_valid and len(sol.col_value) == num_col:
+            if equilibrated is not None:
+                import numpy as np
+
+                primals = _unscale_equilibrated_primals(equilibrated, sol.col_value)
+                true_obj = (
+                    float(np.dot(equilibrated.orig_cost, primals)) + equilibrated.orig_offset
+                )
+            else:
+                primals = list(sol.col_value)
+                perturbed_obj = float(solve_handle.getObjectiveValue())
+                tie_sum = math.fsum(float(primals[c]) for c in tie_cols)
+                true_obj = perturbed_obj - sign * eps * tie_sum
+    finally:
+        _check_highs_ok(
+            solve_handle.changeColsCost(len(tie_cols), tie_cols, orig_tie_costs),
+            "changeColsCost(restore)",
+        )
+        _set_highs_option(solve_handle, "dual_feasibility_tolerance", orig_dual_tol)
+        _set_highs_option(solve_handle, "simplex_strategy", orig_strategy)
+        _set_highs_option(solve_handle, "solver", "choose")
+        _set_highs_option(solve_handle, "presolve", "choose")
+    return primals, true_obj, time.monotonic() - tie_started
 
 
 def _run_lp_polish_incumbent(
@@ -876,7 +1808,8 @@ def _run_lp_polish_incumbent(
     row_bounds: Mapping[int, tuple[float, float]],
     budget: float,
     tol: float,
-    zero_cols: Sequence[int] = (),
+    sense: str = "minimize",
+    pair_families: Sequence[int] | None = None,
 ) -> tuple[float, array] | None:
     """Project LP primal onto active binaries/ints and solve one fast restricted LP for an incumbent."""
     import highspy
@@ -917,20 +1850,6 @@ def _run_lp_polish_incumbent(
         orig_hi.append(hi)
         orig_integrality.append(highspy.HighsVarType.kInteger)
 
-    zero_bounds = _fetch_col_bounds(handle, zero_cols)
-    for col in zero_cols:
-        if col in seen:
-            continue
-        lo, hi = zero_bounds[col]
-        if not lo <= 0.0 <= hi:
-            return None
-        seen.add(col)
-        fix_cols.append(col)
-        fix_vals.append(0.0)
-        orig_lo.append(lo)
-        orig_hi.append(hi)
-        orig_integrality.append(highspy.HighsVarType.kContinuous)
-
     if not fix_cols or budget <= 0.0:
         return None
 
@@ -938,7 +1857,11 @@ def _run_lp_polish_incumbent(
     started = time.monotonic()
     polish_obj: float | None = None
     polish_primals: array | None = None
+    conf_before = 0
+    conf_after = 0
+    verified_flag = False
     use_ipm = num_col >= _IPM_LP_MIN_COLS
+    eq_polish: _EquilibratedLpContext | None = None
     try:
         _check_highs_ok(
             handle.changeColsIntegrality(n, fix_cols, [highspy.HighsVarType.kContinuous] * n),
@@ -948,27 +1871,81 @@ def _run_lp_polish_incumbent(
             handle.changeColsBounds(n, fix_cols, fix_vals, fix_vals),
             "changeColsBounds(polish)",
         )
-        if use_ipm:
-            _set_highs_option(handle, "solver", "ipm")
-        _set_highs_time_limit(handle, budget, cumulative=False)
-        if handle.run() != highspy.HighsStatus.kError:
-            st = handle.getModelStatus()
-            feasible, obj, _bb, _gap, cand_primals = _extract_solution_data(handle, st)
-            if feasible and obj is not None and len(cand_primals) == num_col:
-                conf = [
-                    idx
+        eq_polish = (
+            _try_equilibrate_model(handle, time_limit=budget, is_mip=False) if use_ipm else None
+        )
+        feasible = False
+        obj: float | None = None
+        cand_primals: Sequence[float] = []
+        if eq_polish is not None:
+            def _polish_has_conf(cand_p):
+                return any(
+                    float(cand_p[pairs[idx][1]]) > tol and float(cand_p[pairs[idx][2]]) > tol
                     for idx in relaxed_indices
-                    if float(cand_primals[pairs[idx][1]]) > tol
-                    and float(cand_primals[pairs[idx][2]]) > tol
-                ]
-                if not conf:
-                    reconstructed = _reconstruct_mutex_primals(cand_primals, pairs, relaxed_indices, tol)
-                    if _verify_relaxed_mutex_pairs(
-                        handle, reconstructed, pairs, relaxed_indices, row_bounds, tol=tol
-                    ):
-                        polish_obj = float(obj)
-                        polish_primals = reconstructed
+                )
+
+            _st_p, feasible, obj, _bb, _gap, cand_primals = _run_equilibrated_lp(
+                eq_polish,
+                time_limit=budget,
+                warm_primals=primals,
+                conflict_probe=_polish_has_conf if relaxed_indices else None,
+            )
+        else:
+            if use_ipm:
+                _set_root_lp_solver(handle)
+            _set_highs_time_limit(handle, budget, cumulative=False)
+            if handle.run() != highspy.HighsStatus.kError:
+                st = handle.getModelStatus()
+                feasible, obj, _bb, _gap, cand_primals = _extract_solution_data(handle, st)
+        if feasible and obj is not None and len(cand_primals) == num_col:
+            conf = [
+                idx
+                for idx in relaxed_indices
+                if float(cand_primals[pairs[idx][1]]) > tol
+                and float(cand_primals[pairs[idx][2]]) > tol
+            ]
+            conf_before = len(conf)
+            conf_after = conf_before
+            if conf and relaxed_indices:
+                # Break zero-cost degenerate conflicts (e.g. same-year VAT carry/paid ties)
+                # directly on the warm optimal basis before discarding the polish incumbent.
+                tie_budget = min(30.0, max(5.0, budget - (time.monotonic() - started)))
+                if pair_families is not None:
+                    conf_fams = {pair_families[idx] for idx in conf}
+                    target_idx = [idx for idx in relaxed_indices if pair_families[idx] in conf_fams]
+                else:
+                    target_idx = list(relaxed_indices)
+                tie_handle = eq_polish.scaled_handle if eq_polish is not None else handle
+                tie_primals, tie_obj, _tie_dt = _run_primal_simplex_tiebreak(
+                    tie_handle,
+                    pairs,
+                    target_idx,
+                    sense=sense,
+                    budget=tie_budget,
+                    equilibrated=eq_polish,
+                )
+                if tie_primals is not None and tie_obj is not None and math.isfinite(tie_obj):
+                    tie_conf = [
+                        idx
+                        for idx in relaxed_indices
+                        if float(tie_primals[pairs[idx][1]]) > tol
+                        and float(tie_primals[pairs[idx][2]]) > tol
+                    ]
+                    if len(tie_conf) < len(conf):
+                        cand_primals = tie_primals
+                        obj = tie_obj
+                        conf = tie_conf
+                        conf_after = len(conf)
+            if not conf:
+                reconstructed = _reconstruct_mutex_primals(cand_primals, pairs, relaxed_indices, tol)
+                verified_flag = _verify_relaxed_mutex_pairs(
+                    handle, reconstructed, pairs, relaxed_indices, row_bounds, tol=tol
+                )
+                if verified_flag:
+                    polish_obj = float(obj)
+                    polish_primals = reconstructed
     finally:
+        eq_polish = None
         if use_ipm:
             _set_highs_option(handle, "solver", "choose")
         _check_highs_ok(
@@ -980,7 +1957,7 @@ def _run_lp_polish_incumbent(
             "changeColsIntegrality(polish_restore)",
         )
         # The restricted LP basis must not suppress presolve of the restored
-        # full domain (in particular before PDLP, which cannot use free rows).
+        # full domain.
         _check_highs_ok(handle.clearSolver(), "clearSolver(polish_restore)")
 
     elapsed = time.monotonic() - started
@@ -990,6 +1967,7 @@ def _run_lp_polish_incumbent(
         elapsed_seconds=elapsed,
         status=(
             f"fixed={n},feasible={polish_primals is not None},"
+            f"conf_before={conf_before},conf_after={conf_after},verified={verified_flag},"
             f"obj={polish_obj if polish_obj is not None else 'none'},rss_kib={_max_rss_kib()}"
         ),
     )
@@ -1015,6 +1993,8 @@ def _run_original_fallback(
     explicit_threads: int | None = None,
     incumbent_primals: Sequence[float] | None = None,
     write_terminal_on_empty: bool = True,
+    non_mutex_int_cols: Sequence[int] = (),
+    has_non_mutex_int: bool | None = None,
 ):
     import highspy
 
@@ -1054,6 +2034,55 @@ def _run_original_fallback(
         status=f"{status_parts},rounds={round_count},restored={restored_total},rss_kib={_max_rss_kib()}",
     )
     num_col = int(handle.getNumCol())
+    can_equil_mip = (has_non_mutex_int is False) or (
+        has_non_mutex_int is True and bool(non_mutex_int_cols)
+    )
+    eq_fb: _EquilibratedLpContext | None = None
+    if can_equil_mip:
+        _check_highs_ok(handle.clearSolver(), "clearSolver(pre-mip-eq)")
+        all_ints = [p[0] for p in pairs] + list(non_mutex_int_cols)
+        eq_fb = _try_equilibrate_model(
+            handle,
+            time_limit=fallback_budget,
+            integer_cols=all_ints,
+            is_mip=bool(all_ints),
+            warm_primals=incumbent_primals,
+        )
+    if eq_fb is not None:
+        with _timed_stage("run"):
+            if eq_fb.scaled_handle.run() == highspy.HighsStatus.kError:
+                raise RuntimeError("HiGHS 均衡原模型回退求解执行错误")
+        fallback_status = eq_fb.scaled_handle.getModelStatus()
+        fb_feas, fb_obj, fb_bb, fb_gap, fb_primals = _extract_equilibrated_solution(
+            eq_fb, fallback_status
+        )
+        del eq_fb
+        if fb_feas and fb_obj is not None:
+            state.record(
+                objective_value=fb_obj,
+                primals=fb_primals,
+                model_status=fallback_status,
+                best_bound=fb_bb,
+                relative_gap=fb_gap,
+                solve_domain="original",
+                original_model_verified=True,
+                sol_path=sol_path,
+            )
+        elif write_terminal_on_empty and not state.written and sol_path is not None:
+            _write_solution_v1(
+                sol_path,
+                model_status=fallback_status,
+                feasible=False,
+                objective=None,
+                best_bound=None,
+                relative_gap=None,
+                primals=(),
+                solve_domain="original",
+                original_model_verified=True,
+                model_num_columns=state.model_num_columns,
+            )
+        return fallback_status
+
     _prepare_mip_run(
         handle,
         num_col=num_col,
@@ -1103,85 +2132,44 @@ def _resolve_degenerate_lp_conflicts(
     acceleration_mode: str,
     restored_count: int,
     tiebreak_time_limit: float | None = None,
+    equilibrated: _EquilibratedLpContext | None = None,
+    pair_families: Sequence[int] | None = None,
 ):
     """Break zero-cost degenerate optimal LP conflicts with warm Primal Simplex (zero ``getLp``)."""
     import highspy
 
-    basis = handle.getBasis()
+    solve_handle = equilibrated.scaled_handle if equilibrated is not None else handle
+    basis = solve_handle.getBasis()
     if not bool(getattr(basis, "valid", False)):
         return None
     raw_tiebreak_budget = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
     if raw_tiebreak_budget is None:
         return None
-    tiebreak_budget = (
-        min(raw_tiebreak_budget, tiebreak_time_limit)
-        if tiebreak_time_limit is not None
-        else raw_tiebreak_budget * 0.65
-    )
+    if tiebreak_time_limit is not None:
+        tiebreak_budget = min(raw_tiebreak_budget, tiebreak_time_limit)
+    elif len(conf_before) > 1000:
+        tiebreak_budget = min(raw_tiebreak_budget * 0.25, 60.0)
+    else:
+        tiebreak_budget = raw_tiebreak_budget * 0.65
 
-    num_col = int(handle.getNumCol())
-    tie_cols_set: set[int] = set()
-    for idx in relaxed_indices:
-        tie_cols_set.add(pairs[idx][1])
-        tie_cols_set.add(pairs[idx][2])
-    tie_cols = sorted(tie_cols_set)
-    if not tie_cols:
+    if pair_families is not None:
+        conf_fams = {pair_families[idx] for idx in conf_before}
+        target_indices = [idx for idx in relaxed_indices if pair_families[idx] in conf_fams]
+    else:
+        target_indices = list(relaxed_indices)
+    if not target_indices:
         return None
 
-    orig_tie_costs: list[float] = []
-    max_abs_cost = 0.0
-    for start in range(0, len(tie_cols), _HIGHS_QUERY_CHUNK):
-        chunk = tie_cols[start : start + _HIGHS_QUERY_CHUNK]
-        st, _n, col_cost, _lo, _hi, _nnz = handle.getCols(len(chunk), chunk)
-        _check_highs_ok(st, "getCols(tiebreak)")
-        for val in col_cost:
-            fval = float(val)
-            orig_tie_costs.append(fval)
-            aval = abs(fval)
-            if aval > max_abs_cost:
-                max_abs_cost = aval
+    primals, true_obj, tie_elapsed = _run_primal_simplex_tiebreak(
+        solve_handle,
+        pairs,
+        target_indices,
+        sense=sense,
+        budget=tiebreak_budget,
+        equilibrated=equilibrated,
+    )
 
-    eps = max(1e-10, min(1e-8, 1e-6 * max_abs_cost)) if max_abs_cost > 0.0 else 1e-8
-    sign = 1.0 if sense == "minimize" else -1.0
-    tie_costs = [c + sign * eps for c in orig_tie_costs]
-
-    opt_status, raw_strategy = handle.getOptionValue("simplex_strategy")
-    orig_strategy = int(raw_strategy) if opt_status == highspy.HighsStatus.kOk else 1
-    dual_tol_status, raw_dual_tol = handle.getOptionValue("dual_feasibility_tolerance")
-    orig_dual_tol = float(raw_dual_tol) if dual_tol_status == highspy.HighsStatus.kOk else 1e-7
-    tie_dual_tol = min(orig_dual_tol, max(1e-10, 0.05 * eps))
-
-    primals: list[float] | None = None
-    perturbed_obj: float | None = None
-    tie_started = time.monotonic()
-    try:
-        _check_highs_ok(
-            handle.changeColsCost(len(tie_cols), tie_cols, tie_costs),
-            "changeColsCost(tiebreak)",
-        )
-        _set_highs_option(handle, "presolve", "off")
-        _set_highs_option(handle, "solver", "simplex")
-        _set_highs_option(handle, "simplex_strategy", _SIMPLEX_STRATEGY_PRIMAL)
-        _set_highs_option(handle, "dual_feasibility_tolerance", tie_dual_tol)
-        _set_highs_time_limit(handle, tiebreak_budget)
-        if handle.run() == highspy.HighsStatus.kError:
-            raise RuntimeError("HiGHS Primal Simplex 消退化精修错误")
-        sol = handle.getSolution()
-        if sol.value_valid and len(sol.col_value) == num_col:
-            primals = list(sol.col_value)
-            perturbed_obj = float(handle.getObjectiveValue())
-    finally:
-        _check_highs_ok(
-            handle.changeColsCost(len(tie_cols), tie_cols, orig_tie_costs),
-            "changeColsCost(restore)",
-        )
-        _set_highs_option(handle, "dual_feasibility_tolerance", orig_dual_tol)
-        _set_highs_option(handle, "simplex_strategy", orig_strategy)
-        _set_highs_option(handle, "solver", "choose")
-        _set_highs_option(handle, "presolve", "choose")
-    tie_elapsed = time.monotonic() - tie_started
-
-    if primals is None or perturbed_obj is None or not math.isfinite(perturbed_obj):
+    if primals is None or true_obj is None or not math.isfinite(true_obj):
         _log_stage(
             "mutex_tiebreak",
             "end",
@@ -1189,11 +2177,6 @@ def _resolve_degenerate_lp_conflicts(
             status=f"conflicts_before={len(conf_before)},conflicts_after={len(conf_before)},rel_gap=none",
         )
         return None
-
-    # Exact objective recovery without copying the full cost vector:
-    # perturbed_obj = true_obj + sign * eps * sum(primals[c] for c in tie_cols).
-    tie_sum = math.fsum(float(primals[c]) for c in tie_cols)
-    true_obj = perturbed_obj - sign * eps * tie_sum
     if sense == "minimize":
         rel_gap = max(0.0, true_obj - z_star) / max(1.0, abs(true_obj))
         dual_bound = min(z_star, true_obj)
@@ -1319,28 +2302,76 @@ def _run_on_demand_mutex_recovery(
             break
         is_pure_lp_round = restored_count == 0 and not has_non_mutex_int
         use_ipm = is_pure_lp_round and num_col >= _IPM_LP_MIN_COLS
-        if not is_pure_lp_round:
-            _prepare_mip_run(
-                handle,
-                num_col=num_col,
-                explicit_threads=explicit_threads,
-                incumbent_primals=best_incumbent_primals,
-                relaxed_bin_cols=[pairs[idx][0] for idx in relaxed_indices],
-            )
-        _set_highs_time_limit(handle, solve_budget, cumulative=is_pure_lp_round)
         round_started = time.monotonic()
-        if use_ipm:
-            _set_root_lp_solver(handle, num_col)
-        try:
-            if handle.run() == highspy.HighsStatus.kError:
-                raise RuntimeError("HiGHS 求解执行错误")
-            round_elapsed = time.monotonic() - round_started
-            # HiGHS 1.7.2 在无解后重置 solver="choose" 会将 model_status 清为 kNotset，需先读取状态与解
-            model_status = handle.getModelStatus()
-            feasible, objective, best_bound, gap, primals = _extract_solution_data(handle, model_status)
-        finally:
+        eq_ctx: _EquilibratedLpContext | None = None
+        if is_pure_lp_round:
             if use_ipm:
-                _set_highs_option(handle, "solver", "choose")
+                eq_ctx = _try_equilibrate_model(handle, time_limit=solve_budget, is_mip=False)
+        else:
+            can_equil_mip = (has_non_mutex_int is False) or (
+                has_non_mutex_int is True and bool(non_mutex_int_cols)
+            )
+            if can_equil_mip:
+                _check_highs_ok(handle.clearSolver(), "clearSolver(pre-mip-eq)")
+                relaxed_set_now = set(relaxed_indices)
+                active_ints = [
+                    pairs[idx][0] for idx in range(total_pairs) if idx not in relaxed_set_now
+                ] + list(non_mutex_int_cols)
+                eq_ctx = _try_equilibrate_model(
+                    handle,
+                    time_limit=solve_budget,
+                    integer_cols=active_ints,
+                    is_mip=bool(active_ints),
+                    warm_primals=best_incumbent_primals,
+                    relaxed_bin_cols=[pairs[idx][0] for idx in relaxed_indices],
+                )
+            if eq_ctx is None:
+                _prepare_mip_run(
+                    handle,
+                    num_col=num_col,
+                    explicit_threads=explicit_threads,
+                    incumbent_primals=best_incumbent_primals,
+                    relaxed_bin_cols=[pairs[idx][0] for idx in relaxed_indices],
+                )
+        if eq_ctx is not None:
+            if is_pure_lp_round:
+                def _root_has_conf(cand_p, _relaxed=relaxed_indices):
+                    return any(
+                        float(cand_p[pairs[idx][1]]) > tol and float(cand_p[pairs[idx][2]]) > tol
+                        for idx in _relaxed
+                    )
+
+                model_status, feasible, objective, best_bound, gap, primals = _run_equilibrated_lp(
+                    eq_ctx,
+                    time_limit=solve_budget,
+                    conflict_probe=_root_has_conf if relaxed_indices else None,
+                )
+                round_elapsed = time.monotonic() - round_started
+            else:
+                if eq_ctx.scaled_handle.run() == highspy.HighsStatus.kError:
+                    raise RuntimeError("HiGHS 均衡求解执行错误")
+                round_elapsed = time.monotonic() - round_started
+                model_status = eq_ctx.scaled_handle.getModelStatus()
+                feasible, objective, best_bound, gap, primals = _extract_equilibrated_solution(
+                    eq_ctx, model_status
+                )
+                eq_ctx = None
+        else:
+            _set_highs_time_limit(handle, solve_budget, cumulative=is_pure_lp_round)
+            if use_ipm:
+                _set_root_lp_solver(handle)
+            try:
+                if handle.run() == highspy.HighsStatus.kError:
+                    raise RuntimeError("HiGHS 求解执行错误")
+                round_elapsed = time.monotonic() - round_started
+                # 在无解后重置 solver="choose" 前先读取状态与解，避免部分版本清空 model_status
+                model_status = handle.getModelStatus()
+                feasible, objective, best_bound, gap, primals = _extract_solution_data(
+                    handle, model_status
+                )
+            finally:
+                if use_ipm:
+                    _set_highs_option(handle, "solver", "choose")
         last_status = model_status
 
         if model_status == highspy.HighsModelStatus.kInfeasible:
@@ -1392,6 +2423,28 @@ def _run_on_demand_mutex_recovery(
                 explicit_threads=explicit_threads,
                 incumbent_primals=best_incumbent_primals,
                 write_terminal_on_empty=write_terminal_on_empty,
+                non_mutex_int_cols=non_mutex_int_cols,
+                has_non_mutex_int=has_non_mutex_int,
+            )
+        if (
+            not is_pure_lp_round
+            and best_bound is not None
+            and state.best_obj is not None
+            and best_incumbent_primals is not None
+        ):
+            if state.sense == "minimize":
+                ub_gap = max(0.0, state.best_obj - best_bound) / max(1.0, abs(state.best_obj))
+            else:
+                ub_gap = max(0.0, best_bound - state.best_obj) / max(1.0, abs(state.best_obj))
+            state.record(
+                objective_value=state.best_obj,
+                primals=best_incumbent_primals,
+                model_status=highspy.HighsModelStatus.kTimeLimit,
+                best_bound=best_bound,
+                relative_gap=ub_gap,
+                solve_domain="valid_relaxation",
+                original_model_verified=True,
+                sol_path=sol_path,
             )
         if not feasible:
             _log_stage(
@@ -1402,8 +2455,14 @@ def _run_on_demand_mutex_recovery(
             )
             break
 
-        if round_idx == 0 and is_pure_lp_round and model_status == highspy.HighsModelStatus.kOptimal:
-            root_dual_bound = float(objective) if objective is not None else None
+        if round_idx == 0 and is_pure_lp_round and (
+            model_status == highspy.HighsModelStatus.kOptimal or best_bound is not None
+        ):
+            root_dual_bound = (
+                float(best_bound)
+                if best_bound is not None
+                else (float(objective) if objective is not None else None)
+            )
             # Branch-and-bound fathoming: if this branch's valid LP relaxation bound is
             # already no better than an incumbent from an earlier branch, prune immediately.
             if cutoff_bound is not None and root_dual_bound is not None:
@@ -1454,7 +2513,10 @@ def _run_on_demand_mutex_recovery(
                 round_elapsed=round_elapsed,
                 acceleration_mode=acceleration_mode,
                 restored_count=restored_count,
+                equilibrated=eq_ctx,
+                pair_families=fam_of,
             )
+            eq_ctx = None
             if tie_outcome is not None:
                 outcome_kind, outcome_payload = tie_outcome
                 if outcome_kind == "resolved":
@@ -1462,6 +2524,8 @@ def _run_on_demand_mutex_recovery(
                 if outcome_kind == "reduced":
                     conflicting = outcome_payload
                     conflicts = len(conflicting)
+        else:
+            eq_ctx = None
 
         if conflicts == 0:
             _log_stage(
@@ -1562,6 +2626,8 @@ def _run_on_demand_mutex_recovery(
                 explicit_threads=explicit_threads,
                 incumbent_primals=best_incumbent_primals,
                 write_terminal_on_empty=write_terminal_on_empty,
+                non_mutex_int_cols=non_mutex_int_cols,
+                has_non_mutex_int=has_non_mutex_int,
             )
 
         # Family-wise restoration decision:
@@ -1621,8 +2687,10 @@ def _run_on_demand_mutex_recovery(
                     non_mutex_int_cols=non_mutex_int_cols,
                     non_mutex_bounds=non_mutex_bounds or {},
                     row_bounds=row_bounds,
-                    budget=min(polish_avail * 0.25, 120.0),
+                    budget=min(polish_avail * 0.45, 540.0),
                     tol=tol,
+                    sense=state.sense,
+                    pair_families=fam_of,
                 )
                 if polish_res is not None:
                     p_obj, p_primals = polish_res
@@ -1671,6 +2739,8 @@ def _run_on_demand_mutex_recovery(
                         explicit_threads=explicit_threads,
                         incumbent_primals=best_incumbent_primals,
                         write_terminal_on_empty=write_terminal_on_empty,
+                        non_mutex_int_cols=non_mutex_int_cols,
+                        has_non_mutex_int=has_non_mutex_int,
                     )
                 # Not bailing out: to_restore already restored; update bookkeeping & continue.
                 for idx in to_restore:
@@ -1716,6 +2786,8 @@ def _run_on_demand_mutex_recovery(
                 explicit_threads=explicit_threads,
                 incumbent_primals=best_incumbent_primals,
                 write_terminal_on_empty=write_terminal_on_empty,
+                non_mutex_int_cols=non_mutex_int_cols,
+                has_non_mutex_int=has_non_mutex_int,
             )
 
         _restore_mutex_pairs_in_place(handle, pairs, to_restore, row_bounds)
@@ -1764,22 +2836,6 @@ def _fetch_col_bounds(handle, cols: Sequence[int]) -> dict[int, tuple[float, flo
     return bounds
 
 
-def _seed_zero_columns(plan):
-    """Try an idle largest family; this is only a checked primal heuristic.
-
-    Fixing both complementary flows can expose otherwise long chains of
-    zero equalities to presolve. Family size comes from matrix metadata,
-    without interpreting devices, names, units, or engineering semantics.
-    """
-    if not plan.pair_families:
-        return plan.global_continuous_cols
-    family = Counter(plan.pair_families).most_common(1)[0][0]
-    return sorted(set(plan.global_continuous_cols) | {
-        col for pair, current in zip(plan.pairs, plan.pair_families, strict=True)
-        if current == family for col in pair[1:3]
-    })
-
-
 def _run_structured_milp(
     handle,
     sol_path: str,
@@ -1803,27 +2859,6 @@ def _run_structured_milp(
     step_cols = plan.step_int_cols
     all_non_mutex_ints = sorted(set(strategic_cols) | set(step_cols))
 
-    seed = None
-    seed_budget = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
-    if (sol_path is not None and num_col >= _LARGE_MIP_SINGLE_THREAD_COLS
-            and len(pairs) >= 100_000 and plan.has_explicit_int_metadata
-            and seed_budget is not None):
-        seed = _run_lp_polish_incumbent(
-            handle, num_col=num_col, primals=None, pairs=pairs,
-            active_pair_indices=range(len(pairs)), relaxed_indices=(),
-            non_mutex_int_cols=all_non_mutex_ints,
-            non_mutex_bounds=_fetch_col_bounds(handle, all_non_mutex_ints),
-            row_bounds=row_bounds, budget=min(120.0, seed_budget * 0.5),
-            tol=_MUTEX_CONFLICT_TOLERANCE,
-            zero_cols=_seed_zero_columns(plan),
-        )
-        if seed is not None:
-            seed_obj, seed_primals = seed
-            state.record(objective_value=seed_obj, primals=seed_primals,
-                         model_status=highspy.HighsModelStatus.kTimeLimit,
-                         solve_domain="restricted", original_model_verified=True,
-                         sol_path=sol_path)
-
     if not all_non_mutex_ints:
         return _run_on_demand_mutex_recovery(
             handle,
@@ -1840,7 +2875,6 @@ def _run_structured_milp(
             family_names=plan.family_names,
             has_non_mutex_int=(False if plan.has_explicit_int_metadata else None),
             explicit_threads=explicit_threads,
-            initial_incumbent=seed[1] if seed is not None else None,
         )
 
     non_mutex_bounds = _fetch_col_bounds(handle, all_non_mutex_ints)
@@ -1884,20 +2918,31 @@ def _run_structured_milp(
         return highspy.HighsModelStatus.kTimeLimit
 
     use_ipm = num_col >= _IPM_LP_MIN_COLS
-    _set_highs_time_limit(handle, root_budget, cumulative=True)
     root_started = time.monotonic()
     root_method = "simplex"
-    if use_ipm:
-        root_method = _set_root_lp_solver(handle, num_col)
-    try:
-        if handle.run() == highspy.HighsStatus.kError:
-            raise RuntimeError("HiGHS 根节点 LP 松弛求解错误")
+    eq_root = _try_equilibrate_lp(handle, time_limit=root_budget) if use_ipm else None
+    if eq_root is not None:
+        root_method = "hipo_eq"
+        root_status, root_feasible, root_obj, _rb, _rg, root_primals = _run_equilibrated_lp(
+            eq_root, time_limit=root_budget
+        )
         root_elapsed = time.monotonic() - root_started
-        root_status = handle.getModelStatus()
-        root_feasible, root_obj, _rb, _rg, root_primals = _extract_solution_data(handle, root_status)
-    finally:
+        del eq_root
+    else:
+        _set_highs_time_limit(handle, root_budget, cumulative=True)
         if use_ipm:
-            _set_highs_option(handle, "solver", "choose")
+            root_method = _set_root_lp_solver(handle)
+        try:
+            if handle.run() == highspy.HighsStatus.kError:
+                raise RuntimeError("HiGHS 根节点 LP 松弛求解错误")
+            root_elapsed = time.monotonic() - root_started
+            root_status = handle.getModelStatus()
+            root_feasible, root_obj, _rb, _rg, root_primals = _extract_solution_data(
+                handle, root_status
+            )
+        finally:
+            if use_ipm:
+                _set_highs_option(handle, "solver", "choose")
 
     _log_stage(
         f"root_{root_method}",
@@ -1927,9 +2972,17 @@ def _run_structured_milp(
         return root_status
 
     root_dual_bound: float | None = (
-        float(root_obj)
-        if (root_status == highspy.HighsModelStatus.kOptimal and root_feasible and root_obj is not None)
-        else None
+        float(_rb)
+        if _rb is not None
+        else (
+            float(root_obj)
+            if (
+                root_status == highspy.HighsModelStatus.kOptimal
+                and root_feasible
+                and root_obj is not None
+            )
+            else None
+        )
     )
 
     # NOTE: Never round a near-integer root LP solution without fixing all integer columns
@@ -2016,17 +3069,26 @@ def _run_structured_milp(
                 else:
                     branch_domain.append("original")
                     use_branch_ipm = num_col >= _IPM_LP_MIN_COLS
-                    _set_highs_time_limit(handle, branch_budget, cumulative=True)
-                    if use_branch_ipm:
-                        _set_root_lp_solver(handle, num_col)
-                    try:
-                        if handle.run() == highspy.HighsStatus.kError:
-                            raise RuntimeError("HiGHS 战略分支 LP 求解错误")
-                        b_status = handle.getModelStatus()
-                        b_feas, b_obj, b_bb, b_gap, b_primals = _extract_solution_data(handle, b_status)
-                    finally:
+                    eq_br = _try_equilibrate_lp(handle, time_limit=branch_budget) if use_branch_ipm else None
+                    if eq_br is not None:
+                        b_status, b_feas, b_obj, b_bb, b_gap, b_primals = _run_equilibrated_lp(
+                            eq_br, time_limit=branch_budget
+                        )
+                        del eq_br
+                    else:
+                        _set_highs_time_limit(handle, branch_budget, cumulative=True)
                         if use_branch_ipm:
-                            _set_highs_option(handle, "solver", "choose")
+                            _set_root_lp_solver(handle)
+                        try:
+                            if handle.run() == highspy.HighsStatus.kError:
+                                raise RuntimeError("HiGHS 战略分支 LP 求解错误")
+                            b_status = handle.getModelStatus()
+                            b_feas, b_obj, b_bb, b_gap, b_primals = _extract_solution_data(
+                                handle, b_status
+                            )
+                        finally:
+                            if use_branch_ipm:
+                                _set_highs_option(handle, "solver", "choose")
                     if b_feas and b_obj is not None:
                         branch_state.record(
                             objective_value=b_obj,
@@ -2224,6 +3286,8 @@ def _run_structured_milp(
                 row_bounds=row_bounds,
                 budget=min(polish_avail * 0.2, 60.0),
                 tol=_MUTEX_CONFLICT_TOLERANCE,
+                sense=state.sense,
+                pair_families=plan.pair_families,
             )
             if polish_res is not None:
                 p_obj, p_primals = polish_res
@@ -2309,6 +3373,48 @@ def _run_structured_milp(
                 model_num_columns=state.model_num_columns,
             )
         return highspy.HighsModelStatus.kTimeLimit
+    _check_highs_ok(handle.clearSolver(), "clearSolver(pre-casec-mip)")
+    eq_casec = _try_equilibrate_model(
+        handle,
+        time_limit=solve_budget,
+        integer_cols=all_non_mutex_ints,
+        is_mip=True,
+        warm_primals=incumbent_primals,
+    )
+    if eq_casec is not None:
+        with _timed_stage("run"):
+            if eq_casec.scaled_handle.run() == highspy.HighsStatus.kError:
+                raise RuntimeError("HiGHS 均衡 MIP 求解执行错误")
+        mip_status = eq_casec.scaled_handle.getModelStatus()
+        m_feas, m_obj, m_bb, m_gap, m_primals = _extract_equilibrated_solution(
+            eq_casec, mip_status
+        )
+        del eq_casec
+        if m_feas and m_obj is not None:
+            state.record(
+                objective_value=m_obj,
+                primals=m_primals,
+                model_status=mip_status,
+                best_bound=m_bb,
+                relative_gap=m_gap,
+                solve_domain="original",
+                original_model_verified=True,
+                sol_path=sol_path,
+            )
+        elif not state.written:
+            _write_solution_v1(
+                sol_path,
+                model_status=mip_status,
+                feasible=False,
+                objective=None,
+                best_bound=root_dual_bound,
+                relative_gap=None,
+                primals=(),
+                solve_domain="original",
+                original_model_verified=True,
+                model_num_columns=state.model_num_columns,
+            )
+        return mip_status
     _prepare_mip_run(
         handle,
         num_col=num_col,
@@ -2369,33 +3475,6 @@ def _run_sos1_solve(handle, sol_path, deadline, sos1, plan, state, *,
             return False
         tol = max(_FATHOM_ABS_TOL, _FATHOM_REL_TOL * max(1.0, abs(best_obj)))
         return bound >= best_obj - tol if minimizing else bound <= best_obj + tol
-
-    seed_budget = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
-    if (plan is not None and int(handle.getNumCol()) >= _LARGE_MIP_SINGLE_THREAD_COLS
-            and len(plan.pairs) >= 100_000 and plan.has_explicit_int_metadata
-            and seed_budget is not None):
-        zero_sos = sorted({x for x, _ in sos1})
-        if all(bounds[col][0] <= 0.0 <= bounds[col][1] for col in zero_sos):
-            try:
-                for col in zero_sos:
-                    _check_highs_ok(handle.changeColBounds(col, 0.0, 0.0), "seed SOS1 zero part")
-                ints = sorted(set(plan.strategic_int_cols) | set(plan.step_int_cols))
-                seed = _run_lp_polish_incumbent(
-                    handle, num_col=int(handle.getNumCol()), primals=None, pairs=plan.pairs,
-                    active_pair_indices=range(len(plan.pairs)), relaxed_indices=(),
-                    non_mutex_int_cols=ints, non_mutex_bounds=_fetch_col_bounds(handle, ints),
-                    row_bounds=row_bounds, budget=min(120.0, seed_budget * 0.5),
-                    tol=_MUTEX_CONFLICT_TOLERANCE, zero_cols=_seed_zero_columns(plan),
-                )
-            finally:
-                for col in zero_sos:
-                    _check_highs_ok(handle.changeColBounds(col, *bounds[col]), "restore SOS1 seed")
-            if seed is not None:
-                best_obj, best_primals = seed
-                state.record(objective_value=best_obj, primals=best_primals,
-                             model_status=highspy.HighsModelStatus.kTimeLimit,
-                             solve_domain="restricted", original_model_verified=True,
-                             sol_path=sol_path)
 
     while pending and remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin):
         cuts, inherited_bound = pending.pop()
@@ -2632,11 +3711,73 @@ def _run_accelerated_solve(
             )
             return handle, last_status, state
 
+        # Pure continuous LP path (no mutex pairs and no integer columns)
+        if plan.has_explicit_int_metadata and num_col >= _IPM_LP_MIN_COLS:
+            solve_budget = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
+            if solve_budget is None:
+                _log_stage("run", "skipped", status="budget_exhausted")
+                _write_solution_v1(
+                    sol_path,
+                    model_status=highspy.HighsModelStatus.kTimeLimit,
+                    feasible=False,
+                    objective=None,
+                    best_bound=None,
+                    relative_gap=None,
+                    primals=(),
+                    solve_domain="original",
+                    original_model_verified=True,
+                    model_num_columns=state.model_num_columns,
+                )
+                return handle, highspy.HighsModelStatus.kTimeLimit, state
+            eq_lp = _try_equilibrate_lp(handle, time_limit=solve_budget)
+            if eq_lp is not None:
+                with _timed_stage("run"):
+                    if eq_lp.scaled_handle.run() == highspy.HighsStatus.kError:
+                        raise RuntimeError("HiGHS 均衡 LP 求解执行错误")
+                eq_status = eq_lp.scaled_handle.getModelStatus()
+                eq_feas, eq_obj, eq_bb, eq_gap, eq_primals = _extract_equilibrated_solution(
+                    eq_lp, eq_status
+                )
+                del eq_lp
+                if eq_feas and eq_obj is not None:
+                    state.record(
+                        objective_value=eq_obj,
+                        primals=eq_primals,
+                        model_status=eq_status,
+                        best_bound=eq_bb,
+                        relative_gap=eq_gap,
+                        solve_domain="original",
+                        original_model_verified=True,
+                        sol_path=sol_path,
+                    )
+                else:
+                    _write_solution_v1(
+                        sol_path,
+                        model_status=eq_status,
+                        feasible=False,
+                        objective=None,
+                        best_bound=None,
+                        relative_gap=None,
+                        primals=(),
+                        solve_domain="original",
+                        original_model_verified=True,
+                        model_num_columns=state.model_num_columns,
+                    )
+                return handle, eq_status, state
+
         def _original_stage(cur_handle, _budget: float):
-            with _timed_stage("run"):
-                if cur_handle.run() == highspy.HighsStatus.kError:
-                    raise RuntimeError("HiGHS 求解执行错误")
-            return cur_handle.getModelStatus(), "original"
+            use_lp_ipm = plan.has_explicit_int_metadata and num_col >= _IPM_LP_MIN_COLS
+            if use_lp_ipm:
+                _set_root_lp_solver(cur_handle)
+            try:
+                with _timed_stage("run"):
+                    if cur_handle.run() == highspy.HighsStatus.kError:
+                        raise RuntimeError("HiGHS 求解执行错误")
+                st_out = cur_handle.getModelStatus()
+            finally:
+                if use_lp_ipm:
+                    _set_highs_option(cur_handle, "solver", "choose")
+            return st_out, "original"
 
         stage_list: Sequence[Callable] = (_original_stage,)
     else:
