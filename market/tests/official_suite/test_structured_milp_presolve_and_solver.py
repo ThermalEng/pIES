@@ -1488,3 +1488,159 @@ def test_codex_p1_unit_two_term_cancellation_and_pass4_approx_bigm_regressions()
     assert obj_p == pytest.approx(obj_r, rel=1e-9)
 
 
+def test_solution_v1_lines_formats_numpy_float64_without_type_wrapper() -> None:
+    """NumPy 2.x repr(np.float64(x)) emits 'np.float64(x)'; solution.sol must always emit plain floats."""
+    import numpy as np
+    from legacy_solve_testkit import parse_highs_solution
+
+    solver_mod = _load_solver()
+    arr = np.array([0.0, 1.25, -3.5], dtype=np.float64)
+    for primals in (arr, list(arr)):
+        text = "".join(
+            solver_mod._iter_solution_v1_lines(
+                model_status="HighsModelStatus.kOptimal",
+                feasible=True,
+                objective=np.float64(12.5),
+                best_bound=np.float64(12.5),
+                relative_gap=np.float64(0.0),
+                primals=primals,
+            )
+        )
+        assert "np.float64" not in text
+        parsed = parse_highs_solution(text)
+        assert list(parsed["primals"]) == pytest.approx([0.0, 1.25, -3.5])
+        assert parsed["objective"] == pytest.approx(12.5)
+
+
+def test_presolve_inexact_singleton_and_ill_conditioned_bigm_preserves_feasibility() -> None:
+    """Inexact binary division (0.9 * h == 7000) plus 1-ULP scaled Big-M must stay feasible."""
+    import math
+
+    import highspy
+    from milp.presolve import presolve_and_freeze
+
+    lo_p = math.nextafter(7000.0 / 0.9, -math.inf)
+    hi_p = math.nextafter(lo_p, math.inf)
+    width = hi_p - lo_p
+    scale = 2097152.0  # 2^21 -> scale * width == 2^-19 (~1.907e-6)
+
+    bounds = BoundTable()
+    cols = MatrixColumns(bounds)
+    rows = MatrixRows(AffineRows(cols.symbols))
+    cols.declare("h", 0.0, 1e6, "continuous")
+    cols.declare("g", 0.0, 1e6, "continuous")
+    cols.declare("peak", lo_p, hi_p, "continuous")
+    cols.declare("b0", 0.0, 1.0, "binary")
+
+    rows.append(
+        LinearConstraint("r_conv", LinearExpression(((("h", 0), 0.9),), 0.0), "eq", 7000.0)
+    )
+    rows.append(
+        LinearConstraint("r_bus", LinearExpression(((("g", 0), 1.0), (("h", 0), -1.0)), 0.0), "eq", 0.0)
+    )
+    rows.append(
+        LinearConstraint("r_floor", LinearExpression(((("peak", 0), 1.0), (("g", 0), -1.0)), 0.0), "ge", 0.0)
+    )
+    rows.append(
+        LinearConstraint(
+            "r_select",
+            LinearExpression(
+                ((("peak", 0), scale), (("g", 0), -scale), (("b0", 0), -(scale * width))),
+                0.0,
+            ),
+            "le",
+            0.0,
+        )
+    )
+    rows.append(
+        LinearConstraint("r_bit", LinearExpression(((("b0", 0), 1.0),), 0.0), "le", 0.0)
+    )
+    obj = LinearExpression(((("peak", 0), 1.0),), 0.0)
+
+    direct = presolve_and_freeze(cols, rows, obj, "minimize")
+    pre_mps, _ = write_mps(direct.model)
+    st_p, obj_p, _ = _solve_mps_with_highs(pre_mps)
+    assert st_p == highspy.HighsModelStatus.kOptimal
+    assert obj_p == pytest.approx(7000.0 / 0.9, rel=1e-12)
+
+
+def test_presolve_non_affine_names_preserves_epigraph_resolution() -> None:
+    """non_affine_names blocks non-identity substitution (including across identity chains)
+    while still allowing identity aliasing and eliminating the partner variable."""
+    from milp.highs_milp import _resolve_unit_alias_pos
+    from milp.presolve import presolve_and_freeze
+
+    bounds = BoundTable()
+    cols = MatrixColumns(bounds)
+    rows = MatrixRows(AffineRows(cols.symbols))
+    cols.declare("peak", 0.0, 1e4, "continuous")
+    cols.declare("flow", 0.0, 1e4, "continuous")
+    cols.declare("alias", 0.0, 1e4, "continuous")
+    cols.declare("gen", 0.0, 1e4, "continuous")
+
+    rows.append(
+        LinearConstraint("r_floor", LinearExpression(((("peak", 0), 1.0), (("flow", 0), -1.0)), 0.0), "ge", 0.0)
+    )
+    rows.append(
+        LinearConstraint("r_id", LinearExpression(((("flow", 0), 1.0), (("alias", 0), -1.0)), 0.0), "eq", 0.0)
+    )
+    rows.append(
+        LinearConstraint("r_bal", LinearExpression(((("alias", 0), 1.0), (("gen", 0), 1.0)), 0.0), "eq", 7777.78)
+    )
+    obj = LinearExpression(((("peak", 0), 10.0), (("gen", 0), 1.0)), 0.0)
+
+    direct = presolve_and_freeze(
+        cols,
+        rows,
+        obj,
+        "minimize",
+        non_affine_names=frozenset({"peak", "flow"}),
+    )
+    peak_pos = _resolve_unit_alias_pos(
+        direct.model, "peak", direct.fixed_values, direct.affine_substitutions
+    )
+    flow_pos = _resolve_unit_alias_pos(
+        direct.model, "flow", direct.fixed_values, direct.affine_substitutions
+    )
+    assert peak_pos is not None
+    assert flow_pos is not None
+    assert "gen" not in set(direct.model.column_names())
+
+
+def test_presolve_pass1b_compensated_rhs_matches_fsum_without_drift() -> None:
+    """Folding 8,760 Pass-1b fixed terms into an equality row must match math.fsum (no naive drift)."""
+    import math
+
+    from milp.presolve import presolve_and_freeze
+
+    coeff = -0.0008849557522123895
+    val = 7000.0
+    n_steps = 8760
+    bounds = BoundTable()
+    cols = MatrixColumns(bounds)
+    rows = MatrixRows(AffineRows(cols.symbols))
+    cols.declare("profit", 0.0, 1e6, "continuous")
+    eq_terms: list[tuple[tuple[str, int], float]] = [(("profit", 0), 1.0)]
+    for t in range(n_steps):
+        name = f"x__{t}"
+        cols.declare(name, 0.0, 1e5, "continuous")
+        rows.append(LinearConstraint(f"fix_{t}", LinearExpression((((name, 0), 1.0),), 0.0), "eq", val))
+        eq_terms.append(((name, 0), coeff))
+    rows.append(LinearConstraint("agg_eq", LinearExpression(tuple(eq_terms), 0.0), "eq", 0.0))
+    obj = LinearExpression(((("profit", 0), 1.0),), 0.0)
+
+    direct = presolve_and_freeze(cols, rows, obj, "minimize")
+    expected = math.fsum([-(coeff * val)] * n_steps)
+    # Profit row should survive as a single-term exact equality (or tightened exact bound == expected).
+    if len(direct.model.rows) > 0:
+        r_decl = direct.model.row_order[0]
+        actual = direct.model.rows.rhs[r_decl] - direct.model.rows.constants[r_decl]
+    else:
+        pos = direct.model.column_position("profit")
+        decl = direct.model.column_order[pos]
+        actual = direct.model.columns.lower[decl]
+    assert actual == expected
+
+
+
+

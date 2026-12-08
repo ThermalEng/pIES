@@ -33,7 +33,9 @@ import math
 from array import array
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any
 
 from .linear import LinearExpression
@@ -43,7 +45,7 @@ from .sources import SourceTrace
 
 _MIN_PIVOT = 1e-6
 _MAX_SUBST_RATIO = 1e6
-_MAX_SLACK_TERMS = 8
+_MAX_SLACK_TERMS = 12
 _MAX_POSTSOLVE_TERMS = 12
 
 
@@ -187,6 +189,29 @@ def _norm_zero(val: float) -> float:
     return 0.0 if val == 0.0 else val
 
 
+def _exact_mul_eq(a: float, b: float, target: float) -> bool:
+    """Return True iff ``a * b == target`` in exact rational arithmetic (zero rounding error)."""
+    if b == 0.0:
+        return target == 0.0
+    abs_a = abs(a)
+    if math.frexp(abs_a)[0] == 0.5:
+        return a * b == target and (target == 0.0 or abs(target) >= 2.2250738585072014e-308)
+    abs_b = abs(b)
+    if 1e-100 < abs_a < 1e100 and 1e-100 < abs_b < 1e100:
+        p = a * b
+        if p != target:
+            return False
+        c_a = 134217729.0 * a
+        a_hi = c_a - (c_a - a)
+        a_lo = a - a_hi
+        c_b = 134217729.0 * b
+        b_hi = c_b - (c_b - b)
+        b_lo = b - b_hi
+        err = ((a_hi * b_hi - p) + a_hi * b_lo + a_lo * b_hi) + a_lo * b_lo
+        return err == 0.0
+    return Fraction(a) * Fraction(b) == Fraction(target)
+
+
 def _tighten_from_singleton(
     sense_idx: int,
     a: float,
@@ -205,9 +230,8 @@ def _tighten_from_singleton(
     val = eff_rhs / a
     if not math.isfinite(val):
         return False, cur_lo, cur_hi, False
-    is_unit = a == 1.0 or a == -1.0
-    if not is_unit and a * val != eff_rhs:
-        # Avoid 1-ULP rounding distortion on non-unit pivots when tightening.
+    if eff_rhs != 0.0 and not _exact_mul_eq(a, val, eff_rhs):
+        # Avoid even sub-ULP rounding distortion on inexact non-dyadic divisions.
         return False, cur_lo, cur_hi, False
 
     next_lo = cur_lo
@@ -278,14 +302,14 @@ def _transfer_doubleton_bounds(
     ):
         return False, cur_lo_y, cur_hi_y, False
     if not exact_unit:
-        if not math.isnan(y_min) and y_min != 0.0:
+        if not math.isnan(y_min) and y_min != 0.0 and (math.isnan(cur_lo_y) or y_min > cur_lo_y):
             # Verify division is exact before tightening non-zero bound.
             num = b_min if a_y > 0.0 else b_max
-            if a_y * y_min != num:
+            if not _exact_mul_eq(a_y, y_min, num):
                 return False, cur_lo_y, cur_hi_y, False
-        if not math.isnan(y_max) and y_max != 0.0:
+        if not math.isnan(y_max) and y_max != 0.0 and (math.isnan(cur_hi_y) or y_max < cur_hi_y):
             num = b_max if a_y > 0.0 else b_min
-            if a_y * y_max != num:
+            if not _exact_mul_eq(a_y, y_max, num):
                 return False, cur_lo_y, cur_hi_y, False
 
     next_lo = cur_lo_y
@@ -299,6 +323,83 @@ def _transfer_doubleton_bounds(
     return True, next_lo, next_hi, exact_unit
 
 
+def _check_implied_free_bounds(
+    a_s: float,
+    eff_rhs: float,
+    rest: Sequence[tuple[int, float]],
+    col_lo: array,
+    col_hi: array,
+    lo_s: float,
+    hi_s: float,
+    has_lo_s: bool,
+    has_hi_s: bool,
+) -> tuple[bool, bool]:
+    """Return ``(lo_redundant, hi_redundant)`` via rigorous outward-rounded interval arithmetic.
+
+    Proves whether the declared bounds ``[lo_s, hi_s]`` on ``s`` are strictly implied by
+    ``a_s * s + sum(a_k * x_k) == eff_rhs`` and the finite bounds on ``x_k`` (Achterberg 2019 §3.4).
+    """
+    if not has_lo_s and not has_hi_s:
+        return True, True
+    lo_parts: list[float] = [eff_rhs]
+    hi_parts: list[float] = [eff_rhs]
+    can_lo = True
+    can_hi = True
+    for k, a_k in rest:
+        c = -a_k
+        lk = col_lo[k]
+        hk = col_hi[k]
+        has_lk = (not math.isnan(lk)) and math.isfinite(lk)
+        has_hk = (not math.isnan(hk)) and math.isfinite(hk)
+        if c > 0.0:
+            if can_lo:
+                if has_lk:
+                    lo_parts.append(math.nextafter(c * lk, -math.inf))
+                else:
+                    can_lo = False
+            if can_hi:
+                if has_hk:
+                    hi_parts.append(math.nextafter(c * hk, math.inf))
+                else:
+                    can_hi = False
+        else:
+            if can_lo:
+                if has_hk:
+                    lo_parts.append(math.nextafter(c * hk, -math.inf))
+                else:
+                    can_lo = False
+            if can_hi:
+                if has_lk:
+                    hi_parts.append(math.nextafter(c * lk, math.inf))
+                else:
+                    can_hi = False
+        if not can_lo and not can_hi:
+            break
+    imp_lo: float | None = None
+    imp_hi: float | None = None
+    if a_s > 0.0:
+        if can_lo:
+            num_lo = math.nextafter(math.fsum(lo_parts), -math.inf)
+            imp_lo = math.nextafter(num_lo / a_s, -math.inf)
+        if can_hi:
+            num_hi = math.nextafter(math.fsum(hi_parts), math.inf)
+            imp_hi = math.nextafter(num_hi / a_s, math.inf)
+    else:
+        if can_hi:
+            num_hi = math.nextafter(math.fsum(hi_parts), math.inf)
+            imp_lo = math.nextafter(num_hi / a_s, -math.inf)
+        if can_lo:
+            num_lo = math.nextafter(math.fsum(lo_parts), -math.inf)
+            imp_hi = math.nextafter(num_lo / a_s, math.inf)
+    lo_red = (not has_lo_s) or (
+        imp_lo is not None and math.isfinite(imp_lo) and imp_lo >= lo_s
+    )
+    hi_red = (not has_hi_s) or (
+        imp_hi is not None and math.isfinite(imp_hi) and imp_hi <= hi_s
+    )
+    return lo_red, hi_red
+
+
 def _algebraic_presolve_core(
     columns: MatrixColumns,
     rows: MatrixRows,
@@ -308,6 +409,7 @@ def _algebraic_presolve_core(
     proven_fixed: Mapping[str, float] | None = None,
     checkpoint: Callable[[], None] | None = None,
     sos1: Sequence[tuple[str, str, str]] = (),
+    non_affine_names: AbstractSet[str] = frozenset(),
 ) -> DirectPresolveResult:
     """Run exact multi-pass algebraic presolve directly over raw ``MatrixColumns``/``MatrixRows``."""
     orig_num_cols = len(columns)
@@ -338,6 +440,8 @@ def _algebraic_presolve_core(
     col_fixed_val = array("d", [0.0]) * orig_num_cols
     col_is_sos1 = bytearray(orig_num_cols)
     col_protected = bytearray(col_is_bin)
+    col_ill_cond = bytearray(orig_num_cols)
+    col_no_affine = bytearray(orig_num_cols)
 
     for _, x_name, y_name in sos1:
         for member in (x_name, y_name):
@@ -347,6 +451,13 @@ def _algebraic_presolve_core(
                 if decl >= 0:
                     col_is_sos1[decl] = 1
                     col_protected[decl] = 1
+
+    for name in non_affine_names:
+        slot = sym_slots.get(name)
+        if slot is not None and slot < len(slot_to_decl):
+            decl = int(slot_to_decl[slot])
+            if decl >= 0:
+                col_no_affine[decl] = 1
 
     # Objective coefficients indexed by raw column declaration
     col_obj = array("d", [0.0]) * orig_num_cols
@@ -432,6 +543,7 @@ def _algebraic_presolve_core(
     r_vals = array("d")
     r_sense = bytearray()
     r_eff_rhs = array("d")
+    r_eff_comp = array("d")
     r_orig_decl = array("I")
     r_nnz = array("I")
     r_alive = bytearray()
@@ -509,9 +621,23 @@ def _algebraic_presolve_core(
         else:
             terms_list = []
 
-        if has_binary:
+        row_ill_cond = False
+        if 2 <= len(terms_list) <= 64:
+            r_min_abs = math.inf
+            r_max_abs = 0.0
+            for _, a in terms_list:
+                aa = abs(a)
+                if aa < r_min_abs:
+                    r_min_abs = aa
+                if aa > r_max_abs:
+                    r_max_abs = aa
+            if r_min_abs > 0.0 and r_max_abs > 1e8 * r_min_abs:
+                row_ill_cond = True
+        if has_binary or row_ill_cond:
             for d, _ in terms_list:
                 col_protected[d] = 1
+                if row_ill_cond:
+                    col_ill_cond[d] = 1
 
         n_terms = len(terms_list)
         if n_terms == 0:
@@ -521,7 +647,7 @@ def _algebraic_presolve_core(
             # Keep contradictory empty row so HiGHS reports infeasible.
         elif n_terms == 1:
             d0, a0 = terms_list[0]
-            if not col_is_bin[d0] and not col_is_sos1[d0]:
+            if not col_is_bin[d0] and not col_is_sos1[d0] and not col_ill_cond[d0]:
                 ok, nlo, nhi, _ = _tighten_from_singleton(
                     sense_idx, a0, eff_rhs, col_lo[d0], col_hi[d0]
                 )
@@ -540,9 +666,27 @@ def _algebraic_presolve_core(
         r_offsets.append(len(r_cols))
         r_sense.append(sense_idx)
         r_eff_rhs.append(eff_rhs)
+        r_eff_comp.append(0.0)
         r_orig_decl.append(row_decl)
         r_nnz.append(n_terms)
         r_alive.append(1)
+
+    def _add_rhs(r_idx: int, delta: float) -> float:
+        if delta == 0.0:
+            return r_eff_rhs[r_idx] + r_eff_comp[r_idx]
+        s = r_eff_rhs[r_idx]
+        t = s + delta
+        if not math.isfinite(t):
+            r_eff_rhs[r_idx] = t
+            r_eff_comp[r_idx] = 0.0
+            return t
+        if abs(s) >= abs(delta):
+            c = r_eff_comp[r_idx] + ((s - t) + delta)
+        else:
+            c = r_eff_comp[r_idx] + ((delta - t) + s)
+        r_eff_rhs[r_idx] = t
+        r_eff_comp[r_idx] = c
+        return t + c
 
     # Pass 1b: Fold columns newly fixed (lo == hi) by Pass-1 singleton absorption,
     # using a strict O(nnz) CSC worklist so arbitrarily long state/period chains
@@ -623,8 +767,7 @@ def _algebraic_presolve_core(
                 if v == 0.0:
                     continue
                 r_vals[pos] = 0.0
-                eff_rhs = r_eff_rhs[r_idx] - v * val
-                r_eff_rhs[r_idx] = eff_rhs
+                eff_rhs = _add_rhs(r_idx, -(v * val))
                 rem_cnt = r_nnz[r_idx] - 1
                 r_nnz[r_idx] = rem_cnt
                 if rem_cnt == 0:
@@ -640,7 +783,12 @@ def _algebraic_presolve_core(
                             rem_d0 = int(r_cols[scan_p])
                             rem_a0 = sv
                             break
-                    if rem_d0 >= 0 and not col_is_bin[rem_d0] and not col_is_sos1[rem_d0]:
+                    if (
+                        rem_d0 >= 0
+                        and not col_is_bin[rem_d0]
+                        and not col_is_sos1[rem_d0]
+                        and not col_ill_cond[rem_d0]
+                    ):
                         ok, nlo, nhi, _ = _tighten_from_singleton(
                             r_sense[r_idx], rem_a0, eff_rhs, col_lo[rem_d0], col_hi[rem_d0]
                         )
@@ -695,6 +843,7 @@ def _algebraic_presolve_core(
             col_state[decl] == 0
             and col_deg[decl] == 1
             and not col_protected[decl]
+            and not col_no_affine[decl]
             and col_obj[decl] == 0.0
         ):
             slack_queue.append(decl)
@@ -705,6 +854,7 @@ def _algebraic_presolve_core(
             col_state[s] != 0
             or col_deg[s] != 1
             or col_protected[s]
+            or col_no_affine[s]
             or col_obj[s] != 0.0
         ):
             continue
@@ -733,6 +883,7 @@ def _algebraic_presolve_core(
                     col_state[d] == 0
                     and col_deg[d] == 1
                     and not col_protected[d]
+                    and not col_no_affine[d]
                     and col_obj[d] == 0.0
                     and sym_names[col_slots[d]] > s_name
                 ):
@@ -742,7 +893,7 @@ def _algebraic_presolve_core(
         if len(rest) == 0 or len(rest) > _MAX_SLACK_TERMS:
             continue
 
-        eff_rhs = r_eff_rhs[r_idx]
+        eff_rhs = r_eff_rhs[r_idx] + r_eff_comp[r_idx]
         if not math.isfinite(eff_rhs):
             continue
         max_ratio = max(abs(a_k / a_s) for _, a_k in rest)
@@ -777,15 +928,22 @@ def _algebraic_presolve_core(
                 col_state[k] == 0
                 and col_deg[k] == 1
                 and not col_protected[k]
+                and not col_no_affine[k]
                 and col_obj[k] == 0.0
             ):
                 slack_queue.append(k)
         else:
-            # Multi-term equality: only eliminate if s is free or one-sided bounded.
-            if has_lo_s and has_hi_s:
+            # Multi-term equality: check explicitly free, implied-free (Achterberg §3.4),
+            # or effectively one-sided bounded slacks.
+            lo_red, hi_red = _check_implied_free_bounds(
+                a_s, eff_rhs, rest, col_lo, col_hi, lo_s, hi_s, has_lo_s, has_hi_s
+            )
+            eff_has_lo = has_lo_s and not lo_red
+            eff_has_hi = has_hi_s and not hi_red
+            if eff_has_lo and eff_has_hi:
                 continue
-            if not has_lo_s and not has_hi_s:
-                # Free singleton slack -> row becomes redundant!
+            if not eff_has_lo and not eff_has_hi:
+                # Free or implied-free singleton slack -> row becomes redundant!
                 r_alive[r_idx] = 0
                 eliminated_rows += 1
                 col_deg[s] = 0
@@ -797,12 +955,13 @@ def _algebraic_presolve_core(
                         col_state[k] == 0
                         and col_deg[k] == 1
                         and not col_protected[k]
+                        and not col_no_affine[k]
                         and col_obj[k] == 0.0
                     ):
                         slack_queue.append(k)
             else:
                 # One-sided slack -> remove s in-place and convert equality to le/ge inequality!
-                if has_lo_s:
+                if eff_has_lo:
                     new_rhs = eff_rhs - a_s * lo_s
                     new_sense = 1 if a_s > 0.0 else 2  # le if a_s > 0 else ge
                 else:
@@ -813,12 +972,103 @@ def _algebraic_presolve_core(
                 r_vals[pos_s] = 0.0
                 r_sense[r_idx] = new_sense
                 r_eff_rhs[r_idx] = new_rhs
+                r_eff_comp[r_idx] = 0.0
                 r_nnz[r_idx] = len(rest)
                 col_deg[s] = 0
                 col_xor_row[s] = 0
             _record_substitution(
                 s, eff_rhs / a_s, tuple((k, -a_k / a_s) for k, a_k in rest)
             )
+
+    # Pass 2b: Nonzero-cost implied-free degree-1 columns in equality rows (Achterberg §3.4).
+    # Eliminates provably redundant financial/tax accumulator rows even under NPV objectives.
+    implied_free_queue: deque[int] = deque()
+    for decl in range(orig_num_cols):
+        if (
+            col_state[decl] == 0
+            and col_deg[decl] == 1
+            and not col_protected[decl]
+            and not col_no_affine[decl]
+            and col_obj[decl] != 0.0
+        ):
+            implied_free_queue.append(decl)
+
+    while implied_free_queue and active_col_count > 1:
+        s = implied_free_queue.popleft()
+        if (
+            col_state[s] != 0
+            or col_deg[s] != 1
+            or col_protected[s]
+            or col_no_affine[s]
+        ):
+            continue
+        r_idx = int(col_xor_row[s])
+        if not r_alive[r_idx] or r_sense[r_idx] != 0:
+            continue
+        start = r_offsets[r_idx]
+        end = r_offsets[r_idx + 1]
+        a_s = 0.0
+        rest = []
+        other_greater = False
+        s_name = sym_names[col_slots[s]]
+        for pos in range(start, end):
+            v = r_vals[pos]
+            if v == 0.0:
+                continue
+            d = int(r_cols[pos])
+            if d == s:
+                a_s = v
+            else:
+                rest.append((d, v))
+                if (
+                    col_state[d] == 0
+                    and col_deg[d] == 1
+                    and not col_protected[d]
+                    and not col_no_affine[d]
+                    and sym_names[col_slots[d]] > s_name
+                ):
+                    other_greater = True
+        if other_greater or abs(a_s) < _MIN_PIVOT or not (2 <= len(rest) <= _MAX_SLACK_TERMS):
+            continue
+        eff_rhs = r_eff_rhs[r_idx] + r_eff_comp[r_idx]
+        if not math.isfinite(eff_rhs):
+            continue
+        max_ratio = max(abs(a_k / a_s) for _, a_k in rest)
+        if not math.isfinite(max_ratio) or max_ratio > _MAX_SUBST_RATIO:
+            continue
+        lo_s = col_lo[s]
+        hi_s = col_hi[s]
+        lo_red, hi_red = _check_implied_free_bounds(
+            a_s, eff_rhs, rest, col_lo, col_hi, lo_s, hi_s, not math.isnan(lo_s), not math.isnan(hi_s)
+        )
+        if not (lo_red and hi_red):
+            continue
+        const_val = eff_rhs / a_s
+        if not math.isfinite(const_val):
+            continue
+        c_s = col_obj[s]
+        if c_s != 0.0:
+            obj_const_parts.append(c_s * const_val)
+            for k, a_k in rest:
+                col_obj[k] += c_s * (-a_k / a_s)
+            col_obj[s] = 0.0
+        r_alive[r_idx] = 0
+        eliminated_rows += 1
+        col_deg[s] = 0
+        col_xor_row[s] = 0
+        for k, _ in rest:
+            col_deg[k] -= 1
+            col_xor_row[k] ^= r_idx
+            if (
+                col_state[k] == 0
+                and col_deg[k] == 1
+                and not col_protected[k]
+                and not col_no_affine[k]
+            ):
+                implied_free_queue.append(k)
+        _record_substitution(
+            s, const_val, tuple((k, -a_k / a_s) for k, a_k in rest)
+        )
 
     # Pass 3: Doubleton equalities (2 terms) & bounded-degree free-alias equalities (3 terms).
     # First check if any candidate 2- or 3-term alive equality rows exist before building CSC.
@@ -927,7 +1177,7 @@ def _algebraic_presolve_core(
                     if pos_piv >= 0 and not has_y:
                         r_cols[pos_piv] = sub_y
                         r_vals[pos_piv] = piv_c * sub_m
-                        r_eff_rhs[rr] -= piv_c * const_val
+                        _add_rhs(rr, -(piv_c * const_val))
                         col_deg[sub_y] += 1
                         col_extra_rows.setdefault(sub_y, []).append(rr)
                         if r_sense[rr] == 0 and r_nnz[rr] in (2, 3):
@@ -947,7 +1197,7 @@ def _algebraic_presolve_core(
                 if piv_coeff == 0.0:
                     continue
                 # Replace piv_coeff * pivot with piv_coeff * (const_val + sum(m_k * y_k))
-                r_eff_rhs[rr] -= piv_coeff * const_val
+                eff_rr = _add_rhs(rr, -(piv_coeff * const_val))
                 for k, m_k in subst_terms:
                     in_before = k in tmap
                     prev = tmap[k] if in_before else 0.0
@@ -963,16 +1213,16 @@ def _algebraic_presolve_core(
                             col_extra_rows.setdefault(k, []).append(rr)
                 new_n = len(tmap)
                 if new_n == 0:
-                    if _is_tautological_empty_row(r_sense[rr], r_eff_rhs[rr]):
+                    if _is_tautological_empty_row(r_sense[rr], eff_rr):
                         r_alive[rr] = 0
                         row_override.pop(rr, None)
                         eliminated_rows += 1
                         continue
                 elif new_n == 1:
                     d0, a0 = next(iter(tmap.items()))
-                    if not col_is_bin[d0] and not col_is_sos1[d0]:
+                    if not col_is_bin[d0] and not col_is_sos1[d0] and not col_ill_cond[d0]:
                         ok_s, nlo_s, nhi_s, _ = _tighten_from_singleton(
-                            r_sense[rr], a0, r_eff_rhs[rr], col_lo[d0], col_hi[d0]
+                            r_sense[rr], a0, eff_rr, col_lo[d0], col_hi[d0]
                         )
                         if ok_s:
                             col_lo[d0] = nlo_s
@@ -996,7 +1246,7 @@ def _algebraic_presolve_core(
                 continue
             terms = _get_row_terms(r_idx)
             n_t = len(terms)
-            eff_rhs = r_eff_rhs[r_idx]
+            eff_rhs = r_eff_rhs[r_idx] + r_eff_comp[r_idx]
             if not math.isfinite(eff_rhs):
                 continue
 
@@ -1033,8 +1283,12 @@ def _algebraic_presolve_core(
                     slope = -a_y / a_x
                     if not (math.isfinite(const_val) and math.isfinite(slope)):
                         continue
+                    if col_no_affine[x] and not (const_val == 0.0 and slope == 1.0):
+                        continue
                     col_lo[y] = nlo
                     col_hi[y] = nhi
+                    if col_no_affine[x]:
+                        col_no_affine[y] = 1
                     other_rows = [rr for rr in _iter_col_rows(x) if rr != r_idx]
                     r_alive[r_idx] = 0
                     row_override.pop(r_idx, None)
@@ -1060,6 +1314,7 @@ def _algebraic_presolve_core(
                     if (
                         col_state[x] == 0
                         and not col_protected[x]
+                        and not col_no_affine[x]
                         and math.isnan(col_lo[x])
                         and math.isnan(col_hi[x])
                         and col_deg[x] <= 3
@@ -1120,6 +1375,12 @@ def _algebraic_presolve_core(
                     break
 
         del c_offsets, c_rows, col_extra_rows
+
+    for r_idx in range(len(r_eff_rhs)):
+        comp_v = r_eff_comp[r_idx]
+        if comp_v != 0.0:
+            r_eff_rhs[r_idx] += comp_v
+    del r_eff_comp[:]
 
     # Pass 4: Generic conditional Big-M tightening for verified complementarity pairs.
     # For any zero-cost degree-2 binary b in [0, 1] with rows:
@@ -1554,6 +1815,7 @@ def presolve_and_freeze(
     proven_fixed: Mapping[str, float] | None = None,
     checkpoint: Callable[[], None] | None = None,
     sos1: Sequence[tuple[str, str, str]] = (),
+    non_affine_names: AbstractSet[str] = frozenset(),
 ) -> DirectPresolveResult:
     """Apply exact algebraic presolve directly during final sparse matrix assembly."""
     return _algebraic_presolve_core(
@@ -1564,6 +1826,7 @@ def presolve_and_freeze(
         proven_fixed=proven_fixed,
         checkpoint=checkpoint,
         sos1=sos1,
+        non_affine_names=non_affine_names,
     )
 
 
@@ -1572,6 +1835,7 @@ def presolve_fixed_columns(
     *,
     proven_fixed: Mapping[str, float] | None = None,
     checkpoint: Callable[[], None] | None = None,
+    non_affine_names: AbstractSet[str] = frozenset(),
 ) -> PresolveResult:
     """Apply exact algebraic presolve to a frozen ``SparseModel`` (bit-identical to ``presolve_and_freeze``)."""
     direct = _algebraic_presolve_core(
@@ -1582,6 +1846,7 @@ def presolve_fixed_columns(
         proven_fixed=proven_fixed,
         checkpoint=checkpoint,
         sos1=model.sos1,
+        non_affine_names=non_affine_names,
     )
     orig_num_cols = len(model.columns)
     orig_num_rows = len(model.rows)

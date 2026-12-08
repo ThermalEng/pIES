@@ -373,10 +373,23 @@ def test_monthly_system_tariff_demand_and_conditional_cost_share_the_main_soluti
 
     col_names = read_bundle_records(bundle)["column_names"]
     parsed_sol = parse_highs_solution((tmp_path / "values.sol").read_bytes())
-    vals_by_col = dict(zip(col_names, parsed_sol["primals"], strict=True))
+    primals = parsed_sol["primals"]
+    vals_by_col = dict(zip(col_names, primals, strict=True))
     fixed_vals: dict[str, float] = {}
-    build_project_model_package(*new_inputs, presolve_fixed=True, fixed_values_out=fixed_vals)
+    affine_subs_out: list[object] = []
+    build_project_model_package(
+        *new_inputs,
+        presolve_fixed=True,
+        fixed_values_out=fixed_vals,
+        affine_substitutions_out=affine_subs_out,
+    )
     vals_by_col.update(fixed_vals)
+    if affine_subs_out:
+        subs = affine_subs_out[0]
+        for col_name, entry in subs.index.items():
+            vals_by_col[col_name] = subs.constant_at(entry) + sum(
+                coeff * primals[pos] for pos, coeff in subs.iter_terms(entry)
+            )
     dispatch_cols = sorted(
         (int(name.rsplit("__t", 1)[1]), name)
         for name in vals_by_col

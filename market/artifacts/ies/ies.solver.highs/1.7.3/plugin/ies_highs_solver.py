@@ -516,7 +516,7 @@ def _extract_equilibrated_solution(ctx: _EquilibratedLpContext, model_status):
     else:
         best_bound = None
         gap = None
-    return True, objective, best_bound, gap, primals_np
+    return True, objective, best_bound, gap, primals_np.tolist()
 
 
 def _run_equilibrated_lp(
@@ -755,7 +755,7 @@ def _run_equilibrated_lp(
                     best_obj,
                     None,
                     None,
-                    best_primals,
+                    best_primals.tolist() if hasattr(best_primals, "tolist") else best_primals,
                 )
             return st_w, False, None, None, None, []
 
@@ -930,7 +930,14 @@ def _run_equilibrated_lp(
             )
             ret_bound = certified_bound
             ret_gap = rel_gap if ret_bound is not None else None
-            return ret_status, True, best_obj, ret_bound, ret_gap, best_primals
+            return (
+                ret_status,
+                True,
+                best_obj,
+                ret_bound,
+                ret_gap,
+                best_primals.tolist() if hasattr(best_primals, "tolist") else best_primals,
+            )
 
         # Fallback: direct unfixed solve if every Benders probe failed.
         rem_fb = deadline - time.monotonic()
@@ -1774,10 +1781,11 @@ def _run_primal_simplex_tiebreak(
             if equilibrated is not None:
                 import numpy as np
 
-                primals = _unscale_equilibrated_primals(equilibrated, sol.col_value)
+                primals_np = _unscale_equilibrated_primals(equilibrated, sol.col_value)
                 true_obj = (
-                    float(np.dot(equilibrated.orig_cost, primals)) + equilibrated.orig_offset
+                    float(np.dot(equilibrated.orig_cost, primals_np)) + equilibrated.orig_offset
                 )
+                primals = primals_np.tolist()
             else:
                 primals = list(sol.col_value)
                 perturbed_obj = float(solve_handle.getObjectiveValue())
@@ -3979,8 +3987,10 @@ def _iter_solution_v1_lines(
     if subdomain_relative_gap is not None:
         yield f"subdomain_relative_gap: {number(subdomain_relative_gap)}\n"
     yield "primal:\n"
+    if hasattr(primals, "tolist"):
+        primals = primals.tolist()
     for index, value in enumerate(primals):
-        yield f"{index}: {value!r}\n"
+        yield f"{index}: {float(value)!r}\n"
 
 
 def _format_solution_v1(

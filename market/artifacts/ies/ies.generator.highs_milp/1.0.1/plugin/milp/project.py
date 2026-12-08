@@ -5303,6 +5303,10 @@ class _ProjectBuilder:
     def _build_presolved(self):
         objective, objective_unit = self._assemble_raw_matrix()
         timer = time.perf_counter()
+        epigraph_names: set[str] = set()
+        for peak_name, flow_names in self._demand_epigraphs:
+            epigraph_names.add(peak_name)
+            epigraph_names.update(flow_names)
         direct = presolve_and_freeze(
             self.variables,
             self.rows,
@@ -5311,6 +5315,7 @@ class _ProjectBuilder:
             proven_fixed=self.proven_fixed_values(),
             checkpoint=self._checkpoint,
             sos1=self._tax_sos1,
+            non_affine_names=epigraph_names,
         )
         self.template_stats["direct_presolve_freeze_ms"] = round(
             (time.perf_counter() - timer) * 1000, 3,

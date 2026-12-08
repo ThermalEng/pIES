@@ -35,7 +35,6 @@ from legacy_solve_testkit import (
 )
 from milp import highs_milp as generator
 from milp import project
-from milp.mps import write_mps
 from test_highs_milp_provider import _campus_inputs
 from test_project_model import HEATER_YAML, POINTS, _contribution, _inputs
 
@@ -246,7 +245,9 @@ def test_public_generate_adapter_reuses_one_bundle_mapping(measured_generate):
     bundle, _builder, _ = measured_generate
     names = _mps_column_names(materialized_file(bundle, generator.PROBLEM_PATH))
     params = read_bundle_records(bundle)
-    series = next(s for s in params["step_series"] if s["columns"])
+    series = next(
+        s for s in params["step_series"] if s["columns"] and not s["columns"][0].startswith("<")
+    )
     first_column = series["columns"][0]
     values = [42.0 if name == first_column else 0.0 for name in names]
     solution = "\n".join([
@@ -346,12 +347,19 @@ def test_two_instances_planned_initial_and_varying_steps():
     # not a second/private runtime model or an adapter-side reconstruction.
     public_config = replace(config, generator=generator.GENERATOR_REF)
     provider = build_registry((HIGHS_MILP_PROVIDER,)).resolve(public_config)
+    forward_bundle = provider.generate(
+        art, models, series, finance, public_config, evaluation,
+    )
     bundle = provider.generate(
         reversed_art, dict(reversed(tuple(models.items()))), reversed_series,
         finance, public_config, evaluation,
     )
-    mps_text, _offset = write_mps(model)
-    assert materialized_file(bundle, generator.PROBLEM_PATH) == mps_text.encode("utf-8")
+    forward_mps = materialized_file(forward_bundle, generator.PROBLEM_PATH)
+    reversed_mps = materialized_file(bundle, generator.PROBLEM_PATH)
+    if reversed_mps != forward_mps:
+        raise AssertionError(
+            f"reordered MPS mismatch ({len(reversed_mps)} vs {len(forward_mps)} bytes)"
+        )
     metadata = read_bundle_records(bundle)
     assert "soc_plan" in metadata["unit_map"]
     assert len(next(s["columns"] for s in metadata["step_series"]

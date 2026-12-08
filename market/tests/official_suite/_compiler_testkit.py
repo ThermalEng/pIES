@@ -246,6 +246,7 @@ def build_project_model_package(
     epigraphs=None,
     presolve_fixed: bool = False,
     fixed_values_out: dict[str, float] | None = None,
+    affine_substitutions_out: list[Any] | None = None,
 ):
     request = _model_request(artifact, models, materialized, finance, args, config, evaluation)
     return project.build_project_model_package_from_normalized(
@@ -254,6 +255,7 @@ def build_project_model_package(
         epigraphs=epigraphs,
         presolve_fixed=presolve_fixed,
         fixed_values_out=fixed_values_out,
+        affine_substitutions_out=affine_substitutions_out,
     )
 
 

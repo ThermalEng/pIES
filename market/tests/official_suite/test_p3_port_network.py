@@ -116,7 +116,15 @@ def _inputs(demand: float = 4.0, parallel_demand: float | None = None):
             "lower_bound": "5", "upper_bound": "5",
         }}, "constraints": {},
     }
-    doc["outputs"] = {"series": ["source.power_out", "route.power_out"], "metrics": []}
+    observed_series = [
+        "source.power_out",
+        "route.power_in",
+        "route.power_out",
+        "load.electricity_in",
+    ]
+    if parallel_demand is not None:
+        observed_series.append("load_two.electricity_in")
+    doc["outputs"] = {"series": observed_series, "metrics": []}
     doc["extensions"] = {}
     finance = merge_effective(FinanceProfile.from_dict(_finance_payload()), None)
     result = validate_assembly_doc(

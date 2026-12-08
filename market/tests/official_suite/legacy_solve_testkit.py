@@ -224,22 +224,44 @@ def read_bundle_records(bundle: SolverBundle) -> dict[str, Any]:
             elif tag == "series":
                 current_series = dict(row[1])
                 current_cols = []
+                current_step_entries: list[tuple[str, Any]] = []
                 current_fixed_count = 0
+                current_affine_count = 0
             elif tag == "positions" and current_series is not None:
-                current_cols.extend(col_names[int(i)] for i in row[1])
+                for i in row[1]:
+                    idx_i = int(i)
+                    current_cols.append(col_names[idx_i])
+                    current_step_entries.append(("pos", idx_i))
             elif tag == "fixed_values" and current_series is not None:
                 current_fixed_count += len(row[1])
-                current_cols.extend(f"<fixed:{float(v)}>" for v in row[1])
+                for v in row[1]:
+                    fv = float(v)
+                    current_cols.append(f"<fixed:{fv}>")
+                    current_step_entries.append(("fixed", fv))
+            elif tag == "affine_values" and current_series is not None:
+                current_affine_count += len(row[1])
+                for entry in row[1]:
+                    c0 = float(entry[0])
+                    terms_a = tuple(
+                        (int(entry[p]), float(entry[p + 1]))
+                        for p in range(1, len(entry), 2)
+                    )
+                    current_cols.append(f"<affine:{c0}>")
+                    current_step_entries.append(("affine", (c0, terms_a)))
             elif tag == "series_end" and current_series is not None:
                 current_series["columns"] = tuple(current_cols)
+                current_series["step_entries"] = tuple(current_step_entries)
                 current_series["fixed_count"] = current_fixed_count
+                current_series["affine_count"] = current_affine_count
                 if "block" in current_series:
                     system_series.append(current_series)
                 else:
                     step_series.append(current_series)
                 current_series = None
                 current_cols = []
+                current_step_entries = []
                 current_fixed_count = 0
+                current_affine_count = 0
             elif tag == "sources":
                 model_sources = dict(row[1])
             elif tag == "source_group":
@@ -346,6 +368,34 @@ def evaluate_bundle_expressions(
             "value": raw_val * scale + offset,
             "unit": str(entry.get("unit") or "1"),
         })
+    for series in (*recs.get("step_series", ()), *recs.get("system_series", ())):
+        step_entries = series.get("step_entries") or ()
+        if not step_entries:
+            continue
+        if "block" in series:
+            prefix = f"system:{series['block']}__{series['variable']}__t"
+        else:
+            prefix = f"{series['instance_id']}__{series['variable_id']}__t"
+        scale = float(series.get("scale", 1.0))
+        offset = float(series.get("offset", 0.0))
+        unit = str(series.get("unit") or "1")
+        for step_idx, (kind, payload) in enumerate(step_entries):
+            vname = f"{prefix}{step_idx}"
+            if vname in seen_var_names:
+                continue
+            if kind == "pos":
+                raw_val = float(primals[payload])
+            elif kind == "fixed":
+                raw_val = float(payload)
+            else:
+                c0, terms_a = payload
+                raw_val = float(c0) + sum(float(c) * float(primals[i]) for i, c in terms_a)
+            seen_var_names.add(vname)
+            variables.append({
+                "name": vname,
+                "value": raw_val * scale + offset,
+                "unit": unit,
+            })
 
     components = {}
     for cname, decl in recs["components"].items():
