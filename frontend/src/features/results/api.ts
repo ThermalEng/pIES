@@ -3,11 +3,10 @@
  */
 
 import { request } from '../../shared/http'
-import { collectHourlyValues } from '../../api/hourlyPages'
 import type { Task } from '../../types'
 import { taskFromSummary } from '../tasks/mappers'
 import type {
-  HourlyResponseDto,
+  HourlyBatchResponseDto,
   ResultViewEnvelopeDto,
   RetryEvaluatorRequestDto,
   RetryEvaluatorResponseDto,
@@ -16,6 +15,7 @@ import type {
 } from './contracts'
 import type {
   HourlyRead,
+  HourlyRefGroup,
   HourlySeriesMeta,
   ResultSelection,
   TaskResult,
@@ -66,17 +66,21 @@ export async function select(
 }
 
 /**
- * 逐时结果读取(序列和分页串行查询, 声明列表全量消费)。
+ * 逐时结果读取(单遍批量分页查询, 声明列表全量消费; 支持复用结果视图已获取的 hourlyRefs)。
  */
 export async function readHourly(
-  projectId: number, taskId: number, window?: { start: number; limit: number },
+  projectId: number,
+  taskId: number,
+  window?: { start: number; limit: number },
   signal?: AbortSignal,
+  prefetchedRefs?: HourlyRefGroup[] | null,
 ): Promise<HourlyRead> {
-  const envelope = await request<ResultViewEnvelopeDto>(
-    `/projects/${projectId}/tasks/${taskId}/result`,
-    { signal },
-  )
-  const rawRefs = envelope.result.hourly_refs
+  const rawRefs = prefetchedRefs !== undefined
+    ? prefetchedRefs
+    : (await request<ResultViewEnvelopeDto>(
+        `/projects/${projectId}/tasks/${taskId}/result`,
+        { signal },
+      )).result.hourly_refs
   if (rawRefs === null || rawRefs.length === 0) return { absent: true }
   const ref = rawRefs[0]
   if (ref.series.length === 0) return { absent: true }
@@ -86,23 +90,33 @@ export async function readHourly(
   const first = Math.min(Math.max(window?.start ?? 0, 0), Math.max(rows - 1, 0))
   const end = Math.min(rows, first + (window?.limit ?? rows))
 
+  const fieldIds = series.map((s) => s.series_id)
   const flows: Record<string, number[]> = {}
-  for (const meta of series) {
-    const values = await collectHourlyValues(
-      async (start, limit) => {
-        signal?.throwIfAborted()
-        const page = await request<HourlyResponseDto>(
-          `/projects/${projectId}/tasks/${taskId}/result/hourly`,
-          {
-            query: { field: meta.series_id, start: first + start, end, limit },
-            signal,
-          },
-        )
-        return { values: page.values, next_start: page.next_start === null ? null : page.next_start - first }
+  for (const id of fieldIds) flows[id] = []
+
+  const span = Math.max(end - first, 1)
+  let offset = 0
+  for (;;) {
+    signal?.throwIfAborted()
+    const page = await request<HourlyBatchResponseDto>(
+      `/projects/${projectId}/tasks/${taskId}/result/hourly`,
+      {
+        query: {
+          fields: fieldIds,
+          start: first + offset,
+          end,
+          limit: Math.max(span - offset, 1),
+        },
+        signal,
       },
-      end - first,
     )
-    flows[meta.series_id] = values
+    for (const id of fieldIds) {
+      const entry = page.series[id]
+      if (!entry) throw new Error(`Missing hourly series ${id} in batch response`)
+      for (const v of entry.values) flows[id].push(v)
+    }
+    if (page.next_start === null) break
+    offset = page.next_start - first
   }
   return { absent: false, flows, series, start: first, end, totalRows: rows }
 }

@@ -38,33 +38,43 @@ SERIES[16] = {
 }
 const ROWS = 10
 const requestedFields = []
+let hourlyRequestCount = 0
+let resultRequestCount = 0
 
 const byId = new Map(SERIES.map((s) => [s.series_id, s]))
 
 globalThis.fetch = async (url) => {
   const text = String(url)
   if (text.includes('/result/hourly')) {
+    hourlyRequestCount += 1
     const query = new URL(text, 'http://x').searchParams
-    const field = query.get('field')
+    const fields = query.getAll('fields')
     const start = Number(query.get('start') ?? 0)
     const end = Math.min(Number(query.get('end') ?? ROWS), ROWS)
     const limit = Math.max(1, Number(query.get('limit') ?? ROWS))
-    requestedFields.push(field)
-    const full = byId.get(field).values
     const chunkEnd = Math.min(end, start + limit)
-    const { values, series_id, ...identity } = byId.get(field)
+    const series = {}
+    for (const field of fields) {
+      requestedFields.push(field)
+      const full = byId.get(field).values
+      const { values, series_id, ...identity } = byId.get(field)
+      series[field] = {
+        field,
+        ...identity,
+        values: full.slice(start, chunkEnd),
+      }
+    }
     const body = {
-      field,
-      ...identity,
       start,
       end: chunkEnd,
-      values: full.slice(start, chunkEnd),
       next_start: chunkEnd < end ? chunkEnd : null,
       total_rows: ROWS,
+      series,
     }
     return new Response(JSON.stringify(body), { status: 200 })
   }
   if (text.endsWith('/result')) {
+    resultRequestCount += 1
     return new Response(
       JSON.stringify({
         result: {
@@ -83,7 +93,15 @@ globalThis.fetch = async (url) => {
 }
 
 const out = await readHourly(7, 9)
-const window = await readHourly(7, 9, { start: 5, limit: 3 })
+check('全量17条单次批量请求完成', hourlyRequestCount === 1, String(hourlyRequestCount))
+const prefetched = [{
+  rows: ROWS,
+  series: SERIES.map(({ values, ...identity }) => identity),
+}]
+const resultCallsBefore = resultRequestCount
+const window = await readHourly(7, 9, { start: 5, limit: 3 }, undefined, prefetched)
+check('复用prefetchedRefs不重复拉取/result', resultRequestCount === resultCallsBefore, `${resultCallsBefore}->${resultRequestCount}`)
+check('窗口单次批量请求完成', hourlyRequestCount === 2, String(hourlyRequestCount))
 check('窗口保留真实全周期行号', window.start === 5 && window.end === 8 && window.totalRows === ROWS)
 check('窗口不删除序列', window.series.length === SERIES.length)
 check('窗口只返回请求范围的原始数值', SERIES.every(s =>

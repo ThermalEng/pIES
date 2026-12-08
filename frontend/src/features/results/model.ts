@@ -31,6 +31,12 @@ export type HourlySeriesMeta = { series_id: string; unit: string } & (
   | { kind: 'system'; block: string; variable: string }
 )
 
+/** 逐时引用组模型(与结果视图 hourly_refs 同源)。 */
+export interface HourlyRefGroup {
+  series: HourlySeriesMeta[]
+  rows: number
+}
+
 /** 任务计算结果前端模型。 */
 export interface TaskResult {
   /** available=已提交证据包; no_evidence=任务尚无证据包(未完成), 内容字段为 null。 */
@@ -46,6 +52,8 @@ export interface TaskResult {
   planningSolution: PlanningSolution | null
   /** 原快照资源引用。 */
   snapshotRefs: SnapshotRefs | null
+  /** 逐时结果引用(供按需批量加载，避免重复拉取结果视图)。 */
+  hourlyRefs: HourlyRefGroup[] | null
   /** 并联评价器运行状态与结构化错误诊断(1.2.0)。 */
   evaluatorResults: EvaluatorResultEntry[]
   /** 第三方自描述评价报告块(1.2.0)。 */

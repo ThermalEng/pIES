@@ -313,13 +313,14 @@ test.describe('R3: 曲线读取失败可见', () => {
       await page.goto(`/projects/${pid}/results`)
       await expect(page.getByRole('tab', { name: '总览' })).toBeVisible({ timeout: 60_000 })
 
-      // 等至少一个真实曲线请求进入闸门(响应仍被挂起, 未释放)。
-      await expect.poll(async () => entered.length, { timeout: 30_000 }).toBeGreaterThan(0)
-
-      // 挂起期间: 总览封存财务与规划解变量已立即显示; 切至工程与曲线 Tab 见加载态且无图表。
+      // 总览页按需懒加载：封存财务与规划解变量立即可见，且此时不发任何 /result/hourly 请求。
       await expect(page.locator(`[title="${totalLine}"]`).first()).toBeVisible({ timeout: 30_000 })
       await expect(page.getByText('hp1_cap').first()).toBeVisible({ timeout: 30_000 })
+      expect(entered).toHaveLength(0)
+
+      // 切至工程与曲线 Tab 后仅发出 1 次批量 /result/hourly 请求并进入加载态。
       await page.getByRole('tab', { name: '工程与曲线' }).click()
+      await expect.poll(async () => entered.length, { timeout: 30_000 }).toBe(1)
       const card = page.locator('.ies-section', { hasText: '计算步曲线' }).first()
       await expect(card).toBeVisible({ timeout: 60_000 })
       await expect(card.getByText(/正在读取计算步曲线/)).toBeVisible({ timeout: 30_000 })

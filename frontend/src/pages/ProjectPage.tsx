@@ -256,9 +256,9 @@ export default function ProjectPage() {
             ) : null}
           </div>
         </header>
-        <main className="wb-content">
+        <div className="wb-content">
           <Outlet />
-        </main>
+        </div>
       </div>
       <CloneProjectDialog
         project={cloneOpen && project ? project : null}

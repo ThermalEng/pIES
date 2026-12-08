@@ -58,6 +58,7 @@ import {
 import type {
   EvaluatorResultTab,
   FixedResultTab,
+  HourlyRefGroup,
   HourlySeriesMeta,
   ResultDetail,
   ResultTab,
@@ -189,6 +190,8 @@ export default function ResultsPage() {
   const [hourlyAbsent, setHourlyAbsent] = useState(false)
   const [hourlyError, setHourlyError] = useState<string | null>(null)
   const [hourlyLoading, setHourlyLoading] = useState(false)
+  const [hourlyRefs, setHourlyRefs] = useState<HourlyRefGroup[] | null | undefined>(undefined)
+  const [resultReadyPkgId, setResultReadyPkgId] = useState<number | null>(null)
   const [resultError, setResultError] = useState<string | null>(null)
 
   const resultErrorTaskRef = useRef<number | null>(null)
@@ -304,6 +307,8 @@ export default function ResultsPage() {
       setHourlyAbsent(false)
       setHourlyError(null)
       setHourlyLoading(false)
+      setHourlyRefs(undefined)
+      setResultReadyPkgId(null)
       clearResultErrorFor(null)
       setPlanSolution(null)
       setSolverSummary(null)
@@ -324,6 +329,8 @@ export default function ResultsPage() {
     setHourlyAbsent(false)
     setHourlyError(null)
     setHourlyLoading(false)
+    setHourlyRefs(undefined)
+    setResultReadyPkgId(null)
     clearResultErrorFor(pickedTaskId === 0 ? null : pickedTaskId)
     setPlanSolution(null)
     setSolverSummary(null)
@@ -336,7 +343,6 @@ export default function ResultsPage() {
     hourlySeq.current += 1
     let cancelled = false
     const controller = new AbortController()
-    hourlyAbort.current = controller
     const load = async () => {
       const taskId = pickedTaskId
       try {
@@ -351,31 +357,9 @@ export default function ResultsPage() {
         setPlanSolution(res.planningSolution)
         setSolverSummary(res.solverSummary)
         setSnapRefs(res.snapshotRefs)
+        setHourlyRefs(res.hourlyRefs)
+        setResultReadyPkgId(selectedPkgId)
         clearResultErrorFor(taskId)
-
-        const mySeq = hourlySeq.current + 1
-        hourlySeq.current = mySeq
-        setHourlyLoading(true)
-        try {
-          const hr = await readHourly(projectId, taskId, { start: 0, limit: 1000 }, controller.signal)
-          if (cancelled || hourlySeq.current !== mySeq) return
-          if (hr.absent) {
-            setHourly(null)
-            setHourlyAbsent(true)
-          } else {
-            setHourly(hr)
-            setHourlyJump(String(hr.start))
-            setHourlyAbsent(false)
-          }
-          setHourlyError(null)
-        } catch (err) {
-          if (cancelled || hourlySeq.current !== mySeq) return
-          setHourly(null)
-          setHourlyAbsent(false)
-          setHourlyError(translateError(err as ApiError))
-        } finally {
-          if (!cancelled && hourlySeq.current === mySeq) setHourlyLoading(false)
-        }
       } catch (err) {
         if (!cancelled) {
           setMetrics(null)
@@ -386,6 +370,8 @@ export default function ResultsPage() {
           setPlanSolution(null)
           setSolverSummary(null)
           setSnapRefs(null)
+          setHourlyRefs(undefined)
+          setResultReadyPkgId(null)
           setSchemeOpen(false)
           setSchemeError(null)
           setSchemeOk(null)
@@ -415,7 +401,13 @@ export default function ResultsPage() {
       setHourlyError(null)
       setHourlyLoading(true)
       try {
-        const hr = await readHourly(projectId, taskId, { start, limit: 1000 }, controller.signal)
+        const hr = await readHourly(
+          projectId,
+          taskId,
+          { start, limit: 1000 },
+          controller.signal,
+          hourlyRefs,
+        )
         if (hourlySeq.current !== mySeq) return
         if (hr.absent) {
           setHourly(null)
@@ -432,8 +424,33 @@ export default function ResultsPage() {
         if (hourlySeq.current === mySeq) setHourlyLoading(false)
       }
     },
-    [pickedTaskId, projectId, selectedPkgId, hourly?.start],
+    [pickedTaskId, projectId, selectedPkgId, hourly?.start, hourlyRefs],
   )
+
+  const needsHourly = activeTab === 'engineering' || activeDetail === 'hourly'
+  useEffect(() => {
+    if (
+      !needsHourly ||
+      !selectedPkgId ||
+      resultReadyPkgId !== selectedPkgId ||
+      hourly !== null ||
+      hourlyAbsent ||
+      hourlyError !== null ||
+      hourlyLoading
+    ) {
+      return
+    }
+    void retryHourly(0)
+  }, [
+    needsHourly,
+    selectedPkgId,
+    resultReadyPkgId,
+    hourly,
+    hourlyAbsent,
+    hourlyError,
+    hourlyLoading,
+    retryHourly,
+  ])
 
   useEffect(() => {
     if (!snapRefs) {

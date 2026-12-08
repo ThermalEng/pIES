@@ -117,7 +117,7 @@ export interface ResultViewEnvelopeDto {
   result: TaskResultViewDto
 }
 
-/** 逐时分页响应 DTO(GET .../result/hourly)。 */
+/** 逐时分页响应 DTO(GET .../result/hourly?field=...)。 */
 export type HourlyResponseDto = (
   | { kind: 'device'; instance_id: string; variable_id: string }
   | { kind: 'system'; block: string; variable: string }
@@ -129,4 +129,22 @@ export type HourlyResponseDto = (
   values: number[]
   next_start: number | null
   total_rows: number
+}
+
+/** 逐时单遍批量分页响应 DTO(GET .../result/hourly?fields=...&fields=...)。 */
+export type HourlyBatchSeriesEntryDto = (
+  | { kind: 'device'; instance_id: string; variable_id: string }
+  | { kind: 'system'; block: string; variable: string }
+) & {
+  field: string
+  unit: string
+  values: number[]
+}
+
+export interface HourlyBatchResponseDto {
+  start: number
+  end: number
+  next_start: number | null
+  total_rows: number
+  series: Record<string, HourlyBatchSeriesEntryDto>
 }

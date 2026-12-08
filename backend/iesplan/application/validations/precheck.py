@@ -214,6 +214,7 @@ def validate_project(
     device_documents = _check_model(db, project_id, diags, user_id=user_id, content=content)
     _check_outputs(content, diags)
     _check_config(db, project_id, diags)
+    _check_planning(db, project, content, device_documents, diags)
     if include_data:
         _check_data(db, project, diags, content=content, device_documents=device_documents)
     _check_readiness(project, diags)
@@ -794,6 +795,57 @@ def _check_config(db: Session, project_id: int, diags: list[Diagnostic]) -> None
         )
 
 
+def _check_planning(
+    db: Session,
+    project: ProjectRecord,
+    content: dict,
+    device_documents: Mapping[str, DeviceTypeSpec],
+    diags: list[Diagnostic],
+) -> None:
+    """若项目已保存规划配置与 Effective 财务快照，直接复用装配域 check_planning 提前拦截规划错误。
+
+    单源规则：直接消费 iesplan.assembly.check_planning 与 device_instance_refs，
+    不在预检层复制规划变量命名/表达式/量纲规则。
+    """
+    if project.planning_revision is None or project.effective_finance_revision is None:
+        return
+    planning_row = configuration_domain.get_planning_revision(
+        db, project.id, project.planning_revision
+    )
+    eff_row = configuration_domain.get_effective_revision(
+        db, project.id, project.effective_finance_revision
+    )
+    if planning_row is None or eff_row is None:
+        return
+
+    from iesplan.assembly import check_planning, device_instance_refs
+    from iesplan.core.contracts import PlanningConfig
+    from iesplan.finance import EffectiveFinanceConfig
+
+    devices_list, _ = _model_section(content)
+    refs = device_instance_refs(devices_list)
+    if len(set(refs)) != len(refs):
+        return
+    devices_map: dict[str, dict[str, Any]] = {}
+    for ref, dev in zip(refs, devices_list, strict=True):
+        devices_map[ref] = {
+            "definition": {"id": dev.get("device_type")},
+            "asset_origin": dev.get("kind"),
+        }
+    finance_binding = content.get("finance_binding")
+    tariff_bindings = content.get("tariff_bindings")
+    demand_bindings = content.get("demand_bindings")
+    doc = {
+        "devices": devices_map,
+        "finance_binding": finance_binding if isinstance(finance_binding, Mapping) else {},
+        "tariff_bindings": tariff_bindings if isinstance(tariff_bindings, Mapping) else {},
+        "demand_bindings": demand_bindings if isinstance(demand_bindings, Mapping) else {},
+        "planning": PlanningConfig.from_dict(planning_row.content).to_dict(),
+    }
+    snapshot = EffectiveFinanceConfig.from_dict(eff_row.content)
+    check_planning(doc, snapshot, device_documents, diags)
+
+
 # ---------------------------------------------------------------------------
 # 检查项 c: 数据绑定与版本质量
 # ---------------------------------------------------------------------------
@@ -989,7 +1041,8 @@ def _mark_baseline_confirmed(
 ) -> AuditRecord:
     """记录财务基准确认(只 flush，不提交)。
 
-    证据以审计事件追加式记录(不可覆盖, 架构宪法 §16 + domain-model §对象生命周期), 供 U11 指标单元与校验门禁读取。
+    证据以审计事件追加式记录(不可覆盖, 架构宪法 §16 + domain-model §对象生命周期),
+    供 U11 指标单元与校验门禁读取。
 
     参数:
         db: 数据库会话。
