@@ -1778,6 +1778,127 @@ def test_stage3a_benders_dual_simplex_warmstart_and_warm_polish_refinement(capsy
     assert float(prim_i[0]) == pytest.approx(0.0, abs=1e-6)
 
 
+def test_stage1_vectorized_bound_inference_matches_fraction_outward_rounding() -> None:
+    """Codex P3 regression: 128-row homogeneous batch bound inference matches exact Fraction
+    outward rounding bit-for-bit across exact hits, nextafter shifts, cancellation, and
+    decimal-boundary lag ordering (9/10, 99/100)."""
+    import math
+    from fractions import Fraction
+
+    from milp.bound_inference import BoundInferenceEngine
+    from milp.compiler_ir import BoundFact, CompilerInventory
+
+    def _ref_outward(val: Fraction, upper: bool) -> float:
+        r = float(val)
+        if upper:
+            return math.nextafter(r, math.inf) if Fraction(r) < val else r
+        return math.nextafter(r, -math.inf) if Fraction(r) > val else r
+
+    n_rows = 128
+    inv = CompilerInventory()
+    for i in range(n_rows):
+        inv.register_bound_fact(BoundFact(f"x__t{i}", lower=0.0, upper=float(i + 1) * 1.1))
+        inv.register_bound_fact(BoundFact(f"z__t{i}", lower=0.0, upper=1e6 + float(i) * 0.3))
+    inv.seal()
+
+    engine = BoundInferenceEngine(inv, {})
+    coeffs = (0.3, 0.7, 0.9, 1.0, 3.0)
+    expected_y_lo: list[float] = []
+    expected_y_hi: list[float] = []
+    for i in range(n_rows):
+        a_y = coeffs[i % len(coeffs)]
+        a_x = 0.7 if (i % 3 == 0) else 0.25
+        a_z = 1.0
+        rhs = float(1e6 + float(i) * 0.3) if (i % 2 == 0) else float(i + 1) * 0.7
+        # Row: a_y * y_i + a_x * x_i + a_z * z_i - rhs == 0 (also exercises 9/10, 99/100 step ids)
+        engine._add_affine(
+            {f"y__t{i}": a_y, f"x__t{i}": a_x, f"z__t{i}": a_z},
+            -rhs,
+            sense="eq",
+            relation_id="vec_batch",
+        )
+        x_hi = Fraction(float(i + 1) * 1.1)
+        z_hi = Fraction(1e6 + float(i) * 0.3)
+        lo_exact = (Fraction(rhs) - Fraction(a_x) * x_hi - Fraction(a_z) * z_hi) / Fraction(a_y)
+        hi_exact = Fraction(rhs) / Fraction(a_y)
+        expected_y_lo.append(_ref_outward(lo_exact, upper=False))
+        expected_y_hi.append(_ref_outward(hi_exact, upper=True))
+
+    engine._propagate(budget=10_000)
+    assert not engine.conflicts
+    for i in range(n_rows):
+        lo_got, hi_got = engine.bounds[f"y__t{i}"]
+        assert lo_got == expected_y_lo[i], f"row {i} lo mismatch: {lo_got!r} != {expected_y_lo[i]!r}"
+        assert hi_got == expected_y_hi[i], f"row {i} hi mismatch: {hi_got!r} != {expected_y_hi[i]!r}"
 
 
+def test_stage2_hull_finally_cleanup_and_stage3a_row_limit_guard(monkeypatch, capsys) -> None:
+    """Codex P3 regression: Round-0 in-place hull cuts are deleted in finally even when run()
+    raises, and _BENDERS_DUAL_SIMPLEX_MAX_ROWS disables Dual Simplex warm-start cleanly."""
+    mod = _load_solver()
+
+    # 1. In-place hull cleanup via finally when handle.run() raises mid-solve
+    h = highspy.Highs()
+    h.setOptionValue("output_flag", False)
+    h.addVar(0.0, 5.0)
+    h.addVar(0.0, 5.0)
+    h.addVar(0.0, 1.0)
+    h.changeColsIntegrality(1, [2], [highspy.HighsVarType.kInteger])
+    h.changeObjectiveSense(highspy.ObjSense.kMaximize)
+    h.changeColsCost(3, [0, 1, 2], [10.0, 9.0, 0.0])
+    h.addRow(-highspy.kHighsInf, 0.0, 2, [0, 2], [1.0, -5.0])
+    h.addRow(-highspy.kHighsInf, 5.0, 2, [1, 2], [1.0, 5.0])
+    pairs = ((2, 0, 1, 0, 1),)
+    rb = mod._snapshot_mutex_row_bounds(h, pairs)
+    orig_rows = int(h.getNumRow())
+
+    class _ExplodingHandle:
+        def __init__(self, inner) -> None:
+            self._inner = inner
+
+        def run(self):
+            assert int(self._inner.getNumRow()) == orig_rows + 1
+            raise RuntimeError("boom_in_run")
+
+        def __getattr__(self, name: str):
+            return getattr(self._inner, name)
+
+    state = mod._SolveState(sense="maximize", sol_path=None, model_num_columns=3)
+    with pytest.raises(RuntimeError, match="boom_in_run"):
+        mod._run_on_demand_mutex_recovery(
+            _ExplodingHandle(h),
+            None,
+            mod.time.monotonic() + 30.0,
+            "on_demand_mutex",
+            pairs,
+            rb,
+            state,
+            min_guard=0.05,
+            io_margin=0.05,
+            max_rounds=2,
+            has_non_mutex_int=False,
+        )
+    assert int(h.getNumRow()) == orig_rows
+
+    # 2. _BENDERS_DUAL_SIMPLEX_MAX_ROWS=0 disables Dual Simplex warm-start (ds_evals=0) cleanly
+    h2 = highspy.Highs()
+    h2.setOptionValue("output_flag", False)
+    h2.addVar(0.0, highspy.kHighsInf)
+    h2.addVar(0.0, 2e6)
+    h2.addVar(0.0, 5e6)
+    h2.changeObjectiveSense(highspy.ObjSense.kMaximize)
+    h2.changeColsCost(3, [0, 1, 2], [-5.0, 12.0, 7.0])
+    h2.addRow(-highspy.kHighsInf, 0.0, 2, [1, 0], [1.0, -1.0])
+    h2.addRow(-highspy.kHighsInf, 0.0, 2, [2, 0], [1.0, -1.0])
+    ctx = mod._try_equilibrate_model(h2, time_limit=30.0, is_mip=False)
+    assert ctx is not None
+    monkeypatch.setattr(mod, "_BENDERS_DUAL_SIMPLEX_MAX_ROWS", 0)
+    capsys.readouterr()
+    st, feas, obj, bb, _gap, _prim = mod._run_equilibrated_lp(
+        ctx._replace(dense_free_cols=(0,)), time_limit=30.0
+    )
+    err = capsys.readouterr().err
+    assert st == highspy.HighsModelStatus.kOptimal and feas and obj is not None and bb is not None
+    assert obj == pytest.approx(34e6, rel=1e-4)
+    assert "ds_evals=0," in err
 

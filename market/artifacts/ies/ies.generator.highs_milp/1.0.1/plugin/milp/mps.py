@@ -24,8 +24,6 @@ _RHS_NAME = "RHS1"
 _BOUND_NAME = "BND1"
 _MODEL_NAME = "IES_MILP"
 
-_SENSE_ROWS = {"eq": "E", "le": "L", "ge": "G"}
-
 _CHUNK_BYTES = 65_536
 
 __all__ = ["iter_mps_chunks", "write_mps"]

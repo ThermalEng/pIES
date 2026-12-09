@@ -126,27 +126,6 @@ def _iter_series_records(
     fixed_buf: list[float] = []
     affine_buf: list[list[int | float]] = []
 
-    def flush_active() -> list[Any] | None:
-        if not active_buf:
-            return None
-        payload = ["positions", active_buf.copy()]
-        active_buf.clear()
-        return payload
-
-    def flush_fixed() -> list[Any] | None:
-        if not fixed_buf:
-            return None
-        payload = ["fixed_values", fixed_buf.copy()]
-        fixed_buf.clear()
-        return payload
-
-    def flush_affine() -> list[Any] | None:
-        if not affine_buf:
-            return None
-        payload = ["affine_values", affine_buf.copy()]
-        affine_buf.clear()
-        return payload
-
     sub_index = affine_substitutions.index if affine_substitutions is not None else {}
     sub_const = affine_substitutions.constants if affine_substitutions is not None else None
     sub_offsets = affine_substitutions.offsets if affine_substitutions is not None else None
