@@ -1642,5 +1642,142 @@ def test_presolve_pass1b_compensated_rhs_matches_fsum_without_drift() -> None:
     assert actual == expected
 
 
+def test_stage2_continuous_mutex_relaxation_tighter_bound_and_warmstart_feasibility() -> None:
+    """Stage 2 regression: conditioned Round-0 Fourier-Motzkin convex-hull cuts strictly tighten
+    the LP relaxation to x/M_x + y/M_y <= 1, skip ill-conditioned tiny-M pairs without matrix
+    pollution, delete cleanly before MIP, and zero box-relaxed binaries in MIP warm starts."""
+    mod = _load_solver()
+
+    h = highspy.Highs()
+    h.setOptionValue("output_flag", False)
+    # cols: 0:x0, 1:y0, 2:b0, 3:x1, 4:y1, 5:b1, 6:x2, 7:y2, 8:b2 (ill-conditioned pair 2)
+    for ub in (5.0, 5.0, 1.0, 5.0, 5.0, 1.0, 1e6, 1e-6, 1.0):
+        h.addVar(0.0, ub)
+    h.changeColsIntegrality(3, [2, 5, 8], [highspy.HighsVarType.kInteger] * 3)
+    h.changeObjectiveSense(highspy.ObjSense.kMaximize)
+    h.changeColsCost(9, list(range(9)), [10.0, 9.0, 0.0, 4.0, 1.0, 0.0, 0.0, 0.0, 0.0])
+    # Pair 0 tight Big-M: x0 <= 5*b0, y0 + 5*b0 <= 5 -> convex hull x0 + y0 <= 5 (box gives 120 vs 70!)
+    h.addRow(-highspy.kHighsInf, 0.0, 2, [0, 2], [1.0, -5.0])
+    h.addRow(-highspy.kHighsInf, 5.0, 2, [1, 2], [1.0, 5.0])
+    # Pair 1 tight Big-M: x1 <= 5*b1, y1 + 5*b1 <= 5
+    h.addRow(-highspy.kHighsInf, 0.0, 2, [3, 5], [1.0, -5.0])
+    h.addRow(-highspy.kHighsInf, 5.0, 2, [4, 5], [1.0, 5.0])
+    # Pair 2 ill-conditioned Big-M: M_x=1e6, M_y=1e-6 (ratio 1e12 > 1e6) -> must be skipped!
+    h.addRow(-highspy.kHighsInf, 0.0, 2, [6, 8], [1.0, -1e6])
+    h.addRow(-highspy.kHighsInf, 1e-6, 2, [7, 8], [1.0, 1e-6])
+
+    pairs = ((2, 0, 1, 0, 1), (5, 3, 4, 2, 3), (8, 6, 7, 4, 5))
+    row_bounds = mod._snapshot_mutex_row_bounds(h, pairs)
+    orig_rows = int(h.getNumRow())
+    mod._relax_mutex_pairs_in_place(h, pairs, row_bounds)
+    hull_orig, hull_cnt = mod._add_mutex_convex_hull_cuts(h, pairs, row_bounds)
+    assert hull_orig == orig_rows and hull_cnt == 2
+    assert int(h.getNumRow()) == orig_rows + 2
+
+    assert h.run() == highspy.HighsStatus.kOk
+    assert h.getModelStatus() == highspy.HighsModelStatus.kOptimal
+    assert float(h.getObjectiveValue()) == pytest.approx(70.0, abs=1e-7)
+    p = list(h.getSolution().col_value)
+    assert p[0] == pytest.approx(5.0, abs=1e-7) and p[1] == pytest.approx(0.0, abs=1e-7)
+    assert p[3] == pytest.approx(5.0, abs=1e-7) and p[4] == pytest.approx(0.0, abs=1e-7)
+
+    # Delete hull cuts cleanly before restoring pair 0 and warm-starting MIP!
+    mod._delete_mutex_convex_hull_cuts(h, hull_orig, hull_cnt)
+    assert int(h.getNumRow()) == orig_rows
+
+    # Equilibrated zero-handle-mutation path: hull cuts live strictly on scaled_handle!
+    eq_h = mod._try_equilibrate_lp(h, time_limit=10.0, hull_pairs=pairs, hull_row_bounds=row_bounds)
+    assert eq_h is not None
+    assert int(h.getNumRow()) == orig_rows
+    assert int(eq_h.scaled_handle.getNumRow()) == orig_rows + 2
+    st_eq, feas_eq, obj_eq, _bb_eq, _gap_eq, _p_eq = mod._run_equilibrated_lp(eq_h, time_limit=10.0)
+    assert st_eq == highspy.HighsModelStatus.kOptimal and feas_eq
+    assert obj_eq == pytest.approx(70.0, abs=1e-6)
+    del eq_h
+
+    # Restore ONLY pair 0 as integer while pairs 1 & 2 stay box-relaxed (b1=b2=0 in model).
+    # Warm-start carries reconstructed b1=1.0; _prepare_mip_run must zero relaxed_bin_cols=[5, 8].
+    mod._restore_mutex_pairs_in_place(h, pairs, [0], row_bounds)
+    warm = [5.0, 0.0, 1.0, 5.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+    mod._prepare_mip_run(
+        h, num_col=9, explicit_threads=None, incumbent_primals=warm, relaxed_bin_cols=[5, 8]
+    )
+    assert h.run() == highspy.HighsStatus.kOk
+    assert h.getModelStatus() == highspy.HighsModelStatus.kOptimal
+    # Pair 1 is box-relaxed (no hull cut after deletion), so x1=5, y1=5 -> 50 + 25 = 75.
+    assert float(h.getObjectiveValue()) == pytest.approx(75.0, abs=1e-7)
+    assert mod._tighter_valid_bound("maximize", 75.0, 70.0, 70.0) == pytest.approx(70.0)
+    assert mod._tighter_valid_bound("minimize", 50.0, 60.0, 70.0) == pytest.approx(60.0)
+
+
+def test_stage3a_benders_dual_simplex_warmstart_and_warm_polish_refinement(capsys) -> None:
+    """Stage 3A regression: Benders LP reuses the HiPO+crossover basis via Dual Simplex warm-start
+    (ds_evals >= 1) in both Kelley and warm_polish modes, improving off-optimum capacity and
+    handling infeasible probes cleanly."""
+    mod = _load_solver()
+
+    h = highspy.Highs()
+    h.setOptionValue("output_flag", False)
+    h.addVar(0.0, highspy.kHighsInf)  # 0: cap P (cost -5)
+    h.addVar(0.0, 2e6)                # 1: flow0 (rev +12)
+    h.addVar(0.0, 5e6)                # 2: flow1 (rev +7)
+    h.addVar(0.0, 8e6)                # 3: flow2 (rev +2)
+    h.changeObjectiveSense(highspy.ObjSense.kMaximize)
+    h.changeColsCost(4, [0, 1, 2, 3], [-5.0, 12.0, 7.0, 2.0])
+    # Exact optimum P = 5e6: 2e6*12 + 5e6*7 + 5e6*2 - 5e6*5 = 44e6
+    h.addRow(-highspy.kHighsInf, 0.0, 2, [1, 0], [1.0, -1.0])
+    h.addRow(-highspy.kHighsInf, 0.0, 2, [2, 0], [1.0, -1.0])
+    h.addRow(-highspy.kHighsInf, 0.0, 2, [3, 0], [1.0, -1.0])
+
+    base_ctx = mod._try_equilibrate_model(h, time_limit=30.0, is_mip=False)
+    assert base_ctx is not None
+    ctx = base_ctx._replace(dense_free_cols=(0,))
+
+    capsys.readouterr()
+    st, feas, obj, bb, gap, prim = mod._run_equilibrated_lp(ctx, time_limit=30.0)
+    err_kelley = capsys.readouterr().err
+    assert st == highspy.HighsModelStatus.kOptimal
+    assert feas and obj is not None and bb is not None and gap is not None
+    assert obj == pytest.approx(44e6, rel=1e-5)
+    assert bb >= 44e6 - 1.0
+    assert float(prim[0]) == pytest.approx(5e6, rel=1e-5)
+    assert "mode=kelley," in err_kelley and "ds_evals=" in err_kelley
+    assert int(err_kelley.split("ds_evals=")[1].split(",")[0]) >= 1
+
+    # Warm-polish starting far off-optimum (P=1e6 -> obj=16e6) refines capacity via Dual Simplex!
+    base_ctx2 = mod._try_equilibrate_model(h, time_limit=30.0, is_mip=False)
+    assert base_ctx2 is not None
+    ctx2 = base_ctx2._replace(dense_free_cols=(0,))
+    capsys.readouterr()
+    st_w, feas_w, obj_w, bb_w, _gap_w, prim_w = mod._run_equilibrated_lp(
+        ctx2, time_limit=30.0, warm_primals=[1e6, 0.0, 0.0, 0.0]
+    )
+    err_warm = capsys.readouterr().err
+    assert st_w == highspy.HighsModelStatus.kTimeLimit
+    assert feas_w and bb_w is None and obj_w is not None
+    assert obj_w > 40e6
+    assert float(prim_w[0]) == pytest.approx(5e6, rel=1e-2)
+    assert "mode=warm_polish," in err_warm
+    assert int(err_warm.split("ds_evals=")[1].split(",")[0]) >= 1
+
+    # Infeasible probe handling (P <= 0): x0=0 succeeds via HiPO+crossover, x1>0 is infeasible in Dual Simplex!
+    h_inf = highspy.Highs()
+    h_inf.setOptionValue("output_flag", False)
+    h_inf.addVar(0.0, 1e6)
+    h_inf.addVar(0.0, 1e6)
+    h_inf.changeObjectiveSense(highspy.ObjSense.kMaximize)
+    h_inf.changeColsCost(2, [0, 1], [-1.0, 2.0])
+    h_inf.addRow(-highspy.kHighsInf, 0.0, 1, [0], [1.0])
+    h_inf.addRow(-highspy.kHighsInf, 0.0, 2, [1, 0], [1.0, -1.0])
+    ctx_inf = mod._try_equilibrate_model(h_inf, time_limit=30.0, is_mip=False)
+    assert ctx_inf is not None
+    _st_i, feas_i, obj_i, _bb_i, _gap_i, prim_i = mod._run_equilibrated_lp(
+        ctx_inf._replace(dense_free_cols=(0,)), time_limit=30.0
+    )
+    assert feas_i and obj_i == pytest.approx(0.0, abs=1e-6)
+    assert float(prim_i[0]) == pytest.approx(0.0, abs=1e-6)
+
+
+
 
 

@@ -29,6 +29,7 @@ solution 文件格式 ``HIGHS_SOLUTION_V1``（ResultAdapter 按此解析）： :
 
 from __future__ import annotations
 
+import gc
 import itertools
 import json
 import math
@@ -122,7 +123,12 @@ _EQUIL_INF_THRESHOLD = 1e30
 _BENDERS_MIN_ROWS = 100_000
 _BENDERS_MIN_COL_DEG = 50_000
 _BENDERS_MAX_COLS = 4
+_BENDERS_DUAL_SIMPLEX_MAX_ROWS = 2_000_000
 _HIPO_AUGMENTED_MIN_COL_DEG = 10_000
+_HULL_MAX_M_RATIO = 1e6
+_HULL_MIN_COEFF = 1e-6
+_HULL_MIN_RHS = 1e-3
+_HULL_MAX_EAGER_PAIRS = 200_000
 
 
 class _EquilibratedLpContext(NamedTuple):
@@ -141,6 +147,142 @@ class _EquilibratedLpContext(NamedTuple):
     init_primal_shift: int = 0
 
 
+def _extract_mutex_hull_cuts_from_csc(
+    n_row: int,
+    a_idx,
+    a_val,
+    col_of_nz,
+    pairs: Sequence[tuple[int, int, int, int, int]],
+    row_bounds: Mapping[int, tuple[float, float]],
+):
+    """Vectorized Fourier-Motzkin convex-hull cut extraction directly from CSC arrays (zero handle mutation)."""
+    import numpy as np
+
+    empty_i = np.empty(0, dtype=np.int32)
+    empty_f = np.empty(0, dtype=np.float64)
+    if not pairs or len(a_idx) == 0:
+        return empty_i, empty_f, empty_i, empty_f, empty_f
+
+    row_nnz = np.bincount(a_idx, minlength=n_row)
+    pair_arr = np.asarray(pairs, dtype=np.int32)
+    b_all = pair_arr[:, 0]
+    x_all = pair_arr[:, 1]
+    y_all = pair_arr[:, 2]
+    rx_all = pair_arr[:, 3]
+    ry_all = pair_arr[:, 4]
+    ux_all = np.fromiter(
+        (row_bounds[int(r)][1] if int(r) in row_bounds else math.inf for r in rx_all),
+        dtype=np.float64,
+        count=len(rx_all),
+    )
+    uy_all = np.fromiter(
+        (row_bounds[int(r)][1] if int(r) in row_bounds else math.inf for r in ry_all),
+        dtype=np.float64,
+        count=len(ry_all),
+    )
+    cand = (
+        (row_nnz[rx_all] == 2)
+        & (row_nnz[ry_all] == 2)
+        & np.isfinite(ux_all)
+        & np.isfinite(uy_all)
+    )
+    if not np.any(cand):
+        return empty_i, empty_f, empty_i, empty_f, empty_f
+
+    cb = b_all[cand]
+    cx_col = x_all[cand]
+    cy_col = y_all[cand]
+    crx = rx_all[cand]
+    cry = ry_all[cand]
+    cux = ux_all[cand]
+    cuy = uy_all[cand]
+
+    target_rows = np.zeros(n_row, dtype=bool)
+    target_rows[crx] = True
+    target_rows[cry] = True
+    sel = target_rows[a_idx]
+    s_row = a_idx[sel]
+    s_col = col_of_nz[sel]
+    s_val = a_val[sel]
+    order = np.argsort(s_row, kind="mergesort")
+    s_row = s_row[order]
+    s_col = s_col[order]
+    s_val = s_val[order]
+    u_rows = s_row[0::2]
+    if len(u_rows) == 0:
+        return empty_i, empty_f, empty_i, empty_f, empty_f
+    c0 = s_col[0::2]
+    v0 = s_val[0::2]
+    c1 = s_col[1::2]
+    v1 = s_val[1::2]
+
+    px = np.searchsorted(u_rows, crx)
+    py = np.searchsorted(u_rows, cry)
+    rx_c0, rx_v0, rx_c1, rx_v1 = c0[px], v0[px], c1[px], v1[px]
+    ry_c0, ry_v0, ry_c1, ry_v1 = c0[py], v0[py], c1[py], v1[py]
+
+    x_fwd = (rx_c0 == cx_col) & (rx_c1 == cb)
+    x_rev = (rx_c0 == cb) & (rx_c1 == cx_col)
+    y_fwd = (ry_c0 == cy_col) & (ry_c1 == cb)
+    y_rev = (ry_c0 == cb) & (ry_c1 == cy_col)
+    valid = (x_fwd | x_rev) & (y_fwd | y_rev)
+    if not np.any(valid):
+        return empty_i, empty_f, empty_i, empty_f, empty_f
+
+    a_x = np.where(x_fwd, rx_v0, rx_v1)[valid]
+    c_bx = np.where(x_fwd, rx_v1, rx_v0)[valid]
+    a_y = np.where(y_fwd, ry_v0, ry_v1)[valid]
+    c_by = np.where(y_fwd, ry_v1, ry_v0)[valid]
+    vx_col = cx_col[valid]
+    vy_col = cy_col[valid]
+    vux = cux[valid]
+    vuy = cuy[valid]
+
+    m_x = np.abs(c_bx)
+    m_y = np.abs(c_by)
+    m_min = np.minimum(m_x, m_y)
+    m_max = np.maximum(m_x, m_y)
+    cond1 = (
+        (a_x != 0.0)
+        & (a_y != 0.0)
+        & ((c_bx * c_by) < 0.0)
+        & (m_min > 0.0)
+        & (m_max <= _HULL_MAX_M_RATIO * m_min)
+    )
+    if not np.any(cond1):
+        return empty_i, empty_f, empty_i, empty_f, empty_f
+
+    m_x = m_x[cond1]
+    m_y = m_y[cond1]
+    m_max = m_max[cond1]
+    w_x = m_y / m_max
+    w_y = m_x / m_max
+    coeff_x = w_x * a_x[cond1]
+    coeff_y = w_y * a_y[cond1]
+    rhs = w_x * vux[cond1] + w_y * vuy[cond1]
+    acx = np.abs(coeff_x)
+    acy = np.abs(coeff_y)
+    c_min = np.minimum(acx, acy)
+    c_max = np.maximum(acx, acy)
+    cond2 = (
+        np.isfinite(coeff_x)
+        & np.isfinite(coeff_y)
+        & np.isfinite(rhs)
+        & (c_min >= _HULL_MIN_COEFF)
+        & (c_max <= _HULL_MAX_M_RATIO * c_min)
+        & ((rhs == 0.0) | (np.abs(rhs) >= _HULL_MIN_RHS))
+    )
+    if not np.any(cond2):
+        return empty_i, empty_f, empty_i, empty_f, empty_f
+    return (
+        vx_col[cond1][cond2],
+        coeff_x[cond2],
+        vy_col[cond1][cond2],
+        coeff_y[cond2],
+        rhs[cond2],
+    )
+
+
 def _try_equilibrate_model(
     handle,
     *,
@@ -149,6 +291,8 @@ def _try_equilibrate_model(
     is_mip: bool = False,
     warm_primals: Sequence[float] | None = None,
     relaxed_bin_cols: Sequence[int] = (),
+    hull_pairs: Sequence[tuple[int, int, int, int, int]] = (),
+    hull_row_bounds: Mapping[int, tuple[float, float]] | None = None,
 ) -> _EquilibratedLpContext | None:
     """Build an exact power-of-2 Ruiz-equilibrated LP or MIP copy when conditioning is poor.
 
@@ -344,11 +488,46 @@ def _try_equilibrate_model(
     obj_exp = max(-30, min(30, obj_exp))
 
     a_val_s = a_val * np.ldexp(1.0, row_exp[a_idx] + col_exp[col_of_nz])
+    hull_cuts = None
+    if not is_mip and hull_pairs and hull_row_bounds is not None:
+        t_h0 = time.monotonic()
+        hx_c, hx_v, hy_c, hy_v, h_rhs = _extract_mutex_hull_cuts_from_csc(
+            n_row, a_idx, a_val, col_of_nz, hull_pairs, hull_row_bounds
+        )
+        if len(h_rhs):
+            sx = hx_v * np.ldexp(1.0, col_exp[hx_c])
+            sy = hy_v * np.ldexp(1.0, col_exp[hy_c])
+            asx = np.abs(sx)
+            asy = np.abs(sy)
+            c_lo = np.minimum(asx, asy)
+            c_hi = np.maximum(asx, asy)
+            cut_exp = np.clip(
+                -np.round(0.5 * (np.log2(c_lo) + np.log2(c_hi))).astype(np.int32), -35, 35
+            )
+            scale_r = np.ldexp(1.0, cut_exp)
+            keep = (c_lo * scale_r >= 1e-8) & (c_hi * scale_r <= 1e8) & np.isfinite(h_rhs * scale_r)
+            if np.any(keep):
+                hull_cuts = (
+                    hx_c[keep],
+                    (sx * scale_r)[keep],
+                    hy_c[keep],
+                    (sy * scale_r)[keep],
+                    (h_rhs * scale_r)[keep],
+                    time.monotonic() - t_h0,
+                )
+        if hull_cuts is None:
+            _log_stage(
+                "mutex_hull",
+                "added",
+                elapsed_seconds=time.monotonic() - t_h0,
+                status=f"cuts=0,skipped={len(hull_pairs)},equilibrated=true",
+            )
     col_lo_s = np.where(fin_lo, col_lo * np.ldexp(1.0, -col_exp), col_lo)
     col_hi_s = np.where(fin_hi, col_hi * np.ldexp(1.0, -col_exp), col_hi)
     row_lo_s = np.where(fin_rl, row_lo * np.ldexp(1.0, row_exp), row_lo)
     row_hi_s = np.where(fin_ru, row_hi * np.ldexp(1.0, row_exp), row_hi)
     col_cost_s = col_cost * np.ldexp(1.0, col_exp + obj_exp)
+    del a_val, col_of_nz, abs_a, act_rows, act_cols, act_abs, row_lo, row_hi
 
     sense_st, obj_sense = handle.getObjectiveSense()
     _check_highs_ok(sense_st, "getObjectiveSense(equilibrate)")
@@ -377,11 +556,41 @@ def _try_equilibrate_model(
     lp2.a_matrix_.start_ = a_start
     lp2.a_matrix_.index_ = a_idx
     lp2.a_matrix_.value_ = a_val_s
+    del a_start, a_idx, a_val_s, col_cost_s, col_lo_s, col_hi_s, row_lo_s, row_hi_s
 
     scaled_handle = highspy.Highs()
     # Lower small_matrix_value before passModel so extreme-range rows never drop real nonzeros.
     scaled_handle.setOptionValue("small_matrix_value", 1e-12)
     _check_highs_ok(scaled_handle.passModel(lp2), "passModel(equilibrate)")
+    del lp2
+    if hull_cuts is not None:
+        hx_c, sx_s, hy_c, sy_s, rhs_s, ext_dt = hull_cuts
+        t_add0 = time.monotonic()
+        n_cuts = len(rhs_s)
+        swap = hx_c > hy_c
+        c0 = np.where(swap, hy_c, hx_c)
+        v0 = np.where(swap, sy_s, sx_s)
+        c1 = np.where(swap, hx_c, hy_c)
+        v1 = np.where(swap, sx_s, sy_s)
+        lower = np.full(n_cuts, -highspy.kHighsInf, dtype=np.float64)
+        starts = np.arange(0, 2 * n_cuts, 2, dtype=np.int32)
+        indices = np.empty(2 * n_cuts, dtype=np.int32)
+        indices[0::2] = c0
+        indices[1::2] = c1
+        values = np.empty(2 * n_cuts, dtype=np.float64)
+        values[0::2] = v0
+        values[1::2] = v1
+        _check_highs_ok(
+            scaled_handle.addRows(n_cuts, lower, rhs_s, 2 * n_cuts, starts, indices, values),
+            "addRows(mutex_hull_eq)",
+        )
+        del hull_cuts, hx_c, sx_s, hy_c, sy_s, rhs_s, c0, v0, c1, v1, lower, starts, indices, values
+        _log_stage(
+            "mutex_hull",
+            "added",
+            elapsed_seconds=ext_dt + (time.monotonic() - t_add0),
+            status=f"cuts={n_cuts},skipped={len(hull_pairs) - n_cuts},equilibrated=true",
+        )
     seed_st, seed_val = handle.getOptionValue("random_seed")
     if seed_st == highspy.HighsStatus.kOk:
         _set_highs_option(scaled_handle, "random_seed", int(seed_val))
@@ -472,9 +681,21 @@ def _unscale_equilibrated_primals(ctx: _EquilibratedLpContext, scaled_col_value)
     return primals_np
 
 
-def _try_equilibrate_lp(handle, *, time_limit: float) -> _EquilibratedLpContext | None:
+def _try_equilibrate_lp(
+    handle,
+    *,
+    time_limit: float,
+    hull_pairs: Sequence[tuple[int, int, int, int, int]] = (),
+    hull_row_bounds: Mapping[int, tuple[float, float]] | None = None,
+) -> _EquilibratedLpContext | None:
     """Backward-compatible wrapper for pure LP exact power-of-2 Ruiz equilibration."""
-    return _try_equilibrate_model(handle, time_limit=time_limit, is_mip=False)
+    return _try_equilibrate_model(
+        handle,
+        time_limit=time_limit,
+        is_mip=False,
+        hull_pairs=hull_pairs,
+        hull_row_bounds=hull_row_bounds,
+    )
 
 
 def _extract_equilibrated_solution(ctx: _EquilibratedLpContext, model_status):
@@ -573,23 +794,31 @@ def _run_equilibrated_lp(
             out.append(v)
         return out
 
-    def _eval_sub(
-        x_vec: Sequence[float],
+    # Serial Dual Simplex warm-start requires presolve="off" on the unpresolved matrix;
+    # keep it to <=2M unpresolved rows where basis reuse beats parallel presolved HiPO
+    # without allocating a multi-GB unpresolved LU factorization.
+    use_ds_warmstart = int(sh.getNumRow()) <= _BENDERS_DUAL_SIMPLEX_MAX_ROWS
+    has_basis = False
+    basis_x: list[float] | None = None
+    ds_evals = 0
+    last_hipo_s = 20.0
+
+    def _run_hipo_sub(
+        sc_vals: list[float],
+        x_raw: Sequence[float],
         *,
         crossover: bool,
         tol: float,
         sub_budget: float,
     ):
-        if sub_budget <= 1.0:
-            return False, highspy.HighsModelStatus.kTimeLimit, None, None, None
+        nonlocal has_basis, basis_x, last_hipo_s
+        t_h0 = time.monotonic()
         sh.clearSolver()
+        sh.setOptionValue("presolve", "choose")
+        _set_root_lp_solver(sh)
         sh.setOptionValue("run_crossover", "on" if crossover else "off")
-        sh.setOptionValue("ipm_optimality_tolerance", tol)
+        sh.setOptionValue("ipm_optimality_tolerance", min(tol, 1e-6) if crossover else tol)
         sh.setOptionValue("hipo_system", "augmented")
-        sc_vals = [
-            float(x_vec[i]) * math.ldexp(1.0, -int(ctx.col_exp[c]))
-            for i, c in enumerate(dense_cols)
-        ]
         _check_highs_ok(
             sh.changeColsBounds(d, list(dense_cols), sc_vals, sc_vals),
             "changeColsBounds(benders_fix)",
@@ -597,7 +826,100 @@ def _run_equilibrated_lp(
         _set_highs_time_limit(sh, sub_budget, cumulative=True)
         if sh.run() == highspy.HighsStatus.kError:
             raise RuntimeError("HiGHS Benders 子问题求解执行错误")
+        dt_h = max(1.0, time.monotonic() - t_h0)
         st = sh.getModelStatus()
+        if use_ds_warmstart and crossover and st == highspy.HighsModelStatus.kOptimal:
+            basis_ok = bool(getattr(sh.getBasis(), "valid", False))
+            # Avoid warm-starting Dual Simplex from a trivially collapsed boundary basis
+            # where presolve reduced the entire model to a handful of rows (few IPM iters).
+            if basis_ok and len(ctx.orig_lo) >= _IPM_LP_MIN_COLS:
+                ipm_iters = int(sh.getInfo().ipm_iteration_count)
+                basis_ok = ipm_iters >= 12
+            has_basis = basis_ok
+            basis_x = [float(v) for v in x_raw] if basis_ok else None
+            if basis_ok:
+                last_hipo_s = dt_h
+        else:
+            has_basis = False
+            basis_x = None
+        return st
+
+    def _eval_sub(
+        x_vec: Sequence[float],
+        *,
+        crossover: bool,
+        tol: float,
+        sub_budget: float,
+    ):
+        nonlocal has_basis, basis_x, ds_evals
+        if sub_budget <= 1.0:
+            return False, highspy.HighsModelStatus.kTimeLimit, None, None, None, False
+        sc_vals = [
+            float(x_vec[i]) * math.ldexp(1.0, -int(ctx.col_exp[c]))
+            for i, c in enumerate(dense_cols)
+        ]
+        t_sub0 = time.monotonic()
+        had_vertex = False
+        # Moving a linking column strictly off its lower bound (e.g. 0 -> interior) unlocks
+        # previously collapsed coupled rows; solve the first interior point via HiPO+crossover
+        # instead of burning Dual Simplex pivots out of a degenerate boundary basis.
+        leaving_lower_bd = (
+            basis_x is not None
+            and len(ctx.orig_lo) >= _IPM_LP_MIN_COLS
+            and any(
+                fin_lo[i]
+                and abs(basis_x[i] - orig_lo[i]) <= 1e-9
+                and abs(float(x_vec[i]) - orig_lo[i]) > 1e-9
+                for i in range(d)
+            )
+        )
+        if use_ds_warmstart and has_basis and not leaving_lower_bd:
+            # Changing bounds on fixed linking columns preserves dual feasibility of the
+            # previous optimal basis, enabling direct Phase-II Dual Simplex warm-start.
+            sh.setOptionValue("presolve", "off")
+            sh.setOptionValue("solver", "simplex")
+            sh.setOptionValue("simplex_strategy", 1)
+            _check_highs_ok(
+                sh.changeColsBounds(d, list(dense_cols), sc_vals, sc_vals),
+                "changeColsBounds(benders_warm)",
+            )
+            ds_cap = max(20.0, 2.5 * last_hipo_s)
+            ds_budget = (
+                min(sub_budget, ds_cap, max(20.0, sub_budget * 0.65))
+                if sub_budget > 30.0
+                else sub_budget
+            )
+            _set_highs_time_limit(sh, ds_budget, cumulative=True)
+            if sh.run() == highspy.HighsStatus.kError:
+                raise RuntimeError("HiGHS Benders 热启动子问题求解执行错误")
+            st = sh.getModelStatus()
+            if st == highspy.HighsModelStatus.kOptimal:
+                ds_evals += 1
+                had_vertex = True
+                has_basis = bool(getattr(sh.getBasis(), "valid", False))
+                basis_x = [float(v) for v in x_vec] if has_basis else None
+            elif st == highspy.HighsModelStatus.kInfeasible:
+                has_basis = bool(getattr(sh.getBasis(), "valid", False))
+                return False, st, None, None, None, False
+            else:
+                rem_sub = sub_budget - (time.monotonic() - t_sub0)
+                if rem_sub <= 5.0:
+                    has_basis = False
+                    basis_x = None
+                    return False, st, None, None, None, False
+                st = _run_hipo_sub(
+                    sc_vals, x_vec, crossover=True, tol=min(tol, 1e-6), sub_budget=rem_sub
+                )
+                had_vertex = st == highspy.HighsModelStatus.kOptimal and has_basis
+        else:
+            # When Dual Simplex basis reuse is active, solve with HiPO + crossover to establish
+            # a full-support vertex basis; on >2M-row models keep caller's crossover setting.
+            want_cross = True if use_ds_warmstart else crossover
+            st = _run_hipo_sub(
+                sc_vals, x_vec, crossover=want_cross, tol=min(tol, 1e-6) if want_cross else tol, sub_budget=sub_budget
+            )
+            had_vertex = st == highspy.HighsModelStatus.kOptimal and want_cross
+
         sol = sh.getSolution()
         info = sh.getInfo()
         ok = (
@@ -607,13 +929,13 @@ def _run_equilibrated_lp(
             and info.primal_solution_status == highspy.SolutionStatus.kSolutionStatusFeasible
         )
         if not ok:
-            return False, st, None, None, None
+            return False, st, None, None, None, False
         obj = float(sh.getObjectiveValue()) * inv_obj_scale + ctx.unscaled_offset_rem
         grad = [float(sol.col_dual[c]) * rc_scales[i] for i, c in enumerate(dense_cols)]
         if not (math.isfinite(obj) and all(math.isfinite(g) for g in grad)):
-            return False, st, None, None, None
+            return False, st, None, None, None, False
         primals = _unscale_equilibrated_primals(ctx, sol.col_value)
-        return True, st, obj, grad, primals
+        return True, st, obj, grad, primals, had_vertex
 
     def _is_better(cand: float, best: float | None) -> bool:
         if best is None:
@@ -692,58 +1014,118 @@ def _run_equilibrated_lp(
 
     try:
         # Warm-start mode (e.g. LP polishing with integer schedule fixed): start at the
-        # relaxation sizing x_warm directly with crossover for an immediate vertex incumbent.
+        # relaxation sizing x_warm with HiPO+crossover, then reuse the optimal basis via
+        # cheap Dual Simplex Kelley refinement to re-optimize linking capacities.
         if warm_primals is not None and len(warm_primals) == len(ctx.orig_lo):
             x_warm = _clamp_vec([float(warm_primals[c]) for c in dense_cols])
             rem = deadline - time.monotonic()
             last_eval_x = x_warm
-            ok_w, st_w, obj_w, grad_w, prim_w = _eval_sub(
+            ok_w, st_w, obj_w, grad_w, prim_w, _hv_w = _eval_sub(
                 x_warm, crossover=True, tol=1e-6, sub_budget=min(max(0.0, rem - 2.0), 360.0)
             )
             evals += 1
             if ok_w and obj_w is not None and prim_w is not None:
                 best_obj, best_primals, best_x, best_had_crossover = obj_w, prim_w, x_warm, True
-                # Optional single damped polish step if gradient shows meaningful gain & budget permits.
-                rem = deadline - time.monotonic()
-                if rem > 220.0 and grad_w is not None:
+                best_conf = bool(conflict_probe(prim_w)) if conflict_probe else False
+                if grad_w is not None:
+                    cuts.append((x_warm, obj_w, grad_w, 0.0))
+                rem_after = deadline - time.monotonic()
+                refine_deadline = min(
+                    deadline - 2.0,
+                    time.monotonic() + min(max(0.0, rem_after * 0.45), 120.0),
+                )
+
+                def _try_warm_candidate(x_cand: list[float]) -> bool:
+                    nonlocal evals, best_obj, best_primals, best_x, best_conf, last_eval_x
+                    rem_r = refine_deadline - time.monotonic()
+                    if rem_r <= 1.5:
+                        return False
+                    last_eval_x = x_cand
+                    ok_k, _stk, obj_k, grad_k, prim_k, _hvk = _eval_sub(
+                        x_cand, crossover=True, tol=1e-6, sub_budget=rem_r
+                    )
+                    evals += 1
+                    if not (ok_k and obj_k is not None and prim_k is not None):
+                        return False
+                    if grad_k is not None:
+                        cuts.append((x_cand, obj_k, grad_k, 0.0))
+                    k_conf = bool(conflict_probe(prim_k)) if conflict_probe else False
+                    if (not k_conf and best_conf) or (
+                        k_conf == best_conf and _is_better(obj_k, best_obj)
+                    ):
+                        best_obj, best_primals, best_x, best_conf = obj_k, prim_k, x_cand, k_conf
+                    return True
+
+                if has_basis and grad_w is not None and (refine_deadline - time.monotonic()) > 2.0:
                     potential = sum(
                         abs(grad_w[i]) * max(1.0, abs(x_warm[i])) for i in range(d)
                     )
-                    if potential > 0.005 * max(1.0, abs(obj_w)):
+                    if potential > 1e-3 * max(1.0, abs(obj_w)):
                         step0 = max(1.0, math.ldexp(1.0, ctx.init_primal_shift))
                         x_try = list(x_warm)
                         for i in range(d):
-                            improving_up = grad_w[i] > 0.0 if maximizing else grad_w[i] < 0.0
-                            improving_dn = grad_w[i] < 0.0 if maximizing else grad_w[i] > 0.0
+                            improving_up = grad_w[i] > 1e-7 if maximizing else grad_w[i] < -1e-7
+                            improving_dn = grad_w[i] < -1e-7 if maximizing else grad_w[i] > 1e-7
                             if improving_up:
                                 x_try[i] = (
-                                    x_warm[i] * 1.35 if abs(x_warm[i]) > 1e-6 else x_warm[i] + step0
+                                    x_warm[i] * 2.0 if abs(x_warm[i]) > 1e-6 else x_warm[i] + step0
                                 )
                             elif improving_dn:
-                                x_try[i] = x_warm[i] * 0.70
+                                x_try[i] = x_warm[i] * 0.25 if abs(x_warm[i]) > 1e-6 else 0.0
                         x_try = _clamp_vec(x_try)
                         if any(abs(x_try[i] - x_warm[i]) > 1e-6 for i in range(d)):
-                            last_eval_x = x_try
-                            ok_2, _st2, obj_2, _g2, prim_2 = _eval_sub(
-                                x_try,
-                                crossover=True,
-                                tol=1e-6,
-                                sub_budget=min(max(0.0, rem - 5.0), 300.0),
-                            )
-                            evals += 1
-                            if ok_2 and obj_2 is not None and prim_2 is not None:
-                                w_conf = bool(conflict_probe(prim_w)) if conflict_probe else False
-                                t_conf = bool(conflict_probe(prim_2)) if conflict_probe else False
-                                if (not t_conf and w_conf) or (
-                                    t_conf == w_conf and _is_better(obj_2, best_obj)
-                                ):
-                                    best_obj, best_primals, best_x = obj_2, prim_2, x_try
+                            _try_warm_candidate(x_try)
+                        for _ in range(4):
+                            if not has_basis or (refine_deadline - time.monotonic()) <= 2.0:
+                                break
+                            mst_r, x_next_r, tb_r = _solve_master(cuts)
+                            if mst_r != highspy.HighsModelStatus.kOptimal or x_next_r is None or tb_r is None:
+                                # Master unbounded along current slope: expand geometrically (or jump
+                                # to finite bound) to bracket the optimum, then continue Kelley!
+                                last_g = cuts[-1][2]
+                                x_bnd = list(best_x)
+                                for i in range(d):
+                                    imp_dn = last_g[i] < -1e-7 if maximizing else last_g[i] > 1e-7
+                                    imp_up = last_g[i] > 1e-7 if maximizing else last_g[i] < -1e-7
+                                    if imp_dn:
+                                        if fin_lo[i]:
+                                            x_bnd[i] = orig_lo[i]
+                                        else:
+                                            x_bnd[i] = (
+                                                best_x[i] * 4.0
+                                                if best_x[i] < -1e-6
+                                                else best_x[i] - 4.0 * step0
+                                            )
+                                    elif imp_up:
+                                        if fin_hi[i]:
+                                            x_bnd[i] = orig_hi[i]
+                                        else:
+                                            x_bnd[i] = (
+                                                best_x[i] * 4.0
+                                                if best_x[i] > 1e-6
+                                                else best_x[i] + 4.0 * step0
+                                            )
+                                x_bnd = _clamp_vec(x_bnd)
+                                if not any(abs(x_bnd[i] - best_x[i]) > 1e-6 for i in range(d)):
+                                    break
+                                if not _try_warm_candidate(x_bnd):
+                                    break
+                                continue
+                            rel_r = abs(tb_r - best_obj) / max(1.0, abs(best_obj))
+                            if rel_r <= 5e-4 or all(
+                                abs(x_next_r[i] - best_x[i]) <= 1e-3 * max(1.0, abs(best_x[i]))
+                                for i in range(d)
+                            ):
+                                break
+                            if not _try_warm_candidate(x_next_r):
+                                break
             _log_stage(
                 "benders_lp",
                 "end",
                 elapsed_seconds=time.monotonic() - started,
                 status=(
-                    f"mode=warm_polish,cols={d},evals={evals},feasible={best_primals is not None},"
+                    f"mode=warm_polish,cols={d},evals={evals},ds_evals={ds_evals},"
+                    f"feasible={best_primals is not None},"
                     f"obj={best_obj if best_obj is not None else 'none'},rss_kib={_max_rss_kib()}"
                 ),
             )
@@ -774,36 +1156,51 @@ def _run_equilibrated_lp(
         )
 
         def _record_probe(
-            x_pt: list[float], *, crossover: bool = False, tol: float = 1e-4, cap: float = 240.0
+            x_pt: list[float], *, crossover: bool = False, tol: float = 1e-4, cap: float = 360.0
         ):
             nonlocal evals, best_obj, best_primals, best_x, best_had_crossover, last_eval_x
             rem = deadline - time.monotonic()
             if rem <= 5.0:
                 return False, None
+            will_build_basis = use_ds_warmstart and (
+                (not has_basis)
+                or (
+                    basis_x is not None
+                    and len(ctx.orig_lo) >= _IPM_LP_MIN_COLS
+                    and any(
+                        fin_lo[i]
+                        and abs(basis_x[i] - orig_lo[i]) <= 1e-9
+                        and abs(float(x_pt[i]) - orig_lo[i]) > 1e-9
+                        for i in range(d)
+                    )
+                )
+            )
+            eff_cap = max(cap, 480.0) if will_build_basis else cap
             last_eval_x = x_pt
-            ok, _st, obj, grad, prim = _eval_sub(
-                x_pt, crossover=crossover, tol=tol, sub_budget=min(rem - 2.0, cap)
+            ok, _st, obj, grad, prim, had_vertex = _eval_sub(
+                x_pt, crossover=crossover, tol=tol, sub_budget=min(rem - 2.0, eff_cap)
             )
             evals += 1
             if not ok or obj is None or grad is None or prim is None:
                 return False, None
-            margin = 0.0 if crossover else tol * max(1.0, abs(obj))
+            is_vertex = crossover or had_vertex
+            margin = 0.0 if is_vertex else tol * max(1.0, abs(obj))
             cuts.append((x_pt, obj, grad, margin))
             promote_vertex = (
-                crossover
+                is_vertex
                 and not best_had_crossover
                 and best_obj is not None
                 and abs(obj - best_obj) <= 1e-2 * max(1.0, abs(best_obj))
             )
             if _is_better(obj, best_obj) or promote_vertex or (
-                crossover
+                is_vertex
                 and best_obj is not None
                 and abs(obj - best_obj) <= 1e-5 * max(1.0, abs(best_obj))
             ):
                 best_obj = obj
                 best_primals = prim
                 best_x = x_pt
-                best_had_crossover = crossover
+                best_had_crossover = is_vertex
             return True, grad
 
         _ok0, g0 = _record_probe(x0)
@@ -876,7 +1273,7 @@ def _run_equilibrated_lp(
                 # strictly-positive (x, y) noise on every complementary pair, which would
                 # falsely mark clean families as conflicting.
                 if (not best_had_crossover) and (deadline - time.monotonic()) > min_cross_rem:
-                    ok_v, _gv = _record_probe(x_next, crossover=True, tol=1e-6, cap=360.0)
+                    ok_v, _gv = _record_probe(x_next, crossover=True, tol=1e-6, cap=450.0)
                     if ok_v:
                         mst_f, _xf, tb_f = _solve_master(cuts)
                         if mst_f == highspy.HighsModelStatus.kOptimal and tb_f is not None:
@@ -896,7 +1293,7 @@ def _run_equilibrated_lp(
                 abs(x_next[i] - best_x[i]) <= 1e-6 * max(1.0, abs(best_x[i])) for i in range(d)
             ):
                 if (not best_had_crossover) and (deadline - time.monotonic()) > min_cross_rem:
-                    _record_probe(x_next, crossover=True, tol=1e-6, cap=360.0)
+                    _record_probe(x_next, crossover=True, tol=1e-6, cap=450.0)
                 has_conflicts = bool(conflict_probe(best_primals)) if conflict_probe else False
                 converged_clean = (not has_conflicts) and (rel_gap <= 1e-3)
                 break
@@ -904,12 +1301,22 @@ def _run_equilibrated_lp(
             if not ok_n:
                 break
 
+        if (
+            best_primals is not None
+            and best_x is not None
+            and (not best_had_crossover)
+            and (deadline - time.monotonic()) > min_cross_rem
+        ):
+            _record_probe(best_x, crossover=True, tol=1e-6, cap=450.0)
+            has_conflicts = bool(conflict_probe(best_primals)) if conflict_probe else False
+
         _log_stage(
             "benders_lp",
             "end",
             elapsed_seconds=time.monotonic() - started,
             status=(
-                f"mode=kelley,cols={d},evals={evals},feasible={best_primals is not None},"
+                f"mode=kelley,cols={d},evals={evals},ds_evals={ds_evals},"
+                f"feasible={best_primals is not None},"
                 f"obj={best_obj if best_obj is not None else 'none'},"
                 f"bound={certified_bound if certified_bound is not None else 'none'},"
                 f"rel_gap={f'{rel_gap:.3e}' if rel_gap is not None else 'none'},"
@@ -943,6 +1350,8 @@ def _run_equilibrated_lp(
         rem_fb = deadline - time.monotonic()
         if rem_fb > 5.0:
             sh.clearSolver()
+            sh.setOptionValue("presolve", "choose")
+            _set_root_lp_solver(sh)
             sh.setOptionValue("run_crossover", "on")
             sh.setOptionValue("ipm_optimality_tolerance", 1e-7)
             _check_highs_ok(
@@ -957,6 +1366,9 @@ def _run_equilibrated_lp(
             return st, feas, obj, bb, gap, prim
         return highspy.HighsModelStatus.kTimeLimit, False, None, certified_bound, None, []
     finally:
+        sh.setOptionValue("presolve", "choose")
+        sh.setOptionValue("solver", "choose")
+        sh.setOptionValue("simplex_strategy", 1)
         sh.setOptionValue("run_crossover", "on")
         sh.setOptionValue("ipm_optimality_tolerance", 1e-7)
         if not (best_had_crossover and best_x is not None and last_eval_x == best_x):
@@ -1550,6 +1962,7 @@ def _relax_mutex_pairs_in_place(
     pairs: Sequence[tuple[int, int, int, int, int]],
     row_bounds: Mapping[int, tuple[float, float]],
 ) -> None:
+    """Box-relax mutex pairs in place (``b = 0`` continuous and Big-M upper bounds ``+inf``)."""
     import highspy
 
     n = len(pairs)
@@ -1567,8 +1980,173 @@ def _relax_mutex_pairs_in_place(
     )
     for pair in pairs:
         for row in pair[3:5]:
-            _check_highs_ok(handle.changeRowBounds(row, row_bounds[row][0], math.inf),
-                            "changeRowBounds(relax)")
+            _check_highs_ok(
+                handle.changeRowBounds(row, row_bounds[row][0], math.inf),
+                "changeRowBounds(relax)",
+            )
+
+
+def _add_mutex_convex_hull_cuts(
+    handle,
+    pairs: Sequence[tuple[int, int, int, int, int]],
+    row_bounds: Mapping[int, tuple[float, float]],
+) -> tuple[int, int]:
+    """Append conditioned Fourier-Motzkin convex-hull cuts for Round-0 LP relaxation.
+
+    Eliminating ``b`` from two valid original rows ``a_x x + c_bx b <= u_x`` and
+    ``a_y y + c_by b <= u_y`` with opposite-signed ``c_bx, c_by`` yields the exact
+    implied local convex-hull inequality ``w_x a_x x + w_y a_y y <= w_x u_x + w_y u_y``
+    without keeping binary columns or ill-conditioned tiny-M rows in the LP matrix.
+    Returns ``(orig_num_row, added_cut_count)`` for clean post-Round-0 deletion.
+    """
+    import highspy
+    import numpy as np
+
+    orig_num_row = int(handle.getNumRow())
+    if not pairs:
+        return orig_num_row, 0
+
+    t0 = time.monotonic()
+    unique_rows = sorted(
+        {
+            r
+            for _b, _x, _y, rx, ry in pairs
+            for r in (rx, ry)
+            if r in row_bounds and math.isfinite(row_bounds[r][1])
+        }
+    )
+    if not unique_rows:
+        return orig_num_row, 0
+
+    two_term: dict[int, tuple[int, float, int, float]] = {}
+    for start in range(0, len(unique_rows), _HIGHS_QUERY_CHUNK):
+        chunk = unique_rows[start : start + _HIGHS_QUERY_CHUNK]
+        status, starts, col_indices, values = handle.getRowsEntries(len(chunk), chunk)
+        _check_highs_ok(status, "getRowsEntries(mutex_hull)")
+        total_nz = len(col_indices)
+        chunk_len = len(chunk)
+        for i, r in enumerate(chunk):
+            begin = int(starts[i])
+            end = int(starts[i + 1]) if i + 1 < chunk_len else total_nz
+            if end - begin == 2:
+                two_term[r] = (
+                    int(col_indices[begin]),
+                    float(values[begin]),
+                    int(col_indices[begin + 1]),
+                    float(values[begin + 1]),
+                )
+
+    cut_c0: list[int] = []
+    cut_v0: list[float] = []
+    cut_c1: list[int] = []
+    cut_v1: list[float] = []
+    cut_rhs: list[float] = []
+
+    for bin_col, x_col, y_col, row_x, row_y in pairs:
+        rx = two_term.get(row_x)
+        ry = two_term.get(row_y)
+        if rx is None or ry is None:
+            continue
+        if rx[0] == x_col and rx[2] == bin_col:
+            a_x, c_bx = rx[1], rx[3]
+        elif rx[0] == bin_col and rx[2] == x_col:
+            c_bx, a_x = rx[1], rx[3]
+        else:
+            continue
+        if ry[0] == y_col and ry[2] == bin_col:
+            a_y, c_by = ry[1], ry[3]
+        elif ry[0] == bin_col and ry[2] == y_col:
+            c_by, a_y = ry[1], ry[3]
+        else:
+            continue
+        if a_x == 0.0 or a_y == 0.0 or c_bx * c_by >= 0.0:
+            continue
+        m_x = abs(c_bx)
+        m_y = abs(c_by)
+        m_min = m_x if m_x <= m_y else m_y
+        m_max = m_y if m_x <= m_y else m_x
+        if m_min <= 0.0 or m_max > _HULL_MAX_M_RATIO * m_min:
+            continue
+        w_x = m_y / m_max
+        w_y = m_x / m_max
+        cx = w_x * a_x
+        cy = w_y * a_y
+        rhs = w_x * row_bounds[row_x][1] + w_y * row_bounds[row_y][1]
+        if not (math.isfinite(cx) and math.isfinite(cy) and math.isfinite(rhs)):
+            continue
+        acx = abs(cx)
+        acy = abs(cy)
+        c_min = acx if acx <= acy else acy
+        c_max = acy if acx <= acy else acx
+        if c_min < _HULL_MIN_COEFF or c_max > _HULL_MAX_M_RATIO * c_min:
+            continue
+        if rhs != 0.0 and abs(rhs) < _HULL_MIN_RHS:
+            continue
+        if x_col < y_col:
+            cut_c0.append(x_col)
+            cut_v0.append(cx)
+            cut_c1.append(y_col)
+            cut_v1.append(cy)
+        else:
+            cut_c0.append(y_col)
+            cut_v0.append(cy)
+            cut_c1.append(x_col)
+            cut_v1.append(cx)
+        cut_rhs.append(rhs)
+
+    n_cuts = len(cut_rhs)
+    if n_cuts > 0:
+        lower = np.full(n_cuts, -highspy.kHighsInf, dtype=np.float64)
+        upper = np.asarray(cut_rhs, dtype=np.float64)
+        starts = np.arange(0, 2 * n_cuts, 2, dtype=np.int32)
+        indices = np.empty(2 * n_cuts, dtype=np.int32)
+        indices[0::2] = cut_c0
+        indices[1::2] = cut_c1
+        values = np.empty(2 * n_cuts, dtype=np.float64)
+        values[0::2] = cut_v0
+        values[1::2] = cut_v1
+        _check_highs_ok(
+            handle.addRows(n_cuts, lower, upper, 2 * n_cuts, starts, indices, values),
+            "addRows(mutex_hull)",
+        )
+    _log_stage(
+        "mutex_hull",
+        "added",
+        elapsed_seconds=time.monotonic() - t0,
+        status=f"cuts={n_cuts},skipped={len(pairs) - n_cuts}",
+    )
+    return orig_num_row, n_cuts
+
+
+def _delete_mutex_convex_hull_cuts(handle, orig_num_row: int, n_cuts: int) -> None:
+    """Remove appended Round-0 convex-hull rows, restoring exact original ``num_row``."""
+    if n_cuts <= 0:
+        return
+    import numpy as np
+
+    row_indices = np.arange(orig_num_row, orig_num_row + n_cuts, dtype=np.int32)
+    _check_highs_ok(
+        handle.deleteRows(n_cuts, row_indices),
+        "deleteRows(mutex_hull)",
+    )
+
+
+def _tighter_valid_bound(
+    sense: str,
+    b1: float | None,
+    b2: float | None,
+    obj: float | None = None,
+) -> float | None:
+    """Combine two valid global dual bounds for the same model and clamp against incumbent."""
+    if b1 is None:
+        out = b2
+    elif b2 is None:
+        out = b1
+    else:
+        out = max(b1, b2) if sense == "minimize" else min(b1, b2)
+    if out is not None and obj is not None:
+        out = min(out, obj) if sense == "minimize" else max(out, obj)
+    return out
 
 
 def _restore_mutex_pairs_in_place(
@@ -1593,8 +2171,10 @@ def _restore_mutex_pairs_in_place(
     )
     for idx in indices:
         for row in pairs[idx][3:5]:
-            _check_highs_ok(handle.changeRowBounds(row, *row_bounds[row]),
-                            "changeRowBounds(restore)")
+            _check_highs_ok(
+                handle.changeRowBounds(row, *row_bounds[row]),
+                "changeRowBounds(restore)",
+            )
 
 
 def _verify_relaxed_mutex_pairs(
@@ -1954,6 +2534,7 @@ def _run_lp_polish_incumbent(
                     polish_primals = reconstructed
     finally:
         eq_polish = None
+        gc.collect()
         if use_ipm:
             _set_highs_option(handle, "solver", "choose")
         _check_highs_ok(
@@ -2302,517 +2883,571 @@ def _run_on_demand_mutex_recovery(
         array("d", initial_incumbent) if initial_incumbent is not None else None
     )
     root_dual_bound: float | None = None
+    hull_orig_row = 0
+    hull_count = 0
 
-    for round_idx in range(max_rounds):
-        solve_budget = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
-        if solve_budget is None:
-            _log_stage("run", "skipped", status="budget_exhausted")
-            break
-        is_pure_lp_round = restored_count == 0 and not has_non_mutex_int
-        use_ipm = is_pure_lp_round and num_col >= _IPM_LP_MIN_COLS
-        round_started = time.monotonic()
-        eq_ctx: _EquilibratedLpContext | None = None
-        if is_pure_lp_round:
-            if use_ipm:
-                eq_ctx = _try_equilibrate_model(handle, time_limit=solve_budget, is_mip=False)
-        else:
-            can_equil_mip = (has_non_mutex_int is False) or (
-                has_non_mutex_int is True and bool(non_mutex_int_cols)
-            )
-            if can_equil_mip:
-                _check_highs_ok(handle.clearSolver(), "clearSolver(pre-mip-eq)")
-                relaxed_set_now = set(relaxed_indices)
-                active_ints = [
-                    pairs[idx][0] for idx in range(total_pairs) if idx not in relaxed_set_now
-                ] + list(non_mutex_int_cols)
-                eq_ctx = _try_equilibrate_model(
-                    handle,
-                    time_limit=solve_budget,
-                    integer_cols=active_ints,
-                    is_mip=bool(active_ints),
-                    warm_primals=best_incumbent_primals,
-                    relaxed_bin_cols=[pairs[idx][0] for idx in relaxed_indices],
-                )
-            if eq_ctx is None:
-                _prepare_mip_run(
-                    handle,
-                    num_col=num_col,
-                    explicit_threads=explicit_threads,
-                    incumbent_primals=best_incumbent_primals,
-                    relaxed_bin_cols=[pairs[idx][0] for idx in relaxed_indices],
-                )
-        if eq_ctx is not None:
+    def _drop_hull() -> None:
+        nonlocal hull_count
+        if hull_count > 0:
+            _delete_mutex_convex_hull_cuts(handle, hull_orig_row, hull_count)
+            hull_count = 0
+
+    try:
+        for round_idx in range(max_rounds):
+            solve_budget = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
+            if solve_budget is None:
+                _log_stage("run", "skipped", status="budget_exhausted")
+                break
+            is_pure_lp_round = restored_count == 0 and not has_non_mutex_int
+            use_ipm = is_pure_lp_round and num_col >= _IPM_LP_MIN_COLS
+            round_started = time.monotonic()
+            eq_ctx: _EquilibratedLpContext | None = None
             if is_pure_lp_round:
-                def _root_has_conf(cand_p, _relaxed=relaxed_indices):
-                    return any(
-                        float(cand_p[pairs[idx][1]]) > tol and float(cand_p[pairs[idx][2]]) > tol
-                        for idx in _relaxed
-                    )
-
-                model_status, feasible, objective, best_bound, gap, primals = _run_equilibrated_lp(
-                    eq_ctx,
-                    time_limit=solve_budget,
-                    conflict_probe=_root_has_conf if relaxed_indices else None,
-                )
-                round_elapsed = time.monotonic() - round_started
-            else:
-                if eq_ctx.scaled_handle.run() == highspy.HighsStatus.kError:
-                    raise RuntimeError("HiGHS 均衡求解执行错误")
-                round_elapsed = time.monotonic() - round_started
-                model_status = eq_ctx.scaled_handle.getModelStatus()
-                feasible, objective, best_bound, gap, primals = _extract_equilibrated_solution(
-                    eq_ctx, model_status
-                )
-                eq_ctx = None
-        else:
-            _set_highs_time_limit(handle, solve_budget, cumulative=is_pure_lp_round)
-            if use_ipm:
-                _set_root_lp_solver(handle)
-            try:
-                if handle.run() == highspy.HighsStatus.kError:
-                    raise RuntimeError("HiGHS 求解执行错误")
-                round_elapsed = time.monotonic() - round_started
-                # 在无解后重置 solver="choose" 前先读取状态与解，避免部分版本清空 model_status
-                model_status = handle.getModelStatus()
-                feasible, objective, best_bound, gap, primals = _extract_solution_data(
-                    handle, model_status
-                )
-            finally:
+                eager_hull = pairs if total_pairs <= _HULL_MAX_EAGER_PAIRS else ()
                 if use_ipm:
-                    _set_highs_option(handle, "solver", "choose")
-        last_status = model_status
-
-        if model_status == highspy.HighsModelStatus.kInfeasible:
-            _log_stage(
-                "mutex_round",
-                "end",
-                elapsed_seconds=round_elapsed,
-                status=f"round={round_idx},conflicts=0,added=0,rss_kib={_max_rss_kib()}",
-            )
-            if write_terminal_on_empty and sol_path is not None:
-                _write_solution(
-                    handle,
-                    model_status,
-                    sol_path,
-                    solve_domain="valid_relaxation",
-                    original_model_verified=True,
-                    model_num_columns=state.model_num_columns,
-                )
-            return last_status
-
-        if model_status in (
-            highspy.HighsModelStatus.kUnbounded,
-            highspy.HighsModelStatus.kUnboundedOrInfeasible,
-        ):
-            _log_stage(
-                "mutex_round",
-                "end",
-                elapsed_seconds=round_elapsed,
-                status=(
-                    f"round={round_idx},conflicts=0,"
-                    f"added={len(relaxed_indices)},rss_kib={_max_rss_kib()}"
-                ),
-            )
-            if out_domain is not None:
-                out_domain.append("original")
-            return _run_original_fallback(
-                handle,
-                sol_path,
-                deadline,
-                acceleration_mode,
-                pairs,
-                relaxed_indices,
-                row_bounds,
-                state,
-                round_count=round_idx + 1,
-                min_guard=min_guard,
-                io_margin=io_margin,
-                reason="relaxation_unbounded",
-                explicit_threads=explicit_threads,
-                incumbent_primals=best_incumbent_primals,
-                write_terminal_on_empty=write_terminal_on_empty,
-                non_mutex_int_cols=non_mutex_int_cols,
-                has_non_mutex_int=has_non_mutex_int,
-            )
-        if (
-            not is_pure_lp_round
-            and best_bound is not None
-            and state.best_obj is not None
-            and best_incumbent_primals is not None
-        ):
-            if state.sense == "minimize":
-                ub_gap = max(0.0, state.best_obj - best_bound) / max(1.0, abs(state.best_obj))
-            else:
-                ub_gap = max(0.0, best_bound - state.best_obj) / max(1.0, abs(state.best_obj))
-            state.record(
-                objective_value=state.best_obj,
-                primals=best_incumbent_primals,
-                model_status=highspy.HighsModelStatus.kTimeLimit,
-                best_bound=best_bound,
-                relative_gap=ub_gap,
-                solve_domain="valid_relaxation",
-                original_model_verified=True,
-                sol_path=sol_path,
-            )
-        if not feasible:
-            _log_stage(
-                "mutex_round",
-                "end",
-                elapsed_seconds=round_elapsed,
-                status=f"round={round_idx},conflicts=0,added=0,rss_kib={_max_rss_kib()}",
-            )
-            break
-
-        if round_idx == 0 and is_pure_lp_round and (
-            model_status == highspy.HighsModelStatus.kOptimal or best_bound is not None
-        ):
-            root_dual_bound = (
-                float(best_bound)
-                if best_bound is not None
-                else (float(objective) if objective is not None else None)
-            )
-            # Branch-and-bound fathoming: if this branch's valid LP relaxation bound is
-            # already no better than an incumbent from an earlier branch, prune immediately.
-            if cutoff_bound is not None and root_dual_bound is not None:
-                cutoff_tol = _FATHOM_REL_TOL * max(1.0, abs(cutoff_bound))
-                fathomed = (
-                    (state.sense == "minimize" and root_dual_bound >= cutoff_bound - cutoff_tol)
-                    or (state.sense == "maximize" and root_dual_bound <= cutoff_bound + cutoff_tol)
-                )
-                if fathomed:
-                    _log_stage(
-                        "mutex_round",
-                        "end",
-                        elapsed_seconds=round_elapsed,
-                        status=(
-                            f"round={round_idx},pruned_by_bound=true,"
-                            f"bound={root_dual_bound},cutoff={cutoff_bound},rss_kib={_max_rss_kib()}"
-                        ),
+                    eq_ctx = _try_equilibrate_model(
+                        handle,
+                        time_limit=solve_budget,
+                        is_mip=False,
+                        hull_pairs=eager_hull,
+                        hull_row_bounds=row_bounds,
                     )
-                    if out_pruned_bound is not None:
-                        out_pruned_bound.append(root_dual_bound)
-                    return highspy.HighsModelStatus.kOptimal
-
-        # Always check ALL remaining relaxed pairs across ALL families.
-        conflicting = [
-            idx
-            for idx in relaxed_indices
-            if float(primals[pairs[idx][1]]) > tol and float(primals[pairs[idx][2]]) > tol
-        ]
-        conflicts = len(conflicting)
-
-        if conflicts > 0 and is_pure_lp_round and model_status == highspy.HighsModelStatus.kOptimal:
-            assert objective is not None
-            tie_outcome = _resolve_degenerate_lp_conflicts(
-                handle,
-                pairs,
-                relaxed_indices,
-                conflicting,
-                row_bounds,
-                sense=state.sense,
-                z_star=float(objective),
-                deadline=deadline,
-                min_guard=min_guard,
-                io_margin=io_margin,
-                tol=tol,
-                sol_path=sol_path,
-                state=state,
-                round_idx=round_idx,
-                round_elapsed=round_elapsed,
-                acceleration_mode=acceleration_mode,
-                restored_count=restored_count,
-                equilibrated=eq_ctx,
-                pair_families=fam_of,
-            )
-            eq_ctx = None
-            if tie_outcome is not None:
-                outcome_kind, outcome_payload = tie_outcome
-                if outcome_kind == "resolved":
-                    return outcome_payload
-                if outcome_kind == "reduced":
-                    conflicting = outcome_payload
-                    conflicts = len(conflicting)
-        else:
-            eq_ctx = None
-
-        if conflicts == 0:
-            _log_stage(
-                "mutex_round",
-                "end",
-                elapsed_seconds=round_elapsed,
-                status=f"round={round_idx},conflicts=0,added=0,rss_kib={_max_rss_kib()}",
-            )
-            reconstructed = _reconstruct_mutex_primals(primals, pairs, relaxed_indices, tol)
-            verified = _verify_relaxed_mutex_pairs(
-                handle, reconstructed, pairs, relaxed_indices, row_bounds, tol=tol
-            )
-            is_pure_lp = not has_non_mutex_int
-
-            if not verified and is_pure_lp:
-                refine_budget = remaining_solve_budget(
-                    deadline, min_guard=min_guard, io_margin=io_margin
+                if eq_ctx is None and eager_hull and hull_count == 0:
+                    hull_orig_row, hull_count = _add_mutex_convex_hull_cuts(
+                        handle, eager_hull, row_bounds
+                    )
+            else:
+                can_equil_mip = (has_non_mutex_int is False) or (
+                    has_non_mutex_int is True and bool(non_mutex_int_cols)
                 )
-                if refine_budget is not None:
-                    basis = handle.getBasis()
-                    has_basis = bool(getattr(basis, "valid", False))
-                    _check_highs_ok(handle.clearSolver(), "clearSolver(refine)")
-                    if has_basis:
-                        _check_highs_ok(handle.setBasis(basis), "setBasis(refine)")
-                        _set_highs_option(handle, "presolve", "off")
-                    _set_highs_option(handle, "solver", "simplex")
-                    try:
-                        _set_highs_time_limit(handle, refine_budget)
-                        if handle.run() == highspy.HighsStatus.kError:
-                            raise RuntimeError("HiGHS Simplex 精修执行错误")
-                        model_status = handle.getModelStatus()
-                        feasible, objective, best_bound, gap, primals = _extract_solution_data(
-                            handle, model_status
+                if can_equil_mip:
+                    _check_highs_ok(handle.clearSolver(), "clearSolver(pre-mip-eq)")
+                    gc.collect()
+                    relaxed_set_now = set(relaxed_indices)
+                    active_ints = [
+                        pairs[idx][0] for idx in range(total_pairs) if idx not in relaxed_set_now
+                    ] + list(non_mutex_int_cols)
+                    eq_ctx = _try_equilibrate_model(
+                        handle,
+                        time_limit=solve_budget,
+                        integer_cols=active_ints,
+                        is_mip=bool(active_ints),
+                        warm_primals=best_incumbent_primals,
+                        relaxed_bin_cols=[pairs[idx][0] for idx in relaxed_indices],
+                    )
+                if eq_ctx is None:
+                    _prepare_mip_run(
+                        handle,
+                        num_col=num_col,
+                        explicit_threads=explicit_threads,
+                        incumbent_primals=best_incumbent_primals,
+                        relaxed_bin_cols=[pairs[idx][0] for idx in relaxed_indices],
+                    )
+            if eq_ctx is not None:
+                if is_pure_lp_round:
+                    def _root_has_conf(cand_p, _relaxed=relaxed_indices):
+                        return any(
+                            float(cand_p[pairs[idx][1]]) > tol and float(cand_p[pairs[idx][2]]) > tol
+                            for idx in _relaxed
                         )
-                    finally:
-                        _set_highs_option(handle, "solver", "choose")
-                        if has_basis:
-                            _set_highs_option(handle, "presolve", "choose")
-                    last_status = model_status
-                    if feasible:
-                        conflicting = [
-                            idx
-                            for idx in relaxed_indices
-                            if float(primals[pairs[idx][1]]) > tol
-                            and float(primals[pairs[idx][2]]) > tol
-                        ]
-                        conflicts = len(conflicting)
-                        if conflicts == 0:
-                            reconstructed = _reconstruct_mutex_primals(
-                                primals, pairs, relaxed_indices, tol
-                            )
-                            verified = _verify_relaxed_mutex_pairs(
-                                handle,
-                                reconstructed,
-                                pairs,
-                                relaxed_indices,
-                                row_bounds,
-                                tol=tol,
-                            )
 
-            if conflicts == 0 and verified:
-                assert objective is not None
-                state.record(
-                    objective_value=objective,
-                    primals=reconstructed,
-                    model_status=model_status,
-                    best_bound=best_bound,
-                    relative_gap=gap,
-                    solve_domain="valid_relaxation",
-                    original_model_verified=True,
-                    sol_path=sol_path,
-                )
+                    model_status, feasible, objective, best_bound, gap, primals = _run_equilibrated_lp(
+                        eq_ctx,
+                        time_limit=solve_budget,
+                        conflict_probe=_root_has_conf if relaxed_indices else None,
+                    )
+                    round_elapsed = time.monotonic() - round_started
+                else:
+                    if eq_ctx.scaled_handle.run() == highspy.HighsStatus.kError:
+                        raise RuntimeError("HiGHS 均衡求解执行错误")
+                    round_elapsed = time.monotonic() - round_started
+                    model_status = eq_ctx.scaled_handle.getModelStatus()
+                    feasible, objective, best_bound, gap, primals = _extract_equilibrated_solution(
+                        eq_ctx, model_status
+                    )
+                    eq_ctx = None
+            else:
+                _set_highs_time_limit(handle, solve_budget, cumulative=is_pure_lp_round)
+                if use_ipm:
+                    _set_root_lp_solver(handle)
+                try:
+                    if handle.run() == highspy.HighsStatus.kError:
+                        raise RuntimeError("HiGHS 求解执行错误")
+                    round_elapsed = time.monotonic() - round_started
+                    # 在无解后重置 solver="choose" 前先读取状态与解，避免部分版本清空 model_status
+                    model_status = handle.getModelStatus()
+                    feasible, objective, best_bound, gap, primals = _extract_solution_data(
+                        handle, model_status
+                    )
+                finally:
+                    if use_ipm:
+                        _set_highs_option(handle, "solver", "choose")
+            last_status = model_status
+
+            if model_status == highspy.HighsModelStatus.kInfeasible:
                 _log_stage(
-                    "acceleration",
-                    "applied",
-                    status=(
-                        f"requested={acceleration_mode},applied=on_demand_mutex,"
-                        f"pairs={total_pairs},rounds={round_idx + 1},restored={restored_count}"
-                    ),
+                    "mutex_round",
+                    "end",
+                    elapsed_seconds=round_elapsed,
+                    status=f"round={round_idx},conflicts=0,added=0,rss_kib={_max_rss_kib()}",
                 )
+                if write_terminal_on_empty and sol_path is not None:
+                    _write_solution(
+                        handle,
+                        model_status,
+                        sol_path,
+                        solve_domain="valid_relaxation",
+                        original_model_verified=True,
+                        model_num_columns=state.model_num_columns,
+                    )
                 return last_status
 
-            if out_domain is not None:
-                out_domain.append("original")
-            return _run_original_fallback(
-                handle,
-                sol_path,
-                deadline,
-                acceleration_mode,
-                pairs,
-                relaxed_indices,
-                row_bounds,
-                state,
-                round_count=round_idx + 1,
-                min_guard=min_guard,
-                io_margin=io_margin,
-                reason="verification_failed",
-                explicit_threads=explicit_threads,
-                incumbent_primals=best_incumbent_primals,
-                write_terminal_on_empty=write_terminal_on_empty,
-                non_mutex_int_cols=non_mutex_int_cols,
-                has_non_mutex_int=has_non_mutex_int,
-            )
-
-        # Family-wise restoration decision:
-        # If one family exceeds 50% conflict rate (with >=100 pairs), promote ONLY that
-        # family rather than globally restoring unrelated zero-conflict families.
-        fam_conf: dict[int, list[int]] = {}
-        for idx in conflicting:
-            fam_conf.setdefault(fam_of[idx], []).append(idx)
-
-        to_restore_set: set[int] = set(conflicting)
-        for f, f_indices in fam_conf.items():
-            f_total = fam_totals[f]
-            if f_total >= 100 and (fam_restored[f] + len(f_indices)) * 2 > f_total:
-                for idx in relaxed_indices:
-                    if fam_of[idx] == f:
-                        to_restore_set.add(idx)
-
-        to_restore = sorted(to_restore_set)
-        all_would_be_restored = (
-            total_pairs >= 100 and (restored_count + len(to_restore)) >= total_pairs
-        )
-        single_family_bailout = (
-            num_families <= 1
-            and total_pairs >= 100
-            and (restored_count + conflicts) * 2 > total_pairs
-        )
-        bailout = (
-            (round_idx + 1 >= max_rounds)
-            or (round_idx >= 2 and prev_conflicts is not None and conflicts >= prev_conflicts)
-            or all_would_be_restored
-            or single_family_bailout
-            or (remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin) is None)
-        )
-
-        # Before entering MIP B&B (either next round or fallback), try one fast LP polish
-        # projected from the LP relaxation so a verified incumbent is persisted & warm-started.
-        if is_pure_lp_round and best_incumbent_primals is None:
-            polish_avail = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
-            if polish_avail is not None and polish_avail > 1.0:
-                polish_active = list(range(total_pairs)) if bailout else sorted(
-                    set(range(total_pairs)) - (set(relaxed_indices) - to_restore_set)
+            if model_status in (
+                highspy.HighsModelStatus.kUnbounded,
+                highspy.HighsModelStatus.kUnboundedOrInfeasible,
+            ):
+                _log_stage(
+                    "mutex_round",
+                    "end",
+                    elapsed_seconds=round_elapsed,
+                    status=(
+                        f"round={round_idx},conflicts=0,"
+                        f"added={len(relaxed_indices)},rss_kib={_max_rss_kib()}"
+                    ),
                 )
-                polish_relaxed = [] if bailout else [
-                    idx for idx in relaxed_indices if idx not in to_restore_set
-                ]
-                _restore_mutex_pairs_in_place(handle, pairs, to_restore, row_bounds)
-                if bailout:
-                    rem = [idx for idx in relaxed_indices if idx not in to_restore_set]
-                    _restore_mutex_pairs_in_place(handle, pairs, rem, row_bounds)
-                polish_res = _run_lp_polish_incumbent(
+                _drop_hull()
+                if out_domain is not None:
+                    out_domain.append("original")
+                return _run_original_fallback(
                     handle,
-                    num_col=num_col,
-                    primals=primals,
-                    pairs=pairs,
-                    active_pair_indices=polish_active,
-                    relaxed_indices=polish_relaxed,
+                    sol_path,
+                    deadline,
+                    acceleration_mode,
+                    pairs,
+                    relaxed_indices,
+                    row_bounds,
+                    state,
+                    round_count=round_idx + 1,
+                    min_guard=min_guard,
+                    io_margin=io_margin,
+                    reason="relaxation_unbounded",
+                    explicit_threads=explicit_threads,
+                    incumbent_primals=best_incumbent_primals,
+                    write_terminal_on_empty=write_terminal_on_empty,
                     non_mutex_int_cols=non_mutex_int_cols,
-                    non_mutex_bounds=non_mutex_bounds or {},
-                    row_bounds=row_bounds,
-                    budget=min(polish_avail * 0.45, 540.0),
-                    tol=tol,
-                    sense=state.sense,
-                    pair_families=fam_of,
+                    has_non_mutex_int=has_non_mutex_int,
                 )
-                if polish_res is not None:
-                    p_obj, p_primals = polish_res
-                    best_incumbent_primals = p_primals
-                    p_gap = None
-                    if root_dual_bound is not None:
-                        if state.sense == "minimize":
-                            p_gap = max(0.0, p_obj - root_dual_bound) / max(1.0, abs(p_obj))
-                        else:
-                            p_gap = max(0.0, root_dual_bound - p_obj) / max(1.0, abs(p_obj))
+            if (
+                not is_pure_lp_round
+                and state.best_obj is not None
+                and best_incumbent_primals is not None
+            ):
+                eff_bound = _tighter_valid_bound(
+                    state.sense, best_bound, root_dual_bound, state.best_obj
+                )
+                if eff_bound is not None:
+                    if state.sense == "minimize":
+                        ub_gap = max(0.0, state.best_obj - eff_bound) / max(1.0, abs(state.best_obj))
+                    else:
+                        ub_gap = max(0.0, eff_bound - state.best_obj) / max(1.0, abs(state.best_obj))
                     state.record(
-                        objective_value=p_obj,
-                        primals=p_primals,
+                        objective_value=state.best_obj,
+                        primals=best_incumbent_primals,
                         model_status=highspy.HighsModelStatus.kTimeLimit,
-                        best_bound=root_dual_bound,
-                        relative_gap=p_gap,
-                        solve_domain="valid_relaxation" if root_dual_bound is not None else "restricted",
+                        best_bound=eff_bound,
+                        relative_gap=ub_gap,
+                        solve_domain="valid_relaxation",
                         original_model_verified=True,
                         sol_path=sol_path,
                     )
-                if bailout:
-                    # Pairs were already restored above for polish; pass empty relaxed_indices.
+            if not feasible:
+                _log_stage(
+                    "mutex_round",
+                    "end",
+                    elapsed_seconds=round_elapsed,
+                    status=f"round={round_idx},conflicts=0,added=0,rss_kib={_max_rss_kib()}",
+                )
+                break
+
+            if round_idx == 0 and is_pure_lp_round and (
+                model_status == highspy.HighsModelStatus.kOptimal or best_bound is not None
+            ):
+                root_dual_bound = (
+                    float(best_bound)
+                    if best_bound is not None
+                    else (float(objective) if objective is not None else None)
+                )
+                # Branch-and-bound fathoming: if this branch's valid LP relaxation bound is
+                # already no better than an incumbent from an earlier branch, prune immediately.
+                if cutoff_bound is not None and root_dual_bound is not None:
+                    cutoff_tol = _FATHOM_REL_TOL * max(1.0, abs(cutoff_bound))
+                    fathomed = (
+                        (state.sense == "minimize" and root_dual_bound >= cutoff_bound - cutoff_tol)
+                        or (state.sense == "maximize" and root_dual_bound <= cutoff_bound + cutoff_tol)
+                    )
+                    if fathomed:
+                        _log_stage(
+                            "mutex_round",
+                            "end",
+                            elapsed_seconds=round_elapsed,
+                            status=(
+                                f"round={round_idx},pruned_by_bound=true,"
+                                f"bound={root_dual_bound},cutoff={cutoff_bound},rss_kib={_max_rss_kib()}"
+                            ),
+                        )
+                        if out_pruned_bound is not None:
+                            out_pruned_bound.append(root_dual_bound)
+                        return highspy.HighsModelStatus.kOptimal
+
+            # Always check ALL remaining relaxed pairs across ALL families.
+            conflicting = [
+                idx
+                for idx in relaxed_indices
+                if float(primals[pairs[idx][1]]) > tol and float(primals[pairs[idx][2]]) > tol
+            ]
+            conflicts = len(conflicting)
+
+            lp_opt_for_tiebreak = (
+                model_status == highspy.HighsModelStatus.kOptimal
+                or (
+                    best_bound is not None
+                    and objective is not None
+                    and abs(float(best_bound) - float(objective))
+                    <= _TIEBREAK_MAX_REL_GAP * max(1.0, abs(float(objective)))
+                )
+            )
+            if conflicts > 0 and is_pure_lp_round and lp_opt_for_tiebreak:
+                assert objective is not None
+                tie_z_star = float(best_bound) if best_bound is not None else float(objective)
+                tie_outcome = _resolve_degenerate_lp_conflicts(
+                    handle,
+                    pairs,
+                    relaxed_indices,
+                    conflicting,
+                    row_bounds,
+                    sense=state.sense,
+                    z_star=tie_z_star,
+                    deadline=deadline,
+                    min_guard=min_guard,
+                    io_margin=io_margin,
+                    tol=tol,
+                    sol_path=sol_path,
+                    state=state,
+                    round_idx=round_idx,
+                    round_elapsed=round_elapsed,
+                    acceleration_mode=acceleration_mode,
+                    restored_count=restored_count,
+                    equilibrated=eq_ctx,
+                    pair_families=fam_of,
+                )
+                eq_ctx = None
+                if tie_outcome is not None:
+                    outcome_kind, outcome_payload = tie_outcome
+                    if outcome_kind == "resolved":
+                        return outcome_payload
+                    if outcome_kind == "reduced":
+                        conflicting = outcome_payload
+                        conflicts = len(conflicting)
+            else:
+                eq_ctx = None
+                gc.collect()
+
+            if conflicts == 0:
+                _log_stage(
+                    "mutex_round",
+                    "end",
+                    elapsed_seconds=round_elapsed,
+                    status=f"round={round_idx},conflicts=0,added=0,rss_kib={_max_rss_kib()}",
+                )
+                reconstructed = _reconstruct_mutex_primals(primals, pairs, relaxed_indices, tol)
+                verified = _verify_relaxed_mutex_pairs(
+                    handle, reconstructed, pairs, relaxed_indices, row_bounds, tol=tol
+                )
+                is_pure_lp = not has_non_mutex_int
+
+                if not verified and is_pure_lp:
+                    refine_budget = remaining_solve_budget(
+                        deadline, min_guard=min_guard, io_margin=io_margin
+                    )
+                    if refine_budget is not None:
+                        basis = handle.getBasis()
+                        has_basis = bool(getattr(basis, "valid", False))
+                        _check_highs_ok(handle.clearSolver(), "clearSolver(refine)")
+                        if has_basis:
+                            _check_highs_ok(handle.setBasis(basis), "setBasis(refine)")
+                            _set_highs_option(handle, "presolve", "off")
+                        _set_highs_option(handle, "solver", "simplex")
+                        try:
+                            _set_highs_time_limit(handle, refine_budget)
+                            if handle.run() == highspy.HighsStatus.kError:
+                                raise RuntimeError("HiGHS Simplex 精修执行错误")
+                            model_status = handle.getModelStatus()
+                            feasible, objective, best_bound, gap, primals = _extract_solution_data(
+                                handle, model_status
+                            )
+                        finally:
+                            _set_highs_option(handle, "solver", "choose")
+                            if has_basis:
+                                _set_highs_option(handle, "presolve", "choose")
+                        last_status = model_status
+                        if feasible:
+                            conflicting = [
+                                idx
+                                for idx in relaxed_indices
+                                if float(primals[pairs[idx][1]]) > tol
+                                and float(primals[pairs[idx][2]]) > tol
+                            ]
+                            conflicts = len(conflicting)
+                            if conflicts == 0:
+                                reconstructed = _reconstruct_mutex_primals(
+                                    primals, pairs, relaxed_indices, tol
+                                )
+                                verified = _verify_relaxed_mutex_pairs(
+                                    handle,
+                                    reconstructed,
+                                    pairs,
+                                    relaxed_indices,
+                                    row_bounds,
+                                    tol=tol,
+                                )
+
+                if conflicts == 0 and verified:
+                    assert objective is not None
+                    eff_bound = (
+                        _tighter_valid_bound(state.sense, best_bound, root_dual_bound, objective)
+                        if not is_pure_lp_round
+                        else best_bound
+                    )
+                    eff_gap = gap
+                    if eff_bound is not None and eff_bound != best_bound:
+                        if state.sense == "minimize":
+                            eff_gap = max(0.0, objective - eff_bound) / max(1.0, abs(objective))
+                        else:
+                            eff_gap = max(0.0, eff_bound - objective) / max(1.0, abs(objective))
+                    state.record(
+                        objective_value=objective,
+                        primals=reconstructed,
+                        model_status=model_status,
+                        best_bound=eff_bound,
+                        relative_gap=eff_gap,
+                        solve_domain="valid_relaxation",
+                        original_model_verified=True,
+                        sol_path=sol_path,
+                    )
+                    _log_stage(
+                        "acceleration",
+                        "applied",
+                        status=(
+                            f"requested={acceleration_mode},applied=on_demand_mutex,"
+                            f"pairs={total_pairs},rounds={round_idx + 1},restored={restored_count}"
+                        ),
+                    )
+                    return last_status
+
+                _drop_hull()
+                if out_domain is not None:
+                    out_domain.append("original")
+                return _run_original_fallback(
+                    handle,
+                    sol_path,
+                    deadline,
+                    acceleration_mode,
+                    pairs,
+                    relaxed_indices,
+                    row_bounds,
+                    state,
+                    round_count=round_idx + 1,
+                    min_guard=min_guard,
+                    io_margin=io_margin,
+                    reason="verification_failed",
+                    explicit_threads=explicit_threads,
+                    incumbent_primals=best_incumbent_primals,
+                    write_terminal_on_empty=write_terminal_on_empty,
+                    non_mutex_int_cols=non_mutex_int_cols,
+                    has_non_mutex_int=has_non_mutex_int,
+                )
+
+            # Family-wise restoration decision:
+            # If one family exceeds 50% conflict rate (with >=100 pairs), promote ONLY that
+            # family rather than globally restoring unrelated zero-conflict families.
+            fam_conf: dict[int, list[int]] = {}
+            for idx in conflicting:
+                fam_conf.setdefault(fam_of[idx], []).append(idx)
+
+            to_restore_set: set[int] = set(conflicting)
+            for f, f_indices in fam_conf.items():
+                f_total = fam_totals[f]
+                if f_total >= 100 and (fam_restored[f] + len(f_indices)) * 2 > f_total:
+                    for idx in relaxed_indices:
+                        if fam_of[idx] == f:
+                            to_restore_set.add(idx)
+
+            to_restore = sorted(to_restore_set)
+            all_would_be_restored = (
+                total_pairs >= 100 and (restored_count + len(to_restore)) >= total_pairs
+            )
+            single_family_bailout = (
+                num_families <= 1
+                and total_pairs >= 100
+                and (restored_count + conflicts) * 2 > total_pairs
+            )
+            bailout = (
+                (round_idx + 1 >= max_rounds)
+                or (round_idx >= 2 and prev_conflicts is not None and conflicts >= prev_conflicts)
+                or all_would_be_restored
+                or single_family_bailout
+                or (remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin) is None)
+            )
+
+            # Delete temporary Round-0 convex-hull cuts cleanly before LP polish / MIP so
+            # downstream models keep exact original row count and zero conditioning drag.
+            _drop_hull()
+
+            # Before entering MIP B&B (either next round or fallback), try one fast LP polish
+            # projected from the LP relaxation so a verified incumbent is persisted & warm-started.
+            if is_pure_lp_round and best_incumbent_primals is None:
+                polish_avail = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
+                if polish_avail is not None and polish_avail > 1.0:
+                    polish_active = list(range(total_pairs)) if bailout else sorted(
+                        set(range(total_pairs)) - (set(relaxed_indices) - to_restore_set)
+                    )
+                    polish_relaxed = [] if bailout else [
+                        idx for idx in relaxed_indices if idx not in to_restore_set
+                    ]
+                    _restore_mutex_pairs_in_place(handle, pairs, to_restore, row_bounds)
+                    if bailout:
+                        rem = [idx for idx in relaxed_indices if idx not in to_restore_set]
+                        _restore_mutex_pairs_in_place(handle, pairs, rem, row_bounds)
+                    polish_res = _run_lp_polish_incumbent(
+                        handle,
+                        num_col=num_col,
+                        primals=primals,
+                        pairs=pairs,
+                        active_pair_indices=polish_active,
+                        relaxed_indices=polish_relaxed,
+                        non_mutex_int_cols=non_mutex_int_cols,
+                        non_mutex_bounds=non_mutex_bounds or {},
+                        row_bounds=row_bounds,
+                        budget=min(polish_avail * 0.50, 540.0),
+                        tol=tol,
+                        sense=state.sense,
+                        pair_families=fam_of,
+                    )
+                    if polish_res is not None:
+                        p_obj, p_primals = polish_res
+                        best_incumbent_primals = p_primals
+                        p_gap = None
+                        if root_dual_bound is not None:
+                            if state.sense == "minimize":
+                                p_gap = max(0.0, p_obj - root_dual_bound) / max(1.0, abs(p_obj))
+                            else:
+                                p_gap = max(0.0, root_dual_bound - p_obj) / max(1.0, abs(p_obj))
+                        state.record(
+                            objective_value=p_obj,
+                            primals=p_primals,
+                            model_status=highspy.HighsModelStatus.kTimeLimit,
+                            best_bound=root_dual_bound,
+                            relative_gap=p_gap,
+                            solve_domain="valid_relaxation" if root_dual_bound is not None else "restricted",
+                            original_model_verified=True,
+                            sol_path=sol_path,
+                        )
+                    if bailout:
+                        # Pairs were already restored above for polish; pass empty relaxed_indices.
+                        _log_stage(
+                            "mutex_round",
+                            "end",
+                            elapsed_seconds=round_elapsed,
+                            status=(
+                                f"round={round_idx},conflicts={conflicts},"
+                                f"added={len(relaxed_indices)},rss_kib={_max_rss_kib()}"
+                            ),
+                        )
+                        if out_domain is not None:
+                            out_domain.append("original")
+                        return _run_original_fallback(
+                            handle,
+                            sol_path,
+                            deadline,
+                            acceleration_mode,
+                            pairs,
+                            [],
+                            row_bounds,
+                            state,
+                            round_count=round_idx + 1,
+                            min_guard=min_guard,
+                            io_margin=io_margin,
+                            explicit_threads=explicit_threads,
+                            incumbent_primals=best_incumbent_primals,
+                            write_terminal_on_empty=write_terminal_on_empty,
+                            non_mutex_int_cols=non_mutex_int_cols,
+                            has_non_mutex_int=has_non_mutex_int,
+                        )
+                    # Not bailing out: to_restore already restored; update bookkeeping & continue.
+                    for idx in to_restore:
+                        fam_restored[fam_of[idx]] += 1
+                    relaxed_indices = [idx for idx in relaxed_indices if idx not in to_restore_set]
+                    restored_count += len(to_restore)
+                    prev_conflicts = conflicts
                     _log_stage(
                         "mutex_round",
                         "end",
                         elapsed_seconds=round_elapsed,
                         status=(
                             f"round={round_idx},conflicts={conflicts},"
-                            f"added={len(relaxed_indices)},rss_kib={_max_rss_kib()}"
+                            f"added={len(to_restore)},rss_kib={_max_rss_kib()}"
                         ),
                     )
-                    if out_domain is not None:
-                        out_domain.append("original")
-                    return _run_original_fallback(
-                        handle,
-                        sol_path,
-                        deadline,
-                        acceleration_mode,
-                        pairs,
-                        [],
-                        row_bounds,
-                        state,
-                        round_count=round_idx + 1,
-                        min_guard=min_guard,
-                        io_margin=io_margin,
-                        explicit_threads=explicit_threads,
-                        incumbent_primals=best_incumbent_primals,
-                        write_terminal_on_empty=write_terminal_on_empty,
-                        non_mutex_int_cols=non_mutex_int_cols,
-                        has_non_mutex_int=has_non_mutex_int,
-                    )
-                # Not bailing out: to_restore already restored; update bookkeeping & continue.
-                for idx in to_restore:
-                    fam_restored[fam_of[idx]] += 1
-                relaxed_indices = [idx for idx in relaxed_indices if idx not in to_restore_set]
-                restored_count += len(to_restore)
-                prev_conflicts = conflicts
+                    continue
+
+            if bailout:
                 _log_stage(
                     "mutex_round",
                     "end",
                     elapsed_seconds=round_elapsed,
                     status=(
                         f"round={round_idx},conflicts={conflicts},"
-                        f"added={len(to_restore)},rss_kib={_max_rss_kib()}"
+                        f"added={len(relaxed_indices)},rss_kib={_max_rss_kib()}"
                     ),
                 )
-                continue
+                if out_domain is not None:
+                    out_domain.append("original")
+                return _run_original_fallback(
+                    handle,
+                    sol_path,
+                    deadline,
+                    acceleration_mode,
+                    pairs,
+                    relaxed_indices,
+                    row_bounds,
+                    state,
+                    round_count=round_idx + 1,
+                    min_guard=min_guard,
+                    io_margin=io_margin,
+                    explicit_threads=explicit_threads,
+                    incumbent_primals=best_incumbent_primals,
+                    write_terminal_on_empty=write_terminal_on_empty,
+                    non_mutex_int_cols=non_mutex_int_cols,
+                    has_non_mutex_int=has_non_mutex_int,
+                )
 
-        if bailout:
+            _restore_mutex_pairs_in_place(handle, pairs, to_restore, row_bounds)
+            for idx in to_restore:
+                fam_restored[fam_of[idx]] += 1
+            relaxed_indices = [idx for idx in relaxed_indices if idx not in to_restore_set]
+            restored_count += len(to_restore)
+            prev_conflicts = conflicts
             _log_stage(
                 "mutex_round",
                 "end",
                 elapsed_seconds=round_elapsed,
                 status=(
                     f"round={round_idx},conflicts={conflicts},"
-                    f"added={len(relaxed_indices)},rss_kib={_max_rss_kib()}"
+                    f"added={len(to_restore)},rss_kib={_max_rss_kib()}"
                 ),
             )
-            if out_domain is not None:
-                out_domain.append("original")
-            return _run_original_fallback(
-                handle,
-                sol_path,
-                deadline,
-                acceleration_mode,
-                pairs,
-                relaxed_indices,
-                row_bounds,
-                state,
-                round_count=round_idx + 1,
-                min_guard=min_guard,
-                io_margin=io_margin,
-                explicit_threads=explicit_threads,
-                incumbent_primals=best_incumbent_primals,
-                write_terminal_on_empty=write_terminal_on_empty,
-                non_mutex_int_cols=non_mutex_int_cols,
-                has_non_mutex_int=has_non_mutex_int,
-            )
-
-        _restore_mutex_pairs_in_place(handle, pairs, to_restore, row_bounds)
-        for idx in to_restore:
-            fam_restored[fam_of[idx]] += 1
-        relaxed_indices = [idx for idx in relaxed_indices if idx not in to_restore_set]
-        restored_count += len(to_restore)
-        prev_conflicts = conflicts
-        _log_stage(
-            "mutex_round",
-            "end",
-            elapsed_seconds=round_elapsed,
-            status=(
-                f"round={round_idx},conflicts={conflicts},"
-                f"added={len(to_restore)},rss_kib={_max_rss_kib()}"
-            ),
-        )
+    finally:
+        _drop_hull()
 
     if write_terminal_on_empty and not state.written and sol_path is not None:
         _write_solution_v1(
@@ -2895,7 +3530,8 @@ def _run_structured_milp(
         )
     )
 
-    # Stage 2: Universal Root LP Relaxation (relax ALL complementarity pairs AND all non-mutex ints).
+    # Stage 2: Universal Root LP Relaxation (relax ALL complementarity pairs AND all non-mutex ints,
+    # strengthened temporarily with conditioned convex-hull cuts deleted right after root LP).
     _relax_mutex_pairs_in_place(handle, pairs, row_bounds)
     n_int = len(all_non_mutex_ints)
     _check_highs_ok(
@@ -2928,29 +3564,49 @@ def _run_structured_milp(
     use_ipm = num_col >= _IPM_LP_MIN_COLS
     root_started = time.monotonic()
     root_method = "simplex"
-    eq_root = _try_equilibrate_lp(handle, time_limit=root_budget) if use_ipm else None
-    if eq_root is not None:
-        root_method = "hipo_eq"
-        root_status, root_feasible, root_obj, _rb, _rg, root_primals = _run_equilibrated_lp(
-            eq_root, time_limit=root_budget
-        )
-        root_elapsed = time.monotonic() - root_started
-        del eq_root
-    else:
-        _set_highs_time_limit(handle, root_budget, cumulative=True)
-        if use_ipm:
-            root_method = _set_root_lp_solver(handle)
-        try:
-            if handle.run() == highspy.HighsStatus.kError:
-                raise RuntimeError("HiGHS 根节点 LP 松弛求解错误")
-            root_elapsed = time.monotonic() - root_started
-            root_status = handle.getModelStatus()
-            root_feasible, root_obj, _rb, _rg, root_primals = _extract_solution_data(
-                handle, root_status
+    root_hull_orig_row = 0
+    root_hull_count = 0
+    try:
+        root_eager_hull = pairs if len(pairs) <= _HULL_MAX_EAGER_PAIRS else ()
+        eq_root = (
+            _try_equilibrate_lp(
+                handle,
+                time_limit=root_budget,
+                hull_pairs=root_eager_hull,
+                hull_row_bounds=row_bounds,
             )
-        finally:
+            if use_ipm
+            else None
+        )
+        if eq_root is not None:
+            root_method = "hipo_eq"
+            root_status, root_feasible, root_obj, _rb, _rg, root_primals = _run_equilibrated_lp(
+                eq_root, time_limit=root_budget
+            )
+            root_elapsed = time.monotonic() - root_started
+            del eq_root
+            gc.collect()
+        else:
+            if root_eager_hull:
+                root_hull_orig_row, root_hull_count = _add_mutex_convex_hull_cuts(
+                    handle, root_eager_hull, row_bounds
+                )
+            _set_highs_time_limit(handle, root_budget, cumulative=True)
             if use_ipm:
-                _set_highs_option(handle, "solver", "choose")
+                root_method = _set_root_lp_solver(handle)
+            try:
+                if handle.run() == highspy.HighsStatus.kError:
+                    raise RuntimeError("HiGHS 根节点 LP 松弛求解错误")
+                root_elapsed = time.monotonic() - root_started
+                root_status = handle.getModelStatus()
+                root_feasible, root_obj, _rb, _rg, root_primals = _extract_solution_data(
+                    handle, root_status
+                )
+            finally:
+                if use_ipm:
+                    _set_highs_option(handle, "solver", "choose")
+    finally:
+        _delete_mutex_convex_hull_cuts(handle, root_hull_orig_row, root_hull_count)
 
     _log_stage(
         f"root_{root_method}",

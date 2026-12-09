@@ -38,6 +38,8 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
+import numpy as np
+
 from .linear import LinearExpression
 from .matrix import MatrixColumns, MatrixRows, SparseModel
 from .relation_storage import AffineRows, BoundTable
@@ -169,6 +171,137 @@ class DirectPresolveResult:
     eliminated_cols: int
     eliminated_rows: int
     affine_substitutions: AffineSubstitutions = AffineSubstitutions.empty()
+
+
+class _FixedValuesMap(Mapping[str, float]):
+    """Compact Mapping[str, float] backed by presolve arrays (avoids multi-million-entry dicts)."""
+
+    __slots__ = (
+        "_sym_names",
+        "_sym_slots",
+        "_col_slots",
+        "_slot_to_decl",
+        "_col_state",
+        "_col_fixed_val",
+        "_extra",
+        "_state1_count",
+    )
+
+    def __init__(
+        self,
+        sym_names: Sequence[str],
+        sym_slots: Mapping[str, int],
+        col_slots: array,
+        slot_to_decl: array,
+        col_state: bytearray,
+        col_fixed_val: array,
+        extra: dict[str, float],
+        state1_count: int,
+    ) -> None:
+        self._sym_names = sym_names
+        self._sym_slots = sym_slots
+        self._col_slots = col_slots
+        self._slot_to_decl = slot_to_decl
+        self._col_state = col_state
+        self._col_fixed_val = col_fixed_val
+        self._extra = extra
+        self._state1_count = state1_count
+
+    def __getitem__(self, name: str) -> float:
+        slot = self._sym_slots.get(name)
+        if slot is not None and slot < len(self._slot_to_decl):
+            decl = int(self._slot_to_decl[slot])
+            if decl >= 0 and self._col_state[decl] == 1:
+                return float(self._col_fixed_val[decl])
+        return self._extra[name]
+
+    def get(self, name: str, default: Any = None) -> Any:
+        slot = self._sym_slots.get(name)
+        if slot is not None and slot < len(self._slot_to_decl):
+            decl = int(self._slot_to_decl[slot])
+            if decl >= 0 and self._col_state[decl] == 1:
+                return float(self._col_fixed_val[decl])
+        return self._extra.get(name, default)
+
+    def __contains__(self, name: object) -> bool:
+        if not isinstance(name, str):
+            return False
+        slot = self._sym_slots.get(name)
+        if slot is not None and slot < len(self._slot_to_decl):
+            decl = int(self._slot_to_decl[slot])
+            if decl >= 0 and self._col_state[decl] == 1:
+                return True
+        return name in self._extra
+
+    def __len__(self) -> int:
+        return self._state1_count + len(self._extra)
+
+    def __iter__(self) -> Iterator[str]:
+        names = self._sym_names
+        c_slots = self._col_slots
+        state_np = np.frombuffer(self._col_state, dtype=np.uint8)
+        for decl in np.flatnonzero(state_np == 1).tolist():
+            yield names[c_slots[decl]]
+        yield from self._extra
+
+
+def _build_csc_from_csr(
+    num_cols: int,
+    r_alive: bytearray,
+    r_offsets: array,
+    r_cols: array,
+    r_vals: array,
+    *,
+    with_pos: bool,
+) -> tuple[array, array, array | None]:
+    """Vectorized CSR->CSC transpose preserving exact ascending row order per column."""
+    alive_r = np.flatnonzero(np.frombuffer(r_alive, dtype=np.uint8)).astype(np.uint32)
+    if len(alive_r) == 0:
+        empty_off = array("Q")
+        empty_off.frombytes(np.zeros(num_cols + 1, dtype=np.uint64).tobytes())
+        return empty_off, array("I"), (array("Q") if with_pos else None)
+    off_np = np.frombuffer(r_offsets, dtype=np.uint64)
+    st = off_np[alive_r]
+    en = off_np[alive_r + 1]
+    degs = en - st
+    nz_r = degs > 0
+    if not bool(np.all(nz_r)):
+        alive_r = alive_r[nz_r]
+        st = st[nz_r]
+        degs = degs[nz_r]
+    tot = int(np.sum(degs))
+    if tot == 0:
+        empty_off = array("Q")
+        empty_off.frombytes(np.zeros(num_cols + 1, dtype=np.uint64).tobytes())
+        return empty_off, array("I"), (array("Q") if with_pos else None)
+    degs_i = degs.astype(np.int64)
+    base = np.cumsum(degs) - degs
+    pos_arr = (
+        np.repeat(st, degs_i)
+        + np.arange(tot, dtype=np.uint64)
+        - np.repeat(base, degs_i)
+    )
+    row_arr = np.repeat(alive_r, degs_i)
+    vals_sub = np.frombuffer(r_vals, dtype=np.float64)[pos_arr]
+    nz_v = vals_sub != 0.0
+    if not bool(np.all(nz_v)):
+        pos_arr = pos_arr[nz_v]
+        row_arr = row_arr[nz_v]
+    cols_sub = np.frombuffer(r_cols, dtype=np.uint32)[pos_arr]
+    counts = np.bincount(cols_sub, minlength=num_cols).astype(np.uint64)
+    offsets_np = np.empty(num_cols + 1, dtype=np.uint64)
+    offsets_np[0] = 0
+    np.cumsum(counts, out=offsets_np[1:])
+    order = np.argsort(cols_sub, kind="mergesort")
+    out_off = array("Q")
+    out_off.frombytes(offsets_np.tobytes())
+    out_rows = array("I")
+    out_rows.frombytes(np.ascontiguousarray(row_arr[order], dtype=np.uint32).tobytes())
+    if with_pos:
+        out_pos = array("Q")
+        out_pos.frombytes(np.ascontiguousarray(pos_arr[order], dtype=np.uint64).tobytes())
+        return out_off, out_rows, out_pos
+    return out_off, out_rows, None
 
 
 def _is_tautological_empty_row(sense_idx: int, eff_rhs: float) -> bool:
@@ -407,6 +540,7 @@ def _algebraic_presolve_core(
     sense: str,
     *,
     proven_fixed: Mapping[str, float] | None = None,
+    proven_zero_slots: np.ndarray | None = None,
     checkpoint: Callable[[], None] | None = None,
     sos1: Sequence[tuple[str, str, str]] = (),
     non_affine_names: AbstractSet[str] = frozenset(),
@@ -468,43 +602,76 @@ def _algebraic_presolve_core(
         decl = int(slot_to_decl[sym_slots[name]])
         col_obj[decl] += float(coeff)
 
-    # Initial fixed-column identification (Pass 0)
-    proven = proven_fixed or {}
-    active_col_count = orig_num_cols
-    fixed_count = 0
-    for decl in range(orig_num_cols):
-        if checkpoint is not None and decl % 4096 == 0:
-            checkpoint()
-        if col_is_sos1[decl]:
-            continue
-        lo = col_lo[decl]
-        hi = col_hi[decl]
-        has_lo = not math.isnan(lo)
-        has_hi = not math.isnan(hi)
-        val: float | None = None
-        if has_lo and has_hi and math.isfinite(lo) and lo == hi:
-            val = float(lo)
-        else:
-            name = sym_names[col_slots[decl]]
-            if name in proven:
-                cand = float(proven[name])
-                if (
-                    math.isfinite(cand)
-                    and (not has_lo or cand >= lo)
-                    and (not has_hi or cand <= hi)
-                ):
-                    val = cand
-        if val is not None and col_is_bin[decl] and val not in (0.0, 1.0):
-            val = None
-        if val is not None:
-            norm = _norm_zero(val)
+    # Initial fixed-column identification (Pass 0 — vectorized)
+    if checkpoint is not None:
+        checkpoint()
+    lo_np = np.frombuffer(col_lo, dtype=np.float64)
+    hi_np = np.frombuffer(col_hi, dtype=np.float64)
+    sos1_np = np.frombuffer(col_is_sos1, dtype=np.uint8)
+    bin_np = np.frombuffer(col_is_bin, dtype=np.uint8)
+    state_np = np.frombuffer(col_state, dtype=np.uint8)
+    fixed_val_np = np.frombuffer(col_fixed_val, dtype=np.float64)
+    slot_to_decl_np = np.frombuffer(slot_to_decl, dtype=np.int64)
+
+    box_fixed = (
+        (sos1_np == 0)
+        & np.isfinite(lo_np)
+        & np.isfinite(hi_np)
+        & (lo_np == hi_np)
+        & ((bin_np == 0) | (lo_np == 0.0) | (lo_np == 1.0))
+    )
+    if bool(np.any(box_fixed)):
+        state_np[box_fixed] = 1
+        vals_bf = lo_np[box_fixed]
+        fixed_val_np[box_fixed] = np.where(vals_bf == 0.0, 0.0, vals_bf)
+
+    if proven_zero_slots is not None and len(proven_zero_slots) > 0:
+        pz = np.asarray(proven_zero_slots, dtype=np.uint32)
+        pz = pz[pz < len(slot_to_decl_np)]
+        if len(pz) > 0:
+            decls_z = slot_to_decl_np[pz]
+            decls_z = decls_z[decls_z >= 0]
+            if len(decls_z) > 0:
+                lo_z = lo_np[decls_z]
+                hi_z = hi_np[decls_z]
+                with np.errstate(invalid="ignore"):
+                    ok_z = (
+                        (state_np[decls_z] == 0)
+                        & (sos1_np[decls_z] == 0)
+                        & (np.isnan(lo_z) | (0.0 >= lo_z))
+                        & (np.isnan(hi_z) | (0.0 <= hi_z))
+                    )
+                if bool(np.any(ok_z)):
+                    hit_z = decls_z[ok_z]
+                    state_np[hit_z] = 1
+                    fixed_val_np[hit_z] = 0.0
+
+    if proven_fixed:
+        for name, raw_val in proven_fixed.items():
+            slot = sym_slots.get(name)
+            if slot is None or slot >= len(slot_to_decl):
+                continue
+            decl = int(slot_to_decl[slot])
+            if decl < 0 or col_state[decl] != 0 or col_is_sos1[decl]:
+                continue
+            cand = float(raw_val)
+            if not math.isfinite(cand):
+                continue
+            lo = col_lo[decl]
+            hi = col_hi[decl]
+            if (not math.isnan(lo) and cand < lo) or (not math.isnan(hi) and cand > hi):
+                continue
+            if col_is_bin[decl] and cand not in (0.0, 1.0):
+                continue
             col_state[decl] = 1
-            col_fixed_val[decl] = norm
-            fixed_count += 1
-            active_col_count -= 1
+            col_fixed_val[decl] = _norm_zero(cand)
+
+    fixed_count = int(np.count_nonzero(state_np == 1))
+    active_col_count = orig_num_cols - fixed_count
 
     # Preserve existing invariant: leave all-fixed models untouched so MPS keeps >= 1 column.
     if active_col_count == 0:
+        del lo_np, hi_np, sos1_np, bin_np, state_np, fixed_val_np, slot_to_decl_np
         frozen = SparseModel.freeze(columns, rows, objective, sense, checkpoint, sos1=sos1)
         slot_to_pos = array("q", [-1]) * num_symbols
         for decl in range(orig_num_cols):
@@ -519,13 +686,13 @@ def _algebraic_presolve_core(
             affine_substitutions=AffineSubstitutions.empty(),
         )
 
-    # Fold initial fixed objective terms ONCE
-    for decl in range(orig_num_cols):
-        if col_state[decl] == 1:
-            c = col_obj[decl]
-            if c != 0.0:
-                obj_const_parts.append(c * col_fixed_val[decl])
-                col_obj[decl] = 0.0
+    # Fold initial fixed objective terms ONCE (exact ascending decl order for math.fsum)
+    obj_np = np.frombuffer(col_obj, dtype=np.float64)
+    nz_fix_obj = np.flatnonzero((state_np == 1) & (obj_np != 0.0))
+    for decl in nz_fix_obj.tolist():
+        obj_const_parts.append(col_obj[decl] * col_fixed_val[decl])
+        col_obj[decl] = 0.0
+    del obj_np, lo_np, hi_np, sos1_np, bin_np, state_np, fixed_val_np, slot_to_decl_np
 
     # Pass 0+1: Read raw AffineRows once, protect binary-adjacent columns,
     # fold fixed columns, drop tautological empty rows, absorb singleton rows.
@@ -552,15 +719,13 @@ def _algebraic_presolve_core(
     col_xor_row = array("I", [0]) * orig_num_cols
     eliminated_rows = 0
 
-    for row_decl in range(orig_num_rows):
-        if checkpoint is not None and row_decl % 4096 == 0:
-            checkpoint()
+    def _process_scalar_row(row_decl: int) -> None:
+        nonlocal eliminated_rows
         rid = orig_row_ids[row_decl]
         start_at = orig_offsets[rid]
         end_at = orig_offsets[rid + 1]
         sense_idx = int(orig_senses[rid])
 
-        # Coalesce duplicate slots (matching AffineRows.terms) and separate fixed vs active.
         row_terms_map: dict[int, float] | None = None
         active_d0 = -1
         active_v0 = 0.0
@@ -570,7 +735,6 @@ def _algebraic_presolve_core(
         fixed_contribs: list[float] = []
         has_binary = False
 
-        # Fast coalescing for 1..N terms without dict allocation in the common 1..2 term case.
         for at in range(start_at, end_at):
             coeff = orig_coeffs[at]
             if coeff == 0.0:
@@ -643,8 +807,7 @@ def _algebraic_presolve_core(
         if n_terms == 0:
             if _is_tautological_empty_row(sense_idx, eff_rhs):
                 eliminated_rows += 1
-                continue
-            # Keep contradictory empty row so HiGHS reports infeasible.
+                return
         elif n_terms == 1:
             d0, a0 = terms_list[0]
             if not col_is_bin[d0] and not col_is_sos1[d0] and not col_ill_cond[d0]:
@@ -655,7 +818,7 @@ def _algebraic_presolve_core(
                     col_lo[d0] = nlo
                     col_hi[d0] = nhi
                     eliminated_rows += 1
-                    continue
+                    return
 
         r_idx = len(r_alive)
         for d, a in terms_list:
@@ -670,6 +833,305 @@ def _algebraic_presolve_core(
         r_orig_decl.append(row_decl)
         r_nnz.append(n_terms)
         r_alive.append(1)
+
+    def _process_vec_run(run_start: int, run_end: int) -> None:
+        """Vectorized Pass 0+1 over a contiguous run of sparse rows (deg <= 64)."""
+        nonlocal eliminated_rows
+        m = run_end - run_start
+        if m <= 0:
+            return
+        if m < 32:
+            for rd in range(run_start, run_end):
+                _process_scalar_row(rd)
+            return
+
+        orig_off_np = np.frombuffer(orig_offsets, dtype=np.uint64)
+        orig_col_np = np.frombuffer(orig_cols, dtype=np.uint32)
+        orig_cof_np = np.frombuffer(orig_coeffs, dtype=np.float64)
+        orig_sen_np = np.frombuffer(orig_senses, dtype=np.uint8)
+        orig_rid_np = np.frombuffer(orig_row_ids, dtype=np.uint32)
+        orig_con_np = np.frombuffer(orig_constants, dtype=np.float64)
+        orig_rhs_np = np.frombuffer(orig_rhs, dtype=np.float64)
+        s2d_np = np.frombuffer(slot_to_decl, dtype=np.int64)
+        state_v = np.frombuffer(col_state, dtype=np.uint8)
+        fval_v = np.frombuffer(col_fixed_val, dtype=np.float64)
+        bin_v = np.frombuffer(col_is_bin, dtype=np.uint8)
+        sos1_v = np.frombuffer(col_is_sos1, dtype=np.uint8)
+        prot_v = np.frombuffer(col_protected, dtype=np.uint8)
+        ill_v = np.frombuffer(col_ill_cond, dtype=np.uint8)
+        lo_v = np.frombuffer(col_lo, dtype=np.float64)
+        hi_v = np.frombuffer(col_hi, dtype=np.float64)
+        deg_v = np.frombuffer(col_deg, dtype=np.uint32)
+        xor_v = np.frombuffer(col_xor_row, dtype=np.uint32)
+
+        rids = orig_rid_np[run_start:run_end]
+        st = orig_off_np[rids]
+        en = orig_off_np[rids + 1]
+        degs = en - st
+        senses_r = orig_sen_np[rids]
+        tot_nz = int(np.sum(degs))
+        if tot_nz == 0:
+            eff_rhs_r = orig_rhs_np[run_start:run_end] - orig_con_np[run_start:run_end]
+            taut = (
+                ((senses_r == 0) & (eff_rhs_r == 0.0))
+                | ((senses_r == 1) & (eff_rhs_r >= 0.0))
+                | ((senses_r == 2) & (eff_rhs_r <= 0.0))
+            )
+            eliminated_rows += int(np.count_nonzero(taut))
+            keep_idx = np.flatnonzero(~taut)
+            nk = len(keep_idx)
+            if nk > 0:
+                base_col_off = len(r_cols)
+                r_offsets.frombytes(np.full(nk, base_col_off, dtype=np.uint64).tobytes())
+                r_sense.extend(senses_r[keep_idx].tobytes())
+                r_eff_rhs.frombytes(np.ascontiguousarray(eff_rhs_r[keep_idx], dtype=np.float64).tobytes())
+                r_eff_comp.frombytes(np.zeros(nk, dtype=np.float64).tobytes())
+                r_orig_decl.frombytes((keep_idx.astype(np.uint32) + np.uint32(run_start)).tobytes())
+                r_nnz.frombytes(np.zeros(nk, dtype=np.uint32).tobytes())
+                r_alive.extend(b"\x01" * nk)
+            return
+
+        nz_rows = degs > 0
+        loc_nz = np.flatnonzero(nz_rows).astype(np.uint32)
+        st_nz = st[nz_rows]
+        degs_nz = degs[nz_rows]
+        degs_nz_i = degs_nz.astype(np.int64)
+        base_nz = np.cumsum(degs_nz) - degs_nz
+        pos_arr = (
+            np.repeat(st_nz, degs_nz_i)
+            + np.arange(tot_nz, dtype=np.uint64)
+            - np.repeat(base_nz, degs_nz_i)
+        )
+        row_loc = np.repeat(loc_nz, degs_nz_i)
+        coeffs = orig_cof_np[pos_arr]
+        nz_c = coeffs != 0.0
+        if not bool(np.all(nz_c)):
+            row_loc = row_loc[nz_c]
+            pos_arr = pos_arr[nz_c]
+            coeffs = coeffs[nz_c]
+        decls = s2d_np[orig_col_np[pos_arr]].astype(np.uint32)
+
+        # Verify zero duplicate decls within any row (if any occur, fall back to exact scalar).
+        if len(row_loc) > 1:
+            keys = (row_loc.astype(np.int64) << 32) | decls.astype(np.int64)
+            ks = np.sort(keys)
+            if bool(np.any(ks[1:] == ks[:-1])):
+                del orig_off_np, orig_col_np, orig_cof_np, orig_sen_np, orig_rid_np
+                del orig_con_np, orig_rhs_np, s2d_np, state_v, fval_v, bin_v, sos1_v
+                del prot_v, ill_v, lo_v, hi_v, deg_v, xor_v
+                for rd in range(run_start, run_end):
+                    _process_scalar_row(rd)
+                return
+
+        is_fix = state_v[decls] == 1
+        # Check for rows with >= 2 nonzero fixed contributions (needs exact math.fsum)
+        single_fix = np.zeros(m, dtype=np.float64)
+        if bool(np.any(is_fix)):
+            f_rows = row_loc[is_fix]
+            f_prod = coeffs[is_fix] * fval_v[decls[is_fix]]
+            nz_fp = f_prod != 0.0
+            if bool(np.any(nz_fp)):
+                nz_fr = f_rows[nz_fp]
+                nz_fv = f_prod[nz_fp]
+                f_cnt = np.bincount(nz_fr, minlength=m)
+                if int(f_cnt.max()) >= 2:
+                    del orig_off_np, orig_col_np, orig_cof_np, orig_sen_np, orig_rid_np
+                    del orig_con_np, orig_rhs_np, s2d_np, state_v, fval_v, bin_v, sos1_v
+                    del prot_v, ill_v, lo_v, hi_v, deg_v, xor_v
+                    for rd in range(run_start, run_end):
+                        _process_scalar_row(rd)
+                    return
+                single_fix[nz_fr] = nz_fv
+        eff_rhs_r = orig_rhs_np[run_start:run_end] - (orig_con_np[run_start:run_end] + single_fix)
+
+        has_bin_r = np.zeros(m, dtype=np.bool_)
+        bin_hits = bin_v[decls] != 0
+        if bool(np.any(bin_hits)):
+            has_bin_r[row_loc[bin_hits]] = True
+
+        act_mask = ~is_fix
+        act_row = row_loc[act_mask]
+        act_d = decls[act_mask]
+        act_v = coeffs[act_mask]
+        act_cnt = np.bincount(act_row, minlength=m).astype(np.uint32)
+
+        # Sparse ill-conditioning check for 2 <= act_cnt <= 64
+        row_ill = np.zeros(m, dtype=np.bool_)
+        n_act = len(act_row)
+        if n_act > 0:
+            # Segment start indices in act_row (act_row is monotonically non-decreasing)
+            seg_starts = np.empty(int(np.count_nonzero(act_cnt > 0)), dtype=np.int64)
+            seg_rows = np.flatnonzero(act_cnt > 0)
+            seg_cnts = act_cnt[seg_rows]
+            seg_starts[0] = 0
+            if len(seg_cnts) > 1:
+                np.cumsum(seg_cnts[:-1], out=seg_starts[1:])
+            abs_av = np.abs(act_v)
+            r_min = np.minimum.reduceat(abs_av, seg_starts)
+            r_max = np.maximum.reduceat(abs_av, seg_starts)
+            ill_seg = (seg_cnts >= 2) & (seg_cnts <= 64) & (r_min > 0.0) & (r_max > 1e8 * r_min)
+            if bool(np.any(ill_seg)):
+                row_ill[seg_rows[ill_seg]] = True
+
+        # If any ill-conditioned row in this run touches a column that also appears in a
+        # singleton row in this run, fall back to exact row order so col_ill_cond timing matches.
+        if bool(np.any(row_ill)) and bool(np.any(act_cnt == 1)):
+            s1_cols = act_d[act_cnt[act_row] == 1]
+            ill_cols = act_d[row_ill[act_row]]
+            if len(np.intersect1d(s1_cols, ill_cols)) > 0:
+                del orig_off_np, orig_col_np, orig_cof_np, orig_sen_np, orig_rid_np
+                del orig_con_np, orig_rhs_np, s2d_np, state_v, fval_v, bin_v, sos1_v
+                del prot_v, ill_v, lo_v, hi_v, deg_v, xor_v
+                for rd in range(run_start, run_end):
+                    _process_scalar_row(rd)
+                return
+
+        # Apply protections on active terms of binary/ill-conditioned rows
+        row_prot = has_bin_r | row_ill
+        if n_act > 0 and bool(np.any(row_prot)):
+            prot_v[act_d[row_prot[act_row]]] = 1
+        if n_act > 0 and bool(np.any(row_ill)):
+            ill_v[act_d[row_ill[act_row]]] = 1
+
+        dropped = np.zeros(m, dtype=np.bool_)
+
+        # Empty rows (act_cnt == 0)
+        empty_r = np.flatnonzero(act_cnt == 0)
+        if len(empty_r) > 0:
+            es = senses_r[empty_r]
+            er = eff_rhs_r[empty_r]
+            taut = (
+                ((es == 0) & (er == 0.0))
+                | ((es == 1) & (er >= 0.0))
+                | ((es == 2) & (er <= 0.0))
+            )
+            if bool(np.any(taut)):
+                dropped[empty_r[taut]] = True
+
+        # Singleton rows (act_cnt == 1)
+        s1_mask_act = act_cnt[act_row] == 1 if n_act > 0 else np.zeros(0, dtype=np.bool_)
+        if bool(np.any(s1_mask_act)):
+            s1_r = act_row[s1_mask_act]
+            s1_d = act_d[s1_mask_act]
+            s1_a = act_v[s1_mask_act]
+            s1_sen = senses_r[s1_r]
+            s1_rhs = eff_rhs_r[s1_r]
+            # Fast vectorized path for unique-d0 singletons with eff_rhs == 0.0 (exact val == 0.0)
+            _, inv_u, cnt_u = np.unique(s1_d, return_inverse=True, return_counts=True)
+            is_uniq_d = cnt_u[inv_u] == 1
+            elig = (
+                is_uniq_d
+                & (s1_rhs == 0.0)
+                & (bin_v[s1_d] == 0)
+                & (sos1_v[s1_d] == 0)
+                & (ill_v[s1_d] == 0)
+                & np.isfinite(s1_a)
+                & (np.abs(s1_a) >= _MIN_PIVOT)
+            )
+            if bool(np.any(elig)):
+                er_r = s1_r[elig]
+                er_d = s1_d[elig]
+                er_a = s1_a[elig]
+                er_s = s1_sen[elig]
+                cur_lo = lo_v[er_d]
+                cur_hi = hi_v[er_d]
+                is_eq = er_s == 0
+                is_ub = (~is_eq) & (((er_s == 1) & (er_a > 0.0)) | ((er_s == 2) & (er_a < 0.0)))
+                is_lb = (~is_eq) & (~is_ub)
+                with np.errstate(invalid="ignore"):
+                    nlo_eq = np.where(np.isnan(cur_lo), 0.0, np.maximum(cur_lo, 0.0))
+                    nhi_eq = np.where(np.isnan(cur_hi), 0.0, np.minimum(cur_hi, 0.0))
+                    nhi_ub = np.where(np.isnan(cur_hi), 0.0, np.minimum(cur_hi, 0.0))
+                    nlo_lb = np.where(np.isnan(cur_lo), 0.0, np.maximum(cur_lo, 0.0))
+                    nlo = np.where(is_eq, nlo_eq, np.where(is_lb, nlo_lb, cur_lo))
+                    nhi = np.where(is_eq, nhi_eq, np.where(is_ub, nhi_ub, cur_hi))
+                    ok_s = np.isnan(nlo) | np.isnan(nhi) | (nlo <= nhi)
+                if bool(np.any(ok_s)):
+                    ok_d = er_d[ok_s]
+                    lo_v[ok_d] = nlo[ok_s]
+                    hi_v[ok_d] = nhi[ok_s]
+                    dropped[er_r[ok_s]] = True
+            # Scalar exact _tighten_from_singleton for remaining singletons (nonzero rhs or duplicate d0)
+            rem_idx = np.flatnonzero(~elig)
+            for k in rem_idx.tolist():
+                d0 = int(s1_d[k])
+                if col_is_bin[d0] or col_is_sos1[d0] or col_ill_cond[d0]:
+                    continue
+                ok, nlo_f, nhi_f, _ = _tighten_from_singleton(
+                    int(s1_sen[k]), float(s1_a[k]), float(s1_rhs[k]), col_lo[d0], col_hi[d0]
+                )
+                if ok:
+                    col_lo[d0] = nlo_f
+                    col_hi[d0] = nhi_f
+                    dropped[int(s1_r[k])] = True
+
+        n_drop = int(np.count_nonzero(dropped))
+        eliminated_rows += n_drop
+        keep_mask = ~dropped
+        keep_rows = np.flatnonzero(keep_mask)
+        nk = len(keep_rows)
+        if nk == 0:
+            return
+
+        base_r = len(r_alive)
+        base_col_off = len(r_cols)
+        keep_cnt = act_cnt[keep_rows]
+        if n_act > 0:
+            keep_act = keep_mask[act_row]
+            k_row = act_row[keep_act]
+            k_d = act_d[keep_act]
+            k_v = act_v[keep_act]
+        else:
+            k_row = np.zeros(0, dtype=np.uint32)
+            k_d = np.zeros(0, dtype=np.uint32)
+            k_v = np.zeros(0, dtype=np.float64)
+
+        # Map kept row_loc -> new r_idx = base_r + local_keep_pos
+        if len(k_d) > 0:
+            loc_to_new = np.empty(m, dtype=np.uint32)
+            loc_to_new[keep_rows] = np.arange(base_r, base_r + nk, dtype=np.uint32)
+            k_ridx = loc_to_new[k_row]
+            np.add.at(deg_v, k_d, np.uint32(1))
+            np.bitwise_xor.at(xor_v, k_d, k_ridx)
+
+        new_offs = np.cumsum(keep_cnt, dtype=np.uint64) + np.uint64(base_col_off)
+        del orig_off_np, orig_col_np, orig_cof_np, orig_sen_np, orig_rid_np
+        del orig_con_np, orig_rhs_np, s2d_np, state_v, fval_v, bin_v, sos1_v
+        del prot_v, ill_v, lo_v, hi_v, deg_v, xor_v
+
+        if len(k_d) > 0:
+            r_cols.frombytes(np.ascontiguousarray(k_d, dtype=np.uint32).tobytes())
+            r_vals.frombytes(np.ascontiguousarray(k_v, dtype=np.float64).tobytes())
+        r_offsets.frombytes(new_offs.tobytes())
+        r_sense.extend(senses_r[keep_rows].tobytes())
+        r_eff_rhs.frombytes(np.ascontiguousarray(eff_rhs_r[keep_rows], dtype=np.float64).tobytes())
+        r_eff_comp.frombytes(np.zeros(nk, dtype=np.float64).tobytes())
+        r_orig_decl.frombytes((keep_rows.astype(np.uint32) + np.uint32(run_start)).tobytes())
+        r_nnz.frombytes(keep_cnt.astype(np.uint32).tobytes())
+        r_alive.extend(b"\x01" * nk)
+
+    chunk_size = 131_072
+    for c0 in range(0, orig_num_rows, chunk_size):
+        if checkpoint is not None:
+            checkpoint()
+        c1 = min(c0 + chunk_size, orig_num_rows)
+        orig_rid_c = np.frombuffer(orig_row_ids, dtype=np.uint32)[c0:c1]
+        orig_off_all = np.frombuffer(orig_offsets, dtype=np.uint64)
+        degs_c = orig_off_all[orig_rid_c + 1] - orig_off_all[orig_rid_c]
+        dense_pos = np.flatnonzero(degs_c > 64)
+        del orig_rid_c, orig_off_all, degs_c
+        if len(dense_pos) == 0:
+            _process_vec_run(c0, c1)
+        else:
+            cursor = c0
+            for dp in dense_pos.tolist():
+                abs_d = c0 + dp
+                if abs_d > cursor:
+                    _process_vec_run(cursor, abs_d)
+                _process_scalar_row(abs_d)
+                cursor = abs_d + 1
+            if cursor < c1:
+                _process_vec_run(cursor, c1)
 
     def _add_rhs(r_idx: int, delta: float) -> float:
         if delta == 0.0:
@@ -691,52 +1153,27 @@ def _algebraic_presolve_core(
     # Pass 1b: Fold columns newly fixed (lo == hi) by Pass-1 singleton absorption,
     # using a strict O(nnz) CSC worklist so arbitrarily long state/period chains
     # (e.g. 438k zero-capacity storage steps) resolve in linear time.
-    fixed_queue: deque[int] = deque()
+    p1_seed_np = np.flatnonzero(
+        (np.frombuffer(col_state, dtype=np.uint8) == 0)
+        & (np.frombuffer(col_protected, dtype=np.uint8) == 0)
+        & np.isfinite(np.frombuffer(col_lo, dtype=np.float64))
+        & (np.frombuffer(col_lo, dtype=np.float64) == np.frombuffer(col_hi, dtype=np.float64))
+    )
+    fixed_queue: deque[int] = deque(p1_seed_np.tolist())
     fixed_queued = bytearray(orig_num_cols)
-    for decl in range(orig_num_cols):
-        if (
-            col_state[decl] == 0
-            and not col_protected[decl]
-            and not math.isnan(col_lo[decl])
-            and not math.isnan(col_hi[decl])
-            and math.isfinite(col_lo[decl])
-            and col_lo[decl] == col_hi[decl]
-        ):
-            fixed_queue.append(decl)
-            fixed_queued[decl] = 1
+    if len(p1_seed_np) > 0:
+        fq_v = np.frombuffer(fixed_queued, dtype=np.uint8)
+        fq_v[p1_seed_np] = 1
+        del fq_v
 
-    num_work_rows_p1 = len(r_alive)
     if fixed_queue and active_col_count > 1:
-        p1_offsets = array("Q", [0]) * (orig_num_cols + 1)
-        for r_idx in range(num_work_rows_p1):
-            if checkpoint is not None and r_idx % 8192 == 0:
-                checkpoint()
-            if not r_alive[r_idx]:
-                continue
-            for pos in range(r_offsets[r_idx], r_offsets[r_idx + 1]):
-                if r_vals[pos] != 0.0:
-                    p1_offsets[r_cols[pos] + 1] += 1
-        for d in range(orig_num_cols):
-            if checkpoint is not None and d % 8192 == 0:
-                checkpoint()
-            p1_offsets[d + 1] += p1_offsets[d]
-        total_p1_nz = int(p1_offsets[-1])
-        p1_rows = array("I", [0]) * total_p1_nz
-        p1_pos = array("Q", [0]) * total_p1_nz
-        p1_cursor = p1_offsets[:-1]
-        for r_idx in range(num_work_rows_p1):
-            if checkpoint is not None and r_idx % 8192 == 0:
-                checkpoint()
-            if not r_alive[r_idx]:
-                continue
-            for pos in range(r_offsets[r_idx], r_offsets[r_idx + 1]):
-                if r_vals[pos] != 0.0:
-                    d = r_cols[pos]
-                    slot_at = p1_cursor[d]
-                    p1_rows[slot_at] = r_idx
-                    p1_pos[slot_at] = pos
-                    p1_cursor[d] = slot_at + 1
-        del p1_cursor
+        if checkpoint is not None:
+            checkpoint()
+        p1_offsets, p1_rows, p1_pos_opt = _build_csc_from_csr(
+            orig_num_cols, r_alive, r_offsets, r_cols, r_vals, with_pos=True
+        )
+        assert p1_pos_opt is not None
+        p1_pos = p1_pos_opt
 
         p1_popped = 0
         while fixed_queue and active_col_count > 1:
@@ -837,16 +1274,15 @@ def _algebraic_presolve_core(
 
     # Pass 2: Singleton zero-cost slack column elimination (in-place CSR using col_deg + col_xor_row!)
     # Runs to fixed point using a queue of degree-1 continuous zero-cost columns.
-    slack_queue: deque[int] = deque()
-    for decl in range(orig_num_cols):
-        if (
-            col_state[decl] == 0
-            and col_deg[decl] == 1
-            and not col_protected[decl]
-            and not col_no_affine[decl]
-            and col_obj[decl] == 0.0
-        ):
-            slack_queue.append(decl)
+    slack_queue: deque[int] = deque(
+        np.flatnonzero(
+            (np.frombuffer(col_state, dtype=np.uint8) == 0)
+            & (np.frombuffer(col_deg, dtype=np.uint32) == 1)
+            & (np.frombuffer(col_protected, dtype=np.uint8) == 0)
+            & (np.frombuffer(col_no_affine, dtype=np.uint8) == 0)
+            & (np.frombuffer(col_obj, dtype=np.float64) == 0.0)
+        ).tolist()
+    )
 
     while slack_queue and active_col_count > 1:
         s = slack_queue.popleft()
@@ -982,16 +1418,15 @@ def _algebraic_presolve_core(
 
     # Pass 2b: Nonzero-cost implied-free degree-1 columns in equality rows (Achterberg §3.4).
     # Eliminates provably redundant financial/tax accumulator rows even under NPV objectives.
-    implied_free_queue: deque[int] = deque()
-    for decl in range(orig_num_cols):
-        if (
-            col_state[decl] == 0
-            and col_deg[decl] == 1
-            and not col_protected[decl]
-            and not col_no_affine[decl]
-            and col_obj[decl] != 0.0
-        ):
-            implied_free_queue.append(decl)
+    implied_free_queue: deque[int] = deque(
+        np.flatnonzero(
+            (np.frombuffer(col_state, dtype=np.uint8) == 0)
+            & (np.frombuffer(col_deg, dtype=np.uint32) == 1)
+            & (np.frombuffer(col_protected, dtype=np.uint8) == 0)
+            & (np.frombuffer(col_no_affine, dtype=np.uint8) == 0)
+            & (np.frombuffer(col_obj, dtype=np.float64) != 0.0)
+        ).tolist()
+    )
 
     while implied_free_queue and active_col_count > 1:
         s = implied_free_queue.popleft()
@@ -1072,43 +1507,24 @@ def _algebraic_presolve_core(
 
     # Pass 3: Doubleton equalities (2 terms) & bounded-degree free-alias equalities (3 terms).
     # First check if any candidate 2- or 3-term alive equality rows exist before building CSC.
-    num_work_rows = len(r_alive)
-    cand_eq_rows = array("I")
-    for r_idx in range(num_work_rows):
-        if checkpoint is not None and r_idx % 8192 == 0:
-            checkpoint()
-        if r_alive[r_idx] and r_sense[r_idx] == 0 and r_nnz[r_idx] in (2, 3):
-            cand_eq_rows.append(r_idx)
+    if checkpoint is not None:
+        checkpoint()
+    cand_eq_np = np.flatnonzero(
+        (np.frombuffer(r_alive, dtype=np.uint8) != 0)
+        & (np.frombuffer(r_sense, dtype=np.uint8) == 0)
+        & (
+            (np.frombuffer(r_nnz, dtype=np.uint32) == 2)
+            | (np.frombuffer(r_nnz, dtype=np.uint32) == 3)
+        )
+    )
+    cand_eq_rows = cand_eq_np.tolist()
 
     row_override: dict[int, dict[int, float]] = {}
     if cand_eq_rows and active_col_count > 1:
         # Build compact col -> alive row CSR once over currently alive rows.
-        c_offsets = array("Q", [0]) * (orig_num_cols + 1)
-        for r_idx in range(num_work_rows):
-            if checkpoint is not None and r_idx % 8192 == 0:
-                checkpoint()
-            if not r_alive[r_idx]:
-                continue
-            for pos in range(r_offsets[r_idx], r_offsets[r_idx + 1]):
-                if r_vals[pos] != 0.0:
-                    c_offsets[r_cols[pos] + 1] += 1
-        for d in range(orig_num_cols):
-            if checkpoint is not None and d % 8192 == 0:
-                checkpoint()
-            c_offsets[d + 1] += c_offsets[d]
-        c_rows = array("I", [0]) * c_offsets[-1]
-        c_cursor = c_offsets[:-1]
-        for r_idx in range(num_work_rows):
-            if checkpoint is not None and r_idx % 8192 == 0:
-                checkpoint()
-            if not r_alive[r_idx]:
-                continue
-            for pos in range(r_offsets[r_idx], r_offsets[r_idx + 1]):
-                if r_vals[pos] != 0.0:
-                    d = r_cols[pos]
-                    c_rows[c_cursor[d]] = r_idx
-                    c_cursor[d] += 1
-        del c_cursor
+        c_offsets, c_rows, _ = _build_csc_from_csr(
+            orig_num_cols, r_alive, r_offsets, r_cols, r_vals, with_pos=False
+        )
 
         col_extra_rows: dict[int, list[int]] = {}
         # Track free-alias (|J|=2) substitution depth on surviving columns so
@@ -1376,10 +1792,12 @@ def _algebraic_presolve_core(
 
         del c_offsets, c_rows, col_extra_rows
 
-    for r_idx in range(len(r_eff_rhs)):
-        comp_v = r_eff_comp[r_idx]
-        if comp_v != 0.0:
-            r_eff_rhs[r_idx] += comp_v
+    r_comp_np = np.frombuffer(r_eff_comp, dtype=np.float64)
+    if len(r_comp_np) > 0 and bool(np.any(r_comp_np != 0.0)):
+        r_rhs_np = np.frombuffer(r_eff_rhs, dtype=np.float64)
+        r_rhs_np += r_comp_np
+        del r_rhs_np
+    del r_comp_np
     del r_eff_comp[:]
 
     # Pass 4: Generic conditional Big-M tightening for verified complementarity pairs.
@@ -1395,7 +1813,31 @@ def _algebraic_presolve_core(
     bin_rx_p4: dict[int, tuple[int, float, int]] = {}
     bin_ry_p4: dict[int, tuple[int, float, int]] = {}
     bad_bins_p4: set[int] = set()
-    for r_idx in range(num_work_rows_p4):
+
+    # Vectorized pre-filter: find ONLY alive rows that contain at least one binary column.
+    bin_cand_rows_p4: list[int] = []
+    if num_work_rows_p4 > 0 and bool(np.any(np.frombuffer(col_is_bin, dtype=np.uint8))):
+        r_cols_np4 = np.frombuffer(r_cols, dtype=np.uint32)
+        r_vals_np4 = np.frombuffer(r_vals, dtype=np.float64)
+        r_off_np4 = np.frombuffer(r_offsets, dtype=np.uint64)
+        r_alive_np4 = np.frombuffer(r_alive, dtype=np.uint8)
+        bin_np4 = np.frombuffer(col_is_bin, dtype=np.uint8)
+        bin_pos = np.flatnonzero((bin_np4[r_cols_np4] != 0) & (r_vals_np4 != 0.0))
+        if len(bin_pos) > 0:
+            hit_rows = np.unique(np.searchsorted(r_off_np4[1:], bin_pos, side="right"))
+            hit_rows = hit_rows[r_alive_np4[hit_rows] != 0]
+            if row_override:
+                ov_rows = np.fromiter(
+                    (rr for rr in row_override if r_alive[rr]), dtype=np.int64
+                )
+                bin_cand_rows_p4 = np.unique(np.concatenate((hit_rows, ov_rows))).tolist()
+            else:
+                bin_cand_rows_p4 = hit_rows.tolist()
+        elif row_override:
+            bin_cand_rows_p4 = sorted(rr for rr in row_override if r_alive[rr])
+        del r_cols_np4, r_vals_np4, r_off_np4, r_alive_np4, bin_np4
+
+    for r_idx in bin_cand_rows_p4:
         if checkpoint is not None and r_idx % 8192 == 0:
             checkpoint()
         if not r_alive[r_idx]:
@@ -1535,7 +1977,39 @@ def _algebraic_presolve_core(
             # Strictly conservative outward margin (~500x worst-case IEEE-754 sum error).
             return cand + (len(parts) + 4) * 1e-13 * max(1.0, scale)
 
-        for r_idx in range(num_work_rows_p4):
+        # Vectorized pre-filter: find ONLY alive rows (2 <= nnz <= 32) containing >= 2 mutex variables.
+        r_cols_m4 = np.frombuffer(r_cols, dtype=np.uint32)
+        r_vals_m4 = np.frombuffer(r_vals, dtype=np.float64)
+        r_off_m4 = np.frombuffer(r_offsets, dtype=np.uint64)
+        r_alive_m4 = np.frombuffer(r_alive, dtype=np.uint8)
+        r_nnz_m4 = np.frombuffer(r_nnz, dtype=np.uint32)
+        in_mut_m4 = np.frombuffer(in_mutex_var, dtype=np.uint8)
+        mut_pos = np.flatnonzero((in_mut_m4[r_cols_m4] != 0) & (r_vals_m4 != 0.0))
+        mut_cand_rows: list[int] = []
+        if len(mut_pos) > 0:
+            m_rows = np.searchsorted(r_off_m4[1:], mut_pos, side="right")
+            u_rows, u_cnts = np.unique(m_rows, return_counts=True)
+            ok_mr = u_rows[
+                (u_cnts >= 2)
+                & (r_alive_m4[u_rows] != 0)
+                & (r_nnz_m4[u_rows] >= 2)
+                & (r_nnz_m4[u_rows] <= 32)
+            ]
+            if row_override:
+                ov_mr = np.fromiter(
+                    (rr for rr in row_override if r_alive[rr] and 2 <= r_nnz[rr] <= 32),
+                    dtype=np.int64,
+                )
+                mut_cand_rows = np.unique(np.concatenate((ok_mr, ov_mr))).tolist()
+            else:
+                mut_cand_rows = ok_mr.tolist()
+        elif row_override:
+            mut_cand_rows = sorted(
+                rr for rr in row_override if r_alive[rr] and 2 <= r_nnz[rr] <= 32
+            )
+        del r_cols_m4, r_vals_m4, r_off_m4, r_alive_m4, r_nnz_m4, in_mut_m4
+
+        for r_idx in mut_cand_rows:
             if checkpoint is not None and r_idx % 8192 == 0:
                 checkpoint()
             if not r_alive[r_idx] or r_idx in mutex_row_set:
@@ -1621,40 +2095,57 @@ def _algebraic_presolve_core(
     # Sort ONLY surviving columns lexically by name.
     if checkpoint is not None:
         checkpoint()
-    surviving_decls = [decl for decl in range(orig_num_cols) if col_state[decl] == 0]
+    state_end_np = np.frombuffer(col_state, dtype=np.uint8)
+    surviving_decls = np.flatnonzero(state_end_np == 0).tolist()
     surviving_decls.sort(key=lambda d: sym_names[col_slots[d]])
+    n_surv = len(surviving_decls)
 
     new_bounds = BoundTable()
     new_columns = MatrixColumns(new_bounds)
     decl_to_new_pos = array("q", [-1]) * orig_num_cols
     slot_to_new_pos = array("q", [-1]) * num_symbols
-    for new_pos, decl in enumerate(surviving_decls):
-        if checkpoint is not None and new_pos % 4096 == 0:
-            checkpoint()
-        slot = col_slots[decl]
-        lo = None if math.isnan(col_lo[decl]) else col_lo[decl]
-        hi = None if math.isnan(col_hi[decl]) else col_hi[decl]
-        kind = "binary" if col_is_bin[decl] else "continuous"
-        new_columns.declare(sym_names[slot], lo, hi, kind)
-        decl_to_new_pos[decl] = new_pos
-        slot_to_new_pos[slot] = new_pos
+
+    surv_decls_np = np.asarray(surviving_decls, dtype=np.uint32)
+    surv_orig_slots = np.frombuffer(col_slots, dtype=np.uint32)[surv_decls_np]
+    surv_names = [sym_names[int(s)] for s in surv_orig_slots.tolist()]
+    new_sym_slots = new_bounds.symbols.ensure_batch(surv_names)
+    new_pos_arr = np.arange(n_surv, dtype=np.int64)
+    d2p_np = np.frombuffer(decl_to_new_pos, dtype=np.int64)
+    s2p_np = np.frombuffer(slot_to_new_pos, dtype=np.int64)
+    d2p_np[surv_decls_np] = new_pos_arr
+    s2p_np[surv_orig_slots] = new_pos_arr
+    del d2p_np, s2p_np
+
+    # Bulk-populate new_columns preserving exact bounds & kinds
+    new_columns.declarations.frombytes(new_pos_arr.tobytes())
+    new_columns.slots.frombytes(new_sym_slots.tobytes())
+    new_columns.lower.frombytes(
+        np.ascontiguousarray(np.frombuffer(col_lo, dtype=np.float64)[surv_decls_np]).tobytes()
+    )
+    new_columns.upper.frombytes(
+        np.ascontiguousarray(np.frombuffer(col_hi, dtype=np.float64)[surv_decls_np]).tobytes()
+    )
+    new_columns.kinds.extend(
+        np.ascontiguousarray(np.frombuffer(col_is_bin, dtype=np.uint8)[surv_decls_np]).tobytes()
+    )
 
     # Build final objective over surviving columns.
-    active_obj_terms: list[tuple[tuple[str, int], float]] = []
-    for decl in surviving_decls:
-        c = col_obj[decl]
-        if c != 0.0:
-            active_obj_terms.append(((sym_names[col_slots[decl]], 0), float(c)))
+    obj_end_np = np.frombuffer(col_obj, dtype=np.float64)
+    surv_obj = obj_end_np[surv_decls_np]
+    nz_so = np.flatnonzero(surv_obj != 0.0)
+    active_obj_terms: list[tuple[tuple[str, int], float]] = [
+        ((surv_names[i], 0), float(surv_obj[i])) for i in nz_so.tolist()
+    ]
+    del obj_end_np
     new_obj_const = math.fsum(obj_const_parts)
     new_objective = LinearExpression(
         tuple(active_obj_terms), _norm_zero(new_obj_const)
     )
 
-    # Build fixed_values and reverse-topological AffineSubstitutions over surviving 0-based positions.
-    fixed_values: dict[str, float] = {}
-    for decl in range(orig_num_cols):
-        if col_state[decl] == 1:
-            fixed_values[sym_names[col_slots[decl]]] = float(col_fixed_val[decl])
+    # Compact fixed_values view + reverse-topological AffineSubstitutions over surviving 0-based positions.
+    state1_count = int(np.count_nonzero(state_end_np == 1))
+    del state_end_np
+    fixed_extra: dict[str, float] = {}
 
     sub_index: dict[str, int] = {}
     sub_const = array("d")
@@ -1710,7 +2201,7 @@ def _algebraic_presolve_core(
             if not acc:
                 resolved_fixed[decl] = 1
                 resolved_fixed_val[decl] = final_const
-                fixed_values[col_name] = final_const
+                fixed_extra[col_name] = final_const
             else:
                 out_idx = len(sub_const)
                 resolved_entry[decl] = out_idx
@@ -1721,6 +2212,17 @@ def _algebraic_presolve_core(
                     sub_coeffs.append(acc[sc])
                 sub_offsets.append(len(sub_cols))
 
+    fixed_values: Mapping[str, float] = _FixedValuesMap(
+        sym_names=sym_names,
+        sym_slots=sym_slots,
+        col_slots=col_slots,
+        slot_to_decl=slot_to_decl,
+        col_state=col_state,
+        col_fixed_val=col_fixed_val,
+        extra=fixed_extra,
+        state1_count=state1_count,
+    )
+
     affine_subs = AffineSubstitutions(
         index=sub_index,
         constants=sub_const,
@@ -1730,31 +2232,96 @@ def _algebraic_presolve_core(
     )
     del elim_order[:], elim_const[:], elim_offsets[:], elim_cols[:], elim_coeffs[:], elim_entry_of_decl[:]
 
-    # Materialize surviving rows over surviving columns.
+    # Materialize surviving rows over surviving columns (vectorized bulk CSR + override tail).
     orig_row_names = rows.names
     new_rows = MatrixRows(AffineRows(new_columns.symbols))
     new_data = new_rows.data
     row_decl_to_temp = array("q", [-1]) * orig_num_rows
 
-    for r_idx in range(num_work_rows):
-        if checkpoint is not None and r_idx % 4096 == 0:
-            checkpoint()
-        if not r_alive[r_idx]:
-            continue
-        ov = row_override.get(r_idx)
-        if ov is not None:
-            active_terms = [(int(decl_to_new_pos[d]), float(a)) for d, a in ov.items() if a != 0.0]
+    alive_mask_end = np.frombuffer(r_alive, dtype=np.uint8) != 0
+    if row_override:
+        ov_alive_list = sorted(rr for rr in row_override if r_alive[rr])
+        if ov_alive_list:
+            bulk_mask = alive_mask_end.copy()
+            bulk_mask[np.asarray(ov_alive_list, dtype=np.int64)] = False
+            bulk_rows = np.flatnonzero(bulk_mask)
         else:
-            active_terms = [
-                (int(decl_to_new_pos[r_cols[pos]]), float(r_vals[pos]))
-                for pos in range(r_offsets[r_idx], r_offsets[r_idx + 1])
-                if r_vals[pos] != 0.0
-            ]
+            bulk_rows = np.flatnonzero(alive_mask_end)
+    else:
+        ov_alive_list = []
+        bulk_rows = np.flatnonzero(alive_mask_end)
+    del alive_mask_end
+
+    n_bulk = len(bulk_rows)
+    if n_bulk > 0:
+        r_off_e = np.frombuffer(r_offsets, dtype=np.uint64)
+        r_col_e = np.frombuffer(r_cols, dtype=np.uint32)
+        r_val_e = np.frombuffer(r_vals, dtype=np.float64)
+        r_sen_e = np.frombuffer(r_sense, dtype=np.uint8)
+        r_rhs_e = np.frombuffer(r_eff_rhs, dtype=np.float64)
+        r_orig_e = np.frombuffer(r_orig_decl, dtype=np.uint32)
+        d2p_e = np.frombuffer(decl_to_new_pos, dtype=np.int64)
+
+        st_b = r_off_e[bulk_rows]
+        en_b = r_off_e[bulk_rows + 1]
+        degs_b = en_b - st_b
+        nz_rb = degs_b > 0
+        tot_b = int(np.sum(degs_b))
+        if tot_b > 0:
+            loc_b = np.flatnonzero(nz_rb).astype(np.uint32)
+            st_bnz = st_b[nz_rb]
+            degs_bnz = degs_b[nz_rb]
+            degs_bnz_i = degs_bnz.astype(np.int64)
+            base_bnz = np.cumsum(degs_bnz) - degs_bnz
+            pos_b = (
+                np.repeat(st_bnz, degs_bnz_i)
+                + np.arange(tot_b, dtype=np.uint64)
+                - np.repeat(base_bnz, degs_bnz_i)
+            )
+            vals_b = r_val_e[pos_b]
+            nz_vb = vals_b != 0.0
+            if not bool(np.all(nz_vb)):
+                row_b_idx = np.repeat(loc_b, degs_bnz_i)[nz_vb]
+                pos_b = pos_b[nz_vb]
+                vals_b = vals_b[nz_vb]
+                cnt_b = np.bincount(row_b_idx, minlength=n_bulk).astype(np.uint64)
+            else:
+                cnt_b = degs_b
+            cols_b = d2p_e[r_col_e[pos_b]].astype(np.uint32)
+        else:
+            cnt_b = np.zeros(n_bulk, dtype=np.uint64)
+            cols_b = np.zeros(0, dtype=np.uint32)
+            vals_b = np.zeros(0, dtype=np.float64)
+
+        origin0 = new_data.ensure_origin(None, None, "scalar")
+        new_data.offsets.frombytes(np.cumsum(cnt_b, dtype=np.uint64).tobytes())
+        if len(cols_b) > 0:
+            new_data.columns.frombytes(np.ascontiguousarray(cols_b, dtype=np.uint32).tobytes())
+            new_data.coefficients.frombytes(np.ascontiguousarray(vals_b, dtype=np.float64).tobytes())
+        new_data.constants.frombytes(np.zeros(n_bulk, dtype=np.float64).tobytes())
+        new_data.senses.extend(r_sen_e[bulk_rows].tobytes())
+        new_data.origin_slots.frombytes(np.full(n_bulk, origin0, dtype=np.uint32).tobytes())
+        new_data.indices.frombytes(np.zeros(n_bulk, dtype=np.uint32).tobytes())
+
+        bulk_orig_decls = r_orig_e[bulk_rows]
+        bulk_names = [orig_row_names[int(rd)] for rd in bulk_orig_decls.tolist()]
+        bulk_rhs = r_rhs_e[bulk_rows]
+        bulk_rhs = np.where(bulk_rhs == 0.0, 0.0, bulk_rhs)
+        new_rows.append_bulk_names(
+            bulk_names,
+            np.arange(n_bulk, dtype=np.uint32),
+            bulk_rhs,
+        )
+        rd2t_np = np.frombuffer(row_decl_to_temp, dtype=np.int64)
+        rd2t_np[bulk_orig_decls] = np.arange(n_bulk, dtype=np.int64)
+        del rd2t_np, r_off_e, r_col_e, r_val_e, r_sen_e, r_rhs_e, r_orig_e, d2p_e
+
+    for r_idx in ov_alive_list:
+        ov = row_override[r_idx]
+        active_terms = [(int(decl_to_new_pos[d]), float(a)) for d, a in ov.items() if a != 0.0]
         eff_rhs = float(r_eff_rhs[r_idx])
         sense_idx = int(r_sense[r_idx])
         row_decl = int(r_orig_decl[r_idx])
-        # Preserve original rhs/constant representation: rhs = eff_rhs, constant = 0.0
-        # gives identical rhs - constant == eff_rhs in MPS and MatrixRows.
         temp_idx = len(new_rows)
         data_row = new_data.append_slots(active_terms, 0.0, sense_idx)
         new_rows.append_existing(
@@ -1770,19 +2337,26 @@ def _algebraic_presolve_core(
         checkpoint()
     new_num_cols = len(new_columns)
     new_num_rows = len(new_rows)
-    new_col_order = array("I", range(new_num_cols))
-    new_row_order = array("I", sorted(range(new_num_rows), key=new_rows.names.__getitem__))
-    new_row_positions = array("I", [0]) * new_num_rows
-    for pos, temp_idx in enumerate(new_row_order):
-        if checkpoint is not None and pos % 4096 == 0:
-            checkpoint()
-        new_row_positions[temp_idx] = pos
+    new_col_order = array("I")
+    new_col_order.frombytes(np.arange(new_num_cols, dtype=np.uint32).tobytes())
+    new_row_names_fast = new_rows.names.fast_seq()
+    new_row_order = array("I", sorted(range(new_num_rows), key=new_row_names_fast.__getitem__))
+    new_row_positions = array("I")
+    if new_num_rows > 0:
+        nrp_np = np.empty(new_num_rows, dtype=np.uint32)
+        nrp_np[np.frombuffer(new_row_order, dtype=np.uint32)] = np.arange(new_num_rows, dtype=np.uint32)
+        new_row_positions.frombytes(nrp_np.tobytes())
+    else:
+        nrp_np = np.zeros(0, dtype=np.uint32)
 
-    row_decl_to_new_pos = array("q", [-1]) * orig_num_rows
-    for row_decl in range(orig_num_rows):
-        temp_idx = row_decl_to_temp[row_decl]
-        if temp_idx >= 0:
-            row_decl_to_new_pos[row_decl] = new_row_positions[temp_idx]
+    row_decl_to_new_pos = array("q")
+    rd2t_np2 = np.frombuffer(row_decl_to_temp, dtype=np.int64)
+    rd2p_out = np.full(orig_num_rows, -1, dtype=np.int64)
+    valid_rd = rd2t_np2 >= 0
+    if bool(np.any(valid_rd)):
+        rd2p_out[valid_rd] = nrp_np[rd2t_np2[valid_rd]].astype(np.int64)
+    row_decl_to_new_pos.frombytes(rd2p_out.tobytes())
+    del rd2t_np2
 
     new_model = SparseModel(
         columns=new_columns,
@@ -1813,6 +2387,7 @@ def presolve_and_freeze(
     sense: str,
     *,
     proven_fixed: Mapping[str, float] | None = None,
+    proven_zero_slots: np.ndarray | None = None,
     checkpoint: Callable[[], None] | None = None,
     sos1: Sequence[tuple[str, str, str]] = (),
     non_affine_names: AbstractSet[str] = frozenset(),
@@ -1824,6 +2399,7 @@ def presolve_and_freeze(
         objective,
         sense,
         proven_fixed=proven_fixed,
+        proven_zero_slots=proven_zero_slots,
         checkpoint=checkpoint,
         sos1=sos1,
         non_affine_names=non_affine_names,
@@ -1879,8 +2455,8 @@ def remap_raw_sources(
 
     col_names = presolve.model.columns.symbols.names
     row_names = _OrderedNames(presolve.model.rows.names, presolve.model.row_order)
-    slot_to_pos = presolve.slot_to_new_pos
-    row_to_pos = presolve.row_decl_to_new_pos
+    slot_to_pos_np = np.frombuffer(presolve.slot_to_new_pos, dtype=np.int64)
+    row_to_pos_np = np.frombuffer(presolve.row_decl_to_new_pos, dtype=np.int64)
 
     new_groups: list[dict[str, Any]] = []
     for group in sources.get("groups", ()):
@@ -1889,31 +2465,37 @@ def remap_raw_sources(
         role = str(group["role"])
         kind = role.partition(":")[0]
         is_col = kind == "column"
-        remap = slot_to_pos if is_col else row_to_pos
+        remap_np = slot_to_pos_np if is_col else row_to_pos_np
         names_ref: Sequence[str] = col_names if is_col else row_names
 
         raw_slots = group["targets"].slots
         raw_indices = group["indices"]
+        raw_np = np.frombuffer(raw_slots, dtype=np.uint32)
+        if len(raw_np) == 0:
+            continue
+        mapped = remap_np[raw_np]
+        keep = mapped >= 0
+        if not bool(np.any(keep)):
+            continue
         surviving_pos = array("I")
+        surviving_pos.frombytes(np.ascontiguousarray(mapped[keep], dtype=np.uint32).tobytes())
         surviving_idx = array("q")
-
         if isinstance(raw_indices, Mapping):
             start = int(raw_indices["start"])
             stride = int(raw_indices["stride"])
-            for offset, raw_id in enumerate(raw_slots):
-                new_pos = int(remap[raw_id])
-                if new_pos >= 0:
-                    surviving_pos.append(new_pos)
-                    surviving_idx.append(start + offset * stride)
+            if bool(np.all(keep)):
+                idx_out = start + np.arange(len(raw_np), dtype=np.int64) * stride
+            else:
+                idx_out = start + np.flatnonzero(keep).astype(np.int64) * stride
+            surviving_idx.frombytes(idx_out.tobytes())
         else:
-            for raw_id, idx_val in zip(raw_slots, raw_indices, strict=True):
-                new_pos = int(remap[raw_id])
-                if new_pos >= 0:
-                    surviving_pos.append(new_pos)
-                    surviving_idx.append(int(idx_val))
+            idx_np = (
+                np.frombuffer(raw_indices, dtype=np.int64)
+                if isinstance(raw_indices, array) and raw_indices.typecode == "q"
+                else np.asarray(raw_indices, dtype=np.int64)
+            )
+            surviving_idx.frombytes(np.ascontiguousarray(idx_np[keep], dtype=np.int64).tobytes())
 
-        if not surviving_pos:
-            continue
         new_groups.append(
             {
                 "source": group["source"],
