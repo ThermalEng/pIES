@@ -290,11 +290,28 @@ function pickNiceStepIndices(length: number, maxTicks = 6): number[] {
   return out
 }
 
-/** 检测数值完全重合的序列对（仅比对有限数值，零业务假设）。 */
-function findOverlappingPairs(series: LineSeries[]): [string, string][] {
-  const pairs: [string, string][] = []
-  for (let i = 0; i < series.length; i += 1) {
-    for (let j = i + 1; j < series.length; j += 1) {
+/** 检测数值完全重合的等价曲线组（按连通等价类合并，避免 O(k^2) 成对展开刷屏）。 */
+function findOverlappingGroups(series: LineSeries[]): string[][] {
+  const n = series.length
+  const parent = Array.from({ length: n }, (_, i) => i)
+  const find = (x: number): number => {
+    let r = x
+    while (parent[r] !== r) r = parent[r]
+    while (parent[x] !== r) {
+      const next = parent[x]
+      parent[x] = r
+      x = next
+    }
+    return r
+  }
+  const union = (a: number, b: number) => {
+    const ra = find(a)
+    const rb = find(b)
+    if (ra !== rb) parent[rb] = ra
+  }
+  for (let i = 0; i < n; i += 1) {
+    for (let j = i + 1; j < n; j += 1) {
+      if (find(i) === find(j)) continue
       const a = series[i].values
       const b = series[j].values
       const len = Math.min(a.length, b.length)
@@ -316,11 +333,18 @@ function findOverlappingPairs(series: LineSeries[]): [string, string][] {
         }
       }
       if (identical && comparable > 0) {
-        pairs.push([series[i].label, series[j].label])
+        union(i, j)
       }
     }
   }
-  return pairs
+  const groups = new Map<number, string[]>()
+  for (let i = 0; i < n; i += 1) {
+    const r = find(i)
+    const list = groups.get(r)
+    if (list) list.push(series[i].label)
+    else groups.set(r, [series[i].label])
+  }
+  return [...groups.values()].filter((g) => g.length >= 2)
 }
 
 /** 多序列折线图。 */
@@ -393,17 +417,38 @@ export function LineChart({
     })
   }
 
-  const overlapPairs = useMemo(() => findOverlappingPairs(sampledAll), [sampledAll])
+  const overlapGroups = useMemo(() => findOverlappingGroups(sampledAll), [sampledAll])
+  const overlapTotalSeries = useMemo(
+    () => overlapGroups.reduce((acc, g) => acc + g.length, 0),
+    [overlapGroups],
+  )
+  const overlapCompact = overlapGroups.length > 0 && overlapTotalSeries <= 4
 
   return (
     <figure className="ies-chart">
-      {overlapPairs.length > 0 && overlapHintTemplate ? (
-        <div className="ies-chart__overlap-note" role="status">
-          {overlapHintTemplate.replace(
-            '{pairs}',
-            overlapPairs.map(([a, b]) => `${a} = ${b}`).join('；'),
-          )}
-        </div>
+      {overlapGroups.length > 0 && overlapHintTemplate ? (
+        overlapCompact ? (
+          <div className="ies-chart__overlap-note" role="status">
+            {overlapHintTemplate.replace(
+              '{pairs}',
+              overlapGroups.map((g) => g.join(' = ')).join('；'),
+            )}
+          </div>
+        ) : (
+          <details className="ies-chart__overlap-note" role="status">
+            <summary style={{ cursor: 'pointer' }}>
+              {overlapHintTemplate.replace(
+                '{pairs}',
+                `${overlapGroups.length} × (${overlapTotalSeries})`,
+              )}
+            </summary>
+            <div style={{ marginTop: 'var(--ies-space-1)' }}>
+              {overlapGroups.map((g, idx) => (
+                <div key={idx}>{g.join(' = ')}</div>
+              ))}
+            </div>
+          </details>
+        )
       ) : null}
       {sampledAll.length > 0 ? (
         <figcaption className="ies-chart__legend">

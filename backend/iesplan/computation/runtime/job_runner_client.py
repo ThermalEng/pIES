@@ -146,6 +146,7 @@ class StageInspection:
     resources: Mapping[str, Any]
     iterations: Mapping[str, Any]
     output_files: tuple[str, ...]
+    stderr_tail: str = ""
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> StageInspection:
@@ -167,6 +168,7 @@ class StageInspection:
             resources=dict(data["resources"]),
             iterations=dict(data["iterations"]),
             output_files=tuple(str(item) for item in (data.get("output_files") or ())),
+            stderr_tail=str(data.get("stderr_tail") or ""),
         )
 
 

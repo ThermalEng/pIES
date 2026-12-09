@@ -42,6 +42,12 @@ outputs:
 extensions: {}
 ```
 
+### Native MPS Complementarity and Structural Hints
+
+`problem.mps` may contain standard two-member SOS1 sets: at most one member may be nonzero, and members need not have finite upper bounds. Such models require a solver that supports SOS1 or an equivalent exact branching method; unsupported constraints must be rejected, never ignored. The official solver executes the complete `x = 0` or `y = 0` disjunction within one container and publishes only primals satisfying every native SOS1 set. `off` disables optional acceleration while retaining all MPS constraints. Column values retain the original `COLUMNS` order.
+
+The optional official `input/acceleration.json` uses `ies.solver-acceleration@1.0.0` and original 0-based MPS positions to describe verified finite-bound complementarity families, global/step non-mutex integer columns, and optional global continuous planning columns in `global_continuous_cols`. These hints help construct an initial feasible candidate without adding model constraints. Temporary bounds and integrality changes must be restored. Candidates must satisfy the original model; restricted candidates do not prove global optimality.
+
 ### Chunked Content and Lifecycle
 
 All input and output files inside a Bundle adhere to a repeatable, read-only chunked content protocol (`Content.iter_chunks() -> Iterator[bytes]`) so large payloads never require full in-memory assembly during generation, checkpointing, runtime staging, or result adaptation:
@@ -71,7 +77,7 @@ All input and output files inside a Bundle adhere to a repeatable, read-only chu
 | `units, [[col, unit, scale, offset], ...]` | Solver column positions, business units, and explicit linear conversion coefficients (`business_value = scale * primal + offset`) for publishable variables |
 | `component, identity, unit, caliber, expression_id` | Links financial components to shared expressions |
 | `facts, object` | Structured financial facts skeleton (monetary nodes reference `{expression: id}`) |
-| `series, object` / `positions, [col, ...]` / `series_end` | Exact device or system step-series metadata (including linear `scale` and `offset`) and column positions across contiguous `step` indices |
+| `series, object` / `positions, [col, ...]` / `fixed_values, [val, ...]` / `affine_values, [[const, col0, coeff0, ...], ...]` / `series_end` | Exact device or system step-series metadata (including linear `scale` and `offset`) and surviving column positions, presolve-eliminated fixed raw values, or exact affine substitution formulas across contiguous `step` indices (all three tags may interleave and convert through the same linear scaling) |
 | `sources, object` / `source_group, ...` / `targets` / `indices` / `source_group_end` | Model source table and compressed row/column provenance mappings |
 
 ## Step Series Result Mapping

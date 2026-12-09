@@ -976,6 +976,7 @@ def create_dataset_case(
         license=license,
         provenance=provenance,
         description=description,
+        user_id=user.id,
     )
 
 

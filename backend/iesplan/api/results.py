@@ -123,13 +123,33 @@ def hourly_endpoint(
     task_id: int,
     db: Annotated[Session, Depends(get_request_db)],
     user: CurrentUser,
-    field: str = Query(description="逐时字段名(如 p_grid_buy)"),
+    field: Annotated[str | None, Query(description="单逐时字段名(如 p_grid_buy)")] = None,
+    fields: Annotated[
+        list[str] | None,
+        Query(description="批量逐时字段名列表(可重复传入 ?fields=a&fields=b)"),
+    ] = None,
     start: int = Query(default=0, ge=0, description="起始行号(含)"),
     end: int | None = Query(default=None, ge=0, description="结束行号(不含, 缺省到末尾)"),
     limit: int = Query(default=5000, ge=1, le=50000, description="每页行数"),
 ) -> dict[str, Any]:
     """逐时结果查询(REQ-RESULT-002): 从对象存储读取, 行号分页
-    返回 values + next_start 供翻页。任务尚无证据包 → 404(不再以空内容查询)。"""
+    返回 values + next_start 供翻页。支持单字段 field 与单遍批量 fields。"""
+    if field is not None and fields is not None:
+        raise results_app.ResultInvalidRequestError(
+            "field 与 fields 不能同时传入",
+            code="RES-REQ-007",
+            params={"field": field, "fields": fields},
+        )
+    if fields is not None:
+        return results_app.read_task_hourly_batch(
+            db, user, project_id, task_id, fields,
+            start=start, end=end, limit=limit,
+        )
+    if field is None:
+        raise results_app.ResultInvalidRequestError(
+            "缺少逐时字段参数 field 或 fields",
+            code="RES-REQ-007",
+        )
     return results_app.read_task_hourly(
         db, user, project_id, task_id, field,
         start=start, end=end, limit=limit,

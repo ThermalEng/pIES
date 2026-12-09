@@ -1,3 +1,3 @@
 export { getBindingDraft, saveBindings } from './api'
 export type { BindingDraft } from './api'
-export type { CostBindingDto, DriverTargetDto, TariffBindingDto, DemandBindingDto } from '../projects'
+export type { CostBindingDto, CostOccurrenceDto, DriverTargetDto, TariffBindingDto, DemandBindingDto } from '../projects'

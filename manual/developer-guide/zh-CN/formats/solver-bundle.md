@@ -42,6 +42,12 @@ outputs:
 extensions: {}
 ```
 
+### MPS 原生互斥与结构提示
+
+`problem.mps` 可包含标准两成员 SOS1 节：每组至多一列非零，成员允许无有限上界。含此节的模型须由支持 SOS1 或等价精确分支的求解器执行；不支持时应明确报错，不得忽略约束。官方求解器在同一容器内处理 `x = 0` 或 `y = 0` 的完整分支，只有满足全部原生 SOS1 的主解可以交付；`off` 仅关闭可选结构加速，不取消 MPS 自身约束。列值仍按原始 `COLUMNS` 顺序输出。
+
+官方可选 `input/acceleration.json` 使用 `ies.solver-acceleration@1.0.0`，以原始 MPS 的 0-based 行列位置描述经核验的有限界互斥族、按全局/逐步分类的非互斥整数列，以及可选的全局连续规划列 `global_continuous_cols`。这些列提示用于构造初始可行候选，不增加模型约束。临时固定的上下界与整数性必须恢复；候选须通过原模型检查，受限候选不构成全局最优证明。
+
 ### 分块内容与生命周期
 
 Bundle 内输入与输出文件统一采用可重复按块读取的只读内容协议（`Content.iter_chunks() -> Iterator[bytes]`），避免在生成、检查点持久化、运行时复制与结果适配过程中把大文件整包拼装进内存：
@@ -71,7 +77,7 @@ Bundle 内输入与输出文件统一采用可重复按块读取的只读内容�
 | `units, [[col, unit, scale, offset], ...]` | 可发布变量的求解列位置、业务单位及显式线性换算系数（`business_value = scale * primal + offset`） |
 | `component, identity, unit, caliber, expression_id` | 财务分量与共享表达式关联 |
 | `facts, object` | 结构化财务事实骨架（金额节点以 `{expression: id}` 引用） |
-| `series, object` / `positions, [col, ...]` / `series_end` | 设备或系统步序列精确元数据（含线性换算 `scale` 与 `offset`）与完整连续 `step` 对应列位置 |
+| `series, object` / `positions, [col, ...]` / `fixed_values, [val, ...]` / `affine_values, [[const, col0, coeff0, ...], ...]` / `series_end` | 设备或系统步序列精确元数据（含线性换算 `scale` 与 `offset`）与完整连续 `step` 对应存活列位置、预解消元固定原值或精确仿射代换公式（三类记录可交错出现，统一按相同线性换算还原） |
 | `sources, object` / `source_group, ...` / `targets` / `indices` / `source_group_end` | 模型来源表与按分组压缩的行列索引映射 |
 
 ## 步序列结果映射

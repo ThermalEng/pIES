@@ -18,7 +18,7 @@ Standalone static public market for pIES device models (`ies.device-model@1.0.0`
 
 ### Computation Plugins (`ies.algorithm-plugin@1.0.0`, `1.0.0`)
 - `ies.predictor.seasonal_joint@1.0.0` (`predictor`): Seasonal moving-average multi-target predictor (`ies.stage-input@1.0.0` -> `ies.prediction-output@1.0.0`).
-- `ies.solver.highspy_ref@1.0.0` (`solver`): Reference `highspy==1.7.2` MILP/LP solver (`ies.solver-bundle.mps@1.0.0` -> `ies.primal-solution@1.0.0`).
+- `ies.solver.highspy_ref@1.0.1` (`solver`): Reference `highspy==1.16.1` MILP/LP solver (`ies.solver-bundle.mps@1.0.0` -> `ies.primal-solution@1.0.0`).
 - `ies.algorithm.economic_dispatch@1.0.0` (`algorithm`): Iterative Lagrangian dual-bisection dispatch (`ies.stage-input@1.0.0` -> `ies.engineering-solution@1.0.0` + `/work/out/iterations.jsonl`).
 - `ies.evaluator.sample_carbon@1.0.0` (`evaluator`): Sample grid-import CO2 evaluator (`ies.engineering-solution@1.0.0` -> `ies.evaluation-report@1.0.0`).
 - `ies.evaluator.carbon_reliability@1.0.0` (`evaluator`): Carbon emissions & supply/renewable reliability evaluator (`ies.engineering-solution@1.0.0` -> `ies.evaluation-report@1.0.0`).

@@ -107,6 +107,7 @@ class StageInspectResponse(_StrictModel):
     resources: StageResources
     iterations: IterationsSummary
     output_files: list[str] = Field(default_factory=list)
+    stderr_tail: str = ""
 
 
 class StageListResponse(_StrictModel):

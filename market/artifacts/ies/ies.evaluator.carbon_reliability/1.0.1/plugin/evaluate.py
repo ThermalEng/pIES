@@ -165,6 +165,30 @@ def evaluate(work_in: Path, work_out: Path) -> None:
         else "supply reliability unavailable (no demand series bound)"
     )
 
+    # Keep small horizons bit-identical; downsample large multi-year charts into <=1000 uniform buckets
+    # so evaluation_reports stays compact while all KPIs/tables use full un-downsampled resolution.
+    max_chart_points = 1000
+    if step_count > 2000:
+        chart_x_steps: list[str] = []
+        chart_grid_kw: list[float] = []
+        chart_renewable_kw: list[float] = []
+        chart_co2_kg: list[float] = []
+        for b in range(max_chart_points):
+            lo = (b * step_count) // max_chart_points
+            hi = ((b + 1) * step_count) // max_chart_points
+            if hi <= lo:
+                hi = lo + 1
+            span = hi - lo
+            chart_x_steps.append(x_steps[lo])
+            chart_grid_kw.append(round(sum(grid_kw_by_step[lo:hi]) / span, 6))
+            chart_renewable_kw.append(round(sum(renewable_kw_by_step[lo:hi]) / span, 6))
+            chart_co2_kg.append(round(sum(co2_step_kg[lo:hi]) / span, 6))
+    else:
+        chart_x_steps = x_steps
+        chart_grid_kw = [round(v, 6) for v in grid_kw_by_step]
+        chart_renewable_kw = [round(v, 6) for v in renewable_kw_by_step]
+        chart_co2_kg = co2_step_kg
+
     report = {
         "schema": "ies.evaluation-report",
         "schema_version": "1.0.0",
@@ -226,25 +250,25 @@ def evaluate(work_in: Path, work_out: Path) -> None:
                 "y_label": "Power / CO2",
                 "y_unit": "kW",
                 "chart_type": "line",
-                "x_values": x_steps,
+                "x_values": chart_x_steps,
                 "series": [
                     {
                         "id": "grid_import_kw",
                         "label": "Grid Import",
                         "unit": "kW",
-                        "values": [round(v, 6) for v in grid_kw_by_step],
+                        "values": chart_grid_kw,
                     },
                     {
                         "id": "renewable_output_kw",
                         "label": "Renewable Output",
                         "unit": "kW",
-                        "values": [round(v, 6) for v in renewable_kw_by_step],
+                        "values": chart_renewable_kw,
                     },
                     {
                         "id": "step_co2_kg",
                         "label": "Step CO2",
                         "unit": "kg",
-                        "values": co2_step_kg,
+                        "values": chart_co2_kg,
                     },
                 ],
             },

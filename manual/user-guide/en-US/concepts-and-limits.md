@@ -21,7 +21,7 @@
 
 - Project evaluation models full after-tax cash flows spanning both construction and operating periods and supports comparing against a frozen baseline (`difference` mode computes taxes separately on candidate and baseline cash flows under their respective rules before taking the difference, without re-taxing the difference stream).
 - Simply configuring tax-inclusive prices or displaying tax labels does not enable tax computation; tax calculation requires explicitly declaring tax rates, rules, credit pools, and scope in the finance document (current scope focuses on project-investment after-tax evaluation and excludes debt financing, equity evaluation, and tax filing).
-- IRR values must be interpreted alongside their calculation status (unique solution / no solution / multiple solutions / degenerate / out of domain / numeric failure); there is no hard "minimum IRR" constraint input.
+- IRR values must be interpreted alongside their calculation status (unique solution / no solution / multiple solutions / degenerate / out of domain / numeric failure); there is no hard "minimum IRR" constraint input. The official financial evaluator searches non-negative rates ($\ge 0$) only; when a cash-flow stream only has a negative mathematical root (cumulative inflows below initial outlay), IRR is explicitly reported as `null` with status **Out of domain** (`out_of_domain`).
 - When model relations requiring finite bounds (such as mutual exclusivity or piecewise taxes) lack bounds or cannot infer them, task submission or model diagnostics identify the exact source relation and missing bound so you can supply valid physical ranges.
 
 ## Cost Accounting Conventions

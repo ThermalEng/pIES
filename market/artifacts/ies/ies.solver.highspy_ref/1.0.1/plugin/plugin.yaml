@@ -6,7 +6,7 @@ kind: solver
 name:
   zh_cn: HiGHSpy 参考求解器
   en_us: HiGHSpy Reference Solver
-description: Reference MILP/LP Python solver plugin built with highspy==1.7.2 streaming 0-based ies.primal-solution@1.0.0 outputs.
+description: Reference MILP/LP Python solver plugin built with highspy==1.16.1 streaming 0-based ies.primal-solution@1.0.0 outputs.
 license: MPL-2.0
 compatibility:
   pies: '>=1.4.0,<2.0.0'

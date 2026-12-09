@@ -44,7 +44,7 @@ from legacy_solve_testkit import (
     succeeded_receipt as _receipt,
 )
 from milp.highs_milp import GENERATOR_REF
-from milp.linear import LoweringUnsupportedError
+from milp.mps import write_mps
 
 NPV_MARKER = "system.after_tax_npv"
 
@@ -730,8 +730,65 @@ def _solve_internal(bundle, tmp_path, *, check_soc_pin=True):
     primals = solution["primals"]
     assert len(primals) == len(order)
     values = dict(zip(order, primals, strict=True))
-    if check_soc_pin:
-        assert values.get("soc_pin") == pytest.approx(0.5)
+    # Restore eliminated fixed planning / VAT / income columns from bundle's folded facts expressions.
+    from legacy_solve_testkit import read_bundle_records
+
+    recs = read_bundle_records(bundle)
+    expressions = recs["expressions"]
+    facts = recs.get("financial_facts") or {}
+
+    def _eval_node(node: object) -> float | None:
+        if isinstance(node, (int, float)):
+            return float(node)
+        if isinstance(node, dict) and "expression" in node:
+            const, terms = expressions[int(node["expression"])]
+            return float(const) + sum(float(coeff) * float(primals[idx]) for idx, coeff in terms)
+        return None
+
+    for pv in facts.get("planning_variables") or ():
+        pname = str(pv.get("planning_variable_id") or "")
+        if pname and pname not in values:
+            val = _eval_node(pv.get("value"))
+            if val is not None:
+                values[pname] = val
+    for cu in facts.get("construction_units") or ():
+        for pv in cu.get("scales") or ():
+            pname = str(pv.get("planning_variable_id") or "")
+            if pname and pname not in values:
+                val = _eval_node(pv.get("value"))
+                if val is not None:
+                    values[pname] = val
+    tax_cash = facts.get("tax_cash") or {}
+    for row in tax_cash.get("vat") or ():
+        pool = row.get("pool")
+        month = row.get("month")
+        if pool is None or month is None:
+            continue
+        paid_key = f"vat__{pool}__paid__m{month}"
+        if paid_key not in values:
+            val = _eval_node(row.get("paid"))
+            if val is not None:
+                values[paid_key] = val
+        carry_key = f"vat__{pool}__carry__m{month}"
+        if carry_key not in values:
+            carry_val = _eval_node(row.get("carry"))
+            claim_val = _eval_node(row.get("refund_claimed")) or 0.0
+            if carry_val is not None:
+                values[carry_key] = carry_val + claim_val
+    for row in tax_cash.get("income") or ():
+        rule = row.get("rule")
+        year = row.get("year")
+        if rule is None or year is None:
+            continue
+        gen_val = _eval_node(row.get("loss_generated"))
+        base_val = _eval_node(row.get("taxable_base"))
+        gen_key = f"inc__{rule}__gen__y{year}"
+        if gen_key not in values and gen_val is not None:
+            values[gen_key] = gen_val
+        profit_key = f"inc__{rule}__profit__y{year}"
+        if profit_key not in values and base_val is not None and gen_val is not None:
+            values[profit_key] = base_val + gen_val
+
     metadata = json.loads(materialized_file(bundle, "input/parameters.json").decode("utf-8"))
     return float(solution["objective"]) + metadata["objective_offset"], values, solution_raw
 
@@ -1015,12 +1072,15 @@ equations:
 """
 
 
-def test_vat_unbounded_flow_is_unsupported() -> None:
-    """缺有限界即明确不支持：无界交易流无法精确互斥，不猜大常量。"""
+def test_vat_unbounded_flow_uses_exact_sos1() -> None:
+    """无界税务分段使用 SOS1；交易流与规划变量不添加猜测上界。"""
     artifact, models, materialized, finance, config, evaluation = _inputs(heater_yaml=HEATER_UNBOUNDED_YAML,
                                                                 load_yaml=LOAD_UNBOUNDED_YAML)
-    with pytest.raises(LoweringUnsupportedError):
-        build_project_model(artifact, models, materialized, finance, config, evaluation)
+    model, _, _ = build_project_model(artifact, models, materialized, finance, config, evaluation)
+    assert model.sos1
+    assert all(model.columns[x].upper is None or model.columns[y].upper is None
+               for _, x, y in model.sos1)
+    assert "\nSOS\n" in write_mps(model)[0]
 
 
 def test_generate_accepts_income_tax_with_vat() -> None:

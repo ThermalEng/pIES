@@ -160,9 +160,8 @@ def test_unreferenced_ports_close_but_predefined_blind_and_state_do_not(tmp_path
         source = sources[f"relation:{op.identity}"]
         assert source["location"]["field_path"] == "devices.unit"
         assert source["location"]["binding_id"] == op.input_symbols[0]
-        group = next(g for g in params["model_sources"]["groups"]
-                     if g["source"] == f"relation:{op.identity}" and g["role"] == "row:closed_port")
-        assert group["indices"] == {"start": 0, "stride": 1, "count": 8760}
+        # The exported source identity survives even when fixed-zero columns
+        # and their tautological rows are eliminated from the solver matrix.
 
 
 @pytest.mark.parametrize("carrier", ["electricity", "gas"])

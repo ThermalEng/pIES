@@ -31,6 +31,7 @@ export {
 export type {
   DraftBindingDto,
   CostBindingDto,
+  CostOccurrenceDto,
   DriverTargetDto,
   TariffBindingDto,
   DemandBindingDto,

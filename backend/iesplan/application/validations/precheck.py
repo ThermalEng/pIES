@@ -211,10 +211,12 @@ def validate_project(
     project = project_domain.require_project(db, project_id)
     content = _current_draft_content(db, project_id)
     diags: list[Diagnostic] = []
-    _check_model(db, project_id, diags, user_id=user_id, content=content)
+    device_documents = _check_model(db, project_id, diags, user_id=user_id, content=content)
+    _check_outputs(content, diags)
     _check_config(db, project_id, diags)
+    _check_planning(db, project, content, device_documents, diags)
     if include_data:
-        _check_data(db, project, diags, content=content)
+        _check_data(db, project, diags, content=content, device_documents=device_documents)
     _check_readiness(project, diags)
     # 统一标记: 阻断错误保持阻断(与严重度一致), 警告不降级也不升级。
     # Diagnostic 为深度不可变类型, 上下文/阻断标记经 replace 生成新对象。
@@ -519,11 +521,69 @@ def _check_topology(
             )
         )
 
-    # 4) 重复连接(同两端同端口)
+    # 4) 重复连接(同两端同端口) + 连接端点字段与端口方向一致性(与提交闸门 ASM-SYN-004 / ASM-EDGE-001 对齐)
     seen: dict[tuple, str] = {}
     for c in sorted(conns, key=lambda c: str(c.get("name") or "")):
-        key = (c.get("from_device"), c.get("from_port"), c.get("to_device"), c.get("to_port"))
-        cname = c.get("name")
+        f_dev, f_port = c.get("from_device"), c.get("from_port")
+        t_dev, t_port = c.get("to_device"), c.get("to_port")
+        cname = str(c.get("name") or "")
+        for field_name, val in (
+            ("from_device", f_dev),
+            ("from_port", f_port),
+            ("to_device", t_dev),
+            ("to_port", t_port),
+        ):
+            if not isinstance(val, str) or not val.strip():
+                diags.append(
+                    make_diag(
+                        "ASM-SYN-004",
+                        severity=SEVERITY_ERROR,
+                        message_key="ies.diag.asm.syntax.missing_field",
+                        params={"field": f"connections.{cname}.{field_name}"},
+                        location={"object_type": "connection", "object_id": cname, "field": field_name},
+                    )
+                )
+        f_spec = specs.get(f_dev) if isinstance(f_dev, str) else None
+        t_spec = specs.get(t_dev) if isinstance(t_dev, str) else None
+        f_dir: str | None = None
+        if f_spec is not None and isinstance(f_port, str) and f_port in f_spec.interfaces:
+            f_iface = f_spec.interfaces[f_port]
+            f_dir = "in" if f_iface.type == "predefined" else f_iface.type
+            if f_dir not in ("out", "bidirectional"):
+                diags.append(
+                    make_diag(
+                        "ASM-EDGE-001",
+                        severity=SEVERITY_ERROR,
+                        message_key="ies.diag.asm.edge.bad_source",
+                        params={
+                            "edge": cname,
+                            "from": f"{f_dev}.{f_port}",
+                            "direction": f_dir,
+                        },
+                        location={"object_type": "connection", "object_id": cname, "field": "from_port"},
+                    )
+                )
+        if t_spec is not None and isinstance(t_port, str) and t_port in t_spec.interfaces:
+            t_iface = t_spec.interfaces[t_port]
+            t_dir = "in" if t_iface.type == "predefined" else t_iface.type
+            # 与装配规则 connection.py:74-90 保持一致：out/bidirectional -> out 为合法公共母线汇合，
+            # 仅当起点为 in 且终点非输入/双向端口时阻断。
+            if t_dir not in ("in", "bidirectional") and f_dir == "in":
+                diags.append(
+                    make_diag(
+                        "ASM-EDGE-002",
+                        severity=SEVERITY_ERROR,
+                        message_key="ies.diag.asm.edge.bad_sink",
+                        params={
+                            "edge": cname,
+                            "to": f"{t_dev}.{t_port}",
+                            "from_direction": f_dir,
+                            "to_direction": t_dir,
+                        },
+                        location={"object_type": "connection", "object_id": cname, "field": "to_port"},
+                    )
+                )
+        key = (f_dev, f_port, t_dev, t_port)
         if key in seen:
             diags.append(
                 make_diag(
@@ -550,7 +610,7 @@ def _check_model(
     *,
     user_id: int | None = None,
     content: dict | None = None,
-) -> None:
+) -> dict[str, DeviceTypeSpec]:
     """模型完整性: 拓扑/设备参数/负荷/载体供给(草稿内容 2.0 名键事实)。"""
     if content is None:
         content = _current_draft_content(db, project_id)
@@ -612,11 +672,107 @@ def _check_model(
             )
         )
     _check_topology(devices, conns, specs, diags)
+    return device_documents
+
+
+def _tariff_references_dataset(value: Any) -> bool:
+    """递归检查电价绑定中是否存在引用数据集版本的声明。"""
+    if isinstance(value, Mapping):
+        if "dataset_version_id" in value or "dataset_id" in value:
+            return True
+        if value.get("mode") in ("data_repeat", "data_full", "data_predict", "monthly_daily"):
+            return True
+        return any(_tariff_references_dataset(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_tariff_references_dataset(item) for item in value)
+    return False
+
+
+def _project_uses_only_non_dataset_sources(
+    content: Mapping[str, Any] | None,
+    device_documents: Mapping[str, DeviceTypeSpec] | None,
+) -> bool:
+    """当项目存在预定义接口且全部显式声明为有限常量标量、且无电价数据集引用时返回 True。"""
+    if not isinstance(content, Mapping) or not device_documents:
+        return False
+    devices, _ = _model_section(dict(content))
+    if not devices:
+        return False
+    if _tariff_references_dataset(content.get("tariff_bindings")):
+        return False
+    predefined_count = 0
+    for dev in devices:
+        spec = _device_spec(dev, device_documents)
+        if spec is None:
+            return False
+        params = dev.get("params") if isinstance(dev.get("params"), Mapping) else {}
+        for iface_name, iface in spec.interfaces.items():
+            if iface.type != "predefined":
+                continue
+            predefined_count += 1
+            if iface_name not in params:
+                return False
+            val = params[iface_name]
+            if isinstance(val, (bool, Mapping)) or not isinstance(val, (int, float)):
+                return False
+            if not math.isfinite(float(val)):
+                return False
+    return predefined_count > 0
 
 
 # ---------------------------------------------------------------------------
 # 检查项 b/d: 参数/变量/目标/约束/算法兼容(复用 U06)
 # ---------------------------------------------------------------------------
+
+
+def _check_outputs(content: Mapping[str, Any], diags: list[Diagnostic]) -> None:
+    """草稿 outputs 声明结构校验（与提交闸门 assembly parser ASM-SYN-004/005 对齐）。"""
+    if "outputs" not in content:
+        return
+    outputs = content.get("outputs")
+    if not isinstance(outputs, Mapping):
+        diags.append(
+            make_diag(
+                "ASM-SYN-005",
+                severity=SEVERITY_ERROR,
+                message_key="ies.diag.asm.syntax.bad_type",
+                params={"field": "outputs", "reason": "expected_map"},
+                location={"object_type": "outputs", "field": "outputs"},
+            )
+        )
+        return
+    for list_key in ("series", "metrics"):
+        arr = outputs.get(list_key)
+        if arr is None:
+            diags.append(
+                make_diag(
+                    "ASM-SYN-004",
+                    severity=SEVERITY_ERROR,
+                    message_key="ies.diag.asm.syntax.missing_field",
+                    params={"field": f"outputs.{list_key}", "reason": "missing_field", "key": list_key},
+                    location={"object_type": "outputs", "field": f"outputs.{list_key}"},
+                )
+            )
+        elif not isinstance(arr, list):
+            diags.append(
+                make_diag(
+                    "ASM-SYN-005",
+                    severity=SEVERITY_ERROR,
+                    message_key="ies.diag.asm.syntax.bad_type",
+                    params={"field": f"outputs.{list_key}", "reason": "expected_list"},
+                    location={"object_type": "outputs", "field": f"outputs.{list_key}"},
+                )
+            )
+    if "system_series" in outputs and not isinstance(outputs["system_series"], list):
+        diags.append(
+            make_diag(
+                "ASM-SYN-005",
+                severity=SEVERITY_ERROR,
+                message_key="ies.diag.asm.syntax.bad_type",
+                params={"field": "outputs.system_series", "reason": "expected_list"},
+                location={"object_type": "outputs", "field": "outputs.system_series"},
+            )
+        )
 
 
 def _check_config(db: Session, project_id: int, diags: list[Diagnostic]) -> None:
@@ -639,6 +795,57 @@ def _check_config(db: Session, project_id: int, diags: list[Diagnostic]) -> None
         )
 
 
+def _check_planning(
+    db: Session,
+    project: ProjectRecord,
+    content: dict,
+    device_documents: Mapping[str, DeviceTypeSpec],
+    diags: list[Diagnostic],
+) -> None:
+    """若项目已保存规划配置与 Effective 财务快照，直接复用装配域 check_planning 提前拦截规划错误。
+
+    单源规则：直接消费 iesplan.assembly.check_planning 与 device_instance_refs，
+    不在预检层复制规划变量命名/表达式/量纲规则。
+    """
+    if project.planning_revision is None or project.effective_finance_revision is None:
+        return
+    planning_row = configuration_domain.get_planning_revision(
+        db, project.id, project.planning_revision
+    )
+    eff_row = configuration_domain.get_effective_revision(
+        db, project.id, project.effective_finance_revision
+    )
+    if planning_row is None or eff_row is None:
+        return
+
+    from iesplan.assembly import check_planning, device_instance_refs
+    from iesplan.core.contracts import PlanningConfig
+    from iesplan.finance import EffectiveFinanceConfig
+
+    devices_list, _ = _model_section(content)
+    refs = device_instance_refs(devices_list)
+    if len(set(refs)) != len(refs):
+        return
+    devices_map: dict[str, dict[str, Any]] = {}
+    for ref, dev in zip(refs, devices_list, strict=True):
+        devices_map[ref] = {
+            "definition": {"id": dev.get("device_type")},
+            "asset_origin": dev.get("kind"),
+        }
+    finance_binding = content.get("finance_binding")
+    tariff_bindings = content.get("tariff_bindings")
+    demand_bindings = content.get("demand_bindings")
+    doc = {
+        "devices": devices_map,
+        "finance_binding": finance_binding if isinstance(finance_binding, Mapping) else {},
+        "tariff_bindings": tariff_bindings if isinstance(tariff_bindings, Mapping) else {},
+        "demand_bindings": demand_bindings if isinstance(demand_bindings, Mapping) else {},
+        "planning": PlanningConfig.from_dict(planning_row.content).to_dict(),
+    }
+    snapshot = EffectiveFinanceConfig.from_dict(eff_row.content)
+    check_planning(doc, snapshot, device_documents, diags)
+
+
 # ---------------------------------------------------------------------------
 # 检查项 c: 数据绑定与版本质量
 # ---------------------------------------------------------------------------
@@ -650,8 +857,9 @@ def _check_data(
     diags: list[Diagnostic],
     *,
     content: dict | None = None,
+    device_documents: Mapping[str, DeviceTypeSpec] | None = None,
 ) -> None:
-    """数据集: 当前草稿至少绑定一个版本; 绑定版本有效且属于本项目; UTC 偏移一致。
+    """数据集: 当存在需要数据集的来源时至少绑定一个版本; 绑定版本有效且属于本项目; UTC 偏移一致。
 
     绑定来源以当前草稿内容文档的 dataset_bindings 为权威(U03 dataset.bind),
     不推断"项目名下数据集的最新版本"——那可能与项目实际计算输入不一致。
@@ -663,6 +871,8 @@ def _check_data(
         raw_bindings = content.get("dataset_bindings")
         bindings = [b for b in raw_bindings if isinstance(b, dict)] if isinstance(raw_bindings, list) else []
     if not bindings:
+        if _project_uses_only_non_dataset_sources(content, device_documents):
+            return
         diags.append(
             make_diag(
                 VALID_DATA_NO_BINDING,
@@ -831,7 +1041,8 @@ def _mark_baseline_confirmed(
 ) -> AuditRecord:
     """记录财务基准确认(只 flush，不提交)。
 
-    证据以审计事件追加式记录(不可覆盖, 架构宪法 §16 + domain-model §对象生命周期), 供 U11 指标单元与校验门禁读取。
+    证据以审计事件追加式记录(不可覆盖, 架构宪法 §16 + domain-model §对象生命周期),
+    供 U11 指标单元与校验门禁读取。
 
     参数:
         db: 数据库会话。

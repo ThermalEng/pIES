@@ -514,6 +514,7 @@ def _build_package_zip(
         files_meta["version_configs"] = version_configs_meta
 
         # 历史结果证据引用(含密封计算与评价器输出; 不重新求解)
+        written_evidence_paths: set[str] = set()
         for item in evidence_list:
             pkg = item["package"]
             task = item["task"]
@@ -553,6 +554,7 @@ def _build_package_zip(
             _add(evidence_path, evidence_raw, "application/json")
             zf.writestr(evidence_path, evidence_raw)
             files_meta["evidence"].append(evidence_path)
+            written_evidence_paths.add(evidence_path)
             if item["content"] is not None:
                 media = (
                     item["object"].get("media_type") if item["object"] else None
@@ -561,6 +563,50 @@ def _build_package_zip(
                 entry = f"{base}/result.{ext}"
                 _add(entry, item["content"], media)
                 zf.writestr(entry, item["content"])
+                written_evidence_paths.add(entry)
+
+        # 保留随项目包导入的历史证据来源（再次导出时不丢失 evidence 清单与对象）
+        for imp_idx, imp in enumerate(draft_content.get("imported_evidence") or ()):
+            if not isinstance(imp, Mapping):
+                continue
+            imp_objs = imp.get("objects")
+            if not isinstance(imp_objs, list):
+                continue
+            valid_objs = [
+                (str(obj_ref.get("path") or ""), obj_ref.get("object_id"))
+                for obj_ref in imp_objs
+                if isinstance(obj_ref, Mapping)
+                and str(obj_ref.get("path") or "")
+                and obj_ref.get("object_id") is not None
+            ]
+            if not valid_objs:
+                continue
+            needs_prefix = any(raw_path in written_evidence_paths for raw_path, _ in valid_objs)
+            top_json_path: str | None = None
+            for raw_path, oid in valid_objs:
+                if needs_prefix:
+                    # 整组统一加前缀，确保 manifest.files.evidence 与其子目录对象在多轮往返中保持前缀对齐
+                    parts = raw_path.split("/", 1)
+                    raw_path = (
+                        f"evidence/imported_{imp_idx}_{parts[1]}"
+                        if len(parts) == 2
+                        else f"evidence/imported_{imp_idx}_{raw_path}"
+                    )
+                try:
+                    info = object_info(db, int(oid))
+                    content = get_object_content(db, info["id"])
+                except NotFoundError:
+                    continue
+                media = info.get("media_type") or (
+                    "application/json" if raw_path.endswith(".json") else "application/octet-stream"
+                )
+                _add(raw_path, content, media)
+                zf.writestr(raw_path, content)
+                written_evidence_paths.add(raw_path)
+                if raw_path.endswith(".json") and raw_path.count("/") == 1:
+                    top_json_path = raw_path
+            if top_json_path is not None:
+                files_meta["evidence"].append(top_json_path)
 
         # 清单最后写入(版本化清单: 格式版本/文件清单/对象清单)
         objects_manifest.sort(key=lambda e: e["path"])
@@ -2535,6 +2581,35 @@ def export_excel(
             "; ".join(_format_dataset_source(d) for d in dataset_rows)
             or "无绑定数据版本"
         ),))
+    if dataset_rows:
+        ws.append(())
+        ds_title = WriteOnlyCell(ws, value="绑定数据版本明细 / Bound Dataset Versions")
+        ds_title.data_type = "s"
+        ds_title.font = Font(bold=True)
+        ws.append((ds_title,))
+        _append_row(
+            ws,
+            (
+                "数据集 / Dataset",
+                "版本 / Version",
+                "分辨率 / Resolution",
+                "许可证 / License",
+                "转换说明 / Conversion note",
+            ),
+        )
+        for item in dataset_rows:
+            prov = item.get("provenance")
+            note_val = prov.get("conversion_note") if isinstance(prov, Mapping) else None
+            _append_row(
+                ws,
+                (
+                    str(item["dataset"]),
+                    f"v{item['version_no']}",
+                    str(item["resolution"]),
+                    str(item["license"] or "—"),
+                    note_val if isinstance(note_val, str) and note_val else "—",
+                ),
+            )
 
     # 主要指标表
     kpis = _first_section(evidence_content, "kpis", "key_metrics", "metrics")

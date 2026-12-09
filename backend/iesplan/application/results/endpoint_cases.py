@@ -162,6 +162,32 @@ def read_task_hourly(
     return results_writes.read_hourly(prepared, start=start, end=end, limit=limit)
 
 
+def read_task_hourly_batch(
+    db: Session,
+    user: UserRecord,
+    project_id: int,
+    task_id: int,
+    fields: list[str],
+    start: int = 0,
+    end: int | None = None,
+    limit: int = 5000,
+) -> dict[str, Any]:
+    """批量逐时查询：一次流式扫描返回多个声明字段的同一窗口分页。"""
+    ensure_access(db, user, project_id, "view")
+    ensure_task_belongs(db, project_id, task_id)
+    package = results_writes.latest_evidence(db, task_id)
+    if package is None:
+        raise NotFoundError(
+            "任务尚无证据包, 无逐时结果可查",
+            params={"task_id": task_id},
+            location={"object_type": "evidence_package", "object_id": None},
+        )
+    content = results_writes.evidence_content(db, package)
+    prepared = results_writes.prepare_hourly_batch_read(db, content, fields)
+    db.rollback()
+    return results_writes.read_hourly_batch(prepared, start=start, end=end, limit=limit)
+
+
 def retry_evaluator_case(
     db: Session,
     user: UserRecord,

@@ -154,6 +154,7 @@ class StageRunResult:
     cleaned_up: bool = False
     cleanup_result: CleanupStageResult | None = None
     persisted_result: Any = None
+    stderr_tail: str = ""
 
 
 class ContainerStageRunner:
@@ -304,6 +305,7 @@ class ContainerStageRunner:
             outputs=collected,
             missing_required_outputs=missing_required,
             output_files=final_inspection.output_files,
+            stderr_tail=final_inspection.stderr_tail,
         )
 
         # Persist checkpoints / artifacts BEFORE cleanup.
@@ -341,6 +343,7 @@ class ContainerStageRunner:
             cleaned_up=cleaned_up,
             cleanup_result=cleanup_result,
             persisted_result=persisted_value,
+            stderr_tail=result.stderr_tail,
         )
 
     def _resolve_cpu_cores(self, requested: float | None) -> float:

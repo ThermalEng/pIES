@@ -190,18 +190,27 @@ def get_stage_catalog_case(
             description = pred_descs.get(ref, "")
         else:
             description = ""
-        buckets[bucket_key].append(
-            {
-                "ref": spec.ref,
-                "stable_id": spec.plugin_id,
-                "version": spec.version,
-                "description": description,
-                "consumes": list(spec.consumes),
-                "produces": list(spec.produces),
-                "parameters_schema": thaw_json_value(spec.parameters_schema),
-                "source": "ecosystem",
-            }
-        )
+        entry: dict[str, Any] = {
+            "ref": spec.ref,
+            "stable_id": spec.plugin_id,
+            "version": spec.version,
+            "description": description,
+            "consumes": list(spec.consumes),
+            "produces": list(spec.produces),
+            "parameters_schema": thaw_json_value(spec.parameters_schema),
+            "source": "ecosystem",
+        }
+        if eco_rec is not None:
+            meta = eco_rec.metadata_json
+            if "capabilities" in meta:
+                entry["capabilities"] = list(meta.get("capabilities") or ())
+            if "modes" in meta:
+                entry["modes"] = list(meta["modes"])
+            if "precisions" in meta:
+                entry["precisions"] = list(meta["precisions"])
+            if "outputs" in meta:
+                entry["outputs"] = list(meta["outputs"])
+        buckets[bucket_key].append(entry)
     return buckets
 
 

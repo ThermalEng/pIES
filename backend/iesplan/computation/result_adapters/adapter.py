@@ -68,6 +68,8 @@ _VARIABLE_MAP_RECORD_TAGS = frozenset(
         "facts",
         "series",
         "positions",
+        "fixed_values",
+        "affine_values",
         "series_end",
         "sources",
         "source_group",
@@ -737,6 +739,54 @@ def _recover_variable_map_records(
                         col = check_col(pos, f"series.{sid}.positions[{idx}]")
                         vals.append(
                             _apply_affine(primals[col], scale=sc, offset=off, label=f"series.{sid}[{col}]")
+                        )
+                elif tag == "fixed_values":
+                    if current_series is None:
+                        _fail("fixed_values 缺少前置 series")
+                    if len(record) < 2 or not isinstance(record[1], list):
+                        _fail("fixed_values 记录须包含固定值列表")
+                    sc = current_series["scale"]
+                    off = current_series["offset"]
+                    sid = current_series["series_id"]
+                    vals = current_series["values"]
+                    for idx, raw_val in enumerate(record[1]):
+                        num = _require_finite_float(raw_val, f"series.{sid}.fixed_values[{idx}]")
+                        vals.append(
+                            _apply_affine(num, scale=sc, offset=off, label=f"series.{sid}.fixed[{idx}]")
+                        )
+                elif tag == "affine_values":
+                    if current_series is None:
+                        _fail("affine_values 缺少前置 series")
+                    if len(record) < 2 or not isinstance(record[1], list):
+                        _fail("affine_values 记录须包含仿射还原列表")
+                    sc = current_series["scale"]
+                    off = current_series["offset"]
+                    sid = current_series["series_id"]
+                    vals = current_series["values"]
+                    for idx, entry in enumerate(record[1]):
+                        if (
+                            not isinstance(entry, list)
+                            or len(entry) < 1
+                            or (len(entry) - 1) % 2 != 0
+                        ):
+                            _fail(
+                                f"series.{sid}.affine_values[{idx}] 须为 [const, col0, coeff0, ...]"
+                            )
+                        acc = _require_finite_float(
+                            entry[0], f"series.{sid}.affine_values[{idx}][0]"
+                        )
+                        for j in range(1, len(entry), 2):
+                            col = check_col(
+                                entry[j], f"series.{sid}.affine_values[{idx}][{j}]"
+                            )
+                            coeff = _require_finite_float(
+                                entry[j + 1], f"series.{sid}.affine_values[{idx}][{j + 1}]"
+                            )
+                            acc += coeff * primals[col]
+                        vals.append(
+                            _apply_affine(
+                                acc, scale=sc, offset=off, label=f"series.{sid}.affine[{idx}]"
+                            )
                         )
                 elif tag == "series_end":
                     if current_series is None:

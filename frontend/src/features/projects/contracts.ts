@@ -82,9 +82,18 @@ export type DriverTargetDto =
   | { property: string }
   | { interface: string; aggregation: 'integrate_positive' | 'sum_positive' }
 
+export type CostOccurrenceDto =
+  | { kind: 'always' }
+  | { kind: 'construction_unit'; unit_ref: string }
+
 export type CostBindingDto =
   | { type: 'none' }
-  | { type: 'costed'; finance_type: string; drivers: Record<string, DriverTargetDto> }
+  | {
+      type: 'costed'
+      finance_type: string
+      drivers: Record<string, DriverTargetDto>
+      cost_occurrence?: Record<string, CostOccurrenceDto>
+    }
 
 export interface TariffBindingDto {
   price: string

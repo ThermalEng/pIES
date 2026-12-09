@@ -174,7 +174,9 @@ def test_campus_exports_verified_technical_mutexes_matching_mps() -> None:
     assert ACCELERATION_PATH in bundle.files
 
     model, _unit_map, _obj_unit, _facts, _components, _series, sources = (
-        build_project_model_package(artifact, models, materialized, finance, cfg_on, evaluation)
+        build_project_model_package(
+            artifact, models, materialized, finance, cfg_on, evaluation, presolve_fixed=True
+        )
     )
     accel = json.loads(materialized_file(bundle, ACCELERATION_PATH).decode("utf-8"))
     assert accel["schema"] == ACCELERATION_SCHEMA

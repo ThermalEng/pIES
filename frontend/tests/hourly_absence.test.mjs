@@ -32,7 +32,7 @@ const SERIES = [
 ]
 const ROWS = 4
 
-/** 桩场景：缺席形态 + 分页失败注入（failAt: {field, start} 命中即定值失败）。 */
+/** 桩场景：缺席形态 + 批量分页失败注入（failAt: {field, start} 命中即定值失败）。 */
 function installStub({ refs, failAt = null, missingObject = false }) {
   const pageCalls = []
   const byId = new Map(SERIES.map((s) => [s.series_id, s]))
@@ -40,21 +40,31 @@ function installStub({ refs, failAt = null, missingObject = false }) {
     const text = String(url)
     if (text.includes('/result/hourly')) {
       const query = new URL(text, 'http://x').searchParams
-      const field = query.get('field')
+      const fields = query.getAll('fields')
       const start = Number(query.get('start') ?? 0)
-      pageCalls.push({ field, start })
+      pageCalls.push({ fields, start })
       if (missingObject) return new Response('{"detail":"missing"}', { status: 404 })
-      if (failAt && failAt.field === field && failAt.start === start) {
+      if (failAt && fields.includes(failAt.field) && failAt.start === start) {
         return new Response('{"detail":"boom"}', { status: 500 })
       }
       // 按后端 MAX_HOURLY_LIMIT 语义截断，迫使客户端走 next_start 多页。
       const PAGE_MAX = 2
-      const full = byId.get(field).values
       const eff = Math.min(Math.max(1, Number(query.get('limit') ?? ROWS)), PAGE_MAX)
       const end = Math.min(ROWS, start + eff)
+      const series = {}
+      for (const field of fields) {
+        const entry = byId.get(field)
+        series[field] = {
+          field,
+          unit: entry.unit,
+          kind: 'device',
+          instance_id: entry.instance_id,
+          variable_id: entry.variable_id,
+          values: entry.values.slice(start, end),
+        }
+      }
       return new Response(JSON.stringify({
-        field, start, end, values: full.slice(start, end),
-        next_start: end < ROWS ? end : null, total_rows: ROWS,
+        start, end, next_start: end < ROWS ? end : null, total_rows: ROWS, series,
       }), { status: 200 })
     }
     if (text.endsWith('/result')) {

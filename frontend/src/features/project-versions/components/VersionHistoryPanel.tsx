@@ -21,7 +21,15 @@ import type { VersionCreateForm, VersionDetailState, VersionModel } from '../mod
 import type { UseProjectVersions } from '../hooks/useProjectVersions'
 
 function formatVersionReason(reason: string, t: (key: string) => string): string {
-  const known = new Set(['snapshot_freeze', 'imported', 'manual', 'restore', 'apply_scheme'])
+  const known = new Set([
+    'snapshot_freeze',
+    'imported',
+    'manual',
+    'manual_save',
+    'restore',
+    'apply_scheme',
+    'apply_result',
+  ])
   return known.has(reason) ? t(`ies.versions.reason_${reason}`) : reason
 }
 

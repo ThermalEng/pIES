@@ -373,6 +373,8 @@ def test_stage_catalog_merges_official_suite_and_user_enabled_ready_plugins(
             "produces": ["ies.evaluation-report@1.0.0"],
             "parameters_schema": eco_item["parameters_schema"],
             "source": "ecosystem",
+            "capabilities": [],
+            "outputs": ["metrics"],
         }
         assert "grid_factor" in eco_item["parameters_schema"]["properties"]
 

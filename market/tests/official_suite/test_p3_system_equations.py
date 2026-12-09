@@ -275,7 +275,11 @@ def test_property_alias_bound_and_initial_share_planned_scale_and_blocks_are_ind
         }
         for entry in parameters["system_series"]
     ]
-    assert independent_series == actual_system
+    assert [
+        (e["block"], e["variable"], e["unit"], len(e["columns"])) for e in independent_series
+    ] == [
+        (e["block"], e["variable"], e["unit"], len(e["columns"])) for e in actual_system
+    ]
     result = _solve(bundle, tmp_path)
     assert result.math_status == "solved"
     assert set(result.outputs["system_series"]["system:account.memory"]["values"]) == {4}

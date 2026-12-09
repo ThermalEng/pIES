@@ -94,27 +94,28 @@ const TEMPLATE_SKELETON = [
   '    zh-CN: 模板名称',
   '    en-US: Template Name',
   '',
-  'inputs:',
-  '  properties:',
-  '    # peak_power_kw:',
-  '    #   value:',
-  '    #     type: number',
-  '    #     unit: kW',
-  '    #     valid_range: {minimum: 0, maximum: 1000}',
-  '    #     default: 100',
+  'inputs: {}',
+  '# 示例（按需取消注释）:',
+  '# inputs:',
+  '#   properties:',
+  '#     peak_power_kw:',
+  '#       value:',
+  '#         type: number',
+  '#         unit: kW',
+  '#         valid_range: {minimum: 0, maximum: 1000}',
   '',
-  'properties:',
-  '  # cop:',
-  '  #   value: 3.2',
-  '  #   unit: "1"',
-  '  #   valid_range: {minimum: 1, maximum: 10}',
+  'properties: {}',
+  '# cop:',
+  '#   value: 3.2',
+  '#   unit: "1"',
+  '#   valid_range: {minimum: 1, maximum: 10}',
   '',
-  'interfaces:',
-  '  # electricity_in:',
-  '  #   type: in',
-  '  #   carrier: electricity',
-  '  #   unit: kW',
-  '  #   valid_range: {minimum: 0, maximum: null}',
+  'interfaces: {}',
+  '# electricity_in:',
+  '#   type: in',
+  '#   carrier: electricity',
+  '#   unit: kW',
+  '#   valid_range: {minimum: 0, maximum: null}',
   '',
   'equations:',
   '  variables: {}',
@@ -1559,6 +1560,17 @@ export default function CustomizationPage() {
   )
 }
 
+function formatDiagValue(value: unknown): string {
+  if (typeof value === 'object' && value !== null) {
+    try {
+      return JSON.stringify(value)
+    } catch {
+      return String(value)
+    }
+  }
+  return String(value)
+}
+
 function DiagnosticList({ diagnostics }: { diagnostics: ModelDiagnosticDto[] }) {
   const { t } = useI18n()
   return (
@@ -1576,7 +1588,7 @@ function DiagnosticList({ diagnostics }: { diagnostics: ModelDiagnosticDto[] }) 
             {field ? <span className="ies-custom-diagnostics__field">{field}{line}</span> : null}
             {typeof d.params?.expected !== 'undefined' ? (
               <span className="ies-custom-diagnostics__expected">
-                {t('ies.diag.expected')}: {String(d.params.expected)} / {t('ies.diag.actual')}: {String(d.params.actual)}
+                {t('ies.diag.expected')}: {formatDiagValue(d.params.expected)} / {t('ies.diag.actual')}: {formatDiagValue(d.params.actual)}
               </span>
             ) : null}
           </li>

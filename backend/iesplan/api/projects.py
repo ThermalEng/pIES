@@ -55,7 +55,7 @@ class ProjectCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     currency: Literal["CNY", "USD"] = "CNY"
     baseline_resolution: Literal["15min", "30min", "1h"]
-    baseline_start_year: int
+    baseline_start_year: int = Field(ge=1, le=9999)
     baseline_scenario_mode: Literal["single"]
     description: str | None = Field(default=None, max_length=2000)
 

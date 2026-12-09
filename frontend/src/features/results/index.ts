@@ -1,5 +1,5 @@
 export { getResult, select, readHourly, retryEvaluator } from './api'
-export type { HourlyRead, HourlySeriesMeta, TaskResult } from './model'
+export type { HourlyRead, HourlyRefGroup, HourlySeriesMeta, TaskResult } from './model'
 export { FinancialRelations } from './FinancialRelations'
 export { FinancialTransactions } from './FinancialTransactions'
 export { FinancialComparison } from './FinancialComparison'

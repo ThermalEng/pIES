@@ -41,7 +41,8 @@ dev = [
     "docker>=7",
     # 1.3.0 测试线束专用（MockJobRunnerBackend 在无 Docker 单元/集成测试中执行离线官方求解器插件；
     # 生产 iesplan/* 严禁导入 highspy，由架构门禁强制保证）。
-    "highspy==1.7.2",
+    "highspy==1.16.1",
+    "highspy-extras==1.16.1",
 ]
 
 [tool.setuptools.packages.find]

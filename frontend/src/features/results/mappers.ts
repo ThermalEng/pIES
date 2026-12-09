@@ -16,6 +16,7 @@ export function mapResultViewDtoToModel(dto: TaskResultViewDto): TaskResult {
     financialAbsence: dto.financial_absence,
     planningSolution: dto.planning_solution,
     snapshotRefs: dto.snapshot_refs,
+    hourlyRefs: dto.hourly_refs,
     evaluatorResults: dto.evaluator_results ?? [],
     evaluationReports: dto.evaluation_reports ?? [],
   }

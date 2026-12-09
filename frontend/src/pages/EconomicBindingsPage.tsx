@@ -9,7 +9,8 @@ import { Link } from 'react-router-dom'
 
 import { Alert, Badge, Button, Card, FormField, Input, Select, Spinner } from '../components/ui'
 import { getBindingDraft, saveBindings } from '../features/assembly-bindings'
-import type { BindingDraft, CostBindingDto, DriverTargetDto, TariffBindingDto, DemandBindingDto } from '../features/assembly-bindings'
+import type { BindingDraft, CostBindingDto, CostOccurrenceDto, DriverTargetDto, TariffBindingDto, DemandBindingDto } from '../features/assembly-bindings'
+import { getPlanningConfig } from '../features/config'
 import { getEffectiveFinance } from '../features/finance'
 import { listDeviceTypes } from '../features/modeling'
 import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
@@ -26,11 +27,19 @@ type DriverRow = {
   target: string
   aggregation: Aggregation
 }
+type OccurrenceKind = '' | 'always' | 'construction_unit'
+type OccurrenceRow = {
+  id: number
+  path: string
+  kind: OccurrenceKind
+  unitRef: string
+}
 type CostRow = {
   instance: string
   mode: '' | 'none' | 'costed'
   financeType: string
   drivers: DriverRow[]
+  occurrences: OccurrenceRow[]
 }
 type TariffRow = {
   id: number
@@ -67,10 +76,61 @@ function declaredDrivers(catalog: EffectiveCatalog | null, financeType: string):
   if (!entry) return []
   const names = new Set<string>()
   for (const key of ['upfront_capex', 'annual_fixed_om', 'period_variable_om']) {
-    const component = entry[key] as { linear?: Record<string, unknown> } | undefined
+    const component = entry[key] as {
+      linear?: Record<string, unknown>
+      items?: Record<string, { linear?: Record<string, unknown> }>
+    } | undefined
     for (const name of Object.keys(component?.linear ?? {})) names.add(name)
+    for (const item of Object.values(component?.items ?? {})) {
+      for (const name of Object.keys(item?.linear ?? {})) names.add(name)
+    }
   }
   return [...names].sort()
+}
+
+/** Suggest declared cost component / leaf paths from the effective finance catalog. */
+function declaredCostPaths(catalog: EffectiveCatalog | null, financeType: string, assetOrigin?: string): string[] {
+  const entry = catalog?.financeTypes[financeType]
+  if (!entry) return []
+  const components = assetOrigin === 'existing'
+    ? ['annual_fixed_om', 'period_variable_om']
+    : ['upfront_capex', 'annual_fixed_om', 'period_variable_om']
+  const paths = new Set<string>()
+  for (const key of components) {
+    const comp = entry[key] as {
+      fixed?: unknown
+      linear?: Record<string, unknown>
+      items?: Record<string, { fixed?: unknown; linear?: Record<string, unknown> }>
+    } | undefined
+    if (!comp) continue
+    let hasLeaf = false
+    if (comp.fixed !== undefined && comp.fixed !== null) {
+      paths.add(`${key}.fixed`)
+      hasLeaf = true
+    }
+    for (const d of Object.keys(comp.linear ?? {})) {
+      paths.add(`${key}.linear.${d}`)
+      hasLeaf = true
+    }
+    for (const [itemId, item] of Object.entries(comp.items ?? {})) {
+      const prefix = `${key}.items.${itemId}`
+      let itemHasLeaf = false
+      if (item?.fixed !== undefined && item?.fixed !== null) {
+        paths.add(`${prefix}.fixed`)
+        itemHasLeaf = true
+      }
+      for (const d of Object.keys(item?.linear ?? {})) {
+        paths.add(`${prefix}.linear.${d}`)
+        itemHasLeaf = true
+      }
+      if (itemHasLeaf) {
+        paths.add(prefix)
+        hasLeaf = true
+      }
+    }
+    if (hasLeaf) paths.add(key)
+  }
+  return [...paths].sort()
 }
 
 export default function EconomicBindingsPage() {
@@ -111,6 +171,7 @@ export default function EconomicBindingsPage() {
   const [devices, setDevices] = useState<BindingDraft['devices']>([])
   const [descriptors, setDescriptors] = useState<DeviceTypeSpec[]>([])
   const [catalog, setCatalog] = useState<EffectiveCatalog | null>(null)
+  const [constructionUnits, setConstructionUnits] = useState<Record<string, { device_ref: string }>>({})
   const [costs, setCosts] = useState<CostRow[]>([])
   const [orphans, setOrphans] = useState<string[]>([])
   const [tariffs, setTariffs] = useState<TariffRow[]>([])
@@ -141,6 +202,14 @@ export default function EconomicBindingsPage() {
           target: 'property' in target ? target.property : target.interface,
           aggregation: 'aggregation' in target ? target.aggregation : '' as const,
         })) : [],
+        occurrences: binding?.type === 'costed' && binding.cost_occurrence
+          ? Object.entries(binding.cost_occurrence).map(([path, cond]) => ({
+              id: newId(),
+              path,
+              kind: cond.kind,
+              unitRef: cond.kind === 'construction_unit' ? cond.unit_ref : '',
+            }))
+          : [],
       }
     }))
     setOrphans(Object.keys(draft.instances).filter((name) => !names.has(name)))
@@ -166,16 +235,21 @@ export default function EconomicBindingsPage() {
   }
 
   async function reload(project: number, cancelled: () => boolean) {
-    const [draft, specs, effective] = await Promise.all([
+    const [draft, specs, effective, planning] = await Promise.all([
       getBindingDraft(project),
       listDeviceTypes(project),
       getEffectiveFinance(project).catch((err: unknown) => {
         if (err instanceof ApiError && err.status === 404) return null
         throw err
       }),
+      getPlanningConfig(project).catch((err: unknown) => {
+        if (err instanceof ApiError && err.status === 404) return null
+        throw err
+      }),
     ])
     if (cancelled()) return
     setDescriptors(specs)
+    setConstructionUnits(planning?.planning_config?.construction_units ?? {})
     setCatalog(effective ? {
       financeTypes: effective.effective_finance_config.finance_types as EffectiveCatalog['financeTypes'],
       prices: effective.effective_finance_config.energy_prices as EffectiveCatalog['prices'],
@@ -205,6 +279,11 @@ export default function EconomicBindingsPage() {
   function updateDriver(instance: string, id: number, change: Partial<DriverRow>) {
     setCosts((all) => all.map((c) => c.instance === instance
       ? { ...c, drivers: c.drivers.map((d) => d.id === id ? { ...d, ...change } : d) }
+      : c))
+  }
+  function updateOccurrence(instance: string, id: number, change: Partial<OccurrenceRow>) {
+    setCosts((all) => all.map((c) => c.instance === instance
+      ? { ...c, occurrences: c.occurrences.map((o) => o.id === id ? { ...o, ...change } : o) }
       : c))
   }
   function updateTariff(id: number, change: Partial<TariffRow>) {
@@ -242,7 +321,25 @@ export default function EconomicBindingsPage() {
           ? { property: target }
           : { interface: target, aggregation: row.aggregation as Exclude<Aggregation, ''> }
       }
-      instances[cost.instance] = { type: 'costed', finance_type: cost.financeType, drivers }
+      const costOccurrence: Record<string, CostOccurrenceDto> = {}
+      for (const occ of cost.occurrences) {
+        const path = occ.path.trim()
+        const unitRef = occ.unitRef.trim()
+        if (!path || !occ.kind || (occ.kind === 'construction_unit' && !unitRef) || Object.hasOwn(costOccurrence, path)) {
+          setFormError(
+            zh
+              ? `设备 ${cost.instance} 的成本发生条件配置不完整或存在重复路径`
+              : `Incomplete or duplicate cost_occurrence entry for device ${cost.instance}`,
+          )
+          return null
+        }
+        costOccurrence[path] = occ.kind === 'construction_unit'
+          ? { kind: 'construction_unit', unit_ref: unitRef }
+          : { kind: 'always' }
+      }
+      instances[cost.instance] = Object.keys(costOccurrence).length > 0
+        ? { type: 'costed', finance_type: cost.financeType, drivers, cost_occurrence: costOccurrence }
+        : { type: 'costed', finance_type: cost.financeType, drivers }
     }
 
     const bindings: Record<string, TariffBindingDto> = {}
@@ -355,6 +452,11 @@ export default function EconomicBindingsPage() {
             const device = devices.find((d) => d.name === cost.instance)
             const spec = deviceSpec(cost.instance)
             const driverNames = declaredDrivers(catalog, cost.financeType)
+            const costPathSuggestions = declaredCostPaths(catalog, cost.financeType, device?.kind)
+            const unitSuggestions = Object.entries(constructionUnits)
+              .filter(([, unit]) => unit?.device_ref === cost.instance)
+              .map(([unitId]) => unitId)
+              .sort()
             return (
               <div key={cost.instance} className="ies-item-divider">
                 <div className="ies-binding-device__row">
@@ -451,6 +553,89 @@ export default function EconomicBindingsPage() {
                   <datalist id={'binding-ports-' + cost.instance}>{(spec?.ports ?? []).map((p) => <option key={p.name} value={p.name} />)}</datalist>
                   <div className="ies-mt-2">
                     <Button variant="secondary" size="sm" onClick={() => updateCost(cost.instance, { drivers: [...cost.drivers, { id: newId(), name: '', source: '', target: '', aggregation: '' }] })}>{pt('ies.bindings.add_driver')}</Button>
+                  </div>
+                  <div className="ies-mt-3" style={{ borderTop: '1px dashed var(--ies-border-subtle)', paddingTop: 'var(--ies-space-3)' }}>
+                    <p className="ies-text-note ies-mb-2">
+                      {zh
+                        ? `成本发生条件（cost_occurrence）：可选绑定建设单元（当前设备可用单元：${unitSuggestions.join(', ') || '—'}）`
+                        : `Cost occurrence (cost_occurrence): optional construction unit binding (units for device: ${unitSuggestions.join(', ') || '—'})`}
+                    </p>
+                    {cost.occurrences.map((occ, idx) => (
+                      <div key={occ.id} className="ies-item-divider--dashed">
+                        <div className="ies-flex ies-flex--between ies-mb-2">
+                          <span className="ies-text-note">{zh ? `发生条件 #${idx + 1}` : `Occurrence #${idx + 1}`}</span>
+                          <Button
+                            size="sm"
+                            variant="danger-outline"
+                            onClick={() => updateCost(cost.instance, { occurrences: cost.occurrences.filter((o) => o.id !== occ.id) })}
+                          >
+                            {pt('ies.bindings.remove')}
+                          </Button>
+                        </div>
+                        <div className="ies-form-grid--compact">
+                          <FormField label={zh ? '成本路径（path）' : 'Cost path'} htmlFor={'binding-occ-path-' + occ.id} required>
+                            <Input
+                              id={'binding-occ-path-' + occ.id}
+                              list={'binding-cost-paths-' + cost.instance}
+                              placeholder="upfront_capex.fixed"
+                              value={occ.path}
+                              onChange={(e) => updateOccurrence(cost.instance, occ.id, { path: e.target.value })}
+                            />
+                          </FormField>
+                          <FormField label={zh ? '触发方式（kind）' : 'Occurrence kind'} htmlFor={'binding-occ-kind-' + occ.id} required>
+                            <Select
+                              id={'binding-occ-kind-' + occ.id}
+                              value={occ.kind}
+                              onChange={(e) => updateOccurrence(cost.instance, occ.id, {
+                                kind: e.target.value as OccurrenceKind,
+                                unitRef: e.target.value === 'construction_unit' ? occ.unitRef : '',
+                              })}
+                            >
+                              <option value="">{pt('ies.bindings.choose')}</option>
+                              <option value="always">{zh ? '始终发生（always）' : 'Always (always)'}</option>
+                              <option value="construction_unit">{zh ? '关联建设单元（construction_unit）' : 'Construction unit (construction_unit)'}</option>
+                            </Select>
+                          </FormField>
+                          {occ.kind === 'construction_unit' && (
+                            <FormField label={zh ? '建设单元（unit_ref）' : 'Construction unit (unit_ref)'} htmlFor={'binding-occ-unit-' + occ.id} required>
+                              <Input
+                                id={'binding-occ-unit-' + occ.id}
+                                list={'binding-unit-refs-' + cost.instance}
+                                placeholder={unitSuggestions[0] ?? 'pv_build'}
+                                value={occ.unitRef}
+                                onChange={(e) => updateOccurrence(cost.instance, occ.id, { unitRef: e.target.value })}
+                              />
+                            </FormField>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                    <datalist id={'binding-cost-paths-' + cost.instance}>
+                      {costPathSuggestions.map((p) => <option key={p} value={p} />)}
+                    </datalist>
+                    <datalist id={'binding-unit-refs-' + cost.instance}>
+                      {unitSuggestions.map((u) => <option key={u} value={u} />)}
+                    </datalist>
+                    <div className="ies-mt-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        data-testid={'add-cost-occurrence-' + cost.instance}
+                        onClick={() => updateCost(cost.instance, {
+                          occurrences: [
+                            ...cost.occurrences,
+                            {
+                              id: newId(),
+                              path: '',
+                              kind: unitSuggestions.length > 0 ? 'construction_unit' : 'always',
+                              unitRef: unitSuggestions[0] ?? '',
+                            },
+                          ],
+                        })}
+                      >
+                        {zh ? '添加成本发生条件' : 'Add cost occurrence'}
+                      </Button>
+                    </div>
                   </div>
                 </div>}
               </div>

@@ -237,9 +237,15 @@ def test_fixed_capacity_hand_calculation_and_public_generation(capacity_kw: floa
 
     provider = build_registry((HIGHS_MILP_PROVIDER,)).resolve(config)
     bundle = provider.generate(artifact, models, materialized, finance, config, evaluation)
-    assert b"curve1__electric_out__t1" in materialized_file(bundle, "input/problem.mps")
     metadata = read_bundle_records(bundle)
-    assert metadata["unit_map"]["curve1__electric_out__t1"] == "kW"
+    curve_series = next(s for s in metadata["step_series"] if s["series_id"] == "curve1.electric_out")
+    assert curve_series["unit"] == "kW"
+    assert len(curve_series["step_entries"]) == 8760
+    kind_t1, payload_t1 = curve_series["step_entries"][1]
+    if kind_t1 == "fixed":
+        assert payload_t1 == pytest.approx(capacity_kw * SYNTHETIC_DAY[1] * 1000.0)
+    else:
+        assert metadata["unit_map"]["curve1__electric_out__t1"] == "kW"
 
 
 def test_planning_capacity_is_variable_in_every_step() -> None:
@@ -284,5 +290,22 @@ def test_real_highs_solution_takes_over_capacity(tmp_path: Path) -> None:
             if name not in columns:
                 columns.append(name)
     assert len(columns) == len(primals)
-    assert primals[columns.index("curve_capacity")] == pytest.approx(100000.0)
-    assert primals[columns.index("curve1__electric_out__t1")] == pytest.approx(25000.0)
+    from legacy_solve_testkit import (
+        SOLUTION_PATH,
+        evaluate_bundle_expressions,
+        restore_bundle_solution,
+        succeeded_receipt,
+    )
+
+    sol_bytes = (tmp_path / "output/solution.sol").read_bytes()
+    exprs = evaluate_bundle_expressions(bundle, {SOLUTION_PATH: sol_bytes})
+    by_name = {item["name"]: item["value"] for item in exprs["variables"]}
+    assert by_name["curve_capacity"] == pytest.approx(100.0)
+    adapted, eng_sol = restore_bundle_solution(
+        bundle,
+        succeeded_receipt(bundle=bundle),
+        {SOLUTION_PATH: sol_bytes},
+        tmp_path=tmp_path,
+    )
+    assert adapted.math_status == "solved"
+    assert eng_sol["series"]["curve1.electric_out"]["values"][1] == pytest.approx(25.0)

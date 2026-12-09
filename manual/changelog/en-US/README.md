@@ -15,6 +15,13 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## Unreleased — Maintenance Cleanup
 
+### 2026-12-07 — Unbounded Tax Modeling and Feasible Incumbents for Long Horizons
+
+- **When completed**: Official generator and HiGHS plugin fixes, focused Docker regressions, and solve/restoration checks on complete long-horizon models were completed on 2026-12-07.
+- **What changed**: Tax positive/negative splits can use standard SOS1 to represent unbounded members exactly, without artificial capacity caps. The official solver enforces SOS1 even with acceleration disabled and preserves original column order. Large models first construct and verify a feasible incumbent, then restore the full domain; very large continuous roots use PDLP. The internal wall-clock budget includes native preprocessing and publishes only the last complete status at cutoff.
+- **What problem it solved**: Fixed generation failures on unbounded tax bases, delayed feasible output on large models, column-name hash overhead during bound changes, and premature search termination at ambiguous integer leaves. CLI diagnostics identify model reading, initial status publication, and run errors at their actual steps. Incomplete iterates cannot become solutions or certified bounds. Normal time limits with incumbents report `feasible/time_limit` without claiming optimality; external cancellation, container timeout, and OOM retain failure semantics.
+- **Release status**: Product version remains `1.6.0`. These plugin fixes support `1.7.0` acceptance and do not imply completion of full Web/MCP release acceptance.
+
 ### 2026-12-06 — Unused Code and Legacy Frontend API Aggregator Removal
 
 - **When completed**: Static call analysis and focused Docker regressions completed on 2026-12-06.

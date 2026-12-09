@@ -80,7 +80,7 @@ docker compose up -d --build
 项目正式发布前，架构精简（如移除独立 `task_leases` 租约表与启动期数据库触发器）不建设两套数据模型并存或旧库自动改造兼容层：
 
 1. **开发库直接按当前 Schema 重建**：变更表结构后建议先 `docker compose down` 清理旧开发环境卷/库目录，再由单 `backend` 控制面实例冷启动完成建表、迁移与内置身份播种。
-2. **一键构建插件基础镜像并拉起容器栈**：在仓库根目录直接执行 `docker compose up -d --build`，一次性 `plugin_base` 服务会自动基于 `docker/Dockerfile.plugin-base` 构建通用运行时基础镜像 `pies-plugin-base:latest`（预装 `numpy`、`highspy==1.7.2` 与 `pyyaml`，零 pIES 私有 SDK 或 `iesplan` 领域代码，无预设 runner `ENTRYPOINT`），`backend` 镜像内附构建期离线打包的官方基础套件 `/app/official-suite/`（由 `IESPLAN_OFFICIAL_SUITE_DIR` 指向），首次冷启动通过标准导入流程安装 11 种官方基础设备，并经标准构建与断网自检流程安装四个核心计算插件。
+2. **一键构建插件基础镜像并拉起容器栈**：在仓库根目录直接执行 `docker compose up -d --build`，一次性 `plugin_base` 服务会自动基于 `docker/Dockerfile.plugin-base` 构建通用运行时基础镜像 `pies-plugin-base:latest`（预装 `numpy`、`highspy==1.16.1`、`highspy-extras==1.16.1` 与 `pyyaml`，零 pIES 私有 SDK 或 `iesplan` 领域代码，无预设 runner `ENTRYPOINT`），`backend` 镜像内附构建期离线打包的官方基础套件 `/app/official-suite/`（由 `IESPLAN_OFFICIAL_SUITE_DIR` 指向），首次冷启动通过标准导入流程安装 11 种官方基础设备，并经标准构建与断网自检流程安装四个核心计算插件。
 
    从只初始化过四个官方插件的版本升级时，现有成员会在首次启动后获得 11 种基础设备，并保留各自的插件启用状态。
 3. **可选独立公共市场与无状态投稿网关**：若需联网生态或自建团队市场，可单独部署静态市场目录（`market/`）及独立无状态投稿网关（`market_gateway/`）；随后由管理员在 `/admin/ecosystem` 切换 `market_mode = "online"`。

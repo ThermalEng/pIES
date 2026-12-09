@@ -702,3 +702,92 @@ def test_import_preserves_instance_data_source_binding(
         "mode": "data_repeat",
         "dataset_version_id": new_version_id,
     }
+
+
+def test_reexport_after_import_preserves_historical_evidence(
+    client: TestClient, db: Session,
+) -> None:
+    """P0-2 (WEB-005): 导入项目包后再导出，manifest.files.evidence 与结果对象完整保留且可二次导入。"""
+    owner = make_user(db, "ev_owner")
+    importer = make_user(db, "ev_importer")
+    reimporter = make_user(db, "ev_reimporter")
+    pid = _create_project(client, owner)
+    vid = _create_version(client, owner, pid)
+    dvid = _seed_dataset_version(db, pid, tag="ev")
+    _seed_evidence(db, pid, vid, dvid, owner.id)
+
+    resp1 = client.post(f"/api/projects/{pid}/exports/package", headers=_h(client, owner))
+    assert resp1.status_code == 200, resp1.text
+    zip1 = client.get(
+        f"/api/projects/{pid}/exports/package/{resp1.json()['object_id']}/download",
+        headers=_h(client, owner),
+    ).content
+
+    prop1 = packages_uc.propose_import(db, importer, zip1)
+    proj2 = packages_uc.confirm_import(db, importer, prop1.id)
+    db.commit()
+
+    # 导入项目不伪造本地任务，但再导出必须保留 manifest.files.evidence 与实际证据对象
+    resp2 = client.post(f"/api/projects/{proj2.id}/exports/package", headers=_h(client, importer))
+    assert resp2.status_code == 200, resp2.text
+    zip2 = client.get(
+        f"/api/projects/{proj2.id}/exports/package/{resp2.json()['object_id']}/download",
+        headers=_h(client, importer),
+    ).content
+    with zipfile.ZipFile(io.BytesIO(zip2)) as zf:
+        manifest2 = json.loads(zf.read("manifest.json").decode("utf-8"))
+        ev_paths = manifest2["files"]["evidence"]
+        assert len(ev_paths) == 1
+        assert ev_paths[0] in zf.namelist()
+        base = ev_paths[0].removesuffix(".json")
+        assert any(name.startswith(f"{base}/") for name in zf.namelist())
+
+    # 二次往返导入仍完整识别历史证据
+    prop2 = packages_uc.propose_import(db, reimporter, zip2)
+    proj3 = packages_uc.confirm_import(db, reimporter, prop2.id)
+    db.commit()
+    draft3 = projects_lifecycle.get_current_draft_content(db, proj3.id)
+    assert len(draft3.get("imported_evidence", [])) == 1
+    assert len(draft3["imported_evidence"][0]["objects"]) >= 2
+
+
+def test_excel_export_writes_conversion_note_as_plain_string(
+    client: TestClient, db: Session,
+) -> None:
+    """P1-6 (WEB-008): 绑定数据集的 conversion_note 写入 Excel 报告总览明细表且以纯文本写出。"""
+    owner = make_user(db, "note_owner")
+    pid = _create_project(client, owner)
+    vid = _create_version(client, owner, pid)
+    dvid = _seed_dataset_version(db, pid, tag="note")
+    ver = db.get(DatasetVersion, dvid)
+    assert ver is not None
+    ver.provenance = {"source_category": "test", "conversion_note": "=SUM(1,2) kWh 换算校验备注"}
+    db.commit()
+    ep_id = _seed_evidence(db, pid, vid, dvid, owner.id)
+
+    for lang in ("zh", "en"):
+        resp = client.post(
+            f"/api/projects/{pid}/exports/excel",
+            json={"evidence_package_id": ep_id, "lang": lang},
+            headers=_h(client, owner),
+        )
+        assert resp.status_code == 200, resp.text
+        xlsx_bytes = client.get(
+            f"/api/projects/{pid}/exports/excel/{resp.json()['object_id']}/download",
+            headers=_h(client, owner),
+        ).content
+        wb = load_workbook(io.BytesIO(xlsx_bytes), data_only=False)
+        ws = wb.worksheets[0]
+        matched_cells = [
+            cell
+            for row in ws.iter_rows()
+            for cell in row
+            if cell.value == "=SUM(1,2) kWh 换算校验备注"
+        ]
+        assert len(matched_cells) == 1
+        assert matched_cells[0].data_type == "s"
+        # 全表零公式
+        for sname in wb.sheetnames:
+            for row in wb[sname].iter_rows():
+                for cell in row:
+                    assert cell.data_type != "f", f"unexpected formula in {sname}!{cell.coordinate}"

@@ -18,7 +18,6 @@ from iesplan.finance import FinanceProfile, freeze_comparison, merge_effective, 
 from iesplan.tasks.contracts import parse_evaluation_input
 from legacy_solve_testkit import HIGHS_ADAPTER_PATH
 from legacy_solve_testkit import parse_highs_solution as _parse_solution
-from milp.linear import LoweringUnsupportedError
 from milp.mps import write_mps
 from milp.project import _ProjectBuilder
 
@@ -369,12 +368,15 @@ def test_maintenance_coefficient_switches_optimal_plan_without_hourly_solve(tmp_
     assert _amount(facts1["annual_net_flows"][1], **values1) == pytest.approx(-7)
 
 
-def test_finite_bound_only_required_when_tax_expression_needs_it() -> None:
+def test_unbounded_maintenance_tax_split_does_not_invent_a_capacity_cap() -> None:
     items = [_expense("0", _scale("a", "2")), _expense("0")]
     # 无税链时不对纯 NPV 仿射虚构最小建设量或上界。
     _builder(items, upper=None).build()
-    with pytest.raises(LoweringUnsupportedError, match="缺有限界.*cap_a"):
-        _builder(items, upper=None, taxes=True).build()
+    builder = _builder(items, upper=None, taxes=True)
+    model, _, _ = builder.build()
+    assert builder.analysis.variable_bounds("cap_a")[1] is None
+    # These deductible expenses have a proven sign; tax parts remain affine.
+    assert not model.sos1
 
 
 def test_s3_scoped_fixed_residual_is_invariant_to_binding_order(tmp_path) -> None:
