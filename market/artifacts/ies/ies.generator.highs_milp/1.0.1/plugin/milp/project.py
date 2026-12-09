@@ -5134,7 +5134,7 @@ class _ProjectBuilder:
                 "instance_id": inst,
                 "variable_id": local,
                 "unit": self._step_units[(inst, local)],
-                "columns": self._step_columns[(inst, local)],
+                "columns": list(self._step_columns[(inst, local)]),
             })
         for selection in sorted(
             self.doc["outputs"].get("system_series", []),
@@ -5144,7 +5144,8 @@ class _ProjectBuilder:
             scope = f"system:{block}"
             out.append({
                 "series_id": f"{scope}.{local}", "block": block, "variable": local,
-                "unit": self._step_units[(scope, local)], "columns": self._step_columns[(scope, local)],
+                "unit": self._step_units[(scope, local)],
+                "columns": list(self._step_columns[(scope, local)]),
             })
         return tuple(out)
 
