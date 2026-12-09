@@ -1778,13 +1778,14 @@ def test_stage3a_benders_dual_simplex_warmstart_and_warm_polish_refinement(capsy
     assert float(prim_i[0]) == pytest.approx(0.0, abs=1e-6)
 
 
-def test_stage1_vectorized_bound_inference_matches_fraction_outward_rounding() -> None:
-    """Codex P3 regression: 128-row homogeneous batch bound inference matches exact Fraction
-    outward rounding bit-for-bit across exact hits, nextafter shifts, cancellation, and
-    decimal-boundary lag ordering (9/10, 99/100)."""
+def test_stage1_vectorized_bound_inference_matches_fraction_outward_rounding(monkeypatch) -> None:
+    """Codex P3 regression: 128-row homogeneous batch bound inference actually executes the
+    vectorized double-double outward-rounding path and matches exact Fraction outward rounding
+    bit-for-bit across exact hits, nextafter shifts, and cancellation."""
     import math
     from fractions import Fraction
 
+    import milp.bound_inference as bi_mod
     from milp.bound_inference import BoundInferenceEngine
     from milp.compiler_ir import BoundFact, CompilerInventory
 
@@ -1796,10 +1797,25 @@ def test_stage1_vectorized_bound_inference_matches_fraction_outward_rounding() -
 
     n_rows = 128
     inv = CompilerInventory()
+    # Register each variable family contiguously so column slot intervals are strictly disjoint
+    # and increasing (all_parallel=True -> triggers _try_vectorized_batch + _dd_outward_bound).
+    for i in range(n_rows):
+        inv.register_bound_fact(BoundFact(f"y__t{i}", lower=None, upper=None))
     for i in range(n_rows):
         inv.register_bound_fact(BoundFact(f"x__t{i}", lower=0.0, upper=float(i + 1) * 1.1))
+    for i in range(n_rows):
         inv.register_bound_fact(BoundFact(f"z__t{i}", lower=0.0, upper=1e6 + float(i) * 0.3))
     inv.seal()
+
+    vec_dd_calls = 0
+    orig_two_prod = bi_mod._np_two_prod
+
+    def _spy_two_prod(a, b):
+        nonlocal vec_dd_calls
+        vec_dd_calls += 1
+        return orig_two_prod(a, b)
+
+    monkeypatch.setattr(bi_mod, "_np_two_prod", _spy_two_prod)
 
     engine = BoundInferenceEngine(inv, {})
     coeffs = (0.3, 0.7, 0.9, 1.0, 3.0)
@@ -1810,7 +1826,7 @@ def test_stage1_vectorized_bound_inference_matches_fraction_outward_rounding() -
         a_x = 0.7 if (i % 3 == 0) else 0.25
         a_z = 1.0
         rhs = float(1e6 + float(i) * 0.3) if (i % 2 == 0) else float(i + 1) * 0.7
-        # Row: a_y * y_i + a_x * x_i + a_z * z_i - rhs == 0 (also exercises 9/10, 99/100 step ids)
+        # Row: a_y * y_i + a_x * x_i + a_z * z_i - rhs == 0
         engine._add_affine(
             {f"y__t{i}": a_y, f"x__t{i}": a_x, f"z__t{i}": a_z},
             -rhs,
@@ -1826,6 +1842,7 @@ def test_stage1_vectorized_bound_inference_matches_fraction_outward_rounding() -
 
     engine._propagate(budget=10_000)
     assert not engine.conflicts
+    assert vec_dd_calls >= 1, "expected vectorized double-double outward-rounding path to run"
     for i in range(n_rows):
         lo_got, hi_got = engine.bounds[f"y__t{i}"]
         assert lo_got == expected_y_lo[i], f"row {i} lo mismatch: {lo_got!r} != {expected_y_lo[i]!r}"
