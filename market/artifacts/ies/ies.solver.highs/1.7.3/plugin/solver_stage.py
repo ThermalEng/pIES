@@ -48,6 +48,34 @@ def _read_solver_bundle(work_in: Path) -> tuple[dict[str, Any], Path]:
     return manifest, bundle_dir
 
 
+def _container_cpu_limit() -> int | None:
+    """Return integer container CPU quota from cgroup v2/v1 when bounded, else None."""
+    try:
+        parts = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(parts) == 2 and parts[0] != "max":
+            quota, period = int(parts[0]), int(parts[1])
+            if quota > 0 and period > 0:
+                return max(1, quota // period)
+    except (OSError, ValueError):
+        pass
+    try:
+        quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+        period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+        if quota > 0 and period > 0:
+            return max(1, quota // period)
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _resolve_stage_threads(explicit_threads: int | None) -> int | None:
+    """Clamp explicit threads to container CPU quota, or auto-size to that quota."""
+    quota = _container_cpu_limit()
+    if explicit_threads is not None:
+        return min(explicit_threads, quota) if quota is not None else explicit_threads
+    return quota
+
+
 def _extract_runtime_options(work_in: Path) -> tuple[float, int, int | None]:
     """Read time_limit_seconds, seed, and threads from /work/in request/parameters/config."""
     time_limit: float = float(_DEFAULT_TIME_LIMIT)
@@ -171,6 +199,7 @@ def _stream_v1_solution_to_primal_json(
     started_at: str | None = None,
     ended_at: str | None = None,
     elapsed_seconds: float | None = None,
+    budget_exhausted: bool = False,
 ) -> Path:
     """Stream HIGHS_SOLUTION_V1 directly into 0-based `ies.primal-solution@1.0.0` JSON."""
     with sol_path.open("r", encoding="utf-8") as handle:
@@ -232,6 +261,11 @@ def _stream_v1_solution_to_primal_json(
             original_model_verified,
         )
         publish_feasible = math_status in ("solved", "feasible") and original_model_verified
+        if budget_exhausted:
+            model_status = "HighsModelStatus.kTimeLimit"
+            math_status = "feasible" if publish_feasible else "not_solved"
+            termination_reason = "time_limit"
+            raw_bound = raw_gap = None
         if publish_feasible and num_primal_rows != column_count:
             raise ValueError(
                 f"HIGHS_SOLUTION_V1 primal count ({num_primal_rows}) != model column_count ({column_count})"
@@ -348,8 +382,9 @@ def run(work_in: Path, work_out: Path) -> None:
                 "input/acceleration.json",
             ]
         )
-    if threads is not None:
-        arguments.extend(["--threads", str(threads)])
+    resolved_threads = _resolve_stage_threads(threads)
+    if resolved_threads is not None:
+        arguments.extend(["--threads", str(resolved_threads)])
 
     run_dir = Path(tempfile.mkdtemp(prefix="ies-highs-run-"))
     try:
@@ -357,27 +392,48 @@ def run(work_in: Path, work_out: Path) -> None:
         tmp_out = run_dir / "tmp_out"
         tmp_out.mkdir()
 
-        proc = subprocess.run(
-            [sys.executable, str(HIGHS_SOLVER_SCRIPT), *arguments],
-            cwd=run_dir,
-            env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp"},
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-
-        if proc.returncode != 0:
-            raise RuntimeError(
-                f"ies-highs-solver failed with exit code {proc.returncode}: {proc.stderr.strip()}"
-            )
-
         sol_path = tmp_out / "solution.sol"
+        budget_exhausted = False
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(HIGHS_SOLVER_SCRIPT), *arguments],
+                cwd=run_dir,
+                env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp"},
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=time_limit,
+            )
+        except subprocess.TimeoutExpired as exc:
+            # This is the plugin's own algorithmic deadline, not a container
+            # timeout/cancellation/OOM. Only the child's atomically published
+            # complete status is available; a pending write is never consumed.
+            if not sol_path.is_file():
+                raise
+            if exc.stderr:
+                err_text = (
+                    exc.stderr.decode("utf-8", errors="replace")
+                    if isinstance(exc.stderr, bytes)
+                    else exc.stderr
+                )
+                sys.stderr.write(err_text)
+                if not err_text.endswith("\n"):
+                    sys.stderr.write("\n")
+            budget_exhausted = True
+            sys.stderr.write("ies-highs-solver: internal time budget exhausted\n")
+        else:
+            if proc.returncode != 0:
+                raise RuntimeError(
+                    f"ies-highs-solver failed with exit code {proc.returncode}: {proc.stderr.strip()}"
+                )
+
         if not sol_path.is_file():
             raise ValueError("ies-highs-solver exited 0 without writing temporary solution file")
 
         _stream_v1_solution_to_primal_json(
             sol_path,
             work_out / "primal_solution.json",
+            budget_exhausted=budget_exhausted,
         )
     finally:
         shutil.rmtree(run_dir, ignore_errors=True)

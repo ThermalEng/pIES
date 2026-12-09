@@ -224,16 +224,44 @@ def read_bundle_records(bundle: SolverBundle) -> dict[str, Any]:
             elif tag == "series":
                 current_series = dict(row[1])
                 current_cols = []
+                current_step_entries: list[tuple[str, Any]] = []
+                current_fixed_count = 0
+                current_affine_count = 0
             elif tag == "positions" and current_series is not None:
-                current_cols.extend(col_names[int(i)] for i in row[1])
+                for i in row[1]:
+                    idx_i = int(i)
+                    current_cols.append(col_names[idx_i])
+                    current_step_entries.append(("pos", idx_i))
+            elif tag == "fixed_values" and current_series is not None:
+                current_fixed_count += len(row[1])
+                for v in row[1]:
+                    fv = float(v)
+                    current_cols.append(f"<fixed:{fv}>")
+                    current_step_entries.append(("fixed", fv))
+            elif tag == "affine_values" and current_series is not None:
+                current_affine_count += len(row[1])
+                for entry in row[1]:
+                    c0 = float(entry[0])
+                    terms_a = tuple(
+                        (int(entry[p]), float(entry[p + 1]))
+                        for p in range(1, len(entry), 2)
+                    )
+                    current_cols.append(f"<affine:{c0}>")
+                    current_step_entries.append(("affine", (c0, terms_a)))
             elif tag == "series_end" and current_series is not None:
                 current_series["columns"] = tuple(current_cols)
+                current_series["step_entries"] = tuple(current_step_entries)
+                current_series["fixed_count"] = current_fixed_count
+                current_series["affine_count"] = current_affine_count
                 if "block" in current_series:
                     system_series.append(current_series)
                 else:
                     step_series.append(current_series)
                 current_series = None
                 current_cols = []
+                current_step_entries = []
+                current_fixed_count = 0
+                current_affine_count = 0
             elif tag == "sources":
                 model_sources = dict(row[1])
             elif tag == "source_group":
@@ -302,19 +330,46 @@ def evaluate_bundle_expressions(
     col_names: list[str] = recs["column_names"]
     unit_map: dict[str, str] = recs["unit_map"]
     unit_conv: dict[int, tuple[float, float]] = recs["unit_conversions"]
+    expressions = recs["expressions"]
+
+    def _eval_expr_node(node: Any) -> float | None:
+        if isinstance(node, (int, float)):
+            return float(node)
+        if isinstance(node, dict) and "expression" in node:
+            const, terms = expressions[int(node["expression"])]
+            return float(const) + sum(float(coeff) * float(primals[idx]) for idx, coeff in terms)
+        return None
+
     variables = []
+    seen_var_names: set[str] = set()
     for idx, name in enumerate(col_names):
         if name not in unit_map:
             continue
         scale, offset = unit_conv.get(idx, (1.0, 0.0))
+        seen_var_names.add(name)
         variables.append({
             "name": name,
             "value": float(primals[idx]) * scale + offset,
             "unit": unit_map[name],
         })
+    facts = recs.get("financial_facts") or {}
+    for entry in facts.get("planning_variables") or ():
+        pname = str(entry.get("planning_variable_id") or "")
+        if not pname or pname in seen_var_names:
+            continue
+        raw_val = _eval_expr_node(entry.get("value"))
+        if raw_val is None:
+            continue
+        scale = float(entry.get("scale", 1.0))
+        offset = float(entry.get("offset", 0.0))
+        seen_var_names.add(pname)
+        variables.append({
+            "name": pname,
+            "value": raw_val * scale + offset,
+            "unit": str(entry.get("unit") or "1"),
+        })
 
     components = {}
-    expressions = recs["expressions"]
     for cname, decl in recs["components"].items():
         const, terms = expressions[int(decl["expr_idx"])]
         total = float(const) + sum(float(coeff) * float(primals[idx]) for idx, coeff in terms)

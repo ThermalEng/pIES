@@ -52,6 +52,8 @@
 4. **系统技术方程（可选）**：如需声明跨设备能量分配、来源账户或输出系统辅助序列，可在“系统技术方程”编辑器填写 `system_equations` 与 `outputs` 片段并保存至草稿（参见[网络边界与系统方程](../../developer-guide/zh-CN/formats/network-relations.md)）。
 5. 点击“保存规划配置”生成新修订号。
 
+使用官方生成器时，不必仅为增值税和所得税的正负分段设置人工容量上限；设备技术关系及其他财务约束仍按其必要边界检查。长周期任务达到时限后若已有可行方案，可在结果页查看和评价；“已有可行解”不代表容量已证明最优，最优界或 Gap 无证据时显示 `—`。
+
 ---
 
 ## 四、计算配置（13 字段契约、阶段插件目录与并联评价器）
@@ -72,7 +74,7 @@
 除首次冷启动默认离线安装的四大官方基础插件（`ies.predictor.naive@1.0.0`、`ies.generator.highs_milp@1.0.1`、`ies.solver.highs@1.7.3`、`ies.evaluator.finance@1.0.0`）外，可在市场或本地引入官方可替换示例插件（全部遵循零私有 SDK 的纯命令行与文件契约）：
 
 - `ies.predictor.seasonal_joint`（`predictor`）：支持多目标联合季节移动平均预测；
-- `ies.solver.highspy_ref`（`solver`）：基于 `requirements.txt`（`highspy==1.7.2`）直接消费标准 `.mps` Solver Bundle 的外部参考求解器；
+- `ies.solver.highspy_ref`（`solver`）：基于 `requirements.txt`（`highspy==1.16.1`）直接消费标准 `.mps` Solver Bundle 的外部参考求解器；
 - `ies.algorithm.economic_dispatch`（`algorithm`）：带 `iterations.jsonl` 收敛记录的一体化经济调度参考算法；
 - `ies.evaluator.carbon_reliability` / `ies.evaluator.sample_carbon`（`evaluator`）：输出自描述碳排放与供能可靠性指标、图表及明细表的评价插件。
 

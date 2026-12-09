@@ -458,6 +458,70 @@ def _evaluate(
     return stack[0].checked(where)
 
 
+def resolve_mutex_pair(
+    template: TechnicalTemplate,
+    *,
+    step: int,
+    known: Mapping[str, float],
+    initial: Mapping[str, float | LinearExpression],
+    where: str,
+) -> tuple[tuple[str, int], tuple[str, int]] | None:
+    """Resolve a compiled ``c * x * y = 0`` template into its ``(x_key, y_key)`` pair.
+
+    Returns ``None`` when the scalar factor evaluates to zero (tautology) or when
+    the template is not a mutex relation. Raises ``LoweringUnsupportedError`` if
+    the template is malformed.
+    """
+    cache: dict[Coeff, float] = {}
+    try:
+        lhs = _bind_compiled_expression(
+            template.lhs, template.fast_lhs, step=step, known=known,
+            initial=initial, where=where, cache=cache,
+        )
+    except LoweringUnsupportedError as exc:
+        lhs = exc.with_traceback(None)
+    try:
+        rhs = _bind_compiled_expression(
+            template.rhs, template.fast_rhs, step=step, known=known,
+            initial=initial, where=where, cache=cache,
+        )
+    except LoweringUnsupportedError as exc:
+        rhs = exc.with_traceback(None)
+    lhs_ok, rhs_ok = isinstance(lhs, _Affine), isinstance(rhs, _Affine)
+    if lhs_ok and rhs_ok:
+        return None
+    if not lhs_ok and not rhs_ok:
+        raise lhs
+    if (lhs_ok and lhs.terms) or (rhs_ok and rhs.terms):
+        raise rhs if isinstance(rhs, LoweringUnsupportedError) else lhs
+    constant_side = lhs if lhs_ok else rhs
+    if constant_side.constant != 0.0:
+        raise LoweringUnsupportedError(f"{where}非零常数侧无法与乘积配对")
+    candidate = template.rhs_mutex if lhs_ok else template.lhs_mutex
+    if candidate is None:
+        raise rhs if isinstance(rhs, LoweringUnsupportedError) else lhs
+    factor = 1.0
+    for code in candidate.factor:
+        item = _evaluate(code, step=step, known=known, initial=initial, where=where)
+        if item.terms:
+            raise LoweringUnsupportedError(f"{where}互斥系数不是已知量")
+        factor *= item.constant
+    if factor == 0:
+        return None
+    x = _evaluate(candidate.left, step=step, known=known, initial=initial, where=where)
+    y = _evaluate(candidate.right, step=step, known=known, initial=initial, where=where)
+    if not x.terms or not y.terms:
+        raise LoweringUnsupportedError(f"{where}互斥因子不是单变量")
+    if (x.constant != 0 or y.constant != 0
+            or len(x.terms) != 1 or len(y.terms) != 1):
+        raise LoweringUnsupportedError(f"{where}互斥因子不是单变量")
+    (x_key, x_coeff), = x.terms.items()
+    (y_key, y_coeff), = y.terms.items()
+    if x_coeff == 0 or y_coeff == 0:
+        return None
+    return x_key, y_key
+
+
 def bind_technical(
     template: TechnicalTemplate, *, instance: str, step: int,
     known: Mapping[str, float], initial: Mapping[str, float | LinearExpression],
@@ -559,9 +623,26 @@ def bind_technical(
     if x_coeff == 0 or y_coeff == 0:
         return LoweredRelation()
     # Bounds are the actual declarations reported by the S2 analysis view;
-    # the precise zero-box and finite-bound cases remain in lower_mutex.
+    # the precise zero-box, positive-lower-bound, and finite-bound cases
+    # remain in lower_mutex.
     bindings = {name: ("var", *bound[name]) for name in (x_key[0], y_key[0])}
-    return lower_mutex(template.relation_id, x_key, y_key, bindings)
+    lowered = lower_mutex(template.relation_id, x_key, y_key, bindings)
+    if affine_column is not None and lowered.constraints and not lowered.variables:
+        projected = tuple(
+            LinearConstraint(
+                f"{affine_row_name}__{row.name.removeprefix(f'{template.relation_id}__')}"
+                if affine_row_name else row.name,
+                LinearExpression(
+                    tuple((affine_column(key), coeff) for key, coeff in row.expression.terms),
+                    row.expression.constant,
+                ),
+                sense=row.sense,
+                rhs=row.rhs,
+            )
+            for row in lowered.constraints
+        )
+        return LoweredRelation(constraints=projected)
+    return lowered
 
 
 def compile_step_constraint(

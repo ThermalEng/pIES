@@ -80,7 +80,14 @@ export function translateDiagnostic(diag: Diagnostic): string {
   if (diag.code === 'CONN-NODE-001' && diag.location?.field === 'incoming') {
     return translate('ies.diag.conn.node_no_incoming', diag.params)
   }
-  return translate(diag.message_key, diag.params)
+  const rendered = translate(diag.message_key, diag.params)
+  const detail = typeof diag.params?.detail === 'string' && diag.params.detail.trim()
+    ? diag.params.detail.trim()
+    : null
+  if (detail && (rendered === diag.message_key || /\{[a-zA-Z0-9_]+\}/.test(rendered))) {
+    return detail
+  }
+  return rendered
 }
 
 /** 将后端错误信封(ApiError)渲染为文案。 */

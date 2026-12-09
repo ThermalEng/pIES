@@ -190,9 +190,8 @@ class AffineRows:
     def __len__(self) -> int:
         return len(self.constants)
 
-    def append(
-        self, terms: Iterable[tuple[str, float]], constant: float, sense: str,
-        source: SourceLocation | None, relation_id: str | None, axis: str, index: int,
+    def ensure_origin(
+        self, source: SourceLocation | None, relation_id: str | None, axis: str,
     ) -> int:
         key = (source, relation_id, axis)
         origin = self._origin_slots.get(key)
@@ -202,6 +201,13 @@ class AffineRows:
             self.origins.append(RelationOrigin(
                 source, self.symbols.source_slot(source), relation_id, axis,
             ))
+        return origin
+
+    def append(
+        self, terms: Iterable[tuple[str, float]], constant: float, sense: str,
+        source: SourceLocation | None, relation_id: str | None, axis: str, index: int,
+    ) -> int:
+        origin = self.ensure_origin(source, relation_id, axis)
         row = len(self)
         for name, coefficient in terms:
             self.columns.append(self.symbols.ensure(name))
@@ -211,6 +217,22 @@ class AffineRows:
         self.senses.append(self.SENSES.index(sense))
         self.origin_slots.append(origin)
         self.indices.append(index)
+        return row
+
+    def append_slots(
+        self, slot_terms: Iterable[tuple[int, float]], constant: float, sense_idx: int,
+    ) -> int:
+        """Fast numeric append over already-registered symbol slots (used by presolve)."""
+        origin = self.ensure_origin(None, None, "scalar")
+        row = len(self)
+        for slot, coefficient in slot_terms:
+            self.columns.append(slot)
+            self.coefficients.append(coefficient)
+        self.offsets.append(len(self.columns))
+        self.constants.append(constant)
+        self.senses.append(sense_idx)
+        self.origin_slots.append(origin)
+        self.indices.append(0)
         return row
 
     def terms(self, row: int) -> Iterator[tuple[int, float]]:
@@ -245,24 +267,60 @@ class SparseRowIndex:
         self, rows: AffineRows, row_ids: array,
         checkpoint: Callable[[], None] | None,
     ) -> None:
-        self.offsets = array("Q", [0]) * (len(rows.symbols) + 1)
-        for row in row_ids:
-            if checkpoint is not None:
+        r_offsets = rows.offsets
+        r_columns = rows.columns
+        r_coeffs = rows.coefficients
+        offsets = array("Q", [0]) * (len(rows.symbols) + 1)
+        for idx_r, row in enumerate(row_ids):
+            if checkpoint is not None and (idx_r & 255) == 0:
                 checkpoint()
-            for slot, _ in rows.terms(row):
-                self.offsets[slot + 1] += 1
+            st = r_offsets[row]
+            en = r_offsets[row + 1]
+            prev = -1
+            tot = 0.0
+            for at in range(st, en):
+                slot = r_columns[at]
+                c = r_coeffs[at]
+                if slot != prev:
+                    if tot:
+                        offsets[prev + 1] += 1
+                    prev = slot
+                    tot = c
+                else:
+                    tot += c
+            if tot:
+                offsets[prev + 1] += 1
         for slot in range(len(rows.symbols)):
-            if checkpoint is not None and slot % 4096 == 0:
+            if checkpoint is not None and (slot & 4095) == 0:
                 checkpoint()
-            self.offsets[slot + 1] += self.offsets[slot]
-        self.entries = array("I", [0]) * self.offsets[-1]
-        cursor = self.offsets[:-1]
+            offsets[slot + 1] += offsets[slot]
+        self.offsets = offsets
+        entries = array("I", [0]) * offsets[-1]
+        cursor = offsets[:-1]
         for ordinal, row in enumerate(row_ids):
-            if checkpoint is not None:
+            if checkpoint is not None and (ordinal & 255) == 0:
                 checkpoint()
-            for slot, _ in rows.terms(row):
-                self.entries[cursor[slot]] = ordinal
-                cursor[slot] += 1
+            st = r_offsets[row]
+            en = r_offsets[row + 1]
+            prev = -1
+            tot = 0.0
+            for at in range(st, en):
+                slot = r_columns[at]
+                c = r_coeffs[at]
+                if slot != prev:
+                    if tot:
+                        pos = cursor[prev]
+                        entries[pos] = ordinal
+                        cursor[prev] = pos + 1
+                    prev = slot
+                    tot = c
+                else:
+                    tot += c
+            if tot:
+                pos = cursor[prev]
+                entries[pos] = ordinal
+                cursor[prev] = pos + 1
+        self.entries = entries
 
     def rows_for(self, slot: int) -> Iterator[int]:
         # Exact lowering may append auxiliary symbols after this analysis

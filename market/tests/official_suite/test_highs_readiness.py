@@ -185,11 +185,12 @@ def test_refs_single_source_and_exact_version() -> None:
     assert HIGHS_EXECUTABLE_REF == "ies.solver.highs@1.7.3"
     assert HIGHS_ADAPTER_PATH.startswith("/") and ".." not in (HIGHS_ADAPTER_PATH)
     pinned = (BACKEND_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert '"highspy==1.7.2"' in pinned
+    assert '"highspy==1.16.1"' in pinned
+    assert '"highspy-extras==1.16.1"' in pinned
 
 
 def test_adapter_reports_exact_version() -> None:
-    """固定路径可执行并原样报告精确版本 1.7.2，且不污染 stderr。"""
+    """固定路径可执行并原样报告精确版本 1.16.1，且不污染 stderr。"""
     completed = subprocess.run(
         [HIGHS_ADAPTER_PATH, "--version"],
         capture_output=True,
@@ -197,7 +198,7 @@ def test_adapter_reports_exact_version() -> None:
         check=False,
     )
     assert completed.returncode == 0
-    assert completed.stdout.decode("utf-8").strip() == "1.7.2"
+    assert completed.stdout.decode("utf-8").strip() == "1.16.1"
     assert completed.stderr == b""
 
 
@@ -282,14 +283,22 @@ def test_end_to_end_campus_bundle() -> None:
     assert receipt.outputs[0]["path"] == PRIMAL_SOLUTION_OUTPUT_PATH
     assert receipt.outputs[0]["size_bytes"] == len(read_content(outputs[PRIMAL_SOLUTION_OUTPUT_PATH]))
     stage_records = _parse_stage_logs(receipt.stderr)
-    assert [(r["stage"], r["event"]) for r in stage_records] == [
+    core_stages = [
+        (r["stage"], r["event"])
+        for r in stage_records
+        if r["stage"] not in ("lp_equilibrate", "mip_equilibrate", "benders_lp")
+    ]
+    assert core_stages == [
         ("read_model", "start"),
         ("read_model", "end"),
+        ("initial_status_write", "start"),
+        ("initial_status_write", "end"),
         ("mutex_round", "end"),
         ("acceleration", "applied"),
     ]
     assert stage_records[1]["status"] == "ok"
-    assert "applied=on_demand_mutex" in stage_records[3]["status"]
+    assert stage_records[3]["status"] == "ok"
+    assert "applied=on_demand_mutex" in stage_records[-1]["status"]
     assert all(
         math.isfinite(float(r["elapsed_seconds"])) and float(r["elapsed_seconds"]) >= 0.0
         for r in stage_records
@@ -584,7 +593,7 @@ def test_stage_timing_logs_cover_success_read_and_write_failures(tmp_path: Path)
     mps_text = _tiny_model(lower=0.0, upper=5.0, obj_coeff=1.0)
     (tmp_path / "problem.mps").write_text(mps_text, encoding="utf-8")
 
-    # 正常完成：read_model -> run -> solution_write 三阶段均写 start/end 与 status=ok
+    # 正常完成：读模、初始状态、求解、最终写解均记录 start/end。
     ok_proc = subprocess.run(
         [
             HIGHS_ADAPTER_PATH,
@@ -607,6 +616,8 @@ def test_stage_timing_logs_cover_success_read_and_write_failures(tmp_path: Path)
     assert [(r["stage"], r["event"]) for r in ok_records] == [
         ("read_model", "start"),
         ("read_model", "end"),
+        ("initial_status_write", "start"),
+        ("initial_status_write", "end"),
         ("run", "start"),
         ("run", "end"),
         ("solution_write", "start"),
@@ -646,7 +657,7 @@ def test_stage_timing_logs_cover_success_read_and_write_failures(tmp_path: Path)
     assert read_records[1]["status"] == "error"
     assert float(read_records[1]["elapsed_seconds"]) >= 0.0
 
-    # 写解失败：read_model/run 为 ok，solution_write 报 status=error
+    # 初始状态写出失败时即终止，不启动求解。
     err_write = subprocess.run(
         [
             HIGHS_ADAPTER_PATH,
@@ -669,12 +680,10 @@ def test_stage_timing_logs_cover_success_read_and_write_failures(tmp_path: Path)
     assert [(r["stage"], r["event"]) for r in write_records] == [
         ("read_model", "start"),
         ("read_model", "end"),
-        ("run", "start"),
-        ("run", "end"),
-        ("solution_write", "start"),
-        ("solution_write", "end"),
+        ("initial_status_write", "start"),
+        ("initial_status_write", "end"),
     ]
-    assert [r["status"] for r in write_records if r["event"] == "end"] == ["ok", "ok", "error"]
+    assert [r["status"] for r in write_records if r["event"] == "end"] == ["ok", "error"]
 
 
 def _knapsack_mps(*, n: int, m: int, rhs: float, seed: int) -> str:

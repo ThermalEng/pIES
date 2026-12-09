@@ -171,9 +171,10 @@ class SparseModel:
     row_positions: array
     objective: LinearExpression
     sense: str
+    sos1: tuple[tuple[str, str, str], ...] = ()
 
     @classmethod
-    def freeze(cls, columns, rows, objective, sense, checkpoint=None):
+    def freeze(cls, columns, rows, objective, sense, checkpoint=None, *, sos1=()):
         # One normative lexical ordering, not per-consumer name reconstruction.
         if checkpoint is not None:
             checkpoint()
@@ -189,7 +190,7 @@ class SparseModel:
                     checkpoint()
                 positions[slot] = position
         return cls(columns, rows, column_order, row_order,
-                   column_positions, row_positions, objective, sense)
+                   column_positions, row_positions, objective, sense, tuple(sos1))
 
     @classmethod
     def from_public(cls, model: LinearModel):
@@ -218,14 +219,18 @@ class SparseModel:
         return (self.rows.names[declaration] for declaration in self.row_order)
 
     def to_dict(self):
-        return {"variables": [v.to_dict() for v in self.variables],
+        result = {"variables": [v.to_dict() for v in self.variables],
                 "constraints": [r.to_dict() for r in self.constraints],
                 "objective": self.objective.to_dict(), "sense": self.sense}
+        if self.sos1:
+            result["sos1"] = [list(pair) for pair in self.sos1]
+        return result
 
     def __eq__(self, other):
         if not isinstance(other, (SparseModel, LinearModel)):
             return NotImplemented
-        return (self.sense == other.sense and self.objective == other.objective
+        return (self.sos1 == getattr(other, "sos1", ())
+                and self.sense == other.sense and self.objective == other.objective
                 and self.variables == other.variables and self.constraints == other.constraints)
 
     def row_terms(self, declaration: int) -> Iterator[tuple[int, float]]:

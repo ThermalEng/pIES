@@ -30,7 +30,6 @@ import pytest  # type: ignore[import-untyped]
 from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model  # noqa: E402
 from assembly_fixture import declare_compute_device  # noqa: E402
 from auth_helpers import make_user  # noqa: E402
-from bundle_testkit import materialized_file
 from device_testkit import validate_project_export  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from iesplan.api import projects as projects_api  # noqa: E402
@@ -923,8 +922,15 @@ class TestGeneratorEmptySeriesHorizon:
         bundle = HIGHS_MILP_PROVIDER.generate(
             artifact, models, materialized, finance, config, _frozen_evaluation()
         )
-        mps = bytes(materialized_file(bundle, "input/problem.mps"))
-        assert f"store1__soc__t{FULL_STEPS - 1}".encode() in mps
+        from legacy_solve_testkit import read_bundle_records
+
+        recs = read_bundle_records(bundle)
+        soc_entries = [
+            s for s in recs["step_series"]
+            if s.get("instance_id") == "store1" and s.get("variable_id") == "soc"
+        ]
+        assert len(soc_entries) == 1
+        assert len(soc_entries[0]["columns"]) == FULL_STEPS
 
 
 class TestShortPredictionRejected:

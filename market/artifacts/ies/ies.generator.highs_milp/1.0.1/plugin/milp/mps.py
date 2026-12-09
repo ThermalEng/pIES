@@ -45,6 +45,8 @@ def _mps_records(model: SparseModel, stop: StopProbe | None) -> Iterator[str]:
 
     checkpoint()
     yield f"NAME          {_MODEL_NAME}"
+    if model.sos1:
+        yield "* PIES_SOS1"
     yield "ROWS"
     yield f" N  {_OBJECTIVE_ROW}"
     rows = model.rows
@@ -55,6 +57,10 @@ def _mps_records(model: SparseModel, stop: StopProbe | None) -> Iterator[str]:
         yield f" {_SENSE_ROWS[sense]}  {rows.names[declaration]}"
     yield "COLUMNS"
     columns = ColumnEntries(model, checkpoint)
+    c_offsets = columns.offsets
+    c_rows = columns.rows
+    c_values = columns.values
+    r_names = rows.names
     in_integer = False
     for var_index, declaration in enumerate(model.column_order):
         if var_index % 128 == 0:
@@ -69,18 +75,21 @@ def _mps_records(model: SparseModel, stop: StopProbe | None) -> Iterator[str]:
         elif not general_integer and in_integer:
             yield "    INTEND    'MARKER'                 'INTEND'"
             in_integer = False
-        start, end = columns.offsets[var_index], columns.offsets[var_index + 1]
+        start, end = c_offsets[var_index], c_offsets[var_index + 1]
         if start == end:
             # A coefficient-free variable still owns its explicit solver slot.
-            yield f"    {name}  {_OBJECTIVE_ROW}  {_num(0.0)}"
+            yield f"    {name}  {_OBJECTIVE_ROW}  0.0"
         for index in range(start, end, 2):
-            line = f"    {name}"
-            for at in range(index, min(index + 2, end)):
-                row = columns.rows[at]
-                row_name = _OBJECTIVE_ROW if row == -1 else rows.names[row]
-                value = columns.values[at]
-                line += f"  {row_name}  {_num(value)}"
-            yield line
+            r0 = c_rows[index]
+            rn0 = _OBJECTIVE_ROW if r0 == -1 else r_names[r0]
+            v0 = c_values[index]
+            if index + 1 < end:
+                r1 = c_rows[index + 1]
+                rn1 = _OBJECTIVE_ROW if r1 == -1 else r_names[r1]
+                v1 = c_values[index + 1]
+                yield f"    {name}  {rn0}  {v0!r}  {rn1}  {v1!r}"
+            else:
+                yield f"    {name}  {rn0}  {v0!r}"
     if in_integer:
         yield "    INTEND    'MARKER'                 'INTEND'"
     yield "RHS"
@@ -118,6 +127,12 @@ def _mps_records(model: SparseModel, stop: StopProbe | None) -> Iterator[str]:
         yield f" LO       {_BOUND_NAME}  {name}  {_num(lower)}"
         if upper is not None:
             yield f" UP       {_BOUND_NAME}  {name}  {_num(upper)}"
+    if model.sos1:
+        yield "SOS"
+        for name, x, y in model.sos1:
+            yield f" S1 {name}"
+            yield f"    {x}  1"
+            yield f"    {y}  2"
     yield "OBJSENSE"
     yield " MAX" if model.sense == "maximize" else " MIN"
     yield "ENDATA"
@@ -134,16 +149,24 @@ def iter_mps_chunks(
     if isinstance(model, LinearModel):
         model = SparseModel.from_public(model)
     buffer = bytearray()
+    lines: list[str] = []
+    approx_len = 0
     for record in _mps_records(model, stop):
-        encoded = memoryview((record + "\n").encode("utf-8"))
-        offset = 0
-        while offset < len(encoded):
-            take = min(_CHUNK_BYTES - len(buffer), len(encoded) - offset)
-            buffer.extend(encoded[offset:offset + take])
-            offset += take
-            if len(buffer) == _CHUNK_BYTES:
-                yield bytes(buffer)
-                buffer.clear()
+        lines.append(record)
+        approx_len += len(record) + 1
+        if approx_len >= _CHUNK_BYTES:
+            buffer.extend(("\n".join(lines) + "\n").encode("utf-8"))
+            lines.clear()
+            approx_len = 0
+            while len(buffer) >= _CHUNK_BYTES:
+                yield bytes(buffer[:_CHUNK_BYTES])
+                del buffer[:_CHUNK_BYTES]
+    if lines:
+        buffer.extend(("\n".join(lines) + "\n").encode("utf-8"))
+        lines.clear()
+    while len(buffer) >= _CHUNK_BYTES:
+        yield bytes(buffer[:_CHUNK_BYTES])
+        del buffer[:_CHUNK_BYTES]
     if buffer:
         yield bytes(buffer)
 

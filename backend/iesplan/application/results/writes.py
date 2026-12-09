@@ -437,6 +437,13 @@ class HourlyReadSource:
     field: str
 
 
+@dataclass(frozen=True)
+class HourlyBatchReadSource:
+    source: Content
+    object_id: int
+    fields: tuple[str, ...]
+
+
 def prepare_hourly_read(
     db: Session,
     content: dict[str, Any],
@@ -456,6 +463,136 @@ def prepare_hourly_read(
         )
     object_id = int(ref["object_id"])
     return HourlyReadSource(get_object_content(db, object_id), object_id, field)
+
+
+def prepare_hourly_batch_read(
+    db: Session,
+    content: dict[str, Any],
+    fields: list[str] | tuple[str, ...],
+) -> HourlyBatchReadSource:
+    """检查批量逐时查询字段并解析会话独立的内容源，尚不扫描文件。"""
+    refs = content.get("hourly_refs")
+    if not isinstance(refs, list) or not refs:
+        raise NotFoundError("证据包无逐时结果引用", params={"reason": "no_hourly_refs"})
+    ref = refs[0]
+    available = ref.get("fields") or []
+    available_set = set(available)
+    deduped = tuple(dict.fromkeys(fields))
+    if not deduped:
+        raise ResultInvalidRequestError(
+            "逐时批量查询字段列表不能为空",
+            code="RES-REQ-007",
+            params={"available": available},
+        )
+    for field in deduped:
+        if field not in available_set:
+            raise ResultInvalidRequestError(
+                "未知逐时字段",
+                code="RES-REQ-007",
+                params={"field": field, "available": available},
+            )
+    object_id = int(ref["object_id"])
+    return HourlyBatchReadSource(get_object_content(db, object_id), object_id, deduped)
+
+
+def read_hourly_batch(
+    prepared: HourlyBatchReadSource,
+    start: int = 0,
+    end: int | None = None,
+    limit: int = DEFAULT_HOURLY_LIMIT,
+) -> dict[str, Any]:
+    """不持有数据库连接的单遍多序列逐时分页扫描；避免按序列重复扫描大对象。"""
+    start_i = max(int(start), 0)
+    limit = max(1, min(int(limit), MAX_HOURLY_LIMIT))
+    requested_end = start_i + limit if end is None else min(max(int(end), start_i), start_i + limit)
+
+    def make_page():
+        def page(items):
+            values = []
+            total = 0
+            for total, item in enumerate(items, 1):
+                if start_i <= total - 1 < requested_end:
+                    values.append(item)
+            return total, values
+        return page
+
+    try:
+        doc = project_json(prepared.source, ObjectFields({
+            "data": ObjectFields({f: ArrayReader(make_page()) for f in prepared.fields}),
+            "meta": ObjectFields({
+                "units": ObjectFields({f: True for f in prepared.fields}),
+                "series": ObjectFields({f: True for f in prepared.fields}),
+            }),
+        }))
+    except (ValueError, UnicodeDecodeError, JsonReadError) as exc:
+        raise AppError(
+            "逐时结果对象解析失败(数据损坏)",
+            code="SYS-STORE-004",
+            severity="error",
+            message_key="ies.diag.store.corrupt",
+            params={"object_id": prepared.object_id},
+        ) from exc
+    if not isinstance(doc, dict):
+        raise AppError(
+            "逐时结果对象结构非法(数据损坏)",
+            code="SYS-STORE-004",
+            severity="error",
+            message_key="ies.diag.store.corrupt",
+            params={"object_id": prepared.object_id},
+        )
+    data = doc.get("data")
+    if not isinstance(data, dict):
+        raise AppError(
+            "逐时结果对象缺少数据体(数据损坏)",
+            code="SYS-STORE-004",
+            severity="error",
+            message_key="ies.diag.store.corrupt",
+            params={"object_id": prepared.object_id},
+        )
+    meta = doc["meta"]
+    units_meta = meta["units"]
+    series_meta = meta["series"]
+
+    parsed_rows: dict[str, tuple[int, list[Any]]] = {}
+    total: int | None = None
+    for field in prepared.fields:
+        entry = data.get(field)
+        if entry is None:
+            raise AppError(
+                f"逐时结果对象缺少字段 {field}(数据损坏)",
+                code="SYS-STORE-004",
+                severity="error",
+                message_key="ies.diag.store.corrupt",
+                params={"object_id": prepared.object_id, "field": field},
+            )
+        field_total, field_values = entry
+        parsed_rows[field] = (field_total, field_values)
+        if total is None:
+            total = field_total
+    assert total is not None
+    end_i = total if end is None else min(max(int(end), start_i), total)
+    empty_window = start_i >= total
+    chunk_end = start_i if empty_window else min(end_i, start_i + limit)
+    next_start = None if empty_window or chunk_end >= end_i else chunk_end
+
+    series_out: dict[str, dict[str, Any]] = {}
+    for field in prepared.fields:
+        _, values = parsed_rows[field]
+        unit = units_meta[field]
+        identity = series_meta[field]
+        series_out[field] = {
+            "field": field,
+            "unit": unit,
+            **{key: value for key, value in identity.items() if key not in ("series_id", "unit")},
+            "values": [] if empty_window else values,
+        }
+    return {
+        "start": start_i,
+        "end": chunk_end,
+        "next_start": next_start,
+        "total_rows": total,
+        "series": series_out,
+    }
 
 
 def read_hourly(

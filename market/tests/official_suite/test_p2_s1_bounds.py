@@ -208,6 +208,7 @@ def test_consumers_query_via_unified_analysis() -> None:
     analysis = CompilerAnalysis(inventory, {
         "a": LinearVariable("a", lower=0.0, upper=50.0),
         "b": LinearVariable("b", lower=10.0, upper=30.0),
+        "c": LinearVariable("c", lower=0.0, upper=30.0),
     })
 
     # 1. 变量界与请求记录
@@ -227,7 +228,13 @@ def test_consumers_query_via_unified_analysis() -> None:
     assert analysis.affine_side(affine, side="min", label="test", relation=vat, period=1) == -25.0
     assert analysis.affine_side(affine, side="max", label="test", relation=vat, period=1) == 95.0
 
-    # 3. 互斥降解
-    mutex = analysis.mutex("test_mutex", "a", "b", relation=vat, period=1)
+    # 3. 互斥降解：正下界 b in [10, 30] 消除二元并强制 a = 0；零下界 c in [0, 30] 保留二元
+    mutex_pos = analysis.mutex("test_mutex_pos", "a", "b", relation=vat, period=1)
+    assert len(mutex_pos.variables) == 0
+    assert len(mutex_pos.constraints) == 1
+    assert mutex_pos.constraints[0].sense == "eq"
+    assert mutex_pos.constraints[0].rhs == 0.0
+
+    mutex = analysis.mutex("test_mutex", "a", "c", relation=vat, period=1)
     assert len(mutex.variables) == 1
     assert mutex.variables[0].kind == "binary"

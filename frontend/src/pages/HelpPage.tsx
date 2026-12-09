@@ -259,6 +259,7 @@ export default function HelpPage() {
   const [manifest, setManifest] = useState<HelpManifest | null>(null)
   const [navOpen, setNavOpen] = useState(false)
   const [activeTocId, setActiveTocId] = useState<string | null>(null)
+  const [searchQuery, setSearchQuery] = useState('')
 
   useEffect(() => {
     let alive = true
@@ -339,6 +340,30 @@ export default function HelpPage() {
     return { prev: idx > 0 ? flatPages[idx - 1] : null, next: idx >= 0 && idx < flatPages.length - 1 ? flatPages[idx + 1] : null }
   }, [flatPages, currentId])
 
+  const searchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    if (!q || !manifest || !currentLocale) return []
+    const hits: Array<{ id: string; title: string; snippet: string }> = []
+    for (const id of flatPages) {
+      const page = manifest.pages[`${currentLocale}/${id}`]
+      if (!page) continue
+      const titleLower = page.title.toLowerCase()
+      const contentLower = page.content.toLowerCase()
+      const titleMatch = titleLower.includes(q)
+      const contentIdx = contentLower.indexOf(q)
+      if (!titleMatch && contentIdx === -1) continue
+      let snippet = ''
+      if (contentIdx !== -1) {
+        const start = Math.max(0, contentIdx - 28)
+        const end = Math.min(page.content.length, contentIdx + q.length + 52)
+        snippet = page.content.slice(start, end).replace(/\s+/g, ' ').trim()
+      }
+      hits.push({ id, title: page.title, snippet })
+      if (hits.length >= 30) break
+    }
+    return hits
+  }, [searchQuery, manifest, currentLocale, flatPages])
+
   // 移动端目录打开时点击章节关闭
   const closeNav = useCallback(() => setNavOpen(false), [])
 
@@ -378,11 +403,53 @@ export default function HelpPage() {
           className={`ies-help__nav${navOpen ? ' ies-help__nav--open' : ''}`}
           aria-label={navTitle}
         >
-          {tree?.map((node, i) => (
-            <ul key={i} className="ies-help__nav-list ies-help__nav-list--root">
-              <TreeNode node={node} locale={currentLocale!} current={currentId || ''} onNavigate={closeNav} />
-            </ul>
-          ))}
+          <div style={{ padding: '0 0 var(--ies-space-3) 0' }}>
+            <input
+              type="search"
+              className="ies-input"
+              style={{ width: '100%' }}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={locale === 'en' ? 'Search help topics...' : '搜索帮助文档…'}
+              aria-label={locale === 'en' ? 'Search help documentation' : '搜索帮助文档'}
+              data-testid="help-search-input"
+            />
+          </div>
+          {searchQuery.trim() ? (
+            <div data-testid="help-search-results">
+              {searchResults.length > 0 ? (
+                <ul className="ies-help__nav-list ies-help__nav-list--root">
+                  {searchResults.map((hit) => (
+                    <li key={hit.id} className="ies-help__nav-item">
+                      <Link
+                        to={`/help/${currentLocale}/${hit.id}`}
+                        className="ies-help__nav-link"
+                        aria-current={hit.id === currentId ? 'page' : undefined}
+                        onClick={closeNav}
+                      >
+                        <div>{hit.title}</div>
+                        {hit.snippet ? (
+                          <div className="ies-text-note" style={{ fontSize: '0.75rem', opacity: 0.8 }}>
+                            {hit.snippet}
+                          </div>
+                        ) : null}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="ies-text-note" style={{ padding: 'var(--ies-space-2) 0' }}>
+                  {locale === 'en' ? 'No matching chapters found.' : '未找到匹配的帮助章节。'}
+                </p>
+              )}
+            </div>
+          ) : (
+            tree?.map((node, i) => (
+              <ul key={i} className="ies-help__nav-list ies-help__nav-list--root">
+                <TreeNode node={node} locale={currentLocale!} current={currentId || ''} onNavigate={closeNav} />
+              </ul>
+            ))
+          )}
           {!tree && (
             <p className="ies-help__missing">
               {interpolate(pt('ies.help.locale_missing'), { locales: manifest.locales.join(', ') })}

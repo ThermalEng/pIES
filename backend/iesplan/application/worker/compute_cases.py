@@ -445,15 +445,32 @@ def resolve_stage_descriptor(
 _stage_descriptor = resolve_stage_descriptor
 
 
+def _stderr_excerpt(raw: object, *, max_chars: int = 400) -> str:
+    if not isinstance(raw, str) or not raw.strip():
+        return ""
+    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    tail = lines[-1]
+    if len(lines) >= 2 and len(tail) < 120:
+        prev = lines[-2]
+        if not prev.startswith("File ") and not prev.startswith("^"):
+            tail = f"{prev} | {tail}"
+    return tail[-max_chars:]
+
+
 def _raise_stage_error(stage: str, stage_result: Any) -> None:
+    excerpt = _stderr_excerpt(getattr(stage_result, "stderr_tail", ""))
+    base_detail = (
+        f"阶段 {stage} 未成功"
+        f"(status={stage_result.status}, reason={stage_result.termination_reason})"
+    )
+    detail = f"{base_detail}: {excerpt}" if excerpt else base_detail
     raise StageExecutionError(
         stage=stage,
         status=str(stage_result.status),
         termination_reason=stage_result.termination_reason,
-        detail=(
-            f"阶段 {stage} 未成功"
-            f"(status={stage_result.status}, reason={stage_result.termination_reason})"
-        ),
+        detail=detail,
         resources=dict(stage_result.resources or {}),
     )
 

@@ -1154,7 +1154,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                 "name": {"type": "string", "minLength": 1, "maxLength": 200},
                 "currency": {"type": "string", "enum": ["CNY", "USD"], "default": "CNY"},
                 "baseline_resolution": {"type": "string", "enum": ["15min", "30min", "1h"]},
-                "baseline_start_year": {"type": "integer"},
+                "baseline_start_year": {"type": "integer", "minimum": 1, "maximum": 9999},
                 "baseline_scenario_mode": {"type": "string", "enum": ["single"], "default": "single"},
                 "description": {"type": "string", "maxLength": 2000},
             },
@@ -1253,9 +1253,12 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
     _ToolSpec(
         "update_project_draft",
-        "Apply semantic draft commands to the project's working draft (e.g. model.upsert_device, "
-        "model.remove_device, model.upsert_connection, model.remove_connection, dataset.bind, "
-        "dataset.unbind, assembly.set_finance_binding, assembly.set_tariff_bindings, config.patch).",
+        "Apply semantic draft commands to the project's working draft. Each command envelope "
+        "requires {unit, type, payload} where `unit` matches the prefix of `type` before `.` "
+        "(e.g. unit='model' for model.upsert_device / model.remove_device / model.upsert_connection / "
+        "model.remove_connection; unit='dataset' for dataset.bind / dataset.unbind; "
+        "unit='assembly' for assembly.set_finance_binding / assembly.set_tariff_bindings; "
+        "unit='config' for config.patch).",
         {
             "type": "object",
             "required": ["project_id", "commands"],
@@ -1263,8 +1266,38 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                 "project_id": {"type": "integer", "minimum": 1},
                 "commands": {
                     "type": "array",
-                    "items": {"type": "object"},
-                    "description": "Ordered list of semantic draft commands.",
+                    "items": {
+                        "type": "object",
+                        "required": ["unit", "type", "payload"],
+                        "properties": {
+                            "id": {"type": "string"},
+                            "project_id": {"type": "integer", "minimum": 1},
+                            "unit": {
+                                "type": "string",
+                                "minLength": 1,
+                                "description": (
+                                    "Write unit matching the prefix of `type` before `.` "
+                                    "(e.g. 'model', 'dataset', 'assembly', 'config')."
+                                ),
+                            },
+                            "type": {
+                                "type": "string",
+                                "minLength": 1,
+                                "description": (
+                                    "Command type (e.g. 'model.upsert_device', "
+                                    "'model.upsert_connection', 'dataset.bind', "
+                                    "'assembly.set_finance_binding')."
+                                ),
+                            },
+                            "payload": {
+                                "type": "object",
+                                "description": "Command-specific JSON payload object.",
+                            },
+                        },
+                    },
+                    "description": (
+                        "Ordered list of semantic draft command envelopes ({unit, type, payload})."
+                    ),
                 },
             },
             "additionalProperties": False,

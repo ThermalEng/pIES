@@ -61,6 +61,8 @@ Pre-solve bound propagation proves finite bounds required for exact discrete/pie
 3. **Fine-grained isolation**: Rated capacity, instantaneous flows, state variables, and monetary expressions track bounds independently (if one factor in a product is already proven zero, complementarity holds automatically without introducing binary switches or Big-M bounds).
 4. **Explicit failure attribution**: If a required finite bound cannot be proven, generation fails with `TASK-SOLVE-001` carrying `context.model_source` pinpointing the source relation and missing bound side rather than misreporting mathematical unboundedness or invalid input.
 
+VAT paid/credit and income profit/generated-loss splits first bound the complete net expression. A proven sign fixes the zero part while allowing the other part to remain unbounded. Sign-crossing expressions retain Big-M when bounds are finite and use standard two-member MPS SOS1 otherwise. This exact encoding does not depend on objective monotonicity or add artificial capacity, power, or tax-base limits. Other relations that require Big-M still need their necessary finite bounds.
+
 ### Time Structure and Equivalent Optimization
 
 - **Multi-axis isolation**: Operating steps (`step`), tax months (`tax_month`), and evaluation financial years (`financial_year`) retain exact indices and Gregorian calendar mappings; repeating inputs via `data_repeat` never authorizes unverified repetition of optimization decisions or tax periods.
@@ -80,7 +82,7 @@ Standard generation entry points retain pure input signatures; Providers support
 |---|---|
 | Companion stack | Solver `ies.solver.highs@1.7.3` (executed inside ephemeral network-disabled containers via `job_runner` and restored by built-in `backend` `ResultAdapter` subprocess) |
 | Computation support | `mode: planning`, `precision: medium`, `options.acceleration.mode` defaulting to `"on_demand_mutex"` (`"off"` to opt out), `outputs` supporting `solution` and `metrics`; `seed` `null` fixes `0` |
-| Math expressiveness | Affine relations, exact Big-M complementarity `x * y = 0` under finite non-negative bounds, first-order `[t]`/`[t-1]` states, construction activation, and piecewise financial/tax rules (variable-times-variable bilinearity unsupported) |
+| Math expressiveness | Affine relations, exact Big-M complementarity `x * y = 0` under finite non-negative bounds, two-member SOS1 for unbounded positive/negative tax splits, first-order `[t]`/`[t-1]` states, construction activation, and piecewise financial/tax rules (general bilinearity unsupported) |
 | Units and coordinates | Physical quantities convert to internal SI; monetary values preserve the frozen finance currency; objective constants pass separately via `objective_offset` |
 | Artifacts and timeouts | Streams `input/problem.mps` column-wise in chunks alongside `input/parameters.json` and `input/parameters.jsonl`; passes user `time_limit_seconds` verbatim to HiGHS `--time_limit` while adding fixed `+600` s outer process supervision grace for startup, model reading, and solution writing (bounded by deployment `max_timeout_seconds`) |
 | Purity and determinism | Never accesses temp directories or environment variables; identical frozen inputs produce byte-identical Bundle contents |

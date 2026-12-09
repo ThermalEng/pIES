@@ -22,6 +22,7 @@ from pies_job_runner.docker_ops import (
     LABEL_MANAGED,
     LABEL_PLUGIN_ID,
     LABEL_PLUGIN_VERSION,
+    LABEL_RUNNER_NAMESPACE,
     LABEL_STAGE_EXECUTION_ID,
     LABEL_STAGE_ID,
     LABEL_WORKSPACE_REL,
@@ -44,6 +45,7 @@ class _FakeContainer:
         host_config: dict[str, Any] | None = None,
         state: dict[str, Any] | None = None,
         stats_payload: dict[str, Any] | None = None,
+        stderr_bytes: bytes = b"",
     ) -> None:
         self.id = container_id
         self.name = name
@@ -65,6 +67,7 @@ class _FakeContainer:
             },
         }
         self._stats_payload = stats_payload or {}
+        self._stderr_bytes = stderr_bytes
         self.client = _FakeClientRef(self._stats_payload)
         self.start_calls = 0
         self.stopped = False
@@ -99,6 +102,9 @@ class _FakeContainer:
 
     def remove(self, force: bool = False) -> None:
         self.removed = True
+
+    def logs(self, *, stdout: bool = True, stderr: bool = True, tail: int | str = "all") -> bytes:
+        return self._stderr_bytes if stderr else b""
 
 
 class _FakeClientRef:
@@ -432,13 +438,12 @@ def test_start_stage_requires_limits_enforces_isolation_and_conflict(tmp_path: P
     assert run_kwargs["nano_cpus"] == 2_000_000_000
     assert run_kwargs["mem_limit"] == "512m"
     assert run_kwargs["memswap_limit"] == "512m"
-    assert run_kwargs["labels"] == {
-        LABEL_MANAGED: "true",
-        LABEL_ATTEMPT_ID: "att-1",
-        LABEL_STAGE_ID: "execution",
-        LABEL_STAGE_EXECUTION_ID: "exec-1",
-        LABEL_WORKSPACE_REL: "exec-1",
-    }
+    assert run_kwargs["labels"][LABEL_MANAGED] == "true"
+    assert run_kwargs["labels"][LABEL_ATTEMPT_ID] == "att-1"
+    assert run_kwargs["labels"][LABEL_STAGE_ID] == "execution"
+    assert run_kwargs["labels"][LABEL_STAGE_EXECUTION_ID] == "exec-1"
+    assert run_kwargs["labels"][LABEL_WORKSPACE_REL] == "exec-1"
+    assert len(run_kwargs["labels"][LABEL_RUNNER_NAMESPACE]) == 8
 
     # Duplicate container name surfaces 409 directly without double-check reuse
     second = client.post("/v1/stages/start", json=payload)
@@ -457,6 +462,7 @@ def test_docker_attrs_resource_observation_and_unknown_fallback(tmp_path: Path) 
         encoding="utf-8",
     )
 
+    ns = DockerJobRunnerService(settings, client=fake_docker)._runner_namespace()  # type: ignore[arg-type]
     container = _FakeContainer(
         container_id=cid,
         name="pies-stage-exec-cg",
@@ -467,6 +473,7 @@ def test_docker_attrs_resource_observation_and_unknown_fallback(tmp_path: Path) 
             LABEL_STAGE_ID: "solver",
             LABEL_STAGE_EXECUTION_ID: "exec-cg",
             LABEL_WORKSPACE_REL: "exec-cg",
+            LABEL_RUNNER_NAMESPACE: ns,
         },
         host_config={"Memory": 536870912, "NanoCpus": 1_000_000_000},
     )
@@ -883,3 +890,98 @@ def test_inspect_stage_and_iterations_ignore_escaping_symlinks(tmp_path: Path) -
     body = insp.json()
     assert body["output_files"] == ["real.json"]
     assert body["iterations"]["present"] is False
+
+
+def test_stage_container_namespace_isolation_and_prefix(tmp_path: Path) -> None:
+    """P0-7: 两套共享同一 Docker 守护进程的 job_runner 实例按各自 stage_root 自动隔离容器名与查询视图。"""
+    client_a, fake_docker, settings_a = _make_client(tmp_path / "stack_a")
+    settings_b = JobRunnerSettings(
+        stage_root=tmp_path / "stack_b" / "stages",
+        host_stage_root=tmp_path / "stack_b" / "stages",
+        plugin_source_root=tmp_path / "stack_b" / "plugin_builds",
+        required_images="pies-plugin-base:latest",
+    )
+    settings_b.stage_root.mkdir(parents=True, exist_ok=True)
+    settings_b.plugin_source_root.mkdir(parents=True, exist_ok=True)
+    client_b = TestClient(
+        create_app(
+            settings=settings_b,
+            service=DockerJobRunnerService(settings_b, client=fake_docker),  # type: ignore[arg-type]
+        )
+    )
+
+    (settings_a.stage_root / "1--solve-r1" / "in").mkdir(parents=True)
+    (settings_b.stage_root / "1--solve-r1" / "in").mkdir(parents=True)
+    payload = {
+        "attempt_id": "1",
+        "stage_id": "solve",
+        "stage_execution_id": "1--solve-r1",
+        "image": "pies-plugin/ies.solver.highs:1.7.3",
+        "cpu_cores": 1.0,
+        "memory_mb": 256,
+    }
+    resp_a = client_a.post("/v1/stages/start", json=payload)
+    resp_b = client_b.post("/v1/stages/start", json=payload)
+    assert resp_a.status_code == 200
+    assert resp_b.status_code == 200
+    assert resp_a.json()["container_name"] != resp_b.json()["container_name"]
+    assert client_a.get("/v1/stages").json()["total"] == 1
+    assert client_b.get("/v1/stages").json()["total"] == 1
+    assert client_a.get("/v1/stages/1--solve-r1").json()["container_name"] == resp_a.json()["container_name"]
+    assert client_b.get("/v1/stages/1--solve-r1").json()["container_name"] == resp_b.json()["container_name"]
+
+    # 显式 container_name_prefix 生效
+    settings_p = JobRunnerSettings(
+        stage_root=tmp_path / "stack_p" / "stages",
+        host_stage_root=tmp_path / "stack_p" / "stages",
+        plugin_source_root=tmp_path / "stack_p" / "plugin_builds",
+        required_images="pies-plugin-base:latest",
+        container_name_prefix="pies-custom",
+    )
+    (settings_p.stage_root / "1--solve-r1" / "in").mkdir(parents=True)
+    settings_p.plugin_source_root.mkdir(parents=True, exist_ok=True)
+    client_p = TestClient(
+        create_app(
+            settings=settings_p,
+            service=DockerJobRunnerService(settings_p, client=fake_docker),  # type: ignore[arg-type]
+        )
+    )
+    resp_p = client_p.post("/v1/stages/start", json=payload)
+    assert resp_p.status_code == 200
+    assert resp_p.json()["container_name"] == "pies-custom-1--solve-r1"
+
+
+def test_inspect_stage_captures_stderr_tail_on_nonzero_exit(tmp_path: Path) -> None:
+    """P0-5: 非零退出容器在 inspect 响应中带回尾部 stderr 诊断。"""
+    client, fake_docker, settings = _make_client(tmp_path)
+    (settings.stage_root / "exec-err" / "in").mkdir(parents=True)
+    err_msg = b"Traceback...\nLoweringUnsupportedError: VAT pool missing upper bound\n"
+    ns = DockerJobRunnerService(settings, client=fake_docker)._runner_namespace()  # type: ignore[arg-type]
+    container = _FakeContainer(
+        container_id="cid-err-1",
+        name="pies-stage-exec-err",
+        image="pies-plugin/ies.generator.highs_milp:1.0.1",
+        labels={
+            LABEL_MANAGED: "true",
+            LABEL_ATTEMPT_ID: "att-err",
+            LABEL_STAGE_ID: "generate",
+            LABEL_STAGE_EXECUTION_ID: "exec-err",
+            LABEL_WORKSPACE_REL: "exec-err",
+            LABEL_RUNNER_NAMESPACE: ns,
+        },
+        state={
+            "Status": "exited",
+            "Running": False,
+            "ExitCode": 1,
+            "OOMKilled": False,
+            "StartedAt": "2026-12-07T01:00:00Z",
+            "FinishedAt": "2026-12-07T01:00:05Z",
+        },
+        stderr_bytes=err_msg,
+    )
+    fake_docker.containers.containers.append(container)
+    resp = client.get("/v1/stages/exec-err")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["exit_code"] == 1
+    assert "LoweringUnsupportedError: VAT pool missing upper bound" in body["stderr_tail"]

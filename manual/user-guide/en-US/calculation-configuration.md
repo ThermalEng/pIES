@@ -52,6 +52,8 @@ On the **Cost & tariff bindings** page, associate device instances with financia
 4. **System technical equations (optional)**: To declare cross-device energy allocation, source accounts, or auxiliary system output series, edit `system_equations` and `outputs` in **System technical equations** and save to the draft (see [Network Boundaries and System Equations](../../developer-guide/en-US/formats/network-relations.md)).
 5. Click **Save planning config** to generate a new revision.
 
+With the official generator, positive/negative VAT and income-tax splits do not require artificial capacity limits. Technical relations and other financial constraints still need their necessary bounds. A time-limited task with a feasible plan can be viewed and evaluated, but feasibility does not prove the chosen capacity is optimal; an uncertified bound or Gap is shown as `—`.
+
 ---
 
 ## 4. Calculation Config (13-Field Contract, Stage Plugin Catalog & Parallel Evaluators)
@@ -72,7 +74,7 @@ The top panel loads `/api/ecosystem/stage-catalog`, uniformly listing ready algo
 Alongside the four official baseline plugins installed offline on first cold start (`ies.predictor.naive@1.0.0`, `ies.generator.highs_milp@1.0.1`, `ies.solver.highs@1.7.3`, `ies.evaluator.finance@1.0.0`), you can install official replaceable sample plugins from the market or locally (all running under the zero-SDK pure CLI and file contract):
 
 - `ies.predictor.seasonal_joint` (`predictor`): Joint multi-target seasonal moving-average forecasting;
-- `ies.solver.highspy_ref` (`solver`): External reference `.mps` Solver Bundle consumer packaged with `requirements.txt` (`highspy==1.7.2`);
+- `ies.solver.highspy_ref` (`solver`): External reference `.mps` Solver Bundle consumer packaged with `requirements.txt` (`highspy==1.16.1`);
 - `ies.algorithm.economic_dispatch` (`algorithm`): Iterative economic dispatch algorithm emitting `iterations.jsonl` and `solution.json`;
 - `ies.evaluator.carbon_reliability` / `ies.evaluator.sample_carbon` (`evaluator`): Self-describing evaluators emitting carbon and reliability KPIs, charts, and tables (`ies.evaluation-report@1.0.0`).
 

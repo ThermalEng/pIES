@@ -19,7 +19,6 @@ from iesplan.computation.protocols import ComputeResult
 from legacy_solve_testkit import (
     SOLUTION_PATH,
     build_financial_evaluation,
-    read_bundle_records,
     restore_bundle_solution,
     succeeded_receipt,
     with_planning_variable_units,
@@ -243,15 +242,19 @@ def test_source_out_sale_uses_only_its_meter_and_preserves_tax_seal(tmp_path) ->
         artifact, models, materialized, finance, config, evaluation = _inputs(
             payload=_mix_payload(), sale_at_source=at_source
         )
-        bundle = HIGHS_MILP_PROVIDER.generate(
-            artifact, models, materialized, finance, config, evaluation
+        from _compiler_testkit import finance_component_declarations
+
+        declared = finance_component_declarations(
+            artifact, models, materialized, finance, evaluation
         )
-        metadata = read_bundle_records(bundle)
-        terms = metadata["components"]["export_meter__period_energy_sale"]["terms"]
+        terms = declared["export_meter__period_energy_sale"]["terms"]
         port = "grid1__supply" if at_source else "heater1__electricity_in"
         assert len(terms) == 17520
         assert all(key.startswith(f"{port}__t") for key in terms)
         assert terms[f"{port}__t0"] == pytest.approx(0.00005)
+        bundle = HIGHS_MILP_PROVIDER.generate(
+            artifact, models, materialized, finance, config, evaluation
+        )
         _, _, raw_solution = _solve_internal(bundle, tmp_path)
         adapted, sealed, facts = _seal(
             bundle, raw_solution, finance, evaluation,
