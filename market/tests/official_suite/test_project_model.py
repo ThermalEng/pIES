@@ -336,7 +336,7 @@ def _inputs(
     config = CalculationConfig(
         mode="planning",
         generator="acme.generator@1.0.0",
-        solver="ies.solver.highs@1.7.3",
+        solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=600,
         outputs=["solution"],
@@ -650,7 +650,7 @@ def _island_inputs():
     config = CalculationConfig(
         mode="planning",
         generator="acme.generator@1.0.0",
-        solver="ies.solver.highs@1.7.3",
+        solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=600,
         outputs=["solution"],
@@ -762,7 +762,7 @@ def _gen_inputs():
     config = CalculationConfig(
         mode="planning",
         generator="acme.generator@1.0.0",
-        solver="ies.solver.highs@1.7.3",
+        solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=600,
         outputs=["solution"],
@@ -929,7 +929,7 @@ def test_empty_series_builds_full_two_year_horizon_from_evaluation() -> None:
     config = CalculationConfig(
         mode="planning",
         generator="acme.generator@1.0.0",
-        solver="ies.solver.highs@1.7.3",
+        solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=600,
         outputs=["solution"],
@@ -1016,7 +1016,7 @@ def _pv_25c_inputs():
     config = CalculationConfig(
         mode="planning",
         generator="acme.generator@1.0.0",
-        solver="ies.solver.highs@1.7.3",
+        solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=600,
         outputs=["solution"],

@@ -29,7 +29,7 @@ VALID_UNIFIED = SAMPLES / "valid" / "1.0" / "unified-minimal.json"
 INVALID = SAMPLES / "invalid" / "1.0"
 
 GENERATOR = "acme.generator@1.0.0"
-SOLVER = "ies.solver.highs@1.7.3"
+SOLVER = "ies.solver.highs@1.16.1"
 EVALUATOR = "ies.evaluator.finance@1.0.0"
 
 

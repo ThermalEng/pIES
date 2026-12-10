@@ -2,7 +2,7 @@
   "schema": "ies.solver-bundle",
   "schema_version": "1.0.0",
   "bundle": {
-    "generator": "ies.generator.highs_milp@1.0.1",
+    "generator": "ies.generator.highs_milp@1.1.0",
     "contract": "ies.solver-bundle.mps@1.0.0"
   },
   "inputs": [

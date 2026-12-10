@@ -93,8 +93,8 @@ def chain():
     assert not mat.pending_predict
     config = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.0.1",
-        solver="ies.solver.highs@1.7.3",
+        generator="ies.generator.highs_milp@1.1.0",
+        solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=3600,
         outputs=["solution"],

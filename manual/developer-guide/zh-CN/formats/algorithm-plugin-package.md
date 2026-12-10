@@ -114,7 +114,7 @@ extensions: {}
 
 | 字段 | 说明与约束 |
 |---|---|
-| `plugin_id` / `version` | 稳定命名空间 ID（`ies.*` / `<publisher>.*` / 本地 `user.<public_namespace>.*`）与三段式语义版本；插件自身版本（如 `ies.solver.highs@1.7.3`）与契约 `schema_version`（`1.0.0`）严格独立 |
+| `plugin_id` / `version` | 稳定命名空间 ID（`ies.*` / `<publisher>.*` / 本地 `user.<public_namespace>.*`）与三段式语义版本；插件自身版本（如 `ies.solver.highs@1.16.1`）与契约 `schema_version`（`1.0.0`）严格独立 |
 | `kind` | 封闭枚举：`predictor` / `generator` / `solver` / `evaluator` / `algorithm` |
 | `compatibility` | 兼容的 `pies` 平台版本范围（如 `pies: ">=1.3.0,<2.0.0"`），不满足时在安装与任务提交闸门明确报错拒绝 |
 | `consumes` / `produces` | 公开输入/输出数据契约标识列表，作为提交闸门校验上下游可组合性与评价器角色（主财务 vs 报告块）的权威依据 |

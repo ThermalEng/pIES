@@ -23,7 +23,7 @@ schema: ies.solver-bundle
 schema_version: "1.0.0"
 
 bundle:
-  generator: ies.generator.highs_milp@1.0.1
+  generator: ies.generator.highs_milp@1.1.0
   contract: ies.solver-bundle.mps@1.0.0
 
 inputs:
@@ -62,7 +62,7 @@ Bundle 内输入与输出文件统一采用可重复按块读取的只读内容�
 
 - **断网容器与无 Shell 约束**：`solver` 容器经 `job_runner` 以 `--network=none`、只读挂载 `/work/in` 与独立 CPU/内存限额拉起，禁止 Shell 字符串拼接、`..` 路径逃逸与任意命令注入。
 - **执行回执（`ExecutionReceipt`）与 0-based 列序契约**：无论成功或失败均记录尝试、求解插件版本、起止时间、退出码或信号及容器限额/OOM 状态；进程退出码为 `0` 仅代表容器正常退出，求解器输出的 `primal_solution.json` 列值数组必须严格按 `input/problem.mps` 的 **0-based 原始列顺序**排列。
-- **内置 HiGHS 结构加速与通用还原边界区分**：官方 `ies.generator.highs_milp@1.0.1` 默认开启 `on_demand_mutex` 结构加速（可通过 [CalculationConfig](calculation-config.md) `options.generator.acceleration.mode = "off"` 显式关闭）；**松弛互斥后的原模型约束容差核查仅属于官方内置 `ies.solver.highs`（`ies-highs-solver`）`on_demand_mutex` 内部质量控制**（不对未改写原模型或第三方求解器重验算，详见[计算生成与求解](../modules/engines.md#求解器内建结构加速)）。`backend` 极简子进程中的通用 `ResultAdapter` 只负责按 `variable_map`（`input/parameters.json` + `input/parameters.jsonl`）忠实还原业务单位标准工程解，**不对第三方 `solver` 执行重新验算**。
+- **内置 HiGHS 结构加速与通用还原边界区分**：官方 `ies.generator.highs_milp@1.1.0` 默认开启 `on_demand_mutex` 结构加速（可通过 [CalculationConfig](calculation-config.md) `options.generator.acceleration.mode = "off"` 显式关闭）；**松弛互斥后的原模型约束容差核查仅属于官方内置 `ies.solver.highs`（`ies-highs-solver`）`on_demand_mutex` 内部质量控制**（不对未改写原模型或第三方求解器重验算，详见[计算生成与求解](../modules/engines.md#求解器内建结构加速)）。`backend` 极简子进程中的通用 `ResultAdapter` 只负责按 `variable_map`（`input/parameters.json` + `input/parameters.jsonl`）忠实还原业务单位标准工程解，**不对第三方 `solver` 执行重新验算**。
 
 ## 通用变量映射与参数记录
 

@@ -1,0 +1,15 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.generator.highs_milp
+kind: generator
+version: 1.1.0
+name:
+  zh_cn: HiGHS MILP 求解包生成器
+  en_us: HiGHS MILP Bundle Generator
+description: Official deterministic HiGHS MILP Solver Bundle generator supporting full modeling, unit, tax, and on_demand_mutex
+  acceleration rules.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=1.7.0,<2.0.0'
+delisted: false

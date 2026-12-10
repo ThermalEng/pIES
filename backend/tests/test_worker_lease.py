@@ -149,7 +149,7 @@ class TestAcquire:
         bundle = SolverBundle(
             manifest=SolverBundleManifest(
                 bundle={
-                    "generator": "ies.generator.highs_milp@1.0.1",
+                    "generator": "ies.generator.highs_milp@1.1.0",
                     "contract": SOLVER_BUNDLE_MPS_CONTRACT,
                 },
                 inputs=({"path": "input/problem.mps", "media_type": "application/mps"},),

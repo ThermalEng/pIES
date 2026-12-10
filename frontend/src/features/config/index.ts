@@ -6,4 +6,4 @@ export { getCalcConfig, getDeploymentDefaults, getStageCatalog, saveCalcConfig, 
 export { configFromServer, deploymentDefaultsFromServer, extractSchemaFields, coerceSchemaFieldValue, addPredictionEntry } from './mappers'
 export { EMPTY_PLANNING, planningDraftToYaml, planningFromYaml, planningToYaml } from './planningDocument'
 export type { ConfigEnvelopeDto, DeploymentDefaultsDto, PlanningConfigBody, PlanningConfigEnvelopeDto, PlanningConstraintDto, PlanningVariableDto, StageCatalogDto, StageCatalogEntryDto } from './contracts'
-export type { SchemaFieldSpec, PredictionEntry } from './mappers'
+export type { SchemaFieldSpec, StructuredSchemaFieldSpec, PredictionEntry } from './mappers'

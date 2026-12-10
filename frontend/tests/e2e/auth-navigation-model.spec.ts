@@ -55,7 +55,7 @@ test.describe('场景 1: 认证与会话 @basic', () => {
     await page.goto('/login')
     await expect(page.getByRole('heading', { name: /登录|Sign in/i })).toBeVisible()
     await page.getByLabel(/用户名|Username/i).fill(username)
-    await page.getByLabel(/密码|Password/i).fill(password)
+    await page.getByLabel(/^密码|^Password/i).fill(password)
     await page.getByRole('button', { name: /登\s*录|Sign in/i }).click()
 
     // 1a. 首登强制改密表单出现

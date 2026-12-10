@@ -45,7 +45,7 @@ interface SchemaGuidance {
   semantics: EngineeringSemantics
 }
 
-interface StructuredSchemaFieldSpec {
+export interface StructuredSchemaFieldSpec {
   name: string
   type: 'json'
   guidance: SchemaGuidance[]

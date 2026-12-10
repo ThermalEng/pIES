@@ -6,14 +6,29 @@ This page records only implemented and accepted changes in reverse chronological
 
 | Scope | Current Status |
 |---|---|
-| Repository product version (`backend/pyproject.toml`) | `1.6.0` |
+| Repository product version (`backend/pyproject.toml`) | `1.7.0` |
 | Latest released version | `1.3.0` (2026-12-02 retired standalone SDK, migrated official core stage plugins and base device models into Market, shipped offline demo packages, and synced standalone `pIES-Market`) |
-| General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, engineering semantics & dataset profiling, MCP collaborative workflow, and full-site visual design & UX polish delivered |
-| Next development target | `1.7.0` (End-to-End Engineering Case Regression and Acceptance) |
-| Limited pilot release version | `1.6.0` |
+| General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, engineering semantics & dataset profiling, MCP collaborative workflow, full-site visual design & UX polish, and end-to-end stability & long-horizon MILP acceleration delivered |
+| Next development target | `2.0.0` (First general public release: public contract freeze, compatibility & migration policy, and single-host backup/restore/rollback tooling) |
+| Limited pilot release version | `1.7.0` |
 | First general public release version | `2.0.0` |
 
-## Unreleased — Maintenance Cleanup
+## `1.7.0` — End-to-End Engineering Case Regression, Stability Acceptance & Long-Horizon MILP Acceleration
+
+### 2026-12-10 — End-to-End Stability Remediation, Long-Horizon MILP Acceleration, and `1.7.0` Release
+
+- **When completed**: Completed across incremental remediation and performance iterations (PR #118 and PR #119) on 2026-12-07 to 2026-12-10 with full-stack Docker tests, official suite verification, and CI gate sign-off, formally delivering **`1.7.0`**.
+- **What changed**:
+  - **End-to-end workflow stability, GUI polish, and computation hardening (PR #118)**:
+    - Backend, orchestration & MCP: namespaced `job_runner` stage containers per runner instance; surfaced stderr root-cause excerpts on nonzero container exits and normalized OOM receipts without signal numbers to `signal 9`; preserved `imported_evidence` files and manifests across project `.zip` re-exports; strengthened `validate_project` checks for `outputs.series`/`metrics` and port directions; fixed dataset `created_by` attribution, Excel Summary conversion notes, and `baseline_start_year` bounds; documented MCP `update_project_draft` command envelopes with per-command error locations.
+    - Frontend & export UX: added `cost_occurrence` editing UI on Economic Bindings; raised export HTTP timeout from 60s to 300s to align with nginx; disabled YAML line wrapping for long device equations; wired `adopt` / `reference` solution selection actions on Results; exposed readable ecosystem validation diagnostics; added live search, chapter hit lists, and live locale synchronization for active chapters in Help Center; added visibility toggles to all password inputs; added an inline two-way synced JSON editor with syntax validation for structured plugin parameters on Calculation Config; hid the Projects nav entry for admins with default `/admin/users` landing (and aligned backend project-package import admin guards); grouped identical overlapping curves in `LineChart`.
+    - Solver & generator foundations: bumped official solver to `ies.solver.highs@1.16.1` (HiGHS 1.16.1, `compatibility.pies >= 1.7.0,<2.0.0`) with multi-threaded sparse Cholesky interior-point (`hipo`), exact zero-bound branching for standard two-member MPS SOS1, wall-clock subprocess deadline enforcement, and strict original-model verification; bumped official generator to `ies.generator.highs_milp@1.1.0` (`compatibility.pies >= 1.7.0,<2.0.0` matching `fixed_values`/`affine_values` records in `ies.variable-map`) with structured algebraic presolve, assembly-time fixed-column substitution, and end-to-end `presolve_fixed=False/True` equivalence coverage through `ResultAdapter`; bumped reference solver to `ies.solver.highspy_ref@1.1.0` (`highspy==1.16.1`).
+  - **Long-horizon MILP generator vectorization and solver acceleration (PR #119)**:
+    - Generator (Stage 1): vectorized repeated time-domain expansion, 106-bit double-double outward-rounded batch bound propagation, compact slot-indexed unit lookup, sparse matrix assembly/presolve/freeze, and streaming MPS/source/acceleration emission while preserving compensated summation, exact fixed-value detection, ill-conditioning/SOS1 guards, and bit-exact 1-year MPS equivalence, cutting 25-year generation time by 1.88x–6.00x.
+    - Solver (Stage 2 & Stage 3A): added conditioned Round-0 convex-hull cuts extracted from CSC arrays onto temporary equilibrated handles for models with at most 200,000 mutex pairs (avoiding primary-handle buffer growth) plus `_tighter_valid_bound` bound certification; added basis reuse and Dual Simplex warm-starting with `leaving_lower_bd` / collapsed-basis guards, `warm_polish` capacity refinement, and post-crossover `rel_gap`/status consistency recomputation for Benders LP subproblems up to 2,000,000 unpresolved rows.
+  - **Full-stack version & core plugin alignment**: bumped product versions across `backend`, `job_runner`, `market`, `market_gateway`, and Help Center metadata to **`1.7.0`**, and aligned offline demo packages and official suite plugin versions (`ies.generator.highs_milp@1.1.0`, `ies.solver.highs@1.16.1`, `ies.solver.highspy_ref@1.1.0`).
+- **What problem it solved**: Cleared workflow, validation, export, UI, and large-model reliability issues surfaced during full-case regression while substantially reducing end-to-end modeling and relaxation latency and curbing peak solver memory on multi-decade planning models.
+- **Release status**: `1.7.0` is fully delivered and versioned; next milestone continues along the [Roadmap](roadmap.md) toward **`2.0.0`** (first general public release).
 
 ### 2026-12-07 — Unbounded Tax Modeling and Feasible Incumbents for Long Horizons
 

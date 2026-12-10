@@ -24,6 +24,7 @@ from iesplan import audit as audit_domain
 from iesplan import configuration as configuration_domain
 from iesplan import dataset as dataset_domain
 from iesplan import ecosystem as ecosystem_domain
+from iesplan import identity as identity_domain
 from iesplan import model as model_domain
 from iesplan import project as project_domain
 from iesplan import results as results_domain
@@ -1235,6 +1236,11 @@ def import_proposal(
     - 暂存对象与源包由提案登记存储引用, 提案存续期间不被当孤儿;
     - 确认导入见 confirm_import(确认时才创建新项目身份, 导入者成为所有者)。
     """
+    if "admin" in identity_domain.user_roles(db, user.id):
+        raise ForbiddenError(
+            "管理员不持有项目, 不可导入项目",
+            params={"role": "admin"},
+        )
     manifest, entries = _parse_package(file_bytes)
     # 拟创建项目快照: 只做命名/币种/基线的输入校验与快照记录, 不创建
     # 普通项目(确认时才创建新项目身份, 导入者成为所有者, 原授权不迁移)。
@@ -1412,6 +1418,11 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
     导入者成为新项目所有者; 原授权关系不迁移。确认重放返回同一已应用项目。
     同一提案的并发确认经提案行锁串行化, 等候者返回同一项目。
     """
+    if "admin" in identity_domain.user_roles(db, user.id):
+        raise ForbiddenError(
+            "管理员不持有项目, 不可导入项目",
+            params={"role": "admin"},
+        )
     proposal = _get_proposal(db, proposal_id)
     if proposal is None:
         raise NotFoundError(

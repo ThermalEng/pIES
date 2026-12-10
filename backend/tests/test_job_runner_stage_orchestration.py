@@ -1111,10 +1111,10 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
         assembly_id="a-1",
         calculation_config_id="c-1",
         attempt_id=str(claim.attempt_id),
-        generator_ref="ies.generator.highs_milp@1.0.1",
-        solver_ref="ies.solver.highs@1.7.3",
+        generator_ref="ies.generator.highs_milp@1.1.0",
+        solver_ref="ies.solver.highs@1.16.1",
         executor_ref="ies.executor.container@1.0.0",
-        executable_ref="ies.solver.highs@1.7.3",
+        executable_ref="ies.solver.highs@1.16.1",
         result_adapter_ref="ies.backend.result_adapter@1.0.0",
         status="succeeded",
         exit_code=0,
@@ -1209,7 +1209,7 @@ def test_build_receipt_from_stage_does_not_fabricate_missing_execution_facts() -
 
     manifest = SolverBundleManifest(
         bundle={
-            "generator": "ies.generator.highs_milp@1.0.1",
+            "generator": "ies.generator.highs_milp@1.1.0",
             "contract": "ies.solver-bundle.mps@1.0.0",
         },
         inputs=[{"path": "input/problem.mps", "media_type": "text/plain"}],
@@ -1249,7 +1249,7 @@ def test_build_receipt_from_stage_does_not_fabricate_missing_execution_facts() -
             stage_result=missing_facts,
             outputs={},
             meta=None,
-            solver_ref="ies.solver.highs@1.7.3",
+            solver_ref="ies.solver.highs@1.16.1",
         )
 
     oom_result = StageRunResult(
@@ -1275,7 +1275,7 @@ def test_build_receipt_from_stage_does_not_fabricate_missing_execution_facts() -
         stage_result=oom_result,
         outputs={},
         meta=None,
-        solver_ref="ies.solver.highs@1.7.3",
+        solver_ref="ies.solver.highs@1.16.1",
     )
     assert receipt.status == "process_failed"
     assert receipt.termination_reason == "oom"
@@ -1296,7 +1296,7 @@ def test_build_receipt_from_stage_does_not_fabricate_missing_execution_facts() -
             "ended_at": "2026-11-24T08:00:04Z",
             "stderr": "killed by OOM",
         },
-        solver_ref="ies.solver.highs@1.7.3",
+        solver_ref="ies.solver.highs@1.16.1",
     )
     assert neg_oom_receipt.status == "process_failed"
     assert neg_oom_receipt.termination_reason == "oom"
@@ -1327,7 +1327,7 @@ def test_build_receipt_from_stage_does_not_fabricate_missing_execution_facts() -
         stage_result=sigsegv_stage,
         outputs={},
         meta={"exit_code": -11, "started_at": "2026-11-24T08:00:00Z", "ended_at": "2026-11-24T08:00:02Z"},
-        solver_ref="ies.solver.highs@1.7.3",
+        solver_ref="ies.solver.highs@1.16.1",
     )
     assert sig_receipt.status == "process_failed"
     assert sig_receipt.termination_reason == "signaled"

@@ -204,7 +204,7 @@ def test_manifest_capabilities_and_composition_drive_descriptors_without_id_infe
         mode="planning",
         predictions=(),
         generator="acme.generator.custom_milp@2.3.4",
-        solver="ies.solver.highs@1.7.3",
+        solver="ies.solver.highs@1.16.1",
         algorithm=None,
         evaluators=(),
         precision="medium",
@@ -249,7 +249,7 @@ def test_manifest_capabilities_and_composition_drive_descriptors_without_id_infe
 
     with pytest.raises(InvalidRequestError) as exc_info:
         check_comparison_inputs(
-            evaluation, artifact, finance, "ies.generator.highs_milp@1.0.1", ("affine",)
+            evaluation, artifact, finance, "ies.generator.highs_milp@1.1.0", ("affine",)
         )
     assert exc_info.value.code == "TASK-REQ-007"
     assert set(exc_info.value.params["missing_capabilities"]) == {

@@ -428,7 +428,11 @@ test.describe('D3 natural-month demand GUI → task → export', () => {
     expect(xml).toContain(String(taskId))
     expect(xml).toContain(fin.annual_operation[0].demand_charge)
 
-    session.assertNoErrors()
+    // Saving finance overrides invalidates planning_revision until rebinding above;
+    // EconomicBindingsPage legitimately queries /planning-config (404) while loading in between.
+    session.assertNoErrors([
+      { method: 'GET', path: `/api/projects/${pid}/planning-config`, status: 404 },
+    ])
     await context.close()
     await api.close()
   })

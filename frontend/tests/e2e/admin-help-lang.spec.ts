@@ -31,8 +31,13 @@ test.describe('场景 7: 管理员', () => {
     const page: Page = await context.newPage()
     const session = await createSession(page, 'admin', adminPassword)
 
-    // 进入账号管理(一级导航)
-    await page.getByRole('navigation', { name: /项目列表|Projects/i }).getByText('账号管理').click()
+    // 管理员不持有项目: 默认进入账号管理, 顶栏隐藏“项目列表”, 访问 / 自动重定向回账号管理
+    await expect(page).toHaveURL(/\/admin\/users$/)
+    const topNav = page.getByRole('navigation', { name: /项目列表|Projects/i })
+    await expect(topNav.getByRole('link', { name: /项目列表|Projects/i })).toHaveCount(0)
+    await page.goto('/')
+    await expect(page).toHaveURL(/\/admin\/users$/)
+    await topNav.getByText('账号管理').click()
     await expect(page).toHaveURL(/\/admin\/users$/)
 
     // 7a. 用户管理: 找到目标用户 → 停用
@@ -207,6 +212,24 @@ test.describe('场景 10: 语言切换', () => {
     await createEngineer(apiCtx.request, username, password)
     await apiCtx.close()
 
+    // 先验证登录页密码框显隐切换(独立未登录上下文)
+    const loginContext: BrowserContext = await browser.newContext()
+    const loginPage: Page = await loginContext.newPage()
+    await loginPage.goto('/login')
+    const pwdInput = loginPage.locator('#login-password')
+    await expect(pwdInput).toHaveAttribute('type', 'password')
+    await pwdInput.fill('VisibleCheck1!')
+    const toggleBtn = loginPage.getByRole('button', { name: /显示密码|Show password/i })
+    await expect(toggleBtn).toHaveAttribute('aria-pressed', 'false')
+    await toggleBtn.click()
+    await expect(pwdInput).toHaveAttribute('type', 'text')
+    await expect(pwdInput).toHaveValue('VisibleCheck1!')
+    const hideBtn = loginPage.getByRole('button', { name: /隐藏密码|Hide password/i })
+    await expect(hideBtn).toHaveAttribute('aria-pressed', 'true')
+    await hideBtn.click()
+    await expect(pwdInput).toHaveAttribute('type', 'password')
+    await loginContext.close()
+
     const context: BrowserContext = await browser.newContext()
     const page: Page = await context.newPage()
     const session = await createSession(page, username, password)
@@ -239,6 +262,21 @@ test.describe('场景 10: 语言切换', () => {
 
     // 刷新仍保持英文章节
     await page.reload()
+    await expect(page).toHaveURL(/\/help\/en-US\/architecture$/i)
+    await expect(content.locator('.ies-help__title').first()).toHaveText('System Architecture Blueprint')
+
+    // 10c. 处于具名语言章节 URL 下直接切换顶部语言，帮助目录与正文应同步切换
+    const switchToZh = page.getByRole('button', { name: /语言|Language/i })
+    await expect(switchToZh).toContainText('中文')
+    await switchToZh.click()
+    await expect(page).toHaveURL(/\/help\/zh-CN\/architecture$/i)
+    await expect(content.locator('.ies-help__title').first()).toHaveText('系统架构蓝图')
+    await expect(page.getByText('开发者指南').first()).toBeVisible()
+
+    // 切回英文，恢复 en-US 章节
+    const switchToEn = page.getByRole('button', { name: /语言|Language/i })
+    await expect(switchToEn).toContainText('EN')
+    await switchToEn.click()
     await expect(page).toHaveURL(/\/help\/en-US\/architecture$/i)
     await expect(content.locator('.ies-help__title').first()).toHaveText('System Architecture Blueprint')
 

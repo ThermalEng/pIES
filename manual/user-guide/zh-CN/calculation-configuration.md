@@ -71,7 +71,7 @@
 
 ### 官方核心插件与可替换示例插件
 
-除首次冷启动默认离线安装的四大官方基础插件（`ies.predictor.naive@1.0.0`、`ies.generator.highs_milp@1.0.1`、`ies.solver.highs@1.7.3`、`ies.evaluator.finance@1.0.0`）外，可在市场或本地引入官方可替换示例插件（全部遵循零私有 SDK 的纯命令行与文件契约）：
+除首次冷启动默认离线安装的四大官方基础插件（`ies.predictor.naive@1.0.0`、`ies.generator.highs_milp@1.1.0`、`ies.solver.highs@1.16.1`、`ies.evaluator.finance@1.0.0`）外，可在市场或本地引入官方可替换示例插件（全部遵循零私有 SDK 的纯命令行与文件契约）：
 
 - `ies.predictor.seasonal_joint`（`predictor`）：支持多目标联合季节移动平均预测；
 - `ies.solver.highspy_ref`（`solver`）：基于 `requirements.txt`（`highspy==1.16.1`）直接消费标准 `.mps` Solver Bundle 的外部参考求解器；

@@ -23,7 +23,7 @@ schema: ies.solver-bundle
 schema_version: "1.0.0"
 
 bundle:
-  generator: ies.generator.highs_milp@1.0.1
+  generator: ies.generator.highs_milp@1.1.0
   contract: ies.solver-bundle.mps@1.0.0
 
 inputs:
@@ -62,7 +62,7 @@ All input and output files inside a Bundle adhere to a repeatable, read-only chu
 
 - **Network-disabled containers & shell-free execution**: `solver` containers launch via `job_runner` with `--network=none`, read-only `/work/in`, and explicit CPU/memory caps, prohibiting shell string composition, `..` traversal, and arbitrary command injection.
 - **Execution receipt (`ExecutionReceipt`) & 0-based column order**: Regardless of success or failure, the runtime records attempt/solver plugin versions, start/end timestamps, exit code or signal, and container limit/OOM status; exit code `0` indicates clean container exit only, and `primal_solution.json` column values MUST strictly follow the **0-based original column order** of `input/problem.mps`.
-- **Distinguishing built-in HiGHS acceleration checks from universal restoration**: Official `ies.generator.highs_milp@1.0.1` enables `on_demand_mutex` structural acceleration by default (disable via [CalculationConfig](calculation-config.md) `options.generator.acceleration.mode = "off"`); **original-model constraint tolerance verification under relaxed mutexes belongs strictly to official built-in `ies.solver.highs` (`ies-highs-solver`)'s `on_demand_mutex` internal quality control** (never re-verifying unmodified models or third-party solvers; see [Computation Generation and Solving](../modules/engines.md#solver-embedded-structural-acceleration)). The universal `ResultAdapter` inside `backend`'s minimal subprocess solely restores the canonical business-unit engineering solution from `variable_map` (`input/parameters.json` + `input/parameters.jsonl`) faithfully and **never re-solves or certifies third-party `solver` plugins**.
+- **Distinguishing built-in HiGHS acceleration checks from universal restoration**: Official `ies.generator.highs_milp@1.1.0` enables `on_demand_mutex` structural acceleration by default (disable via [CalculationConfig](calculation-config.md) `options.generator.acceleration.mode = "off"`); **original-model constraint tolerance verification under relaxed mutexes belongs strictly to official built-in `ies.solver.highs` (`ies-highs-solver`)'s `on_demand_mutex` internal quality control** (never re-verifying unmodified models or third-party solvers; see [Computation Generation and Solving](../modules/engines.md#solver-embedded-structural-acceleration)). The universal `ResultAdapter` inside `backend`'s minimal subprocess solely restores the canonical business-unit engineering solution from `variable_map` (`input/parameters.json` + `input/parameters.jsonl`) faithfully and **never re-solves or certifies third-party `solver` plugins**.
 
 ## Universal Variable Mapping and Parameter Records
 
