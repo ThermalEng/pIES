@@ -169,8 +169,11 @@ Monthly daily price curves (`kind: monthly_daily`), full-horizon/repeating price
 
 ### Time Bases and Components
 
-- **Three distinct time axes**: Simulation operating `step` (derived from project baseline resolution and operating years $N$), tax settlement month `tax_month` (`1..12E`, where construction year `t` maps to months `12t+1..12(t+1)` and evaluation year `y` closes at month `12y`), and evaluation `financial_year` (`0..E`, with `0..K` covering construction payments and `K+1..K+N` covering operating years `1..N`).
-- **Component aggregation**: Device `construction` outlays follow confirmed `construction_payments` across construction periods and VAT confirmation months; `maintenance`, `energy_tariffs`, and `max_capacity_charge` aggregate over operating months/years and route automatically into their referenced `tax_category` VAT pools and CIT schedules.
+- **Three distinct time axes**: Simulation operating `step` (derived from project baseline resolution and operating years $N$), tax settlement month `tax_month` (`1..12E`, where construction payment `t` maps to month `12t+1` and evaluation year `y` closes at month `12y`), and evaluation `financial_year` (`0..E`, with `0..K` covering construction payments and `K+1..K+N` covering operating years `1..N`).
+- **Fixed mapping from annual/monthly fees into tax months**:
+  - Port `energy_tariffs`, `max_capacity_charge`, and `interface_flow` variable maintenance items aggregate natively per operating calendar month and recognize input/output VAT in that month;
+  - New-device `construction`: Under `vat_confirmation: {method: "payment_period"}`, recognizes construction input VAT in tax month `12t + 1` for each construction payment `t`; under `explicit_schedule`, follows the declared tax-month schedule directly;
+  - Annual new-device maintenance items (`annual_constant` and `annual_series` occurring in operating year $j$, i.e., evaluation year $y = K + j$): Recognize input VAT deterministically in the **year-end closing tax month `12 * (K + j)`** (unless an `annual_series` item references a `capital` category with `vat_confirmation: {method: "explicit_schedule", schedule}`, in which case `explicit_schedule` takes precedence without adding per-device month fields).
 
 ## `ies.finance-overrides@1.0.0`
 

@@ -53,7 +53,7 @@
 - `GET` 只读且幂等；`POST` 用于创建资源或执行命令；`PUT` 完整替换；`PATCH` 显式部分更新；`DELETE` 执行生命周期删除。
 - 异步受理返回 `202`；任务提交可选携带幂等键（显式提供时按幂等键去重）；单主编辑与配置修改按最后写入生效，无需客户端携带 `expected_revision` 乐观锁。
 - 上传端点必须声明媒体类型与大小上限；导出接口返回 `object_id` 与文件名，下载通过 `GET /api/projects/{id}/exports/{kind}/{object_id}/download` 校验当前会话与项目权限后返回受控字节流，客户端不拼接对象存储路径。结构化数值输入（含合法负电价、负温度、双向能流负值）按既有数值契约校验，用户或评价器提供的自由文本按字段规则原样保存，并在电子表格（`.xlsx`）导出边界统一按纯文本单元格写入，不作为公式执行。
-- 平台自有参数工程语义通过公开只读端点 `GET /api/deployment/semantics` 下发，响应采用统一包装键 `{"semantics": {"schema": "ies.platform-semantics", "schema_version": "1.0.0", "domains": {...}}}`（单一权威源为 `contracts/schemas/platform-semantics-1.0.0.json`，`1.8.0` 目标契约收敛为 `finance`、`planning`、`calculation_config`、`evaluation`、`modeling` 五个领域，设备内聚经济参数归入 `modeling`，其中 `monthly_tiered` 梯度计价语义必须显式提示递减购入或递增外售非凸计价会显著减慢通用 MILP 求解速度并建议使用专用求解器），供前端工作台与后续自动化客户端共同消费。
+- 平台自有参数工程语义通过公开只读端点 `GET /api/deployment/semantics` 下发，响应采用统一包装键 `{"semantics": {"schema": "ies.platform-semantics", "schema_version": "1.0.0", "domains": {...}}}`（单一权威源为 `contracts/schemas/platform-semantics-1.0.0.json`，`1.8.0` 目标契约收敛为 `finance`、`planning`、`calculation_config`、`evaluation`、`modeling` 五个领域，设备内聚经济参数归入 `modeling`，其中 `monthly_tiered` 梯度计价语义必须显式提示递减购入或递增外售非凸计价会显著减慢通用 MILP 求解速度并需要使用专用求解器），供前端工作台与后续自动化客户端共同消费。
 
 | 状态码 | 触发条件 | 典型错误码前缀 |
 |---|---|---|

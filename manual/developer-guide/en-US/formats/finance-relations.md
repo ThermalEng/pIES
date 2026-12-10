@@ -59,7 +59,7 @@ Corresponding sealed output fields for each `source`/`measure` appear in [Tax Re
 | `amount` | Required `{kind: "amount", id, period}` referencing a scalar or same-axis periodic `amount` in project currency |
 | `direction` | `inflow` or `outflow` |
 | `tax_category` | Optional reference to an `operating` category ID in `tax_categories` (`null` when untaxed or capitalized separately under `assets`) |
-| `recognition` | `{kind: "at", at: TimePoint}` or `{kind: "each", axis: "financial_year"\|"tax_month", first, last}` |
+| `recognition` | `{kind: "at", at: TimePoint}` or `{kind: "each", axis: "financial_year"\|"tax_month", first, last}` (where `TimePoint` is `{kind: "financial_year", year}` [`0..E` under `at`] or `{kind: "tax_month", month}` [`1..12E`]) |
 | `payments` | Required ordered list `[{offset, ratio}]`; `offset` is integer offset from recognition period (negative allowed for prepayments); `ratio` is non-negative decimal summing strictly to `"1"` |
 
 - Recognition periods MUST lie inside the evaluation horizon; scheduled payments falling past horizon end seal into `end_unpaid` without entering in-horizon cash flows.
@@ -67,7 +67,44 @@ Corresponding sealed output fields for each `source`/`measure` appear in [Tax Re
 
 ## Capitalization and Depreciation (`assets`)
 
-Standard new-device construction costs and periodic overhauls capitalize and depreciate automatically via their bound `capital` `tax_category` without declaring `assets`. Declare `assets.<asset_id>` as `{basis_from, tax_category, capitalized_at, available_from}` (referencing a `capital` `tax_category`) solely when grouping custom `cash_movements` (such as multi-installment licensing or site-preparation contracts) into a depreciable asset; movements capitalized into `assets` MUST NOT simultaneously expense via a `cit_included: true` `operating` category.
+Standard new-device construction costs and periodic overhauls capitalize and depreciate automatically via their bound `capital` `tax_category` without declaring `assets`. Declare `assets.<asset_id>` solely when grouping custom `cash_movements` (such as multi-installment licensing or site-preparation contracts) into a depreciable asset:
+
+| Field | Rules |
+|---|---|
+| `basis_from` | References the `net_basis` of a `movement` (`{kind: "movement", id, basis: "net_basis", period}`), or a scalar `amount` (`{kind: "amount", id, period: {kind: "scalar"}}`) formed purely as a non-negative linear combination of `movement` `net_basis` terms with `constant` equal to `"0"` |
+| `tax_category` | Required reference to a `capital` category ID in `EffectiveFinanceConfig.tax_categories` (supplying straight-line depreciation life, residual ratio, and `salvage_recovery`) |
+| `capitalized_at` | Required `TimePoint` (for `{kind: "financial_year", year}`, MUST satisfy `year < K + available_from`; for `{kind: "tax_month", month}`, MUST satisfy `month <= 12 * (K + available_from - 1)`) |
+| `available_from` | Required positive integer operating year (`1..N`, earliest operating year eligible for straight-line depreciation) |
+
+Total shares of any underlying `cash_movements` occurrence allocated across `assets` MUST NOT exceed `1`; movements capitalized into `assets` MUST set their own `tax_category` to `null` or an input-VAT-only category with `cit_included: false`, prohibiting simultaneous full current-year expensing. Example (`CNY`, `K=1`, `E>=2`):
+
+```yaml
+amounts:
+  license_quote:
+    unit: CNY
+    axis: scalar
+    constant: {value: "100000", unit: CNY}
+    terms: {}
+cash_movements:
+  license_invoice:
+    amount: {kind: amount, id: license_quote, period: {kind: scalar}}
+    direction: outflow
+    tax_category: null
+    recognition: {kind: at, at: {kind: financial_year, year: 0}}
+    payments:
+      - {offset: 0, ratio: "0.4"}
+      - {offset: 1, ratio: "0.6"}
+assets:
+  license_asset:
+    basis_from:
+      kind: movement
+      id: license_invoice
+      basis: net_basis
+      period: {kind: financial_year, year: 0}
+    tax_category: equip_10y
+    capitalized_at: {kind: financial_year, year: 1}
+    available_from: 1
+```
 
 ## Derived Taxes
 

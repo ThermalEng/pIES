@@ -169,8 +169,11 @@ assets: {}
 
 ### 时间口径与分量
 
-- **三轴严格区分**：仿真运行步 `step`（由项目基线分辨率与运营年 $N$ 推导）、税务结算月 `tax_month`（`1..12E`，建设年 `t` 对应月 `12t+1`..`12(t+1)`，评价年 `y` 对应年尾月 `12y`）与财务评价年 `financial_year`（`0..E`，其中 `0..K` 为建设付款期，`K+1..K+N` 为运营第 `1..N` 年）。
-- **分量归集口径**：装配设备实例声明的 `construction` 按任务提交确认的 `construction_payments` 归入建设期现金流与增值税确认月；`maintenance`、`energy_tariffs` 与 `max_capacity_charge` 在运营期逐月/逐年归集并按各自绑定的 `tax_category` 自动进入同一抵扣池与所得税核算链。
+- **三轴严格区分**：仿真运行步 `step`（由项目基线分辨率与运营年 $N$ 推导）、税务结算月 `tax_month`（`1..12E`，建设付款时点 `t` 对应月 `12t+1`，评价年 `y` 对应年尾月 `12y`）与财务评价年 `financial_year`（`0..E`，其中 `0..K` 为建设付款期，`K+1..K+N` 为运营第 `1..N` 年）。
+- **年度与逐月分量向税务月的固定映射**：
+  - 端口 `energy_tariffs`、`max_capacity_charge` 与 `interface_flow` 变动维护项天然按每个公历运营自然月归集并在当月确认增值税进/销项；
+  - 新建设备 `construction`：当绑定 `capital` 科目的 `vat_confirmation` 为 `{method: "payment_period"}` 时，按建设付款时点 `t` 在税务月 `12t + 1` 确认进项增值税；为 `explicit_schedule` 时按显式声明的税务月与比例确认；
+  - 新建设备按年声明的维护项（`annual_constant` 与 `annual_series`，发生在运营第 $j$ 年，即评价年 $y = K + j$）：统一固定在该评价年的**年尾税务月 `12 * (K + j)`** 确认增值税进项（若 `annual_series` 绑定的 `capital` 科目显式配置了 `vat_confirmation: {method: "explicit_schedule", schedule}`，则以 `explicit_schedule` 指定的税务月为准，无需在设备上另配月份字段）。
 
 ## `ies.finance-overrides@1.0.0`
 
@@ -188,7 +191,7 @@ credit_pools:
   main_pool:
     opening_credit: {value: "50000", unit: CNY}
 tax_categories:
-   custom_overhaul_8y:
+  custom_overhaul_8y:
     kind: capital
     display_name: 项目定制8年折旧大修科目
     vat_rate: {value: "0.09", unit: "1"}

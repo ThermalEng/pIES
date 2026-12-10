@@ -59,7 +59,7 @@ Profile、Overrides 与 Effective 支持可选 `amounts` 映射（省略规范�
 | `amount` | 必填 `{kind: "amount", id, period}`，引用输出单位为本币金额的标量或同轴逐期 `amount` |
 | `direction` | `inflow`（流入）或 `outflow`（流出） |
 | `tax_category` | 可选引用 `tax_categories` 中的 `operating` 科目 ID（`null` 表示不涉税或交由下方 `assets` 单独资本化） |
-| `recognition` | `{kind: "at", at: TimePoint}` 或 `{kind: "each", axis: "financial_year"\|"tax_month", first, last}` |
+| `recognition` | `{kind: "at", at: TimePoint}` 或 `{kind: "each", axis: "financial_year"\|"tax_month", first, last}`（其中 `TimePoint` 为判别联合 `{kind: "financial_year", year}`［`at` 下允许 `0..E`］或 `{kind: "tax_month", month}`［`1..12E`］） |
 | `payments` | 必填有序列表 `[{offset, ratio}]`；`offset` 为从发生期起算的整数偏移（负值表示预付），`ratio` 为非负十进制字符串且精确合计 `"1"` |
 
 - 确认发生期必须在评价期内，超出评价期末的约定付款封存为 `end_unpaid`，不计入期内现金流。
@@ -67,7 +67,44 @@ Profile、Overrides 与 Effective 支持可选 `amounts` 映射（省略规范�
 
 ## 资本化与计提 `assets`
 
-常规新建设备的建设费与周期大修直接通过各自绑定的 `kind: capital` 财税科目自动完成资本化与直线折旧，无需声明 `assets`。仅当需要将自定义 `cash_movements`（如分期支付的专项许可/改造合同）组合为折旧资产时，才在 `assets.<asset_id>` 中声明 `{basis_from, tax_category, capitalized_at, available_from}`（其中 `tax_category` 须为 `kind: capital` 科目，已被 `assets` 资本化的 `cash_movements` 不得同时绑定 `cit_included: true` 的 `operating` 科目当期扣除）。
+常规新建设备的建设费与周期大修直接通过各自绑定的 `kind: capital` 财税科目自动完成资本化与直线折旧，无需声明 `assets`。仅当需要将自定义 `cash_movements`（如分期支付的专项许可/改造合同）组合为折旧资产时，才在 `assets.<asset_id>` 中声明：
+
+| 字段 | 规则 |
+|---|---|
+| `basis_from` | 引用 `movement` 的 `net_basis`（`{kind: "movement", id, basis: "net_basis", period}`），或引用仅由 `movement` `net_basis` 项组成的纯线性加权组合 `amount`（`{kind: "amount", id, period: {kind: "scalar"}}`，其 `constant` 必须为 `"0"` 且各项系数非负） |
+| `tax_category` | 必填，引用 `EffectiveFinanceConfig.tax_categories` 中 `kind: capital` 的折旧科目 ID（提供直线折旧年限、残值率与 `salvage_recovery` 规则） |
+| `capitalized_at` | 必填 `TimePoint`（资本化时点：按评价年 `{kind: "financial_year", year}` 时须满足 `year < K + available_from`；按税务月 `{kind: "tax_month", month}` 时须满足 `month <= 12 * (K + available_from - 1)`） |
+| `available_from` | 必填正整数运营年（`1..N`，最早开始计提直线折旧的运营年度） |
+
+同一底层 `cash_movements` 发生项被各 `assets` 分配的总份额不得超过 `1`；已被 `assets` 资本化的 `cash_movements` 其自身 `tax_category` 只能为 `null` 或 `cit_included: false` 的仅进项抵扣科目，严禁同时作为当期费用全额扣除。示例（`CNY`、`K=1`、`E>=2`）：
+
+```yaml
+amounts:
+  license_quote:
+    unit: CNY
+    axis: scalar
+    constant: {value: "100000", unit: CNY}
+    terms: {}
+cash_movements:
+  license_invoice:
+    amount: {kind: amount, id: license_quote, period: {kind: scalar}}
+    direction: outflow
+    tax_category: null
+    recognition: {kind: at, at: {kind: financial_year, year: 0}}
+    payments:
+      - {offset: 0, ratio: "0.4"}
+      - {offset: 1, ratio: "0.6"}
+assets:
+  license_asset:
+    basis_from:
+      kind: movement
+      id: license_invoice
+      basis: net_basis
+      period: {kind: financial_year, year: 0}
+    tax_category: equip_10y
+    capitalized_at: {kind: financial_year, year: 1}
+    available_from: 1
+```
 
 ## 派生税费
 

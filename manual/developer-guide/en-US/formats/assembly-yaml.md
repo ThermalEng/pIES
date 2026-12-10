@@ -188,9 +188,28 @@ Instances with `asset_origin: existing` **carry only energy fees (and optional m
 | `pricing.kind` | Structure | Billing Semantics |
 |---|---|---|
 | `constant` | `{kind: "constant", value: {value, unit}}` | Constant unit price across the operating horizon (positive, zero, or negative finite decimal) |
-| `time_series` | `{kind: "time_series", mode: "data_repeat"\|"data_full", path \| ref, series_meta?}` | Binds a [Price Series CSV](price-series-csv.md) directly onto the device port (supporting daily/weekly/annual `data_repeat` cycles or full-horizon `data_full` series, multiplied step-by-step against port flow) |
-| `monthly_daily` | `{kind: "monthly_daily", months: {"1": ..., ..., "12": ...}}` | Binds one full-day intraday price curve per calendar month `1..12` (`24`/`48`/`96` points for `1h`/`30min`/`15min`; Feb 29 in leap years reuses month `"2"`) |
+| `time_series` | `{kind: "time_series", mode: "data_repeat"\|"data_full", ...}` + source ref (either `{path}` or `{ref, series_meta}`) | Binds a [Price Series CSV](price-series-csv.md) directly onto the device port (supporting daily/weekly/365-day `data_repeat` cycles or full-horizon `data_full` series, multiplied step-by-step against port flow; hand-authored/packaged files use relative `path`, while persisted drafts/snapshots use object `ref` paired with required `series_meta: {resolution, point_count, unit}`) |
+| `monthly_daily` | `{kind: "monthly_daily", months: {"1": <source_ref>, ..., "12": <source_ref>}}` | Requires all 12 string keys `"1"` through `"12"`, each binding one full-day intraday price curve via `{path}` or `{ref, series_meta: {resolution, point_count, unit}}` (`24`/`48`/`96` points for `1h`/`30min`/`15min`; months may share curve refs, and Feb 29 in leap years reuses month `"2"`) |
 | `monthly_tiered` | `{kind: "monthly_tiered", tiers: [{up_to, price}, ...]}` | **Calendar-month cumulative tiered pricing**; cumulative energy resets each calendar month, `tiers` contains at least 2 brackets with strictly increasing positive `up_to: {value, unit}` thresholds and `up_to: null` (unbounded) on the final bracket, and `price: {value, unit}` gives each bracket's marginal rate |
+
+```yaml
+# Monthly intraday TOU pricing (monthly_daily) example (object-ref form; hand-authored files may use {path: data/summer_tou.price.csv})
+pricing:
+  kind: monthly_daily
+  months:
+    "1":  {ref: "day-price-winter", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "2":  {ref: "day-price-winter", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "3":  {ref: "day-price-spring", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "4":  {ref: "day-price-spring", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "5":  {ref: "day-price-spring", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "6":  {ref: "day-price-summer", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "7":  {ref: "day-price-summer", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "8":  {ref: "day-price-summer", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "9":  {ref: "day-price-summer", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "10": {ref: "day-price-spring", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "11": {ref: "day-price-winter", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "12": {ref: "day-price-winter", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+```
 
 ```yaml
 # Calendar-month tiered pricing example
@@ -208,7 +227,7 @@ pricing:
 - **Tiered convexity and solver performance guidance**:
   - Increasing `purchase` tier prices (or decreasing `sale` tier prices) form a convex piecewise-linear cost (concave revenue) representable purely linearly with zero integer variables;
   - **Decreasing `purchase` tier prices** (volume discounts) or **increasing `sale` tier prices** form a **non-convex piecewise-linear function**, requiring per-calendar-month binary bracket selection variables and generator capability `finance.monthly_tiered_prices`;
-  - Platform engineering semantics (`platform-semantics`) and the GUI configuration popover MUST explicitly warn users: **decreasing purchase tiers (or increasing sale tiers) are non-convex, severely slow down general-purpose MILP solving by weakening LP relaxations, and require a specialized solver for long-horizon models**.
+  - Platform engineering semantics (`platform-semantics`) and the GUI configuration popover MUST explicitly warn users: **decreasing purchase tiers (or increasing sale tiers) are non-convex, severely slow down general-purpose MILP solving by weakening LP relaxations, and require a specialized solver**.
 
 ### New Devices: `construction` and Composable `maintenance`
 
@@ -229,7 +248,7 @@ Instances with `asset_origin: new` **carry only construction and maintenance fee
 | `kind` | Required Fields | Formula and Time Basis |
 |---|---|---|
 | `annual_constant` | `id, kind, tax_category, unit_cost`, optional `property` | **Linear scale factor × annual constant** (fixed annual fee in `currency/year` when `property` is omitted; $\text{property} \times \text{unit\_cost}$ in `currency / property_unit / year` when `property` is given), incurred every operating year $j=1..N$ (restricted to `operating` expense categories) |
-| `annual_series` | `id, kind, tax_category`, (`schedule` or `series_ref`), optional `property` | **Linear scale factor × operating-year time series**; `schedule` maps sparse or full operating years `"1".."N"` to `{value, unit}` (unlisted operating years equal `0`, e.g., specifying `"10"` and `"20"` for periodic overhauls, or binding an annual series via `series_ref`). Multiplies by `property` when present (`currency / property_unit`), or acts as fixed currency amounts when `property` is omitted. Accepts either `operating` (expensed in occurrence year) or `capital` (capitalized and depreciated straight-line starting the following operating year) |
+| `annual_series` | `id, kind, tax_category, schedule`, optional `property` | **Linear scale factor × operating-year time series**; `schedule` is a non-empty sparse or full map from positive integer operating-year strings `"1"`..`"N"` to `{value, unit}` (unlisted operating years equal `0`, e.g., specifying `"10"` and `"20"` for periodic overhauls). Multiplies by `property` when present (`currency / property_unit`), or acts as fixed currency amounts (`currency`) when `property` is omitted. Accepts either `operating` (expensed in occurrence year) or `capital` (capitalized and depreciated straight-line starting the following operating year) |
 | `interface_flow` | `id, kind, tax_category, interface, aggregation, unit_cost` | **Unidirectional non-negative port flow × constant unit cost** (variable O&M); `interface` MUST be a non-negative unidirectional `in`/`out` time-series port on this instance with `integrate_positive` or `sum_positive` (restricted to `operating` expense categories) |
 
 ## Connections

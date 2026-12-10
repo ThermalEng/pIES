@@ -530,13 +530,103 @@ def _manual_yaml_blocks(manual_path: Path) -> list[str]:
     return [part.split("```", 1)[0] for part in text.split("```yaml")[1:]]
 
 
+_ZH_ASSEMBLY_MANUAL_PATH = Path("/manual/developer-guide/zh-CN/formats/assembly-yaml.md")
+_EN_ASSEMBLY_MANUAL_PATH = Path("/manual/developer-guide/en-US/formats/assembly-yaml.md")
+_ZH_RELATIONS_MANUAL_PATH = Path("/manual/developer-guide/zh-CN/formats/finance-relations.md")
+_EN_RELATIONS_MANUAL_PATH = Path("/manual/developer-guide/en-US/formats/finance-relations.md")
+
+
+def _assert_money_atom(
+    atom: object,
+    *,
+    expected_unit: str | None = None,
+    ratio: bool = False,
+) -> None:
+    assert isinstance(atom, dict) and set(atom) == {"value", "unit"}
+    val_raw, unit = atom["value"], atom["unit"]
+    assert isinstance(val_raw, str) and val_raw.strip() == val_raw
+    assert isinstance(unit, str) and unit
+    num = Decimal(val_raw)
+    assert num.is_finite() and num >= 0
+    if ratio:
+        assert unit == "1"
+        assert num <= Decimal("1")
+    if expected_unit is not None:
+        assert unit == expected_unit
+
+
+def _assert_tax_category(entry: object, pool_ids: set[str]) -> None:
+    assert isinstance(entry, dict)
+    kind = entry.get("kind")
+    assert kind in {"operating", "capital"}
+    assert isinstance(entry.get("display_name"), str) and entry["display_name"].strip()
+    _assert_money_atom(entry.get("vat_rate"), ratio=True)
+    _assert_money_atom(entry.get("deductible_ratio"), ratio=True)
+    pool = entry.get("credit_pool")
+    assert pool is None or pool in pool_ids
+    if kind == "operating":
+        assert set(entry) == {
+            "kind",
+            "display_name",
+            "vat_rate",
+            "deductible_ratio",
+            "credit_pool",
+            "cit_included",
+        }
+        assert isinstance(entry["cit_included"], bool)
+    else:
+        assert set(entry) == {
+            "kind",
+            "display_name",
+            "vat_rate",
+            "deductible_ratio",
+            "credit_pool",
+            "vat_confirmation",
+            "depreciation",
+        }
+        conf = entry["vat_confirmation"]
+        assert isinstance(conf, dict) and conf.get("method") in {"payment_period", "explicit_schedule"}
+        dep = entry["depreciation"]
+        assert isinstance(dep, dict) and set(dep) == {
+            "method",
+            "life_years",
+            "residual_ratio",
+            "salvage_recovery",
+        }
+        assert dep["method"] == "straight_line"
+        assert isinstance(dep["life_years"], int) and not isinstance(dep["life_years"], bool)
+        assert dep["life_years"] > 0
+        _assert_money_atom(dep["residual_ratio"], ratio=True)
+        assert isinstance(dep["salvage_recovery"], bool)
+
+
+def _assert_bilingual_yaml_equivalent(zh_obj: object, en_obj: object, path: str = "$") -> None:
+    """递归比较中英文 YAML 块结构键、列表长度与非本地化技术字段值严格一致。"""
+    if isinstance(zh_obj, dict):
+        assert isinstance(en_obj, dict), f"{path}: type mismatch"
+        assert set(zh_obj) == set(en_obj), f"{path}: keys differ {set(zh_obj)} vs {set(en_obj)}"
+        for key in zh_obj:
+            if key in {"display_name", "name"}:
+                assert isinstance(zh_obj[key], str) and zh_obj[key].strip()
+                assert isinstance(en_obj[key], str) and en_obj[key].strip()
+            else:
+                _assert_bilingual_yaml_equivalent(zh_obj[key], en_obj[key], f"{path}.{key}")
+    elif isinstance(zh_obj, list):
+        assert isinstance(en_obj, list) and len(zh_obj) == len(en_obj), f"{path}: list mismatch"
+        for idx, (zh_item, en_item) in enumerate(zip(zh_obj, en_obj, strict=True)):
+            _assert_bilingual_yaml_equivalent(zh_item, en_item, f"{path}[{idx}]")
+    else:
+        assert type(zh_obj) is type(en_obj) and zh_obj == en_obj, (
+            f"{path}: value mismatch {zh_obj!r} vs {en_obj!r}"
+        )
+
+
 @pytest.mark.parametrize("manual_path", [_ZH_MANUAL_PATH, _EN_MANUAL_PATH], ids=["zh-CN", "en-US"])
 def test_manual_examples_parse_and_merge(manual_path: Path) -> None:
     """正式 finance-yaml.md（1.8.0 生效目标契约）YAML 块安全子集解析与结构完整性核查。
 
-    按宪法 §15.8：1.8.0-S1 先行冻结目标契约文档，示例须符合 YAML 1.2 安全子集且
-    Schema 字段完整（不含已退役的 finance_types/energy_prices/demand_charges），
-    同时中英文示例结构键保持严格一致；1.7 运行期三件套行为继续由本文件其余测试覆盖。
+    按宪法 §14.2 / §15.8：核查 Profile 与 Overrides 关键嵌套必填字段、金额/比例原子
+    合法性与新增覆盖科目；1.7 运行期三件套行为继续由本文件其余测试覆盖。
     """
     from iesplan.core.yamlmini import load as yaml_load
 
@@ -568,38 +658,113 @@ def test_manual_examples_parse_and_merge(manual_path: Path) -> None:
         assert retired not in profile_doc
         assert retired not in overrides_doc
 
+    prof = profile_doc["profile"]
+    assert isinstance(prof, dict) and set(prof) == {
+        "id",
+        "region",
+        "currency",
+        "base_year",
+        "price_basis",
+    }
+    currency = prof["currency"]
+    assert isinstance(prof["id"], str) and prof["id"]
+    assert isinstance(prof["region"], str) and prof["region"]
+    assert currency in {"CNY", "USD"}
+    assert isinstance(prof["base_year"], int) and not isinstance(prof["base_year"], bool)
+    assert 1900 <= prof["base_year"] <= 2999
+    assert prof["price_basis"] in {"tax_inclusive", "tax_exclusive"}
+
+    pools = profile_doc["credit_pools"]
+    assert isinstance(pools, dict) and pools
+    pool_ids = set(pools)
+    for pool in pools.values():
+        assert isinstance(pool, dict) and set(pool) == {
+            "opening_credit",
+            "receivable_policy",
+            "refunds",
+        }
+        _assert_money_atom(pool["opening_credit"], expected_unit=currency)
+        assert pool["receivable_policy"] == "end_receivable"
+        assert isinstance(pool["refunds"], list)
+
     categories = profile_doc["tax_categories"]
     assert isinstance(categories, dict) and categories
-    kinds = {entry["kind"] for entry in categories.values()}
-    assert kinds == {"operating", "capital"}
+    assert {entry["kind"] for entry in categories.values()} == {"operating", "capital"}
     for entry in categories.values():
-        if entry["kind"] == "operating":
-            required_op = {
-                "kind",
-                "display_name",
-                "vat_rate",
-                "deductible_ratio",
-                "credit_pool",
-                "cit_included",
-            }
-            assert required_op <= set(entry)
-        else:
-            assert {
-                "kind",
-                "display_name",
-                "vat_rate",
-                "deductible_ratio",
-                "credit_pool",
-                "vat_confirmation",
-                "depreciation",
-            } <= set(entry)
-            required_dep = {"method", "life_years", "residual_ratio", "salvage_recovery"}
-            assert required_dep <= set(entry["depreciation"])
+        _assert_tax_category(entry, pool_ids)
+
+    surtaxes = profile_doc["surtaxes"]
+    assert isinstance(surtaxes, dict) and surtaxes
+    for surtax in surtaxes.values():
+        assert isinstance(surtax, dict) and set(surtax) == {
+            "display_name",
+            "axis",
+            "base_pool",
+            "rate",
+            "payment_lag",
+            "cit_deductible",
+        }
+        assert isinstance(surtax["display_name"], str) and surtax["display_name"].strip()
+        assert surtax["axis"] in {"tax_month", "financial_year"}
+        assert surtax["base_pool"] in pool_ids
+        _assert_money_atom(surtax["rate"], ratio=True)
+        assert isinstance(surtax["payment_lag"], int) and not isinstance(surtax["payment_lag"], bool)
+        assert surtax["payment_lag"] >= 0
+        assert isinstance(surtax["cit_deductible"], bool)
+
+    cit = profile_doc["income_tax"]
+    assert isinstance(cit, dict) and set(cit) == {
+        "enabled",
+        "rate",
+        "loss_carryforward_years",
+        "opening_losses",
+    }
+    assert isinstance(cit["enabled"], bool)
+    _assert_money_atom(cit["rate"], ratio=True)
+    assert isinstance(cit["loss_carryforward_years"], int) and not isinstance(
+        cit["loss_carryforward_years"], bool
+    )
+    assert cit["loss_carryforward_years"] >= 0
+    assert isinstance(cit["opening_losses"], list)
 
     assert overrides_doc["schema_version"] == "1.0.0"
-    assert overrides_doc["profile_ref"] == {"id": profile_doc["profile"]["id"]}
-    assert "working_capital_amt" in overrides_doc["amounts"]
+    assert overrides_doc["profile_ref"] == {"id": prof["id"]}
+    for surtax_id, patch in overrides_doc["surtaxes"].items():
+        assert surtax_id in surtaxes
+        _assert_money_atom(patch["rate"], ratio=True)
+    for pool_id, patch in overrides_doc["credit_pools"].items():
+        assert pool_id in pool_ids
+        _assert_money_atom(patch["opening_credit"], expected_unit=currency)
+    for cat_id, entry in overrides_doc["tax_categories"].items():
+        assert cat_id not in categories
+        _assert_tax_category(entry, pool_ids)
+    wc_amt = overrides_doc["amounts"]["working_capital_amt"]
+    assert wc_amt["unit"] == currency and wc_amt["axis"] == "scalar"
+    _assert_money_atom(wc_amt["constant"], expected_unit=currency)
+    wc_term = wc_amt["terms"]["wc_per_kw"]
+    _assert_money_atom(wc_term["coefficient"])
+    assert wc_term["source"]["kind"] == "device_property"
     assert set(overrides_doc["net_cashflows"]) == {"working_capital_out", "working_capital_in"}
+
+
+@pytest.mark.parametrize(
+    ("zh_path", "en_path"),
+    [
+        (_ZH_MANUAL_PATH, _EN_MANUAL_PATH),
+        (_ZH_ASSEMBLY_MANUAL_PATH, _EN_ASSEMBLY_MANUAL_PATH),
+        (_ZH_RELATIONS_MANUAL_PATH, _EN_RELATIONS_MANUAL_PATH),
+    ],
+    ids=["finance-yaml", "assembly-yaml", "finance-relations"],
+)
+def test_manual_examples_bilingual_structural_parity(zh_path: Path, en_path: Path) -> None:
+    """中英文目标格式手册的所有 YAML 块必须可安全解析且结构键与技术值严格一致。"""
+    from iesplan.core.yamlmini import load as yaml_load
+
+    zh_blocks = [yaml_load(b) for b in _manual_yaml_blocks(zh_path)]
+    en_blocks = [yaml_load(b) for b in _manual_yaml_blocks(en_path)]
+    assert len(zh_blocks) == len(en_blocks) and zh_blocks
+    for idx, (zh_doc, en_doc) in enumerate(zip(zh_blocks, en_blocks, strict=True)):
+        _assert_bilingual_yaml_equivalent(zh_doc, en_doc, path=f"{zh_path.name}#block{idx}")
 
 
 # ---------------------------------------------------------------------------

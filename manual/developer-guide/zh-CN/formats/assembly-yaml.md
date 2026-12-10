@@ -188,9 +188,28 @@ extensions: {}
 | `pricing.kind` | 字段结构 | 计价语义 |
 |---|---|---|
 | `constant` | `{kind: "constant", value: {value, unit}}` | 全运营期恒定单价（允许正、零、负有限十进制数） |
-| `time_series` | `{kind: "time_series", mode: "data_repeat"\|"data_full", path \| ref, series_meta?}` | 直接绑定到本设备端口的[价格序列 CSV](price-series-csv.md)（支持单日/单周/平年循环 `data_repeat` 或全运营期 `data_full`，逐点与端口流量相乘积分） |
-| `monthly_daily` | `{kind: "monthly_daily", months: {"1": ..., ..., "12": ...}}` | 1～12 自然月各绑定一条完整日内分时曲线（`1h`/`30min`/`15min` 分别对应 `24`/`48`/`96` 点，闰年 2 月 29 日复用 `"2"` 月曲线） |
+| `time_series` | `{kind: "time_series", mode: "data_repeat"\|"data_full", ...}` + 来源引用（二选一：`{path}` 或 `{ref, series_meta}`） | 直接绑定到本设备端口的[价格序列 CSV](price-series-csv.md)（支持单日/单周/365 天平年循环 `data_repeat` 或全运营期 `data_full`，逐点与端口流量相乘积分；手写/项目包内使用相对路径 `path`，已持久化快照/草稿使用对象引用 `ref` 与必填 `series_meta: {resolution, point_count, unit}`） |
+| `monthly_daily` | `{kind: "monthly_daily", months: {"1": <来源引用>, ..., "12": <来源引用>}}` | `"1"`～`"12"` 共 12 个字符串键必填，每月各自通过 `{path}` 或 `{ref, series_meta: {resolution, point_count, unit}}` 绑定一条完整日内分时曲线（`1h`/`30min`/`15min` 分别对应 `24`/`48`/`96` 点，多月可复用同一曲线对象，闰年 2 月 29 日复用 `"2"` 月曲线） |
 | `monthly_tiered` | `{kind: "monthly_tiered", tiers: [{up_to, price}, ...]}` | **按公历自然月累计能量梯度（阶梯）计价**；每月月末累计量清零重计，`tiers` 至少 2 档，前序档位 `up_to: {value, unit}` 严格正数递增，末档 `up_to` 固定为 `null`（无上限），每档 `price: {value, unit}` 为该档区间边际单价 |
+
+```yaml
+# 分月日内分时价格（monthly_daily）示例（已持久化对象引用形态；手写文件每项可改写为 {path: data/summer_tou.price.csv}）
+pricing:
+  kind: monthly_daily
+  months:
+    "1":  {ref: "day-price-winter", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "2":  {ref: "day-price-winter", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "3":  {ref: "day-price-spring", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "4":  {ref: "day-price-spring", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "5":  {ref: "day-price-spring", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "6":  {ref: "day-price-summer", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "7":  {ref: "day-price-summer", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "8":  {ref: "day-price-summer", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "9":  {ref: "day-price-summer", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "10": {ref: "day-price-spring", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "11": {ref: "day-price-winter", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+    "12": {ref: "day-price-winter", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
+```
 
 ```yaml
 # 按公历自然月梯度计价示例
@@ -208,7 +227,7 @@ pricing:
 - **梯度计价凸性与求解性能提示规范**：
   - 当 `direction: purchase` 且各档 `price` 单调递增（或 `direction: sale` 且各档 `price` 单调递减）时，月度费用为凸分段线性成本（或凹收益），可在连续线性松弛下精确表达，不引入整数变量；
   - 当 `direction: purchase` 出现后档单价低于前档的**递减阶梯**（或 `direction: sale` 出现递增阶梯）时，属于**非凸分段线性计价**，生成器须按每个运营自然月引入分段激活二进制变量（需生成器声明 `finance.monthly_tiered_prices` 能力）；
-  - 平台工程语义（`platform-semantics`）与前端梯度计价配置弹出说明必须显式提示：**递减购入（或递增外售）属于非凸计价，会破坏线性松弛紧度并极大减慢通用 MILP 求解速度，长周期算例建议使用专用求解器**。
+  - 平台工程语义（`platform-semantics`）与前端梯度计价配置弹出说明必须显式提示：**递减购入（或递增外售）属于非凸计价，会破坏线性松弛紧度并极大减慢通用 MILP 求解速度，需要使用专用求解器**。
 
 ### 新建设备：`construction` 与混合 `maintenance`
 
@@ -229,7 +248,7 @@ pricing:
 | `kind` | 必填字段 | 计算公式与时间口径 |
 |---|---|---|
 | `annual_constant` | `id, kind, tax_category, unit_cost` 及可选 `property` | **线性因子 × 年度常量**（若省略 `property` 则为固定年费，`unit_cost` 单位 `currency/year`；若指定标量 `property`，则每年费用为 $\text{property} \times \text{unit\_cost}$，单位匹配 `currency / property_unit / year`），在每个运营年 $j=1..N$ 发生（仅允许绑定 `operating` 费用化科目） |
-| `annual_series` | `id, kind, tax_category`、(`schedule` 或 `series_ref`) 及可选 `property` | **线性因子 × 运营年时间序列**；`schedule` 为稀疏或完整运营年映射 `{"1".."N": {value, unit}}`（未列出的运营年为 `0`，如仅填 `"10"` 与 `"20"` 表达特定年份大修换件；或通过 `series_ref` 绑定按运营年对齐的年度序列）。指定 `property` 时第 $j$ 个运营年费用为 $\text{property} \times \text{schedule}[j]$（单位 `currency / property_unit`），省略 `property` 时直接取本币确定金额。支持绑定 `operating`（发生当年费用化）或 `capital`（发生后自下一运营年起按科目折旧年限资本化直线折旧） |
+| `annual_series` | `id, kind, tax_category, schedule` 及可选 `property` | **线性因子 × 运营年时间序列**；`schedule` 为非空稀疏或完整运营年映射 `{"1".."N": {value, unit}}`（键为正整数运营年十进制字符串 `"1"`..`"N"`，未列出的运营年为 `0`，如仅填 `"10"` 与 `"20"` 表达特定年份大修换件）。指定 `property` 时第 $j$ 个运营年费用为 $\text{property} \times \text{schedule}[j]$（单位 `currency / property_unit`），省略 `property` 时直接取本币确定金额（单位 `currency`）。支持绑定 `operating`（发生当年费用化）或 `capital`（发生后自下一运营年起按科目折旧年限资本化直线折旧） |
 | `interface_flow` | `id, kind, tax_category, interface, aggregation, unit_cost` | **单向非负端口运行量 × 常量单价**（变动维护费）；`interface` 须为本实例非负单向 `in`/`out` 时序端口，`aggregation` 为 `integrate_positive` 或 `sum_positive`，逐运营期累计流量乘 `unit_cost`（仅允许绑定 `operating` 费用化科目） |
 
 ## 连接
