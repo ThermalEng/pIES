@@ -56,11 +56,17 @@ devices:
     predefined_interfaces: {}
     economics:
       construction:
-        tax_category: equip_10y
-        fixed: {value: "0", unit: CNY}
-        linear:
-          - property: rated_capacity_kwh
-            unit_cost: {value: "1360", unit: CNY/kWh}
+        - id: equipment
+          tax_category: equip_10y
+          linear:
+            - property: rated_capacity_kwh
+              unit_cost: {value: "1200", unit: CNY/kWh}
+        - id: civil_works
+          tax_category: civil_20y
+          fixed: {value: "100000", unit: CNY}
+          linear:
+            - property: rated_capacity_kwh
+              unit_cost: {value: "160", unit: CNY/kWh}
       maintenance:
         - id: routine_fixed
           kind: annual_constant
@@ -167,7 +173,10 @@ extensions: {}
 
 设备的建设费、维护费与能源费统一在 `devices.<instance_id>.economics` 内声明（无任何费用的设备如纯负荷或无费管道可省略 `economics` 或写 `{}`），并按 `asset_origin` **严格二分**，不为复合场景开特例分支：
 
-- **复合场景的抽象建模准则**：不突破 `existing` / `new` 费用二分边界。例如“新建增容变压器 + 外网购电”应拆为画布串联的 `新建变压器（new：承载建设费与维护费）` + `虚拟已建电源（existing：承载分时电价与最大容量费）`；“老锅炉替换”通过 `虚拟已建气源（existing：承载气价）` + `老锅炉（existing）` 与 `新建电锅炉（new）` 同母线并联竞争，或结合[评价范围与冻结基准](../contracts.md#评价范围与冻结基准)中的 `difference` 差额评价表达。单向计费接口保持非负物理流量约束（下界 $\ge 0$），不支持负流量单向计费。
+- **复合与存量拆除/替换的标准抽象建模准则**：单向计费接口保持非负物理流量约束（下界 $\ge 0$），不开放负能流单向计费，也不打破 `existing` / `new` 二分边界：
+  1. **新建增容 + 外网购电**：拆为画布串联的 `新建变压器（new：承载建设费与维护费）` + `虚拟已建电源（existing：承载分时/阶梯电价与最大容量费）`；
+  2. **确定拆除老设备 + 新建替代设备**：基准任务保留老设备（`existing`）封存结果；改造任务画布直接移除老设备并放置新设备（`new`），将**老设备拆除施工费作为新设备 `construction[]` 中的一条建设费用项**（如 `id: demolition`，或单独放置一个零端口的 `new` 拆除工程节点承载 `construction[]`），在任务提交处选择 **`difference`（差额评价）** 对比基准任务；
+  3. **同次求解内自动决策“老设备是否拆除”**：老设备保持 `existing`（额定上限 $P_{\max}$），另设一个无端口的 `optional` `new` 选建项“老设备拆除项”（`construction[]` 填拆除费，规划变量 `decommissioned_kw` 设 `active_lower_bound = active_upper_bound = P_max`），配合 `step_relation` 约束 `old_out[t] + decommissioned_kw <= P_max`——选拆时支付拆除费且老设备全时段出力锁零；若存量设备继续运行另有影响调度的增量运维费，在项目 `FinanceOverrides` 中通过 `amounts`（`device_flow`）+ `cash_movements` 纳入同次寻优（示例见[命名金额、支付与资产](finance-relations.md)）。
 
 ### 已建与虚拟边界设备：`energy_tariffs` 与最大使用容量收费
 
@@ -177,11 +186,15 @@ extensions: {}
 
 | 字段 | 必填 | 规则与语义 |
 |---|---|---|
-| `direction` | 是 | 会计结算方向：`purchase`（外购成本流出）或 `sale`（外售收入流入），与接口物理 `in`/`out` 独立显式声明，不互推 |
+| `direction` | 是 | 合同交易方向：`purchase`（购入合同）或 `sale`（外售合同），与接口物理 `in`/`out` 独立显式声明，不互推 |
 | `tax_category` | 是 | 引用 `EffectiveFinanceConfig.tax_categories` 中 `kind: operating` 的财税科目 ID（决定增值税率、可抵比例与所得税归集） |
 | `pricing` | 是 | 能源单价定义，为下表四选一判别联合；单价量纲乘接口聚合能量量纲必须等于本币 `currency` |
-| `aggregation` | 否 | 功率接口默认并固定使用 `integrate_positive`（按 `step_duration` 积分为能量）；区间能量接口使用 `sum_positive` |
-| `max_capacity_charge` | 否 | 可选按自然月使用的最大功率收费 `{rate: Money, tax_category?: string}`；仅限功率量纲（如 `kW`）的非负单向接口，`rate` 单位为 `currency / power_unit`（如 `CNY/kW`，代表每公历自然月每单位峰值功率收费），省略 `tax_category` 时沿用本端口 `tax_category` |
+| `aggregation` | 否 | 功率接口默认并固定使用 `integrate_positive`（按 `step_duration` 积分为非负单步能量 $e[t] \ge 0$）；区间能量接口使用 `sum_positive` |
+| `max_capacity_charge` | 否 | 可选按自然月使用的最大功率收费 `{rate: Money, tax_category?: string}`；仅限功率量纲（如 `kW`）的非负单向接口，`rate` 非负且单位为 `currency / power_unit`（如 `CNY/kW`，代表每公历自然月每单位峰值功率收费），省略 `tax_category` 时沿用本端口 `tax_category` |
+
+- **物理流量、合同方向与负能源价格税务闭环语义**：
+  1. **三者严格独立**：端口物理流向（`in`/`out`，决定母线流量守恒正负号，聚合能量 $e[t] \ge 0$）、合同交易方向（`direction: purchase | sale`）与月度带符号原始合同结算额 $M_m = \sum_{t \in m} p[t]\,e[t]$（允许因现货负电价等出现负值）彼此独立；
+  2. **按原合同方向月度带符号线性冲减（红字对冲，不按单步翻转交易方向）**：`direction: purchase` 端口整月正负时段合并为同一张购能结算单 $M_m$，统一归属进项侧拆算可抵进项增值税与所得税购能净成本（负价时段直接冲减当月购电总费用与进项税额）；`direction: sale` 端口整月正负时段合并归属销项侧拆算销项增值税与所得税售能净收入，月末统一送入所属抵扣池 `net[m] = output_VAT[m] - input_VAT[m] - credit[m-1]` 结算。
 
 #### 四类能源定价方式 `pricing`
 
@@ -190,7 +203,7 @@ extensions: {}
 | `constant` | `{kind: "constant", value: {value, unit}}` | 全运营期恒定单价（允许正、零、负有限十进制数） |
 | `time_series` | `{kind: "time_series", mode: "data_repeat"\|"data_full", ...}` + 来源引用（二选一：`{path}` 或 `{ref, series_meta}`） | 直接绑定到本设备端口的[价格序列 CSV](price-series-csv.md)（支持单日/单周/365 天平年循环 `data_repeat` 或全运营期 `data_full`，逐点与端口流量相乘积分；手写/项目包内使用相对路径 `path`，已持久化快照/草稿使用对象引用 `ref` 与必填 `series_meta: {resolution, point_count, unit}`） |
 | `monthly_daily` | `{kind: "monthly_daily", months: {"1": <来源引用>, ..., "12": <来源引用>}}` | `"1"`～`"12"` 共 12 个字符串键必填，每月各自通过 `{path}` 或 `{ref, series_meta: {resolution, point_count, unit}}` 绑定一条完整日内分时曲线（`1h`/`30min`/`15min` 分别对应 `24`/`48`/`96` 点，多月可复用同一曲线对象，闰年 2 月 29 日复用 `"2"` 月曲线） |
-| `monthly_tiered` | `{kind: "monthly_tiered", tiers: [{up_to, price}, ...]}` | **按公历自然月累计能量梯度（阶梯）计价**；每月月末累计量清零重计，`tiers` 至少 2 档，前序档位 `up_to: {value, unit}` 严格正数递增，末档 `up_to` 固定为 `null`（无上限），每档 `price: {value, unit}` 为该档区间边际单价 |
+| `monthly_tiered` | `{kind: "monthly_tiered", tiers: [{up_to, price}, ...]}` | **按公历自然月累计能量梯度（阶梯）计价**；每月月末累计量清零重计，`tiers` 至少 2 档，前序档位 `up_to: {value, unit}` 严格正数递增（`> 0`），末档 `up_to` 固定为 `null`（无上限），每档 `price: {value, unit}` 为该档区间边际单价（允许正、零、负有限十进制数） |
 
 ```yaml
 # 分月日内分时价格（monthly_daily）示例（已持久化对象引用形态；手写文件每项可改写为 {path: data/summer_tou.price.csv}）
@@ -224,32 +237,35 @@ pricing:
       price: {value: "0.92", unit: CNY/kWh}
 ```
 
-- **梯度计价凸性与求解性能提示规范**：
-  - 当 `direction: purchase` 且各档 `price` 单调递增（或 `direction: sale` 且各档 `price` 单调递减）时，月度费用为凸分段线性成本（或凹收益），可在连续线性松弛下精确表达，不引入整数变量；
-  - 当 `direction: purchase` 出现后档单价低于前档的**递减阶梯**（或 `direction: sale` 出现递增阶梯）时，属于**非凸分段线性计价**，生成器须按每个运营自然月引入分段激活二进制变量（需生成器声明 `finance.monthly_tiered_prices` 能力）；
+- **梯度计价凸性、单调性认证与求解性能提示规范**：
+  - 当 `direction: purchase` 且各档 `price` 单调不减（或 `direction: sale` 且各档 `price` 单调不增）时，月度费用构成凸成本（凹收益）；**生成器仅在证明目标函数及全部下游税务/金额约束对该端口费用满足单调压紧条件时**，才采用零整数变量的连续分段线性上/下包络等价表达（与[月最大需量等价优化](../modules/generators.md#时间结构与等价优化)规则一致）；
+  - 当单调性认证不满足，或 `direction: purchase` 出现后档单价低于前档的**递减阶梯**（或 `direction: sale` 出现递增阶梯，属**非凸分段线性计价**）时，生成器必须采用精确月度分段编码（需生成器声明 `finance.monthly_tiered_prices` 能力；具体采用二进制分段变量或 SOS2 等精确编码由各生成器插件自主决定）；
   - 平台工程语义（`platform-semantics`）与前端梯度计价配置弹出说明必须显式提示：**递减购入（或递增外售）属于非凸计价，会破坏线性松弛紧度并极大减慢通用 MILP 求解速度，需要使用专用求解器**。
 
 ### 新建设备：`construction` 与混合 `maintenance`
 
-`asset_origin: new` 的实例**只有建设费与维护费，禁止声明 `energy_tariffs`**。
+`asset_origin: new` 的实例**只有建设费列表与维护费列表，禁止声明 `energy_tariffs`**。
 
-#### 1. 建设费 `economics.construction`
+#### 1. 多科目建设费列表 `economics.construction`
+
+`economics.construction` 为有序列表（省略等价于 `[]`），各条目 `id` 在本实例 `construction` 内唯一（`lower_snake_case`，不含 `__`），支持同一台新建设备按设备购置、土建基础、安装或配套拆除等拆分为多条绑定不同 `capital` 财税科目的建设费用项并逐项相加（每条至少包含非零 `fixed` 或非空 `linear` 之一）：
 
 | 字段 | 必填 | 规则与语义 |
 |---|---|---|
-| `tax_category` | 是 | 引用 `EffectiveFinanceConfig.tax_categories` 中 `kind: capital` 的资本化财税科目 ID（决定建设进项 VAT 税率、可抵比例、确认方式及折旧/期末残值回收规则） |
-| `fixed` | 否 | 可选固定建设费 `{value, unit}`（单位须为项目 `currency`，省略等价于 `"0"`） |
-| `linear` | 否 | `0..N` 项属性线性因子列表 `[{property, unit_cost: {value, unit}}]`，各项相加；`property` 须为本设备模型已声明的标量技术属性（被规划变量接管时自动绑定同一规划决策变量），`unit_cost` 量纲乘 `property` 量纲须等于 `currency` |
+| `id` | 是 | 本实例建设费用项稳定标识（如 `equipment`、`civil_works`、`demolition`），形成独立资本化折旧资产 `construction:<instance_id>:<id>` |
+| `tax_category` | 是 | 引用 `EffectiveFinanceConfig.tax_categories` 中 `kind: capital` 的资本化财税科目 ID（决定建设进项 VAT 税率、可抵比例、直线折旧年限、残值率及期末残值自动回收开关） |
+| `fixed` | 否 | 可选非负固定建设费 `{value, unit}`（单位须为项目 `currency`，省略等价于 `"0"`） |
+| `linear` | 否 | `0..N` 项属性线性因子列表 `[{property, unit_cost: {value, unit}}]`，各项相加；`property` 须为本设备模型已声明的标量技术属性（被规划变量接管时自动绑定同一规划决策变量），`unit_cost` 非负且量纲乘 `property` 量纲须等于 `currency` |
 
-#### 2. 混合维护费 `economics.maintenance`
+#### 2. 混合维护费列表 `economics.maintenance`
 
-`economics.maintenance` 为有序列表（省略等价于 `[]`），各条目 `id` 在本设备实例内唯一（`lower_snake_case`，不含 `__`），支持以下**三种形态任意组合并逐项相加**，每项独立指定 `tax_category`（日常维保通常选 `kind: operating` 当期费用化科目；第 10、20 年换电芯等大修可直接选 `kind: capital` 资本化折旧科目）：
+`economics.maintenance` 为有序列表（省略等价于 `[]`），各条目 `id` 在本实例 `maintenance` 内唯一（`lower_snake_case`，不含 `__`），支持以下**三种形态任意组合并逐项相加**，每项独立指定 `tax_category`（日常维保与流量变动维护选 `kind: operating` 当期费用化科目；第 10、20 年换电芯等周期大修可选 `kind: capital` 资本化折旧科目或 `operating` 费用化科目）：
 
 | `kind` | 必填字段 | 计算公式与时间口径 |
 |---|---|---|
-| `annual_constant` | `id, kind, tax_category, unit_cost` 及可选 `property` | **线性因子 × 年度常量**（若省略 `property` 则为固定年费，`unit_cost` 单位 `currency/year`；若指定标量 `property`，则每年费用为 $\text{property} \times \text{unit\_cost}$，单位匹配 `currency / property_unit / year`），在每个运营年 $j=1..N$ 发生（仅允许绑定 `operating` 费用化科目） |
-| `annual_series` | `id, kind, tax_category, schedule` 及可选 `property` | **线性因子 × 运营年时间序列**；`schedule` 为非空稀疏或完整运营年映射 `{"1".."N": {value, unit}}`（键为正整数运营年十进制字符串 `"1"`..`"N"`，未列出的运营年为 `0`，如仅填 `"10"` 与 `"20"` 表达特定年份大修换件）。指定 `property` 时第 $j$ 个运营年费用为 $\text{property} \times \text{schedule}[j]$（单位 `currency / property_unit`），省略 `property` 时直接取本币确定金额（单位 `currency`）。支持绑定 `operating`（发生当年费用化）或 `capital`（发生后自下一运营年起按科目折旧年限资本化直线折旧） |
-| `interface_flow` | `id, kind, tax_category, interface, aggregation, unit_cost` | **单向非负端口运行量 × 常量单价**（变动维护费）；`interface` 须为本实例非负单向 `in`/`out` 时序端口，`aggregation` 为 `integrate_positive` 或 `sum_positive`，逐运营期累计流量乘 `unit_cost`（仅允许绑定 `operating` 费用化科目） |
+| `annual_constant` | `id, kind, tax_category, unit_cost` 及可选 `property` | **线性因子 × 年度常量**（若省略 `property` 则为非负固定年费，`unit_cost` 单位 `currency/year`；若指定标量 `property`，则每年费用为 $\text{property} \times \text{unit\_cost}$，`unit_cost` 非负且单位匹配 `currency / property_unit / year`），在每个运营年 $j=1..N$ 发生（仅允许绑定 `operating` 费用化科目） |
+| `annual_series` | `id, kind, tax_category, schedule` 及可选 `property` | **线性因子 × 运营年时间序列**；`schedule` 为非空稀疏或完整运营年映射 `{"1".."N": {value, unit}}`（键为正整数运营年十进制字符串 `"1"`..`"N"`，值非负，未列出的运营年为 `0`，如仅填 `"10"` 与 `"20"` 表达特定年份大修换件）。指定 `property` 时第 $j$ 个运营年费用为 $\text{property} \times \text{schedule}[j]$（单位 `currency / property_unit`），省略 `property` 时直接取本币确定金额（单位 `currency`）。支持绑定 `operating`（发生当年费用化）或 `capital`（每次发生独立形成资产 `maintenance:<instance_id>:<id>:op_year_<j>`，自下一运营年 $j+1$ 起按科目折旧年限直线折旧） |
+| `interface_flow` | `id, kind, tax_category, interface, aggregation, unit_cost` | **单向非负端口运行量 × 常量单价**（变动维护费）；`interface` 须为本实例非负单向 `in`/`out` 时序端口，`aggregation` 为 `integrate_positive` 或 `sum_positive`，逐运营期累计流量乘非负 `unit_cost`（仅允许绑定 `operating` 费用化科目） |
 
 ## 连接
 
@@ -272,10 +288,11 @@ pricing:
 
 全周期税后最优规划使用保留目标 `{sense: maximize, expression: system.after_tax_npv}`（仅用于完整目标表达式，详情见[规划目标与同源评价](../modules/finance.md#规划目标与同源评价)）。
 
-普通财务标量表达式直接按设备实例与端口引用全运营期经济分量（`instance_id`、`interface_id` 与维护条目 `item_id` 均为不含 `__` 的 `lower_snake_case`）：
+普通财务标量表达式直接按设备实例、费用项与端口引用全运营期经济分量（`instance_id`、`interface_id` 与建设/维护条目 `item_id` 均为不含 `__` 的 `lower_snake_case`）：
 
 ```text
 新建设备建设总额：        <instance_id>__construction               (量纲: currency)
+新建设备单项建设额：      <instance_id>__construction__<item_id>    (量纲: currency)
 新建设备全期维护总额：    <instance_id>__maintenance                (量纲: currency)
 新建设备单项维护全期额：  <instance_id>__maintenance__<item_id>     (量纲: currency)
 已建设备端口能源购入额：  <instance_id>__<interface_id>__energy_purchase       (量纲: currency)
@@ -284,7 +301,7 @@ pricing:
 ```
 
 - **符号与后缀匹配**：端口能源计费分量的后缀必须与该端口 `energy_tariffs.<interface_id>.direction`（`purchase|sale`）严格一致；其中 `purchase` 分量记账为 `+raw_charge`，`sale` 分量记账为 `-raw_charge`（正售电价下自身为负），因此最小化成本表达式中统一采用加法汇总。
-- **严格二分边界**：`existing` 实例不产生也不允许引用 `__construction` 或 `__maintenance` 分量；`new` 实例不产生也不允许引用 `__energy_*` 或 `__max_capacity_charge` 分量。
+- **严格二分边界**：`existing` 实例不产生也不允许引用 `__construction*` 或 `__maintenance*` 分量；`new` 实例不产生也不允许引用 `__energy_*` 或 `__max_capacity_charge` 分量。
 - **量纲统一**：上述全周期汇总标识符统一折算为项目 `currency`（其中 `annual_constant` 维护项已在全运营期 $N$ 年上求和为本币总额），有维度常量须带单位（如 `900000 CNY`），无量纲权重可写裸数字（如 `0.5`）。
 
 ## 逐步技术约束
@@ -329,17 +346,17 @@ planning:
 
 ## 建设激活目标语义
 
-新建设备的建设选择与多规模联动在 `planning.construction_units` 中显式声明（省略等价于 `{}`，不从正固定费或零容量下界隐式推导选建开关）：
+常规无固定入场费、最小规模从 `0` 起算的连续容量规划无需配置 `construction_units`（规模解出 `0` 时线性建设费与维护费自然为 `0`）。当新建设备存在**固定入场费 `fixed > 0`** 或**正的最小起建门槛（半连续活动区间 $\{0\} \cup [L, U]$）**时，在 `planning.construction_units` 中显式声明建设单元（省略等价于 `{}`，不从正固定费或零容量下界隐式猜测选建开关）：
 
 | 字段 | 规则 |
 |---|---|
 | `construction_units.<unit_id>` | 建设单元稳定局部 ID |
 | `device_ref` | 必填，指向一个 `asset_origin: new` 的装配实例（单实例最多归属一个建设单元） |
-| `mode` | 必填：`mandatory`（必建，状态恒为 `1`）或 `optional`（可选建，二元决策 `z ∈ {0, 1}`） |
-| `scales.<var_id>.active_lower_bound` | 非负十进制字符串（省略 `"0"`），仅激活时生效的最小规模 |
-| `scales.<var_id>.active_upper_bound` | 非负十进制字符串或 `null`（省略为 `null`） |
+| `mode` | 必填：`mandatory`（必建，状态恒为 `1`）或 `optional`（可选建，二元决策 $z \in \{0, 1\}$，与规模变量联立求解） |
+| `scales.<var_id>.active_lower_bound` | 非负十进制字符串（省略 `"0"`），仅激活（$z=1$）时生效的最小规模 $L$ |
+| `scales.<var_id>.active_upper_bound` | 非负十进制字符串或 `null`（省略为 `null`），激活时的最大规模 $U$ |
 
-`optional` 单元未激活时（`z = 0`）关联规划变量归零，激活时（`z = 1`）满足活动区间并始终与无条件 `lower_bound`/`upper_bound` 及模型有效域取交集；需要活动上界时由[统一上下界](../modules/generators.md#统一上下界)推导。示例：
+`scales` 必须至少包含一个绑定到 `device_ref` 的规划变量。`optional` 单元满足 $L \cdot z \le x \le U \cdot z$：未激活时（$z = 0$）关联规划变量强制为 `0`，激活时（$z = 1$）满足活动区间并始终与无条件 `lower_bound`/`upper_bound` 及模型有效域取交集；`active_upper_bound` 为 `null` 时由[统一上下界](../modules/generators.md#统一上下界)推导有限上界 $U$。示例：
 
 ```yaml
 planning:
@@ -354,10 +371,14 @@ planning:
 
 ### 费用发生条件
 
-当某个 `asset_origin: new` 实例关联了 `mode: optional` 的建设单元时：
+新建设备不设独立的 `cost_occurrence` 或 `occurrence` 配置字段：
 
-- 与规划规模属性或运行端口成正比的 `linear` 建设费与带 `property`/`interface` 的维护项在 `z = 0` 时随规模/流量自然归零；
-- 该实例的固定建设费（`construction.fixed`）及省略 `property` 的纯固定维护项默认随所属建设单元激活开关 `z` 同步触发（`z = 0` 时不发生固定建设与固定维护支出）；若确需无论选建与否均发生的兜底固定成本，可在条目上显式设置 `occurrence: always`（默认 `when_built`）。
+- 未关联 `optional` 建设单元（或 `mode: mandatory`）的新建设备，其 `construction[]` 与 `maintenance[]` 按声明公式无条件计入；
+- 关联了 `mode: optional` 建设单元（开关 $z \in \{0, 1\}$）的新建设备，其名下**全部 `construction[]` 与 `maintenance[]` 条目统一受 $z$ 门控（$z = 0$ 时该设备全部建设费与维护费严格等于 `0`）**：
+  - 仅依赖本建设单元 `scales` 规划变量的纯线性项（常数项为 `0`），因 $z = 0 \implies x = 0$ 已自然归零，直接保持原线性表达式；
+  - 固定金额项（`fixed`）以及引用了**未纳入 `scales` 的固定常数 `property`** 的线性项，生成器自动乘二元变量 $z$（化为纯线性项 $c \cdot z$）；
+  - 引用运行端口流量或未纳入 `scales` 的其他规划变量的项，按精确有界线性化 $y = z \cdot \text{amount}$ 归零。
+- 与单台设备选建无关的项目级无条件固定支出，统一通过财务配置中的全局 `cash_movements` 或 `net_cashflows` 声明。
 
 ## 校验流程与 `ValidatedAssemblyArtifact`
 

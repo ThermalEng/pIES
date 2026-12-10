@@ -5,44 +5,56 @@
 This page is the sole field-level normative reference for the Finance Triplet (regional generic tax baseline `FinanceProfile`, sparse project overrides `FinanceOverrides`, and deterministic merged snapshot `EffectiveFinanceConfig`). Overall financial boundaries and planning/evaluation rules appear in [Finance Calculation](../modules/finance.md), and versioning rules in [Single Current Contract](../file-formats.md#single-current-contract-and-project-package-dependencies).
 
 ```text
-FinanceProfile (regional generic tax baseline, hand-authorable in YAML)
-FinanceOverrides (project sparse overrides, hand-authorable in YAML; empty when unneeded)
+FinanceProfile (regional generic tax baseline; no project instance IDs allowed; hand-authored in YAML)
+FinanceOverrides (project sparse overrides & project-level formulas; hand-authored in YAML; empty when unneeded)
         │
-        ▼ Deterministic Merge + Domain Reference Validation
+        ▼ Deterministic Merge + Domain Reference & Acyclicity Validation
 EffectiveFinanceConfig (immutable regional tax snapshot, machine-generated only)
         │
         ▼ Exact Reference (device capex, maintenance, and port tariffs live inline on assembly devices.<id>.economics)
 assembly / computation / Project Package
 ```
 
-- **Responsibility boundary (`1.8.0`)**: The Finance Triplet **carries solely regional generic tax/accounting policies and optional project-level global cash-flow extensions**—it no longer holds device capex/O&M catalogs (former `finance_types`), energy tariff catalogs (former `energy_prices`), or demand charge catalogs (former `demand_charges`), all of which reside directly on device instances in [Assembly YAML](assembly-yaml.md#device-bound-economic-configuration-economics). The web Finance Configuration page uniformly uses **YAML text editing and display** (transparently accepting pasted JSON as a valid YAML 1.2 subset).
-- **Money and ratio atoms**: Every monetary value and ratio is written `{value, unit}`, where `value` is a decimal fixed-point string (`float`, `NaN`/`Infinity`, and `null` are prohibited), dimensionless ratios use `unit: "1"` (`0..1`), and currency units come from the common unit vocabulary.
-- **Independent provenance rule**: Finance configurations migrate inside project packages; imports MUST re-merge and verify `EffectiveFinanceConfig` from packaged source `FinanceProfile` and `FinanceOverrides` documents.
+- **Responsibility boundary (`1.8.0`)**: The Finance Triplet **carries solely regional generic tax/accounting policies and optional project-level global cash-flow extensions**—it no longer holds device capex/O&M catalogs (former `finance_types`), energy tariff catalogs (former `energy_prices`), or demand charge catalogs (former `demand_charges`). Regional `FinanceProfile` documents stay strictly reusable across projects and **MUST NOT reference concrete project device instances, system equation blocks, or construction unit IDs** (instance-referencing global formulas are permitted solely inside `FinanceOverrides`). The web Finance Configuration page uniformly uses **YAML text editing and display** (transparently accepting pasted JSON as a valid YAML 1.2 subset).
+- **Independent provenance and upgrade cleanup rule**: Finance configurations migrate inside project packages; imports MUST re-merge and verify `EffectiveFinanceConfig` from packaged source `FinanceProfile` and `FinanceOverrides` documents. Following the pre-`2.0` single-current-contract policy, upgrading to `1.8.0` cleans up unmigrated legacy `1.7` project drafts directly while preserving sealed historical `Evidence` artifacts read-only verbatim.
+
+### Summary of Value and Sign Bounds Across Monetary and Ratio Atoms
+
+Every unit-bearing numeric atom is written `{value, unit}`, where `value` is a finite decimal fixed-point string (`float`, `NaN`/`Infinity`, `null`, and leading/trailing whitespace are prohibited), obeying these exact bounds:
+
+| Atom Class | Applicable Fields | `unit` and Numeric Range |
+|---|---|---|
+| Dimensionless ratio atoms | `vat_rate`, `deductible_ratio`, `residual_ratio`, `surtaxes.*.rate`, `income_tax.rate` | `unit` fixed to `"1"`, satisfying `0 <= value <= 1` |
+| Non-negative monetary / unit-cost atoms | `construction[]` (`fixed`, `linear[].unit_cost`), `maintenance[]` (`unit_cost`, `schedule.*`), `max_capacity_charge.rate`, `opening_credit`, `refunds[].amount`, `opening_losses[].amount`, `net_cashflows.*.amount.value` | Matching currency or compound business unit, satisfying `value >= 0` |
+| Strictly positive threshold atoms | Non-final `monthly_tiered.tiers[].up_to` | Matching aggregated port energy unit, satisfying `value > 0` and strictly increasing across brackets (final bracket `up_to: null`) |
+| Signed finite decimal atoms | Port energy prices (`constant.value`, `time_series`, `monthly_daily`, `monthly_tiered.tiers[].price`), `amounts` (`constant`, `terms.*.coefficient`) | Matching price or currency unit; positive, zero, and negative finite decimals allowed |
 
 ## Standard Tax and Depreciation Categories (`tax_categories`)
 
-`tax_categories` is the sole bridge linking **device-bound costs/tariffs in assembly** to **regional tax and depreciation rules**. Every construction cost, maintenance item, port energy tariff, maximum-capacity charge (and optional `cash_movements` entry) references a category ID (`lower_snake_case`) declared here, forming a two-way discriminated union on `kind`:
+`tax_categories` is the sole bridge linking **device-bound costs/tariffs in assembly** to **regional tax and depreciation rules**. Every construction cost item, maintenance item, port energy tariff, maximum-capacity charge (plus optional `cash_movements` and composite `assets`) references a category ID (`lower_snake_case`) declared here, forming a two-way discriminated union on `kind`:
 
 | `kind` | Applicable Fees | Required Fields and Accounting Semantics |
 |---|---|---|
-| `operating` | Existing device port `energy_tariffs` / `max_capacity_charge`, new device routine/expensed `maintenance`, operating `cash_movements` | `{kind: "operating", display_name, vat_rate, deductible_ratio, credit_pool, cit_included}`:<br>• For outflows (`purchase` / maintenance / cash outflow), splits creditable input VAT via `vat_rate` and `deductible_ratio` into `credit_pool` in the recognition month (`credit_pool: null` disables VAT credit), and when `cit_included: true` includes the net expense (after stripping creditable input VAT) in corporate income tax (CIT) deductions;<br>• For inflows (`sale` / cash inflow), splits output VAT via `vat_rate` into `credit_pool` in the recognition month (`deductible_ratio` omitted or `"1"`), and when `cit_included: true` includes net revenue in CIT taxable income. |
-| `capital` | New device `construction`, new device capitalized overhaul `maintenance` (restricted to `kind: annual_series`) | `{kind: "capital", display_name, vat_rate, deductible_ratio, credit_pool, vat_confirmation, depreciation}`:<br>• Splits creditable input VAT via `vat_rate` and `deductible_ratio` into `credit_pool` according to `vat_confirmation` (`{method: "payment_period"}` or `{method: "explicit_schedule", schedule: [{period, ratio}]}`);<br>• Never expenses the outlay in full in the payment year; instead capitalizes net basis `B` (outlay minus creditable input VAT) and depreciates it for CIT via `depreciation` (`{method: "straight_line", life_years, residual_ratio, salvage_recovery}`). |
+| `operating` | Existing device port `energy_tariffs` / `max_capacity_charge`, new device expensed `maintenance`, operating `cash_movements` | `{kind: "operating", display_name, vat_rate, deductible_ratio, credit_pool, cit_included}` (all 6 fields required):<br>• **Purchase / outflow side** (`direction: purchase`, max-capacity charges, maintenance, cash outflows): From signed monthly/period raw settlement $M$, splits creditable input VAT $\text{VAT}_{\text{in}} = M \cdot f_{\text{vat}} \cdot \text{deductible\_ratio}$ into `credit_pool` (negative spot hours offset linearly within the same month and category; non-creditable ordinary-invoice expenses set `deductible_ratio: "0"`, and pure revenue categories set `"1"`), and when `cit_included: true` includes $M - \text{VAT}_{\text{in}}$ in corporate income tax (CIT) deductions;<br>• **Sale / inflow side** (`direction: sale`, cash inflows): From signed raw settlement $M$, splits output VAT $\text{VAT}_{\text{out}} = M \cdot f_{\text{vat}}$ into `credit_pool`, and when `cit_included: true` includes $M - \text{VAT}_{\text{out}}$ in CIT taxable revenue. |
+| `capital` | New device `construction[]`, new device capitalized overhaul `maintenance[]` (restricted to `kind: annual_series`), global composite `assets` | `{kind: "capital", display_name, vat_rate, deductible_ratio, credit_pool, depreciation}` (all 6 fields required; no absolute-month `vat_confirmation`):<br>• For new-device `construction[]` and capitalized `annual_series` maintenance items, splits creditable input VAT via `vat_rate` and `deductible_ratio` into `credit_pool` in their fixed occurrence month (see "Time Bases and Components" below); for global composite `assets`, input VAT is already recognized once on the source `cash_movements` and is never split a second time;<br>• Net basis $B$ (outlay minus creditable input VAT) is never expensed in full in the payment year; instead it forms an independent depreciable asset following `depreciation` (`{method: "straight_line", life_years, residual_ratio, salvage_recovery}`). |
+
+- **Exact rule for `credit_pool: null`**: `credit_pool: null` is permitted **if and only if `vat_rate` equals `"0"`** (tax-exempt, zero-VAT, or pre-tax categories); whenever `vat_rate > 0`, `credit_pool` MUST reference a declared pool ID in `credit_pools` (non-deductible positive-VAT expenses specify a valid `credit_pool` paired with `deductible_ratio: {value: "0", unit: "1"}`).
 
 ### Amount Sources and Depreciation Periods
 
-- **Straight-line depreciation formula**: Effective residual $R = \text{residual\_ratio} \times B$, yielding annual depreciation $(B - R) / \text{life\_years}$ across the depreciation window (zero depreciation when $B = 0$).
-- **First depreciable year**:
-  - Initial new-device construction (`construction`): Depreciates across `life_years` starting in **operating year 1** (any years extending past the evaluation horizon stay outside in-horizon CIT deductions);
-  - Capitalized periodic overhaul (`maintenance` `annual_series` bound to a `capital` category occurring in operating year $j$): Depreciates across `life_years` starting in the **next operating year $j+1$**, never double-deducting as a current-year expense.
-- **Terminal salvage recovery (`salvage_recovery`)**: When `salvage_recovery: true`, any undepreciated closing net book value remaining at evaluation end (`CF[E]`—equal to $R = \text{residual\_ratio} \times B$ once fully depreciated) automatically enters `CF[E]` as an after-tax net cash inflow; when `false` (e.g., zero-salvage battery cell replacements), no terminal cash inflow occurs, eliminating manual duplicate `net_cashflows` salvage entries.
+- **Straight-line depreciation formula and decoupling of book value vs. tax shield**: Effective residual $R = \text{residual\_ratio} \times B$, yielding annual depreciation $(B - R) / \text{life\_years}$ across the depreciation window (zero depreciation when $B = 0$). **Asset book depreciation is strictly decoupled from CIT liability calculation**: regardless of whether `income_tax.enabled` is `true` or `false`, every capitalized asset computes annual book depreciation and closing net book value identically; `income_tax.enabled: false` skips only CIT taxable-income and tax-liability calculations without altering remaining asset book value.
+- **Stable asset identities and first depreciable year**:
+  - New-device construction item (`item_id` in `construction[]`): Forms stable asset `construction:<instance_id>:<item_id>`, depreciating across `life_years` starting in **operating year 1**;
+  - Capitalized periodic overhaul (`annual_series` in `maintenance[]` bound to a `capital` category occurring in operating year $j$): Forms stable asset `maintenance:<instance_id>:<item_id>:op_year_<j>`, depreciating across `life_years` starting in **operating year $j+1$** (any remaining years beyond the evaluation horizon stay outside in-horizon CIT deductions), never double-deducting as a current-year expense.
+- **Terminal salvage recovery (`salvage_recovery`)**: When `salvage_recovery: true`, any undepreciated closing net book value remaining at evaluation end (`CF[E]`—equal to $R = \text{residual\_ratio} \times B$ once fully depreciated) automatically records in `salvage_recoveries` and enters `annual_net_flows[E]` as an after-tax net cash inflow; when `false` (e.g., zero-salvage battery cell replacements), no automatic terminal cash inflow occurs, prohibiting duplicate manual `net_cashflows` salvage entries.
 
 ## Generic Amount Reference Target Semantics
 
-Beyond inline device economics, project-wide non-device cash items or multi-device contractual settlements (such as working capital scaled by planned power or bus-allocated PPA settlements) use the optional extension sections `amounts`, `cash_movements`, `assets`, and `net_cashflows` inside the finance triplet (field definitions live in [Named Amounts, Payments, and Assets](finance-relations.md)):
+Beyond inline device economics, project-wide non-device cash items or multi-device contractual settlements (such as working capital scaled by planned power, decision-affecting variable O&M on existing units, or bus-allocated PPA settlements) use the optional extension sections `amounts`, `cash_movements`, `assets`, and `net_cashflows` inside finance configuration (field definitions live in [Named Amounts, Payments, and Assets](finance-relations.md)):
 
-- **Separation of formula, occurrence, and use**: Pure numeric formulas (`amounts`) define arithmetic relations without creating cash flows or taxes on their own; actual cash events trigger explicitly through `cash_movements` (referencing a `tax_category`) or `net_cashflows` (pure after-tax net cash flows).
+- **Separation of formula, occurrence, and use**: Pure numeric formulas (`amounts`) define arithmetic relations without creating cash flows or taxes on their own; actual cash events trigger explicitly through `cash_movements` (referencing an `operating` `tax_category` inside the same solve) or `net_cashflows` (pure after-tax net cash flows).
 - **Explicit axes and periods**: Strictly distinguishes `scalar`, `financial_year`, and `tax_month` axes.
-- **Derived surtaxes and construction gating**: Surtaxes accrue from paid VAT outputs of designated credit pools multiplied by known rates; construction gating for optional new devices follows [Cost Occurrence Conditions](assembly-yaml.md#cost-occurrence-conditions).
+- **Derived surtaxes and construction gating**: Surtaxes accrue from paid VAT outputs of designated credit pools (or acyclic cross-tax references) multiplied by known rates; automatic fee gating for optional new devices follows [Cost Occurrence Conditions](assembly-yaml.md#cost-occurrence-conditions).
 
 ## `ies.finance-profile@1.0.0`
 
@@ -90,7 +102,6 @@ tax_categories:
     vat_rate: {value: "0.13", unit: "1"}
     deductible_ratio: {value: "1", unit: "1"}
     credit_pool: main_pool
-    vat_confirmation: {method: payment_period}
     depreciation:
       method: straight_line
       life_years: 10
@@ -102,7 +113,6 @@ tax_categories:
     vat_rate: {value: "0.09", unit: "1"}
     deductible_ratio: {value: "1", unit: "1"}
     credit_pool: main_pool
-    vat_confirmation: {method: payment_period}
     depreciation:
       method: straight_line
       life_years: 20
@@ -114,7 +124,6 @@ tax_categories:
     vat_rate: {value: "0.09", unit: "1"}
     deductible_ratio: {value: "1", unit: "1"}
     credit_pool: main_pool
-    vat_confirmation: {method: payment_period}
     depreciation:
       method: straight_line
       life_years: 10
@@ -156,12 +165,12 @@ assets: {}
 | `profile.currency` | Yes | Settlement currency (`CNY` / `USD`) |
 | `profile.base_year` | Yes | Integer financial base year (`1900–2999`), independent of operating `start_year` |
 | `profile.price_basis` | Yes | `tax_inclusive` or `tax_exclusive`: governs all device prices in assembly `economics` as well as default monetary values in this config |
-| `credit_pools` | Yes | Shared VAT credit pool map (`{}` when VAT is unused): `{opening_credit: Money, receivable_policy: "end_receivable", refunds: [{period, amount, arrival_period}]}`; `period` and `arrival_period` are integer tax months `1..12E`, and `end_receivable` keeps unrefunded closing credit out of in-horizon cash inflows |
-| `tax_categories` | Yes | Standard tax and depreciation category dictionary (covering every category referenced by project devices; pre-tax studies may declare zero-rate categories) |
-| `surtaxes` | Yes | Surtaxes derived from paid pool VAT (`{}` when none): `{display_name, axis: "tax_month"\|"financial_year", base_pool, rate, payment_lag, cit_deductible}`; general cross-rule derived taxes appear in [Derived Taxes](finance-relations.md#derived-taxes) |
-| `income_tax` | Yes | Corporate income tax policy: `{enabled: bool, rate, loss_carryforward_years, opening_losses: [{amount, last_usable_year}]}`; `enabled: false` disables CIT and depreciation tax shields |
+| `credit_pools` | Yes | Shared VAT credit pool map (`{}` when VAT is unused): `{opening_credit: Money, receivable_policy: "end_receivable", refunds: [{period, amount, arrival_period}]}`; `period` and `arrival_period` are integer tax months `1..12E` (`arrival_period >= period`), and `end_receivable` keeps unrefunded closing credit out of in-horizon cash inflows |
+| `tax_categories` | Yes | Standard tax and depreciation category dictionary (covering every category referenced by project devices; pre-tax studies declare categories with `vat_rate: "0"` and `credit_pool: null`) |
+| `surtaxes` | Yes | Surtaxes and derived tax rules (`{}` when none): each entry requires `display_name`, `axis` (`"tax_month"\|"financial_year"`), `rate`, `payment_lag`, `cit_deductible`, plus **mutually exclusive `base_pool` XOR `base_from`** (neither both nor neither), forming an acyclic dependency graph (see [Derived Taxes](finance-relations.md#derived-taxes)) |
+| `income_tax` | Yes | Corporate income tax policy: `{enabled: bool, rate, loss_carryforward_years, opening_losses: [{amount, last_usable_year}]}`; `enabled: false` skips CIT taxable-base and tax-liability calculations without altering capitalized asset book depreciation or terminal salvage recovery |
 | `net_cashflows` | Yes | Extra project-wide after-tax net cash items (`{}` when none): `{at, direction: "inflow"\|"outflow", amount}` where `at` is `{kind: "evaluation_end"}` or `{kind: "financial_year", year}` and `amount` is `{kind: "fixed", value}` or `{kind: "amount_ref", id}` |
-| `amounts` / `cash_movements` / `assets` | No | Optional project-level global formulas, named cash movements, and custom composite assets (omitting normalizes to `{}`); see [Named Amounts, Payments, and Assets](finance-relations.md) |
+| `amounts` / `cash_movements` / `assets` | No | Optional global formulas, named cash movements, and custom composite assets (omitting normalizes to `{}`; referencing concrete project device instances, system blocks, or construction units inside regional `FinanceProfile` is prohibited); see [Named Amounts, Payments, and Assets](finance-relations.md) |
 
 ### Monthly Daily Prices
 
@@ -170,14 +179,14 @@ Monthly daily price curves (`kind: monthly_daily`), full-horizon/repeating price
 ### Time Bases and Components
 
 - **Three distinct time axes**: Simulation operating `step` (derived from project baseline resolution and operating years $N$), tax settlement month `tax_month` (`1..12E`, where construction payment `t` maps to month `12t+1` and evaluation year `y` closes at month `12y`), and evaluation `financial_year` (`0..E`, with `0..K` covering construction payments and `K+1..K+N` covering operating years `1..N`).
-- **Fixed mapping from annual/monthly fees into tax months**:
+- **Unique fixed mapping from annual/monthly fees into tax months**:
   - Port `energy_tariffs`, `max_capacity_charge`, and `interface_flow` variable maintenance items aggregate natively per operating calendar month and recognize input/output VAT in that month;
-  - New-device `construction`: Under `vat_confirmation: {method: "payment_period"}`, recognizes construction input VAT in tax month `12t + 1` for each construction payment `t`; under `explicit_schedule`, follows the declared tax-month schedule directly;
-  - Annual new-device maintenance items (`annual_constant` and `annual_series` occurring in operating year $j$, i.e., evaluation year $y = K + j$): Recognize input VAT deterministically in the **year-end closing tax month `12 * (K + j)`** (unless an `annual_series` item references a `capital` category with `vat_confirmation: {method: "explicit_schedule", schedule}`, in which case `explicit_schedule` takes precedence without adding per-device month fields).
+  - New-device `construction[]` items follow confirmed `construction_payments`, recognizing construction input VAT proportionally in tax month `12t + 1` for each payment `{t, ratio}`;
+  - Annual new-device maintenance items (`annual_constant` and `annual_series` occurring in operating year $j$, i.e., evaluation year $y = K + j$) recognize input VAT deterministically in the **year-end closing tax month `12 * (K + j)`**, with no absolute tax-month schedules permitted inside regional tax categories.
 
 ## `ies.finance-overrides@1.0.0`
 
-Standard projects reference a regional `FinanceProfile` directly with an empty overrides document (`schema`, `schema_version`, and `profile_ref` only). When a project requires a county surtax rate (e.g., 5% instead of 7%), opening VAT credits, opening tax losses, working capital, or special multi-device settlement formulas, `FinanceOverrides` supplies sparse overrides:
+Standard projects reference a regional `FinanceProfile` directly with an empty overrides document (`schema`, `schema_version`, and `profile_ref` only). When a project requires a county surtax rate (e.g., 5% instead of 7%), opening VAT credits, custom depreciation-life categories, working capital, or existing/multi-device contractual formulas, `FinanceOverrides` supplies sparse overrides:
 
 ```yaml
 schema: ies.finance-overrides
@@ -197,7 +206,6 @@ tax_categories:
     vat_rate: {value: "0.09", unit: "1"}
     deductible_ratio: {value: "1", unit: "1"}
     credit_pool: main_pool
-    vat_confirmation: {method: payment_period}
     depreciation:
       method: straight_line
       life_years: 8
@@ -233,8 +241,8 @@ net_cashflows:
 | `schema` / `schema_version` / `profile_ref` | Fixed headers and `{id}`; an empty overrides document contains solely these three fields |
 | `tax_categories.*` | May override tax rates, deductible ratios, depreciation life, residual ratio, or `salvage_recovery` on existing categories, and **may add** project-specific categories (changing `kind` on existing categories or deleting Profile categories is prohibited) |
 | `credit_pools.*` | May override `opening_credit` and `refunds` on existing pools (`receivable_policy` is immutable) |
-| `surtaxes.*` / `income_tax` | May override `rate`/`payment_lag` on existing surtaxes and `enabled`/`rate`/`loss_carryforward_years`/`opening_losses` on `income_tax` |
-| `net_cashflows` / `amounts` / `cash_movements` / `assets` | May override parameters on existing entries or add project-level global cash-flow, formula, and asset entries |
+| `surtaxes.*` / `income_tax` | May override `rate`/`payment_lag` on existing surtaxes (or add acyclic surtaxes) and `enabled`/`rate`/`loss_carryforward_years`/`opening_losses` on `income_tax` |
+| `net_cashflows` / `amounts` / `cash_movements` / `assets` | May override parameters on existing entries or add project-level global cash-flow, instance-referencing `amounts` formula, and composite asset entries |
 | Immutable top-level attributes | `currency`, `base_year`, `price_basis` (fixed by the regional Profile) |
 
 ## `ies.effective-finance-config@1.0.0`

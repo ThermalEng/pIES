@@ -16,7 +16,7 @@
 1. **结构校验**：YAML 1.2 安全子集解析、`schema` 字头、ID 命名空间与必填字段检查。
 2. **模型与数据校验**：核对设备实例 `properties`、`equations`、`predefined` 接口唯一来源绑定（`constant` / `data_repeat` / `data_full` / `data_predict`）、采样分辨率一致性与连续 `step` 校验（`data_full` 与全期价格长度在获得确认运营年限的任务提交边界进一步核对）。
 3. **图与系统校验**：检查端口连接方向、载体与量纲兼容性，禁止自环、重复边及 `blind`/`predefined` 端口连线；验证 `system_equations` 与 `planning.constraints`（含 `step_relation` 与 `amount_relation`）引用合法性。
-4. **实例经济二分、财税科目与规划完整性校验**：确认实例 `asset_origin`（`existing` / `new`）与 `economics` 严格二分边界（`existing` 仅允许单向非负端口 `energy_tariffs` 与可选 `max_capacity_charge`，`new` 仅允许 `construction` 与混合相加的 `maintenance[]`）、各费用项引用的 `EffectiveFinanceConfig.tax_categories` 科目存在且 `operating`/`capital` 类别匹配、按月梯度计价档位严格递增且末档为 `null`，以及规划目标逐项财务标识符与量纲兼容性。
+4. **实例经济二分、财税科目与规划完整性校验**：确认实例 `asset_origin`（`existing` / `new`）与 `economics` 严格二分边界（`existing` 仅允许单向非负端口 `energy_tariffs` 与可选 `max_capacity_charge`，`new` 仅允许 `construction[]` 多科目建设费列表与混合相加的 `maintenance[]` 列表）、各费用项引用的 `EffectiveFinanceConfig.tax_categories` 科目存在且 `operating`/`capital` 类别匹配、按月梯度计价档位严格递增且末档为 `null`，以及规划目标逐项财务标识符（含 `<instance_id>__construction__<item_id>`）与量纲兼容性。
 
 四阶段通过后，校验器对映射与无序集合按稳定键排序，剥离非语义空白与注释，连同设备、方程与有效财务快照版本锁一起签发规范产物。
 

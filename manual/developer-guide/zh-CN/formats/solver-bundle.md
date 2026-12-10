@@ -95,23 +95,25 @@ Bundle 内输入与输出文件统一采用可重复按块读取的只读内容�
 | 字段 | 完整结构与业务语义 |
 |---|---|
 | `currency` | 冻结财务币种，所有金额为十进制字符串 |
-| `construction_total` / `annual_fixed_om` | 实际含税建设总额与年度固定运维金额 |
+| `construction_total` / `annual_fixed_om` | 实际含税建设总额（全部新建实例 `construction[]` 之和）与年度固定运维金额（`maintenance[]` 中 `annual_constant` 项含税年总额） |
 | `construction_units` | `[{unit_id, instance_id, mode, built, scales: [{planning_variable_id, value, unit}]}]`；`built` 为同次解布尔建设状态，`scales[].value` 为业务单位数值（JSON number） |
 | `payments_applied` | `[{t, ratio, amount}]`（保留同 `t` 多笔付款） |
+| `salvage_recoveries` | `[{asset_id, instance_id, component, item_id, t, amount}]`，按 `(t, asset_id)` 排序（封存启用 `salvage_recovery: true` 的 `capital` 资产在 `t = evaluation_years` 自动回收的期末账面净值现金流入，已计入 `annual_net_flows[evaluation_years]`；`component` 取 `"construction" \| "maintenance" \| "composite_asset"`，全局组合资产的 `instance_id` 与 `item_id` 为 `null`，无回收项时输出 `[]`） |
 | `net_cashflows` | `[{id, t, direction, amount}]`，按 `(t, id)` 排序 |
-| `annual_operation` | `[{financial_year, energy_net, variable_om, fixed_om, maintenance, demand_charge, net}]`；`net` 已一次性扣除当年各费用 |
+| `annual_operation` | `[{financial_year, energy_net, variable_om, fixed_om, maintenance, demand_charge, net}]`；各费用列严格互斥且不重复扣减：`energy_net` 为端口能源购售含税净收入（`energy_sale` 减 `energy_purchase`，保留负电价月内带符号结算），`fixed_om` 仅汇总 `annual_constant` 维护项，`variable_om` 仅汇总 `interface_flow` 维护项，`maintenance` 仅汇总 `annual_series` 指定年维护/大修当期含税支出，`demand_charge` 汇总端口 `max_capacity_charge`，`net = energy_net - variable_om - fixed_om - maintenance - demand_charge` |
 | `monthly_demand` | `[{instance_id, interface_id, calendar_year, calendar_month, financial_year, peak_power, peak_unit, rate, charge}]`，按 `(instance_id, interface_id, calendar_year, calendar_month)` 排序 |
+| `monthly_tiered_bills` | `[{instance_id, interface_id, direction, calendar_year, calendar_month, financial_year, total_quantity, quantity_unit, tiers: [{tier_index, quantity, rate, charge}], total_charge}]`，按 `(instance_id, interface_id, calendar_year, calendar_month)` 排序（`tier_index` 从 `0` 起，记录启用 `monthly_tiered` 端口的月累计用量、各档分摊电量与含税金额；未使用时输出 `[]`） |
 | `tax_cash.vat` | `[{pool, month, output_tax, deductible_input, paid, refund_claimed, refund_arrived, carry, receivable}]`（按池及月 `1..12E` 记录） |
 | `tax_cash.vat_categories` | `[{tax_category, pool, month, output_tax, deductible_input}]`（按财税科目记录确认额，不拆摊池实缴） |
 | `tax_cash.refunds` | `[{pool, period, arrival_period, amount}]` |
-| `tax_cash.income` | `[{year, taxable_base, loss_used, loss_generated, loss_expired, assessed, tax}]`（每年 `1..E` 一行） |
-| `tax_cash.depreciation` | `[{tax_category, base_from, year, amount}]`；`base_from` 标识设备建设/资本化维护或组合资产来源 |
+| `tax_cash.income` | `[{year, taxable_base, loss_used, loss_generated, loss_expired, assessed, tax}]`（每年 `1..E` 一行；`income_tax.enabled: false` 时各年 `tax` 等金额固定为 `"0"`） |
+| `tax_cash.depreciation` | `[{tax_category, base_from, year, amount}]`；`base_from` 使用稳定资产标识（设备建设项为 `construction:<instance_id>:<item_id>`，第 `j` 个运营年发生的资本化大修项为 `maintenance:<instance_id>:<item_id>:op_year_<j>`，全局组合资产为其 `<asset_id>`），账面折旧独立于 `income_tax.enabled` 开关 |
 | `tax_cash.loss_balances` | `[{vintage_id, year, last_usable_year, amount}]` |
 | `annual_net_flows` | 按 `t=0..evaluation_years` 排列的完整税后现金流 |
 
-### 关联维护金额协议
+### 关联维护金额与分列互斥协议
 
-新建设备 `economics.maintenance` 中的三类维护项（`annual_constant`、`annual_series` 与 `interface_flow`）均通过冻结仿射表达式节点在 `annual_operation[].maintenance`（及各自财税科目归集路径）求值恢复为十进制字符串；`net_cashflows[].amount` 同样复用冻结表达式节点，保证与主规划模型同源一致。
+新建设备 `economics.maintenance[]` 中的三类维护项均通过冻结仿射表达式节点求值恢复为十进制字符串，并在 `annual_operation` 中按形态一对一互斥归列（`annual_constant` → `fixed_om`、`interface_flow` → `variable_om`、`annual_series` → `maintenance`），各自按绑定的 `tax_category` 进入增值税抵扣池与当期费用或资本化折旧路径，绝不在 `annual_operation` 列间或现金流中重复扣减；`net_cashflows[].amount` 与 `salvage_recoveries[].amount` 同样复用冻结表达式节点，保证与主规划模型同源一致。
 
 ## 关系事实映射
 
@@ -119,10 +121,10 @@ Bundle 内输入与输出文件统一采用可重复按块读取的只读内容�
 
 | 字段 | 结构与语义 |
 |---|---|
-| `cost_items` | `[{instance_id, component, item_id, tax_category, axis, period, raw, gross, deductible_input, net_basis, unit}]`（已含于总分量金额中，不额外重复扣减现金） |
+| `cost_items` | `[{instance_id, component, item_id, interface_id, tax_category, axis, period, raw, gross, deductible_input, output_tax, net_basis, net_revenue, unit}]`（设备与端口收支的标准审计台账，已计入上述总分量金额中，绝不额外重复扣减现金）：<br>• `component` 固定取五值闭合枚举：`construction`（`item_id` 为建设项 ID，`interface_id: null`，`axis: "scalar"`、`period: 0`）、`maintenance`（`item_id` 为维护项 ID，`interface_id: null`，`axis: "financial_year"`、`period: K+1..E`）、`energy_purchase` / `energy_sale` / `max_capacity`（`item_id: null`，`interface_id` 为计费端口 ID，`axis: "tax_month"`、`period: 12K+1..12E`）；<br>• 支出类分量（`construction`、`maintenance`、`energy_purchase`、`max_capacity`）填写 `raw`、`gross`、`deductible_input`、`net_basis`，并将 `output_tax`、`net_revenue` 置为 `"0"`；收入类分量（`energy_sale`）填写 `raw`、`gross`、`output_tax`、`net_revenue`，并将 `deductible_input`、`net_basis` 置为 `"0"`（负电价月份保留带符号月度结算额） |
 | `amounts` | `[{id, axis, unit, values: [{period, value}]}]`（`scalar` 的 `period` 为 `0`） |
 | `cash_movements` | `[{id, axis, period, direction, tax_category, raw, gross, deductible_input, net_basis, output_tax, net_revenue, payments: [{at, ratio, amount}], end_unpaid}]`（期内付款进入 `annual_net_flows`，期外归入 `end_unpaid`） |
-| `assets` | `[{id, tax_category, basis, capitalized_at, available_from, book_values: [{year, value}]}]`（折旧明细归入 `tax_cash.depreciation`） |
+| `assets` | `[{id, tax_category, basis, capitalized_at, available_from, book_values: [{year, value}]}]`（统一覆盖自动形成的 `construction:<instance_id>:<item_id>`、`maintenance:<instance_id>:<item_id>:op_year_<j>` 以及全局组合 `<asset_id>`；各年度折旧额归入 `tax_cash.depreciation`，`book_values` 记录年末账面净值且不受 `income_tax.enabled` 影响） |
 | `tax_cash.derived` | `[{surtax_id, axis, period, assessed, payment_period, paid}]`（实际支付按 `payment_period` 进入现金流） |
 | `comparison` | `{mode}`；`reference` 附 `{baseline_source, comparability, facts}`；`difference` 另附 `baseline_net_flows` 与 `evaluation_net_flows`（保持候选 `annual_net_flows` 不被覆盖） |
 

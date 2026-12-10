@@ -562,8 +562,13 @@ def _assert_tax_category(entry: object, pool_ids: set[str]) -> None:
     assert isinstance(entry.get("display_name"), str) and entry["display_name"].strip()
     _assert_money_atom(entry.get("vat_rate"), ratio=True)
     _assert_money_atom(entry.get("deductible_ratio"), ratio=True)
+    vat_val = Decimal(entry["vat_rate"]["value"])
     pool = entry.get("credit_pool")
-    assert pool is None or pool in pool_ids
+    if pool is None:
+        assert vat_val == 0
+    else:
+        assert pool in pool_ids
+        assert vat_val > 0
     if kind == "operating":
         assert set(entry) == {
             "kind",
@@ -581,11 +586,8 @@ def _assert_tax_category(entry: object, pool_ids: set[str]) -> None:
             "vat_rate",
             "deductible_ratio",
             "credit_pool",
-            "vat_confirmation",
             "depreciation",
         }
-        conf = entry["vat_confirmation"]
-        assert isinstance(conf, dict) and conf.get("method") in {"payment_period", "explicit_schedule"}
         dep = entry["depreciation"]
         assert isinstance(dep, dict) and set(dep) == {
             "method",
@@ -728,6 +730,7 @@ def test_manual_examples_parse_and_merge(manual_path: Path) -> None:
     assert isinstance(cit["opening_losses"], list)
 
     assert overrides_doc["schema_version"] == "1.0.0"
+    assert profile_doc["amounts"] == {}
     assert overrides_doc["profile_ref"] == {"id": prof["id"]}
     for surtax_id, patch in overrides_doc["surtaxes"].items():
         assert surtax_id in surtaxes
@@ -765,6 +768,17 @@ def test_manual_examples_bilingual_structural_parity(zh_path: Path, en_path: Pat
     assert len(zh_blocks) == len(en_blocks) and zh_blocks
     for idx, (zh_doc, en_doc) in enumerate(zip(zh_blocks, en_blocks, strict=True)):
         _assert_bilingual_yaml_equivalent(zh_doc, en_doc, path=f"{zh_path.name}#block{idx}")
+    if zh_path == _ZH_ASSEMBLY_MANUAL_PATH:
+        asm_doc = zh_blocks[0]
+        assert isinstance(asm_doc, dict) and asm_doc.get("schema") == "ies.assembly"
+        bat_econ = asm_doc["devices"]["battery_1"]["economics"]
+        assert isinstance(bat_econ["construction"], list) and len(bat_econ["construction"]) >= 2
+        assert {item["id"] for item in bat_econ["construction"]} == {"equipment", "civil_works"}
+        assert {item["kind"] for item in bat_econ["maintenance"]} == {
+            "annual_constant",
+            "annual_series",
+            "interface_flow",
+        }
 
 
 # ---------------------------------------------------------------------------

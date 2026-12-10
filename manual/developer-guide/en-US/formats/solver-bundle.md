@@ -95,23 +95,25 @@ When `solution` output is enabled and a usable primal solution exists, the adapt
 | Field | Complete Structure and Business Semantics |
 |---|---|
 | `currency` | Frozen finance currency; all monetary amounts are decimal fixed-point strings |
-| `construction_total` / `annual_fixed_om` | Actual tax-inclusive construction total and annual fixed O&M |
+| `construction_total` / `annual_fixed_om` | Actual tax-inclusive construction total (sum of `construction[]` across all new instances) and annual fixed O&M (tax-inclusive annual sum of `annual_constant` items in `maintenance[]`) |
 | `construction_units` | `[{unit_id, instance_id, mode, built, scales: [{planning_variable_id, value, unit}]}]`; `built` is same-solve boolean construction state; `scales[].value` is JSON number in business units |
 | `payments_applied` | `[{t, ratio, amount}]` (preserves multiple payments at identical `t`) |
+| `salvage_recoveries` | `[{asset_id, instance_id, component, item_id, t, amount}]`, sorted by `(t, asset_id)` (seals automatic terminal net-book-value cash inflows at `t = evaluation_years` for `capital` assets with `salvage_recovery: true`, already included in `annual_net_flows[evaluation_years]`; `component` is `"construction" \| "maintenance" \| "composite_asset"`, with `instance_id` and `item_id` set to `null` for global composite assets, emitting `[]` when none exist) |
 | `net_cashflows` | `[{id, t, direction, amount}]`, sorted by `(t, id)` |
-| `annual_operation` | `[{financial_year, energy_net, variable_om, fixed_om, maintenance, demand_charge, net}]`; `net` deducts annual expenses once |
+| `annual_operation` | `[{financial_year, energy_net, variable_om, fixed_om, maintenance, demand_charge, net}]`; expense columns are strictly mutually exclusive without double deduction: `energy_net` is net tax-inclusive port energy revenue (`energy_sale` minus `energy_purchase`, preserving signed monthly settlements under negative prices), `fixed_om` sums only `annual_constant` maintenance items, `variable_om` sums only `interface_flow` maintenance items, `maintenance` sums only `annual_series` scheduled maintenance/overhaul outlays in their occurrence year, `demand_charge` sums port `max_capacity_charge` bills, and `net = energy_net - variable_om - fixed_om - maintenance - demand_charge` |
 | `monthly_demand` | `[{instance_id, interface_id, calendar_year, calendar_month, financial_year, peak_power, peak_unit, rate, charge}]`, sorted by `(instance_id, interface_id, calendar_year, calendar_month)` |
+| `monthly_tiered_bills` | `[{instance_id, interface_id, direction, calendar_year, calendar_month, financial_year, total_quantity, quantity_unit, tiers: [{tier_index, quantity, rate, charge}], total_charge}]`, sorted by `(instance_id, interface_id, calendar_year, calendar_month)` (0-based `tier_index`, sealing monthly cumulative quantities, per-tier quantities, and tax-inclusive tier charges for `monthly_tiered` ports; `[]` when unused) |
 | `tax_cash.vat` | `[{pool, month, output_tax, deductible_input, paid, refund_claimed, refund_arrived, carry, receivable}]` (recorded by pool and month `1..12E`) |
 | `tax_cash.vat_categories` | `[{tax_category, pool, month, output_tax, deductible_input}]` (recognized amounts by tax category without splitting pool cash paid) |
 | `tax_cash.refunds` | `[{pool, period, arrival_period, amount}]` |
-| `tax_cash.income` | `[{year, taxable_base, loss_used, loss_generated, loss_expired, assessed, tax}]` (one row per year `1..E`) |
-| `tax_cash.depreciation` | `[{tax_category, base_from, year, amount}]`; `base_from` identifies the device construction, capitalized overhaul, or composite asset source |
+| `tax_cash.income` | `[{year, taxable_base, loss_used, loss_generated, loss_expired, assessed, tax}]` (one row per year `1..E`; amounts fix to `"0"` when `income_tax.enabled: false`) |
+| `tax_cash.depreciation` | `[{tax_category, base_from, year, amount}]`; `base_from` uses stable asset IDs (`construction:<instance_id>:<item_id>` for construction items, `maintenance:<instance_id>:<item_id>:op_year_<j>` for capitalized overhauls in operating year `j`, and `<asset_id>` for global composite assets), independent of `income_tax.enabled` |
 | `tax_cash.loss_balances` | `[{vintage_id, year, last_usable_year, amount}]` |
 | `annual_net_flows` | Full after-tax cash flow list across `t=0..evaluation_years` |
 
-### Linked Maintenance Amount Protocol
+### Linked Maintenance Amount and Mutually Exclusive Column Protocol
 
-All three maintenance forms in new-device `economics.maintenance` (`annual_constant`, `annual_series`, and `interface_flow`) evaluate through frozen affine expression nodes into decimal strings inside `annual_operation[].maintenance` (and their respective tax-category schedules); `net_cashflows[].amount` likewise reuses frozen expression nodes to guarantee exact parity with the main planning model.
+All three maintenance forms in new-device `economics.maintenance[]` evaluate through frozen affine expression nodes into decimal strings and map one-to-one into mutually exclusive `annual_operation` columns (`annual_constant` → `fixed_om`, `interface_flow` → `variable_om`, `annual_series` → `maintenance`), routing into VAT credit pools and current-year expense or capitalized depreciation schedules per their bound `tax_category` without ever double-deducting across columns or cash flows; `net_cashflows[].amount` and `salvage_recoveries[].amount` likewise reuse frozen expression nodes to guarantee exact parity with the main planning model.
 
 ## Relational Fact Mapping
 
@@ -119,10 +121,10 @@ Device expense items, extended financial relations, and [evaluation comparison](
 
 | Field | Structure and Semantics |
 |---|---|
-| `cost_items` | `[{instance_id, component, item_id, tax_category, axis, period, raw, gross, deductible_input, net_basis, unit}]` (already included in component totals; never double-deducted) |
+| `cost_items` | `[{instance_id, component, item_id, interface_id, tax_category, axis, period, raw, gross, deductible_input, output_tax, net_basis, net_revenue, unit}]` (canonical per-device/per-port audit ledger already included in aggregate totals above; never double-deducted):<br>• `component` takes the closed 5-value enum: `construction` (`item_id` = construction entry ID, `interface_id: null`, `axis: "scalar"`, `period: 0`), `maintenance` (`item_id` = maintenance entry ID, `interface_id: null`, `axis: "financial_year"`, `period: K+1..E`), and `energy_purchase` / `energy_sale` / `max_capacity` (`item_id: null`, `interface_id` = billed port ID, `axis: "tax_month"`, `period: 12K+1..12E`);<br>• Expense components (`construction`, `maintenance`, `energy_purchase`, `max_capacity`) populate `raw`, `gross`, `deductible_input`, `net_basis` and set `output_tax`, `net_revenue` to `"0"`; revenue component `energy_sale` populates `raw`, `gross`, `output_tax`, `net_revenue` and sets `deductible_input`, `net_basis` to `"0"` (preserving signed monthly settlements in negative-price months) |
 | `amounts` | `[{id, axis, unit, values: [{period, value}]}]` (`scalar` uses `period = 0`) |
 | `cash_movements` | `[{id, axis, period, direction, tax_category, raw, gross, deductible_input, net_basis, output_tax, net_revenue, payments: [{at, ratio, amount}], end_unpaid}]` (in-horizon payments enter `annual_net_flows`; out-of-horizon amounts seal into `end_unpaid`) |
-| `assets` | `[{id, tax_category, basis, capitalized_at, available_from, book_values: [{year, value}]}]` (depreciation entries live under `tax_cash.depreciation`) |
+| `assets` | `[{id, tax_category, basis, capitalized_at, available_from, book_values: [{year, value}]}]` (uniformly covers auto-capitalized `construction:<instance_id>:<item_id>`, `maintenance:<instance_id>:<item_id>:op_year_<j>`, and global composite `<asset_id>`; annual depreciation lives under `tax_cash.depreciation`, while `book_values` records year-end net book value independent of `income_tax.enabled`) |
 | `tax_cash.derived` | `[{surtax_id, axis, period, assessed, payment_period, paid}]` (cash outflow enters at `payment_period`) |
 | `comparison` | `{mode}`; `reference` attaches `{baseline_source, comparability, facts}`; `difference` additionally includes `baseline_net_flows` and `evaluation_net_flows` without overwriting candidate `annual_net_flows` |
 
