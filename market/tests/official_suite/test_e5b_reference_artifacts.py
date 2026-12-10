@@ -450,12 +450,12 @@ def _run_builtin_highs(bundle: Any, run_dir: Path, *, seed: int = 7) -> dict[str
 
 
 def test_release_versions_are_1_5_0() -> None:
-    assert iesplan.__version__ == "1.6.0"
+    assert iesplan.__version__ == "1.7.0"
     _ensure_repo_module_path("job_runner")
     from pies_job_runner.app import create_app as create_jr_app
 
     jr_app = create_jr_app()
-    assert jr_app.version == "1.6.0"
+    assert jr_app.version == "1.7.0"
 
 
 def test_four_reference_device_models_validate_and_solve_multi_energy_assembly(tmp_path: Path) -> None:
