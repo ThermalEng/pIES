@@ -129,6 +129,8 @@ function CarrierEdge({
   data,
 }: RFEdgeProps) {
   const carrier = typeof data?.carrier === 'string' ? data.carrier : ''
+  const highlighted = data?.highlighted === true
+  const dimmed = data?.dimmed === true
   const offset = CARRIER_OFFSET[carrier] ?? 28
   const [edgePath, labelX, labelY] = getSmoothStepPath({
     sourceX,
@@ -143,15 +145,39 @@ function CarrierEdge({
   const color = typeof data?.color === 'string' ? data.color : 'var(--ies-color-text-secondary)'
   // 若为燃气短连线且相邻热力线绕行同侧，稍微上移标签避开邻线折角
   const nudgeY = carrier === 'gas' ? -20 : 0
+  const pillClass = highlighted
+    ? 'mp-edge-pill mp-edge-pill--highlighted nodrag nopan'
+    : dimmed
+      ? 'mp-edge-pill mp-edge-pill--dimmed nodrag nopan'
+      : 'mp-edge-pill nodrag nopan'
   return (
     <>
+      {highlighted ? (
+        <path
+          d={edgePath}
+          className="mp-edge-glow"
+          stroke={color}
+          fill="none"
+          pointerEvents="none"
+        />
+      ) : null}
       <BaseEdge id={id} path={edgePath} style={style} markerEnd={markerEnd} />
+      {highlighted ? (
+        <path
+          d={edgePath}
+          className="mp-edge-flow"
+          fill="none"
+          pointerEvents="none"
+        />
+      ) : null}
       {/* 保证纯水平/纯垂直连线的 SVG <g class="react-flow__edge"> 拥有非零包围盒，避免无障碍与可见性判定失效 */}
       <rect x={labelX - 1} y={labelY - 1} width={2} height={2} fill="transparent" pointerEvents="none" />
       {label ? (
         <EdgeLabelRenderer>
           <div
-            className="mp-edge-pill nodrag nopan"
+            className={pillClass}
+            data-edge-id={id}
+            data-edge-state={highlighted ? 'highlighted' : dimmed ? 'dimmed' : 'default'}
             style={{
               color,
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY + nudgeY}px)`,
@@ -783,6 +809,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
         type: 'device' as const,
         position: d.position,
         selected: d.id === selectedDeviceId,
+        zIndex: d.id === selectedDeviceId ? 20 : 10,
         data: {
           device: d,
           spec: specOf(d.deviceType) ?? EMPTY_SPEC,
@@ -796,26 +823,41 @@ function ModelCanvas({ projectId }: { projectId: number }) {
     [devices, selectedDeviceId, specOf, locale],
   )
 
-  const edges: RFEdge[] = useMemo(
-    () =>
-      connections.map((c) => {
-        const color = CARRIER_COLOR[c.carrier] ?? 'var(--ies-color-text-secondary)'
-        return {
-          id: c.id,
-          source: c.fromDeviceId,
-          sourceHandle: c.fromHandle,
-          target: c.toDeviceId,
-          targetHandle: c.toHandle,
-          label: connectionLabel(c.carrier),
-          type: 'carrier',
-          data: { color, carrier: c.carrier },
-          markerEnd: { type: MarkerType.ArrowClosed, color },
-          style: { stroke: color, strokeWidth: 1.8 },
-          selected: c.id === selectedConnId,
-        }
-      }),
-    [connections, selectedConnId, connectionLabel],
-  )
+  const edges: RFEdge[] = useMemo(() => {
+    const hasSelection = selectedDeviceId !== null || selectedConnId !== null
+    return connections.map((c) => {
+      const color = CARRIER_COLOR[c.carrier] ?? 'var(--ies-color-text-secondary)'
+      const isSelected = c.id === selectedConnId
+      const isConnected =
+        selectedDeviceId !== null &&
+        (c.fromDeviceId === selectedDeviceId || c.toDeviceId === selectedDeviceId)
+      const highlighted = isSelected || isConnected
+      const dimmed = hasSelection && !highlighted
+      return {
+        id: c.id,
+        source: c.fromDeviceId,
+        sourceHandle: c.fromHandle,
+        target: c.toDeviceId,
+        targetHandle: c.toHandle,
+        label: connectionLabel(c.carrier),
+        type: 'carrier',
+        zIndex: highlighted ? 5 : 0,
+        className: highlighted
+          ? 'mp-edge mp-edge--highlighted'
+          : dimmed
+            ? 'mp-edge mp-edge--dimmed'
+            : 'mp-edge',
+        data: { color, carrier: c.carrier, highlighted, dimmed },
+        markerEnd: highlighted
+          ? { type: MarkerType.ArrowClosed, color, width: 9, height: 9 }
+          : dimmed
+            ? { type: MarkerType.ArrowClosed, color, width: 14, height: 14 }
+            : { type: MarkerType.ArrowClosed, color },
+        style: { stroke: color, strokeWidth: highlighted ? 3 : dimmed ? 1.5 : 1.8 },
+        selected: isSelected,
+      }
+    })
+  }, [connections, selectedDeviceId, selectedConnId, connectionLabel])
 
   const selectedDevice = selectedDeviceId ? devices.find((d) => d.id === selectedDeviceId) ?? null : null
   const selectedConn = selectedConnId ? connections.find((c) => c.id === selectedConnId) ?? null : null
@@ -1839,7 +1881,7 @@ function DeviceSidebar({
         ) : null}
       </div>
       <footer className="mp-sidebar__footer">
-        <Button variant="danger" size="sm" className="mp-sidebar__delete" onClick={onDeleteClick}>
+        <Button variant="danger" size="sm" onClick={onDeleteClick}>
           <Icon name="trash" size={13} />
           {armed ? `${t('ies.common.confirm')}?` : t('ies.modeling.delete_device')}
         </Button>

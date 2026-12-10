@@ -46,8 +46,9 @@ The built-in **Battery storage** device allows both `capacity_kwh` (kWh) and `ra
 ## Connecting Ports and Network Boundaries
 
 1. Drag from an output port of the source device to an input port of the target device to create a connection. Click an edge to inspect its energy carrier or click **Disconnect**.
-2. Connections must match energy carriers and go from output to input (or compatible bidirectional ports). Self-loops, duplicate edges, and connecting predefined resource ports such as irradiance or loads are prohibited.
-3. **Unconnected port rule**: Different ports on the same device are not automatically bridged. Any connectable input or output port left unconnected on the canvas is treated as zero flow (a closed boundary) during simulation and does not supply free external energy. External electricity purchases, fuel supply, or surplus exports must connect to explicit source/sink devices.
+2. **Selection focus and connected-edge emphasis**: Selecting a device card highlights all attached incoming and outgoing connections (thicker carrier stroke, soft carrier-colored glow halo, directional source-to-target flow pulse, and accented label pill elevated above unrelated edges while staying beneath device cards) and dims unrelated edges and pills. Clicking a single edge highlights only that connection, and clicking empty canvas restores default styling (when reduced motion is enabled, the flow animation is disabled while bold stroke and glow emphasis remain).
+3. Connections must match energy carriers and go from output to input (or compatible bidirectional ports). Self-loops, duplicate edges, and connecting predefined resource ports such as irradiance or loads are prohibited.
+4. **Unconnected port rule**: Different ports on the same device are not automatically bridged. Any connectable input or output port left unconnected on the canvas is treated as zero flow (a closed boundary) during simulation and does not supply free external energy. External electricity purchases, fuel supply, or surplus exports must connect to explicit source/sink devices.
 
 ## Editing, Deletion, and Canvas Validation
 

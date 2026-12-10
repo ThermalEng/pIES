@@ -13,7 +13,9 @@ const themeButton = (page: Page) => page.getByRole('button', { name: /^(深色�
 async function expectTheme(page: Page, theme: 'light' | 'dark') {
   await expect(themeButton(page)).toHaveAttribute('aria-pressed', String(theme === 'dark'))
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
-  await expect(page.locator('html')).toHaveCSS('color-scheme', theme)
+  await expect(page.locator('html')).toHaveCSS('color-scheme', `${theme} only`)
+  await expect(page.locator('meta[name="color-scheme"]')).toHaveAttribute('content', `only ${theme}`)
+  await expect(page.locator('meta[name="darkreader-lock"]')).toHaveCount(1)
   await expect(page.locator('body')).toHaveCSS(
     'background-color', theme === 'dark' ? 'rgb(15, 20, 28)' : 'rgb(245, 247, 250)',
   )

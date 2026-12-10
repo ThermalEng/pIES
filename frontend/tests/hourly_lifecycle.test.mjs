@@ -11,7 +11,14 @@ const ref = { object_id: 9, fields: series.map(s => s.series_id), rows, series }
 const json = value => new Response(JSON.stringify(value), { status: 200 })
 const values = (index, start, end) => Array.from({ length: end - start }, (_, k) => index * 10 + start + k)
 
-// A paginated 17-series response must have only one in-flight page request.
+const batchPage = (fields, start, end) => ({
+  series: Object.fromEntries(
+    fields.map(id => [id, { values: values(series.findIndex(s => s.series_id === id), start, end) }]),
+  ),
+  next_start: end < rows ? end : null,
+})
+
+// A paginated 17-series batch response must have only one in-flight page request.
 {
   let active = 0
   let peak = 0
@@ -21,25 +28,25 @@ const values = (index, start, end) => Array.from({ length: end - start }, (_, k)
     active++
     peak = Math.max(peak, active)
     const q = new URL(String(url), 'http://test').searchParams
-    const field = q.get('field')
+    const fields = q.getAll('fields')
     const start = Number(q.get('start'))
     const end = Math.min(rows, start + 2)
-    calls.push([field, start])
+    calls.push([fields, start])
     await new Promise(resolve => setTimeout(resolve, 0))
     active--
-    return json({ values: values(series.findIndex(s => s.series_id === field), start, end),
-      next_start: end < rows ? end : null })
+    return json(batchPage(fields, start, end))
   }
   const result = await readHourly(1, 2)
   assert.equal(result.absent, false)
   assert.equal(peak, 1)
-  assert.equal(calls.length, 51)
+  assert.equal(calls.length, 3)
   assert.deepEqual(result.series, series)
+  assert.deepEqual(calls.map(([, start]) => start), [0, 2, 4])
+  for (const [fields] of calls) assert.deepEqual(fields, ref.fields)
   for (const [index, meta] of series.entries()) {
     assert.deepEqual(result.flows[meta.series_id], values(index, 0, rows))
-    assert.deepEqual(calls.slice(index * 3, index * 3 + 3), [0, 2, 4].map(start => [meta.series_id, start]))
   }
-  console.log('[PASS] 17 complete series, 51 pages, peak concurrency = 1')
+  console.log('[PASS] 17 complete series, 3 batch pages, peak concurrency = 1')
 }
 
 // Passing an already-aborted signal must reach fetch as aborted, not restart work.
@@ -83,7 +90,8 @@ const values = (index, start, end) => Array.from({ length: end - start }, (_, k)
   globalThis.fetch = async (url) => {
     if (!String(url).includes('/hourly')) return json({ result: { hourly_refs: [ref] } })
     pages++
-    const response = json({ values: [0, 1], next_start: 2 })
+    const q = new URL(String(url), 'http://test').searchParams
+    const response = json(batchPage(q.getAll('fields'), 0, 2))
     const text = response.text.bind(response)
     response.text = async () => { controller.abort(); return text() }
     return response

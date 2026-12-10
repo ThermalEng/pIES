@@ -6,10 +6,16 @@ import { readBrowserPreference, writeBrowserPreference } from './browserPreferen
 type Theme = 'light' | 'dark'
 const STORAGE_KEY = 'iesplan.theme'
 
+function applyTheme(theme: Theme): void {
+  document.documentElement.dataset.theme = theme
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')
+  if (meta) meta.content = `only ${theme}`
+}
+
 /** Apply before React mounts so the first application render has the saved theme. */
 export function initializeTheme(): Theme {
   const theme: Theme = readBrowserPreference(STORAGE_KEY) === 'dark' ? 'dark' : 'light'
-  document.documentElement.dataset.theme = theme
+  applyTheme(theme)
   return theme
 }
 
@@ -19,7 +25,7 @@ export function ThemeProvider({ initialTheme, children }: { initialTheme: Theme;
   const [theme, setTheme] = useState(initialTheme)
   const toggleTheme = () => {
     const next = theme === 'light' ? 'dark' : 'light'
-    document.documentElement.dataset.theme = next
+    applyTheme(next)
     setTheme(next)
     writeBrowserPreference(STORAGE_KEY, next)
   }
