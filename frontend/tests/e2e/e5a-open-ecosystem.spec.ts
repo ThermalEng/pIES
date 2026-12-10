@@ -587,7 +587,7 @@ test.describe('E5a open ecosystem product integration', () => {
         json: {
           generators: [
             {
-              ref: 'ies.generator.highs_milp@1.0.1',
+              ref: 'ies.generator.highs_milp@1.1.0',
               kind: 'generator',
               source: 'ecosystem',
               modes: ['planning'],
@@ -600,7 +600,7 @@ test.describe('E5a open ecosystem product integration', () => {
             },
           ],
           solvers: [
-            { ref: 'ies.solver.highs@1.7.3', kind: 'solver', source: 'ecosystem', parameters_schema: {} },
+            { ref: 'ies.solver.highs@1.16.1', kind: 'solver', source: 'ecosystem', parameters_schema: {} },
           ],
           algorithms: [],
           predictors: [
@@ -623,8 +623,8 @@ test.describe('E5a open ecosystem product integration', () => {
       await route.continue()
     })
     await page.goto(`/projects/${project.id}/config`)
-    await page.locator('#calc-catalog-generator').selectOption('ies.generator.highs_milp@1.0.1')
-    await page.locator('#calc-catalog-solver').selectOption('ies.solver.highs@1.7.3')
+    await page.locator('#calc-catalog-generator').selectOption('ies.generator.highs_milp@1.1.0')
+    await page.locator('#calc-catalog-solver').selectOption('ies.solver.highs@1.16.1')
     const cacheBox = page.locator('#calc-slot-generator-use_cache')
     await cacheBox.check()
     await expect.poll(async () => JSON.parse(await page.locator('#calc-options').inputValue())).toMatchObject({

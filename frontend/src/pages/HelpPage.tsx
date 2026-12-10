@@ -11,9 +11,9 @@
  * - 当前语言无对应章节时明确提示可用语言, 不把中文静默冒充英文版本。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import { useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
@@ -256,6 +256,8 @@ function MarkdownBlock({ block, index, locale }: { block: Block; index: number; 
 export default function HelpPage() {
   const { t, locale } = useI18n()
   const { lang, pageId } = useParams<{ lang?: string; pageId?: string }>()
+  const navigate = useNavigate()
+  const prevLocaleRef = useRef(locale)
   const [manifest, setManifest] = useState<HelpManifest | null>(null)
   const [navOpen, setNavOpen] = useState(false)
   const [activeTocId, setActiveTocId] = useState<string | null>(null)
@@ -279,6 +281,17 @@ export default function HelpPage() {
       alive = false
     }
   }, [])
+
+  // 顶部切换界面语言时同步切换当前帮助章节 URL 的 locale，同时保留直接访问深链接时的显式 URL 语言
+  useEffect(() => {
+    if (!manifest) return
+    if (prevLocaleRef.current === locale) return
+    prevLocaleRef.current = locale
+    if (!lang) return
+    const targetLocale = resolveLocale(manifest.locales, locale)
+    if (!targetLocale || targetLocale === lang) return
+    navigate(pageId ? `/help/${targetLocale}/${pageId}` : `/help/${targetLocale}`, { replace: true })
+  }, [locale, manifest, lang, pageId, navigate])
 
   // 语言解析: URL 显式 locale → 界面语言 → 可用语言优先
   const currentLocale = useMemo(() => {

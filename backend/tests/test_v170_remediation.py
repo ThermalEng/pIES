@@ -84,7 +84,7 @@ def test_p0_3_oom_receipt_without_exit_code_137_does_not_raise() -> None:
     bundle = SimpleNamespace(
         manifest=SimpleNamespace(
             outputs=(),
-            bundle={"generator": "ies.generator.highs_milp@1.0.1"},
+            bundle={"generator": "ies.generator.highs_milp@1.1.0"},
         )
     )
     stage_result = SimpleNamespace(
@@ -100,7 +100,7 @@ def test_p0_3_oom_receipt_without_exit_code_137_does_not_raise() -> None:
         cpu_seconds=11.0,
         oom_killed=True,
         container_id="cid-oom",
-        image="pies-plugin/ies.solver.highs:1.7.3",
+        image="pies-plugin/ies.solver.highs:1.16.1",
         output_files=(),
         stderr_tail="Killed",
         resources={"peak_rss_mb": 16384.0},
@@ -108,7 +108,7 @@ def test_p0_3_oom_receipt_without_exit_code_137_does_not_raise() -> None:
     receipt = _build_receipt_from_stage(
         attempt=attempt,
         bundle=bundle,
-        solver_ref="ies.solver.highs@1.7.3",
+        solver_ref="ies.solver.highs@1.16.1",
         stage_result=stage_result,
         outputs={},
         meta=None,
@@ -505,3 +505,18 @@ def test_f02_f03_f04_constant_source_validation_plugin_catalog_and_traceback_str
     assert "/plugin/solver_stage.py" not in cleaned
     assert "Traceback" not in cleaned
     assert "ies-highs-solver failed with exit code 2" in cleaned
+
+
+def test_admin_cannot_import_project_package(db: Session) -> None:
+    """管理员不持有项目：导入提案与确认导入均显式返回 403 ForbiddenError。"""
+    from iesplan.application import packages as packages_uc
+    from iesplan.core.errors import ForbiddenError
+
+    admin = make_user(db, username="pkg_imp_admin", role="admin")
+    with pytest.raises(ForbiddenError) as exc_propose:
+        packages_uc.propose_import(db, admin, b"not-even-parsed")
+    assert exc_propose.value.params.get("role") == "admin"
+
+    with pytest.raises(ForbiddenError) as exc_confirm:
+        packages_uc.confirm_import(db, admin, 999999)
+    assert exc_confirm.value.params.get("role") == "admin"

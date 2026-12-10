@@ -182,7 +182,7 @@ def _attempt() -> AttemptContext:
 def test_refs_single_source_and_exact_version() -> None:
     """生成器声明与求解插件引用一致，求解库独立锁定版本。"""
     assert SOLVER_REF == HIGHS_EXECUTABLE_REF
-    assert HIGHS_EXECUTABLE_REF == "ies.solver.highs@1.7.3"
+    assert HIGHS_EXECUTABLE_REF == "ies.solver.highs@1.16.1"
     assert HIGHS_ADAPTER_PATH.startswith("/") and ".." not in (HIGHS_ADAPTER_PATH)
     pinned = (BACKEND_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert '"highspy==1.16.1"' in pinned

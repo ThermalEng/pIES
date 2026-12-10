@@ -9,7 +9,7 @@
  * - 表单字段 label 与控件 id 关联(useId)。
  */
 
-import { useEffect, useId, useRef } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
@@ -51,6 +51,8 @@ export type IconName =
   | 'moon'
   | 'logout'
   | 'fit'
+  | 'eye'
+  | 'eye-off'
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42" /></>,
@@ -109,6 +111,20 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
   fit: (
     <>
       <path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3" />
+    </>
+  ),
+  eye: (
+    <>
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+      <circle cx="12" cy="12" r="3" />
+    </>
+  ),
+  'eye-off': (
+    <>
+      <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
+      <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
+      <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
+      <line x1="2" y1="2" x2="22" y2="22" />
     </>
   ),
 }
@@ -249,8 +265,47 @@ export function PageLoadError() {
 // 表单控件
 // ---------------------------------------------------------------------------
 
-/** 文本输入框。 */
-export function Input({ id, className, invalid, ...rest }: InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean }) {
+/** 密码输入框(带右侧显隐切换按钮, 保留原生 input id 与读屏语义)。 */
+function PasswordInput({
+  id,
+  className,
+  invalid,
+  disabled,
+  type: _type,
+  ...rest
+}: InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean }) {
+  const { t } = useI18n()
+  const [visible, setVisible] = useState(false)
+  const label = visible ? t('ies.auth.hide_password') : t('ies.auth.show_password')
+  return (
+    <div className="ies-password-field">
+      <input
+        id={id}
+        type={visible ? 'text' : 'password'}
+        disabled={disabled}
+        className={`ies-input ${invalid ? 'ies-input--invalid' : ''} ${className ?? ''}`.trim()}
+        aria-invalid={invalid || undefined}
+        {...rest}
+      />
+      <button
+        type="button"
+        className="ies-password-field__toggle"
+        disabled={disabled}
+        aria-label={label}
+        aria-pressed={visible}
+        title={label}
+        onClick={() => setVisible((prev) => !prev)}
+      >
+        <Icon name={visible ? 'eye-off' : 'eye'} size={16} />
+      </button>
+    </div>
+  )
+}
+
+/** 文本输入框(type="password" 自动附带右侧可见切换按钮)。 */
+export function Input(props: InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean }) {
+  if (props.type === 'password') return <PasswordInput {...props} />
+  const { id, className, invalid, ...rest } = props
   return <input id={id} className={`ies-input ${invalid ? 'ies-input--invalid' : ''} ${className ?? ''}`.trim()} aria-invalid={invalid || undefined} {...rest} />
 }
 

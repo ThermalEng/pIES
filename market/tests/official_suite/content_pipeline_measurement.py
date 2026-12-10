@@ -38,7 +38,7 @@ class Prepared(Exception):
 class PreparationExecutor:
     descriptor = ExecutorDescriptor(
         executor_id="ies.executor.local_process", version="1.0.0",
-        executables=("ies.solver.highs@1.7.3",),
+        executables=("ies.solver.highs@1.16.1",),
     )
     ref = descriptor.ref
 
@@ -137,7 +137,7 @@ def main():
                         executor.execute(
                             {
                                 "executor": executor.ref,
-                                "executable": "ies.solver.highs@1.7.3",
+                                "executable": "ies.solver.highs@1.16.1",
                                 "timeout_seconds": 600,
                             },
                             workdir,

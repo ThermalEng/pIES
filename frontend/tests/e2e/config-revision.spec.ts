@@ -36,8 +36,8 @@ async function createProjectEnterConfig(page: Page, projectName: string): Promis
 /** 填写全部必填字段(精度由用户明确选择 medium)。 */
 async function fillConfig(page: Page, mode: string, timeLimit: string): Promise<void> {
   await page.locator('#calc-mode').fill(mode)
-  await page.locator('#calc-generator').fill('ies.generator.highs_milp@1.0.1')
-  await page.locator('#calc-solver').fill('ies.solver.highs@1.7.3')
+  await page.locator('#calc-generator').fill('ies.generator.highs_milp@1.1.0')
+  await page.locator('#calc-solver').fill('ies.solver.highs@1.16.1')
   await page.locator('#calc-precision').selectOption('medium')
   await page.locator('#calc-time-limit').fill(timeLimit)
   await page.locator('#calc-outputs').fill('["solution"]')
@@ -87,9 +87,23 @@ test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
     await page.keyboard.press('Escape')
     await expect(page.getByRole('tooltip')).toHaveCount(0)
     await expect(page.locator('#calc-slot-generator-acceleration')).toHaveCount(0)
+    await expect(page.locator('#calc-slot-generator-acceleration-json')).toHaveCount(0)
     const generatorOptions = { acceleration: { mode: 'off' } }
     await page.getByRole('link', { name: '在 JSON 中编辑' }).click()
+    const inlineJson = page.locator('#calc-slot-generator-acceleration-json')
+    await expect(inlineJson).toBeVisible()
+    await expect(inlineJson).toBeFocused()
+    await inlineJson.fill('{"mode":')
+    await expect(page.locator('.ies-json-field-inline [role="alert"]')).toBeVisible()
+    await page.getByRole('button', { name: SAVE_BTN }).click()
+    await expect(page.getByText(SAVED_OK)).toHaveCount(0)
+    await inlineJson.fill(JSON.stringify({ mode: 'on_demand_mutex' }))
+    await expect(page.locator('.ies-json-field-inline [role="alert"]')).toHaveCount(0)
+    expect(JSON.parse(await page.locator('#calc-options').inputValue())).toEqual({
+      generator: { acceleration: { mode: 'on_demand_mutex' } },
+    })
     await page.locator('#calc-options').fill(JSON.stringify({ generator: generatorOptions }))
+    expect(JSON.parse(await inlineJson.inputValue())).toEqual(generatorOptions.acceleration)
     await page.getByLabel('求解线程数', { exact: true }).fill('2')
     await page.getByRole('button', { name: SAVE_BTN }).click()
     await expect(page.getByText(SAVED_OK).first()).toBeVisible({ timeout: 10_000 })
@@ -247,7 +261,7 @@ test.describe('PR #26: 生成器静态能力在保存边界反馈', () => {
     await expect(page.getByText(/不支持求解器|does not support solver/i).first()).toBeVisible()
     await expect(page.locator('#calc-solver')).toHaveValue('test.solver.unknown@1.0.0')
 
-    await page.locator('#calc-solver').fill('ies.solver.highs@1.7.3')
+    await page.locator('#calc-solver').fill('ies.solver.highs@1.16.1')
     await page.locator('#calc-outputs').fill('["solution", "unknown"]')
     await page.getByRole('button', { name: SAVE_BTN }).click()
     await expect(page.getByText(/不支持输出|does not support outputs/i).first()).toBeVisible()

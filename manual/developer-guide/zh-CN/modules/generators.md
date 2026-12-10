@@ -70,17 +70,17 @@ VAT 实缴/留抵和所得税盈利/新生亏损先对完整差额表达式求�
 
 ### 求解加速结构元数据导出
 
-生成器保持纯内存确定性编译边界（禁止在 `generate` 内启动求解或搜索进程）。当 `CalculationConfig.options` 启用求解器内建结构加速时（官方 `ies.generator.highs_milp@1.0.1` 默认开启 `"on_demand_mutex"`，可显式设 `"off"` 关闭），生成器随 Bundle 导出经编译期核验的结构元数据，供求解执行器在不破坏原模型列序映射与约束完整性的前提下执行结构加速与原模型容差核查（详见[计算生成与求解](engines.md#求解器内建结构加速)）。
+生成器保持纯内存确定性编译边界（禁止在 `generate` 内启动求解或搜索进程）。当 `CalculationConfig.options` 启用求解器内建结构加速时（官方 `ies.generator.highs_milp@1.1.0` 默认开启 `"on_demand_mutex"`，可显式设 `"off"` 关闭），生成器随 Bundle 导出经编译期核验的结构元数据，供求解执行器在不破坏原模型列序映射与约束完整性的前提下执行结构加速与原模型容差核查（详见[计算生成与求解](engines.md#求解器内建结构加速)）。
 
 ### 生成阶段协作停止
 
 常规生成接口保持纯输入签名；支持长时构模中断的 Provider 可实现 `generate_with_stop(..., stop)` 扩展。当外部任务取消、超时或管理员撤销租约时，停止探针返回停止原因，生成器及时中止构模与文件流出并抛出带对应原因的 `ComputationUnavailableError`，避免继续消耗资源或产出半成品 Bundle。
 
-## 官方默认生成器：`ies.generator.highs_milp@1.0.1`
+## 官方默认生成器：`ies.generator.highs_milp@1.1.0`
 
 | 协议项 | 约束与语义 |
 |---|---|
-| 配套组件 | 求解器 `ies.solver.highs@1.7.3`（经 `job_runner` 临时断网容器执行，由 `backend` 内置 `ResultAdapter` 极简子进程还原标准工程解） |
+| 配套组件 | 求解器 `ies.solver.highs@1.16.1`（经 `job_runner` 临时断网容器执行，由 `backend` 内置 `ResultAdapter` 极简子进程还原标准工程解） |
 | 计算支持 | `mode: planning`、`precision: medium`、`options.acceleration.mode` 默认 `"on_demand_mutex"`（可设 `"off"` 关闭）、`outputs` 支持 `solution` 与 `metrics`；`seed` 为 `null` 时固定取 `0` |
 | 数学表达 | 仿射关系、有限非负界下的 `x * y = 0` 精确 Big-M 互斥、无界财税正负分段的两成员 SOS1、一阶状态 `[t]`/`[t-1]`、建设激活与财务税务分段关系（不支持一般双线性关系） |
 | 单位与坐标 | 物理量换算至 SI 内部计算，金额保持冻结财务币种；目标常数以 `objective_offset` 单独传递 |

@@ -58,8 +58,8 @@ from iesplan.core.yamlmini import load as yaml_load
 from iesplan.storage import put_object
 
 OFFICIAL_NAIVE_PREDICTOR_REF = "ies.predictor.naive@1.0.0"
-OFFICIAL_GENERATOR_REF = "ies.generator.highs_milp@1.0.1"
-OFFICIAL_SOLVER_REF = "ies.solver.highs@1.7.3"
+OFFICIAL_GENERATOR_REF = "ies.generator.highs_milp@1.1.0"
+OFFICIAL_SOLVER_REF = "ies.solver.highs@1.16.1"
 OFFICIAL_EVALUATOR_FINANCE_REF = "ies.evaluator.finance@1.0.0"
 
 _OFFICIAL_SUITE_CACHE: dict[str, Path] | None = None
@@ -114,8 +114,8 @@ def get_unpacked_official_plugins() -> dict[str, Path]:
             ies_root = repo_root / "market" / "artifacts" / "ies"
             art_map = {
                 OFFICIAL_NAIVE_PREDICTOR_REF: ies_root / "ies.predictor.naive/1.0.0",
-                OFFICIAL_GENERATOR_REF: ies_root / "ies.generator.highs_milp/1.0.1",
-                OFFICIAL_SOLVER_REF: ies_root / "ies.solver.highs/1.7.3",
+                OFFICIAL_GENERATOR_REF: ies_root / "ies.generator.highs_milp/1.1.0",
+                OFFICIAL_SOLVER_REF: ies_root / "ies.solver.highs/1.16.1",
                 OFFICIAL_EVALUATOR_FINANCE_REF: ies_root / "ies.evaluator.finance/1.0.0",
             }
             for ref, art_dir in art_map.items():
@@ -158,8 +158,8 @@ def get_unpacked_official_plugins() -> dict[str, Path]:
                 ies_root = repo_root / "market" / "artifacts" / "ies"
                 art_map = {
                     OFFICIAL_NAIVE_PREDICTOR_REF: ies_root / "ies.predictor.naive/1.0.0",
-                    OFFICIAL_GENERATOR_REF: ies_root / "ies.generator.highs_milp/1.0.1",
-                    OFFICIAL_SOLVER_REF: ies_root / "ies.solver.highs/1.7.3",
+                    OFFICIAL_GENERATOR_REF: ies_root / "ies.generator.highs_milp/1.1.0",
+                    OFFICIAL_SOLVER_REF: ies_root / "ies.solver.highs/1.16.1",
                     OFFICIAL_EVALUATOR_FINANCE_REF: ies_root / "ies.evaluator.finance/1.0.0",
                 }
                 for ref, art_dir in art_map.items():
@@ -898,7 +898,7 @@ class MockJobRunnerBackend:
             (bundle_dir / "bundle.yaml").write_bytes(manifest_to_yaml_bytes(bundle.manifest))
             return
 
-        # Default: run the real unpacked official `ies.generator.highs_milp@1.0.1` plugin!
+        # Default: run the real unpacked official `ies.generator.highs_milp@1.1.0` plugin!
         plugin_dir = get_unpacked_official_plugins()[OFFICIAL_GENERATOR_REF]
         _run_unpacked_entrypoint(plugin_dir, ["python3", "generator_stage.py"], work_in, work_out)
 

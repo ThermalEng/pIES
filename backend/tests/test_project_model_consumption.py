@@ -127,8 +127,8 @@ CONFIG_BODY: dict = {
     "schema_version": "1.0.0",
     "mode": "planning",
     "predictions": [],
-    "generator": "ies.generator.highs_milp@1.0.1",
-    "solver": "ies.solver.highs@1.7.3",
+    "generator": "ies.generator.highs_milp@1.1.0",
+    "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
     "evaluators": [],
     "precision": "medium",
@@ -140,8 +140,8 @@ CONFIG_BODY: dict = {
 
 EXPLICIT_CALC_PATCH = {
     "mode": "fixed_operation",
-    "generator": "ies.generator.highs_milp@1.0.1",
-    "solver": "ies.solver.highs@1.7.3",
+    "generator": "ies.generator.highs_milp@1.1.0",
+    "solver": "ies.solver.highs@1.16.1",
     "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
 }
 

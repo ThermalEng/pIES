@@ -9,7 +9,7 @@ The Roadmap tracks undelivered feature plans, release ordering, and exit criteri
 - `1.x`: Feature iterations during pilot testing (proprietary contract markers remain fixed at `1.0.0` prior to `2.0` public release);
 - `2.0.0`: First general public release (compatibility and migration policy established prior to release).
 
-## Delivered Baseline Through `1.6.0`
+## Delivered Baseline Through `1.7.0`
 
 ```text
 Third-Party Attack Surface & Public Boundaries (0.2–0.4)
@@ -27,20 +27,14 @@ Third-Party Attack Surface & Public Boundaries (0.2–0.4)
   → Engineering semantics and dimension-aware step dataset profiles (1.4.0)
   → MCP collaborative workflow, isolated credentials, artifact authoring, and official Skill (1.5.0)
   → Frontend visual design system, light/dark theme overhaul, and full-site UX polish (1.6.0)
+  → End-to-end engineering case regression, stability remediation, and long-horizon MILP acceleration (1.7.0)
 ```
 
-*(See the [Changelog](README.md) for releases from `0.2.0` through `1.6.0`.)*
+*(See the [Changelog](README.md) for releases from `0.2.0` through `1.7.0`.)*
 
-## Post-`1.6.0` Evolution Plan
+## Post-`1.7.0` Evolution Plan
 
-Feature expansion is frozen as of `1.5.0` and the full-site frontend visual and UX overhaul is delivered in `1.6.0`; subsequent milestones focus on full-workflow engineering case verification and public release readiness.
-
-### `1.7.0` — End-to-End Engineering Case Regression and Acceptance
-
-- Re-run complete end-to-end engineering case verification across built-in offline demo packages, multi-scenario integrated energy planning studies, open plugin pipelines, and MCP collaborative workflows against the feature-frozen baseline and refreshed UI;
-- Resolve any UI, computation, import/export, or documentation discrepancies uncovered during full-case testing so long-horizon solving, tax/financial accounting, charts, and exported reports remain consistent end to end.
-
-**Exit Criteria**: All end-to-end engineering cases, full-stack Docker suites, and live browser acceptance tests pass with zero release-blocking defects, and computed outputs, sealed evidence, exports, and bilingual manuals match runtime behavior.
+Feature expansion is frozen as of `1.5.0`, the full-site frontend visual and UX overhaul is delivered in `1.6.0`, and end-to-end engineering case regression and long-horizon solver stabilization are closed out in `1.7.0`; the next milestone targets the first general public release.
 
 ## `2.0.0`
 

@@ -1,0 +1,51 @@
+schema: ies.algorithm-plugin
+schema_version: 1.0.0
+plugin_id: ies.solver.highs
+version: 1.16.1
+kind: solver
+name:
+  zh_cn: HiGHS 求解器
+  en_us: HiGHS MILP/LP Solver
+description: Official isolated HiGHS 1.16.1 solver stage with HiPO IPM and on_demand_mutex acceleration against read-only /work/in/bundle/.
+license: MPL-2.0
+compatibility:
+  pies: '>=1.7.0,<2.0.0'
+consumes: [ies.solver-bundle.mps@1.0.0]
+produces: [ies.primal-solution@1.0.0]
+capabilities: [solver.milp, solver.lp, solver.primal_solution, solver.on_demand_mutex]
+runtime:
+  language: python
+  python: '3.12'
+  entrypoint: [python3, solver_stage.py]
+parameters_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    threads:
+      type: integer
+      minimum: 1
+      engineering_semantics:
+        label:
+          zh-CN: 求解线程数
+          en-US: Solver threads
+        description:
+          zh-CN: 分配给 HiGHS 求解器内部并行线性代数与分支定界搜索的工作线程数（正整数，受运行容器可用 CPU 核数上限钳位）。
+          en-US: Number of worker threads allocated to HiGHS for parallel linear algebra and branch-and-bound search (positive integer, clamped to container CPU limits).
+        impact:
+          zh-CN: 留空则由求解器自动按容器配额选择；增大线程数可加快大型 LP/MILP 求解，但也会略增内存占用，单机并行跑多任务时建议设 2～4 线程以防争抢核数。
+          en-US: Leave blank to auto-select within container quotas; more threads accelerate large solves at slightly higher memory usage, while 2–4 threads work well when running concurrent tasks.
+resources:
+  default:
+    cpu: 4
+    memory_mb: 4096
+    timeout_seconds: 43200
+    process_limit: 32
+  maximum:
+    cpu: 8
+    memory_mb: 16384
+    timeout_seconds: 172800
+    process_limit: 64
+tests: [{id: minimal_mps, in: tests/minimal_mps/in, expected: tests/minimal_mps/expected}]
+advanced:
+  streaming_bundle: true
+extensions: {}
