@@ -110,6 +110,11 @@ test.describe('系统建模画布：选中设备卡片强调相连连线', () =>
 
     // 2. 选中中间设备 hp1：入边 c-grid-hp1 与出边 c-hp-heat 强调，无关边 c-grid-load1 淡化
     await page.locator('.react-flow__node[data-id="hp1"]').click()
+    // 校验浅色模式下侧栏“删除设备”危险按钮保持高对比纯白文字（不被红底红字样式覆盖）
+    const deleteDeviceBtn = page.getByRole('button', { name: /删除设备|Delete device/i })
+    await expect(deleteDeviceBtn).toBeVisible()
+    await expect(deleteDeviceBtn).toHaveCSS('color', 'rgb(255, 255, 255)')
+    await expect(deleteDeviceBtn).toHaveCSS('background-color', 'rgb(185, 43, 39)')
     await expect(edgeGridHp).toHaveClass(/mp-edge--highlighted/)
     await expect(edgeHpHeat).toHaveClass(/mp-edge--highlighted/)
     await expect(edgeGridLoad).toHaveClass(/mp-edge--dimmed/)
@@ -125,6 +130,34 @@ test.describe('系统建模画布：选中设备卡片强调相连连线', () =>
     await expect(page.locator('.mp-edge-pill[data-edge-id="c-grid-hp1"]')).toHaveAttribute('data-edge-state', 'highlighted')
     await expect(page.locator('.mp-edge-pill[data-edge-id="c-hp-heat"]')).toHaveAttribute('data-edge-state', 'highlighted')
     await expect(page.locator('.mp-edge-pill[data-edge-id="c-grid-load1"]')).toHaveAttribute('data-edge-state', 'dimmed')
+    // 校验实际可见样式：无关边/标签淡化透明度、流动动画、以及 边(0) < 强调边(5) < 强调标签(6) < 卡片(10) < 选中卡片(20)
+    await expect(edgeGridLoad).toHaveCSS('opacity', '0.28')
+    await expect(page.locator('.mp-edge-pill[data-edge-id="c-grid-load1"]')).toHaveCSS('opacity', '0.32')
+    await expect(edgeGridHp.locator('.mp-edge-flow')).toHaveCSS('animation-name', 'mp-edge-flow')
+    const layers = await page.evaluate(() => {
+      const z = (sel: string) => Number(getComputedStyle(document.querySelector(sel)!).zIndex)
+      const edgeZ = (id: string) =>
+        Number(getComputedStyle(document.querySelector(`.react-flow__edge[data-id="${id}"]`)!.closest('svg')!).zIndex)
+      return {
+        dimmedEdge: edgeZ('c-grid-load1'),
+        highlightedEdge: edgeZ('c-grid-hp1'),
+        highlightedPill: z('.mp-edge-pill[data-edge-id="c-grid-hp1"]'),
+        normalNode: z('.react-flow__node[data-id="grid1"]'),
+        selectedNode: z('.react-flow__node[data-id="hp1"]'),
+      }
+    })
+    expect(layers.dimmedEdge).toBeLessThan(layers.highlightedEdge)
+    expect(layers.highlightedEdge).toBeLessThan(layers.highlightedPill)
+    expect(layers.highlightedPill).toBeLessThan(layers.normalNode)
+    expect(layers.normalNode).toBeLessThan(layers.selectedNode)
+
+    // 减弱动效降级：停用流动动画并隐藏流动层，保留加粗与柔光强调
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await expect(edgeGridHp.locator('.mp-edge-flow')).toHaveCSS('animation-name', 'none')
+    await expect(edgeGridHp.locator('.mp-edge-flow')).toHaveCSS('opacity', '0')
+    await expect(edgeGridHp.locator('.react-flow__edge-path')).toHaveCSS('stroke-width', '3px')
+    await expect(edgeGridHp.locator('.mp-edge-glow')).toHaveCount(1)
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
 
     // 3. 切换选中 heatload：仅 c-hp-heat 强调，另外两条边淡化
     await page.locator('.react-flow__node[data-id="heatload"]').click()

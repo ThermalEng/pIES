@@ -791,10 +791,6 @@
   justify-content: flex-end;
 }
 
-.mp-sidebar__delete {
-  color: var(--ies-danger-text);
-}
-
 /* 右侧面板堆叠(连接详情 / 设备侧栏 / 校验诊断) */
 .mp-side-stack {
   flex: none;

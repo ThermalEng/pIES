@@ -1881,7 +1881,7 @@ function DeviceSidebar({
         ) : null}
       </div>
       <footer className="mp-sidebar__footer">
-        <Button variant="danger" size="sm" className="mp-sidebar__delete" onClick={onDeleteClick}>
+        <Button variant="danger" size="sm" onClick={onDeleteClick}>
           <Icon name="trash" size={13} />
           {armed ? `${t('ies.common.confirm')}?` : t('ies.modeling.delete_device')}
         </Button>
