@@ -87,9 +87,23 @@ test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
     await page.keyboard.press('Escape')
     await expect(page.getByRole('tooltip')).toHaveCount(0)
     await expect(page.locator('#calc-slot-generator-acceleration')).toHaveCount(0)
+    await expect(page.locator('#calc-slot-generator-acceleration-json')).toHaveCount(0)
     const generatorOptions = { acceleration: { mode: 'off' } }
     await page.getByRole('link', { name: '在 JSON 中编辑' }).click()
+    const inlineJson = page.locator('#calc-slot-generator-acceleration-json')
+    await expect(inlineJson).toBeVisible()
+    await expect(inlineJson).toBeFocused()
+    await inlineJson.fill('{"mode":')
+    await expect(page.locator('.ies-json-field-inline [role="alert"]')).toBeVisible()
+    await page.getByRole('button', { name: SAVE_BTN }).click()
+    await expect(page.getByText(SAVED_OK)).toHaveCount(0)
+    await inlineJson.fill(JSON.stringify({ mode: 'on_demand_mutex' }))
+    await expect(page.locator('.ies-json-field-inline [role="alert"]')).toHaveCount(0)
+    expect(JSON.parse(await page.locator('#calc-options').inputValue())).toEqual({
+      generator: { acceleration: { mode: 'on_demand_mutex' } },
+    })
     await page.locator('#calc-options').fill(JSON.stringify({ generator: generatorOptions }))
+    expect(JSON.parse(await inlineJson.inputValue())).toEqual(generatorOptions.acceleration)
     await page.getByLabel('求解线程数', { exact: true }).fill('2')
     await page.getByRole('button', { name: SAVE_BTN }).click()
     await expect(page.getByText(SAVED_OK).first()).toBeVisible({ timeout: 10_000 })

@@ -3027,6 +3027,7 @@ button {
   font-family: var(--ies-font-mono);
   font-size: var(--ies-fs-xs);
   line-height: 1.5;
+  scroll-margin-top: var(--ies-space-6);
 }
 
 .ies-fieldset-reset {
@@ -3313,6 +3314,21 @@ button {
   gap: var(--ies-space-3);
   flex-wrap: wrap;
   font-size: var(--ies-fs-sm);
+}
+
+.ies-json-field-inline__editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ies-space-1);
+  margin-top: var(--ies-space-1);
+}
+
+.ies-json-field-inline__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ies-space-3);
+  flex-wrap: wrap;
 }
 
 .ies-table th.ies-th-right,
