@@ -31,8 +31,13 @@ test.describe('场景 7: 管理员', () => {
     const page: Page = await context.newPage()
     const session = await createSession(page, 'admin', adminPassword)
 
-    // 进入账号管理(一级导航)
-    await page.getByRole('navigation', { name: /项目列表|Projects/i }).getByText('账号管理').click()
+    // 管理员不持有项目: 默认进入账号管理, 顶栏隐藏“项目列表”, 访问 / 自动重定向回账号管理
+    await expect(page).toHaveURL(/\/admin\/users$/)
+    const topNav = page.getByRole('navigation', { name: /项目列表|Projects/i })
+    await expect(topNav.getByRole('link', { name: /项目列表|Projects/i })).toHaveCount(0)
+    await page.goto('/')
+    await expect(page).toHaveURL(/\/admin\/users$/)
+    await topNav.getByText('账号管理').click()
     await expect(page).toHaveURL(/\/admin\/users$/)
 
     // 7a. 用户管理: 找到目标用户 → 停用

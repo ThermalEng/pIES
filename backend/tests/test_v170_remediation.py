@@ -505,3 +505,18 @@ def test_f02_f03_f04_constant_source_validation_plugin_catalog_and_traceback_str
     assert "/plugin/solver_stage.py" not in cleaned
     assert "Traceback" not in cleaned
     assert "ies-highs-solver failed with exit code 2" in cleaned
+
+
+def test_admin_cannot_import_project_package(db: Session) -> None:
+    """管理员不持有项目：导入提案与确认导入均显式返回 403 ForbiddenError。"""
+    from iesplan.application import packages as packages_uc
+    from iesplan.core.errors import ForbiddenError
+
+    admin = make_user(db, username="pkg_imp_admin", role="admin")
+    with pytest.raises(ForbiddenError) as exc_propose:
+        packages_uc.propose_import(db, admin, b"not-even-parsed")
+    assert exc_propose.value.params.get("role") == "admin"
+
+    with pytest.raises(ForbiddenError) as exc_confirm:
+        packages_uc.confirm_import(db, admin, 999999)
+    assert exc_confirm.value.params.get("role") == "admin"

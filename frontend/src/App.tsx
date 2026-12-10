@@ -106,6 +106,14 @@ function RequireAdmin({ children }: { children: ReactNode }) {
   return <>{children}</>
 }
 
+/** 首页路由: 工程师进入项目列表; 管理员不持有项目, 默认进入账号管理。 */
+function HomeRoute() {
+  const { isAdmin } = useOutletContext<{ isAdmin: boolean | null }>()
+  if (isAdmin === null) return <PageLoading />
+  if (isAdmin) return <Navigate to="/admin/users" replace />
+  return <ProjectListPage />
+}
+
 /** 应用外壳:顶栏(品牌/导航/语言/退出)+ 内容出口。 */
 function AppShell() {
   const { t, locale, setLocale } = useI18n()
@@ -167,20 +175,22 @@ function AppShell() {
   return (
     <div className="ies-app">
       <header className="ies-topbar">
-        <Link to="/" className="ies-topbar__brand" aria-label={t('ies.nav.app_title')}>
+        <Link to={isAdmin === true ? '/admin/users' : '/'} className="ies-topbar__brand" aria-label={t('ies.nav.app_title')}>
           <BrandMark className="ies-topbar__brand-mark" />
           <span className="ies-topbar__brand-name">{t('ies.nav.app_title')}</span>
         </Link>
         <nav className="ies-topbar__nav" aria-label={t('ies.nav.projects')}>
-          <NavLink
-            to="/"
-            end
-            className={({ isActive }) =>
-              `ies-topbar__link${isActive || location.pathname.startsWith('/projects/') ? ' ies-topbar__link--active' : ''}`
-            }
-          >
-            {t('ies.nav.projects')}
-          </NavLink>
+          {isAdmin === false ? (
+            <NavLink
+              to="/"
+              end
+              className={({ isActive }) =>
+                `ies-topbar__link${isActive || location.pathname.startsWith('/projects/') ? ' ies-topbar__link--active' : ''}`
+              }
+            >
+              {t('ies.nav.projects')}
+            </NavLink>
+          ) : null}
           <NavLink to="/custom" className="ies-topbar__link">
             {t('ies.nav.custom')}
           </NavLink>
@@ -263,7 +273,7 @@ export default function App() {
             </RequireAuth>
           }
         >
-          <Route path="/" element={<ProjectListPage />} />
+          <Route path="/" element={<HomeRoute />} />
           {/* 自定义: 用户模型模板管理(一级菜单) */}
           <Route path="/custom" element={<CustomizationPage />} />
           <Route path="/customization" element={<Navigate to="/custom" replace />} />

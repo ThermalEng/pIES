@@ -99,7 +99,8 @@ export default function LoginPage() {
         setChangeError(null)
         setView('change_password')
       } else {
-        navigate(redirectTarget, { replace: true })
+        const target = redirectTarget === '/' && res.user.role === 'admin' ? '/admin/users' : redirectTarget
+        navigate(target, { replace: true })
       }
     } catch (err) {
       setLoginError(errorText(err))
