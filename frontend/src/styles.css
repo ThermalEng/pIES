@@ -714,6 +714,56 @@ button {
   outline-color: var(--ies-danger);
 }
 
+.ies-password-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.ies-password-field .ies-input {
+  padding-right: 36px;
+}
+
+.ies-password-field .ies-input::-ms-reveal,
+.ies-password-field .ies-input::-ms-clear {
+  display: none;
+}
+
+.ies-password-field__toggle {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--ies-radius-sm);
+  background: transparent;
+  color: var(--ies-color-text-muted);
+  cursor: pointer;
+  transition: color var(--ies-transition), background var(--ies-transition);
+}
+
+.ies-password-field__toggle:hover:not(:disabled) {
+  color: var(--ies-color-text);
+  background: var(--ies-color-surface-2);
+}
+
+.ies-password-field__toggle:focus-visible {
+  outline: var(--ies-focus-ring-width) solid var(--ies-focus-ring-color);
+  outline-offset: 1px;
+}
+
+.ies-password-field__toggle:disabled {
+  color: var(--ies-color-text-disabled);
+  cursor: not-allowed;
+}
+
 .ies-textarea {
   min-height: 88px;
   resize: vertical;
