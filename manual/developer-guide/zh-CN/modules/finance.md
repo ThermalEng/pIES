@@ -6,9 +6,9 @@
 
 ## 职责与边界
 
-- **财务三件套管理**：拥有 `FinanceProfile`、`FinanceOverrides` 与 `EffectiveFinanceConfig` 的领域校验与确定性合并语义，向装配、规划与计算暴露不可变的 `EffectiveFinanceConfig` 快照（字段结构以[财务 YAML 契约](../formats/finance-yaml.md)为唯一正文）。
-- **成本分量与计价语义**：提供 `upfront_capex`（建设期一次性）、`annual_fixed_om`（币种/年）、`period_variable_om`（运行量费用）及 `tariff_bindings` 能源购售贡献（`purchase` 为 `+raw_charge`，`sale` 为 `-raw_charge`，负电价自然反转符号）。各分量时间口径独立，按年分量与窗口合计相加前须乘以显式时间跨度（如 `1 year`）。
-- **严格与技术解耦**：设备模型 `ies.device-model` 不包含任何价格或成本；装配通过显式 `finance_binding`（`costed` / `none`）、`tariff_bindings` 与 `demand_bindings` 绑定成本和计费关系，严禁按设备名称或技术接口方向猜测经济属性。
+- **地区通用财税三件套管理**：拥有地区 `FinanceProfile`、项目 `FinanceOverrides` 与 `EffectiveFinanceConfig` 的领域校验与确定性合并语义，向装配、规划与计算暴露不可变的地区通用财税与 `tax_categories` 科目快照（字段结构以[财务 YAML 契约](../formats/finance-yaml.md)为唯一正文）。
+- **设备内聚费用与财税科目衔接**：设备多科目建设费列表（`construction[]`）、混合维护费列表（`maintenance[]`：`annual_constant` + `annual_series` + `interface_flow`）、端口能源购售费（`energy_tariffs`：按合同交易方向 `purchase` / `sale` 在自然月内执行带符号线性结算与同侧红字冲减，不逐时翻转进/销项方向；支持常量、分时序列、分月日曲线与按月梯度计价）及按自然月最大使用容量费直接声明在装配设备实例上，每项通过 `tax_category` 引用地区标准财税科目进入增值税留抵池与企业所得税/折旧核算。
+- **严格与技术模型解耦**：设备模型 `ies.device-model` 不包含任何价格、成本或税率；项目装配实例按 `existing` / `new` 显式声明 `economics` 与 `tax_category`，严禁按设备名称或技术接口物理流向隐式猜测经济属性或财税科目。
 
 ### 评价边界与基准
 
@@ -38,8 +38,8 @@ maximize NPV_after_tax(x) = Σ(t=0..H) CF[t](x) / (1 + r)^t
 
 ### 税务核算核心规则
 
-- **增值税与共享池**：含税单价 `p` 按税率 `v` 拆分为不含税单价 `p/(1+v)` 与税额 `p*v/(1+v)`。同一抵扣池在每个结算月 `k` 执行 `net[k] = output_VAT[k] - eligible_input_VAT[k] - credit[k-1]`，正值缴税、负值留抵；确认退税按声明额度扣减可用留抵并在 `arrival_period` 计入现金，评价期末未退留抵与未到账应收作为期末余额封存，不计入期内现金收益。
-- **所得税与折旧**：应税收入与可扣费用按剔除已声明销项税与可抵进项后的净口径归集；直线折旧仅在资产形成且有效净基础 `B > 0` 时按 `(B - R_effective)/life_years` 计提（资本化支出不重复当期费用扣除，折旧不产生额外现金流出）；期初与新生亏损按先到期先用原则在结转年限内抵扣正应税所得，过期自动核销。
+- **增值税与共享池**：对原始结算额 `M` 与税率 `v`，含税口径（`tax_inclusive`）取 `gross = M`、`VAT_full = M*v/(1+v)`，不含税口径（`tax_exclusive`）取 `gross = M*(1+v)`、`VAT_full = M*v`，进项按 `deductible_input = VAT_full * deductible_ratio`、销项按 `output_tax = VAT_full` 确认，并以 `gross - deductible_input` 或 `gross - output_tax` 作为净成本/净收入基础（负电价时段沿所声明合同 `direction` 在当月内线性冲减同侧税基与进/销项税额；当且仅当 `vat_rate == "0"` 时 `credit_pool` 为 `null`）。同一抵扣池在每个结算月 `k` 执行 `net[k] = output_VAT[k] - eligible_input_VAT[k] - credit[k-1]`，正值缴税、负值留抵；确认退税按声明额度扣减可用留抵并在 `arrival_period` 计入现金，评价期末未退留抵与未到账应收作为期末余额封存，不计入期内现金收益。
+- **账面折旧与所得税解耦**：资本化资产（`construction[]`、`capital` 大修项及组合 `assets`）只要形成且有效净基础 `B > 0`，即按 `(B - R_effective)/life_years` 计提年度直线账面折旧并更新年末账面净值（供 `salvage_recovery: true` 期末残值自动回收使用，不受 `income_tax.enabled` 开关影响）。启用企业所得税（`income_tax.enabled: true`）时，应税收入与可扣费用按剔除已声明销项税与可抵进项后的净口径归集，账面折旧作为税前扣除（资本化支出不重复当期费用扣除，折旧不产生额外现金流出），期初与新生亏损按先到期先用原则在结转年限内抵扣正应税所得；关闭企业所得税（`income_tax.enabled: false`）仅跳过所得税应税基数与税额计征。
 - **纯计算对照接口**：模块公开无状态纯函数（金额含税拆分、单期抵扣结转、直线折旧与亏损结转），供测试及结果验证对照使用。
 
 ### 求解能力边界
@@ -67,11 +67,11 @@ maximize NPV_after_tax(x) = Σ(t=0..H) CF[t](x) / (1 + r)^t
 
 ### 运行期换新与指标口径
 
-维持运行能力的维护与部件换新支出通过任务提交的 `maintenance_expenses` 清单显式申报发生评价年与金额来源（支持确定金额、`scale_unit_cost` 与 `cost_component_share` 组合，详见[公共契约](../contracts.md#年度维护金额来源)）。每笔条目在冻结清单中的 `(year, position)` 作为进项抵扣与所得税折旧/扣除的唯一身份；已纳入 O&M 的费用不再重复扣减。
+新建设备运行期内的日常维保、按运行量计取的变动维护与周期性部件换新/大修支出直接在装配实例 `devices.<id>.economics.maintenance[]` 中混合相加声明（详见[新建设备：建设费与混合维护费](../formats/assembly-yaml.md#新建设备construction-与混合-maintenance)），并在 `annual_operation` 中按 `fixed_om`（`annual_constant`）、`variable_om`（`interface_flow`）与 `maintenance`（`annual_series`）互斥归列。其中绑定 `kind: operating` 财税科目的维护项在发生当年计入经营支出与税前扣除；绑定 `kind: capital` 财税科目的 `annual_series` 周期大修项在发生运营年年末结算月 `12 * (K + j)` 按科目拆算可抵进项增值税，形成独立折旧资产 `maintenance:<instance_id>:<item_id>:op_year_<j>` 并自下一运营年起按科目折旧年限直线折旧，不在发生当年重复作费用全额扣除。
 
-### 月最大需量计费
+### 按使用的最大容量计费
 
-启用 `demand_bindings` 后，按各运营自然月（由项目基线与公历推导，含闰年）绑定受电 `out` 功率接口的月最大瞬时功率乘以 `demand_charges` 费率逐月计费，纳入同一次优化并按运营年汇入年度净额。零费率绑定仍记录真实月峰值与零费用；无绑定则不产生月账单。
+已建（含虚拟购售边界）设备的单向非负功率端口配置 `max_capacity_charge` 后，按各运营公历自然月（由项目基线与公历推导，含闰年）该端口实际使用的最大瞬时功率乘以月费率逐月计费，按端口关联的 `tax_category` 计入增值税与所得税，纳入同一次优化并按运营年汇入年度净额。零费率仍记录真实月峰值与零费用；未配置时不产生月容量账单。
 
 ### 封存评价块 `financial_evaluation` 与评价视角（`perspective`）
 
@@ -81,8 +81,8 @@ maximize NPV_after_tax(x) = Σ(t=0..H) CF[t](x) / (1 + r)^t
 |---|---|
 | 评价视角声明 | `perspective`（必填非空字符串，如 `"project"` 表示项目全投资视角、`"equity"` 表示资本金视角，或插件自定义视角标识；官方财务评价器输出 `"project"`）及可选 `perspective_description`（视角说明） |
 | 冻结输入回显 | `evaluation_years`、`construction_period`、`operation_years`、`currency`、`price_basis`、`base_year`、`profile_id`、`discount_rate` |
-| 建设与现金组成 | `construction_total`（及单位）、`annual_fixed_om`、`construction_units`、`payments_applied`、`net_cashflows` |
-| 运营与税务明细 | `annual_operation`（含 `energy_net` / `variable_om` / `fixed_om` / `maintenance` / `demand_charge` / `net`）、`monthly_demand`、`tax_cash`、`annual_net_flows` |
+| 建设与现金组成 | `construction_total`（及单位）、`annual_fixed_om`、`construction_units`、`payments_applied`、`salvage_recoveries`、`net_cashflows` |
+| 运营与税务明细 | `annual_operation`（含互斥分列 `energy_net` / `variable_om` / `fixed_om` / `maintenance` / `demand_charge` / `net`）、`monthly_demand`、`monthly_tiered_bills`、`cost_items`、`tax_cash`、`annual_net_flows` |
 | 比较与评价指标 | `comparison`（含冻结来源与差额流）、`evaluation`（逐年 `rows`、`npv`、`irr`/`irr_status`、`static_payback`/`dynamic_payback` 及 `_unit`/`_status`） |
 
 生成器优化目标与后置财务评价器视角允许不同（例如按项目全投资税后 NPV 寻优后，由资本金评价器核算股东收益）；平台在前端财务结果页与 Excel 报表中按声明视角原样展示双方事实，不作复算，也不为另一视角下的“全局最优性”背书。所有金额均以十进制字符串保留原精度。

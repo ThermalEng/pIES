@@ -28,9 +28,9 @@ Before designing or implementing changes, read the [Architecture Constitution](A
 | Adding built-in devices or maintaining the device descriptor catalog | [Device Catalog](modules/devices.md), [Device Model YAML](formats/device-model-yaml.md) |
 | Authoring or validating device/price time-series CSVs | [Device Data CSV](formats/device-data-csv.md), [Price Series CSV](formats/price-series-csv.md) |
 | Restricted technical equation parsing and mathematical contribution lowering | [Technical Equation Modeling](modules/modeling.md) |
-| Assembly graph validation, port network boundaries, and system equations | [Assembly and Validation](modules/assembly.md), [Assembly YAML](formats/assembly-yaml.md), [Network Boundaries and System Equations](formats/network-relations.md) |
-| Finance triplet, named amounts, tax rules, and project evaluation | [Finance Calculation](modules/finance.md), [Finance YAML](formats/finance-yaml.md), [Named Amounts, Payments, and Assets](formats/finance-relations.md) |
-| Evaluation scope, frozen baselines, and annual maintenance sources | [Public Contracts](contracts.md#evaluation-scope-and-frozen-baseline), [Annual Maintenance Sources](contracts.md#annual-maintenance-sources) |
+| Assembly graph validation, inline device economics, port network boundaries, and system equations | [Assembly and Validation](modules/assembly.md), [Assembly YAML](formats/assembly-yaml.md), [Network Boundaries and System Equations](formats/network-relations.md) |
+| Regional generic tax rules, tax categories, named amounts, and project evaluation | [Finance Calculation](modules/finance.md), [Finance YAML](formats/finance-yaml.md), [Named Amounts, Payments, and Assets](formats/finance-relations.md) |
+| Evaluation scope, frozen baselines, and maintenance ownership | [Public Contracts](contracts.md#evaluation-scope-and-frozen-baseline), [Annual Maintenance Sources](contracts.md#annual-maintenance-sources) |
 | Mathematical problem formulation and Solver Bundle generation | [Computation Generators](modules/generators.md), [Solver Bundle](formats/solver-bundle.md) |
 | Isolated execution of solver commands and receipt collection | [Solver Runtime](modules/solver-runtime.md) |
 | Full computation pipeline, prediction algorithms, and result adaptation | [Computation Generation and Solving](modules/engines.md) |

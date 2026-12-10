@@ -36,7 +36,7 @@ A file consists of `# ` metadata headers, one CSV header line, and at least one 
 ## Upload, Referencing, and Materialization
 
 1. The upload endpoint identifies the file via `# schema: ies.price-series`, validates it, writes it to object storage, and returns an opaque `price_object_id` in the quality report.
-2. `energy_prices` entries in Finance Profile or Overrides record only the object reference `ref` and metadata `series_meta` (`resolution`, `point_count`, `unit`):
-   - When used as a full-horizon series (`time_series`), the actual row count MUST equal the total operating-period step count confirmed on the task;
-   - When used for [Monthly Daily Prices](finance-yaml.md#monthly-daily-prices) (`monthly_daily`), the actual row count MUST equal one complete day (`24`, `48`, or `96` points for `1h`, `30min`, or `15min` respectively).
+2. Port tariffs under `devices.<id>.economics.energy_tariffs.<port>.pricing` on existing devices bind price series directly via relative `path` or object reference `ref` (plus `series_meta`: `resolution`, `point_count`, `unit`; see [Four Energy Pricing Variants](assembly-yaml.md#four-energy-pricing-variants-pricing)):
+   - When used for port `time_series`, `data_repeat` MUST cover one complete day, week, or 365-day baseline year, while `data_full` MUST match the total operating-period step count confirmed on the task;
+   - When used for monthly daily curves (`monthly_daily`), the actual row count MUST equal one complete day (`24`, `48`, or `96` points for `1h`, `30min`, or `15min` respectively).
 3. During billing, the materialized price series multiplies point-by-point with energy flow along the same axis (`Σ price[t] * e[t]`); positive, zero, and negative prices combine uniformly with the price entry's `direction` (`purchase` / `sale`) to determine accounting sign.
