@@ -168,7 +168,7 @@ assets: {}
 | `profile.price_basis` | 是 | `tax_inclusive`（含税价口径）或 `tax_exclusive`（不含税价口径）；约束装配 `economics` 全部设备价格与本财务配置的默认含税口径一致 |
 | `credit_pools` | 是 | 增值税共享留抵池映射（无 VAT 时显式写 `{}`）：`{opening_credit: Money, receivable_policy: "end_receivable", refunds: [{period, amount, arrival_period}]}`；`period` 与 `arrival_period` 为 `1..12E` 正整数税务月（`arrival_period >= period`），`end_receivable` 表示期末未退完的留抵余额不计入期内现金流 |
 | `tax_categories` | 是 | 标准财税与折旧科目字典（至少包含项目设备实际引用的科目；纯税前测算可声明 `vat_rate: "0"` 且 `credit_pool: null` 的科目） |
-| `surtaxes` | 是 | 附加税与派生税映射（无附加税写 `{}`）：每项必填 `display_name`、`axis`（`"tax_month"\|"financial_year"`）、`rate`、`payment_lag`、`cit_deductible`，并在 **`base_pool` 与 `base_from` 之间严格二选一互斥**（不可同填或全缺），跨税源引用须构成有向无环图（详见[派生税费](finance-relations.md#派生税费)） |
+| `surtaxes` | 是 | 附加税与派生税映射（无附加税写 `{}`）：每项必填 `display_name`、`axis`（`"tax_month"\|"financial_year"`）、`rate`、`payment_lag`、`cit_deductible`，并在 **`base_pool` 与 `base_from` 之间严格二选一互斥**（不可同填或全缺），须与完整同期间财务金额/收付/资产/税务依赖图共同构成有向无环图（DAG，详见[派生税费](finance-relations.md#派生税费)） |
 | `income_tax` | 是 | 企业所得税全局规则：`{enabled: bool, rate, loss_carryforward_years, opening_losses: [{amount, last_usable_year}]}`；`enabled: false` 仅跳过所得税税基与税额计算，不改变资本化资产的账面折旧与期末残值回收 |
 | `net_cashflows` | 是 | 项目级额外税后净现金项（无则写 `{}`）：`{at, direction: "inflow"\|"outflow", amount}`，其中 `at` 为 `{kind: "evaluation_end"}` 或 `{kind: "financial_year", year}`，`amount` 为 `{kind: "fixed", value}` 或 `{kind: "amount_ref", id}` |
 | `amounts` / `cash_movements` / `assets` | 否 | 可选全局金额公式、具名收付与自定义组合资产（省略规范化为 `{}`；地区 `FinanceProfile` 内禁止引用项目具体设备实例/系统块/建设单元 ID），字段见[命名金额、支付与资产](finance-relations.md) |

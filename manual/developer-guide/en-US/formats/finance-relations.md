@@ -138,9 +138,10 @@ assets:
 
 ## Derived Taxes
 
-- **Mutually exclusive base and acyclicity (DAG)**: Every entry in `surtaxes.<id>` MUST specify **mutually exclusive `base_pool` XOR `base_from`**:
+- **Mutually exclusive base and complete same-period finance/tax DAG**: Every entry in `surtaxes.<id>` MUST specify **mutually exclusive `base_pool` XOR `base_from`**:
   - Pool surtax shorthand (`base_pool: <pool_id>`): Accrues directly as `paid * rate` from the designated VAT credit pool;
-  - General cross-tax derived rule (`base_from: {kind: "tax", source, measure, period}`): References a tax output from "Tax Output References" (`period` is `current` or `year_months`); the dependency graph across `surtaxes` MUST form a **directed acyclic graph (DAG)**, rejecting any direct or indirect cycle at validation boundaries.
+  - General cross-tax derived rule (`base_from: {kind: "tax", source, measure, period}`): References a tax output from "Tax Output References" (`period` is `current` or `year_months`);
+  - **Acyclicity scope**: The directed acyclic graph (DAG) constraint applies to the **complete same-period financial amount, cash movement, asset, and tax dependency graph** (spanning all same-period references and `cit_deductible` / `cit_included` deduction feedback across `amounts`, `cash_movements`, `assets`, `credit_pools`, `surtaxes`, and `income_tax`—for example, prohibiting a `cit_deductible: true` surtax referencing same-year `income_tax`), rejecting any direct or indirect same-period cycle at validation boundaries; normal cross-period roll-forwards (VAT credit carry-forward, CIT loss carry-forward, and prior-period tax references) are NOT forbidden cycles.
 - Accrued tax pays cash in `period + payment_lag` (payments beyond the horizon stay outside in-period cash) and enters CIT deductions in the accrual period whenever `cit_deductible: true`.
 
 ## Merging, Freezing, and Capability Boundaries

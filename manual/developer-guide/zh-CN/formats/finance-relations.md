@@ -138,9 +138,10 @@ assets:
 
 ## 派生税费
 
-- **互斥税源与无环（DAG）约束**：`surtaxes.<id>` 每条规则必须在 **`base_pool` 与 `base_from` 之间严格二选一互斥**：
+- **互斥税源与完整同期间财税无环（DAG）约束**：`surtaxes.<id>` 每条规则必须在 **`base_pool` 与 `base_from` 之间严格二选一互斥**：
   - 简写池附加税（`base_pool: <pool_id>`）：直接按指定增值税抵扣池当期实缴增值税额 `paid * rate` 计取；
-  - 跨税源通用派生税（`base_from: {kind: "tax", source, measure, period}`）：引用「税额输出引用」中的明确税额输出（`period` 为 `current` 或 `year_months`）；`surtaxes` 之间的引用依赖图必须为**有向无环图（DAG）**，任何直接或间接循环依赖在财务校验边界直接拒绝。
+  - 跨税源通用派生税（`base_from: {kind: "tax", source, measure, period}`）：引用「税额输出引用」中的明确税额输出（`period` 为 `current` 或 `year_months`）；
+  - **无环范围**：有向无环图（DAG）约束适用于**完整的同期间财务金额、收付、资产与税务依赖图**（覆盖 `amounts`、`cash_movements`、`assets`、`credit_pools`、`surtaxes` 与 `income_tax` 之间的全部同期间引用及 `cit_deductible` / `cit_included` 税前扣除反馈，例如禁止某条 `cit_deductible: true` 的附加税引用同年度 `income_tax` 形成同期间循环），任何直接或间接同期间循环均在财务校验边界拒绝；正常的跨期递推（增值税留抵结转、企业所得税亏损结转及引用历史期间税额）不属于禁止循环。
 - 应计额在 `period + payment_lag` 期发生现金支付（超出评价期末不计入期内现金流），并在 `cit_deductible: true` 时按应计期计入企业所得税税前扣除。
 
 ## 合并、冻结与能力边界

@@ -356,7 +356,9 @@ Standard continuous capacity planning with zero fixed entry fees and `0` minimum
 | `scales.<var_id>.active_lower_bound` | Non-negative decimal string (defaults to `"0"`), active minimum scale $L$ enforced when $z=1$ |
 | `scales.<var_id>.active_upper_bound` | Non-negative decimal string or `null` (defaults to `null`), active maximum scale $U$ |
 
-`scales` MUST contain at least one planning variable bound to `device_ref`. An `optional` unit enforces $L \cdot z \le x \le U \cdot z$: when inactive ($z = 0$), linked planning variables equal `0`; when active ($z = 1$), they obey the active bounds intersected with unconditional `lower_bound`/`upper_bound` and model valid ranges (`active_upper_bound: null` derives finite $U$ via [Unified Bounds](../modules/generators.md#unified-bounds)). Example:
+`scales` MUST contain at least one planning variable bound to `device_ref`. An `optional` unit enforces $L \cdot z \le x \le U \cdot z$: when inactive ($z = 0$), linked planning variables equal `0`; when active ($z = 1$), they obey the active bounds intersected with unconditional `lower_bound`/`upper_bound` and model valid ranges (`active_upper_bound: null` derives finite $U$ via [Unified Bounds](../modules/generators.md#unified-bounds)).
+
+- **Unbuilt physical zero-flow invariant**: When a `mode: optional` construction unit is unbuilt ($z = 0$), the instance MUST NOT supply or absorb energy on physical buses (every connected external connectable port MUST carry zero flow at every step $t$; portless virtual units satisfy this vacuously, and internal non-port state variables such as temperatures are never forcibly zeroed). Whenever setting `scales` to `0` combined with device technical equations already proves zero flow across all connected external ports during bound analysis, generators add no extra constraints; if any connected external port is not proven zero, the generator MUST reject the model with `TASK-SOLVE-001` pinpointing that port (requiring the flow-bounding capacity property in `scales` rather than automatically injecting per-step Big-M port gating rows). Example:
 
 ```yaml
 planning:

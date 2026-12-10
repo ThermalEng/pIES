@@ -356,7 +356,9 @@ planning:
 | `scales.<var_id>.active_lower_bound` | 非负十进制字符串（省略 `"0"`），仅激活（$z=1$）时生效的最小规模 $L$ |
 | `scales.<var_id>.active_upper_bound` | 非负十进制字符串或 `null`（省略为 `null`），激活时的最大规模 $U$ |
 
-`scales` 必须至少包含一个绑定到 `device_ref` 的规划变量。`optional` 单元满足 $L \cdot z \le x \le U \cdot z$：未激活时（$z = 0$）关联规划变量强制为 `0`，激活时（$z = 1$）满足活动区间并始终与无条件 `lower_bound`/`upper_bound` 及模型有效域取交集；`active_upper_bound` 为 `null` 时由[统一上下界](../modules/generators.md#统一上下界)推导有限上界 $U$。示例：
+`scales` 必须至少包含一个绑定到 `device_ref` 的规划变量。`optional` 单元满足 $L \cdot z \le x \le U \cdot z$：未激活时（$z = 0$）关联规划变量强制为 `0`，激活时（$z = 1$）满足活动区间并始终与无条件 `lower_bound`/`upper_bound` 及模型有效域取交集；`active_upper_bound` 为 `null` 时由[统一上下界](../modules/generators.md#统一上下界)推导有限上界 $U$。
+
+- **未选建物理零出力底线**：当 `mode: optional` 的建设单元处于未建状态（$z = 0$）时，该实例不得向物理母线提供或吸收能量（其全部已连接外部可连接端口在每一运行步 $t$ 的流量必须为 `0`；无连接端口的虚拟单元天然满足，且不强行清零温度等内部状态变量）。当 `scales` 归零结合设备自身技术方程在界分析阶段已可证明所有已连接端口流量恒为 `0` 时，生成器不追加任何额外约束；若仍存在未归零的已连接外部端口，生成器直接以 `TASK-SOLVE-001` 拒绝并指出对应端口（须将限流容量属性纳入 `scales`，不自动注入逐时端口 Big-M 门控约束）。示例：
 
 ```yaml
 planning:
