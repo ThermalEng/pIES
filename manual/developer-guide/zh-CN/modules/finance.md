@@ -38,7 +38,7 @@ maximize NPV_after_tax(x) = Σ(t=0..H) CF[t](x) / (1 + r)^t
 
 ### 税务核算核心规则
 
-- **增值税与共享池**：含税结算额 `M` 按税率 `v` 拆分为不含税净额 `M/(1+v)` 与税额 `M*v/(1+v)`（负电价时段沿所声明合同 `direction` 在当月内线性冲减同侧税基与进/销项税额；仅 `vat_rate == "0"` 的免税/无票科目允许 `credit_pool: null`）。同一抵扣池在每个结算月 `k` 执行 `net[k] = output_VAT[k] - eligible_input_VAT[k] - credit[k-1]`，正值缴税、负值留抵；确认退税按声明额度扣减可用留抵并在 `arrival_period` 计入现金，评价期末未退留抵与未到账应收作为期末余额封存，不计入期内现金收益。
+- **增值税与共享池**：对原始结算额 `M` 与税率 `v`，含税口径（`tax_inclusive`）取 `gross = M`、`VAT_full = M*v/(1+v)`，不含税口径（`tax_exclusive`）取 `gross = M*(1+v)`、`VAT_full = M*v`，进项按 `deductible_input = VAT_full * deductible_ratio`、销项按 `output_tax = VAT_full` 确认，并以 `gross - deductible_input` 或 `gross - output_tax` 作为净成本/净收入基础（负电价时段沿所声明合同 `direction` 在当月内线性冲减同侧税基与进/销项税额；当且仅当 `vat_rate == "0"` 时 `credit_pool` 为 `null`）。同一抵扣池在每个结算月 `k` 执行 `net[k] = output_VAT[k] - eligible_input_VAT[k] - credit[k-1]`，正值缴税、负值留抵；确认退税按声明额度扣减可用留抵并在 `arrival_period` 计入现金，评价期末未退留抵与未到账应收作为期末余额封存，不计入期内现金收益。
 - **账面折旧与所得税解耦**：资本化资产（`construction[]`、`capital` 大修项及组合 `assets`）只要形成且有效净基础 `B > 0`，即按 `(B - R_effective)/life_years` 计提年度直线账面折旧并更新年末账面净值（供 `salvage_recovery: true` 期末残值自动回收使用，不受 `income_tax.enabled` 开关影响）。启用企业所得税（`income_tax.enabled: true`）时，应税收入与可扣费用按剔除已声明销项税与可抵进项后的净口径归集，账面折旧作为税前扣除（资本化支出不重复当期费用扣除，折旧不产生额外现金流出），期初与新生亏损按先到期先用原则在结转年限内抵扣正应税所得；关闭企业所得税（`income_tax.enabled: false`）仅跳过所得税应税基数与税额计征。
 - **纯计算对照接口**：模块公开无状态纯函数（金额含税拆分、单期抵扣结转、直线折旧与亏损结转），供测试及结果验证对照使用。
 
