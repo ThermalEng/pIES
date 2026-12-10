@@ -15,7 +15,7 @@
  * ------------------------------------------------------------------------- */
 
 :root {
-  color-scheme: light;
+  color-scheme: only light;
   /* 字体 */
   --ies-font-family: 'Inter', 'Noto Sans SC', system-ui, -apple-system, 'Segoe UI', 'PingFang SC',
     'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
@@ -133,7 +133,7 @@
 }
 
 :root[data-theme='dark'] {
-  color-scheme: dark;
+  color-scheme: only dark;
   /* 中性深炭灰 3 级表面阶梯(降低蓝色倾向) + 清晰可读次级字 */
   --ies-color-bg: #0f141c;
   --ies-color-surface: #161d27;
