@@ -12,6 +12,8 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
+import numpy as np
+
 from .matrix import SparseModel
 
 ACCELERATION_PATH = "input/acceleration.json"
@@ -90,10 +92,10 @@ def extract_verified_complementarity_families(
     col_order = model.column_order
 
     all_int_cols: set[int] = set()
-    for col_pos, decl in enumerate(col_order):
-        _name, _lower, _upper, kind = columns.values_at(decl)
-        if kind == "binary":
-            all_int_cols.add(int(col_pos))
+    if num_cols > 0:
+        kinds_np = np.frombuffer(columns.kinds, dtype=np.uint8)
+        co_np = np.frombuffer(col_order, dtype=np.uint32)
+        all_int_cols = set(np.flatnonzero(kinds_np[co_np]).tolist())
 
     if num_cols == 0 or not isinstance(sources, Mapping):
         return [], {"strategic": sorted(all_int_cols), "step": []}
@@ -172,7 +174,40 @@ def extract_verified_complementarity_families(
             row_x_match.pop(col_pos, None)
             row_y_match.pop(col_pos, None)
 
-        for row_pos, row_decl in enumerate(model.row_order):
+        # Vectorized pre-filter: visit ONLY rows containing at least one candidate binary.
+        cand_mask = np.zeros(num_cols, dtype=np.bool_)
+        cand_mask[np.fromiter(candidates.keys(), dtype=np.int64, count=len(candidates))] = True
+        r_data = rows.data
+        r_off_np = np.frombuffer(r_data.offsets, dtype=np.uint64)
+        r_col_np = np.frombuffer(r_data.columns, dtype=np.uint32)
+        r_cof_np = np.frombuffer(r_data.coefficients, dtype=np.float64)
+        decls_np = np.frombuffer(columns.declarations, dtype=np.int64)
+        cpos_np = np.frombuffer(model.column_positions, dtype=np.uint32)
+        cand_rids: set[int] = set()
+        if len(r_col_np) > 0:
+            sym_ok = (r_col_np < len(decls_np)) & (r_cof_np != 0.0)
+            valid_pos = np.flatnonzero(sym_ok)
+            if len(valid_pos) > 0:
+                d_arr = decls_np[r_col_np[valid_pos]]
+                d_ok = d_arr >= 0
+                if bool(np.any(d_ok)):
+                    vp2 = valid_pos[d_ok]
+                    cp2 = cpos_np[d_arr[d_ok]]
+                    hit_p = vp2[cand_mask[cp2]]
+                    if len(hit_p) > 0:
+                        cand_rids = set(
+                            np.unique(np.searchsorted(r_off_np[1:], hit_p, side="right")).tolist()
+                        )
+        rid_arr_np = np.frombuffer(row_ids, dtype=np.uint32)
+        ro_np = np.frombuffer(model.row_order, dtype=np.uint32)
+        if cand_rids:
+            cand_rids_arr = np.fromiter(cand_rids, dtype=np.uint32, count=len(cand_rids))
+            hit_row_positions = np.flatnonzero(np.isin(rid_arr_np[ro_np], cand_rids_arr)).tolist()
+        else:
+            hit_row_positions = []
+
+        for row_pos in hit_row_positions:
+            row_decl = int(model.row_order[row_pos])
             nz_count = 0
             col0 = col1 = -1
             val0 = val1 = 0.0

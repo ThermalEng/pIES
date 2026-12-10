@@ -13,6 +13,8 @@ import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
+import numpy as np
+
 from .linear import (
     LinearConstraint,
     LinearExpression,
@@ -329,6 +331,156 @@ def lower_compiled_expression(
         where="表达式", cache={},
     )
     return LinearExpression(tuple(bound.terms.items()), bound.constant)
+
+
+def _eval_coeff_vectorized(
+    expr: Coeff,
+    constants: Mapping[str, float],
+    series_arrays: Mapping[str, np.ndarray],
+    cache: dict[Coeff, float | np.ndarray],
+) -> float | np.ndarray | None:
+    """Evaluate a compiled ``Coeff`` plan over scalar constants and 1-D series arrays.
+
+    Preserves the exact ``left * (1.0 / right)`` division order of ``_coefficient``.
+    Returns ``None`` on division by zero, domain error, or non-finite values so the
+    caller falls back to exact per-step scalar binding (preserving exact diagnostics).
+    """
+    if expr in cache:
+        return cache[expr]
+    tag = expr[0]
+    if tag == "num":
+        val: float | np.ndarray = float(expr[1])
+    elif tag == "ref":
+        name = expr[1]
+        if name in series_arrays:
+            val = series_arrays[name]
+        else:
+            val = float(constants[name])
+    elif tag == "neg":
+        inner = _eval_coeff_vectorized(expr[1], constants, series_arrays, cache)
+        if inner is None:
+            return None
+        val = -inner
+    else:
+        left = _eval_coeff_vectorized(expr[1], constants, series_arrays, cache)
+        if left is None:
+            return None
+        right = _eval_coeff_vectorized(expr[2], constants, series_arrays, cache)
+        if right is None:
+            return None
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            if tag == "add":
+                val = left + right
+            elif tag == "sub":
+                val = left - right
+            elif tag == "mul":
+                val = left * right
+            elif tag == "div":
+                if isinstance(right, np.ndarray):
+                    if bool(np.any(right == 0.0)):
+                        return None
+                    val = left * (1.0 / right)
+                else:
+                    if right == 0.0:
+                        return None
+                    val = left * (1.0 / right)
+            elif tag == "pow":
+                if isinstance(left, np.ndarray) or isinstance(right, np.ndarray):
+                    val = np.power(left, right)
+                else:
+                    try:
+                        val = math.pow(left, right)
+                    except (ValueError, OverflowError):
+                        return None
+            else:
+                return None
+    if isinstance(val, np.ndarray):
+        if not bool(np.all(np.isfinite(val))):
+            return None
+    else:
+        if not math.isfinite(val):
+            return None
+    cache[expr] = val
+    return val
+
+
+def eval_affine_diff_vectorized(
+    template: TechnicalTemplate,
+    constants: Mapping[str, float],
+    series_arrays: Mapping[str, np.ndarray],
+) -> tuple[float | np.ndarray, list[tuple[Key, float | np.ndarray]]] | None:
+    """Evaluate ``fast_lhs - fast_rhs`` for steps ``1..count-1`` in vectorized NumPy.
+
+    Returns ``(const_val_or_arr, [(key, coeff_val_or_arr), ...])`` or ``None`` if the
+    template is not directly vectorizable (non-affine, ``offset < -1``, or arithmetic error).
+    """
+    fast_lhs = template.fast_lhs
+    fast_rhs = template.fast_rhs
+    if fast_lhs is None or fast_rhs is None:
+        return None
+    for (_nm, off), _plan in fast_lhs.terms:
+        if off < -1:
+            return None
+    for (_nm, off), _plan in fast_rhs.terms:
+        if off < -1:
+            return None
+
+    cache: dict[Coeff, float | np.ndarray] = {}
+    lhs_const = _eval_coeff_vectorized(fast_lhs.constant, constants, series_arrays, cache)
+    if lhs_const is None:
+        return None
+    rhs_const = _eval_coeff_vectorized(fast_rhs.constant, constants, series_arrays, cache)
+    if rhs_const is None:
+        return None
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        diff_const = lhs_const - rhs_const
+    if isinstance(diff_const, np.ndarray):
+        if not bool(np.all(np.isfinite(diff_const))):
+            return None
+    elif not math.isfinite(diff_const):
+        return None
+
+    term_map: dict[Key, float | np.ndarray] = {}
+    for key, plan in fast_lhs.terms:
+        cv = _eval_coeff_vectorized(plan, constants, series_arrays, cache)
+        if cv is None:
+            return None
+        if not isinstance(cv, np.ndarray) and cv == 0.0:
+            continue
+        if key in term_map:
+            with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+                term_map[key] = term_map[key] + cv
+        else:
+            term_map[key] = cv
+
+    for key, plan in fast_rhs.terms:
+        cv = _eval_coeff_vectorized(plan, constants, series_arrays, cache)
+        if cv is None:
+            return None
+        if not isinstance(cv, np.ndarray) and cv == 0.0:
+            continue
+        neg_cv = -cv
+        if key in term_map:
+            with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+                term_map[key] = term_map[key] + neg_cv
+        else:
+            term_map[key] = neg_cv
+
+    out_terms: list[tuple[Key, float | np.ndarray]] = []
+    for key in sorted(term_map):
+        val = term_map[key]
+        if isinstance(val, np.ndarray):
+            if not bool(np.all(np.isfinite(val))):
+                return None
+            if not bool(np.any(val != 0.0)):
+                continue
+        else:
+            if not math.isfinite(val):
+                return None
+            if val == 0.0:
+                continue
+        out_terms.append((key, val))
+    return diff_const, out_terms
 
 
 def compile_technical(

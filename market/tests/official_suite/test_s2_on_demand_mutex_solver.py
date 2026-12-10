@@ -222,12 +222,13 @@ def _build_chain_mutex_model(
     cap: float | Sequence[float] = 5.0,
     demand: float,
     slack_cost: float = 100.0,
+    big_m_factor: float = 1.0,
 ) -> tuple[LinearModel, list[tuple[str, str, str, str, str]]]:
     """Build deterministic multi-round mutex MILP and symbolic mutex tuples.
 
     Each pair i has continuous x_i, y_i in [0, cap_i] and mutex binary z_i:
-      x_i - cap_i * z_i <= 0
-      y_i + cap_i * z_i <= cap_i
+      x_i - (big_m_factor * cap_i) * z_i <= 0
+      y_i + (big_m_factor * cap_i) * z_i <= big_m_factor * cap_i
     Global demand: sum_i (x_i + y_i) + slack >= demand.
     """
     caps = [float(cap)] * len(pair_costs) if isinstance(cap, (int, float)) else [float(c) for c in cap]
@@ -243,8 +244,8 @@ def _build_chain_mutex_model(
         vx = LinearVariable(name=f"x_{idx}", lower=0.0, upper=c_cap, kind="continuous")
         vy = LinearVariable(name=f"y_{idx}", lower=0.0, upper=c_cap, kind="continuous")
         variables.extend((vx, vy))
-        symbols[vx.name] = ("var", 0.0, c_cap, "continuous")
-        symbols[vy.name] = ("var", 0.0, c_cap, "continuous")
+        symbols[vx.name] = ("var", 0.0, c_cap * float(big_m_factor), "continuous")
+        symbols[vy.name] = ("var", 0.0, c_cap * float(big_m_factor), "continuous")
         obj_terms.append(((vx.name, 0), cx))
         obj_terms.append(((vy.name, 0), cy))
         demand_terms.append(((vx.name, 0), 1.0))
@@ -442,12 +443,14 @@ def test_multi_round_double_positive_conflict_recovery(
 ) -> None:
     """真实多轮双正冲突恢复：Round 0 冲突 A -> 恢复 A 暴露 B 新冲突 -> Round 1 恢复 B -> Round 2 收敛。"""
     mod = _load_solver_module()
-    # Pairs A=(1,2), B=(5,6), C=(20,21), cap=5, demand=12:
+    # Pairs A=(1,2), B=(5,6), C=(20,21), cap=5, big_m_factor=2 (M=10), demand=12:
+    # Even under continuous-binary convex-hull relaxation (x/10 + y/10 <= 1), x=5 & y=5 is feasible
+    # at b=0.5, exercising real multi-round conflict discovery & recovery:
     # Round 0: x_A=5,y_A=5,x_B=2 -> conflict on A (1) -> restore A
     # Round 1: x_A=5, x_B=5,y_B=2 -> conflict on B (1) -> restore B
     # Round 2: x_A=5, x_B=5, x_C=2 -> 0 conflicts, C stays relaxed -> obj=70.0
     model, pair_names = _build_chain_mutex_model(
-        [(1.0, 2.0), (5.0, 6.0), (20.0, 21.0)], cap=5.0, demand=12.0
+        [(1.0, 2.0), (5.0, 6.0), (20.0, 21.0)], cap=5.0, demand=12.0, big_m_factor=2.0
     )
     _, _, mps_bytes, pairs = _write_mps_and_accel(tmp_path, model, pair_names)
     orig_facts = _solve_original_cli(tmp_path, "problem.mps", "orig.sol")
@@ -533,7 +536,7 @@ def test_bailout_and_inplace_fallback_to_original_milp(
 
     # 1. max_rounds=2 bailout on 3-pair chain -> Round 0 restores A, Round 1 bails out & solves fallback
     model3, names3 = _build_chain_mutex_model(
-        [(1.0, 2.0), (5.0, 6.0), (20.0, 21.0)], cap=5.0, demand=12.0
+        [(1.0, 2.0), (5.0, 6.0), (20.0, 21.0)], cap=5.0, demand=12.0, big_m_factor=2.0
     )
     mps3, accel3, _, pairs3 = _write_mps_and_accel(
         tmp_path, model3, names3, mps_name="m3.mps", accel_name="a3.json"
@@ -591,6 +594,7 @@ def test_bailout_and_inplace_fallback_to_original_milp(
         [(1.0, 2.0), (5.0, 6.0), (10.0, 11.0), (20.0, 21.0)],
         cap=[10.0, 5.0, 2.0, 5.0],
         demand=18.0,
+        big_m_factor=2.0,
     )
     mps4, accel4, _, pairs4 = _write_mps_and_accel(
         tmp_path, model4, names4, mps_name="m4.mps", accel_name="a4.json"
@@ -624,8 +628,10 @@ def test_bailout_and_inplace_fallback_to_original_milp(
     ) in stderr2
 
     # 3. >50% restored fraction bailout when len(pairs) >= 100
-    # 100 pairs with costs (1, 1.5), cap=1.0, demand=151 -> 51 pairs conflict in Round 0.
-    model100, names100 = _build_chain_mutex_model([(1.0, 1.5)] * 100, cap=1.0, demand=151.0)
+    # 100 pairs with costs (1, 1.5), cap=1.0, M=2.0, demand=151 -> 51 pairs conflict in Round 0.
+    model100, names100 = _build_chain_mutex_model(
+        [(1.0, 1.5)] * 100, cap=1.0, demand=151.0, big_m_factor=2.0
+    )
     mps100, accel100, _, _ = _write_mps_and_accel(
         tmp_path, model100, names100, mps_name="m100.mps", accel_name="a100.json"
     )
@@ -658,7 +664,7 @@ def test_budget_exhaustion_mid_recovery_preserves_verified_incumbent(
     """恢复中途预算耗尽：不启动额外轮次或回退求解，保全已核查可行解且不发布冲突松弛解。"""
     mod = _load_solver_module()
     model, pair_names = _build_chain_mutex_model(
-        [(1.0, 2.0), (5.0, 6.0), (20.0, 21.0)], cap=5.0, demand=12.0
+        [(1.0, 2.0), (5.0, 6.0), (20.0, 21.0)], cap=5.0, demand=12.0, big_m_factor=2.0
     )
     mps_path, accel_path, _, pairs = _write_mps_and_accel(tmp_path, model, pair_names)
 
@@ -763,7 +769,7 @@ def test_cli_subprocess_and_campus_model_integration(tmp_path: Path) -> None:
     """CLI 子进程 --threads 2 与 pIES campus 真实模型同模型对照端到端闭环。"""
     # 1. Multi-round CLI subprocess with --threads 2 (isolated subprocess, never alters pytest threads)
     model, pair_names = _build_chain_mutex_model(
-        [(1.0, 2.0), (5.0, 6.0), (20.0, 21.0)], cap=5.0, demand=12.0
+        [(1.0, 2.0), (5.0, 6.0), (20.0, 21.0)], cap=5.0, demand=12.0, big_m_factor=2.0
     )
     _write_mps_and_accel(
         tmp_path, model, pair_names, mps_name="chain.mps", accel_name="chain_accel.json"
@@ -1298,10 +1304,64 @@ def test_unbounded_relaxation_falls_back_to_bounded_original_milp(
     monkeypatch,
     capsys,
 ) -> None:
-    """合法松弛因去掉互斥上界而无界时，同句柄恢复互斥并回退原 MILP 求得有界最优解。"""
+    """合法连续松弛无界时同句柄恢复互斥并回退原 MILP；且保留 Big-M 行使仅受 Big-M 上界约束的变量无需回退即在 Round 0 直接收敛。"""
     mod = _load_solver_module()
-    v_x = LinearVariable(name="x", lower=0.0, upper=None, kind="continuous")
-    v_y = LinearVariable(name="y", lower=0.0, upper=None, kind="continuous")
+    # Part 1: Under continuous-binary Big-M relaxation (b in [0, 1], x <= 5b, y <= 5(1-b)),
+    # x with no box UB is still bounded by 5*b <= 5 and solves directly to -5.0 in Round 0.
+    v_x0 = LinearVariable(name="x", lower=0.0, upper=None, kind="continuous")
+    v_y0 = LinearVariable(name="y", lower=0.0, upper=None, kind="continuous")
+    v_z0 = LinearVariable(name="m__mutex", lower=0.0, upper=1.0, kind="binary")
+    row_x0 = LinearConstraint(
+        name="r_x",
+        expression=LinearExpression(terms=((("x", 0), 1.0), (("m__mutex", 0), -5.0))),
+        sense="le",
+        rhs=0.0,
+    )
+    row_y0 = LinearConstraint(
+        name="r_y",
+        expression=LinearExpression(terms=((("y", 0), 1.0), (("m__mutex", 0), 5.0))),
+        sense="le",
+        rhs=5.0,
+    )
+    model_bounded = LinearModel(
+        variables=(v_x0, v_y0, v_z0),
+        constraints=(row_x0, row_y0),
+        objective=LinearExpression(terms=((("x", 0), -1.0),)),
+        sense="minimize",
+    )
+    mps_b, accel_b, mps_b_bytes, _ = _write_mps_and_accel(
+        tmp_path,
+        model_bounded,
+        [("m__mutex", "x", "y", "r_x", "r_y")],
+        mps_name="bigm_bounded.mps",
+        accel_name="bigm_bounded.json",
+    )
+    sol_b = tmp_path / "bigm_bounded.sol"
+    _, st_b, state_b = mod._run_accelerated_solve(
+        str(mps_b),
+        str(sol_b),
+        20.0,
+        0,
+        acceleration_mode="on_demand_mutex",
+        acceleration_file=str(accel_b),
+    )
+    assert st_b == highspy.HighsModelStatus.kOptimal
+    assert state_b.written and state_b.best_obj == pytest.approx(-5.0)
+    res_b = _adapt(
+        fixture_files({PROBLEM_PATH: mps_b_bytes, PARAMETERS_PATH: _parameters(unit_map={}, offset=0.0)}),
+        _receipt(),
+        sol_b.read_bytes(),
+    )
+    assert res_b.execution_status == "completed"
+    assert res_b.math_status == "solved"
+    assert res_b.outputs["solution"]["objective_value"] == pytest.approx(-5.0)
+
+    # Part 2: Genuinely unbounded LP relaxation (b=0.5 allows x=2.5>=1, y=2.5>=1, w->+inf)
+    # whose original MILP is infeasible (b in {0,1} forbids x>=1 & y>=1): must fall back in-place
+    # on the same handle (read_calls == 1) with reason=relaxation_unbounded and prove kInfeasible.
+    v_w = LinearVariable(name="w", lower=0.0, upper=None, kind="continuous")
+    v_x = LinearVariable(name="x", lower=1.0, upper=5.0, kind="continuous")
+    v_y = LinearVariable(name="y", lower=1.0, upper=5.0, kind="continuous")
     v_z = LinearVariable(name="m__mutex", lower=0.0, upper=1.0, kind="binary")
     row_x = LinearConstraint(
         name="r_x",
@@ -1316,9 +1376,9 @@ def test_unbounded_relaxation_falls_back_to_bounded_original_milp(
         rhs=5.0,
     )
     model = LinearModel(
-        variables=(v_x, v_y, v_z),
+        variables=(v_w, v_x, v_y, v_z),
         constraints=(row_x, row_y),
-        objective=LinearExpression(terms=((("x", 0), -1.0),)),
+        objective=LinearExpression(terms=((("w", 0), -1.0),)),
         sense="minimize",
     )
     mps_path, accel_path, mps_bytes, pairs = _write_mps_and_accel(
@@ -1329,7 +1389,7 @@ def test_unbounded_relaxation_falls_back_to_bounded_original_milp(
         accel_name="unb_rel.json",
     )
 
-    # Confirm relaxed problem alone is genuinely unbounded
+    # Confirm relaxed problem alone is genuinely unbounded even under continuous-binary relaxation
     h_chk = highspy.Highs()
     h_chk.setOptionValue("output_flag", False)
     assert h_chk.readModel(str(mps_path)) == highspy.HighsStatus.kOk
@@ -1368,9 +1428,8 @@ def test_unbounded_relaxation_falls_back_to_bounded_original_milp(
         acceleration_file=str(accel_path),
     )
     assert read_calls == 1
-    assert status == highspy.HighsModelStatus.kOptimal
-    assert state.written
-    assert state.best_obj == pytest.approx(-5.0)
+    assert status == highspy.HighsModelStatus.kInfeasible
+    assert not state.written
     assert _parse_solution(sol_path.read_text(encoding="utf-8")).get("solve_domain", "original") == "original"
     stderr = capsys.readouterr().err
     assert "reason=relaxation_unbounded" in stderr
@@ -1383,8 +1442,7 @@ def test_unbounded_relaxation_falls_back_to_bounded_original_milp(
     )
     res = _adapt(bundle_files, _receipt(), sol_path.read_bytes())
     assert res.execution_status == "completed"
-    assert res.math_status == "solved"
-    assert res.outputs["solution"]["objective_value"] == pytest.approx(-5.0)
+    assert res.math_status == "infeasible"
 
 
 def test_ipm_infeasible_relaxation_preserves_infeasible_status(

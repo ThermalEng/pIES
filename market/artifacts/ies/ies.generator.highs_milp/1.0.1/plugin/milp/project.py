@@ -36,12 +36,14 @@ from __future__ import annotations
 import json
 import math
 import time
+from array import array
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+import numpy as np
 from _ies_shared.finance_rules import (
     vat_gross_factor,
     vat_gross_split_factor,
@@ -136,6 +138,7 @@ from .templates import (
     bind_technical,
     compile_step_constraint,
     compile_technical,
+    resolve_mutex_pair,
 )
 
 #: 增量语义（装配 YAML finance_binding）：new 计全部分量，
@@ -190,6 +193,137 @@ def _refs_of(node: object, offset: int | None = None) -> set[str]:
     if isinstance(node, BinaryNode):
         return _refs_of(node.left, offset) | _refs_of(node.right, offset)
     return set()
+
+
+class _ProjectUnitMap(MutableMapping[str, str]):
+    """Compact slot-indexed unit map avoiding multi-million-entry Python dicts."""
+
+    __slots__ = ("_symbols", "_palette", "_unit_to_id", "_slot_uid", "_extra", "_count")
+
+    def __init__(self, symbols: Any) -> None:
+        self._symbols = symbols
+        self._palette: list[str] = []
+        self._unit_to_id: dict[str, int] = {}
+        self._slot_uid = bytearray()
+        self._extra: dict[str, str] = {}
+        self._count = 0
+
+    def _uid_for(self, unit: str) -> int:
+        uid = self._unit_to_id.get(unit)
+        if uid is None:
+            if len(self._palette) >= 255:
+                return 0
+            self._palette.append(unit)
+            uid = len(self._palette)
+            self._unit_to_id[unit] = uid
+        return uid
+
+    def set_batch_slots(self, slots_arr: array | np.ndarray, unit: str) -> None:
+        n = len(slots_arr)
+        if n == 0:
+            return
+        uid = self._uid_for(unit)
+        if uid == 0:
+            names = self._symbols.names
+            for s in slots_arr:
+                self[names[int(s)]] = unit
+            return
+        slots_np = (
+            np.frombuffer(slots_arr, dtype=np.uint32)
+            if isinstance(slots_arr, array)
+            else np.asarray(slots_arr, dtype=np.uint32)
+        )
+        need = len(self._symbols) - len(self._slot_uid)
+        if need > 0:
+            self._slot_uid.extend(bytes(need))
+        view = np.frombuffer(self._slot_uid, dtype=np.uint8)
+        newly = int(np.count_nonzero(view[slots_np] == 0))
+        view[slots_np] = uid
+        del view
+        self._count += newly
+
+    def __setitem__(self, name: str, unit: str) -> None:
+        slot = self._symbols.slots.get(name)
+        if slot is not None:
+            uid = self._uid_for(unit)
+            if uid != 0:
+                if slot >= len(self._slot_uid):
+                    self._slot_uid.extend(bytes(len(self._symbols) - len(self._slot_uid)))
+                if self._slot_uid[slot] == 0:
+                    self._count += 1
+                self._slot_uid[slot] = uid
+                self._extra.pop(name, None)
+                return
+        if name not in self._extra:
+            self._count += 1
+        self._extra[name] = unit
+
+    def __getitem__(self, name: str) -> str:
+        slot = self._symbols.slots.get(name)
+        if slot is not None and slot < len(self._slot_uid):
+            uid = self._slot_uid[slot]
+            if uid != 0:
+                return self._palette[uid - 1]
+        return self._extra[name]
+
+    def get(self, name: str, default: Any = None) -> Any:
+        slot = self._symbols.slots.get(name)
+        if slot is not None and slot < len(self._slot_uid):
+            uid = self._slot_uid[slot]
+            if uid != 0:
+                return self._palette[uid - 1]
+        return self._extra.get(name, default)
+
+    def __contains__(self, name: object) -> bool:
+        if not isinstance(name, str):
+            return False
+        slot = self._symbols.slots.get(name)
+        if slot is not None and slot < len(self._slot_uid) and self._slot_uid[slot] != 0:
+            return True
+        return name in self._extra
+
+    def __delitem__(self, name: str) -> None:
+        raise TypeError("unit map is append-only")
+
+    def __len__(self) -> int:
+        return self._count
+
+    def __iter__(self) -> Iterator[str]:
+        names = self._symbols.names
+        uid_arr = np.frombuffer(self._slot_uid, dtype=np.uint8)
+        nz = np.flatnonzero(uid_arr)
+        keys = [names[int(s)] for s in nz.tolist()]
+        if self._extra:
+            keys.extend(self._extra.keys())
+        keys.sort()
+        return iter(keys)
+
+    def readonly_view(self) -> Mapping[str, str]:
+        return _ReadOnlyUnitMap(self)
+
+
+class _ReadOnlyUnitMap(Mapping[str, str]):
+    """Read-only view over ``_ProjectUnitMap`` preserving full ``Mapping[str, str]`` contract."""
+
+    __slots__ = ("_inner",)
+
+    def __init__(self, inner: _ProjectUnitMap) -> None:
+        self._inner = inner
+
+    def __getitem__(self, name: str) -> str:
+        return self._inner[name]
+
+    def get(self, name: str, default: Any = None) -> Any:
+        return self._inner.get(name, default)
+
+    def __contains__(self, name: object) -> bool:
+        return name in self._inner
+
+    def __len__(self) -> int:
+        return len(self._inner)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._inner)
 
 
 class _AffineAcc:
@@ -259,6 +393,7 @@ def build_project_model_package_from_normalized(
     proven_fixed: dict[str, float] | None = None,
     presolve_fixed: bool = False,
     fixed_values_out: dict[str, float] | None = None,
+    fixed_values_holder: list[Mapping[str, float]] | None = None,
     affine_substitutions_out: list[Any] | None = None,
 ) -> tuple[
     SparseModel, Mapping[str, str], str, Mapping[str, object],
@@ -271,6 +406,8 @@ def build_project_model_package_from_normalized(
         model, unit_map, objective_unit, direct = builder.build_presolved()
         if epigraphs is not None:
             epigraphs.extend(builder.demand_epigraphs())
+        if fixed_values_holder is not None:
+            fixed_values_holder.append(direct.fixed_values)
         if fixed_values_out is not None:
             fixed_values_out.update(direct.fixed_values)
         if proven_fixed is not None:
@@ -502,7 +639,8 @@ class _ProjectBuilder:
         self.variables = MatrixColumns(self.symbol_slots, self.source_trace)
         self.rows = MatrixRows(AffineRows(self.symbol_slots.symbols), self.source_trace)
         self.source_trace.targets = {"row": self.rows.names, "column": self.symbol_slots.names}
-        self.unit_map: dict[str, str] = {}
+        self.unit_map: _ProjectUnitMap = _ProjectUnitMap(self.symbol_slots.symbols)
+        self._forced_zero_mask: np.ndarray | None = None
         # Per-generate declarations: no published input or Bundle schema change.
         self.inventory = CompilerInventory()
         self._instance_relations: dict[str, tuple[RelationFamily, ...]] = {}
@@ -2136,6 +2274,11 @@ class _ProjectBuilder:
             # Propagate complementarity-implied zero bounds onto already-declared global columns.
             forced_zeros = self.analysis.inference.mutex_forced_zeros
             if forced_zeros:
+                n_syms = len(self.symbol_slots)
+                fz_mask = np.zeros(n_syms, dtype=np.bool_)
+                fz_arr = np.fromiter(forced_zeros, dtype=np.uint32, count=len(forced_zeros))
+                fz_mask[fz_arr[fz_arr < n_syms]] = True
+                self._forced_zero_mask = fz_mask
                 for decl in range(len(self.variables.slots)):
                     slot = self.variables.slots[decl]
                     if slot not in forced_zeros:
@@ -2756,30 +2899,78 @@ class _ProjectBuilder:
 
     def _declare_step_columns(self, inst: str, statics: Mapping[str, Any]) -> None:
         """Allocate actual columns for both generation and standalone declarations."""
+        n_pts = self.point_count
+        fz_mask = self._forced_zero_mask
+        fz_len = len(fz_mask) if fz_mask is not None else 0
         for local, lower, upper, unit in statics["columns"]:
-            columns = self._step_columns.setdefault((inst, local), [])
-            for block in self._blocks():
-                for step in block:
-                    self._source(f"{inst}.{local}", "declared", "step", step, kind="symbol")
-                    cname = self._tech_name(inst, local, step)
-                    cname = self._declare(cname, lower, upper, "continuous", unit)
-                    columns.append(cname)
+            self._checkpoint()
+            inv_cols = self.inventory.step_columns.get((inst, local))
+            if inv_cols is not None and len(inv_cols) == n_pts:
+                cols_seq: Sequence[str] = inv_cols
+            else:
+                cols_seq = tuple(self._tech_name(inst, local, step) for step in range(n_pts))
+            self._step_columns[(inst, local)] = cols_seq  # type: ignore[assignment]
             self._step_units[(inst, local)] = unit
+            if n_pts == 0:
+                continue
+            slots = self.symbol_slots.symbols.ensure_batch(cols_seq)
+            lo_arg: float | None | np.ndarray = lower
+            hi_arg: float | None | np.ndarray = upper
+            if fz_mask is not None:
+                slots_np = np.frombuffer(slots, dtype=np.uint32)
+                in_rng = slots_np < fz_len
+                fz_hit = np.zeros(n_pts, dtype=np.bool_)
+                if bool(np.any(in_rng)):
+                    fz_hit[in_rng] = fz_mask[slots_np[in_rng]]
+                if bool(np.any(fz_hit)):
+                    base_lo = math.nan if lower is None else float(lower)
+                    base_hi = math.nan if upper is None else float(upper)
+                    fz_lo = 0.0 if lower is None else max(float(lower), 0.0)
+                    fz_hi = 0.0 if upper is None else min(float(upper), 0.0)
+                    lo_arg = np.where(fz_hit, fz_lo, base_lo)
+                    hi_arg = np.where(fz_hit, fz_hi, base_hi)
+            self.variables.declare_batch_slots(
+                slots,
+                lo_arg,
+                hi_arg,
+                "continuous",
+                source_info=(f"symbol:{inst}.{local}", "declared", "step"),
+            )
+            if unit is not None:
+                self.unit_map.set_batch_slots(slots, unit)
+            self._source(f"{inst}.{local}", "declared", "step", n_pts - 1, kind="symbol")
 
     def _expand_instance(self, inst: str, statics: Mapping[str, Any]) -> None:
         """Allocate columns and reuse analyzed capacity rows after global binding."""
         self._declare_step_columns(inst, statics)
+        n_pts = self.point_count
+        sem_rows_map = self.analysis.inference.semantic_rows
         for relation in self.inventory.operations:
             if relation.kind != "capacity" or relation.payload.instance != inst:
                 continue
             local, sense = (
                 relation.payload.local, relation.payload.sense,
             )
-            for step in range(self.point_count):
+            suffix = "plan_max" if sense == "le" else "plan_min"
+            prefix = f"{inst}__{local}__{suffix}__t"
+            sem_arr = sem_rows_map.get(relation.identity)
+            if sem_arr is not None and len(sem_arr) == n_pts and n_pts > 0:
+                sem_np = np.frombuffer(sem_arr, dtype=np.int64)
+                if bool(np.all(sem_np >= 0)):
+                    self._checkpoint()
+                    self.rows.append_existing_patterned_batch(
+                        prefix,
+                        sem_np,
+                        constant=0.0,
+                        rhs=0.0,
+                        source_info=(f"relation:{relation.identity}", "capacity", "step"),
+                    )
+                    self._source(relation.identity, "capacity", "step", n_pts - 1)
+                    continue
+            for step in range(n_pts):
                 self._source(relation.identity, "capacity", "step", step)
-                suffix = "plan_max" if sense == "le" else "plan_min"
                 self.rows.append_semantic(
-                    f"{inst}__{local}__{suffix}__t{step}",
+                    f"{prefix}{step}",
                     self.analysis.semantic_row_slot(relation.identity, step),
                     sense=sense,
                 )
@@ -2801,12 +2992,6 @@ class _ProjectBuilder:
         known = dict(statics["prop_const"])
         known[TIMELINE_STEP_DURATION_VAR] = self.step_s
         series_by_name = statics["series"]
-        # Each production step consumes its *own* proven interval. Do not
-        # reuse point-0 inference for the rest of the operating horizon.
-        # The bound property and step-column table are *already* declared.
-        # Capture them once per instance; only the step index changes. The
-        # shared template binder can now produce one final global-column
-        # LinearConstraint instead of local DTO -> qualified duplicate DTO.
         current_step = 0
         bound_properties = {
             name: column for (device, name), column in self.bound_prop.items()
@@ -2853,9 +3038,208 @@ class _ProjectBuilder:
         ]
         append_existing = self.rows.append_existing
         stats = self.template_stats
+        n_pts = self.point_count
+        block_size = self.template_block_size
+        if not isinstance(block_size, int) or isinstance(block_size, bool) or block_size <= 0:
+            raise ValueError("internal template block size must be positive")
+        stats["technical_blocks"] += (n_pts + block_size - 1) // block_size if n_pts > 0 else 0
+
+        # Vectorized family-level fast paths:
+        #   1) 100% reused affine technical rows -> bulk CSR reference + lazy row names.
+        #   2) Constant-factor x*y=0 mutex families -> vectorized Big-M classification & emission.
+        # Any remaining family falls back to exact per-step scalar binding.
+        fallback_families: list[tuple[Any, TechnicalTemplate, str, Any]] = []
+        b_lo_np = np.frombuffer(self.symbol_slots.lower, dtype=np.float64)
+        b_hi_np = np.frombuffer(self.symbol_slots.upper, dtype=np.float64)
+        b_len = len(b_lo_np)
+        sense_le = self.rows.data.SENSES.index("le")
+        origin_fallback = self.rows.data.ensure_origin(None, None, "scalar")
+        _MUTEX_FAIL = object()
+
+        for family, template, row_prefix, row_cache in family_items:
+            self._checkpoint()
+            if n_pts == 0:
+                continue
+            # Path 1: All steps already lowered during bound analysis
+            if row_cache is not None and len(row_cache.rows) == n_pts:
+                rc_np = np.frombuffer(row_cache.rows, dtype=np.int64)
+                if bool(np.all(rc_np != -1)):
+                    pos_mask = rc_np >= 0
+                    n_pos = int(np.count_nonzero(pos_mask))
+                    if n_pos == n_pts:
+                        self.rows.append_existing_patterned_batch(
+                            row_prefix,
+                            rc_np,
+                            source_info=(f"technical:{family.identity}", "equation", "step"),
+                        )
+                    elif n_pos > 0:
+                        steps_pos = np.flatnonzero(pos_mask)
+                        self.rows.append_existing_patterned_batch(
+                            row_prefix,
+                            rc_np[steps_pos],
+                            steps_pos,
+                            source_info=(f"technical:{family.identity}", "equation", "step"),
+                        )
+                    stats["affine_direct_rows"] += n_pos
+                    stats["technical_reuses"] += n_pts
+                    self._source(family.identity, "equation", "step", n_pts - 1, kind="technical")
+                    continue
+
+            # Path 2: Vectorized constant-factor mutex lowering (matches linear.lower_mutex bit-for-bit)
+            if (
+                row_cache is None
+                and (template.lhs_mutex is not None or template.rhs_mutex is not None)
+                and not any(ref in series_by_name for ref in template.refs)
+            ):
+                where0 = f"关系 {template.relation_id!r} 实例 {inst!r} step 0: "
+                try:
+                    pair = resolve_mutex_pair(
+                        template, step=0, known=known, initial=initial, where=where0,
+                    )
+                except LoweringUnsupportedError:
+                    pair = _MUTEX_FAIL
+                if pair is None:
+                    stats["technical_binds"] += n_pts
+                    self._source(family.identity, "equation", "step", n_pts - 1, kind="technical")
+                    continue
+                if pair is not _MUTEX_FAIL:
+                    (x_name, x_off), (y_name, y_off) = pair
+                    if (
+                        x_off == 0
+                        and y_off == 0
+                        and x_name != y_name
+                        and x_name not in bound_properties
+                        and y_name not in bound_properties
+                    ):
+                        x_cols = self.inventory.step_columns.get((inst, x_name))
+                        y_cols = self.inventory.step_columns.get((inst, y_name))
+                        if (
+                            x_cols is not None
+                            and y_cols is not None
+                            and len(x_cols) == n_pts
+                            and len(y_cols) == n_pts
+                        ):
+                            x_pref = x_cols[0][:-1] if x_cols[0].endswith("__t0") else None
+                            y_pref = y_cols[0][:-1] if y_cols[0].endswith("__t0") else None
+                            rel_id = family.relation.id
+                            b_pref = f"{inst}__{rel_id}__mutex__t"
+                            if (
+                                x_pref is not None
+                                and y_pref is not None
+                                and x_cols[-1] == f"{x_pref}{n_pts - 1}"
+                                and y_cols[-1] == f"{y_pref}{n_pts - 1}"
+                                and x_pref != b_pref
+                                and y_pref != b_pref
+                                and not b_pref.startswith(x_pref)
+                                and not x_pref.startswith(b_pref)
+                                and not b_pref.startswith(y_pref)
+                                and not y_pref.startswith(b_pref)
+                            ):
+                                x_slots = self.symbol_slots.symbols.ensure_batch(x_cols)
+                                y_slots = self.symbol_slots.symbols.ensure_batch(y_cols)
+                                xs_np = np.frombuffer(x_slots, dtype=np.uint32)
+                                ys_np = np.frombuffer(y_slots, dtype=np.uint32)
+                                if int(xs_np.max()) >= b_len or int(ys_np.max()) >= b_len:
+                                    fallback_families.append((family, template, row_prefix, row_cache))
+                                    continue
+                                x_lo = b_lo_np[xs_np]
+                                x_hi = b_hi_np[xs_np]
+                                y_lo = b_lo_np[ys_np]
+                                y_hi = b_hi_np[ys_np]
+                                zero_box = ((x_lo == 0.0) & (x_hi == 0.0)) | ((y_lo == 0.0) & (y_hi == 0.0))
+                                with np.errstate(invalid="ignore"):
+                                    x_nz = (~zero_box) & ((x_lo > 0.0) | (x_hi < 0.0))
+                                    y_nz = (~zero_box) & (~x_nz) & ((y_lo > 0.0) | (y_hi < 0.0))
+                                if not bool(np.any(x_nz | y_nz)):
+                                    bigm_mask = ~zero_box
+                                    bigm_steps = np.flatnonzero(bigm_mask)
+                                    n_bigm = len(bigm_steps)
+                                    if n_bigm == 0:
+                                        stats["technical_binds"] += n_pts
+                                        self._source(family.identity, "equation", "step", n_pts - 1, kind="technical")
+                                        continue
+                                    bx_lo = x_lo[bigm_steps]
+                                    bx_hi = x_hi[bigm_steps]
+                                    by_lo = y_lo[bigm_steps]
+                                    by_hi = y_hi[bigm_steps]
+                                    with np.errstate(invalid="ignore"):
+                                        valid_bigm = (
+                                            np.isfinite(bx_lo) & (bx_lo >= 0.0)
+                                            & np.isfinite(bx_hi) & (bx_hi > 0.0)
+                                            & np.isfinite(by_lo) & (by_lo >= 0.0)
+                                            & np.isfinite(by_hi) & (by_hi > 0.0)
+                                        )
+                                    if bool(np.all(valid_bigm)):
+                                        b_names = [f"{b_pref}{st}" for st in bigm_steps.tolist()]
+                                        b_slots = self.symbol_slots.symbols.ensure_batch(b_names)
+                                        bs_np = np.frombuffer(b_slots, dtype=np.uint32)
+                                        self.variables.declare_batch_slots(
+                                            b_slots,
+                                            0.0,
+                                            1.0,
+                                            "binary",
+                                            source_info=(f"technical:{family.identity}", "mutex", "step"),
+                                            indices_arr=bigm_steps,
+                                        )
+                                        # Build interleaved CSR rows:
+                                        #   row 2*i:     1.0 * x - mx * b <= 0.0
+                                        #   row 2*i + 1: 1.0 * y + my * b <= my
+                                        n_rows = 2 * n_bigm
+                                        cols_2d = np.empty((n_rows, 2), dtype=np.uint32)
+                                        vals_2d = np.empty((n_rows, 2), dtype=np.float64)
+                                        xs_m = xs_np[bigm_steps]
+                                        ys_m = ys_np[bigm_steps]
+                                        if x_pref < b_pref:
+                                            cols_2d[0::2, 0] = xs_m
+                                            vals_2d[0::2, 0] = 1.0
+                                            cols_2d[0::2, 1] = bs_np
+                                            vals_2d[0::2, 1] = -bx_hi
+                                        else:
+                                            cols_2d[0::2, 0] = bs_np
+                                            vals_2d[0::2, 0] = -bx_hi
+                                            cols_2d[0::2, 1] = xs_m
+                                            vals_2d[0::2, 1] = 1.0
+                                        if y_pref < b_pref:
+                                            cols_2d[1::2, 0] = ys_m
+                                            vals_2d[1::2, 0] = 1.0
+                                            cols_2d[1::2, 1] = bs_np
+                                            vals_2d[1::2, 1] = by_hi
+                                        else:
+                                            cols_2d[1::2, 0] = bs_np
+                                            vals_2d[1::2, 0] = by_hi
+                                            cols_2d[1::2, 1] = ys_m
+                                            vals_2d[1::2, 1] = 1.0
+                                        start_rid = self.rows.data.append_csr_batch(
+                                            np.full(n_rows, 2, dtype=np.uint64),
+                                            cols_2d.ravel(),
+                                            vals_2d.ravel(),
+                                            np.zeros(n_rows, dtype=np.float64),
+                                            sense_le,
+                                            origin_fallback,
+                                            np.zeros(n_rows, dtype=np.uint32),
+                                        )
+                                        rids_2m = np.arange(start_rid, start_rid + n_rows, dtype=np.uint32)
+                                        rhs_2m = np.zeros(n_rows, dtype=np.float64)
+                                        rhs_2m[1::2] = by_hi
+                                        self.rows.append_interleaved_pair_batch(
+                                            f"{inst}__{rel_id}__mutex_x__t",
+                                            f"{inst}__{rel_id}__mutex_y__t",
+                                            rids_2m,
+                                            bigm_steps,
+                                            rhs_2m,
+                                            source_info=(f"technical:{family.identity}", "mutex", "step"),
+                                        )
+                                        stats["technical_binds"] += n_pts
+                                        stats["mutex_fallback_relations"] += n_bigm
+                                        self._source(family.identity, "mutex", "step", int(bigm_steps[-1]), kind="technical")
+                                        continue
+
+            fallback_families.append((family, template, row_prefix, row_cache))
+
+        if not fallback_families:
+            return
 
         for block in self._blocks():
-            stats["technical_blocks"] += 1
             for step in block:
                 current_step = step
                 self._checkpoint()
@@ -2863,7 +3247,7 @@ class _ProjectBuilder:
                     for name, values in series_by_name.items():
                         known[name] = values[step]
                 bounds: dict[str, tuple[float | None, float | None]] | None = None
-                for family, template, row_prefix, row_cache in family_items:
+                for family, template, row_prefix, row_cache in fallback_families:
                     self._source(family.identity, "equation", "step", step, kind="technical")
                     reused = None if row_cache is None else int(row_cache.rows[step])
                     if reused is not None and reused != -1:
@@ -2886,13 +3270,9 @@ class _ProjectBuilder:
                     stats["technical_binds"] += 1
                     if lowered.variables:
                         self._source(family.identity, "mutex", "step", step, kind="technical")
-                        # Exact Big-M mutex lowering still requires declaring
-                        # and qualifying its new auxiliary binary column.
                         stats["mutex_fallback_relations"] += 1
                         self._emit_lowered(inst, family.relation.id, step, lowered)
                     else:
-                        # Affine rows are already fully qualified and validated.
-                        # Constant tautologies produce no row as before.
                         stats["affine_direct_rows"] += len(lowered.constraints)
                         self.rows.extend(lowered.constraints)
 
@@ -2975,22 +3355,54 @@ class _ProjectBuilder:
 
     def _build_network_rows(self) -> None:
         """Expand sealed conservation and closure, not raw connections."""
+        n_pts = self.point_count
+        sem_rows_map = self.analysis.inference.semantic_rows
         for operation in self.analysis.relations("closed_port"):
             spec = operation.payload
-            for step in range(self.point_count):
+            prefix = f"closed__{spec.instance}__{spec.interface}__t"
+            sem_arr = sem_rows_map.get(operation.identity)
+            if sem_arr is not None and len(sem_arr) == n_pts and n_pts > 0:
+                sem_np = np.frombuffer(sem_arr, dtype=np.int64)
+                if bool(np.all(sem_np >= 0)):
+                    self._checkpoint()
+                    self.rows.append_existing_patterned_batch(
+                        prefix,
+                        sem_np,
+                        constant=0.0,
+                        rhs=0.0,
+                        source_info=(f"relation:{operation.identity}", "closed_port", "step"),
+                    )
+                    self._source(operation.identity, "closed_port", "step", n_pts - 1)
+                    continue
+            for step in range(n_pts):
                 self._checkpoint()
                 self._source(operation.identity, "closed_port", "step", step)
                 self.rows.append_semantic(
-                    f"closed__{spec.instance}__{spec.interface}__t{step}",
+                    f"{prefix}{step}",
                     self.analysis.semantic_row_slot(operation.identity, step),
                 )
         for operation in self.analysis.relations("bus"):
             spec = operation.payload
-            for step in range(self.point_count):
+            prefix = f"bus__{spec.carrier}__{spec.bus_index}__t"
+            sem_arr = sem_rows_map.get(operation.identity)
+            if sem_arr is not None and len(sem_arr) == n_pts and n_pts > 0:
+                sem_np = np.frombuffer(sem_arr, dtype=np.int64)
+                if bool(np.all(sem_np >= 0)):
+                    self._checkpoint()
+                    self.rows.append_existing_patterned_batch(
+                        prefix,
+                        sem_np,
+                        constant=0.0,
+                        rhs=0.0,
+                        source_info=(f"relation:{operation.identity}", "balance", "step"),
+                    )
+                    self._source(operation.identity, "balance", "step", n_pts - 1)
+                    continue
+            for step in range(n_pts):
                 self._checkpoint()
                 self._source(operation.identity, "balance", "step", step)
                 self.rows.append_semantic(
-                    f"bus__{spec.carrier}__{spec.bus_index}__t{step}",
+                    f"{prefix}{step}",
                     self.analysis.semantic_row_slot(operation.identity, step),
                 )
 
@@ -4722,7 +5134,7 @@ class _ProjectBuilder:
                 "instance_id": inst,
                 "variable_id": local,
                 "unit": self._step_units[(inst, local)],
-                "columns": self._step_columns[(inst, local)],
+                "columns": list(self._step_columns[(inst, local)]),
             })
         for selection in sorted(
             self.doc["outputs"].get("system_series", []),
@@ -4732,7 +5144,8 @@ class _ProjectBuilder:
             scope = f"system:{block}"
             out.append({
                 "series_id": f"{scope}.{local}", "block": block, "variable": local,
-                "unit": self._step_units[(scope, local)], "columns": self._step_columns[(scope, local)],
+                "unit": self._step_units[(scope, local)],
+                "columns": list(self._step_columns[(scope, local)]),
             })
         return tuple(out)
 
@@ -5184,15 +5597,26 @@ class _ProjectBuilder:
         """
         if self.analysis is None or self.analysis.inference.conflicts:
             return {}
-        out: dict[str, float] = {}
         bounds = self.symbol_slots
         names = bounds.names
-        for decl in range(len(self.variables.slots)):
-            slot = self.variables.slots[decl]
-            eff_lo, eff_hi = bounds.endpoints(slot)
-            if eff_lo == 0.0 and eff_hi == 0.0:
-                out[names[slot]] = 0.0
-        return out
+        if not self.variables.slots:
+            return {}
+        slots_np = np.frombuffer(self.variables.slots, dtype=np.uint32)
+        b_lo_np = np.frombuffer(bounds.lower, dtype=np.float64)
+        b_hi_np = np.frombuffer(bounds.upper, dtype=np.float64)
+        s_in = slots_np[slots_np < len(b_lo_np)]
+        zero_slots = s_in[(b_lo_np[s_in] == 0.0) & (b_hi_np[s_in] == 0.0)]
+        return {names[int(s)]: 0.0 for s in zero_slots.tolist()}
+
+    def _proven_zero_slots(self) -> np.ndarray | None:
+        if self.analysis is None or self.analysis.inference.conflicts or not self.variables.slots:
+            return None
+        bounds = self.symbol_slots
+        slots_np = np.frombuffer(self.variables.slots, dtype=np.uint32)
+        b_lo_np = np.frombuffer(bounds.lower, dtype=np.float64)
+        b_hi_np = np.frombuffer(bounds.upper, dtype=np.float64)
+        s_in = slots_np[slots_np < len(b_lo_np)]
+        return s_in[(b_lo_np[s_in] == 0.0) & (b_hi_np[s_in] == 0.0)]
 
     def build(self) -> tuple[SparseModel, Mapping[str, str], str]:
         try:
@@ -5296,7 +5720,7 @@ class _ProjectBuilder:
         )
         return (
             model,
-            MappingProxyType(dict(sorted(self.unit_map.items()))),
+            self.unit_map.readonly_view(),
             objective_unit,
         )
 
@@ -5312,7 +5736,7 @@ class _ProjectBuilder:
             self.rows,
             objective.freeze(),
             self.doc["planning"]["objective"]["sense"],
-            proven_fixed=self.proven_fixed_values(),
+            proven_zero_slots=self._proven_zero_slots(),
             checkpoint=self._checkpoint,
             sos1=self._tax_sos1,
             non_affine_names=epigraph_names,
@@ -5322,7 +5746,7 @@ class _ProjectBuilder:
         )
         return (
             direct.model,
-            MappingProxyType(dict(sorted(self.unit_map.items()))),
+            self.unit_map.readonly_view(),
             objective_unit,
             direct,
         )

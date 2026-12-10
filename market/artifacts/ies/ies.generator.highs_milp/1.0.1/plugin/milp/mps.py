@@ -24,8 +24,6 @@ _RHS_NAME = "RHS1"
 _BOUND_NAME = "BND1"
 _MODEL_NAME = "IES_MILP"
 
-_SENSE_ROWS = {"eq": "E", "le": "L", "ge": "G"}
-
 _CHUNK_BYTES = 65_536
 
 __all__ = ["iter_mps_chunks", "write_mps"]
@@ -50,24 +48,35 @@ def _mps_records(model: SparseModel, stop: StopProbe | None) -> Iterator[str]:
     yield "ROWS"
     yield f" N  {_OBJECTIVE_ROW}"
     rows = model.rows
-    for index, declaration in enumerate(model.row_order):
-        if index % 128 == 0:
+    r_names = rows.names.fast_seq()
+    r_ids = rows.row_ids
+    r_senses = rows.data.senses
+    sense_chars = ("E", "L", "G")
+    row_order = model.row_order
+    col_order = model.column_order
+    for index, declaration in enumerate(row_order):
+        if stop is not None and (index & 127) == 0:
             checkpoint()
-        sense = rows.data.SENSES[rows.data.senses[rows.row_ids[declaration]]]
-        yield f" {_SENSE_ROWS[sense]}  {rows.names[declaration]}"
+        yield f" {sense_chars[r_senses[r_ids[declaration]]]}  {r_names[declaration]}"
     yield "COLUMNS"
     columns = ColumnEntries(model, checkpoint)
     c_offsets = columns.offsets
     c_rows = columns.rows
     c_values = columns.values
-    r_names = rows.names
+    col_names = model.columns.symbols.names
+    col_slots = model.columns.slots
+    col_lower = model.columns.lower
+    col_upper = model.columns.upper
+    col_kinds = model.columns.kinds
     in_integer = False
-    for var_index, declaration in enumerate(model.column_order):
-        if var_index % 128 == 0:
+    for var_index, declaration in enumerate(col_order):
+        if stop is not None and (var_index & 127) == 0:
             checkpoint()
-        name, lower, upper, kind = model.columns.values_at(declaration)
-        general_integer = kind == "binary" and not (
-            lower == 0.0 and upper == 1.0
+        name = col_names[col_slots[declaration]]
+        lo = col_lower[declaration]
+        hi = col_upper[declaration]
+        general_integer = bool(col_kinds[declaration]) and not (
+            lo == 0.0 and hi == 1.0
         )
         if general_integer and not in_integer:
             yield "    INTORG    'MARKER'                 'INTORG'"
@@ -93,40 +102,42 @@ def _mps_records(model: SparseModel, stop: StopProbe | None) -> Iterator[str]:
     if in_integer:
         yield "    INTEND    'MARKER'                 'INTEND'"
     yield "RHS"
-    for index, declaration in enumerate(model.row_order):
-        if index % 128 == 0:
+    r_rhs = rows.rhs
+    r_consts = rows.constants
+    for index, declaration in enumerate(row_order):
+        if stop is not None and (index & 127) == 0:
             checkpoint()
-        rhs = rows.rhs[declaration] - rows.constants[declaration]
+        rhs = r_rhs[declaration] - r_consts[declaration]
         if rhs != 0:
-            yield f"    {_RHS_NAME}  {rows.names[declaration]}  {_num(rhs)}"
+            yield f"    {_RHS_NAME}  {r_names[declaration]}  {rhs!r}"
     yield "BOUNDS"
-    for index, declaration in enumerate(model.column_order):
-        if index % 128 == 0:
+    for index, declaration in enumerate(col_order):
+        if stop is not None and (index & 127) == 0:
             checkpoint()
-        name, lower, upper, kind = model.columns.values_at(declaration)
-        if kind == "binary" and lower == 0.0 and upper == 1.0:
+        name = col_names[col_slots[declaration]]
+        lo = col_lower[declaration]
+        hi = col_upper[declaration]
+        if col_kinds[declaration] and lo == 0.0 and hi == 1.0:
             yield f" BV       {_BOUND_NAME}  {name}"
             continue
-        if lower is None and upper is None:
+        has_lo = lo == lo
+        has_hi = hi == hi
+        if not has_lo and not has_hi:
             yield f" FR       {_BOUND_NAME}  {name}"
             continue
-        if (
-            lower is not None
-            and upper is not None
-            and lower == upper
-        ):
-            yield f" FX       {_BOUND_NAME}  {name}  {_num(lower)}"
+        if has_lo and has_hi and lo == hi:
+            yield f" FX       {_BOUND_NAME}  {name}  {lo!r}"
             continue
-        if lower is None:
+        if not has_lo:
             # 无下界即 -inf：有限上界须用 MI+UP 表达。FR+UP 会被 HiGHS
             # 判“BOUNDS 重复定义”丢弃 UP 行导致上界丢失（已实证）。
             yield f" MI       {_BOUND_NAME}  {name}"
-            if upper != 0:
-                yield f" UP       {_BOUND_NAME}  {name}  {_num(upper)}"
+            if hi != 0:
+                yield f" UP       {_BOUND_NAME}  {name}  {hi!r}"
             continue
-        yield f" LO       {_BOUND_NAME}  {name}  {_num(lower)}"
-        if upper is not None:
-            yield f" UP       {_BOUND_NAME}  {name}  {_num(upper)}"
+        yield f" LO       {_BOUND_NAME}  {name}  {lo!r}"
+        if has_hi:
+            yield f" UP       {_BOUND_NAME}  {name}  {hi!r}"
     if model.sos1:
         yield "SOS"
         for name, x, y in model.sos1:
