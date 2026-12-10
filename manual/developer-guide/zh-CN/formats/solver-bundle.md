@@ -100,30 +100,30 @@ Bundle 内输入与输出文件统一采用可重复按块读取的只读内容�
 | `payments_applied` | `[{t, ratio, amount}]`（保留同 `t` 多笔付款） |
 | `net_cashflows` | `[{id, t, direction, amount}]`，按 `(t, id)` 排序 |
 | `annual_operation` | `[{financial_year, energy_net, variable_om, fixed_om, maintenance, demand_charge, net}]`；`net` 已一次性扣除当年各费用 |
-| `monthly_demand` | `[{billing_id, charge_id, calendar_year, calendar_month, financial_year, peak_power, peak_unit, rate, charge}]`，按 `(billing_id, calendar_year, calendar_month)` 排序 |
-| `tax_cash.vat` | `[{pool, month, paid, refund_claimed, refund_arrived, carry, receivable}]`（按池及月 `1..12E` 记录） |
-| `tax_cash.vat_rules` | `[{rule, pool, month, output_tax, deductible_input}]`（按规则记录确认额，不拆摊池实缴） |
+| `monthly_demand` | `[{instance_id, interface_id, calendar_year, calendar_month, financial_year, peak_power, peak_unit, rate, charge}]`，按 `(instance_id, interface_id, calendar_year, calendar_month)` 排序 |
+| `tax_cash.vat` | `[{pool, month, output_tax, deductible_input, paid, refund_claimed, refund_arrived, carry, receivable}]`（按池及月 `1..12E` 记录） |
+| `tax_cash.vat_categories` | `[{tax_category, pool, month, output_tax, deductible_input}]`（按财税科目记录确认额，不拆摊池实缴） |
 | `tax_cash.refunds` | `[{pool, period, arrival_period, amount}]` |
-| `tax_cash.income` | `[{rule, year, taxable_base, loss_used, loss_generated, loss_expired, assessed, tax}]`（每所得税规则每年 `1..E` 一行） |
-| `tax_cash.depreciation` | `[{rule, base_from, year, amount}]`；`base_from` 保留来源判别联合 |
-| `tax_cash.loss_balances` | `[{rule, vintage_id, year, last_usable_year, amount}]` |
+| `tax_cash.income` | `[{year, taxable_base, loss_used, loss_generated, loss_expired, assessed, tax}]`（每年 `1..E` 一行） |
+| `tax_cash.depreciation` | `[{tax_category, base_from, year, amount}]`；`base_from` 标识设备建设/资本化维护或组合资产来源 |
+| `tax_cash.loss_balances` | `[{vintage_id, year, last_usable_year, amount}]` |
 | `annual_net_flows` | 按 `t=0..evaluation_years` 排列的完整税后现金流 |
 
 ### 关联维护金额协议
 
-维护支出中的确定金额与规模/建设成本关联项均通过冻结仿射表达式节点在 `annual_operation[].maintenance` 求值恢复为十进制字符串；`net_cashflows[].amount` 同样复用冻结表达式节点，保证与主规划模型同源一致。
+新建设备 `economics.maintenance` 中的三类维护项（`annual_constant`、`annual_series` 与 `interface_flow`）均通过冻结仿射表达式节点在 `annual_operation[].maintenance`（及各自财税科目归集路径）求值恢复为十进制字符串；`net_cashflows[].amount` 同样复用冻结表达式节点，保证与主规划模型同源一致。
 
 ## 关系事实映射
 
-扩展财务关系及[评价比较](../contracts.md#评价范围与冻结基准)在 `financial_facts` 中封存以下同次解结构（按身份与期间排序，未启用项输出 `[]`）：
+设备费用明细、扩展财务关系及[评价比较](../contracts.md#评价范围与冻结基准)在 `financial_facts` 中封存以下同次解结构（按身份与期间排序，未启用项输出 `[]`）：
 
 | 字段 | 结构与语义 |
 |---|---|
-| `cost_items` | `[{instance_id, finance_type, component, item_id, axis, period, raw, gross, deductible_input, net_basis, unit}]`（已含于总分量金额中，不额外重复扣减现金） |
+| `cost_items` | `[{instance_id, component, item_id, tax_category, axis, period, raw, gross, deductible_input, net_basis, unit}]`（已含于总分量金额中，不额外重复扣减现金） |
 | `amounts` | `[{id, axis, unit, values: [{period, value}]}]`（`scalar` 的 `period` 为 `0`） |
-| `cash_movements` | `[{id, axis, period, direction, price_basis, raw, gross, deductible_input, net_basis, output_tax, net_revenue, payments: [{at, ratio, amount}], end_unpaid}]`（期内付款进入 `annual_net_flows`，期外归入 `end_unpaid`） |
-| `assets` | `[{id, basis, capitalized_at, available_from, book_values: [{year, value}]}]`（折旧明细归入 `tax_cash.depreciation`） |
-| `tax_cash.derived` | `[{rule, axis, period, assessed, payment_period, paid}]`（实际支付按 `payment_period` 进入现金流） |
+| `cash_movements` | `[{id, axis, period, direction, tax_category, raw, gross, deductible_input, net_basis, output_tax, net_revenue, payments: [{at, ratio, amount}], end_unpaid}]`（期内付款进入 `annual_net_flows`，期外归入 `end_unpaid`） |
+| `assets` | `[{id, tax_category, basis, capitalized_at, available_from, book_values: [{year, value}]}]`（折旧明细归入 `tax_cash.depreciation`） |
+| `tax_cash.derived` | `[{surtax_id, axis, period, assessed, payment_period, paid}]`（实际支付按 `payment_period` 进入现金流） |
 | `comparison` | `{mode}`；`reference` 附 `{baseline_source, comparability, facts}`；`difference` 另附 `baseline_net_flows` 与 `evaluation_net_flows`（保持候选 `annual_net_flows` 不被覆盖） |
 
 ### 税额引用与封存字段
@@ -132,11 +132,10 @@ Bundle 内输入与输出文件统一采用可重复按块读取的只读内容�
 
 | `source` 类别 | `measure` | 封存路径与字段 | 轴与取值期间 |
 |---|---|---|---|
-| VAT 规则 | `output_tax` / `deductible_input` | `tax_cash.vat_rules[rule=id, month=p].output_tax` / `.deductible_input` | `tax_month`（确认月 `p`） |
-| VAT 抵扣池 | `paid` / `refund_confirmed` / `refund_received` / `credit_balance` / `receivable` | `tax_cash.vat[pool=id, month=p].paid` / `.refund_claimed` / `.refund_arrived` / `.carry` / `.receivable` | `tax_month`（月 `p`） |
-| 所得税规则 | `taxable_base` / `loss_used` / `assessed` / `paid` | `tax_cash.income[rule=id, year=y].taxable_base` / `.loss_used` / `.assessed` / `.tax` | `financial_year`（评价年 `y`） |
-| 派生税规则 | `assessed` | `tax_cash.derived[rule=id, period=p].assessed` | 本规则轴（应计期 `p`） |
-| 派生税规则 | `paid` | `tax_cash.derived[rule=id, payment_period=p].paid` | 本规则轴（支付期 `p`） |
+| VAT 抵扣池 | `output_tax` / `deductible_input` / `paid` / `refund_confirmed` / `refund_received` / `credit_balance` / `receivable` | `tax_cash.vat[pool=id, month=p].output_tax` / `.deductible_input` / `.paid` / `.refund_claimed` / `.refund_arrived` / `.carry` / `.receivable` | `tax_month`（月 `p`） |
+| 企业所得税 | `taxable_base` / `loss_used` / `assessed` / `paid` | `tax_cash.income[year=y].taxable_base` / `.loss_used` / `.assessed` / `.tax` | `financial_year`（评价年 `y`） |
+| 附加税/派生税 | `assessed` | `tax_cash.derived[surtax_id=id, period=p].assessed` | 本规则轴（应计期 `p`） |
+| 附加税/派生税 | `paid` | `tax_cash.derived[surtax_id=id, payment_period=p].paid` | 本规则轴（支付期 `p`） |
 
 ## 构模来源映射
 

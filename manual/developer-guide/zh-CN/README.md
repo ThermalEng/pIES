@@ -28,9 +28,9 @@
 | 新增内置设备或维护设备描述目录 | [设备目录](modules/devices.md)、[设备模型 YAML](formats/device-model-yaml.md) |
 | 编写或校验设备/价格时序 CSV | [设备数据 CSV](formats/device-data-csv.md)、[价格序列 CSV](formats/price-series-csv.md) |
 | 受限技术方程解析与数学贡献转换 | [技术方程建模](modules/modeling.md) |
-| 装配图校验、端口网络边界与系统方程 | [装配与检查](modules/assembly.md)、[装配 YAML](formats/assembly-yaml.md)、[网络边界与系统方程](formats/network-relations.md) |
-| 财务三件套、命名金额、税务规则与项目评价 | [财务计算](modules/finance.md)、[财务 YAML](formats/finance-yaml.md)、[命名金额、支付与资产](formats/finance-relations.md) |
-| 评估范围、冻结基准与年度维护来源 | [公共契约](contracts.md#评价范围与冻结基准)、[年度维护金额来源](contracts.md#年度维护金额来源) |
+| 装配图校验、设备内聚经济配置、端口网络边界与系统方程 | [装配与检查](modules/assembly.md)、[装配 YAML](formats/assembly-yaml.md)、[网络边界与系统方程](formats/network-relations.md) |
+| 地区通用财税规则、标准财税科目、命名金额与项目评价 | [财务计算](modules/finance.md)、[财务 YAML](formats/finance-yaml.md)、[命名金额、支付与资产](formats/finance-relations.md) |
+| 评估范围、冻结基准与维护费归口说明 | [公共契约](contracts.md#评价范围与冻结基准)、[年度维护金额来源](contracts.md#年度维护金额来源) |
 | 数学问题构建与 Solver Bundle 生成 | [计算生成器](modules/generators.md)、[Solver Bundle](formats/solver-bundle.md) |
 | 隔离执行求解命令与回执采集 | [求解运行时](modules/solver-runtime.md) |
 | 计算全链路、预测算法与结果适配 | [计算生成与求解](modules/engines.md) |

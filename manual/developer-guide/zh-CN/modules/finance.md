@@ -6,9 +6,9 @@
 
 ## 职责与边界
 
-- **财务三件套管理**：拥有 `FinanceProfile`、`FinanceOverrides` 与 `EffectiveFinanceConfig` 的领域校验与确定性合并语义，向装配、规划与计算暴露不可变的 `EffectiveFinanceConfig` 快照（字段结构以[财务 YAML 契约](../formats/finance-yaml.md)为唯一正文）。
-- **成本分量与计价语义**：提供 `upfront_capex`（建设期一次性）、`annual_fixed_om`（币种/年）、`period_variable_om`（运行量费用）及 `tariff_bindings` 能源购售贡献（`purchase` 为 `+raw_charge`，`sale` 为 `-raw_charge`，负电价自然反转符号）。各分量时间口径独立，按年分量与窗口合计相加前须乘以显式时间跨度（如 `1 year`）。
-- **严格与技术解耦**：设备模型 `ies.device-model` 不包含任何价格或成本；装配通过显式 `finance_binding`（`costed` / `none`）、`tariff_bindings` 与 `demand_bindings` 绑定成本和计费关系，严禁按设备名称或技术接口方向猜测经济属性。
+- **地区通用财税三件套管理**：拥有地区 `FinanceProfile`、项目 `FinanceOverrides` 与 `EffectiveFinanceConfig` 的领域校验与确定性合并语义，向装配、规划与计算暴露不可变的地区通用财税与 `tax_categories` 科目快照（字段结构以[财务 YAML 契约](../formats/finance-yaml.md)为唯一正文）。
+- **设备内聚费用与财税科目衔接**：设备具体建设费（`construction`）、混合维护费（`maintenance[]`：`annual_constant` + `annual_series` + `interface_flow`）、端口能源购售费（`energy_tariffs`：`purchase` 为 `+raw_charge`，`sale` 为 `-raw_charge`，负电价自然反转符号；支持常量、分时序列、分月日曲线与按月梯度计价）及按自然月最大使用容量费直接声明在装配设备实例上，每项通过 `tax_category` 引用地区标准财税科目进入增值税留抵池与企业所得税/折旧核算。
+- **严格与技术模型解耦**：设备模型 `ies.device-model` 不包含任何价格、成本或税率；项目装配实例按 `existing` / `new` 显式声明 `economics` 与 `tax_category`，严禁按设备名称或技术接口物理流向隐式猜测经济属性或财税科目。
 
 ### 评价边界与基准
 
@@ -67,11 +67,11 @@ maximize NPV_after_tax(x) = Σ(t=0..H) CF[t](x) / (1 + r)^t
 
 ### 运行期换新与指标口径
 
-维持运行能力的维护与部件换新支出通过任务提交的 `maintenance_expenses` 清单显式申报发生评价年与金额来源（支持确定金额、`scale_unit_cost` 与 `cost_component_share` 组合，详见[公共契约](../contracts.md#年度维护金额来源)）。每笔条目在冻结清单中的 `(year, position)` 作为进项抵扣与所得税折旧/扣除的唯一身份；已纳入 O&M 的费用不再重复扣减。
+新建设备运行期内的日常维保、按运行量计取的变动维护与周期性部件换新/大修支出直接在装配实例 `devices.<id>.economics.maintenance[]` 中混合相加声明（详见[新建设备：建设费与混合维护费](../formats/assembly-yaml.md#新建设备construction-与混合-maintenance)）。其中绑定 `kind: operating` 财税科目的维护项在发生当年计入经营支出与税前扣除；绑定 `kind: capital` 财税科目的 `annual_series` 周期大修项在发生当月按科目拆算可抵进项增值税，并将净支出自下一运营年起按科目折旧年限直线折旧，不在发生当年重复作费用全额扣除。
 
-### 月最大需量计费
+### 按使用的最大容量计费
 
-启用 `demand_bindings` 后，按各运营自然月（由项目基线与公历推导，含闰年）绑定受电 `out` 功率接口的月最大瞬时功率乘以 `demand_charges` 费率逐月计费，纳入同一次优化并按运营年汇入年度净额。零费率绑定仍记录真实月峰值与零费用；无绑定则不产生月账单。
+已建（含虚拟购售边界）设备的单向非负功率端口配置 `max_capacity_charge` 后，按各运营公历自然月（由项目基线与公历推导，含闰年）该端口实际使用的最大瞬时功率乘以月费率逐月计费，按端口关联的 `tax_category` 计入增值税与所得税，纳入同一次优化并按运营年汇入年度净额。零费率仍记录真实月峰值与零费用；未配置时不产生月容量账单。
 
 ### 封存评价块 `financial_evaluation` 与评价视角（`perspective`）
 

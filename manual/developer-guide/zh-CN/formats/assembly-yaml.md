@@ -1,8 +1,8 @@
 # 装配 YAML
 
-> 契约标识：`ies.assembly`；目标 `schema_version`：`"1.0.0"`；推荐文件名：`<assembly-id>.assembly.yaml`
+> 契约标识：`ies.assembly`；目标 `schema_version`：`"1.0.0"`（`1.8.0` 生效目标契约）；推荐文件名：`<assembly-id>.assembly.yaml`
 
-装配 YAML 描述完整可校验的系统建模与规划输入：项目计算基线、设备实例与数据源绑定、真实端口连接、显式设备成本绑定与计量计费绑定、对不可变有效财务快照的精确引用以及规划配置。它不包含计算器选项（`generator`/`solver`/精度等，归 `CalculationConfig`）、Shell 命令或路径。配套版本关系见[单一当前契约](../file-formats.md#单一当前契约与项目包依赖)。
+装配 YAML 描述完整可校验的系统建模、设备经济绑定与规划输入：项目计算基线、设备实例及其数据源与内聚经济配置（`economics`）、真实端口连接、对不可变地区通用有效财税快照（`EffectiveFinanceConfig`）的精确引用以及规划配置。它不包含计算器运行选项（`generator`/`solver`/精度等，归 `CalculationConfig`）、Shell 命令或宿主机路径。配套版本关系见[单一当前契约](../file-formats.md#单一当前契约与项目包依赖)。
 
 ## 最小结构示例
 
@@ -12,31 +12,74 @@ schema_version: "1.0.0"
 
 assembly:
   id: campus_demo
-  name: 园区最小算例
+  name: 园区光储最小算例
 
 project_baseline:
   resolution: 1h
   scenario_mode: single
-  start_year: 2025
+  start_year: 2026
 
 devices:
   grid:
     definition:
       id: ies.device.grid_connection
     asset_origin: existing
-    properties: {}
+    properties:
+      max_import_power_kw: {value: 5000, unit: kW}
+      max_export_power_kw: {value: 2000, unit: kW}
     predefined_interfaces: {}
-  pv_1:
+    economics:
+      energy_tariffs:
+        electricity_import:
+          direction: purchase
+          tax_category: power_trade
+          pricing:
+            kind: time_series
+            mode: data_repeat
+            path: data/campus_tou.price.csv
+          max_capacity_charge:
+            rate: {value: "33", unit: CNY/kW}
+            tax_category: power_trade
+        electricity_export:
+          direction: sale
+          tax_category: power_trade
+          pricing:
+            kind: constant
+            value: {value: "0.4026", unit: CNY/kWh}
+  battery_1:
     definition:
-      id: ies.device.pv
+      id: ies.device.battery
     asset_origin: new
     properties:
-      rated_capacity_kwp:
-        value: 100
-        unit: kWp
-    predefined_interfaces:
-      solar_irradiance: {mode: constant, value: 800}
-      ambient_temperature: {mode: constant, value: 25}
+      rated_capacity_kwh: {value: 2000, unit: kWh}
+      rated_power_kw: {value: 1000, unit: kW}
+    predefined_interfaces: {}
+    economics:
+      construction:
+        tax_category: equip_10y
+        fixed: {value: "0", unit: CNY}
+        linear:
+          - property: rated_capacity_kwh
+            unit_cost: {value: "1360", unit: CNY/kWh}
+      maintenance:
+        - id: routine_fixed
+          kind: annual_constant
+          tax_category: om_service
+          property: rated_capacity_kwh
+          unit_cost: {value: "30", unit: CNY/kWh/a}
+        - id: cell_replacement
+          kind: annual_series
+          tax_category: overhaul_10y
+          property: rated_capacity_kwh
+          schedule:
+            "10": {value: "580", unit: CNY/kWh}
+            "20": {value: "480", unit: CNY/kWh}
+        - id: throughput_wear
+          kind: interface_flow
+          tax_category: om_service
+          interface: electricity_out
+          aggregation: integrate_positive
+          unit_cost: {value: "0.02", unit: CNY/kWh}
   load:
     definition:
       id: ies.device.electric_load
@@ -51,68 +94,47 @@ connections:
   grid_to_load:
     from: grid.electricity_import
     to: load.electricity_in
-  pv_to_grid:
-    from: pv_1.electric_out
+  grid_to_bat:
+    from: grid.electricity_import
+    to: battery_1.electricity_in
+  bat_to_load:
+    from: battery_1.electricity_out
+    to: load.electricity_in
+  bat_to_grid:
+    from: battery_1.electricity_out
     to: grid.electricity_export
 
 finance:
   ref:
-    kind: object                     # 或包内 relative_file
+    kind: object                     # 或项目包内 relative_file
     object_id: "4444444444444444444444444444444444444444444444444444444444444444"
     media_type: application/yaml
-  profile_id: cn-north-demo
-
-finance_binding:
-  instances:
-    pv_1:
-      type: costed
-      finance_type: pv_system
-      drivers:
-        capacity_kw:
-          property: rated_capacity_kwp
-        generated_kwh:
-          interface: electric_out
-          aggregation: integrate_positive
-    grid:
-      type: none                     # 纯计量点，无设备成本；能源费用由 tariff_bindings 表达
-    load:
-      type: none
-
-tariff_bindings:
-  import_meter:                      # binding_id：lower_snake_case、不含 __、不与 instance_id 同名
-    price: grid_import
-    instance: grid
-    interface: electricity_import
-    aggregation: integrate_positive
-  export_meter:
-    price: pv_export
-    instance: grid
-    interface: electricity_export
-    aggregation: integrate_positive
-
-demand_bindings: {}                  # 无需量费时显式为空；独立于能源电量计费
+  profile_id: cn-general-industrial
 
 planning:
   objective:
-    sense: minimize
-    expression: "1 year * pv_1__annual_fixed_om + pv_1__period_variable_om + import_meter__period_energy_purchase + export_meter__period_energy_sale"
+    sense: maximize
+    expression: "system.after_tax_npv"
   variables:
-    pv_capacity:
-      device_ref: pv_1
-      parameter: rated_capacity_kwp
+    bat_energy:
+      device_ref: battery_1
+      parameter: rated_capacity_kwh
       lower_bound: "0"
-      upper_bound: "1000"
-      unit: kWp
+      upper_bound: "5000"
+      unit: kWh
+    bat_power:
+      device_ref: battery_1
+      parameter: rated_power_kw
+      lower_bound: "0"
+      upper_bound: "2500"
+      unit: kW
   constraints:
-    annual_purchase_cap:
-      type: annual_purchase_cost_limit
-      expression: "import_meter__period_energy_purchase <= 900000 CNY"
     export_step_cap:
       type: step_relation
       references:
         boundary: {instance: grid, interface: electricity_export}
-        supply: {instance: pv_1, interface: electric_out}
-      expression: "boundary[t] <= supply[t]"
+        discharge: {instance: battery_1, interface: electricity_out}
+      expression: "boundary[t] <= discharge[t]"
       enabled: true
 
 extensions: {}
@@ -124,25 +146,91 @@ extensions: {}
 |---|---|
 | `assembly` | 稳定标识 `id` 与人类可读名称 `name` |
 | `project_baseline` | 项目创建时固定的 `resolution`、`scenario_mode`（`single`）与公历 `start_year` |
-| `devices` | 设备实例、引用设备类型、资产来源（`existing`/`new`）、属性覆盖与 `predefined_interfaces` 来源绑定 |
+| `devices` | 设备实例、引用设备类型、资产属性（`existing`/`new`）、技术属性覆盖、`predefined_interfaces` 来源绑定及内聚经济配置 `economics` |
 | `connections` | 真实可连接 `<device>.<interface>` 之间的有向连接 |
 | `system_equations` | 可选系统方程块映射，完整字段见[网络边界与系统方程](network-relations.md) |
-| `finance` | 指向装配前由 `FinanceProfile` + `FinanceOverrides` 合并签发的 `EffectiveFinanceConfig` 精确引用 |
-| `finance_binding` | 每个实例的设备成本归属判别联合（`costed` / `none`）与 `driver` 映射 |
-| `tariff_bindings` | 能源价格计量绑定：`binding_id -> {price, instance, interface, aggregation}` |
-| `demand_bindings` | 自然月需量计量绑定映射（无需量费时填 `{}`） |
+| `finance` | 指向装配前由地区 `FinanceProfile` + 项目 `FinanceOverrides` 合并签发的 `EffectiveFinanceConfig` 精确引用 |
 | `planning` | 优化目标、规划变量、可选 `construction_units` 与 `constraints` |
 | `outputs.system_series` | 可选系统辅助输出序列选择列表，见[网络边界与系统方程](network-relations.md#保存冻结与公开输出) |
 | `extensions` | 命名空间化扩展区 |
 
 ## 设备实例与预定义来源
 
-- **实例规则**：`asset_origin` 必填 `existing` 或 `new`；`properties` 仅可覆盖设备模型已声明的属性并保留显式单位；`blind` 接口不可连线或绑定来源。
-- **预定义接口绑定**：设备的每个 `predefined` 槽必须在 `predefined_interfaces` 中恰好声明以下一种判别联合来源（`path` 为项目内相对 CSV 路径，`data_full` 的全运营期点数在任务提交边界核对）：
+- **实例规则**：`asset_origin` 必填 `existing`（已建设备）或 `new`（新建设备）；`properties` 仅可覆盖设备模型已声明的属性并保留显式单位；`blind` 接口不可连线或绑定来源。
+- **预定义接口绑定**：设备的每个 `predefined` 槽必须在 `predefined_interfaces` 中恰好声明以下一种判别联合来源（`path` 为项目内相对 CSV 路径或数据集对象引用，`data_full` 的全运营期点数在任务提交边界核对）：
   - `{mode: constant, value}`
   - `{mode: data_repeat, path}`
   - `{mode: data_full, path}`
   - `{mode: data_predict, path, target_type}`
+
+## 设备实例内聚经济配置 `economics`
+
+设备的建设费、维护费与能源费统一在 `devices.<instance_id>.economics` 内声明（无任何费用的设备如纯负荷或无费管道可省略 `economics` 或写 `{}`），并按 `asset_origin` **严格二分**，不为复合场景开特例分支：
+
+- **复合场景的抽象建模准则**：不突破 `existing` / `new` 费用二分边界。例如“新建增容变压器 + 外网购电”应拆为画布串联的 `新建变压器（new：承载建设费与维护费）` + `虚拟已建电源（existing：承载分时电价与最大容量费）`；“老锅炉替换”通过 `虚拟已建气源（existing：承载气价）` + `老锅炉（existing）` 与 `新建电锅炉（new）` 同母线并联竞争，或结合[评价范围与冻结基准](../contracts.md#评价范围与冻结基准)中的 `difference` 差额评价表达。单向计费接口保持非负物理流量约束（下界 $\ge 0$），不支持负流量单向计费。
+
+### 已建与虚拟边界设备：`energy_tariffs` 与最大使用容量收费
+
+`asset_origin: existing` 的实例**只有能源费（及可选按使用最大容量收费），禁止声明 `construction` 或 `maintenance`**。当项目存在无具体实体设备的外购或外售能源（如公共电网、市政天然气、园区蒸汽管网或第三方屋顶光伏购电边界）时，建立专门的**虚拟已建设备**（如 `ies.device.grid_connection` 或通用单向源/汇边界模型）承载外购和外售计费。
+
+`economics.energy_tariffs` 为按本实例**单向非负时序接口 ID**（`type` 为 `in` 或 `out` 且有效下界 $\ge 0$；禁止绑定 `bidirectional`、`predefined`、`blind` 或标量属性）索引的映射，每项包含：
+
+| 字段 | 必填 | 规则与语义 |
+|---|---|---|
+| `direction` | 是 | 会计结算方向：`purchase`（外购成本流出）或 `sale`（外售收入流入），与接口物理 `in`/`out` 独立显式声明，不互推 |
+| `tax_category` | 是 | 引用 `EffectiveFinanceConfig.tax_categories` 中 `kind: operating` 的财税科目 ID（决定增值税率、可抵比例与所得税归集） |
+| `pricing` | 是 | 能源单价定义，为下表四选一判别联合；单价量纲乘接口聚合能量量纲必须等于本币 `currency` |
+| `aggregation` | 否 | 功率接口默认并固定使用 `integrate_positive`（按 `step_duration` 积分为能量）；区间能量接口使用 `sum_positive` |
+| `max_capacity_charge` | 否 | 可选按自然月使用的最大功率收费 `{rate: Money, tax_category?: string}`；仅限功率量纲（如 `kW`）的非负单向接口，`rate` 单位为 `currency / power_unit`（如 `CNY/kW`，代表每公历自然月每单位峰值功率收费），省略 `tax_category` 时沿用本端口 `tax_category` |
+
+#### 四类能源定价方式 `pricing`
+
+| `pricing.kind` | 字段结构 | 计价语义 |
+|---|---|---|
+| `constant` | `{kind: "constant", value: {value, unit}}` | 全运营期恒定单价（允许正、零、负有限十进制数） |
+| `time_series` | `{kind: "time_series", mode: "data_repeat"\|"data_full", path \| ref, series_meta?}` | 直接绑定到本设备端口的[价格序列 CSV](price-series-csv.md)（支持单日/单周/平年循环 `data_repeat` 或全运营期 `data_full`，逐点与端口流量相乘积分） |
+| `monthly_daily` | `{kind: "monthly_daily", months: {"1": ..., ..., "12": ...}}` | 1～12 自然月各绑定一条完整日内分时曲线（`1h`/`30min`/`15min` 分别对应 `24`/`48`/`96` 点，闰年 2 月 29 日复用 `"2"` 月曲线） |
+| `monthly_tiered` | `{kind: "monthly_tiered", tiers: [{up_to, price}, ...]}` | **按公历自然月累计能量梯度（阶梯）计价**；每月月末累计量清零重计，`tiers` 至少 2 档，前序档位 `up_to: {value, unit}` 严格正数递增，末档 `up_to` 固定为 `null`（无上限），每档 `price: {value, unit}` 为该档区间边际单价 |
+
+```yaml
+# 按公历自然月梯度计价示例
+pricing:
+  kind: monthly_tiered
+  tiers:
+    - up_to: {value: "100000", unit: kWh}
+      price: {value: "0.62", unit: CNY/kWh}
+    - up_to: {value: "300000", unit: kWh}
+      price: {value: "0.75", unit: CNY/kWh}
+    - up_to: null
+      price: {value: "0.92", unit: CNY/kWh}
+```
+
+- **梯度计价凸性与求解性能提示规范**：
+  - 当 `direction: purchase` 且各档 `price` 单调递增（或 `direction: sale` 且各档 `price` 单调递减）时，月度费用为凸分段线性成本（或凹收益），可在连续线性松弛下精确表达，不引入整数变量；
+  - 当 `direction: purchase` 出现后档单价低于前档的**递减阶梯**（或 `direction: sale` 出现递增阶梯）时，属于**非凸分段线性计价**，生成器须按每个运营自然月引入分段激活二进制变量（需生成器声明 `finance.monthly_tiered_prices` 能力）；
+  - 平台工程语义（`platform-semantics`）与前端梯度计价配置弹出说明必须显式提示：**递减购入（或递增外售）属于非凸计价，会破坏线性松弛紧度并极大减慢通用 MILP 求解速度，长周期算例建议使用专用求解器**。
+
+### 新建设备：`construction` 与混合 `maintenance`
+
+`asset_origin: new` 的实例**只有建设费与维护费，禁止声明 `energy_tariffs`**。
+
+#### 1. 建设费 `economics.construction`
+
+| 字段 | 必填 | 规则与语义 |
+|---|---|---|
+| `tax_category` | 是 | 引用 `EffectiveFinanceConfig.tax_categories` 中 `kind: capital` 的资本化财税科目 ID（决定建设进项 VAT 税率、可抵比例、确认方式及折旧/期末残值回收规则） |
+| `fixed` | 否 | 可选固定建设费 `{value, unit}`（单位须为项目 `currency`，省略等价于 `"0"`） |
+| `linear` | 否 | `0..N` 项属性线性因子列表 `[{property, unit_cost: {value, unit}}]`，各项相加；`property` 须为本设备模型已声明的标量技术属性（被规划变量接管时自动绑定同一规划决策变量），`unit_cost` 量纲乘 `property` 量纲须等于 `currency` |
+
+#### 2. 混合维护费 `economics.maintenance`
+
+`economics.maintenance` 为有序列表（省略等价于 `[]`），各条目 `id` 在本设备实例内唯一（`lower_snake_case`，不含 `__`），支持以下**三种形态任意组合并逐项相加**，每项独立指定 `tax_category`（日常维保通常选 `kind: operating` 当期费用化科目；第 10、20 年换电芯等大修可直接选 `kind: capital` 资本化折旧科目）：
+
+| `kind` | 必填字段 | 计算公式与时间口径 |
+|---|---|---|
+| `annual_constant` | `id, kind, tax_category, unit_cost` 及可选 `property` | **线性因子 × 年度常量**（若省略 `property` 则为固定年费，`unit_cost` 单位 `currency/year`；若指定标量 `property`，则每年费用为 $\text{property} \times \text{unit\_cost}$，单位匹配 `currency / property_unit / year`），在每个运营年 $j=1..N$ 发生（仅允许绑定 `operating` 费用化科目） |
+| `annual_series` | `id, kind, tax_category`、(`schedule` 或 `series_ref`) 及可选 `property` | **线性因子 × 运营年时间序列**；`schedule` 为稀疏或完整运营年映射 `{"1".."N": {value, unit}}`（未列出的运营年为 `0`，如仅填 `"10"` 与 `"20"` 表达特定年份大修换件；或通过 `series_ref` 绑定按运营年对齐的年度序列）。指定 `property` 时第 $j$ 个运营年费用为 $\text{property} \times \text{schedule}[j]$（单位 `currency / property_unit`），省略 `property` 时直接取本币确定金额。支持绑定 `operating`（发生当年费用化）或 `capital`（发生后自下一运营年起按科目折旧年限资本化直线折旧） |
+| `interface_flow` | `id, kind, tax_category, interface, aggregation, unit_cost` | **单向非负端口运行量 × 常量单价**（变动维护费）；`interface` 须为本实例非负单向 `in`/`out` 时序端口，`aggregation` 为 `integrate_positive` 或 `sum_positive`，逐运营期累计流量乘 `unit_cost`（仅允许绑定 `operating` 费用化科目） |
 
 ## 连接
 
@@ -155,7 +243,7 @@ extensions: {}
 ## 项目计算基线与财务引用
 
 - **`project_baseline`**：`resolution` 须能整除一天；`start_year` 为公历运行起始年（闰年按公历推导，不设 `leap_year`），与财务口径基准年 `base_year` 相互独立；步长变量 `step_duration` 由 `resolution` 唯一推导。
-- **`finance` 引用**：`assembly.finance` 仅保存对 `EffectiveFinanceConfig` 的对象存储或相对路径引用及来源 `profile_id`，不在装配内联完整财务配置。
+- **`finance` 引用**：`assembly.finance` 仅保存对 `EffectiveFinanceConfig`（地区通用财税规则快照）的对象存储或相对路径引用及来源 `profile_id`，不在装配内联地区税制定义。
 
 ## 规划配置、财务标识符与约束
 
@@ -165,17 +253,20 @@ extensions: {}
 
 全周期税后最优规划使用保留目标 `{sense: maximize, expression: system.after_tax_npv}`（仅用于完整目标表达式，详情见[规划目标与同源评价](../modules/finance.md#规划目标与同源评价)）。
 
-普通财务标量表达式中的分量采用以下唯一标识符映射（`instance_id`、`binding_id` 与 `billing_id` 共享同一 `lower_snake_case` 且不含 `__` 的局部命名空间，彼此不可同名冲突）：
+普通财务标量表达式直接按设备实例与端口引用全运营期经济分量（`instance_id`、`interface_id` 与维护条目 `item_id` 均为不含 `__` 的 `lower_snake_case`）：
 
 ```text
-设备成本分量：<instance_id>__<upfront_capex | annual_fixed_om | period_variable_om>
-能源计费分量：<binding_id>__<period_energy_purchase | period_energy_sale>
-需量计费分量：<billing_id>__period_demand_charge
+新建设备建设总额：        <instance_id>__construction               (量纲: currency)
+新建设备全期维护总额：    <instance_id>__maintenance                (量纲: currency)
+新建设备单项维护全期额：  <instance_id>__maintenance__<item_id>     (量纲: currency)
+已建设备端口能源购入额：  <instance_id>__<interface_id>__energy_purchase       (量纲: currency)
+已建设备端口能源外售额：  <instance_id>__<interface_id>__energy_sale           (量纲: currency)
+已建设备端口最大容量费：  <instance_id>__<interface_id>__max_capacity_charge   (量纲: currency)
 ```
 
-- **符号与后缀匹配**：能源计费分量的后缀必须与所引用 `energy_prices` 的 `direction`（`purchase|sale`）严格一致；其中 `purchase` 分量记账为 `+raw_charge`，`sale` 分量记账为 `-raw_charge`（`raw_charge = Σ price[t] * e[t]`，正售电价下自身为负），因此目标表达式统一采用加法汇总（如 `+ export_meter__period_energy_sale`）。
-- **增量与沉没排除**：`existing` 实例不计入也不允许引用 `upfront_capex` 与 `annual_fixed_om` 分量。
-- **量纲与单位字面量**：`annual_fixed_om` 量纲为 `currency/year`，与窗口合计分量（`currency`）相加前必须显式乘以时间跨度字面量（如 `1 year`）；有维度常量须带单位（如 `900000 CNY`），无量纲权重可写裸数字（如 `0.5`）。一次投资与运行费用的对比换算须由规划表达式显式定义，财务 Profile 不做隐式年化。
+- **符号与后缀匹配**：端口能源计费分量的后缀必须与该端口 `energy_tariffs.<interface_id>.direction`（`purchase|sale`）严格一致；其中 `purchase` 分量记账为 `+raw_charge`，`sale` 分量记账为 `-raw_charge`（正售电价下自身为负），因此最小化成本表达式中统一采用加法汇总。
+- **严格二分边界**：`existing` 实例不产生也不允许引用 `__construction` 或 `__maintenance` 分量；`new` 实例不产生也不允许引用 `__energy_*` 或 `__max_capacity_charge` 分量。
+- **量纲统一**：上述全周期汇总标识符统一折算为项目 `currency`（其中 `annual_constant` 维护项已在全运营期 $N$ 年上求和为本币总额），有维度常量须带单位（如 `900000 CNY`），无量纲权重可写裸数字（如 `0.5`）。
 
 ## 逐步技术约束
 
@@ -235,53 +326,21 @@ planning:
 planning:
   construction_units:
     storage_build:
-      device_ref: store
+      device_ref: battery_1
       mode: optional
       scales:
-        store_energy: {active_lower_bound: "0", active_upper_bound: null}
-        store_power: {active_lower_bound: "0", active_upper_bound: null}
+        bat_energy: {active_lower_bound: "100", active_upper_bound: null}
+        bat_power: {active_lower_bound: "50", active_upper_bound: null}
 ```
 
 ### 费用发生条件
 
-`type: costed` 实例可通过 `cost_occurrence` 指定哪些费用随本实例的建设状态触发（未声明或未覆盖叶子默认为无条件 `{kind: always}`）：
+当某个 `asset_origin: new` 实例关联了 `mode: optional` 的建设单元时：
 
-| 配置项 | 写法与语义 |
-|---|---|
-| 路径键 | `upfront_capex`、`annual_fixed_om`、`period_variable_om` 整项或其 `.fixed` / `.linear.<driver>` 子项（命名明细路径见[命名成本明细](finance-relations.md#命名成本明细)）；整项与子项禁止重叠 |
-| 条件值 | `{kind: always}` 或 `{kind: construction_unit, unit_ref: <unit_id>}`（只能引用本实例的建设单元） |
-
-## 设备成本绑定 `finance_binding`
-
-`finance_binding.instances` 必须显式覆盖全部设备实例（`type: costed` 绑定 `finance_type` 与 `drivers`；`type: none` 表示无设备成本，禁止携带 `finance_type` 或 `drivers`）：
-
-- **聚合语义**：`property` 仅对应标量（可省略 `aggregation`）；时序 `interface` 必须声明 `integrate_positive`（按 `step_duration` 对非负功率积分）或 `sum_positive`（直接取区间累计能量）；拒绝负值序列，不接受模糊净值或绝对值。
-- **Driver 齐全性**：`new` 实例须映射所用类别在 `upfront_capex`、`annual_fixed_om` 与 `period_variable_om` 中声明的全部线性 `driver`；`existing` 实例仅须映射 `period_variable_om` 所需 `driver`。成本系数乘规范 `driver` 单位必须匹配 `currency` 或 `currency/year`。
-
-## 能源计费绑定 `tariff_bindings`
-
-`tariff_bindings` 将有效财务快照的 `energy_prices` 条目显式绑定到计费点接口：
-
-```yaml
-tariff_bindings:
-  import_meter:
-    price: grid_import
-    instance: grid            # 可为 type: costed 或 type: none
-    interface: electricity_import
-    aggregation: integrate_positive
-```
-
-- 计费端口必须是单向时序 `in` 或 `out` 接口（`bidirectional` 与标量属性不可直接计费），载体须与价格条目一致。
-- 端口的物理流向（`in`/`out`）与价格条目的会计方向（`purchase|sale`）各自独立声明，不互相推断。
-
-## 自然月需量计量绑定 `demand_bindings`
-
-`demand_bindings` 必填（无需量费时显式为 `{}`），按 `billing_id -> {charge, instance, interface}` 声明：
-
-- `charge` 引用有效快照中的 `demand_charges` 费项；`instance.interface` 必须是电力载体的非负 `out` 时序功率接口（不可为电量接口或双向口）。
-- 同一 `charge` 与同一实例端口不可重复绑定；每个绑定公开货币量纲的全周期分量 `<billing_id>__period_demand_charge`，按各运营自然月实际峰值乘以费率逐月计取并纳入同次求解与财务评价。
+- 与规划规模属性或运行端口成正比的 `linear` 建设费与带 `property`/`interface` 的维护项在 `z = 0` 时随规模/流量自然归零；
+- 该实例的固定建设费（`construction.fixed`）及省略 `property` 的纯固定维护项默认随所属建设单元激活开关 `z` 同步触发（`z = 0` 时不发生固定建设与固定维护支出）；若确需无论选建与否均发生的兜底固定成本，可在条目上显式设置 `occurrence: always`（默认 `when_built`）。
 
 ## 校验流程与 `ValidatedAssemblyArtifact`
 
-1. **四阶段校验**：按 `结构校验 → 模型与数据校验 → 图与系统校验 → 规划与财务完整性校验` 顺序执行，任一阻断错误均不签发产物。
+1. **四阶段校验**：按 `结构校验 → 模型与数据校验 → 图与系统校验 → 实例经济二分、财税科目引用与规划完整性校验` 顺序执行，任一阻断错误均不签发产物。
 2. **不可变输出二件套**：规范化装配文本（字段稳定排序、剥离非语义空白、固定资源引用，规范算法标识 `ies.assembly.canonical@1.0.0`）与零阻断校验回执共同构成 `ValidatedAssemblyArtifact`，作为下游计算生成器的唯一输入凭证。

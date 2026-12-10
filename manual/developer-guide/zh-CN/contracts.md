@@ -53,7 +53,7 @@
 - `GET` 只读且幂等；`POST` 用于创建资源或执行命令；`PUT` 完整替换；`PATCH` 显式部分更新；`DELETE` 执行生命周期删除。
 - 异步受理返回 `202`；任务提交可选携带幂等键（显式提供时按幂等键去重）；单主编辑与配置修改按最后写入生效，无需客户端携带 `expected_revision` 乐观锁。
 - 上传端点必须声明媒体类型与大小上限；导出接口返回 `object_id` 与文件名，下载通过 `GET /api/projects/{id}/exports/{kind}/{object_id}/download` 校验当前会话与项目权限后返回受控字节流，客户端不拼接对象存储路径。结构化数值输入（含合法负电价、负温度、双向能流负值）按既有数值契约校验，用户或评价器提供的自由文本按字段规则原样保存，并在电子表格（`.xlsx`）导出边界统一按纯文本单元格写入，不作为公式执行。
-- 平台自有参数工程语义通过公开只读端点 `GET /api/deployment/semantics` 下发，响应采用统一包装键 `{"semantics": {"schema": "ies.platform-semantics", "schema_version": "1.0.0", "domains": {...}}}`（单一权威源为 `contracts/schemas/platform-semantics-1.0.0.json`，包含 `finance`、`economic_bindings`、`planning`、`calculation_config`、`evaluation`、`modeling` 六个领域），供前端工作台与后续自动化客户端共同消费。
+- 平台自有参数工程语义通过公开只读端点 `GET /api/deployment/semantics` 下发，响应采用统一包装键 `{"semantics": {"schema": "ies.platform-semantics", "schema_version": "1.0.0", "domains": {...}}}`（单一权威源为 `contracts/schemas/platform-semantics-1.0.0.json`，`1.8.0` 目标契约收敛为 `finance`、`planning`、`calculation_config`、`evaluation`、`modeling` 五个领域，设备内聚经济参数归入 `modeling`，其中 `monthly_tiered` 梯度计价语义必须显式提示递减购入或递增外售非凸计价会显著减慢通用 MILP 求解速度并建议使用专用求解器），供前端工作台与后续自动化客户端共同消费。
 
 | 状态码 | 触发条件 | 典型错误码前缀 |
 |---|---|---|
@@ -101,7 +101,6 @@
 | `operation_years` | 正整数，投产后的运营年限 |
 | `discount_rate` | 无量纲比例（`0..1`，`0` 合法） |
 | `construction_payments` | 建设付款比例列表 `[{t, ratio}]`；`t` 为自开工起的整数年 `0..construction_period`，`ratio` 按十进制精确求和须为 `1.0` |
-| `maintenance_expenses` | 年度维护/换新清单 `[{year, currency, amount, terms?}]`；`year` 为评价年（`construction_period+1..evaluation_years`），支持空列表 `[]` |
 | `comparison` | 可选评价比较输入，省略等价于 `{mode: "absolute"}` |
 
 服务端提交时记录 `confirmed_by`、`confirmed_at` 与提交渠道来源（区分常规网页会话与显式开启计算授权的 MCP 凭证；获计算授权的 MCP 凭证代表所属用户提交计算时，完整遵守上述全部必填输入、项目权限与快照冻结规则，不设豁免或平行审批状态机，详见[MCP 协同适配](mcp.md)），并在提交边界一次性核对财务规则与生成器能力声明。应用方案（`POST /api/projects/{id}/apply-result`）基于任务快照对应的来源版本工作状态派生新版本。
@@ -140,17 +139,7 @@
 
 ### 年度维护金额来源
 
-`evaluation.maintenance_expenses` 中每笔条目为 `{year, currency, amount, terms?}`：
-
-- `amount` 为非负十进制确定金额（纯关联费用填 `"0"`）；`terms` 为可选有序关联加项列表，省略或 `[]` 表示仅有确定金额。
-- 关联项仅支持以下两种 `kind`（引用范围、量纲及生成器 `finance.affine_maintenance` 能力在提交边界检查）：
-
-| `kind` | 必填字段与金额含义 |
-|---|---|
-| `scale_unit_cost` | `instance_id`、`property`、`unit_cost: {value, unit}`；按实例冻结属性或规划变量规模乘单位费用计取 |
-| `cost_component_share` | `instance_id`、`component: "upfront_capex"`、`ratio`（`0..1`）；按该实例本课题实际建设总分量乘比例计取（不可引用 `existing` 沉没投资） |
-
-每笔维护按冻结清单中的 `(year, position)`（同评价年内从 1 起顺序编号）作为唯一税务与折旧引用身份；组合项仍视为同一笔支付。资本化与费用扣除冲突规则见[财务金额来源](formats/finance-yaml.md#金额来源与折旧期间)。
+自 `1.8.0` 目标契约起，日常维保、按运行量计取的变动维护与指定运营年份的大修换件（如第 10、20 年电芯更换）统一迁入新建设备实例的 `devices.<id>.economics.maintenance[]`（支持 `annual_constant`、`annual_series` 与 `interface_flow` 多项混合相加并独立绑定费用化或资本化折旧 `tax_category`，详见[新建设备：建设费与混合维护费](formats/assembly-yaml.md#新建设备construction-与混合-maintenance)），任务提交的 `evaluation` 输入不再携带独立的 `maintenance_expenses` 清单。
 
 ## 契约演进原则
 

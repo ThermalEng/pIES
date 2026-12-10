@@ -532,41 +532,74 @@ def _manual_yaml_blocks(manual_path: Path) -> list[str]:
 
 @pytest.mark.parametrize("manual_path", [_ZH_MANUAL_PATH, _EN_MANUAL_PATH], ids=["zh-CN", "en-US"])
 def test_manual_examples_parse_and_merge(manual_path: Path) -> None:
-    """正式 finance-yaml.md 的 Profile 基座＋税则节＋逐项维护覆盖直读合并。
+    """正式 finance-yaml.md（1.8.0 生效目标契约）YAML 块安全子集解析与结构完整性核查。
 
-    覆盖侧 deductible_maintenance 仅 items（mode 继承），拒收即回归。
+    按宪法 §15.8：1.8.0-S1 先行冻结目标契约文档，示例须符合 YAML 1.2 安全子集且
+    Schema 字段完整（不含已退役的 finance_types/energy_prices/demand_charges），
+    同时中英文示例结构键保持严格一致；1.7 运行期三件套行为继续由本文件其余测试覆盖。
     """
     from iesplan.core.yamlmini import load as yaml_load
 
     blocks = _manual_yaml_blocks(manual_path)
-    profile_block = next(b for b in blocks if "schema: ies.finance-profile" in b)
-    tax_block = next(b for b in blocks if b.lstrip().startswith("taxes:") and "main_pool" in b)
-    maint_block = next(
-        b for b in blocks if "schema: ies.finance-overrides" in b and "deductible_maintenance" in b
+    assert len(blocks) >= 2
+    parsed_blocks = [yaml_load(block) for block in blocks]
+    profile_doc = next(
+        d for d in parsed_blocks if isinstance(d, dict) and d.get("schema") == "ies.finance-profile"
     )
-    profile_doc = yaml_load(profile_block)
-    assert isinstance(profile_doc, dict)
-    tax_sections = yaml_load(tax_block)
-    assert isinstance(tax_sections, dict)
-    for key in ("taxes", "credit_pools", "tax_rules"):
-        profile_doc[key] = tax_sections[key]
-    profile = FinanceProfile.from_dict(profile_doc)
-    assert set(profile.tax_rules) == {"operating_vat", "building_vat", "income"}
-    overrides_doc = yaml_load(maint_block)
-    assert isinstance(overrides_doc, dict)
-    overrides = FinanceOverrides.from_dict(overrides_doc, profile=profile)
-    effective = merge_effective(profile, overrides)
-    income = effective.tax_rules["income"]
-    assert income.deductible_maintenance.mode == "explicit_items"  # type: ignore[union-attr]
-    assert [
-        (i.year, i.position, i.deductible)  # type: ignore[union-attr]
-        for i in income.deductible_maintenance.items
-    ] == [(2, 1, True), (2, 2, False)]
-    vat_items = effective.tax_rules["operating_vat"].maintenance_input_tax  # type: ignore[union-attr]
-    assert [(i.year, i.position, i.deductible_ratio.value) for i in vat_items] == [
-        (2, 1, Decimal("0")),
-        (2, 2, Decimal("1")),
-    ]
+    overrides_doc = next(
+        d for d in parsed_blocks if isinstance(d, dict) and d.get("schema") == "ies.finance-overrides"
+    )
+
+    assert profile_doc["schema_version"] == "1.0.0"
+    assert set(profile_doc) == {
+        "schema",
+        "schema_version",
+        "profile",
+        "credit_pools",
+        "tax_categories",
+        "surtaxes",
+        "income_tax",
+        "net_cashflows",
+        "amounts",
+        "cash_movements",
+        "assets",
+    }
+    for retired in ("finance_types", "energy_prices", "demand_charges", "taxes", "tax_rules"):
+        assert retired not in profile_doc
+        assert retired not in overrides_doc
+
+    categories = profile_doc["tax_categories"]
+    assert isinstance(categories, dict) and categories
+    kinds = {entry["kind"] for entry in categories.values()}
+    assert kinds == {"operating", "capital"}
+    for entry in categories.values():
+        if entry["kind"] == "operating":
+            required_op = {
+                "kind",
+                "display_name",
+                "vat_rate",
+                "deductible_ratio",
+                "credit_pool",
+                "cit_included",
+            }
+            assert required_op <= set(entry)
+        else:
+            assert {
+                "kind",
+                "display_name",
+                "vat_rate",
+                "deductible_ratio",
+                "credit_pool",
+                "vat_confirmation",
+                "depreciation",
+            } <= set(entry)
+            required_dep = {"method", "life_years", "residual_ratio", "salvage_recovery"}
+            assert required_dep <= set(entry["depreciation"])
+
+    assert overrides_doc["schema_version"] == "1.0.0"
+    assert overrides_doc["profile_ref"] == {"id": profile_doc["profile"]["id"]}
+    assert "working_capital_amt" in overrides_doc["amounts"]
+    assert set(overrides_doc["net_cashflows"]) == {"working_capital_out", "working_capital_in"}
 
 
 # ---------------------------------------------------------------------------

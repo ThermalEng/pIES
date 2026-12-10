@@ -100,30 +100,30 @@ When `solution` output is enabled and a usable primal solution exists, the adapt
 | `payments_applied` | `[{t, ratio, amount}]` (preserves multiple payments at identical `t`) |
 | `net_cashflows` | `[{id, t, direction, amount}]`, sorted by `(t, id)` |
 | `annual_operation` | `[{financial_year, energy_net, variable_om, fixed_om, maintenance, demand_charge, net}]`; `net` deducts annual expenses once |
-| `monthly_demand` | `[{billing_id, charge_id, calendar_year, calendar_month, financial_year, peak_power, peak_unit, rate, charge}]`, sorted by `(billing_id, calendar_year, calendar_month)` |
-| `tax_cash.vat` | `[{pool, month, paid, refund_claimed, refund_arrived, carry, receivable}]` (recorded by pool and month `1..12E`) |
-| `tax_cash.vat_rules` | `[{rule, pool, month, output_tax, deductible_input}]` (recognized rule amounts without splitting pool cash paid) |
+| `monthly_demand` | `[{instance_id, interface_id, calendar_year, calendar_month, financial_year, peak_power, peak_unit, rate, charge}]`, sorted by `(instance_id, interface_id, calendar_year, calendar_month)` |
+| `tax_cash.vat` | `[{pool, month, output_tax, deductible_input, paid, refund_claimed, refund_arrived, carry, receivable}]` (recorded by pool and month `1..12E`) |
+| `tax_cash.vat_categories` | `[{tax_category, pool, month, output_tax, deductible_input}]` (recognized amounts by tax category without splitting pool cash paid) |
 | `tax_cash.refunds` | `[{pool, period, arrival_period, amount}]` |
-| `tax_cash.income` | `[{rule, year, taxable_base, loss_used, loss_generated, loss_expired, assessed, tax}]` (one row per income-tax rule per year `1..E`) |
-| `tax_cash.depreciation` | `[{rule, base_from, year, amount}]`; `base_from` preserves the source discriminated union |
-| `tax_cash.loss_balances` | `[{rule, vintage_id, year, last_usable_year, amount}]` |
+| `tax_cash.income` | `[{year, taxable_base, loss_used, loss_generated, loss_expired, assessed, tax}]` (one row per year `1..E`) |
+| `tax_cash.depreciation` | `[{tax_category, base_from, year, amount}]`; `base_from` identifies the device construction, capitalized overhaul, or composite asset source |
+| `tax_cash.loss_balances` | `[{vintage_id, year, last_usable_year, amount}]` |
 | `annual_net_flows` | Full after-tax cash flow list across `t=0..evaluation_years` |
 
 ### Linked Maintenance Amount Protocol
 
-Both fixed amounts and scale/upfront-capex-linked terms in `maintenance_expenses` evaluate through frozen affine expression nodes into decimal strings inside `annual_operation[].maintenance`; `net_cashflows[].amount` likewise reuses frozen expression nodes to guarantee exact parity with the main planning model.
+All three maintenance forms in new-device `economics.maintenance` (`annual_constant`, `annual_series`, and `interface_flow`) evaluate through frozen affine expression nodes into decimal strings inside `annual_operation[].maintenance` (and their respective tax-category schedules); `net_cashflows[].amount` likewise reuses frozen expression nodes to guarantee exact parity with the main planning model.
 
 ## Relational Fact Mapping
 
-Extended financial relations and [evaluation comparison](../contracts.md#evaluation-scope-and-frozen-baseline) seal the following same-solve structures inside `financial_facts` (ordered by identity and period; inactive sections emit `[]`):
+Device expense items, extended financial relations, and [evaluation comparison](../contracts.md#evaluation-scope-and-frozen-baseline) seal the following same-solve structures inside `financial_facts` (ordered by identity and period; inactive sections emit `[]`):
 
 | Field | Structure and Semantics |
 |---|---|
-| `cost_items` | `[{instance_id, finance_type, component, item_id, axis, period, raw, gross, deductible_input, net_basis, unit}]` (already included in component totals; never double-deducted) |
+| `cost_items` | `[{instance_id, component, item_id, tax_category, axis, period, raw, gross, deductible_input, net_basis, unit}]` (already included in component totals; never double-deducted) |
 | `amounts` | `[{id, axis, unit, values: [{period, value}]}]` (`scalar` uses `period = 0`) |
-| `cash_movements` | `[{id, axis, period, direction, price_basis, raw, gross, deductible_input, net_basis, output_tax, net_revenue, payments: [{at, ratio, amount}], end_unpaid}]` (in-horizon payments enter `annual_net_flows`; out-of-horizon amounts seal into `end_unpaid`) |
-| `assets` | `[{id, basis, capitalized_at, available_from, book_values: [{year, value}]}]` (depreciation entries live under `tax_cash.depreciation`) |
-| `tax_cash.derived` | `[{rule, axis, period, assessed, payment_period, paid}]` (cash outflow enters at `payment_period`) |
+| `cash_movements` | `[{id, axis, period, direction, tax_category, raw, gross, deductible_input, net_basis, output_tax, net_revenue, payments: [{at, ratio, amount}], end_unpaid}]` (in-horizon payments enter `annual_net_flows`; out-of-horizon amounts seal into `end_unpaid`) |
+| `assets` | `[{id, tax_category, basis, capitalized_at, available_from, book_values: [{year, value}]}]` (depreciation entries live under `tax_cash.depreciation`) |
+| `tax_cash.derived` | `[{surtax_id, axis, period, assessed, payment_period, paid}]` (cash outflow enters at `payment_period`) |
 | `comparison` | `{mode}`; `reference` attaches `{baseline_source, comparability, facts}`; `difference` additionally includes `baseline_net_flows` and `evaluation_net_flows` without overwriting candidate `annual_net_flows` |
 
 ### Tax References and Sealed Fields
@@ -132,11 +132,10 @@ Financial `kind: tax` references and baseline `kind: tax` selectors read sealed 
 
 | `source` Kind | `measure` | Sealed Path and Field | Axis & Period |
 |---|---|---|---|
-| VAT Rule | `output_tax` / `deductible_input` | `tax_cash.vat_rules[rule=id, month=p].output_tax` / `.deductible_input` | `tax_month` (recognition month `p`) |
-| VAT Credit Pool | `paid` / `refund_confirmed` / `refund_received` / `credit_balance` / `receivable` | `tax_cash.vat[pool=id, month=p].paid` / `.refund_claimed` / `.refund_arrived` / `.carry` / `.receivable` | `tax_month` (month `p`) |
-| Income Tax Rule | `taxable_base` / `loss_used` / `assessed` / `paid` | `tax_cash.income[rule=id, year=y].taxable_base` / `.loss_used` / `.assessed` / `.tax` | `financial_year` (eval year `y`) |
-| Derived Tax Rule | `assessed` | `tax_cash.derived[rule=id, period=p].assessed` | Rule's own axis (accrual `p`) |
-| Derived Tax Rule | `paid` | `tax_cash.derived[rule=id, payment_period=p].paid` | Rule's own axis (payment `p`) |
+| VAT Credit Pool | `output_tax` / `deductible_input` / `paid` / `refund_confirmed` / `refund_received` / `credit_balance` / `receivable` | `tax_cash.vat[pool=id, month=p].output_tax` / `.deductible_input` / `.paid` / `.refund_claimed` / `.refund_arrived` / `.carry` / `.receivable` | `tax_month` (month `p`) |
+| Corporate Income Tax | `taxable_base` / `loss_used` / `assessed` / `paid` | `tax_cash.income[year=y].taxable_base` / `.loss_used` / `.assessed` / `.tax` | `financial_year` (eval year `y`) |
+| Surtax / Derived Tax | `assessed` | `tax_cash.derived[surtax_id=id, period=p].assessed` | Rule's own axis (accrual `p`) |
+| Surtax / Derived Tax | `paid` | `tax_cash.derived[surtax_id=id, payment_period=p].paid` | Rule's own axis (payment `p`) |
 
 ## Model Source Mapping
 

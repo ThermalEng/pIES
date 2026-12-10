@@ -6,9 +6,9 @@
 
 ## Responsibilities and Boundaries
 
-- **Finance triplet management**: Owns domain validation and deterministic merge semantics for `FinanceProfile`, `FinanceOverrides`, and `EffectiveFinanceConfig`, exposing the immutable `EffectiveFinanceConfig` snapshot to assembly, planning, and computation (field structures live in [Finance YAML Contract](../formats/finance-yaml.md)).
-- **Cost components and billing semantics**: Supplies `upfront_capex` (one-time construction), `annual_fixed_om` (`currency/year`), `period_variable_om` (operating quantity charges), and `tariff_bindings` energy billing contributions (`+raw_charge` for `purchase`, `-raw_charge` for `sale`, reversing naturally under negative prices). Each component keeps its own time basis; annual components MUST multiply explicitly by a time span (e.g., `1 year`) before summing with horizon totals.
-- **Strict decoupling from technical specs**: Device models (`ies.device-model`) carry zero prices or costs; assembly attaches cost and tariff relations explicitly via `finance_binding` (`costed` / `none`), `tariff_bindings`, and `demand_bindings`, strictly forbidding inference of economic attributes from device names or port directions.
+- **Regional generic tax triplet management**: Owns domain validation and deterministic merge semantics for regional `FinanceProfile`, project `FinanceOverrides`, and `EffectiveFinanceConfig`, exposing the immutable generic tax and `tax_categories` snapshot to assembly, planning, and computation (field structures live in [Finance YAML Contract](../formats/finance-yaml.md)).
+- **Device-bound fees and tax-category routing**: Device construction costs (`construction`), composable maintenance items (`maintenance[]`: `annual_constant` + `annual_series` + `interface_flow`), port energy tariffs (`energy_tariffs`: `+raw_charge` for `purchase`, `-raw_charge` for `sale`, reversing naturally under negative prices; supporting constant, time-series, monthly daily curves, and calendar-month tiered pricing), and calendar-month maximum-used-capacity charges live directly on assembly device instances, routing into VAT credit pools and CIT/depreciation schedules via explicit `tax_category` references.
+- **Strict decoupling from technical models**: Device models (`ies.device-model`) carry zero prices, costs, or tax rates; assembly device instances declare `economics` and `tax_category` explicitly according to `existing` / `new`, forbidding implicit guessing of economic attributes or tax categories from device names or port flow directions.
 
 ### Evaluation Scope and Baselines
 
@@ -67,11 +67,11 @@ Let `K = construction_period`, `N = operation_years`, `E = K + N`:
 
 ### Operating-Period Renewals and Metric Scope
 
-Maintenance and equipment replacement expenses are declared explicitly in `maintenance_expenses` at task submission with evaluation year and amount sources (fixed amounts combined with `scale_unit_cost` and `cost_component_share`; see [Annual Maintenance Sources](../contracts.md#annual-maintenance-sources)). Each item's `(year, position)` inside the frozen list serves as its unique input-VAT and depreciation/deduction identity; expenses already accounted in O&M are never double-deducted.
+Routine annual O&M, flow-driven variable maintenance, and scheduled periodic component replacements/overhauls on new devices are declared additively inside `devices.<id>.economics.maintenance[]` (see [New Devices: `construction` and Composable `maintenance`](../formats/assembly-yaml.md#new-devices-construction-and-composable-maintenance)). Items bound to an `operating` `tax_category` enter operating expenses and CIT deductions in their occurrence year; `annual_series` overhaul items bound to a `capital` `tax_category` split creditable input VAT in the recognition month and depreciate their net basis straight-line starting the next operating year without double-deducting as current expenses.
 
-### Calendar-Month Demand Billing
+### Maximum-Used-Capacity Billing
 
-When `demand_bindings` are configured, each bound outbound `out` electricity power interface multiplies its measured monthly peak power across each operating calendar month (derived from project baseline and Gregorian calendar including leap years) by its `demand_charges` rate inside the same optimization and rolls into yearly net cash flows. Zero-rate bindings retain true monthly peaks with zero charge; unbound cases emit no monthly demand bills.
+When `max_capacity_charge` is configured on a unidirectional non-negative power port of an `existing` (or virtual boundary) device, each operating calendar month (derived from project baseline and Gregorian calendar including leap years) multiplies the port's measured monthly peak power by its monthly rate, routes taxes via its `tax_category`, optimizes jointly inside the same solve, and rolls into yearly net cash flows. Zero-rate configs retain true monthly peaks with zero charge; unconfigured ports emit no monthly capacity bills.
 
 ### Sealed Evaluation Block (`financial_evaluation`) and Perspective (`perspective`)
 

@@ -10,11 +10,11 @@ pIES 的核心业务文档与离线交换包使用独立、可验证的公共格
 |---|---|---|---|
 | [设备模型 YAML](formats/device-model-yaml.md) | `*.device.yaml` | 设备身份、非时变技术参数、五类序列接口与声明式方程 | 设备目录、前端表单 Schema、装配与方程解析 |
 | [设备数据 CSV](formats/device-data-csv.md) | `*.data.csv` | 带连续 `step`、分辨率与单位的设备时序输入 | 数据导入、装配绑定核对、序列物化 |
-| [价格序列 CSV](formats/price-series-csv.md) | `*.price.csv` | 能源全期或日内价格曲线 | 数据导入、任务提交核对、价格物化 |
-| [财务 YAML 契约](formats/finance-yaml.md) | `finance_profile.yaml` / `finance_overrides.yaml` / `effective_finance.yaml` | 地区财务基准、项目稀疏覆盖与确定性合并快照 | 财务合并器、装配校验、生成与评价 |
-| [装配 YAML](formats/assembly-yaml.md) | `*.assembly.yaml` | 项目基线、设备实例、来源绑定、连接拓扑、财务绑定与规划配置 | 装配校验器 |
+| [价格序列 CSV](formats/price-series-csv.md) | `*.price.csv` | 直接绑定到已建设备端口的能源全期、循环或日内价格曲线 | 数据导入、装配端口计费核对、价格物化 |
+| [财务 YAML 契约](formats/finance-yaml.md) | `finance_profile.yaml` / `finance_overrides.yaml` / `effective_finance.yaml` | 地区通用财税规则、标准财税/折旧科目字典与项目级稀疏覆盖快照 | 财务合并器、装配财税科目校验、生成与评价 |
+| [装配 YAML](formats/assembly-yaml.md) | `*.assembly.yaml` | 项目基线、设备实例、来源绑定、内聚设备经济参数（`economics`）、连接拓扑与规划配置 | 装配校验器 |
 | [网络边界与系统方程](formats/network-relations.md) | 装配内的 `system_equations` | 跨实例分配、辅助技术变量与未连接端口关闭语义 | 装配校验、公共技术贡献、生成器 |
-| [命名金额、支付与资产](formats/finance-relations.md) | 财务三件套内扩展节 | 命名成本明细、通用金额定义、收付发生、资产折旧与派生税 | 财务合并器、生成器、结果适配 |
+| [命名金额、支付与资产](formats/finance-relations.md) | 财务三件套内可选全局扩展节 | 项目级全局金额公式、具名收付、组合资产与派生税 | 财务合并器、生成器、结果适配 |
 | [Solver Bundle](formats/solver-bundle.md) | `bundle.yaml` + 输入输出目录 | 求解器输入文件、结构化命令、输出清单与结果映射 | 求解运行时、结果适配器 |
 | [计算配置](formats/calculation-config.md) | 计算配置映射 | 计算模式、预测配置、生成器/求解器版本、精度、时限与输出请求 | 提交校验、生成器 |
 | [项目包](formats/project-package.md) | `*.zip`（根含 `manifest.json`） | 项目工作区、历史版本与依赖的离线导出导入 | 项目包导入导出器 |
