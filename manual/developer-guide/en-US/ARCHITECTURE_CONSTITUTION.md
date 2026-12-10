@@ -1,11 +1,11 @@
 # pIES Architecture Constitution
 
 > Status: Effective
-> Version: 1.25.3
+> Version: 1.26.0
 > Effective Date: 2026-08-20
-> Last Updated: 2026-12-05
+> Last Updated: 2026-12-10
 > Scope: Repository root entry points, `contracts/`, `manual/`, `docs/`, `backend/`, `frontend/`, `market/`, `market_gateway/`, database, object storage, Worker, tests, and computation plugins
-> Basis: 2026-08-20 Special Architecture Review, ADR-0001 through ADR-0008, 2026-09-07 Regional FinanceProfile Triplet Specification, User-Approved Embedded Tax Computation Ruling on 2026-10-19 (ADR-0011), User-Approved Direct Evaluation Confirmation Transmission Ruling on 2026-10-20 (ADR-0012), ADR-0013 through ADR-0015, User-Approved Unified Backend Orchestration & Ephemeral Computation Container Pipeline Ruling on 2026-11-24 (ADR-0016), User-Approved Single-Chain Stage Handoff & Single-Pass Joint Prediction Ruling on 2026-11-25 (ADR-0017), User-Approved Scientific Engineering Software Positioning & Proportionate Defense Ruling on 2026-11-28 (ADR-0018), User-Approved Standalone SDK Retirement, Backend Flat Input Standardization & Pure Process Plugin Contract Ruling on 2026-11-30, User-Approved In-Process MCP Transport Adapter & Purpose-Scoped Credential Ruling on 2026-12-03, User-Approved 1.5 Feature Freeze & Retirement of Dedicated Batch/Multi-Candidate Mechanisms and Built-in Four-Dimensional Assessment Ruling on 2026-12-05
+> Basis: 2026-08-20 Special Architecture Review, ADR-0001 through ADR-0008, 2026-09-07 Regional FinanceProfile Triplet Specification, User-Approved Embedded Tax Computation Ruling on 2026-10-19 (ADR-0011), User-Approved Direct Evaluation Confirmation Transmission Ruling on 2026-10-20 (ADR-0012), ADR-0013 through ADR-0015, User-Approved Unified Backend Orchestration & Ephemeral Computation Container Pipeline Ruling on 2026-11-24 (ADR-0016), User-Approved Single-Chain Stage Handoff & Single-Pass Joint Prediction Ruling on 2026-11-25 (ADR-0017), User-Approved Scientific Engineering Software Positioning & Proportionate Defense Ruling on 2026-11-28 (ADR-0018), User-Approved Standalone SDK Retirement, Backend Flat Input Standardization & Pure Process Plugin Contract Ruling on 2026-11-30, User-Approved In-Process MCP Transport Adapter & Purpose-Scoped Credential Ruling on 2026-12-03, User-Approved 1.5 Feature Freeze & Retirement of Dedicated Batch/Multi-Candidate Mechanisms and Built-in Four-Dimensional Assessment Ruling on 2026-12-05, User-Approved Device-Bound Economic Modeling & Regional Generic Tax Configuration Ruling on 2026-12-10 (ADR-0019)
 
 ## 1. Document Precedence
 
@@ -139,7 +139,7 @@ Prohibited:
 
 `devices` owns device technical specifications, provider registration, and its module-local registry, exposing immutable `DeviceDescriptor` instances.
 
-Prohibited: declaring independent semantic versions per device; carrying prices, costs, financial assumptions, functions, or executable entry points in device files; conflating technical model, finance category, and assembly instance identities; or guessing finance categories from names, carriers, or technical models.
+Prohibited: declaring independent semantic versions per device; carrying prices, costs, tax rates, financial assumptions, functions, or executable entry points in device model files; conflating pure device technical definitions with assembly instance economic parameters; or guessing fees and tax categories implicitly from names, carriers, or technical models.
 
 File semantics, interface types, and edit-time gates are detailed in [Device Catalog](modules/devices.md) and [Device Model YAML](formats/device-model-yaml.md).
 
@@ -155,9 +155,9 @@ See [Technical Equation Modeling](modules/modeling.md).
 
 Assembly is the synchronous gate into computation: it issues `ValidatedAssemblyArtifact` on success, and on failure MUST return diagnostics and block downstream computation.
 
-Assembly does not select generators, solvers, calculation precision, or solve options, nor generate solver files or commands; it consumes only an immutable effective finance snapshot without inlining a second full finance configuration inside assembly. Every device instance MUST declare its finance binding explicitly, and energy purchase/sale metering uses explicit meter bindings.
+Assembly does not select generators, solvers, calculation precision, or solve options, nor generate solver files or commands; it consumes only an immutable effective finance snapshot without inlining a second regional tax configuration inside assembly. Device-level construction, maintenance, and energy fees reside directly on device instances (`devices.<id>.economics`) and partition strictly by `asset_origin`: existing devices (`existing`, including virtual existing source/sink boundary devices representing equipment-free external energy purchases and sales) MAY bind only unidirectional non-negative port energy tariffs (constant, time-series, monthly daily curves, or calendar-month tiered pricing) plus optional calendar-month maximum-used-capacity charges, with zero construction or maintenance fees; new devices (`new`) MAY declare only additive construction fee items (`construction[]`) and additive maintenance fee items (`maintenance[]`: scale factor times annual constant, scale factor times operating-year series, or unidirectional port cumulative flow times constant unit cost), with zero energy tariffs; each fee item explicitly references a standard `tax_category` from the effective finance snapshot without detached cost or metering binding tables.
 
-Prohibited: guessing economic relevance from names, carriers, or technical models; defaulting interfaces to bidirectional; or allowing any computation path that bypasses assembly validation.
+Prohibited: guessing economic relevance or tax categories from names, carriers, or technical models; breaking the `existing` vs. `new` fee partition for composite cases (composite scenarios use series/parallel abstract devices or baseline difference evaluation); defaulting interfaces to bidirectional or billing negative unidirectional flows; or allowing any computation path that bypasses assembly validation.
 
 Authoritative schemas, fields, formulas, and aggregation enums are defined in [Assembly and Validation](modules/assembly.md), [Assembly YAML](formats/assembly-yaml.md), and [Finance YAML](formats/finance-yaml.md).
 
@@ -183,9 +183,9 @@ Computation modules MUST NOT:
 
 Details of generation, execution, and result adaptation are defined in [Computation Generation and Solving](modules/engines.md), [Computation Generators](modules/generators.md), and [Solver Runtime](modules/solver-runtime.md).
 
-### 4.6 `finance`: Financial Computation
+### 4.6 `finance`: Regional Generic Tax Rules and Financial Computation
 
-Financial facts are organized into three layers: regional `FinanceProfile`, project `FinanceOverrides`, and the deterministic merger output—immutable `EffectiveFinanceConfig` (the sole finance snapshot consumed by assembly, planning, and financial calculation). Computation MUST NOT inherit profiles dynamically at runtime, read latest regional prices, or invent silent defaults.
+Finance configuration focuses on regional generic tax/accounting policy and project-wide financial boundaries across three layers: regional `FinanceProfile` (strictly reusable across projects; referencing concrete project device instance IDs is prohibited), project `FinanceOverrides`, and the deterministic merger output—immutable `EffectiveFinanceConfig` (the sole generic tax and accounting snapshot consumed by assembly, planning, and financial calculation, holding currency, price tax-inclusiveness basis, VAT credit pools, surtaxes, corporate income tax rules, the standard tax and depreciation category dictionary `tax_categories`, and optional project-level global cash-flow extensions; concrete device construction/maintenance unit costs, port energy prices, and maximum-capacity charge rates belong on assembly device instances rather than regional finance configurations or separate task-submission maintenance lists). Computation MUST NOT inherit profiles dynamically at runtime, read external live prices, or invent silent defaults.
 
 Taxation and tax depreciation are financial rules. Specific methods and parameters are expressed in finance configuration, and decision-affecting relations participate in the same full-horizon planning solve; after-tax objectives, final evaluation, UI pages, and exports use the same frozen rules and the same single solve. Core scope is project-investment after-tax optimization and evaluation; specialized value-added perspectives (such as levered equity/debt financing or levelized energy costs) extend independently through open evaluator plugins (`evaluator`) without altering core tax and cash-flow rules.
 

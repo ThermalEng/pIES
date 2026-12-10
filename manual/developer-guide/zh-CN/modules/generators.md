@@ -21,7 +21,7 @@
 | `materialized` | 全周期连续运营步对齐序列集合 `MaterializedSet` |
 | `finance` | 不可变有效财务快照 `EffectiveFinanceConfig` |
 | `CalculationConfig` | 计算模式、预测配置、生成器/求解器引用、精度、求解选项、种子与输出请求 |
-| `evaluation` | 冻结的显式评价确认（建设/运营年限、折现率、付款比例、维护清单与比较基准） |
+| `evaluation` | 冻结的显式评价确认（建设/运营年限、折现率、建设付款比例与比较基准） |
 
 ### `GeneratorDescriptor` 与公开能力声明
 
@@ -35,8 +35,8 @@
 | `technical.step_constraints` | 启用的跨实例逐步约束 `step_relation` |
 | `network.closed_ports` / `modeling.system_equations` / `outputs.system_series` | 未连接端口关闭语义、系统技术方程块与辅助序列输出 |
 | `finance.vat` / `finance.construction_input_vat` / `finance.income_tax` / `finance.credit_pools` | 增值税、建设进项、所得税与共享抵扣池规则 |
-| `finance.monthly_demand` / `finance.monthly_daily_prices` / `finance.affine_maintenance` | 自然月最大需量计费、月份日曲线价格、规模/成本关联维护项 |
-| `finance.named_items` / `finance.amount_references` / `finance.cash_movements` / `finance.assets` / `finance.derived_tax` / `finance.amount_constraints` | 命名成本明细、金额定义、具名收付、命名资产、派生税费与 `amount_relation` |
+| `finance.monthly_demand` / `finance.monthly_daily_prices` / `finance.monthly_tiered_prices` / `finance.affine_maintenance` | 端口自然月最大使用容量计费、月份日曲线价格、按月梯度（凸与非凸分段）计价、新建设备线性/序列混合维护项 |
+| `finance.amount_references` / `finance.cash_movements` / `finance.assets` / `finance.derived_tax` / `finance.amount_constraints` | 全局金额定义、具名收付、组合资产、派生附加税与 `amount_relation` |
 | `finance.frozen_baseline` / `finance.cashflow_difference` | 非 `absolute` 评价比较基准及税后差额现金流 |
 | `finance.financial_facts` | 同次解财务事实与构模来源映射输出（税务、需量与财务关系能力共同依赖） |
 
@@ -61,12 +61,12 @@
 3. **精细区分**：额定容量、瞬时流量、状态量与金额表达式各自独立求界（如某侧因子已证明恒为零，则乘积互斥直接满足，无需引入二元开关与有限上界）。
 4. **明确失败归因**：若精确转换所需有限界未能证明，发布 `TASK-SOLVE-001` 并附带 `context.model_source` 精确定位原关系与缺失边界侧，不将其误报为数学问题无界或输入非法。
 
-VAT 实缴/留抵和所得税盈利/新生亏损先对完整差额表达式求界。已证明符号的分段直接固定零侧，另一侧可无界；跨零且具备有限界时保留 Big-M，缺有限界时使用标准 MPS 两成员 SOS1 表达精确互斥。此编码不依赖优化目标的单调性，不为容量、功率或税基补人工上限。其他确需 Big-M 的关系仍须证明其必要有限界。
+VAT 实缴/留抵和所得税盈利/新生亏损先对完整差额表达式求界。已证明符号的分段直接固定零侧，另一侧可无界；跨零且具备有限界时保留 Big-M，缺有限界时使用标准 MPS 两成员 SOS1 表达精确互斥。此编码不依赖优化目标的单调性，不为容量、功率或税基补人工上限。对于归属 `optional` 建设单元（二元建设开关 `z ∈ {0, 1}`）的新建设备，其全部 `construction[]` 与 `maintenance[]` 项在 `z = 0` 时必须精确归零（纯 `scales` 规划变量线性项随 `L * z <= x <= U * z` 自然归零，固定金额与未纳入 `scales` 的固定常量属性线性项直接编译为 `c * z`，其余含运行流量变量项通过有界条件乘积 `y = z * amount` 门控）；同时在物理侧须确保 `z = 0` 时所有已连接外部可连接端口流量恒为 `0`（由 `scales` 归零结合设备方程证明时零额外约束，否则以 `TASK-SOLVE-001` 拒绝并指出未归零端口，不自动补逐时端口 Big-M）。其他确需 Big-M 的关系仍须证明其必要有限界。
 
 ### 时间结构与等价优化
 
 - **多时间轴隔离**：运行步（`step`）、税务结算月（`tax_month`）与财务年度（`financial_year`）各自保持明确索引与公历映射；输入序列按 `data_repeat` 重复并不意味优化决策变量或各期税额可以未经证明地重复。
-- **结构复用与等价前提**：优先复用表达式模板结构与紧凑数值表示降低内存与构模开销；若采用决策压缩或简化编码，必须数学等价于完整全周期模型（覆盖状态连续性、月界、税务结转与目标函数）。例如最大化税后 NPV 且单调性及依赖认证成立时，月最大需量可采用连续上包络 `peak >= flow[t]` 替代离散峰值时刻选择变量，未满足认证条件时自动回退精确最大值编码。
+- **结构复用与等价前提**：优先复用表达式模板结构与紧凑数值表示降低内存与构模开销；若采用决策压缩或简化编码，必须数学等价于完整全周期模型（覆盖状态连续性、月界、税务结转与目标函数）。例如对于月最大需量（`max_capacity_charge`）以及凸阶梯月度能源计价（`monthly_tiered` 中单调不减的 `purchase` 或单调不增的 `sale`），仅当生成器证明优化目标及全部下游税务、`amounts`、`amount_relation` 与 `cash_movements` 依赖对该费用满足单调压紧条件时，才采用零整数变量的连续分段线性上/下包络等价表达；未满足单调性认证条件或遇到非凸阶梯时，必须自动回退精确月度最大值或精确月度分段编码（具体二进制或 SOS2 分段形式由各生成器插件自主实现）。
 
 ### 求解加速结构元数据导出
 

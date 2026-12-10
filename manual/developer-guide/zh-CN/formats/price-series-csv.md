@@ -36,7 +36,7 @@ step,price
 ## 上传、引用与物化衔接
 
 1. 上传入口根据 `# schema: ies.price-series` 识别文件，校验合格后写入对象存储并在质量报告返回不透明对象标识 `price_object_id`。
-2. 财务 Profile 或 Overrides 的 `energy_prices` 仅记录对象引用 `ref` 及元数据 `series_meta`（`resolution`、`point_count`、`unit`）：
-   - 用于全期序列（`time_series`）时，实长须等于任务确认的完整运营期点数；
-   - 用于[月份日价格](finance-yaml.md#月份日价格)（`monthly_daily`）时，实长须为完整一天（`1h`/`30min`/`15min` 分别对应 `24`/`48`/`96` 点）。
+2. 已建设备端口的 `devices.<id>.economics.energy_tariffs.<port>.pricing` 直接通过相对路径 `path` 或对象引用 `ref`（及 `series_meta`：`resolution`、`point_count`、`unit`）绑定价格序列（详见[四类能源定价方式](assembly-yaml.md#四类能源定价方式-pricing)）：
+   - 用于端口分时序列（`time_series`）时，`data_repeat` 须为完整单日、单周或 365 天平年循环基线，`data_full` 实长须等于任务确认的完整运营期点数；
+   - 用于分月日内价格（`monthly_daily`）时，实长须为完整一天（`1h`/`30min`/`15min` 分别对应 `24`/`48`/`96` 点）。
 3. 计价时按已物化序列与同轴能量逐点相乘求和（`Σ price[t] * e[t]`），正/零/负价按价格条目的 `direction`（`purchase` / `sale`）统一决定会计记账符号。

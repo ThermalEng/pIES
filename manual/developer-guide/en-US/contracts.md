@@ -53,7 +53,7 @@ All error responses share one uniform structure:
 - `GET` is read-only and idempotent; `POST` creates resources or executes commands; `PUT` replaces completely; `PATCH` performs explicit partial updates; `DELETE` performs lifecycle deletion.
 - Asynchronous acceptance returns `202`; task submissions MAY optionally carry an idempotency key (deduplicating when explicitly provided); single-owner edits and config updates follow last-write-wins without requiring client `expected_revision` optimistic locks.
 - Upload endpoints MUST declare allowed media types and size limits; export endpoints return `object_id` and filename, and downloads authenticate the active session and project permissions via `GET /api/projects/{id}/exports/{kind}/{object_id}/download` to stream controlled bytes—clients never assemble object storage paths. Structured numeric inputs (including legitimate negative prices, negative temperatures, and negative bidirectional flows) are validated by existing numeric contracts, while user- or evaluator-supplied free text is stored verbatim under field rules and written explicitly as plain-text cells at spreadsheet (`.xlsx`) export boundaries rather than executed as formulas.
-- Platform-owned engineering parameter semantics are served by the public read-only endpoint `GET /api/deployment/semantics` with the wrapper shape `{"semantics": {"schema": "ies.platform-semantics", "schema_version": "1.0.0", "domains": {...}}}` (backed by `contracts/schemas/platform-semantics-1.0.0.json` covering the `finance`, `economic_bindings`, `planning`, `calculation_config`, `evaluation`, and `modeling` domains) for both the workbench UI and downstream clients.
+- Platform-owned engineering parameter semantics are served by the public read-only endpoint `GET /api/deployment/semantics` with the wrapper shape `{"semantics": {"schema": "ies.platform-semantics", "schema_version": "1.0.0", "domains": {...}}}` (backed by `contracts/schemas/platform-semantics-1.0.0.json`; the `1.8.0` target contract consolidates domains into `finance`, `planning`, `calculation_config`, `evaluation`, and `modeling` with inline device economics under `modeling`, where `monthly_tiered` pricing guidance MUST explicitly warn that non-convex decreasing purchase or increasing sale tiers severely slow down general MILP solving and require a specialized solver) for both the workbench UI and downstream clients.
 
 | Status Code | Trigger Condition | Typical Error Code Prefix |
 |---|---|---|
@@ -101,7 +101,6 @@ At computation task submission, `CalcSnapshot@1.0.0` freezes the following indep
 | `operation_years` | Positive integer operating years after commissioning |
 | `discount_rate` | Dimensionless ratio (`0..1`; `0` is valid) |
 | `construction_payments` | Construction payment ratio list `[{t, ratio}]`; `t` is integer year offset `0..construction_period` from construction start; ratios MUST sum to `1.0` in exact decimal arithmetic |
-| `maintenance_expenses` | Annual maintenance/renewal list `[{year, currency, amount, terms?}]`; `year` is evaluation year (`construction_period+1..evaluation_years`); empty list `[]` allowed |
 | `comparison` | Optional evaluation comparison input; omitting is equivalent to `{mode: "absolute"}` |
 
 The server records `confirmed_by`, `confirmed_at`, and submission channel provenance (distinguishing standard web sessions from explicitly compute-authorized MCP credentials; when a compute-authorized MCP credential submits a run on behalf of its owning user, all required inputs, project permissions, and snapshot-freezing rules above apply in full without exemptions or parallel approval state machines—see [MCP Collaboration Adapter](mcp.md)) upon submission and validates financial rules and generator capability declarations once at the submission boundary. Apply scheme (`POST /api/projects/{id}/apply-result`) derives a new project version on top of the snapshot's source version working state.
@@ -140,17 +139,7 @@ Task result queries (`GET /projects/{id}/tasks/{task_id}/result`) project the sa
 
 ### Annual Maintenance Sources
 
-Each item in `evaluation.maintenance_expenses` has `{year, currency, amount, terms?}`:
-
-- `amount` is a non-negative fixed decimal string (`"0"` for purely term-driven expenses); `terms` is an optional ordered list of linked addends (omitting or `[]` means fixed amount only).
-- Linked terms support only the following two `kind` values (scopes, dimensions, and generator `finance.affine_maintenance` capability are validated at submission):
-
-| `kind` | Required Fields and Meaning |
-|---|---|
-| `scale_unit_cost` | `instance_id`, `property`, `unit_cost: {value, unit}`; multiplies the instance's frozen property or planning variable scale by unit cost |
-| `cost_component_share` | `instance_id`, `component: "upfront_capex"`, `ratio` (`0..1`); multiplies the instance's actual construction capex component in the solve by `ratio` (cannot reference `existing` sunk investment) |
-
-Each maintenance entry receives `(year, position)` (1-based sequence index within the same evaluation year) as its unique tax and depreciation identity; combined fixed-plus-term entries still constitute one single payment. Capitalization vs. expense-deduction conflict rules appear in [Finance Amount Sources](formats/finance-yaml.md#amount-sources-and-depreciation-periods).
+Under the `1.8.0` target contract, routine annual O&M, flow-driven variable maintenance, and scheduled periodic overhauls/replacements (such as year-10 and year-20 cell swaps) reside directly inside `devices.<id>.economics.maintenance[]` on new device instances (summing `annual_constant`, `annual_series`, and `interface_flow` items with per-item expensed or capitalized `tax_category` bindings; see [New Devices: `construction` and Composable `maintenance`](formats/assembly-yaml.md#new-devices-construction-and-composable-maintenance)). Task-submission `evaluation` payloads no longer carry a separate `maintenance_expenses` list.
 
 ## Contract Evolution Principles
 

@@ -9,7 +9,7 @@ This page records only implemented and accepted changes in reverse chronological
 | Repository product version (`backend/pyproject.toml`) | `1.7.0` |
 | Latest released version | `1.3.0` (2026-12-02 retired standalone SDK, migrated official core stage plugins and base device models into Market, shipped offline demo packages, and synced standalone `pIES-Market`) |
 | General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, engineering semantics & dataset profiling, MCP collaborative workflow, full-site visual design & UX polish, and end-to-end stability & long-horizon MILP acceleration delivered |
-| Next development target | `2.0.0` (First general public release: public contract freeze, compatibility & migration policy, and single-host backup/restore/rollback tooling) |
+| Next development target | `1.8.0` (Device-bound economic modeling & regional generic tax configuration refactoring; followed by `2.0.0` public contract freeze and general release) |
 | Limited pilot release version | `1.7.0` |
 | First general public release version | `2.0.0` |
 
@@ -28,7 +28,7 @@ This page records only implemented and accepted changes in reverse chronological
     - Solver (Stage 2 & Stage 3A): added conditioned Round-0 convex-hull cuts extracted from CSC arrays onto temporary equilibrated handles for models with at most 200,000 mutex pairs (avoiding primary-handle buffer growth) plus `_tighter_valid_bound` bound certification; added basis reuse and Dual Simplex warm-starting with `leaving_lower_bd` / collapsed-basis guards, `warm_polish` capacity refinement, and post-crossover `rel_gap`/status consistency recomputation for Benders LP subproblems up to 2,000,000 unpresolved rows.
   - **Full-stack version & core plugin alignment**: bumped product versions across `backend`, `job_runner`, `market`, `market_gateway`, and Help Center metadata to **`1.7.0`**, and aligned offline demo packages and official suite plugin versions (`ies.generator.highs_milp@1.1.0`, `ies.solver.highs@1.16.1`, `ies.solver.highspy_ref@1.1.0`).
 - **What problem it solved**: Cleared workflow, validation, export, UI, and large-model reliability issues surfaced during full-case regression while substantially reducing end-to-end modeling and relaxation latency and curbing peak solver memory on multi-decade planning models.
-- **Release status**: `1.7.0` is fully delivered and versioned; next milestone continues along the [Roadmap](roadmap.md) toward **`2.0.0`** (first general public release).
+- **Release status**: `1.7.0` is fully delivered and versioned; next milestone continues along the [Roadmap](roadmap.md) toward **`1.8.0`** (device-bound economic modeling & regional generic tax configuration refactoring).
 
 ### 2026-12-07 — Unbounded Tax Modeling and Feasible Incumbents for Long Horizons
 
