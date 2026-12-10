@@ -532,10 +532,36 @@ class CompilerAnalysis:
             inst, _, prop = name.partition(".")
             resolved_name = self.inventory.property_bindings.get((inst, prop), name)
 
-        variable = self.variables.get(resolved_name) or self.variables.get(name)
-        inf_lo, inf_hi = self.inference.bounds.get(resolved_name, (None, None))
-        if inf_lo is None and inf_hi is None:
-            inf_lo, inf_hi = self.inference.bounds.get(name, (None, None))
+        has_var = False
+        var_lo: float | None = None
+        var_hi: float | None = None
+        bounds_of = getattr(self.variables, "bounds_of", None)
+        if bounds_of is not None:
+            has_var, var_lo, var_hi = bounds_of(resolved_name)
+            if not has_var and name != resolved_name:
+                has_var, var_lo, var_hi = bounds_of(name)
+        else:
+            variable = self.variables.get(resolved_name) or self.variables.get(name)
+            if variable is not None:
+                has_var, var_lo, var_hi = True, variable.lower, variable.upper
+        b_tbl = self.inference.bounds
+        b_slots = b_tbl.slots
+        b_lower = b_tbl.lower
+        b_upper = b_tbl.upper
+        b_len = len(b_lower)
+        s_r = b_slots.get(resolved_name)
+        if s_r is not None and s_r < b_len:
+            l_f, u_f = b_lower[s_r], b_upper[s_r]
+            inf_lo = None if l_f != l_f else l_f
+            inf_hi = None if u_f != u_f else u_f
+        else:
+            inf_lo = inf_hi = None
+        if inf_lo is None and inf_hi is None and name != resolved_name:
+            s_n = b_slots.get(name)
+            if s_n is not None and s_n < b_len:
+                l_f, u_f = b_lower[s_n], b_upper[s_n]
+                inf_lo = None if l_f != l_f else l_f
+                inf_hi = None if u_f != u_f else u_f
         # An unindexed source identity denotes a safe envelope of all steps;
         # only explicitly registered step columns receive step-specific bounds.
         if "." in name and name == resolved_name:
@@ -545,7 +571,13 @@ class CompilerAnalysis:
                 envelope_lo, envelope_hi = math.inf, -math.inf
                 all_lo = all_hi = True
                 for col in columns:
-                    lo, hi = self.inference.bounds.get(col, (None, None))
+                    sc = b_slots.get(col)
+                    if sc is not None and sc < b_len:
+                        l_f, u_f = b_lower[sc], b_upper[sc]
+                        lo = None if l_f != l_f else l_f
+                        hi = None if u_f != u_f else u_f
+                    else:
+                        lo = hi = None
                     if lo is None:
                         all_lo = False
                     else:
@@ -559,15 +591,13 @@ class CompilerAnalysis:
                 if all_hi:
                     inf_hi = envelope_hi if inf_hi is None else min(inf_hi, envelope_hi)
 
-        if variable is None and inf_lo is None and inf_hi is None:
+        if not has_var and inf_lo is None and inf_hi is None:
             fact = self.inventory.bound_facts.get(resolved_name) or self.inventory.bound_facts.get(name)
             if fact is not None:
                 result = (fact.lower, fact.upper)
             else:
                 raise LoweringUnsupportedError(f"查询未知求解变量 {name!r}")
         else:
-            var_lo = variable.lower if variable else None
-            var_hi = variable.upper if variable else None
             lo = var_lo if inf_lo is None else (inf_lo if var_lo is None else max(var_lo, inf_lo))
             hi = var_hi if inf_hi is None else (inf_hi if var_hi is None else min(var_hi, inf_hi))
             result = (lo, hi)

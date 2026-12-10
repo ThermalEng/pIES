@@ -17,6 +17,8 @@ from dataclasses import asdict, dataclass
 from fractions import Fraction
 from typing import Any
 
+import numpy as np
+
 from .compiler_ir import (
     AmountConstraintRule,
     BusBalance,
@@ -42,7 +44,12 @@ from .relation_storage import (
     SparseRowIndex,
     TechnicalRowCache,
 )
-from .templates import bind_technical, compile_technical, resolve_mutex_pair
+from .templates import (
+    bind_technical,
+    compile_technical,
+    eval_affine_diff_vectorized,
+    resolve_mutex_pair,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +75,141 @@ class PropagationStats:
 
 
 _DEKKER_SPLIT = 134217729.0  # 2**27 + 1 (exact IEEE-754 float64 Dekker split)
+_VEC_BATCH_MIN = 64
+_VEC_MAX_WIDTH = 8
+_POW10_STEPS = (10, 100, 1000, 10_000, 100_000, 1_000_000, 10_000_000)
+
+
+def _np_two_prod(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Vectorized Dekker TwoProd: exact ``p + e == a * b`` in safe float64 range."""
+    p = a * b
+    ca = _DEKKER_SPLIT * a
+    a_hi = ca - (ca - a)
+    a_lo = a - a_hi
+    cb = _DEKKER_SPLIT * b
+    b_hi = cb - (cb - b)
+    b_lo = b - b_hi
+    e = ((a_hi * b_hi - p) + a_hi * b_lo + a_lo * b_hi) + a_lo * b_lo
+    return p, e
+
+
+def _np_two_sum(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Vectorized Knuth TwoSum: exact ``s + e == x + y`` for non-overflowing float64."""
+    s = x + y
+    v = s - x
+    e = (x - (s - v)) + (y - v)
+    return s, e
+
+
+def _detect_step_prefix(cols: Sequence[str], count: int) -> str | None:
+    """Return ``pref`` when ``cols[i] == f'{pref}{i}'`` for ``0 <= i < count``."""
+    if count <= 0 or len(cols) < count:
+        return None
+    pref_attr = getattr(cols, "prefix", None)
+    if isinstance(pref_attr, str):
+        return pref_attr
+    c0 = cols[0]
+    if not c0.endswith("0"):
+        return None
+    pref = c0[:-1]
+    if count == 1:
+        return pref
+    if cols[1] != f"{pref}1" or cols[count - 1] != f"{pref}{count - 1}":
+        return None
+    if count <= 1024:
+        for i in range(2, count - 1):
+            if cols[i] != f"{pref}{i}":
+                return None
+    else:
+        for idx in (2, 9, 10, 99, 100, 999, 1000, count // 2, count - 2):
+            if 0 <= idx < count and cols[idx] != f"{pref}{idx}":
+                return None
+    return pref
+
+
+def _plan_step_lex_order(
+    term_keys: list[tuple[bool, str, int]],
+) -> tuple[list[int], list[tuple[int, int]]] | None:
+    """Compute step-invariant lexical term order plus any ``(t-1, t)`` power-of-10 swaps.
+
+    ``term_keys`` holds ``(is_step, prefix_or_scalar_name, offset)`` for each term.
+    Returns ``(order_indices, lag_swap_pairs_in_ordered_positions)`` or ``None`` if
+    lexical order cannot be proved invariant across steps.
+    """
+    k = len(term_keys)
+    if k <= 1:
+        return list(range(k)), []
+
+    def _cmp_pair(i: int, j: int) -> int | None:
+        si, pi, oi = term_keys[i]
+        sj, pj, oj = term_keys[j]
+        if si and sj and pi == pj:
+            if (oi == -1 and oj == 0) or (oi == 0 and oj == -1):
+                return -1 if oi < oj else 1
+            return None
+        if not si and not sj:
+            if pi == pj:
+                return None
+            return -1 if pi < pj else 1
+        # Different prefixes or step vs scalar: check invariance across digits '0'..'9'.
+        if not pi.startswith(pj) and not pj.startswith(pi):
+            return -1 if pi < pj else 1
+        if si and not sj:
+            # pi + digits vs pj
+            lt0 = (pi + "0") < pj
+            lt9 = (pi + "9") < pj
+            if lt0 != lt9:
+                return None
+            # Also check multi-digit prefix match when pj starts with pi + digit
+            if pj.startswith(pi) and len(pj) > len(pi) and "0" <= pj[len(pi)] <= "9":
+                return None
+            return -1 if lt0 else 1
+        if not si and sj:
+            res = _cmp_pair(j, i)
+            return None if res is None else -res
+        # Both step with different prefixes, one prefix of the other
+        if len(pi) < len(pj):
+            ch = pj[len(pi)]
+            if "0" <= ch <= "9":
+                return None
+            return -1 if "9" < ch else 1
+        ch = pi[len(pj)]
+        if "0" <= ch <= "9":
+            return None
+        return 1 if "9" < ch else -1
+
+    # Verify pairwise comparability and compute sort key via insertion sort (k is tiny).
+    order = [0]
+    for idx in range(1, k):
+        placed = False
+        for pos in range(len(order)):
+            c = _cmp_pair(idx, order[pos])
+            if c is None:
+                return None
+            if c < 0:
+                order.insert(pos, idx)
+                placed = True
+                break
+        if not placed:
+            order.append(idx)
+    # Double-check all pairs in final order for transitivity / no unverified collisions
+    lag_swaps: list[tuple[int, int]] = []
+    for a in range(k):
+        ia = order[a]
+        sa, pa, oa = term_keys[ia]
+        for b in range(a + 1, k):
+            ib = order[b]
+            sb, pb, ob = term_keys[ib]
+            if sa and sb and pa == pb:
+                if oa == -1 and ob == 0 and b == a + 1:
+                    lag_swaps.append((a, b))
+                else:
+                    return None
+            else:
+                c = _cmp_pair(ia, ib)
+                if c is None or c >= 0:
+                    return None
+    return order, lag_swaps
 
 
 def _outward_mul_exact(a: float, v: float, upper: bool) -> float | None:
@@ -276,30 +418,19 @@ class BoundInferenceEngine:
 
         # Materialize every explicit time slot's *own* domain. The same
         # declared box may be reused at each time, but derived bounds cannot.
-        ensure = self.bounds.ensure
-        b_lower = self.bounds.lower
-        b_upper = self.bounds.upper
-        b_lo_src = self.bounds.lower_sources
-        b_hi_src = self.bounds.upper_sources
-        b_has_src = self.bounds.has_sources
         checkpoint = self.checkpoint
+        ensure_batch = self.bounds.ensure_batch
         for (inst, local), columns in self.inventory.step_columns.items():
             fact = self.inventory.bound_facts.get(f"{inst}.{local}")
             if fact is None:
                 continue
+            if checkpoint is not None:
+                checkpoint()
             lo_val = math.nan if fact.lower is None else fact.lower
             hi_val = math.nan if fact.upper is None else fact.upper
             lo_src = self.bounds.source_slot(fact.lower_source)
             hi_src = self.bounds.source_slot(fact.upper_source)
-            for step, column in enumerate(columns):
-                if checkpoint is not None and (step & 4095) == 0:
-                    checkpoint()
-                slot = ensure(column)
-                b_lower[slot] = lo_val
-                b_upper[slot] = hi_val
-                b_lo_src[slot] = lo_src
-                b_hi_src[slot] = hi_src
-                b_has_src[slot] = 1
+            ensure_batch(columns, lo_val, hi_val, lo_src, hi_src)
 
         # Load from variables
         for name, var in self.variables.items():
@@ -368,53 +499,216 @@ class BoundInferenceEngine:
         # Sort shared families, not millions of expanded Python key tuples.
         # Equal sort keys share a bucket so stable insertion/step order also
         # survives different axes with the same source identity.
-        groups: dict[tuple[str, str], array] = {}
-        origin_buckets: list[array | None] = []
+        checkpoint = self.checkpoint
+        if checkpoint is not None:
+            checkpoint()
         source_keys = ["" if origin.source is None else repr(asdict(origin.source))
                        for origin in self.rows.origins]
-        for origin, source in zip(self.rows.origins, source_keys, strict=False):
-            origin_buckets.append(
-                None if origin.relation_id is None
-                else groups.setdefault((origin.relation_id, source), array("I"))
-            )
-        checkpoint = self.checkpoint
-        r_origin_slots = self.rows.origin_slots
-        anonymous: list[int] = []
-        for idx_r, row in enumerate(self.relations):
-            if checkpoint is not None and (idx_r & 255) == 0:
-                checkpoint()
-            bucket = origin_buckets[r_origin_slots[row]]
-            if bucket is None:
-                anonymous.append(row)
-            else:
-                bucket.append(row)
-        anonymous.sort(key=lambda row: (
-            tuple(self.rows.named_terms(row)),
-            self.rows.SENSES[self.rows.senses[row]], self.rows.constants[row],
-            source_keys[r_origin_slots[row]],
-        ))
-        eq_rows = array("q", [-1]) * len(self.bounds)
+        origin_group_keys: list[tuple[str, str] | None] = [
+            None if origin.relation_id is None else (origin.relation_id, source)
+            for origin, source in zip(self.rows.origins, source_keys, strict=False)
+        ]
+        n_rels = len(self.relations)
+        n_syms = len(self.bounds)
+        eq_rows = array("q", [-1]) * n_syms
         self.equality_rows = eq_rows
         self._equality_count = 0
         ineqs = array("I")
         self.inequalities = ineqs
+
+        if n_rels == 0:
+            self._inequalities_by_symbol = SparseRowIndex(
+                self.rows, self.inequalities, self.checkpoint,
+            )
+            self._indexes_ready = True
+            return
+
         r_offsets = self.rows.offsets
         r_columns = self.rows.columns
         r_coeffs = self.rows.coefficients
         r_senses = self.rows.senses
+        r_origin_slots = self.rows.origin_slots
+
+        # Bucket relations by origin_slot in NumPy (zero Python per-row loop).
+        rels_np = np.frombuffer(self.relations, dtype=np.uint32)
+        orig_slots_all = np.frombuffer(r_origin_slots, dtype=np.uint32)
+        rel_orig = orig_slots_all[rels_np]
+        n_origins = len(self.rows.origins)
+
+        # Group origin_slots into sorted (relation_id, source_key) buckets + anonymous list.
+        key_to_origins: dict[tuple[str, str], list[int]] = {}
+        anon_origins: set[int] = set()
+        for o_idx, gkey in enumerate(origin_group_keys):
+            if gkey is None:
+                anon_origins.add(o_idx)
+            else:
+                key_to_origins.setdefault(gkey, []).append(o_idx)
+
+        # Build origin -> slice of rels_np using stable argsort only if multiple origins exist.
+        if n_origins == 1:
+            origin_batches: list[np.ndarray] = [rels_np]
+        else:
+            o_counts = np.bincount(rel_orig, minlength=n_origins)
+            if bool(np.all(rel_orig[1:] >= rel_orig[:-1])):
+                # Already grouped in ascending origin_slot order (typical).
+                o_ends = np.cumsum(o_counts)
+                o_starts = o_ends - o_counts
+                origin_batches = [
+                    rels_np[int(o_starts[i]) : int(o_ends[i])] for i in range(n_origins)
+                ]
+            else:
+                o_order = np.argsort(rel_orig, kind="mergesort")
+                sorted_rels = rels_np[o_order]
+                o_ends = np.cumsum(o_counts)
+                o_starts = o_ends - o_counts
+                origin_batches = [
+                    sorted_rels[int(o_starts[i]) : int(o_ends[i])] for i in range(n_origins)
+                ]
+
+        r_off_np = np.frombuffer(r_offsets, dtype=np.uint64)
+        r_col_np = np.frombuffer(r_columns, dtype=np.uint32)
+        r_val_np = np.frombuffer(r_coeffs, dtype=np.float64)
+        r_sen_np = np.frombuffer(r_senses, dtype=np.uint8)
+        eq_np = np.frombuffer(eq_rows, dtype=np.int64)
+        sym_names = self.bounds.names
         eq_count = 0
 
-        def _index_batch(batch: Any) -> None:
+        def _first_non_lead_slot(row: int, lead: int) -> int:
+            st = r_offsets[row]
+            en = r_offsets[row + 1]
+            prev = -1
+            tot = 0.0
+            for at in range(st, en):
+                slt = r_columns[at]
+                c = r_coeffs[at]
+                if slt != prev:
+                    if tot and prev != lead:
+                        return prev
+                    prev = slt
+                    tot = c
+                else:
+                    tot += c
+            if tot and prev != lead:
+                return prev
+            return -1
+
+        def _sub_less(row_a: int, row_b: int, lead: int) -> bool:
+            """Exact equivalent of ``repr(_substitution(row_a, lead)) < repr(_substitution(row_b, lead))``."""
+            ka = _first_non_lead_slot(row_a, lead)
+            kb = _first_non_lead_slot(row_b, lead)
+            if ka >= 0 and kb >= 0 and ka != kb:
+                # Dict repr starts with "{'<name>': ..."; differing first keys decide order
+                # identically to full repr without allocating Fraction objects.
+                return f"{sym_names[ka]!r}:" < f"{sym_names[kb]!r}:"
+            return repr(self._substitution(row_a, lead)) < repr(self._substitution(row_b, lead))
+
+        def _index_batch_np(batch_np: np.ndarray) -> None:
             nonlocal eq_count
-            for idx_b, row in enumerate(batch):
+            m = len(batch_np)
+            if m == 0:
+                return
+            if checkpoint is not None:
+                checkpoint()
+            starts = r_off_np[batch_np]
+            ends = r_off_np[batch_np + 1]
+            lens = (ends - starts).astype(np.int64)
+            non_empty = lens > 0
+            if not bool(np.all(non_empty)):
+                batch_np = batch_np[non_empty]
+                starts = starts[non_empty]
+                ends = ends[non_empty]
+                lens = lens[non_empty]
+                m = len(batch_np)
+                if m == 0:
+                    return
+            senses = r_sen_np[batch_np]
+            # Vectorized fast path for uniform-width batches without adjacent duplicate slots
+            first_len = int(lens[0])
+            uniform_sense = bool(np.all(senses == senses[0]))
+            if uniform_sense and first_len <= 8 and bool(np.all(lens == first_len)):
+                # Gather (m, k) columns and coefficients
+                if m == 1 or bool(np.all(starts[1:] == starts[:-1] + np.uint64(first_len))):
+                    s0 = int(starts[0])
+                    e0 = s0 + m * first_len
+                    cols_2d = r_col_np[s0:e0].reshape(m, first_len)
+                    vals_2d = r_val_np[s0:e0].reshape(m, first_len)
+                else:
+                    idx_2d = starts.astype(np.int64)[:, None] + np.arange(first_len, dtype=np.int64)[None, :]
+                    cols_2d = r_col_np[idx_2d]
+                    vals_2d = r_val_np[idx_2d]
+                has_dup = first_len > 1 and bool(np.any(cols_2d[:, :-1] == cols_2d[:, 1:]))
+                if not has_dup:
+                    if int(senses[0]) != 0:
+                        nz_row = np.any(vals_2d != 0.0, axis=1)
+                        keep_rows = batch_np if bool(np.all(nz_row)) else batch_np[nz_row]
+                        if len(keep_rows):
+                            ineqs.frombytes(np.ascontiguousarray(keep_rows, dtype=np.uint32).tobytes())
+                        return
+                    # Equality batch: find first unit-coeff (±1.0) col, else first nonzero col
+                    unit_mask = (vals_2d == 1.0) | (vals_2d == -1.0)
+                    has_unit = np.any(unit_mask, axis=1)
+                    nz_mask = vals_2d != 0.0
+                    has_nz = np.any(nz_mask, axis=1)
+                    if not bool(np.all(has_nz)):
+                        batch_np = batch_np[has_nz]
+                        cols_2d = cols_2d[has_nz]
+                        unit_mask = unit_mask[has_nz]
+                        has_unit = has_unit[has_nz]
+                        nz_mask = nz_mask[has_nz]
+                        m = len(batch_np)
+                        if m == 0:
+                            return
+                    lead_j = np.where(has_unit, np.argmax(unit_mask, axis=1), np.argmax(nz_mask, axis=1))
+                    leads = cols_2d[np.arange(m), lead_j]
+                    # Check whether all leads in this batch are distinct AND currently unassigned
+                    # (true for 90%+ of batches; zero Python loop!).
+                    cur_vals = eq_np[leads]
+                    if bool(np.all(cur_vals < 0)):
+                        # Verify uniqueness within this batch (monotone increasing is O(m)!)
+                        if m == 1 or bool(np.all(leads[1:] > leads[:-1])):
+                            eq_np[leads] = batch_np.astype(np.int64)
+                            eq_count += m
+                            return
+                    # Partial fast assignment: check unique within batch first, handle collisions cleanly
+                    if m > 1 and bool(np.all(leads[1:] > leads[:-1])):
+                        fresh = cur_vals < 0
+                        n_fresh = int(fresh.sum())
+                        if n_fresh:
+                            eq_np[leads[fresh]] = batch_np[fresh].astype(np.int64)
+                            eq_count += n_fresh
+                        coll_idx = np.flatnonzero(~fresh)
+                        if len(coll_idx):
+                            # Check if collision comparison is invariant across this constant-pattern batch:
+                            # check first non-lead column of batch_np vs current eq_rows[lead].
+                            for ci in coll_idx.tolist():
+                                row = int(batch_np[ci])
+                                lead = int(leads[ci])
+                                current = int(eq_rows[lead])
+                                if _sub_less(row, current, lead):
+                                    eq_rows[lead] = row
+                        return
+                    # General non-unique leads inside batch: sequential loop with fast _sub_less
+                    for ci in range(m):
+                        row = int(batch_np[ci])
+                        lead = int(leads[ci])
+                        current = int(eq_rows[lead])
+                        if current < 0:
+                            eq_rows[lead] = row
+                            eq_count += 1
+                        elif _sub_less(row, current, lead):
+                            eq_rows[lead] = row
+                    return
+
+            # General scalar fallback for ragged / duplicate-slot batches
+            for idx_b, row_u in enumerate(batch_np.tolist()):
                 if checkpoint is not None and (idx_b & 255) == 0:
                     checkpoint()
+                row = int(row_u)
                 st = r_offsets[row]
                 en = r_offsets[row + 1]
                 if st == en:
                     continue
                 if r_senses[row] != 0:
-                    # Verify non-empty after adjacent-slot merge
                     prev = -1
                     tot = 0.0
                     has_any = False
@@ -432,7 +726,6 @@ class BoundInferenceEngine:
                     if has_any or tot:
                         ineqs.append(row)
                     continue
-                # Equality row: find first unit-coefficient slot, else first nonzero slot
                 prev = -1
                 tot = 0.0
                 first_slot = -1
@@ -464,13 +757,32 @@ class BoundInferenceEngine:
                 if current < 0:
                     eq_rows[lead] = row
                     eq_count += 1
-                elif repr(self._substitution(row, lead)) < repr(self._substitution(current, lead)):
+                elif _sub_less(row, current, lead):
                     eq_rows[lead] = row
 
-        for key in sorted(groups):
-            _index_batch(groups[key])
-        if anonymous:
-            _index_batch(anonymous)
+        for key in sorted(key_to_origins):
+            o_list = key_to_origins[key]
+            if len(o_list) == 1:
+                _index_batch_np(origin_batches[o_list[0]])
+            else:
+                parts = [origin_batches[oi] for oi in o_list if len(origin_batches[oi])]
+                if parts:
+                    # Preserve original relation order across origins sharing the same key
+                    combined = np.concatenate(parts)
+                    combined.sort()
+                    _index_batch_np(combined)
+
+        if anon_origins:
+            anon_parts = [origin_batches[oi] for oi in sorted(anon_origins) if len(origin_batches[oi])]
+            if anon_parts:
+                anonymous = np.concatenate(anon_parts).tolist()
+                anonymous.sort(key=lambda row: (
+                    tuple(self.rows.named_terms(row)),
+                    self.rows.SENSES[self.rows.senses[row]], self.rows.constants[row],
+                    source_keys[r_origin_slots[row]],
+                ))
+                _index_batch_np(np.asarray(anonymous, dtype=np.uint32))
+
         self._equality_count = eq_count
         self._inequalities_by_symbol = SparseRowIndex(
             self.rows, self.inequalities, self.checkpoint,
@@ -478,10 +790,65 @@ class BoundInferenceEngine:
         self._indexes_ready = True
 
     def _substitution(self, row: int, lead: int) -> tuple[dict[str, Fraction], Fraction]:
-        divisor = Fraction.from_float(next(a for slot, a in self.rows.terms(row) if slot == lead))
-        return ({self.bounds.names[slot]: -Fraction.from_float(a) / divisor
-                 for slot, a in self.rows.terms(row) if slot != lead},
-                -Fraction.from_float(self.rows.constants[row]) / divisor)
+        r_offsets = self.rows.offsets
+        r_columns = self.rows.columns
+        r_coeffs = self.rows.coefficients
+        names = self.bounds.names
+        st = r_offsets[row]
+        en = r_offsets[row + 1]
+        terms_list: list[tuple[int, float]] = []
+        prev = -1
+        tot = 0.0
+        div_f = 0.0
+        for at in range(st, en):
+            slt = r_columns[at]
+            c = r_coeffs[at]
+            if slt != prev:
+                if tot:
+                    if prev == lead:
+                        div_f = tot
+                    else:
+                        terms_list.append((prev, tot))
+                prev = slt
+                tot = c
+            else:
+                tot += c
+        if tot:
+            if prev == lead:
+                div_f = tot
+            else:
+                terms_list.append((prev, tot))
+
+        c_const = self.rows.constants[row]
+        _F_ZERO = Fraction(0)
+        _F_ONE = Fraction(1)
+        _F_NEG_ONE = Fraction(-1)
+
+        if div_f == 1.0:
+            rep = {
+                names[slt]: (
+                    _F_NEG_ONE if a == 1.0 else (_F_ONE if a == -1.0 else Fraction.from_float(-a))
+                )
+                for slt, a in terms_list
+            }
+            base = _F_ZERO if c_const == 0.0 else Fraction.from_float(-c_const)
+            return rep, base
+        if div_f == -1.0:
+            rep = {
+                names[slt]: (
+                    _F_ONE if a == 1.0 else (_F_NEG_ONE if a == -1.0 else Fraction.from_float(a))
+                )
+                for slt, a in terms_list
+            }
+            base = _F_ZERO if c_const == 0.0 else Fraction.from_float(c_const)
+            return rep, base
+        divisor = Fraction.from_float(div_f)
+        rep = {
+            names[slt]: -Fraction.from_float(a) / divisor
+            for slt, a in terms_list
+        }
+        base = _F_ZERO if c_const == 0.0 else -Fraction.from_float(c_const) / divisor
+        return rep, base
 
     def _index_relation(self, row: int) -> None:
         terms = tuple(self.rows.terms(row))
@@ -548,7 +915,7 @@ class BoundInferenceEngine:
             cols = step_col_map.get(key)
             if cols is None:
                 return None
-            arr = array("I", (ensure_sym(c) for c in cols))
+            arr = self.bounds.symbols.ensure_batch(cols)
             step_slot_cache[key] = arr
             return arr
 
@@ -578,7 +945,43 @@ class BoundInferenceEngine:
                 scalar_local = prop_bindings.get((payload.instance, payload.local))
                 local_cols = None if scalar_local is not None else step_col_map.get((payload.instance, payload.local))
                 local_slots = None if scalar_local is not None else _get_step_slots(payload.instance, payload.local)
-                if use_fast_add and local_cols is not None and local_slots is not None:
+                if use_fast_add and local_cols is not None and local_slots is not None and count > 0:
+                    l_pref = _detect_step_prefix(local_cols, count)
+                    plan = (
+                        _plan_step_lex_order([(True, l_pref, 0), (False, plan_sym, 0)])
+                        if l_pref is not None
+                        else None
+                    )
+                    if plan is not None and not plan[1]:
+                        order = plan[0]
+                        ls_np = np.frombuffer(local_slots, dtype=np.uint32)[:count]
+                        ps_np = np.full(count, plan_slot, dtype=np.uint32)
+                        cols_2d = np.empty((count, 2), dtype=np.uint32)
+                        coeffs_2d = np.empty((count, 2), dtype=np.float64)
+                        if order[0] == 0:
+                            cols_2d[:, 0] = ls_np
+                            cols_2d[:, 1] = ps_np
+                            coeffs_2d[:, 0] = 1.0
+                            coeffs_2d[:, 1] = -1.0
+                        else:
+                            cols_2d[:, 0] = ps_np
+                            cols_2d[:, 1] = ls_np
+                            coeffs_2d[:, 0] = -1.0
+                            coeffs_2d[:, 1] = 1.0
+                        start_row = self.rows.append_csr_batch(
+                            np.full(count, 2, dtype=np.uint64),
+                            cols_2d.ravel(),
+                            coeffs_2d.ravel(),
+                            np.zeros(count, dtype=np.float64),
+                            sense_idx,
+                            origin_slot,
+                            np.arange(count, dtype=np.uint32),
+                        )
+                        row_range_u32 = np.arange(start_row, start_row + count, dtype=np.uint32)
+                        relations.frombytes(row_range_u32.tobytes())
+                        sem_slots.frombytes(row_range_u32.astype(np.int64).tobytes())
+                        self._indexes_ready = False
+                        continue
                     for t in range(count):
                         if checkpoint is not None and (t & 15) == 0:
                             checkpoint()
@@ -639,6 +1042,48 @@ class BoundInferenceEngine:
                             all_fast = False
                             break
                 if use_fast_add and all_fast and count > 0:
+                    # Vectorized fast path when all nonzero ports have step-invariant lexical order
+                    nz_ports = [p for p in port_specs if p[3] != 0.0]
+                    if not nz_ports:
+                        sem_slots.extend(array("q", [-2]) * count)
+                        continue
+                    port_keys: list[tuple[bool, str, int]] | None = []
+                    for is_st, nms, _slts, _sg in nz_ports:
+                        if is_st:
+                            pref = _detect_step_prefix(nms, count)
+                            if pref is None:
+                                port_keys = None
+                                break
+                            port_keys.append((True, pref, 0))
+                        else:
+                            port_keys.append((False, nms, 0))
+                    plan = _plan_step_lex_order(port_keys) if port_keys is not None else None
+                    if plan is not None and not plan[1]:
+                        order = plan[0]
+                        k_p = len(order)
+                        cols_2d = np.empty((count, k_p), dtype=np.uint32)
+                        coeffs_2d = np.empty((count, k_p), dtype=np.float64)
+                        for j, oi in enumerate(order):
+                            is_st, _nms, slts, sg = nz_ports[oi]
+                            if is_st:
+                                cols_2d[:, j] = np.frombuffer(slts, dtype=np.uint32)[:count]
+                            else:
+                                cols_2d[:, j] = slts
+                            coeffs_2d[:, j] = sg
+                        start_row = self.rows.append_csr_batch(
+                            np.full(count, k_p, dtype=np.uint64),
+                            cols_2d.ravel(),
+                            coeffs_2d.ravel(),
+                            np.zeros(count, dtype=np.float64),
+                            0,
+                            origin_slot,
+                            np.arange(count, dtype=np.uint32),
+                        )
+                        row_range_u32 = np.arange(start_row, start_row + count, dtype=np.uint32)
+                        relations.frombytes(row_range_u32.tobytes())
+                        sem_slots.frombytes(row_range_u32.astype(np.int64).tobytes())
+                        self._indexes_ready = False
+                        continue
                     # Check whether ports never alias within a step (common case)
                     sample_names = [
                         (p[1][0] if p[0] else p[1]) for p in port_specs
@@ -705,20 +1150,22 @@ class BoundInferenceEngine:
                     if (payload.instance, payload.interface) in prop_bindings
                     else _get_step_slots(payload.instance, payload.interface)
                 )
-                if use_fast_add and slts is not None:
-                    for t in range(count):
-                        if checkpoint is not None and (t & 15) == 0:
-                            checkpoint()
-                        row = len(r_constants)
-                        r_columns.append(slts[t])
-                        r_coeffs.append(1.0)
-                        r_offsets.append(len(r_columns))
-                        r_constants.append(0.0)
-                        r_senses.append(0)
-                        r_origin_slots.append(origin_slot)
-                        r_indices.append(t)
-                        relations.append(row)
-                        sem_slots.append(row)
+                if use_fast_add and slts is not None and count > 0:
+                    slts_np = np.frombuffer(slts, dtype=np.uint32)[:count]
+                    start_row = self.rows.append_csr_batch(
+                        np.ones(count, dtype=np.uint64),
+                        slts_np,
+                        np.ones(count, dtype=np.float64),
+                        np.zeros(count, dtype=np.float64),
+                        0,
+                        origin_slot,
+                        np.arange(count, dtype=np.uint32),
+                    )
+                    row_range_u32 = np.arange(start_row, start_row + count, dtype=np.uint32)
+                    relations.frombytes(row_range_u32.tobytes())
+                    sem_slots.frombytes(row_range_u32.astype(np.int64).tobytes())
+                    self._indexes_ready = False
+                elif use_fast_add and slts is not None:
                     self._indexes_ready = False
                 else:
                     for t in range(count):
@@ -863,19 +1310,20 @@ class BoundInferenceEngine:
                 name, offset = key
                 return (self._column(inst, name, step_box[0] + offset), 0)
 
-            # Fast path for constant-coefficient affine templates (no time-varying series):
-            # step 0 uses exact bind_technical (handles initial state); step 1 extracts the
-            # exact symbolic coefficient pattern once and streams steps 1..count-1 directly
-            # into CSR arrays without re-evaluating AST formulas millions of times.
+            used_series_names = [nm for nm in template.refs if nm in series]
+            # Vectorized fast path for compiled affine templates (both constant-coefficient
+            # and time-varying series): step 0 uses exact bind_technical (handles initial state),
+            # then steps 1..count-1 evaluate AffineFormula in NumPy and bulk-append CSR buffers.
             if (
                 reusable
-                and not series
                 and template.lhs_mutex is None
                 and template.rhs_mutex is None
                 and count > 1
             ):
                 # Step 0 via exact bind_technical
                 step_box[0] = 0
+                for nm in used_series_names:
+                    known[nm] = series[nm][0]
                 bound_row = -2
                 try:
                     lowered0 = bind_technical(
@@ -903,113 +1351,143 @@ class BoundInferenceEngine:
                                 axis=family.domain.kind, index=0,
                             )
 
-                # Step 1 probe via exact bind_technical (local keys) to get invariant terms/constant
-                probe_ok = False
-                try:
-                    lowered1 = bind_technical(
-                        template, instance=inst, step=1, known=known,
-                        initial=initial, bound=box,
-                    )
-                    probe_ok = not lowered1.variables and len(lowered1.constraints) <= 1
-                except LoweringUnsupportedError:
-                    probe_ok = False
-
-                if probe_ok:
-                    if not lowered1.constraints:
-                        # Exact constant tautology for all steps >= 1
-                        if cached is not None:
-                            cached.rows.extend(array("q", [-2]) * (count - 1))
-                        continue
-                    c1 = lowered1.constraints[0]
-                    const1 = c1.expression.constant
-                    term_specs: list[tuple[bool, Any, Any, int, float]] = []
-                    can_stream = True
-                    for (t_name, t_off), t_coeff in c1.expression.terms:
-                        sc = prop_bindings.get((inst, t_name))
-                        if sc is not None:
-                            term_specs.append((False, sc, ensure_sym(sc), 0, t_coeff))
-                        else:
-                            cols = step_col_map.get((inst, t_name))
-                            slts = _get_step_slots(inst, t_name)
-                            if cols is not None and slts is not None:
-                                term_specs.append((True, cols, slts, t_off, t_coeff))
-                            else:
-                                can_stream = False
-                                break
-                    if can_stream and term_specs:
-                        # Verify no two terms alias to the same column at step 1
-                        s1_slots = [
-                            (sp[2][1 + sp[3]] if sp[0] else sp[2]) for sp in term_specs
-                        ]
-                        no_alias = len(set(s1_slots)) == len(term_specs)
-                        if no_alias:
-                            cached_rows = cached.rows if cached is not None else None
-                            n_sp = len(term_specs)
-                            if n_sp == 2:
-                                sp0, sp1 = term_specs
-                                is0, nm0, sl0, off0, cf0 = sp0
-                                is1, nm1, sl1, off1, cf1 = sp1
-                                for step in range(1, count):
-                                    if checkpoint is not None and (step & 15) == 0:
-                                        checkpoint()
-                                    n0 = nm0[step + off0] if is0 else nm0
-                                    n1 = nm1[step + off1] if is1 else nm1
-                                    s0 = sl0[step + off0] if is0 else sl0
-                                    s1 = sl1[step + off1] if is1 else sl1
-                                    row = len(r_constants)
-                                    if n0 <= n1:
-                                        r_columns.append(s0)
-                                        r_coeffs.append(cf0)
-                                        r_columns.append(s1)
-                                        r_coeffs.append(cf1)
-                                    else:
-                                        r_columns.append(s1)
-                                        r_coeffs.append(cf1)
-                                        r_columns.append(s0)
-                                        r_coeffs.append(cf0)
-                                    r_offsets.append(len(r_columns))
-                                    r_constants.append(const1)
-                                    r_senses.append(0)
-                                    r_origin_slots.append(origin_slot)
-                                    r_indices.append(step)
-                                    relations.append(row)
-                                    if cached_rows is not None:
-                                        cached_rows.append(row)
-                            else:
-                                for step in range(1, count):
-                                    if checkpoint is not None and (step & 15) == 0:
-                                        checkpoint()
-                                    items = [
-                                        (
-                                            sp[1][step + sp[3]] if sp[0] else sp[1],
-                                            sp[2][step + sp[3]] if sp[0] else sp[2],
-                                            sp[4],
-                                        )
-                                        for sp in term_specs
-                                    ]
-                                    items.sort(key=lambda item: item[0])
-                                    row = len(r_constants)
-                                    for _nm, slt, cf in items:
-                                        r_columns.append(slt)
-                                        r_coeffs.append(cf)
-                                    r_offsets.append(len(r_columns))
-                                    r_constants.append(const1)
-                                    r_senses.append(0)
-                                    r_origin_slots.append(origin_slot)
-                                    r_indices.append(step)
-                                    relations.append(row)
-                                    if cached_rows is not None:
-                                        cached_rows.append(row)
-                            self._indexes_ready = False
+                m_steps = count - 1
+                series_np = (
+                    {nm: np.asarray(series[nm][1:count], dtype=np.float64) for nm in used_series_names}
+                    if used_series_names
+                    else {}
+                )
+                vec_eval = eval_affine_diff_vectorized(template, constants, series_np)
+                if vec_eval is not None:
+                    diff_const, vec_terms = vec_eval
+                    if not vec_terms:
+                        is_zero_const = (
+                            bool(np.all(diff_const == 0.0))
+                            if isinstance(diff_const, np.ndarray)
+                            else diff_const == 0.0
+                        )
+                        if is_zero_const:
+                            if cached is not None:
+                                cached.rows.extend(array("q", [-2]) * m_steps)
                             continue
+                    else:
+                        # Resolve each symbolic term to scalar or step slot array + prefix
+                        resolved_specs: list[tuple[bool, Any, int, float | np.ndarray]] = []
+                        term_keys: list[tuple[bool, str, int]] = []
+                        can_vec = True
+                        for (t_name, t_off), t_coeff in vec_terms:
+                            sc = prop_bindings.get((inst, t_name))
+                            if sc is not None:
+                                if t_off != 0:
+                                    can_vec = False
+                                    break
+                                resolved_specs.append((False, ensure_sym(sc), 0, t_coeff))
+                                term_keys.append((False, sc, 0))
+                            else:
+                                cols = step_col_map.get((inst, t_name))
+                                slts = _get_step_slots(inst, t_name)
+                                if cols is None or slts is None:
+                                    can_vec = False
+                                    break
+                                if 1 + t_off < 0 or (count - 1) + t_off >= len(slts):
+                                    can_vec = False
+                                    break
+                                pref = _detect_step_prefix(cols, count)
+                                if pref is None:
+                                    can_vec = False
+                                    break
+                                resolved_specs.append((True, slts, t_off, t_coeff))
+                                term_keys.append((True, pref, t_off))
+                        plan = _plan_step_lex_order(term_keys) if can_vec else None
+                        if plan is not None:
+                            order, lag_swaps = plan
+                            k_t = len(order)
+                            slot_mat = np.empty((m_steps, k_t), dtype=np.uint32)
+                            coeff_mat = np.empty((m_steps, k_t), dtype=np.float64)
+                            for j, oi in enumerate(order):
+                                is_st, slts_or_s, off, cf = resolved_specs[oi]
+                                if is_st:
+                                    s_buf = np.frombuffer(slts_or_s, dtype=np.uint32)
+                                    slot_mat[:, j] = s_buf[1 + off : count + off]
+                                else:
+                                    slot_mat[:, j] = slts_or_s
+                                coeff_mat[:, j] = cf
+                            # Apply exact lexical order swaps at power-of-10 boundaries (<=6 steps)
+                            for a_pos, b_pos in lag_swaps:
+                                for p10 in _POW10_STEPS:
+                                    if 1 <= p10 < count:
+                                        ri = p10 - 1
+                                        tmp_s = slot_mat[ri, a_pos]
+                                        slot_mat[ri, a_pos] = slot_mat[ri, b_pos]
+                                        slot_mat[ri, b_pos] = tmp_s
+                                        tmp_c = coeff_mat[ri, a_pos]
+                                        coeff_mat[ri, a_pos] = coeff_mat[ri, b_pos]
+                                        coeff_mat[ri, b_pos] = tmp_c
+                            const_arr = (
+                                np.ascontiguousarray(diff_const, dtype=np.float64)
+                                if isinstance(diff_const, np.ndarray)
+                                else np.full(m_steps, float(diff_const), dtype=np.float64)
+                            )
+                            nz_mask = coeff_mat != 0.0
+                            all_nz = bool(np.all(nz_mask))
+                            if all_nz:
+                                row_nnz = np.full(m_steps, k_t, dtype=np.uint64)
+                                flat_cols = slot_mat.ravel()
+                                flat_coeffs = coeff_mat.ravel()
+                                start_row = self.rows.append_csr_batch(
+                                    row_nnz, flat_cols, flat_coeffs, const_arr,
+                                    0, origin_slot, np.arange(1, count, dtype=np.uint32),
+                                )
+                                row_range_u32 = np.arange(start_row, start_row + m_steps, dtype=np.uint32)
+                                relations.frombytes(row_range_u32.tobytes())
+                                if cached is not None:
+                                    cached.rows.frombytes(row_range_u32.astype(np.int64).tobytes())
+                                self._indexes_ready = False
+                                continue
+                            row_nnz = nz_mask.sum(axis=1).astype(np.uint64)
+                            zero_rows = row_nnz == 0
+                            has_zero_rows = bool(np.any(zero_rows))
+                            if not has_zero_rows or not bool(np.any(const_arr[zero_rows] != 0.0)):
+                                if not has_zero_rows:
+                                    flat_cols = slot_mat[nz_mask]
+                                    flat_coeffs = coeff_mat[nz_mask]
+                                    start_row = self.rows.append_csr_batch(
+                                        row_nnz, flat_cols, flat_coeffs, const_arr,
+                                        0, origin_slot, np.arange(1, count, dtype=np.uint32),
+                                    )
+                                    row_range_u32 = np.arange(start_row, start_row + m_steps, dtype=np.uint32)
+                                    relations.frombytes(row_range_u32.tobytes())
+                                    if cached is not None:
+                                        cached.rows.frombytes(row_range_u32.astype(np.int64).tobytes())
+                                else:
+                                    keep_rows = ~zero_rows
+                                    n_keep = int(keep_rows.sum())
+                                    if n_keep:
+                                        keep_steps = np.flatnonzero(keep_rows).astype(np.uint32) + np.uint32(1)
+                                        flat_cols = slot_mat[nz_mask]
+                                        flat_coeffs = coeff_mat[nz_mask]
+                                        start_row = self.rows.append_csr_batch(
+                                            row_nnz[keep_rows], flat_cols, flat_coeffs,
+                                            const_arr[keep_rows], 0, origin_slot, keep_steps,
+                                        )
+                                        row_range_u32 = np.arange(start_row, start_row + n_keep, dtype=np.uint32)
+                                        relations.frombytes(row_range_u32.tobytes())
+                                        if cached is not None:
+                                            cache_arr = np.full(m_steps, -2, dtype=np.int64)
+                                            cache_arr[keep_rows] = row_range_u32.astype(np.int64)
+                                            cached.rows.frombytes(cache_arr.tobytes())
+                                    elif cached is not None:
+                                        cached.rows.extend(array("q", [-2]) * m_steps)
+                                self._indexes_ready = False
+                                continue
                 start_step = 1
             elif (
-                not series
+                not used_series_names
                 and (template.lhs_mutex is not None or template.rhs_mutex is not None)
                 and count > 1
             ):
                 # Constant-coefficient mutex template fast path (e.g. P_ch[t] * P_dis[t] == 0):
-                # resolve once on step 0 and step 1, then stream steps 1..count-1 directly.
+                # resolve once on step 0 and step 1, then bulk-append steps 0..count-1.
                 pair0 = None
                 try:
                     pair0 = resolve_mutex_pair(
@@ -1033,24 +1511,29 @@ class BoundInferenceEngine:
                     y_sc = prop_bindings.get((inst, y_name))
                     x_slts = None if x_sc is not None else _get_step_slots(inst, x_name)
                     y_slts = None if y_sc is not None else _get_step_slots(inst, y_name)
-                    if (x_sc is not None or x_slts is not None) and (y_sc is not None or y_slts is not None):
+                    if (
+                        (x_sc is not None or (x_slts is not None and x_off >= 0 and count + x_off <= len(x_slts)))
+                        and (y_sc is not None or (y_slts is not None and y_off >= 0 and count + y_off <= len(y_slts)))
+                    ):
                         x_fixed = ensure_sym(x_sc) if x_sc is not None else -1
                         y_fixed = ensure_sym(y_sc) if y_sc is not None else -1
                         self.bounds._extend(len(self.bounds.symbols) - 1)
-                        m_x = self.mutex_x
-                        m_y = self.mutex_y
-                        m_orig = self.mutex_origin_slots
-                        m_idx = self.mutex_indices
-                        cached_rows = cached.rows if cached is not None else None
-                        for step in range(count):
-                            if checkpoint is not None and (step & 15) == 0:
-                                checkpoint()
-                            m_x.append(x_fixed if x_slts is None else x_slts[step + x_off])
-                            m_y.append(y_fixed if y_slts is None else y_slts[step + y_off])
-                            m_orig.append(origin_slot)
-                            m_idx.append(step)
-                        if cached_rows is not None:
-                            cached_rows.extend(array("q", [-1]) * count)
+                        x_arr = (
+                            np.full(count, x_fixed, dtype=np.uint32)
+                            if x_slts is None
+                            else np.ascontiguousarray(np.frombuffer(x_slts, dtype=np.uint32)[x_off : count + x_off])
+                        )
+                        y_arr = (
+                            np.full(count, y_fixed, dtype=np.uint32)
+                            if y_slts is None
+                            else np.ascontiguousarray(np.frombuffer(y_slts, dtype=np.uint32)[y_off : count + y_off])
+                        )
+                        self.mutex_x.frombytes(x_arr.tobytes())
+                        self.mutex_y.frombytes(y_arr.tobytes())
+                        self.mutex_origin_slots.frombytes(np.full(count, origin_slot, dtype=np.uint32).tobytes())
+                        self.mutex_indices.frombytes(np.arange(count, dtype=np.uint32).tobytes())
+                        if cached is not None:
+                            cached.rows.extend(array("q", [-1]) * count)
                         continue
                 start_step = 0
             else:
@@ -1142,35 +1625,32 @@ class BoundInferenceEngine:
             return rounded if math.isfinite(rounded) else None
 
         uses = SparseRowIndex(self.rows, self.relations, self.checkpoint)
-        # Compact CSR index mapping symbol_slot -> mutex pair indices.
+        # Compact CSR index mapping symbol_slot -> mutex pair indices (vectorized NumPy build).
         mutex_count = len(self.mutex_x)
         if mutex_count:
+            if self.checkpoint is not None:
+                self.checkpoint()
             sym_count = len(self.bounds)
-            m_offsets = array("Q", [0]) * (sym_count + 1)
-            for idx in range(mutex_count):
-                if self.checkpoint is not None and idx % 4096 == 0:
-                    self.checkpoint()
-                sx = self.mutex_x[idx]
-                sy = self.mutex_y[idx]
-                m_offsets[sx + 1] += 1
-                if sy != sx:
-                    m_offsets[sy + 1] += 1
-            for s in range(sym_count):
-                if self.checkpoint is not None and s % 4096 == 0:
-                    self.checkpoint()
-                m_offsets[s + 1] += m_offsets[s]
-            m_entries = array("I", [0]) * m_offsets[-1]
-            m_cursor = m_offsets[:-1]
-            for idx in range(mutex_count):
-                if self.checkpoint is not None and idx % 4096 == 0:
-                    self.checkpoint()
-                sx = self.mutex_x[idx]
-                sy = self.mutex_y[idx]
-                m_entries[m_cursor[sx]] = idx
-                m_cursor[sx] += 1
-                if sy != sx:
-                    m_entries[m_cursor[sy]] = idx
-                    m_cursor[sy] += 1
+            mx_np = np.frombuffer(self.mutex_x, dtype=np.uint32)
+            my_np = np.frombuffer(self.mutex_y, dtype=np.uint32)
+            midx_all = np.arange(mutex_count, dtype=np.uint32)
+            diff_mask = my_np != mx_np
+            if bool(np.all(diff_mask)):
+                m_syms = np.concatenate((mx_np, my_np))
+                m_vals = np.concatenate((midx_all, midx_all))
+            else:
+                m_syms = np.concatenate((mx_np, my_np[diff_mask]))
+                m_vals = np.concatenate((midx_all, midx_all[diff_mask]))
+            m_counts = np.bincount(m_syms, minlength=sym_count).astype(np.uint64)
+            m_off_np = np.empty(sym_count + 1, dtype=np.uint64)
+            m_off_np[0] = 0
+            np.cumsum(m_counts[:sym_count], out=m_off_np[1:])
+            m_order = np.argsort(m_syms, kind="mergesort")
+            m_ent_np = m_vals[m_order]
+            m_offsets = array("Q")
+            m_offsets.frombytes(m_off_np.tobytes())
+            m_entries = array("I")
+            m_entries.frombytes(m_ent_np.tobytes())
         else:
             m_offsets = array("Q", [0])
             m_entries = array("I")
@@ -1263,17 +1743,7 @@ class BoundInferenceEngine:
                     )
             return True
 
-        # Initial complementarity pass for symbols already strictly nonzero from declared bounds.
-        if mutex_count:
-            for midx in range(mutex_count):
-                if self.checkpoint is not None and midx % 4096 == 0:
-                    self.checkpoint()
-                if not propagate_mutex_for(self.mutex_x[midx]) or not propagate_mutex_for(self.mutex_y[midx]):
-                    finish()
-                    return
-
-        # Ensure BoundTable arrays cover every registered symbol slot so the
-        # propagation hot loop indexes unboxed arrays directly without bounds checks.
+        # Ensure BoundTable arrays cover every registered symbol slot before any hot loops.
         if len(self.bounds.symbols):
             self.bounds._extend(len(self.bounds.symbols) - 1)
         b_lower = self.bounds.lower
@@ -1281,6 +1751,27 @@ class BoundInferenceEngine:
         b_has_sources = self.bounds.has_sources
         b_lower_sources = self.bounds.lower_sources
         b_upper_sources = self.bounds.upper_sources
+
+        # Initial complementarity pass for symbols already strictly nonzero from declared bounds.
+        if mutex_count:
+            b_lo_init = np.frombuffer(b_lower, dtype=np.float64)
+            b_hi_init = np.frombuffer(b_upper, dtype=np.float64)
+            mx_init = np.frombuffer(self.mutex_x, dtype=np.uint32)
+            my_init = np.frombuffer(self.mutex_y, dtype=np.uint32)
+            active_m = (
+                (b_lo_init[mx_init] > 0.0)
+                | (b_hi_init[mx_init] < 0.0)
+                | (b_lo_init[my_init] > 0.0)
+                | (b_hi_init[my_init] < 0.0)
+            )
+            if bool(np.any(active_m)):
+                for midx in np.flatnonzero(active_m).tolist():
+                    if self.checkpoint is not None:
+                        self.checkpoint()
+                    if not propagate_mutex_for(self.mutex_x[midx]) or not propagate_mutex_for(self.mutex_y[midx]):
+                        finish()
+                        return
+
         r_offsets = self.rows.offsets
         r_columns = self.rows.columns
         r_coeffs = self.rows.coefficients
@@ -1295,19 +1786,755 @@ class BoundInferenceEngine:
         checkpoint = self.checkpoint
         isfinite = math.isfinite
 
+        # Zero-copy NumPy views over the unboxed propagation buffers for vectorized batch passes.
+        b_lo_np = np.frombuffer(b_lower, dtype=np.float64)
+        b_hi_np = np.frombuffer(b_upper, dtype=np.float64)
+        b_has_src_np = np.frombuffer(b_has_sources, dtype=np.uint8)
+        b_lo_src_np = np.frombuffer(b_lower_sources, dtype=np.uint32)
+        b_hi_src_np = np.frombuffer(b_upper_sources, dtype=np.uint32)
+        r_off_np = np.frombuffer(r_offsets, dtype=np.uint64)
+        r_col_np = np.frombuffer(r_columns, dtype=np.uint32)
+        r_val_np = np.frombuffer(r_coeffs, dtype=np.float64)
+        r_const_np = np.frombuffer(r_constants, dtype=np.float64)
+        r_sen_np = np.frombuffer(r_senses, dtype=np.uint8)
+        r_orig_np = np.frombuffer(r_origin_slots, dtype=np.uint32)
+        rels_np = np.frombuffer(relations_arr, dtype=np.uint32)
+        u_off_np = np.frombuffer(u_offsets, dtype=np.uint64)
+        u_ent_np = np.frombuffer(u_entries, dtype=np.uint32)
+        pend_np = np.frombuffer(pending, dtype=np.uint8)
+
+        # Precompute contiguous homogeneous initial batch runs (same origin, sense, width 1..8).
+        init_run_end: dict[int, int] = {}
+        if initial_count >= _VEC_BATCH_MIN:
+            all_lens = (r_off_np[rels_np + 1] - r_off_np[rels_np]).astype(np.int64)
+            all_origs = r_orig_np[rels_np]
+            all_sens = r_sen_np[rels_np]
+            diff = (
+                (all_lens[1:] != all_lens[:-1])
+                | (all_origs[1:] != all_origs[:-1])
+                | (all_sens[1:] != all_sens[:-1])
+            )
+            boundaries = np.concatenate((
+                np.array([0], dtype=np.int64),
+                np.flatnonzero(diff) + 1,
+                np.array([initial_count], dtype=np.int64),
+            ))
+            for bi in range(len(boundaries) - 1):
+                s_b = int(boundaries[bi])
+                e_b = int(boundaries[bi + 1])
+                k_b = int(all_lens[s_b])
+                if e_b - s_b >= _VEC_BATCH_MIN and 1 <= k_b <= _VEC_MAX_WIDTH:
+                    init_run_end[s_b] = e_b
+
+        def _enqueue_dependents_vec(
+            updated_slots: np.ndarray,
+            owner_rels: np.ndarray | None,
+            limit_idx: int,
+        ) -> None:
+            nonlocal requeues, dependent_requeues, max_queue_size
+            if len(updated_slots) == 0 or limit_idx <= 0:
+                return
+            valid = updated_slots < np.uint32(u_len - 1)
+            if not bool(np.all(valid)):
+                updated_slots = updated_slots[valid]
+                if owner_rels is not None:
+                    owner_rels = owner_rels[valid]
+                if len(updated_slots) == 0:
+                    return
+            starts = u_off_np[updated_slots]
+            ends = u_off_np[updated_slots + 1]
+            lens = (ends - starts).astype(np.int64)
+            total = int(lens.sum())
+            if total == 0:
+                return
+            nz = lens > 0
+            nz_starts = starts[nz].astype(np.int64)
+            nz_lens = lens[nz]
+            cum = np.empty(len(nz_lens) + 1, dtype=np.int64)
+            cum[0] = 0
+            np.cumsum(nz_lens, out=cum[1:])
+            pos = np.arange(total, dtype=np.int64) - np.repeat(cum[:-1] - nz_starts, nz_lens)
+            deps = u_ent_np[pos]
+            keep = deps < np.uint32(limit_idx)
+            if owner_rels is not None:
+                owners_rep = np.repeat(owner_rels[nz], nz_lens)
+                keep &= deps != owners_rep
+            keep &= pend_np[deps] == 0
+            if not bool(np.any(keep)):
+                return
+            cand = deps[keep]
+            # Deduplicate and group by origin_slot (preserving step order within each family)
+            # so requeued dependents form contiguous homogeneous batches for vectorized passes.
+            if len(cand) >= _VEC_BATCH_MIN:
+                cand = np.unique(cand)
+                cand_orig = r_orig_np[rels_np[cand]]
+                if bool(np.any(cand_orig[1:] < cand_orig[:-1])):
+                    cand = cand[np.argsort(cand_orig, kind="mergesort")]
+            else:
+                _, first_idx = np.unique(cand, return_index=True)
+                if len(first_idx) < len(cand):
+                    first_idx.sort()
+                    cand = cand[first_idx]
+            pend_np[cand] = 1
+            queue.frombytes(np.ascontiguousarray(cand, dtype=np.uint32).tobytes())
+            n_add = len(cand)
+            requeues += n_add
+            dependent_requeues += n_add
+            cur_q = initial_count - next_initial + len(queue) - head
+            if cur_q > max_queue_size:
+                max_queue_size = cur_q
+
+        def _propagate_mutex_vec(updated_slots: np.ndarray, limit_idx: int) -> bool:
+            """Vectorized complementarity x*y=0 pass for newly strictly-nonzero targets."""
+            nonlocal bound_updates
+            if not mutex_count or len(updated_slots) == 0:
+                return True
+            nz_mask = (b_lo_np[updated_slots] > 0.0) | (b_hi_np[updated_slots] < 0.0)
+            if not bool(np.any(nz_mask)):
+                return True
+            trig = updated_slots[nz_mask]
+            # Fast single-level check: if few triggers or any conflict/chain, use exact scalar helper
+            if len(trig) < _VEC_BATCH_MIN:
+                for s_u in trig.tolist():
+                    if not propagate_mutex_for(int(s_u)):
+                        return False
+                return True
+            m_off_np_v = np.frombuffer(m_offsets, dtype=np.uint64)
+            m_ent_np_v = np.frombuffer(m_entries, dtype=np.uint32)
+            mx_np_v = np.frombuffer(self.mutex_x, dtype=np.uint32)
+            my_np_v = np.frombuffer(self.mutex_y, dtype=np.uint32)
+            mo_np_v = np.frombuffer(self.mutex_origin_slots, dtype=np.uint32)
+            valid = trig < np.uint32(len(m_off_np_v) - 1)
+            trig = trig[valid]
+            if len(trig) == 0:
+                return True
+            starts = m_off_np_v[trig]
+            ends = m_off_np_v[trig + 1]
+            lens = (ends - starts).astype(np.int64)
+            total = int(lens.sum())
+            if total == 0:
+                return True
+            nz = lens > 0
+            nz_trig = trig[nz]
+            nz_starts = starts[nz].astype(np.int64)
+            nz_lens = lens[nz]
+            cum = np.empty(len(nz_lens) + 1, dtype=np.int64)
+            cum[0] = 0
+            np.cumsum(nz_lens, out=cum[1:])
+            pos = np.arange(total, dtype=np.int64) - np.repeat(cum[:-1] - nz_starts, nz_lens)
+            midxs = m_ent_np_v[pos]
+            curs = np.repeat(nz_trig, nz_lens)
+            sxs = mx_np_v[midxs]
+            sys_ = my_np_v[midxs]
+            others = np.where(curs == sxs, sys_, sxs)
+            # Check for duplicate `others` or conflict: fall back to exact scalar helper
+            o_lo = b_lo_np[others]
+            o_hi = b_hi_np[others]
+            n_lo = np.where(np.isnan(o_lo), 0.0, np.maximum(o_lo, 0.0))
+            n_hi = np.where(np.isnan(o_hi), 0.0, np.minimum(o_hi, 0.0))
+            if bool(np.any(n_lo > n_hi)):
+                for s_u in trig.tolist():
+                    if not propagate_mutex_for(int(s_u)):
+                        return False
+                return True
+            lo_chg = np.isnan(o_lo) | (n_lo != o_lo)
+            hi_chg = np.isnan(o_hi) | (n_hi != o_hi)
+            chg = lo_chg | hi_chg
+            if not bool(np.any(chg)):
+                return True
+            c_others = others[chg]
+            # Verify uniqueness among updated `others` before vectorized write
+            if len(c_others) > 1 and not bool(np.all(c_others[1:] > c_others[:-1])):
+                if len(np.unique(c_others)) != len(c_others):
+                    for s_u in trig.tolist():
+                        if not propagate_mutex_for(int(s_u)):
+                            return False
+                    return True
+            c_midxs = midxs[chg]
+            c_nlo = n_lo[chg]
+            c_nhi = n_hi[chg]
+            c_lo_chg = lo_chg[chg]
+            c_hi_chg = hi_chg[chg]
+            orig_slots = mo_np_v[c_midxs]
+            # Map origin_slot -> source_slot via tiny lookup table
+            src_lut = np.array([o.source_slot for o in r_origins], dtype=np.uint32)
+            c_srcs = src_lut[orig_slots]
+            b_lo_np[c_others] = c_nlo
+            b_hi_np[c_others] = c_nhi
+            b_has_src_np[c_others] = 1
+            if bool(np.any(c_lo_chg)):
+                b_lo_src_np[c_others[c_lo_chg]] = c_srcs[c_lo_chg]
+            if bool(np.any(c_hi_chg)):
+                b_hi_src_np[c_others[c_hi_chg]] = c_srcs[c_hi_chg]
+            self.mutex_forced_zeros.update(c_others.tolist())
+            bound_updates += len(c_others)
+            _enqueue_dependents_vec(c_others, None, limit_idx)
+            return True
+
+        def _dd_outward_bound(
+            S: np.ndarray,
+            E: np.ndarray,
+            abs_sum: np.ndarray,
+            a_k: np.ndarray,
+            upper: bool | np.ndarray,
+            exact_sum_zero_err: bool | np.ndarray,
+        ) -> tuple[np.ndarray, np.ndarray]:
+            """106-bit double-double exact outward-rounded ``(S + E) / a_k``.
+
+            Returns ``(bound_arr, ok_mask)`` where every element with ``ok_mask[i] == True``
+            is mathematically proven bit-identical to ``outward(Fraction, upper)``.
+            Elements with ``ok_mask[i] == False`` must fall back to exact ``Fraction``.
+            """
+            S_n, E_n = _np_two_sum(S, E)
+            abs_s = np.abs(S_n)
+            ok = np.isfinite(S_n) & np.isfinite(E_n) & np.isfinite(abs_sum)
+            ok &= (S_n == 0.0) | ((abs_s >= 1e-140) & (abs_s <= 1e140))
+
+            # Fast exact-zero mask
+            is_zero = (abs_sum == 0.0) & (S_n == 0.0) & (E_n == 0.0)
+
+            with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+                q = np.where(is_zero, 0.0, S_n / a_k)
+            abs_q = np.abs(q)
+            ok &= np.isfinite(q) & ((q == 0.0) | ((abs_q >= 1e-140) & (abs_q <= 1e140)))
+            qp, qe = _np_two_prod(q, a_k)
+            R_est = (S_n - qp) + (E_n - qe)
+            err_scale = abs_sum + abs_s
+            r_err = np.where(exact_sum_zero_err, 1e-28 * err_scale + 1e-300, 1e-27 * err_scale + 1e-300)
+            abs_R = np.abs(R_est)
+
+            # Exact-hit case: exact zero sum OR exact zero-error product/sum & exact division
+            exact_hit = is_zero | (
+                exact_sum_zero_err & (S_n == qp) & (E_n == 0.0) & (qe == 0.0)
+            )
+            # Strict nonzero sign proof: exact value strictly between q and nextafter(q, dir)
+            gt_q = (R_est > 0.0) == (a_k > 0.0)
+            dir_inf = np.where(gt_q, np.inf, -np.inf)
+            q_neighbor = np.nextafter(q, dir_inf)
+            ulp_ak = np.abs(q_neighbor - q) * np.abs(a_k)
+            sign_proven = (abs_R > r_err) & ((abs_R + r_err) < ulp_ak) & np.isfinite(q_neighbor)
+
+            ok &= exact_hit | sign_proven
+            if isinstance(upper, bool):
+                need_step = (~exact_hit) & (gt_q if upper else (~gt_q))
+                res = np.where(need_step, q_neighbor, q)
+            else:
+                need_step = (~exact_hit) & np.where(upper, gt_q, ~gt_q)
+                res = np.where(need_step, q_neighbor, q)
+            res = np.where(res == 0.0, 0.0, res)
+            ok &= np.isfinite(res)
+            return res, ok
+
+        def _try_vectorized_batch(
+            rel_slice_np: np.ndarray, *, from_initial: bool
+        ) -> tuple[bool, bool]:
+            """Try processing a homogeneous fixed-width relation batch in vectorized NumPy.
+
+            Returns ``(handled, had_conflict)``. When ``handled`` is False, bounds are
+            unchanged and the caller falls through to the exact scalar worklist.
+            """
+            nonlocal steps, bound_updates, max_queue_size
+            m = len(rel_slice_np)
+            if m < _VEC_BATCH_MIN or (step_limit - steps) < m:
+                return False, False
+            if checkpoint is not None:
+                checkpoint()
+
+            row_ids = rels_np[rel_slice_np]
+            sense = int(r_sen_np[row_ids[0]])
+            origin_slot = int(r_orig_np[row_ids[0]])
+            starts = r_off_np[row_ids]
+            ends = r_off_np[row_ids + 1]
+            k = int(ends[0] - starts[0])
+            if not (1 <= k <= _VEC_MAX_WIDTH):
+                return False, False
+            if not from_initial:
+                # Verify homogeneity for dynamically popped queue batches
+                if not (
+                    bool(np.all(r_sen_np[row_ids] == sense))
+                    and bool(np.all(r_orig_np[row_ids] == origin_slot))
+                    and bool(np.all((ends - starts) == np.uint64(k)))
+                ):
+                    return False, False
+
+            # Gather (m, k) columns & coefficients without Python loops
+            if bool(np.all(starts[1:] == starts[:-1] + np.uint64(k))):
+                s0 = int(starts[0])
+                cols = r_col_np[s0 : s0 + m * k].reshape(m, k)
+                A = r_val_np[s0 : s0 + m * k].reshape(m, k)
+            else:
+                idx_2d = starts.astype(np.int64)[:, None] + np.arange(k, dtype=np.int64)[None, :]
+                cols = r_col_np[idx_2d]
+                A = r_val_np[idx_2d]
+
+            # Reject rows with zero coefficients or duplicate column slots within a row
+            if not bool(np.all(A != 0.0)):
+                return False, False
+            for a_i in range(k):
+                for b_i in range(a_i + 1, k):
+                    if bool(np.any(cols[:, a_i] == cols[:, b_i])):
+                        return False, False
+
+            rhs = -r_const_np[row_ids]
+            if not bool(np.all(np.isfinite(rhs))) or not bool(np.all(np.isfinite(A))):
+                return False, False
+
+            # Classify each column position j: constant scalar, strictly increasing step var, or other
+            is_scalar = [bool(np.all(cols[:, j] == cols[0, j])) for j in range(k)]
+            is_inc = [
+                (not is_scalar[j]) and bool(np.all(cols[1:, j] > cols[:-1, j]))
+                for j in range(k)
+            ]
+            all_parallel = all(is_scalar[j] or is_inc[j] for j in range(k))
+            if all_parallel:
+                # Verify pairwise slot-range disjointness across all k column positions
+                for a_i in range(k):
+                    lo_a = int(cols[0, a_i])
+                    hi_a = int(cols[-1, a_i]) if is_inc[a_i] else lo_a
+                    for b_i in range(a_i + 1, k):
+                        lo_b = int(cols[0, b_i])
+                        hi_b = int(cols[-1, b_i]) if is_inc[b_i] else lo_b
+                        if not (hi_a < lo_b or hi_b < lo_a):
+                            all_parallel = False
+                            break
+                    if not all_parallel:
+                        break
+
+            # Sound IEEE-754 float interval pre-filter across ALL m rows simultaneously
+            lo_mat = b_lo_np[cols]
+            hi_mat = b_hi_np[cols]
+            neg_a = A < 0.0
+            lv_mat = np.where(neg_a, lo_mat, hi_mat)
+            hv_mat = np.where(neg_a, hi_mat, lo_mat)
+            lv_nan = np.isnan(lv_mat)
+            hv_nan = np.isnan(hv_mat)
+            with np.errstate(over="ignore", invalid="ignore"):
+                lt_mat = np.where(lv_nan, 0.0, -A * lv_mat)
+                ht_mat = np.where(hv_nan, 0.0, -A * hv_mat)
+                abs_lt = np.abs(lt_mat)
+                abs_ht = np.abs(ht_mat)
+                f_lo_sum = rhs + lt_mat.sum(axis=1)
+                f_hi_sum = rhs + ht_mat.sum(axis=1)
+                f_lo_abs = np.abs(rhs) + abs_lt.sum(axis=1)
+                f_hi_abs = np.abs(rhs) + abs_ht.sum(axis=1)
+            lo_miss = lv_nan.sum(axis=1)
+            hi_miss = hv_nan.sum(axis=1)
+            row_finite = np.isfinite(f_lo_abs) & np.isfinite(f_hi_abs)
+            err_factor = (k + 4) * 1e-14
+
+            col_might = np.zeros((m, k), dtype=np.bool_)
+            for j in range(k):
+                a_k = A[:, j]
+                abs_a = np.abs(a_k)
+                with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+                    inv_abs_a = 1.0 / abs_a
+                m_j = (~row_finite) | (~np.isfinite(inv_abs_a))
+                cur_lo = lo_mat[:, j]
+                cur_hi = hi_mat[:, j]
+                pos_ak = a_k > 0.0
+                if sense != 1:
+                    can_l = lo_miss == lv_nan[:, j].astype(np.int64)
+                    if bool(np.any(can_l)):
+                        # Exclude term j's own abs so zero-sum rest has zero error margin!
+                        l_rest_abs = np.maximum(0.0, f_lo_abs - abs_lt[:, j])
+                        l_rest = np.where(l_rest_abs == 0.0, 0.0, np.where(lv_nan[:, j], f_lo_sum, f_lo_sum - lt_mat[:, j]))
+                        l_err_j = np.where(l_rest_abs == 0.0, 0.0, err_factor * l_rest_abs + 1e-290)
+                        with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+                            q = np.where(l_rest_abs == 0.0, 0.0, l_rest / a_k)
+                            q_err = np.where(
+                                l_rest_abs == 0.0, 0.0, l_err_j * inv_abs_a + 1e-14 * np.abs(q) + 1e-290
+                            )
+                            cand_pos = q + q_err
+                            cand_neg = q - q_err
+                        t_l = (~np.isfinite(q)) | np.where(
+                            pos_ak,
+                            np.isnan(cur_lo) | (~np.isfinite(cand_pos)) | (cand_pos > cur_lo),
+                            np.isnan(cur_hi) | (~np.isfinite(cand_neg)) | (cand_neg < cur_hi),
+                        )
+                        m_j |= can_l & t_l
+                if sense != 2:
+                    can_u = hi_miss == hv_nan[:, j].astype(np.int64)
+                    if bool(np.any(can_u)):
+                        u_rest_abs = np.maximum(0.0, f_hi_abs - abs_ht[:, j])
+                        u_rest = np.where(u_rest_abs == 0.0, 0.0, np.where(hv_nan[:, j], f_hi_sum, f_hi_sum - ht_mat[:, j]))
+                        u_err_j = np.where(u_rest_abs == 0.0, 0.0, err_factor * u_rest_abs + 1e-290)
+                        with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+                            q = np.where(u_rest_abs == 0.0, 0.0, u_rest / a_k)
+                            q_err = np.where(
+                                u_rest_abs == 0.0, 0.0, u_err_j * inv_abs_a + 1e-14 * np.abs(q) + 1e-290
+                            )
+                            cand_pos = q - q_err
+                            cand_neg = q + q_err
+                        t_u = (~np.isfinite(q)) | np.where(
+                            pos_ak,
+                            np.isnan(cur_hi) | (~np.isfinite(cand_pos)) | (cand_pos < cur_hi),
+                            np.isnan(cur_lo) | (~np.isfinite(cand_neg)) | (cand_neg > cur_lo),
+                        )
+                        m_j |= can_u & t_u
+                col_might[:, j] = m_j
+
+            row_might = np.any(col_might, axis=1)
+            if not bool(np.any(row_might)):
+                # Proven zero-tightening across ALL m rows (valid even when not all_parallel!).
+                steps += m
+                return True, False
+
+            if not all_parallel:
+                # Overlapping step chain (e.g. SoC recurrence E[t] = E[t-1] + ...):
+                # Skip a large non-tightening prefix once, or allow at most ONE short
+                # scalar head skip (never O(N/16) repeated scans on active cascades!).
+                first_m = int(np.argmax(row_might))
+                if first_m >= _VEC_BATCH_MIN:
+                    steps += first_m
+                    return (first_m, False)  # type: ignore[return-value]
+                return False, False
+
+            # If any shared scalar column might tighten, let scalar loop preserve exact order.
+            for j in range(k):
+                if is_scalar[j] and bool(np.any(col_might[:, j])):
+                    return False, False
+
+            # All potentially-tightening targets are strictly disjoint step variables!
+            active_idx = np.flatnonzero(row_might)
+            source_slot = r_origins[origin_slot].source_slot
+            # Track which active rows need exact scalar fallback (extreme exponents or exact midpoints)
+            fallback_active = np.zeros(len(active_idx), dtype=np.bool_)
+            # Save touched columns for atomic rollback if a conflict is discovered
+            touched_cols: list[np.ndarray] = []
+            saved_lo: list[np.ndarray] = []
+            saved_hi: list[np.ndarray] = []
+            saved_has: list[np.ndarray] = []
+            saved_losrc: list[np.ndarray] = []
+            saved_hisrc: list[np.ndarray] = []
+            updated_slots_list: list[np.ndarray] = []
+            updated_owners_list: list[np.ndarray] = []
+            batch_updates = 0
+
+            def _rollback_batch() -> None:
+                for tc, slo, shi, shs, sls, shis in zip(
+                    reversed(touched_cols), reversed(saved_lo), reversed(saved_hi),
+                    reversed(saved_has), reversed(saved_losrc), reversed(saved_hisrc),
+                    strict=True,
+                ):
+                    b_lo_np[tc] = slo
+                    b_hi_np[tc] = shi
+                    b_has_src_np[tc] = shs
+                    b_lo_src_np[tc] = sls
+                    b_hi_src_np[tc] = shis
+
+            # Work on active rows only
+            sub_cols = cols[active_idx]
+            sub_A = A[active_idx]
+            sub_rhs = rhs[active_idx]
+            sub_rels = rel_slice_np[active_idx]
+
+            # Re-read live bounds for each j in 0..k-1 so updates to j1 are visible to j2 > j1
+            for j in range(k):
+                if is_scalar[j]:
+                    continue
+                # On j == 0, restrict to rows where col_might[active, 0]; for j > 0, if any earlier
+                # column updated, any active row could potentially tighten column j!
+                if j == 0 and batch_updates == 0:
+                    j_mask = col_might[active_idx, j] & (~fallback_active)
+                else:
+                    j_mask = ~fallback_active
+                if not bool(np.any(j_mask)):
+                    continue
+                j_pos = np.flatnonzero(j_mask)
+                n_j = len(j_pos)
+                a_k = sub_A[j_pos, j]
+                pos_ak = a_k > 0.0
+                rhs_j = sub_rhs[j_pos]
+                targets = sub_cols[j_pos, j]
+
+                # Check safe Dekker range for a_k and rhs_j
+                abs_ak = np.abs(a_k)
+                abs_rj = np.abs(rhs_j)
+                safe_j = (
+                    (abs_ak >= 1e-140) & (abs_ak <= 1e140)
+                    & ((rhs_j == 0.0) | ((abs_rj >= 1e-140) & (abs_rj <= 1e140)))
+                )
+
+                need_l_dir = sense != 1  # eq or ge -> uses lower_rest
+                need_u_dir = sense != 2  # eq or le -> uses upper_rest
+
+                # Accumulate double-double (S_l, E_l) and (S_u, E_u) over i != j,
+                # tracking per-row exactness (every TwoProd and TwoSum error == 0.0).
+                if need_l_dir:
+                    S_l = rhs_j.copy()
+                    E_l = np.zeros(n_j, dtype=np.float64)
+                    abs_l = abs_rj.copy()
+                    ok_l = safe_j.copy()
+                    exact_l = np.ones(n_j, dtype=np.bool_)
+                if need_u_dir:
+                    S_u = rhs_j.copy()
+                    E_u = np.zeros(n_j, dtype=np.float64)
+                    abs_u = abs_rj.copy()
+                    ok_u = safe_j.copy()
+                    exact_u = np.ones(n_j, dtype=np.bool_)
+
+                for i in range(k):
+                    if i == j:
+                        continue
+                    c_i = sub_cols[j_pos, i]
+                    a_i = sub_A[j_pos, i]
+                    abs_ai = np.abs(a_i)
+                    safe_ai = (abs_ai >= 1e-140) & (abs_ai <= 1e140)
+                    lo_i = b_lo_np[c_i]
+                    hi_i = b_hi_np[c_i]
+                    neg_i = a_i < 0.0
+                    if need_l_dir:
+                        lv_i = np.where(neg_i, lo_i, hi_i)
+                        has_lv = ~np.isnan(lv_i)
+                        ok_l &= has_lv
+                        abs_lv = np.abs(lv_i)
+                        safe_l_i = safe_ai & ((lv_i == 0.0) | ((abs_lv >= 1e-140) & (abs_lv <= 1e140)))
+                        lv_safe = np.where(has_lv & safe_l_i, lv_i, 0.0)
+                        a_safe = np.where(has_lv & safe_l_i, -a_i, 0.0)
+                        p_l, e_l = _np_two_prod(a_safe, lv_safe)
+                        S_l, ts_e = _np_two_sum(S_l, p_l)
+                        E_l = E_l + ts_e + e_l
+                        exact_l &= (e_l == 0.0) & (ts_e == 0.0)
+                        abs_l = abs_l + np.abs(p_l) + np.abs(e_l)
+                        # Mark rows that had finite lv_i outside safe range for scalar fallback
+                        bad_l = has_lv & (~safe_l_i)
+                        if bool(np.any(bad_l)):
+                            fallback_active[j_pos[bad_l]] = True
+                    if need_u_dir:
+                        hv_i = np.where(neg_i, hi_i, lo_i)
+                        has_hv = ~np.isnan(hv_i)
+                        ok_u &= has_hv
+                        abs_hv = np.abs(hv_i)
+                        safe_u_i = safe_ai & ((hv_i == 0.0) | ((abs_hv >= 1e-140) & (abs_hv <= 1e140)))
+                        hv_safe = np.where(has_hv & safe_u_i, hv_i, 0.0)
+                        a_safe = np.where(has_hv & safe_u_i, -a_i, 0.0)
+                        p_u, e_u = _np_two_prod(a_safe, hv_safe)
+                        S_u, ts_e = _np_two_sum(S_u, p_u)
+                        E_u = E_u + ts_e + e_u
+                        exact_u &= (e_u == 0.0) & (ts_e == 0.0)
+                        abs_u = abs_u + np.abs(p_u) + np.abs(e_u)
+                        bad_u = has_hv & (~safe_u_i)
+                        if bool(np.any(bad_u)):
+                            fallback_active[j_pos[bad_u]] = True
+
+                # Compute certified outward bounds for target j
+                cand_lo = np.full(n_j, np.nan, dtype=np.float64)
+                cand_hi = np.full(n_j, np.nan, dtype=np.float64)
+                j_bad = ~safe_j
+
+                if need_l_dir and bool(np.any(ok_l)):
+                    # a_k > 0 => lower bound (upper=False); a_k < 0 => upper bound (upper=True)
+                    b_l, cert_l = _dd_outward_bound(S_l, E_l, abs_l, a_k, ~pos_ak, exact_l)
+                    j_bad |= ok_l & (~cert_l)
+                    good_l = ok_l & cert_l
+                    cand_lo = np.where(good_l & pos_ak, b_l, cand_lo)
+                    cand_hi = np.where(good_l & (~pos_ak), b_l, cand_hi)
+
+                if need_u_dir and bool(np.any(ok_u)):
+                    # a_k > 0 => upper bound (upper=True); a_k < 0 => lower bound (upper=False)
+                    b_u, cert_u = _dd_outward_bound(S_u, E_u, abs_u, a_k, pos_ak, exact_u)
+                    j_bad |= ok_u & (~cert_u)
+                    good_u = ok_u & cert_u
+                    cand_hi = np.where(good_u & pos_ak, b_u, cand_hi)
+                    cand_lo = np.where(good_u & (~pos_ak), b_u, cand_lo)
+
+                if bool(np.any(j_bad)):
+                    fallback_active[j_pos[j_bad]] = True
+                good_row = ~fallback_active[j_pos]
+                if not bool(np.any(good_row)):
+                    continue
+
+                cur_lo = b_lo_np[targets]
+                cur_hi = b_hi_np[targets]
+                has_clo = ~np.isnan(cand_lo)
+                has_chi = ~np.isnan(cand_hi)
+                next_lo = np.where(
+                    has_clo,
+                    np.where(np.isnan(cur_lo), cand_lo, np.maximum(cur_lo, cand_lo)),
+                    cur_lo,
+                )
+                next_hi = np.where(
+                    has_chi,
+                    np.where(np.isnan(cur_hi), cand_hi, np.minimum(cur_hi, cand_hi)),
+                    cur_hi,
+                )
+                lo_chg = good_row & (
+                    (np.isnan(next_lo) != np.isnan(cur_lo))
+                    | ((~np.isnan(next_lo)) & (next_lo != cur_lo))
+                )
+                hi_chg = good_row & (
+                    (np.isnan(next_hi) != np.isnan(cur_hi))
+                    | ((~np.isnan(next_hi)) & (next_hi != cur_hi))
+                )
+                chg = lo_chg | hi_chg
+                if not bool(np.any(chg)):
+                    continue
+
+                # Check for any bound conflict -> roll back whole batch and let exact scalar report it
+                c_next_lo = next_lo[chg]
+                c_next_hi = next_hi[chg]
+                if bool(np.any((~np.isnan(c_next_lo)) & (~np.isnan(c_next_hi)) & (c_next_lo > c_next_hi))):
+                    _rollback_batch()
+                    return False, False
+
+                c_targets = targets[chg]
+                c_lo_chg = lo_chg[chg]
+                c_hi_chg = hi_chg[chg]
+                # Save prior state in case a later column j2 discovers a conflict
+                touched_cols.append(c_targets)
+                saved_lo.append(b_lo_np[c_targets].copy())
+                saved_hi.append(b_hi_np[c_targets].copy())
+                saved_has.append(b_has_src_np[c_targets].copy())
+                saved_losrc.append(b_lo_src_np[c_targets].copy())
+                saved_hisrc.append(b_hi_src_np[c_targets].copy())
+
+                b_lo_np[c_targets] = c_next_lo
+                b_hi_np[c_targets] = c_next_hi
+                b_has_src_np[c_targets] = 1
+                if bool(np.any(c_lo_chg)):
+                    b_lo_src_np[c_targets[c_lo_chg]] = source_slot
+                if bool(np.any(c_hi_chg)):
+                    b_hi_src_np[c_targets[c_hi_chg]] = source_slot
+                batch_updates += len(c_targets)
+                updated_slots_list.append(c_targets)
+                updated_owners_list.append(sub_rels[j_pos[chg]])
+
+            # If any active row needed scalar fallback (rare exact midpoint or extreme exponent),
+            # roll back ONLY if > 25% failed; otherwise finish the few fallback rows via scalar!
+            n_fb = int(fallback_active.sum())
+            if n_fb > 0 and n_fb * 4 > len(active_idx):
+                _rollback_batch()
+                return False, False
+
+            bound_updates += batch_updates
+            limit_idx = int(rel_slice_np[0]) if from_initial else next_initial
+            if updated_slots_list:
+                all_upd = (
+                    updated_slots_list[0]
+                    if len(updated_slots_list) == 1
+                    else np.concatenate(updated_slots_list)
+                )
+                all_own = (
+                    updated_owners_list[0]
+                    if len(updated_owners_list) == 1
+                    else np.concatenate(updated_owners_list)
+                )
+                _enqueue_dependents_vec(all_upd, all_own, limit_idx)
+                if mutex_count and not _propagate_mutex_vec(all_upd, limit_idx):
+                    return True, True
+
+            if n_fb > 0:
+                # Re-queue the rare ambiguous rows into scalar exact Fraction loop
+                fb_rels = sub_rels[fallback_active]
+                for fb_r in fb_rels.tolist():
+                    if not pending[fb_r]:
+                        queue.append(fb_r)
+                        pending[fb_r] = 1
+                steps += m - n_fb
+                return True, False
+
+            steps += m
+            return True, False
+
+        skip_vec_until_head = 0
         while (next_initial < initial_count or head < len(queue)) and steps < step_limit:
             if checkpoint is not None and (steps & 15) == 0:
                 checkpoint()
-            steps += 1
             if next_initial < initial_count:
+                run_end = init_run_end.get(next_initial)
+                if run_end is not None:
+                    cap_end = min(run_end, next_initial + (step_limit - steps))
+                    if cap_end - next_initial >= _VEC_BATCH_MIN:
+                        batch_rels = np.arange(next_initial, cap_end, dtype=np.uint32)
+                        handled, had_conflict = _try_vectorized_batch(batch_rels, from_initial=True)
+                        if had_conflict:
+                            finish()
+                            return
+                        if handled is True:
+                            next_initial = cap_end
+                            continue
+                        if isinstance(handled, int) and not isinstance(handled, bool):
+                            if handled > 0:
+                                next_initial += handled
+                                if run_end - next_initial >= _VEC_BATCH_MIN:
+                                    init_run_end[next_initial] = run_end
+                                continue
+                            if handled < 0:
+                                next_retry = next_initial + (-handled)
+                                if run_end - next_retry >= _VEC_BATCH_MIN:
+                                    init_run_end[next_retry] = run_end
+                steps += 1
                 rel_idx = next_initial
                 next_initial += 1
             else:
+                q_rem = len(queue) - head
+                if head >= skip_vec_until_head and q_rem >= _VEC_BATCH_MIN and (step_limit - steps) >= _VEC_BATCH_MIN:
+                    # O(1) pre-check before touching NumPy: verify first & 64th items share family/width
+                    r0_q = relations_arr[queue[head]]
+                    r1_q = relations_arr[queue[head + 1]]
+                    r_end_q = relations_arr[queue[head + _VEC_BATCH_MIN - 1]]
+                    q_o0_i = r_origin_slots[r0_q]
+                    q_s0_i = r_senses[r0_q]
+                    q_k0_i = r_offsets[r0_q + 1] - r_offsets[r0_q]
+                    if (
+                        1 <= q_k0_i <= _VEC_MAX_WIDTH
+                        and r_origin_slots[r1_q] == q_o0_i
+                        and r_senses[r1_q] == q_s0_i
+                        and (r_offsets[r1_q + 1] - r_offsets[r1_q]) == q_k0_i
+                        and r_origin_slots[r_end_q] == q_o0_i
+                        and r_senses[r_end_q] == q_s0_i
+                        and (r_offsets[r_end_q + 1] - r_offsets[r_end_q]) == q_k0_i
+                    ):
+                        max_take = min(q_rem, step_limit - steps)
+                        q_view = np.frombuffer(queue, dtype=np.uint32)[head : head + max_take]
+                        q_rows = rels_np[q_view]
+                        same = (
+                            (r_orig_np[q_rows] == q_o0_i)
+                            & (r_sen_np[q_rows] == q_s0_i)
+                            & ((r_off_np[q_rows + 1] - r_off_np[q_rows]) == q_k0_i)
+                        )
+                        run_len = max_take if bool(np.all(same)) else int(np.argmin(same))
+                        batch_rels = (
+                            np.array(q_view[:run_len], dtype=np.uint32, copy=True)
+                            if run_len >= _VEC_BATCH_MIN
+                            else None
+                        )
+                        del q_view
+                        if batch_rels is not None:
+                            pend_np[batch_rels] = 0
+                            handled, had_conflict = _try_vectorized_batch(batch_rels, from_initial=False)
+                            if had_conflict:
+                                finish()
+                                return
+                            if handled is True:
+                                head += run_len
+                                if head >= 65536 and head * 2 >= len(queue):
+                                    del queue[:head]
+                                    skip_vec_until_head = max(0, skip_vec_until_head - head)
+                                    head = 0
+                                continue
+                            if isinstance(handled, int) and not isinstance(handled, bool) and handled > 0:
+                                pend_np[batch_rels[handled:]] = 1
+                                head += handled
+                                if head >= 65536 and head * 2 >= len(queue):
+                                    del queue[:head]
+                                    skip_vec_until_head = max(0, skip_vec_until_head - head)
+                                    head = 0
+                                continue
+                            pend_np[batch_rels] = 1
+                            if isinstance(handled, int) and not isinstance(handled, bool) and handled < 0:
+                                skip_vec_until_head = head + (-handled)
+                            else:
+                                skip_vec_until_head = head + run_len
+                        elif run_len > 0:
+                            skip_vec_until_head = head + run_len
+                steps += 1
                 rel_idx = queue[head]
                 head += 1
                 pending[rel_idx] = 0
                 if head >= 65536 and head * 2 >= len(queue):
                     del queue[:head]
+                    skip_vec_until_head = max(0, skip_vec_until_head - head)
                     head = 0
             row = relations_arr[rel_idx]
             sense = r_senses[row]
@@ -2180,25 +3407,63 @@ class BoundInferenceEngine:
                 return None
             return coeff * Fraction.from_float(ep)
 
-        # Accumulate base sum with exact Dekker TwoProd + float_parts for untouched
+        # Accumulate base sum with vectorized Dekker TwoProd + float_parts for untouched
         # float terms and exact Fraction for substituted/extreme terms.
         missing = 0
         missing_syms: set[str] = set()
-        for sym, c_val in raw_coeffs.items():
-            ep = endpoint_float(sym, c_val > 0.0)
-            if ep is None:
-                missing += 1
-                missing_syms.add(sym)
-            else:
-                tp = _two_prod_exact(c_val, ep)
-                if tp is not None:
-                    p_hi, p_lo = tp
-                    if p_hi != 0.0:
-                        float_parts.append(p_hi)
-                    if p_lo != 0.0:
-                        float_parts.append(p_lo)
+        if len(raw_coeffs) >= 64:
+            r_syms = list(raw_coeffs.keys())
+            r_cvals = np.fromiter(raw_coeffs.values(), dtype=np.float64, count=len(r_syms))
+            r_slots = np.fromiter(
+                (slots_map.get(s, -1) for s in r_syms), dtype=np.int64, count=len(r_syms)
+            )
+            valid_s = (r_slots >= 0) & (r_slots < b_len)
+            b_lo_arr = np.frombuffer(b_lower, dtype=np.float64)
+            b_hi_arr = np.frombuffer(b_upper, dtype=np.float64)
+            safe_slots = np.where(valid_s, r_slots, 0)
+            use_hi = (r_cvals > 0.0) == is_max
+            ep_arr = np.where(use_hi, b_hi_arr[safe_slots], b_lo_arr[safe_slots])
+            ep_ok = valid_s & np.isfinite(ep_arr)
+            if not bool(np.all(ep_ok)):
+                for i_m in np.flatnonzero(~ep_ok).tolist():
+                    missing += 1
+                    missing_syms.add(r_syms[i_m])
+            if bool(np.any(ep_ok)):
+                cv_ok = r_cvals[ep_ok]
+                ep_v = ep_arr[ep_ok]
+                abs_c = np.abs(cv_ok)
+                abs_e = np.abs(ep_v)
+                dek_ok = (
+                    ((cv_ok == 0.0) | ((abs_c >= 1e-140) & (abs_c <= 1e140)))
+                    & ((ep_v == 0.0) | ((abs_e >= 1e-140) & (abs_e <= 1e140)))
+                )
+                if bool(np.any(dek_ok)):
+                    p_hi, p_lo = _np_two_prod(cv_ok[dek_ok], ep_v[dek_ok])
+                    nz_hi = p_hi[p_hi != 0.0]
+                    nz_lo = p_lo[p_lo != 0.0]
+                    if len(nz_hi):
+                        float_parts.extend(nz_hi.tolist())
+                    if len(nz_lo):
+                        float_parts.extend(nz_lo.tolist())
+                if not bool(np.all(dek_ok)):
+                    for cv_f, ep_f in zip(cv_ok[~dek_ok].tolist(), ep_v[~dek_ok].tolist(), strict=True):
+                        frac_offset += Fraction.from_float(cv_f) * Fraction.from_float(ep_f)
+        else:
+            for sym, c_val in raw_coeffs.items():
+                ep = endpoint_float(sym, c_val > 0.0)
+                if ep is None:
+                    missing += 1
+                    missing_syms.add(sym)
                 else:
-                    frac_offset += Fraction.from_float(c_val) * Fraction.from_float(ep)
+                    tp = _two_prod_exact(c_val, ep)
+                    if tp is not None:
+                        p_hi, p_lo = tp
+                        if p_hi != 0.0:
+                            float_parts.append(p_hi)
+                        if p_lo != 0.0:
+                            float_parts.append(p_lo)
+                    else:
+                        frac_offset += Fraction.from_float(c_val) * Fraction.from_float(ep)
 
         per_frac: dict[str, Fraction | None] = {}
         for sym, c_frac in frac_coeffs.items():
@@ -2217,23 +3482,194 @@ class BoundInferenceEngine:
         # Scan ONLY inequalities sharing a nonzero symbol; compute sparse delta
         # (never adding base_sum inside the loop) and float pre-filter non-improving rows.
         ineq_index = self._inequalities_by_symbol
-        relevant_set: set[int] = set()
-        for sym in raw_coeffs:
-            s_idx = slots_map.get(sym)
-            if s_idx is not None:
-                for idx in ineq_index.rows_for(s_idx):
-                    relevant_set.add(idx)
-        for sym in frac_coeffs:
-            s_idx = slots_map.get(sym)
-            if s_idx is not None:
-                for idx in ineq_index.rows_for(s_idx):
-                    relevant_set.add(idx)
-        relevant = sorted(relevant_set)
-
         r_senses = self.rows.senses
         r_constants = self.rows.constants
         inequalities = self.inequalities
         senses_tuple = self.rows.SENSES
+
+        n_total_expr = len(raw_coeffs) + len(frac_coeffs)
+        if n_total_expr >= 64 and len(inequalities) > 0:
+            # Vectorized inequality gather + 2-term float pre-filter (0-overhead exact match)
+            f_syms = list(frac_coeffs.keys()) if frac_coeffs else []
+            if f_syms:
+                f_slots = np.fromiter(
+                    (slots_map.get(s, -1) for s in f_syms), dtype=np.int64, count=len(f_syms)
+                )
+                f_cvals = np.fromiter(
+                    (float(frac_coeffs[s]) for s in f_syms), dtype=np.float64, count=len(f_syms)
+                )
+                if len(raw_coeffs) >= 64:
+                    all_slots_raw = np.concatenate((r_slots, f_slots))
+                    all_cvals_raw = np.concatenate((r_cvals, f_cvals))
+                    all_is_frac_raw = np.concatenate((
+                        np.zeros(len(r_slots), dtype=np.bool_),
+                        np.ones(len(f_slots), dtype=np.bool_),
+                    ))
+                else:
+                    r_syms_s = list(raw_coeffs.keys())
+                    r_slots_s = np.fromiter(
+                        (slots_map.get(s, -1) for s in r_syms_s), dtype=np.int64, count=len(r_syms_s)
+                    )
+                    r_cvals_s = np.fromiter(
+                        raw_coeffs.values(), dtype=np.float64, count=len(r_syms_s)
+                    )
+                    all_slots_raw = np.concatenate((r_slots_s, f_slots))
+                    all_cvals_raw = np.concatenate((r_cvals_s, f_cvals))
+                    all_is_frac_raw = np.concatenate((
+                        np.zeros(len(r_slots_s), dtype=np.bool_),
+                        np.ones(len(f_slots), dtype=np.bool_),
+                    ))
+            else:
+                all_slots_raw = r_slots
+                all_cvals_raw = r_cvals
+                all_is_frac_raw = np.zeros(len(r_slots), dtype=np.bool_)
+
+            ineq_off_np = np.frombuffer(ineq_index.offsets, dtype=np.uint64)
+            ineq_ent_np = np.frombuffer(ineq_index.entries, dtype=np.uint32)
+            valid_q = (all_slots_raw >= 0) & (all_slots_raw + 1 < len(ineq_off_np))
+            q_slots = all_slots_raw[valid_q]
+            st_q = ineq_off_np[q_slots]
+            en_q = ineq_off_np[q_slots + 1]
+            cnt_q = en_q - st_q
+            tot_q = int(np.sum(cnt_q))
+            if tot_q == 0:
+                relevant: list[int] = []
+            else:
+                nz_q = cnt_q > 0
+                st_nz = st_q[nz_q]
+                cnt_nz = cnt_q[nz_q]
+                cnt_nz_i = cnt_nz.astype(np.int64)
+                base_q = np.cumsum(cnt_nz) - cnt_nz
+                g_pos = (
+                    np.repeat(st_nz, cnt_nz_i)
+                    + np.arange(tot_q, dtype=np.uint64)
+                    - np.repeat(base_q, cnt_nz_i)
+                )
+                rel_np = np.unique(ineq_ent_np[g_pos])
+                if missing == 0 and len(rel_np) >= 64:
+                    # Vectorized 2-term inequality float pre-filter
+                    ineq_rows_np = np.frombuffer(inequalities, dtype=np.uint32)
+                    cand_rows = ineq_rows_np[rel_np]
+                    r_off_np = np.frombuffer(self.rows.offsets, dtype=np.uint64)
+                    r_col_np = np.frombuffer(self.rows.columns, dtype=np.uint32)
+                    r_cof_np = np.frombuffer(self.rows.coefficients, dtype=np.float64)
+                    r_sen_np = np.frombuffer(r_senses, dtype=np.uint8)
+                    r_con_np = np.frombuffer(r_constants, dtype=np.float64)
+                    b_lo_np = np.frombuffer(b_lower, dtype=np.float64)
+                    b_hi_np = np.frombuffer(b_upper, dtype=np.float64)
+
+                    st_r = r_off_np[cand_rows]
+                    en_r = r_off_np[cand_rows + 1]
+                    mask_2 = (en_r - st_r) == 2
+                    keep_parts: list[np.ndarray] = []
+                    if not bool(np.all(mask_2)):
+                        keep_parts.append(rel_np[~mask_2])
+
+                    if bool(np.any(mask_2)):
+                        rel2 = rel_np[mask_2]
+                        r2 = cand_rows[mask_2]
+                        st2 = st_r[mask_2]
+                        s0 = r_col_np[st2].astype(np.int64)
+                        s1 = r_col_np[st2 + 1].astype(np.int64)
+                        a0 = r_cof_np[st2]
+                        a1 = r_cof_np[st2 + 1]
+                        bad_struct = (s0 == s1) | (a0 == 0.0) | (a1 == 0.0) | (s0 >= b_len) | (s1 >= b_len)
+
+                        # Build sorted expr slot lookup table (M <= ~8760)
+                        ok_e = all_slots_raw >= 0
+                        e_slots = all_slots_raw[ok_e]
+                        e_cvals = all_cvals_raw[ok_e]
+                        e_is_f = all_is_frac_raw[ok_e]
+                        e_ord = np.argsort(e_slots)
+                        e_slots_s = e_slots[e_ord]
+                        e_cvals_s = e_cvals[e_ord]
+                        e_is_f_s = e_is_f[e_ord]
+                        ne = len(e_slots_s)
+
+                        p0 = np.searchsorted(e_slots_s, s0)
+                        in0 = (p0 < ne) & (e_slots_s[np.minimum(p0, ne - 1)] == s0) if ne else np.zeros(len(s0), dtype=np.bool_)
+                        c0 = np.where(in0, e_cvals_s[np.minimum(p0, max(ne - 1, 0))], 0.0) if ne else np.zeros(len(s0), dtype=np.float64)
+                        f0 = np.where(in0, e_is_f_s[np.minimum(p0, max(ne - 1, 0))], False) if ne else np.zeros(len(s0), dtype=np.bool_)
+
+                        p1 = np.searchsorted(e_slots_s, s1)
+                        in1 = (p1 < ne) & (e_slots_s[np.minimum(p1, ne - 1)] == s1) if ne else np.zeros(len(s1), dtype=np.bool_)
+                        c1 = np.where(in1, e_cvals_s[np.minimum(p1, max(ne - 1, 0))], 0.0) if ne else np.zeros(len(s1), dtype=np.float64)
+                        f1 = np.where(in1, e_is_f_s[np.minimum(p1, max(ne - 1, 0))], False) if ne else np.zeros(len(s1), dtype=np.bool_)
+
+                        has_piv = in0 | in1
+                        piv_c = np.where(in0, c0, c1)
+                        piv_a = np.where(in0, a0, a1)
+                        piv_f = np.where(in0, f0, f1)
+                        sen2 = r_sen_np[r2]
+                        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+                            factor_pos = (piv_c > 0.0) == (piv_a > 0.0)
+                            factor_f = piv_c / piv_a
+                            if is_max:
+                                allowed = (factor_pos & (sen2 == 1)) | ((~factor_pos) & (sen2 == 2))
+                            else:
+                                allowed = (factor_pos & (sen2 == 2)) | ((~factor_pos) & (sen2 == 1))
+
+                            c_row = r_con_np[r2]
+                            delta_f = -factor_f * c_row
+                            row_scale = np.abs(delta_f)
+
+                            s0_safe = np.where(bad_struct, 0, s0)
+                            s1_safe = np.where(bad_struct, 0, s1)
+                            b_lo0, b_hi0 = b_lo_np[s0_safe], b_hi_np[s0_safe]
+                            b_lo1, b_hi1 = b_lo_np[s1_safe], b_hi_np[s1_safe]
+
+                            old_ep0 = np.where(c0 == 0.0, 0.0, np.where((c0 > 0.0) == is_max, b_hi0, b_lo0))
+                            old_t0 = c0 * old_ep0
+                            new_c0 = c0 - factor_f * a0
+                            new_ep0 = np.where(new_c0 == 0.0, 0.0, np.where((new_c0 > 0.0) == is_max, b_hi0, b_lo0))
+                            new_t0 = new_c0 * new_ep0
+
+                            old_ep1 = np.where(c1 == 0.0, 0.0, np.where((c1 > 0.0) == is_max, b_hi1, b_lo1))
+                            old_t1 = c1 * old_ep1
+                            new_c1 = c1 - factor_f * a1
+                            new_ep1 = np.where(new_c1 == 0.0, 0.0, np.where((new_c1 > 0.0) == is_max, b_hi1, b_lo1))
+                            new_t1 = new_c1 * new_ep1
+
+                            delta_f = delta_f + (new_t0 - old_t0) + (new_t1 - old_t1)
+                            row_scale = row_scale + np.abs(new_t0) + np.abs(old_t0) + np.abs(new_t1) + np.abs(old_t1)
+                            float_ok = (
+                                np.isfinite(factor_f)
+                                & np.isfinite(delta_f)
+                                & np.isfinite(row_scale)
+                                & np.isfinite(old_ep0)
+                                & np.isfinite(new_ep0)
+                                & np.isfinite(old_ep1)
+                                & np.isfinite(new_ep1)
+                            )
+                            margin = 1e-11 * row_scale + 1e-12
+                            if is_max:
+                                pruned = float_ok & (delta_f > margin)
+                            else:
+                                pruned = float_ok & (delta_f < -margin)
+                        keep2 = bad_struct | (has_piv & (piv_f | (allowed & (~pruned))))
+                        if bool(np.any(keep2)):
+                            keep_parts.append(rel2[keep2])
+                    if not keep_parts:
+                        relevant = []
+                    elif len(keep_parts) == 1:
+                        relevant = keep_parts[0].tolist()
+                    else:
+                        relevant = np.sort(np.concatenate(keep_parts)).tolist()
+                else:
+                    relevant = rel_np.tolist()
+        else:
+            relevant_set: set[int] = set()
+            for sym in raw_coeffs:
+                s_idx = slots_map.get(sym)
+                if s_idx is not None:
+                    for idx in ineq_index.rows_for(s_idx):
+                        relevant_set.add(idx)
+            for sym in frac_coeffs:
+                s_idx = slots_map.get(sym)
+                if s_idx is not None:
+                    for idx in ineq_index.rows_for(s_idx):
+                        relevant_set.add(idx)
+            relevant = sorted(relevant_set)
 
         for index in relevant:
             row = inequalities[index]

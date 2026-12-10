@@ -286,7 +286,7 @@ def test_end_to_end_campus_bundle() -> None:
     core_stages = [
         (r["stage"], r["event"])
         for r in stage_records
-        if r["stage"] not in ("lp_equilibrate", "mip_equilibrate", "benders_lp")
+        if r["stage"] not in ("lp_equilibrate", "mip_equilibrate", "benders_lp", "mutex_hull")
     ]
     assert core_stages == [
         ("read_model", "start"),

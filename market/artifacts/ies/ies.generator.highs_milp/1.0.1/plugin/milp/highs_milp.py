@@ -126,45 +126,50 @@ def _iter_series_records(
     fixed_buf: list[float] = []
     affine_buf: list[list[int | float]] = []
 
-    def flush_active() -> list[Any] | None:
-        if not active_buf:
-            return None
-        payload = ["positions", active_buf.copy()]
-        active_buf.clear()
-        return payload
-
-    def flush_fixed() -> list[Any] | None:
-        if not fixed_buf:
-            return None
-        payload = ["fixed_values", fixed_buf.copy()]
-        fixed_buf.clear()
-        return payload
-
-    def flush_affine() -> list[Any] | None:
-        if not affine_buf:
-            return None
-        payload = ["affine_values", affine_buf.copy()]
-        affine_buf.clear()
-        return payload
-
     sub_index = affine_substitutions.index if affine_substitutions is not None else {}
     sub_const = affine_substitutions.constants if affine_substitutions is not None else None
     sub_offsets = affine_substitutions.offsets if affine_substitutions is not None else None
     sub_cols = affine_substitutions.columns if affine_substitutions is not None else None
     sub_coeffs = affine_substitutions.coefficients if affine_substitutions is not None else None
 
+    fixed_get = fixed_values.get
+    has_compact_fixed = hasattr(fixed_values, "_col_state")
+    if has_compact_fixed:
+        f_slots_get = fixed_values._sym_slots.get  # type: ignore[attr-defined]
+        f_s2d = fixed_values._slot_to_decl  # type: ignore[attr-defined]
+        f_s2d_len = len(f_s2d)
+        f_state = fixed_values._col_state  # type: ignore[attr-defined]
+        f_fval = fixed_values._col_fixed_val  # type: ignore[attr-defined]
+        f_extra_get = fixed_values._extra.get  # type: ignore[attr-defined]
+    sub_get = sub_index.get if has_affine else None
+    sym_slots = model.columns.symbols.slots
+    col_decls = model.columns.declarations
+    col_pos_arr = model.column_positions
+
     for name in columns:
-        fixed = fixed_values.get(name)
+        if has_compact_fixed:
+            f_slt = f_slots_get(name)
+            if f_slt is not None and f_slt < f_s2d_len:
+                f_d = f_s2d[f_slt]
+                fixed = f_fval[f_d] if (f_d >= 0 and f_state[f_d] == 1) else f_extra_get(name)
+            else:
+                fixed = f_extra_get(name)
+        else:
+            fixed = fixed_get(name)
         if fixed is not None:
-            for rec in (flush_active(), flush_affine()):
-                if rec is not None:
-                    yield rec
+            if active_buf:
+                yield ["positions", active_buf]
+                active_buf = []
+            if affine_buf:
+                yield ["affine_values", affine_buf]
+                affine_buf = []
             fixed_buf.append(fixed)
             if len(fixed_buf) >= RECORD_ITEMS:
-                yield flush_fixed()  # type: ignore[misc]
+                yield ["fixed_values", fixed_buf]
+                fixed_buf = []
             continue
 
-        entry = sub_index.get(name) if has_affine else None
+        entry = sub_get(name) if sub_get is not None else None
         if entry is not None:
             assert sub_const is not None and sub_offsets is not None
             assert sub_cols is not None and sub_coeffs is not None
@@ -172,36 +177,50 @@ def _iter_series_records(
             end = sub_offsets[entry + 1]
             c0 = float(sub_const[entry])
             if c0 == 0.0 and end - start == 1 and float(sub_coeffs[start]) == 1.0:
-                # Exact identity alias x == y: emit compactly as a direct position!
-                for rec in (flush_fixed(), flush_affine()):
-                    if rec is not None:
-                        yield rec
+                if fixed_buf:
+                    yield ["fixed_values", fixed_buf]
+                    fixed_buf = []
+                if affine_buf:
+                    yield ["affine_values", affine_buf]
+                    affine_buf = []
                 active_buf.append(int(sub_cols[start]))
                 if len(active_buf) >= RECORD_ITEMS:
-                    yield flush_active()  # type: ignore[misc]
+                    yield ["positions", active_buf]
+                    active_buf = []
             else:
-                for rec in (flush_active(), flush_fixed()):
-                    if rec is not None:
-                        yield rec
+                if active_buf:
+                    yield ["positions", active_buf]
+                    active_buf = []
+                if fixed_buf:
+                    yield ["fixed_values", fixed_buf]
+                    fixed_buf = []
                 flat: list[int | float] = [c0]
                 for pos in range(start, end):
                     flat.append(int(sub_cols[pos]))
                     flat.append(float(sub_coeffs[pos]))
                 affine_buf.append(flat)
                 if len(affine_buf) >= RECORD_ITEMS:
-                    yield flush_affine()  # type: ignore[misc]
+                    yield ["affine_values", affine_buf]
+                    affine_buf = []
             continue
 
-        for rec in (flush_fixed(), flush_affine()):
-            if rec is not None:
-                yield rec
-        active_buf.append(model.column_position(name))
+        if fixed_buf:
+            yield ["fixed_values", fixed_buf]
+            fixed_buf = []
+        if affine_buf:
+            yield ["affine_values", affine_buf]
+            affine_buf = []
+        active_buf.append(int(col_pos_arr[col_decls[sym_slots[name]]]))
         if len(active_buf) >= RECORD_ITEMS:
-            yield flush_active()  # type: ignore[misc]
+            yield ["positions", active_buf]
+            active_buf = []
 
-    for rec in (flush_active(), flush_fixed(), flush_affine()):
-        if rec is not None:
-            yield rec
+    if active_buf:
+        yield ["positions", active_buf]
+    if fixed_buf:
+        yield ["fixed_values", fixed_buf]
+    if affine_buf:
+        yield ["affine_values", affine_buf]
 
 
 def target_parameter_records(
@@ -255,6 +274,23 @@ def target_parameter_records(
         for name, decl in sorted(components.items())
     ]
     fact_refs = _attach_scale_conversions(_expression_refs(facts, register_expr), units)  # type: ignore[arg-type]
+    has_compact_fixed_t = hasattr(fixed, "_col_state")
+    if has_compact_fixed_t:
+        ft_slots_get = fixed._sym_slots.get  # type: ignore[attr-defined]
+        ft_s2d = fixed._slot_to_decl  # type: ignore[attr-defined]
+        ft_s2d_len = len(ft_s2d)
+        ft_state = fixed._col_state  # type: ignore[attr-defined]
+        ft_fval = fixed._col_fixed_val  # type: ignore[attr-defined]
+        ft_extra_get = fixed._extra.get  # type: ignore[attr-defined]
+    sub_get_t = subs.index.get if subs is not None else None
+    sub_const_t = subs.constants if subs is not None else None
+    sub_off_t = subs.offsets if subs is not None else None
+    sub_col_t = subs.columns if subs is not None else None
+    sub_cof_t = subs.coefficients if subs is not None else None
+    m_slots = model.columns.symbols.slots
+    m_decls = model.columns.declarations
+    m_cpos = model.column_positions
+
     for number, node in enumerate(expressions):
         if fixed or subs is not None:
             const_parts = [float(node["constant"])]
@@ -263,24 +299,34 @@ def target_parameter_records(
                 fcoeff = float(coeff)
                 if fcoeff == 0.0:
                     continue
-                fval = fixed.get(name)
+                if has_compact_fixed_t:
+                    f_slt = ft_slots_get(name)
+                    if f_slt is not None and f_slt < ft_s2d_len:
+                        f_d = ft_s2d[f_slt]
+                        fval = ft_fval[f_d] if (f_d >= 0 and ft_state[f_d] == 1) else ft_extra_get(name)
+                    else:
+                        fval = ft_extra_get(name)
+                else:
+                    fval = fixed.get(name)
                 if fval is not None:
                     const_parts.append(fcoeff * fval)
                     continue
-                entry = subs.get_entry(name) if subs is not None else None
+                entry = sub_get_t(name) if sub_get_t is not None else None
                 if entry is not None:
-                    assert subs is not None
-                    c0 = subs.constant_at(entry)
+                    assert sub_const_t is not None and sub_off_t is not None
+                    assert sub_col_t is not None and sub_cof_t is not None
+                    c0 = sub_const_t[entry]
                     if c0 != 0.0:
                         const_parts.append(fcoeff * c0)
-                    for sc, scoeff in subs.iter_terms(entry):
-                        nxt = active_map.get(sc, 0.0) + fcoeff * scoeff
+                    for sp in range(sub_off_t[entry], sub_off_t[entry + 1]):
+                        sc = sub_col_t[sp]
+                        nxt = active_map.get(sc, 0.0) + fcoeff * sub_cof_t[sp]
                         if nxt == 0.0:
                             active_map.pop(sc, None)
                         else:
                             active_map[sc] = nxt
                     continue
-                pos = model.column_position(name)
+                pos = int(m_cpos[m_decls[m_slots[name]]])
                 nxt = active_map.get(pos, 0.0) + fcoeff
                 if nxt == 0.0:
                     active_map.pop(pos, None)
@@ -299,12 +345,26 @@ def target_parameter_records(
             yield ["expression_end"]
 
     sub_index = subs.index if subs is not None else {}
-    unit_entries = (
-        [model.column_position(name), unit, *units.linear_conversion(unit)]
-        for name, unit in sorted(unit_map.items())
-        if name not in fixed and name not in sub_index
-    )
-    for batch in _batches(unit_entries):
+    conv_cache: dict[str, tuple[float, float]] = {}
+
+    def _surviving_unit_entries() -> Iterator[list[Any]]:
+        c_names = model.columns.symbols.names
+        c_slots = model.columns.slots
+        get_unit = unit_map.get
+        for pos, decl in enumerate(model.column_order):
+            name = c_names[c_slots[decl]]
+            unit = get_unit(name)
+            if unit is None:
+                continue
+            if (fixed and name in fixed) or (sub_index and name in sub_index):
+                continue
+            conv = conv_cache.get(unit)
+            if conv is None:
+                conv = units.linear_conversion(unit)
+                conv_cache[unit] = conv
+            yield [pos, unit, conv[0], conv[1]]
+
+    for batch in _batches(_surviving_unit_entries()):
         yield ["units", batch]
 
     for entry in component_refs:
@@ -351,6 +411,7 @@ def target_parameter_chunks(
     stop: StopProbe | None = None,
 ) -> Iterator[bytes]:
     """Stream deterministic NDJSON bytes for ``input/parameters.jsonl``."""
+    rec_i = 0
     for record in target_parameter_records(
         model,
         unit_map,
@@ -363,14 +424,20 @@ def target_parameter_chunks(
         fixed_values=fixed_values,
         affine_substitutions=affine_substitutions,
     ):
-        reason = read_stop_reason(stop)
-        if reason is not None:
-            raise ComputationUnavailableError("生成阶段已停止", reason=reason)
-        yield (
-            json.dumps(record, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":"))
-            .encode("utf-8")
-            + b"\n"
-        )
+        if stop is not None and (rec_i & 63) == 0:
+            reason = read_stop_reason(stop)
+            if reason is not None:
+                raise ComputationUnavailableError("生成阶段已停止", reason=reason)
+        rec_i += 1
+        tag = record[0]
+        if tag in ("positions", "targets", "indices", "epigraph_flows"):
+            yield (f'["{tag}",[{",".join(map(str, record[1]))}]]\n').encode("ascii")
+        else:
+            yield (
+                json.dumps(record, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":"))
+                .encode("utf-8")
+                + b"\n"
+            )
 
 
 def epigraphs_bytes(
@@ -487,7 +554,7 @@ def generate_highs_bundle_from_normalized(
 
     units = UnitTable(stage_input["unit_conversions"])
     epigraphs: list[tuple[str, tuple[str, ...]]] = []
-    fixed_values: dict[str, float] = {}
+    fixed_values_holder: list[Mapping[str, float]] = []
     affine_subs_holder: list[AffineSubstitutions] = []
     model, unit_map, objective_unit, facts, components, series, sources = (
         build_project_model_package_from_normalized(
@@ -496,10 +563,11 @@ def generate_highs_bundle_from_normalized(
             stop=stop,
             epigraphs=epigraphs,
             presolve_fixed=True,
-            fixed_values_out=fixed_values,
+            fixed_values_holder=fixed_values_holder,
             affine_substitutions_out=affine_subs_holder,
         )
     )
+    fixed_values: Mapping[str, float] = fixed_values_holder[0] if fixed_values_holder else {}
     affine_subs = affine_subs_holder[0] if affine_subs_holder else AffineSubstitutions.empty()
     _check_stop(stop)
 

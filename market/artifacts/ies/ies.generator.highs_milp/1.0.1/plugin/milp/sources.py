@@ -5,6 +5,8 @@ from array import array
 from collections.abc import Sequence
 from dataclasses import asdict
 
+import numpy as np
+
 
 class _TargetNames(Sequence):
     """Read-only projection over numeric source slots; no second target-name list."""
@@ -61,6 +63,28 @@ class SourceTrace:
         group["targets"].append(target)
         group["indices"].append(index)
 
+    def record_batch(self, source, role, axis, kind, targets_arr, indices_arr):
+        """Bulk-append numeric targets and indices for a repeated domain family."""
+        n = len(targets_arr)
+        if n == 0:
+            return
+        key = (source, f"{kind}:{role}", axis)
+        group = self.groups.get(key)
+        if group is None:
+            group = self.groups[key] = {"targets": array("I"), "indices": array("q")}
+        t_bytes = (
+            targets_arr.tobytes()
+            if isinstance(targets_arr, array) and targets_arr.typecode == "I"
+            else np.ascontiguousarray(targets_arr, dtype=np.uint32).tobytes()
+        )
+        i_bytes = (
+            indices_arr.tobytes()
+            if isinstance(indices_arr, array) and indices_arr.typecode == "q"
+            else np.ascontiguousarray(indices_arr, dtype=np.int64).tobytes()
+        )
+        group["targets"].frombytes(t_bytes)
+        group["indices"].frombytes(i_bytes)
+
     def location(self):
         if self.active is None:
             return None
@@ -75,9 +99,20 @@ class SourceTrace:
 
     @staticmethod
     def _indices(values):
-        stride = values[1] - values[0] if len(values) > 1 else 0
+        n = len(values)
+        if n == 0:
+            return values
+        if n == 1:
+            return {"start": int(values[0]), "stride": 0, "count": 1}
+        if isinstance(values, array) and values.typecode == "q":
+            arr = np.frombuffer(values, dtype=np.int64)
+            stride = int(arr[1] - arr[0])
+            if bool(np.all(arr[1:] - arr[:-1] == stride)):
+                return {"start": int(arr[0]), "stride": stride, "count": n}
+            return values
+        stride = values[1] - values[0]
         if all(value == values[0] + i * stride for i, value in enumerate(values)):
-            return {"start": values[0], "stride": stride, "count": len(values)}
+            return {"start": values[0], "stride": stride, "count": n}
         return values
 
     def export(self, outputs):

@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import math
 from array import array
-from collections.abc import Callable, Iterable, Iterator, MutableMapping
+from collections.abc import Callable, Iterable, Iterator, MutableMapping, Sequence
 from dataclasses import dataclass
+
+import numpy as np
 
 from .compiler_ir import SourceLocation
 
@@ -37,6 +39,33 @@ class SymbolIndex:
             self.slots[name] = slot
             self.names.append(name)
         return slot
+
+    def ensure_batch(self, names: Sequence[str]) -> array:
+        """Bulk-register symbol names and return their uint32 slot array."""
+        n = len(names)
+        if n == 0:
+            return array("I")
+        slots = self.slots
+        # Fast path when the entire batch consists of fresh names (typical for step columns).
+        if names[0] not in slots and names[-1] not in slots:
+            base = len(self.names)
+            prev_len = len(slots)
+            slots.update(zip(names, range(base, base + n), strict=False))
+            if len(slots) == prev_len + n:
+                self.names.extend(names)
+                out = array("I")
+                out.frombytes(np.arange(base, base + n, dtype=np.uint32).tobytes())
+                return out
+            # Collision fallback: restore slots for colliding keys cleanly via per-name lookup.
+            # Re-registering fresh ones sequentially preserves exact first-seen order.
+            # Roll back only keys we added above by rebuilding from self.names.
+            slots.clear()
+            slots.update((nm, i) for i, nm in enumerate(self.names))
+        out = array("I", [0]) * n
+        ensure_one = self.ensure
+        for i, nm in enumerate(names):
+            out[i] = ensure_one(nm)
+        return out
 
     def __len__(self):
         return len(self.names)
@@ -72,6 +101,39 @@ class BoundTable(MutableMapping):
         slot = self.symbols.ensure(name)
         self._extend(slot)
         return slot
+
+    def ensure_batch(
+        self,
+        names: Sequence[str],
+        lo_val: float,
+        hi_val: float,
+        lo_src: int,
+        hi_src: int,
+    ) -> array:
+        """Bulk-register symbol names and initialize their declared bounds/sources."""
+        n = len(names)
+        if n == 0:
+            return array("I")
+        prev_len = len(self.lower)
+        slot_arr = self.symbols.ensure_batch(names)
+        total_syms = len(self.symbols)
+        if total_syms == prev_len + n and slot_arr[0] == prev_len and slot_arr[-1] == total_syms - 1:
+            # Contiguous freshly appended block: single C-level buffer append!
+            self.lower.frombytes(np.full(n, lo_val, dtype=np.float64).tobytes())
+            self.upper.frombytes(np.full(n, hi_val, dtype=np.float64).tobytes())
+            self.lower_sources.frombytes(np.full(n, lo_src, dtype=np.uint32).tobytes())
+            self.upper_sources.frombytes(np.full(n, hi_src, dtype=np.uint32).tobytes())
+            self.has_sources.extend(b"\x01" * n)
+            return slot_arr
+        if total_syms > prev_len:
+            self._extend(total_syms - 1)
+        idx = np.frombuffer(slot_arr, dtype=np.uint32)
+        np.frombuffer(self.lower, dtype=np.float64)[idx] = lo_val
+        np.frombuffer(self.upper, dtype=np.float64)[idx] = hi_val
+        np.frombuffer(self.lower_sources, dtype=np.uint32)[idx] = lo_src
+        np.frombuffer(self.upper_sources, dtype=np.uint32)[idx] = hi_src
+        np.frombuffer(self.has_sources, dtype=np.uint8)[idx] = 1
+        return slot_arr
 
     def _extend(self, slot: int) -> None:
         missing = slot + 1 - len(self.lower)
@@ -235,6 +297,38 @@ class AffineRows:
         self.indices.append(0)
         return row
 
+    def append_csr_batch(
+        self,
+        row_nnz: np.ndarray,
+        flat_cols: np.ndarray,
+        flat_coeffs: np.ndarray,
+        constants_arr: np.ndarray,
+        sense_idx: int,
+        origin_slot: int,
+        indices_arr: np.ndarray,
+    ) -> int:
+        """Bulk-append ``len(row_nnz)`` CSR rows via contiguous C buffer copies.
+
+        Returns the starting row index of the appended block.
+        """
+        n_rows = int(len(row_nnz))
+        if n_rows == 0:
+            return len(self.constants)
+        start_row = len(self.constants)
+        base_nnz = np.uint64(len(self.columns))
+        new_offsets = np.empty(n_rows, dtype=np.uint64)
+        np.cumsum(row_nnz.astype(np.uint64, copy=False), out=new_offsets)
+        new_offsets += base_nnz
+        if len(flat_cols):
+            self.columns.frombytes(np.ascontiguousarray(flat_cols, dtype=np.uint32).tobytes())
+            self.coefficients.frombytes(np.ascontiguousarray(flat_coeffs, dtype=np.float64).tobytes())
+        self.offsets.frombytes(new_offsets.tobytes())
+        self.constants.frombytes(np.ascontiguousarray(constants_arr, dtype=np.float64).tobytes())
+        self.senses.extend(bytes([sense_idx]) * n_rows)
+        self.origin_slots.frombytes(np.full(n_rows, origin_slot, dtype=np.uint32).tobytes())
+        self.indices.frombytes(np.ascontiguousarray(indices_arr, dtype=np.uint32).tobytes())
+        return start_row
+
     def terms(self, row: int) -> Iterator[tuple[int, float]]:
         previous = -1
         total = 0.0
@@ -267,59 +361,104 @@ class SparseRowIndex:
         self, rows: AffineRows, row_ids: array,
         checkpoint: Callable[[], None] | None,
     ) -> None:
-        r_offsets = rows.offsets
-        r_columns = rows.columns
-        r_coeffs = rows.coefficients
-        offsets = array("Q", [0]) * (len(rows.symbols) + 1)
-        for idx_r, row in enumerate(row_ids):
-            if checkpoint is not None and (idx_r & 255) == 0:
-                checkpoint()
-            st = r_offsets[row]
-            en = r_offsets[row + 1]
-            prev = -1
-            tot = 0.0
-            for at in range(st, en):
-                slot = r_columns[at]
-                c = r_coeffs[at]
-                if slot != prev:
-                    if tot:
-                        offsets[prev + 1] += 1
-                    prev = slot
-                    tot = c
-                else:
-                    tot += c
-            if tot:
-                offsets[prev + 1] += 1
-        for slot in range(len(rows.symbols)):
-            if checkpoint is not None and (slot & 4095) == 0:
-                checkpoint()
-            offsets[slot + 1] += offsets[slot]
+        if checkpoint is not None:
+            checkpoint()
+        num_syms = len(rows.symbols)
+        n_rows = len(row_ids)
+        if n_rows == 0 or num_syms == 0:
+            self.offsets = array("Q", [0]) * (num_syms + 1)
+            self.entries = array("I")
+            return
+
+        r_off = np.frombuffer(rows.offsets, dtype=np.uint64)
+        r_col = np.frombuffer(rows.columns, dtype=np.uint32)
+        r_val = np.frombuffer(rows.coefficients, dtype=np.float64)
+        rids = np.frombuffer(row_ids, dtype=np.uint32)
+
+        # Fast path when row_ids is the contiguous full table 0..len(rows)-1.
+        if (
+            n_rows == len(rows)
+            and int(rids[0]) == 0
+            and int(rids[-1]) == n_rows - 1
+            and bool(np.all(rids[1:] == rids[:-1] + np.uint32(1)))
+        ):
+            lens = (r_off[1:] - r_off[:-1]).astype(np.int64)
+            total = int(r_off[-1])
+            if total == 0:
+                self.offsets = array("Q", [0]) * (num_syms + 1)
+                self.entries = array("I")
+                return
+            all_cols = r_col
+            all_vals = r_val
+            ordinals = np.repeat(np.arange(n_rows, dtype=np.uint32), lens)
+        else:
+            starts = r_off[rids]
+            ends = r_off[rids + 1]
+            lens = (ends - starts).astype(np.int64)
+            total = int(lens.sum())
+            if total == 0:
+                self.offsets = array("Q", [0]) * (num_syms + 1)
+                self.entries = array("I")
+                return
+            nz_mask = lens > 0
+            nz_ord = np.flatnonzero(nz_mask).astype(np.uint32)
+            nz_starts = starts[nz_mask].astype(np.int64)
+            nz_lens = lens[nz_mask]
+            cum = np.empty(len(nz_lens) + 1, dtype=np.int64)
+            cum[0] = 0
+            np.cumsum(nz_lens, out=cum[1:])
+            pos = np.arange(total, dtype=np.int64) - np.repeat(cum[:-1] - nz_starts, nz_lens)
+            all_cols = r_col[pos]
+            all_vals = r_val[pos]
+            ordinals = np.repeat(nz_ord, nz_lens)
+
+        if checkpoint is not None:
+            checkpoint()
+
+        # Coalesce adjacent duplicate slots within the same row (matching AffineRows.terms).
+        has_adj_dup = total > 1 and bool(
+            np.any((all_cols[:-1] == all_cols[1:]) & (ordinals[:-1] == ordinals[1:]))
+        )
+        if has_adj_dup:
+            run_start = np.empty(total, dtype=np.bool_)
+            run_start[0] = True
+            run_start[1:] = (all_cols[1:] != all_cols[:-1]) | (ordinals[1:] != ordinals[:-1])
+            run_idx = np.flatnonzero(run_start)
+            summed = np.add.reduceat(all_vals, run_idx)
+            keep = summed != 0.0
+            if not bool(np.all(keep)):
+                run_idx = run_idx[keep]
+            all_cols = all_cols[run_idx]
+            ordinals = ordinals[run_idx]
+        else:
+            nz_val = all_vals != 0.0
+            if not bool(np.all(nz_val)):
+                all_cols = all_cols[nz_val]
+                ordinals = ordinals[nz_val]
+
+        if checkpoint is not None:
+            checkpoint()
+
+        if len(all_cols) == 0:
+            self.offsets = array("Q", [0]) * (num_syms + 1)
+            self.entries = array("I")
+            return
+
+        counts = np.bincount(all_cols, minlength=num_syms).astype(np.uint64)
+        off_np = np.empty(num_syms + 1, dtype=np.uint64)
+        off_np[0] = 0
+        np.cumsum(counts[:num_syms], out=off_np[1:])
+        order = np.argsort(all_cols, kind="mergesort")
+        ent_np = ordinals[order]
+
+        if checkpoint is not None:
+            checkpoint()
+
+        offsets = array("Q")
+        offsets.frombytes(off_np.tobytes())
+        entries = array("I")
+        entries.frombytes(ent_np.tobytes())
         self.offsets = offsets
-        entries = array("I", [0]) * offsets[-1]
-        cursor = offsets[:-1]
-        for ordinal, row in enumerate(row_ids):
-            if checkpoint is not None and (ordinal & 255) == 0:
-                checkpoint()
-            st = r_offsets[row]
-            en = r_offsets[row + 1]
-            prev = -1
-            tot = 0.0
-            for at in range(st, en):
-                slot = r_columns[at]
-                c = r_coeffs[at]
-                if slot != prev:
-                    if tot:
-                        pos = cursor[prev]
-                        entries[pos] = ordinal
-                        cursor[prev] = pos + 1
-                    prev = slot
-                    tot = c
-                else:
-                    tot += c
-            if tot:
-                pos = cursor[prev]
-                entries[pos] = ordinal
-                cursor[prev] = pos + 1
         self.entries = entries
 
     def rows_for(self, slot: int) -> Iterator[int]:
