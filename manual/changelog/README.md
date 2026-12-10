@@ -22,11 +22,11 @@
   - **全流程工程稳定性、交互与计算契约修复（PR #118）**：
     - 后端与任务编排：为 `job_runner` 阶段容器增加实例级命名空间隔离；非零退出时透传容器 stderr 摘要并在 OOM 缺失信号号时归一为 `signal 9`；项目 `.zip` 二次导出完整保留 `imported_evidence` 与证据清单；完善 `validate_project` 的 `outputs.series`/`metrics` 与端口方向检查；修复数据集 `created_by` 归属、Excel Summary 单位换算说明单元格与 `baseline_start_year` 范围校验；为 MCP `update_project_draft` 补充命令包 schema 文档与命令索引定位。
     - 前端工作台与导出体验：成本绑定页新增 `cost_occurrence` 表单编辑；将导出接口客户端超时由 60s 提升至 300s 以匹配 Nginx 代理超时；设备 YAML 编辑禁用长公式自动折行；结果页接入 `adopt` / `reference` 选择态操作；生态校验错误透出可读明细；帮助中心新增实时检索与章节命中列表，并在顶部切换中英文时同步切换当前帮助章节内容；全站密码输入框统一内置右侧可见切换按钮；计算配置页结构化参数点击「在 JSON 中编辑」就地展开双向同步的行内 JSON 编辑器并支持语法报错拦截；管理员顶栏隐藏「项目列表」并默认进入账号管理（同步补齐后端项目包导入的管理员权限拦截）；折线图对完全重合曲线做等价类折叠提示。
-    - 计算与求解核心：升级官方求解器插件 `ies.solver.highs@1.7.3` 至 HiGHS 1.16.1，支持大规模并行稀疏 Cholesky 内点法（`hipo`）、通用双成员 MPS SOS1 精确零界分支、求解子进程墙钟时限与原模型可行性严格核验；官方生成器 `ies.generator.highs_milp@1.0.1` 引入结构化代数预解与装配期固定列直接代换。
+    - 计算与求解核心：升级官方求解器插件至 `ies.solver.highs@1.16.1`（底层 HiGHS 1.16.1，兼容 `pIES >= 1.7.0,<2.0.0`），支持大规模并行稀疏 Cholesky 内点法（`hipo`）、通用双成员 MPS SOS1 精确零界分支、求解子进程墙钟时限与原模型可行性严格核验；升级官方生成器插件至 `ies.generator.highs_milp@1.1.0`（兼容 `pIES >= 1.7.0,<2.0.0` 以匹配 `ies.variable-map` 新增 `fixed_values`/`affine_values` 还原记录），引入结构化代数预解与装配期固定列直接代换，并补齐 `presolve_fixed=False/True` 经 `ResultAdapter` 还原的端到端等价对照测试；参考求解器升级至 `ies.solver.highspy_ref@1.1.0`（`highspy==1.16.1`）。
   - **长周期 MILP 生成器向量化与求解加速（PR #119）**：
     - 生成器（Stage 1）：对重复时域方程展开、106-bit 双双精度外向舍入批量边界传播、紧凑槽位单位映射、稀疏矩阵整理/预解冻结及 MPS/来源/加速元数据流式输出全面向量化，在保留补偿求和、精确固定判定、病态行/SOS1 保护及 1 年算例逐字节等价的前提下，将 25 年长周期建模耗时缩短 1.88x–6.00x。
-    - 求解器（Stage 2 & Stage 3A）：对不超过 200,000 对互斥约束的模型在 Round-0 松弛阶段通过 CSC 向量化提取并仅向临时均衡句柄添加数值筛选后的局部凸包割（不污染主句柄内存），并经 `_tighter_valid_bound` 保留有效全局对偶界；对不超过 2,000,000 未预解行的 Benders LP 子问题启用基复用与 Dual Simplex 热启动、`leaving_lower_bd` / 塌缩基保护及 `warm_polish` 容量精修。
-  - **全栈版本对齐**：将 `backend`、`job_runner`、`market`、`market_gateway` 与帮助中心元数据统一升级至 **`1.7.0`**。
+    - 求解器（Stage 2 & Stage 3A）：对不超过 200,000 对互斥约束的模型在 Round-0 松弛阶段通过 CSC 向量化提取并仅向临时均衡句柄添加数值筛选后的局部凸包割（不污染主句柄内存），并经 `_tighter_valid_bound` 保留有效全局对偶界；对不超过 2,000,000 未预解行的 Benders LP 子问题启用基复用与 Dual Simplex 热启动、`leaving_lower_bd` / 塌缩基保护、`warm_polish` 容量精修，并确保最终 crossover 精修后同步重算 `rel_gap`、对偶界与收敛状态保持严格一致。
+  - **全栈版本与核心插件对齐**：将 `backend`、`job_runner`、`market`、`market_gateway` 与帮助中心元数据统一升级至 **`1.7.0`**，同步更新离线示范项目包与官方套件核心插件版本（`ies.generator.highs_milp@1.1.0`、`ies.solver.highs@1.16.1`、`ies.solver.highspy_ref@1.1.0`）。
 - **解决了什么问题**：清零了多场景端到端回归暴露的编排、校验、导出、交互与大算例求解稳定性缺陷，显著缩短长周期综合能源规划模型的生成与松弛求解等待时间，并降低超大规模求解的峰值内存占用。
 - **版本进展到哪里**：`1.7.0` 已全部交付并升版收口；下一里程碑按 [Roadmap](roadmap.md) 推进 **`2.0.0`**（面向公众正式发布准备）。
 

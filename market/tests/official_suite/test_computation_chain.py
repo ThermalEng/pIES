@@ -2,7 +2,7 @@
 
 真实 campus 装配经公开入口（装配校验、设备贡献、物化序列、财务、
 计算配置）生成 Bundle；真实 SolverRuntime + LocalProcessProvider +
-ies.solver.highs@1.7.3 垫片执行并签发回执；注册表按回执固定引用
+ies.solver.highs@1.16.1 垫片执行并签发回执；注册表按回执固定引用
 选中真实 ResultAdapter 解释。不断言大模型手算最优值，只断言：
 成功状态、业务单位、追溯 id、声明输出子集、报告目标与 MPS 目标行
 独立复算一致、两次运行解字节一致；失败分支覆盖不可行模型与策略

@@ -916,7 +916,7 @@ def test_stage_container_namespace_isolation_and_prefix(tmp_path: Path) -> None:
         "attempt_id": "1",
         "stage_id": "solve",
         "stage_execution_id": "1--solve-r1",
-        "image": "pies-plugin/ies.solver.highs:1.7.3",
+        "image": "pies-plugin/ies.solver.highs:1.16.1",
         "cpu_cores": 1.0,
         "memory_mb": 256,
     }
@@ -960,7 +960,7 @@ def test_inspect_stage_captures_stderr_tail_on_nonzero_exit(tmp_path: Path) -> N
     container = _FakeContainer(
         container_id="cid-err-1",
         name="pies-stage-exec-err",
-        image="pies-plugin/ies.generator.highs_milp:1.0.1",
+        image="pies-plugin/ies.generator.highs_milp:1.1.0",
         labels={
             LABEL_MANAGED: "true",
             LABEL_ATTEMPT_ID: "att-err",

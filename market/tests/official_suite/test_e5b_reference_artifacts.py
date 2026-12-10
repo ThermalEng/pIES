@@ -5,7 +5,7 @@
 2. 4 个参考设备模型（chp / thermal_storage / absorption_chiller / wind_turbine）校验与多能互补装配真实求解；
 3. 4 个参考 Python 插件（seasonal_joint / highspy_ref / economic_dispatch / carbon_reliability）
    `pies_market._contracts.validate_plugin_package(..., require_market_fields=True)` 全量离线自检；
-4. 真实执行与数值比对：`highspy_ref` 与内置 `ies.solver.highs@1.7.3` 同包同解（`1e-6`），
+4. 真实执行与数值比对：`highspy_ref` 与内置 `ies.solver.highs@1.16.1` 同包同解（`1e-6`），
    `economic_dispatch` 迭代日志 + 工程解投影，`carbon_reliability` 报告校验 + Excel 导出。
 """
 
@@ -201,7 +201,7 @@ def _v1_sol_to_primal_json(sol_text: str) -> dict[str, Any]:
         "best_bound": float(facts["best_bound"]),
         "relative_gap": float(facts["relative_gap"]),
         "receipt": {
-            "solver": "ies.solver.highs@1.7.3",
+            "solver": "ies.solver.highs@1.16.1",
             "solve_domain": facts.get("solve_domain", "original"),
             "original_model_verified": facts.get("original_model_verified", "true") == "true",
         },
@@ -463,8 +463,8 @@ def test_four_reference_device_models_validate_and_solve_multi_energy_assembly(t
     cfg = CalculationConfig(
         mode="planning",
         predictions=(),
-        generator="ies.generator.highs_milp@1.0.1",
-        solver="ies.solver.highs@1.7.3",
+        generator="ies.generator.highs_milp@1.1.0",
+        solver="ies.solver.highs@1.16.1",
         algorithm=None,
         evaluators=(),
         precision="medium",
@@ -510,8 +510,14 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
         pytest.skip("market/artifacts/ies not mounted in container context")
 
     # 1. Validate all 4 reference plugins with require_market_fields=True
+    _plugin_versions = {
+        "ies.predictor.seasonal_joint": "1.0.1",
+        "ies.solver.highspy_ref": "1.1.0",
+        "ies.algorithm.economic_dispatch": "1.0.1",
+        "ies.evaluator.carbon_reliability": "1.0.1",
+    }
     for pid in _PLUGIN_IDS:
-        plugin_dir = market_dir / pid / "1.0.1" / "plugin"
+        plugin_dir = market_dir / pid / _plugin_versions[pid] / "plugin"
         assert plugin_dir.is_dir(), f"Missing plugin dir: {plugin_dir}"
         report = validate_plugin_package(plugin_dir, require_market_fields=True)
         assert report["plugin_id"] == pid
@@ -529,13 +535,13 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     }
     assert all(len(p["values"]) == 6 for p in pred_payload["predictions"])
 
-    # 3. Execute ies.solver.highspy_ref@1.0.1 vs built-in ies.solver.highs@1.7.3 on identical MPS bundle
+    # 3. Execute ies.solver.highspy_ref@1.1.0 vs built-in ies.solver.highs@1.16.1 on identical MPS bundle
     artifact, models, materialized, finance, evaluation, _ = _build_multi_energy_inputs(include_tes=False)
     cfg = CalculationConfig(
         mode="planning",
         predictions=(),
-        generator="ies.generator.highs_milp@1.0.1",
-        solver="ies.solver.highs@1.7.3",
+        generator="ies.generator.highs_milp@1.1.0",
+        solver="ies.solver.highs@1.16.1",
         algorithm=None,
         evaluators=(),
         precision="medium",
@@ -547,7 +553,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     bundle = generate_highs_bundle(artifact, models, materialized, finance, cfg, evaluation)
     builtin_primal = _run_builtin_highs(bundle, tmp_path / "parity_builtin", seed=7)
 
-    solver_plugin_dir = market_dir / "ies.solver.highspy_ref" / "1.0.1" / "plugin"
+    solver_plugin_dir = market_dir / "ies.solver.highspy_ref" / "1.1.0" / "plugin"
     solver_in = tmp_path / "solver_in"
     solver_out = tmp_path / "solver_out"
     _write_bundle_to_dir(bundle, solver_in / "bundle")
@@ -759,7 +765,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
             snap = CalcSnapshot(
                 project_version_id=ver.id,
                 dataset_version_ids=[],
-                calc_config_snapshot={"params": {}, "algorithm": "ies.generator.highs_milp@1.0.1"},
+                calc_config_snapshot={"params": {}, "algorithm": "ies.generator.highs_milp@1.1.0"},
                 program_version="1.2.0",
                 extension_versions={},
                 random_seed=7,

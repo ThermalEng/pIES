@@ -1,0 +1,20 @@
+{
+  "assembly": {
+    "id": "pure_synth",
+    "schema_version": "3.0.0"
+  },
+  "column_count": 1,
+  "generator": "ies.generator.highs_milp@1.1.0",
+  "objective_offset": -180.0,
+  "objective_scale": 1.0,
+  "objective_unit": "CNY",
+  "outputs": [
+    "solution",
+    "metrics"
+  ],
+  "precision": "fast",
+  "records": "input/parameters.jsonl",
+  "schema": "ies.variable-map",
+  "schema_version": "1.0.0",
+  "seed": 0
+}

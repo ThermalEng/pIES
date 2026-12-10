@@ -182,8 +182,8 @@ function heatPumpDevices(includeElectricLoad: boolean): unknown[] {
       id: 'e2e-calc', unit: 'config', type: 'config.patch',
       payload: {
         mode: 'fixed_operation',
-        generator: 'ies.generator.highs_milp@1.0.1',
-        solver: 'ies.solver.highs@1.7.3',
+        generator: 'ies.generator.highs_milp@1.1.0',
+        solver: 'ies.solver.highs@1.16.1',
         time_axis: { resolution: '1h', start: '2025-01-01T00:00:00Z' },
       },
     },
@@ -293,8 +293,8 @@ function pvExportDevices(): unknown[] {
       id: 'e2e-calc', unit: 'config', type: 'config.patch',
       payload: {
         mode: 'fixed_operation',
-        generator: 'ies.generator.highs_milp@1.0.1',
-        solver: 'ies.solver.highs@1.7.3',
+        generator: 'ies.generator.highs_milp@1.1.0',
+        solver: 'ies.solver.highs@1.16.1',
         time_axis: { resolution: '1h', start: '2025-01-01T00:00:00Z' },
       },
     },
@@ -479,8 +479,8 @@ export async function scaffoldProject(
       schema_version: '1.0.0',
       mode: 'planning',
       predictions: [],
-      generator: 'ies.generator.highs_milp@1.0.1',
-      solver: 'ies.solver.highs@1.7.3',
+      generator: 'ies.generator.highs_milp@1.1.0',
+      solver: 'ies.solver.highs@1.16.1',
       algorithm: null,
       evaluators: outputs.includes('solution')
         ? [{ evaluator: 'ies.evaluator.finance@1.0.0', parameters: {} }]

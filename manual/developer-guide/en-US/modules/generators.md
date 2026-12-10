@@ -70,17 +70,17 @@ VAT paid/credit and income profit/generated-loss splits first bound the complete
 
 ### Structural Metadata Export for Solver Acceleration
 
-Generators preserve pure in-memory deterministic compilation boundaries (never launching solver or search processes inside `generate`). When solver-embedded structural acceleration is active via `CalculationConfig.options` (enabled by default as `"on_demand_mutex"` in official `ies.generator.highs_milp@1.0.1`, opt-out via `"off"`), the generator exports verified structural metadata inside the Bundle so the solver executable can apply structural acceleration and verify original-model tolerances without breaking original column mappings or constraint fidelity (see [Computation Generation and Solving](engines.md#solver-embedded-structural-acceleration)).
+Generators preserve pure in-memory deterministic compilation boundaries (never launching solver or search processes inside `generate`). When solver-embedded structural acceleration is active via `CalculationConfig.options` (enabled by default as `"on_demand_mutex"` in official `ies.generator.highs_milp@1.1.0`, opt-out via `"off"`), the generator exports verified structural metadata inside the Bundle so the solver executable can apply structural acceleration and verify original-model tolerances without breaking original column mappings or constraint fidelity (see [Computation Generation and Solving](engines.md#solver-embedded-structural-acceleration)).
 
 ### Cooperative Cancellation During Generation
 
 Standard generation entry points retain pure input signatures; Providers supporting mid-generation cancellation implement `generate_with_stop(..., stop)`. When external task cancellation, timeout, or lease fencing occurs, the stop probe returns the stop reason and the generator aborts modeling and file emission promptly by raising `ComputationUnavailableError` with that cause, avoiding wasted work or half-built Bundles.
 
-## Official Default Generator: `ies.generator.highs_milp@1.0.1`
+## Official Default Generator: `ies.generator.highs_milp@1.1.0`
 
 | Protocol Aspect | Constraints and Semantics |
 |---|---|
-| Companion stack | Solver `ies.solver.highs@1.7.3` (executed inside ephemeral network-disabled containers via `job_runner` and restored by built-in `backend` `ResultAdapter` subprocess) |
+| Companion stack | Solver `ies.solver.highs@1.16.1` (executed inside ephemeral network-disabled containers via `job_runner` and restored by built-in `backend` `ResultAdapter` subprocess) |
 | Computation support | `mode: planning`, `precision: medium`, `options.acceleration.mode` defaulting to `"on_demand_mutex"` (`"off"` to opt out), `outputs` supporting `solution` and `metrics`; `seed` `null` fixes `0` |
 | Math expressiveness | Affine relations, exact Big-M complementarity `x * y = 0` under finite non-negative bounds, two-member SOS1 for unbounded positive/negative tax splits, first-order `[t]`/`[t-1]` states, construction activation, and piecewise financial/tax rules (general bilinearity unsupported) |
 | Units and coordinates | Physical quantities convert to internal SI; monetary values preserve the frozen finance currency; objective constants pass separately via `objective_offset` |

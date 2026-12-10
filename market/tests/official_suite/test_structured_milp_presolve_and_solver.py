@@ -67,7 +67,7 @@ from milp.sources import SourceTrace
 
 SOLVER_SCRIPT = (
     Path(__file__).resolve().parents[2]
-    / "artifacts/ies/ies.solver.highs/1.7.3/plugin/ies_highs_solver.py"
+    / "artifacts/ies/ies.solver.highs/1.16.1/plugin/ies_highs_solver.py"
 )
 
 
@@ -325,7 +325,7 @@ def test_presolve_interleaved_series_nonzero_fixed_and_single_counted_objective(
         "schema": VARIABLE_MAP_SCHEMA,
         "schema_version": VARIABLE_MAP_VERSION,
         "assembly": {"id": "test_presolve", "schema_version": "1.0.0"},
-        "generator": "ies.generator.highs_milp@1.0.1",
+        "generator": "ies.generator.highs_milp@1.1.0",
         "records": RECORDS_PATH,
         "column_count": len(presolved.model.columns),
         "objective_offset": obj_offset,
@@ -347,7 +347,7 @@ def test_presolve_interleaved_series_nonzero_fixed_and_single_counted_objective(
         "relative_gap": 0.0,
         "values": primals,
         "receipt": {
-            "solver": "ies.solver.highs@1.7.3",
+            "solver": "ies.solver.highs@1.16.1",
             "solve_domain": "original",
             "original_model_verified": True,
             "solver_diagnostics": {"model_status": "HighsModelStatus.kOptimal"},
@@ -355,7 +355,7 @@ def test_presolve_interleaved_series_nonzero_fixed_and_single_counted_objective(
     }
     bundle = SolverBundle(
         manifest=SolverBundleManifest(
-            bundle={"generator": "ies.generator.highs_milp@1.0.1", "contract": "ies.solver-bundle.mps@1.0.0"},
+            bundle={"generator": "ies.generator.highs_milp@1.1.0", "contract": "ies.solver-bundle.mps@1.0.0"},
             inputs=[
                 {"path": PROBLEM_PATH, "media_type": "application/mps"},
                 {"path": PARAMETERS_PATH, "media_type": "application/json"},
@@ -377,7 +377,7 @@ def test_presolve_interleaved_series_nonzero_fixed_and_single_counted_objective(
             "bundle_id": "bnd-1",
             "receipt_id": "rcpt-1",
             "attempt_id": "1",
-            "provider_ref": "ies.solver.highs@1.7.3",
+            "provider_ref": "ies.solver.highs@1.16.1",
             "status": "succeeded",
             "termination_reason": "normal",
             "exit_code": 0,
@@ -1918,4 +1918,268 @@ def test_stage2_hull_finally_cleanup_and_stage3a_row_limit_guard(monkeypatch, ca
     assert st == highspy.HighsModelStatus.kOptimal and feas and obj is not None and bb is not None
     assert obj == pytest.approx(34e6, rel=1e-4)
     assert "ds_evals=0," in err
+
+
+def test_benders_final_crossover_recomputes_gap_and_status_consistency(monkeypatch) -> None:
+    """P2-4 regression: when crossover promotes a vertex whose objective shifts slightly
+    relative to the preceding non-crossover interior-point iterate, final rel_gap and
+    returned model status (kOptimal vs kTimeLimit) must strictly match the final
+    (best_obj, certified_bound) pair instead of keeping a stale pre-crossover rel_gap."""
+    mod = _load_solver()
+    monkeypatch.setattr(mod, "_BENDERS_DUAL_SIMPLEX_MAX_ROWS", 0)
+
+    h = highspy.Highs()
+    h.setOptionValue("output_flag", False)
+    h.addVar(0.0, highspy.kHighsInf)
+    h.addVar(0.0, 2e6)
+    h.addVar(0.0, 5e6)
+    h.changeObjectiveSense(highspy.ObjSense.kMaximize)
+    h.changeColsCost(3, [0, 1, 2], [-5.0, 12.0, 7.0])
+    h.addRow(-highspy.kHighsInf, 0.0, 2, [1, 0], [1.0, -1.0])
+    h.addRow(-highspy.kHighsInf, 0.0, 2, [2, 0], [1.0, -1.0])
+
+    base_ctx = mod._try_equilibrate_model(h, time_limit=30.0, is_mip=False)
+    assert base_ctx is not None
+
+    # Proxy that tracks run_crossover and simulates an interior-point iterate whose
+    # non-crossover objective is +0.5% looser than the true crossover vertex, plus
+    # exercises the convergence-exit crossover branch (x_next == best_x) with a
+    # pre-crossover gap > 1e-2 then exact match via promote_vertex.
+    class _ShiftedNonCrossoverHandle:
+        def __init__(self, inner) -> None:
+            self._inner = inner
+            self._crossover = "on"
+
+        def setOptionValue(self, key: str, value):
+            if key == "run_crossover":
+                self._crossover = str(value)
+            return self._inner.setOptionValue(key, value)
+
+        def getObjectiveValue(self) -> float:
+            val = float(self._inner.getObjectiveValue())
+            if self._crossover == "off":
+                return val * 1.005
+            return val
+
+        def __getattr__(self, name: str):
+            return getattr(self._inner, name)
+
+    ctx = base_ctx._replace(
+        scaled_handle=_ShiftedNonCrossoverHandle(base_ctx.scaled_handle),
+        dense_free_cols=(0,),
+    )
+    st, feas, obj, bb, gap, prim = mod._run_equilibrated_lp(ctx, time_limit=30.0)
+    assert feas and obj is not None and bb is not None and gap is not None and prim
+    expected_gap = abs(bb - obj) / max(1.0, abs(obj))
+    assert gap == pytest.approx(expected_gap, rel=1e-12, abs=1e-12)
+    # Crossover shifted best_obj below the shifted non-crossover master bound (gap > 1e-4),
+    # so returned status MUST be kTimeLimit (never falsely claiming kOptimal) and gap must match.
+    assert expected_gap > 1e-4
+    assert st == highspy.HighsModelStatus.kTimeLimit
+    assert obj == pytest.approx(34e6, rel=1e-2)
+
+
+def test_end_to_end_presolve_fixed_false_vs_true_equivalence_through_result_adapter(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """P1-3 regression: independent un-presolved baseline (presolve_fixed=False) vs
+    default presolve_fixed=True produces identical HiGHS optimal objective, financial
+    facts, and restored series after ResultAdapter (exercising fixed_values + affine_values)."""
+    import milp.highs_milp as hm_mod
+    from _compiler_testkit import HIGHS_MILP_PROVIDER
+    from bundle_testkit import materialized_file
+    from iesplan.computation import PRIMAL_SOLUTION_OUTPUT_PATH, CalculationConfig
+    from iesplan.finance import EffectiveFinanceConfig
+    from legacy_solve_testkit import (
+        parse_highs_solution,
+        restore_bundle_solution,
+        succeeded_receipt,
+        v1_sol_to_primal_json,
+    )
+    from test_finance_s2_execution import _money
+    from test_p3_network_boundaries import _case
+    from test_p3_port_network import SOURCE
+    from test_p3_system_equations import _attach, _block
+    from test_project_model import LOAD_YAML
+
+    inputs, doc, documents = _case(
+        {"source": SOURCE, "load": LOAD_YAML.replace("heat", "electricity")},
+        {"delivery": {"from": "source.power_out", "to": "load.electricity_in"}},
+        {"load": {"electricity_demand": {"mode": "constant", "value": 4}}},
+    )
+    finance = inputs[3].to_dict()
+    finance["energy_prices"]["heat_import"].update(
+        {"carrier": "electricity", "value": _money("1", "CNY/kWh")}
+    )
+    finance["demand_charges"] = {"fee": {"rate": _money("33", "CNY/kW")}}
+    finance["finance_types"]["dispatch"] = {
+        "period_variable_om": {
+            "items": {
+                "service": {"linear": {"energy": {"unit_cost": _money("1", "CNY/kWh")}}}
+            }
+        }
+    }
+    effective = EffectiveFinanceConfig.from_dict(finance)
+    inputs = (*inputs[:3], effective, *inputs[4:])
+    doc["devices"]["source"]["asset_origin"] = "new"
+    doc["finance_binding"]["instances"]["source"] = {
+        "type": "costed",
+        "finance_type": "dispatch",
+        "drivers": {"energy": {"interface": "power_out", "aggregation": "integrate_positive"}},
+    }
+    doc["tariff_bindings"] = {
+        "purchase": {
+            "price": "heat_import",
+            "instance": "load",
+            "interface": "electricity_in",
+            "aggregation": "integrate_positive",
+        }
+    }
+    doc["demand_bindings"] = {
+        "peak": {"charge": "fee", "instance": "source", "interface": "power_out"}
+    }
+    doc["planning"]["objective"] = {
+        "sense": "minimize",
+        "expression": (
+            "purchase__period_energy_purchase + source__period_variable_om"
+            " + peak__period_demand_charge"
+        ),
+    }
+    block = _block()
+    block["constants"] = {"zero_kw": {"value": 0, "unit": "kW"}}
+    block["references"] = {
+        "supply": {"kind": "interface", "instance": "source", "interface": "power_out"}
+    }
+    block["variables"] = {
+        "dispatch": {"unit": "kW", "valid_range": {"minimum": 0, "maximum": None}},
+        "idle_zero": {"unit": "kW", "valid_range": {"minimum": 0, "maximum": 0}},
+    }
+    block["relations"] = [
+        {"id": "actual", "expression": "dispatch[t] = supply[t]"},
+        {"id": "idle_link", "expression": "idle_zero[t] = zero_kw"},
+    ]
+    checked, base_inputs = _attach(
+        inputs,
+        doc,
+        documents,
+        block,
+        outputs=[
+            {"block": "account", "variable": "dispatch"},
+            {"block": "account", "variable": "idle_zero"},
+        ],
+    )
+    assert checked.ok, [(d.location, d.params) for d in checked.diagnostics]
+
+    artifact, models, materialized, eff_finance, base_cfg, evaluation = base_inputs
+    cfg_off = CalculationConfig(
+        mode=base_cfg.mode,
+        generator=base_cfg.generator,
+        solver=base_cfg.solver,
+        precision=base_cfg.precision,
+        time_limit_seconds=30,
+        outputs=list(base_cfg.outputs),
+        options={"generator": {"acceleration": {"mode": "off"}}},
+    )
+    gen_inputs = (artifact, models, materialized, eff_finance, cfg_off, evaluation)
+
+    def _solve_bundle(bundle, sub_dir: Path):
+        sub_dir.mkdir(parents=True, exist_ok=True)
+        mps_path = sub_dir / "problem.mps"
+        mps_path.write_bytes(materialized_file(bundle, PROBLEM_PATH))
+        sol_path = sub_dir / "values.sol"
+        mod = _load_solver()
+        with monkeypatch.context() as mp:
+            mp.chdir(sub_dir)
+            rc = mod.main(
+                [
+                    "problem.mps",
+                    "--solution_file",
+                    "values.sol",
+                    "--time_limit",
+                    "30",
+                    "--random_seed",
+                    "0",
+                ]
+            )
+        assert rc == 0
+        sol_text = sol_path.read_text(encoding="utf-8")
+        primal_payload = v1_sol_to_primal_json(sol_text)
+        assert parse_highs_solution(sol_text)["model_status"] == "HighsModelStatus.kOptimal"
+        adapted, eng_sol = restore_bundle_solution(
+            bundle,
+            succeeded_receipt(bundle=bundle),
+            {PRIMAL_SOLUTION_OUTPUT_PATH: json.dumps(primal_payload).encode("utf-8")},
+            tmp_path=sub_dir,
+        )
+        raw_records = [
+            json.loads(line)
+            for line in materialized_file(bundle, RECORDS_PATH).decode("utf-8").splitlines()
+            if line.strip()
+        ]
+        tags = {rec[0] for rec in raw_records if isinstance(rec, list) and rec}
+        header = json.loads(materialized_file(bundle, PARAMETERS_PATH).decode("utf-8"))
+        return adapted, eng_sol, tags, int(header["column_count"])
+
+    # 1. Default production path (presolve_fixed=True)
+    bundle_pre = HIGHS_MILP_PROVIDER.generate(*gen_inputs)
+    res_pre, eng_pre, tags_pre, cols_pre = _solve_bundle(bundle_pre, tmp_path / "presolved")
+
+    # 2. Independent un-presolved baseline (force presolve_fixed=False)
+    orig_build = hm_mod.build_project_model_package_from_normalized
+
+    def _unpresolved_build(*args, **kwargs):
+        kwargs["presolve_fixed"] = False
+        return orig_build(*args, **kwargs)
+
+    monkeypatch.setattr(hm_mod, "build_project_model_package_from_normalized", _unpresolved_build)
+    bundle_raw = HIGHS_MILP_PROVIDER.generate(*gen_inputs)
+    res_raw, eng_raw, tags_raw, cols_raw = _solve_bundle(bundle_raw, tmp_path / "unpresolved")
+
+    # Verify presolve_fixed=True actually eliminated columns and emitted fixed/affine records
+    assert cols_pre < cols_raw
+    assert "fixed_values" in tags_pre or "affine_values" in tags_pre
+    assert "fixed_values" not in tags_raw and "affine_values" not in tags_raw
+
+    # Verify end-to-end mathematical & engineering equivalence after ResultAdapter restoration
+    assert res_pre.math_status == res_raw.math_status == "solved"
+    assert float(eng_pre["solver_summary"]["objective_value"]) == pytest.approx(
+        float(eng_raw["solver_summary"]["objective_value"]), rel=1e-6, abs=1e-4
+    )
+    assert float(eng_pre["solver_summary"]["objective_value"]) == pytest.approx(71664.0, rel=1e-6)
+
+    from _compiler_testkit import evaluate_forward_finance
+
+    facts_pre = evaluate_forward_finance(
+        eng_pre,
+        artifact=artifact,
+        finance=eff_finance,
+        evaluation=evaluation,
+        materialized=materialized,
+        device_models=models,
+    )
+    facts_raw = evaluate_forward_finance(
+        eng_raw,
+        artifact=artifact,
+        finance=eff_finance,
+        evaluation=evaluation,
+        materialized=materialized,
+        device_models=models,
+    )
+    assert [float(v) for v in facts_pre["annual_net_flows"]] == pytest.approx(
+        [float(v) for v in facts_raw["annual_net_flows"]], rel=1e-6, abs=1e-4
+    )
+
+    series_pre = {sid: entry["values"] for sid, entry in eng_pre["series"].items()}
+    series_raw = {sid: entry["values"] for sid, entry in eng_raw["series"].items()}
+    assert set(series_pre) == set(series_raw)
+    for sid in series_raw:
+        assert series_pre[sid] == pytest.approx(series_raw[sid], rel=1e-5, abs=1e-4)
+
+    sys_pre = eng_pre["system_series"]
+    sys_raw = eng_raw["system_series"]
+    assert set(sys_pre) == set(sys_raw)
+    assert "system:account.dispatch" in sys_pre
+    assert "system:account.idle_zero" in sys_pre
+    for sid in sys_raw:
+        assert sys_pre[sid]["values"] == pytest.approx(sys_raw[sid]["values"], rel=1e-5, abs=1e-4)
 

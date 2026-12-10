@@ -84,7 +84,7 @@ def test_p0_3_oom_receipt_without_exit_code_137_does_not_raise() -> None:
     bundle = SimpleNamespace(
         manifest=SimpleNamespace(
             outputs=(),
-            bundle={"generator": "ies.generator.highs_milp@1.0.1"},
+            bundle={"generator": "ies.generator.highs_milp@1.1.0"},
         )
     )
     stage_result = SimpleNamespace(
@@ -100,7 +100,7 @@ def test_p0_3_oom_receipt_without_exit_code_137_does_not_raise() -> None:
         cpu_seconds=11.0,
         oom_killed=True,
         container_id="cid-oom",
-        image="pies-plugin/ies.solver.highs:1.7.3",
+        image="pies-plugin/ies.solver.highs:1.16.1",
         output_files=(),
         stderr_tail="Killed",
         resources={"peak_rss_mb": 16384.0},
@@ -108,7 +108,7 @@ def test_p0_3_oom_receipt_without_exit_code_137_does_not_raise() -> None:
     receipt = _build_receipt_from_stage(
         attempt=attempt,
         bundle=bundle,
-        solver_ref="ies.solver.highs@1.7.3",
+        solver_ref="ies.solver.highs@1.16.1",
         stage_result=stage_result,
         outputs={},
         meta=None,
