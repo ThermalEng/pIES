@@ -40,6 +40,7 @@ from iesplan.computation import CalculationConfig
 from iesplan.computation.contracts.outputs import validate_financial_evaluation_doc
 from iesplan.computation.sequences import MaterializedPriceSeries, MaterializedSeries, MaterializedSet
 from iesplan.computation.stage_inputs import build_normalized_stage_input
+from iesplan.core.schemas import load_contract_schema, manual_docs_dir
 from iesplan.core.yamlmini import load as yaml_load
 from iesplan.devices import parse_device_model_v2
 from iesplan.finance import (
@@ -54,12 +55,7 @@ from iesplan.finance import (
 from iesplan.migrations import v1_8_0_device_bound_economics
 from iesplan.modeling import DeviceMathContribution, build_math_contribution
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-FIN_EVAL_SCHEMA = json.loads(
-    (REPO_ROOT / "contracts" / "schemas" / "financial-evaluation-1.0.0.schema.json").read_text(
-        encoding="utf-8"
-    )
-)
+FIN_EVAL_SCHEMA = load_contract_schema("financial-evaluation-1.0.0.schema.json")
 
 
 def _load_official_modules() -> tuple[Any, Any, Any]:
@@ -1582,12 +1578,14 @@ def test_same_period_surtax_cit_cycle_rejected() -> None:
 @pytest.mark.parametrize(
     "manual_rel",
     [
-        "manual/developer-guide/zh-CN/formats/finance-yaml.md",
-        "manual/developer-guide/en-US/formats/finance-yaml.md",
+        "developer-guide/zh-CN/formats/finance-yaml.md",
+        "developer-guide/en-US/formats/finance-yaml.md",
     ],
 )
 def test_manual_finance_examples_production_parse_and_merge(manual_rel: str) -> None:
-    text = (REPO_ROOT / manual_rel).read_text(encoding="utf-8")
+    manual_root = manual_docs_dir()
+    assert manual_root is not None, "manual/ directory not found (mount /manual or set PIES_REPO_ROOT)"
+    text = (manual_root / manual_rel).read_text(encoding="utf-8")
     blocks = [yaml_load(part.split("```", 1)[0]) for part in text.split("```yaml")[1:]]
     prof_doc = next(d for d in blocks if isinstance(d, dict) and d.get("schema") == "ies.finance-profile")
     ovr_doc = next(d for d in blocks if isinstance(d, dict) and d.get("schema") == "ies.finance-overrides")

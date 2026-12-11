@@ -158,9 +158,9 @@ def get_unpacked_official_plugins() -> dict[str, Path]:
                 ies_root = repo_root / "market" / "artifacts" / "ies"
                 art_map = {
                     OFFICIAL_NAIVE_PREDICTOR_REF: ies_root / "ies.predictor.naive/1.0.0",
-                    OFFICIAL_GENERATOR_REF: ies_root / "ies.generator.highs_milp/1.1.0",
+                    OFFICIAL_GENERATOR_REF: ies_root / "ies.generator.highs_milp/1.2.0",
                     OFFICIAL_SOLVER_REF: ies_root / "ies.solver.highs/1.16.1",
-                    OFFICIAL_EVALUATOR_FINANCE_REF: ies_root / "ies.evaluator.finance/1.0.0",
+                    OFFICIAL_EVALUATOR_FINANCE_REF: ies_root / "ies.evaluator.finance/1.1.0",
                 }
                 for ref, art_dir in art_map.items():
                     dest = tmp_root / ref.replace("@", "-")
