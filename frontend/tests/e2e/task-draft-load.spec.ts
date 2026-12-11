@@ -55,6 +55,18 @@ async function clickTaskRow(page: Page, taskId: number): Promise<void> {
     .filter({ hasText: new RegExp(`#${taskId}(?!\\d)`) })
     .first()
     .click({ timeout: 30_000 })
+  await expect(page.locator('.ies-task-detail')).toContainText(`#${taskId}`, { timeout: 30_000 })
+}
+
+async function loadTaskSnapshotViaButton(page: Page, taskId: number): Promise<void> {
+  await clickTaskRow(page, taskId)
+  const loadBtn = page.locator('#task-load-snapshot-btn')
+  await expect(loadBtn).toBeEnabled({ timeout: 30_000 })
+  await loadBtn.click({ timeout: 30_000 })
+  await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(
+    new RegExp(`#${taskId}.*载入工作草稿`),
+    { timeout: 60_000 },
+  )
 }
 
 /** 结果页按任务 id 选择证据包（选项文本 `#{包} · {任务} · {状态}`），返回所选包 id。 */
@@ -216,7 +228,6 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     await page.locator('#task-operation-years').fill('2')
     await page.locator('#task-discount-rate').fill('0.08')
     await page.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
-    await page.locator('#task-maintenance-expenses').fill('[]')
     // 对话框不再做数据集选择（旧勾选后端从未消费，已删除）。
     await expect(page.getByRole('checkbox', { name: 'e2e-sample' })).toHaveCount(0)
     // 关闭对话框（脏输入落草稿），等防抖保存落定：草稿工作输入即刚才的编辑。
@@ -324,16 +335,16 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
       { t: 0, ratio: '0.6' },
       { t: 1, ratio: '0.4' },
     ])
-    expect(t2inputs.snapshot.evaluation.maintenance_expenses).toEqual([])
     const t1json = JSON.stringify((await taskInputs(req, pid, t1, token)).snapshot)
     const t2json = JSON.stringify(t2inputs.snapshot)
 
-    // ---- GUI 块 3：点选 T1 行 → 载入（flash 为载入完成的唯一 UI 信号）。
+    // ---- GUI 块 3：点选 T1 行仅查看详情（不改草稿），再点“载入快照到工作区”才还原全套输入。
     await guiLoginTasks(page, projectName, soloUser, soloPass, session)
+    const revBeforeInspect = (await guiDraft(page, pid)).revision
     await clickTaskRow(page, t1)
-    await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(new RegExp(`#${t1}.*载入工作草稿`), {
-      timeout: 60_000,
-    })
+    await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ })).toHaveCount(0)
+    expect((await guiDraft(page, pid)).revision).toBe(revBeforeInspect)
+    await loadTaskSnapshotViaButton(page, t1)
 
     // ---- API 块 D：T1 全部分类恢复；无任务/版本新增；快照不变。
     await parkForApi(page)
@@ -362,7 +373,6 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
         { t: 0, ratio: '0.6' },
         { t: 1, ratio: '0.4' },
       ],
-      maintenance_expenses: [],
       comparison: { mode: 'absolute' },
     })
     expect(creates.length).toBe(2)
@@ -416,7 +426,6 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
         { t: 0, ratio: '0.6' },
         { t: 1, ratio: '0.4' },
       ],
-      maintenance_expenses: [],
     })
     expect(typeof t3inputs.snapshot.evaluation.confirmed_by).toBe('number')
     expect(typeof t3inputs.snapshot.evaluation.confirmed_at).toBe('string')
@@ -429,12 +438,9 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     expect(JSON.stringify((await taskInputs(req, pid, t1, token)).snapshot)).toBe(t1json)
     expect(JSON.stringify((await taskInputs(req, pid, t2, token)).snapshot)).toBe(t2json)
 
-    // ---- GUI 块 6：点选 T2 行 → 草稿替换为 T2 全套输入。
+    // ---- GUI 块 6：点选 T2 行并显式载入快照 → 草稿替换为 T2 全套输入。
     await guiLoginTasks(page, projectName, soloUser, soloPass, session)
-    await clickTaskRow(page, t2)
-    await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(new RegExp(`#${t2}.*载入工作草稿`), {
-      timeout: 60_000,
-    })
+    await loadTaskSnapshotViaButton(page, t2)
 
     // ---- API 块 G：T2 全部分类断言。
     await parkForApi(page)
@@ -456,7 +462,6 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
         { t: 0, ratio: '0.6' },
         { t: 1, ratio: '0.4' },
       ],
-      maintenance_expenses: [],
       comparison: { mode: 'absolute' },
     })
     expect(await taskIds(req, pid, token)).toEqual([t1, t2, t3])
@@ -545,14 +550,8 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     expect(creates.length).toBe(3)
     // 切到 T1 再切回 T2，恢复 T2 的冻结工作输入（后续块从 T2 出发）。
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click({ timeout: 30_000 })
-    await clickTaskRow(page, t1)
-    await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(new RegExp(`#${t1}.*载入工作草稿`), {
-      timeout: 60_000,
-    })
-    await clickTaskRow(page, t2)
-    await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(new RegExp(`#${t2}.*载入工作草稿`), {
-      timeout: 60_000,
-    })
+    await loadTaskSnapshotViaButton(page, t1)
+    await loadTaskSnapshotViaButton(page, t2)
 
     // ---- API 块 I：等 T3 完成（T1/T2 已在块 7 完成；T3 完成时刻最晚，
     // 后续全新上下文默认即 T3，顺序确定不靠猜）。
@@ -578,12 +577,9 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     const pkg2 = await pkgOf(t2)
     const pkg3 = await pkgOf(t3)
 
-    // ---- GUI 块 8：显式选中历史任务 T1 即精确绑定其原包（不回退、不重解）。
+    // ---- GUI 块 8：显式选中历史任务 T1 并载入快照即精确绑定其原包（不回退、不重解）。
     await guiLoginTasks(page, projectName, soloUser, soloPass, session)
-    await clickTaskRow(page, t1)
-    await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(new RegExp(`#${t1}.*载入工作草稿`), {
-      timeout: 60_000,
-    })
+    await loadTaskSnapshotViaButton(page, t1)
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('结果分析').click({ timeout: 30_000 })
     const t1Header = page.getByText(/任务\s*#\d+\s*·\s*证据包\s*#\d+/).first()
     await expect(t1Header).toBeVisible({ timeout: 60_000 })
@@ -616,10 +612,7 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     // 初始化完成后深链参数被清除（一次性权威），重载不再重拷快照。
     await expect(page).not.toHaveURL(/package=/, { timeout: 30_000 })
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click({ timeout: 30_000 })
-    await clickTaskRow(page, t2)
-    await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(new RegExp(`#${t2}.*载入工作草稿`), {
-      timeout: 60_000,
-    })
+    await loadTaskSnapshotViaButton(page, t2)
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('结果分析').click({ timeout: 30_000 })
     const t2Header = page.getByText(/任务\s*#\d+\s*·\s*证据包\s*#\d+/).first()
     await expect(t2Header).toBeVisible({ timeout: 60_000 })

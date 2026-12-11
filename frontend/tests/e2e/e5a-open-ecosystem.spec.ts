@@ -587,7 +587,7 @@ test.describe('E5a open ecosystem product integration', () => {
         json: {
           generators: [
             {
-              ref: 'ies.generator.highs_milp@1.1.0',
+              ref: 'ies.generator.highs_milp@1.2.0',
               kind: 'generator',
               source: 'ecosystem',
               modes: ['planning'],
@@ -607,7 +607,7 @@ test.describe('E5a open ecosystem product integration', () => {
             { ref: 'acme.predictor.wind@1.0.0', kind: 'predictor', source: 'ecosystem', parameters_schema: {} },
           ],
           evaluators: [
-            { ref: 'ies.evaluator.finance@1.0.0', kind: 'evaluator', source: 'ecosystem', parameters_schema: {} },
+            { ref: 'ies.evaluator.finance@1.1.0', kind: 'evaluator', source: 'ecosystem', parameters_schema: {} },
           ],
         },
       })
@@ -623,7 +623,7 @@ test.describe('E5a open ecosystem product integration', () => {
       await route.continue()
     })
     await page.goto(`/projects/${project.id}/config`)
-    await page.locator('#calc-catalog-generator').selectOption('ies.generator.highs_milp@1.1.0')
+    await page.locator('#calc-catalog-generator').selectOption('ies.generator.highs_milp@1.2.0')
     await page.locator('#calc-catalog-solver').selectOption('ies.solver.highs@1.16.1')
     const cacheBox = page.locator('#calc-slot-generator-use_cache')
     await cacheBox.check()

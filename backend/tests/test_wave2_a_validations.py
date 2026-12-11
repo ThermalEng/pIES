@@ -110,3 +110,116 @@ def test_baseline_confirm_flow_and_commit(engine: Engine, db_session: Session) -
         assert latest is not None
         assert latest["project_id"] == str(project.id)
         assert latest["status"] == after.status
+
+
+def test_precheck_recognizes_v180_price_series_and_monthly_daily_tariffs(
+    db_session: Session,
+) -> None:
+    """1.8.0 设备内聚计价(time_series / monthly_daily)识别与无财务画像安全预检。"""
+    from types import SimpleNamespace
+
+    from device_testkit import seed_official_devices
+
+    dummy_doc = SimpleNamespace(
+        interfaces={"demand": SimpleNamespace(type="predefined")},
+    )
+
+    def _uses_non_dataset(pricing: dict) -> bool:
+        return validations_uc._project_uses_only_non_dataset_sources(
+            {
+                "model": {
+                    "devices": [
+                        {
+                            "name": "d1",
+                            "device_type": "acme.device.dummy",
+                            "kind": "existing",
+                            "params": {"demand": 10.0},
+                            "economics": {
+                                "energy_tariffs": {
+                                    "electricity_import": {
+                                        "direction": "purchase",
+                                        "tax_category": "op_elec",
+                                        "pricing": pricing,
+                                    }
+                                }
+                            },
+                        }
+                    ]
+                }
+            },
+            {"acme.device.dummy": dummy_doc},
+        )
+
+    assert _uses_non_dataset({"kind": "constant", "value": {"value": "0.6", "unit": "CNY/kWh"}})
+    assert _uses_non_dataset(
+        {
+            "kind": "monthly_tiered",
+            "blocks": [{"upper_kwh": "100", "price": {"value": "0.5", "unit": "CNY/kWh"}}],
+        }
+    )
+    assert not _uses_non_dataset(
+        {"kind": "time_series", "ref": "a" * 64, "series_meta": {"resolution": "1h"}}
+    )
+    assert not _uses_non_dataset(
+        {
+            "kind": "monthly_daily",
+            "months": {"1": {"ref": "b" * 64, "series_meta": {"resolution": "1h"}}},
+        }
+    )
+
+    # 未绑定 FinanceProfile 时，对含 1.8.0 价格序列计价的项目运行预检保持安全且正确报 VALID-DATA-001
+    owner = make_user(db_session, "w2a_v180_owner")
+    seed_official_devices(db_session, owner.id)
+    proj = projects_uc.create_project(db_session, owner, "W2A 1.8.0 预检项目", **BASELINE)
+    projects_uc.update_draft(
+        db_session,
+        owner,
+        proj.id,
+        [
+            {
+                "id": "v180-g",
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {
+                    "name": "grid",
+                    "device_type": "ies.device.grid_connection",
+                    "kind": "existing",
+                    "economics": {
+                        "energy_tariffs": {
+                            "electricity_import": {
+                                "direction": "purchase",
+                                "tax_category": "op_elec",
+                                "pricing": {
+                                    "kind": "monthly_daily",
+                                    "months": {
+                                        str(m): {
+                                            "ref": "c" * 64,
+                                            "series_meta": {
+                                                "resolution": "1h",
+                                                "point_count": 24,
+                                                "unit": "CNY/kWh",
+                                            },
+                                        }
+                                        for m in range(1, 13)
+                                    },
+                                },
+                            }
+                        }
+                    },
+                },
+            },
+            {
+                "id": "v180-l",
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {
+                    "name": "eload",
+                    "device_type": "ies.device.electric_load",
+                    "kind": "existing",
+                    "params": {"electricity_demand": 50.0},
+                },
+            },
+        ],
+    )
+    report = validations_uc.validate_project(db_session, proj.id, user_id=owner.id)
+    assert "VALID-DATA-001" in _codes(report)

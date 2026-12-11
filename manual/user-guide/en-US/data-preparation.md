@@ -9,7 +9,12 @@ Open **Data Management** in the workspace to download a device-data or price-ser
 3. Select **Upload Data**, name the dataset, and choose the file. You can add a license and **Source and conversion notes** to record the meter source, original units, or conversion method.
 4. Review the validation result. Correct structural issues before uploading again. Convert older timestamp CSVs without schema metadata into a standard step file before uploading.
 
-Bind a device series to a predefined interface on the canvas. Use `data_repeat` for a complete day, week, or year that repeats, `data_full` for the entire operating horizon, and `data_predict` for historical forecast inputs. For prices, copy the price object ID into the finance configuration. Full-horizon prices cover the operating horizon. Monthly daily price curves cover one complete day each.
+## Binding in System Modeling
+
+- **Device predefined interface series**: Bind in **System Modeling** under the device inspector's predefined interface sources. `data_repeat` accepts only complete **1-day, 1-week, or 365-day (non-leap year)** repeating cycles (e.g., 24, 168, or 8,760 steps at `1h`; 48, 336, or 17,520 at `30min`; 96, 672, or 35,040 at `15min`), `data_full` must match the exact full Gregorian operating-horizon step count, and `data_predict` supplies historical inputs for a predictor plugin.
+- **Energy price series (`price_object_id`)**: After a price file passes validation, copy its returned `price_object_id` and bind it in **System Modeling** inside the target **`existing` device**'s (including virtual boundary devices) `economics.energy_tariffs` port pricing (**not** in **Finance** configuration):
+  - **`time_series` (direct time series)**: Supports `data_repeat` (complete **1-day, 1-week, or 365-day** legal cycles) or `data_full` (exact full operating-horizon step count), permitting negative spot prices.
+  - **`monthly_daily` (monthly daily curves)**: Binds one complete single-day curve to each calendar month `"1"`–`"12"` (24/48/96 points for `1h`/`30min`/`15min`; multiple months may reuse the same `price_object_id`, and leap-year Feb 29 reuses month `"2"`). When different months use compatible price units (such as mixing `CNY/kWh` and `CNY/MWh`), materialization automatically converts all months into one unified price unit without requiring manual pre-conversion.
 
 ## Inspect quality and original steps
 

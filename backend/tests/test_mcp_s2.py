@@ -1359,3 +1359,197 @@ def test_mcp_s2_cross_user_permission_intersection(client: TestClient, db: Sessi
         res, body = _mcp_call(client, bob_compute_tok, tool_name, args)
         assert res["isError"] is True, f"Bob must not access Alice's project via {tool_name}"
         assert body["error"]["code"] == "PERM-DENIED-001"
+
+
+# ---------------------------------------------------------------------------
+# 7. 1.8.0-S4 MCP 语义域、设备内聚 economics 建模与 evaluation 退役字段拦截
+# ---------------------------------------------------------------------------
+
+
+def test_mcp_s2_v180_device_economics_semantics_and_evaluation_guard(
+    client: TestClient, db: Session
+) -> None:
+    alice = make_user(db, "s2_v180_alice")
+    hdrs = login_headers(client, alice)
+    _, default_tok = _issue_mcp_token(client, hdrs, name="V180 Default")
+    _, compute_tok = _issue_mcp_token(
+        client, hdrs, name="V180 Compute", allow_task_submission=True
+    )
+
+    # 1) 工具目录与 Prompt 同步 1.8.0 契约（无 economic_bindings，含内聚 economics）
+    r_list = _mcp_post(client, {"jsonrpc": "2.0", "id": 100, "method": "tools/list"}, token=default_tok)
+    assert r_list.status_code == 200
+    tools = {t["name"]: t for t in r_list.json()["result"]["tools"]}
+
+    sem_desc = tools["get_platform_semantics"]["inputSchema"]["properties"]["domain"]["description"]
+    assert "economic_bindings" not in sem_desc
+    for valid_domain in ("finance", "planning", "calculation_config", "evaluation", "modeling"):
+        assert valid_domain in sem_desc
+
+    draft_desc = tools["update_project_draft"]["description"]
+    assert "economics" in draft_desc and "energy_tariffs" in draft_desc
+    assert "construction" in draft_desc and "maintenance" in draft_desc
+
+    eval_desc = tools["submit_task"]["inputSchema"]["properties"]["evaluation"]["description"]
+    assert "maintenance_expenses" in eval_desc
+
+    r_prompt = _mcp_post(
+        client,
+        {
+            "jsonrpc": "2.0",
+            "id": 101,
+            "method": "prompts/get",
+            "params": {"name": "model_energy_project", "arguments": {}},
+        },
+        token=default_tok,
+    )
+    assert r_prompt.status_code == 200
+    prompt_text = r_prompt.json()["result"]["messages"][0]["content"]["text"]
+    assert "energy_tariffs" in prompt_text and "maintenance_expenses" in prompt_text
+
+    # 2) get_platform_semantics 仅接受 5 个有效域，已删除的 economic_bindings 返回明确错误
+    expected_domains = ["calculation_config", "evaluation", "finance", "modeling", "planning"]
+    for idx, domain_name in enumerate(expected_domains, start=110):
+        res_ok, sem_body = _mcp_call(
+            client, default_tok, "get_platform_semantics", {"domain": domain_name}, req_id=idx
+        )
+        assert res_ok["isError"] is False, sem_body
+        assert sem_body["domain"] == domain_name
+        assert sem_body["fields"]
+
+    res_del, del_body = _mcp_call(
+        client, default_tok, "get_platform_semantics", {"domain": "economic_bindings"}, req_id=120
+    )
+    assert res_del["isError"] is True
+    assert del_body["error"]["params"]["available"] == expected_domains
+
+    # 3) 通过 model.upsert_device 在设备实例上内聚编写 existing / new economics 并持久化
+    built = _author_computable_project_via_mcp(
+        client, db, alice, default_tok, name="MCP 1.8.0 Economics Project"
+    )
+    pid = built["project_id"]
+    rev = built["config_revision"]
+
+    res_ds, ds_body = _mcp_call(
+        client, default_tok, "list_project_datasets", {"project_id": pid}, req_id=121
+    )
+    assert res_ds["isError"] is False
+    price_ds = next(
+        d for d in ds_body["datasets"] if d["dataset"]["id"] == built["price_dataset_id"]
+    )
+    price_oid = price_ds["latest_version"]["quality_report"]["price_object_id"]
+    assert price_oid
+
+    grid_econ = {
+        "energy_tariffs": {
+            "electricity_import": {
+                "direction": "purchase",
+                "tax_category": "op_elec",
+                "pricing": {
+                    "kind": "time_series",
+                    "mode": "data_repeat",
+                    "ref": price_oid,
+                    "series_meta": {
+                        "resolution": "1h",
+                        "point_count": 24,
+                        "unit": "CNY/kWh",
+                    },
+                },
+                "max_capacity_charge": {
+                    "rate": {"value": "40", "unit": "CNY/kW/month"},
+                    "tax_category": "op_elec",
+                },
+            },
+            "electricity_export": {
+                "direction": "sale",
+                "tax_category": "op_elec",
+                "pricing": {
+                    "kind": "constant",
+                    "value": {"value": "0.35", "unit": "CNY/kWh"},
+                },
+            },
+        }
+    }
+    bat_econ = {
+        "construction": [
+            {
+                "id": "equip",
+                "tax_category": "cap_equip",
+                "linear": [
+                    {
+                        "property": "capacity_kwh",
+                        "unit_cost": {"value": "1200", "unit": "CNY/kWh"},
+                    }
+                ],
+            }
+        ],
+        "maintenance": [
+            {
+                "id": "annual_om",
+                "kind": "annual_constant",
+                "tax_category": "op_maint",
+                "property": "capacity_kwh",
+                "unit_cost": {"value": "15", "unit": "CNY/kWh/a"},
+            }
+        ],
+    }
+
+    res_up, up_body = _mcp_call(
+        client,
+        default_tok,
+        "update_project_draft",
+        {
+            "project_id": pid,
+            "commands": [
+                {
+                    "id": "cmd-v180-grid",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "grid1",
+                        "device_type": "ies.device.grid_connection",
+                        "kind": "existing",
+                        "economics": grid_econ,
+                    },
+                },
+                {
+                    "id": "cmd-v180-bat",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": built["device_name"],
+                        "economics": bat_econ,
+                    },
+                },
+            ],
+        },
+        req_id=122,
+    )
+    assert res_up["isError"] is False, up_body
+
+    res_proj, proj_body = _mcp_call(
+        client, default_tok, "get_project", {"project_id": pid}, req_id=123
+    )
+    assert res_proj["isError"] is False, proj_body
+    devs_by_name = {d["name"]: d for d in proj_body["draft"]["content"]["model"]["devices"]}
+    assert devs_by_name["grid1"]["economics"] == grid_econ
+    assert devs_by_name[built["device_name"]]["economics"] == bat_econ
+
+    # 4) MCP submit_task 显式拒绝退役字段 evaluation.maintenance_expenses（TASK-REQ-015）
+    res_rej, rej_body = _mcp_call(
+        client,
+        compute_tok,
+        "submit_task",
+        {
+            "project_id": pid,
+            "task_type": "optimization",
+            "config": {"config_revision": rev},
+            "evaluation": {
+                **_valid_evaluation(),
+                "maintenance_expenses": [{"year": 1, "amount": 5000}],
+            },
+        },
+        req_id=124,
+    )
+    assert res_rej["isError"] is True
+    assert rej_body["error"]["code"] == "TASK-REQ-015"

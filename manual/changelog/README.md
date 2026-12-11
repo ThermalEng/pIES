@@ -6,12 +6,30 @@
 
 | 口径 | 当前状态 |
 | --- | --- |
-| 仓库产品版本（`backend/pyproject.toml`） | `1.7.0` |
+| 仓库产品版本（`backend/pyproject.toml`） | `1.8.0` |
 | 最新正式发布版本 | `1.3.0`（2026-12-02 完成独立 SDK 退役、核心计算插件与基础设备全量迁入 Market、离线开箱示范项目包与独立 `pIES-Market` 同步发布） |
-| 通用建模与计算升级 | 声明式设备/系统方程、分月电价、自然月需量、嵌入式税务、单向并联评价流水线、开放插件与模型生态、工程语义与量纲画像、MCP 开放协同工作流、全站视觉设计与交互升级及长周期 MILP 结构加速与稳定性回归均已交付 |
-| 下一开发目标 | `1.8.0`（设备内聚经济建模与地区通用财税配置重构；完成后推进 `2.0.0` 公开契约冻结与公众发布） |
-| 小范围测试版本 | `1.7.0` |
+| 通用建模与计算升级 | 声明式设备/系统方程、分月电价、自然月需量、嵌入式税务、单向并联评价流水线、开放插件与模型生态、工程语义与量纲画像、MCP 开放协同工作流、全站视觉设计与交互升级、长周期 MILP 结构加速与稳定性回归，以及设备内聚经济建模与地区通用财税配置重构（`ADR-0019`）均已交付 |
+| 下一开发目标 | `2.0.0`（公开契约冻结、正式兼容与迁移政策及首个面向公众发布的版本） |
+| 小范围测试版本 | `1.8.0` |
 | 首个面向公众发布的版本 | `2.0.0` |
+
+## `1.8.0` — 设备内聚经济建模与地区通用财税配置重构
+
+### 2026-12-11 — 设备内聚经济二分、地区通用财税画像、官方插件升级与全栈对齐（`S1–S4`）
+
+- **什么时候完成**：2026-12-10 至 2026-12-11 按 `ADR-0019` 分四个切片（`S1` 契约规范 PR #122 → `S2/S3` 后端权威契约与官方核心插件 PR #123 → `S4` 前端工作台、项目包/MCP/示范包与双语文档对齐）完成开发与验收，正式交付 **`1.8.0`**。
+- **更新了什么**：
+  - **设备内聚经济与地区通用财税契约（`S1`–`S2`）**：
+    - 装配设备实例内聚 `devices.<id>.economics` 并按 `asset_origin` 严格二分：已建设备（含虚拟边界设备）仅配置单向非负端口的 `energy_tariffs`（`constant` / `time_series` / `monthly_daily` 跨月兼容单位自动换算 / `monthly_tiered` 按月累计梯度计价与负电价月内带符号冲减）及可选 `max_capacity_charge`；新建设备仅配置多科目 `construction[]`（每项含 `fixed` + `linear[]` 并绑定 `capital` 科目）与混合相加 `maintenance[]`（`annual_constant` / `annual_series` / `interface_flow`）；归属 `optional` 建设单元时未建自动归零并强制外部端口零流量。
+    - 地区通用 `FinanceProfile` / `FinanceOverrides` / `EffectiveFinanceConfig` 剥离设备造价与能源价格目录，收敛为 `tax_categories`（`operating` / `capital`）、`credit_pools`、`surtaxes`（无环 DAG）、`income_tax`（账面直线折旧与期末残值自动回收 `salvage_recoveries` 严格独立于 `income_tax.enabled`）及项目级可选全局 `amounts` / `cash_movements` / `assets` / `net_cashflows`；通过迁移 `v1_8_0_device_bound_economics` 退役旧 `finance_types`、`energy_prices`、`demand_charges`、`tax_rules`、独立绑定表与任务提交期 `maintenance_expenses`（历史已封存 `Evidence` 原样只读保留）。
+    - 更新 `ies.financial-evaluation@1.0.0`、`platform-semantics-1.0.0` 与封存 Excel 导出，新增/对齐 `cost_items`（`经济明细`）、`monthly_tiered_bills`（`阶梯计价账单`）、`salvage_recoveries`（`期末残值回收`）、`tax_cash.vat_categories`（`科目级增值税`）与 `tax_cash.depreciation`。
+  - **官方核心插件升级与手算等价核对（`S3`）**：
+    - 升级官方生成器至 **`ies.generator.highs_milp@1.2.0`**、主财务评价器至 **`ies.evaluator.finance@1.1.0`**（配套 `ies.solver.highs@1.16.1`、`ies.predictor.naive@1.0.0`），完整实现多科目建设费、混合维护费、带符号能源月结算、凸阶梯零整数连续分段包络与非凸阶梯精确分段编码、可选建门控及期末残值自动回收，并通过全量手算口径一致核对。
+  - **前端工作台、生态交付与双语文档对齐（`S4`）**：
+    - 在系统建模设备侧栏内聚呈现表单与 YAML 双模式经济配置（含非凸 `monthly_tiered` 求解性能提示），移除独立的「成本与计费绑定」页面；财务配置页统一采用 YAML 文本编辑与只读展示（兼容粘贴 JSON）；任务提交页移除旧维护支出清单并新增可视化 `absolute` / `difference` 对比切换与已完成基准任务下拉选择器；结果页与导出同步呈现新封存账单与台账。
+    - 同步对齐项目 `.zip` 包导入导出、MCP 工具与官方 Skill、两份离线园区示范包及中英文使用者指南与更新日志。
+- **解决了什么问题**：消除了设备造价、周期维护与端口能源价格跨四处页面分散配置及地区财务画像混入项目设备细节造成的建模割裂与维护负担，使新建/已建经济语义、非凸梯度计价提示、账面折旧与期末残值回收形成单一清晰契约闭环。
+- **版本进展到哪里**：`1.8.0`（`S1–S4`）已全部交付；下一里程碑按 [Roadmap](roadmap.md) 推进 **`2.0.0`**（公开契约冻结与面向公众发布）。
 
 ## `1.7.0` — 全流程工程案例回归、稳定性验收与长周期 MILP 求解加速
 

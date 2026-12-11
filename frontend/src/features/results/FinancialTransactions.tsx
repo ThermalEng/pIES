@@ -9,7 +9,7 @@ function timePoint(point: FinancialTimePoint): string {
   return point.kind === 'financial_year' ? `financial_year=${point.year}` : `tax_month=${point.month}`
 }
 
-export type TransactionSectionKey = 'movements' | 'assets' | 'vat_rules' | 'derived'
+export type TransactionSectionKey = 'movements' | 'assets' | 'vat_categories' | 'vat_rules' | 'derived'
 
 export interface FinancialTransactionsProps {
   fin: FinancialEvaluationBlock
@@ -31,9 +31,14 @@ export function FinancialTransactions({
   const ccy = fin.currency
   const none = t('ies.result.fin_tax_none')
   const enabled = useMemo(
-    () => new Set<TransactionSectionKey>(sections ?? ['movements', 'assets', 'vat_rules', 'derived']),
+    () => new Set<TransactionSectionKey>(sections ?? ['movements', 'assets', 'vat_categories', 'derived']),
     [sections],
   )
+  const vatCategories = useMemo(
+    () => fin.tax_cash.vat_categories ?? fin.tax_cash.vat_rules ?? [],
+    [fin.tax_cash.vat_categories, fin.tax_cash.vat_rules],
+  )
+  const showVatCategories = enabled.has('vat_categories') || enabled.has('vat_rules')
 
   const [movQuery, setMovQuery] = useState('')
   const [movPage, setMovPage] = useState(1)
@@ -58,7 +63,7 @@ export function FinancialTransactions({
   }, [fin.assets])
   useEffect(() => {
     setVatRulePage(1)
-  }, [vatRuleFilter, fin.tax_cash.vat_rules])
+  }, [vatRuleFilter, vatCategories])
   useEffect(() => {
     setDerivedPage(1)
   }, [derivedRuleFilter, fin.tax_cash.derived])
@@ -72,22 +77,25 @@ export function FinancialTransactions({
     )
   }, [paginated, fin.cash_movements, movQuery])
 
+  const vatCategoryKey = (r: (typeof vatCategories)[number]) => r.tax_category ?? r.rule ?? '—'
   const vatRuleNames = useMemo(
-    () => Array.from(new Set(fin.tax_cash.vat_rules.map((r) => r.rule))),
-    [fin.tax_cash.vat_rules],
+    () => Array.from(new Set(vatCategories.map(vatCategoryKey))),
+    [vatCategories],
   )
   const filteredVatRules = useMemo(() => {
-    if (!paginated || vatRuleFilter === 'all') return fin.tax_cash.vat_rules
-    return fin.tax_cash.vat_rules.filter((r) => r.rule === vatRuleFilter)
-  }, [paginated, fin.tax_cash.vat_rules, vatRuleFilter])
+    if (!paginated || vatRuleFilter === 'all') return vatCategories
+    return vatCategories.filter((r) => vatCategoryKey(r) === vatRuleFilter)
+  }, [paginated, vatCategories, vatRuleFilter])
 
+  const derivedKey = (r: (typeof fin.tax_cash.derived)[number]) => r.surtax_id ?? r.rule ?? '—'
   const derivedRuleNames = useMemo(
-    () => Array.from(new Set(fin.tax_cash.derived.map((r) => r.rule))),
+    () => Array.from(new Set((fin.tax_cash.derived ?? []).map(derivedKey))),
     [fin.tax_cash.derived],
   )
   const filteredDerived = useMemo(() => {
-    if (!paginated || derivedRuleFilter === 'all') return fin.tax_cash.derived
-    return fin.tax_cash.derived.filter((r) => r.rule === derivedRuleFilter)
+    const rows = fin.tax_cash.derived ?? []
+    if (!paginated || derivedRuleFilter === 'all') return rows
+    return rows.filter((r) => derivedKey(r) === derivedRuleFilter)
   }, [paginated, fin.tax_cash.derived, derivedRuleFilter])
 
   const movSlice = paginated
@@ -146,7 +154,7 @@ export function FinancialTransactions({
                     {movSlice.items.map((item) => (
                       <tr key={JSON.stringify([item.id, item.axis, item.period])}>
                         <td>{item.id} / {item.axis}={item.period}</td>
-                        <td>{item.direction} / {item.price_basis}</td>
+                        <td>{item.direction} / {item.tax_category ?? item.price_basis ?? '—'}</td>
                         <td>{item.raw} {ccy}</td>
                         <td>{item.gross} {ccy}</td>
                         <td>{item.deductible_input} {ccy}</td>
@@ -228,7 +236,7 @@ export function FinancialTransactions({
           )}
         </section>
       ) : null}
-      {enabled.has('vat_rules') ? (
+      {showVatCategories ? (
         <section style={{ marginTop: 'var(--ies-space-3)' }}>
           <h3 className="ies-section-subtitle">{t('ies.result.fin_tax_vat_rules')}</h3>
           <p className="ies-text-note" style={{ marginBottom: 'var(--ies-space-2)' }}>{t('ies.result.fin_tax_vat_rules_note')}</p>
@@ -248,7 +256,7 @@ export function FinancialTransactions({
               </div>
             </div>
           ) : null}
-          {fin.tax_cash.vat_rules.length === 0 ? (
+          {vatCategories.length === 0 ? (
             <p className="ies-text-secondary">{none}</p>
           ) : (
             <>
@@ -264,15 +272,18 @@ export function FinancialTransactions({
                     </tr>
                   </thead>
                   <tbody>
-                    {vatRuleSlice.items.map((row) => (
-                      <tr key={JSON.stringify([row.rule, row.month])}>
-                        <td>{row.rule}</td>
-                        <td>{row.pool}</td>
-                        <td>m={row.month}</td>
-                        <td>{row.output_tax} {ccy}</td>
-                        <td>{row.deductible_input} {ccy}</td>
-                      </tr>
-                    ))}
+                    {vatRuleSlice.items.map((row) => {
+                      const cat = vatCategoryKey(row)
+                      return (
+                        <tr key={JSON.stringify([cat, row.pool ?? '', row.month])}>
+                          <td>{cat}</td>
+                          <td>{row.pool ?? '—'}</td>
+                          <td>m={row.month}</td>
+                          <td>{row.output_tax} {ccy}</td>
+                          <td>{row.deductible_input} {ccy}</td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -329,16 +340,19 @@ export function FinancialTransactions({
                     </tr>
                   </thead>
                   <tbody>
-                    {derivedSlice.items.map((row) => (
-                      <tr key={JSON.stringify([row.rule, row.axis, row.period])}>
-                        <td>{row.rule}</td>
-                        <td>{row.axis}</td>
-                        <td>{row.period}</td>
-                        <td>{row.assessed} {ccy}</td>
-                        <td>{row.payment_period}</td>
-                        <td>{row.paid} {ccy}</td>
-                      </tr>
-                    ))}
+                    {derivedSlice.items.map((row) => {
+                      const dKey = derivedKey(row)
+                      return (
+                        <tr key={JSON.stringify([dKey, row.axis, row.period])}>
+                          <td>{dKey}</td>
+                          <td>{row.axis}</td>
+                          <td>{row.period}</td>
+                          <td>{row.assessed} {ccy}</td>
+                          <td>{row.payment_period}</td>
+                          <td>{row.paid} {ccy}</td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>

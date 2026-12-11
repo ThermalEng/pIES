@@ -214,53 +214,14 @@ export async function probeSession(ctx: APIRequestContext): Promise<void> {
   }
 }
 
-/** 装配就绪(API 造数, 由 config-revision.spec.ts 迁移至此供多场景复用)。 */
-/** buildMinimalModel 名键设备关键字(名称 `E2E ${kw}`, 与 setup/api.ts 同源)。 */
-const E2E_DEVICE_KEYWORDS = [
-  'grid_connection',
-  'electric_load',
-  'heat_pump',
-  'heat_load',
-  'electric_chiller',
-  'cooling_load',
-]
-
-/** 装配实例引用派生(与后端 builder._slugify_id 同规则: 小写 + 非法字符折叠)。 */
-function assemblySlug(name: string): string {
-  const cleaned = name.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^[-_]+|[-_]+$/g, '')
-  if (!/^[a-z][a-z0-9_-]*$/.test(cleaned)) throw new Error(`无法派生装配实例引用: ${name}`)
-  return cleaned
-}
-
-/** 装配声明: finance_binding 全覆盖(none) + 空 tariff_bindings(后端显式声明门禁)。 */
-function assemblyCommands(): unknown[] {
-  const instances: Record<string, unknown> = {}
-  for (const kw of E2E_DEVICE_KEYWORDS) instances[assemblySlug(`E2E ${kw}`)] = { type: 'none' }
-  instances['bat1'] = { type: 'none' }
-  return [
-    {
-      id: 'c-finbind',
-      unit: 'assembly',
-      type: 'assembly.set_finance_binding',
-      payload: { instances },
-    },
-    {
-      id: 'c-tariff',
-      unit: 'assembly',
-      type: 'assembly.set_tariff_bindings',
-      payload: { bindings: {} },
-    },
-  ]
-}
-
-/** 装配就绪(API 造数): 显式计算声明 + 储能设备 + 装配节声明 + 财务画像引用 + 规划配置。 */
+/** 装配就绪(API 造数): 显式计算声明 + 储能设备 + 财务画像引用 + 规划配置(1.8.0 设备内聚经济契约)。 */
 export async function seedAssembly(
   request: APIRequestContext, projectId: number, token: string, profileId: string,
 ): Promise<void> {
   const view = await requestJson(request, 'GET', `/api/projects/${projectId}`, undefined, token)
   await requestJson(request, 'PUT', `/api/projects/${projectId}/draft`, {
     expected_revision: view.draft.revision,
-    commands: [EXPLICIT_CALC_PATCH, BATTERY_COMMAND, ...DEMAND_COMMANDS, ...assemblyCommands()],
+    commands: [EXPLICIT_CALC_PATCH, BATTERY_COMMAND, ...DEMAND_COMMANDS],
   }, token)
   await requestJson(request, 'POST', '/api/finance-profiles', {
     finance_profile: financeProfile(profileId),
@@ -281,7 +242,7 @@ const EXPLICIT_CALC_PATCH = {
   type: 'config.patch',
   payload: {
     mode: 'fixed_operation',
-    generator: 'ies.generator.highs_milp@1.1.0',
+    generator: 'ies.generator.highs_milp@1.2.0',
     solver: 'ies.solver.highs@1.16.1',
     time_axis: { resolution: '1h', start: '2025-01-01T00:00:00Z' },
   },
@@ -324,7 +285,7 @@ const BATTERY_COMMAND = {
   },
 }
 
-/** 财务画像(与后端契约测试同构, id 按运行唯一)。 */
+/** 1.8.0 地区通用财务画像(与后端契约测试同构, id 按运行唯一)。 */
 function financeProfile(profileId: string): Record<string, unknown> {
   return {
     schema: 'ies.finance-profile',
@@ -335,37 +296,50 @@ function financeProfile(profileId: string): Record<string, unknown> {
       currency: 'CNY',
       base_year: 2025,
       price_basis: 'tax_inclusive',
-      cost_method: 'fixed_plus_linear',
     },
-    finance_types: {
-      battery_system: {
-        upfront_capex: {
-          linear: { energy_kwh: { unit_cost: { value: '900', unit: 'CNY/kWh' } } },
-        },
-        annual_fixed_om: {
-          linear: { energy_kwh: { unit_cost: { value: '18', unit: 'CNY/kWh/a' } } },
-        },
-      },
-    },
-    energy_prices: {
-      grid_import: {
-        carrier: 'electricity',
-        direction: 'purchase',
-        kind: 'constant',
-        value: { value: '0.7', unit: 'CNY/kWh' },
-      },
-      pv_export: {
-        carrier: 'electricity',
-        direction: 'sale',
-        kind: 'constant',
-        value: { value: '0.4', unit: 'CNY/kWh' },
-      },
-    },
-    demand_charges: {},
-    taxes: {},
     credit_pools: {},
-    tax_rules: {},
+    tax_categories: {
+      cap_equip: {
+        kind: 'capital',
+        display_name: '设备购置',
+        vat_rate: { value: '0', unit: '1' },
+        deductible_ratio: { value: '1', unit: '1' },
+        credit_pool: null,
+        depreciation: {
+          method: 'straight_line',
+          life_years: 15,
+          residual_ratio: { value: '0', unit: '1' },
+          salvage_recovery: false,
+        },
+      },
+      op_elec: {
+        kind: 'operating',
+        display_name: '电力购售',
+        vat_rate: { value: '0', unit: '1' },
+        deductible_ratio: { value: '1', unit: '1' },
+        credit_pool: null,
+        cit_included: true,
+      },
+      op_maint: {
+        kind: 'operating',
+        display_name: '运维服务',
+        vat_rate: { value: '0', unit: '1' },
+        deductible_ratio: { value: '1', unit: '1' },
+        credit_pool: null,
+        cit_included: true,
+      },
+    },
+    surtaxes: {},
+    income_tax: {
+      enabled: false,
+      rate: { value: '0.25', unit: '1' },
+      loss_carryforward_years: 5,
+      opening_losses: [],
+    },
     net_cashflows: {},
+    amounts: {},
+    cash_movements: {},
+    assets: {},
   }
 }
 

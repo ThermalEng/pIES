@@ -48,6 +48,11 @@ import {
   upsertDevice,
   validateModel,
 } from '../features/modeling'
+import {
+  DeviceEconomicsEditor,
+} from '../features/modeling/components/DeviceEconomicsEditor'
+import type { PriceSeriesOption, TaxCategoryOption } from '../features/modeling/components/DeviceEconomicsEditor'
+import { getEffectiveFinance } from '../features/finance'
 import { listDatasets, listVersions } from '../features/datasets'
 import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import type { Diagnostic, DeviceTypeSpec, ParameterSpec } from '../types'
@@ -214,7 +219,7 @@ export default function ModelPage() {
 
 function ModelCanvas({ projectId }: { projectId: number }) {
   const { t, locale } = useI18n()
-  const { setAutosave } = useWorkbench()
+  const { project, setAutosave } = useWorkbench()
   const { screenToFlowPosition, fitView } = useReactFlow()
   const navigate = useNavigate()
 
@@ -223,6 +228,8 @@ function ModelCanvas({ projectId }: { projectId: number }) {
   const [typesError, setTypesError] = useState(false)
   const [devices, setDevices] = useState<LocalDevice[]>([])
   const [connections, setConnections] = useState<LocalConnection[]>([])
+  const [effectiveFinanceRevision, setEffectiveFinanceRevision] = useState<number | null>(null)
+  const [taxCategories, setTaxCategories] = useState<TaxCategoryOption[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   // 图就绪(当前项目一次真实成功的模型读取, 含可解释的描述符):
@@ -306,9 +313,10 @@ function ModelCanvas({ projectId }: { projectId: number }) {
     }
     try {
       // 2.0 唯一项目建模事实: 项目视图草稿内容 model 节(名键设备与端点连接)。
-      const { model } = await getModel(projectId)
+      const { model, effectiveFinanceRevision: effFinanceRev } = await getModel(projectId)
       // 归属已作废(切换项目/卸载): 旧回包整体丢弃, 不发布任何状态。
       if (cancelledRef.current) return
+      setEffectiveFinanceRevision(effFinanceRev)
       const layout = loadLayout(projectId)
       const deviceList = model.devices.map((d, i) =>
         // 缺省布局须保证节点互不重叠(节点宽 ≥190px 含端口手柄, 手柄外伸约 7px):
@@ -339,6 +347,34 @@ function ModelCanvas({ projectId }: { projectId: number }) {
       loadInflightRef.current = false
     }
   }, [projectId, setAutosave, deviceTypes, typeMap])
+
+  // 仅当项目已生成生效财税配置(effective_finance_revision != null)时拉取 tax_categories，
+  // 避免未绑定财务模板的新项目在打开建模页时产生无意义的 404 网络噪音。
+  useEffect(() => {
+    if (effectiveFinanceRevision === null) {
+      setTaxCategories([])
+      return
+    }
+    let cancelled = false
+    void (async () => {
+      try {
+        const eff = await getEffectiveFinance(projectId)
+        if (cancelled) return
+        const rawCats = (eff.effective_finance_config?.tax_categories ?? {}) as Record<string, Record<string, unknown>>
+        const opts: TaxCategoryOption[] = Object.entries(rawCats).map(([id, entry]) => ({
+          id,
+          kind: entry?.kind === 'capital' ? 'capital' : 'operating',
+          displayName: typeof entry?.display_name === 'string' && entry.display_name ? entry.display_name : id,
+        }))
+        setTaxCategories(opts)
+      } catch {
+        if (!cancelled) setTaxCategories([])
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [projectId, effectiveFinanceRevision])
 
   // 读取重试: 描述符失败时一并重取注册表(图依赖其解释连接), 否则只重读模型。
   // 重试即进入加载态(清旧错, 按钮加载中禁用/卸载), 与读回调单飞互锁。
@@ -460,13 +496,18 @@ function ModelCanvas({ projectId }: { projectId: number }) {
   )
 
   const patchDevice = useCallback(
-    async (selectedId: string, patch: Partial<Pick<LocalDevice, 'name' | 'kind' | 'params'>>, paramKeys: string[] = []) => {
+    async (
+      selectedId: string,
+      patch: Partial<Pick<LocalDevice, 'name' | 'kind' | 'params' | 'economics'>>,
+      paramKeys: string[] = [],
+    ) => {
       const original = devices.find((d) => d.id === selectedId)
       if (!original) return
       // 排队时记录字段意图，执行时合并最新参数/名称，避免同页连续编辑并发互覆。
       const paramChanges = paramKeys.map((key) => ({
         key, present: key in patch.params!, value: patch.params![key],
       }))
+      const hasEconomicsPatch = 'economics' in patch
       const execute = async () => {
         if (cancelledRef.current) return
         const current = devicesRef.current.find((d) => d.editorId === original.editorId)
@@ -481,13 +522,15 @@ function ModelCanvas({ projectId }: { projectId: number }) {
         if (!nextName) return
         const renamed = nextName !== current.name
         const finalName = renamed ? uniqueDeviceName(nextName, deviceId) : current.name
-        const next = {
+        const nextEconomics = hasEconomicsPatch ? patch.economics : current.economics
+        const next: LocalDevice = {
           ...current,
           ...patch,
           id: finalName,
           name: finalName,
           params,
           kind: patch.kind ?? current.kind,
+          ...(nextEconomics !== undefined ? { economics: nextEconomics } : {}),
         }
         try {
           setSaveState('saving')
@@ -497,11 +540,12 @@ function ModelCanvas({ projectId }: { projectId: number }) {
               name: current.name,
               kind: next.kind,
               params: next.params,
+              ...(nextEconomics !== undefined ? { economics: nextEconomics } : {}),
             })
             devicesRef.current = devicesRef.current.map((d) => (d.id === deviceId ? next : d))
             setDevices(devicesRef.current)
           } else {
-            // 原地改名保留实例来源、连接和布局，不触发新建模板输入。
+            // 原地改名保留实例来源、连接、经济参数和布局，不触发新建模板输入。
             await sendCommands(projectId, [
               { type: 'model.rename_device', payload: { name: current.name, new_name: finalName } },
               {
@@ -511,6 +555,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
                   device_type: current.deviceType,
                   kind: next.kind,
                   params: next.params,
+                  ...(nextEconomics !== undefined ? { economics: nextEconomics } : {}),
                 },
               },
             ])
@@ -1031,8 +1076,10 @@ function ModelCanvas({ projectId }: { projectId: number }) {
           {selectedDevice && !readBlocked ? (
             <DeviceSidebar
               projectId={projectId}
+              currency={project?.currency ?? 'CNY'}
               device={selectedDevice}
               spec={specOf(selectedDevice.deviceType) ?? EMPTY_SPEC}
+              taxCategories={taxCategories}
               onPatch={(patch, paramKeys) => patchDevice(selectedDevice.id, patch, paramKeys)}
               onDelete={() => deleteDevice(selectedDevice.id)}
               onClose={() => setSelectedDeviceId(null)}
@@ -1283,16 +1330,23 @@ function ConnectionPanel({
 
 function DeviceSidebar({
   projectId,
+  currency,
   device,
   spec,
+  taxCategories,
   onPatch,
   onDelete,
   onClose,
 }: {
   projectId: number
+  currency: string
   device: LocalDevice
   spec: ExtendedDeviceTypeSpec
-  onPatch: (patch: Partial<Pick<LocalDevice, 'name' | 'kind' | 'params'>>, paramKeys?: string[]) => Promise<LocalDevice | undefined>
+  taxCategories: TaxCategoryOption[]
+  onPatch: (
+    patch: Partial<Pick<LocalDevice, 'name' | 'kind' | 'params' | 'economics'>>,
+    paramKeys?: string[],
+  ) => Promise<LocalDevice | undefined>
   onDelete: () => void
   onClose: () => void
 }) {
@@ -1312,10 +1366,11 @@ function DeviceSidebar({
   const [errors, setErrors] = useState<Record<string, string | null>>({})
   const [armed, setArmed] = useState(false)
   const [datasetVersions, setDatasetVersions] = useState<Array<{ id: number; label: string }>>([])
+  const [priceSeriesOptions, setPriceSeriesOptions] = useState<PriceSeriesOption[]>([])
   const [datasetVersionsState, setDatasetVersionsState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [datasetVersionsReload, setDatasetVersionsReload] = useState(0)
 
-  // 项目数据集版本(实例来源声明的可选目标; 只读列表, 绑定写入实例 params)。
+  // 项目数据集版本(实例来源声明 + 1.8.0 价格序列 OID 选择器)。
   // 加载失败显式可见并重试, 不伪装成"项目没有版本"; 已保存声明保持原值。
   useEffect(() => {
     let cancelled = false
@@ -1324,17 +1379,29 @@ function DeviceSidebar({
       try {
         const datasets = await listDatasets({ project_id: projectId })
         const items: Array<{ id: number; label: string }> = []
+        const priceOpts: PriceSeriesOption[] = []
         for (const dataset of datasets.items) {
           const versions = await listVersions(projectId, dataset.id)
           for (const version of versions) {
-            items.push({
-              id: version.id,
-              label: `${dataset.name} v${version.version_no}${version.resolution ? ` (${version.resolution})` : ''}`,
-            })
+            const verLabel = `${dataset.name} v${version.version_no}${version.resolution ? ` (${version.resolution})` : ''}`
+            items.push({ id: version.id, label: verLabel })
+            const oid = version.quality_report?.price_object_id
+            if (oid) {
+              const unit = version.quality_report?.unit || version.units?.price || version.fields?.price?.unit || `${currency}/kWh`
+              const ptCount = version.quality_report?.row_count ?? 24
+              priceOpts.push({
+                oid,
+                label: `${verLabel} · ${ptCount}pt · ${unit}`,
+                resolution: version.resolution || '1h',
+                point_count: ptCount,
+                unit,
+              })
+            }
           }
         }
         if (!cancelled) {
           setDatasetVersions(items)
+          setPriceSeriesOptions(priceOpts)
           setDatasetVersionsState('ready')
         }
       } catch {
@@ -1344,7 +1411,7 @@ function DeviceSidebar({
     return () => {
       cancelled = true
     }
-  }, [projectId, datasetVersionsReload])
+  }, [projectId, currency, datasetVersionsReload])
 
   // 新侧栏可能先收到保存前的设备值。后续回包只同步未编辑字段，
   // 每次用户输入的代次同时保护“改回旧值”及同字段连续提交。
@@ -1473,7 +1540,8 @@ function DeviceSidebar({
       }
       return next
     })
-    saveParameterPatch({ kind, params: nextParams }, changedKeys)
+    const clearIncompatibleEconomics = device.economics != null ? { economics: null } : {}
+    saveParameterPatch({ kind, params: nextParams, ...clearIncompatibleEconomics }, changedKeys)
   }
 
   const onDeleteClick = () => {
@@ -1879,6 +1947,26 @@ function DeviceSidebar({
             })}
           </>
         ) : null}
+
+        {/* 1.8.0 设备内聚经济参数（existing: 能源计价/容量费; new: 建设费/维护费） */}
+        <DeviceEconomicsEditor
+          deviceId={device.id}
+          deviceKind={device.kind}
+          currency={currency}
+          ports={spec.ports.map((p) => ({
+            name: p.name,
+            direction: p.direction,
+            carrier: p.energy_carrier,
+            unit: p.unit ?? null,
+          }))}
+          propertyNames={paramKeys}
+          economics={device.economics}
+          taxCategories={taxCategories}
+          priceSeriesOptions={priceSeriesOptions}
+          onSave={async (nextEconomics) => {
+            await onPatch({ economics: nextEconomics })
+          }}
+        />
       </div>
       <footer className="mp-sidebar__footer">
         <Button variant="danger" size="sm" onClick={onDeleteClick}>

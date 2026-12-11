@@ -48,11 +48,13 @@ export function FinancialRelations({
     return costItems.filter((item) => {
       if (costAxis !== 'all' && item.axis !== costAxis) return false
       if (!q) return true
+      const category = item.tax_category ?? item.finance_type ?? ''
+      const target = item.item_id ?? item.interface_id ?? ''
       return (
         item.instance_id.toLowerCase().includes(q) ||
-        item.finance_type.toLowerCase().includes(q) ||
+        category.toLowerCase().includes(q) ||
         item.component.toLowerCase().includes(q) ||
-        item.item_id.toLowerCase().includes(q)
+        target.toLowerCase().includes(q)
       )
     })
   }, [paginated, costItems, costAxis, costQuery])
@@ -137,23 +139,34 @@ export function FinancialRelations({
                       <th>{t('ies.result.fin_relation_gross')}</th>
                       <th>{t('ies.result.fin_relation_deductible')}</th>
                       <th>{t('ies.result.fin_relation_net_basis')}</th>
+                      <th>{t('ies.result.fin_output_tax')}</th>
+                      <th>{t('ies.result.fin_net_revenue')}</th>
                       <th>{t('ies.result.fin_relation_unit')}</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {costSlice.items.map((item) => (
-                      <tr key={JSON.stringify([item.instance_id, item.component, item.item_id, item.axis, item.period])}>
-                        <td>{item.instance_id}</td>
-                        <td>{item.finance_type} / {item.component} / {item.item_id}</td>
-                        <td>{item.axis}</td>
-                        <td>{item.period}</td>
-                        <td>{item.raw}</td>
-                        <td>{item.gross}</td>
-                        <td>{item.deductible_input}</td>
-                        <td>{item.net_basis}</td>
-                        <td>{item.unit}</td>
-                      </tr>
-                    ))}
+                    {costSlice.items.map((item) => {
+                      const identity = [
+                        item.tax_category ?? item.finance_type,
+                        item.component,
+                        item.item_id ?? item.interface_id,
+                      ].filter(Boolean).join(' / ')
+                      return (
+                        <tr key={JSON.stringify([item.instance_id, item.component, item.item_id, item.interface_id ?? null, item.axis, item.period])}>
+                          <td>{item.instance_id}</td>
+                          <td>{identity}</td>
+                          <td>{item.axis}</td>
+                          <td>{item.period}</td>
+                          <td>{item.raw}</td>
+                          <td>{item.gross}</td>
+                          <td>{item.deductible_input}</td>
+                          <td>{item.net_basis}</td>
+                          <td>{item.output_tax ?? '0'}</td>
+                          <td>{item.net_revenue ?? '0'}</td>
+                          <td>{item.unit}</td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>

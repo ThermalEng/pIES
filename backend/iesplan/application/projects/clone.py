@@ -37,6 +37,7 @@ from iesplan.application.projects.content_objects import (
 from iesplan.core.errors import ForbiddenError
 from iesplan.core.jsonutil import canonical_json
 from iesplan.identity.contracts import UserRecord
+from iesplan.package import referenced_price_oids
 from iesplan.project import (
     InvalidRequestError,
     project_to_dict,
@@ -79,10 +80,11 @@ def _default_clone_name(db: Session, source_name: str) -> str:
 
 def _referenced_dataset_version_ids(
     db: Session,
+    source_project_id: int,
     content: dict[str, Any],
     source_models: list[model_domain.ProjectModelRecord],
 ) -> set[int]:
-    """收集当前草稿与项目模型回执引用的数据集版本 ID。"""
+    """收集当前草稿、设备计价价格序列与项目模型回执引用的数据集版本 ID。"""
     ids: set[int] = set()
     for binding in content.get("dataset_bindings") or []:
         if isinstance(binding, dict) and isinstance(binding.get("dataset_version_id"), int):
@@ -94,6 +96,13 @@ def _referenced_dataset_version_ids(
         for decl in params.values():
             if isinstance(decl, dict) and isinstance(decl.get("dataset_version_id"), int):
                 ids.add(decl["dataset_version_id"])
+    price_oids = set(referenced_price_oids(content))
+    if price_oids:
+        for ds_id in dataset_domain.list_dataset_ids(db, source_project_id):
+            for ver in dataset_domain.list_versions(db, ds_id):
+                qr = ver.quality_report
+                if isinstance(qr, dict) and qr.get("price_object_id") in price_oids:
+                    ids.add(ver.id)
     for pm in source_models:
         receipt = json.loads(get_object(db, pm.receipt_object_id).decode("utf-8"))
         bindings = receipt.get("data_bindings") if isinstance(receipt, dict) else None
@@ -435,7 +444,9 @@ def _clone_project(
     )
 
     source_models = model_domain.list_project_models(db, source.id)
-    referenced_version_ids = _referenced_dataset_version_ids(db, source_content, source_models)
+    referenced_version_ids = _referenced_dataset_version_ids(
+        db, source.id, source_content, source_models
+    )
     dataset_id_map, version_id_map = _clone_datasets(
         db,
         source_project_id=source.id,

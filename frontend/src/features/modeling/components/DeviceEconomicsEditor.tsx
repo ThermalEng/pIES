@@ -1,0 +1,1562 @@
+/**
+ * 1.8.0 设备实例内聚经济参数编辑器（表单 ↔ YAML 双视图，原生兼容粘贴 JSON）。
+ *
+ * - existing（存量设备）：仅配置端口能源计价 energy_tariffs（constant / time_series /
+ *   monthly_daily / monthly_tiered）及可选最大容量费 max_capacity_charge。
+ * - new（新建设备）：仅配置多科目建设费 construction[] 与混合维护费 maintenance[]
+ *   （annual_constant / annual_series / interface_flow）。
+ */
+
+import { useEffect, useMemo, useState } from 'react'
+
+import { Alert, Button, Input, Select, Textarea } from '../../../components/ui'
+import { useI18n } from '../../../i18n'
+import { parseYamlOrJsonObject, serializeYamlDoc } from '../../../shared/yamlDoc'
+import type {
+  ConstructionItemSpec,
+  DeviceEconomics,
+  DeviceKind,
+  EnergyTariffPricing,
+  EnergyTariffSpec,
+  MaintenanceItemSpec,
+  MonetaryAmountAtom,
+  MonthlyTierEntry,
+  PriceSeriesMeta,
+} from '../../../types'
+
+export interface PriceSeriesOption {
+  oid: string
+  label: string
+  resolution: string
+  point_count: number
+  unit: string
+}
+
+export interface TaxCategoryOption {
+  id: string
+  kind: 'operating' | 'capital'
+  displayName: string
+}
+
+export interface DeviceEconomicsPortInfo {
+  name: string
+  direction: string
+  carrier: string
+  unit: string | null
+}
+
+export interface DeviceEconomicsEditorProps {
+  deviceId: string
+  deviceKind: DeviceKind
+  currency: string
+  ports: DeviceEconomicsPortInfo[]
+  propertyNames: string[]
+  economics: DeviceEconomics | null | undefined
+  taxCategories: TaxCategoryOption[]
+  priceSeriesOptions: PriceSeriesOption[]
+  disabled?: boolean
+  onSave: (next: DeviceEconomics | null) => Promise<void> | void
+}
+
+const MONTHS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'] as const
+
+/** 判断阶梯单价是否为非凸情形（购入递减或售出递增将引入二进制变量并显著降低 MILP 求解速度）。 */
+export function isTieredPricingNonConvex(
+  direction: 'purchase' | 'sale',
+  tiers: readonly MonthlyTierEntry[],
+): boolean {
+  const prices: number[] = []
+  for (const tier of tiers) {
+    const n = Number(tier.price?.value)
+    if (!Number.isFinite(n)) return false
+    prices.push(n)
+  }
+  for (let i = 1; i < prices.length; i += 1) {
+    if (direction === 'purchase' && prices[i] < prices[i - 1]) return true
+    if (direction === 'sale' && prices[i] > prices[i - 1]) return true
+  }
+  return false
+}
+
+function defaultEnergyUnit(currency: string, portUnit: string | null): string {
+  if (!portUnit || portUnit === 'kW' || portUnit === 'MW' || portUnit === 'W') {
+    return `${currency}/kWh`
+  }
+  return `${currency}/${portUnit}`
+}
+
+function defaultPowerRateUnit(currency: string, portUnit: string | null): string {
+  return `${currency}/${portUnit || 'kW'}`
+}
+
+function cloneEconomics(econ: DeviceEconomics | null | undefined): DeviceEconomics {
+  if (!econ || typeof econ !== 'object') return {}
+  return JSON.parse(JSON.stringify(econ)) as DeviceEconomics
+}
+
+function isEmptyEconomics(econ: DeviceEconomics): boolean {
+  const keys = Object.keys(econ)
+  if (keys.length === 0) return true
+  const hasTariffs = econ.energy_tariffs && Object.keys(econ.energy_tariffs).length > 0
+  const hasCons = Array.isArray(econ.construction) && econ.construction.length > 0
+  const hasMaint = Array.isArray(econ.maintenance) && econ.maintenance.length > 0
+  const hasOther = keys.some((k) => k !== 'energy_tariffs' && k !== 'construction' && k !== 'maintenance')
+  return !hasTariffs && !hasCons && !hasMaint && !hasOther
+}
+
+function makeDefaultTariff(
+  currency: string,
+  portUnit: string | null,
+  operatingCategories: TaxCategoryOption[],
+): EnergyTariffSpec {
+  return {
+    direction: 'purchase',
+    tax_category: operatingCategories[0]?.id ?? '',
+    pricing: {
+      kind: 'constant',
+      value: { value: '0', unit: defaultEnergyUnit(currency, portUnit) },
+    },
+  }
+}
+
+function makeDefaultConstruction(
+  index: number,
+  currency: string,
+  capitalCategories: TaxCategoryOption[],
+  propertyNames: string[],
+): ConstructionItemSpec {
+  const base: ConstructionItemSpec = {
+    id: index === 0 ? 'equip' : `cap_${index + 1}`,
+    tax_category: capitalCategories[0]?.id ?? '',
+  }
+  if (propertyNames.length > 0) {
+    base.linear = [
+      {
+        property: propertyNames[0],
+        unit_cost: { value: '0', unit: `${currency}/kW` },
+      },
+    ]
+  } else {
+    base.fixed = { value: '0', unit: currency }
+  }
+  return base
+}
+
+function makeDefaultMaintenance(
+  index: number,
+  currency: string,
+  operatingCategories: TaxCategoryOption[],
+): MaintenanceItemSpec {
+  return {
+    id: index === 0 ? 'fixed_om' : `maint_${index + 1}`,
+    kind: 'annual_constant',
+    tax_category: operatingCategories[0]?.id ?? '',
+    unit_cost: { value: '0', unit: `${currency}/a` },
+  }
+}
+
+export function DeviceEconomicsEditor({
+  deviceId,
+  deviceKind,
+  currency,
+  ports,
+  propertyNames,
+  economics,
+  taxCategories,
+  priceSeriesOptions,
+  disabled = false,
+  onSave,
+}: DeviceEconomicsEditorProps) {
+  const { locale } = useI18n()
+  const zh = locale === 'zh'
+
+  const [mode, setMode] = useState<'form' | 'yaml'>('form')
+  const [draft, setDraft] = useState<DeviceEconomics>(() => cloneEconomics(economics))
+  const [yamlText, setYamlText] = useState<string>(() =>
+    economics && !isEmptyEconomics(economics) ? serializeYamlDoc(economics) : '',
+  )
+  const [dirty, setDirty] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [savedMsg, setSavedMsg] = useState<string | null>(null)
+  const [newPortName, setNewPortName] = useState<string>('')
+
+  const connectablePorts = useMemo(
+    () => ports.filter((p) => p.direction !== 'predefined' && p.direction !== 'blind'),
+    [ports],
+  )
+  const operatingCats = useMemo(
+    () => taxCategories.filter((c) => c.kind === 'operating'),
+    [taxCategories],
+  )
+  const capitalCats = useMemo(
+    () => taxCategories.filter((c) => c.kind === 'capital'),
+    [taxCategories],
+  )
+
+  useEffect(() => {
+    setError(null)
+    setSavedMsg(null)
+    setNewPortName('')
+  }, [deviceId, deviceKind])
+
+  useEffect(() => {
+    const cloned = cloneEconomics(economics)
+    setDraft(cloned)
+    setYamlText(isEmptyEconomics(cloned) ? '' : serializeYamlDoc(cloned))
+    setDirty(false)
+  }, [deviceId, deviceKind, economics])
+
+  const updateDraft = (updater: (prev: DeviceEconomics) => DeviceEconomics) => {
+    setDraft((prev) => {
+      const next = updater(prev)
+      setYamlText(isEmptyEconomics(next) ? '' : serializeYamlDoc(next))
+      return next
+    })
+    setDirty(true)
+    setError(null)
+    setSavedMsg(null)
+  }
+
+  const switchMode = (nextMode: 'form' | 'yaml') => {
+    if (nextMode === mode) return
+    if (nextMode === 'yaml') {
+      setYamlText(isEmptyEconomics(draft) ? '' : serializeYamlDoc(draft))
+      setError(null)
+      setMode('yaml')
+      return
+    }
+    if (!yamlText.trim()) {
+      setDraft({})
+      setError(null)
+      setMode('form')
+      return
+    }
+    const parsed = parseYamlOrJsonObject(yamlText)
+    if (parsed.errorKind || !parsed.value) {
+      setError(
+        zh
+          ? `YAML/JSON 解析失败，请先修正语法${parsed.detail ? `：${parsed.detail}` : ''}`
+          : `Invalid YAML/JSON syntax${parsed.detail ? `: ${parsed.detail}` : ''}`,
+      )
+      return
+    }
+    setDraft(parsed.value as DeviceEconomics)
+    setError(null)
+    setMode('form')
+  }
+
+  const handleSave = async () => {
+    let payload: DeviceEconomics | null
+    if (mode === 'yaml') {
+      if (!yamlText.trim()) {
+        payload = null
+      } else {
+        const parsed = parseYamlOrJsonObject(yamlText)
+        if (parsed.errorKind || !parsed.value) {
+          setError(
+            zh
+              ? `YAML/JSON 解析失败${parsed.detail ? `：${parsed.detail}` : ''}`
+              : `Invalid YAML/JSON${parsed.detail ? `: ${parsed.detail}` : ''}`,
+          )
+          return
+        }
+        payload = isEmptyEconomics(parsed.value as DeviceEconomics)
+          ? null
+          : (parsed.value as DeviceEconomics)
+      }
+    } else {
+      payload = isEmptyEconomics(draft) ? null : draft
+    }
+
+    setSaving(true)
+    setError(null)
+    setSavedMsg(null)
+    try {
+      await onSave(payload)
+      setDirty(false)
+      setSavedMsg(zh ? '经济参数已保存' : 'Economics saved')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleClear = async () => {
+    setSaving(true)
+    setError(null)
+    setSavedMsg(null)
+    try {
+      await onSave(null)
+      setDraft({})
+      setYamlText('')
+      setDirty(false)
+      setSavedMsg(zh ? '已清空经济参数' : 'Economics cleared')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  // ---- Helper: Category options including saved fallback ----
+  const renderCategorySelect = (
+    id: string,
+    value: string,
+    pool: TaxCategoryOption[],
+    onChange: (next: string) => void,
+    ariaLabel: string,
+  ) => (
+    <Select
+      id={id}
+      aria-label={ariaLabel}
+      value={value}
+      disabled={disabled || saving}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      <option value="">{zh ? '选择财税科目' : 'Select tax category'}</option>
+      {value && !pool.some((c) => c.id === value) ? (
+        <option value={value}>{value}</option>
+      ) : null}
+      {pool.map((c) => (
+        <option key={c.id} value={c.id}>
+          {c.id} ({c.displayName})
+        </option>
+      ))}
+    </Select>
+  )
+
+  // ---- EXISTING: energy_tariffs ----
+  const tariffs = draft.energy_tariffs ?? {}
+  const configuredPorts = Object.keys(tariffs)
+  const availablePorts = connectablePorts.filter((p) => !configuredPorts.includes(p.name))
+  const effectiveNewPort = newPortName || availablePorts[0]?.name || ''
+
+  const setPortTariff = (portName: string, next: EnergyTariffSpec | null) => {
+    updateDraft((prev) => {
+      const map = { ...(prev.energy_tariffs ?? {}) }
+      if (next === null) delete map[portName]
+      else map[portName] = next
+      const copy = { ...prev }
+      if (Object.keys(map).length === 0) delete copy.energy_tariffs
+      else copy.energy_tariffs = map
+      return copy
+    })
+  }
+
+  const changePricingKind = (portName: string, tariff: EnergyTariffSpec, kind: EnergyTariffPricing['kind']) => {
+    const portInfo = connectablePorts.find((p) => p.name === portName)
+    const fallbackUnit = defaultEnergyUnit(currency, portInfo?.unit ?? null)
+    const firstPrice = priceSeriesOptions[0]
+    const defaultMeta: PriceSeriesMeta = firstPrice
+      ? { resolution: firstPrice.resolution, point_count: firstPrice.point_count, unit: firstPrice.unit }
+      : { resolution: '1h', point_count: 24, unit: fallbackUnit }
+
+    let nextPricing: EnergyTariffPricing
+    if (kind === 'constant') {
+      nextPricing = { kind: 'constant', value: { value: '0', unit: fallbackUnit } }
+    } else if (kind === 'time_series') {
+      nextPricing = {
+        kind: 'time_series',
+        mode: 'data_repeat',
+        ref: firstPrice?.oid ?? '',
+        series_meta: defaultMeta,
+      }
+    } else if (kind === 'monthly_daily') {
+      const months: Record<string, { ref: string; series_meta: PriceSeriesMeta }> = {}
+      for (const m of MONTHS) {
+        months[m] = { ref: firstPrice?.oid ?? '', series_meta: { ...defaultMeta } }
+      }
+      nextPricing = { kind: 'monthly_daily', months }
+    } else {
+      nextPricing = {
+        kind: 'monthly_tiered',
+        tiers: [
+          { up_to: { value: '1000', unit: 'kWh' }, price: { value: '0.5', unit: fallbackUnit } },
+          { up_to: null, price: { value: '0.8', unit: fallbackUnit } },
+        ],
+      }
+    }
+    setPortTariff(portName, { ...tariff, pricing: nextPricing })
+  }
+
+  // ---- NEW: construction[] & maintenance[] ----
+  const constructionItems = Array.isArray(draft.construction) ? draft.construction : []
+  const maintenanceItems = Array.isArray(draft.maintenance) ? draft.maintenance : []
+
+  const setConstructionItems = (items: ConstructionItemSpec[]) => {
+    updateDraft((prev) => {
+      const copy = { ...prev }
+      if (items.length === 0) delete copy.construction
+      else copy.construction = items
+      return copy
+    })
+  }
+
+  const setMaintenanceItems = (items: MaintenanceItemSpec[]) => {
+    updateDraft((prev) => {
+      const copy = { ...prev }
+      if (items.length === 0) delete copy.maintenance
+      else copy.maintenance = items
+      return copy
+    })
+  }
+
+  return (
+    <div className="mp-economics" data-testid="mp-device-economics" style={{ marginTop: 'var(--ies-space-4)', borderTop: '1px solid var(--ies-border)', paddingTop: 'var(--ies-space-3)' }}>
+      <div className="mp-param__head" style={{ marginBottom: 'var(--ies-space-2)' }}>
+        <span className="mp-sidebar__section" style={{ margin: 0 }}>
+          {zh ? '经济参数 (1.8)' : 'Economics (1.8)'}
+        </span>
+        <div className="ies-flex" style={{ gap: '4px' }}>
+          <Button
+            size="sm"
+            variant={mode === 'form' ? 'primary' : 'secondary'}
+            data-testid="mp-econ-mode-form"
+            onClick={() => switchMode('form')}
+          >
+            {zh ? '表单' : 'Form'}
+          </Button>
+          <Button
+            size="sm"
+            variant={mode === 'yaml' ? 'primary' : 'secondary'}
+            data-testid="mp-econ-mode-yaml"
+            onClick={() => switchMode('yaml')}
+          >
+            YAML
+          </Button>
+        </div>
+      </div>
+
+      <p className="mp-sidebar__hint" style={{ marginBottom: 'var(--ies-space-2)' }}>
+        {deviceKind === 'existing'
+          ? (zh
+              ? '存量设备仅配置端口能源计价与可选最大容量费，无建设/维护费。'
+              : 'Existing devices configure port energy tariffs and optional max-capacity charges only.')
+          : (zh
+              ? '新建设备配置多科目建设费与混合维护费，无端口能源计价。'
+              : 'New devices configure multi-category construction and hybrid maintenance costs only.')}
+      </p>
+
+      {error ? (
+        <Alert variant="error" closable onClose={() => setError(null)}>
+          {error}
+        </Alert>
+      ) : null}
+      {savedMsg ? (
+        <Alert variant="success" closable onClose={() => setSavedMsg(null)}>
+          {savedMsg}
+        </Alert>
+      ) : null}
+
+      {mode === 'yaml' ? (
+        <div className="ies-form-field">
+          <Textarea
+            id="mp-econ-yaml"
+            className="ies-code-textarea"
+            rows={10}
+            disabled={disabled || saving}
+            value={yamlText}
+            onChange={(e) => {
+              setYamlText(e.target.value)
+              setDirty(true)
+              setError(null)
+              setSavedMsg(null)
+            }}
+            placeholder={
+              deviceKind === 'existing'
+                ? 'energy_tariffs:\n  import_e:\n    direction: purchase\n    tax_category: op_elec\n    pricing:\n      kind: constant\n      value: { value: "0.65", unit: CNY/kWh }'
+                : 'construction:\n  - id: equip\n    tax_category: cap_equip\n    linear:\n      - property: rated_power\n        unit_cost: { value: "3500", unit: CNY/kW }\nmaintenance: []'
+            }
+          />
+        </div>
+      ) : deviceKind === 'existing' ? (
+        /* ==================== EXISTING: energy_tariffs ==================== */
+        <div className="ies-stack" style={{ gap: 'var(--ies-space-2)' }}>
+          {configuredPorts.length === 0 ? (
+            <p className="mp-sidebar__hint">
+              {zh ? '尚未配置端口计价。' : 'No port tariffs configured yet.'}
+            </p>
+          ) : null}
+
+          {configuredPorts.map((portName) => {
+            const tariff = tariffs[portName]
+            const portInfo = connectablePorts.find((p) => p.name === portName)
+            const pricing = tariff.pricing
+            const nonConvex =
+              pricing.kind === 'monthly_tiered'
+              && isTieredPricingNonConvex(tariff.direction, pricing.tiers)
+            return (
+              <div
+                key={portName}
+                data-testid={`mp-tariff-${portName}`}
+                style={{
+                  border: '1px solid var(--ies-border)',
+                  borderRadius: 'var(--ies-radius-sm)',
+                  padding: 'var(--ies-space-2)',
+                }}
+              >
+                <div className="mp-param__head" style={{ marginBottom: '6px' }}>
+                  <strong className="ies-mono">{portName}</strong>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={disabled || saving}
+                    onClick={() => setPortTariff(portName, null)}
+                  >
+                    {zh ? '移除' : 'Remove'}
+                  </Button>
+                </div>
+
+                <div className="ies-stack" style={{ gap: '6px' }}>
+                  <label className="ies-form-label" htmlFor={`mp-tariff-dir-${portName}`}>
+                    {zh ? '交易方向' : 'Direction'}
+                  </label>
+                  <Select
+                    id={`mp-tariff-dir-${portName}`}
+                    value={tariff.direction}
+                    disabled={disabled || saving}
+                    onChange={(e) =>
+                      setPortTariff(portName, {
+                        ...tariff,
+                        direction: e.target.value as 'purchase' | 'sale',
+                      })
+                    }
+                  >
+                    <option value="purchase">{zh ? '购入 (purchase)' : 'Purchase (purchase)'}</option>
+                    <option value="sale">{zh ? '外售 (sale)' : 'Sale (sale)'}</option>
+                  </Select>
+
+                  <label className="ies-form-label" htmlFor={`mp-tariff-cat-${portName}`}>
+                    {zh ? '财税科目 (operating)' : 'Tax category (operating)'}
+                  </label>
+                  {renderCategorySelect(
+                    `mp-tariff-cat-${portName}`,
+                    tariff.tax_category,
+                    operatingCats,
+                    (cat) => setPortTariff(portName, { ...tariff, tax_category: cat }),
+                    `${portName} tax category`,
+                  )}
+
+                  <label className="ies-form-label" htmlFor={`mp-tariff-kind-${portName}`}>
+                    {zh ? '计价方式' : 'Pricing kind'}
+                  </label>
+                  <Select
+                    id={`mp-tariff-kind-${portName}`}
+                    value={pricing.kind}
+                    disabled={disabled || saving}
+                    onChange={(e) =>
+                      changePricingKind(portName, tariff, e.target.value as EnergyTariffPricing['kind'])
+                    }
+                  >
+                    <option value="constant">{zh ? '常量单价 (constant)' : 'Constant (constant)'}</option>
+                    <option value="time_series">{zh ? '分时价格序列 (time_series)' : 'Time series (time_series)'}</option>
+                    <option value="monthly_daily">{zh ? '分月典型日 (monthly_daily)' : 'Monthly daily (monthly_daily)'}</option>
+                    <option value="monthly_tiered">{zh ? '月度阶梯计价 (monthly_tiered)' : 'Monthly tiered (monthly_tiered)'}</option>
+                  </Select>
+
+                  {pricing.kind === 'constant' ? (
+                    <div className="ies-flex" style={{ gap: '6px' }}>
+                      <Input
+                        id={`mp-tariff-const-val-${portName}`}
+                        aria-label={`${portName} constant price`}
+                        value={pricing.value.value}
+                        disabled={disabled || saving}
+                        placeholder="0.65"
+                        onChange={(e) =>
+                          setPortTariff(portName, {
+                            ...tariff,
+                            pricing: { kind: 'constant', value: { ...pricing.value, value: e.target.value } },
+                          })
+                        }
+                      />
+                      <Input
+                        id={`mp-tariff-const-unit-${portName}`}
+                        aria-label={`${portName} constant unit`}
+                        value={pricing.value.unit}
+                        disabled={disabled || saving}
+                        onChange={(e) =>
+                          setPortTariff(portName, {
+                            ...tariff,
+                            pricing: { kind: 'constant', value: { ...pricing.value, unit: e.target.value } },
+                          })
+                        }
+                      />
+                    </div>
+                  ) : null}
+
+                  {pricing.kind === 'time_series' ? (
+                    <div className="ies-stack" style={{ gap: '6px' }}>
+                      <Select
+                        id={`mp-tariff-ts-mode-${portName}`}
+                        aria-label={`${portName} repeat mode`}
+                        value={pricing.mode}
+                        disabled={disabled || saving}
+                        onChange={(e) =>
+                          setPortTariff(portName, {
+                            ...tariff,
+                            pricing: { ...pricing, mode: e.target.value as 'data_repeat' | 'data_full' },
+                          })
+                        }
+                      >
+                        <option value="data_repeat">data_repeat ({zh ? '单日/单周/365天循环' : '1d/1w/365d repeat'})</option>
+                        <option value="data_full">data_full ({zh ? '全运营期等长' : 'full horizon'})</option>
+                      </Select>
+                      {priceSeriesOptions.length > 0 ? (
+                        <Select
+                          id={`mp-tariff-ts-pick-${portName}`}
+                          aria-label={`${portName} price dataset`}
+                          value={priceSeriesOptions.some((o) => o.oid === pricing.ref) ? pricing.ref : ''}
+                          disabled={disabled || saving}
+                          onChange={(e) => {
+                            const opt = priceSeriesOptions.find((o) => o.oid === e.target.value)
+                            if (!opt) return
+                            setPortTariff(portName, {
+                              ...tariff,
+                              pricing: {
+                                ...pricing,
+                                ref: opt.oid,
+                                series_meta: {
+                                  resolution: opt.resolution,
+                                  point_count: opt.point_count,
+                                  unit: opt.unit,
+                                },
+                              },
+                            })
+                          }}
+                        >
+                          <option value="">{zh ? '从已上传价格序列选择…' : 'Pick uploaded price series…'}</option>
+                          {priceSeriesOptions.map((o) => (
+                            <option key={o.oid} value={o.oid}>{o.label}</option>
+                          ))}
+                        </Select>
+                      ) : null}
+                      <Input
+                        id={`mp-tariff-ts-ref-${portName}`}
+                        aria-label={`${portName} price object id`}
+                        value={pricing.ref}
+                        disabled={disabled || saving}
+                        placeholder="price_object_id (64-hex)"
+                        onChange={(e) =>
+                          setPortTariff(portName, {
+                            ...tariff,
+                            pricing: { ...pricing, ref: e.target.value.trim() },
+                          })
+                        }
+                      />
+                    </div>
+                  ) : null}
+
+                  {pricing.kind === 'monthly_daily' ? (
+                    <div className="ies-stack" style={{ gap: '4px' }}>
+                      {priceSeriesOptions.length > 0 ? (
+                        <Select
+                          id={`mp-tariff-md-all-${portName}`}
+                          aria-label={`${portName} apply all 12 months`}
+                          value=""
+                          disabled={disabled || saving}
+                          onChange={(e) => {
+                            const opt = priceSeriesOptions.find((o) => o.oid === e.target.value)
+                            if (!opt) return
+                            const nextMonths: Record<string, { ref: string; series_meta: PriceSeriesMeta }> = {}
+                            for (const m of MONTHS) {
+                              nextMonths[m] = {
+                                ref: opt.oid,
+                                series_meta: { resolution: opt.resolution, point_count: opt.point_count, unit: opt.unit },
+                              }
+                            }
+                            setPortTariff(portName, {
+                              ...tariff,
+                              pricing: { kind: 'monthly_daily', months: nextMonths },
+                            })
+                          }}
+                        >
+                          <option value="">{zh ? '一键填充 1–12 月…' : 'Apply to all 12 months…'}</option>
+                          {priceSeriesOptions.map((o) => (
+                            <option key={o.oid} value={o.oid}>{o.label}</option>
+                          ))}
+                        </Select>
+                      ) : null}
+                      <details>
+                        <summary className="mp-sidebar__hint" style={{ cursor: 'pointer' }}>
+                          {zh ? '逐月配置 (1–12 月)' : 'Per-month curves (1–12)'}
+                        </summary>
+                        <div className="ies-stack" style={{ gap: '4px', marginTop: '4px' }}>
+                          {MONTHS.map((m) => {
+                            const entry = pricing.months[m] ?? {
+                              ref: '',
+                              series_meta: { resolution: '1h', point_count: 24, unit: defaultEnergyUnit(currency, portInfo?.unit ?? null) },
+                            }
+                            return (
+                              <div key={m} className="ies-flex" style={{ gap: '4px', alignItems: 'center' }}>
+                                <span className="ies-mono" style={{ minWidth: '28px' }}>M{m}</span>
+                                {priceSeriesOptions.length > 0 ? (
+                                  <Select
+                                    id={`mp-tariff-md-m${m}-${portName}`}
+                                    aria-label={`${portName} month ${m}`}
+                                    value={priceSeriesOptions.some((o) => o.oid === entry.ref) ? entry.ref : ''}
+                                    disabled={disabled || saving}
+                                    onChange={(e) => {
+                                      const opt = priceSeriesOptions.find((o) => o.oid === e.target.value)
+                                      if (!opt) return
+                                      setPortTariff(portName, {
+                                        ...tariff,
+                                        pricing: {
+                                          kind: 'monthly_daily',
+                                          months: {
+                                            ...pricing.months,
+                                            [m]: {
+                                              ref: opt.oid,
+                                              series_meta: { resolution: opt.resolution, point_count: opt.point_count, unit: opt.unit },
+                                            },
+                                          },
+                                        },
+                                      })
+                                    }}
+                                  >
+                                    <option value="">{entry.ref ? entry.ref.slice(0, 12) : '—'}</option>
+                                    {priceSeriesOptions.map((o) => (
+                                      <option key={o.oid} value={o.oid}>{o.label}</option>
+                                    ))}
+                                  </Select>
+                                ) : (
+                                  <Input
+                                    id={`mp-tariff-md-m${m}-${portName}`}
+                                    aria-label={`${portName} month ${m} oid`}
+                                    value={entry.ref}
+                                    disabled={disabled || saving}
+                                    onChange={(e) =>
+                                      setPortTariff(portName, {
+                                        ...tariff,
+                                        pricing: {
+                                          kind: 'monthly_daily',
+                                          months: {
+                                            ...pricing.months,
+                                            [m]: { ...entry, ref: e.target.value.trim() },
+                                          },
+                                        },
+                                      })
+                                    }
+                                  />
+                                )}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </details>
+                    </div>
+                  ) : null}
+
+                  {pricing.kind === 'monthly_tiered' ? (
+                    <div className="ies-stack" style={{ gap: '6px' }}>
+                      <Alert variant={nonConvex ? 'warning' : 'info'}>
+                        {nonConvex
+                          ? (zh
+                              ? '检测到非凸阶梯单价（购入递减或售出递增）：将引入二进制分段变量并显著减慢 MILP 求解速度，长周期模型建议使用专用高性能求解器。'
+                              : 'Non-convex tiered prices detected (decreasing purchase / increasing sale): requires binary variables and significantly slows MILP solving; consider a dedicated solver for long horizons.')
+                          : (zh
+                              ? '按自然月累计用量分档计价。注意：若配置递减购入单价（非凸），将引入二进制变量并显著减慢 MILP 求解速度，需使用专用求解器。'
+                              : 'Billed by natural-month cumulative volume. Note: non-convex decreasing purchase prices introduce binary variables and significantly slow MILP solving, requiring a dedicated solver.')}
+                      </Alert>
+                      {pricing.tiers.map((tier, idx) => {
+                        const isLast = idx === pricing.tiers.length - 1
+                        return (
+                          <div key={idx} className="ies-stack" style={{ gap: '4px', paddingLeft: '6px', borderLeft: '2px solid var(--ies-border)' }}>
+                            <div className="mp-param__head">
+                              <span className="ies-mono">#{idx + 1}</span>
+                              {pricing.tiers.length > 1 ? (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={disabled || saving}
+                                  onClick={() => {
+                                    const nextTiers = pricing.tiers.filter((_, i) => i !== idx)
+                                    if (nextTiers.length > 0) {
+                                      nextTiers[nextTiers.length - 1] = {
+                                        ...nextTiers[nextTiers.length - 1],
+                                        up_to: null,
+                                      }
+                                    }
+                                    setPortTariff(portName, {
+                                      ...tariff,
+                                      pricing: { kind: 'monthly_tiered', tiers: nextTiers },
+                                    })
+                                  }}
+                                >
+                                  ×
+                                </Button>
+                              ) : null}
+                            </div>
+                            <div className="ies-flex" style={{ gap: '4px' }}>
+                              <Input
+                                aria-label={`${portName} tier ${idx + 1} up_to`}
+                                value={isLast && tier.up_to === null ? '' : (tier.up_to?.value ?? '')}
+                                disabled={disabled || saving || isLast}
+                                placeholder={isLast ? (zh ? '末档无上限' : 'Open-ended') : '1000'}
+                                onChange={(e) => {
+                                  const nextTiers = pricing.tiers.map((tRow, i) =>
+                                    i === idx
+                                      ? { ...tRow, up_to: { value: e.target.value, unit: tRow.up_to?.unit ?? 'kWh' } }
+                                      : tRow,
+                                  )
+                                  setPortTariff(portName, {
+                                    ...tariff,
+                                    pricing: { kind: 'monthly_tiered', tiers: nextTiers },
+                                  })
+                                }}
+                              />
+                              <Input
+                                aria-label={`${portName} tier ${idx + 1} price`}
+                                value={tier.price.value}
+                                disabled={disabled || saving}
+                                placeholder="0.5"
+                                onChange={(e) => {
+                                  const nextTiers = pricing.tiers.map((tRow, i) =>
+                                    i === idx
+                                      ? { ...tRow, price: { ...tRow.price, value: e.target.value } }
+                                      : tRow,
+                                  )
+                                  setPortTariff(portName, {
+                                    ...tariff,
+                                    pricing: { kind: 'monthly_tiered', tiers: nextTiers },
+                                  })
+                                }}
+                              />
+                            </div>
+                          </div>
+                        )
+                      })}
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={disabled || saving}
+                        onClick={() => {
+                          const prevLast = pricing.tiers[pricing.tiers.length - 1]
+                          const unit = prevLast?.price.unit ?? defaultEnergyUnit(currency, portInfo?.unit ?? null)
+                          const updated = pricing.tiers.map((tRow, i) =>
+                            i === pricing.tiers.length - 1 && tRow.up_to === null
+                              ? { ...tRow, up_to: { value: '5000', unit: 'kWh' } }
+                              : tRow,
+                          )
+                          updated.push({ up_to: null, price: { value: '1.0', unit } })
+                          setPortTariff(portName, {
+                            ...tariff,
+                            pricing: { kind: 'monthly_tiered', tiers: updated },
+                          })
+                        }}
+                      >
+                        + {zh ? '新增档位' : 'Add tier'}
+                      </Button>
+                    </div>
+                  ) : null}
+
+                  {/* Optional max_capacity_charge */}
+                  <div style={{ marginTop: '4px', paddingTop: '6px', borderTop: '1px dashed var(--ies-border)' }}>
+                    <label className="ies-flex" style={{ gap: '6px', alignItems: 'center', fontSize: 'var(--ies-fs-xs)' }}>
+                      <input
+                        id={`mp-tariff-mcc-toggle-${portName}`}
+                        type="checkbox"
+                        checked={Boolean(tariff.max_capacity_charge)}
+                        disabled={disabled || saving}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setPortTariff(portName, {
+                              ...tariff,
+                              max_capacity_charge: {
+                                rate: { value: '30', unit: defaultPowerRateUnit(currency, portInfo?.unit ?? null) },
+                                tax_category: tariff.tax_category || operatingCats[0]?.id || '',
+                              },
+                            })
+                          } else {
+                            const next = { ...tariff }
+                            delete next.max_capacity_charge
+                            setPortTariff(portName, next)
+                          }
+                        }}
+                      />
+                      <span>{zh ? '按月最大容量收费 (max_capacity_charge)' : 'Monthly max capacity charge'}</span>
+                    </label>
+                    {tariff.max_capacity_charge ? (
+                      <div className="ies-stack" style={{ gap: '4px', marginTop: '6px' }}>
+                        <div className="ies-flex" style={{ gap: '4px' }}>
+                          <Input
+                            id={`mp-tariff-mcc-rate-${portName}`}
+                            aria-label={`${portName} max capacity rate`}
+                            value={tariff.max_capacity_charge.rate.value}
+                            disabled={disabled || saving}
+                            onChange={(e) =>
+                              setPortTariff(portName, {
+                                ...tariff,
+                                max_capacity_charge: {
+                                  ...tariff.max_capacity_charge!,
+                                  rate: { ...tariff.max_capacity_charge!.rate, value: e.target.value },
+                                },
+                              })
+                            }
+                          />
+                          <Input
+                            id={`mp-tariff-mcc-unit-${portName}`}
+                            aria-label={`${portName} max capacity unit`}
+                            value={tariff.max_capacity_charge.rate.unit}
+                            disabled={disabled || saving}
+                            onChange={(e) =>
+                              setPortTariff(portName, {
+                                ...tariff,
+                                max_capacity_charge: {
+                                  ...tariff.max_capacity_charge!,
+                                  rate: { ...tariff.max_capacity_charge!.rate, unit: e.target.value },
+                                },
+                              })
+                            }
+                          />
+                        </div>
+                        {renderCategorySelect(
+                          `mp-tariff-mcc-cat-${portName}`,
+                          tariff.max_capacity_charge.tax_category,
+                          operatingCats,
+                          (cat) =>
+                            setPortTariff(portName, {
+                              ...tariff,
+                              max_capacity_charge: {
+                                ...tariff.max_capacity_charge!,
+                                tax_category: cat,
+                              },
+                            }),
+                          `${portName} max capacity tax category`,
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            )
+          })}
+
+          {availablePorts.length > 0 ? (
+            <div className="ies-flex" style={{ gap: '6px' }}>
+              <Select
+                id="mp-tariff-add-port"
+                aria-label={zh ? '选择端口' : 'Choose port'}
+                value={effectiveNewPort}
+                disabled={disabled || saving}
+                onChange={(e) => setNewPortName(e.target.value)}
+              >
+                {availablePorts.map((p) => (
+                  <option key={p.name} value={p.name}>
+                    {p.name} ({p.carrier})
+                  </option>
+                ))}
+              </Select>
+              <Button
+                id="mp-tariff-add-btn"
+                size="sm"
+                variant="secondary"
+                disabled={disabled || saving || !effectiveNewPort}
+                onClick={() => {
+                  const info = availablePorts.find((p) => p.name === effectiveNewPort)
+                  setPortTariff(effectiveNewPort, makeDefaultTariff(currency, info?.unit ?? null, operatingCats))
+                  setNewPortName('')
+                }}
+              >
+                + {zh ? '添加计价端口' : 'Add tariff'}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : (
+        /* ==================== NEW: construction[] + maintenance[] ==================== */
+        <div className="ies-stack" style={{ gap: 'var(--ies-space-3)' }}>
+          {/* Construction[] */}
+          <div className="ies-stack" style={{ gap: '6px' }}>
+            <div className="mp-param__head">
+              <strong>{zh ? '建设费 (construction[])' : 'Construction (construction[])'}</strong>
+              <Button
+                id="mp-cons-add-btn"
+                size="sm"
+                variant="secondary"
+                disabled={disabled || saving}
+                onClick={() =>
+                  setConstructionItems([
+                    ...constructionItems,
+                    makeDefaultConstruction(constructionItems.length, currency, capitalCats, propertyNames),
+                  ])
+                }
+              >
+                + {zh ? '新增科目' : 'Add item'}
+              </Button>
+            </div>
+            {constructionItems.map((item, idx) => (
+              <div
+                key={idx}
+                data-testid={`mp-cons-item-${idx}`}
+                style={{
+                  border: '1px solid var(--ies-border)',
+                  borderRadius: 'var(--ies-radius-sm)',
+                  padding: 'var(--ies-space-2)',
+                }}
+              >
+                <div className="mp-param__head" style={{ marginBottom: '4px' }}>
+                  <Input
+                    id={`mp-cons-id-${idx}`}
+                    aria-label={`construction[${idx}].id`}
+                    value={item.id}
+                    disabled={disabled || saving}
+                    placeholder="equip"
+                    onChange={(e) =>
+                      setConstructionItems(
+                        constructionItems.map((it, i) => (i === idx ? { ...it, id: e.target.value } : it)),
+                      )
+                    }
+                  />
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={disabled || saving}
+                    onClick={() => setConstructionItems(constructionItems.filter((_, i) => i !== idx))}
+                  >
+                    {zh ? '删除' : 'Remove'}
+                  </Button>
+                </div>
+                <div className="ies-stack" style={{ gap: '4px' }}>
+                  {renderCategorySelect(
+                    `mp-cons-cat-${idx}`,
+                    item.tax_category,
+                    capitalCats,
+                    (cat) =>
+                      setConstructionItems(
+                        constructionItems.map((it, i) => (i === idx ? { ...it, tax_category: cat } : it)),
+                      ),
+                    `construction[${idx}].tax_category`,
+                  )}
+                  <div className="ies-flex" style={{ gap: '4px', alignItems: 'center' }}>
+                    <span className="mp-sidebar__hint" style={{ minWidth: '42px' }}>{zh ? '固定' : 'Fixed'}</span>
+                    <Input
+                      id={`mp-cons-fixed-${idx}`}
+                      aria-label={`construction[${idx}].fixed`}
+                      value={item.fixed?.value ?? ''}
+                      disabled={disabled || saving}
+                      placeholder={zh ? '可选固定造价' : 'Optional fixed'}
+                      onChange={(e) => {
+                        const raw = e.target.value
+                        setConstructionItems(
+                          constructionItems.map((it, i) => {
+                            if (i !== idx) return it
+                            if (!raw.trim()) {
+                              const copy = { ...it }
+                              delete copy.fixed
+                              return copy
+                            }
+                            return { ...it, fixed: { value: raw, unit: it.fixed?.unit ?? currency } }
+                          }),
+                        )
+                      }}
+                    />
+                  </div>
+                  {(item.linear ?? []).map((term, tIdx) => (
+                    <div key={tIdx} className="ies-stack" style={{ gap: '4px', paddingLeft: '6px', borderLeft: '2px solid var(--ies-border)' }}>
+                      <div className="ies-flex" style={{ gap: '4px' }}>
+                        <Select
+                          aria-label={`construction[${idx}].linear[${tIdx}].property`}
+                          value={term.property}
+                          disabled={disabled || saving}
+                          onChange={(e) =>
+                            setConstructionItems(
+                              constructionItems.map((it, i) =>
+                                i === idx
+                                  ? {
+                                      ...it,
+                                      linear: (it.linear ?? []).map((ln, li) =>
+                                        li === tIdx ? { ...ln, property: e.target.value } : ln,
+                                      ),
+                                    }
+                                  : it,
+                              ),
+                            )
+                          }
+                        >
+                          {term.property && !propertyNames.includes(term.property) ? (
+                            <option value={term.property}>{term.property}</option>
+                          ) : null}
+                          {propertyNames.map((p) => (
+                            <option key={p} value={p}>{p}</option>
+                          ))}
+                        </Select>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={disabled || saving}
+                          onClick={() =>
+                            setConstructionItems(
+                              constructionItems.map((it, i) => {
+                                if (i !== idx) return it
+                                const nextLinear = (it.linear ?? []).filter((_, li) => li !== tIdx)
+                                const copy = { ...it }
+                                if (nextLinear.length === 0) delete copy.linear
+                                else copy.linear = nextLinear
+                                return copy
+                              }),
+                            )
+                          }
+                        >
+                          ×
+                        </Button>
+                      </div>
+                      <div className="ies-flex" style={{ gap: '4px' }}>
+                        <Input
+                          aria-label={`construction[${idx}].linear[${tIdx}].value`}
+                          value={term.unit_cost.value}
+                          disabled={disabled || saving}
+                          placeholder="1360"
+                          onChange={(e) =>
+                            setConstructionItems(
+                              constructionItems.map((it, i) =>
+                                i === idx
+                                  ? {
+                                      ...it,
+                                      linear: (it.linear ?? []).map((ln, li) =>
+                                        li === tIdx
+                                          ? { ...ln, unit_cost: { ...ln.unit_cost, value: e.target.value } }
+                                          : ln,
+                                      ),
+                                    }
+                                  : it,
+                              ),
+                            )
+                          }
+                        />
+                        <Input
+                          aria-label={`construction[${idx}].linear[${tIdx}].unit`}
+                          value={term.unit_cost.unit}
+                          disabled={disabled || saving}
+                          placeholder={`${currency}/kW`}
+                          onChange={(e) =>
+                            setConstructionItems(
+                              constructionItems.map((it, i) =>
+                                i === idx
+                                  ? {
+                                      ...it,
+                                      linear: (it.linear ?? []).map((ln, li) =>
+                                        li === tIdx
+                                          ? { ...ln, unit_cost: { ...ln.unit_cost, unit: e.target.value } }
+                                          : ln,
+                                      ),
+                                    }
+                                  : it,
+                              ),
+                            )
+                          }
+                        />
+                      </div>
+                    </div>
+                  ))}
+                  {propertyNames.length > 0 ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={disabled || saving}
+                      onClick={() =>
+                        setConstructionItems(
+                          constructionItems.map((it, i) =>
+                            i === idx
+                              ? {
+                                  ...it,
+                                  linear: [
+                                    ...(it.linear ?? []),
+                                    { property: propertyNames[0], unit_cost: { value: '0', unit: `${currency}/kW` } },
+                                  ],
+                                }
+                              : it,
+                          ),
+                        )
+                      }
+                    >
+                      + {zh ? '线性因子' : 'Linear term'}
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Maintenance[] */}
+          <div className="ies-stack" style={{ gap: '6px' }}>
+            <div className="mp-param__head">
+              <strong>{zh ? '维护费 (maintenance[])' : 'Maintenance (maintenance[])'}</strong>
+              <Button
+                id="mp-maint-add-btn"
+                size="sm"
+                variant="secondary"
+                disabled={disabled || saving}
+                onClick={() =>
+                  setMaintenanceItems([
+                    ...maintenanceItems,
+                    makeDefaultMaintenance(maintenanceItems.length, currency, operatingCats),
+                  ])
+                }
+              >
+                + {zh ? '新增维护' : 'Add item'}
+              </Button>
+            </div>
+            {maintenanceItems.map((item, idx) => {
+              const allowedCats = item.kind === 'annual_series' ? taxCategories : operatingCats
+              return (
+                <div
+                  key={idx}
+                  data-testid={`mp-maint-item-${idx}`}
+                  style={{
+                    border: '1px solid var(--ies-border)',
+                    borderRadius: 'var(--ies-radius-sm)',
+                    padding: 'var(--ies-space-2)',
+                  }}
+                >
+                  <div className="mp-param__head" style={{ marginBottom: '4px' }}>
+                    <Input
+                      id={`mp-maint-id-${idx}`}
+                      aria-label={`maintenance[${idx}].id`}
+                      value={item.id}
+                      disabled={disabled || saving}
+                      onChange={(e) =>
+                        setMaintenanceItems(
+                          maintenanceItems.map((it, i) => (i === idx ? { ...it, id: e.target.value } : it)),
+                        )
+                      }
+                    />
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={disabled || saving}
+                      onClick={() => setMaintenanceItems(maintenanceItems.filter((_, i) => i !== idx))}
+                    >
+                      {zh ? '删除' : 'Remove'}
+                    </Button>
+                  </div>
+                  <div className="ies-stack" style={{ gap: '4px' }}>
+                    <Select
+                      id={`mp-maint-kind-${idx}`}
+                      aria-label={`maintenance[${idx}].kind`}
+                      value={item.kind}
+                      disabled={disabled || saving}
+                      onChange={(e) => {
+                        const kind = e.target.value as MaintenanceItemSpec['kind']
+                        let nextItem: MaintenanceItemSpec
+                        if (kind === 'annual_constant') {
+                          nextItem = {
+                            id: item.id,
+                            kind: 'annual_constant',
+                            tax_category: operatingCats[0]?.id ?? item.tax_category,
+                            unit_cost: { value: '0', unit: `${currency}/a` },
+                          }
+                        } else if (kind === 'annual_series') {
+                          nextItem = {
+                            id: item.id,
+                            kind: 'annual_series',
+                            tax_category: item.tax_category || taxCategories[0]?.id || '',
+                            schedule: { '1': { value: '0', unit: currency } },
+                          }
+                        } else {
+                          const firstPort = connectablePorts[0]
+                          nextItem = {
+                            id: item.id,
+                            kind: 'interface_flow',
+                            tax_category: operatingCats[0]?.id ?? item.tax_category,
+                            interface: firstPort?.name ?? '',
+                            aggregation: 'integrate_positive',
+                            unit_cost: { value: '0', unit: defaultEnergyUnit(currency, firstPort?.unit ?? null) },
+                          }
+                        }
+                        setMaintenanceItems(maintenanceItems.map((it, i) => (i === idx ? nextItem : it)))
+                      }}
+                    >
+                      <option value="annual_constant">{zh ? '年度固定/按规模 (annual_constant)' : 'Annual constant'}</option>
+                      <option value="annual_series">{zh ? '指定运营年/大修 (annual_series)' : 'Annual series / overhaul'}</option>
+                      <option value="interface_flow">{zh ? '按端口运行量 (interface_flow)' : 'Interface flow'}</option>
+                    </Select>
+
+                    {renderCategorySelect(
+                      `mp-maint-cat-${idx}`,
+                      item.tax_category,
+                      allowedCats,
+                      (cat) =>
+                        setMaintenanceItems(
+                          maintenanceItems.map((it, i) => (i === idx ? { ...it, tax_category: cat } : it)),
+                        ),
+                      `maintenance[${idx}].tax_category`,
+                    )}
+
+                    {item.kind === 'annual_constant' ? (
+                      <>
+                        <Select
+                          aria-label={`maintenance[${idx}].property`}
+                          value={item.property ?? ''}
+                          disabled={disabled || saving}
+                          onChange={(e) => {
+                            const prop = e.target.value
+                            setMaintenanceItems(
+                              maintenanceItems.map((it, i) => {
+                                if (i !== idx || it.kind !== 'annual_constant') return it
+                                if (!prop) {
+                                  const copy = { ...it }
+                                  delete copy.property
+                                  return copy
+                                }
+                                return { ...it, property: prop }
+                              }),
+                            )
+                          }}
+                        >
+                          <option value="">{zh ? '无规模因子（固定年费）' : 'No property (fixed/year)'}</option>
+                          {propertyNames.map((p) => (
+                            <option key={p} value={p}>{p}</option>
+                          ))}
+                        </Select>
+                        <div className="ies-flex" style={{ gap: '4px' }}>
+                          <Input
+                            aria-label={`maintenance[${idx}].unit_cost.value`}
+                            value={item.unit_cost.value}
+                            disabled={disabled || saving}
+                            onChange={(e) =>
+                              setMaintenanceItems(
+                                maintenanceItems.map((it, i) =>
+                                  i === idx && it.kind === 'annual_constant'
+                                    ? { ...it, unit_cost: { ...it.unit_cost, value: e.target.value } }
+                                    : it,
+                                ),
+                              )
+                            }
+                          />
+                          <Input
+                            aria-label={`maintenance[${idx}].unit_cost.unit`}
+                            value={item.unit_cost.unit}
+                            disabled={disabled || saving}
+                            onChange={(e) =>
+                              setMaintenanceItems(
+                                maintenanceItems.map((it, i) =>
+                                  i === idx && it.kind === 'annual_constant'
+                                    ? { ...it, unit_cost: { ...it.unit_cost, unit: e.target.value } }
+                                    : it,
+                                ),
+                              )
+                            }
+                          />
+                        </div>
+                      </>
+                    ) : null}
+
+                    {item.kind === 'annual_series' ? (
+                      <div className="ies-stack" style={{ gap: '4px' }}>
+                        <Select
+                          aria-label={`maintenance[${idx}].property`}
+                          value={item.property ?? ''}
+                          disabled={disabled || saving}
+                          onChange={(e) => {
+                            const prop = e.target.value
+                            setMaintenanceItems(
+                              maintenanceItems.map((it, i) => {
+                                if (i !== idx || it.kind !== 'annual_series') return it
+                                if (!prop) {
+                                  const copy = { ...it }
+                                  delete copy.property
+                                  return copy
+                                }
+                                return { ...it, property: prop }
+                              }),
+                            )
+                          }}
+                        >
+                          <option value="">{zh ? '无规模因子（按年固定金额）' : 'No property (fixed per year)'}</option>
+                          {propertyNames.map((p) => (
+                            <option key={p} value={p}>{p}</option>
+                          ))}
+                        </Select>
+                        {Object.entries(item.schedule).map(([yr, atom]) => (
+                          <div key={yr} className="ies-flex" style={{ gap: '4px' }}>
+                            <Input
+                              aria-label={`maintenance[${idx}].year`}
+                              value={yr}
+                              disabled={disabled || saving}
+                              style={{ maxWidth: '58px' }}
+                              onChange={(e) => {
+                                const nextYr = e.target.value.trim()
+                                if (!nextYr || nextYr === yr) return
+                                const nextSched: Record<string, MonetaryAmountAtom> = {}
+                                for (const [k, v] of Object.entries(item.schedule)) {
+                                  nextSched[k === yr ? nextYr : k] = v
+                                }
+                                setMaintenanceItems(
+                                  maintenanceItems.map((it, i) =>
+                                    i === idx && it.kind === 'annual_series' ? { ...it, schedule: nextSched } : it,
+                                  ),
+                                )
+                              }}
+                            />
+                            <Input
+                              aria-label={`maintenance[${idx}].schedule[${yr}].value`}
+                              value={atom.value}
+                              disabled={disabled || saving}
+                              onChange={(e) =>
+                                setMaintenanceItems(
+                                  maintenanceItems.map((it, i) =>
+                                    i === idx && it.kind === 'annual_series'
+                                      ? {
+                                          ...it,
+                                          schedule: {
+                                            ...it.schedule,
+                                            [yr]: { ...atom, value: e.target.value },
+                                          },
+                                        }
+                                      : it,
+                                  ),
+                                )
+                              }
+                            />
+                            <Input
+                              aria-label={`maintenance[${idx}].schedule[${yr}].unit`}
+                              value={atom.unit}
+                              disabled={disabled || saving}
+                              onChange={(e) =>
+                                setMaintenanceItems(
+                                  maintenanceItems.map((it, i) =>
+                                    i === idx && it.kind === 'annual_series'
+                                      ? {
+                                          ...it,
+                                          schedule: {
+                                            ...it.schedule,
+                                            [yr]: { ...atom, unit: e.target.value },
+                                          },
+                                        }
+                                      : it,
+                                  ),
+                                )
+                              }
+                            />
+                          </div>
+                        ))}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={disabled || saving}
+                          onClick={() => {
+                            const existingYears = Object.keys(item.schedule).map((y) => Number(y)).filter(Number.isFinite)
+                            const nextYear = String(existingYears.length > 0 ? Math.max(...existingYears) + 1 : 1)
+                            setMaintenanceItems(
+                              maintenanceItems.map((it, i) =>
+                                i === idx && it.kind === 'annual_series'
+                                  ? {
+                                      ...it,
+                                      schedule: {
+                                        ...it.schedule,
+                                        [nextYear]: { value: '0', unit: it.property ? `${currency}/kW` : currency },
+                                      },
+                                    }
+                                  : it,
+                              ),
+                            )
+                          }}
+                        >
+                          + {zh ? '添加运营年' : 'Add year'}
+                        </Button>
+                      </div>
+                    ) : null}
+
+                    {item.kind === 'interface_flow' ? (
+                      <div className="ies-stack" style={{ gap: '4px' }}>
+                        <Select
+                          aria-label={`maintenance[${idx}].interface`}
+                          value={item.interface}
+                          disabled={disabled || saving}
+                          onChange={(e) =>
+                            setMaintenanceItems(
+                              maintenanceItems.map((it, i) =>
+                                i === idx && it.kind === 'interface_flow' ? { ...it, interface: e.target.value } : it,
+                              ),
+                            )
+                          }
+                        >
+                          {item.interface && !connectablePorts.some((p) => p.name === item.interface) ? (
+                            <option value={item.interface}>{item.interface}</option>
+                          ) : null}
+                          {connectablePorts.map((p) => (
+                            <option key={p.name} value={p.name}>{p.name}</option>
+                          ))}
+                        </Select>
+                        <Select
+                          aria-label={`maintenance[${idx}].aggregation`}
+                          value={item.aggregation}
+                          disabled={disabled || saving}
+                          onChange={(e) =>
+                            setMaintenanceItems(
+                              maintenanceItems.map((it, i) =>
+                                i === idx && it.kind === 'interface_flow'
+                                  ? { ...it, aggregation: e.target.value as 'integrate_positive' | 'sum_positive' }
+                                  : it,
+                              ),
+                            )
+                          }
+                        >
+                          <option value="integrate_positive">integrate_positive</option>
+                          <option value="sum_positive">sum_positive</option>
+                        </Select>
+                        <div className="ies-flex" style={{ gap: '4px' }}>
+                          <Input
+                            aria-label={`maintenance[${idx}].unit_cost.value`}
+                            value={item.unit_cost.value}
+                            disabled={disabled || saving}
+                            onChange={(e) =>
+                              setMaintenanceItems(
+                                maintenanceItems.map((it, i) =>
+                                  i === idx && it.kind === 'interface_flow'
+                                    ? { ...it, unit_cost: { ...it.unit_cost, value: e.target.value } }
+                                    : it,
+                                ),
+                              )
+                            }
+                          />
+                          <Input
+                            aria-label={`maintenance[${idx}].unit_cost.unit`}
+                            value={item.unit_cost.unit}
+                            disabled={disabled || saving}
+                            onChange={(e) =>
+                              setMaintenanceItems(
+                                maintenanceItems.map((it, i) =>
+                                  i === idx && it.kind === 'interface_flow'
+                                    ? { ...it, unit_cost: { ...it.unit_cost, unit: e.target.value } }
+                                    : it,
+                                ),
+                              )
+                            }
+                          />
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="ies-flex" style={{ gap: '6px', marginTop: 'var(--ies-space-3)' }}>
+        <Button
+          id="mp-econ-save"
+          size="sm"
+          loading={saving}
+          disabled={disabled || saving || !dirty}
+          onClick={() => void handleSave()}
+        >
+          {zh ? '保存经济参数' : 'Save economics'}
+        </Button>
+        <Button
+          id="mp-econ-clear"
+          size="sm"
+          variant="secondary"
+          disabled={disabled || saving || (!dirty && isEmptyEconomics(draft))}
+          onClick={() => void handleClear()}
+        >
+          {zh ? '清空' : 'Clear'}
+        </Button>
+      </div>
+    </div>
+  )
+}

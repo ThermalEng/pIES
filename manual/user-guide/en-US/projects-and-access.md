@@ -35,7 +35,7 @@ If upload reports missing device models or calculation plugins, install and enab
 - [Campus Heat Pump (ZIP)](/examples/campus-heat-pump.zip) includes a grid connection, electric demand, and a heat pump. It demonstrates heat-pump capacity planning.
 - [Campus PV and Gas Heating (ZIP)](/examples/campus-pv-gas.zip) includes grid-connected PV, a gas boiler, and heat demand. It demonstrates PV capacity planning and financial evaluation.
 
-Download a ZIP from the Help Center and import it using the steps above. You can clone it from the Projects list before submitting a calculation. Both demos include a calculation config and hourly data. For a trial run, use a construction period of 0 years, 1 operating year, a 1-year evaluation, an 8% discount rate, construction payments `[{"t":0,"ratio":1}]`, and maintenance expenses `[]`.
+Download a ZIP from the Help Center and import it using the steps above. You can clone it from the Projects list before submitting a calculation. Both demos include device-bound economics, a regional generic Finance Profile, a calculation config, and hourly data. For a trial run, use a construction period of 0 years, 1 operating year, a 1-year evaluation, an 8% (`0.08`) discount rate, and construction payments `[{"t":0,"ratio":1}]` (routine O&M and periodic overhauls are configured directly on `new` devices and are no longer entered at task submission).
 
 ## Project Versions and Historical Restore
 

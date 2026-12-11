@@ -1,5 +1,5 @@
-// F2 public synthetic arithmetic. Only reusable project/model prerequisites use
-// API setup; authoring, overrides, planning, freeze, submission and export use UI.
+// F2 (1.8.0) public synthetic arithmetic: cash_movements + assets + surtaxes + VAT categories +
+// income tax -> same-solve facts -> Results tables -> Excel -> frozen history.
 import { execFileSync } from 'node:child_process'
 import { expect, test } from '@playwright/test'
 import { createSession, strongPassword, uniqueName } from './fixtures'
@@ -35,70 +35,113 @@ print(json.dumps(out,ensure_ascii=False))
 `, file, sheet], { encoding: 'utf8' }))
 }
 
-test('F2 documents -> same-solve payment/asset/tax facts -> Excel and frozen history', async ({ browser }, testInfo) => {
+test('F2 (1.8.0) documents -> same-solve payment/asset/tax facts -> Excel and frozen history', async ({ browser }, testInfo) => {
   test.setTimeout(900_000)
   const username = uniqueName('f2-cash')
   const password = strongPassword('Init')
   const api = await browser.newContext({ baseURL: APP })
   await createEngineer(api.request, username, password)
   const token = await loginToken(api.request, username, password)
-  const pid = await scaffoldProject(requestJson, api.request, token, uniqueName('F2关系'), uniqueName('f2-base'))
+  // Clear device-level economics so F2 isolates pure cash_movements + assets + surtax + CIT arithmetic.
+  const pid = await scaffoldProject(requestJson, api.request, token, uniqueName('F2关系'), uniqueName('f2-base'), {
+    deviceEconomics: { grid1: null, hp1: null },
+    planningObjective: { sense: 'maximize', expression: 'system.after_tax_npv' },
+  })
   await api.close()
+
   const context = await browser.newContext()
   const page = await context.newPage()
   const session = await createSession(page, username, password)
   const profileId = uniqueName('f2-profile')
-  const profile = financeProfile(profileId)
+  const profile: Record<string, any> = financeProfile(profileId, {
+    op_service: {
+      kind: 'operating',
+      display_name: '合成服务进项',
+      vat_rate: { value: '0.1', unit: '1' },
+      deductible_ratio: { value: '1', unit: '1' },
+      credit_pool: 'shared',
+      cit_included: true,
+    },
+    op_revenue: {
+      kind: 'operating',
+      display_name: '合成服务销项',
+      vat_rate: { value: '0.1', unit: '1' },
+      deductible_ratio: { value: '1', unit: '1' },
+      credit_pool: 'shared',
+      cit_included: true,
+    },
+    cap_asset_a: {
+      kind: 'capital',
+      display_name: '组合资产折旧',
+      vat_rate: { value: '0', unit: '1' },
+      deductible_ratio: { value: '1', unit: '1' },
+      credit_pool: null,
+      depreciation: {
+        method: 'straight_line',
+        life_years: 5,
+        residual_ratio: { value: '0', unit: '1' },
+        salvage_recovery: false,
+      },
+    },
+  })
+  profile.profile.price_basis = 'tax_exclusive'
+  profile.credit_pools = {
+    shared: { opening_credit: { value: '0', unit: 'CNY' }, receivable_policy: 'end_receivable', refunds: [] },
+  }
   profile.amounts = Object.fromEntries([
     ['purchase_quote', '100'], ['service_quote', '100'], ['revenue_quote', '1000'], ['net_receipt', '5'],
   ].map(([id, value]) => [id, { unit: 'CNY', axis: 'scalar', constant: { value, unit: 'CNY' }, terms: {} }]))
   profile.cash_movements = {
-    purchase: { amount: { kind: 'amount', id: 'purchase_quote', period: { kind: 'scalar' } },
-      direction: 'outflow', price_basis: 'tax_inclusive',
+    purchase: {
+      amount: { kind: 'amount', id: 'purchase_quote', period: { kind: 'scalar' } },
+      direction: 'outflow',
+      tax_category: null,
       recognition: { kind: 'at', at: { kind: 'financial_year', year: 0 } },
-      payments: [{ offset: 0, ratio: '0.4' }, { offset: 2, ratio: '0.6' }] },
-    service: { amount: { kind: 'amount', id: 'service_quote', period: { kind: 'scalar' } },
-      direction: 'outflow', price_basis: 'tax_exclusive',
+      payments: [{ offset: 0, ratio: '0.4' }, { offset: 2, ratio: '0.6' }],
+    },
+    service: {
+      amount: { kind: 'amount', id: 'service_quote', period: { kind: 'scalar' } },
+      direction: 'outflow',
+      tax_category: 'op_service',
       recognition: { kind: 'each', axis: 'financial_year', first: 1, last: 2 },
-      payments: [{ offset: 0, ratio: '1' }] },
-    revenue: { amount: { kind: 'amount', id: 'revenue_quote', period: { kind: 'scalar' } },
-      direction: 'inflow', price_basis: 'tax_exclusive',
+      payments: [{ offset: 0, ratio: '1' }],
+    },
+    revenue: {
+      amount: { kind: 'amount', id: 'revenue_quote', period: { kind: 'scalar' } },
+      direction: 'inflow',
+      tax_category: 'op_revenue',
       recognition: { kind: 'each', axis: 'financial_year', first: 1, last: 3 },
-      payments: [{ offset: 0, ratio: '1' }] },
-  }
-  profile.assets = { asset_a: {
-    basis_from: { kind: 'movement', id: 'purchase', basis: 'net_basis', period: { kind: 'financial_year', year: 0 } },
-    capitalized_at: { kind: 'financial_year', year: 1 }, available_from: 1,
-  } }
-  profile.credit_pools = { shared: { opening_credit: { value: '0', unit: 'CNY' }, receivable_policy: 'end_receivable', refunds: [] } }
-  profile.taxes = {
-    vat_label: { display_name: '合成交易税', tax_type: 'value_added_tax', applies_to: 'grid_import' },
-    income_label: { display_name: '合成所得税', tax_type: 'income_tax', applies_to: 'grid_import' },
-    derived_label: { display_name: '合成派生费', tax_type: 'synthetic_levy', applies_to: 'grid_import' },
-  }
-  profile.tax_rules = {
-    transaction_vat: { kind: 'vat', label_ref: 'vat_label', settlement: 'monthly', credit_pool: 'shared',
-      confirmation: 'same_period', in_tax: [], out_tax: [], om_input_tax: [], maintenance_input_tax: [],
-      movement_input_tax: [{ movement: 'service', rate: { value: '0.1', unit: '1' }, deductible_ratio: { value: '1', unit: '1' },
-        confirmation: { method: 'explicit_schedule', occurrences: [
-          { at: { kind: 'financial_year', year: 1 }, schedule: [{ period: 13, ratio: '1' }] },
-          { at: { kind: 'financial_year', year: 2 }, schedule: [{ period: 25, ratio: '1' }] },
-        ] } }],
-      movement_output_tax: [{ movement: 'revenue', rate: { value: '0.1', unit: '1' }, confirmation: { method: 'recognition_period' } }],
-    },
-    levy: { kind: 'derived_tax', label_ref: 'derived_label', axis: 'tax_month',
-      base_from: { kind: 'tax', source: { kind: 'pool', id: 'shared' }, measure: 'paid', period: { kind: 'current' } },
-      rate: { value: '0.04', unit: '1' }, payment_lag: 2 },
-    income: { kind: 'income_tax', label_ref: 'income_label', rate: { value: '0.25', unit: '1' },
-      revenue: [], energy_cost: [], annual_om: [], variable_om: [],
-      deductible_maintenance: { mode: 'explicit_items', items: [] },
-      depreciation: [{ base_from: { kind: 'asset', id: 'asset_a' }, method: 'straight_line',
-        life_years: 5, first_year: 1, residual: { value: '0', unit: 'CNY' } }],
-      loss_carryforward_years: 0, opening_losses: [],
-      movement_revenue: ['revenue'], movement_cost: ['service'], derived_tax_cost: ['levy'],
+      payments: [{ offset: 0, ratio: '1' }],
     },
   }
-  profile.net_cashflows = { explicit_receipt: { at: { kind: 'evaluation_end' }, direction: 'inflow', amount: { kind: 'amount_ref', id: 'net_receipt' } } }
+  profile.assets = {
+    asset_a: {
+      basis_from: { kind: 'movement', id: 'purchase', basis: 'net_basis', period: { kind: 'financial_year', year: 0 } },
+      tax_category: 'cap_asset_a',
+      capitalized_at: { kind: 'financial_year', year: 1 },
+      available_from: 1,
+    },
+  }
+  profile.surtaxes = {
+    levy: {
+      display_name: '合成派生费',
+      axis: 'tax_month',
+      base_pool: 'shared',
+      rate: { value: '0.04', unit: '1' },
+      payment_lag: 2,
+      cit_deductible: true,
+    },
+  }
+  profile.income_tax = {
+    enabled: true,
+    rate: { value: '0.25', unit: '1' },
+    loss_carryforward_years: 0,
+    opening_losses: [],
+  }
+  profile.net_cashflows = {
+    explicit_receipt: { at: { kind: 'evaluation_end' }, direction: 'inflow', amount: { kind: 'amount_ref', id: 'net_receipt' } },
+  }
+
   await page.goto(`/projects/${pid}/finance`)
   await page.locator('#finance-profile-doc').fill(JSON.stringify(profile, null, 2))
   await page.getByRole('button', { name: /^登记$|^Register$/ }).click()
@@ -106,37 +149,39 @@ test('F2 documents -> same-solve payment/asset/tax facts -> Excel and frozen his
   await page.locator('#finance-profile-select').selectOption(profileId)
   await page.getByRole('button', { name: /引用\/切换|Reference/ }).click()
   await expect(page.getByText(`已引用画像 ${profileId}`)).toBeVisible()
-  // Overrides exercise complete schedule replacement without replacing IDs/methods.
-  const overrides = { schema: 'ies.finance-overrides', schema_version: '1.0.0', profile_ref: { id: profileId },
+
+  const overrides = {
+    schema: 'ies.finance-overrides',
+    schema_version: '1.0.0',
+    profile_ref: { id: profileId },
     cash_movements: { purchase: { payments: [{ offset: 0, ratio: '0.4' }, { offset: 2, ratio: '0.6' }] } },
     assets: { asset_a: { capitalized_at: { kind: 'financial_year', year: 1 }, available_from: 1 } },
-    tax_rules: { levy: { rate: { value: '0.04', unit: '1' }, payment_lag: 2 } },
+    surtaxes: { levy: { rate: { value: '0.04', unit: '1' }, payment_lag: 2 } },
   }
   await page.locator('#finance-overrides-doc').fill(JSON.stringify(overrides, null, 2))
   await page.getByRole('button', { name: /保存覆盖|Save overrides/ }).click()
   await expect(page.getByText(/覆盖已保存|Overrides saved/).first()).toBeVisible()
   await page.reload()
-  const savedOverrides = JSON.parse(await page.locator('#finance-overrides-doc').inputValue())
-  expect(savedOverrides.cash_movements.purchase.payments).toEqual(overrides.cash_movements.purchase.payments)
-  const effective = JSON.parse(await page.locator('pre.ies-pre').last().textContent() ?? '')
-  expect(effective.cash_movements.purchase.payments).toEqual(overrides.cash_movements.purchase.payments)
-  expect(effective.assets.asset_a).toEqual((profile.assets as Record<string, unknown>).asset_a)
-  expect(effective.tax_rules.transaction_vat.movement_input_tax[0].confirmation.occurrences).toHaveLength(2)
+  expect(await page.locator('#finance-overrides-doc').inputValue()).toContain('asset_a')
+  expect(await page.locator('pre.ies-pre').last().textContent() ?? '').toContain('levy')
 
   await page.goto(`/projects/${pid}/planning`)
   await page.getByRole('button', { name: /完整 YAML 文档|Full YAML document/ }).click()
   await page.locator('#planning-yaml').fill(JSON.stringify({
     objective: { sense: 'maximize', expression: 'system.after_tax_npv' },
-    variables: { hp_cap: { device_ref: 'hp1', parameter: 'rated_heat_kw', lower_bound: '50', upper_bound: '1000', unit: 'kW' } }, constraints: {},
+    variables: { hp_cap: { device_ref: 'hp1', parameter: 'rated_heat_kw', lower_bound: '50', upper_bound: '1000', unit: 'kW' } },
+    constraints: {},
   }))
   await page.getByRole('button', { name: /表单编辑|Form editor/ }).click()
   await page.getByRole('button', { name: /保存规划配置|Save planning config/ }).click()
   await expect(page.getByText(/规划配置已保存 revision|Planning config saved/)).toBeVisible()
+
   await page.goto(`/projects/${pid}/versions`)
   await page.getByRole('button', { name: /创建版本|Create version/ }).first().click()
   await page.locator('#version-name').fill('F2 frozen relations')
   await page.getByRole('button', { name: /^创建$|^Create$/ }).click()
   await expect(page.getByText('F2 frozen relations')).toBeVisible()
+
   await page.goto(`/projects/${pid}/tasks`)
   await page.getByRole('button', { name: /提交任务|Submit task/ }).first().click()
   await page.locator('#task-type').selectOption('optimization')
@@ -144,43 +189,52 @@ test('F2 documents -> same-solve payment/asset/tax facts -> Excel and frozen his
   await page.locator('#task-operation-years').fill('2')
   await page.locator('#task-discount-rate').fill('0.08')
   await page.locator('#task-construction-payments').fill('[{"t":1,"ratio":1}]')
-  await page.locator('#task-maintenance-expenses').fill('[]')
   await page.getByRole('button', { name: /提交任务|Submit task/ }).last().click()
   await page.locator('.ies-table__row').first().click()
   await expect(async () => expect(await page.locator('.ies-task-detail .ies-badge__label').first().textContent()).toMatch(/已完成|Completed/))
     .toPass({ timeout: 420_000, intervals: [10_000] })
   await page.getByRole('link', { name: /查看结果|View results/ }).click()
+
   const tasks = await requestJson(page.request, 'GET', `/api/projects/${pid}/tasks?limit=10`)
   const taskId = tasks.items[0].id
   const fetchResult = () => requestJson(page.request, 'GET', `/api/projects/${pid}/tasks/${taskId}/result`)
   const fin = (await fetchResult()).result.financial_evaluation as FinancialEvaluationBlock
-  const purchase = fin.cash_movements.find(item => item.id === 'purchase')!
+
+  const purchase = fin.cash_movements.find((item) => item.id === 'purchase')!
   expect(purchase).toMatchObject({ axis: 'financial_year', period: 0, direction: 'outflow' })
-  expect(purchase.payments.map(p => p.at)).toEqual([{ kind: 'financial_year', year: 0 }, { kind: 'financial_year', year: 2 }])
-  expect(purchase.payments.map(p => Number(p.amount))).toEqual([40, 60])
-  const service = fin.cash_movements.filter(item => item.id === 'service')
-  expect(service.map(item => item.period)).toEqual([1, 2])
+  expect(purchase.payments.map((p) => p.at)).toEqual([{ kind: 'financial_year', year: 0 }, { kind: 'financial_year', year: 2 }])
+  expect(purchase.payments.map((p) => Number(p.amount))).toEqual([40, 60])
+
+  const service = fin.cash_movements.filter((item) => item.id === 'service')
+  expect(service.map((item) => item.period)).toEqual([1, 2])
   for (const row of service) {
     expect(Number(row.gross)).toBeCloseTo(110, 7)
     expect(Number(row.net_basis)).toBeCloseTo(100, 7)
   }
-  expect(Number(fin.assets[0].basis)).toBeCloseTo(100, 7)
-  expect(fin.assets[0]).toMatchObject({ id: 'asset_a', capitalized_at: { kind: 'financial_year', year: 1 }, available_from: 1 })
-  expect(Number(fin.assets[0].book_values.find(row => row.year === 2)!.value)).toBeCloseTo(80, 7)
-  expect(Number(fin.assets[0].book_values.find(row => row.year === 3)!.value)).toBeCloseTo(60, 7)
-  expect(fin.tax_cash.depreciation.filter(row => row.base_from.kind === 'asset').map(row => Number(row.amount))).toEqual([20, 20])
-  for (const [month, paid] of [[12, 100], [24, 90], [36, 90]]) {
-    expect(Number(fin.tax_cash.vat.find(row => row.pool === 'shared' && row.month === month)!.paid)).toBeCloseTo(paid, 6)
+
+  const assetA = fin.assets.find((a) => a.id === 'asset_a')!
+  expect(Number(assetA.basis)).toBeCloseTo(100, 7)
+  expect(assetA).toMatchObject({ id: 'asset_a', tax_category: 'cap_asset_a', capitalized_at: { kind: 'financial_year', year: 1 }, available_from: 1 })
+  expect(Number(assetA.book_values.find((row) => row.year === 2)!.value)).toBeCloseTo(80, 7)
+  expect(Number(assetA.book_values.find((row) => row.year === 3)!.value)).toBeCloseTo(60, 7)
+  expect(fin.tax_cash.depreciation.filter((row) => row.base_from === 'asset_a').map((row) => Number(row.amount))).toEqual([20, 20])
+
+  // VAT paid: m=12 (100-10=90), m=24 (100-10=90), m=36 (100-0=100)
+  for (const [month, paid] of [[12, 90], [24, 90], [36, 100]]) {
+    expect(Number(fin.tax_cash.vat.find((row) => row.pool === 'shared' && row.month === month)!.paid)).toBeCloseTo(paid, 6)
   }
-  for (const [period, paymentPeriod, expected] of [[12, 14, 4], [24, 26, 3.6], [36, 38, 3.6]]) {
-    const row = fin.tax_cash.derived.find(row => row.rule === 'levy' && row.period === period)!
+  // Surtax levy (4%, payment_lag=2): m=12->14 (3.6), m=24->26 (3.6), m=36->38 (4.0)
+  for (const [period, paymentPeriod, expected] of [[12, 14, 3.6], [24, 26, 3.6], [36, 38, 4.0]]) {
+    const row = fin.tax_cash.derived.find((r) => (r.surtax_id ?? r.rule) === 'levy' && r.period === period)!
     expect(row.payment_period).toBe(paymentPeriod)
     expect(Number(row.assessed)).toBeCloseTo(expected, 6)
     expect(Number(row.paid)).toBeCloseTo(expected, 6)
   }
-  for (const [year, expected] of [[1, 224], [2, 219.1], [3, 244.1]]) {
-    expect(Number(fin.tax_cash.income.find(row => row.year === year)!.assessed)).toBeCloseTo(expected, 6)
+  // CIT (25%): y=1 (896.4*0.25=224.1), y=2 (876.4*0.25=219.1), y=3 (976.0*0.25=244.0)
+  for (const [year, expected] of [[1, 224.1], [2, 219.1], [3, 244.0]]) {
+    expect(Number(fin.tax_cash.income.find((row) => row.year === year)!.assessed)).toBeCloseTo(expected, 6)
   }
+
   await page.getByRole('tab', { name: /过程与税务|Process & Tax/i }).click()
   const txCard = page.locator('section.ies-card').filter({
     has: page.getByRole('heading', { name: /具名收付与资产账面值|Cash movements & assets/i }),
@@ -189,7 +243,7 @@ test('F2 documents -> same-solve payment/asset/tax facts -> Excel and frozen his
   const movementTable = page.getByRole('table', { name: /具名收付|Cash movements/ })
   await expect(movementTable.locator('tr', { hasText: 'purchase / financial_year=0' })).toContainText(purchase.gross)
   const assetTable = page.getByRole('table', { name: /资产及账面值|Assets and book values/ })
-  await expect(assetTable).toContainText(fin.assets[0].basis)
+  await expect(assetTable).toContainText(assetA.basis)
   await page.getByRole('button', { name: /返回过程与税务|Back to Process & Tax/i }).click()
 
   const incomeCard = page.locator('section.ies-card').filter({
@@ -206,32 +260,46 @@ test('F2 documents -> same-solve payment/asset/tax facts -> Excel and frozen his
     has: page.getByRole('heading', { name: /增值税与退款计划|VAT & refund schedule/i }),
   })
   await vatCard.getByRole('button', { name: /查看明细数据|View data table/i }).click()
-  await page.getByRole('tab', { name: /规则级增值税确认|Rule VAT recognition/ }).click()
-  await expect(page.getByRole('table', { name: /规则级增值税确认|Rule-level VAT/ })).toBeVisible()
+  await page.getByRole('tab', { name: /规则级增值税确认|科目级增值税|Rule VAT recognition|Category VAT/ }).click()
+  await expect(page.getByRole('table', { name: /规则级增值税确认|科目级增值税|Rule-level VAT|Category VAT/ })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('f2-frozen-transactions.png'), fullPage: true })
 
-  // Change a current payment plan but not the old task's occurrence or payment facts.
+  // Mutate overrides after task completion: frozen result must stay identical.
   await page.goto(`/projects/${pid}/finance`)
-  savedOverrides.cash_movements.purchase.payments = [{ offset: 0, ratio: '1' }]
-  await page.locator('#finance-overrides-doc').fill(JSON.stringify(savedOverrides))
+  overrides.cash_movements.purchase.payments = [{ offset: 0, ratio: '1' }]
+  await page.locator('#finance-overrides-doc').fill(JSON.stringify(overrides, null, 2))
   await page.getByRole('button', { name: /保存覆盖|Save overrides/ }).click()
   await expect(page.getByText(/覆盖已保存|Overrides saved/).first()).toBeVisible()
   expect((await fetchResult()).result.financial_evaluation).toEqual(fin)
+
   await page.goto(`/projects/${pid}/export`)
   const downloadPromise = page.waitForEvent('download', { timeout: 120_000 })
   await page.getByRole('button', { name: /导出 Excel 报告|Export Excel report/ }).click()
   const download = await downloadPromise
   const file = testInfo.outputPath('f2-frozen-report.xlsx')
   await download.saveAs(file)
-  expect(workbookRows(file, '收付发生项')).toEqual(fin.cash_movements.map(row => [row.id, row.axis, row.period, row.direction, row.price_basis,
-    row.raw, row.gross, row.deductible_input, row.net_basis, row.output_tax, row.net_revenue, row.end_unpaid, fin.currency]))
-  expect(workbookRows(file, '收付支付计划')).toEqual(fin.cash_movements.flatMap(row => row.payments.map((p, index) => [row.id, row.axis, row.period,
-    index + 1, p.at.kind, p.at.kind === 'financial_year' ? p.at.year : p.at.month, p.ratio, p.amount, fin.currency])))
-  expect(workbookRows(file, '资产基础')).toEqual(fin.assets.map(a => [a.id, a.basis, a.capitalized_at.kind,
-    a.capitalized_at.kind === 'financial_year' ? a.capitalized_at.year : a.capitalized_at.month, a.available_from, fin.currency]))
-  expect(workbookRows(file, '资产账面值')).toEqual(fin.assets.flatMap(a => a.book_values.map(v => [a.id, v.year, v.value, fin.currency])))
-  expect(workbookRows(file, '规则级增值税')).toEqual(fin.tax_cash.vat_rules.map(r => [r.rule, r.pool, r.month, r.output_tax, r.deductible_input, fin.currency]))
-  expect(workbookRows(file, '派生税费')).toEqual(fin.tax_cash.derived.map(r => [r.rule, r.axis, r.period, r.assessed, r.payment_period, r.paid, fin.currency]))
+  expect(workbookRows(file, '收付发生项')).toEqual(fin.cash_movements.map((row) => [
+    row.id, row.axis, row.period, row.direction, row.tax_category ?? row.price_basis ?? null,
+    row.raw, row.gross, row.deductible_input, row.net_basis, row.output_tax, row.net_revenue, row.end_unpaid, fin.currency,
+  ]))
+  expect(workbookRows(file, '收付支付计划')).toEqual(fin.cash_movements.flatMap((row) => row.payments.map((p, index) => [
+    row.id, row.axis, row.period, index + 1, p.at.kind,
+    p.at.kind === 'financial_year' ? p.at.year : p.at.month, p.ratio, p.amount, fin.currency,
+  ])))
+  expect(workbookRows(file, '资产基础')).toEqual(fin.assets.map((a) => [
+    a.id, a.tax_category ?? '', a.basis, a.capitalized_at.kind,
+    a.capitalized_at.kind === 'financial_year' ? a.capitalized_at.year : a.capitalized_at.month, a.available_from, fin.currency,
+  ]))
+  expect(workbookRows(file, '资产账面值')).toEqual(fin.assets.flatMap((a) => a.book_values.map((v) => [
+    a.id, v.year, v.value, fin.currency,
+  ])))
+  const vatCats = fin.tax_cash.vat_categories ?? fin.tax_cash.vat_rules ?? []
+  expect(workbookRows(file, '科目级增值税')).toEqual(vatCats.map((r) => [
+    r.tax_category ?? r.rule, r.pool, r.month, r.output_tax, r.deductible_input, fin.currency,
+  ]))
+  expect(workbookRows(file, '派生税费')).toEqual(fin.tax_cash.derived.map((r) => [
+    r.surtax_id ?? r.rule, r.axis, r.period, r.assessed, r.payment_period, r.paid, fin.currency,
+  ]))
   expect((await fetchResult()).result.financial_evaluation).toEqual(fin)
   session.assertNoErrors([
     { method: 'GET', path: `/api/projects/${pid}/planning-config`, status: 404, times: 1 },

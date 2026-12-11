@@ -29,7 +29,6 @@ async function submitEvaluationViaUI(page: Page): Promise<void> {
   await page.locator('#task-operation-years').fill('2')
   await page.locator('#task-discount-rate').fill('0.08')
   await page.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
-  await page.locator('#task-maintenance-expenses').fill('[]')
   const submitBtn = page.getByRole('button', { name: /提交任务|Submit task/i }).last()
   await expect(submitBtn).toBeEnabled({ timeout: 10_000 })
   await submitBtn.click({ timeout: 30_000 })

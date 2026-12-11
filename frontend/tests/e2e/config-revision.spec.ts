@@ -36,7 +36,7 @@ async function createProjectEnterConfig(page: Page, projectName: string): Promis
 /** 填写全部必填字段(精度由用户明确选择 medium)。 */
 async function fillConfig(page: Page, mode: string, timeLimit: string): Promise<void> {
   await page.locator('#calc-mode').fill(mode)
-  await page.locator('#calc-generator').fill('ies.generator.highs_milp@1.1.0')
+  await page.locator('#calc-generator').fill('ies.generator.highs_milp@1.2.0')
   await page.locator('#calc-solver').fill('ies.solver.highs@1.16.1')
   await page.locator('#calc-precision').selectOption('medium')
   await page.locator('#calc-time-limit').fill(timeLimit)
@@ -207,7 +207,6 @@ test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
     await dialog.locator('#task-operation-years').fill('1')
     await dialog.locator('#task-discount-rate').fill('0.08')
     await dialog.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 1}]')
-    await dialog.locator('#task-maintenance-expenses').fill('[]')
     const submitBtn = dialog.getByRole('button', { name: /^提交任务$|^Submit task$/i })
     await expect(submitBtn).toBeEnabled()
     await submitBtn.click()

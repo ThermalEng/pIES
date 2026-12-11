@@ -39,6 +39,8 @@ export interface QualityReportDto {
     ranges?: { total?: number | null } | null
   } | null
   price_object_id?: string | null
+  row_count?: number | null
+  unit?: string | null
 }
 
 // ---------------------------------------------------------------------------

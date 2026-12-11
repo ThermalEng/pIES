@@ -37,6 +37,7 @@ import {
   WorkerResourcesView,
 } from '../features/tasks'
 import { getCalcConfig } from '../features/config'
+import { getResult } from '../features/results'
 import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import { runValidation } from '../features/validation'
 import type { CreateForm, EvaluationField } from '../features/tasks'
@@ -224,7 +225,7 @@ export default function TasksPage() {
     project,
     selectedTaskId: selectedId,
     setSelectedTaskId: setSelectedId,
-    selectTaskWithDraft,
+    loadTaskIntoWorkspace,
     draftLoadingTaskId,
     versions,
     refreshDetailed,
@@ -603,7 +604,6 @@ export default function TasksPage() {
       ['operationYears', 'operation_years', 'task-operation-years'],
       ['discountRate', 'discount_rate', 'task-discount-rate'],
       ['constructionPayments', 'construction_payments', 'task-construction-payments'],
-      ['maintenanceExpenses', 'maintenance_expenses', 'task-maintenance-expenses'],
       ['comparison', 'comparison', 'task-comparison'],
     ] as const
     const errors = evaluationFieldErrors(formRef.current)
@@ -771,16 +771,9 @@ export default function TasksPage() {
                       clickable
                       className={inspectedId === tk.id ? 'ies-table__row--active' : undefined}
                       onClick={() => {
-                        if (draftLoadingTaskId !== null || tk.id === selectedId) return
+                        if (draftLoadingTaskId !== null) return
                         setActionError(null)
-                        dirtyRef.current = false
-                        void selectTaskWithDraft(tk.id).then((res) => {
-                          if (res.error !== null) {
-                            setActionError(res.error)
-                          } else if (res.loaded) {
-                            setFlash(t('ies.task.draft_loaded', { task_id: tk.id }))
-                          }
-                        })
+                        setSelectedId(tk.id)
                       }}
                     >
                       <TD className="ies-mono">#{tk.id}</TD>
@@ -839,14 +832,46 @@ export default function TasksPage() {
                       <span className="ies-badge__label">#{detail.id}</span>
                     </span>
                   </div>
-                  {detail.evidence.length > 0 ? (
-                    <Link
-                      className="ies-btn ies-btn--secondary ies-btn--sm"
-                      to={`/projects/${projectId}/results?package=${detail.evidence[0].package_id}`}
-                    >
-                      {t('ies.task.view_results')}
-                    </Link>
-                  ) : null}
+                  <div className="ies-form-row">
+                    {detail.calc_snapshot ? (
+                      <Button
+                        id="task-load-snapshot-btn"
+                        size="sm"
+                        variant="secondary"
+                        loading={draftLoadingTaskId === detail.id}
+                        disabled={draftLoadingTaskId !== null}
+                        onClick={() => {
+                          setActionError(null)
+                          dirtyRef.current = false
+                          void loadTaskIntoWorkspace(detail.id).then(async (res) => {
+                            if (res.error !== null) {
+                              setActionError(res.error)
+                              return
+                            }
+                            if (res.loaded) {
+                              try {
+                                const latestCfg = await getCalcConfig(projectId)
+                                setConfig(latestCfg)
+                              } catch {
+                                setConfig(null)
+                              }
+                              setFlash(t('ies.task.draft_loaded', { task_id: detail.id }))
+                            }
+                          })
+                        }}
+                      >
+                        {t('ies.task.load_snapshot')}
+                      </Button>
+                    ) : null}
+                    {detail.evidence.length > 0 ? (
+                      <Link
+                        className="ies-btn ies-btn--secondary ies-btn--sm"
+                        to={`/projects/${projectId}/results?package=${detail.evidence[0].package_id}`}
+                      >
+                        {t('ies.task.view_results')}
+                      </Link>
+                    ) : null}
+                  </div>
                 </div>
 
                 {detail.status === 'running' || detail.status === 'queued' || detail.status === 'cancelling' ? (
@@ -1235,40 +1260,171 @@ export default function TasksPage() {
               onChange={(e) => updateForm({ ...form, constructionPayments: e.target.value })}
             />
           </FormField>
-          <p id="task-construction-payments-contract" className="ies-form-message">
+          <p id="task-construction-payments-contract" className="ies-form-message" style={{ marginBottom: 'var(--ies-space-2)' }}>
             {t('ies.task.construction_payments_hint')}
           </p>
-          <FormField
-            label={t('ies.task.maintenance_expenses')}
-            htmlFor="task-maintenance-expenses"
-            required
-            error={evaluationError('maintenanceExpenses', 'maintenance_expenses')}
-            semantics={domainSemantics(platformSemantics, 'evaluation', 'maintenance_expenses')}
-          >
-            <Textarea
-              id="task-maintenance-expenses"
-              invalid={Boolean(evaluationError('maintenanceExpenses', 'maintenance_expenses'))}
-              aria-describedby={evaluationError('maintenanceExpenses', 'maintenance_expenses') ? 'task-maintenance-expenses-hint task-maintenance-expenses-contract' : 'task-maintenance-expenses-contract'}
-              value={form.maintenanceExpenses}
-              placeholder={t('ies.task.maintenance_expenses_placeholder')}
-              rows={3}
-              onChange={(e) => updateForm({ ...form, maintenanceExpenses: e.target.value })}
-            />
-          </FormField>
-          <p id="task-maintenance-expenses-contract" className="ies-form-message" style={{ marginBottom: 'var(--ies-space-2)' }}>
-            {t('ies.task.maintenance_expenses_hint')}
-          </p>
-          <FormField
-            label={t('ies.task.comparison')}
-            htmlFor="task-comparison"
-            error={evaluationError('comparison', 'comparison')}
-            semantics={domainSemantics(platformSemantics, 'evaluation', 'comparison')}
-          >
-            <textarea id="task-comparison" className="ies-input" rows={8}
-              value={form.comparison} aria-describedby="task-comparison-contract"
-              onChange={(e) => updateForm({ ...form, comparison: e.target.value })} />
-          </FormField>
-          <p id="task-comparison-contract" className="ies-form-message">{t('ies.task.comparison_hint')}</p>
+          {(() => {
+            let parsedCmp: Record<string, unknown> | null = null
+            if (form.comparison.trim()) {
+              try {
+                const raw = JSON.parse(form.comparison) as unknown
+                if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+                  parsedCmp = raw as Record<string, unknown>
+                }
+              } catch {
+                parsedCmp = null
+              }
+            }
+            const cmpMode =
+              parsedCmp?.mode === 'difference' || parsedCmp?.mode === 'reference'
+                ? parsedCmp.mode
+                : 'absolute'
+            const baselineObj =
+              parsedCmp && typeof parsedCmp.baseline === 'object' && parsedCmp.baseline !== null
+                ? (parsedCmp.baseline as Record<string, unknown>)
+                : null
+            const baselineTaskId =
+              baselineObj?.kind === 'task_result' && typeof baselineObj.task_id === 'number'
+                ? String(baselineObj.task_id)
+                : ''
+            const comparabilityObj =
+              parsedCmp && typeof parsedCmp.comparability === 'object' && parsedCmp.comparability !== null
+                ? (parsedCmp.comparability as Record<string, unknown>)
+                : null
+            const serviceBasis = typeof comparabilityObj?.service_basis === 'string' ? comparabilityObj.service_basis : ''
+            const differences = typeof comparabilityObj?.differences === 'string' ? comparabilityObj.differences : ''
+            const completedTasks = (tasks ?? []).filter((tk) => tk.status === 'completed')
+
+            const applyComparisonObj = (nextObj: Record<string, unknown> | null) => {
+              updateForm({
+                ...formRef.current,
+                comparison: nextObj ? JSON.stringify(nextObj, null, 2) : '',
+              })
+            }
+
+            const onModeChange = (nextMode: string) => {
+              if (nextMode === 'absolute') {
+                applyComparisonObj(null)
+                return
+              }
+              const base: Record<string, unknown> = parsedCmp ? { ...parsedCmp } : {}
+              base.mode = nextMode
+              if (!base.comparability || typeof base.comparability !== 'object') {
+                base.comparability = { service_basis: '', differences: '' }
+              }
+              if (!base.facts || typeof base.facts !== 'object') {
+                base.facts = {}
+              }
+              applyComparisonObj(base)
+            }
+
+            const onSelectBaselineTask = async (rawTaskId: string) => {
+              const numId = Number(rawTaskId)
+              if (!rawTaskId || !Number.isInteger(numId)) return
+              let evidenceId = 0
+              try {
+                const res = await getResult(projectId, numId)
+                evidenceId = res.evidence_package_id ?? 0
+              } catch {
+                evidenceId = 0
+              }
+              const base: Record<string, unknown> = parsedCmp ? { ...parsedCmp } : { mode: cmpMode }
+              if (base.mode !== 'difference' && base.mode !== 'reference') base.mode = 'difference'
+              base.baseline = {
+                kind: 'task_result',
+                task_id: numId,
+                ...(evidenceId > 0 ? { evidence_id: evidenceId } : {}),
+              }
+              if (!base.comparability || typeof base.comparability !== 'object') {
+                base.comparability = { service_basis: serviceBasis, differences }
+              }
+              if (!base.facts || typeof base.facts !== 'object') {
+                base.facts = {}
+              }
+              applyComparisonObj(base)
+            }
+
+            const onComparabilityChange = (field: 'service_basis' | 'differences', value: string) => {
+              const base: Record<string, unknown> = parsedCmp ? { ...parsedCmp } : { mode: cmpMode }
+              const prevCmp =
+                base.comparability && typeof base.comparability === 'object'
+                  ? (base.comparability as Record<string, unknown>)
+                  : {}
+              base.comparability = { ...prevCmp, [field]: value }
+              applyComparisonObj(base)
+            }
+
+            return (
+              <>
+                <FormField
+                  label={t('ies.task.comparison')}
+                  htmlFor="task-comparison-mode"
+                  semantics={domainSemantics(platformSemantics, 'evaluation', 'comparison')}
+                >
+                  <Select
+                    id="task-comparison-mode"
+                    value={cmpMode}
+                    onChange={(e) => onModeChange(e.target.value)}
+                  >
+                    <option value="absolute">{t('ies.task.comparison_mode_absolute')}</option>
+                    <option value="difference">{t('ies.task.comparison_mode_difference')}</option>
+                    <option value="reference">{t('ies.task.comparison_mode_reference')}</option>
+                  </Select>
+                </FormField>
+                {cmpMode !== 'absolute' ? (
+                  <div className="ies-subblock" style={{ marginBottom: 'var(--ies-space-2)' }}>
+                    <FormField
+                      label={t('ies.task.comparison_baseline_task')}
+                      htmlFor="task-comparison-baseline-task"
+                    >
+                      <Select
+                        id="task-comparison-baseline-task"
+                        value={baselineTaskId}
+                        onChange={(e) => void onSelectBaselineTask(e.target.value)}
+                      >
+                        <option value="">{t('ies.task.comparison_baseline_choose')}</option>
+                        {completedTasks.map((tk) => (
+                          <option key={tk.id} value={String(tk.id)}>
+                            #{tk.id} ({tk.type})
+                          </option>
+                        ))}
+                      </Select>
+                    </FormField>
+                    <FormField
+                      label={t('ies.task.comparison_service_basis')}
+                      htmlFor="task-comparison-service-basis"
+                    >
+                      <Input
+                        id="task-comparison-service-basis"
+                        value={serviceBasis}
+                        onChange={(e) => onComparabilityChange('service_basis', e.target.value)}
+                      />
+                    </FormField>
+                    <FormField
+                      label={t('ies.task.comparison_differences')}
+                      htmlFor="task-comparison-differences"
+                    >
+                      <Input
+                        id="task-comparison-differences"
+                        value={differences}
+                        onChange={(e) => onComparabilityChange('differences', e.target.value)}
+                      />
+                    </FormField>
+                  </div>
+                ) : null}
+                <FormField
+                  label={t('ies.task.comparison_json')}
+                  htmlFor="task-comparison"
+                  error={evaluationError('comparison', 'comparison')}
+                >
+                  <textarea id="task-comparison" className="ies-input" rows={6}
+                    value={form.comparison} aria-describedby="task-comparison-contract"
+                    onChange={(e) => updateForm({ ...form, comparison: e.target.value })} />
+                </FormField>
+                <p id="task-comparison-contract" className="ies-form-message">{t('ies.task.comparison_hint')}</p>
+              </>
+            )
+          })()}
         </fieldset>
 
         {formError ? (

@@ -29,7 +29,6 @@ test('F3 exact sealed baseline -> comparison document -> frozen differences and 
     await page.locator('#task-operation-years').fill('1')
     await page.locator('#task-discount-rate').fill('0.08')
     await page.locator('#task-construction-payments').fill('[{"t":0,"ratio":1}]')
-    await page.locator('#task-maintenance-expenses').fill('[]')
     await page.locator('#task-comparison').fill(comparison)
     const response = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/projects/${pid}/tasks`))
     await page.getByRole('button', { name: /提交任务|Submit task/ }).last().click()
@@ -95,10 +94,15 @@ for p in z.namelist():
   expect(xml).toContain('difference')
 
   // Re-authoring uses the frozen values as declared input, not old server IDs.
+  // Clicking a task row only inspects details; explicitly clicking #task-load-snapshot-btn loads into workspace.
   await page.goto(`/projects/${pid}/tasks`)
   await page.locator('.ies-table__row').filter({ hasText: new RegExp(`#${baseline.tid}(?!\\d)`) }).first().click()
+  await expect(page.locator('.ies-task-detail')).toContainText(`#${baseline.tid}`)
+  await page.locator('#task-load-snapshot-btn').click()
   await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(`#${baseline.tid}`)
   await page.locator('.ies-table__row').filter({ hasText: new RegExp(`#${candidate.tid}(?!\\d)`) }).first().click()
+  await expect(page.locator('.ies-task-detail')).toContainText(`#${candidate.tid}`)
+  await page.locator('#task-load-snapshot-btn').click()
   await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(`#${candidate.tid}`)
   await page.getByRole('button', { name: /提交任务|Submit task/ }).first().click()
   const restored = JSON.parse(await page.locator('#task-comparison').inputValue())

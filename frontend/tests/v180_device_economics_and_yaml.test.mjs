@@ -1,0 +1,66 @@
+/**
+ * 1.8.0-S4 前端单测（YAML/JSON 解析与梯度计价凸性判定）：
+ * 1. shared/yamlDoc.ts: YAML 1.2 + 粘贴 JSON 双兼容解析，保留十进制原子 value/ratio 原文，拒绝非映射/语法错误；
+ * 2. DeviceEconomicsEditor: isTieredPricingNonConvex 凸/非凸判定（购入递减 & 售出递增）。
+ */
+
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+
+const require = createRequire(import.meta.url)
+const yamlDoc = require('/tmp/v180-yaml-doc.cjs')
+const econEditor = require('/tmp/v180-econ-editor.cjs')
+
+// 1. YAML + JSON parsing & decimal string preservation
+{
+  const yamlInput = [
+    'schema: ies.finance-profile',
+    'schema_version: "1.0.0"',
+    'tax_categories:',
+    '  op_elec:',
+    '    kind: operating',
+    '    vat_rate:',
+    '      value: 0.1300',
+    '      unit: "1"',
+    '    deductible_ratio:',
+    '      value: 1',
+    '      unit: "1"',
+  ].join('\n')
+  const parsed = yamlDoc.parseYamlOrJsonObject(yamlInput)
+  assert.equal(parsed.errorKind, null)
+  assert.equal(parsed.value.tax_categories.op_elec.vat_rate.value, '0.1300')
+  assert.equal(parsed.value.tax_categories.op_elec.deductible_ratio.value, '1')
+
+  // Pasted JSON works identically
+  const jsonParsed = yamlDoc.parseYamlOrJsonObject('{"schema":"ies.finance-overrides","profile_id":"cn"}')
+  assert.equal(jsonParsed.errorKind, null)
+  assert.equal(jsonParsed.value.profile_id, 'cn')
+
+  // Round-trip serialization
+  const dumped = yamlDoc.serializeYamlDoc(parsed.value)
+  assert.ok(dumped.includes('schema: ies.finance-profile'))
+  assert.deepEqual(yamlDoc.parseYamlOrJsonObject(dumped).value, parsed.value)
+
+  // Errors
+  assert.equal(yamlDoc.parseYamlOrJsonObject('   ').errorKind, 'empty')
+  assert.equal(yamlDoc.parseYamlOrJsonObject('[1, 2, 3]').errorKind, 'not_object')
+  assert.equal(yamlDoc.parseYamlOrJsonObject('a: [unclosed').errorKind, 'syntax')
+}
+
+// 2. Tiered pricing convexity detection
+{
+  const inc = [
+    { up_to: { value: '1000', unit: 'kWh' }, price: { value: '0.5', unit: 'CNY/kWh' } },
+    { up_to: null, price: { value: '0.9', unit: 'CNY/kWh' } },
+  ]
+  const dec = [
+    { up_to: { value: '1000', unit: 'kWh' }, price: { value: '0.9', unit: 'CNY/kWh' } },
+    { up_to: null, price: { value: '0.5', unit: 'CNY/kWh' } },
+  ]
+  assert.equal(econEditor.isTieredPricingNonConvex('purchase', inc), false)
+  assert.equal(econEditor.isTieredPricingNonConvex('purchase', dec), true)
+  assert.equal(econEditor.isTieredPricingNonConvex('sale', dec), false)
+  assert.equal(econEditor.isTieredPricingNonConvex('sale', inc), true)
+}
+
+console.log('1.8.0 YAML decimal preservation and tiered convexity checks passed')

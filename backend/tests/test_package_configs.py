@@ -2081,3 +2081,319 @@ def test_step_relation_import_proposal_rejects_invalid_historical_dependency(
         packages_uc.propose_import(db, importer, changed)
     assert expected in str(exc.value)
     assert "版本 " in str(exc.value)
+
+
+def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_coverage(
+    client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """1.8.0 设备内聚计价(time_series / monthly_daily)包导出导入全链路：
+
+    - 价格数据集未写入 dataset_bindings 仍随草稿与历史版本引用自动打包；
+    - 导入后新版本 quality_report.price_object_id 与草稿/历史版本 pricing.ref /
+      months[*].ref 全部同步重映射到新暂存对象 oid；
+    - 导入后经 _assembly_gate + _check_submit_coverage 无需重读 CSV 字节即可通过；
+    - 再次导出导入项目仍自动携带已重映射的价格数据集。
+    """
+    from device_testkit import seed_official_devices
+
+    from iesplan import dataset as dataset_domain
+    from iesplan import project as project_domain
+    from iesplan.application.datasets import create_dataset, upload_dataset_version
+    from iesplan.application.projects import create_version
+    from iesplan.application.projects.content_objects import load_content_object
+    from iesplan.application.tasks import submissions as submissions_mod
+    from iesplan.storage import object_info
+
+    def _price_csv(count: int, value: str) -> bytes:
+        rows = "\n".join(f"{i},{value}" for i in range(count))
+        return (
+            "# schema: ies.price-series\n"
+            "# schema_version: 1.0.0\n"
+            "# resolution: 1h\n"
+            "# unit: CNY/kWh\n"
+            "step,price\n"
+            f"{rows}\n"
+        ).encode()
+
+    def _monthly_pricing(oid: str) -> dict:
+        return {
+            "kind": "monthly_daily",
+            "months": {
+                str(m): {
+                    "ref": oid,
+                    "series_meta": {
+                        "resolution": "1h",
+                        "point_count": 24,
+                        "unit": "CNY/kWh",
+                    },
+                }
+                for m in range(1, 13)
+            },
+        }
+
+    owner = make_user(db, "v180_price_pkg_owner")
+    importer = make_user(db, "v180_price_pkg_importer")
+    seed_official_devices(db, owner.id)
+    seed_official_devices(db, importer.id)
+    db.commit()
+
+    pid = _create_project(client, owner, "1.8.0 价格序列包项目")
+    _setup_finance(client, owner, pid)
+    r_plan = client.put(
+        f"/api/projects/{pid}/planning-config",
+        json={
+            "planning_config": {
+                "objective": {"sense": "minimize", "expression": "0"},
+                "variables": {
+                    "cap": {
+                        "device_ref": "bat1",
+                        "parameter": "capacity_kwh",
+                        "lower_bound": "0",
+                        "upper_bound": "1000",
+                        "unit": "kWh",
+                    }
+                },
+                "constraints": {},
+            },
+            "expected_revision": None,
+        },
+        headers=_h(client, owner),
+    )
+    assert r_plan.status_code == 200, r_plan.text
+
+    # 上传两个价格数据集（均不写入 dataset_bindings），其中分月日曲线包含 v1/v2 两个版本
+    ds_ts = create_dataset(db, pid, "全年分时电价", user_id=owner.id)
+    ver_ts = upload_dataset_version(
+        db, ds_ts.id, "1h", _price_csv(8760, "0.65"), {}, user_id=owner.id
+    )
+    old_ts_oid = ver_ts.quality_report["price_object_id"]
+
+    ds_md = create_dataset(db, pid, "分月典型日电价", user_id=owner.id)
+    ver_md_v1 = upload_dataset_version(
+        db, ds_md.id, "1h", _price_csv(24, "0.38"), {}, user_id=owner.id
+    )
+    old_md_v1_oid = ver_md_v1.quality_report["price_object_id"]
+    ver_md_v2 = upload_dataset_version(
+        db, ds_md.id, "1h", _price_csv(24, "0.42"), {}, user_id=owner.id
+    )
+    old_md_v2_oid = ver_md_v2.quality_report["price_object_id"]
+    assert len({old_ts_oid, old_md_v1_oid, old_md_v2_oid}) == 3
+
+    def _tariffs(ts_oid: str, md_oid: str) -> dict:
+        return {
+            "energy_tariffs": {
+                "electricity_import": {
+                    "direction": "purchase",
+                    "tax_category": "op_elec",
+                    "pricing": {
+                        "kind": "time_series",
+                        "mode": "data_full",
+                        "ref": ts_oid,
+                        "series_meta": {
+                            "resolution": "1h",
+                            "point_count": 8760,
+                            "unit": "CNY/kWh",
+                        },
+                    },
+                },
+                "electricity_export": {
+                    "direction": "sale",
+                    "tax_category": "op_elec",
+                    "pricing": _monthly_pricing(md_oid),
+                },
+            }
+        }
+
+    r_draft1 = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "commands": [
+                {
+                    "id": "p1-grid",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "grid",
+                        "device_type": "ies.device.grid_connection",
+                        "kind": "existing",
+                        "economics": _tariffs(old_ts_oid, old_md_v1_oid),
+                    },
+                },
+                {
+                    "id": "p1-bat",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "bat1",
+                        "device_type": "ies.device.battery",
+                        "kind": "new",
+                        "params": {"capacity_kwh": 200, "rated_power_kw": 100},
+                    },
+                },
+                {
+                    "id": "p1-load",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "eload",
+                        "device_type": "ies.device.electric_load",
+                        "kind": "existing",
+                        "params": {"electricity_demand": 100.0},
+                    },
+                },
+                {
+                    "id": "p1-conn-gl",
+                    "unit": "model",
+                    "type": "model.upsert_connection",
+                    "payload": {
+                        "name": "c_gl",
+                        "from_device": "grid",
+                        "from_port": "electricity_import",
+                        "to_device": "eload",
+                        "to_port": "electricity_in",
+                    },
+                },
+                {
+                    "id": "p1-conn-gb",
+                    "unit": "model",
+                    "type": "model.upsert_connection",
+                    "payload": {
+                        "name": "c_gb",
+                        "from_device": "grid",
+                        "from_port": "electricity_import",
+                        "to_device": "bat1",
+                        "to_port": "electricity",
+                    },
+                },
+                {
+                    "id": "p1-conn-bg",
+                    "unit": "model",
+                    "type": "model.upsert_connection",
+                    "payload": {
+                        "name": "c_bg",
+                        "from_device": "bat1",
+                        "from_port": "electricity",
+                        "to_device": "grid",
+                        "to_port": "electricity_export",
+                    },
+                },
+            ]
+        },
+        headers=_h(client, owner),
+    )
+    assert r_draft1.status_code == 200, r_draft1.text
+    _create_hist_version(client, owner, pid, "v1-price-history")
+
+    # 草稿升级引用分月电价 v2，历史版本保留引用 v1
+    r_draft2 = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "commands": [
+                {
+                    "id": "p2-grid",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "grid",
+                        "economics": _tariffs(old_ts_oid, old_md_v2_oid),
+                    },
+                }
+            ]
+        },
+        headers=_h(client, owner),
+    )
+    assert r_draft2.status_code == 200, r_draft2.text
+
+    # 导出 ZIP：即使 dataset_bindings 为空，3 个价格序列版本均须随包导出
+    exported = _export_zip(client, owner, pid)
+    with zipfile.ZipFile(io.BytesIO(exported)) as zf:
+        manifest = json.loads(zf.read("manifest.json"))
+    assert len(manifest["files"]["datasets"]) == 3
+
+    # 提案并确认导入到新项目
+    proposal = packages_uc.propose_import(db, importer, exported)
+    imported = packages_uc.confirm_import(db, importer, proposal.id)
+    db.commit()
+
+    # 校验导入项目重建的 3 个价格版本均持有新 oid，且与 DatasetFile(data) 对象 oid 一致
+    imported_ds_ids = dataset_domain.list_dataset_ids(db, imported.id)
+    assert len(imported_ds_ids) == 2
+    imported_price_oids: dict[tuple[int, int], str] = {}
+    for ds_id in imported_ds_ids:
+        ds = dataset_domain.get_dataset(db, ds_id)
+        assert ds is not None
+        for ver in dataset_domain.list_versions(db, ds_id):
+            new_oid = ver.quality_report["price_object_id"]
+            assert new_oid not in {old_ts_oid, old_md_v1_oid, old_md_v2_oid}
+            data_file = next(f for f in dataset_domain.list_files(db, ver.id) if f.file_kind == "data")
+            assert object_info(db, data_file.object_id)["oid"] == new_oid
+            imported_price_oids[(ds.name, ver.version_no)] = new_oid
+
+    new_ts_oid = imported_price_oids[("全年分时电价", 1)]
+    new_md_v1_oid = imported_price_oids[("分月典型日电价", 1)]
+    new_md_v2_oid = imported_price_oids[("分月典型日电价", 2)]
+
+    # 校验导入草稿与历史版本中的 pricing.ref / months[*].ref 均已精确重映射
+    imported_view = client.get(f"/api/projects/{imported.id}", headers=_h(client, importer)).json()
+    imported_grid = next(
+        d for d in imported_view["draft"]["content"]["model"]["devices"] if d["name"] == "grid"
+    )
+    assert (
+        imported_grid["economics"]["energy_tariffs"]["electricity_import"]["pricing"]["ref"]
+        == new_ts_oid
+    )
+    for m in range(1, 13):
+        assert (
+            imported_grid["economics"]["energy_tariffs"]["electricity_export"]["pricing"]["months"][
+                str(m)
+            ]["ref"]
+            == new_md_v2_oid
+        )
+
+    hist_versions = project_domain.list_versions(db, imported.id)
+    assert len(hist_versions) == 1
+    hist_content = load_content_object(db, hist_versions[0].content_object_id)
+    hist_grid = next(d for d in hist_content["model"]["devices"] if d["name"] == "grid")
+    assert (
+        hist_grid["economics"]["energy_tariffs"]["electricity_import"]["pricing"]["ref"]
+        == new_ts_oid
+    )
+    for m in range(1, 13):
+        assert (
+            hist_grid["economics"]["energy_tariffs"]["electricity_export"]["pricing"]["months"][
+                str(m)
+            ]["ref"]
+            == new_md_v1_oid
+        )
+
+    # 冻结当前导入草稿为版本，并对历史版本与当前版本分别跑 _assembly_gate + _check_submit_coverage
+    current_ver = create_version(db, importer, imported.id, "v2-imported-draft", "manual_save")
+    current_content = load_content_object(db, current_ver.content_object_id)
+    from iesplan.application.ecosystem import list_user_enabled_device_documents
+
+    local_docs = {
+        rec.stable_id: doc for rec, doc in list_user_enabled_device_documents(db, importer.id)
+    }
+    monkeypatch.setattr(
+        submissions_mod,
+        "get_object",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("must not re-read price CSV bytes")),
+    )
+    for frozen_content in (hist_content, current_content):
+        gate, _ = submissions_mod._assembly_gate(
+            db,
+            imported.id,
+            frozen_content,
+            "calc",
+            operation_years=1,
+            local_device_documents=local_docs,
+        )
+        submissions_mod._check_submit_coverage(
+            db=db, artifact=gate.artifact, evaluation={"operation_years": 1}
+        )
+
+    # 二次导出导入项目仍自动包含 3 个已重映射的价格序列数据集版本
+    reexported = _export_zip(client, importer, imported.id)
+    with zipfile.ZipFile(io.BytesIO(reexported)) as zf:
+        remanifest = json.loads(zf.read("manifest.json"))
+    assert len(remanifest["files"]["datasets"]) == 3

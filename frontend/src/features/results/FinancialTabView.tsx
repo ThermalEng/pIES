@@ -85,6 +85,7 @@ export function FinancialTabView({
   }
 
   const paymentsApplied = fin?.payments_applied ?? []
+  const salvageRecoveries = fin?.salvage_recoveries ?? []
   const netCashflows = fin?.net_cashflows ?? []
   const annualOperation = fin?.annual_operation ?? []
   const evalRows = fin?.evaluation?.rows ?? []
@@ -268,6 +269,37 @@ export function FinancialTabView({
                 )}
               </div>
             </div>
+            {salvageRecoveries.length > 0 ? (
+              <div className="ies-subblock">
+                <h3 className="ies-section-subtitle">
+                  {t('ies.result.fin_salvage_recoveries')}
+                </h3>
+                <div className="ies-table-wrap">
+                  <table className="ies-metric-table" aria-label={t('ies.result.fin_salvage_recoveries')}>
+                    <thead>
+                      <tr>
+                        <th>{t('ies.result.fin_asset_id')}</th>
+                        <th>{t('ies.result.fin_construction_instance')}</th>
+                        <th>{t('ies.result.fin_relation_period')}</th>
+                        <th>{t('ies.result.fin_relation_value')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {salvageRecoveries.map((row) => (
+                        <tr key={`${row.t}-${row.asset_id}`}>
+                          <td className="ies-mono">{row.asset_id}</td>
+                          <td>{row.instance_id ?? row.component}</td>
+                          <td className="ies-mono">CF[t={row.t}]</td>
+                          <td title={String(row.amount ?? '')}>
+                            {formatSealedDecimal(row.amount, 2)} {fin.currency ?? ''}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : null}
           </Card>
 
           {(() => {

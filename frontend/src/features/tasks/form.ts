@@ -12,7 +12,6 @@
 import type {
   CalcConfig,
   EvaluationConstructionPayment,
-  EvaluationMaintenanceExpense,
   EvaluationComparison,
   TaskCreateInput,
 } from '../../types'
@@ -30,7 +29,6 @@ export interface CreateForm {
   operationYears: string
   discountRate: string
   constructionPayments: string
-  maintenanceExpenses: string
   comparison: string
 }
 
@@ -40,7 +38,6 @@ export const DEFAULT_FORM: CreateForm = {
   operationYears: '',
   discountRate: '',
   constructionPayments: '',
-  maintenanceExpenses: '',
   comparison: '',
 }
 
@@ -57,7 +54,6 @@ export function workingOfForm(f: CreateForm): Record<string, unknown> {
     operation_years: f.operationYears,
     discount_rate: f.discountRate,
     construction_payments: f.constructionPayments,
-    maintenance_expenses: f.maintenanceExpenses,
     comparison: f.comparison,
   }
 }
@@ -100,7 +96,6 @@ export function formFromWorking(working: Record<string, unknown>): CreateForm {
   next.operationYears = text(working.operation_years)
   next.discountRate = text(working.discount_rate)
   next.constructionPayments = paymentsText(working.construction_payments)
-  next.maintenanceExpenses = text(working.maintenance_expenses)
   const comparison = working.comparison
   next.comparison = comparison !== null && typeof comparison === 'object' && !Array.isArray(comparison)
     ? JSON.stringify(comparison, null, 2) : text(comparison)
@@ -112,25 +107,18 @@ export function hasSavedConfig(cfg: CalcConfig | null): boolean {
   return cfg !== null && typeof cfg.revision === 'number' && cfg.revision > 0
 }
 
-/** 评价确认解析结果(提交边界必填形态)。 */
+/** 评价确认解析结果(1.8.0 提交边界必填形态; 维护费已归属新建设备 economics.maintenance[])。 */
 export interface ParsedEvaluation {
   evaluation_years: number
   construction_period: number
   operation_years: number
   discount_rate: number
   construction_payments: EvaluationConstructionPayment[]
-  maintenance_expenses: EvaluationMaintenanceExpense[]
   comparison?: EvaluationComparison
 }
 
-/** 评价确认解析(提交边界必填; 空值/非法返回 null 由调用方提示, 后端仍为权威校验)。
- * 空字符串经 Number() 会静默变为 0, 必须先判空, 不得直接转数字。
- * 折现率为宪法 §7.3 比例口径(0..1), 与后端 TASK-REQ-015 同口径。
- * 评价年限不手填: 由建设期 K + 运营年限 N 自动派生 E=K+N 并随提交
- * 明确发送(关系成立由后端核对)。付款与维护为显式 JSON(无默认值;
- * 无维护支出填 []), 形态由后端边界核对。合法的数值写法(如 '+1'、
- * 首尾空格、'0.080')按 Number() 接受, 展示 E 与提交采用同一数值口径。 */
-export type EvaluationField = 'constructionPeriod' | 'operationYears' | 'discountRate' | 'constructionPayments' | 'maintenanceExpenses' | 'comparison'
+/** 评价确认解析(提交边界必填; 空值/非法返回 null 由调用方提示, 后端仍为权威校验)。 */
+export type EvaluationField = 'constructionPeriod' | 'operationYears' | 'discountRate' | 'constructionPayments' | 'comparison'
 
 const validConstructionPeriod = (value: number) => Number.isInteger(value) && value >= 0
 const validOperationYears = (value: number) => Number.isInteger(value) && value >= 1
@@ -154,14 +142,12 @@ export function evaluationFieldErrors(f: CreateForm): Partial<Record<EvaluationF
   numeric('constructionPeriod', validConstructionPeriod, 'ies.task.construction_period_invalid')
   numeric('operationYears', validOperationYears, 'ies.task.operation_years_invalid')
   numeric('discountRate', (v) => Number.isFinite(v) && v >= 0 && v <= 1, 'ies.task.discount_rate_invalid')
-  for (const key of ['constructionPayments', 'maintenanceExpenses'] as const) {
-    if (!f[key].trim()) errors[key] = 'ies.task.field_required'
-    else {
-      try {
-        if (!Array.isArray(JSON.parse(f[key]))) errors[key] = 'ies.task.json_array_invalid'
-      } catch {
-        errors[key] = 'ies.task.json_array_invalid'
-      }
+  if (!f.constructionPayments.trim()) errors.constructionPayments = 'ies.task.field_required'
+  else {
+    try {
+      if (!Array.isArray(JSON.parse(f.constructionPayments))) errors.constructionPayments = 'ies.task.json_array_invalid'
+    } catch {
+      errors.constructionPayments = 'ies.task.json_array_invalid'
     }
   }
   if (f.comparison?.trim()) {
@@ -185,7 +171,6 @@ export function parseEvaluation(f: CreateForm): ParsedEvaluation | null {
     operation_years: operation,
     discount_rate: Number(f.discountRate.trim()),
     construction_payments: JSON.parse(f.constructionPayments) as EvaluationConstructionPayment[],
-    maintenance_expenses: JSON.parse(f.maintenanceExpenses) as EvaluationMaintenanceExpense[],
     ...(f.comparison?.trim() ? { comparison: JSON.parse(f.comparison) as EvaluationComparison } : {}),
   }
 }

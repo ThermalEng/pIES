@@ -637,7 +637,7 @@ export function yamlLineColumn(text: string, offset: number): { line: number; co
 // 草稿模型节(项目视图 draft.content.model; 2.0 唯一项目建模事实)
 // ---------------------------------------------------------------------------
 
-/** 草稿内容设备条目 → 前端 Device(2.0 名键, 无 id/状态/时间字段)。 */
+/** 草稿内容设备条目 → 前端 Device(2.0 名键, 1.8.0 起透传 economics)。 */
 export function deviceFromDraft(d: DraftDeviceDto | DraftContentDeviceDto): Device {
   return {
     name: d.name,
@@ -646,6 +646,7 @@ export function deviceFromDraft(d: DraftDeviceDto | DraftContentDeviceDto): Devi
     device_type: d.device_type,
     kind: d.kind,
     params: d.params,
+    ...(d.economics !== undefined ? { economics: d.economics } : {}),
   }
 }
 
@@ -660,14 +661,19 @@ export function connFromDraft(c: DraftConnectionDto): Connection {
   }
 }
 
-/** 项目视图 draft.content.model → 前端 DraftModelSection。 */
-export function modelSectionFromView(view: ProjectViewResponseDto): { revision: number; model: DraftModelSection } {
+/** 项目视图 draft.content.model → 前端 DraftModelSection(附带当前生效财务修订号)。 */
+export function modelSectionFromView(view: ProjectViewResponseDto): {
+  revision: number
+  model: DraftModelSection
+  effectiveFinanceRevision: number | null
+} {
   return {
     revision: view.draft.revision,
     model: {
       devices: view.draft.content.model.devices.map(deviceFromDraft),
       connections: view.draft.content.model.connections.map(connFromDraft),
     },
+    effectiveFinanceRevision: view.project.effective_finance_revision ?? null,
   }
 }
 

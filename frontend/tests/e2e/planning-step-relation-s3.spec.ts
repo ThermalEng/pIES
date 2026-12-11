@@ -84,7 +84,7 @@ constraints:
 
   const yaml = `objective:
   sense: minimize
-  expression: grid_import__period_energy_purchase + hp1__upfront_capex + 1 year * hp1__annual_fixed_om + hp1__period_variable_om
+  expression: grid1__electricity_import__energy_purchase + hp1__construction + hp1__maintenance
 variables:
   hp_cap:
     device_ref: hp1
@@ -247,7 +247,6 @@ constraints:
   await page.locator('#task-operation-years').fill('1')
   await page.locator('#task-discount-rate').fill('0.08')
   await page.locator('#task-construction-payments').fill('[{"t":0,"ratio":1}]')
-  await page.locator('#task-maintenance-expenses').fill('[]')
   await page.getByRole('button', { name: /提交任务|Submit task/i }).last().click()
   await page.locator('.ies-table__row').first().click()
   const badge = page.locator('.ies-task-detail .ies-badge__label').first()

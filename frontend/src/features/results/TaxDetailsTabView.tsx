@@ -15,6 +15,7 @@ import {
   buildDepreciationChartData,
   buildIncomeTaxChartData,
   buildMonthlyDemandChartData,
+  buildMonthlyTieredChartData,
   buildNamedAmountChartGroups,
   buildVatPoolChartData,
 } from './chartMappers'
@@ -35,6 +36,7 @@ export function TaxDetailsTabView({
 }: TaxDetailsTabViewProps) {
   const { t } = useI18n()
   const [selectedBinding, setSelectedBinding] = useState<string>('')
+  const [selectedTieredMeter, setSelectedTieredMeter] = useState<string>('')
   const [selectedPool, setSelectedPool] = useState<string>('')
   const [selectedRule, setSelectedRule] = useState<string>('')
 
@@ -51,13 +53,14 @@ export function TaxDetailsTabView({
 
   const ccy = fin.currency ?? ''
   const monthlyDemand = fin.monthly_demand ?? []
+  const monthlyTiered = fin.monthly_tiered_bills ?? []
   const costItems = fin.cost_items ?? []
   const amounts = fin.amounts ?? []
   const cashMovements = fin.cash_movements ?? []
   const assets = fin.assets ?? []
   const taxCash = fin.tax_cash ?? null
   const vat = taxCash?.vat ?? []
-  const vatRules = taxCash?.vat_rules ?? []
+  const vatRules = taxCash?.vat_categories ?? taxCash?.vat_rules ?? []
   const refunds = taxCash?.refunds ?? []
   const income = taxCash?.income ?? []
   const depreciation = taxCash?.depreciation ?? []
@@ -65,6 +68,7 @@ export function TaxDetailsTabView({
   const derived = taxCash?.derived ?? []
 
   const demandChart = buildMonthlyDemandChartData(fin, selectedBinding || undefined)
+  const tieredChart = buildMonthlyTieredChartData(fin, selectedTieredMeter || undefined)
   const vatChart = buildVatPoolChartData(fin, selectedPool || undefined)
   const incomeChart = buildIncomeTaxChartData(fin, selectedRule || undefined)
   const depChart = buildDepreciationChartData(fin)
@@ -175,6 +179,68 @@ export function TaxDetailsTabView({
           </>
         )}
       </Card>
+
+      {/* 1b. 1.8.0 自然月阶梯计价账单 */}
+      {monthlyTiered.length > 0 ? (
+        <Card
+          title={t('ies.result.fin_tiered_monthly')}
+          actions={
+            <div className="ies-form-row">
+              {tieredChart.meterKeys.length > 1 ? (
+                <Select
+                  aria-label={t('ies.result.filter_binding')}
+                  value={tieredChart.activeMeterKey ?? ''}
+                  onChange={(e) => setSelectedTieredMeter(e.target.value)}
+                >
+                  {tieredChart.meterKeys.map((k) => (
+                    <option key={k} value={k}>{k}</option>
+                  ))}
+                </Select>
+              ) : null}
+              <Button variant="secondary" size="sm" onClick={() => onOpenDetail('tiered')}>
+                {t('ies.result.view_detail_data', { count: monthlyTiered.length })}
+              </Button>
+            </div>
+          }
+          className="ies-section"
+        >
+          <div className="ies-chart-grid">
+            <div>
+              <h3 className="ies-section-subtitle">
+                {t('ies.result.fin_tiered_quantity')}
+              </h3>
+              <CategoryLineChart
+                categories={tieredChart.categories}
+                series={tieredChart.quantitySeries.map((s) => ({
+                  ...s,
+                  label: t('ies.result.fin_tiered_quantity'),
+                }))}
+                ariaLabel={t('ies.result.fin_tiered_quantity')}
+                yLabel={tieredChart.quantityUnit}
+                unit={tieredChart.quantityUnit}
+                toggleable={false}
+                hoverHint={t('ies.result.chart_hover_hint')}
+              />
+            </div>
+            <div>
+              <h3 className="ies-section-subtitle">
+                {t('ies.result.fin_tiered_charge')}
+              </h3>
+              <BarChart
+                categories={tieredChart.categories}
+                series={tieredChart.chargeSeries.map((s) => ({
+                  ...s,
+                  label: t('ies.result.fin_tiered_charge'),
+                }))}
+                ariaLabel={t('ies.result.fin_tiered_charge')}
+                yLabel={ccy}
+                unit={ccy}
+                hoverHint={t('ies.result.chart_hover_hint')}
+              />
+            </div>
+          </div>
+        </Card>
+      ) : null}
 
       {/* 2. 增值税与退款 */}
       <Card

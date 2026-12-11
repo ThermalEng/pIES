@@ -1,14 +1,12 @@
 /**
- * 财务配置页(0.14.5-D1 起 FinanceProfile/Overrides 编辑器)。
+ * 财务配置页(1.8.0 地区通用财税规则 FinanceProfile / FinanceOverrides YAML 编辑器)。
  *
- * - 画像:GET 列表 → 选择已登记 → PUT 引用/切换; 登记为完整 JSON 文档
- *   POST(正式财务格式, 不拆税种字段、不设税率默认); 404 未引用是正常
- *   状态, 与读取失败区分。
- * - 覆盖:GET 无覆盖 404 即空(与失败区分); 全文 JSON 编辑 PUT(自有链
- *   乐观锁, 首次为 null); 保存/清空/切换画像后提示规划已失效(沿原业务
- *   流程, 不替用户重建); 409 保留编辑仅提示冲突, 由用户主动重载。
+ * - 地区通用画像: GET 列表 → 选择已登记 → PUT 引用/切换; 登记与覆盖均采用
+ *   YAML 编辑器(原生兼容粘贴 JSON 文本, 保留十进制金额/税率原文)。
+ * - 1.8.0 起设备建设费、维护费与能源/容量计价归属「系统建模」设备实例侧栏,
+ *   本页聚焦地区通用财税规则(tax_categories / credit_pools / surtaxes / income_tax)
+ *   及项目级财税覆盖/扩展关系(net_cashflows / amounts / cash_movements / assets)。
  * - Effective 只读展示(404 即未生成); 保存失败保留输入并展示后端字段诊断。
- * - 财务三件套与封闭 CalculationConfig 分开提交, 本页不碰计算配置。
  *
  * 挂载方式:路由 /projects/:id/finance 由 useParams 取项目 id;
  * 也可由工作台以 <FinancePage projectId={id} /> 方式嵌入。
@@ -18,21 +16,21 @@ import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 
 import {
-  DemandRateEditor,
-  MonthlyDailyPriceEditor,
   deleteFinanceOverrides,
   getEffectiveFinance,
   getFinanceOverrides,
   getProjectFinanceProfile,
   listFinanceProfiles,
   mapProfileRowsToOptions,
+  parseYamlOrJsonObject,
   registerFinanceProfile,
   saveFinanceOverrides,
+  serializeFinanceYaml,
   setProjectFinanceProfile,
 } from '../features/finance'
 import type { FinanceProfileOption } from '../features/finance'
 import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
-import { Alert, Button, Card, FormField, Select, Spinner, Textarea } from '../components/ui'
+import { Alert, Badge, Button, Card, FormField, Select, Spinner, Textarea } from '../components/ui'
 import { translateError, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
 import { ApiError } from '../types'
@@ -41,24 +39,18 @@ export interface FinancePageProps {
   projectId?: number
 }
 
-/** 解析 JSON 文本域: 空字符串按缺省处理, 解析失败返回错误信息。 */
-function parseJsonField(text: string): { value: Record<string, unknown> | null; error: string | null } {
-  const trimmed = text.trim()
-  if (!trimmed) return { value: null, error: pt('ies.finance.doc_required') }
-  try {
-    const parsed = JSON.parse(trimmed) as unknown
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      return { value: null, error: pt('ies.finance.doc_must_be_object') }
+/** 解析 YAML / JSON 文本域: 保留十进制金额与比例原文。 */
+function parseFinanceDoc(text: string): { value: Record<string, unknown> | null; error: string | null } {
+  const parsed = parseYamlOrJsonObject(text)
+  if (parsed.errorKind === 'empty') return { value: null, error: pt('ies.finance.doc_required') }
+  if (parsed.errorKind === 'not_object') return { value: null, error: pt('ies.finance.doc_must_be_object') }
+  if (parsed.errorKind === 'syntax') {
+    return {
+      value: null,
+      error: parsed.detail ? `${pt('ies.finance.invalid_json')}: ${parsed.detail}` : pt('ies.finance.invalid_json'),
     }
-    return { value: parsed as Record<string, unknown>, error: null }
-  } catch {
-    return { value: null, error: pt('ies.finance.invalid_json') }
   }
-}
-
-function pretty(value: unknown): string {
-  if (value === null || value === undefined) return ''
-  return JSON.stringify(value, null, 2)
+  return { value: parsed.value, error: null }
 }
 
 /** 后端诊断详情(字段/位置/参数): 原样展示, 不改写。 */
@@ -102,7 +94,7 @@ export default function FinancePage(props: FinancePageProps) {
   async function refreshOverlays(projectIdNum: number): Promise<void> {
     try {
       const ov = await getFinanceOverrides(projectIdNum)
-      setOverridesText(pretty(ov.finance_overrides))
+      setOverridesText(serializeFinanceYaml(ov.finance_overrides))
       setOverridesRevision(ov.revision)
       setOverridesAbsent(false)
     } catch (err) {
@@ -116,7 +108,7 @@ export default function FinancePage(props: FinancePageProps) {
     }
     try {
       const eff = await getEffectiveFinance(projectIdNum)
-      setEffectiveText(pretty(eff.effective_finance_config))
+      setEffectiveText(serializeFinanceYaml(eff.effective_finance_config))
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
         setEffectiveText(null)
@@ -210,9 +202,9 @@ export default function FinancePage(props: FinancePageProps) {
     }
   }
 
-  /** 登记画像: 全文 JSON, 失败保留输入并展示后端诊断。 */
+  /** 登记画像: 全文 YAML(兼容 JSON), 失败保留输入并展示后端诊断。 */
   async function registerDoc(): Promise<void> {
-    const parsed = parseJsonField(registerText)
+    const parsed = parseFinanceDoc(registerText)
     if (parsed.error || parsed.value === null) {
       setFieldError(parsed.error ?? pt('ies.finance.invalid_json'))
       setFieldDetail(null)
@@ -238,10 +230,10 @@ export default function FinancePage(props: FinancePageProps) {
     }
   }
 
-  /** 保存覆盖: 失败保留输入。 */
+  /** 保存覆盖: 全文 YAML(兼容 JSON), 失败保留输入。 */
   async function saveOverridesDoc(): Promise<void> {
     if (savingOverrides || binding || loading) return
-    const parsed = parseJsonField(overridesText)
+    const parsed = parseFinanceDoc(overridesText)
     if (parsed.error || parsed.value === null) {
       setFieldError(parsed.error ?? pt('ies.finance.invalid_json'))
       setFieldDetail(null)
@@ -357,9 +349,56 @@ export default function FinancePage(props: FinancePageProps) {
             {pt('ies.finance.profile_bind')}
           </Button>
         </div>
+        {boundProfile ? (() => {
+          const cats = (boundProfile.tax_categories ?? {}) as Record<string, Record<string, unknown>>
+          const pools = Object.keys((boundProfile.credit_pools ?? {}) as Record<string, unknown>)
+          const surtaxes = Object.keys((boundProfile.surtaxes ?? {}) as Record<string, unknown>)
+          const cit = (boundProfile.income_tax ?? {}) as Record<string, unknown>
+          const catEntries = Object.entries(cats)
+          return (
+            <div className="ies-subblock">
+              <div className="ies-form-row" style={{ flexWrap: 'wrap', gap: 'var(--ies-space-2)' }}>
+                <Badge variant="neutral" label={`${pt('ies.finance.summary_tax_categories')}: ${catEntries.length}`} />
+                <Badge variant="neutral" label={`${pt('ies.finance.summary_credit_pools')}: ${pools.length}`} />
+                <Badge variant="neutral" label={`${pt('ies.finance.summary_surtaxes')}: ${surtaxes.length}`} />
+                <Badge
+                  variant={cit.enabled ? 'info' : 'neutral'}
+                  label={`${pt('ies.finance.summary_income_tax')}: ${cit.enabled ? pt('ies.finance.enabled') : pt('ies.finance.disabled')}`}
+                />
+              </div>
+              {catEntries.length > 0 ? (
+                <div className="ies-table-wrap" style={{ marginTop: 'var(--ies-space-2)' }}>
+                  <table className="ies-metric-table" aria-label={pt('ies.finance.summary_tax_categories')}>
+                    <thead>
+                      <tr>
+                        <th>ID</th>
+                        <th>{pt('ies.finance.cat_kind')}</th>
+                        <th>{pt('ies.finance.cat_name')}</th>
+                        <th>VAT</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {catEntries.map(([cid, entry]) => {
+                        const vatObj = entry.vat_rate as { value?: string } | undefined
+                        return (
+                          <tr key={cid}>
+                            <td className="ies-mono">{cid}</td>
+                            <td>{String(entry.kind ?? '—')}</td>
+                            <td>{String(entry.display_name ?? '—')}</td>
+                            <td className="ies-mono">{vatObj?.value ?? '—'}</td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+            </div>
+          )
+        })() : null}
       </Card>
 
-      {/* 2. 修改本项目参数（表单置顶，原始覆盖 JSON 降为下方高级区） */}
+      {/* 2. 修改本项目财税覆盖（YAML 编辑，兼容粘贴 JSON） */}
       <Card title={pt('ies.finance.overrides_section')}>
         {overridesAbsent ? (
           <p className="ies-text-secondary">
@@ -371,29 +410,6 @@ export default function FinancePage(props: FinancePageProps) {
             <dd className="ies-mono">r{overridesRevision ?? '—'}</dd>
           </dl>
         )}
-        <DemandRateEditor
-          mode="overrides"
-          text={overridesText}
-          onChange={setOverridesText}
-          disabled={overridesLocked}
-          profileId={boundId}
-          profileCharges={(boundProfile?.demand_charges ?? {}) as Record<string, { rate: { value: string; unit: string } }>}
-          demandRateSemantics={domainSemantics(platformSemantics, 'finance', 'demand_rate')}
-        />
-        <MonthlyDailyPriceEditor
-          mode="overrides"
-          text={overridesText}
-          onChange={setOverridesText}
-          disabled={overridesLocked}
-          profileId={boundId}
-          profilePrices={(boundProfile?.energy_prices ?? {}) as Record<string, {
-            kind: string; carrier?: string; direction?: string;
-            value?: { value: string; unit: string };
-            ref?: string; series_meta?: { resolution: string; point_count: number; unit: string };
-            months?: Record<string, { ref: string; series_meta: { resolution: string; point_count: number; unit: string } }>;
-          }>}
-          priceKindSemantics={domainSemantics(platformSemantics, 'finance', 'price_kind')}
-        />
         <div className="ies-subblock">
           <FormField
             label={pt('ies.finance.overrides_doc')}
@@ -404,7 +420,7 @@ export default function FinancePage(props: FinancePageProps) {
               id="finance-overrides-doc"
               className="ies-code-textarea"
               disabled={overridesLocked}
-              rows={8}
+              rows={10}
               value={overridesText}
               onChange={(e) => setOverridesText(e.target.value)}
               placeholder={pt('ies.finance.overrides_doc_placeholder')}
@@ -444,7 +460,7 @@ export default function FinancePage(props: FinancePageProps) {
         </details>
       )}
 
-      {/* 4. 高级：登记新地区财务模板 */}
+      {/* 4. 高级：登记新地区财务模板（YAML 编辑，兼容粘贴 JSON） */}
       <Card title={pt('ies.finance.register_section')}>
         <p className="ies-text-secondary">
           {pt('ies.finance.register_desc')}
@@ -459,26 +475,12 @@ export default function FinancePage(props: FinancePageProps) {
               id="finance-profile-doc"
               className="ies-code-textarea"
               disabled={registering}
-              rows={6}
+              rows={10}
               value={registerText}
               onChange={(e) => setRegisterText(e.target.value)}
               placeholder={pt('ies.finance.profile_doc_placeholder')}
             />
           </FormField>
-          <DemandRateEditor
-            mode="profile"
-            text={registerText}
-            onChange={setRegisterText}
-            disabled={registering}
-            demandRateSemantics={domainSemantics(platformSemantics, 'finance', 'demand_rate')}
-          />
-          <MonthlyDailyPriceEditor
-            mode="profile"
-            text={registerText}
-            onChange={setRegisterText}
-            disabled={registering}
-            priceKindSemantics={domainSemantics(platformSemantics, 'finance', 'price_kind')}
-          />
         </div>
         <div className="ies-form-actions">
           <Button variant="secondary" onClick={() => void registerDoc()} loading={registering} disabled={registering}>

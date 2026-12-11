@@ -32,7 +32,7 @@ test.describe('场景 4: 数据上传 / 质量报告 / 绑定', () => {
         schema_version: '1.0.0',
         mode: 'planning',
         predictions: [],
-        generator: 'ies.generator.highs_milp@1.1.0',
+        generator: 'ies.generator.highs_milp@1.2.0',
         solver: 'ies.solver.highs@1.16.1',
         algorithm: null,
         evaluators: [],
@@ -96,7 +96,7 @@ test.describe('PR #26: 两份数据集绑定状态与读回失败恢复', () => 
     await requestJson(setup.request, 'PUT', `/api/projects/${projectId}/config`, {
       calculation_config: {
         schema: 'ies.calculation-config', schema_version: '1.0.0',
-        mode: 'planning', predictions: [], generator: 'ies.generator.highs_milp@1.1.0',
+        mode: 'planning', predictions: [], generator: 'ies.generator.highs_milp@1.2.0',
         solver: 'ies.solver.highs@1.16.1', algorithm: null, evaluators: [],
         precision: 'medium',
         time_limit_seconds: 600, options: {}, seed: null, outputs: ['solution'],

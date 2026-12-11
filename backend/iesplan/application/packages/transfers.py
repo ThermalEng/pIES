@@ -109,6 +109,9 @@ from iesplan.package import (
     media_file_kind as _media_file_kind,
 )
 from iesplan.package import parse_package as _parse_package
+from iesplan.package import (
+    referenced_price_oids as _referenced_price_oids,
+)
 from iesplan.package import set_proposal_review as _set_proposal_review
 from iesplan.package.contracts import ImportProposalRecord
 from iesplan.planning.contracts import validate_planning_domain
@@ -141,6 +144,23 @@ def _audit_entry(
         result=result,
         extra=extra,
     )
+
+
+def _resolve_price_dataset_version_ids(
+    db: Session,
+    project_id: int,
+    price_oids: set[str],
+) -> list[int]:
+    """将设备内聚计价引用的价格序列 oid 解析为项目内对应数据集版本 id。"""
+    if not price_oids:
+        return []
+    matched: list[int] = []
+    for ds_id in dataset_domain.list_dataset_ids(db, project_id):
+        for ver in reversed(dataset_domain.list_versions(db, ds_id)):
+            qr = ver.quality_report
+            if isinstance(qr, Mapping) and qr.get("price_object_id") in price_oids:
+                matched.append(ver.id)
+    return matched
 
 
 def _collect_datasets(db: Session, dataset_version_ids: list[int]) -> list[dict]:
@@ -239,13 +259,19 @@ def _build_package_zip(
     """
     versions = sorted(project_domain.list_versions(db, project.id), key=lambda v: v.version_no)
 
-    # 数据集版本 id 全集: 当前草稿绑定 + 全部版本绑定 + 证据快照绑定
+    # 数据集版本 id 全集: 当前草稿绑定 + 全部版本绑定 + 证据快照绑定 + 设备计价引用的价格序列
     dataset_ids: list[int] = list(_bound_dataset_ids(draft_content))
+    price_oids: list[str] = list(_referenced_price_oids(draft_content))
     version_contents: dict[int, dict] = {}
     for version in versions:
         content = _load_content_object(db, version.content_object_id)
         version_contents[version.version_no] = content
         dataset_ids.extend(_bound_dataset_ids(content))
+        price_oids.extend(_referenced_price_oids(content))
+    if price_oids:
+        dataset_ids.extend(
+            _resolve_price_dataset_version_ids(db, project.id, set(price_oids))
+        )
     evidence_list = _collect_evidence(db, project.id)
     for item in evidence_list:
         snapshot = item["snapshot"]
@@ -712,8 +738,8 @@ def parse_config_files(entries: dict[str, bytes], manifest: dict) -> dict:
     - 三件套必须齐全(Profile + Overrides + Effective 一并导入, 缺一拒绝);
     - 内容严格恢复(FinanceProfile/FinanceOverrides/EffectiveFinanceConfig/
       PlanningConfig.from_dict: 拒未知/缺失字段);
-    - Overrides 对 Profile 结构校验(profile_ref 匹配、只许既有叶子、
-      禁改单位/carrier/direction/tax、禁新增 finance_type/price_id);
+    - Overrides 对 Profile 结构与合并校验(profile_ref 精确匹配、稀疏覆写
+      财税参数或新增项目专属科目/公式后与 Profile 合并仍满足财务领域契约);
     - Effective 的 profile_id 必须等于组内 Profile 稳定 id(来源一致),
       且其内容必须等于精确来源合并结果(公开 merge_effective 确定);
     对象字节完整性由 _parse_package 的对象清单一一对应 + 大小校验承担
@@ -1479,8 +1505,9 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
     }
 
     # 1) 数据集(同源 dataset 只建一次, 各版本分别重建; 原数据集版本标识 →
-    # 新标识; 数据文件按元数据同目录唯一匹配)
+    # 新标识; 价格序列对象 oid 同步重映射到暂存新对象 oid; 数据文件按元数据同目录唯一匹配)
     dataset_id_map: dict[int, int] = {}
+    price_oid_map: dict[str, str] = {}
     new_dataset_by_source: dict[Any, int] = {}
     for meta_path in manifest.get("files", {}).get("datasets", []):
         if meta_path not in entries:
@@ -1504,6 +1531,32 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
             dataset = dataset_domain.set_dataset_status(db, dataset.id, "published")
             dataset_id = dataset.id
             new_dataset_by_source[group_key] = dataset_id
+        base = meta_path.removesuffix("/dataset.json")
+        matched_files: list[tuple[dict[str, Any], str, int]] = []
+        data_object_id: int | None = None
+        for file_meta in meta.get("files", []):
+            kind = str(file_meta.get("file_kind") or "data")
+            # 边界已保证同目录同 kind 唯一; 此处只消费, 暂存若被篡改则读取错误自然可见。
+            match = next(
+                p for p in staged_by_path
+                if p.startswith(base + "/") and p != meta_path
+                and p.rsplit("/", 1)[-1].split(".", 1)[0] == kind
+            )
+            obj_id = staged_by_path[match]
+            matched_files.append((file_meta, kind, obj_id))
+            if kind == "data":
+                data_object_id = obj_id
+        raw_qr = ver_meta.get("quality_report")
+        quality_report = dict(raw_qr) if isinstance(raw_qr, dict) else raw_qr
+        old_price_oid = (
+            quality_report.get("price_object_id")
+            if isinstance(quality_report, dict)
+            else None
+        )
+        if isinstance(old_price_oid, str) and old_price_oid and data_object_id is not None:
+            new_price_oid = str(object_info(db, data_object_id)["oid"])
+            quality_report["price_object_id"] = new_price_oid
+            price_oid_map[old_price_oid] = new_price_oid
         version = dataset_domain.create_version(
             db,
             dataset_id=dataset_id,
@@ -1513,25 +1566,17 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
             units=ver_meta.get("units") or {},
             created_by=user.id,
             resolution=ver_meta.get("resolution"),
-            quality_report=ver_meta.get("quality_report"),
+            quality_report=quality_report,
             provenance=ver_meta.get("provenance"),
             license=ver_meta.get("license"),
             created_reason="imported",
         )
         dataset_id_map[int(meta.get("dataset_version_id") or 0)] = version.id
-        base = meta_path.removesuffix("/dataset.json")
-        for file_meta in meta.get("files", []):
-            kind = str(file_meta.get("file_kind") or "data")
-            # 边界已保证同目录同 kind 唯一; 此处只消费, 暂存若被篡改则读取错误自然可见。
-            match = next(
-                p for p in staged_by_path
-                if p.startswith(base + "/") and p != meta_path
-                and p.rsplit("/", 1)[-1].split(".", 1)[0] == kind
-            )
+        for file_meta, kind, obj_id in matched_files:
             dataset_domain.add_file(
                 db,
                 dataset_version_id=version.id,
-                object_id=staged_by_path[match],
+                object_id=obj_id,
                 file_kind=kind,
                 format=str(file_meta.get("format") or "csv"),
                 row_count=int(file_meta.get("row_count", 0)),
@@ -1539,24 +1584,52 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
             )
 
     def _remap(content: dict) -> dict:
-        """重映射数据集绑定到新项目的数据集版本标识(原授权/标识不迁移)。"""
+        """重映射数据集绑定与设备计价价格序列引用到新项目身份(原授权/标识不迁移)。"""
         bindings = content.get("dataset_bindings") or []
         for binding in bindings:
             original = binding.get("dataset_version_id")
             if original in dataset_id_map:
                 binding["dataset_version_id"] = dataset_id_map[original]
                 binding.pop("dataset_id", None)
-        # 设备实例显式来源声明(params[predefined] 字典形态)同样引用数据集版本;
-        # 导入重建版本后按映射改写, 保持页面编辑/快照/导入导出一致事实。
+        # 设备实例显式来源声明(params[predefined] 字典形态)与设备内聚计价(economics.energy_tariffs)
+        # 同样引用数据集版本或价格序列对象; 导入重建后按映射改写, 保持草稿/历史版本/导出一致事实。
         for device in (content.get("model") or {}).get("devices") or []:
-            params = device.get("params") if isinstance(device, dict) else None
-            if not isinstance(params, dict):
+            if not isinstance(device, dict):
                 continue
-            for decl in params.values():
-                if isinstance(decl, dict):
-                    original = decl.get("dataset_version_id")
-                    if original in dataset_id_map:
-                        decl["dataset_version_id"] = dataset_id_map[original]
+            params = device.get("params")
+            if isinstance(params, dict):
+                for decl in params.values():
+                    if isinstance(decl, dict):
+                        original = decl.get("dataset_version_id")
+                        if original in dataset_id_map:
+                            decl["dataset_version_id"] = dataset_id_map[original]
+            if not price_oid_map:
+                continue
+            economics = device.get("economics")
+            if not isinstance(economics, dict):
+                continue
+            tariffs = economics.get("energy_tariffs")
+            if not isinstance(tariffs, dict):
+                continue
+            for entry in tariffs.values():
+                if not isinstance(entry, dict):
+                    continue
+                pricing = entry.get("pricing")
+                if not isinstance(pricing, dict):
+                    continue
+                pkind = pricing.get("kind")
+                if pkind == "time_series":
+                    old_ref = pricing.get("ref")
+                    if isinstance(old_ref, str) and old_ref in price_oid_map:
+                        pricing["ref"] = price_oid_map[old_ref]
+                elif pkind == "monthly_daily":
+                    months = pricing.get("months")
+                    if isinstance(months, dict):
+                        for month_entry in months.values():
+                            if isinstance(month_entry, dict):
+                                old_ref = month_entry.get("ref")
+                                if isinstance(old_ref, str) and old_ref in price_oid_map:
+                                    month_entry["ref"] = price_oid_map[old_ref]
         return content
 
     def _ensure_profile(entry_bytes: bytes, label: str) -> configuration_domain.FinanceProfileRecord:

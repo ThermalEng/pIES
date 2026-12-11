@@ -35,7 +35,7 @@ test.describe('S3-A: 规划解参数预览与历史来源', () => {
     const token = await loginToken(apiCtx.request, username, password)
     const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, profileId)
 
-    // 加第二台同类型热泵 hp2(仅并网, 热侧不接), 财务绑定全量替换含 hp1+hp2。
+    // 加第二台同类型热泵 hp2(仅并网, 热侧不接, 1.8.0 设备内聚 economics)。
     const view0 = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}`, undefined, token)
     const put2 = await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
       expected_revision: view0.draft.revision,
@@ -45,6 +45,32 @@ test.describe('S3-A: 规划解参数预览与历史来源', () => {
           payload: {
             name: 'hp2', device_type: 'ies.device.heat_pump', kind: 'new',
             params: { rated_heat_kw: 600, cop: 3.5 }, position: { x: 1.0, y: 2.0 },
+            economics: {
+              construction: [
+                {
+                  id: 'heat_pump_unit',
+                  tax_category: 'cap_equip',
+                  linear: [{ property: 'rated_heat_kw', unit_cost: { value: '2800', unit: 'CNY/kW' } }],
+                },
+              ],
+              maintenance: [
+                {
+                  id: 'annual_om',
+                  kind: 'annual_constant',
+                  tax_category: 'op_maint',
+                  property: 'rated_heat_kw',
+                  unit_cost: { value: '28', unit: 'CNY/kW/a' },
+                },
+                {
+                  id: 'running_om',
+                  kind: 'interface_flow',
+                  tax_category: 'op_maint',
+                  interface: 'electricity_in',
+                  aggregation: 'integrate_positive',
+                  unit_cost: { value: '0.008', unit: 'CNY/kWh' },
+                },
+              ],
+            },
           },
         },
         {
@@ -54,41 +80,15 @@ test.describe('S3-A: 规划解参数预览与历史来源', () => {
             to_device: 'hp2', to_port: 'electricity_in',
           },
         },
-        {
-          id: 's3a-finbind2', unit: 'assembly', type: 'assembly.set_finance_binding',
-          payload: {
-            instances: {
-              grid1: { type: 'none' },
-              load1: { type: 'none' },
-              heatload: { type: 'none' },
-              hp1: {
-                type: 'costed',
-                finance_type: 'heat_pump_system',
-                drivers: {
-                  heat_kw: { property: 'rated_heat_kw' },
-                  consumed_kwh: { interface: 'electricity_in', aggregation: 'integrate_positive' },
-                },
-              },
-              hp2: {
-                type: 'costed',
-                finance_type: 'heat_pump_system',
-                drivers: {
-                  heat_kw: { property: 'rated_heat_kw' },
-                  consumed_kwh: { interface: 'electricity_in', aggregation: 'integrate_positive' },
-                },
-              },
-            },
-          },
-        },
       ],
     }, token)
 
-    // 规划变量双实例、下界不同; 目标含两台建设费。
+    // 规划变量双实例、下界不同; 目标含两台建设费与年维保。
     await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/planning-config`, {
       planning_config: {
         objective: {
           sense: 'minimize',
-          expression: 'hp1__upfront_capex + hp2__upfront_capex + 1 year * hp1__annual_fixed_om + 1 year * hp2__annual_fixed_om',
+          expression: 'hp1__construction + hp2__construction + hp1__maintenance__annual_om + hp2__maintenance__annual_om',
         },
         variables: {
           hp1_cap: { device_ref: 'hp1', parameter: 'rated_heat_kw', lower_bound: '50', upper_bound: '1000', unit: 'kW' },
@@ -127,7 +127,6 @@ test.describe('S3-A: 规划解参数预览与历史来源', () => {
     await page.locator('#task-operation-years').fill('1')
     await page.locator('#task-discount-rate').fill('0.08')
     await page.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 1}]')
-    await page.locator('#task-maintenance-expenses').fill('[]')
     const submitBtn = page.getByRole('button', { name: /提交任务|Submit task/i }).last()
     await expect(submitBtn).toBeEnabled({ timeout: 10_000 })
     await submitBtn.click({ timeout: 30_000 })

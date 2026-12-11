@@ -18,7 +18,7 @@ import type { TabItem } from '../../components/ui'
 import { useI18n } from '../../i18n'
 import { formatNumber } from '../../lib/format'
 import type { FinancialEvaluationBlock } from '../../types'
-import { paginateItems } from './chartMappers'
+import { demandMeterKey, paginateItems } from './chartMappers'
 import type { ResultDetail, ResultTab } from './chartMappers'
 import type { HourlyWindowState } from './EngineeringTabView'
 import { FinancialComparison } from './FinancialComparison'
@@ -46,6 +46,7 @@ const DETAIL_TITLE_KEY: Record<ResultDetail, string> = {
   operation: 'ies.result.detail_operation_title',
   comparison: 'ies.result.detail_comparison_title',
   demand: 'ies.result.detail_demand_title',
+  tiered: 'ies.result.detail_tiered_title',
   vat: 'ies.result.detail_vat_title',
   income: 'ies.result.detail_income_title',
   relations: 'ies.result.detail_relations_title',
@@ -104,7 +105,7 @@ export function ResultDetailView({
   const ccy = fin?.currency ?? ''
 
   const demandBindings = useMemo(
-    () => Array.from(new Set((fin?.monthly_demand ?? []).map((r) => r.billing_id))),
+    () => Array.from(new Set((fin?.monthly_demand ?? []).map((r) => demandMeterKey(r)))),
     [fin?.monthly_demand],
   )
   const demandYears = useMemo(
@@ -114,13 +115,35 @@ export function ResultDetailView({
   const filteredDemand = useMemo(
     () =>
       (fin?.monthly_demand ?? []).filter((r) => {
-        if (demandBinding !== 'all' && r.billing_id !== demandBinding) return false
+        if (demandBinding !== 'all' && demandMeterKey(r) !== demandBinding) return false
         if (demandYear !== 'all' && String(r.financial_year) !== demandYear) return false
         return true
       }),
     [fin?.monthly_demand, demandBinding, demandYear],
   )
 
+  const tieredMeters = useMemo(
+    () => Array.from(new Set((fin?.monthly_tiered_bills ?? []).map((r) => `${r.instance_id}.${r.interface_id}`))),
+    [fin?.monthly_tiered_bills],
+  )
+  const tieredYears = useMemo(
+    () => Array.from(new Set((fin?.monthly_tiered_bills ?? []).map((r) => String(r.financial_year)))),
+    [fin?.monthly_tiered_bills],
+  )
+  const filteredTiered = useMemo(
+    () =>
+      (fin?.monthly_tiered_bills ?? []).filter((r) => {
+        if (demandBinding !== 'all' && `${r.instance_id}.${r.interface_id}` !== demandBinding) return false
+        if (demandYear !== 'all' && String(r.financial_year) !== demandYear) return false
+        return true
+      }),
+    [fin?.monthly_tiered_bills, demandBinding, demandYear],
+  )
+
+  const vatCategories = useMemo(
+    () => fin?.tax_cash.vat_categories ?? fin?.tax_cash.vat_rules ?? [],
+    [fin?.tax_cash.vat_categories, fin?.tax_cash.vat_rules],
+  )
   const vatPools = useMemo(
     () => Array.from(new Set((fin?.tax_cash.vat ?? []).map((r) => r.pool))),
     [fin?.tax_cash.vat],
@@ -132,12 +155,12 @@ export function ResultDetailView({
   )
 
   const incomeRules = useMemo(
-    () => Array.from(new Set((fin?.tax_cash.income ?? []).map((r) => r.rule))),
+    () => Array.from(new Set((fin?.tax_cash.income ?? []).map((r) => r.rule ?? 'income_tax'))),
     [fin?.tax_cash.income],
   )
   const filteredIncome = useMemo(
     () =>
-      (fin?.tax_cash.income ?? []).filter((r) => incomeRule === 'all' || r.rule === incomeRule),
+      (fin?.tax_cash.income ?? []).filter((r) => incomeRule === 'all' || (r.rule ?? 'income_tax') === incomeRule),
     [fin?.tax_cash.income, incomeRule],
   )
 
@@ -501,17 +524,20 @@ export function ResultDetailView({
                     </tr>
                   </thead>
                   <tbody>
-                    {slice.items.map((r) => (
-                      <tr key={`${r.billing_id}-${r.calendar_year}-${r.calendar_month}`}>
-                        <td>{r.billing_id}</td>
-                        <td>{r.charge_id}</td>
-                        <td>{r.calendar_year}-{String(r.calendar_month).padStart(2, '0')}</td>
-                        <td>{r.financial_year}</td>
-                        <td>{r.peak_power} {r.peak_unit}</td>
-                        <td>{r.rate.value} {r.rate.unit}</td>
-                        <td>{r.charge} {ccy}</td>
-                      </tr>
-                    ))}
+                    {slice.items.map((r) => {
+                      const meter = demandMeterKey(r)
+                      return (
+                        <tr key={`${meter}-${r.calendar_year}-${r.calendar_month}`}>
+                          <td>{meter}</td>
+                          <td>{r.charge_id ?? r.interface_id ?? '—'}</td>
+                          <td>{r.calendar_year}-{String(r.calendar_month).padStart(2, '0')}</td>
+                          <td>{r.financial_year}</td>
+                          <td>{r.peak_power} {r.peak_unit}</td>
+                          <td>{r.rate.value} {r.rate.unit}</td>
+                          <td>{r.charge} {ccy}</td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -536,10 +562,99 @@ export function ResultDetailView({
     )
   }
 
+  if (detail === 'tiered') {
+    const slice = paginateItems(filteredTiered, page, pageSize)
+    const allTiered = fin.monthly_tiered_bills ?? []
+    return (
+      <>
+        {renderHeader(t('ies.result.count_items', { count: filteredTiered.length }))}
+        <Card title={t('ies.result.fin_tiered_monthly')} className="ies-section">
+          {allTiered.length === 0 ? (
+            <p className="ies-text-secondary">{t('ies.result.fin_tax_none')}</p>
+          ) : (
+            <>
+              <div className="ies-result-toolbar">
+                <div className="ies-result-toolbar__filters">
+                  {tieredMeters.length > 1 ? (
+                    <Select
+                      aria-label={t('ies.result.filter_binding')}
+                      value={demandBinding}
+                      onChange={(e) => setDemandBinding(e.target.value)}
+                    >
+                      <option value="all">{t('ies.result.filter_binding')}: {t('ies.result.filter_all')}</option>
+                      {tieredMeters.map((m) => (
+                        <option key={m} value={m}>{m}</option>
+                      ))}
+                    </Select>
+                  ) : null}
+                  {tieredYears.length > 1 ? (
+                    <Select
+                      aria-label={t('ies.result.filter_year')}
+                      value={demandYear}
+                      onChange={(e) => setDemandYear(e.target.value)}
+                    >
+                      <option value="all">{t('ies.result.filter_year')}: {t('ies.result.filter_all')}</option>
+                      {tieredYears.map((yr) => (
+                        <option key={yr} value={yr}>t={yr}</option>
+                      ))}
+                    </Select>
+                  ) : null}
+                </div>
+              </div>
+              <div className="ies-table-wrap">
+                <table className="ies-metric-table" aria-label={t('ies.result.fin_tiered_monthly')}>
+                  <thead>
+                    <tr>
+                      <th>{t('ies.result.fin_demand_binding')}</th>
+                      <th>{t('ies.result.fin_demand_month')}</th>
+                      <th>{t('ies.result.fin_demand_year')}</th>
+                      <th>{t('ies.result.fin_tiered_quantity')}</th>
+                      <th>{t('ies.result.fin_tiered_breakdown')}</th>
+                      <th>{t('ies.result.fin_tiered_charge')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {slice.items.map((r) => (
+                      <tr key={`${r.instance_id}-${r.interface_id}-${r.calendar_year}-${r.calendar_month}`}>
+                        <td>{r.instance_id}.{r.interface_id} ({r.direction})</td>
+                        <td>{r.calendar_year}-{String(r.calendar_month).padStart(2, '0')}</td>
+                        <td>{r.financial_year}</td>
+                        <td>{r.total_quantity} {r.quantity_unit}</td>
+                        <td>
+                          {r.tiers.map((tier) => (
+                            <div key={tier.tier_index}>
+                              #{tier.tier_index + 1}: {tier.quantity} {r.quantity_unit} × {tier.rate.value} {tier.rate.unit} = {tier.charge} {ccy}
+                            </div>
+                          ))}
+                        </td>
+                        <td>{r.total_charge} {ccy}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <Pagination
+                page={slice.page}
+                pageSize={slice.pageSize}
+                total={slice.total}
+                onPageChange={setPage}
+                onPageSizeChange={(next) => {
+                  setPageSize(next)
+                  setPage(1)
+                }}
+                pageSizeOptions={[12, 20, 24, 50, 100]}
+              />
+            </>
+          )}
+        </Card>
+      </>
+    )
+  }
+
   if (detail === 'vat') {
     const vatSubTabs: TabItem<VatSubTab>[] = [
       { id: 'pool', label: t('ies.result.tax_vat_pool_tab'), badge: fin.tax_cash.vat.length },
-      { id: 'rules', label: t('ies.result.tax_vat_rules_tab'), badge: fin.tax_cash.vat_rules.length },
+      { id: 'rules', label: t('ies.result.tax_vat_rules_tab'), badge: vatCategories.length },
       { id: 'refunds', label: t('ies.result.tax_vat_refunds_tab'), badge: fin.tax_cash.refunds.length },
     ]
     const vatSlice = paginateItems(filteredVat, page, pageSize)
@@ -550,7 +665,7 @@ export function ResultDetailView({
       <>
         {renderHeader(
           t('ies.result.count_items', {
-            count: fin.tax_cash.vat.length + fin.tax_cash.vat_rules.length + fin.tax_cash.refunds.length,
+            count: fin.tax_cash.vat.length + vatCategories.length + fin.tax_cash.refunds.length,
           }),
         )}
         <Card title={t('ies.result.detail_vat_title')} className="ies-section">
@@ -630,7 +745,7 @@ export function ResultDetailView({
           ) : null}
 
           {vatSubTab === 'rules' ? (
-            <FinancialTransactions fin={fin} sections={['vat_rules']} paginated defaultPageSize={20} />
+            <FinancialTransactions fin={fin} sections={['vat_categories']} paginated defaultPageSize={20} />
           ) : null}
 
           {vatSubTab === 'refunds' ? (
@@ -741,8 +856,8 @@ export function ResultDetailView({
                       </thead>
                       <tbody>
                         {incomeSlice.items.map((row, index) => (
-                          <tr key={`${row.rule}-${row.year}-${index}`}>
-                            <td>{row.rule}</td>
+                          <tr key={`${row.rule ?? 'income_tax'}-${row.year}-${index}`}>
+                            <td>{row.rule ?? 'income_tax'}</td>
                             <td>y={row.year}</td>
                             <td>{row.taxable_base}</td>
                             <td>{row.loss_used}</td>
@@ -782,20 +897,25 @@ export function ResultDetailView({
                   <div className="ies-table-wrap">
                     <table className="ies-metric-table" aria-label={t('ies.result.fin_tax_depreciation')}>
                       <tbody>
-                        {depSlice.items.map((row, index) => (
-                          <tr key={`${row.rule}-${row.year}-${index}`}>
-                            <td>
-                              {row.rule} /{' '}
-                              {row.base_from.kind === 'upfront_capex_net'
+                        {depSlice.items.map((row, index) => {
+                          const cat = row.tax_category ?? row.rule ?? ''
+                          const sourceText =
+                            typeof row.base_from === 'string'
+                              ? row.base_from
+                              : row.base_from.kind === 'upfront_capex_net'
                                 ? `${row.base_from.kind}: ${row.base_from.finance_type}`
                                 : row.base_from.kind === 'asset'
                                   ? `asset: ${row.base_from.id}`
-                                  : `${row.base_from.kind}: y=${row.base_from.year}, #${row.base_from.position}`}{' '}
-                              / y={row.year}
-                            </td>
-                            <td>{row.amount} {ccy}</td>
-                          </tr>
-                        ))}
+                                  : `${row.base_from.kind}: y=${row.base_from.year}, #${row.base_from.position}`
+                          return (
+                            <tr key={`${cat}-${sourceText}-${row.year}-${index}`}>
+                              <td>
+                                {cat ? `${cat} / ` : ''}{sourceText} / y={row.year}
+                              </td>
+                              <td>{row.amount} {ccy}</td>
+                            </tr>
+                          )
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -829,9 +949,9 @@ export function ResultDetailView({
                   <table className="ies-metric-table" aria-label={t('ies.result.fin_tax_balances')}>
                     <tbody>
                       {lossSlice.items.map((row, index) => (
-                        <tr key={`${row.rule}-${row.vintage_id}-${row.year}-${index}`}>
+                        <tr key={`${row.rule ?? 'income_tax'}-${row.vintage_id}-${row.year}-${index}`}>
                           <td>
-                            {row.rule} / {row.vintage_id} / y={row.year} /{' '}
+                            {row.rule ? `${row.rule} / ` : ''}{row.vintage_id} / y={row.year} /{' '}
                             {t('ies.result.fin_tax_last_usable', { y: row.last_usable_year })}
                           </td>
                           <td>{row.amount} {ccy}</td>

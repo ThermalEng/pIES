@@ -476,7 +476,7 @@ export default function ConfigPage(props: ConfigPageProps) {
               id="calc-generator"
               value={generator}
               onChange={(e) => setGenerator(e.target.value)}
-              placeholder="ies.generator.highs_milp@1.1.0"
+              placeholder="ies.generator.highs_milp@1.2.0"
               invalid={!!fieldErrors.generator}
             />
           </FormField>
@@ -549,7 +549,7 @@ export default function ConfigPage(props: ConfigPageProps) {
             value={evaluatorsText}
             onChange={(e) => setEvaluatorsText(e.target.value)}
             rows={evaluatorsText.trim() ? Math.min(8, Math.max(4, evaluatorsText.split('\n').length + 1)) : 3}
-            placeholder='[{"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}}]'
+            placeholder='[{"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}}]'
             invalid={!!fieldErrors.evaluators}
           />
         </FormField>

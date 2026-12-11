@@ -905,7 +905,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                     "type": "string",
                     "minLength": 1,
                     "description": (
-                        "Optional domain filter (finance, economic_bindings, planning, "
+                        "Optional domain filter (finance, planning, "
                         "calculation_config, evaluation, modeling)."
                     ),
                 }
@@ -1258,7 +1258,10 @@ _TOOLS: tuple[_ToolSpec, ...] = (
         "(e.g. unit='model' for model.upsert_device / model.remove_device / model.upsert_connection / "
         "model.remove_connection; unit='dataset' for dataset.bind / dataset.unbind; "
         "unit='assembly' for assembly.set_system_equations; "
-        "unit='config' for config.patch).",
+        "unit='config' for config.patch). Device economics are authored inline inside "
+        "`model.upsert_device` payload.economics (`existing`: `energy_tariffs` supporting "
+        "`constant`/`time_series`/`monthly_daily`/`monthly_tiered` pricing and optional "
+        "`max_capacity_charge`; `new`: `construction[]` and `maintenance[]`; pass null to clear).",
         {
             "type": "object",
             "required": ["project_id", "commands"],
@@ -1500,7 +1503,8 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                     "description": (
                         "Mandatory top-level evaluation confirmation inputs "
                         "(evaluation_years, construction_period, operation_years, discount_rate, "
-                        "construction_payments, optional comparison)."
+                        "construction_payments, optional comparison; does NOT accept "
+                        "maintenance_expenses, which belongs in new devices' economics.maintenance[])."
                     ),
                 },
                 "idempotency_key": _IDEMPOTENCY_KEY_SCHEMA,
@@ -1873,16 +1877,22 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
                             "upload and bind canonical datasets (`create_dataset`, "
                             "`upload_dataset_version`, `update_project_draft`), and inspect "
                             "dimensional profiles via `get_dataset_profile`.\n"
-                            "3. Author topology via `update_project_draft`, bind a regional "
-                            "FinanceProfile (`set_project_finance_profile`), save "
-                            "`save_project_finance_overrides`, `save_project_planning_config`, "
-                            "`save_project_calculation_config`, and snapshot a version via "
-                            "`create_project_version`.\n"
+                            "3. Author topology and device-bound `economics` via `update_project_draft` "
+                            "(`model.upsert_device` accepts `economics`: `existing` devices take "
+                            "`energy_tariffs` with `constant`/`time_series`/`monthly_daily`/`monthly_tiered` "
+                            "pricing and optional `max_capacity_charge`; `new` devices take "
+                            "`construction[]` and `maintenance[]`). Bind a regional FinanceProfile "
+                            "(`set_project_finance_profile`), save `save_project_finance_overrides`, "
+                            "`save_project_planning_config`, `save_project_calculation_config`, "
+                            "and snapshot a version via `create_project_version`.\n"
                             "4. Run `validate_project` and resolve every blocking diagnostic. "
                             "If your MCP credential has compute authorization enabled "
                             "(`allow_task_submission=true`), submit via `submit_task` with full "
-                            "explicit `evaluation` confirmation inputs, then inspect "
-                            "`get_task_result` and `get_task_result_series`."
+                            "explicit `evaluation` confirmation inputs (`evaluation_years`, "
+                            "`construction_period`, `operation_years`, `discount_rate`, "
+                            "`construction_payments`, optional `comparison`; note `evaluation` does "
+                            "NOT accept `maintenance_expenses`), then inspect `get_task_result` "
+                            "and `get_task_result_series`."
                         ),
                     },
                 }

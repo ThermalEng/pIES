@@ -24,6 +24,7 @@ from iesplan.package.transfers import (
     media_file_kind,
     parse_evidence_content,
     parse_package,
+    referenced_price_oids,
 )
 
 claim_proposal_for_confirm = persistence.claim_proposal_for_confirm
@@ -53,5 +54,6 @@ __all__ = [
     "list_proposals_for_proposer",
     "parse_evidence_content",
     "parse_package",
+    "referenced_price_oids",
     "set_proposal_review",
 ]

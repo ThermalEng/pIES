@@ -14,8 +14,39 @@ Before building a model, watch the currency and autosave status in the workbench
 1. Open **System Modeling** in the left sidebar.
 2. Drag the required device from the left device panel onto the canvas (on an empty canvas, you can also double-click as prompted to add a device).
 3. Click a device node on the canvas and configure it in the right **Edit device** inspector:
-   - **Device name and asset kind**: Enter a clear instance name and select **Existing** (already-built capacity excluded from new construction capex) or **New** (eligible for new construction investment and capacity planning).
+   - **Device name and asset origin (`asset_origin`)**: Enter a clear instance name and explicitly select **Existing** (`existing`) or **New** (`new`); this choice determines which economic fields are available below.
    - **Technical parameters**: Enter values according to the displayed units and valid ranges. Parameters marked as eligible optimization variables can later be configured as decision variables under **Planning config**.
+   - **Device-bound economic configuration (`economics`)**: Configure energy tariffs, construction costs, and maintenance costs directly inside the device inspector (zero-cost devices such as pure loads or costless pipes may omit `economics` or leave it empty), using either the structured form or the YAML editor.
+
+## Device-Bound Economic Configuration (`economics`)
+
+The device inspector offers **form + YAML dual-mode editing** (the YAML editor accepts pasted JSON; both views operate on the same assembly document and preserve valid fields and exact decimal strings when switching views). All economic fields follow a strict `existing` vs `new` split (full schema in [Device-Bound Economic Configuration (`economics`)](../../developer-guide/en-US/formats/assembly-yaml.md#device-bound-economic-configuration-economics)):
+
+### 1. Existing and Virtual Boundary Devices (`asset_origin: existing`)
+
+Existing devices carry **only per-port energy tariffs (`energy_tariffs`) and optional maximum-used-capacity charges (`max_capacity_charge`), and forbid `construction` or `maintenance`**. For external utility purchases or exports without physical investment (such as the public power grid, municipal natural gas, or district heating), place a dedicated virtual `existing` boundary device (e.g., `ies.device.grid_connection`) on the canvas.
+
+`energy_tariffs` is configured per **unidirectional non-negative time-series interface** (`in` or `out` with effective lower bound $\ge 0$; forbids `bidirectional`, `predefined`, `blind`, or scalar properties):
+
+- **Transaction direction and tax category**: Explicitly declare `direction` (`purchase` or `sale`, independent of physical `in`/`out`), bind an `operating` `tax_category` from `EffectiveFinanceConfig.tax_categories`, and select port aggregation (`integrate_positive` for power ports; `sum_positive` for per-step energy or volume ports).
+- **Four energy pricing variants (`pricing`)**:
+  1. **`constant`**: Applies a single signed scalar unit price `{value, unit}` uniformly across the operating horizon (e.g., flat gas, heat, or feed-in tariff).
+  2. **`time_series`**: Directly binds a standard `ies.price-series` object (`price_object_id`) uploaded in **Data**, supporting `data_repeat` (complete 1-day, 1-week, or 365-day non-leap cycles) or `data_full` (exact full operating-horizon steps), permitting negative spot prices.
+  3. **`monthly_daily`**: Binds one complete single-day price curve to each calendar month `"1"`–`"12"` (24/48/96 points for `1h`/`30min`/`15min`; multiple months may reuse the same price object; leap-year Feb 29 reuses month `"2"`; compatible units across months such as `CNY/kWh` and `CNY/MWh` are converted to a unified unit during materialization).
+  4. **`monthly_tiered`**: Bills cumulative port energy across brackets that reset at each Gregorian calendar month end (at least 2 tiers, strictly positive increasing `up_to`, final tier `up_to: null`, signed marginal `price`). Convex tiers (non-decreasing purchase or non-increasing sale) use a zero-binary continuous piecewise-linear envelope when monotonicity certification holds; **important warning: decreasing purchase tiers (lower marginal price at higher volume) or increasing sale tiers are non-convex, severely weaken LP relaxations and slow down general-purpose MILP solving, and require a specialized solver or bounded problem scale.**
+- **Signed monthly settlement for negative energy prices**: Negative spot prices offset linearly with sign within the same calendar month along the port's declared `direction` (`purchase` or `sale`) without flipping transaction direction per step, before splitting VAT and income tax under the port's `tax_category`.
+- **Optional maximum-used-capacity charge (`max_capacity_charge`)**: Available on power-dimensioned (e.g., `kW`) unidirectional non-negative ports; specifies a monthly peak power `rate` (e.g., `33 CNY/kW`) and an optional `tax_category` (defaults to the port's `operating` category when omitted).
+
+### 2. New Devices (`asset_origin: new`)
+
+New devices carry **only multi-category construction costs (`construction[]`) and composable maintenance costs (`maintenance[]`), and forbid `energy_tariffs`**.
+
+- **Multi-category construction costs (`construction[]`)**: Splits a single new device into multiple additive cost entries by accounting category (e.g., `equipment`, `civil_works`, `demolition`). Each entry declares a unique `id`, a `kind: capital` `tax_category` (governing construction input VAT, straight-line depreciation lifetime, residual ratio, and automatic terminal salvage recovery), an optional non-negative `fixed` amount, and `0..N` `linear[]` property factors (`{property, unit_cost}`, automatically scaling when the property is a planning variable). Each entry creates an independent capitalized asset `construction:<instance_id>:<id>`.
+- **Composable maintenance costs (`maintenance[]`)**: Sums any combination of three maintenance forms, each with a unique `id` and independent `tax_category`:
+  1. **`annual_constant`**: Optional scalar `property` $\times$ annual `unit_cost` (or a fixed annual fee when `property` is omitted) across operating years `1..N`, binding an `operating` category only (mapped to `fixed_om`).
+  2. **`annual_series`**: Optional scalar `property` $\times$ sparse or dense operating-year `schedule` (`"1"`..`"N"`, e.g., `"10"` and `"20"` for battery cell replacement), mapped to `maintenance`; accepts either an `operating` category (expensed in the occurrence year) or a `capital` category (forming an independent asset `maintenance:<instance_id>:<id>:op_year_<j>` depreciated straight-line from operating year $j+1$).
+  3. **`interface_flow`**: Cumulative unidirectional non-negative port flow (`integrate_positive` or `sum_positive`) $\times$ constant `unit_cost`, binding an `operating` category only (mapped to `variable_om`).
+- **Optional construction gating and composite/retrofit modeling**: When a `new` device is linked to a `mode: optional` construction unit in **Planning config**, all of its `construction[]` and `maintenance[]` costs automatically zero out when unbuilt ($z = 0$) with no separate occurrence field. For composite expansion + utility purchase (e.g., a new transformer plus grid power), connect a `new` transformer in series with a virtual `existing` grid source; for retrofit replacement of old equipment, remove the old device on the retrofit canvas, place demolition costs inside the new device's `construction[]` (or a zero-port `new` demolition node), and select `difference` comparison against the baseline task at submission.
 
 ### Using "Capacity-normalized Electric Output"
 
@@ -37,7 +68,7 @@ The built-in **Battery storage** device allows both `capacity_kwh` (kWh) and `ra
 2. **Global "Models & Algorithms" (`/custom` via top navigation **Custom**)**: Provides a unified two-tab workspace (following the **Plan B single active version policy**—at most one active version/revision is maintained per artifact ID without multi-version switching or historical task pinning):
    - **My Creations / Drafts** (default tab): Author global device templates (`user.<public_namespace>.*`) with a bidirectional basic-fields form synced to `.device.yaml` (supporting all 5 canonical interface types: `in`, `out`, `bidirectional`, `predefined`, and `blind`), import/export local `.device.yaml` models, upload `.algorithm.zip` plugin bundles, inspect build/approval diagnostics, and—when the public submission gateway is configured—consent to publicly listing a maintainer contact email and submit via email OTP (if automated checks fail, a diagnostic email is sent and resubmitting the same version updates the open PR in place).
    - **Market & Installed**: Browse local ready artifacts and online public market entries uniformly with three-state badges (**Remote**, **Local (Uninstalled)**, **Local (Installed)**), kind filters, and clickable maintainer contact links when published; artifacts become installable once locally approved and built (`ready`), while unready or globally disabled items withhold unusable install buttons.
-3. **`1.2.0` Official Engineering Reference Device Models (`pIES-Market` `ies.device.*`)**:
+3. **Official Engineering Reference Device Models (`pIES-Market` `ies.device.*`)**:
    - `ies.device.chp`: Gas CHP unit (`gas_in` `m³/h` → `electric_out` + `heat_out` `kW`);
    - `ies.device.thermal_storage`: Thermal / chilled-water storage tank (bidirectional `heat` port and `stored_energy` with initial-SOC boundary);
    - `ies.device.absorption_chiller`: Heat-driven absorption chiller (`heat_in` + `electricity_in` → `cool_out` `kW`);

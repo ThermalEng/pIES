@@ -676,10 +676,20 @@ def _check_model(
 
 
 def _tariff_references_dataset(value: Any) -> bool:
-    """递归检查电价绑定中是否存在引用数据集版本的声明。"""
+    """递归检查设备内聚计价中是否存在引用数据集或价格序列对象的声明。"""
     if isinstance(value, Mapping):
         if "dataset_version_id" in value or "dataset_id" in value:
             return True
+        kind = value.get("kind")
+        if kind == "time_series" and isinstance(value.get("ref"), str) and value["ref"]:
+            return True
+        if kind == "monthly_daily":
+            months = value.get("months")
+            if isinstance(months, Mapping) and any(
+                isinstance(m, Mapping) and isinstance(m.get("ref"), str) and m["ref"]
+                for m in months.values()
+            ):
+                return True
         if value.get("mode") in ("data_repeat", "data_full", "data_predict", "monthly_daily"):
             return True
         return any(_tariff_references_dataset(v) for v in value.values())

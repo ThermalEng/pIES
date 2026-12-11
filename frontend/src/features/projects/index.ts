@@ -30,11 +30,6 @@ export {
 } from './mappers'
 export type {
   DraftBindingDto,
-  CostBindingDto,
-  CostOccurrenceDto,
-  DriverTargetDto,
-  TariffBindingDto,
-  DemandBindingDto,
   DraftCommandDto,
   DraftCommandInput,
   DraftContentConnectionDto,

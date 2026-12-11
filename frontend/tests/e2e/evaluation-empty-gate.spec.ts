@@ -100,7 +100,7 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('计算配置').click()
     await expect(page).toHaveURL(/\/config$/)
     await page.locator('#calc-mode').fill('planning')
-    await page.locator('#calc-generator').fill('ies.generator.highs_milp@1.1.0')
+    await page.locator('#calc-generator').fill('ies.generator.highs_milp@1.2.0')
     await page.locator('#calc-solver').fill('ies.solver.highs@1.16.1')
     await page.locator('#calc-precision').selectOption('medium')
     await page.locator('#calc-time-limit').fill('600')
@@ -119,7 +119,7 @@ test.describe('空值门禁(非画布 GUI)', () => {
     // 评价非法提示出现, 对话框保持打开, 未产生任务
     await expect(dialog.getByRole('alert').filter({ hasText: /0\.\.1/ }).last()).toBeVisible({ timeout: 10_000 })
     await expect(dialog).toBeVisible()
-    for (const label of [/建设期\(/, /运营年限/, /折现率/, /建设付款比例/, /维护\/换新支出/]) {
+    for (const label of [/建设期\(/, /运营年限/, /折现率/, /建设付款比例/]) {
       const field = dialog.getByLabel(label)
       await expect(field).toHaveValue('')
       await expect(field).toHaveAttribute('aria-invalid', 'true')
@@ -144,7 +144,6 @@ test.describe('空值门禁(非画布 GUI)', () => {
     // 幂等键落在后端格式集内; 再断言任务创建成功并出现在列表(造数已备齐冻结引用)。
     await dialog.locator('#task-discount-rate').fill('0.08')
     await dialog.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 1}]')
-    await dialog.locator('#task-maintenance-expenses').fill('[]')
     // Invalid scalar and JSON edits identify the field without making a task request.
     const rateField = dialog.getByLabel(/折现率/)
     await rateField.fill('1.5')
@@ -195,14 +194,13 @@ test.describe('空值门禁(非画布 GUI)', () => {
       operation_years: 1,
       discount_rate: 0.08,
       construction_payments: [{ t: 0, ratio: 1 }],
-      maintenance_expenses: [],
     })
     expect(submitBody.config).not.toHaveProperty('evaluation')
     expect(submitBody.idempotency_key ?? null).toBeNull()
     expect(submitResponse.status()).toBe(201)
     await expect(page.locator('.ies-table__row').first()).toBeVisible({ timeout: 15_000 })
 
-    // K=1/N=2/E=3 二次提交: 付款 0.6/0.4 + 一条 amount 字符串维护。
+    // K=1/N=2/E=3 二次提交: 付款 0.6/0.4。
     // 幂等键不得含原始 JSON(引号/空格/超长 → 后端 422), 必须合法且 201;
     // 不同评价输入签名必须与上一次不同(对话框重开换新随机段)。
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click()
@@ -211,7 +209,6 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await dialog2.locator('#task-operation-years').fill('2')
     await dialog2.locator('#task-discount-rate').fill('0.08')
     await dialog2.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
-    await dialog2.locator('#task-maintenance-expenses').fill('[{"year": 3, "amount": "1000.00", "currency": "CNY"}]')
     const [submitResponse2] = await Promise.all([
       page.waitForResponse(
         (res) => res.url().includes(`/api/projects/${projectId}/tasks`) && res.request().method() === 'POST',
@@ -225,7 +222,6 @@ test.describe('空值门禁(非画布 GUI)', () => {
       operation_years: 2,
       discount_rate: 0.08,
       construction_payments: [{ t: 0, ratio: 0.6 }, { t: 1, ratio: 0.4 }],
-      maintenance_expenses: [{ year: 3, amount: '1000.00', currency: 'CNY' }],
     })
     expect(submitBody2.idempotency_key ?? null).toBeNull()
     expect(submitResponse2.status()).toBe(201)
@@ -239,7 +235,6 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await dialog3.locator('#task-operation-years').fill('2')
     await dialog3.locator('#task-discount-rate').fill('0.08000000000000000000000001')
     await dialog3.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
-    await dialog3.locator('#task-maintenance-expenses').fill('[]')
     await expect(dialog3.getByText(/评价年限 E=K\+N.*：3/)).toBeVisible({ timeout: 10_000 })
     const [submitResponse3] = await Promise.all([
       page.waitForResponse(
@@ -254,7 +249,6 @@ test.describe('空值门禁(非画布 GUI)', () => {
       operation_years: 2,
       discount_rate: 0.08,
       construction_payments: [{ t: 0, ratio: 0.6 }, { t: 1, ratio: 0.4 }],
-      maintenance_expenses: [],
     })
     expect(submitBody3.idempotency_key ?? null).toBeNull()
     expect(submitResponse3.status()).toBe(201)
@@ -267,7 +261,6 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await dialog4.locator('#task-operation-years').fill('2')
     await dialog4.locator('#task-discount-rate').fill('0.08')
     await dialog4.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
-    await dialog4.locator('#task-maintenance-expenses').fill('[]')
     const [submitResponse4] = await Promise.all([
       page.waitForResponse(
         (res) => res.url().includes(`/api/projects/${projectId}/tasks`) && res.request().method() === 'POST',
@@ -286,7 +279,6 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await dialog5.locator('#task-operation-years').fill('2')
     await dialog5.locator('#task-discount-rate').fill('0.09')
     await dialog5.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
-    await dialog5.locator('#task-maintenance-expenses').fill('[]')
     const [submitResponse5] = await Promise.all([
       page.waitForResponse(
         (res) => res.url().includes(`/api/projects/${projectId}/tasks`) && res.request().method() === 'POST',

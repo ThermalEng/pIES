@@ -16,7 +16,7 @@
  * modeling/dataset/task 各自准备业务 payload, 共用同一传输, 不复制。
  */
 
-import type { Currency, DeviceKind, ProjectRole, ProjectStatus } from '../../types'
+import type { Currency, DeviceEconomics, DeviceKind, ProjectRole, ProjectStatus } from '../../types'
 
 // ---------------------------------------------------------------------------
 // 项目主体(project_to_dict + 行内 my_role)
@@ -41,6 +41,7 @@ export interface ProjectDto {
   schema_version: number
   current_draft_id: number | null
   current_version_id: number | null
+  effective_finance_revision?: number | null
   created_at: string
   updated_at: string | null
   created_by: number
@@ -78,37 +79,6 @@ export interface ProjectMutationResponseDto {
   my_role: unknown
 }
 
-export type DriverTargetDto =
-  | { property: string }
-  | { interface: string; aggregation: 'integrate_positive' | 'sum_positive' }
-
-export type CostOccurrenceDto =
-  | { kind: 'always' }
-  | { kind: 'construction_unit'; unit_ref: string }
-
-export type CostBindingDto =
-  | { type: 'none' }
-  | {
-      type: 'costed'
-      finance_type: string
-      drivers: Record<string, DriverTargetDto>
-      cost_occurrence?: Record<string, CostOccurrenceDto>
-    }
-
-export interface TariffBindingDto {
-  price: string
-  instance: string
-  interface: string
-  aggregation: 'integrate_positive' | 'sum_positive'
-}
-
-/** Explicit natural-month demand meter; independent of energy tariffs. */
-export interface DemandBindingDto {
-  charge: string
-  instance: string
-  interface: string
-}
-
 // ---------------------------------------------------------------------------
 // 项目视图(含草稿摘要与内容)
 // ---------------------------------------------------------------------------
@@ -121,7 +91,7 @@ export interface DraftBindingDto {
   note?: string | null
 }
 
-/** 草稿内容模型设备条目。 */
+/** 草稿内容模型设备条目(1.8.0 起承载设备内聚 economics)。 */
 export interface DraftContentDeviceDto {
   name: string
   ref: string
@@ -129,6 +99,7 @@ export interface DraftContentDeviceDto {
   device_type: string
   kind: DeviceKind
   params: Record<string, unknown>
+  economics?: DeviceEconomics | null
 }
 
 /** 草稿内容模型连接条目。 */
@@ -151,12 +122,6 @@ export interface DraftContentDto {
   model: DraftContentModelDto
   /** dataset.bind / dataset.unbind 写入的权威绑定列表。 */
   dataset_bindings?: DraftBindingDto[] | null
-  /** assembly.set_finance_binding: omitted until explicitly saved. */
-  finance_binding?: { instances: Record<string, CostBindingDto> }
-  /** assembly.set_tariff_bindings: omitted until explicitly saved. */
-  tariff_bindings?: Record<string, TariffBindingDto>
-  /** assembly.set_demand_bindings: empty object means no demand meters. */
-  demand_bindings?: Record<string, DemandBindingDto>
   task_working_inputs?: Record<string, unknown> | null
   system_equations?: Record<string, unknown>
   outputs?: Record<string, unknown>
