@@ -868,12 +868,10 @@ export interface FinancialEvaluationYear {
   net: string
 }
 
-/** One frozen solved monthly max-capacity bill (1.8.0 uses instance_id/interface_id; legacy 1.7 sealed evidence may carry billing_id/charge_id). */
+/** One frozen solved monthly max-capacity bill (1.8.0). */
 export interface FinancialMonthlyDemand {
-  instance_id?: string
-  interface_id?: string
-  billing_id?: string
-  charge_id?: string
+  instance_id: string
+  interface_id: string
   calendar_year: number
   calendar_month: number
   financial_year: number
@@ -936,15 +934,12 @@ export interface FinancialTaxCashVatRow {
 }
 
 export interface FinancialTaxCashVatCategoryRow {
-  tax_category?: string
-  rule?: string
+  tax_category: string
   pool: string | null
   month: number
   output_tax: string
   deductible_input: string
 }
-
-export type FinancialTaxCashVatRuleRow = FinancialTaxCashVatCategoryRow
 
 export interface FinancialTaxCashRefund {
   pool: string
@@ -954,7 +949,6 @@ export interface FinancialTaxCashRefund {
 }
 
 export interface FinancialTaxCashIncomeRow {
-  rule?: string
   year: number
   taxable_base: string
   loss_used: string
@@ -965,13 +959,8 @@ export interface FinancialTaxCashIncomeRow {
 }
 
 export interface FinancialTaxCashDepreciation {
-  tax_category?: string
-  rule?: string
-  base_from:
-    | string
-    | { kind: 'upfront_capex_net'; finance_type: string }
-    | { kind: 'maintenance_expense_net'; year: number; position: number }
-    | { kind: 'asset'; id: string }
+  tax_category: string
+  base_from: string
   year: number
   amount: string
 }
@@ -984,7 +973,6 @@ export interface FinancialNetCashflow {
 }
 
 export interface FinancialTaxCashLossBalance {
-  rule?: string
   vintage_id: string
   year: number
   last_usable_year: number
@@ -993,9 +981,7 @@ export interface FinancialTaxCashLossBalance {
 
 export interface FinancialTaxCash {
   vat: FinancialTaxCashVatRow[]
-  vat_categories?: FinancialTaxCashVatCategoryRow[]
-  /** Sealed legacy 1.7 evidence fallback. */
-  vat_rules?: FinancialTaxCashVatCategoryRow[]
+  vat_categories: FinancialTaxCashVatCategoryRow[]
   refunds: FinancialTaxCashRefund[]
   income: FinancialTaxCashIncomeRow[]
   depreciation: FinancialTaxCashDepreciation[]
@@ -1013,8 +999,7 @@ export interface FinancialCashMovement {
   axis: 'financial_year' | 'tax_month'
   period: number
   direction: 'inflow' | 'outflow'
-  tax_category?: string | null
-  price_basis?: 'tax_inclusive' | 'tax_exclusive'
+  tax_category: string | null
   raw: string
   gross: string
   deductible_input: string
@@ -1027,7 +1012,7 @@ export interface FinancialCashMovement {
 
 export interface FinancialAsset {
   id: string
-  tax_category?: string
+  tax_category: string
   basis: string
   capitalized_at: FinancialTimePoint
   available_from: number
@@ -1035,8 +1020,7 @@ export interface FinancialAsset {
 }
 
 export interface FinancialDerivedTax {
-  surtax_id?: string
-  rule?: string
+  surtax_id: string
   axis: 'financial_year' | 'tax_month'
   period: number
   assessed: string
@@ -1052,22 +1036,21 @@ export interface FinancialConstructionUnit {
   scales: Array<{ planning_variable_id: string; value: number; unit: string }>
 }
 
-/** Same-solve audit ledger rows (1.8.0 uses tax_category/item_id/interface_id; legacy 1.7 sealed evidence may carry finance_type). */
+/** Same-solve audit ledger rows (1.8.0). */
 export interface FinancialCostItem {
   instance_id: string
-  tax_category?: string
-  finance_type?: string
+  tax_category: string
   component: string
   item_id: string | null
-  interface_id?: string | null
+  interface_id: string | null
   axis: 'scalar' | 'financial_year' | 'tax_month'
   period: number
   raw: string
   gross: string
   deductible_input: string
-  output_tax?: string
+  output_tax: string
   net_basis: string
-  net_revenue?: string
+  net_revenue: string
   unit: string
 }
 

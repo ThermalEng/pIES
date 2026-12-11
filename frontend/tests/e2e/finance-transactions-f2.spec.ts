@@ -97,7 +97,7 @@ test('F2 (1.8.0) documents -> same-solve payment/asset/tax facts -> Excel and fr
       direction: 'outflow',
       tax_category: null,
       recognition: { kind: 'at', at: { kind: 'financial_year', year: 0 } },
-      payments: [{ offset: 0, ratio: '0.4' }, { offset: 2, ratio: '0.6' }],
+      payments: [{ offset: 0, ratio: '1' }],
     },
     service: {
       amount: { kind: 'amount', id: 'service_quote', period: { kind: 'scalar' } },
@@ -119,7 +119,7 @@ test('F2 (1.8.0) documents -> same-solve payment/asset/tax facts -> Excel and fr
       basis_from: { kind: 'movement', id: 'purchase', basis: 'net_basis', period: { kind: 'financial_year', year: 0 } },
       tax_category: 'cap_asset_a',
       capitalized_at: { kind: 'financial_year', year: 1 },
-      available_from: 1,
+      available_from: 2,
     },
   }
   profile.surtaxes = {
@@ -127,8 +127,8 @@ test('F2 (1.8.0) documents -> same-solve payment/asset/tax facts -> Excel and fr
       display_name: '合成派生费',
       axis: 'tax_month',
       base_pool: 'shared',
-      rate: { value: '0.04', unit: '1' },
-      payment_lag: 2,
+      rate: { value: '0.02', unit: '1' },
+      payment_lag: 0,
       cit_deductible: true,
     },
   }
@@ -162,8 +162,23 @@ test('F2 (1.8.0) documents -> same-solve payment/asset/tax facts -> Excel and fr
   await page.getByRole('button', { name: /保存覆盖|Save overrides/ }).click()
   await expect(page.getByText(/覆盖已保存|Overrides saved/).first()).toBeVisible()
   await page.reload()
-  expect(await page.locator('#finance-overrides-doc').inputValue()).toContain('asset_a')
-  expect(await page.locator('pre.ies-pre').last().textContent() ?? '').toContain('levy')
+  const reloadedOverridesYaml = await page.locator('#finance-overrides-doc').inputValue()
+  const reloadedEffectiveYaml = (await page.locator('pre.ies-pre').last().textContent()) ?? ''
+  for (const snippet of ['asset_a', 'ratio: "0.4"', 'ratio: "0.6"', 'offset: 2', 'available_from: 1', 'value: "0.04"', 'payment_lag: 2']) {
+    expect(reloadedOverridesYaml).toContain(snippet)
+  }
+  for (const snippet of ['levy', 'value: "0.04"', 'payment_lag: 2', 'available_from: 1']) {
+    expect(reloadedEffectiveYaml).toContain(snippet)
+  }
+  const persistedOverrides = (await requestJson(page.request, 'GET', `/api/projects/${pid}/finance-overrides`)).finance_overrides
+  expect(persistedOverrides.cash_movements.purchase.payments).toEqual([{ offset: 0, ratio: '0.4' }, { offset: 2, ratio: '0.6' }])
+  expect(persistedOverrides.assets.asset_a).toEqual({ capitalized_at: { kind: 'financial_year', year: 1 }, available_from: 1 })
+  expect(persistedOverrides.surtaxes.levy).toEqual({ rate: { value: '0.04', unit: '1' }, payment_lag: 2 })
+  const persistedEffective = (await requestJson(page.request, 'GET', `/api/projects/${pid}/effective-finance`)).effective_finance_config
+  expect(persistedEffective.cash_movements.purchase.payments).toEqual([{ offset: 0, ratio: '0.4' }, { offset: 2, ratio: '0.6' }])
+  expect(persistedEffective.assets.asset_a.available_from).toBe(1)
+  expect(persistedEffective.surtaxes.levy.rate.value).toBe('0.04')
+  expect(persistedEffective.surtaxes.levy.payment_lag).toBe(2)
 
   await page.goto(`/projects/${pid}/planning`)
   await page.getByRole('button', { name: /完整 YAML 文档|Full YAML document/ }).click()
@@ -225,7 +240,7 @@ test('F2 (1.8.0) documents -> same-solve payment/asset/tax facts -> Excel and fr
   }
   // Surtax levy (4%, payment_lag=2): m=12->14 (3.6), m=24->26 (3.6), m=36->38 (4.0)
   for (const [period, paymentPeriod, expected] of [[12, 14, 3.6], [24, 26, 3.6], [36, 38, 4.0]]) {
-    const row = fin.tax_cash.derived.find((r) => (r.surtax_id ?? r.rule) === 'levy' && r.period === period)!
+    const row = fin.tax_cash.derived.find((r) => r.surtax_id === 'levy' && r.period === period)!
     expect(row.payment_period).toBe(paymentPeriod)
     expect(Number(row.assessed)).toBeCloseTo(expected, 6)
     expect(Number(row.paid)).toBeCloseTo(expected, 6)
@@ -279,7 +294,7 @@ test('F2 (1.8.0) documents -> same-solve payment/asset/tax facts -> Excel and fr
   const file = testInfo.outputPath('f2-frozen-report.xlsx')
   await download.saveAs(file)
   expect(workbookRows(file, '收付发生项')).toEqual(fin.cash_movements.map((row) => [
-    row.id, row.axis, row.period, row.direction, row.tax_category ?? row.price_basis ?? null,
+    row.id, row.axis, row.period, row.direction, row.tax_category,
     row.raw, row.gross, row.deductible_input, row.net_basis, row.output_tax, row.net_revenue, row.end_unpaid, fin.currency,
   ]))
   expect(workbookRows(file, '收付支付计划')).toEqual(fin.cash_movements.flatMap((row) => row.payments.map((p, index) => [
@@ -287,18 +302,17 @@ test('F2 (1.8.0) documents -> same-solve payment/asset/tax facts -> Excel and fr
     p.at.kind === 'financial_year' ? p.at.year : p.at.month, p.ratio, p.amount, fin.currency,
   ])))
   expect(workbookRows(file, '资产基础')).toEqual(fin.assets.map((a) => [
-    a.id, a.tax_category ?? '', a.basis, a.capitalized_at.kind,
+    a.id, a.tax_category, a.basis, a.capitalized_at.kind,
     a.capitalized_at.kind === 'financial_year' ? a.capitalized_at.year : a.capitalized_at.month, a.available_from, fin.currency,
   ]))
   expect(workbookRows(file, '资产账面值')).toEqual(fin.assets.flatMap((a) => a.book_values.map((v) => [
     a.id, v.year, v.value, fin.currency,
   ])))
-  const vatCats = fin.tax_cash.vat_categories ?? fin.tax_cash.vat_rules ?? []
-  expect(workbookRows(file, '科目级增值税')).toEqual(vatCats.map((r) => [
-    r.tax_category ?? r.rule, r.pool, r.month, r.output_tax, r.deductible_input, fin.currency,
+  expect(workbookRows(file, '科目级增值税')).toEqual(fin.tax_cash.vat_categories.map((r) => [
+    r.tax_category, r.pool, r.month, r.output_tax, r.deductible_input, fin.currency,
   ]))
   expect(workbookRows(file, '派生税费')).toEqual(fin.tax_cash.derived.map((r) => [
-    r.surtax_id ?? r.rule, r.axis, r.period, r.assessed, r.payment_period, r.paid, fin.currency,
+    r.surtax_id, r.axis, r.period, r.assessed, r.payment_period, r.paid, fin.currency,
   ]))
   expect((await fetchResult()).result.financial_evaluation).toEqual(fin)
   session.assertNoErrors([

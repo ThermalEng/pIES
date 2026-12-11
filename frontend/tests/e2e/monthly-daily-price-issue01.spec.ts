@@ -212,6 +212,17 @@ test.describe('ISSUE-01 (1.8.0) 设备端口分月典型日价格与真实计费
     await page.reload()
     await expect(page.locator('#finance-overrides-doc')).toHaveValue(/0\.15/)
 
+    // 建模页设备经济参数：合法 YAML 语法但结构未完成时切回表单不崩溃、保留原文并给出提示
+    await page.goto(`${APP}/projects/${pid}/model`)
+    await page.getByText('grid1', { exact: true }).first().click()
+    await page.getByTestId('mp-econ-mode-yaml').click()
+    const incompleteYaml = 'energy_tariffs:\n  electricity_import:\n    direction: purchase\n'
+    await page.locator('#mp-econ-yaml').fill(incompleteYaml)
+    await page.getByTestId('mp-econ-mode-form').click()
+    await expect(page.getByTestId('mp-device-economics').getByRole('alert')).toBeVisible()
+    await expect(page.locator('#mp-econ-yaml')).toBeVisible()
+    await expect(page.locator('#mp-econ-yaml')).toHaveValue(incompleteYaml)
+
     session.assertNoErrors([
       { method: 'GET', path: `/api/projects/${pid}/finance-overrides`, status: 404 },
     ])

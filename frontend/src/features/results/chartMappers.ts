@@ -269,11 +269,9 @@ export function buildAnnualOperationChartData(fin: FinancialEvaluationBlock): {
   }
 }
 
-/** 解析月最大容量费记录的计量端口身份（1.8.0 为 instance_id.interface_id，兼容 1.7 封存 billing_id）。 */
+/** 解析月最大容量费记录的计量端口身份（1.8.0：`instance_id.interface_id`）。 */
 export function demandMeterKey(row: FinancialEvaluationBlock['monthly_demand'][number]): string {
-  if (typeof row.billing_id === 'string' && row.billing_id.length > 0) return row.billing_id
-  if (row.instance_id && row.interface_id) return `${row.instance_id}.${row.interface_id}`
-  return row.instance_id ?? row.interface_id ?? '—'
+  return `${row.instance_id}.${row.interface_id}`
 }
 
 /** 构造单条计量端口的自然月最大容量费（峰功率与费用）图表数据。 */
@@ -430,32 +428,20 @@ export function buildVatPoolChartData(
   }
 }
 
-/** 构造单个所得税规则的逐年税基/抵亏/实缴税额图数据。 */
+/** 构造企业所得税的逐年税基/抵亏/实缴税额图数据。 */
 export function buildIncomeTaxChartData(
   fin: FinancialEvaluationBlock,
-  preferredRule?: string | null,
 ): {
-  rules: string[]
-  activeRule: string | null
   categories: string[]
   series: CategorySeries[]
 } {
   const income = fin?.tax_cash?.income ?? []
   if (income.length === 0) {
-    return { rules: [], activeRule: null, categories: [], series: [] }
+    return { categories: [], series: [] }
   }
-  const ruleOf = (r: (typeof income)[number]) =>
-    typeof r.rule === 'string' && r.rule.length > 0 ? r.rule : 'income_tax'
-  const rules = Array.from(new Set(income.map(ruleOf)))
-  const activeRule = preferredRule && rules.includes(preferredRule) ? preferredRule : (rules[0] ?? null)
-  const rows =
-    activeRule !== null
-      ? income.filter((r) => ruleOf(r) === activeRule).sort((a, b) => (a.year ?? 0) - (b.year ?? 0))
-      : []
+  const rows = [...income].sort((a, b) => (a.year ?? 0) - (b.year ?? 0))
   const categories = rows.map((r) => `y=${r.year ?? '—'}`)
   return {
-    rules,
-    activeRule,
     categories,
     series: [
       { key: 'taxable_base', label: 'taxable_base', color: 'var(--ies-viz-1)', ...toSeriesData(rows.map((r) => r.taxable_base)) },
@@ -466,13 +452,7 @@ export function buildIncomeTaxChartData(
 }
 
 function depreciationSourceLabel(row: FinancialEvaluationBlock['tax_cash']['depreciation'][number]): string {
-  const prefix = row.tax_category ?? row.rule ?? ''
-  const bf = row.base_from
-  if (typeof bf === 'string') return prefix ? `${prefix}:${bf}` : bf
-  if (!bf || typeof bf !== 'object') return prefix || '—'
-  if (bf.kind === 'upfront_capex_net') return `${prefix || '—'}:${bf.finance_type ?? '—'}`
-  if (bf.kind === 'asset') return `${prefix || '—'}:${bf.id ?? '—'}`
-  return `${prefix || '—'}:y=${bf.year ?? '—'}#${bf.position ?? '—'}`
+  return `${row.tax_category}:${row.base_from}`
 }
 
 /** 构造计税折旧按身份分组的逐年柱状图数据（不跨资产或跨规则求和）。 */

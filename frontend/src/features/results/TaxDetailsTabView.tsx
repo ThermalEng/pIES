@@ -38,7 +38,6 @@ export function TaxDetailsTabView({
   const [selectedBinding, setSelectedBinding] = useState<string>('')
   const [selectedTieredMeter, setSelectedTieredMeter] = useState<string>('')
   const [selectedPool, setSelectedPool] = useState<string>('')
-  const [selectedRule, setSelectedRule] = useState<string>('')
 
   if (!fin) {
     if (finAbsence) {
@@ -60,7 +59,7 @@ export function TaxDetailsTabView({
   const assets = fin.assets ?? []
   const taxCash = fin.tax_cash ?? null
   const vat = taxCash?.vat ?? []
-  const vatRules = taxCash?.vat_categories ?? taxCash?.vat_rules ?? []
+  const vatCategories = taxCash?.vat_categories ?? []
   const refunds = taxCash?.refunds ?? []
   const income = taxCash?.income ?? []
   const depreciation = taxCash?.depreciation ?? []
@@ -70,13 +69,13 @@ export function TaxDetailsTabView({
   const demandChart = buildMonthlyDemandChartData(fin, selectedBinding || undefined)
   const tieredChart = buildMonthlyTieredChartData(fin, selectedTieredMeter || undefined)
   const vatChart = buildVatPoolChartData(fin, selectedPool || undefined)
-  const incomeChart = buildIncomeTaxChartData(fin, selectedRule || undefined)
+  const incomeChart = buildIncomeTaxChartData(fin)
   const depChart = buildDepreciationChartData(fin)
   const costGroups = buildCostItemChartGroups(costItems, 30)
   const amountGroups = buildNamedAmountChartGroups(amounts)
   const assetChart = buildAssetBookValueChartData(fin)
 
-  const vatTotal = vat.length + vatRules.length + refunds.length
+  const vatTotal = vat.length + vatCategories.length + refunds.length
   const incomeTotal =
     income.length +
     depreciation.length +
@@ -267,7 +266,7 @@ export function TaxDetailsTabView({
       >
         <div className="ies-form-row" style={{ marginBottom: 'var(--ies-space-3)' }}>
           <Badge variant="neutral" label={`${t('ies.result.tax_vat_pool_tab')}: ${vat.length}`} />
-          <Badge variant="neutral" label={t('ies.result.fin_tax_rule_count', { count: vatRules.length })} />
+          <Badge variant="neutral" label={t('ies.result.fin_tax_rule_count', { count: vatCategories.length })} />
           <Badge variant="neutral" label={t('ies.result.fin_tax_refund_count', { count: refunds.length })} />
         </div>
         {vatChart.categories.length > 0 ? (
@@ -292,17 +291,6 @@ export function TaxDetailsTabView({
         title={t('ies.result.tax_income_card')}
         actions={
           <div className="ies-form-row">
-            {incomeChart.rules.length > 1 ? (
-              <Select
-                aria-label={t('ies.result.filter_rule')}
-                value={incomeChart.activeRule ?? ''}
-                onChange={(e) => setSelectedRule(e.target.value)}
-              >
-                {incomeChart.rules.map((r) => (
-                  <option key={r} value={r}>{r}</option>
-                ))}
-              </Select>
-            ) : null}
             <Button variant="secondary" size="sm" onClick={() => onOpenDetail('income')}>
               {t('ies.result.view_detail_data', { count: incomeTotal })}
             </Button>

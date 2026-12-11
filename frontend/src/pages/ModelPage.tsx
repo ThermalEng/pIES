@@ -230,6 +230,9 @@ function ModelCanvas({ projectId }: { projectId: number }) {
   const [connections, setConnections] = useState<LocalConnection[]>([])
   const [effectiveFinanceRevision, setEffectiveFinanceRevision] = useState<number | null>(null)
   const [taxCategories, setTaxCategories] = useState<TaxCategoryOption[]>([])
+  const [taxCategoriesState, setTaxCategoriesState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
+  const [taxCategoriesError, setTaxCategoriesError] = useState<string | null>(null)
+  const [taxCategoriesReload, setTaxCategoriesReload] = useState(0)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   // 图就绪(当前项目一次真实成功的模型读取, 含可解释的描述符):
@@ -317,6 +320,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
       // 归属已作废(切换项目/卸载): 旧回包整体丢弃, 不发布任何状态。
       if (cancelledRef.current) return
       setEffectiveFinanceRevision(effFinanceRev)
+      setTaxCategoriesReload((n) => n + 1)
       const layout = loadLayout(projectId)
       const deviceList = model.devices.map((d, i) =>
         // 缺省布局须保证节点互不重叠(节点宽 ≥190px 含端口手柄, 手柄外伸约 7px):
@@ -349,13 +353,18 @@ function ModelCanvas({ projectId }: { projectId: number }) {
   }, [projectId, setAutosave, deviceTypes, typeMap])
 
   // 仅当项目已生成生效财税配置(effective_finance_revision != null)时拉取 tax_categories，
-  // 避免未绑定财务模板的新项目在打开建模页时产生无意义的 404 网络噪音。
+  // 避免未绑定财务模板的新项目在打开建模页时产生无意义的 404 网络噪音；
+  // 已绑定项目拉取失败时显式呈现错误并提供重试，不伪装为空科目列表。
   useEffect(() => {
     if (effectiveFinanceRevision === null) {
       setTaxCategories([])
+      setTaxCategoriesState('idle')
+      setTaxCategoriesError(null)
       return
     }
     let cancelled = false
+    setTaxCategoriesState('loading')
+    setTaxCategoriesError(null)
     void (async () => {
       try {
         const eff = await getEffectiveFinance(projectId)
@@ -367,14 +376,18 @@ function ModelCanvas({ projectId }: { projectId: number }) {
           displayName: typeof entry?.display_name === 'string' && entry.display_name ? entry.display_name : id,
         }))
         setTaxCategories(opts)
-      } catch {
-        if (!cancelled) setTaxCategories([])
+        setTaxCategoriesState('ready')
+      } catch (err) {
+        if (!cancelled) {
+          setTaxCategoriesState('error')
+          setTaxCategoriesError(errorMessage(err))
+        }
       }
     })()
     return () => {
       cancelled = true
     }
-  }, [projectId, effectiveFinanceRevision])
+  }, [projectId, effectiveFinanceRevision, taxCategoriesReload])
 
   // 读取重试: 描述符失败时一并重取注册表(图依赖其解释连接), 否则只重读模型。
   // 重试即进入加载态(清旧错, 按钮加载中禁用/卸载), 与读回调单飞互锁。
@@ -495,6 +508,8 @@ function ModelCanvas({ projectId }: { projectId: number }) {
     [devices, locale, projectId, setAutosave, t, uniqueDeviceName],
   )
 
+  const lastPatchErrorRef = useRef<string | null>(null)
+
   const patchDevice = useCallback(
     async (
       selectedId: string,
@@ -533,6 +548,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
           ...(nextEconomics !== undefined ? { economics: nextEconomics } : {}),
         }
         try {
+          lastPatchErrorRef.current = null
           setSaveState('saving')
           if (!renamed) {
             await upsertDevice(projectId, {
@@ -584,7 +600,9 @@ function ModelCanvas({ projectId }: { projectId: number }) {
           setAutosave('saved')
           return next
         } catch (err) {
-          setLastError(errorMessage(err))
+          const msg = errorMessage(err)
+          lastPatchErrorRef.current = msg
+          setLastError(msg)
           setSaveState('error')
           setAutosave('error')
         }
@@ -1080,7 +1098,19 @@ function ModelCanvas({ projectId }: { projectId: number }) {
               device={selectedDevice}
               spec={specOf(selectedDevice.deviceType) ?? EMPTY_SPEC}
               taxCategories={taxCategories}
+              taxCategoriesState={taxCategoriesState}
+              taxCategoriesError={taxCategoriesError}
+              onRetryTaxCategories={() => setTaxCategoriesReload((n) => n + 1)}
               onPatch={(patch, paramKeys) => patchDevice(selectedDevice.id, patch, paramKeys)}
+              onSaveEconomics={async (nextEconomics) => {
+                const saved = await patchDevice(selectedDevice.id, { economics: nextEconomics })
+                if (!saved) {
+                  throw new Error(
+                    lastPatchErrorRef.current
+                      ?? (locale === 'zh' ? '保存经济参数失败，请稍后重试' : 'Failed to save economics; please retry'),
+                  )
+                }
+              }}
               onDelete={() => deleteDevice(selectedDevice.id)}
               onClose={() => setSelectedDeviceId(null)}
             />
@@ -1334,7 +1364,11 @@ function DeviceSidebar({
   device,
   spec,
   taxCategories,
+  taxCategoriesState,
+  taxCategoriesError,
+  onRetryTaxCategories,
   onPatch,
+  onSaveEconomics,
   onDelete,
   onClose,
 }: {
@@ -1343,10 +1377,14 @@ function DeviceSidebar({
   device: LocalDevice
   spec: ExtendedDeviceTypeSpec
   taxCategories: TaxCategoryOption[]
+  taxCategoriesState: 'idle' | 'loading' | 'ready' | 'error'
+  taxCategoriesError: string | null
+  onRetryTaxCategories: () => void
   onPatch: (
     patch: Partial<Pick<LocalDevice, 'name' | 'kind' | 'params' | 'economics'>>,
     paramKeys?: string[],
   ) => Promise<LocalDevice | undefined>
+  onSaveEconomics: (next: LocalDevice['economics']) => Promise<void>
   onDelete: () => void
   onClose: () => void
 }) {
@@ -1962,10 +2000,11 @@ function DeviceSidebar({
           propertyNames={paramKeys}
           economics={device.economics}
           taxCategories={taxCategories}
+          taxCategoriesState={taxCategoriesState}
+          taxCategoriesError={taxCategoriesError}
+          onRetryTaxCategories={onRetryTaxCategories}
           priceSeriesOptions={priceSeriesOptions}
-          onSave={async (nextEconomics) => {
-            await onPatch({ economics: nextEconomics })
-          }}
+          onSave={onSaveEconomics}
         />
       </div>
       <footer className="mp-sidebar__footer">

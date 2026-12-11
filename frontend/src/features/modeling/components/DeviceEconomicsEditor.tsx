@@ -53,12 +53,127 @@ export interface DeviceEconomicsEditorProps {
   propertyNames: string[]
   economics: DeviceEconomics | null | undefined
   taxCategories: TaxCategoryOption[]
+  taxCategoriesState?: 'idle' | 'loading' | 'ready' | 'error'
+  taxCategoriesError?: string | null
+  onRetryTaxCategories?: () => void
   priceSeriesOptions: PriceSeriesOption[]
   disabled?: boolean
   onSave: (next: DeviceEconomics | null) => Promise<void> | void
 }
 
 const MONTHS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'] as const
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+function isAmountAtom(v: unknown): boolean {
+  return isPlainObject(v) && typeof v.value === 'string' && typeof v.unit === 'string'
+}
+
+/**
+ * 表单视图最小结构可表示性判定（不做领域财税校验，仅确保表单控件读取的嵌套字段完整，
+ * 避免人工编写中合法 YAML 语法但结构未完成时切换或重新打开表单抛出渲染异常）。
+ * 返回 null 表示可安全在表单中渲染；否则返回缺少/不完整字段路径。
+ */
+export function checkFormRepresentableEconomics(kind: DeviceKind, value: unknown): string | null {
+  if (value === null || value === undefined) return null
+  if (!isPlainObject(value)) return 'economics'
+
+  if (kind === 'existing') {
+    const tariffs = value.energy_tariffs
+    if (tariffs === undefined) return null
+    if (!isPlainObject(tariffs)) return 'energy_tariffs'
+    for (const [portName, rawTariff] of Object.entries(tariffs)) {
+      const pfx = `energy_tariffs.${portName}`
+      if (!isPlainObject(rawTariff)) return pfx
+      if (rawTariff.direction !== 'purchase' && rawTariff.direction !== 'sale') return `${pfx}.direction`
+      if (typeof rawTariff.tax_category !== 'string') return `${pfx}.tax_category`
+      const pricing = rawTariff.pricing
+      if (!isPlainObject(pricing) || typeof pricing.kind !== 'string') return `${pfx}.pricing`
+      if (pricing.kind === 'constant') {
+        if (!isAmountAtom(pricing.value)) return `${pfx}.pricing.value`
+      } else if (pricing.kind === 'time_series') {
+        if (pricing.mode !== 'data_repeat' && pricing.mode !== 'data_full') return `${pfx}.pricing.mode`
+        if (typeof pricing.ref !== 'string') return `${pfx}.pricing.ref`
+      } else if (pricing.kind === 'monthly_daily') {
+        if (!isPlainObject(pricing.months)) return `${pfx}.pricing.months`
+        for (const [m, entry] of Object.entries(pricing.months)) {
+          if (!isPlainObject(entry) || typeof entry.ref !== 'string') return `${pfx}.pricing.months.${m}`
+        }
+      } else if (pricing.kind === 'monthly_tiered') {
+        if (!Array.isArray(pricing.tiers)) return `${pfx}.pricing.tiers`
+        for (let i = 0; i < pricing.tiers.length; i += 1) {
+          const tier = pricing.tiers[i]
+          if (!isPlainObject(tier) || !isAmountAtom(tier.price)) return `${pfx}.pricing.tiers[${i}].price`
+          if (tier.up_to !== null && tier.up_to !== undefined && !isAmountAtom(tier.up_to)) {
+            return `${pfx}.pricing.tiers[${i}].up_to`
+          }
+        }
+      } else {
+        return `${pfx}.pricing.kind`
+      }
+      if (rawTariff.max_capacity_charge !== undefined) {
+        const mcc = rawTariff.max_capacity_charge
+        if (!isPlainObject(mcc) || !isAmountAtom(mcc.rate) || typeof mcc.tax_category !== 'string') {
+          return `${pfx}.max_capacity_charge`
+        }
+      }
+    }
+    return null
+  }
+
+  const cons = value.construction
+  if (cons !== undefined) {
+    if (!Array.isArray(cons)) return 'construction'
+    for (let i = 0; i < cons.length; i += 1) {
+      const item = cons[i]
+      if (!isPlainObject(item) || typeof item.id !== 'string' || typeof item.tax_category !== 'string') {
+        return `construction[${i}]`
+      }
+      if (item.fixed !== undefined && !isAmountAtom(item.fixed)) return `construction[${i}].fixed`
+      if (item.linear !== undefined) {
+        if (!Array.isArray(item.linear)) return `construction[${i}].linear`
+        for (let j = 0; j < item.linear.length; j += 1) {
+          const ln = item.linear[j]
+          if (!isPlainObject(ln) || typeof ln.property !== 'string' || !isAmountAtom(ln.unit_cost)) {
+            return `construction[${i}].linear[${j}]`
+          }
+        }
+      }
+    }
+  }
+
+  const maint = value.maintenance
+  if (maint !== undefined) {
+    if (!Array.isArray(maint)) return 'maintenance'
+    for (let i = 0; i < maint.length; i += 1) {
+      const item = maint[i]
+      if (!isPlainObject(item) || typeof item.id !== 'string' || typeof item.tax_category !== 'string') {
+        return `maintenance[${i}]`
+      }
+      if (item.kind === 'annual_constant') {
+        if (!isAmountAtom(item.unit_cost)) return `maintenance[${i}].unit_cost`
+        if (item.property !== undefined && typeof item.property !== 'string') return `maintenance[${i}].property`
+      } else if (item.kind === 'annual_series') {
+        if (!isPlainObject(item.schedule)) return `maintenance[${i}].schedule`
+        if (item.property !== undefined && typeof item.property !== 'string') return `maintenance[${i}].property`
+        for (const [yr, atom] of Object.entries(item.schedule)) {
+          if (!isAmountAtom(atom)) return `maintenance[${i}].schedule.${yr}`
+        }
+      } else if (item.kind === 'interface_flow') {
+        if (typeof item.interface !== 'string') return `maintenance[${i}].interface`
+        if (item.aggregation !== 'integrate_positive' && item.aggregation !== 'sum_positive') {
+          return `maintenance[${i}].aggregation`
+        }
+        if (!isAmountAtom(item.unit_cost)) return `maintenance[${i}].unit_cost`
+      } else {
+        return `maintenance[${i}].kind`
+      }
+    }
+  }
+  return null
+}
 
 /** 判断阶梯单价是否为非凸情形（购入递减或售出递增将引入二进制变量并显著降低 MILP 求解速度）。 */
 export function isTieredPricingNonConvex(
@@ -163,6 +278,9 @@ export function DeviceEconomicsEditor({
   propertyNames,
   economics,
   taxCategories,
+  taxCategoriesState = 'idle',
+  taxCategoriesError = null,
+  onRetryTaxCategories,
   priceSeriesOptions,
   disabled = false,
   onSave,
@@ -170,14 +288,25 @@ export function DeviceEconomicsEditor({
   const { locale } = useI18n()
   const zh = locale === 'zh'
 
-  const [mode, setMode] = useState<'form' | 'yaml'>('form')
-  const [draft, setDraft] = useState<DeviceEconomics>(() => cloneEconomics(economics))
+  const initialIncomplete = useMemo(
+    () => (economics && !isEmptyEconomics(economics) ? checkFormRepresentableEconomics(deviceKind, economics) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  )
+  const [mode, setMode] = useState<'form' | 'yaml'>(() => (initialIncomplete ? 'yaml' : 'form'))
+  const [draft, setDraft] = useState<DeviceEconomics>(() => (initialIncomplete ? {} : cloneEconomics(economics)))
   const [yamlText, setYamlText] = useState<string>(() =>
     economics && !isEmptyEconomics(economics) ? serializeYamlDoc(economics) : '',
   )
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(() =>
+    initialIncomplete
+      ? (zh
+          ? `当前经济参数结构未完整（缺少或无效字段：${initialIncomplete}），已保留 YAML 视图，请补全后再切换表单。`
+          : `Economics YAML is incomplete (${initialIncomplete}); staying in YAML view until completed.`)
+      : null,
+  )
   const [savedMsg, setSavedMsg] = useState<string | null>(null)
   const [newPortName, setNewPortName] = useState<string>('')
 
@@ -202,10 +331,22 @@ export function DeviceEconomicsEditor({
 
   useEffect(() => {
     const cloned = cloneEconomics(economics)
-    setDraft(cloned)
-    setYamlText(isEmptyEconomics(cloned) ? '' : serializeYamlDoc(cloned))
+    const empty = isEmptyEconomics(cloned)
+    const incomplete = empty ? null : checkFormRepresentableEconomics(deviceKind, cloned)
+    setYamlText(empty ? '' : serializeYamlDoc(cloned))
     setDirty(false)
-  }, [deviceId, deviceKind, economics])
+    if (incomplete) {
+      setDraft({})
+      setMode('yaml')
+      setError(
+        zh
+          ? `当前经济参数结构未完整（缺少或无效字段：${incomplete}），已保留 YAML 视图，请补全后再切换表单。`
+          : `Economics YAML is incomplete (${incomplete}); staying in YAML view until completed.`,
+      )
+    } else {
+      setDraft(cloned)
+    }
+  }, [deviceId, deviceKind, economics, zh])
 
   const updateDraft = (updater: (prev: DeviceEconomics) => DeviceEconomics) => {
     setDraft((prev) => {
@@ -238,6 +379,15 @@ export function DeviceEconomicsEditor({
         zh
           ? `YAML/JSON 解析失败，请先修正语法${parsed.detail ? `：${parsed.detail}` : ''}`
           : `Invalid YAML/JSON syntax${parsed.detail ? `: ${parsed.detail}` : ''}`,
+      )
+      return
+    }
+    const incomplete = checkFormRepresentableEconomics(deviceKind, parsed.value)
+    if (incomplete) {
+      setError(
+        zh
+          ? `当前 YAML 结构未完整（缺少或无效字段：${incomplete}），无法切换至表单，请在 YAML 中补全。`
+          : `YAML structure is incomplete (${incomplete}); complete it in YAML before switching to Form.`,
       )
       return
     }
@@ -438,6 +588,23 @@ export function DeviceEconomicsEditor({
               ? '新建设备配置多科目建设费与混合维护费，无端口能源计价。'
               : 'New devices configure multi-category construction and hybrid maintenance costs only.')}
       </p>
+
+      {taxCategoriesState === 'error' ? (
+        <Alert variant="error">
+          <div className="ies-flex" style={{ justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span>
+              {zh
+                ? `财税科目读取失败${taxCategoriesError ? `：${taxCategoriesError}` : ''}`
+                : `Failed to load tax categories${taxCategoriesError ? `: ${taxCategoriesError}` : ''}`}
+            </span>
+            {onRetryTaxCategories ? (
+              <Button id="mp-econ-retry-cats" size="sm" variant="secondary" onClick={onRetryTaxCategories}>
+                {zh ? '重试' : 'Retry'}
+              </Button>
+            ) : null}
+          </div>
+        </Alert>
+      ) : null}
 
       {error ? (
         <Alert variant="error" closable onClose={() => setError(null)}>

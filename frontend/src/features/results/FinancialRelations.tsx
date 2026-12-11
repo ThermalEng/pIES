@@ -48,7 +48,7 @@ export function FinancialRelations({
     return costItems.filter((item) => {
       if (costAxis !== 'all' && item.axis !== costAxis) return false
       if (!q) return true
-      const category = item.tax_category ?? item.finance_type ?? ''
+      const category = item.tax_category
       const target = item.item_id ?? item.interface_id ?? ''
       return (
         item.instance_id.toLowerCase().includes(q) ||
@@ -147,7 +147,7 @@ export function FinancialRelations({
                   <tbody>
                     {costSlice.items.map((item) => {
                       const identity = [
-                        item.tax_category ?? item.finance_type,
+                        item.tax_category,
                         item.component,
                         item.item_id ?? item.interface_id,
                       ].filter(Boolean).join(' / ')
@@ -161,8 +161,8 @@ export function FinancialRelations({
                           <td>{item.gross}</td>
                           <td>{item.deductible_input}</td>
                           <td>{item.net_basis}</td>
-                          <td>{item.output_tax ?? '0'}</td>
-                          <td>{item.net_revenue ?? '0'}</td>
+                          <td>{item.output_tax}</td>
+                          <td>{item.net_revenue}</td>
                           <td>{item.unit}</td>
                         </tr>
                       )

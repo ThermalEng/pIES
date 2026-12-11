@@ -255,7 +255,7 @@ test('F1 (1.8.0) overrides named amount -> amount_relation -> same-solve facts -
     item.component,
     item.item_id ?? null,
     item.interface_id ?? null,
-    item.tax_category ?? item.finance_type ?? null,
+    item.tax_category,
     item.axis,
     item.period,
     item.raw,

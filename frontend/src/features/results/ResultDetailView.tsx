@@ -77,7 +77,6 @@ export function ResultDetailView({
   const [vatSubTab, setVatSubTab] = useState<VatSubTab>('pool')
   const [vatPool, setVatPool] = useState('all')
   const [incomeSubTab, setIncomeSubTab] = useState<IncomeSubTab>('income')
-  const [incomeRule, setIncomeRule] = useState('all')
 
   useEffect(() => {
     setPage(1)
@@ -88,7 +87,6 @@ export function ResultDetailView({
     setVatSubTab('pool')
     setVatPool('all')
     setIncomeSubTab('income')
-    setIncomeRule('all')
   }, [detail, fin])
 
   useEffect(() => {
@@ -99,7 +97,7 @@ export function ResultDetailView({
 
   useEffect(() => {
     setPage(1)
-  }, [demandBinding, demandYear, vatSubTab, vatPool, incomeSubTab, incomeRule])
+  }, [demandBinding, demandYear, vatSubTab, vatPool, incomeSubTab])
 
   const detailTitle = t(DETAIL_TITLE_KEY[detail])
   const ccy = fin?.currency ?? ''
@@ -140,10 +138,7 @@ export function ResultDetailView({
     [fin?.monthly_tiered_bills, demandBinding, demandYear],
   )
 
-  const vatCategories = useMemo(
-    () => fin?.tax_cash.vat_categories ?? fin?.tax_cash.vat_rules ?? [],
-    [fin?.tax_cash.vat_categories, fin?.tax_cash.vat_rules],
-  )
+  const vatCategories = fin?.tax_cash.vat_categories ?? []
   const vatPools = useMemo(
     () => Array.from(new Set((fin?.tax_cash.vat ?? []).map((r) => r.pool))),
     [fin?.tax_cash.vat],
@@ -152,16 +147,6 @@ export function ResultDetailView({
     () =>
       (fin?.tax_cash.vat ?? []).filter((r) => vatPool === 'all' || r.pool === vatPool),
     [fin?.tax_cash.vat, vatPool],
-  )
-
-  const incomeRules = useMemo(
-    () => Array.from(new Set((fin?.tax_cash.income ?? []).map((r) => r.rule ?? 'income_tax'))),
-    [fin?.tax_cash.income],
-  )
-  const filteredIncome = useMemo(
-    () =>
-      (fin?.tax_cash.income ?? []).filter((r) => incomeRule === 'all' || (r.rule ?? 'income_tax') === incomeRule),
-    [fin?.tax_cash.income, incomeRule],
   )
 
   const hourlyIndices = useMemo(() => {
@@ -529,7 +514,7 @@ export function ResultDetailView({
                       return (
                         <tr key={`${meter}-${r.calendar_year}-${r.calendar_month}`}>
                           <td>{meter}</td>
-                          <td>{r.charge_id ?? r.interface_id ?? '—'}</td>
+                          <td>{r.interface_id}</td>
                           <td>{r.calendar_year}-{String(r.calendar_month).padStart(2, '0')}</td>
                           <td>{r.financial_year}</td>
                           <td>{r.peak_power} {r.peak_unit}</td>
@@ -797,7 +782,7 @@ export function ResultDetailView({
       { id: 'losses', label: t('ies.result.tax_losses_tab'), badge: fin.tax_cash.loss_balances.length },
       { id: 'derived', label: t('ies.result.tax_derived_tab'), badge: fin.tax_cash.derived.length },
     ]
-    const incomeSlice = paginateItems(filteredIncome, page, pageSize)
+    const incomeSlice = paginateItems(fin.tax_cash.income, page, pageSize)
     const depSlice = paginateItems(fin.tax_cash.depreciation, page, pageSize)
     const lossSlice = paginateItems(fin.tax_cash.loss_balances, page, pageSize)
 
@@ -822,29 +807,12 @@ export function ResultDetailView({
           />
           {incomeSubTab === 'income' ? (
             <>
-              {incomeRules.length > 1 ? (
-                <div className="ies-result-toolbar">
-                  <div className="ies-result-toolbar__filters">
-                    <Select
-                      aria-label={t('ies.result.filter_rule')}
-                      value={incomeRule}
-                      onChange={(e) => setIncomeRule(e.target.value)}
-                    >
-                      <option value="all">{t('ies.result.filter_rule')}: {t('ies.result.filter_all')}</option>
-                      {incomeRules.map((r) => (
-                        <option key={r} value={r}>{r}</option>
-                      ))}
-                    </Select>
-                  </div>
-                </div>
-              ) : null}
-              {filteredIncome.length > 0 ? (
+              {fin.tax_cash.income.length > 0 ? (
                 <>
                   <div className="ies-table-wrap">
                     <table className="ies-metric-table" aria-label={t('ies.result.fin_tax_income')}>
                       <thead>
                         <tr>
-                          <th>{t('ies.result.fin_tax_rule')}</th>
                           <th>{t('ies.result.fin_demand_year')}</th>
                           <th>{t('ies.result.fin_tax_base')} ({ccy})</th>
                           <th>{t('ies.result.fin_tax_used')} ({ccy})</th>
@@ -855,9 +823,8 @@ export function ResultDetailView({
                         </tr>
                       </thead>
                       <tbody>
-                        {incomeSlice.items.map((row, index) => (
-                          <tr key={`${row.rule ?? 'income_tax'}-${row.year}-${index}`}>
-                            <td>{row.rule ?? 'income_tax'}</td>
+                        {incomeSlice.items.map((row) => (
+                          <tr key={row.year}>
                             <td>y={row.year}</td>
                             <td>{row.taxable_base}</td>
                             <td>{row.loss_used}</td>
@@ -897,25 +864,14 @@ export function ResultDetailView({
                   <div className="ies-table-wrap">
                     <table className="ies-metric-table" aria-label={t('ies.result.fin_tax_depreciation')}>
                       <tbody>
-                        {depSlice.items.map((row, index) => {
-                          const cat = row.tax_category ?? row.rule ?? ''
-                          const sourceText =
-                            typeof row.base_from === 'string'
-                              ? row.base_from
-                              : row.base_from.kind === 'upfront_capex_net'
-                                ? `${row.base_from.kind}: ${row.base_from.finance_type}`
-                                : row.base_from.kind === 'asset'
-                                  ? `asset: ${row.base_from.id}`
-                                  : `${row.base_from.kind}: y=${row.base_from.year}, #${row.base_from.position}`
-                          return (
-                            <tr key={`${cat}-${sourceText}-${row.year}-${index}`}>
-                              <td>
-                                {cat ? `${cat} / ` : ''}{sourceText} / y={row.year}
-                              </td>
-                              <td>{row.amount} {ccy}</td>
-                            </tr>
-                          )
-                        })}
+                        {depSlice.items.map((row, index) => (
+                          <tr key={`${row.tax_category}-${row.base_from}-${row.year}-${index}`}>
+                            <td>
+                              {row.tax_category} / {row.base_from} / y={row.year}
+                            </td>
+                            <td>{row.amount} {ccy}</td>
+                          </tr>
+                        ))}
                       </tbody>
                     </table>
                   </div>
@@ -949,9 +905,9 @@ export function ResultDetailView({
                   <table className="ies-metric-table" aria-label={t('ies.result.fin_tax_balances')}>
                     <tbody>
                       {lossSlice.items.map((row, index) => (
-                        <tr key={`${row.rule ?? 'income_tax'}-${row.vintage_id}-${row.year}-${index}`}>
+                        <tr key={`${row.vintage_id}-${row.year}-${index}`}>
                           <td>
-                            {row.rule ? `${row.rule} / ` : ''}{row.vintage_id} / y={row.year} /{' '}
+                            {row.vintage_id} / y={row.year} /{' '}
                             {t('ies.result.fin_tax_last_usable', { y: row.last_usable_year })}
                           </td>
                           <td>{row.amount} {ccy}</td>

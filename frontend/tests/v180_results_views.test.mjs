@@ -161,7 +161,7 @@ assert.equal(tiered.quantitySeries[0].values[0], 6000)
 assert.equal(tiered.chargeSeries[0].values[0], 3400)
 
 const incChart = buildIncomeTaxChartData(fin180)
-assert.deepEqual(incChart.rules, ['income_tax'])
+assert.deepEqual(incChart.categories, ['y=1'])
 assert.equal(incChart.series.find((s) => s.key === 'tax').values[0], 250)
 
 const depChart = buildDepreciationChartData(fin180)

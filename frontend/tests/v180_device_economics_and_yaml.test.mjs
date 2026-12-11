@@ -63,4 +63,62 @@ const econEditor = require('/tmp/v180-econ-editor.cjs')
   assert.equal(econEditor.isTieredPricingNonConvex('sale', inc), true)
 }
 
-console.log('1.8.0 YAML decimal preservation and tiered convexity checks passed')
+// 3. Minimal form-representability guard for valid-syntax incomplete economics YAML
+{
+  const incompleteMissingPricing = yamlDoc.parseYamlOrJsonObject(
+    'energy_tariffs:\n  electricity_import:\n    direction: purchase\n',
+  )
+  assert.equal(incompleteMissingPricing.errorKind, null)
+  assert.equal(
+    econEditor.checkFormRepresentableEconomics('existing', incompleteMissingPricing.value),
+    'energy_tariffs.electricity_import.tax_category',
+  )
+
+  const missingPricingOnly = yamlDoc.parseYamlOrJsonObject(
+    'energy_tariffs:\n  electricity_import:\n    direction: purchase\n    tax_category: op_elec\n',
+  )
+  assert.equal(
+    econEditor.checkFormRepresentableEconomics('existing', missingPricingOnly.value),
+    'energy_tariffs.electricity_import.pricing',
+  )
+
+  const nullPortEntry = yamlDoc.parseYamlOrJsonObject('energy_tariffs:\n  electricity_import: null\n')
+  assert.equal(
+    econEditor.checkFormRepresentableEconomics('existing', nullPortEntry.value),
+    'energy_tariffs.electricity_import',
+  )
+
+  const validExisting = yamlDoc.parseYamlOrJsonObject([
+    'energy_tariffs:',
+    '  electricity_import:',
+    '    direction: purchase',
+    '    tax_category: op_elec',
+    '    pricing:',
+    '      kind: constant',
+    '      value: { value: "0.65", unit: CNY/kWh }',
+  ].join('\n'))
+  assert.equal(econEditor.checkFormRepresentableEconomics('existing', validExisting.value), null)
+
+  const incompleteMaint = yamlDoc.parseYamlOrJsonObject(
+    'maintenance:\n  - id: om1\n    kind: annual_constant\n    tax_category: op_maint\n',
+  )
+  assert.equal(
+    econEditor.checkFormRepresentableEconomics('new', incompleteMaint.value),
+    'maintenance[0].unit_cost',
+  )
+
+  const validNew = yamlDoc.parseYamlOrJsonObject([
+    'construction:',
+    '  - id: equip',
+    '    tax_category: cap_equip',
+    '    fixed: { value: "1000", unit: CNY }',
+    'maintenance:',
+    '  - id: om1',
+    '    kind: annual_constant',
+    '    tax_category: op_maint',
+    '    unit_cost: { value: "50", unit: CNY/a }',
+  ].join('\n'))
+  assert.equal(econEditor.checkFormRepresentableEconomics('new', validNew.value), null)
+}
+
+console.log('1.8.0 YAML decimal preservation, tiered convexity, and form representability checks passed')
