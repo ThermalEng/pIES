@@ -48,14 +48,6 @@ test('select curve model, edit capacity, bind unit-output dataset and reopen', a
   })
   if (!upload.ok()) throw new Error(`合成数据上传失败: ${upload.status()} ${await upload.text()}`)
   const versionId = (await upload.json()).dataset_version.id as number
-  const view = await requestJson(api.request, 'GET', `/api/projects/${projectId}`, undefined, token)
-  await requestJson(api.request, 'PUT', `/api/projects/${projectId}/draft`, {
-    expected_revision: view.draft.revision,
-    commands: [{
-      id: 'curve-dataset-prerequisite', unit: 'dataset', type: 'dataset.bind',
-      payload: { dataset_version_id: versionId, role: 'unit-output-source' },
-    }],
-  }, token)
   await api.close()
 
   const context = await browser.newContext()

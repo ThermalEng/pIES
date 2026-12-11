@@ -139,14 +139,6 @@ async function uploadAndBind(
   const version = await res.json()
   if (!res.ok()) throw new Error(`上传数据版本失败: ${res.status()} ${JSON.stringify(version)}`)
   const vid: number = version.dataset_version.id
-  const project = await requestJson(api, 'GET', `/api/projects/${pid}`, undefined, token)
-  await requestJson(api, 'PUT', `/api/projects/${pid}/draft`, {
-    expected_revision: project.draft.revision,
-    commands: [{
-      id: 's1-bind-data', unit: 'dataset', type: 'dataset.bind',
-      payload: { dataset_version_id: vid, role: 's1-template-data' },
-    }],
-  }, token)
   return vid
 }
 

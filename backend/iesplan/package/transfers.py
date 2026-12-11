@@ -138,57 +138,6 @@ class PackageExport:
         }
 
 
-def bound_dataset_ids(content: dict) -> list[int]:
-    """从项目内容取出绑定的数据集版本 id 清单。"""
-    return [
-        int(binding["dataset_version_id"])
-        for binding in content.get("dataset_bindings", [])
-        if binding.get("dataset_version_id") is not None
-    ]
-
-
-def referenced_price_oids(content: dict) -> list[str]:
-    """从项目内容取出设备内聚计价引用的价格序列对象 oid 清单(去重保序)。"""
-    oids: list[str] = []
-    seen: set[str] = set()
-    for device in (content.get("model") or {}).get("devices") or []:
-        if not isinstance(device, dict):
-            continue
-        economics = device.get("economics")
-        if not isinstance(economics, dict):
-            continue
-        tariffs = economics.get("energy_tariffs")
-        if not isinstance(tariffs, dict):
-            continue
-        for entry in tariffs.values():
-            if not isinstance(entry, dict):
-                continue
-            pricing = entry.get("pricing")
-            if not isinstance(pricing, dict):
-                continue
-            pkind = pricing.get("kind")
-            if pkind == "time_series":
-                refs: tuple[Any, ...] = (pricing.get("ref"),)
-            elif pkind == "monthly_daily":
-                months = pricing.get("months")
-                refs = (
-                    tuple(
-                        month_entry.get("ref")
-                        for month_entry in months.values()
-                        if isinstance(month_entry, dict)
-                    )
-                    if isinstance(months, dict)
-                    else ()
-                )
-            else:
-                continue
-            for ref in refs:
-                if isinstance(ref, str) and ref and ref not in seen:
-                    seen.add(ref)
-                    oids.append(ref)
-    return oids
-
-
 
 
 
@@ -305,7 +254,5 @@ __all__ = [
     "PACKAGE_FORMAT_VERSION",
     "parse_package",
     "parse_evidence_content",
-    "bound_dataset_ids",
-    "referenced_price_oids",
     "media_file_kind",
 ]

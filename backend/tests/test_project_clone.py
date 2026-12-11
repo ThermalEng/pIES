@@ -216,7 +216,10 @@ def _seed_rich_project(
                 "name": "电锅炉1",
                 "device_type": custom_device_id,
                 "kind": "existing",
-                "params": {"rated_power": 250},
+                "params": {
+                    "rated_power": 250,
+                    "load_v2": {"mode": "data_repeat", "dataset_version_id": v2.id},
+                },
                 "position": {"x": 360, "y": 80},
             },
         },
@@ -231,18 +234,6 @@ def _seed_rich_project(
                 "to_device": "电锅炉1",
                 "to_port": "heat_out",
             },
-        },
-        {
-            "id": "c4",
-            "unit": "dataset",
-            "type": "dataset.bind",
-            "payload": {"dataset_version_id": v2.id, "dataset_id": ds.id, "role": "load"},
-        },
-        {
-            "id": "c5",
-            "unit": "dataset",
-            "type": "dataset.bind",
-            "payload": {"dataset_version_id": ds2_v1.id, "dataset_id": ds2.id, "role": "weather"},
         },
         {
             "id": "c8",
@@ -474,13 +465,14 @@ def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
     assert dataset_domain.list_files(db_session, cloned_ds2_versions[0].id)[0].object_id == src_ds2_v1_obj_id
     assert dataset_domain.list_files(db_session, cloned_ds2_versions[1].id)[0].object_id == src_ds2_v2_obj_id
 
-    # 草稿 dataset_bindings 与设备 params.load_profile.dataset_version_id 均已重映射到克隆项目
-    bound_vids = {b["dataset_version_id"] for b in cloned_content["dataset_bindings"]}
-    assert bound_vids == {cloned_ds1_versions[0].id, cloned_ds2_versions[0].id}
-    assert seeded["ds_v2_id"] not in bound_vids
-    assert seeded["ds2_v1_id"] not in bound_vids
+    # 设备 params 引用的全部 dataset_version_id 均已重映射到克隆项目（不再有独立 dataset_bindings）
+    assert "dataset_bindings" not in cloned_content
     hp_dev = next(d for d in cloned_content["model"]["devices"] if d["name"] == "热泵1")
+    boiler_dev = next(d for d in cloned_content["model"]["devices"] if d["name"] == "电锅炉1")
     assert hp_dev["params"]["load_profile"]["dataset_version_id"] == cloned_ds2_versions[0].id
+    assert boiler_dev["params"]["load_v2"]["dataset_version_id"] == cloned_ds1_versions[0].id
+    assert hp_dev["params"]["load_profile"]["dataset_version_id"] != seeded["ds2_v1_id"]
+    assert boiler_dev["params"]["load_v2"]["dataset_version_id"] != seeded["ds_v2_id"]
 
     # 4. 项目自定义模型复制、共享 model_object_id、后续新增模型后缀不冲突
     cloned_pms = model_domain.list_project_models(db_session, cloned_id)
@@ -537,9 +529,12 @@ def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
                 },
                 {
                     "id": "clone-edit-2",
-                    "unit": "dataset",
-                    "type": "dataset.unbind",
-                    "payload": {"dataset_version_id": cloned_ds1_versions[0].id},
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "电锅炉1",
+                        "params": {"rated_power": 250},
+                    },
                 },
             ]
         },
@@ -570,9 +565,12 @@ def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
 
     # 原项目保持原样
     src_after_view = client.get(f"/api/projects/{pid}", headers=headers).json()
-    src_hp = next(d for d in src_after_view["draft"]["content"]["model"]["devices"] if d["name"] == "热泵1")
+    src_devices = src_after_view["draft"]["content"]["model"]["devices"]
+    src_hp = next(d for d in src_devices if d["name"] == "热泵1")
+    src_boiler = next(d for d in src_devices if d["name"] == "电锅炉1")
     assert src_hp["params"]["cop"] == 3.6
-    assert len(src_after_view["draft"]["content"]["dataset_bindings"]) == 2
+    assert src_hp["params"]["load_profile"]["dataset_version_id"] == seeded["ds2_v1_id"]
+    assert src_boiler["params"]["load_v2"]["dataset_version_id"] == seeded["ds_v2_id"]
     assert len(src_after_view["versions"]) == 1
     assert len(tasks_domain.list_tasks(db_session, pid)) == 1
     src_ovr_after = configuration_domain.get_overrides_revision(

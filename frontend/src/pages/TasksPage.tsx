@@ -240,7 +240,7 @@ export default function TasksPage() {
   const [me, setMe] = useState<User | null>(null)
   const [config, setConfig] = useState<CalcConfig | null>(null)
   // 数据集目录仅服务冻结输入视图的名称解析(只读); 提交对话框不再做数据集
-  // 选择(清单权威是草稿 dataset_bindings), 故无目录就绪/挂起/补解状态。
+  // 选择(清单由草稿设备引用唯一推导), 故无目录就绪/挂起/补解状态。
   const [datasets, setDatasets] = useState<Dataset[]>([])
   const [typeFilter, setTypeFilter] = useState<'all' | TaskType>('all')
 

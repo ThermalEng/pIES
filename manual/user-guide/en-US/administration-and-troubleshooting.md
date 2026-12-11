@@ -36,7 +36,7 @@ Check local connectivity and click **Retry**. If sign-in or saving fails with a 
 
 ### Validation Fails or Task Submission Is Blocked
 
-Check connection topology, predefined data source bindings, and device-bound economics (`economics` and referenced `tax_category` IDs) in **System Modeling**, dataset version bindings in **Data**, and saved revisions across **Finance**, **Planning config**, and **Calc Config**, then resolve each blocking diagnostic reported on **Validation**.
+Check connection topology, predefined data source references, and device-bound economics (`economics` and referenced `tax_category` IDs) in **System Modeling**, uploaded dataset versions in **Data**, and saved revisions across **Finance**, **Planning config**, and **Calc Config**, then resolve each blocking diagnostic reported on **Validation**.
 
 ### Task Remains Queued Long or Shows Running After Host Restart
 

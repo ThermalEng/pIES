@@ -194,10 +194,10 @@ def _declare_device(
     return resp.json()["revision"]
 
 
-def _bind_version(
-    client: TestClient, project_id: int, version_id: int, revision: int, cmd_id: str = "bind-1"
+def _bind_load_version(
+    client: TestClient, project_id: int, version_id: int, revision: int, cmd_id: str = "bind-load-1"
 ) -> dict:
-    """经草稿语义命令绑定数据集版本(dataset.bind), 返回响应体。"""
+    """在电负荷设备预定义接口上显式引用数据集版本(model.upsert_device), 返回响应体。"""
     resp = client.put(
         f"/api/projects/{project_id}/draft",
         json={
@@ -205,9 +205,20 @@ def _bind_version(
             "commands": [
                 {
                     "id": cmd_id,
-                    "unit": "dataset",
-                    "type": "dataset.bind",
-                    "payload": {"dataset_version_id": version_id, "role": "main"},
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "电负荷",
+                        "device_type": ELECTRIC_LOAD,
+                        "kind": "existing",
+                        "params": {
+                            "peak_power_kw": 200,
+                            "electricity_demand": {
+                                "mode": "data_repeat",
+                                "dataset_version_id": version_id,
+                            },
+                        },
+                    },
                 }
             ],
         },
@@ -243,8 +254,6 @@ def test_empty_project_blocked(client: TestClient, factory: sessionmaker) -> Non
     codes = _diag_codes(report["diagnostics"])
     # 模型完整性: 缺负荷
     assert "VALID-MODEL-002" in codes
-    # 数据: 未绑定
-    assert "VALID-DATA-001" in codes
     # 预检不要求旧 baseline-confirm 审计证据(0.15 S0)
     assert "VALID-FIN-001" not in codes
     # 未保存配置无默认可用: 错误级阻断(随 validate_project 统一标记 blocking)
@@ -252,9 +261,9 @@ def test_empty_project_blocked(client: TestClient, factory: sessionmaker) -> Non
         d["code"] == "VALID-CONFIG-001" and d["severity"] == "error" and d["blocking"]
         for d in report["diagnostics"]
     )
-    # summary 计数一致(模型、数据与配置各 1)
+    # summary 计数一致(模型与配置各 1)
     summary = report["summary"]
-    assert summary["blocking"] >= 3
+    assert summary["blocking"] >= 2
 
 
 def test_complete_project_passes(client: TestClient, factory: sessionmaker) -> None:
@@ -267,7 +276,7 @@ def test_complete_project_passes(client: TestClient, factory: sessionmaker) -> N
     # 1) 设备: 电网 + 负荷(连接不再是完整性条件)
     _declare_device(client, pid, GRID, "电网连接", "cand-grid-1")
     revision = _declare_device(client, pid, ELECTRIC_LOAD, "电负荷", "cand-load-1")
-    # 2) 数据: 内置样例(1h, 上海) + 绑定到草稿(权威绑定来源为 dataset_bindings)
+    # 2) 数据: 内置样例(1h, 上海) + 直接在电负荷设备预定义接口引用(唯一事实源)
     resp = client.post(
         f"/api/projects/{pid}/datasets", json={"name": "样例数据"}, headers=_headers(client)
     )
@@ -280,7 +289,7 @@ def test_complete_project_passes(client: TestClient, factory: sessionmaker) -> N
     )
     assert resp.status_code == 201, resp.text
     version_id = resp.json()["dataset_version"]["id"]
-    _bind_version(client, pid, version_id, revision)
+    _bind_load_version(client, pid, version_id, revision)
     # 3) 保存计算配置 revision(消除未保存警告)
     resp = client.put(
         f"/api/projects/{pid}/config",
@@ -322,9 +331,9 @@ def test_baseline_confirm_no_precheck_gate(client: TestClient, factory: sessionm
     report = _run_report(client, pid)
     codes = _diag_codes(report["diagnostics"])
     assert "VALID-FIN-001" not in codes
-    # 模型与数据缺失, 继续阻断
+    # 模型缺失, 继续阻断
     assert report["blocks_submit"] is True
-    assert {"VALID-MODEL-002", "VALID-DATA-001"} <= codes
+    assert "VALID-MODEL-002" in codes
     resp = client.post(
         f"/api/projects/{pid}/validation/baseline-confirm",
         json={"assumptions": DEFAULT_ASSUMPTIONS},
@@ -335,9 +344,9 @@ def test_baseline_confirm_no_precheck_gate(client: TestClient, factory: sessionm
     report = _run_report(client, pid)
     codes = _diag_codes(report["diagnostics"])
     assert "VALID-FIN-001" not in codes
-    # 模型与数据仍缺失, 继续阻断
+    # 模型仍缺失, 继续阻断
     assert report["blocks_submit"] is True
-    assert {"VALID-MODEL-002", "VALID-DATA-001"} <= codes
+    assert "VALID-MODEL-002" in codes
 
 
 def test_baseline_confirm_with_explicit_assumptions(
@@ -408,8 +417,9 @@ def _create_sample_version(client: TestClient, pid: int, name: str = "样例数�
 
 
 def test_dataset_without_binding_blocked(client: TestClient, factory: sessionmaker) -> None:
-    """项目已有数据集版本但未绑定到草稿 → 仍报 VALID-DATA-001 阻断(不推断最新版本)。"""
+    """项目已有数据集版本但负荷设备未在预定义接口引用 → 仍报 VALID-DATA-001 阻断(不推断最新版本)。"""
     pid = _create_project(factory)
+    _declare_device(client, pid, ELECTRIC_LOAD, "电负荷", "cand-load-unbound")
     _create_sample_version(client, pid)
     report = _run_report(client, pid)
     assert report["status"] == "blocked"
@@ -419,10 +429,10 @@ def test_dataset_without_binding_blocked(client: TestClient, factory: sessionmak
 def test_foreign_dataset_version_binding_blocked(
     client: TestClient, factory: sessionmaker
 ) -> None:
-    """绑定不属于本项目的版本 → 输入边界当场拒绝(400 PROJ-CMD-005)，不建草稿。
+    """设备引用不属于本项目的版本 → 输入边界当场拒绝(400 PROJ-CMD-005)，不建草稿。
 
-    跨项目绑定在 dataset.bind 命令边界经 dataset 门面确认归属后拒绝，
-    不会进入预检；预检 VALID-DATA-004 覆盖直接写入的坏绑定(见 slice06)。
+    跨项目引用在 model.upsert_device 命令边界经 dataset 门面确认归属后拒绝，
+    不会进入预检；预检 VALID-DATA-004 覆盖直接写入的坏引用(见 slice06)。
     """
     pid_a = _create_project(factory, "项目A")
     pid_b = _create_project(factory, "项目B")
@@ -433,8 +443,20 @@ def test_foreign_dataset_version_binding_blocked(
             "expected_revision": 1,
             "commands": [
                 {
-                    "id": "bind-foreign", "unit": "dataset", "type": "dataset.bind",
-                    "payload": {"dataset_version_id": version_b, "role": "main"},
+                    "id": "bind-foreign",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "电负荷A",
+                        "device_type": ELECTRIC_LOAD,
+                        "kind": "existing",
+                        "params": {
+                            "electricity_demand": {
+                                "mode": "data_repeat",
+                                "dataset_version_id": version_b,
+                            },
+                        },
+                    },
                 }
             ],
         },
@@ -444,16 +466,16 @@ def test_foreign_dataset_version_binding_blocked(
     assert resp.json()["error"]["code"] == "PROJ-CMD-005"
     view = client.get(f"/api/projects/{pid_a}", headers=_headers(client)).json()
     assert view["draft"]["revision"] == 1
-    assert view["draft"]["content"].get("dataset_bindings", []) == []
+    assert view["draft"]["content"]["model"]["devices"] == []
 
 
 def test_corrupt_quality_report_blocked(
     client: TestClient, factory: sessionmaker
 ) -> None:
-    """绑定版本的质控报告缺失/结构损坏 → fail-closed 阻断, 不产生 500。"""
+    """设备引用版本的质控报告缺失/结构损坏 → fail-closed 阻断, 不产生 500。"""
     pid = _create_project(factory)
     version_id = _create_sample_version(client, pid)
-    _bind_version(client, pid, version_id, 1)
+    _bind_load_version(client, pid, version_id, 1)
     # 直接破坏质控报告结构(模拟数据损坏)
     from iesplan.dataset.persistence import DatasetVersion
 

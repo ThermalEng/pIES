@@ -21,7 +21,7 @@ export const SUBMITTABLE_TYPES: Array<'calc' | 'optimization'> = ['calc', 'optim
 
 /**
  * 提交对话框工作表单(草稿 task_working_inputs 的可编辑镜像; 数据集版本
- * 清单唯一权威是草稿 dataset_bindings, 不在此选择)。
+ * 清单由草稿设备引用唯一推导, 不在此选择)。
  */
 export interface CreateForm {
   type: 'calc' | 'optimization'

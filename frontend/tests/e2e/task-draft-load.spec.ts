@@ -181,8 +181,18 @@ function hpCop(draftContent: Json): unknown {
 }
 
 function bindingVids(draftContent: Json): number[] {
-  const bindings = (draftContent?.dataset_bindings as Json[] | undefined) ?? []
-  return bindings.map((b) => Number(b.dataset_version_id))
+  const out: number[] = []
+  const devices = (draftContent?.model?.devices as Json[] | undefined) ?? []
+  for (const dev of devices) {
+    const params = (dev?.params as Record<string, unknown> | undefined) ?? {}
+    for (const val of Object.values(params)) {
+      if (val && typeof val === 'object' && 'dataset_version_id' in val) {
+        const vid = Number((val as Record<string, unknown>).dataset_version_id)
+        if (Number.isFinite(vid) && !out.includes(vid)) out.push(vid)
+      }
+    }
+  }
+  return out.sort((a, b) => a - b)
 }
 
 test.describe('任务选择载入草稿：切换恢复全部分类、编辑保持、提交冻结、无杂散写入', () => {
@@ -205,6 +215,20 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     const ds1id = Number(ds1.dataset.id)
     const ds1detail = await api(req, 'GET', `/api/projects/${pid}/datasets/${ds1id}`, undefined, token)
     const v1 = Number(ds1detail.versions[0].id)
+    // 1.8.0 设备引用为数据集唯一权威：将 load1 需求指向 v1，同时留足电网与负荷峰值余量。
+    await putDraft(req, pid, token, [
+      {
+        id: 'e2e-grid-headroom', unit: 'model', type: 'model.upsert_device',
+        payload: { name: 'grid1', params: { max_import_power_kw: 5000, max_export_power_kw: 200 } },
+      },
+      {
+        id: 'e2e-load1-v1', unit: 'model', type: 'model.upsert_device',
+        payload: {
+          name: 'load1',
+          params: { peak_power_kw: 2500, electricity_demand: { mode: 'data_repeat', dataset_version_id: v1 } },
+        },
+      },
+    ])
     const cfg1 = await api(req, 'GET', `/api/projects/${pid}/config`, undefined, token)
     expect(cfg1.calculation_config.seed).toBeNull()
     const plan1 = await api(req, 'GET', `/api/projects/${pid}/planning-config`, undefined, token)
@@ -278,12 +302,11 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     const sampled2 = await api(req, 'POST', `/api/projects/${pid}/datasets/${ds2id}/sample?resolution=1h`, {}, token)
     const v2 = Number(sampled2.dataset_version?.id)
     await putDraft(req, pid, token, [{
-      id: 'e2e-bind-second', unit: 'dataset', type: 'dataset.bind',
-      payload: { dataset_version_id: v2, dataset_id: ds2id, role: 'annual' },
-    }])
-    await putDraft(req, pid, token, [{
-      id: 'e2e-unbind-first', unit: 'dataset', type: 'dataset.unbind',
-      payload: { dataset_version_id: v1 },
+      id: 'e2e-load1-v2', unit: 'model', type: 'model.upsert_device',
+      payload: {
+        name: 'load1',
+        params: { peak_power_kw: 2500, electricity_demand: { mode: 'data_repeat', dataset_version_id: v2 } },
+      },
     }])
     const cfgLive = await api(req, 'GET', `/api/projects/${pid}/config`, undefined, token)
     await api(req, 'PUT', `/api/projects/${pid}/config`, {
@@ -385,10 +408,28 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     await parkForApi(page)
     token = await loginToken(req, soloUser, soloPass)
     expect(await draftRevision(req, pid, token)).toBe(revLoaded)
-    await putDraft(req, pid, token, [{
-      id: 'e2e-edit-postswitch', unit: 'dataset', type: 'dataset.bind',
-      payload: { dataset_version_id: v2, dataset_id: ds2id, role: 'annual' },
-    }])
+    await putDraft(req, pid, token, [
+      {
+        id: 'e2e-add-load2-v2', unit: 'model', type: 'model.upsert_device',
+        payload: {
+          name: 'load2',
+          device_type: 'ies.device.electric_load',
+          kind: 'new',
+          params: { peak_power_kw: 2500, electricity_demand: { mode: 'data_repeat', dataset_version_id: v2 } },
+          position: { x: 2.0, y: 2.0 },
+        },
+      },
+      {
+        id: 'e2e-conn-grid-load2', unit: 'model', type: 'model.upsert_connection',
+        payload: {
+          name: 'c-grid-load2',
+          from_device: 'grid1',
+          from_port: 'electricity_import',
+          to_device: 'load2',
+          to_port: 'electricity_in',
+        },
+      },
+    ])
     expect(await draftRevision(req, pid, token)).toBe(revLoaded + 1)
     expect(bindingVids((await projectView(req, pid, token)).draft.content)).toEqual([v1, v2])
     expect(await versionCount(req, pid, token)).toBe(versionsAfterT2)

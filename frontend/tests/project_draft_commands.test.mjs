@@ -17,7 +17,12 @@
  *   node /tmp/project-draft-commands.mjs
  */
 
-import { projectFromView, putDraftCommands, sendDraftCommand } from '../src/features/projects/index.ts'
+import {
+  collectDraftDatasetUsage,
+  projectFromView,
+  putDraftCommands,
+  sendDraftCommand,
+} from '../src/features/projects/index.ts'
 import { modelSectionFromView, deviceTypeFromServer } from '../src/features/modeling/index.ts'
 import { saveWorkingInputs } from '../src/features/tasks/index.ts'
 import { derivePorts } from '../src/pages/model/canvasModel.ts'
@@ -89,7 +94,6 @@ globalThis.fetch = async (url, init = {}) => {
           created_at: '2026-10-17T00:00:00Z',
           content: {
             model: { devices: [], connections: [] },
-            dataset_bindings: [],
             task_working_inputs: { sample: 'val' },
           },
         },
@@ -130,9 +134,9 @@ globalThis.fetch = async (url, init = {}) => {
 // 2. sendDraftCommand: 直接 PUT 草稿命令
 // ---------------------------------------------------------------------------
 {
-  const res = await sendDraftCommand(10, 'dataset.bind', { dataset_version_id: 12 })
+  const res = await sendDraftCommand(10, 'config.patch', { mode: 'planning' })
   check('sendDraftCommand: 不发送 expected_revision', !('expected_revision' in lastRequest.body))
-  check('sendDraftCommand: 命令 unit 派生为 dataset', lastRequest.body.commands[0].unit === 'dataset')
+  check('sendDraftCommand: 命令 unit 派生为 config', lastRequest.body.commands[0].unit === 'config')
   check('sendDraftCommand: 成功直接返回新修订号', res.revision === 5)
 }
 
@@ -166,7 +170,6 @@ globalThis.fetch = async (url, init = {}) => {
       updated_at: '2026-10-17T00:00:00Z',
       created_at: '2026-10-17T00:00:00Z',
       content: {
-        dataset_bindings: [{ dataset_id: 5, dataset_version_id: 11 }, { dataset_id: 6, dataset_version_id: 12 }],
         model: {
           devices: [
             {
@@ -175,7 +178,10 @@ globalThis.fetch = async (url, init = {}) => {
               display_name: '热泵1',
               device_type: 'ies.device.heat_pump',
               kind: 'new',
-              params: { cop: 3.2 },
+              params: {
+                cop: 3.2,
+                heat_demand: { mode: 'data_repeat', dataset_version_id: 11 },
+              },
               economics: { construction: [{ id: 'equip', tax_category: 'cap_equip', fixed: { value: '500', unit: 'CNY' } }] },
             },
           ],
@@ -194,7 +200,69 @@ globalThis.fetch = async (url, init = {}) => {
   check('modelSectionFromView: 设备 1.8.0 economics 保留', section.model.devices[0].economics?.construction?.[0]?.id === 'equip')
   check('modelSectionFromView: 连接映射', section.model.connections.length === 1 && section.model.connections[0].name === 'c1')
   const project = projectFromView(viewDto)
-  check('projectFromView: 从 draft.content 保留两份权威绑定', project.draft?.dataset_bindings?.map((b) => b.dataset_version_id).join(',') === '11,12')
+  check(
+    'projectFromView: 从设备参数自动推导 dataset_usage',
+    project.draft?.dataset_usage?.byVersionId[11]?.length === 1
+      && project.draft.dataset_usage.byVersionId[11][0].device === 'hp1'
+      && project.draft.dataset_usage.byVersionId[11][0].target === 'heat_demand',
+  )
+
+  // collectDraftDatasetUsage: 支持同一数据集/价格序列被多设备多端口复用，且 monthly_daily 跨月去重
+  const oidA = 'a'.repeat(64)
+  const oidB = 'b'.repeat(64)
+  const usage = collectDraftDatasetUsage([
+    {
+      name: 'load1',
+      params: { electricity_demand: { mode: 'data_repeat', dataset_version_id: 21 } },
+    },
+    {
+      name: 'load2',
+      params: { electricity_demand: { mode: 'data_full', dataset_version_id: 21 } },
+    },
+    {
+      name: 'grid1',
+      economics: {
+        energy_tariffs: {
+          electricity_import: {
+            pricing: { kind: 'time_series', mode: 'data_repeat', ref: oidA },
+          },
+          electricity_export: {
+            pricing: {
+              kind: 'monthly_daily',
+              months: {
+                '1': { ref: oidA },
+                '2': { ref: oidA },
+                '3': { ref: oidB },
+              },
+            },
+          },
+        },
+      },
+    },
+    {
+      name: 'grid2',
+      economics: {
+        energy_tariffs: {
+          electricity_import: {
+            pricing: { kind: 'time_series', mode: 'data_repeat', ref: oidA },
+          },
+        },
+      },
+    },
+  ])
+  check(
+    'collectDraftDatasetUsage: 设备数据一对多复用(load1 + load2)',
+    usage.byVersionId[21]?.map((r) => `${r.device}.${r.target}`).join(',') === 'load1.electricity_demand,load2.electricity_demand',
+  )
+  check(
+    'collectDraftDatasetUsage: 价格序列一对多复用且 monthly_daily 同端口去重',
+    usage.byPriceOid[oidA]?.map((r) => `${r.device}.${r.target}`).join(',')
+      === 'grid1.electricity_import,grid1.electricity_export,grid2.electricity_import',
+  )
+  check(
+    'collectDraftDatasetUsage: monthly_daily 第二条价格序列独立记录',
+    usage.byPriceOid[oidB]?.map((r) => `${r.device}.${r.target}`).join(',') === 'grid1.electricity_export',
+  )
 
   // 空模型
   const emptyView = {

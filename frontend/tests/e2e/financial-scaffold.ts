@@ -450,18 +450,9 @@ export async function scaffoldProject(
     name: 'e2e-sample',
   }, token)
   const dsid: number = ds.dataset?.id ?? ds.id
-  const sampled = await requestJson(
+  await requestJson(
     api, 'POST', `/api/projects/${pid}/datasets/${dsid}/sample?resolution=1h`, {}, token,
   )
-  const dvid: number = sampled.dataset_version?.id
-  const bindPut = await requestJson(api, 'PUT', `/api/projects/${pid}/draft`, {
-    expected_revision: rev,
-    commands: [{
-      id: 'e2e-bind-data', unit: 'dataset', type: 'dataset.bind',
-      payload: { dataset_version_id: dvid, role: 'main' },
-    }],
-  }, token)
-  rev = bindPut.revision
   await requestJson(api, 'POST', `/api/projects/${pid}/validation/baseline-confirm`, {
     assumptions: {},
   }, token)

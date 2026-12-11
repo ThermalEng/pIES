@@ -88,7 +88,6 @@ def mini_content(
             "connections": [],
         },
         "layout": {},
-        "dataset_bindings": [{"dataset_version_id": dataset_version_id}],
         "calc_config": {
             "params": {},
             "variables": [],

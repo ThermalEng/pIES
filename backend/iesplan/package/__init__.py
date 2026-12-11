@@ -20,11 +20,9 @@ from iesplan.package.transfers import (
     PACKAGE_MEDIA_TYPE,
     ImportValidationError,
     PackageExport,
-    bound_dataset_ids,
     media_file_kind,
     parse_evidence_content,
     parse_package,
-    referenced_price_oids,
 )
 
 claim_proposal_for_confirm = persistence.claim_proposal_for_confirm
@@ -45,7 +43,6 @@ __all__ = [
     "PackageConflictError",
     "PackageExport",
     "PackageNotFoundError",
-    "bound_dataset_ids",
     "claim_proposal_for_confirm",
     "media_file_kind",
     "create_proposal",
@@ -54,6 +51,5 @@ __all__ = [
     "list_proposals_for_proposer",
     "parse_evidence_content",
     "parse_package",
-    "referenced_price_oids",
     "set_proposal_review",
 ]

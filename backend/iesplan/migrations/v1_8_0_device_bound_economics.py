@@ -59,7 +59,7 @@ def _draft_needs_180_cleanup(content: dict[str, Any], *, project_affected: bool)
         return False
     model = content.get("model")
     has_model = isinstance(model, dict) and bool(model.get("devices") or model.get("connections"))
-    return has_model or bool(content.get("task_working_inputs")) or bool(content.get("dataset_bindings"))
+    return has_model or bool(content.get("task_working_inputs"))
 
 
 def _parse_json(raw: Any) -> dict[str, Any] | None:

@@ -485,12 +485,6 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
 
       draftCommands.push(
         {
-          id: 'live-ds-bind',
-          unit: 'dataset',
-          type: 'dataset.bind',
-          payload: { dataset_id: datasetId, dataset_version_id: datasetVersionId },
-        },
-        {
           id: 'live-calc-patch',
           unit: 'config',
           type: 'config.patch',

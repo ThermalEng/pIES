@@ -465,11 +465,10 @@ def _update_draft(
         cid = cmd.get("id") if isinstance(cmd.get("id"), str) and cmd.get("id") else None
         try:
             _validate_command_scope(cmd, project_id, command_index=idx)
-            if cmd.get("type") == "dataset.bind" and isinstance(cmd.get("payload"), dict):
-                _validate_dataset_bind(db, project_id, cmd["payload"])
             if cmd.get("type") == "model.upsert_device" and isinstance(cmd.get("payload"), dict):
                 _validate_device_type_ref(db, content, cmd["payload"], user_id=user.id)
                 cmd = _with_created_source_bindings(db, content, cmd)
+                _validate_device_dataset_refs(db, project_id, cmd["payload"])
             result = _apply_command(content, cmd, command_index=idx)
         except InvalidRequestError as exc:
             if exc.location is None:
@@ -746,56 +745,37 @@ def _cmd_layout_patch(content: dict, payload: dict) -> dict:
     return {"stored": True}
 
 
-def _validate_dataset_bind(db: Session, project_id: int, payload: dict) -> None:
-    """dataset.bind 输入边界: 版本必须存在且归属本项目(宪法 §2.6)。
+def _validate_device_dataset_refs(db: Session, project_id: int, payload: dict) -> None:
+    """设备预定义接口 dataset_version_id 输入边界: 版本必须存在且归属本项目(宪法 §2.6)。
 
-    在命令应用前经 dataset 域公开门面确认；失败当场返回业务错误，
-    不创建新草稿、不写入绑定。非整数 id 交由内容命令守卫报错。
+    在命令应用前经 dataset 域公开门面确认；跨项目或不存在版本当场返回 400 PROJ-CMD-005，
+    不创建新草稿。
     """
-    dvid = payload.get("dataset_version_id")
-    if not isinstance(dvid, int):
+    params = payload.get("params")
+    if not isinstance(params, dict):
         return
-    version = dataset_domain.get_version(db, dvid)
-    if version is None:
-        raise InvalidRequestError(
-            "绑定的数据集版本不存在",
-            code="PROJ-CMD-005",
-            params={"dataset_version_id": dvid},
-        )
-    if version.dataset_id not in dataset_domain.list_dataset_ids(db, project_id):
-        raise InvalidRequestError(
-            "数据集版本不属于本项目，不可绑定",
-            code="PROJ-CMD-005",
-            params={"dataset_version_id": dvid, "project_id": project_id},
-        )
-
-
-def _cmd_dataset_bind(content: dict, payload: dict) -> dict:
-    """绑定数据集版本(domain-model §数据集/§项目聚合的契约表示)。"""
-    dvid = payload.get("dataset_version_id")
-    if not isinstance(dvid, int):
-        raise InvalidRequestError("dataset.bind 需要整数 dataset_version_id", code="PROJ-CMD-005")
-    bindings = content["dataset_bindings"]
-    if any(b.get("dataset_version_id") == dvid for b in bindings):
-        return {"dataset_version_id": dvid, "bound": True, "duplicate": True}
-    entry = {"dataset_version_id": dvid}
-    for key in ("role", "note", "dataset_id"):
-        if key in payload:
-            entry[key] = payload[key]
-    bindings.append(entry)
-    return {"dataset_version_id": dvid, "bound": True}
-
-
-def _cmd_dataset_unbind(content: dict, payload: dict) -> dict:
-    """解除数据集版本绑定。"""
-    dvid = payload.get("dataset_version_id")
-    bindings = content["dataset_bindings"]
-    if not any(b.get("dataset_version_id") == dvid for b in bindings):
-        raise InvalidRequestError(
-            "数据集绑定不存在", code="PROJ-CMD-005", params={"dataset_version_id": dvid}
-        )
-    content["dataset_bindings"] = [b for b in bindings if b.get("dataset_version_id") != dvid]
-    return {"dataset_version_id": dvid, "unbound": True}
+    project_ds_ids: set[int] | None = None
+    for decl in params.values():
+        if not isinstance(decl, dict):
+            continue
+        dvid = decl.get("dataset_version_id")
+        if not isinstance(dvid, int) or isinstance(dvid, bool):
+            continue
+        version = dataset_domain.get_version(db, dvid)
+        if version is None:
+            raise InvalidRequestError(
+                "设备引用的数据集版本不存在",
+                code="PROJ-CMD-005",
+                params={"dataset_version_id": dvid},
+            )
+        if project_ds_ids is None:
+            project_ds_ids = set(dataset_domain.list_dataset_ids(db, project_id))
+        if version.dataset_id not in project_ds_ids:
+            raise InvalidRequestError(
+                "数据集版本不属于本项目，不可引用",
+                code="PROJ-CMD-005",
+                params={"dataset_version_id": dvid, "project_id": project_id},
+            )
 
 
 def _cmd_config_patch(content: dict, payload: dict) -> dict:
@@ -876,8 +856,6 @@ _COMMAND_HANDLERS.update(
         "model.upsert_connection": _cmd_model_upsert_connection,
         "model.remove_connection": _cmd_model_remove_connection,
         "layout.patch": _cmd_layout_patch,
-        "dataset.bind": _cmd_dataset_bind,
-        "dataset.unbind": _cmd_dataset_unbind,
         "config.patch": _cmd_config_patch,
         "config.set_variable": _cmd_config_set_variable,
         "project.set_language": _cmd_project_set_language,

@@ -181,7 +181,7 @@ def test_project_lifecycle_flow(client: TestClient, db_session: Session) -> None
     assert resp.status_code == 403
 
     # 3. 所有者编辑(语义命令, 乐观锁, 幂等)
-    # dataset.bind 输入边界要求版本真实存在且归属本项目: 先建真实数据集版本
+    # 设备引用数据集版本输入边界要求版本真实存在且归属本项目: 先建真实数据集版本
     from test_dataset_api import make_csv
 
     ds_resp = client.post(
@@ -211,8 +211,14 @@ def test_project_lifecycle_flow(client: TestClient, db_session: Session) -> None
             "payload": {"params": {"tariff": 0.6}},
         },
         {
-            "id": "cmd-3", "unit": "dataset", "type": "dataset.bind",
-            "payload": {"dataset_version_id": dvid, "role": "main"},
+            "id": "cmd-3", "unit": "model", "type": "model.upsert_device",
+            "payload": {
+                "name": "电负荷1",
+                "device_type": "ies.device.electric_load",
+                "kind": "existing",
+                "params": {"electricity_demand": {"mode": "data_repeat", "dataset_version_id": dvid}},
+                "position": {"x": 200, "y": 200},
+            },
         },
     ]
     resp = client.put(
@@ -231,7 +237,8 @@ def test_project_lifecycle_flow(client: TestClient, db_session: Session) -> None
     assert view["draft"]["revision"] == 2
     assert view["draft"]["content"]["calc_config"]["params"]["tariff"] == 0.6
     assert view["draft"]["content"]["model"]["devices"][0]["name"] == "热泵1"
-    assert view["draft"]["content"]["dataset_bindings"][0]["dataset_version_id"] == dvid
+    load_dev = next(d for d in view["draft"]["content"]["model"]["devices"] if d["name"] == "电负荷1")
+    assert load_dev["params"]["electricity_demand"]["dataset_version_id"] == dvid
 
     # 5. 版本创建(不可变快照)
     resp = client.post(

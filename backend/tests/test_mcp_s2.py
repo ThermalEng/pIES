@@ -136,7 +136,7 @@ def _issue_mcp_token(
 
 
 def _device_csv_24h() -> str:
-    rows = "\n".join(f"{i},{-5.0 if i == 0 else 120.0 + i}" for i in range(24))
+    rows = "\n".join(f"{i},{120.0 + i}" for i in range(24))
     return (
         "# schema: ies.device-data\n"
         "# schema_version: 1.0.0\n"
@@ -352,12 +352,48 @@ def _author_computable_project_via_mcp(
                     },
                 },
                 {
-                    "id": "cmd-ds-bind",
-                    "unit": "dataset",
-                    "type": "dataset.bind",
+                    "id": "cmd-dev-grid",
+                    "unit": "model",
+                    "type": "model.upsert_device",
                     "payload": {
-                        "dataset_id": ds_dev_id,
-                        "dataset_version_id": dev_version_id,
+                        "name": "mcp_grid",
+                        "device_type": "ies.device.grid_connection",
+                        "kind": "existing",
+                        "params": {
+                            "max_import_power_kw": 800,
+                            "max_export_power_kw": 200,
+                        },
+                        "position": {"x": 180.0, "y": 100.0},
+                    },
+                },
+                {
+                    "id": "cmd-dev-load",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "mcp_load",
+                        "device_type": "ies.device.electric_load",
+                        "kind": "existing",
+                        "params": {
+                            "peak_power_kw": 200,
+                            "electricity_demand": {
+                                "mode": "data_repeat",
+                                "dataset_version_id": dev_version_id,
+                            },
+                        },
+                        "position": {"x": 320.0, "y": 100.0},
+                    },
+                },
+                {
+                    "id": "cmd-conn-grid-load",
+                    "unit": "model",
+                    "type": "model.upsert_connection",
+                    "payload": {
+                        "name": "c-mcp-grid-load",
+                        "from_device": "mcp_grid",
+                        "from_port": "electricity_import",
+                        "to_device": "mcp_load",
+                        "to_port": "electricity_in",
                     },
                 },
                 {
@@ -424,6 +460,7 @@ def _author_computable_project_via_mcp(
     return {
         "project_id": pid,
         "dataset_id": ds_dev_id,
+        "dev_version_id": dev_version_id,
         "price_dataset_id": ds_price_id,
         "config_revision": config_rev,
         "version_id": version_id,
@@ -788,11 +825,7 @@ def test_excel_export_plain_text_formula_defense(client: TestClient, db: Session
     snap = tasks_domain.create_snapshot(
         db,
         project_version_id=built["version_id"],
-        dataset_version_ids=[
-            projects_app.get_project_view(db, alice, pid)["draft"]["content"]["dataset_bindings"][0][
-                "dataset_version_id"
-            ]
-        ],
+        dataset_version_ids=[built["dev_version_id"]],
         calc_config_snapshot=_calc_config_body(),
         evaluation={**_valid_evaluation(), "confirmed_by": alice.id, "confirmation_channel": "web_session"},
         schema_version="1.0.0",

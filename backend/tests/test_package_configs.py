@@ -652,8 +652,20 @@ def _bind_version(client: TestClient, user, pid: int, dvid: int, expected_revisi
         json={
             "expected_revision": expected_revision,
             "commands": [{
-                "id": f"bind-{tag}", "unit": "dataset", "type": "dataset.bind",
-                "payload": {"dataset_version_id": dvid, "role": "main"},
+                "id": f"bind-{tag}",
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {
+                    "name": f"load-{tag}",
+                    "device_type": "ies.device.electric_load",
+                    "kind": "existing",
+                    "params": {
+                        "electricity_demand": {
+                            "mode": "data_repeat",
+                            "dataset_version_id": dvid,
+                        },
+                    },
+                },
             }],
         },
         headers=_h(client, user),
@@ -679,18 +691,17 @@ def _first_e_load(csv_text: str) -> float:
 
 
 def _bound_e_loads(client: TestClient, db: Session, user, pid: int) -> tuple[list[int], list[float]]:
-    """当前草稿绑定版本 id 集合与其首行 e_load 值集合(公开视图 + 对象读取)。"""
+    """当前草稿设备显式引用的版本 id 集合与其首行 e_load 值集合(公开视图 + 对象读取)。"""
+    from iesplan.project import referenced_dataset_version_ids
+
     view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
-    bindings = view["draft"]["content"].get("dataset_bindings") or []
-    ids: list[int] = []
+    ids: list[int] = referenced_dataset_version_ids(view["draft"]["content"])
     loads: list[float] = []
-    for binding in bindings:
-        dvid = binding["dataset_version_id"]
+    for dvid in ids:
         row = db.execute(
             select(DatasetFile).where(DatasetFile.dataset_version_id == dvid)
         ).scalars().first()
         assert row is not None
-        ids.append(dvid)
         loads.append(_first_e_load(get_object(db, row.object_id).decode("utf-8")))
     return ids, sorted(loads)
 

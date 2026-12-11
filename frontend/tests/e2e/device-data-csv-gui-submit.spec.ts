@@ -283,14 +283,6 @@ test.describe('0.15 外部数据 CSV: 合法来源声明经任务中心 GUI 提�
     await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/versions`, {
       name: '计算基线', reason: 'snapshot_freeze', expected_revision: rev,
     }, token)
-    const bindPut = await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
-      expected_revision: rev,
-      commands: [{
-        id: 'guicsv-bind-data', unit: 'dataset', type: 'dataset.bind',
-        payload: { dataset_version_id: dvid, role: 'main' },
-      }],
-    }, token)
-    rev = bindPut.revision
     await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/validation/baseline-confirm`, {
       assumptions: {},
     }, token)

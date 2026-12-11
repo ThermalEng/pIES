@@ -1256,9 +1256,10 @@ _TOOLS: tuple[_ToolSpec, ...] = (
         "Apply semantic draft commands to the project's working draft. Each command envelope "
         "requires {unit, type, payload} where `unit` matches the prefix of `type` before `.` "
         "(e.g. unit='model' for model.upsert_device / model.remove_device / model.upsert_connection / "
-        "model.remove_connection; unit='dataset' for dataset.bind / dataset.unbind; "
-        "unit='assembly' for assembly.set_system_equations; "
-        "unit='config' for config.patch). Device economics are authored inline inside "
+        "model.remove_connection; unit='assembly' for assembly.set_system_equations; "
+        "unit='config' for config.patch). Device data versions are bound directly inside "
+        "`model.upsert_device` payload.params (`{mode, dataset_version_id}`); "
+        "device economics are authored inline inside "
         "`model.upsert_device` payload.economics (`existing`: `energy_tariffs` supporting "
         "`constant`/`time_series`/`monthly_daily`/`monthly_tiered` pricing and optional "
         "`max_capacity_charge`; `new`: `construction[]` and `maintenance[]`; pass null to clear).",
@@ -1280,7 +1281,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                                 "minLength": 1,
                                 "description": (
                                     "Write unit matching the prefix of `type` before `.` "
-                                    "(e.g. 'model', 'dataset', 'assembly', 'config')."
+                                    "(e.g. 'model', 'assembly', 'config')."
                                 ),
                             },
                             "type": {
@@ -1288,7 +1289,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                                 "minLength": 1,
                                 "description": (
                                     "Command type (e.g. 'model.upsert_device', "
-                                    "'model.upsert_connection', 'dataset.bind', "
+                                    "'model.upsert_connection', "
                                     "'assembly.set_system_equations')."
                                 ),
                             },
@@ -1850,7 +1851,8 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
                             "4. Call `create_dataset` and `upload_dataset_version` (passing `csv_text` "
                             "or `csv_base64` with a concise verbatim `conversion_note` summarizing "
                             "source workbook, sheet, unit conversion, and gap/leap-year handling), "
-                            "then bind via `update_project_draft` (`dataset.bind`) when applicable.\n"
+                            "then reference the returned `dataset_version_id` (or `price_object_id`) "
+                            "directly on target devices via `update_project_draft` (`model.upsert_device`).\n"
                             "5. Inspect `get_dataset_profile` to verify integral energy, peaks, "
                             "and representative windows."
                         ),

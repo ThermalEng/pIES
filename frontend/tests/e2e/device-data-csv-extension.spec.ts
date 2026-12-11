@@ -8,8 +8,7 @@
 //   1. 数据页真实 GUI 上传(真实文件 setInputFiles → 自描述 step 模式 →
 //      质量报告“已通过校验”);
 //   2. 公开草稿命令 model.upsert_device 以 {mode: data_repeat,
-//      dataset_version_id} 声明预定义槽来源(builder 合成 project 相对路径),
-//      同一版本 dataset.bind 满足数据门禁与内容查找;
+//      dataset_version_id} 声明预定义槽来源(设备引用即唯一权威);
 //   3. 公开任务 API 提交 → 真实 io/compute Worker 求解;
 //   4. 结果与输入对应(手算): 逐时 30/50 与 24h 重复边界; 日 960 kWh;
 //      年负荷 350,400 kWh; 电网购入 425,485.714… kWh; 封存评价
@@ -289,14 +288,6 @@ test.describe('0.15 外部数据 CSV: data_repeat step 文件公开消费链', (
     await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/versions`, {
       name: '计算基线', reason: 'snapshot_freeze', expected_revision: rev,
     }, token)
-    const bindPut = await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
-      expected_revision: rev,
-      commands: [{
-        id: 'csv-bind-data', unit: 'dataset', type: 'dataset.bind',
-        payload: { dataset_version_id: dvid, role: 'main' },
-      }],
-    }, token)
-    rev = bindPut.revision
     await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/validation/baseline-confirm`, {
       assumptions: {},
     }, token)

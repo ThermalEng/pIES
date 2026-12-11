@@ -10,6 +10,8 @@ application/projects/content_objects.py 用例读写。本模块不导入 storag
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
+from typing import Any
 
 from iesplan.core.diagnostics import SEVERITY_ERROR, SYS_STORE_CORRUPT
 from iesplan.core.errors import AppError
@@ -29,7 +31,6 @@ def initial_content(language: str = "zh-CN") -> dict:
         "extensions": {},
         "model": {"devices": [], "connections": []},
         "layout": {},
-        "dataset_bindings": [],
         "calc_config": {
             "params": {},
             "variables": [],
@@ -41,6 +42,76 @@ def initial_content(language: str = "zh-CN") -> dict:
             "random_seed": None,
         },
     }
+
+
+def referenced_dataset_version_ids(content: Mapping[str, Any]) -> list[int]:
+    """从项目内容模型设备参数提取全部显式引用的数据集版本 ID(去重保序，唯一事实源)。"""
+    out: list[int] = []
+    seen: set[int] = set()
+    model = content.get("model") if isinstance(content, Mapping) else None
+    devices = model.get("devices") if isinstance(model, Mapping) else None
+    if not isinstance(devices, list):
+        return out
+    for device in devices:
+        if not isinstance(device, Mapping):
+            continue
+        params = device.get("params")
+        if not isinstance(params, Mapping):
+            continue
+        for decl in params.values():
+            if not isinstance(decl, Mapping):
+                continue
+            vid = decl.get("dataset_version_id")
+            if isinstance(vid, int) and not isinstance(vid, bool) and vid not in seen:
+                seen.add(vid)
+                out.append(vid)
+    return out
+
+
+def referenced_price_oids(content: Mapping[str, Any]) -> list[str]:
+    """从项目内容取出设备内聚计价引用的价格序列对象 oid 清单(去重保序)。"""
+    oids: list[str] = []
+    seen: set[str] = set()
+    model = content.get("model") if isinstance(content, Mapping) else None
+    devices = model.get("devices") if isinstance(model, Mapping) else None
+    if not isinstance(devices, list):
+        return oids
+    for device in devices:
+        if not isinstance(device, Mapping):
+            continue
+        economics = device.get("economics")
+        if not isinstance(economics, Mapping):
+            continue
+        tariffs = economics.get("energy_tariffs")
+        if not isinstance(tariffs, Mapping):
+            continue
+        for entry in tariffs.values():
+            if not isinstance(entry, Mapping):
+                continue
+            pricing = entry.get("pricing")
+            if not isinstance(pricing, Mapping):
+                continue
+            pkind = pricing.get("kind")
+            if pkind == "time_series":
+                refs: tuple[Any, ...] = (pricing.get("ref"),)
+            elif pkind == "monthly_daily":
+                months = pricing.get("months")
+                refs = (
+                    tuple(
+                        month_entry.get("ref")
+                        for month_entry in months.values()
+                        if isinstance(month_entry, Mapping)
+                    )
+                    if isinstance(months, Mapping)
+                    else ()
+                )
+            else:
+                continue
+            for ref in refs:
+                if isinstance(ref, str) and ref and ref not in seen:
+                    seen.add(ref)
+                    oids.append(ref)
+    return oids
 
 
 def content_to_bytes(content: dict) -> bytes:

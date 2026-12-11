@@ -25,7 +25,7 @@ Follow this sequence when building or modifying a project via MCP:
    - Call `create_dataset` then `upload_dataset_version` with inline `csv_text` or `csv_base64` (never pass local filesystem paths) and a concise verbatim `conversion_note`.
    - Call `get_dataset_profile` (with optional `column`, `window`, and `start`) to verify integral energy, peaks, calendar anchors, native-resolution representative windows, and quality hints before binding.
 3. **Author topology & device economics**:
-   - Apply ordered semantic commands via `update_project_draft` (`model.upsert_device`, `model.upsert_connection`, `dataset.bind`, `assembly.set_system_equations`).
+   - Apply ordered semantic commands via `update_project_draft` (`model.upsert_device` with inline `params` dataset references and `economics` pricing/costs, `model.upsert_connection`, `assembly.set_system_equations`).
    - Author device-bound `economics` directly inside `model.upsert_device`: `existing` devices take `energy_tariffs` (`constant` / `time_series` / `monthly_daily` / `monthly_tiered` pricing and optional `max_capacity_charge`); `new` devices take `construction[]` and `maintenance[]` (`annual_constant` / `annual_series` / `interface_flow`).
    - Use `save_project_model` only when a project-scoped custom device model is needed.
 4. **Configure regional finance, planning, and calculation**:

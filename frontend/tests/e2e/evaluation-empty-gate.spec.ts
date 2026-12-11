@@ -87,14 +87,13 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await expect(page).toHaveURL(/\/projects\/\d+\/tasks$/)
     await expect(page.getByRole('button', { name: /提交任务|Submit task/i }).first()).toBeVisible()
 
-    // 数据: 生成样例并绑定(与场景 4 同流程, 使提交校验门禁通过)
+    // 数据: 生成样例(设备常量需求已就绪, 无需手工绑定到项目)
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('数据管理').click()
     await page.getByRole('button', { name: /内置样例数据|Built-in sample data/i }).click()
     await page.getByRole('button', { name: /生成并上传|Generate & upload/i }).click()
     await expect(page.getByText(/已通过校验|Validation passed|Good quality/i).first()).toBeVisible({ timeout: 30_000 })
     await page.getByRole('button', { name: /^确定$|^OK$/i }).click()
-    await page.getByRole('button', { name: /绑定到项目|Bind to project/i }).first().click()
-    await expect(page.getByText(/已绑定|Bound/i).first()).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByText(/样例|sample/i).first()).toBeVisible({ timeout: 10_000 })
 
     // 配置: 填写全部必填字段并保存(精度由用户明确选择, 无预填默认值)
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('计算配置').click()

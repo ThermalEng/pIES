@@ -7,7 +7,7 @@
 | Product version | pIES software release version (currently `1.8.0`), used to identify UI capabilities and report issues |
 | Project draft | Editable working state in the workbench; autosave updates the draft only and does not create permanent versions |
 | Project version | Immutable design baseline created manually in **Versions** or automatically when submitting a task, used for history tracking and restore |
-| Dataset version | Immutable snapshot created each time a data file is uploaded and validated; project bindings do not auto-advance on new uploads |
+| Dataset version | Immutable snapshot created each time a data file is uploaded and validated; a single dataset may be referenced by multiple devices or ports, and existing device references do not auto-advance on new uploads |
 | Config revision | New revision created each time **Calc Config** or **Planning config** is saved; task submission freezes the active revision |
 | Snapshot and evidence | Complete frozen inputs captured at submission time and the sole source for resulting outputs |
 | Ecosystem artifact (Single Active Version) | Global device models and algorithm plugins follow the Plan B single active version policy: one active revision/version per ID (`<publisher>.*` for market releases, `user.<ns>.*` for personal drafts) |

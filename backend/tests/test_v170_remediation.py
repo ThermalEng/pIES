@@ -422,8 +422,6 @@ def test_codex_p1_out_to_out_bus_merge_allowed_and_handler_cmd_location(db: Sess
 
 def test_f02_f03_f04_constant_source_validation_plugin_catalog_and_traceback_strip(db: Session) -> None:
     """F-02: 纯常量项目不被 VALID-DATA-001 阻断；F-03: 目录投影清单能力；F-04: 公开错误剥离 Python 栈帧。"""
-    from types import SimpleNamespace
-
     from iesplan.application.worker.checkpoints import _format_public_stage_error
 
     # F-02: 纯常量项目满足 predefined 接口声明时不触发 VALID-DATA-001
@@ -475,36 +473,31 @@ def test_f02_f03_f04_constant_source_validation_plugin_catalog_and_traceback_str
     )
     report = precheck_uc.validate_project(db, proj.id, include_data=True, user_id=user.id)
     assert "VALID-DATA-001" not in {d.code for d in report.diagnostics}
-    # 若存在未声明常量或数据集电价引用，仍应返回 False（要求绑定数据集）
-    dummy_doc = SimpleNamespace(
-        interfaces={"demand": SimpleNamespace(type="predefined")},
+    # 若设备缺少预定义接口声明，预检明确报 VALID-DATA-001 定位至该设备接口
+    proj2 = projects_lifecycle.create_project(
+        db, user, name="missing-predefined-proj", currency="CNY",
+        baseline_resolution="1h", baseline_start_year=2026, baseline_scenario_mode="single",
     )
-    assert not precheck_uc._project_uses_only_non_dataset_sources(
-        {
-            "model": {
-                "devices": [
-                    {
-                        "name": "d1",
-                        "device_type": "acme.device.dummy",
-                        "params": {"demand": 1.0},
-                        "economics": {
-                            "energy_tariffs": {
-                                "electricity_import": {
-                                    "direction": "purchase",
-                                    "tax_category": "op_elec",
-                                    "pricing": {
-                                        "kind": "dataset_series",
-                                        "dataset_version_id": 1,
-                                    },
-                                }
-                            }
-                        },
-                    }
-                ]
-            },
-        },
-        {"acme.device.dummy": dummy_doc},
+    projects_lifecycle.update_draft(
+        db,
+        user,
+        proj2.id,
+        [
+            {
+                "id": "d-load-empty",
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {
+                    "name": "eload",
+                    "device_type": "ies.device.electric_load",
+                    "kind": "existing",
+                    "params": {},
+                },
+            }
+        ],
     )
+    report2 = precheck_uc.validate_project(db, proj2.id, include_data=True, user_id=user.id)
+    assert "VALID-DATA-001" in {d.code for d in report2.diagnostics}
 
     # F-04: 公开阶段错误剥离 File "..." 与 Python Traceback 帧，保留真实原因
     raw_stderr = (

@@ -180,15 +180,14 @@ test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
     await page.getByText(projectName).click()
     await expect(page).toHaveURL(/\/projects\/\d+(\/tasks)?$/)
 
-    // 数据: 内置样例生成并绑定(场景 4 同流程)
+    // 数据: 内置样例生成(场景 4 同流程; 设备常量需求已就绪, 无需手工绑定到项目)
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('数据管理').click()
     await expect(page).toHaveURL(/\/data$/)
     await page.getByRole('button', { name: /内置样例数据|Built-in sample data/i }).click()
     await page.getByRole('button', { name: /生成并上传|Generate & upload/i }).click()
     await expect(page.getByText(/已通过校验|Validation passed|Good quality/i).first()).toBeVisible({ timeout: 30_000 })
     await page.getByRole('button', { name: /^确定$|^OK$/i }).click()
-    await page.getByRole('button', { name: /绑定到项目|Bind to project/i }).first().click()
-    await expect(page.getByText(/已绑定|Bound/i).first()).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByText(/样例|sample/i).first()).toBeVisible({ timeout: 10_000 })
 
     // 配置: GUI 真实填写保存 → v1
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('计算配置').click()

@@ -83,14 +83,6 @@ export interface ProjectMutationResponseDto {
 // 项目视图(含草稿摘要与内容)
 // ---------------------------------------------------------------------------
 
-/** 草稿数据集绑定行(权威位置: 视图 draft.content.dataset_bindings)。 */
-export interface DraftBindingDto {
-  dataset_version_id: number
-  dataset_id?: number | null
-  role?: string | null
-  note?: string | null
-}
-
 /** 草稿内容模型设备条目(1.8.0 起承载设备内聚 economics)。 */
 export interface DraftContentDeviceDto {
   name: string
@@ -120,8 +112,6 @@ export interface DraftContentModelDto {
 /** 草稿内容文档(初始骨架见 backend project/content.py: schema_version, model, calc_config 等)。 */
 export interface DraftContentDto {
   model: DraftContentModelDto
-  /** dataset.bind / dataset.unbind 写入的权威绑定列表。 */
-  dataset_bindings?: DraftBindingDto[] | null
   task_working_inputs?: Record<string, unknown> | null
   system_equations?: Record<string, unknown>
   outputs?: Record<string, unknown>

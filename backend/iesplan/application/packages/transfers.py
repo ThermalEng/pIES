@@ -106,21 +106,21 @@ from iesplan.package import (
     ImportValidationError,
     PackageExport,
 )
-from iesplan.package import (
-    bound_dataset_ids as _bound_dataset_ids,
-)
 from iesplan.package import create_proposal as _create_proposal
 from iesplan.package import get_proposal as _get_proposal
 from iesplan.package import (
     media_file_kind as _media_file_kind,
 )
 from iesplan.package import parse_package as _parse_package
-from iesplan.package import (
-    referenced_price_oids as _referenced_price_oids,
-)
 from iesplan.package import set_proposal_review as _set_proposal_review
 from iesplan.package.contracts import ImportProposalRecord
 from iesplan.planning.contracts import validate_planning_domain
+from iesplan.project import (
+    referenced_dataset_version_ids as _referenced_dataset_version_ids,
+)
+from iesplan.project import (
+    referenced_price_oids as _referenced_price_oids,
+)
 from iesplan.project.contracts import DraftRecord, ProjectRecord, ProjectVersionRecord
 from iesplan.storage import add_ref, get_object, get_object_content, object_info, put_content, put_object
 
@@ -286,15 +286,20 @@ def _build_package_zip(
     """
     versions = sorted(project_domain.list_versions(db, project.id), key=lambda v: v.version_no)
 
-    # 数据集版本 id 全集: 当前草稿绑定 + 全部版本绑定 + 证据快照绑定 + 设备计价引用的价格序列
-    dataset_ids: list[int] = list(_bound_dataset_ids(draft_content))
+    # 数据集版本 id 全集: 草稿/历史版本设备引用 + 证据快照 + 设备计价价格序列 + 项目模型回执
+    dataset_ids: list[int] = list(_referenced_dataset_version_ids(draft_content))
     price_oids: list[str] = list(_referenced_price_oids(draft_content))
     version_contents: dict[int, dict] = {}
     for version in versions:
         content = _load_content_object(db, version.content_object_id)
         version_contents[version.version_no] = content
-        dataset_ids.extend(_bound_dataset_ids(content))
+        dataset_ids.extend(_referenced_dataset_version_ids(content))
         price_oids.extend(_referenced_price_oids(content))
+    for pm in model_domain.list_project_models(db, project.id):
+        receipt = json.loads(get_object(db, pm.receipt_object_id).decode("utf-8"))
+        for item in (receipt.get("data_bindings") if isinstance(receipt, dict) else None) or []:
+            if isinstance(item, dict) and isinstance(item.get("dataset_version_id"), int):
+                dataset_ids.append(item["dataset_version_id"])
     if price_oids:
         dataset_ids.extend(
             _resolve_price_dataset_version_ids(db, project.id, set(price_oids))
@@ -1240,6 +1245,7 @@ def _check_version_dependencies(
         _check_package_step_relations(
             group.get("planning"), content, entries, manifest, device_documents, label=f"版本 {key}",
         )
+    carried_dataset_version_ids: set[int] = set()
     carried_price_oids: set[str] = set()
     for meta_path in files_meta.get("datasets") or []:
         if meta_path not in entries:
@@ -1282,12 +1288,26 @@ def _check_version_dependencies(
                 has_data_file = True
         qr = ver_meta.get("quality_report")
         price_oid = qr.get("price_object_id") if isinstance(qr, dict) else None
+        if has_data_file:
+            carried_dataset_version_ids.add(int(meta["dataset_version_id"]))
         if has_data_file and isinstance(price_oid, str) and price_oid:
             carried_price_oids.add(price_oid)
 
-    # 校验草稿与全部历史版本引用的价格序列对象均在包内携带对应数据集数据文件，
+    # 校验草稿与全部历史版本引用的设备数据集版本与价格序列对象均在包内携带对应数据集数据文件，
     # 确认导入阶段只消费已校验映射，不静默跳过。
     for label, content in content_docs:
+        missing_vids = [
+            str(vid)
+            for vid in _referenced_dataset_version_ids(content)
+            if vid not in carried_dataset_version_ids
+        ]
+        if missing_vids:
+            raise ImportValidationError(
+                [
+                    f"{label}引用的设备数据集版本在项目包中缺失对应数据集文件: "
+                    f"{', '.join(missing_vids)}"
+                ]
+            )
         missing_price_oids = [
             oid for oid in _referenced_price_oids(content) if oid not in carried_price_oids
         ]
@@ -1637,13 +1657,8 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
             )
 
     def _remap(content: dict) -> dict:
-        """重映射数据集绑定与设备计价价格序列引用到新项目身份(原授权/标识不迁移)。"""
-        bindings = content.get("dataset_bindings") or []
-        for binding in bindings:
-            original = binding.get("dataset_version_id")
-            if original in dataset_id_map:
-                binding["dataset_version_id"] = dataset_id_map[original]
-                binding.pop("dataset_id", None)
+        """重映射设备数据集版本与设备计价价格序列引用到新项目身份(原授权/标识不迁移)。"""
+        content.pop("dataset_bindings", None)
         # 设备实例显式来源声明(params[predefined] 字典形态)与设备内聚计价(economics.energy_tariffs)
         # 同样引用数据集版本或价格序列对象; 导入重建后按映射改写, 保持草稿/历史版本/导出一致事实。
         for device in (content.get("model") or {}).get("devices") or []:

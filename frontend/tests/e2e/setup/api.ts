@@ -156,8 +156,7 @@ export async function buildMinimalModel(
   const nameOf = (keyword: string) => `E2E ${keyword}`
   const commands: any[] = []
   const addDevice = (keyword: string) => {
-    // 2.0 无 profile 引用参数(source.data_ref 为唯一数据路径);
-    // 负荷数据由运行期按列名合并已绑定数据集, 设备参数只带物理参数。
+    // 2.0 负荷数据通过设备实例参数直接引用 dataset_version_id 或常量标量。
     commands.push({
       id: `e2e-dev-${keyword}`,
       unit: 'model',

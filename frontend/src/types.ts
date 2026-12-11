@@ -168,6 +168,19 @@ export interface ProjectCloneInput {
   description?: string
 }
 
+export interface DatasetUsageRef {
+  device: string
+  target: string
+  kind: 'device' | 'price'
+}
+
+export interface DraftDatasetUsage {
+  /** 按数据集版本 ID 索引的设备预定义接口引用列表（支持一对多复用）。 */
+  byVersionId: Record<number, DatasetUsageRef[]>
+  /** 按价格序列对象 ID 索引的设备端口计价引用列表（支持一对多复用）。 */
+  byPriceOid: Record<string, DatasetUsageRef[]>
+}
+
 export interface ProjectDraft {
   id: EntityId
   project_id: EntityId
@@ -177,13 +190,8 @@ export interface ProjectDraft {
   updated_by: EntityId
   updated_at: ISO8601
   created_at: ISO8601
-  /** 草稿数据集绑定清单(U03 dataset.bind 语义命令写入)。 */
-  dataset_bindings?: Array<{
-    dataset_version_id: number
-    dataset_id?: number | null
-    role?: string | null
-    note?: string | null
-  }>
+  /** 当前草稿模型设备实际引用的数据集版本与价格序列索引（唯一事实源）。 */
+  dataset_usage: DraftDatasetUsage
   /**
    * 任务提交工作输入(任务对话框可编辑态的草稿侧副本, task.set_working_inputs
    * 写入/load-draft 载入; 缺席即无暂存, 对话框取默认空态)。

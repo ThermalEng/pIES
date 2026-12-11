@@ -37,10 +37,11 @@ from iesplan.application.projects.content_objects import (
 from iesplan.core.errors import ForbiddenError
 from iesplan.core.jsonutil import canonical_json
 from iesplan.identity.contracts import UserRecord
-from iesplan.package import referenced_price_oids
 from iesplan.project import (
     InvalidRequestError,
     project_to_dict,
+    referenced_dataset_version_ids,
+    referenced_price_oids,
     require_current_draft,
     require_project,
 )
@@ -58,6 +59,7 @@ _STRIPPED_DRAFT_KEYS: frozenset[str] = frozenset(
         "planning_config",
         "currency",
         "project_baseline",
+        "dataset_bindings",
         "project_models",
     }
 )
@@ -84,18 +86,8 @@ def _referenced_dataset_version_ids(
     content: dict[str, Any],
     source_models: list[model_domain.ProjectModelRecord],
 ) -> set[int]:
-    """收集当前草稿、设备计价价格序列与项目模型回执引用的数据集版本 ID。"""
-    ids: set[int] = set()
-    for binding in content.get("dataset_bindings") or []:
-        if isinstance(binding, dict) and isinstance(binding.get("dataset_version_id"), int):
-            ids.add(binding["dataset_version_id"])
-    for device in (content.get("model") or {}).get("devices") or []:
-        params = device.get("params") if isinstance(device, dict) else None
-        if not isinstance(params, dict):
-            continue
-        for decl in params.values():
-            if isinstance(decl, dict) and isinstance(decl.get("dataset_version_id"), int):
-                ids.add(decl["dataset_version_id"])
+    """收集当前草稿设备接口、设备计价价格序列与项目模型回执引用的数据集版本 ID。"""
+    ids: set[int] = set(referenced_dataset_version_ids(content))
     price_oids = set(referenced_price_oids(content))
     if price_oids:
         for ds_id in dataset_domain.list_dataset_ids(db, source_project_id):
@@ -209,17 +201,6 @@ def _remap_draft_content(
         for k, v in content.items()
         if k not in _STRIPPED_DRAFT_KEYS
     }
-    for binding in cloned.get("dataset_bindings") or []:
-        if not isinstance(binding, dict):
-            continue
-        old_vid = binding.get("dataset_version_id")
-        if old_vid in version_id_map:
-            binding["dataset_version_id"] = version_id_map[old_vid]
-        old_ds_id = binding.get("dataset_id")
-        if old_ds_id in dataset_id_map:
-            binding["dataset_id"] = dataset_id_map[old_ds_id]
-        elif "dataset_id" in binding and old_vid in version_id_map:
-            binding.pop("dataset_id", None)
     for device in (cloned.get("model") or {}).get("devices") or []:
         params = device.get("params") if isinstance(device, dict) else None
         if not isinstance(params, dict):
