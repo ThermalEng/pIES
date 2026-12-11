@@ -70,10 +70,13 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
   await page.locator('#mp-tariff-dir-electricity_import').selectOption('purchase')
   await page.locator('#mp-tariff-cat-electricity_import').selectOption('op_elec')
 
-  // 切换到月度阶梯计价，配置递减购入单价（非凸）→ 必须弹出非凸 MILP 求解性能警告
+  // 切换到月度阶梯计价，配置递减购入单价（非凸）并验证阈值/单价单位可编辑 → 弹出非凸 MILP 求解性能警告
   await page.locator('#mp-tariff-kind-electricity_import').selectOption('monthly_tiered')
-  await page.getByLabel('electricity_import tier 1 price').fill('0.9')
-  await page.getByLabel('electricity_import tier 2 price').fill('0.5')
+  await page.getByLabel('electricity_import tier 1 threshold unit').fill('MWh')
+  await page.getByLabel('electricity_import tier 1 unit').fill('CNY/MWh')
+  await page.getByLabel('electricity_import tier 2 unit').fill('CNY/MWh')
+  await page.getByLabel('electricity_import tier 1 price').fill('900')
+  await page.getByLabel('electricity_import tier 2 price').fill('500')
   await expect(econPanel).toContainText(/非凸阶梯单价|Non-convex tiered prices/i)
 
   // 切回常量单价 0.7 CNY/kWh 并开启按月最大容量收费 30 CNY/kW
@@ -128,11 +131,32 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
   await page.getByLabel('maintenance[1].unit_cost.value').fill('0.008')
   await page.getByLabel('maintenance[1].unit_cost.unit').fill('CNY/kWh')
 
+  // 逐年维护(annual_series)：校验重复年份拒绝覆盖原记录 + 支持单年份删除
+  await page.locator('#mp-maint-add-btn').click()
+  await page.locator('#mp-maint-id-2').fill('overhaul')
+  await page.locator('#mp-maint-kind-2').selectOption('annual_series')
+  await page.locator('#mp-maint-cat-2').selectOption('cap_equip')
+  await page.getByLabel('maintenance[2].year[1]', { exact: true }).fill('5')
+  await page.getByLabel('maintenance[2].schedule[5].value').fill('12000')
+  await page.getByRole('button', { name: /\+ 添加运营年|\+ Add year/ }).click()
+  await page.getByLabel('maintenance[2].year[6]', { exact: true }).fill('10')
+  await page.getByLabel('maintenance[2].schedule[10].value').fill('25000')
+  // 将第 5 年改为已存在的第 10 年：必须报错提示冲突且保留原有第 5 年与第 10 年记录
+  await page.getByLabel('maintenance[2].year[5]', { exact: true }).fill('10')
+  await expect(econPanel.getByRole('alert')).toContainText(/运营年 10 已存在|Operating year 10 already exists/)
+  await expect(page.getByLabel('maintenance[2].schedule[10].value')).toHaveValue('25000')
+  await expect(page.getByLabel('maintenance[2].schedule[5].value')).toHaveValue('12000')
+  // 删除第 5 年，仅保留第 10 年
+  await page.getByRole('button', { name: 'remove maintenance[2].year[5]', exact: true }).click()
+  await expect(page.getByLabel('maintenance[2].schedule[10].value')).toHaveValue('25000')
+  await expect(page.getByLabel('maintenance[2].schedule[5].value')).toHaveCount(0)
+
   // 切换到 YAML 模式确认可无损查看并保存
   await page.getByTestId('mp-econ-mode-yaml').click()
   const yamlText = await page.locator('#mp-econ-yaml').inputValue()
   expect(yamlText).toContain('heat_pump_unit')
   expect(yamlText).toContain('running_om')
+  expect(yamlText).toContain('overhaul')
   await page.locator('#mp-econ-save').click()
   await expect(econPanel.getByText(/经济参数已保存|Economics saved/)).toBeVisible({ timeout: 15_000 })
 
@@ -155,7 +179,10 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
       linear: [{ property: 'rated_heat_kw', unit_cost: { value: '2800', unit: 'CNY/kW' } }],
     },
   ])
-  expect(savedHp.economics.maintenance).toHaveLength(2)
+  expect(savedHp.economics.maintenance).toHaveLength(3)
+  expect(savedHp.economics.maintenance[2].schedule).toEqual({
+    '10': { value: '25000', unit: 'CNY' },
+  })
 
   await page.reload()
   await page.getByText('grid1', { exact: true }).first().click()

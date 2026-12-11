@@ -179,17 +179,25 @@ export function checkFormRepresentableEconomics(kind: DeviceKind, value: unknown
   return null
 }
 
-/** 判断阶梯单价是否为非凸情形（购入递减或售出递增将引入二进制变量并显著降低 MILP 求解速度）。 */
+/**
+ * 判断阶梯单价是否为非凸情形（购入递减或售出递增将引入二进制变量并显著降低 MILP 求解速度）。
+ * 仅作为前端辅助提示：各档单位一致时按数值顺序判断；混用不同单位时不在前端做量纲换算，
+ * 交由后端权威换算与认证，避免跨单位裸数值误判。
+ */
 export function isTieredPricingNonConvex(
   direction: 'purchase' | 'sale',
   tiers: readonly MonthlyTierEntry[],
 ): boolean {
+  const units = new Set<string>()
   const prices: number[] = []
   for (const tier of tiers) {
+    const unit = tier.price?.unit?.trim()
+    if (unit) units.add(unit)
     const n = Number(tier.price?.value)
     if (!Number.isFinite(n)) return false
     prices.push(n)
   }
+  if (units.size > 1) return false
   for (let i = 1; i < prices.length; i += 1) {
     if (direction === 'purchase' && prices[i] < prices[i - 1]) return true
     if (direction === 'sale' && prices[i] > prices[i - 1]) return true
@@ -197,11 +205,19 @@ export function isTieredPricingNonConvex(
   return false
 }
 
-function defaultEnergyUnit(currency: string, portUnit: string | null): string {
+/** 由端口流量单位推导月累计量默认单位（功率默认 kWh；体积/质量流量去 /h 后缀）。 */
+export function defaultEnergyVolumeUnit(portUnit: string | null): string {
   if (!portUnit || portUnit === 'kW' || portUnit === 'MW' || portUnit === 'W') {
-    return `${currency}/kWh`
+    return 'kWh'
   }
-  return `${currency}/${portUnit}`
+  if (portUnit.endsWith('/h') && portUnit.length > 2) {
+    return portUnit.slice(0, -2)
+  }
+  return portUnit
+}
+
+function defaultEnergyUnit(currency: string, portUnit: string | null): string {
+  return `${currency}/${defaultEnergyVolumeUnit(portUnit)}`
 }
 
 function defaultPowerRateUnit(currency: string, portUnit: string | null): string {
@@ -213,14 +229,187 @@ function cloneEconomics(econ: DeviceEconomics | null | undefined): DeviceEconomi
   return JSON.parse(JSON.stringify(econ)) as DeviceEconomics
 }
 
-function isEmptyEconomics(econ: DeviceEconomics): boolean {
-  const keys = Object.keys(econ)
-  if (keys.length === 0) return true
-  const hasTariffs = econ.energy_tariffs && Object.keys(econ.energy_tariffs).length > 0
-  const hasCons = Array.isArray(econ.construction) && econ.construction.length > 0
-  const hasMaint = Array.isArray(econ.maintenance) && econ.maintenance.length > 0
-  const hasOther = keys.some((k) => k !== 'energy_tariffs' && k !== 'construction' && k !== 'maintenance')
-  return !hasTariffs && !hasCons && !hasMaint && !hasOther
+/**
+ * 严格区分“空经济配置”与“结构非法的经济配置”：
+ * 仅空映射 `{}` 或仅含空集合字段（`energy_tariffs: {}` / `construction: []` / `maintenance: []`）
+ * 视为空配置并可归一化为 `null`；任何非法值（如 `construction: 1000`）均返回 false，
+ * 保存时原样交后端权威校验，避免静默清空原有配置。
+ */
+export function isEmptyEconomics(econ: unknown): boolean {
+  if (!isPlainObject(econ)) return false
+  for (const [k, v] of Object.entries(econ)) {
+    if (k === 'energy_tariffs') {
+      if (isPlainObject(v) && Object.keys(v).length === 0) continue
+      return false
+    }
+    if (k === 'construction' || k === 'maintenance') {
+      if (Array.isArray(v) && v.length === 0) continue
+      return false
+    }
+    return false
+  }
+  return true
+}
+
+/** 逐年维护 schedule 重命名年份键：冲突年份拒绝合并覆盖，保留原有全部记录。 */
+export function renameAnnualSeriesYear(
+  schedule: Record<string, MonetaryAmountAtom>,
+  oldYear: string,
+  nextYearRaw: string,
+):
+  | { ok: true; schedule: Record<string, MonetaryAmountAtom> }
+  | { ok: false; reason: 'empty' | 'duplicate'; conflictYear?: string } {
+  const nextYear = nextYearRaw.trim()
+  if (!nextYear) return { ok: false, reason: 'empty' }
+  if (nextYear === oldYear) return { ok: true, schedule }
+  if (Object.prototype.hasOwnProperty.call(schedule, nextYear)) {
+    return { ok: false, reason: 'duplicate', conflictYear: nextYear }
+  }
+  const nextSched: Record<string, MonetaryAmountAtom> = {}
+  for (const [k, v] of Object.entries(schedule)) {
+    nextSched[k === oldYear ? nextYear : k] = v
+  }
+  return { ok: true, schedule: nextSched }
+}
+
+/** 逐年维护 schedule 删除单个运营年条目。 */
+export function removeAnnualSeriesYear(
+  schedule: Record<string, MonetaryAmountAtom>,
+  year: string,
+): Record<string, MonetaryAmountAtom> {
+  const nextSched: Record<string, MonetaryAmountAtom> = {}
+  for (const [k, v] of Object.entries(schedule)) {
+    if (k !== year) nextSched[k] = v
+  }
+  return nextSched
+}
+
+function AnnualSeriesScheduleEditor({
+  itemIdx,
+  schedule,
+  defaultUnit,
+  disabled,
+  zh,
+  onChange,
+}: {
+  itemIdx: number
+  schedule: Record<string, MonetaryAmountAtom>
+  defaultUnit: string
+  disabled: boolean
+  zh: boolean
+  onChange: (nextSchedule: Record<string, MonetaryAmountAtom>) => void
+}) {
+  const [yearDrafts, setYearDrafts] = useState<Record<string, string>>({})
+  const [conflictYear, setConflictYear] = useState<string | null>(null)
+
+  useEffect(() => {
+    setYearDrafts((prev) => {
+      const next: Record<string, string> = {}
+      for (const k of Object.keys(prev)) {
+        if (Object.prototype.hasOwnProperty.call(schedule, k)) next[k] = prev[k]
+      }
+      return next
+    })
+  }, [schedule])
+
+  const handleYearChange = (yr: string, raw: string) => {
+    const result = renameAnnualSeriesYear(schedule, yr, raw)
+    if (result.ok) {
+      setConflictYear(null)
+      setYearDrafts((prev) => {
+        if (!(yr in prev)) return prev
+        const copy = { ...prev }
+        delete copy[yr]
+        return copy
+      })
+      if (result.schedule !== schedule) onChange(result.schedule)
+      return
+    }
+    setYearDrafts((prev) => ({ ...prev, [yr]: raw }))
+    setConflictYear(result.reason === 'duplicate' ? (result.conflictYear ?? raw.trim()) : null)
+  }
+
+  return (
+    <div className="ies-stack" style={{ gap: '4px' }}>
+      {conflictYear ? (
+        <Alert variant="error" closable onClose={() => setConflictYear(null)}>
+          {zh
+            ? `运营年 ${conflictYear} 已存在，已保留原记录，请修改为其他年份或先删除冲突年份。`
+            : `Operating year ${conflictYear} already exists; existing entry preserved. Use another year or remove the conflicting entry first.`}
+        </Alert>
+      ) : null}
+      {Object.entries(schedule).map(([yr, atom], rowIdx) => (
+        <div key={rowIdx} className="ies-flex" style={{ gap: '4px', alignItems: 'center' }}>
+          <Input
+            aria-label={`maintenance[${itemIdx}].year[${yr}]`}
+            value={yearDrafts[yr] ?? yr}
+            disabled={disabled}
+            style={{ maxWidth: '58px' }}
+            onChange={(e) => handleYearChange(yr, e.target.value)}
+            onBlur={() => {
+              if (yearDrafts[yr] !== undefined && !yearDrafts[yr].trim()) {
+                setYearDrafts((prev) => {
+                  const copy = { ...prev }
+                  delete copy[yr]
+                  return copy
+                })
+              }
+            }}
+          />
+          <Input
+            aria-label={`maintenance[${itemIdx}].schedule[${yr}].value`}
+            value={atom.value}
+            disabled={disabled}
+            onChange={(e) =>
+              onChange({
+                ...schedule,
+                [yr]: { ...atom, value: e.target.value },
+              })
+            }
+          />
+          <Input
+            aria-label={`maintenance[${itemIdx}].schedule[${yr}].unit`}
+            value={atom.unit}
+            disabled={disabled}
+            onChange={(e) =>
+              onChange({
+                ...schedule,
+                [yr]: { ...atom, unit: e.target.value },
+              })
+            }
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={`remove maintenance[${itemIdx}].year[${yr}]`}
+            disabled={disabled}
+            onClick={() => {
+              setConflictYear(null)
+              onChange(removeAnnualSeriesYear(schedule, yr))
+            }}
+          >
+            ×
+          </Button>
+        </div>
+      ))}
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={disabled}
+        onClick={() => {
+          setConflictYear(null)
+          const existingYears = Object.keys(schedule).map((y) => Number(y)).filter(Number.isFinite)
+          const nextYear = String(existingYears.length > 0 ? Math.max(...existingYears) + 1 : 1)
+          onChange({
+            ...schedule,
+            [nextYear]: { value: '0', unit: defaultUnit },
+          })
+        }}
+      >
+        + {zh ? '添加运营年' : 'Add year'}
+      </Button>
+    </div>
+  )
 }
 
 function makeDefaultTariff(
@@ -519,10 +708,11 @@ export function DeviceEconomicsEditor({
       }
       nextPricing = { kind: 'monthly_daily', months }
     } else {
+      const volUnit = defaultEnergyVolumeUnit(portInfo?.unit ?? null)
       nextPricing = {
         kind: 'monthly_tiered',
         tiers: [
-          { up_to: { value: '1000', unit: 'kWh' }, price: { value: '0.5', unit: fallbackUnit } },
+          { up_to: { value: '1000', unit: volUnit }, price: { value: '0.5', unit: fallbackUnit } },
           { up_to: null, price: { value: '0.8', unit: fallbackUnit } },
         ],
       }
@@ -969,9 +1159,16 @@ export function DeviceEconomicsEditor({
                                 disabled={disabled || saving || isLast}
                                 placeholder={isLast ? (zh ? '末档无上限' : 'Open-ended') : '1000'}
                                 onChange={(e) => {
+                                  const fallbackVolUnit = defaultEnergyVolumeUnit(portInfo?.unit ?? null)
                                   const nextTiers = pricing.tiers.map((tRow, i) =>
                                     i === idx
-                                      ? { ...tRow, up_to: { value: e.target.value, unit: tRow.up_to?.unit ?? 'kWh' } }
+                                      ? {
+                                          ...tRow,
+                                          up_to: {
+                                            value: e.target.value,
+                                            unit: tRow.up_to?.unit ?? fallbackVolUnit,
+                                          },
+                                        }
                                       : tRow,
                                   )
                                   setPortTariff(portName, {
@@ -980,6 +1177,31 @@ export function DeviceEconomicsEditor({
                                   })
                                 }}
                               />
+                              {!isLast ? (
+                                <Input
+                                  aria-label={`${portName} tier ${idx + 1} threshold unit`}
+                                  value={tier.up_to?.unit ?? defaultEnergyVolumeUnit(portInfo?.unit ?? null)}
+                                  disabled={disabled || saving}
+                                  style={{ maxWidth: '82px' }}
+                                  placeholder={defaultEnergyVolumeUnit(portInfo?.unit ?? null)}
+                                  onChange={(e) => {
+                                    const nextTiers = pricing.tiers.map((tRow, i) =>
+                                      i === idx
+                                        ? {
+                                            ...tRow,
+                                            up_to: { value: tRow.up_to?.value ?? '0', unit: e.target.value },
+                                          }
+                                        : tRow,
+                                    )
+                                    setPortTariff(portName, {
+                                      ...tariff,
+                                      pricing: { kind: 'monthly_tiered', tiers: nextTiers },
+                                    })
+                                  }}
+                                />
+                              ) : null}
+                            </div>
+                            <div className="ies-flex" style={{ gap: '4px' }}>
                               <Input
                                 aria-label={`${portName} tier ${idx + 1} price`}
                                 value={tier.price.value}
@@ -989,6 +1211,24 @@ export function DeviceEconomicsEditor({
                                   const nextTiers = pricing.tiers.map((tRow, i) =>
                                     i === idx
                                       ? { ...tRow, price: { ...tRow.price, value: e.target.value } }
+                                      : tRow,
+                                  )
+                                  setPortTariff(portName, {
+                                    ...tariff,
+                                    pricing: { kind: 'monthly_tiered', tiers: nextTiers },
+                                  })
+                                }}
+                              />
+                              <Input
+                                aria-label={`${portName} tier ${idx + 1} unit`}
+                                value={tier.price.unit}
+                                disabled={disabled || saving}
+                                style={{ maxWidth: '104px' }}
+                                placeholder={defaultEnergyUnit(currency, portInfo?.unit ?? null)}
+                                onChange={(e) => {
+                                  const nextTiers = pricing.tiers.map((tRow, i) =>
+                                    i === idx
+                                      ? { ...tRow, price: { ...tRow.price, unit: e.target.value } }
                                       : tRow,
                                   )
                                   setPortTariff(portName, {
@@ -1007,13 +1247,16 @@ export function DeviceEconomicsEditor({
                         disabled={disabled || saving}
                         onClick={() => {
                           const prevLast = pricing.tiers[pricing.tiers.length - 1]
-                          const unit = prevLast?.price.unit ?? defaultEnergyUnit(currency, portInfo?.unit ?? null)
+                          const priceUnit = prevLast?.price.unit ?? defaultEnergyUnit(currency, portInfo?.unit ?? null)
+                          const existingVolUnit =
+                            pricing.tiers.find((tRow) => tRow.up_to?.unit)?.up_to?.unit
+                            ?? defaultEnergyVolumeUnit(portInfo?.unit ?? null)
                           const updated = pricing.tiers.map((tRow, i) =>
                             i === pricing.tiers.length - 1 && tRow.up_to === null
-                              ? { ...tRow, up_to: { value: '5000', unit: 'kWh' } }
+                              ? { ...tRow, up_to: { value: '5000', unit: existingVolUnit } }
                               : tRow,
                           )
-                          updated.push({ up_to: null, price: { value: '1.0', unit } })
+                          updated.push({ up_to: null, price: { value: '1.0', unit: priceUnit } })
                           setPortTariff(portName, {
                             ...tariff,
                             pricing: { kind: 'monthly_tiered', tiers: updated },
@@ -1545,93 +1788,20 @@ export function DeviceEconomicsEditor({
                             <option key={p} value={p}>{p}</option>
                           ))}
                         </Select>
-                        {Object.entries(item.schedule).map(([yr, atom]) => (
-                          <div key={yr} className="ies-flex" style={{ gap: '4px' }}>
-                            <Input
-                              aria-label={`maintenance[${idx}].year`}
-                              value={yr}
-                              disabled={disabled || saving}
-                              style={{ maxWidth: '58px' }}
-                              onChange={(e) => {
-                                const nextYr = e.target.value.trim()
-                                if (!nextYr || nextYr === yr) return
-                                const nextSched: Record<string, MonetaryAmountAtom> = {}
-                                for (const [k, v] of Object.entries(item.schedule)) {
-                                  nextSched[k === yr ? nextYr : k] = v
-                                }
-                                setMaintenanceItems(
-                                  maintenanceItems.map((it, i) =>
-                                    i === idx && it.kind === 'annual_series' ? { ...it, schedule: nextSched } : it,
-                                  ),
-                                )
-                              }}
-                            />
-                            <Input
-                              aria-label={`maintenance[${idx}].schedule[${yr}].value`}
-                              value={atom.value}
-                              disabled={disabled || saving}
-                              onChange={(e) =>
-                                setMaintenanceItems(
-                                  maintenanceItems.map((it, i) =>
-                                    i === idx && it.kind === 'annual_series'
-                                      ? {
-                                          ...it,
-                                          schedule: {
-                                            ...it.schedule,
-                                            [yr]: { ...atom, value: e.target.value },
-                                          },
-                                        }
-                                      : it,
-                                  ),
-                                )
-                              }
-                            />
-                            <Input
-                              aria-label={`maintenance[${idx}].schedule[${yr}].unit`}
-                              value={atom.unit}
-                              disabled={disabled || saving}
-                              onChange={(e) =>
-                                setMaintenanceItems(
-                                  maintenanceItems.map((it, i) =>
-                                    i === idx && it.kind === 'annual_series'
-                                      ? {
-                                          ...it,
-                                          schedule: {
-                                            ...it.schedule,
-                                            [yr]: { ...atom, unit: e.target.value },
-                                          },
-                                        }
-                                      : it,
-                                  ),
-                                )
-                              }
-                            />
-                          </div>
-                        ))}
-                        <Button
-                          size="sm"
-                          variant="ghost"
+                        <AnnualSeriesScheduleEditor
+                          itemIdx={idx}
+                          schedule={item.schedule}
+                          defaultUnit={item.property ? `${currency}/kW` : currency}
                           disabled={disabled || saving}
-                          onClick={() => {
-                            const existingYears = Object.keys(item.schedule).map((y) => Number(y)).filter(Number.isFinite)
-                            const nextYear = String(existingYears.length > 0 ? Math.max(...existingYears) + 1 : 1)
+                          zh={zh}
+                          onChange={(nextSched) =>
                             setMaintenanceItems(
                               maintenanceItems.map((it, i) =>
-                                i === idx && it.kind === 'annual_series'
-                                  ? {
-                                      ...it,
-                                      schedule: {
-                                        ...it.schedule,
-                                        [nextYear]: { value: '0', unit: it.property ? `${currency}/kW` : currency },
-                                      },
-                                    }
-                                  : it,
+                                i === idx && it.kind === 'annual_series' ? { ...it, schedule: nextSched } : it,
                               ),
                             )
-                          }}
-                        >
-                          + {zh ? '添加运营年' : 'Add year'}
-                        </Button>
+                          }
+                        />
                       </div>
                     ) : null}
 
@@ -1727,7 +1897,7 @@ export function DeviceEconomicsEditor({
           id="mp-econ-clear"
           size="sm"
           variant="secondary"
-          disabled={disabled || saving || (!dirty && isEmptyEconomics(draft))}
+          disabled={disabled || saving || (!dirty && !yamlText.trim() && isEmptyEconomics(draft))}
           onClick={() => void handleClear()}
         >
           {zh ? '清空' : 'Clear'}

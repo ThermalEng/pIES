@@ -2397,3 +2397,139 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
     with zipfile.ZipFile(io.BytesIO(reexported)) as zf:
         remanifest = json.loads(zf.read("manifest.json"))
     assert len(remanifest["files"]["datasets"]) == 3
+
+
+def test_package_price_oid_missing_rejected_on_export_and_import(
+    client: TestClient, db: Session
+) -> None:
+    """1.8.0 项目包价格序列引用必须闭环：导出缺数据集拒绝，导入缺携带价格文件于上传边界拒绝。"""
+    owner = make_user(db, "price_closed_owner")
+    importer = make_user(db, "price_closed_imp")
+    pid = _create_project(client, owner)
+    _setup_finance(client, owner, pid)
+
+    # 1) 草稿引用项目中不存在的价格序列 OID -> 导出必须明确拒绝(不静默跳过)
+    ghost_oid = "f" * 64
+    r_ghost = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "commands": [
+                {
+                    "id": "ghost-grid",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "grid",
+                        "device_type": "ies.device.grid_connection",
+                        "kind": "existing",
+                        "params": {"max_import_power_kw": 100.0},
+                        "economics": {
+                            "energy_tariffs": {
+                                "electricity_import": {
+                                    "direction": "purchase",
+                                    "tax_category": "op_elec",
+                                    "pricing": {
+                                        "kind": "time_series",
+                                        "mode": "data_repeat",
+                                        "ref": ghost_oid,
+                                        "series_meta": {
+                                            "resolution": "1h",
+                                            "point_count": 24,
+                                            "unit": "CNY/kWh",
+                                        },
+                                    },
+                                }
+                            }
+                        },
+                    },
+                }
+            ]
+        },
+        headers=_h(client, owner),
+    )
+    assert r_ghost.status_code == 200, r_ghost.text
+    r_bad_export = client.post(
+        f"/api/projects/{pid}/exports/package", headers=_h(client, owner)
+    )
+    assert r_bad_export.status_code == 400, r_bad_export.text
+    assert r_bad_export.json()["error"]["code"] == "PROJ-EXP-002"
+    assert ghost_oid in r_bad_export.json()["error"]["params"]["missing_price_oids"]
+
+    # 2) 上传真实价格序列并正常导出，再从 ZIP 中剥离该价格数据集 -> 上传导入必须在边界拒绝
+    from iesplan.application.datasets import create_dataset, upload_dataset_version
+
+    ds = create_dataset(db, pid, "分时电价", user_id=owner.id)
+    price_csv = (
+        "# schema: ies.price-series\n"
+        "# schema_version: 1.0.0\n"
+        "# resolution: 1h\n"
+        "# unit: CNY/kWh\n"
+        "step,price\n"
+        + "".join(f"{i},0.55\n" for i in range(24))
+    ).encode("utf-8")
+    ver = upload_dataset_version(db, ds.id, "1h", price_csv, {}, user_id=owner.id)
+    real_oid = ver.quality_report["price_object_id"]
+    r_real = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "commands": [
+                {
+                    "id": "real-grid",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "grid",
+                        "economics": {
+                            "energy_tariffs": {
+                                "electricity_import": {
+                                    "direction": "purchase",
+                                    "tax_category": "op_elec",
+                                    "pricing": {
+                                        "kind": "time_series",
+                                        "mode": "data_repeat",
+                                        "ref": real_oid,
+                                        "series_meta": {
+                                            "resolution": "1h",
+                                            "point_count": 24,
+                                            "unit": "CNY/kWh",
+                                        },
+                                    },
+                                }
+                            }
+                        },
+                    },
+                }
+            ]
+        },
+        headers=_h(client, owner),
+    )
+    assert r_real.status_code == 200, r_real.text
+    valid_zip = _export_zip(client, owner, pid)
+
+    # 从 ZIP 中移除 datasets/ 条目及对应 manifest 引用，模拟缺失价格文件的不完整项目包
+    buf = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(valid_zip)) as zin,
+        zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout,
+    ):
+        for info in zin.infolist():
+            if info.filename.startswith("datasets/"):
+                continue
+            raw = zin.read(info.filename)
+            if info.filename == "manifest.json":
+                doc = json.loads(raw.decode("utf-8"))
+                doc["files"]["datasets"] = []
+                doc["objects"] = [
+                    o for o in doc["objects"] if not str(o.get("path", "")).startswith("datasets/")
+                ]
+                raw = json.dumps(doc, ensure_ascii=False).encode("utf-8")
+            zout.writestr(info.filename, raw)
+
+    r_imp = client.post(
+        "/api/projects/import",
+        files={"file": ("broken-price.zip", buf.getvalue(), "application/zip")},
+        headers=_h(client, importer),
+    )
+    assert r_imp.status_code == 400, r_imp.text
+    reasons = r_imp.json()["error"]["params"]["reasons"]
+    assert any(real_oid in r for r in reasons), reasons

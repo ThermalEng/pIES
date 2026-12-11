@@ -61,6 +61,52 @@ const econEditor = require('/tmp/v180-econ-editor.cjs')
   assert.equal(econEditor.isTieredPricingNonConvex('purchase', dec), true)
   assert.equal(econEditor.isTieredPricingNonConvex('sale', dec), false)
   assert.equal(econEditor.isTieredPricingNonConvex('sale', inc), true)
+
+  // Mixed units across tiers do not falsely compare raw un-converted numbers
+  const mixedUnits = [
+    { up_to: { value: '1000', unit: 'kWh' }, price: { value: '0.5', unit: 'CNY/kWh' } },
+    { up_to: null, price: { value: '600', unit: 'CNY/MWh' } },
+  ]
+  assert.equal(econEditor.isTieredPricingNonConvex('sale', mixedUnits), false)
+  assert.equal(econEditor.defaultEnergyVolumeUnit('kW'), 'kWh')
+  assert.equal(econEditor.defaultEnergyVolumeUnit('m3/h'), 'm3')
+  assert.equal(econEditor.defaultEnergyVolumeUnit('Nm3/h'), 'Nm3')
+}
+
+// 4. Empty vs malformed economics distinction (never wipe invalid YAML like `construction: 1000` to null)
+{
+  assert.equal(econEditor.isEmptyEconomics({}), true)
+  assert.equal(econEditor.isEmptyEconomics({ energy_tariffs: {} }), true)
+  assert.equal(econEditor.isEmptyEconomics({ construction: [], maintenance: [] }), true)
+  assert.equal(econEditor.isEmptyEconomics({ construction: 1000 }), false)
+  assert.equal(econEditor.isEmptyEconomics({ construction: null }), false)
+  assert.equal(econEditor.isEmptyEconomics({ energy_tariffs: 'bad' }), false)
+  assert.equal(econEditor.isEmptyEconomics({ maintenance: {} }), false)
+  assert.equal(econEditor.isEmptyEconomics({ unexpected: [] }), false)
+}
+
+// 5. annual_series year key collision protection & single-year deletion
+{
+  const sched = {
+    '5': { value: '1000', unit: 'CNY' },
+    '10': { value: '2000', unit: 'CNY' },
+  }
+  const dup = econEditor.renameAnnualSeriesYear(sched, '5', '10')
+  assert.equal(dup.ok, false)
+  assert.equal(dup.reason, 'duplicate')
+  assert.equal(dup.conflictYear, '10')
+  // Original schedule untouched
+  assert.deepEqual(Object.keys(sched), ['5', '10'])
+
+  const renamed = econEditor.renameAnnualSeriesYear(sched, '5', '6')
+  assert.equal(renamed.ok, true)
+  assert.deepEqual(Object.keys(renamed.schedule), ['6', '10'])
+  assert.equal(renamed.schedule['6'].value, '1000')
+  assert.equal(renamed.schedule['10'].value, '2000')
+
+  const removed = econEditor.removeAnnualSeriesYear(renamed.schedule, '6')
+  assert.deepEqual(Object.keys(removed), ['10'])
+  assert.equal(removed['10'].value, '2000')
 }
 
 // 3. Minimal form-representability guard for valid-syntax incomplete economics YAML

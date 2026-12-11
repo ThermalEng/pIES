@@ -253,6 +253,18 @@ test.describe('ISSUE-01 (1.8.0) 设备端口分月典型日价格与真实计费
     await expect(page.locator('#mp-econ-yaml')).toBeVisible()
     await expect(page.locator('#mp-econ-yaml')).toHaveValue(incompleteYaml)
 
+    // 4) 非法结构 YAML（如 construction: 1000）不得被误判为空配置并静默清空为 null
+    await page.getByText('hp1', { exact: true }).first().click()
+    await page.getByTestId('mp-econ-mode-yaml').click()
+    await page.locator('#mp-econ-yaml').fill('construction: 1000\n')
+    const badPut = page.waitForResponse((r) =>
+      r.url().includes(`/projects/${pid}/draft`) && r.request().method() === 'PUT')
+    await page.locator('#mp-econ-save').click()
+    const badResp = await badPut
+    const sentPayload = JSON.parse(badResp.request().postData() ?? '{}')
+    const hpCmd = (sentPayload.commands ?? []).find((c: { type?: string }) => c.type === 'model.upsert_device')
+    expect(hpCmd?.payload?.economics).toEqual({ construction: 1000 })
+
     session.assertNoErrors([
       { method: 'GET', path: `/api/projects/${pid}/finance-overrides`, status: 404 },
     ])
