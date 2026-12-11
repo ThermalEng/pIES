@@ -168,6 +168,7 @@ test.describe('D3 (1.8.0) 按月最大容量费 GUI → 任务 → 封存账单�
     // 在 /model 设备侧栏启用 grid1.electricity_import 按月最大容量收费 20 CNY/kW
     await page.goto(`${APP}/projects/${pid}/model`)
     await page.getByText('grid1', { exact: true }).first().click()
+    await page.locator('#mp-device-sidebar-tab-economics').click()
     await expect(page.getByTestId('mp-tariff-electricity_import')).toBeVisible({ timeout: 30_000 })
     await page.locator('#mp-tariff-mcc-toggle-electricity_import').check()
     await page.locator('#mp-tariff-mcc-rate-electricity_import').fill('20')
@@ -177,6 +178,7 @@ test.describe('D3 (1.8.0) 按月最大容量费 GUI → 任务 → 封存账单�
 
     await page.reload()
     await page.getByText('grid1', { exact: true }).first().click()
+    await page.locator('#mp-device-sidebar-tab-economics').click()
     await expect(page.locator('#mp-tariff-mcc-toggle-electricity_import')).toBeChecked()
     await expect(page.locator('#mp-tariff-mcc-rate-electricity_import')).toHaveValue('20')
 

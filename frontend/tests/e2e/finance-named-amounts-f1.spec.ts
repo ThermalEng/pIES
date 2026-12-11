@@ -113,7 +113,7 @@ test('F1 (1.8.0) overrides named amount -> amount_relation -> same-solve facts -
   await expect(page.getByText(/登记成功|Registered/).first()).toBeVisible()
   await page.locator('#finance-profile-select').selectOption(profileId)
   await page.getByRole('button', { name: /引用\/切换|Reference/ }).click()
-  await expect(page.getByText(`已引用画像 ${profileId}`)).toBeVisible()
+  await expect(page.getByText(`已引用财税预设 ${profileId}`)).toBeVisible()
 
   // Project-specific device_property named amount belongs in FinanceOverrides (YAML or pasted JSON).
   const overrides = {

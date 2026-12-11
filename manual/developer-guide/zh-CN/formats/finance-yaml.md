@@ -2,10 +2,10 @@
 
 > 契约标识：`ies.finance-profile`、`ies.finance-overrides`、`ies.effective-finance-config`；目标 `schema_version`：`"1.0.0"`（`1.8.0` 生效目标契约）；项目包推荐文件名：`finance_profile.yaml`、`finance_overrides.yaml`、`effective_finance.yaml`
 
-本页是财务三件套（地区通用财税画像 `FinanceProfile`、项目稀疏覆盖 `FinanceOverrides` 与确定性合并快照 `EffectiveFinanceConfig`）的唯一字段级正文。整体财务边界与规划/评价规则见[财务计算](../modules/finance.md)，配套版本规则见[单一当前契约](../file-formats.md#单一当前契约与项目包依赖)。
+本页是财务三件套（地区通用财税预设 `FinanceProfile`、项目稀疏覆盖 `FinanceOverrides` 与确定性合并快照 `EffectiveFinanceConfig`）的唯一字段级正文。整体财务边界与规划/评价规则见[财务计算](../modules/finance.md)，配套版本规则见[单一当前契约](../file-formats.md#单一当前契约与项目包依赖)。
 
 ```text
-FinanceProfile（地区通用财税画像，禁止引用具体项目设备 ID，人工以 YAML 编写）
+FinanceProfile（地区通用财税预设，禁止引用具体项目设备 ID，人工以 YAML 编写）
 FinanceOverrides（项目级稀疏覆盖与项目全局公式，人工以 YAML 编写，无覆盖时为空覆盖）
         │
         ▼ 确定性合并 + 领域引用与无环校验
@@ -175,7 +175,7 @@ assets: {}
 
 ### 月份日价格
 
-分月日内电价曲线（`kind: monthly_daily`）与全期/循环价格序列（`kind: time_series`）、按月梯度计价（`kind: monthly_tiered`）均已在 `1.8.0` 迁入装配设备实例端口 `devices.<id>.economics.energy_tariffs.<port>.pricing`，不再存放在地区财务画像中；完整写法见[四类能源定价方式](assembly-yaml.md#四类能源定价方式-pricing)。
+分月日内电价曲线（`kind: monthly_daily`）与全期/循环价格序列（`kind: time_series`）、按月梯度计价（`kind: monthly_tiered`）均已在 `1.8.0` 迁入装配设备实例端口 `devices.<id>.economics.energy_tariffs.<port>.pricing`，不再存放在地区财税预设中；完整写法见[四类能源定价方式](assembly-yaml.md#四类能源定价方式-pricing)。
 
 ### 时间口径与分量
 

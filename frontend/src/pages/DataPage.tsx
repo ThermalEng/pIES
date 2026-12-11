@@ -787,7 +787,7 @@ function PreviewDialog({ dataset, versions, projectId, onClose }: {
   return (
     <Dialog
       open onClose={onClose}
-      title={dataset.name + ' · ' + (zh ? '质量画像与原步预览' : 'Quality profile and step preview')}
+      title={dataset.name + ' · ' + (zh ? '质量概览与原步预览' : 'Quality profile and step preview')}
       size="lg"
       footer={<Button variant="primary" onClick={onClose}>{t('ies.common.close')}</Button>}
     >
@@ -803,7 +803,7 @@ function PreviewDialog({ dataset, versions, projectId, onClose }: {
       {error ? <Alert variant="error">{error}</Alert> : null}
       {!result && !error && versionNo !== undefined ? <Spinner /> : null}
       {result && !profile ? (
-        <Alert variant="info">{zh ? '请上传标准 step 版本以查看序列画像。' : 'Upload a standard step version to view its profile.'}</Alert>
+        <Alert variant="info">{zh ? '请上传标准 step 版本以查看序列概览。' : 'Upload a standard step version to view its profile.'}</Alert>
       ) : null}
       {profile ? (
         <>

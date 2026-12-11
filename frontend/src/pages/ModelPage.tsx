@@ -68,6 +68,7 @@ import {
   Select,
   SeverityBadge,
   Spinner,
+  Tabs,
 } from '../components/ui'
 import { useWorkbench } from './workbench'
 import { DeviceNode } from './model/DeviceNode'
@@ -923,6 +924,21 @@ function ModelCanvas({ projectId }: { projectId: number }) {
   }, [connections, selectedDeviceId, selectedConnId, connectionLabel])
 
   const selectedDevice = selectedDeviceId ? devices.find((d) => d.id === selectedDeviceId) ?? null : null
+  const selectedConnectedPorts = useMemo(() => {
+    const set = new Set<string>()
+    if (!selectedDeviceId) return set
+    for (const c of connections) {
+      if (c.fromDeviceId === selectedDeviceId) {
+        const parsed = parseHandle(c.fromHandle)
+        if (parsed) set.add(parsed.name)
+      }
+      if (c.toDeviceId === selectedDeviceId) {
+        const parsed = parseHandle(c.toHandle)
+        if (parsed) set.add(parsed.name)
+      }
+    }
+    return set
+  }, [connections, selectedDeviceId])
   const selectedConn = selectedConnId ? connections.find((c) => c.id === selectedConnId) ?? null : null
   const hasDevices = devices.length > 0
 
@@ -1097,6 +1113,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
               currency={project?.currency ?? 'CNY'}
               device={selectedDevice}
               spec={specOf(selectedDevice.deviceType) ?? EMPTY_SPEC}
+              connectedPorts={selectedConnectedPorts}
               taxCategories={taxCategories}
               taxCategoriesState={taxCategoriesState}
               taxCategoriesError={taxCategoriesError}
@@ -1363,6 +1380,7 @@ function DeviceSidebar({
   currency,
   device,
   spec,
+  connectedPorts,
   taxCategories,
   taxCategoriesState,
   taxCategoriesError,
@@ -1376,6 +1394,7 @@ function DeviceSidebar({
   currency: string
   device: LocalDevice
   spec: ExtendedDeviceTypeSpec
+  connectedPorts: ReadonlySet<string>
   taxCategories: TaxCategoryOption[]
   taxCategoriesState: 'idle' | 'loading' | 'ready' | 'error'
   taxCategoriesError: string | null
@@ -1403,6 +1422,8 @@ function DeviceSidebar({
   const [paramDrafts, setParamDrafts] = useState<Record<string, ParamDraft>>(() => draftsOf(device.params))
   const [errors, setErrors] = useState<Record<string, string | null>>({})
   const [armed, setArmed] = useState(false)
+  const [activeTab, setActiveTab] = useState<'physical' | 'economics'>('physical')
+  const [econDirty, setEconDirty] = useState(false)
   const [datasetVersions, setDatasetVersions] = useState<Array<{ id: number; label: string }>>([])
   const [priceSeriesOptions, setPriceSeriesOptions] = useState<PriceSeriesOption[]>([])
   const [datasetVersionsState, setDatasetVersionsState] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -1418,13 +1439,15 @@ function DeviceSidebar({
         const datasets = await listDatasets({ project_id: projectId })
         const items: Array<{ id: number; label: string }> = []
         const priceOpts: PriceSeriesOption[] = []
+        const seenPriceOids = new Set<string>()
         for (const dataset of datasets.items) {
           const versions = await listVersions(projectId, dataset.id)
           for (const version of versions) {
             const verLabel = `${dataset.name} v${version.version_no}${version.resolution ? ` (${version.resolution})` : ''}`
             items.push({ id: version.id, label: verLabel })
             const oid = version.quality_report?.price_object_id
-            if (oid) {
+            if (oid && !seenPriceOids.has(oid)) {
+              seenPriceOids.add(oid)
               const unit = version.quality_report?.unit || version.units?.price || version.fields?.price?.unit || `${currency}/kWh`
               const ptCount = version.quality_report?.row_count ?? 24
               priceOpts.push({
@@ -1697,6 +1720,28 @@ function DeviceSidebar({
     }))
   }
 
+  const econBadgeCount = useMemo(() => {
+    const econ = device.economics
+    if (!econ) return 0
+    if (device.kind === 'existing') {
+      return Object.keys(econ.energy_tariffs ?? {}).length
+    }
+    return (econ.construction?.length ?? 0) + (econ.maintenance?.length ?? 0)
+  }, [device.economics, device.kind])
+
+  const sidebarTabs = useMemo(
+    () => [
+      { id: 'physical' as const, label: locale === 'zh' ? '物理参数' : 'Physical' },
+      {
+        id: 'economics' as const,
+        label: locale === 'zh' ? '经济参数' : 'Economics',
+        badge: econBadgeCount > 0 ? econBadgeCount : undefined,
+        alert: econDirty,
+      },
+    ],
+    [locale, econBadgeCount, econDirty],
+  )
+
   return (
     <section className="mp-sidebar" aria-label={t('ies.modeling.edit_device')}>
       <header className="mp-sidebar__head">
@@ -1705,7 +1750,7 @@ function DeviceSidebar({
           <Icon name="cross" size={14} />
         </IconButton>
       </header>
-      <div className="mp-sidebar__body">
+      <div className="mp-sidebar__identity">
         <p className="mp-sidebar__section">{spec.type_id}</p>
 
         {/* 设备名称 */}
@@ -1741,7 +1786,7 @@ function DeviceSidebar({
         </div>
 
         {/* 存量 / 新增 */}
-        <div className="ies-form-field">
+        <div className="ies-form-field" style={{ marginBottom: 0 }}>
           <span className="ies-form-label" id="mp-kind-label">
             {t('ies.modeling.kind')}
           </span>
@@ -1768,7 +1813,25 @@ function DeviceSidebar({
             </button>
           </div>
         </div>
+      </div>
 
+      <div className="mp-sidebar__tabs">
+        <Tabs
+          idPrefix="mp-device-sidebar"
+          ariaLabel={locale === 'zh' ? '设备参数分类' : 'Device parameter sections'}
+          items={sidebarTabs}
+          activeId={activeTab}
+          onChange={setActiveTab}
+        />
+      </div>
+
+      <div className="mp-sidebar__body">
+        <div
+          id="mp-device-sidebar-panel-physical"
+          role="tabpanel"
+          aria-labelledby="mp-device-sidebar-tab-physical"
+          hidden={activeTab !== 'physical'}
+        >
         {/* 参数(schema 驱动) */}
         <p className="mp-sidebar__section">{t('ies.modeling.params')}</p>
         {paramKeys.length === 0 ? <p>{lt('sidebar.params_none')}</p> : null}
@@ -1986,26 +2049,40 @@ function DeviceSidebar({
           </>
         ) : null}
 
-        {/* 1.8.0 设备内聚经济参数（existing: 能源计价/容量费; new: 建设费/维护费） */}
-        <DeviceEconomicsEditor
-          deviceId={device.id}
-          deviceKind={device.kind}
-          currency={currency}
-          ports={spec.ports.map((p) => ({
-            name: p.name,
-            direction: p.direction,
-            carrier: p.energy_carrier,
-            unit: p.unit ?? null,
-          }))}
-          propertyNames={paramKeys}
-          economics={device.economics}
-          taxCategories={taxCategories}
-          taxCategoriesState={taxCategoriesState}
-          taxCategoriesError={taxCategoriesError}
-          onRetryTaxCategories={onRetryTaxCategories}
-          priceSeriesOptions={priceSeriesOptions}
-          onSave={onSaveEconomics}
-        />
+        </div>
+
+        {/* 1.8.0 设备内聚经济参数（独立选项卡；existing: 能源计价/容量费; new: 建设费/维护费） */}
+        <div
+          id="mp-device-sidebar-panel-economics"
+          role="tabpanel"
+          aria-labelledby="mp-device-sidebar-tab-economics"
+          hidden={activeTab !== 'economics'}
+        >
+          <DeviceEconomicsEditor
+            deviceId={device.id}
+            deviceKind={device.kind}
+            currency={currency}
+            ports={spec.ports.map((p) => ({
+              name: p.name,
+              direction: p.direction,
+              carrier: p.energy_carrier,
+              unit: p.unit ?? null,
+              connected: connectedPorts.has(p.name),
+            }))}
+            propertyNames={paramKeys}
+            economics={device.economics}
+            taxCategories={taxCategories}
+            taxCategoriesState={taxCategoriesState}
+            taxCategoriesError={taxCategoriesError}
+            onRetryTaxCategories={onRetryTaxCategories}
+            priceSeriesOptions={priceSeriesOptions}
+            priceSeriesState={datasetVersionsState}
+            onRetryPriceSeries={() => setDatasetVersionsReload((n) => n + 1)}
+            embeddedInTab
+            onDirtyChange={setEconDirty}
+            onSave={onSaveEconomics}
+          />
+        </div>
       </div>
       <footer className="mp-sidebar__footer">
         <Button variant="danger" size="sm" onClick={onDeleteClick}>

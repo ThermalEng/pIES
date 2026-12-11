@@ -257,7 +257,7 @@ const PAGE_MESSAGES_ZH: Record<string, string> = {
   'ies.planning.revision': "当前规划 revision：v{revision}",
   'ies.planning.save': "保存规划配置",
   'ies.planning.saved': "规划配置已保存 revision v{revision}",
-  'ies.planning.intro': "明确填写规划目标、设备变量与约束。保存前须在财务配置中引用有效画像；不会自动生成目标、容量或财务参数。",
+  'ies.planning.intro': "明确填写规划目标、设备变量与约束。保存前须在财务配置中引用有效财税预设；不会自动生成目标、容量或财务参数。",
   'ies.planning.required': "目标方向、表达式和至少一个规划变量为必填项。",
   'ies.planning.variable_invalid': "规划变量须有唯一名称、实例引用和参数名。",
   'ies.planning.constraint_invalid': "约束须有唯一名称、类型及表达式。",

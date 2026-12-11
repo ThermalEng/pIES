@@ -45,6 +45,16 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
           position: { x: 4, y: 1 },
         },
       },
+      {
+        id: 'v180-econ-conn', unit: 'model', type: 'model.upsert_connection',
+        payload: {
+          name: 'grid1-to-hp1',
+          from_device: 'grid1',
+          from_port: 'electricity_import',
+          to_device: 'hp1',
+          to_port: 'electricity_in',
+        },
+      },
     ],
   }, token)
   await api.close()
@@ -57,18 +67,33 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
   // 1.8.0 侧边导航栏已移除独立“经济绑定 / Bindings”入口
   await expect(page.locator(`a[href="/projects/${pid}/bindings"]`)).toHaveCount(0)
 
-  // 1) 存量设备 grid1：仅展示端口计价（无建设/维护费），验证非凸阶梯警告 + 最大容量费 + 在途锁定 + 保存回读
+  // 1) 存量设备 grid1：物理参数与经济参数分选项卡呈现；仅列出已连接单向端口、自动推导买/卖方向且无 hex 输入框
   await page.getByText('grid1', { exact: true }).first().click()
+  await expect(page.locator('#mp-device-sidebar-tab-physical')).toHaveAttribute('aria-selected', 'true')
   const econPanel = page.getByTestId('mp-device-economics')
+  await expect(econPanel).toBeHidden()
+  await page.locator('#mp-device-sidebar-tab-economics').click()
   await expect(econPanel).toBeVisible({ timeout: 30_000 })
   await expect(page.locator('#mp-cons-add-btn')).toHaveCount(0)
   await expect(page.locator('#mp-maint-add-btn')).toHaveCount(0)
 
+  // 仅已连接的 electricity_import 可添加计价，未连接的 electricity_export 不出现在下拉中
+  const addPortOptions = await page.locator('#mp-tariff-add-port option').evaluateAll((opts) =>
+    opts.map((o) => (o as HTMLOptionElement).value),
+  )
+  expect(addPortOptions).toEqual(['electricity_import'])
   await page.locator('#mp-tariff-add-port').selectOption('electricity_import')
   await page.locator('#mp-tariff-add-btn').click()
   await expect(page.getByTestId('mp-tariff-electricity_import')).toBeVisible()
-  await page.locator('#mp-tariff-dir-electricity_import').selectOption('purchase')
+  // 自动推导方向为只读标签（out -> 购入），不渲染方向下拉框
+  await expect(page.getByTestId('mp-tariff-dir-electricity_import')).toContainText(/购入|Purchase/)
+  await expect(page.locator('#mp-tariff-dir-electricity_import')).toHaveCount(0)
   await page.locator('#mp-tariff-cat-electricity_import').selectOption('op_elec')
+
+  // 切换到分时价格序列：仅展示下拉绑定控件（无 64-hex 文本框）
+  await page.locator('#mp-tariff-kind-electricity_import').selectOption('time_series')
+  await expect(page.locator('#mp-tariff-ts-pick-electricity_import')).toBeVisible()
+  await expect(page.locator('#mp-tariff-ts-ref-electricity_import')).toHaveCount(0)
 
   // 切换到月度阶梯计价，配置递减购入单价（非凸）并验证阈值/单价单位可编辑 → 弹出非凸 MILP 求解性能警告
   await page.locator('#mp-tariff-kind-electricity_import').selectOption('monthly_tiered')
@@ -200,6 +225,7 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
 
   await page.reload()
   await page.getByText('grid1', { exact: true }).first().click()
+  await page.locator('#mp-device-sidebar-tab-economics').click()
   await expect(page.locator('#mp-tariff-const-val-electricity_import')).toHaveValue('0.7')
   await expect(page.locator('#mp-tariff-mcc-rate-electricity_import')).toHaveValue('30')
 
@@ -208,6 +234,7 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
   await expect(econPanel.getByText(/已清空经济参数|Economics cleared/)).toBeVisible({ timeout: 15_000 })
   await page.reload()
   await page.getByText('grid1', { exact: true }).first().click()
+  await page.locator('#mp-device-sidebar-tab-economics').click()
   await expect(page.getByTestId('mp-tariff-electricity_import')).toHaveCount(0)
 
   session.assertNoErrors()

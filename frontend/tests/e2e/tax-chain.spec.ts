@@ -164,7 +164,7 @@ async function registerAndBindTaxProfile(page: Page, profile: Record<string, unk
   const profileId = (profile.profile as { id: string }).id
   await page.locator('#finance-profile-select').selectOption(profileId, { timeout: 30_000 })
   await page.getByRole('button', { name: '引用/切换', exact: true }).click({ timeout: 30_000 })
-  await expect(page.getByText(`已引用画像 ${profileId}`)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText(`已引用财税预设 ${profileId}`)).toBeVisible({ timeout: 30_000 })
   await expect(page.getByText(/规划已失效|规划失效/).first()).toBeVisible({ timeout: 30_000 })
 }
 
@@ -805,7 +805,7 @@ test.describe('D3 (1.8.0): 税务主链(财务页→提交→求解→税额→�
     const profileId = (profile.profile as { id: string }).id
     await page.locator('#finance-profile-select').selectOption(profileId, { timeout: 30_000 })
     await page.getByRole('button', { name: '引用/切换', exact: true }).click({ timeout: 30_000 })
-    await expect(page.getByText(`已引用画像 ${profileId}`)).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByText(`已引用财税预设 ${profileId}`)).toBeVisible({ timeout: 30_000 })
 
     await apiCtx.close()
     session.assertNoErrors([

@@ -64,8 +64,16 @@ test.describe('ISSUE-01 (1.8.0) 设备端口分月典型日价格与真实计费
 
     await page.goto(`${APP}/projects/${pid}/model`)
     await page.getByText('grid1', { exact: true }).first().click()
+    await page.locator('#mp-device-sidebar-tab-economics').click()
     const kind = page.locator('#mp-tariff-kind-electricity_import')
     await expect(kind).toBeVisible({ timeout: 30_000 })
+    // 验证 time_series 下拉可直接选择已上传价格序列且无手填 hex 框
+    await kind.selectOption('time_series')
+    await expect(page.locator('#mp-tariff-ts-pick-electricity_import')).toBeVisible()
+    await expect(page.locator('#mp-tariff-ts-ref-electricity_import')).toHaveCount(0)
+    await page.locator('#mp-tariff-ts-pick-electricity_import').selectOption(janRef)
+    await expect(page.locator('#mp-tariff-ts-pick-electricity_import')).toHaveValue(janRef)
+
     await kind.selectOption('monthly_daily')
 
     // 一键填充 1-12 月为 restRef，再单独覆盖 1 月与 2 月
@@ -85,6 +93,7 @@ test.describe('ISSUE-01 (1.8.0) 设备端口分月典型日价格与真实计费
     // 刷新回读确认 12 个月完整持久化
     await page.reload()
     await page.getByText('grid1', { exact: true }).first().click()
+    await page.locator('#mp-device-sidebar-tab-economics').click()
     await expect(page.locator('#mp-tariff-kind-electricity_import')).toHaveValue('monthly_daily')
     await page.locator('details summary').filter({ hasText: /逐月配置|Per-month curves/ }).click()
     await expect(page.locator('#mp-tariff-md-m1-electricity_import')).toHaveValue(janRef)
@@ -218,6 +227,7 @@ test.describe('ISSUE-01 (1.8.0) 设备端口分月典型日价格与真实计费
     // 3) 合法 YAML 语法但结构未完成时切回表单不崩溃、保留原文并给出提示。
     await page.goto(`${APP}/projects/${pid}/model`)
     await page.getByText('grid1', { exact: true }).first().click()
+    await page.locator('#mp-device-sidebar-tab-economics').click()
     const priceInput = page.locator('#mp-tariff-const-val-electricity_import')
     await expect(priceInput).toBeVisible()
     await priceInput.fill('0.88')

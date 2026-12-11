@@ -148,7 +148,7 @@ test('F2 (1.8.0) documents -> same-solve payment/asset/tax facts -> Excel and fr
   await expect(page.getByText(/登记成功|Registered/).first()).toBeVisible()
   await page.locator('#finance-profile-select').selectOption(profileId)
   await page.getByRole('button', { name: /引用\/切换|Reference/ }).click()
-  await expect(page.getByText(`已引用画像 ${profileId}`)).toBeVisible()
+  await expect(page.getByText(`已引用财税预设 ${profileId}`)).toBeVisible()
 
   const overrides = {
     schema: 'ies.finance-overrides',

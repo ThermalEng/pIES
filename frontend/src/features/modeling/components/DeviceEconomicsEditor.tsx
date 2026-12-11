@@ -43,6 +43,8 @@ export interface DeviceEconomicsPortInfo {
   direction: string
   carrier: string
   unit: string | null
+  /** 该端口当前在画布上是否存在连线；省略时默认视为已连接。 */
+  connected?: boolean
 }
 
 export interface DeviceEconomicsEditorProps {
@@ -57,6 +59,10 @@ export interface DeviceEconomicsEditorProps {
   taxCategoriesError?: string | null
   onRetryTaxCategories?: () => void
   priceSeriesOptions: PriceSeriesOption[]
+  priceSeriesState?: 'loading' | 'ready' | 'error'
+  onRetryPriceSeries?: () => void
+  embeddedInTab?: boolean
+  onDirtyChange?: (dirty: boolean) => void
   disabled?: boolean
   onSave: (next: DeviceEconomics | null) => Promise<void> | void
 }
@@ -203,6 +209,23 @@ export function isTieredPricingNonConvex(
     if (direction === 'sale' && prices[i] > prices[i - 1]) return true
   }
   return false
+}
+
+/**
+ * 按边界设备端口物理流向推导表单默认合同交易方向：
+ * - 设备 `out` 口（向园区系统输出能量 = 系统入口）→ `purchase`（购入）
+ * - 设备 `in` 口（从园区系统吸收能量 = 系统出口）→ `sale`（外售）
+ * 双向/预定义/盲口不支持端口计价，返回 null。
+ */
+export function defaultTariffDirectionForPort(portDirection: string): 'purchase' | 'sale' | null {
+  if (portDirection === 'out') return 'purchase'
+  if (portDirection === 'in') return 'sale'
+  return null
+}
+
+/** 端口是否满足 1.8.0 单向端口经济计价资格（仅 in / out）。 */
+export function isTariffEligiblePort(port: Pick<DeviceEconomicsPortInfo, 'direction'>): boolean {
+  return port.direction === 'in' || port.direction === 'out'
 }
 
 /** 由端口流量单位推导月累计量默认单位（功率默认 kWh；体积/质量流量去 /h 后缀）。 */
@@ -425,9 +448,10 @@ function makeDefaultTariff(
   currency: string,
   portUnit: string | null,
   operatingCategories: TaxCategoryOption[],
+  direction: 'purchase' | 'sale' = 'purchase',
 ): EnergyTariffSpec {
   return {
-    direction: 'purchase',
+    direction,
     tax_category: operatingCategories[0]?.id ?? '',
     pricing: {
       kind: 'constant',
@@ -484,6 +508,10 @@ export function DeviceEconomicsEditor({
   taxCategoriesError = null,
   onRetryTaxCategories,
   priceSeriesOptions,
+  priceSeriesState = 'ready',
+  onRetryPriceSeries,
+  embeddedInTab = false,
+  onDirtyChange,
   disabled = false,
   onSave,
 }: DeviceEconomicsEditorProps) {
@@ -508,8 +536,12 @@ export function DeviceEconomicsEditor({
   const [newPortName, setNewPortName] = useState<string>('')
 
   const connectablePorts = useMemo(
-    () => ports.filter((p) => p.direction !== 'predefined' && p.direction !== 'blind'),
+    () => ports.filter(isTariffEligiblePort),
     [ports],
+  )
+  const connectedTariffPorts = useMemo(
+    () => connectablePorts.filter((p) => p.connected !== false),
+    [connectablePorts],
   )
   const operatingCats = useMemo(
     () => taxCategories.filter((c) => c.kind === 'operating'),
@@ -519,6 +551,10 @@ export function DeviceEconomicsEditor({
     () => taxCategories.filter((c) => c.kind === 'capital'),
     [taxCategories],
   )
+
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty, onDirtyChange])
 
   useEffect(() => {
     setError(null)
@@ -677,8 +713,11 @@ export function DeviceEconomicsEditor({
   // ---- EXISTING: energy_tariffs ----
   const tariffs = draft.energy_tariffs ?? {}
   const configuredPorts = Object.keys(tariffs)
-  const availablePorts = connectablePorts.filter((p) => !configuredPorts.includes(p.name))
-  const effectiveNewPort = newPortName || availablePorts[0]?.name || ''
+  const availablePorts = connectedTariffPorts.filter((p) => !configuredPorts.includes(p.name))
+  const effectiveNewPort =
+    newPortName && availablePorts.some((p) => p.name === newPortName)
+      ? newPortName
+      : (availablePorts[0]?.name ?? '')
 
   const setPortTariff = (portName: string, next: EnergyTariffSpec | null) => {
     updateDraft((prev) => {
@@ -752,12 +791,24 @@ export function DeviceEconomicsEditor({
   }
 
   return (
-    <div className="mp-economics" data-testid="mp-device-economics" style={{ marginTop: 'var(--ies-space-4)', borderTop: '1px solid var(--ies-border)', paddingTop: 'var(--ies-space-3)' }}>
-      <div className="mp-param__head" style={{ marginBottom: 'var(--ies-space-2)' }}>
+    <div
+      className="mp-economics"
+      data-testid="mp-device-economics"
+      style={
+        embeddedInTab
+          ? undefined
+          : { marginTop: 'var(--ies-space-4)', borderTop: '1px solid var(--ies-border)', paddingTop: 'var(--ies-space-3)' }
+      }
+    >
+      <div className="mp-param__head" style={{ marginBottom: 'var(--ies-space-2)', alignItems: 'center' }}>
         <span className="mp-sidebar__section" style={{ margin: 0 }}>
-          {zh ? '经济参数 (1.8)' : 'Economics (1.8)'}
+          {embeddedInTab
+            ? (deviceKind === 'existing'
+                ? (zh ? '端口能源计价' : 'Port energy tariffs')
+                : (zh ? '建设费与维护费' : 'Construction & maintenance'))
+            : (zh ? '经济参数 (1.8)' : 'Economics (1.8)')}
         </span>
-        <div className="ies-flex" style={{ gap: '4px' }}>
+        <div className="ies-flex" style={{ gap: '4px', marginLeft: 'auto' }}>
           <Button
             size="sm"
             variant={mode === 'form' ? 'primary' : 'secondary'}
@@ -849,13 +900,20 @@ export function DeviceEconomicsEditor({
         <div className="ies-stack" style={{ gap: 'var(--ies-space-2)' }}>
           {configuredPorts.length === 0 ? (
             <p className="mp-sidebar__hint">
-              {zh ? '尚未配置端口计价。' : 'No port tariffs configured yet.'}
+              {connectedTariffPorts.length === 0
+                ? (zh
+                    ? '当前设备暂无已连接的单向端口，请先在画布连线后再配置能源计价。'
+                    : 'No connected unidirectional ports on canvas yet. Connect a port before adding tariffs.')
+                : (zh ? '尚未配置端口计价。' : 'No port tariffs configured yet.')}
             </p>
           ) : null}
 
           {configuredPorts.map((portName) => {
             const tariff = tariffs[portName]
             const portInfo = connectablePorts.find((p) => p.name === portName)
+            const expectedDir = portInfo ? defaultTariffDirectionForPort(portInfo.direction) : null
+            const isCustomDir = expectedDir !== null && tariff.direction !== expectedDir
+            const isDisconnected = portInfo !== undefined && portInfo.connected === false
             const pricing = tariff.pricing
             const nonConvex =
               pricing.kind === 'monthly_tiered'
@@ -870,11 +928,21 @@ export function DeviceEconomicsEditor({
                   padding: 'var(--ies-space-2)',
                 }}
               >
-                <div className="mp-param__head" style={{ marginBottom: '6px' }}>
+                <div className="mp-param__head" style={{ marginBottom: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
                   <strong className="ies-mono">{portName}</strong>
+                  <span
+                    data-testid={`mp-tariff-dir-${portName}`}
+                    className={`mp-tariff-badge mp-tariff-badge--${tariff.direction}`}
+                  >
+                    {tariff.direction === 'purchase'
+                      ? (zh ? '购入' : 'Purchase')
+                      : (zh ? '外售' : 'Sale')}
+                    {isCustomDir ? (zh ? ' · YAML 自定义' : ' · YAML custom') : ''}
+                  </span>
                   <Button
                     size="sm"
                     variant="ghost"
+                    style={{ marginLeft: 'auto' }}
                     disabled={disabled || saving}
                     onClick={() => setPortTariff(portName, null)}
                   >
@@ -882,25 +950,15 @@ export function DeviceEconomicsEditor({
                   </Button>
                 </div>
 
-                <div className="ies-stack" style={{ gap: '6px' }}>
-                  <label className="ies-form-label" htmlFor={`mp-tariff-dir-${portName}`}>
-                    {zh ? '交易方向' : 'Direction'}
-                  </label>
-                  <Select
-                    id={`mp-tariff-dir-${portName}`}
-                    value={tariff.direction}
-                    disabled={disabled || saving}
-                    onChange={(e) =>
-                      setPortTariff(portName, {
-                        ...tariff,
-                        direction: e.target.value as 'purchase' | 'sale',
-                      })
-                    }
-                  >
-                    <option value="purchase">{zh ? '购入 (purchase)' : 'Purchase (purchase)'}</option>
-                    <option value="sale">{zh ? '外售 (sale)' : 'Sale (sale)'}</option>
-                  </Select>
+                {isDisconnected ? (
+                  <Alert variant="warning">
+                    {zh
+                      ? '该端口当前未在画布连线，不产生能量流；建议移除或先完成连线。'
+                      : 'This port is not connected on the canvas and carries zero flow; remove or connect it.'}
+                  </Alert>
+                ) : null}
 
+                <div className="ies-stack" style={{ gap: '6px' }}>
                   <label className="ies-form-label" htmlFor={`mp-tariff-cat-${portName}`}>
                     {zh ? '财税科目 (operating)' : 'Tax category (operating)'}
                   </label>
@@ -976,80 +1034,128 @@ export function DeviceEconomicsEditor({
                         <option value="data_repeat">data_repeat ({zh ? '单日/单周/365天循环' : '1d/1w/365d repeat'})</option>
                         <option value="data_full">data_full ({zh ? '全运营期等长' : 'full horizon'})</option>
                       </Select>
-                      {priceSeriesOptions.length > 0 ? (
-                        <Select
-                          id={`mp-tariff-ts-pick-${portName}`}
-                          aria-label={`${portName} price dataset`}
-                          value={priceSeriesOptions.some((o) => o.oid === pricing.ref) ? pricing.ref : ''}
-                          disabled={disabled || saving}
-                          onChange={(e) => {
-                            const opt = priceSeriesOptions.find((o) => o.oid === e.target.value)
-                            if (!opt) return
+                      {priceSeriesState === 'loading' ? (
+                        <p className="mp-sidebar__hint">
+                          {zh ? '正在加载项目价格序列…' : 'Loading project price series…'}
+                        </p>
+                      ) : null}
+                      {priceSeriesState === 'error' ? (
+                        <div className="mp-sidebar__hint" role="alert">
+                          <span>{zh ? '价格序列列表加载失败。' : 'Failed to load price series.'} </span>
+                          {onRetryPriceSeries ? (
+                            <Button size="sm" variant="ghost" onClick={onRetryPriceSeries}>
+                              {zh ? '重试' : 'Retry'}
+                            </Button>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      <Select
+                        id={`mp-tariff-ts-pick-${portName}`}
+                        aria-label={`${portName} price dataset`}
+                        value={pricing.ref}
+                        disabled={disabled || saving || (priceSeriesOptions.length === 0 && !pricing.ref)}
+                        onChange={(e) => {
+                          const val = e.target.value
+                          if (!val) {
                             setPortTariff(portName, {
                               ...tariff,
-                              pricing: {
-                                ...pricing,
-                                ref: opt.oid,
-                                series_meta: {
-                                  resolution: opt.resolution,
-                                  point_count: opt.point_count,
-                                  unit: opt.unit,
-                                },
-                              },
+                              pricing: { ...pricing, ref: '' },
                             })
-                          }}
-                        >
-                          <option value="">{zh ? '从已上传价格序列选择…' : 'Pick uploaded price series…'}</option>
-                          {priceSeriesOptions.map((o) => (
-                            <option key={o.oid} value={o.oid}>{o.label}</option>
-                          ))}
-                        </Select>
-                      ) : null}
-                      <Input
-                        id={`mp-tariff-ts-ref-${portName}`}
-                        aria-label={`${portName} price object id`}
-                        value={pricing.ref}
-                        disabled={disabled || saving}
-                        placeholder="price_object_id (64-hex)"
-                        onChange={(e) =>
+                            return
+                          }
+                          const opt = priceSeriesOptions.find((o) => o.oid === val)
+                          if (!opt) return
                           setPortTariff(portName, {
                             ...tariff,
-                            pricing: { ...pricing, ref: e.target.value.trim() },
+                            pricing: {
+                              ...pricing,
+                              ref: opt.oid,
+                              series_meta: {
+                                resolution: opt.resolution,
+                                point_count: opt.point_count,
+                                unit: opt.unit,
+                              },
+                            },
                           })
-                        }
-                      />
+                        }}
+                      >
+                        <option value="">
+                          {priceSeriesOptions.length === 0
+                            ? (zh ? '暂无价格序列（请先在「数据管理」上传）' : 'No price series yet (upload in Data)')
+                            : (zh ? '请选择已上传价格序列…' : 'Select uploaded price series…')}
+                        </option>
+                        {pricing.ref && !priceSeriesOptions.some((o) => o.oid === pricing.ref) ? (
+                          <option value={pricing.ref}>
+                            {zh ? `已绑定序列 (${pricing.ref.slice(0, 8)}…)` : `Bound series (${pricing.ref.slice(0, 8)}…)`}
+                          </option>
+                        ) : null}
+                        {priceSeriesOptions.map((o) => (
+                          <option key={o.oid} value={o.oid}>{o.label}</option>
+                        ))}
+                      </Select>
+                      {priceSeriesState === 'ready' && priceSeriesOptions.length === 0 ? (
+                        <p className="mp-sidebar__hint">
+                          {zh
+                            ? '请先在「数据管理」上传标准价格 CSV（ies.price-series）或生成价格样例，即可在此下拉选择；高级手填 ref 请切换至 YAML 视图。'
+                            : 'Upload an ies.price-series CSV (or generate a price sample) in Data to pick here; use YAML view for manual refs.'}
+                        </p>
+                      ) : null}
                     </div>
                   ) : null}
 
                   {pricing.kind === 'monthly_daily' ? (
                     <div className="ies-stack" style={{ gap: '4px' }}>
-                      {priceSeriesOptions.length > 0 ? (
-                        <Select
-                          id={`mp-tariff-md-all-${portName}`}
-                          aria-label={`${portName} apply all 12 months`}
-                          value=""
-                          disabled={disabled || saving}
-                          onChange={(e) => {
-                            const opt = priceSeriesOptions.find((o) => o.oid === e.target.value)
-                            if (!opt) return
-                            const nextMonths: Record<string, { ref: string; series_meta: PriceSeriesMeta }> = {}
-                            for (const m of MONTHS) {
-                              nextMonths[m] = {
-                                ref: opt.oid,
-                                series_meta: { resolution: opt.resolution, point_count: opt.point_count, unit: opt.unit },
-                              }
+                      {priceSeriesState === 'loading' ? (
+                        <p className="mp-sidebar__hint">
+                          {zh ? '正在加载项目价格序列…' : 'Loading project price series…'}
+                        </p>
+                      ) : null}
+                      {priceSeriesState === 'error' ? (
+                        <div className="mp-sidebar__hint" role="alert">
+                          <span>{zh ? '价格序列列表加载失败。' : 'Failed to load price series.'} </span>
+                          {onRetryPriceSeries ? (
+                            <Button size="sm" variant="ghost" onClick={onRetryPriceSeries}>
+                              {zh ? '重试' : 'Retry'}
+                            </Button>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      <Select
+                        id={`mp-tariff-md-all-${portName}`}
+                        aria-label={`${portName} apply all 12 months`}
+                        value=""
+                        disabled={disabled || saving || priceSeriesOptions.length === 0}
+                        onChange={(e) => {
+                          const opt = priceSeriesOptions.find((o) => o.oid === e.target.value)
+                          if (!opt) return
+                          const nextMonths: Record<string, { ref: string; series_meta: PriceSeriesMeta }> = {}
+                          for (const m of MONTHS) {
+                            nextMonths[m] = {
+                              ref: opt.oid,
+                              series_meta: { resolution: opt.resolution, point_count: opt.point_count, unit: opt.unit },
                             }
-                            setPortTariff(portName, {
-                              ...tariff,
-                              pricing: { kind: 'monthly_daily', months: nextMonths },
-                            })
-                          }}
-                        >
-                          <option value="">{zh ? '一键填充 1–12 月…' : 'Apply to all 12 months…'}</option>
-                          {priceSeriesOptions.map((o) => (
-                            <option key={o.oid} value={o.oid}>{o.label}</option>
-                          ))}
-                        </Select>
+                          }
+                          setPortTariff(portName, {
+                            ...tariff,
+                            pricing: { kind: 'monthly_daily', months: nextMonths },
+                          })
+                        }}
+                      >
+                        <option value="">
+                          {priceSeriesOptions.length === 0
+                            ? (zh ? '暂无价格序列（请先在「数据管理」上传）' : 'No price series yet (upload in Data)')
+                            : (zh ? '一键填充 1–12 月…' : 'Apply to all 12 months…')}
+                        </option>
+                        {priceSeriesOptions.map((o) => (
+                          <option key={o.oid} value={o.oid}>{o.label}</option>
+                        ))}
+                      </Select>
+                      {priceSeriesState === 'ready' && priceSeriesOptions.length === 0 ? (
+                        <p className="mp-sidebar__hint">
+                          {zh
+                            ? '请先在「数据管理」上传标准价格 CSV（ies.price-series）或生成价格样例，再在此下拉选择；高级手填 ref 请切换至 YAML 视图。'
+                            : 'Upload an ies.price-series CSV (or generate a price sample) in Data to pick here; use YAML view for manual refs.'}
+                        </p>
                       ) : null}
                       <details>
                         <summary className="mp-sidebar__hint" style={{ cursor: 'pointer' }}>
@@ -1064,55 +1170,55 @@ export function DeviceEconomicsEditor({
                             return (
                               <div key={m} className="ies-flex" style={{ gap: '4px', alignItems: 'center' }}>
                                 <span className="ies-mono" style={{ minWidth: '28px' }}>M{m}</span>
-                                {priceSeriesOptions.length > 0 ? (
-                                  <Select
-                                    id={`mp-tariff-md-m${m}-${portName}`}
-                                    aria-label={`${portName} month ${m}`}
-                                    value={priceSeriesOptions.some((o) => o.oid === entry.ref) ? entry.ref : ''}
-                                    disabled={disabled || saving}
-                                    onChange={(e) => {
-                                      const opt = priceSeriesOptions.find((o) => o.oid === e.target.value)
-                                      if (!opt) return
+                                <Select
+                                  id={`mp-tariff-md-m${m}-${portName}`}
+                                  aria-label={`${portName} month ${m}`}
+                                  value={entry.ref}
+                                  disabled={disabled || saving || (priceSeriesOptions.length === 0 && !entry.ref)}
+                                  onChange={(e) => {
+                                    const val = e.target.value
+                                    if (!val) {
                                       setPortTariff(portName, {
                                         ...tariff,
                                         pricing: {
                                           kind: 'monthly_daily',
                                           months: {
                                             ...pricing.months,
-                                            [m]: {
-                                              ref: opt.oid,
-                                              series_meta: { resolution: opt.resolution, point_count: opt.point_count, unit: opt.unit },
-                                            },
+                                            [m]: { ...entry, ref: '' },
                                           },
                                         },
                                       })
-                                    }}
-                                  >
-                                    <option value="">{entry.ref ? entry.ref.slice(0, 12) : '—'}</option>
-                                    {priceSeriesOptions.map((o) => (
-                                      <option key={o.oid} value={o.oid}>{o.label}</option>
-                                    ))}
-                                  </Select>
-                                ) : (
-                                  <Input
-                                    id={`mp-tariff-md-m${m}-${portName}`}
-                                    aria-label={`${portName} month ${m} oid`}
-                                    value={entry.ref}
-                                    disabled={disabled || saving}
-                                    onChange={(e) =>
-                                      setPortTariff(portName, {
-                                        ...tariff,
-                                        pricing: {
-                                          kind: 'monthly_daily',
-                                          months: {
-                                            ...pricing.months,
-                                            [m]: { ...entry, ref: e.target.value.trim() },
-                                          },
-                                        },
-                                      })
+                                      return
                                     }
-                                  />
-                                )}
+                                    const opt = priceSeriesOptions.find((o) => o.oid === val)
+                                    if (!opt) return
+                                    setPortTariff(portName, {
+                                      ...tariff,
+                                      pricing: {
+                                        kind: 'monthly_daily',
+                                        months: {
+                                          ...pricing.months,
+                                          [m]: {
+                                            ref: opt.oid,
+                                            series_meta: { resolution: opt.resolution, point_count: opt.point_count, unit: opt.unit },
+                                          },
+                                        },
+                                      },
+                                    })
+                                  }}
+                                >
+                                  <option value="">
+                                    {priceSeriesOptions.length === 0 ? (zh ? '暂无价格序列' : 'No price series') : '—'}
+                                  </option>
+                                  {entry.ref && !priceSeriesOptions.some((o) => o.oid === entry.ref) ? (
+                                    <option value={entry.ref}>
+                                      {zh ? `已绑定 (${entry.ref.slice(0, 8)}…)` : `Bound (${entry.ref.slice(0, 8)}…)`}
+                                    </option>
+                                  ) : null}
+                                  {priceSeriesOptions.map((o) => (
+                                    <option key={o.oid} value={o.oid}>{o.label}</option>
+                                  ))}
+                                </Select>
                               </div>
                             )
                           })}
@@ -1372,7 +1478,7 @@ export function DeviceEconomicsEditor({
               >
                 {availablePorts.map((p) => (
                   <option key={p.name} value={p.name}>
-                    {p.name} ({p.carrier})
+                    {p.name} · {p.direction === 'out' ? (zh ? '购入' : 'Purchase') : (zh ? '外售' : 'Sale')} ({p.carrier})
                   </option>
                 ))}
               </Select>
@@ -1383,7 +1489,8 @@ export function DeviceEconomicsEditor({
                 disabled={disabled || saving || !effectiveNewPort}
                 onClick={() => {
                   const info = availablePorts.find((p) => p.name === effectiveNewPort)
-                  setPortTariff(effectiveNewPort, makeDefaultTariff(currency, info?.unit ?? null, operatingCats))
+                  const inferredDir = defaultTariffDirectionForPort(info?.direction ?? '') ?? 'purchase'
+                  setPortTariff(effectiveNewPort, makeDefaultTariff(currency, info?.unit ?? null, operatingCats, inferredDir))
                   setNewPortName('')
                 }}
               >

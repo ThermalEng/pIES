@@ -1,7 +1,7 @@
 /**
  * 财务配置页(1.8.0 地区通用财税规则 FinanceProfile / FinanceOverrides YAML 编辑器)。
  *
- * - 地区通用画像: GET 列表 → 选择已登记 → PUT 引用/切换; 登记与覆盖均采用
+ * - 地区通用财税预设: GET 列表 → 选择已登记 → PUT 引用/切换; 登记与覆盖均采用
  *   YAML 编辑器(原生兼容粘贴 JSON 文本, 保留十进制金额/税率原文)。
  * - 1.8.0 起设备建设费、维护费与能源/容量计价归属「系统建模」设备实例侧栏,
  *   本页聚焦地区通用财税规则(tax_categories / credit_pools / surtaxes / income_tax)
@@ -173,7 +173,7 @@ export default function FinancePage(props: FinancePageProps) {
   // JSON and structured inputs until the entire save/delete/bind + GET settles.
   const overridesLocked = savingOverrides || binding || loading
 
-  /** 引用/切换画像: 成功提示规划失效(不重建), 失败保留选择。 */
+  /** 引用/切换财税预设: 成功提示规划失效(不重建), 失败保留选择。 */
   async function bindSelected(): Promise<void> {
     if (savingOverrides || binding || loading) return
     if (!selectedId) {
@@ -202,7 +202,7 @@ export default function FinancePage(props: FinancePageProps) {
     }
   }
 
-  /** 登记画像: 全文 YAML(兼容 JSON), 失败保留输入并展示后端诊断。 */
+  /** 登记财税预设: 全文 YAML(兼容 JSON), 失败保留输入并展示后端诊断。 */
   async function registerDoc(): Promise<void> {
     const parsed = parseFinanceDoc(registerText)
     if (parsed.error || parsed.value === null) {

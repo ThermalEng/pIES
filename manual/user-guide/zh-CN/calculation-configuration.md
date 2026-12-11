@@ -6,11 +6,11 @@
 
 ## 一、配置地区通用财务（YAML 编辑器）
 
-在工作台打开**财务配置**，管理跨项目复用的地区通用财税画像（`FinanceProfile`）、单项目稀疏覆写（`FinanceOverrides`）与只读合并快照（`EffectiveFinanceConfig`）。页面的文本编辑区与只读快照均采用 **YAML 格式**（解析器兼容直接粘贴 JSON 文本），字段级契约见[财务 YAML 契约](../../developer-guide/zh-CN/formats/finance-yaml.md)：
+在工作台打开**财务配置**，管理跨项目复用的地区通用财税预设（`FinanceProfile`）、单项目稀疏覆写（`FinanceOverrides`）与只读合并快照（`EffectiveFinanceConfig`）。页面的文本编辑区与只读快照均采用 **YAML 格式**（解析器兼容直接粘贴 JSON 文本），字段级契约见[财务 YAML 契约](../../developer-guide/zh-CN/formats/finance-yaml.md)：
 
-1. **选择或登记地区通用财务画像（`ies.finance-profile@1.0.0`）**：
-   - 在已有画像列表中选择并点击“引用/切换”；或编写/粘贴地区通用财务 YAML 文档后点击“登记”并引用到项目。
-   - 地区画像仅定义跨项目通用的财税制度：**禁止**包含具体设备造价、能源价格目录，也**禁止**引用项目具体设备实例、系统方程块或建设单元 ID。核心节包括：
+1. **选择或登记地区通用财税预设（`ies.finance-profile@1.0.0`）**：
+   - 在已有财税预设列表中选择并点击“引用/切换”；或编写/粘贴地区通用财税 YAML 文档后点击“登记”并引用到项目。
+   - 地区财税预设仅定义跨项目通用的财税制度：**禁止**包含具体设备造价、能源价格目录，也**禁止**引用项目具体设备实例、系统方程块或建设单元 ID。核心节包括：
      - `profile`：稳定标识 `id`、地区标签 `region`、结算币种 `currency`、财务基准年 `base_year` 与价格含税口径 `price_basis`（`tax_inclusive` 含税价或 `tax_exclusive` 不含税价，须与设备侧栏所有单价口径一致）；
      - `tax_categories`：**标准财税与折旧科目字典**，是连接设备 `economics` 与地区税制/折旧政策的唯一桥梁，按 `kind` 分为两类：
        - `operating`（经营/费用科目，用于已建端口 `energy_tariffs` / `max_capacity_charge`、新建费用化 `maintenance` 与具名收付 `cash_movements`）：声明 `display_name`、`vat_rate`、`deductible_ratio`、`credit_pool`、`cit_included`；
@@ -21,11 +21,11 @@
      - `income_tax`：企业所得税全局规则（`enabled`、`rate`、`loss_carryforward_years`、`opening_losses`）。**账面直线折旧与期末残值回收严格独立于 `income_tax.enabled`**：关闭所得税仅跳过折旧抵税与税额计算，不改变资产年末账面净值及期末残值自动回收金额；
      - `net_cashflows`（可选）：地区通用纯税后净现金项（无则写 `{}`）。
 2. **项目财务覆盖（`ies.finance-overrides@1.0.0`，可选）**：
-   - 常规项目直接引用地区画像即可零覆盖运行（仅保留空覆盖文档）。
-   - 当当前项目存在差异化城建税档位（如市区 7% 改县镇 5%）、期初留抵税额、项目专属 `tax_categories`（如定制 8 年折旧大修科目）或需要引用具体设备实例的项目级全局收付公式（`amounts`、`cash_movements`、`assets`、`net_cashflows`，如按装机功率垫付的流动资金或存量设备增量运维费，详见[命名金额、支付与资产](../../developer-guide/zh-CN/formats/finance-relations.md)）时，在“项目覆盖”YAML 编辑器中编写稀疏覆盖并保存；点击“清空覆盖”可还原为纯地区画像合并。
-   - 项目覆盖禁止修改 `currency`、`base_year` 与 `price_basis`，禁止删除画像已有科目或改变已有科目的 `kind`。
+   - 常规项目直接引用地区财税预设即可零覆盖运行（仅保留空覆盖文档）。
+   - 当当前项目存在差异化城建税档位（如市区 7% 改县镇 5%）、期初留抵税额、项目专属 `tax_categories`（如定制 8 年折旧大修科目）或需要引用具体设备实例的项目级全局收付公式（`amounts`、`cash_movements`、`assets`、`net_cashflows`，如按装机功率垫付的流动资金或存量设备增量运维费，详见[命名金额、支付与资产](../../developer-guide/zh-CN/formats/finance-relations.md)）时，在“项目覆盖”YAML 编辑器中编写稀疏覆盖并保存；点击“清空覆盖”可还原为纯地区财税预设合并。
+   - 项目覆盖禁止修改 `currency`、`base_year` 与 `price_basis`，禁止删除财税预设已有科目或改变已有科目的 `kind`。
 3. **核对只读有效财务配置（`ies.effective-finance-config@1.0.0`）**：
-   - 合并结果以只读 YAML 展示。修改地区画像或项目覆盖后，请重新核对并保存**规划配置**及设备侧栏引用的 `tax_category`。
+   - 合并结果以只读 YAML 展示。修改地区财税预设或项目覆盖后，请重新核对并保存**规划配置**及设备侧栏引用的 `tax_category`。
 
 *(提示：能源分时序列、分月日曲线与按月梯度计价均直接在**系统建模**的已建设备侧栏配置，日常与指定年大修维护费直接在新建设备侧栏配置，无需在财务配置中维护设备单价或电价目录。)*
 

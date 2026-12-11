@@ -71,6 +71,17 @@ const econEditor = require('/tmp/v180-econ-editor.cjs')
   assert.equal(econEditor.defaultEnergyVolumeUnit('kW'), 'kWh')
   assert.equal(econEditor.defaultEnergyVolumeUnit('m3/h'), 'm3')
   assert.equal(econEditor.defaultEnergyVolumeUnit('Nm3/h'), 'Nm3')
+
+  // Boundary port physical direction -> default contract tariff direction
+  assert.equal(econEditor.defaultTariffDirectionForPort('out'), 'purchase')
+  assert.equal(econEditor.defaultTariffDirectionForPort('in'), 'sale')
+  assert.equal(econEditor.defaultTariffDirectionForPort('bidirectional'), null)
+  assert.equal(econEditor.defaultTariffDirectionForPort('predefined'), null)
+  assert.equal(econEditor.defaultTariffDirectionForPort('blind'), null)
+  assert.equal(econEditor.isTariffEligiblePort({ direction: 'out' }), true)
+  assert.equal(econEditor.isTariffEligiblePort({ direction: 'in' }), true)
+  assert.equal(econEditor.isTariffEligiblePort({ direction: 'bidirectional' }), false)
+  assert.equal(econEditor.isTariffEligiblePort({ direction: 'predefined' }), false)
 }
 
 // 4. Empty vs malformed economics distinction (never wipe invalid YAML like `construction: 1000` to null)

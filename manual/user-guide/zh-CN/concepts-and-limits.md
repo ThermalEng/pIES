@@ -20,7 +20,7 @@
 ## 财务评价和 IRR
 
 - 项目评价采用覆盖建设期与运营期的完整含税现金流，支持对已冻结基准执行对比分析（`difference` 模式下双方各自按自身税务规则计税后再作差，不对差额重新套用税率）。
-- 仅配置含税价格或展示税目标签并不代表启用税务计算；需要计税时须在地区通用财务画像（`FinanceProfile`）或项目覆盖（`FinanceOverrides`）中显式配置 `tax_categories`、`credit_pools`、`surtaxes` 与 `income_tax`（当前官方财务评价器聚焦项目全投资税后评价，不包含债务融资、资本金评价与税务申报）。
+- 仅配置含税价格或展示税目标签并不代表启用税务计算；需要计税时须在地区通用财税预设（`FinanceProfile`）或项目覆盖（`FinanceOverrides`）中显式配置 `tax_categories`、`credit_pools`、`surtaxes` 与 `income_tax`（当前官方财务评价器聚焦项目全投资税后评价，不包含债务融资、资本金评价与税务申报）。
 - IRR 结果需结合其状态（正常 / 无解 / 多解 / 退化 / 超出定义域 / 数值失败）解读，不存在“最低 IRR”硬约束输入。官方财务评价器仅在非负区间（$\ge 0$）内求解 IRR；当现金流仅存在负收益率根（即总回收不足以覆盖初始投入）时，IRR 明确返回空值并标注“超出定义域（`out_of_domain`）”。
 - 若启用了互斥或分段税务等需要有限上下界的模型关系却未提供或无法推导出所需界，任务提交或构模诊断会精确指出关系来源与缺失边界，按提示补充合法物理范围即可。
 
@@ -29,14 +29,14 @@
 - **设备内聚经济二分（`existing` vs `new`）**：所有设备具体费用统一声明在系统建模设备实例的 `economics` 中，按资产来源严格二分：
   - **已建与虚拟边界设备（`existing`）**：仅可配置单向非负端口的 `energy_tariffs`（支持 `constant`、`time_series`、`monthly_daily`、`monthly_tiered` 四类定价，允许负现货电价按原合同方向月内线性冲减）及可选功率端口的 `max_capacity_charge`（按公历自然月最大使用功率收费），禁止声明建设费或维护费。
   - **新建设备（`new`）**：仅可配置多科目 `construction[]`（每项含可选 `fixed` 与 `linear[]` 并独立绑定 `capital` 科目）与混合 `maintenance[]`（任意组合 `annual_constant` 年度固定、`annual_series` 指定运营年序列及 `interface_flow` 端口流量变动维护），禁止声明 `energy_tariffs`。*(燃气等体积流量使用 `m³`/`m³/h` 等页面支持单位。)*
-- **地区通用 `FinanceProfile` 与 `FinanceOverrides`**：地区财务画像仅承载跨项目通用的 `tax_categories`（`operating` / `capital`）、`credit_pools`、`surtaxes`、`income_tax` 及通用 `net_cashflows`，禁止引用具体项目设备实例 ID；项目差异化税率调整或引用设备实例的全局收付公式（`amounts`、`cash_movements`、`assets`、`net_cashflows`）统一写在 `FinanceOverrides` 中。
+- **地区通用 `FinanceProfile` 与 `FinanceOverrides`**：地区财税预设仅承载跨项目通用的 `tax_categories`（`operating` / `capital`）、`credit_pools`、`surtaxes`、`income_tax` 及通用 `net_cashflows`，禁止引用具体项目设备实例 ID；项目差异化税率调整或引用设备实例的全局收付公式（`amounts`、`cash_movements`、`assets`、`net_cashflows`）统一写在 `FinanceOverrides` 中。
 - **可选建自动门控**：系统不设独立的费用发生条件字段；将新建设备关联到 `mode: optional` 的建设单元后，未选建（$z=0$）时其全部 `construction[]` 与 `maintenance[]` 自动归零，且其已连接外部端口流量须为零。
 - **按月梯度计价（`monthly_tiered`）凸性与求解边界**：按公历自然月累计能量分档计价时，购入单调不减（或外售单调不增）的凸阶梯在单调压紧认证成立时采用零整数连续分段包络；**递减购入（后档单价更低）或递增外售属于非凸分段线性计价，会破坏线性松弛紧度并极大减慢通用 MILP 求解速度，需使用支持精确分段编码的专用求解器并谨慎控制长周期规模**。
 - **账面折旧与期末残值自动回收（`salvage_recoveries`）**：所有资本化资产均独立于 `income_tax.enabled` 开关计算逐年直线折旧与年末账面净值（关闭所得税仅跳过折旧抵税，不改变账面净值）；凡所属 `capital` 科目设置 `salvage_recovery: true` 的资产，在评价期末（`t = E`）自动将剩余账面净值作为税后现金流入记入 `salvage_recoveries` 并汇入 `annual_net_flows[E]`（设为 `false` 时无自动期末回款，不得通过 `net_cashflows` 重复补记）。
 
 ## 当前 `1.8.0` 边界与限制
 
-- `1.8.0` 已交付设备内聚经济建模与地区通用财税配置重构（`ADR-0019`）、官方核心插件套件（`ies.predictor.naive@1.0.0`、`ies.generator.highs_milp@1.2.0`、`ies.solver.highs@1.16.1`、`ies.evaluator.finance@1.1.0`）、统一 `/custom`（模型与算法）双页签、`/admin/ecosystem` 正交治理、动态阶段目录编排、并联可重试评价、自描述评价报告通用渲染、工程语义与数据画像、MCP 开放协同工作流及 `pIES-Market` 静态公共市场与无状态投稿网关；
+- `1.8.0` 已交付设备内聚经济建模与地区通用财税配置重构（`ADR-0019`）、官方核心插件套件（`ies.predictor.naive@1.0.0`、`ies.generator.highs_milp@1.2.0`、`ies.solver.highs@1.16.1`、`ies.evaluator.finance@1.1.0`）、统一 `/custom`（模型与算法）双页签、`/admin/ecosystem` 正交治理、动态阶段目录编排、并联可重试评价、自描述评价报告通用渲染、工程语义与数据质量概览、MCP 开放协同工作流及 `pIES-Market` 静态公共市场与无状态投稿网关；
 - 生态制品遵循 **Plan B 单活动版本策略**：不支持同 ID 多版本并行安装、切换或对历史任务按版本号钉死；`2.0.0` 正式发布前自有契约遵循单一当前契约原则（升级 `1.8.0` 时直接清理未迁移的 `1.7` 旧草稿与独立绑定，已封存的历史结果证据 `Evidence` 保持只读原貌、绝不重写）；
 - 外部导入校验严格按三分边界处理（市场下载强验 `sha256`，带摘要离线包核验所给 `sha256`，裸离线包仅校验归档与契约），入库后内部不存储或重复计算 `sha256`；
 - 专业结果评价（财务、可靠性、敏感性、碳排与多方案比选等）统一经开放 `evaluator` 插件或外部 MCP / API 扩展，平台核心不内置四维评估引擎；项目包导入暂不提供待处理提案管理列表；
