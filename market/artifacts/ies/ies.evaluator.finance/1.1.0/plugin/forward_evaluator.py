@@ -515,10 +515,6 @@ class _ForwardFinanceEvaluator:
                 schedule = item.get("schedule") or {}
                 for yr_str, raw_amt in sorted(schedule.items(), key=lambda kv: int(kv[0])):
                     j = int(yr_str)
-                    if j < 1 or j > N:
-                        raise ValueError(
-                            f"设备 {inst!r} 维护计划 {item_id!r} 年份 {j} 超出运营年限 1..{N}"
-                        )
                     y = K + j
                     if prop_name is not None:
                         raw_j = self._prop_si(inst, str(prop_name)) * self._unit_cost_to_internal(raw_amt)

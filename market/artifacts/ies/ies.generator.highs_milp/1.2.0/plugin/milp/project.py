@@ -1602,10 +1602,6 @@ class _ProjectBuilder:
                             (item.get("schedule") or {}).items(), key=lambda kv: int(kv[0])
                         ):
                             j = int(yr_str)
-                            if j < 1 or j > op_years:
-                                raise LoweringUnsupportedError(
-                                    f"设备 {inst!r} 维护计划 {item_id!r} 年份 {j} 超出运营年限 1..{op_years}"
-                                )
                             amt_si = (
                                 self._unit_cost_money_to_internal(raw_amt)
                                 if prop_name is not None
