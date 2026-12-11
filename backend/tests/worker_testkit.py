@@ -166,10 +166,6 @@ def fixture_artifact() -> ValidatedAssemblyArtifact:
             },
             "profile_id": _FIXTURE_FINANCE_PROFILE_ID,
         },
-        "finance_binding": {
-            "instances": {"d1": {"type": "none"}, "d2": {"type": "none"}},
-        },
-        "tariff_bindings": {},
         "planning": {
             "objective": {"sense": "minimize", "expression": "0"},
             "variables": {

@@ -23,7 +23,6 @@ from bundle_testkit import mps_columns as _mps_column_names
 from iesplan.assembly.contracts import ValidatedAssemblyArtifact, ValidationReceipt
 from iesplan.computation import MaterializedSet, build_registry
 from iesplan.computation.sequences import materialize_non_predictive_series
-from iesplan.finance import IncomeTaxRule
 from legacy_solve_testkit import (
     SOLUTION_PATH,
     evaluate_bundle_expressions,
@@ -193,22 +192,26 @@ def test_s2_complete_source_collection_and_cross_domain_usage(measured_generate)
     kinds = {op.kind for op in inventory.operations}
     assert {"bus", "objective", "annual_cash"} <= kinds
     assert len(analysis.relations("annual_cash")) == builder.evaluation.operation_years
-    assert len(analysis.relations("demand")) == (
-        len(builder.doc.get("demand_bindings") or {}) * len(builder._vat_month_spans())
+    demand_meters = sum(
+        1
+        for dev in builder.devices.values()
+        if dev.get("asset_origin") == "existing"
+        for entry in ((dev.get("economics") or {}).get("energy_tariffs") or {}).values()
+        if isinstance(entry, dict) and entry.get("max_capacity_charge") is not None
     )
+    assert len(analysis.relations("demand")) == demand_meters * len(builder._vat_month_spans())
     assert len(analysis.relations("vat")) == len(builder.finance.credit_pools)
-    assert len(analysis.relations("income")) == sum(
-        isinstance(v, IncomeTaxRule) for v in builder.finance.tax_rules.values()
-    )
+    assert len(analysis.relations("income")) == (1 if builder.finance.income_tax.enabled else 0)
     for op in analysis.relations("tariff"):
         spec = op.payload
         symbol = f"{spec.instance}.{spec.interface}"
         assert op.identity in analysis.uses[symbol]
         assert inventory.symbols[symbol].role == "flow"
-    for op in analysis.relations("cost"):
-        assert op.output_symbols
-        for symbol in op.input_symbols:
-            assert op.identity in analysis.uses[symbol]
+    for kind in ("construction_item", "maintenance_item"):
+        for op in analysis.relations(kind):
+            assert op.output_symbols
+            for symbol in op.input_symbols:
+                assert op.identity in analysis.uses[symbol]
     # Neither the internal source relations nor the usage index are serialized
     # into the current public Bundle/ComputeResult protocol.
 
@@ -285,13 +288,12 @@ def test_two_instances_planned_initial_and_varying_steps():
     doc["devices"]["heater2"]["properties"] = {
         "efficiency": {"value": 0.8, "unit": "1"},
     }
-    doc["finance_binding"]["instances"]["heater2"] = {"type": "none"}
     doc["devices"]["tank2"] = copy.deepcopy(doc["devices"]["tank1"])
+    doc["devices"]["tank2"].pop("economics", None)
     doc["devices"]["tank2"]["properties"] = {
         "soc0": {"value": 0.75, "unit": "1"},
         "rated_kw": {"value": 70, "unit": "kW"},
     }
-    doc["finance_binding"]["instances"]["tank2"] = {"type": "none"}
     doc["planning"]["variables"]["soc_plan"] = {
         "device_ref": "tank1", "parameter": "soc0",
         "lower_bound": "0", "upper_bound": "1", "unit": "1",

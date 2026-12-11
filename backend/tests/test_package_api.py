@@ -318,7 +318,10 @@ def test_export_package_owner_only_with_manifest(
         assert "project.json" in zf.namelist()
         assert "draft.json" in zf.namelist()
         # 2.0: 数据集元数据按数据版本独立成条, 历史版本依赖有独立登记位
-        assert any(p.startswith("datasets/") and p.endswith("/dataset.json") and p.count("/") == 3 for p in zf.namelist())
+        assert any(
+            p.startswith("datasets/") and p.endswith("/dataset.json") and p.count("/") == 3
+            for p in zf.namelist()
+        )
         assert isinstance(manifest["files"].get("version_configs"), dict)
         objects_manifest = manifest["objects"]
         assert len(objects_manifest) >= 4  # 项目/草稿/数据集/证据
@@ -504,7 +507,11 @@ def test_import_rejection_reasons_visible_over_http(client: TestClient, db: Sess
 
 
 def test_import_proposal_rejects_forbidden_sections(client: TestClient, db: Session) -> None:
-    """包含账号/权限/会话等禁止内容的包拒绝导入（见 manual/developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md §7.8 公共文件契约； manual/developer-guide/zh-CN/file-formats.md §通用书写规则）"""
+    """包含账号/权限/会话等禁止内容的包拒绝导入。
+
+    见 manual/developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md §7.8 公共文件契约
+    与 manual/developer-guide/zh-CN/file-formats.md §通用书写规则。
+    """
     owner = make_user(db, "owner")
     importer = make_user(db, "importer")
     pid = _create_project(client, owner)

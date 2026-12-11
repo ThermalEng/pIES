@@ -109,21 +109,10 @@ equations:
       expression: "y[t] = x[t] * z[t]"
 """
 
-def _finance_payload(direction: str = "purchase", tariff_kind: str = "constant"):
-    price: dict = {
-        "carrier": "heat",
-        "direction": direction,
-        "kind": tariff_kind,
-    }
-    if tariff_kind == "constant":
-        price["value"] = {"value": "0.7", "unit": "CNY/kWh"}
-    else:
-        price["ref"] = "b" * 64
-        price["series_meta"] = {
-            "resolution": "1h",
-            "point_count": POINTS,
-            "unit": "CNY/kWh",
-        }
+POINTS = 8760
+
+
+def _finance_payload() -> dict:
     return {
         "schema": "ies.finance-profile",
         "schema_version": "1.0.0",
@@ -133,32 +122,62 @@ def _finance_payload(direction: str = "purchase", tariff_kind: str = "constant")
             "currency": "CNY",
             "base_year": 2025,
             "price_basis": "tax_inclusive",
-            "cost_method": "fixed_plus_linear",
         },
-        "demand_charges": {},
-        "taxes": {},
         "credit_pools": {},
-        "tax_rules": {},
+        "tax_categories": {
+            "cap_equip": {
+                "kind": "capital",
+                "display_name": "通用设备资本化",
+                "vat_rate": {"value": "0", "unit": "1"},
+                "deductible_ratio": {"value": "1", "unit": "1"},
+                "credit_pool": None,
+                "depreciation": {
+                    "method": "straight_line",
+                    "life_years": 20,
+                    "residual_ratio": {"value": "0.05", "unit": "1"},
+                    "salvage_recovery": False,
+                },
+            },
+            "op_elec": {
+                "kind": "operating",
+                "display_name": "电力能源购售",
+                "vat_rate": {"value": "0", "unit": "1"},
+                "deductible_ratio": {"value": "1", "unit": "1"},
+                "credit_pool": None,
+                "cit_included": True,
+            },
+            "op_heat": {
+                "kind": "operating",
+                "display_name": "热力能源购售",
+                "vat_rate": {"value": "0", "unit": "1"},
+                "deductible_ratio": {"value": "1", "unit": "1"},
+                "credit_pool": None,
+                "cit_included": True,
+            },
+            "op_maint": {
+                "kind": "operating",
+                "display_name": "运行维护费用",
+                "vat_rate": {"value": "0", "unit": "1"},
+                "deductible_ratio": {"value": "1", "unit": "1"},
+                "credit_pool": None,
+                "cit_included": True,
+            },
+        },
+        "surtaxes": {},
+        "income_tax": {
+            "enabled": False,
+            "rate": {"value": "0.25", "unit": "1"},
+            "loss_carryforward_years": 5,
+            "opening_losses": [],
+        },
         "net_cashflows": {},
-        "finance_types": {
-            "tank_sys": {
-                "annual_fixed_om": {
-                    "linear": {"cap": {"unit_cost": {"value": "35", "unit": "CNY/kW/a"}}}
-                },
-                "period_variable_om": {
-                    "linear": {"thr": {"unit_cost": {"value": "0.01", "unit": "CNY/kWh"}}}
-                },
-            }
-        },
-        "energy_prices": {
-            "heat_import": price,
-        },
+        "amounts": {},
+        "cash_movements": {},
+        "assets": {},
     }
 
 
 FINANCE_PAYLOAD = _finance_payload()
-
-POINTS = 8760
 
 
 def _contribution(yaml_text: str):
@@ -169,7 +188,26 @@ def _contribution(yaml_text: str):
     return built.contribution
 
 
-def _artifact_doc(*, bilinear: bool = False) -> dict:
+def _artifact_doc(
+    *,
+    bilinear: bool = False,
+    tariff_direction: str = "purchase",
+    tariff_kind: str = "constant",
+) -> dict:
+    pricing: dict
+    if tariff_kind == "constant":
+        pricing = {"kind": "constant", "value": {"value": "0.7", "unit": "CNY/kWh"}}
+    else:
+        pricing = {
+            "kind": "time_series",
+            "mode": "data_full",
+            "ref": "b" * 64,
+            "series_meta": {
+                "resolution": "1h",
+                "point_count": POINTS,
+                "unit": "CNY/kWh",
+            },
+        }
     devices: dict = {
         "heater1": {
             "definition": {"id": "acme.device.heater"},
@@ -182,6 +220,25 @@ def _artifact_doc(*, bilinear: bool = False) -> dict:
             "asset_origin": "new",
             "properties": {"rated_kw": {"value": 60, "unit": "kW"}},
             "predefined_interfaces": {"flow": {"mode": "constant", "value": 5}},
+            "economics": {
+                "maintenance": [
+                    {
+                        "id": "annual_om",
+                        "kind": "annual_constant",
+                        "tax_category": "op_maint",
+                        "property": "rated_kw",
+                        "unit_cost": {"value": "35", "unit": "CNY/kW/a"},
+                    },
+                    {
+                        "id": "var_om",
+                        "kind": "interface_flow",
+                        "tax_category": "op_maint",
+                        "interface": "flow",
+                        "aggregation": "integrate_positive",
+                        "unit_cost": {"value": "0.01", "unit": "CNY/kWh"},
+                    },
+                ],
+            },
         },
         "load1": {
             "definition": {"id": "acme.device.load"},
@@ -190,19 +247,17 @@ def _artifact_doc(*, bilinear: bool = False) -> dict:
             "predefined_interfaces": {
                 "heat_demand": {"mode": "constant", "value": 7}
             },
-        },
-    }
-    bindings: dict = {
-        "heater1": {"type": "none"},
-        "tank1": {
-            "type": "costed",
-            "finance_type": "tank_sys",
-            "drivers": {
-                "cap": {"property": "rated_kw"},
-                "thr": {"interface": "flow", "aggregation": "integrate_positive"},
+            "economics": {
+                "energy_tariffs": {
+                    "heat_in": {
+                        "direction": tariff_direction,
+                        "tax_category": "op_heat",
+                        "aggregation": "integrate_positive",
+                        "pricing": pricing,
+                    },
+                },
             },
         },
-        "load1": {"type": "none"},
     }
     if bilinear:
         devices["bl1"] = {
@@ -211,7 +266,6 @@ def _artifact_doc(*, bilinear: bool = False) -> dict:
             "properties": {},
             "predefined_interfaces": {},
         }
-        bindings["bl1"] = {"type": "none"}
     else:
         devices["hub1"] = {
             "definition": {"id": "acme.device.hub"},
@@ -219,7 +273,11 @@ def _artifact_doc(*, bilinear: bool = False) -> dict:
             "properties": {},
             "predefined_interfaces": {},
         }
-        bindings["hub1"] = {"type": "none"}
+    tariff_ident = (
+        "load1__heat_in__energy_purchase"
+        if tariff_direction == "purchase"
+        else "load1__heat_in__energy_sale"
+    )
     return {
         "schema": "ies.assembly",
         "schema_version": "1.0.0",
@@ -240,24 +298,10 @@ def _artifact_doc(*, bilinear: bool = False) -> dict:
             },
             "profile_id": "cn-north-demo",
         },
-        "finance_binding": {"instances": bindings},
-        "demand_bindings": {},
-        "tariff_bindings": {
-            "import_meter": {
-                "price": "heat_import",
-                "instance": "load1",
-                "interface": "heat_in",
-                "aggregation": "integrate_positive",
-            },
-        },
         "planning": {
             "objective": {
                 "sense": "minimize",
-                "expression": (
-                    "1 year * tank1__annual_fixed_om"
-                    " + tank1__period_variable_om"
-                    " + import_meter__period_energy_purchase"
-                ),
+                "expression": f"tank1__maintenance + {tariff_ident}",
             },
             "variables": {
                 "tank_cap": {
@@ -284,7 +328,7 @@ def _artifact_doc(*, bilinear: bool = False) -> dict:
 
 
 def _evaluation_n(n: int):
-    """合成评价确认（K=0、E=N，无付款、无维护，冻结值直传）。"""
+    """合成评价确认（K=0、E=N，无付款，冻结值直传）。"""
     from iesplan.finance import EvaluationInput
 
     return EvaluationInput(
@@ -293,7 +337,6 @@ def _evaluation_n(n: int):
         operation_years=n,
         discount_rate=0.08,
         construction_payments=(),
-        maintenance_expenses=(),
     )
 
 
@@ -305,7 +348,11 @@ def _inputs(
     prices: tuple = (),
     objective: str | None = None,
 ):
-    doc = _artifact_doc(bilinear=bilinear)
+    doc = _artifact_doc(
+        bilinear=bilinear,
+        tariff_direction=tariff_direction,
+        tariff_kind=tariff_kind,
+    )
     if objective is not None:
         doc["planning"]["objective"]["expression"] = objective
     artifact = ValidatedAssemblyArtifact(
@@ -323,7 +370,7 @@ def _inputs(
         if inst in doc["devices"]
     }
     finance = merge_effective(
-        FinanceProfile.from_dict(_finance_payload(tariff_direction, tariff_kind)), None
+        FinanceProfile.from_dict(_finance_payload()), None
     )
     result = materialize_non_predictive_series(artifact, {}, operation_years=1)
     if prices:
@@ -335,7 +382,7 @@ def _inputs(
         )
     config = CalculationConfig(
         mode="planning",
-        generator="acme.generator@1.0.0",
+        generator="ies.generator.highs_milp@1.2.0",
         solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=600,
@@ -351,12 +398,12 @@ def _price_values(head: tuple) -> tuple:
 
 
 def _priced_inputs(direction: str, head: tuple, objective: str):
-    """时变价格直接输入：heat_import 改 time_series + 第三项价格区。"""
+    """时变价格直接输入：load1.heat_in 改 time_series + 第三项价格区。"""
     from iesplan.computation import MaterializedPriceSeries
 
     prices = (
         MaterializedPriceSeries(
-            price_id="heat_import",
+            price_id="load1__heat_in",
             point_count=POINTS,
             resolution="1h",
             unit="CNY/kWh",
@@ -446,7 +493,7 @@ def test_objective_scaled_power_keeps_si() -> None:
 def test_objective_exotic_dimension_rejected() -> None:
     """复合量纲（CNY/年）无可报告业务单位，超出首版能力明确拒绝。"""
     artifact, models, materialized, finance, config, evaluation = _inputs(
-        objective="tank1__annual_fixed_om"
+        objective="tank1__maintenance / 1 year"
     )
     with pytest.raises(LoweringUnsupportedError):
         build_project_model(artifact, models, materialized, finance, config, evaluation)
@@ -588,6 +635,24 @@ def _island_doc() -> dict:
                 {"heat_demand": {"mode": "constant", "value": 7}}
                 if inst == "load1" else {}
             ),
+            **(
+                {
+                    "economics": {
+                        "energy_tariffs": {
+                            "heat_in": {
+                                "direction": "purchase",
+                                "tax_category": "op_heat",
+                                "aggregation": "integrate_positive",
+                                "pricing": {
+                                    "kind": "constant",
+                                    "value": {"value": "0.7", "unit": "CNY/kWh"},
+                                },
+                            },
+                        },
+                    },
+                }
+                if inst == "load1" else {}
+            ),
         }
     return {
         "schema": "ies.assembly",
@@ -612,21 +677,10 @@ def _island_doc() -> dict:
             },
             "profile_id": "cn-north-demo",
         },
-        "finance_binding": {
-            "instances": {inst: {"type": "none"} for inst in devices}
-        },
-        "tariff_bindings": {
-            "import_meter": {
-                "price": "heat_import",
-                "instance": "load1",
-                "interface": "heat_in",
-                "aggregation": "integrate_positive",
-            },
-        },
         "planning": {
             "objective": {
                 "sense": "minimize",
-                "expression": "import_meter__period_energy_purchase",
+                "expression": "load1__heat_in__energy_purchase",
             },
             "variables": {},
             "constraints": {},
@@ -649,7 +703,7 @@ def _island_inputs():
     result = materialize_non_predictive_series(artifact, {}, operation_years=1)
     config = CalculationConfig(
         mode="planning",
-        generator="acme.generator@1.0.0",
+        generator="ies.generator.highs_milp@1.2.0",
         solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=600,
@@ -701,32 +755,32 @@ def _gen_inputs():
             "asset_origin": "new",
             "properties": {},
             "predefined_interfaces": {},
+            "economics": {
+                "maintenance": [
+                    {
+                        "id": "annual_om",
+                        "kind": "annual_constant",
+                        "tax_category": "op_maint",
+                        "property": "cap_kw",
+                        "unit_cost": {"value": "35", "unit": "CNY/kW/a"},
+                    },
+                    {
+                        "id": "var_om",
+                        "kind": "interface_flow",
+                        "tax_category": "op_maint",
+                        "interface": "power_out",
+                        "aggregation": "integrate_positive",
+                        "unit_cost": {"value": "0.01", "unit": "CNY/kWh"},
+                    },
+                ],
+            },
         },
     }
     doc["connections"] = {}
-    doc["finance_binding"] = {
-        "instances": {
-            "gen1": {
-                "type": "costed",
-                "finance_type": "tank_sys",
-                "drivers": {
-                    "cap": {"property": "cap_kw"},
-                    "thr": {
-                        "interface": "power_out",
-                        "aggregation": "integrate_positive",
-                    },
-                },
-            }
-        }
-    }
-    doc["tariff_bindings"] = {}
     doc["planning"] = {
         "objective": {
             "sense": "minimize",
-            "expression": (
-                "1 year * gen1__annual_fixed_om"
-                " + gen1__period_variable_om"
-            ),
+            "expression": "gen1__maintenance",
         },
         "variables": {
             "gen_cap": {
@@ -761,7 +815,7 @@ def _gen_inputs():
     result = materialize_non_predictive_series(artifact, {}, operation_years=1)
     config = CalculationConfig(
         mode="planning",
-        generator="acme.generator@1.0.0",
+        generator="ies.generator.highs_milp@1.2.0",
         solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=600,
@@ -810,10 +864,10 @@ def test_planning_takeover_bounds_follow_planning_var() -> None:
 def _gen_fixed_inputs():
     """首年建设 + 正固定费输入（必建变量，下界 10 > 0）。
 
-    finance 取线性费率载荷并追加 upfront 分量：固定 900000 CNY 计一次，
+    在 gen1.economics 追加 construction 项：固定 900000 CNY 计一次，
     容量线性 3500 CNY/kW 跟随建设量。返回 (model, decls)。
     """
-    _artifact, models, _materialized, _finance, config, _ = _gen_inputs()
+    _artifact, models, _materialized, finance, config, _ = _gen_inputs()
     doc = json.loads(_artifact.canonical_text)
     doc["planning"]["variables"] = {
         "gen_cap": {
@@ -824,12 +878,19 @@ def _gen_fixed_inputs():
             "unit": "kW",
         },
     }
-    payload = _finance_payload()
-    payload["finance_types"]["tank_sys"]["upfront_capex"] = {
-        "fixed": {"value": "900000", "unit": "CNY"},
-        "linear": {"cap": {"unit_cost": {"value": "3500", "unit": "CNY/kW"}}},
-    }
-    finance = merge_effective(FinanceProfile.from_dict(payload), None)
+    doc["devices"]["gen1"]["economics"]["construction"] = [
+        {
+            "id": "equip",
+            "tax_category": "cap_equip",
+            "fixed": {"value": "900000", "unit": "CNY"},
+            "linear": [
+                {
+                    "property": "cap_kw",
+                    "unit_cost": {"value": "3500", "unit": "CNY/kW"},
+                },
+            ],
+        },
+    ]
     artifact = ValidatedAssemblyArtifact(
         canonical_text=json.dumps(doc), receipt=ValidationReceipt(),
     )
@@ -846,30 +907,27 @@ def _gen_fixed_inputs():
 
 
 def test_mandatory_fixed_charge_counted_once() -> None:
-    """必建变量 + 正固定费：固定费按常数计一次，容量费跟随建设量。
-
-    下界 > 0 时建设必然发生，常数计费精确；可选建设 + 正固定费在
-    输入边界拒收（见提交边界测试），不进入生成器。
-    """
+    """必建变量 + 正固定费：固定费按常数计一次，容量费跟随建设量。"""
     _, decls = _gen_fixed_inputs()
-    upfront = decls["gen1__upfront_capex"]
+    upfront = decls["gen1__construction"]
     assert upfront["unit"] == "CNY"
+    assert upfront["caliber"] == "upfront"
     assert upfront["constant"] == pytest.approx(900000.0)
     assert upfront["terms"] == {"gen_cap": pytest.approx(3.5)}
+    assert decls["gen1__construction__equip"] == upfront
 
 
 def test_single_build_om_ident_is_annual_rate() -> None:
-    """首年建设下 annual_fixed_om 标识符为年费率×建设量（按年值）。
-
-    在产全期即建设量，无年平均；用户要多年金额须在目标中显式乘时长。
-    """
+    """1.8.0 单年运行下 annual_constant 维护项标识符为整期金额（N=1 年金额）。"""
     artifact, models, materialized, finance, _, _ = _gen_inputs()
     decls = finance_component_declarations(
         artifact, models, materialized, finance, _evaluation_n(1)
     )
-    annual = decls["gen1__annual_fixed_om"]
-    rate_si = _to_internal(35.0, "CNY/kW/a")
-    assert annual["terms"] == {"gen_cap": pytest.approx(rate_si)}
+    annual = decls["gen1__maintenance__annual_om"]
+    assert annual["unit"] == "CNY"
+    assert annual["caliber"] == "period"
+    rate_yr = _to_internal(35.0, "CNY/kW/a") * 31536000.0
+    assert annual["terms"] == {"gen_cap": pytest.approx(rate_yr)}
     assert annual["constant"] == pytest.approx(0.0)
 
 
@@ -928,7 +986,7 @@ def test_empty_series_builds_full_two_year_horizon_from_evaluation() -> None:
     assert {s.point_count for s in materialized.series} == {17520}
     config = CalculationConfig(
         mode="planning",
-        generator="acme.generator@1.0.0",
+        generator="ies.generator.highs_milp@1.2.0",
         solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=600,
@@ -944,17 +1002,12 @@ def test_empty_series_builds_full_two_year_horizon_from_evaluation() -> None:
 
 
 def test_static_capacity_om_stays_constant_annual_rate() -> None:
-    """静态容量年费恒为恒定年率：分量内部绝不乘 N。
-
-    N=1 与 N=2 给出同一常数（60kW 额定 × 年费率），无变量项；
-    用户要全期金额须在目标中显式乘时长。本测试锁定既有行为，
-    新旧代码同绿。
-    """
-    expected = _to_internal(60.0, "kW") * _to_internal(35.0, "CNY/kW/a")
+    """1.8.0 静态容量维护项按运行年数累计全期金额（60kW × 35 CNY/kW/a × N）。"""
+    per_year = _to_internal(60.0, "kW") * _to_internal(35.0, "CNY/kW/a") * 31536000.0
     for years in (1, 2):
-        annual = _static_om_decls(years)["tank1__annual_fixed_om"]
+        annual = _static_om_decls(years)["tank1__maintenance__annual_om"]
         assert dict(annual["terms"]) == {}
-        assert annual["constant"] == pytest.approx(expected)
+        assert annual["constant"] == pytest.approx(per_year * years)
 
 
 def _pv_25c_inputs():
@@ -988,8 +1041,6 @@ def _pv_25c_inputs():
             },
         },
         "connections": {},
-        "finance_binding": {"instances": {}},
-        "tariff_bindings": {},
         "planning": {
             "objective": {"sense": "minimize", "expression": "pv_cap"},
             "variables": {
@@ -1015,7 +1066,7 @@ def _pv_25c_inputs():
     )
     config = CalculationConfig(
         mode="planning",
-        generator="acme.generator@1.0.0",
+        generator="ies.generator.highs_milp@1.2.0",
         solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=600,
@@ -1051,11 +1102,7 @@ def test_sale_tariff_sign_flips() -> None:
     """
     artifact, models, materialized, finance, config, evaluation = _inputs(
         tariff_direction="sale",
-        objective=(
-            "1 year * tank1__annual_fixed_om"
-            " + tank1__period_variable_om"
-            " + import_meter__period_energy_sale"
-        ),
+        objective="tank1__maintenance + load1__heat_in__energy_sale",
     )
     model, _, _ = build_project_model(artifact, models, materialized, finance, config, evaluation)
     coeffs = _coeffs(model.objective)
@@ -1065,11 +1112,7 @@ def test_sale_tariff_sign_flips() -> None:
     with pytest.raises(ExpressionError):
         artifact2, models2, materialized2, finance2, config2, _ = _inputs(
             tariff_direction="sale",
-            objective=(
-                "1 year * tank1__annual_fixed_om"
-                " + tank1__period_variable_om"
-                " + import_meter__period_energy_purchase"
-            ),
+            objective="tank1__maintenance + load1__heat_in__energy_purchase",
         )
         build_project_model(artifact2, models2, materialized2, finance2, config2, evaluation)
 
@@ -1083,11 +1126,7 @@ def test_time_series_tariff_pointwise_purchase() -> None:
     artifact, models, materialized, finance, config, evaluation = _priced_inputs(
         "purchase",
         (0.5, 0.0, -0.25),
-        (
-            "1 year * tank1__annual_fixed_om"
-            " + tank1__period_variable_om"
-            " + import_meter__period_energy_purchase"
-        ),
+        "tank1__maintenance + load1__heat_in__energy_purchase",
     )
     model, _, _ = build_project_model(artifact, models, materialized, finance, config, evaluation)
     coeffs = _coeffs(model.objective)
@@ -1102,11 +1141,7 @@ def test_time_series_tariff_pointwise_sale() -> None:
     artifact, models, materialized, finance, config, evaluation = _priced_inputs(
         "sale",
         (0.5, 0.0, -0.25),
-        (
-            "1 year * tank1__annual_fixed_om"
-            " + tank1__period_variable_om"
-            " + import_meter__period_energy_sale"
-        ),
+        "tank1__maintenance + load1__heat_in__energy_sale",
     )
     model, _, _ = build_project_model(artifact, models, materialized, finance, config, evaluation)
     coeffs = _coeffs(model.objective)
@@ -1176,30 +1211,33 @@ def test_mps_tiny_maximize_model_exact_text() -> None:
 def test_finance_component_declarations_cover_produced_idents() -> None:
     """分量声明覆盖全部已声明产出分量，与目标写法无关。
 
-    mini 夹具（购电绑定）：tank1(new) 的 tank_sys 未声明 upfront_capex
-    → 不声明、不补零；annual_fixed_om 量纲为币种/年；计费绑定只声明
-    与价格方向一致的 purchase 后缀，反向 sale 后缀不存在（装配闸门
-    同理阻断，见 direction_suffix_mismatch）。
+    mini 夹具（购电绑定）：tank1(new) 未声明 construction → 不声明、不补零；
+    maintenance 声明聚合项及明细项（单位 CNY，口径 period）；计费端口只声明
+    与方向一致的 energy_purchase 后缀，反向 sale 后缀不存在。
     """
     artifact, models, materialized, finance, _config, _ = _inputs()
     decls = finance_component_declarations(artifact, models, materialized, finance, _evaluation_n(1))
     assert set(decls) == {
-        "tank1__annual_fixed_om",
-        "tank1__period_variable_om",
-        "import_meter__period_energy_purchase",
+        "tank1__maintenance",
+        "tank1__maintenance__annual_om",
+        "tank1__maintenance__var_om",
+        "load1__heat_in__energy_purchase",
     }
-    annual = decls["tank1__annual_fixed_om"]
-    assert annual["unit"] == "CNY/a"
-    assert annual["caliber"] == "annual"
-    # cap 驱动绑定首年建设容量变量：35 CNY/kW/a → 内部 35/(1000×31536000)。
-    assert annual["terms"] == {
-        "tank_cap": pytest.approx(35.0 / 31536000.0 / 1000.0)
-    }
+    annual = decls["tank1__maintenance__annual_om"]
+    assert annual["unit"] == "CNY"
+    assert annual["caliber"] == "period"
+    assert annual["terms"] == {"tank_cap": pytest.approx(0.035)}
     assert annual["constant"] == pytest.approx(0.0)
-    variable = decls["tank1__period_variable_om"]
+    variable = decls["tank1__maintenance__var_om"]
     assert variable["unit"] == "CNY"
     assert variable["caliber"] == "period"
-    purchase = decls["import_meter__period_energy_purchase"]
+    assert variable["constant"] == pytest.approx(438.0)
+    total_maint = decls["tank1__maintenance"]
+    assert total_maint["unit"] == "CNY"
+    assert total_maint["caliber"] == "period"
+    assert total_maint["terms"] == {"tank_cap": pytest.approx(0.035)}
+    assert total_maint["constant"] == pytest.approx(438.0)
+    purchase = decls["load1__heat_in__energy_purchase"]
     assert purchase["unit"] == "CNY"
     assert purchase["caliber"] == "period"
 
@@ -1207,20 +1245,21 @@ def test_finance_component_declarations_cover_produced_idents() -> None:
 def test_finance_component_sale_binding_declares_sale_only() -> None:
     """售电绑定只声明 sale 后缀：已带负号记账，不与 purchase 双计。
 
-    mini 夹具把 heat_import 方向改为 sale：load1.heat_in 走 LP 逐时
+    mini 夹具把 load1.heat_in 方向改为 sale：load1.heat_in 走 LP 逐时
     变量，8760 项系数均为 −0.7/3.6e6×3600 = −0.0007（与目标系数的
     test_sale_tariff_sign_flips 同源），sale 分量自身为负。
     """
     artifact, models, materialized, finance, _config, _ = _inputs(
-        tariff_direction="sale", objective="import_meter__period_energy_sale",
+        tariff_direction="sale", objective="load1__heat_in__energy_sale",
     )
     decls = finance_component_declarations(artifact, models, materialized, finance, _evaluation_n(1))
     assert set(decls) == {
-        "tank1__annual_fixed_om",
-        "tank1__period_variable_om",
-        "import_meter__period_energy_sale",
+        "tank1__maintenance",
+        "tank1__maintenance__annual_om",
+        "tank1__maintenance__var_om",
+        "load1__heat_in__energy_sale",
     }
-    sale = decls["import_meter__period_energy_sale"]
+    sale = decls["load1__heat_in__energy_sale"]
     assert sale["unit"] == "CNY"
     assert sale["caliber"] == "period"
     assert sale["constant"] == pytest.approx(0.0)

@@ -1,51 +1,49 @@
-"""财务完整性检查(ASM-FIN-001 / ASM-BIND-002)。
+"""设备内聚经济配置与地区财税快照校验（1.8.0: ASM-FIN-001 / ASM-BIND-002 / ASM-TAR-001）。
 
-消费不可变 ``EffectiveFinanceConfig`` 密封对象(调用方显式注入或包内
-文件经 finance 公开边界解析), 校验 finance 精确引用与
-finance_binding(实例缺席/类别/driver 齐全性/量纲)。
-
-依赖方向: 本模块只消费 finance 公开门面(``EffectiveFinanceConfig``、
-``effective_from_yaml``、``FinanceTripletError``)与 core 公共契约;
-快照本身的字头与领域约束由 finance 域在签发/解析边界负责, 本层不
-复制字段校验(宪法 §2.6), 只做装配引用身份与绑定语义判定。
+消费不可变 ``EffectiveFinanceConfig`` 密封对象（含地区通用 ``tax_categories``），
+按实例 ``asset_origin``（``existing`` / ``new``）严格二分校验 ``devices.<id>.economics``：
+- ``existing``：仅允许单向非负端口 ``energy_tariffs``（常量 / 分时序列 / 分月日曲线 /
+  按自然月梯度计价）及可选 ``max_capacity_charge``，禁止 ``construction`` / ``maintenance``；
+- ``new``：仅允许有序 ``construction[]`` 多科目列表与混合相加 ``maintenance[]`` 列表，
+  禁止 ``energy_tariffs``。
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from decimal import Decimal, InvalidOperation
+from math import isfinite
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from iesplan.assembly.diags import (
     ASM_COST_BIND_INVALID,
     ASM_FIN_INVALID,
+    ASM_TAR_INVALID,
 )
 from iesplan.assembly.diags import make_asm_diag as make_diag
 from iesplan.core.diagnostics import Diagnostic
-from iesplan.core.units import UnitError, dims_of
+from iesplan.core.units import UnitError, dims_of, normalize_unit
 from iesplan.core.yamlmini import YamlParseError
 from iesplan.finance import (
-    CostComponent,
+    DAY_POINTS,
+    CapitalTaxCategory,
     EffectiveFinanceConfig,
     FinanceTripletError,
-    FinanceTypeEntry,
+    Money,
+    OperatingTaxCategory,
+    SeriesMeta,
     effective_from_yaml,
+    parse_price_series_file,
 )
 
-#: 量纲多重集键(与 core.units dims_of 口径一致；energy 与 power×time 为不同键)
 _DIM_TIME = "time"
 _DIM_POWER = "power"
 _DIM_ENERGY = "energy"
 
-#: 增量语义下的分量集合: new 计入全量分量；existing 只计入周期可变分量
-_COMPONENTS_NEW: tuple[str, ...] = ("upfront_capex", "annual_fixed_om", "period_variable_om")
-_COMPONENTS_EXISTING: tuple[str, ...] = ("period_variable_om",)
 
-
-def add_dimensions(left: Mapping, right: Mapping) -> dict:
-    """量纲多重集加法(指数可正可负；零指数删除)。
-
-    注意：collections.Counter 的 + 运算符丢弃零与负计数，不可用于量纲运算。
-    """
+def add_dimensions(left: Mapping[str, int], right: Mapping[str, int]) -> dict[str, int]:
+    """量纲多重集加法（指数可正可负；零指数删除）。"""
     out = dict(left)
     for key, value in right.items():
         out[key] = out.get(key, 0) + value
@@ -54,41 +52,108 @@ def add_dimensions(left: Mapping, right: Mapping) -> dict:
     return out
 
 
+def driver_dimensions(target_unit: str, aggregation: str | None) -> dict[str, int]:
+    """归一化端口聚合量纲（integrate_positive 将功率转为能量或消去 time^-1）。"""
+    dims = dict(dims_of(target_unit))
+    if aggregation == "integrate_positive":
+        if dims == {_DIM_POWER: 1}:
+            return {_DIM_ENERGY: 1}
+        return add_dimensions(dims, {_DIM_TIME: 1})
+    return dims
+
+
+def resolve_tariff_aggregation(port_unit: str, declared: str | None) -> str:
+    """解析端口能源计费聚合算子；省略时按端口单位量纲确定默认算子。"""
+    if declared in ("integrate_positive", "sum_positive"):
+        return declared
+    dims = dict(dims_of(port_unit))
+    if dims == {_DIM_POWER: 1} or dims.get(_DIM_TIME, 0) < 0:
+        return "integrate_positive"
+    return "sum_positive"
+
+
+def nonnegative_instance_lower_bound(
+    spec: Any,
+    instance: Mapping[str, Any],
+    descriptor: Any,
+    *,
+    instance_id: str,
+    planning_variables: Mapping[str, Any],
+) -> bool:
+    """检查经规划变量接管后的端口有效流量下界是否非负（>= 0）。"""
+    if spec.minimum_property_ref is None:
+        return spec.minimum is not None and spec.minimum >= 0
+
+    name = spec.minimum_property_ref
+    property_spec = descriptor.properties.get(name)
+    if property_spec is None:
+        return False
+    for variable in planning_variables.values():
+        if not isinstance(variable, Mapping) or (
+            variable.get("device_ref"),
+            variable.get("parameter"),
+        ) != (instance_id, name):
+            continue
+        lower = variable.get("lower_bound")
+        if lower is None:
+            return True
+        if isinstance(lower, bool) or not isinstance(lower, (int, str)):
+            return False
+        try:
+            bound = Decimal(lower)
+        except (InvalidOperation, ValueError):
+            return False
+        return bound.is_finite() and bound >= 0
+    override = (instance.get("properties") or {}).get(name)
+    value = override.get("value") if isinstance(override, Mapping) else property_spec.value
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and isfinite(value)
+        and value >= 0
+    )
+
+
 def _fail(
     diags: list[Diagnostic],
     code: str,
     field: str,
     reason: str,
-    extra: dict | None = None,
+    extra: dict[str, Any] | None = None,
     object_type: str = "assembly",
     object_id: str = "",
 ) -> None:
-    params: dict = {"reason": reason}
+    params: dict[str, Any] = {"reason": reason}
     if extra:
         params.update(extra)
-    loc: dict = {"object_type": object_type, "field": field}
+    loc: dict[str, Any] = {"object_type": object_type, "field": field}
     if object_id:
         loc["object_id"] = object_id
-    diags.append(
-        make_diag(
-            code,
-            severity="error",
-            blocking=True,
-            params=params,
-            location=loc,
-        )
-    )
+    diags.append(make_diag(code, severity="error", blocking=True, params=params, location=loc))
 
 
-def _fin_fail(diags, field, reason, extra=None):
+def _fin_fail(diags: list[Diagnostic], field: str, reason: str, extra: dict[str, Any] | None = None) -> None:
     _fail(diags, ASM_FIN_INVALID, field, reason, extra)
 
 
-def _cost_fail(diags, field, reason, extra=None, object_id=""):
-    _fail(
-        diags, ASM_COST_BIND_INVALID, field, reason, extra,
-        object_type="device", object_id=object_id,
-    )
+def _cost_fail(
+    diags: list[Diagnostic],
+    field: str,
+    reason: str,
+    extra: dict[str, Any] | None = None,
+    object_id: str = "",
+) -> None:
+    _fail(diags, ASM_COST_BIND_INVALID, field, reason, extra, object_type="device", object_id=object_id)
+
+
+def _tar_fail(
+    diags: list[Diagnostic],
+    field: str,
+    reason: str,
+    extra: dict[str, Any] | None = None,
+    object_id: str = "",
+) -> None:
+    _fail(diags, ASM_TAR_INVALID, field, reason, extra, object_type="device", object_id=object_id)
 
 
 def resolve_finance_snapshot(
@@ -97,51 +162,26 @@ def resolve_finance_snapshot(
     finance_snapshots: Mapping[str, EffectiveFinanceConfig] | None,
     diags: list[Diagnostic],
 ) -> EffectiveFinanceConfig | None:
-    """finance 精确引用 → 密封有效快照(引用缺失/解析失败/身份不符阻断)。
-
-    kind=object: 调用方显式注入的密封对象(可信流程由项目 revision 恢复,
-    手写/包交换由调用方经 finance 公开边界解析后注入); 只判定引用身份,
-    不重验快照字段。
-    kind=relative_file: 用户输入边界, 文件文本经 finance 唯一公开解析
-    器校验一次(异常映射为诊断, 不复制字段规则)。
-    """
+    """finance 精确引用 → 密封有效财税快照（引用缺失/解析失败/身份不符阻断）。"""
     finance = doc.get("finance") or {}
     ref = finance.get("ref") or {}
     kind = ref.get("kind")
     declared_profile = finance.get("profile_id")
-    snapshot = None
+    snapshot: EffectiveFinanceConfig | None = None
     if kind == "object":
         object_id = ref.get("object_id")
         snapshot = (finance_snapshots or {}).get(object_id)
         if snapshot is None:
-            _fin_fail(
-                diags,
-                "finance.ref.object_id",
-                "snapshot_unavailable",
-                {"object_id": object_id},
-            )
+            _fin_fail(diags, "finance.ref.object_id", "snapshot_unavailable", {"object_id": object_id})
             return None
     elif kind == "relative_file":
         if package_dir is None:
-            _fin_fail(
-                diags,
-                "finance.ref.path",
-                "package_dir_required",
-                {"path": ref.get("path")},
-            )
+            _fin_fail(diags, "finance.ref.path", "package_dir_required", {"path": ref.get("path")})
             return None
         full_path = Path(package_dir) / str(ref.get("path"))
         try:
             text = full_path.read_bytes().decode("utf-8")
-        except OSError as exc:
-            _fin_fail(
-                diags,
-                "finance.ref.path",
-                "file_unreadable",
-                {"path": str(full_path), "detail": str(exc)},
-            )
-            return None
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             _fin_fail(
                 diags,
                 "finance.ref.path",
@@ -172,381 +212,710 @@ def resolve_finance_snapshot(
     return snapshot
 
 
-def driver_dimensions(target_unit: str, aggregation: str | None) -> dict:
-    """归一化 driver 量纲。
-
-    scalar 取单位本身；integrate_positive 将功率序列累积为能量
-    (power → energy，与量纲词汇的 energy 键对齐；非功率接口回退为
-    通用量纲加时间维)。
-    """
-    dims = dict(dims_of(target_unit))
-    if aggregation == "integrate_positive":
-        if dims == {_DIM_POWER: 1}:
-            return {_DIM_ENERGY: 1}
-        dims = add_dimensions(dims, {_DIM_TIME: 1})
-    return dims
-
-
-def _expected_dims(component: str, currency: str) -> dict:
-    """分量期望量纲: upfront/period → currency；annual → currency/年。"""
-    expected = dict(dims_of(currency))
-    if component == "annual_fixed_om":
-        expected = add_dimensions(expected, {_DIM_TIME: -1})
-    return expected
-
-
-def linear_drivers(ft_entry: FinanceTypeEntry) -> dict[str, list[tuple[str, str]]]:
-    """{driver: [(component, unit_cost_unit), ...]}(仅 linear 分量声明的 driver)。
-
-    读密封 ``FinanceTypeEntry`` 属性；planning 标识符映射复用同一函数。
-    """
-    out: dict[str, list[tuple[str, str]]] = {}
-    for component in ("upfront_capex", "annual_fixed_om", "period_variable_om"):
-        comp: CostComponent | None = getattr(ft_entry, component)
-        if comp is None:
-            continue
-        for leaf in (comp, *comp.items.values()):
-            for driver, cost in (leaf.linear or {}).items():
-                out.setdefault(driver, []).append((component, cost.unit_cost.unit))
-    return out
-
-
-def required_components(asset_origin: str) -> tuple[str, ...]:
-    """增量语义: new 全量分量；existing 仅周期可变分量。"""
-    if asset_origin == "new":
-        return _COMPONENTS_NEW
-    return _COMPONENTS_EXISTING
-
-
-def required_driver_names(asset_origin: str, ft_entry: FinanceTypeEntry) -> set[str]:
-    """按资产身份计入的分量所需 driver 全集(齐全性判定用)。"""
-    needed: set[str] = set()
-    for component in required_components(asset_origin):
-        comp: CostComponent | None = getattr(ft_entry, component)
-        if comp is not None:
-            for leaf in (comp, *comp.items.values()):
-                needed.update(leaf.linear or {})
-    return needed
-
-
-def check_finance_binding(
-    doc: Mapping[str, Any],
-    snapshot: EffectiveFinanceConfig,
-    registry,
+def _resolve_price_series_meta(
+    source: Mapping[str, Any],
+    *,
+    field: str,
+    package_dir: str | Path | None,
+    dataset_contents: Mapping[str, Mapping[str, Any]] | None,
     diags: list[Diagnostic],
-) -> None:
-    """finance_binding: 实例全覆盖 + costed/none 语义 + driver 齐全性 + 量纲。"""
-    devices = doc.get("devices") or {}
-    instances = ((doc.get("finance_binding") or {}).get("instances")) or {}
-    for dev_id in devices:
-        if dev_id not in instances:
-            _cost_fail(
-                diags,
-                f"finance_binding.instances.{dev_id}",
-                "instance_missing",
-                {"instance": dev_id},
-                object_id=str(dev_id),
-            )
-    for inst_id, entry in instances.items():
-        if inst_id not in devices:
-            _cost_fail(
-                diags,
-                f"finance_binding.instances.{inst_id}",
-                "unknown_instance",
-                {"instance": inst_id},
-            )
-            continue
-        if not isinstance(entry, Mapping):
-            continue
-        bind_type = entry.get("type")
-        if bind_type == "none":
-            continue
-        if bind_type != "costed":
-            continue
-        finance_type = entry.get("finance_type")
-        ft_entry = snapshot.finance_types.get(finance_type)
-        if ft_entry is None:
-            _cost_fail(
-                diags,
-                f"finance_binding.instances.{inst_id}.finance_type",
-                "finance_type_unknown",
-                {"instance": inst_id, "finance_type": finance_type},
-                object_id=str(inst_id),
-            )
-            continue
-        _check_drivers(doc, snapshot, registry, inst_id, finance_type, ft_entry, entry, diags)
-        _check_cost_occurrence(doc, inst_id, ft_entry, entry, diags)
-    _check_scoped_asset_sources(doc, snapshot, diags)
-
-
-def _check_cost_occurrence(
-    doc: Mapping[str, Any], inst_id: str, finance_type: FinanceTypeEntry,
-    binding: Mapping, diags: list[Diagnostic],
-) -> None:
-    """Validate occurrence on real cost leaves at the public assembly boundary."""
-    raw = binding.get("cost_occurrence", {})
-    if not isinstance(raw, Mapping):
-        _cost_fail(diags, f"finance_binding.instances.{inst_id}.cost_occurrence",
-                   "occurrence_invalid", {"instance": inst_id})
-        return
-    origin = doc["devices"][inst_id]["asset_origin"]
-    available: dict[str, set[str]] = {}
-    for component in required_components(origin):
-        comp = getattr(finance_type, component)
-        if comp is None:
-            continue
-        leaves = set()
-        if comp.fixed is not None:
-            leaves.add(f"{component}.fixed")
-        if comp.linear:
-            leaves.update(f"{component}.linear.{driver}" for driver in comp.linear)
-        available[component] = leaves
-        for item_id, item in comp.items.items():
-            prefix = f"{component}.items.{item_id}"
-            item_leaves = set()
-            if item.fixed is not None:
-                item_leaves.add(f"{prefix}.fixed")
-            if item.linear:
-                item_leaves.update(f"{prefix}.linear.{driver}" for driver in item.linear)
-            available[prefix] = item_leaves
-            leaves.update(item_leaves)
-
-    construction_units = (doc.get("planning") or {}).get("construction_units") or {}
-    used_leaves: set[str] = set()
-    for path, condition in sorted(raw.items()):
-        field = f"finance_binding.instances.{inst_id}.cost_occurrence.{path}"
-        if path in available:
-            covered = available[path]
-        else:
-            covered = {
-                leaf for leaves in available.values() for leaf in leaves if leaf == path
-            }
-        if not covered:
-            _cost_fail(diags, field, "occurrence_unknown_cost_leaf",
-                       {"instance": inst_id, "path": path})
-            continue
-        collision = used_leaves.intersection(covered)
-        if collision:
-            _cost_fail(diags, field, "occurrence_overlapping_paths",
-                       {"instance": inst_id, "paths": sorted(collision)})
-        used_leaves.update(covered)
-        if not isinstance(condition, Mapping):
-            _cost_fail(diags, field, "occurrence_invalid", {"instance": inst_id})
-            continue
-        if condition.get("kind") == "always":
-            if set(condition) != {"kind"}:
-                _cost_fail(diags, field, "occurrence_invalid", {"instance": inst_id})
-        elif condition.get("kind") == "construction_unit":
-            unit = construction_units.get(condition.get("unit_ref"))
-            if set(condition) != {"kind", "unit_ref"} or not isinstance(unit, Mapping) or unit.get("device_ref") != inst_id:
-                _cost_fail(diags, field, "occurrence_unit_wrong_instance",
-                           {"instance": inst_id, "unit_ref": condition.get("unit_ref")})
-        else:
-            _cost_fail(diags, field, "occurrence_kind_invalid", {"instance": inst_id})
-
-def _check_scoped_asset_sources(
-    doc: Mapping[str, Any], snapshot: EffectiveFinanceConfig,
-    diags: list[Diagnostic],
-) -> None:
-    """Resolve scoped capex references only with this project's actual bindings."""
-    devices = doc.get("devices") or {}
-    bindings = (doc.get("finance_binding") or {}).get("instances") or {}
-    sources = []
-    for rule_id, rule in snapshot.tax_rules.items():
-        if not hasattr(rule, "depreciation"):
-            continue
-        for index, entry in enumerate(rule.depreciation):
-            sources.append((f"tax_rules.{rule_id}.depreciation.{index}", entry.base_from, True))
-    for cash_id, entry in snapshot.net_cashflows.items():
-        amount = entry.amount
-        if amount.kind == "source_share":
-            sources.append((f"net_cashflows.{cash_id}.amount.base_from", amount.base_from, False))
-
-    depreciated: set[str] = set()
-    for field, source, is_depreciation in sources:
-        if source.kind != "upfront_capex_net":
-            continue
-        all_matching = {
-            inst_id for inst_id, bind in bindings.items()
-            if isinstance(bind, Mapping) and bind.get("type") == "costed"
-            and bind.get("finance_type") == source.finance_type
-            and isinstance(devices.get(inst_id), Mapping)
-            and devices[inst_id].get("asset_origin") == "new"
-        }
-        chosen = (all_matching if source.scope_kind == "all_new_instances"
-                  else set(source.instances))
-        for inst_id in sorted(chosen):
-            if inst_id not in all_matching:
-                _cost_fail(diags, field, "asset_scope_wrong_new_instance",
-                           {"instance": inst_id, "finance_type": source.finance_type})
-        if is_depreciation:
-            overlap = depreciated & chosen
-            if overlap:
-                _cost_fail(diags, field, "asset_scope_duplicate_depreciation",
-                           {"instances": sorted(overlap)})
-            depreciated.update(chosen)
-
-
-def _check_drivers(
-    doc: Mapping[str, Any],
-    snapshot: EffectiveFinanceConfig,
-    registry,
-    inst_id: str,
-    finance_type: str,
-    ft_entry: FinanceTypeEntry,
-    entry: Mapping,
-    diags: list[Diagnostic],
-) -> None:
-    devices = doc.get("devices") or {}
-    dev = devices.get(inst_id) or {}
-    definition = dev.get("definition") or {}
-    descriptor = registry.get(definition.get("id"))
-    if descriptor is None:
-        return
-    asset_origin = dev.get("asset_origin")
-    declared = linear_drivers(ft_entry)
-    mapped = entry.get("drivers") or {}
-    # driver 必须为该 finance_type 已声明的 driver
-    for driver, target in mapped.items():
-        if driver not in declared:
-            _cost_fail(
-                diags,
-                f"finance_binding.instances.{inst_id}.drivers.{driver}",
-                "driver_undeclared",
-                {"instance": inst_id, "finance_type": finance_type, "driver": driver},
-                object_id=str(inst_id),
-            )
-            continue
-        _check_driver_target(
-            doc, snapshot, descriptor, inst_id, finance_type, driver, target,
-            declared[driver], diags,
-        )
-    # driver 齐全性(按资产身份的增量语义)
-    missing = sorted(d for d in required_driver_names(asset_origin, ft_entry) if d not in mapped)
-    if missing:
-        _cost_fail(
-            diags,
-            f"finance_binding.instances.{inst_id}.drivers",
-            "drivers_incomplete",
-            {
-                "instance": inst_id,
-                "finance_type": finance_type,
-                "asset_origin": asset_origin,
-                "missing": missing,
-            },
-            object_id=str(inst_id),
-        )
-
-
-def _check_driver_target(
-    doc: Mapping[str, Any],
-    snapshot: EffectiveFinanceConfig,
-    descriptor,
-    inst_id: str,
-    finance_type: str,
-    driver: str,
-    target: Any,
-    declarations: list[tuple[str, str]],
-    diags: list[Diagnostic],
-) -> None:
-    """driver 映射目标存在性 + unit_cost×归一化 driver 量纲。"""
-    field = f"finance_binding.instances.{inst_id}.drivers.{driver}"
-    if not isinstance(target, Mapping):
-        return
-    aggregation = None
-    if "property" in target:
-        prop = target["property"]
-        pspec = descriptor.properties.get(prop)
-        if pspec is None:
-            _cost_fail(
-                diags, field, "target_unknown_property",
-                {"instance": inst_id, "property": prop},
-                object_id=str(inst_id),
-            )
-            return
-        target_unit = pspec.unit
-    else:
-        iface_id = target.get("interface")
-        ispec = descriptor.interfaces.get(iface_id)
-        if ispec is None:
-            _cost_fail(
-                diags, field, "target_unknown_interface",
-                {"instance": inst_id, "interface": iface_id},
-                object_id=str(inst_id),
-            )
-            return
-        aggregation = target.get("aggregation")
-        target_unit = ispec.unit
-    try:
-        driver_dims = driver_dimensions(target_unit, aggregation)
-    except UnitError as exc:
-        _cost_fail(
-            diags, field, "driver_unit_unrecognized",
-            {"instance": inst_id, "unit": target_unit, "detail": str(exc)},
-            object_id=str(inst_id),
-        )
-        return
-    is_property_target = "property" in target
-    for component, cost_unit in declarations:
-        # 费率量纲一次解析, 同时供标量业务判断与量纲组合使用; 不可解析
-        # 走唯一 cost_unit_unrecognized 路径, 不吞错继续、不加新校核。
+    object_id: str,
+) -> SeriesMeta | None:
+    """解析价格曲线的 SeriesMeta（优先消费显式 series_meta；path 模式在可用时按 pricecsv 校验）。"""
+    if "series_meta" in source and source["series_meta"] is not None:
         try:
-            rate_dims = dims_of(cost_unit)
-            product = add_dimensions(driver_dims, rate_dims)
-        except UnitError as exc:
-            _cost_fail(
-                diags, field, "cost_unit_unrecognized",
-                {"instance": inst_id, "unit": cost_unit, "detail": str(exc)},
-                object_id=str(inst_id),
-            )
-            return
-        if (
-            component == "period_variable_om"
-            and is_property_target
-            and rate_dims.get(_DIM_TIME, 0) == 0
-        ):
-            # 财务规范禁令(装配公开输入边界执行): 标量 property×无时间
-            # 维度费率不得被 period_variable_om 消费(无年份全期金额)。
-            # 有时间维度费率仍走量纲门禁; upfront/annual 的合法标量驱动
-            # 不在此分支判定(按实际消费分量判断, 不全局拒 property)。
+            return SeriesMeta.from_dict(source["series_meta"], field=f"{field}.series_meta")
+        except FinanceTripletError as exc:
+            _tar_fail(diags, f"{field}.series_meta", "invalid_series_meta", {"detail": str(exc)}, object_id)
+            return None
+
+    path_val = source.get("path")
+    if not isinstance(path_val, str) or not path_val:
+        _tar_fail(diags, field, "price_series_meta_missing", None, object_id)
+        return None
+
+    raw_bytes: bytes | None = None
+    if dataset_contents and path_val in dataset_contents:
+        entry = dataset_contents[path_val]
+        content = entry.get("content") if isinstance(entry, Mapping) else None
+        if isinstance(content, (bytes, bytearray)):
+            raw_bytes = bytes(content)
+        elif isinstance(content, str):
+            raw_bytes = content.encode("utf-8")
+    elif package_dir is not None:
+        full_path = Path(package_dir) / path_val
+        if full_path.is_file():
+            try:
+                raw_bytes = full_path.read_bytes()
+            except OSError as exc:
+                _tar_fail(diags, f"{field}.path", "price_file_unreadable", {"detail": str(exc)}, object_id)
+                return None
+
+    if raw_bytes is None:
+        return None  # 离线手写无实体文件时由提交/包校验闸门检查物理文件存在性
+
+    try:
+        parsed = parse_price_series_file(raw_bytes)
+    except Exception as exc:  # noqa: BLE001
+        _tar_fail(diags, f"{field}.path", "price_file_invalid", {"detail": str(exc)}, object_id)
+        return None
+    return SeriesMeta(
+        resolution=parsed.meta.resolution,
+        point_count=parsed.meta.point_count,
+        unit=parsed.meta.unit,
+    )
+
+
+def _check_price_unit_dims(
+    price_unit: str,
+    port_unit: str,
+    aggregation: str,
+    currency: str,
+    *,
+    field: str,
+    diags: list[Diagnostic],
+    object_id: str,
+) -> None:
+    if not (price_unit == currency or price_unit.startswith(f"{currency}/")):
+        _tar_fail(
+            diags,
+            field,
+            "price_currency_mismatch",
+            {"expected_currency": currency, "actual_unit": price_unit},
+            object_id,
+        )
+        return
+    try:
+        qty_dims = driver_dimensions(port_unit, aggregation)
+        product = add_dimensions(dict(dims_of(price_unit)), qty_dims)
+        expected = dict(dims_of(currency))
+    except UnitError as exc:
+        _tar_fail(diags, field, "price_unit_invalid", {"detail": str(exc)}, object_id)
+        return
+    if product != expected:
+        _tar_fail(
+            diags,
+            field,
+            "price_dimension_mismatch",
+            {"price_unit": price_unit, "port_unit": port_unit, "aggregation": aggregation},
+            object_id,
+        )
+
+
+def _check_existing_economics(
+    dev_id: str,
+    dev: Mapping[str, Any],
+    economics: Mapping[str, Any],
+    descriptor: Any,
+    snapshot: EffectiveFinanceConfig,
+    *,
+    baseline_resolution: str | None,
+    planning_variables: Mapping[str, Any],
+    package_dir: str | Path | None,
+    dataset_contents: Mapping[str, Mapping[str, Any]] | None,
+    diags: list[Diagnostic],
+) -> None:
+    base_field = f"devices.{dev_id}.economics"
+    for forbidden in ("construction", "maintenance"):
+        if forbidden in economics:
             _cost_fail(
                 diags,
-                field,
-                "period_variable_om_scalar_unsupported",
-                {
-                    "instance": inst_id,
-                    "finance_type": finance_type,
-                    "driver": driver,
-                    "driver_unit": target_unit,
-                    "cost_unit": cost_unit,
-                },
-                object_id=str(inst_id),
+                f"{base_field}.{forbidden}",
+                "existing_device_forbids_capex_or_maintenance",
+                {"field": forbidden},
+                dev_id,
             )
-            return
-        if product != _expected_dims(component, snapshot.currency):
+    tariffs = economics.get("energy_tariffs") or {}
+    if not isinstance(tariffs, Mapping):
+        return
+
+    for iface_id, entry in sorted(tariffs.items()):
+        tfield = f"{base_field}.energy_tariffs.{iface_id}"
+        spec = descriptor.interfaces.get(iface_id)
+        if spec is None:
+            _tar_fail(diags, tfield, "interface_unknown", {"interface": iface_id}, dev_id)
+            continue
+        if spec.type not in ("in", "out"):
+            _tar_fail(
+                diags,
+                tfield,
+                "tariff_requires_unidirectional_port",
+                {"interface": iface_id, "type": spec.type},
+                dev_id,
+            )
+            continue
+        if not nonnegative_instance_lower_bound(
+            spec,
+            dev,
+            descriptor,
+            instance_id=dev_id,
+            planning_variables=planning_variables,
+        ):
+            _tar_fail(
+                diags,
+                tfield,
+                "tariff_requires_nonnegative_port",
+                {"interface": iface_id},
+                dev_id,
+            )
+            continue
+
+        cat_id = entry.get("tax_category")
+        cat = snapshot.tax_categories.get(cat_id)
+        if cat is None:
+            _tar_fail(
+                diags,
+                f"{tfield}.tax_category",
+                "tax_category_unknown",
+                {"tax_category": cat_id},
+                dev_id,
+            )
+            continue
+        if not isinstance(cat, OperatingTaxCategory):
+            _tar_fail(
+                diags,
+                f"{tfield}.tax_category",
+                "tariff_requires_operating_category",
+                {"tax_category": cat_id, "actual_kind": cat.kind},
+                dev_id,
+            )
+            continue
+
+        agg = resolve_tariff_aggregation(spec.unit, entry.get("aggregation"))
+        pricing = entry.get("pricing") or {}
+        pkind = pricing.get("kind")
+        pfield = f"{tfield}.pricing"
+
+        if pkind == "constant":
+            try:
+                price_m = Money.from_dict(pricing.get("value"), allow_negative=True, field=f"{pfield}.value")
+            except FinanceTripletError as exc:
+                _tar_fail(diags, f"{pfield}.value", "invalid_price_atom", {"detail": str(exc)}, dev_id)
+            else:
+                _check_price_unit_dims(
+                    price_m.unit, spec.unit, agg, snapshot.currency,
+                    field=f"{pfield}.value", diags=diags, object_id=dev_id,
+                )
+        elif pkind == "time_series":
+            meta = _resolve_price_series_meta(
+                pricing,
+                field=pfield,
+                package_dir=package_dir,
+                dataset_contents=dataset_contents,
+                diags=diags,
+                object_id=dev_id,
+            )
+            if meta is not None:
+                if baseline_resolution and meta.resolution != baseline_resolution:
+                    _tar_fail(
+                        diags,
+                        pfield,
+                        "price_resolution_mismatch",
+                        {"expected": baseline_resolution, "actual": meta.resolution},
+                        dev_id,
+                    )
+                _check_price_unit_dims(
+                    meta.unit, spec.unit, agg, snapshot.currency,
+                    field=pfield, diags=diags, object_id=dev_id,
+                )
+        elif pkind == "monthly_daily":
+            months = pricing.get("months") or {}
+            for m_str in [str(i) for i in range(1, 13)]:
+                msrc = months.get(m_str)
+                if not isinstance(msrc, Mapping):
+                    continue
+                mfield = f"{pfield}.months.{m_str}"
+                meta = _resolve_price_series_meta(
+                    msrc,
+                    field=mfield,
+                    package_dir=package_dir,
+                    dataset_contents=dataset_contents,
+                    diags=diags,
+                    object_id=dev_id,
+                )
+                if meta is not None:
+                    if baseline_resolution and meta.resolution != baseline_resolution:
+                        _tar_fail(
+                            diags,
+                            mfield,
+                            "price_resolution_mismatch",
+                            {"expected": baseline_resolution, "actual": meta.resolution},
+                            dev_id,
+                        )
+                    if meta.point_count != DAY_POINTS.get(meta.resolution):
+                        _tar_fail(
+                            diags,
+                            mfield,
+                            "monthly_daily_point_count_invalid",
+                            {"expected": DAY_POINTS.get(meta.resolution), "actual": meta.point_count},
+                            dev_id,
+                        )
+                    _check_price_unit_dims(
+                        meta.unit, spec.unit, agg, snapshot.currency,
+                        field=mfield, diags=diags, object_id=dev_id,
+                    )
+        elif pkind == "monthly_tiered":
+            tiers = pricing.get("tiers") or []
+            if len(tiers) < 2:
+                _tar_fail(diags, f"{pfield}.tiers", "tiered_requires_at_least_two_tiers", None, dev_id)
+            else:
+                expected_qty_dims = driver_dimensions(spec.unit, agg)
+                prev_up_to: Decimal | None = None
+                prev_unit_norm: str | None = None
+                for idx, tier in enumerate(tiers):
+                    tr_field = f"{pfield}.tiers[{idx}]"
+                    is_last = idx == len(tiers) - 1
+                    up_to_raw = tier.get("up_to")
+                    if is_last:
+                        if up_to_raw is not None:
+                            _tar_fail(
+                                diags,
+                                f"{tr_field}.up_to",
+                                "last_tier_up_to_must_be_null",
+                                None,
+                                dev_id,
+                            )
+                    else:
+                        if up_to_raw is None:
+                            _tar_fail(
+                                diags,
+                                f"{tr_field}.up_to",
+                                "non_final_tier_up_to_required",
+                                None,
+                                dev_id,
+                            )
+                        else:
+                            try:
+                                up_m = Money.from_dict(up_to_raw, field=f"{tr_field}.up_to")
+                            except FinanceTripletError as exc:
+                                _tar_fail(
+                                    diags, f"{tr_field}.up_to", "invalid_tier_threshold",
+                                    {"detail": str(exc)}, dev_id,
+                                )
+                            else:
+                                if up_m.value <= 0:
+                                    _tar_fail(
+                                        diags,
+                                        f"{tr_field}.up_to",
+                                        "tier_up_to_must_be_positive",
+                                        None,
+                                        dev_id,
+                                    )
+                                try:
+                                    u_dims = dict(dims_of(up_m.unit))
+                                    u_norm = normalize_unit(up_m.unit)
+                                except UnitError as exc:
+                                    _tar_fail(
+                                        diags, f"{tr_field}.up_to", "tier_unit_invalid",
+                                        {"detail": str(exc)}, dev_id,
+                                    )
+                                else:
+                                    if u_dims != expected_qty_dims:
+                                        _tar_fail(
+                                            diags,
+                                            f"{tr_field}.up_to",
+                                            "tier_threshold_dimension_mismatch",
+                                            {"expected": expected_qty_dims, "actual": u_dims},
+                                            dev_id,
+                                        )
+                                    elif prev_unit_norm is not None and u_norm != prev_unit_norm:
+                                        _tar_fail(
+                                            diags,
+                                            f"{tr_field}.up_to",
+                                            "tier_threshold_unit_mismatch",
+                                            {"expected": prev_unit_norm, "actual": u_norm},
+                                            dev_id,
+                                        )
+                                    else:
+                                        prev_unit_norm = u_norm
+                                        if prev_up_to is not None and up_m.value <= prev_up_to:
+                                            _tar_fail(
+                                                diags,
+                                                f"{tr_field}.up_to",
+                                                "tier_up_to_must_strictly_increase",
+                                                {"prev": str(prev_up_to), "actual": str(up_m.value)},
+                                                dev_id,
+                                            )
+                                        prev_up_to = up_m.value
+                    try:
+                        pr_m = Money.from_dict(
+                            tier.get("price"), allow_negative=True, field=f"{tr_field}.price"
+                        )
+                    except FinanceTripletError as exc:
+                        _tar_fail(
+                            diags, f"{tr_field}.price", "invalid_price_atom", {"detail": str(exc)}, dev_id
+                        )
+                    else:
+                        _check_price_unit_dims(
+                            pr_m.unit, spec.unit, agg, snapshot.currency,
+                            field=f"{tr_field}.price", diags=diags, object_id=dev_id,
+                        )
+
+        mcc = entry.get("max_capacity_charge")
+        if mcc is not None:
+            mfield = f"{tfield}.max_capacity_charge"
+            if dict(dims_of(spec.unit)) != {_DIM_POWER: 1}:
+                _tar_fail(
+                    diags,
+                    mfield,
+                    "max_capacity_charge_requires_power_port",
+                    {"unit": spec.unit},
+                    dev_id,
+                )
+            mcc_cat_id = mcc.get("tax_category")
+            mcc_cat = snapshot.tax_categories.get(mcc_cat_id)
+            if mcc_cat is None or not isinstance(mcc_cat, OperatingTaxCategory):
+                _tar_fail(
+                    diags,
+                    f"{mfield}.tax_category",
+                    "max_capacity_requires_operating_category",
+                    {"tax_category": mcc_cat_id},
+                    dev_id,
+                )
+            try:
+                rate_m = Money.from_dict(mcc.get("rate"), field=f"{mfield}.rate")
+            except FinanceTripletError as exc:
+                _tar_fail(diags, f"{mfield}.rate", "invalid_rate_atom", {"detail": str(exc)}, dev_id)
+            else:
+                if not rate_m.unit.startswith(f"{snapshot.currency}/"):
+                    _tar_fail(
+                        diags,
+                        f"{mfield}.rate",
+                        "rate_currency_mismatch",
+                        {"expected_currency": snapshot.currency, "actual_unit": rate_m.unit},
+                        dev_id,
+                    )
+                else:
+                    prod = add_dimensions(dict(dims_of(rate_m.unit)), {_DIM_POWER: 1})
+                    if prod != dict(dims_of(snapshot.currency)):
+                        _tar_fail(
+                            diags,
+                            f"{mfield}.rate",
+                            "rate_dimension_mismatch",
+                            {"unit": rate_m.unit},
+                            dev_id,
+                        )
+
+
+def _check_new_economics(
+    dev_id: str,
+    dev: Mapping[str, Any],
+    economics: Mapping[str, Any],
+    descriptor: Any,
+    snapshot: EffectiveFinanceConfig,
+    *,
+    planning_variables: Mapping[str, Any],
+    diags: list[Diagnostic],
+) -> None:
+    base_field = f"devices.{dev_id}.economics"
+    if "energy_tariffs" in economics:
+        _cost_fail(diags, f"{base_field}.energy_tariffs", "new_device_forbids_energy_tariffs", None, dev_id)
+
+    currency = snapshot.currency
+    currency_dims = dict(dims_of(currency))
+    annual_dims = add_dimensions(currency_dims, {_DIM_TIME: -1})
+
+    # 1. 多科目建设费列表 construction[]
+    seen_cids: set[str] = set()
+    for idx, item in enumerate(economics.get("construction") or []):
+        cfield = f"{base_field}.construction[{idx}]"
+        item_id = item.get("id")
+        if item_id in seen_cids:
+            _cost_fail(diags, f"{cfield}.id", "duplicate_construction_item_id", {"id": item_id}, dev_id)
+        else:
+            seen_cids.add(item_id)
+
+        cat_id = item.get("tax_category")
+        cat = snapshot.tax_categories.get(cat_id)
+        if cat is None or not isinstance(cat, CapitalTaxCategory):
             _cost_fail(
-                diags, field, "driver_dims_mismatch",
-                {
-                    "instance": inst_id,
-                    "finance_type": finance_type,
-                    "driver": driver,
-                    "component": component,
-                    "cost_unit": cost_unit,
-                    "driver_unit": target_unit,
-                    "expected": dict(_expected_dims(component, snapshot.currency)),
-                    "actual": dict(product),
-                },
-                object_id=str(inst_id),
+                diags,
+                f"{cfield}.tax_category",
+                "construction_requires_capital_category",
+                {"tax_category": cat_id},
+                dev_id,
             )
-            return
+
+        has_nonzero_fixed = False
+        if "fixed" in item and item["fixed"] is not None:
+            try:
+                fixed_m = Money.from_dict(item["fixed"], field=f"{cfield}.fixed")
+            except FinanceTripletError as exc:
+                _cost_fail(diags, f"{cfield}.fixed", "invalid_money_atom", {"detail": str(exc)}, dev_id)
+            else:
+                if fixed_m.unit != currency:
+                    _cost_fail(
+                        diags,
+                        f"{cfield}.fixed",
+                        "currency_mismatch",
+                        {"expected": currency, "actual": fixed_m.unit},
+                        dev_id,
+                    )
+                if fixed_m.value > 0:
+                    has_nonzero_fixed = True
+
+        linear_list = item.get("linear") or []
+        if not has_nonzero_fixed and not linear_list:
+            _cost_fail(diags, cfield, "construction_item_empty", {"id": item_id}, dev_id)
+
+        for lidx, factor in enumerate(linear_list):
+            lfield = f"{cfield}.linear[{lidx}]"
+            prop_name = factor.get("property")
+            prop_spec = descriptor.properties.get(prop_name)
+            if prop_spec is None:
+                _cost_fail(diags, f"{lfield}.property", "property_unknown", {"property": prop_name}, dev_id)
+                continue
+            try:
+                uc_m = Money.from_dict(factor.get("unit_cost"), field=f"{lfield}.unit_cost")
+            except FinanceTripletError as exc:
+                _cost_fail(diags, f"{lfield}.unit_cost", "invalid_money_atom", {"detail": str(exc)}, dev_id)
+                continue
+            if not (uc_m.unit == currency or uc_m.unit.startswith(f"{currency}/")):
+                _cost_fail(
+                    diags,
+                    f"{lfield}.unit_cost",
+                    "currency_mismatch",
+                    {"expected": currency, "actual": uc_m.unit},
+                    dev_id,
+                )
+                continue
+            prod = add_dimensions(dict(dims_of(uc_m.unit)), dict(dims_of(prop_spec.unit)))
+            if prod != currency_dims:
+                _cost_fail(
+                    diags,
+                    f"{lfield}.unit_cost",
+                    "unit_cost_dimension_mismatch",
+                    {"unit_cost": uc_m.unit, "property": prop_name, "property_unit": prop_spec.unit},
+                    dev_id,
+                )
+
+    # 2. 混合维护费列表 maintenance[]
+    seen_mids: set[str] = set()
+    for idx, item in enumerate(economics.get("maintenance") or []):
+        mfield = f"{base_field}.maintenance[{idx}]"
+        item_id = item.get("id")
+        if item_id in seen_mids:
+            _cost_fail(diags, f"{mfield}.id", "duplicate_maintenance_item_id", {"id": item_id}, dev_id)
+        else:
+            seen_mids.add(item_id)
+
+        kind = item.get("kind")
+        cat_id = item.get("tax_category")
+        cat = snapshot.tax_categories.get(cat_id)
+        if cat is None:
+            _cost_fail(
+                diags,
+                f"{mfield}.tax_category",
+                "tax_category_unknown",
+                {"tax_category": cat_id},
+                dev_id,
+            )
+            continue
+        if kind in ("annual_constant", "interface_flow") and not isinstance(cat, OperatingTaxCategory):
+            _cost_fail(
+                diags,
+                f"{mfield}.tax_category",
+                "maintenance_kind_requires_operating_category",
+                {"kind": kind, "tax_category": cat_id},
+                dev_id,
+            )
+            continue
+
+        if kind == "annual_constant":
+            prop_name = item.get("property")
+            prop_dims: dict[str, int] = {}
+            if prop_name is not None:
+                prop_spec = descriptor.properties.get(prop_name)
+                if prop_spec is None:
+                    _cost_fail(
+                        diags,
+                        f"{mfield}.property",
+                        "property_unknown",
+                        {"property": prop_name},
+                        dev_id,
+                    )
+                    continue
+                prop_dims = dict(dims_of(prop_spec.unit))
+            try:
+                uc_m = Money.from_dict(item.get("unit_cost"), field=f"{mfield}.unit_cost")
+            except FinanceTripletError as exc:
+                _cost_fail(diags, f"{mfield}.unit_cost", "invalid_money_atom", {"detail": str(exc)}, dev_id)
+                continue
+            if not uc_m.unit.startswith(f"{currency}/"):
+                _cost_fail(
+                    diags,
+                    f"{mfield}.unit_cost",
+                    "currency_mismatch",
+                    {"expected": currency, "actual": uc_m.unit},
+                    dev_id,
+                )
+                continue
+            prod = add_dimensions(dict(dims_of(uc_m.unit)), prop_dims)
+            if prod != annual_dims:
+                _cost_fail(
+                    diags,
+                    f"{mfield}.unit_cost",
+                    "annual_constant_dimension_mismatch",
+                    {"unit_cost": uc_m.unit, "property": prop_name},
+                    dev_id,
+                )
+        elif kind == "annual_series":
+            prop_name = item.get("property")
+            prop_dims = {}
+            if prop_name is not None:
+                prop_spec = descriptor.properties.get(prop_name)
+                if prop_spec is None:
+                    _cost_fail(
+                        diags,
+                        f"{mfield}.property",
+                        "property_unknown",
+                        {"property": prop_name},
+                        dev_id,
+                    )
+                    continue
+                prop_dims = dict(dims_of(prop_spec.unit))
+            schedule = item.get("schedule") or {}
+            if not schedule:
+                _cost_fail(diags, f"{mfield}.schedule", "schedule_empty", None, dev_id)
+                continue
+            for yr_key, raw_amt in sorted(schedule.items()):
+                sfield = f"{mfield}.schedule.{yr_key}"
+                if not isinstance(yr_key, str) or not yr_key.isdigit() or int(yr_key) <= 0:
+                    _cost_fail(diags, sfield, "schedule_year_invalid", {"year": yr_key}, dev_id)
+                    continue
+                try:
+                    amt_m = Money.from_dict(raw_amt, field=sfield)
+                except FinanceTripletError as exc:
+                    _cost_fail(diags, sfield, "invalid_money_atom", {"detail": str(exc)}, dev_id)
+                    continue
+                if not (amt_m.unit == currency or amt_m.unit.startswith(f"{currency}/")):
+                    _cost_fail(
+                        diags,
+                        sfield,
+                        "currency_mismatch",
+                        {"expected": currency, "actual": amt_m.unit},
+                        dev_id,
+                    )
+                    continue
+                prod = add_dimensions(dict(dims_of(amt_m.unit)), prop_dims)
+                if prod != currency_dims:
+                    _cost_fail(
+                        diags,
+                        sfield,
+                        "annual_series_dimension_mismatch",
+                        {"unit": amt_m.unit, "property": prop_name},
+                        dev_id,
+                    )
+        elif kind == "interface_flow":
+            iface_id = item.get("interface")
+            spec = descriptor.interfaces.get(iface_id)
+            if spec is None:
+                _cost_fail(diags, f"{mfield}.interface", "interface_unknown", {"interface": iface_id}, dev_id)
+                continue
+            if spec.type not in ("in", "out"):
+                _cost_fail(
+                    diags,
+                    f"{mfield}.interface",
+                    "interface_flow_requires_unidirectional_port",
+                    {"interface": iface_id, "type": spec.type},
+                    dev_id,
+                )
+                continue
+            if not nonnegative_instance_lower_bound(
+                spec,
+                dev,
+                descriptor,
+                instance_id=dev_id,
+                planning_variables=planning_variables,
+            ):
+                _cost_fail(
+                    diags,
+                    f"{mfield}.interface",
+                    "interface_flow_requires_nonnegative_port",
+                    {"interface": iface_id},
+                    dev_id,
+                )
+                continue
+            agg = item.get("aggregation")
+            try:
+                uc_m = Money.from_dict(item.get("unit_cost"), field=f"{mfield}.unit_cost")
+            except FinanceTripletError as exc:
+                _cost_fail(diags, f"{mfield}.unit_cost", "invalid_money_atom", {"detail": str(exc)}, dev_id)
+                continue
+            if not (uc_m.unit == currency or uc_m.unit.startswith(f"{currency}/")):
+                _cost_fail(
+                    diags,
+                    f"{mfield}.unit_cost",
+                    "currency_mismatch",
+                    {"expected": currency, "actual": uc_m.unit},
+                    dev_id,
+                )
+                continue
+            prod = add_dimensions(dict(dims_of(uc_m.unit)), driver_dimensions(spec.unit, agg))
+            if prod != currency_dims:
+                _cost_fail(
+                    diags,
+                    f"{mfield}.unit_cost",
+                    "interface_flow_dimension_mismatch",
+                    {"unit_cost": uc_m.unit, "interface": iface_id, "aggregation": agg},
+                    dev_id,
+                )
+
+
+def check_device_economics(
+    doc: Mapping[str, Any],
+    snapshot: EffectiveFinanceConfig,
+    registry: Mapping[str, Any],
+    *,
+    baseline_resolution: str | None = None,
+    package_dir: str | Path | None = None,
+    dataset_contents: Mapping[str, Mapping[str, Any]] | None = None,
+    diags: list[Diagnostic],
+) -> None:
+    """校验所有装配设备实例的内聚经济配置 ``devices.<id>.economics``。"""
+    devices = doc.get("devices") or {}
+    planning_variables = (doc.get("planning") or {}).get("variables") or {}
+    for dev_id, dev in sorted(devices.items()):
+        if not isinstance(dev, Mapping):
+            continue
+        economics = dev.get("economics")
+        if not economics:
+            continue
+        definition = dev.get("definition") or {}
+        descriptor = registry.get(definition.get("id"))
+        if descriptor is None:
+            continue
+        origin = dev.get("asset_origin")
+        if origin == "existing":
+            _check_existing_economics(
+                dev_id,
+                dev,
+                economics,
+                descriptor,
+                snapshot,
+                baseline_resolution=baseline_resolution,
+                planning_variables=planning_variables,
+                package_dir=package_dir,
+                dataset_contents=dataset_contents,
+                diags=diags,
+            )
+        elif origin == "new":
+            _check_new_economics(
+                dev_id,
+                dev,
+                economics,
+                descriptor,
+                snapshot,
+                planning_variables=planning_variables,
+                diags=diags,
+            )
 
 
 __all__ = [
     "add_dimensions",
+    "check_device_economics",
     "driver_dimensions",
-    "check_finance_binding",
-    "linear_drivers",
-    "required_components",
-    "required_driver_names",
+    "nonnegative_instance_lower_bound",
     "resolve_finance_snapshot",
+    "resolve_tariff_aggregation",
 ]

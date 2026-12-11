@@ -1997,7 +1997,8 @@ def _sealed_tax_rows(fin: dict[str, Any], ccy: str) -> list[tuple[str, Any]]:
     income = tax["income"]
     if income:
         for row in income:
-            head = f"所得税 {row['rule']} y={row['year']} / Income {row['rule']} y={row['year']}"
+            label = f" {row['rule']}" if row.get("rule") else ""
+            head = f"所得税{label} y={row['year']} / Income{label} y={row['year']}"
             rows.append((f"{head} 税基 / base", f"{row['taxable_base']} {ccy}"))
             rows.append((f"{head} 抵亏 / used", f"{row['loss_used']} {ccy}"))
             rows.append((f"{head} 新生亏损 / generated", f"{row['loss_generated']} {ccy}"))
@@ -2010,16 +2011,22 @@ def _sealed_tax_rows(fin: dict[str, Any], ccy: str) -> list[tuple[str, Any]]:
     if depreciation:
         for row in depreciation:
             source = row["base_from"]
-            if source["kind"] == "upfront_capex_net":
-                identity = f"{source['kind']}:{source['finance_type']}"
-            elif source["kind"] == "asset":
-                identity = f"asset:{source['id']}"
+            if isinstance(source, str):
+                identity = source
+            elif isinstance(source, Mapping):
+                if source.get("kind") == "upfront_capex_net":
+                    identity = f"{source['kind']}:{source['finance_type']}"
+                elif source.get("kind") == "asset":
+                    identity = f"asset:{source['id']}"
+                else:
+                    identity = f"{source.get('kind')}:y={source.get('year')},#{source.get('position')}"
             else:
-                identity = f"{source['kind']}:y={source['year']},#{source['position']}"
+                identity = str(source)
+            cat_or_rule = row.get("tax_category") or row.get("rule") or ""
             rows.append(
                 (
-                    f"计税折旧 {row['rule']} {identity} y={row['year']} / "
-                    f"Depreciation {row['rule']} {identity} y={row['year']}",
+                    f"计税折旧 {cat_or_rule} {identity} y={row['year']} / "
+                    f"Depreciation {cat_or_rule} {identity} y={row['year']}",
                     f"{row['amount']} {ccy}",
                 )
             )
@@ -2028,9 +2035,10 @@ def _sealed_tax_rows(fin: dict[str, Any], ccy: str) -> list[tuple[str, Any]]:
     balances = tax["loss_balances"]
     if balances:
         for row in balances:
+            label = f" {row['rule']}" if row.get("rule") else ""
             rows.append(
                 (
-                    f"亏损余额 {row['rule']} {row['vintage_id']} y={row['year']} "
+                    f"亏损余额{label} {row['vintage_id']} y={row['year']} "
                     f"(可用至y={row['last_usable_year']}) / Loss balance",
                     f"{row['amount']} {ccy}",
                 )
@@ -2162,19 +2170,21 @@ def _write_sealed_construction_units(ws, fin: dict[str, Any]) -> None:
 
 def _write_sealed_monthly_demand(ws, fin: dict[str, Any]) -> None:
     """只抄录同次解封存的月账单；不取 max、不乘费率或汇总年费。"""
-    _set_sheet_title(ws, "自然月需量账单", "Monthly Demand Bills")
+    _set_sheet_title(ws, "自然月最大容量费账单", "Monthly Max Capacity Bills")
     headers = (
-        "计量绑定 / Billing ID", "费项 / Charge ID", "公历年 / Calendar year",
+        "实例 / Instance ID", "接口 / Interface ID", "公历年 / Calendar year",
         "公历月 / Calendar month", "财务年 / Financial year",
         "月峰值 / Peak", "峰值单位 / Peak unit", "费率 / Rate",
-        "费率单位 / Rate unit", "月费用 / Charge", "币种 / Currency",
+        "费率单位 / Rate unit", "月费用(原始口径) / Charge (raw)", "币种 / Currency",
     )
     _append_row(ws, headers)
     if not fin["monthly_demand"]:
-        _append_row(ws, ("无计量绑定 / No demand meter bindings",))
+        _append_row(ws, ("无最大容量费声明 / No max capacity charges",))
     for item in fin["monthly_demand"]:
         values = (
-            item["billing_id"], item["charge_id"], item["calendar_year"],
+            item.get("instance_id") or item.get("billing_id"),
+            item.get("interface_id") or item.get("charge_id"),
+            item["calendar_year"],
             item["calendar_month"], item["financial_year"], item["peak_power"],
             item["peak_unit"], item["rate"]["value"], item["rate"]["unit"],
             item["charge"], fin["currency"],
@@ -2182,23 +2192,87 @@ def _write_sealed_monthly_demand(ws, fin: dict[str, Any]) -> None:
         _append_row(ws, values)
 
 
-def _write_sealed_cost_items(ws, fin: dict[str, Any]) -> None:
-    """Copy frozen named leaves, not another expense or recomputed tax basis."""
-    _set_sheet_title(ws, "命名成本明细（封存）", "Sealed Named Cost Items")
+def _write_sealed_monthly_tiered_bills(ws, fin: dict[str, Any]) -> None:
+    """只抄录同次解封存的按月阶梯计价账单。"""
+    _set_sheet_title(ws, "按月阶梯计价账单", "Monthly Tiered Bills")
     headers = (
-        "实例 / Instance ID", "财务类别 / Finance type", "分量 / Component",
-        "明细 / Item ID", "期间轴 / Axis", "期间 / Period", "原额 / Raw",
-        "含税额 / Gross", "可抵进项 / Deductible input", "净基础 / Net basis", "单位 / Unit",
+        "实例 / Instance ID", "接口 / Interface ID", "方向 / Direction",
+        "公历年 / Calendar year", "公历月 / Calendar month", "财务年 / Financial year",
+        "档位 / Tier", "当档用量 / Tier qty", "用量单位 / Qty unit",
+        "单价 / Rate", "单价单位 / Rate unit", "当档费用 / Tier charge",
+        "月总用量 / Total qty", "月总费用(原始口径) / Total charge (raw)", "币种 / Currency",
+    )
+    _append_row(ws, headers)
+    bills = fin.get("monthly_tiered_bills") or []
+    if not bills:
+        _append_row(ws, ("无按月阶梯计价账单 / No monthly tiered bills",))
+    for bill in bills:
+        for tier in bill.get("tiers") or ():
+            _append_row(
+                ws,
+                (
+                    bill["instance_id"], bill["interface_id"], bill["direction"],
+                    bill["calendar_year"], bill["calendar_month"], bill["financial_year"],
+                    tier["tier_index"], tier["quantity"], bill["quantity_unit"],
+                    tier["rate"]["value"], tier["rate"]["unit"], tier["charge"],
+                    bill["total_quantity"], bill["total_charge"], fin["currency"],
+                ),
+            )
+
+
+def _write_sealed_salvage_recoveries(ws, fin: dict[str, Any]) -> None:
+    """只抄录同次解封存的期末残值自动回收台账。"""
+    _set_sheet_title(ws, "期末残值回收（封存）", "Sealed Salvage Recoveries")
+    headers = (
+        "资产 / Asset ID", "实例 / Instance ID", "来源分量 / Component",
+        "费用项 / Item ID", "回收时点 / t", "回收金额 / Amount", "币种 / Currency",
+    )
+    _append_row(ws, headers)
+    recoveries = fin.get("salvage_recoveries") or []
+    if not recoveries:
+        _append_row(ws, ("无期末残值回收 / No salvage recoveries",))
+    for item in recoveries:
+        _append_row(
+            ws,
+            (
+                item["asset_id"], item.get("instance_id"), item["component"],
+                item.get("item_id"), item["t"], item["amount"], fin["currency"],
+            ),
+        )
+
+
+def _write_sealed_cost_items(ws, fin: dict[str, Any]) -> None:
+    """Copy frozen device/port economic items, not another expense or recomputed tax basis."""
+    _set_sheet_title(ws, "设备与端口经济明细（封存）", "Sealed Cost & Revenue Items")
+    headers = (
+        "实例 / Instance ID", "分量 / Component", "费用项 / Item ID", "端口 / Interface ID",
+        "财税科目 / Tax category", "期间轴 / Axis", "期间 / Period", "原额 / Raw",
+        "含税额 / Gross", "可抵进项 / Deductible input", "销项税额 / Output tax",
+        "净基础 / Net basis", "净收入 / Net revenue", "单位 / Unit",
     )
     _append_row(ws, headers)
     if not fin["cost_items"]:
-        _append_row(ws, ("无适用命名成本项 / No applicable named cost items",))
-    fields = (
-        "instance_id", "finance_type", "component", "item_id", "axis", "period",
-        "raw", "gross", "deductible_input", "net_basis", "unit",
-    )
+        _append_row(ws, ("无适用经济明细 / No applicable cost items",))
     for item in fin["cost_items"]:
-        _append_row(ws, tuple(item[field] for field in fields))
+        _append_row(
+            ws,
+            (
+                item["instance_id"],
+                item["component"],
+                item.get("item_id"),
+                item.get("interface_id"),
+                item.get("tax_category") or item.get("finance_type"),
+                item["axis"],
+                item["period"],
+                item["raw"],
+                item["gross"],
+                item.get("deductible_input", "0"),
+                item.get("output_tax", "0"),
+                item.get("net_basis", "0"),
+                item.get("net_revenue", "0"),
+                item["unit"],
+            ),
+        )
 
 
 def _write_sealed_amounts(ws, fin: dict[str, Any]) -> None:
@@ -2376,17 +2450,22 @@ def _write_sealed_transactions(wb, fin: dict[str, Any]) -> None:
     """Separate occurrence, payment, asset, book value and tax facts, including post-horizon records."""
     ccy = fin["currency"]
     movements = fin["cash_movements"]
-    fields = (
-        "id", "axis", "period", "direction", "price_basis", "raw", "gross",
-        "deductible_input", "net_basis", "output_tax", "net_revenue", "end_unpaid",
-    )
     ws = wb.create_sheet("收付发生项")
     _set_sheet_title(ws, "收付发生项（封存）", "Sealed Cash Movement Occurrences")
     _write_frozen_relation_table(ws, (
-        "发生项 / ID", "轴 / Axis", "发生期间 / Period", "方向 / Direction", "原额口径 / Price basis",
-        "原额 / Raw", "含税额 / Gross", "可抵进项 / Deductible input", "净基础 / Net basis",
+        "发生项 / ID", "轴 / Axis", "发生期间 / Period", "方向 / Direction",
+        "财税科目 / Tax category", "原额 / Raw", "含税额 / Gross",
+        "可抵进项 / Deductible input", "净基础 / Net basis",
         "销项税额 / Output tax", "净收入 / Net revenue", "期末未收付 / End unpaid", "币种 / Currency",
-    ), [tuple(item[field] for field in fields) + (ccy,) for item in movements])
+    ), [
+        (
+            item["id"], item["axis"], item["period"], item["direction"],
+            item.get("tax_category") or item.get("price_basis") or "",
+            item["raw"], item["gross"], item["deductible_input"], item["net_basis"],
+            item["output_tax"], item["net_revenue"], item["end_unpaid"], ccy,
+        )
+        for item in movements
+    ])
 
     payment_rows = []
     for item in movements:
@@ -2410,13 +2489,17 @@ def _write_sealed_transactions(wb, fin: dict[str, Any]) -> None:
     for asset in fin["assets"]:
         at = asset["capitalized_at"]
         period = at["year"] if at["kind"] == "financial_year" else at["month"]
-        asset_rows.append((asset["id"], asset["basis"], at["kind"], period, asset["available_from"], ccy))
+        asset_rows.append((
+            asset["id"], asset.get("tax_category", ""), asset["basis"],
+            at["kind"], period, asset["available_from"], ccy,
+        ))
         book_rows.extend((asset["id"], value["year"], value["value"], ccy) for value in asset["book_values"])
     ws = wb.create_sheet("资产基础")
     _set_sheet_title(ws, "资产基础（封存，非新增付款）", "Sealed Asset Bases, Not Additional Payments")
     _write_frozen_relation_table(ws, (
-        "资产 / ID", "净基础 / Basis", "资本化轴 / Capitalization axis", "资本化期间 / Capitalization period",
-        "可开始计提运营年 / First available operating year", "币种 / Currency",
+        "资产 / ID", "财税科目 / Tax category", "净基础 / Basis", "资本化轴 / Capitalization axis",
+        "资本化期间 / Capitalization period", "可开始计提运营年 / First available operating year",
+        "币种 / Currency",
     ), asset_rows)
     ws = wb.create_sheet("资产账面值")
     _set_sheet_title(ws, "资产账面值（非回收现金）", "Sealed Book Values, Not Cash Recoveries")
@@ -2424,20 +2507,33 @@ def _write_sealed_transactions(wb, fin: dict[str, Any]) -> None:
         "资产 / ID", "评价年 / Financial year", "账面值 / Book value", "币种 / Currency",
     ), book_rows)
 
-    ws = wb.create_sheet("规则级增值税")
-    _set_sheet_title(ws, "规则级增值税确认（非池实缴）", "Rule VAT Recognition, Not Pool Payments")
+    vat_cat_rows = fin["tax_cash"].get("vat_categories")
+    if vat_cat_rows is None:
+        vat_cat_rows = fin["tax_cash"].get("vat_rules") or []
+    ws = wb.create_sheet("科目级增值税")
+    _set_sheet_title(ws, "科目级增值税确认（非池实缴）", "Category VAT Recognition, Not Pool Payments")
     _write_frozen_relation_table(ws, (
-        "规则 / Rule", "池 / Pool", "确认月 / Month", "销项税额 / Output tax",
+        "财税科目 / Tax category", "池 / Pool", "确认月 / Month", "销项税额 / Output tax",
         "可抵进项 / Deductible input", "币种 / Currency",
-    ), [(row["rule"], row["pool"], row["month"], row["output_tax"], row["deductible_input"], ccy)
-        for row in fin["tax_cash"]["vat_rules"]])
+    ), [
+        (
+            row.get("tax_category") or row.get("rule"),
+            row["pool"], row["month"], row["output_tax"], row["deductible_input"], ccy,
+        )
+        for row in vat_cat_rows
+    ])
     ws = wb.create_sheet("派生税费")
     _set_sheet_title(ws, "派生税费（应计与支付）", "Sealed Derived Tax Accruals and Payments")
     _write_frozen_relation_table(ws, (
-        "规则 / Rule", "轴 / Axis", "应计期间 / Accrual period", "应计税额 / Assessed",
+        "附加税 / Surtax", "轴 / Axis", "应计期间 / Accrual period", "应计税额 / Assessed",
         "支付期间 / Payment period", "支付税额 / Paid", "币种 / Currency",
-    ), [(row["rule"], row["axis"], row["period"], row["assessed"], row["payment_period"], row["paid"], ccy)
-        for row in fin["tax_cash"]["derived"]])
+    ), [
+        (
+            row.get("surtax_id") or row.get("rule"),
+            row["axis"], row["period"], row["assessed"], row["payment_period"], row["paid"], ccy,
+        )
+        for row in fin["tax_cash"]["derived"]
+    ])
 
 
 def export_excel(
@@ -2696,9 +2792,13 @@ def export_excel(
         if sheet_name == "财务摘要" and _is_sealed_evaluation(section):
             construction_sheet = wb.create_sheet("建设决策")
             _write_sealed_construction_units(construction_sheet, section)
-            demand_sheet = wb.create_sheet("需量月账单")
+            demand_sheet = wb.create_sheet("最大容量费账单")
             _write_sealed_monthly_demand(demand_sheet, section)
-            item_sheet = wb.create_sheet("命名成本明细")
+            tiered_sheet = wb.create_sheet("阶梯计价账单")
+            _write_sealed_monthly_tiered_bills(tiered_sheet, section)
+            salvage_sheet = wb.create_sheet("期末残值回收")
+            _write_sealed_salvage_recoveries(salvage_sheet, section)
+            item_sheet = wb.create_sheet("经济明细")
             _write_sealed_cost_items(item_sheet, section)
             amount_sheet = wb.create_sheet("命名金额")
             _write_sealed_amounts(amount_sheet, section)

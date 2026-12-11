@@ -161,7 +161,7 @@ def _seed_dataset(db: Session, user, pid: int) -> int:
 #: time_axis 缺一即阻断(ASM-CONV-001)。夹具必须显式声明, 不得依赖回退。
 EXPLICIT_CALC_PATCH = {
     "mode": "fixed_operation",
-    "generator": "ies.generator.highs_milp@1.1.0",
+    "generator": "ies.generator.highs_milp@1.2.0",
     "solver": "ies.solver.highs@1.16.1",
     "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
 }
@@ -184,33 +184,14 @@ def _declare_finance(db: Session, user, pid: int) -> None:
 #: finance_binding/tariff_bindings 经起草命令显式声明；planning 为冻结规划
 #: 修订的确定性投影(见 assembly_fixture)，不再经草稿声明。
 def _assembly_commands(instances: dict) -> list:
-    return [
-        {
-            "id": "c-finbind",
-            "unit": "assembly",
-            "type": "assembly.set_finance_binding",
-            "payload": {"instances": instances},
-        },
-        {
-            "id": "c-tariff",
-            "unit": "assembly",
-            "type": "assembly.set_tariff_bindings",
-            "payload": {"bindings": {}},
-        },
-    ]
+    return []
 
 
 def _declare_assembly_sections(
     client: TestClient, pid: int, user, revision: int, instances: dict,
 ) -> int:
-    """经 assembly.* 起草命令显式声明装配节, 返回新修订号。"""
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={"expected_revision": revision, "commands": _assembly_commands(instances)},
-        headers=_h(client, user),
-    )
-    assert resp.status_code == 200, resp.text
-    return resp.json()["revision"]
+    """1.8.0 设备经济参数内聚在设备自身，不再有独立 assembly.set_finance_binding/tariff_bindings 命令。"""
+    return revision
 
 
 def _declare_device_and_planning(client: TestClient, db: Session, user, pid: int) -> tuple:
@@ -293,7 +274,7 @@ _CONFIG_BODY: dict[str, Any] = {
     "schema_version": "1.0.0",
     "mode": "planning",
     "predictions": [],
-    "generator": "ies.generator.highs_milp@1.1.0",
+    "generator": "ies.generator.highs_milp@1.2.0",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
     "evaluators": [],
@@ -338,7 +319,6 @@ def _submit_task(
                 "operation_years": 1,
                 "discount_rate": 0.08,
                 "construction_payments": [{"t": 0, "ratio": 1}],
-                "maintenance_expenses": [],
             }
         )
     if idempotency_key is not None:
@@ -633,7 +613,7 @@ def test_submit_accepts_tax_rules_with_capable_generator(
     ).scalar_one()
     assert snapshot.result_adapter == "ies.backend.result_adapter@1.0.0"
     assert snapshot.executor == "ies.executor.container@1.0.0"
-    assert snapshot.calc_config_snapshot["generator"] == "ies.generator.highs_milp@1.1.0"
+    assert snapshot.calc_config_snapshot["generator"] == "ies.generator.highs_milp@1.2.0"
     assert db.execute(select(func.count(Task.id))).scalar() == 1
     config_cases.set_project_finance_profile(db, pid, "cn-north-demo", owner.id)
     save_compute_planning(db, pid, owner.id, device_ref)
@@ -668,7 +648,14 @@ def test_submit_accepts_pool_only_with_capable_generator(
     pool_payload["profile"] = {
         **pool_payload["profile"], "id": "cn-pool-demo", "region": "CN-Pool",
     }
-    pool_payload["tax_rules"] = {}
+    pool_payload["tax_categories"] = {}
+    pool_payload["surtaxes"] = {}
+    pool_payload["income_tax"] = {
+        "enabled": False,
+        "rate": {"value": "0", "unit": "1"},
+        "loss_carryforward_years": 0,
+        "opening_losses": [],
+    }
     pool_payload["credit_pools"] = {
         "main_pool": {
             "opening_credit": {"value": "100", "unit": "CNY"},
@@ -733,7 +720,7 @@ def test_submit_legacy_path_freezes_and_new_cashflow_is_accepted(
     cashflow_snapshot = db.get(CalcSnapshot, body["task"]["calc_snapshot_id"])
     assert cashflow_snapshot is not None
     assert cashflow_snapshot.schema_version == "1.0.0"  # CalcSnapshot remains independent
-    assert cashflow_snapshot.calc_config_snapshot["generator"] == "ies.generator.highs_milp@1.1.0"
+    assert cashflow_snapshot.calc_config_snapshot["generator"] == "ies.generator.highs_milp@1.2.0"
     assert cashflow_snapshot.result_adapter == "ies.backend.result_adapter@1.0.0"
     assert cashflow_snapshot.canonical_assembly_text
     assert db.execute(select(func.count(Task.id))).scalar() == 2
@@ -856,7 +843,9 @@ def test_submit_rejects_tax_rules_without_provider_capabilities(
         assert body["error"]["code"] == "TASK-REQ-007"
         assert body["error"]["params"]["generator"] == stub_ref
         assert body["error"]["params"]["missing_capabilities"] == [
+            "finance.construction_input_vat",
             "finance.credit_pools",
+            "finance.derived_tax",
             "finance.financial_facts",
             "finance.income_tax",
             "finance.vat",
@@ -866,8 +855,7 @@ def test_submit_rejects_tax_rules_without_provider_capabilities(
 
 
 @pytest.mark.parametrize("missing", [
-    "planning.construction_activation", "finance.cost_occurrence",
-    "finance.scoped_amount_sources", "finance.financial_facts", None, "unused",
+    "planning.construction_activation", "finance.financial_facts", None, "unused",
 ])
 def test_submit_construction_capabilities_from_selected_descriptor(client, db, missing):
     """公开提交：逐项撤去能力不建任务／快照；换名完整 provider 与空关系放行。"""
@@ -894,8 +882,7 @@ def test_submit_construction_capabilities_from_selected_descriptor(client, db, m
     DESCRIPTOR = get_official_generator_descriptor()
     specs = get_official_stage_specs()
     markers = {
-        "planning.construction_activation", "finance.cost_occurrence",
-        "finance.scoped_amount_sources", "finance.financial_facts",
+        "planning.construction_activation", "finance.financial_facts",
     }
     assert markers.issubset(DESCRIPTOR.capabilities)
     caps = tuple(c for c in DESCRIPTOR.capabilities if c != missing)
@@ -944,17 +931,7 @@ def test_submit_construction_capabilities_from_selected_descriptor(client, db, m
     )
     pid = _create_project(client, owner, "能力闸门合成项目")
     payload = deepcopy(PROFILE_PAYLOAD)
-    payload["finance_types"] = {
-        "storage": {"upfront_capex": {"fixed": {"value": "1000", "unit": "CNY"}}},
-    }
-    payload["net_cashflows"] = {} if missing == "unused" else {
-        "recovery": {
-            "at": {"kind": "evaluation_end"}, "direction": "inflow",
-            "amount": {"kind": "source_share", "ratio": {"value": "0.05", "unit": "1"},
-                       "base_from": {"kind": "upfront_capex_net", "finance_type": "storage",
-                                     "scope": {"kind": "instances", "instances": ["bat1"]}}},
-        },
-    }
+    payload["credit_pools"] = {}
     config_cases.register_finance_profile(db, payload, owner.id)
     config_cases.set_project_finance_profile(db, pid, payload["profile"]["id"], owner.id)
     device_ref, revision = _declare_device_and_planning(client, db, owner, pid)
@@ -967,11 +944,6 @@ def test_submit_construction_capabilities_from_selected_descriptor(client, db, m
             "build": {"device_ref": device_ref, "mode": "optional", "scales": {"cap": {}}},
         },
     }, owner.id)
-    binding = {"type": "costed", "finance_type": "storage", "drivers": {},
-               "cost_occurrence": {"upfront_capex.fixed": (
-                   {"kind": "always"} if missing == "unused"
-                   else {"kind": "construction_unit", "unit_ref": "build"})}}
-    revision = _declare_assembly_sections(client, pid, owner, revision, {device_ref: binding})
     _bind_and_freeze(client, pid, owner, None, revision=revision)
     config = dict(_CONFIG_BODY, generator=descriptor.ref)
     resp = client.put(f"/api/projects/{pid}/config",
@@ -987,15 +959,7 @@ def test_submit_construction_capabilities_from_selected_descriptor(client, db, m
         assert error["code"] == "TASK-REQ-007"
         assert error["params"]["generator"] == descriptor.ref
         assert error["params"]["missing_capabilities"] == [missing]
-        expected = {
-            "planning.construction_activation": "planning.construction_units.build",
-            "finance.cost_occurrence": "finance_binding.instances.bat1.cost_occurrence.upfront_capex.fixed",
-            "finance.scoped_amount_sources": "effective_finance.net_cashflows.recovery.amount.base_from",
-        }
-        if missing in expected:
-            assert error["params"]["fields"] == [expected[missing]]
-        else:
-            assert set(error["params"]["fields"]) == set(expected.values())
+        assert error["params"]["fields"] == ["planning.construction_units.build"]
         assert db.execute(select(func.count(Task.id))).scalar() == 0
         assert db.execute(select(func.count(CalcSnapshot.id))).scalar() == 0
     else:
@@ -1003,7 +967,6 @@ def test_submit_construction_capabilities_from_selected_descriptor(client, db, m
         assert db.execute(select(func.count(Task.id))).scalar() == 1
         snapshot = db.execute(select(CalcSnapshot)).scalar_one()
         frozen = json.loads(snapshot.canonical_assembly_text)
-        assert frozen["finance_binding"]["instances"][device_ref] == binding
         units = frozen["planning"].get("construction_units", {})
         assert units == ({} if missing == "unused" else {
             "build": {"device_ref": device_ref, "mode": "optional", "scales": {
@@ -1013,7 +976,7 @@ def test_submit_construction_capabilities_from_selected_descriptor(client, db, m
 
 
 def _prepare_taxref_project(client: TestClient, db: Session, owner, profile_payload: dict) -> tuple:
-    """建项目 + 登记/引用税则画像 + 保存覆盖 + 规划/计算/装配/固化(返回 pid 与 device_ref)。"""
+    """建项目 + 登记/引用税则画像 + 保存覆盖 + 规划/计算/固化(返回 pid 与 device_ref)。"""
     pid = _create_project(client, owner, "税则跨输入项目")
     resp = client.post(
         "/api/finance-profiles",
@@ -1029,9 +992,6 @@ def _prepare_taxref_project(client: TestClient, db: Session, owner, profile_payl
     assert resp.status_code == 200, resp.text
     device_ref, revision = _declare_device_and_planning(client, db, owner, pid)
     revision = _set_explicit_calc(client, pid, owner, revision)
-    revision = _declare_assembly_sections(
-        client, pid, owner, revision, {device_ref: {"type": "none"}}
-    )
     _bind_and_freeze(client, pid, owner, None, revision=revision)
     return pid, device_ref
 
@@ -1045,173 +1005,21 @@ def _put_project_overrides(client: TestClient, pid: int, owner, payload: dict, e
     assert resp.status_code == 200, resp.text
 
 
-def _evaluation_2y(expenses: list) -> dict:
+def _evaluation_2y() -> dict:
     return {
         "evaluation_years": 2,
         "construction_period": 0,
         "operation_years": 2,
         "discount_rate": 0.08,
         "construction_payments": [{"t": 0, "ratio": 1}],
-        "maintenance_expenses": expenses,
     }
 
 
-def _maint_ref_overrides(items: list) -> dict:
+def _refund_overrides(refund_period: int, arrival: int) -> dict:
     return {
         "schema": "ies.finance-overrides",
         "schema_version": "1.0.0",
         "profile_ref": {"id": "cn-tax-demo"},
-        "tax_rules": {
-            "operating_vat": {
-                "maintenance_input_tax": [
-                    {
-                        "year": year,
-                        "position": position,
-                        "rate": {"value": "0.13", "unit": "1"},
-                        "deductible_ratio": {"value": ratio, "unit": "1"},
-                    }
-                    for year, position, ratio in [
-                        (2, 1, "0"),
-                        (2, 2, "1"),
-                    ]
-                ],
-            },
-            "income": {
-                "deductible_maintenance": {"mode": "explicit_items", "items": items},
-            },
-        },
-    }
-
-
-def test_submit_tax_refs_two_items_same_year_accepted(client: TestClient, db: Session) -> None:
-    """同年两笔合法引用(两维度独立)：跨输入与能力闸门均通过，201 建任务。"""
-    from assembly_fixture import save_compute_planning
-    from test_config_revisions import _tax_profile_payload
-
-    owner = make_user(db, "owner_taxref_ok")
-    pid, device_ref = _prepare_taxref_project(client, db, owner, _tax_profile_payload())
-    _put_project_overrides(
-        client,
-        pid,
-        owner,
-        _maint_ref_overrides(
-            [
-                {"year": 2, "position": 1, "deductible": True},
-                {"year": 2, "position": 2, "deductible": False},
-            ]
-        ),
-        1,
-    )
-    save_compute_planning(db, pid, owner.id, device_ref)
-    rev = _save_config(client, pid, owner)
-    status, body = _submit_task(
-        client,
-        pid,
-        owner,
-        config={"config_revision": rev},
-        evaluation=_evaluation_2y(
-            [
-                {"year": 2, "amount": "100", "currency": "CNY"},
-                {"year": 2, "amount": "50", "currency": "CNY"},
-            ]
-        ),
-        idempotency_key="op-taxref-ok",
-    )
-    assert status == 201, body
-    assert body["task"]["status"] == "queued"
-    assert db.execute(select(func.count(Task.id))).scalar() == 1
-    assert db.execute(select(func.count(CalcSnapshot.id))).scalar() == 1
-
-
-def test_submit_tax_refs_reject_missing_year(client: TestClient, db: Session) -> None:
-    """引用清单缺失的评价年 → 400 TASK-REQ-015，不建任务。"""
-    from assembly_fixture import save_compute_planning
-    from test_config_revisions import _tax_profile_payload
-
-    owner = make_user(db, "owner_taxref_year")
-    pid, device_ref = _prepare_taxref_project(client, db, owner, _tax_profile_payload())
-    payload = _maint_ref_overrides([{"year": 3, "position": 1, "deductible": True}])
-    payload["tax_rules"]["operating_vat"]["maintenance_input_tax"] = []
-    _put_project_overrides(client, pid, owner, payload, 1)
-    save_compute_planning(db, pid, owner.id, device_ref)
-    rev = _save_config(client, pid, owner)
-    status, body = _submit_task(
-        client,
-        pid,
-        owner,
-        config={"config_revision": rev},
-        evaluation=_evaluation_2y(
-            [
-                {"year": 2, "amount": "100", "currency": "CNY"},
-            ]
-        ),
-        idempotency_key="op-taxref-year",
-    )
-    assert status == 400, body
-    assert body["error"]["code"] == "TASK-REQ-015"
-    assert body["error"]["params"]["year"] == 3
-    assert body["error"]["params"]["position"] == 1
-    assert db.execute(select(func.count(Task.id))).scalar() == 0
-    assert db.execute(select(func.count(CalcSnapshot.id))).scalar() == 0
-
-
-def test_submit_tax_refs_reject_position_overflow(client: TestClient, db: Session) -> None:
-    """同年 position 越位 → 400 TASK-REQ-015，不建任务。"""
-    from assembly_fixture import save_compute_planning
-    from test_config_revisions import _tax_profile_payload
-
-    owner = make_user(db, "owner_taxref_pos")
-    pid, device_ref = _prepare_taxref_project(client, db, owner, _tax_profile_payload())
-    payload = _maint_ref_overrides([{"year": 2, "position": 2, "deductible": True}])
-    payload["tax_rules"]["operating_vat"]["maintenance_input_tax"] = []
-    _put_project_overrides(client, pid, owner, payload, 1)
-    save_compute_planning(db, pid, owner.id, device_ref)
-    rev = _save_config(client, pid, owner)
-    status, body = _submit_task(
-        client,
-        pid,
-        owner,
-        config={"config_revision": rev},
-        evaluation=_evaluation_2y(
-            [
-                {"year": 2, "amount": "100", "currency": "CNY"},
-            ]
-        ),
-        idempotency_key="op-taxref-pos",
-    )
-    assert status == 400, body
-    assert body["error"]["code"] == "TASK-REQ-015"
-    assert body["error"]["params"]["year"] == 2
-    assert body["error"]["params"]["position"] == 2
-    assert db.execute(select(func.count(Task.id))).scalar() == 0
-    assert db.execute(select(func.count(CalcSnapshot.id))).scalar() == 0
-
-
-def _sched_profile_payload() -> dict:
-    from test_config_revisions import _tax_profile_payload
-
-    payload = _tax_profile_payload()
-    payload["profile"] = {**payload["profile"], "id": "cn-tax-sched", "region": "CN-Sched"}
-    payload["tax_rules"]["building_vat"] = {
-        "kind": "construction_input_vat",
-        "label_ref": "vat_label",
-        "for": "pv_system.upfront_capex",
-        "rate": {"value": "0.09", "unit": "1"},
-        "deductible_ratio": {"value": "0.8", "unit": "1"},
-        "credit_pool": "main_pool",
-        "confirmation": {
-            "method": "explicit_schedule",
-            "schedule": [{"period": 1, "ratio": "0.6"}, {"period": 13, "ratio": "0.4"}],
-        },
-    }
-    return payload
-
-
-def _sched_refund_overrides(schedule: list | None, refund_period: int, arrival: int) -> dict:
-    patch: dict = {
-        "schema": "ies.finance-overrides",
-        "schema_version": "1.0.0",
-        "profile_ref": {"id": "cn-tax-sched"},
         "credit_pools": {
             "main_pool": {
                 "refunds": [
@@ -1224,22 +1032,18 @@ def _sched_refund_overrides(schedule: list | None, refund_period: int, arrival: 
             },
         },
     }
-    if schedule is not None:
-        patch["tax_rules"] = {"building_vat": {"confirmation": {"schedule": schedule}}}
-    return patch
 
 
 def test_submit_tax_schedule_and_refund_bounds(client: TestClient, db: Session) -> None:
-    """确认期边界：period=12E 合法且晚到账通过本项(201)；超上界 015，不再建任务。"""
+    """退税确认期边界：period=12E 合法且晚到账通过(201)；超上界 015，不再建任务。"""
     from assembly_fixture import save_compute_planning
+    from test_config_revisions import _tax_profile_payload
 
     owner = make_user(db, "owner_taxsched")
-    pid, device_ref = _prepare_taxref_project(client, db, owner, _sched_profile_payload())
-    evaluation = _evaluation_2y([])
+    pid, device_ref = _prepare_taxref_project(client, db, owner, _tax_profile_payload())
+    evaluation = _evaluation_2y()
 
-    _put_project_overrides(
-        client, pid, owner, _sched_refund_overrides([{"period": 24, "ratio": "1"}], 24, 30), 1
-    )
+    _put_project_overrides(client, pid, owner, _refund_overrides(24, 30), 1)
     save_compute_planning(db, pid, owner.id, device_ref)
     rev = _save_config(client, pid, owner)
     status, body = _submit_task(
@@ -1255,25 +1059,7 @@ def test_submit_tax_schedule_and_refund_bounds(client: TestClient, db: Session) 
     assert db.execute(select(func.count(Task.id))).scalar() == 1
     assert db.execute(select(func.count(CalcSnapshot.id))).scalar() == 1
 
-    _put_project_overrides(
-        client, pid, owner, _sched_refund_overrides([{"period": 25, "ratio": "1"}], 24, 30), 2
-    )
-    save_compute_planning(db, pid, owner.id, device_ref)
-    status, body = _submit_task(
-        client,
-        pid,
-        owner,
-        config={"config_revision": rev},
-        evaluation=evaluation,
-        idempotency_key="op-taxsched-period",
-    )
-    assert status == 400, body
-    assert body["error"]["code"] == "TASK-REQ-015"
-    assert body["error"]["params"]["period"] == 25
-    assert db.execute(select(func.count(Task.id))).scalar() == 1
-    assert db.execute(select(func.count(CalcSnapshot.id))).scalar() == 1
-
-    _put_project_overrides(client, pid, owner, _sched_refund_overrides(None, 25, 26), 3)
+    _put_project_overrides(client, pid, owner, _refund_overrides(25, 26), 2)
     save_compute_planning(db, pid, owner.id, device_ref)
     status, body = _submit_task(
         client,

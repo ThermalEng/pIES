@@ -32,7 +32,6 @@ def _evaluation():
         operation_years=1,
         discount_rate=0.08,
         construction_payments=(),
-        maintenance_expenses=(),
     )
 
 
@@ -93,7 +92,7 @@ def chain():
     assert not mat.pending_predict
     config = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.1.0",
+        generator="ies.generator.highs_milp@1.2.0",
         solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=3600,

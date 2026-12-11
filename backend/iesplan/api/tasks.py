@@ -49,7 +49,6 @@ class TaskCreateRequest(BaseModel):
         discount_rate 必填 0..1 区间内有限数
         (确认的折现率, 宪法 §7.3 比例口径),
         construction_payments 必填付款比例清单(十进制求和精确为 1),
-        maintenance_expenses 必填维护/换新清单(无支出给空清单),
         均无默认值; 缺失或形态非法
         → 400 TASK-REQ-015。确认人/确认时间由服务端写入并随快照顶层
         冻结块冻结;

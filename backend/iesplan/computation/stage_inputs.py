@@ -13,8 +13,9 @@ stage containers (``generator``, ``evaluator``, ``algorithm``):
    (``financial_graph``).
 4. Pre-compiled planning expressions (``planning_compiled``): objective and all
    enabled constraints compiled to standard JSON IR tuples with SI constants.
-5. Pre-expanded finance helpers (``finance_helpers``): ``cost_target_leaves`` and
-   ``cash_movement_occurrences`` so plugins never replicate triplet expansion.
+5. Pre-expanded finance helpers (``finance_helpers``): ``cash_movement_occurrences``
+   and pre-resolved tariff/maintenance aggregations so plugins never replicate
+   triplet expansion.
 6. Materialized numeric series (``series_manifest`` + flat ``series/*.csv`` files):
    all fixed CSVs, predicted targets, and ``time_series`` / expanded
    ``monthly_daily`` price curves emitted as uniform single-column numeric CSVs.
@@ -33,6 +34,8 @@ from typing import Any
 from iesplan.assembly.amounts import consumed_amounts
 from iesplan.assembly.financial_relations import financial_dependency_graph
 from iesplan.assembly.network import build_port_network
+from iesplan.assembly.rules.finance import resolve_tariff_aggregation
+from iesplan.assembly.rules.planning import finance_identifiers
 from iesplan.computation.protocols import (
     CalculationConfig,
     thaw_json_value,
@@ -65,15 +68,10 @@ from iesplan.core.units import (
     unit_meta,
 )
 from iesplan.finance import (
-    ConstructionVatRule,
     EffectiveFinanceConfig,
     EvaluationInput,
-    IncomeTaxRule,
-    VatRule,
     cash_movement_occurrences,
-    cost_target_leaves,
     expand_monthly_daily_prices,
-    maintenance_term_to_dict,
     read_trusted_price_values,
 )
 from iesplan.modeling import (
@@ -82,8 +80,6 @@ from iesplan.modeling import (
     contribution_to_dict,
 )
 
-_COMPONENTS_NEW: tuple[str, ...] = ("upfront_capex", "annual_fixed_om", "period_variable_om")
-_COMPONENTS_EXISTING: tuple[str, ...] = ("period_variable_om",)
 _BASE_SI_UNITS: tuple[str, ...] = ("J", "W", "K", "s", "rad", "kg", "m³", "V", "m²", "1", "a")
 _CSV_CHUNK_SIZE = 4096
 
@@ -146,15 +142,6 @@ def evaluation_to_dict(evaluation: EvaluationInput) -> dict[str, Any]:
         "discount_rate": float(evaluation.discount_rate),
         "construction_payments": [
             {"t": int(p.t), "ratio": str(p.ratio)} for p in evaluation.construction_payments
-        ],
-        "maintenance_expenses": [
-            {
-                "year": int(m.year),
-                "amount": str(m.amount),
-                "currency": str(m.currency),
-                "terms": [maintenance_term_to_dict(t) for t in m.terms],
-            }
-            for m in evaluation.maintenance_expenses
         ],
         "comparison": comp_dict,
     }
@@ -248,7 +235,6 @@ def _compile_planning_block(
     planning = doc.get("planning") or {}
     devices = doc.get("devices") or {}
     plan_vars = planning.get("variables") or {}
-    fb_instances = (doc.get("finance_binding") or {}).get("instances") or {}
 
     def _bound_prop_unit(inst: str, parameter: str) -> str:
         overrides = (devices.get(inst) or {}).get("properties") or {}
@@ -256,28 +242,7 @@ def _compile_planning_block(
             return str(overrides[parameter]["unit"])
         return str(models[inst].variables[parameter].unit)
 
-    symbols: dict[str, Counter[str]] = {}
-    for inst in sorted(devices):
-        binding = fb_instances.get(inst)
-        if binding is None or binding.get("type") != "costed":
-            continue
-        origin = devices[inst].get("asset_origin")
-        produced = _COMPONENTS_NEW if origin == "new" else _COMPONENTS_EXISTING
-        for component in produced:
-            ident = f"{inst}__{component}"
-            if component == "annual_fixed_om":
-                symbols[ident] = Counter({"currency": 1, "time": -1})
-            else:
-                symbols[ident] = Counter({"currency": 1})
-
-    for binding_id in sorted(doc.get("tariff_bindings") or {}):
-        price_id = doc["tariff_bindings"][binding_id]["price"]
-        direction = finance.energy_prices[price_id].direction
-        suffix = "period_energy_purchase" if direction == "purchase" else "period_energy_sale"
-        symbols[f"{binding_id}__{suffix}"] = Counter({"currency": 1})
-
-    for billing_id in sorted(doc.get("demand_bindings") or {}):
-        symbols[f"{billing_id}__period_demand_charge"] = Counter({"currency": 1})
+    symbols, _ = finance_identifiers(doc, finance)
 
     plan_dimensions: dict[str, Counter[str]] = {}
     for var_name, spec in plan_vars.items():
@@ -364,12 +329,9 @@ def _resolve_materialized_series(
         return all_series, pre_prices
 
     baseline = doc["project_baseline"]
-    wanted: list[str] = []
-    for binding_id in sorted(doc.get("tariff_bindings") or {}):
-        price_id = (doc["tariff_bindings"][binding_id] or {}).get("price")
-        price = (finance.energy_prices or {}).get(price_id)
-        if price is not None and price.kind in ("time_series", "monthly_daily") and price_id not in wanted:
-            wanted.append(price_id)
+    resolution = str(baseline["resolution"])
+    start_year = int(baseline["start_year"])
+    expected_points = horizon_point_count(resolution, start_year, evaluation.operation_years)
 
     decoded: dict[str, tuple[float, ...]] = {}
 
@@ -379,39 +341,67 @@ def _resolve_materialized_series(
         return decoded[oid]
 
     out_prices: list[MaterializedPriceSeries] = []
-    for price_id in wanted:
-        price = finance.energy_prices[price_id]
-        if price.kind == "time_series":
-            values = _read_oid(str(price.ref))
-            meta = price.series_meta
-            source: dict[str, Any] = {"kind": "price_series", "object_id": str(price.ref)}
-        else:
-            month_sources = price.months
-            curves = {
-                month: _read_oid(str(month_sources[str(month)].ref))
-                for month in range(1, 13)
-            }
-            values = expand_monthly_daily_prices(
-                curves,
-                resolution=str(baseline["resolution"]),
-                start_year=int(baseline["start_year"]),
-                operation_years=evaluation.operation_years,
+    devices = doc.get("devices") or {}
+    for inst in sorted(devices):
+        dev = devices[inst]
+        if not isinstance(dev, Mapping) or dev.get("asset_origin") != "existing":
+            continue
+        tariffs = (dev.get("economics") or {}).get("energy_tariffs") or {}
+        for iface in sorted(tariffs):
+            entry = tariffs[iface]
+            if not isinstance(entry, Mapping):
+                continue
+            pricing = entry.get("pricing") or {}
+            pkind = pricing.get("kind")
+            if pkind not in ("time_series", "monthly_daily"):
+                continue
+            price_id = f"{inst}__{iface}"
+            if pkind == "time_series":
+                oid = str(pricing["ref"])
+                raw_vals = _read_oid(oid)
+                mode = str(pricing.get("mode") or "data_full")
+                if mode == "data_repeat":
+                    period = len(raw_vals)
+                    values = tuple(raw_vals[i % period] for i in range(expected_points))
+                else:
+                    values = raw_vals
+                meta = pricing["series_meta"]
+                source: dict[str, Any] = {
+                    "kind": "price_series",
+                    "mode": mode,
+                    "object_id": oid,
+                    "instance": inst,
+                    "interface": iface,
+                }
+            else:
+                month_sources = pricing["months"]
+                curves = {
+                    month: _read_oid(str(month_sources[str(month)]["ref"]))
+                    for month in range(1, 13)
+                }
+                values = expand_monthly_daily_prices(
+                    curves,
+                    resolution=resolution,
+                    start_year=start_year,
+                    operation_years=evaluation.operation_years,
+                )
+                meta = month_sources["1"]["series_meta"]
+                source = {
+                    "kind": "monthly_daily",
+                    "instance": inst,
+                    "interface": iface,
+                    "months": {str(m): str(month_sources[str(m)]["ref"]) for m in range(1, 13)},
+                }
+            out_prices.append(
+                MaterializedPriceSeries(
+                    price_id=price_id,
+                    point_count=len(values),
+                    resolution=str(meta["resolution"]),
+                    unit=str(meta["unit"]),
+                    values=values,
+                    source=source,
+                )
             )
-            meta = month_sources["1"].series_meta
-            source = {
-                "kind": "monthly_daily",
-                "months": {str(m): str(month_sources[str(m)].ref) for m in range(1, 13)},
-            }
-        out_prices.append(
-            MaterializedPriceSeries(
-                price_id=price_id,
-                point_count=len(values),
-                resolution=str(meta.resolution),
-                unit=str(meta.unit),
-                values=values,
-                source=source,
-            )
-        )
     return all_series, tuple(out_prices)
 
 
@@ -520,25 +510,6 @@ def build_normalized_stage_input(
         "unresolved": [list(k) for k in fg.unresolved],
     }
 
-    cost_leaves_map: dict[str, list[str]] = {}
-    for rule in finance.tax_rules.values():
-        if isinstance(rule, VatRule):
-            for entry in rule.om_input_tax:
-                if entry.for_path not in cost_leaves_map:
-                    cost_leaves_map[entry.for_path] = list(
-                        cost_target_leaves(entry.for_path, finance.finance_types)
-                    )
-        elif isinstance(rule, ConstructionVatRule):
-            if rule.for_path not in cost_leaves_map:
-                cost_leaves_map[rule.for_path] = list(
-                    cost_target_leaves(rule.for_path, finance.finance_types)
-                )
-        elif isinstance(rule, IncomeTaxRule):
-            for for_path in (*rule.annual_om, *rule.variable_om):
-                if for_path not in cost_leaves_map:
-                    cost_leaves_map[for_path] = list(
-                        cost_target_leaves(for_path, finance.finance_types)
-                    )
     movement_occ_map: dict[str, list[dict[str, Any]]] = {
         mid: [
             {"axis": at.axis, "period": int(at.period)}
@@ -546,9 +517,38 @@ def build_normalized_stage_input(
         ]
         for mid, movement in sorted(finance.cash_movements.items())
     }
+    tariff_aggs: dict[str, str] = {}
+    maint_flow_aggs: dict[str, str] = {}
+    for inst in sorted(devices):
+        dev = devices[inst]
+        if not isinstance(dev, Mapping) or inst not in typed_models:
+            continue
+        econ = dev.get("economics") or {}
+        if dev.get("asset_origin") == "existing":
+            for iface, entry in sorted((econ.get("energy_tariffs") or {}).items()):
+                if iface in typed_models[inst].interfaces:
+                    tariff_aggs[f"{inst}__{iface}"] = resolve_tariff_aggregation(
+                        typed_models[inst].interfaces[iface].unit,
+                        entry.get("aggregation") if isinstance(entry, Mapping) else None,
+                    )
+        elif dev.get("asset_origin") == "new":
+            for item in econ.get("maintenance") or ():
+                if isinstance(item, Mapping) and item.get("kind") == "interface_flow":
+                    iface = item.get("interface")
+                    item_id = item.get("id")
+                    if (
+                        isinstance(iface, str)
+                        and isinstance(item_id, str)
+                        and iface in typed_models[inst].interfaces
+                    ):
+                        maint_flow_aggs[f"{inst}__{item_id}"] = resolve_tariff_aggregation(
+                            typed_models[inst].interfaces[iface].unit,
+                            item.get("aggregation"),
+                        )
     finance_helpers = {
-        "cost_target_leaves": cost_leaves_map,
         "cash_movement_occurrences": movement_occ_map,
+        "tariff_aggregations": tariff_aggs,
+        "maintenance_flow_aggregations": maint_flow_aggs,
     }
 
     series_items, price_items = _resolve_materialized_series(

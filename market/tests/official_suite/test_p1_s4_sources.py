@@ -54,7 +54,7 @@ def test_every_actual_row_and_column_has_a_frozen_source(generated):
 def test_technical_capacity_bus_and_transformed_mutex_are_distinct(generated):
     _, _, sources, _ = generated
     kinds = {entry["kind"] for entry in sources["sources"].values()}
-    assert {"technical", "bus", "cost", "tariff", "objective"} <= kinds
+    assert {"technical", "bus", "construction_item", "maintenance_item", "tariff", "objective"} <= kinds
     mutex = next(group for group in sources["groups"] if group["role"] == "column:mutex")
     source = sources["sources"][mutex["source"]]
     assert source["location"]["instance_id"]

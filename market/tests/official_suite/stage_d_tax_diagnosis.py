@@ -20,9 +20,19 @@ def tax_inputs(case: str):
     inputs = list(_case(0.8, "110"))
     raw = inputs[3].to_dict()
     if case == "no_tax":
-        raw.update(taxes={}, credit_pools={}, tax_rules={})
+        raw["credit_pools"] = {}
+        raw["surtaxes"] = {}
+        raw["income_tax"] = {
+            "enabled": False,
+            "rate": {"value": "0", "unit": "1"},
+            "loss_carryforward_years": 0,
+            "opening_losses": [],
+        }
+        for cat in raw["tax_categories"].values():
+            cat["vat_rate"] = {"value": "0", "unit": "1"}
+            cat["credit_pool"] = None
     elif case == "opening_loss":
-        raw["tax_rules"]["income"]["opening_losses"] = [
+        raw["income_tax"]["opening_losses"] = [
             {"amount": {"value": "450", "unit": "CNY"}, "last_usable_year": 2},
         ]
     elif case != "full_tax":

@@ -47,9 +47,6 @@ TOP_SECTIONS: tuple[str, ...] = (
     "devices",
     "connections",
     "finance",
-    "finance_binding",
-    "tariff_bindings",
-    "demand_bindings",
     "planning",
     "outputs",
     "extensions",
@@ -57,9 +54,14 @@ TOP_SECTIONS: tuple[str, ...] = (
 
 _ASSEMBLY_KEYS: tuple[str, ...] = ("id", "name")
 _BASELINE_KEYS: tuple[str, ...] = ("resolution", "start_year", "scenario_mode")
-#: 设备实例键(ies.device-model 2.0 纯技术契约):定义引用/存量新增身份/
-#: 非时变技术常量覆盖/预定义接口来源声明；旧 model/parameters/data 一律未知键拒绝
-_DEVICE_KEYS: tuple[str, ...] = ("definition", "asset_origin", "properties", "predefined_interfaces")
+#: 设备实例键（1.8.0 内聚经济配置）
+_DEVICE_KEYS: tuple[str, ...] = (
+    "definition",
+    "asset_origin",
+    "properties",
+    "predefined_interfaces",
+    "economics",
+)
 #: 存量/新增身份(不得推断，缺失阻断)
 _ASSET_ORIGINS: tuple[str, ...] = ("existing", "new")
 #: 预定义来源模式判别联合
@@ -74,16 +76,14 @@ _PREDEFINED_KEYS: dict[str, frozenset] = {
 
 #: finance.ref kind 判别联合(object 精确对象引用 / 包内 relative_file)
 _FINANCE_REF_KINDS: tuple[str, ...] = ("object", "relative_file")
-#: finance_binding 实例类别判别联合
-_COST_BIND_TYPES: tuple[str, ...] = ("costed", "none")
-#: driver 聚合(时序 interface 必需；property 禁止写)
-_DRIVER_AGGREGATIONS: tuple[str, ...] = ("integrate_positive", "sum_positive")
 _CONNECTION_KEYS: tuple[str, ...] = ("from", "to")
 _OUTPUTS_KEYS: tuple[str, ...] = ("series", "metrics", "system_series")
-#: 计费聚合白名单(时序接口必需；scalar 不用于能源计价)
-_TARIFF_AGGREGATIONS: tuple[str, ...] = ("integrate_positive", "sum_positive")
-#: 计费绑定条目键
-_TARIFF_BINDING_KEYS: tuple[str, ...] = ("price", "instance", "interface", "aggregation")
+_AGGREGATIONS: tuple[str, ...] = ("integrate_positive", "sum_positive")
+_TARIFF_DIRECTIONS: tuple[str, ...] = ("purchase", "sale")
+_PRICING_KINDS: tuple[str, ...] = ("constant", "time_series", "monthly_daily", "monthly_tiered")
+_PRICE_SERIES_MODES: tuple[str, ...] = ("data_repeat", "data_full")
+_MAINTENANCE_KINDS: tuple[str, ...] = ("annual_constant", "annual_series", "interface_flow")
+_MONTH_KEYS: frozenset[str] = frozenset(str(i) for i in range(1, 13))
 #: planning 章节键(objective 必需；variables/constraints 缺席视为空)
 _PLANNING_KEYS: tuple[str, ...] = ("objective", "variables", "constraints", "construction_units")
 
@@ -296,10 +296,7 @@ class _DocBuilder:
         self._build_project_baseline(tree.get("project_baseline"), "project_baseline")
         self._build_devices(tree.get("devices"), "devices")
         self._build_finance(tree.get("finance"), "finance")
-        self._build_finance_binding(tree.get("finance_binding"), "finance_binding")
         self._build_connections(tree.get("connections"), "connections")
-        self._build_tariff_bindings(tree.get("tariff_bindings"), "tariff_bindings")
-        self._build_demand_bindings(tree.get("demand_bindings"), "demand_bindings")
         self._build_planning(tree.get("planning"), "planning")
         self._build_outputs(tree.get("outputs"), "outputs")
         self._build_extensions(tree.get("extensions"), "extensions")
@@ -382,7 +379,11 @@ class _DocBuilder:
             return
         self._build_definition(m.get("definition"), f"{field}.definition")
         if "asset_origin" not in m:
-            self._diag(ASM_SYN_FIELD, f"{field}.asset_origin", {"reason": "missing_field", "key": "asset_origin"})
+            self._diag(
+                ASM_SYN_FIELD,
+                f"{field}.asset_origin",
+                {"reason": "missing_field", "key": "asset_origin"},
+            )
         else:
             self._enum(m.get("asset_origin"), _ASSET_ORIGINS, f"{field}.asset_origin")
         for key in m:
@@ -407,6 +408,9 @@ class _DocBuilder:
                         )
                         continue
                     self._build_predefined_binding(binding, f"{field}.predefined_interfaces.{iface_id}")
+        econ = m.get("economics")
+        if econ is not None:
+            self._build_device_economics(econ, m.get("asset_origin"), f"{field}.economics")
 
     def _build_definition(self, value: Any, field: str) -> None:
         """definition.id: 稳定设备 ID(裸 ID，禁止 @版本钉选与 latest 别名)。"""
@@ -552,108 +556,245 @@ class _DocBuilder:
                     )
         self._str(m, "profile_id", f"{field}.profile_id", required=True)
 
-    def _build_finance_binding(self, value: Any, field: str) -> None:
-        """finance_binding.instances: 每个设备实例显式 costed/none 判别联合。"""
+    def _check_money_atom_shape(self, value: Any, field: str) -> None:
         m = self._require_map(value, field)
         if m is None:
             return
         for key in m:
-            if key != "instances":
+            if key not in ("value", "unit"):
                 self._diag(ASM_SYN_PARSE, f"{field}.{key}", {"reason": "unknown_key", "key": key})
-        instances = self._require_map(m.get("instances"), f"{field}.instances")
-        if instances is None:
-            return
-        for inst_id, entry in instances.items():
-            if not isinstance(inst_id, str) or not _ID_RE.match(inst_id):
-                self._diag(
-                    ASM_SYN_TYPE,
-                    f"{field}.instances.{inst_id}",
-                    {"reason": "invalid_local_id"},
-                )
-                continue
-            self._build_cost_binding(entry, f"{field}.instances.{inst_id}")
+        self._str(m, "value", f"{field}.value", required=True)
+        self._str(m, "unit", f"{field}.unit", required=True)
 
-    def _build_cost_binding(self, value: Any, field: str) -> None:
-        entry = self._require_map(value, field)
-        if entry is None:
+    def _check_price_source_shape(self, m: Mapping[str, Any], field: str, extra_keys: set[str]) -> None:
+        has_path = "path" in m
+        has_ref = "ref" in m
+        if has_path == has_ref:
+            self._diag(ASM_SYN_TYPE, field, {"reason": "path_or_ref_xor"})
             return
-        bind_type = self._enum(entry.get("type"), _COST_BIND_TYPES, f"{field}.type")
-        for key in entry:
-            if key not in ("type", "finance_type", "drivers", "cost_occurrence"):
-                self._diag(ASM_SYN_PARSE, f"{field}.{key}", {"reason": "unknown_key", "key": key})
-        if bind_type == "none":
-            for forbidden in ("finance_type", "drivers", "cost_occurrence"):
-                if forbidden in entry:
-                    self._diag(
-                        ASM_SYN_TYPE,
-                        f"{field}.{forbidden}",
-                        {"reason": "forbidden_for_type_none"},
-                    )
-            return
-        if bind_type != "costed":
-            return
-        self._str(entry, "finance_type", f"{field}.finance_type", required=True)
-        conditions = entry.get("cost_occurrence", {})
-        cm = self._require_map(conditions, f"{field}.cost_occurrence")
-        if cm is not None:
-            for path, condition in cm.items():
-                sub = f"{field}.cost_occurrence.{path}"
-                c = self._require_map(condition, sub)
-                if c is None:
-                    continue
-                kind = self._enum(c.get("kind"), ("always", "construction_unit"), f"{sub}.kind")
-                required = {"kind", "unit_ref"} if kind == "construction_unit" else {"kind"}
-                if kind == "construction_unit":
-                    self._str(c, "unit_ref", f"{sub}.unit_ref", required=True)
-                for key in c:
-                    if key not in required:
-                        self._diag(ASM_SYN_PARSE, f"{sub}.{key}", {"reason": "unknown_key", "key": key})
-        drivers = entry.get("drivers")
-        if drivers is None:
-            return
-        dmap = self._require_map(drivers, f"{field}.drivers")
-        if dmap is None:
-            return
-        for driver, target in dmap.items():
-            if not isinstance(driver, str) or not _ID_RE.match(driver):
-                self._diag(
-                    ASM_SYN_TYPE,
-                    f"{field}.drivers.{driver}",
-                    {"reason": "invalid_local_id"},
-                )
-                continue
-            self._build_driver_target(target, f"{field}.drivers.{driver}")
-
-    def _build_driver_target(self, value: Any, field: str) -> None:
-        """driver 映射: {property: <prop>} XOR {interface: <iface>, aggregation}。"""
-        m = self._require_map(value, field)
-        if m is None:
-            return
-        has_property = "property" in m
-        has_interface = "interface" in m
-        if has_property == has_interface:
-            self._diag(
-                ASM_SYN_TYPE,
-                field,
-                {"reason": "property_interface_xor", "keys": sorted(m)},
-            )
-            return
+        allowed = extra_keys | {"series_meta"} | ({"path"} if has_path else {"ref"})
         for key in m:
-            if key not in ("property", "interface", "aggregation"):
+            if key not in allowed:
                 self._diag(ASM_SYN_PARSE, f"{field}.{key}", {"reason": "unknown_key", "key": key})
-        if has_property:
-            self._str(m, "property", f"{field}.property", required=True)
-            if "aggregation" in m:
-                self._diag(
-                    ASM_SYN_TYPE,
-                    f"{field}.aggregation",
-                    {"reason": "forbidden_for_property_driver"},
-                )
+        if has_path:
+            p = self._str(m, "path", f"{field}.path", required=True)
+            if p is not None:
+                self._check_package_path(p, f"{field}.path")
         else:
-            self._str(m, "interface", f"{field}.interface", required=True)
-            self._enum(
-                m.get("aggregation"), _DRIVER_AGGREGATIONS, f"{field}.aggregation"
-            )
+            self._str(m, "ref", f"{field}.ref", required=True)
+            if "series_meta" not in m:
+                self._diag(
+                    ASM_SYN_FIELD,
+                    f"{field}.series_meta",
+                    {"reason": "missing_field", "key": "series_meta"},
+                )
+        if "series_meta" in m and m["series_meta"] is not None:
+            sm = self._require_map(m["series_meta"], f"{field}.series_meta")
+            if sm is not None:
+                for key in sm:
+                    if key not in ("resolution", "point_count", "unit"):
+                        self._diag(
+                            ASM_SYN_PARSE,
+                            f"{field}.series_meta.{key}",
+                            {"reason": "unknown_key", "key": key},
+                        )
+                self._enum(sm.get("resolution"), _RESOLUTIONS, f"{field}.series_meta.resolution")
+                self._int(sm.get("point_count"), f"{field}.series_meta.point_count")
+                self._str(sm, "unit", f"{field}.series_meta.unit", required=True)
+
+    def _build_device_economics(self, value: Any, asset_origin: Any, field: str) -> None:
+        m = self._require_map(value, field)
+        if m is None:
+            return
+        if asset_origin == "existing":
+            for key in m:
+                if key != "energy_tariffs":
+                    self._diag(ASM_SYN_PARSE, f"{field}.{key}", {"reason": "unknown_key", "key": key})
+            tariffs = m.get("energy_tariffs")
+            if tariffs is not None:
+                tmap = self._require_map(tariffs, f"{field}.energy_tariffs")
+                if tmap is not None:
+                    for iface_id, raw_t in tmap.items():
+                        self._local_id(iface_id, f"{field}.energy_tariffs.{iface_id}")
+                        self._build_energy_tariff(raw_t, f"{field}.energy_tariffs.{iface_id}")
+        elif asset_origin == "new":
+            for key in m:
+                if key not in ("construction", "maintenance"):
+                    self._diag(ASM_SYN_PARSE, f"{field}.{key}", {"reason": "unknown_key", "key": key})
+            if "construction" in m and m["construction"] is not None:
+                self._build_construction_list(m["construction"], f"{field}.construction")
+            if "maintenance" in m and m["maintenance"] is not None:
+                self._build_maintenance_list(m["maintenance"], f"{field}.maintenance")
+
+    def _build_energy_tariff(self, value: Any, field: str) -> None:
+        m = self._require_map(value, field)
+        if m is None:
+            return
+        for key in m:
+            if key not in ("direction", "tax_category", "aggregation", "pricing", "max_capacity_charge"):
+                self._diag(ASM_SYN_PARSE, f"{field}.{key}", {"reason": "unknown_key", "key": key})
+        self._enum(m.get("direction"), _TARIFF_DIRECTIONS, f"{field}.direction")
+        self._local_id(m.get("tax_category"), f"{field}.tax_category")
+        if "aggregation" in m:
+            self._enum(m.get("aggregation"), _AGGREGATIONS, f"{field}.aggregation")
+        pricing = self._require_map(m.get("pricing"), f"{field}.pricing")
+        if pricing is not None:
+            pkind = self._enum(pricing.get("kind"), _PRICING_KINDS, f"{field}.pricing.kind")
+            if pkind == "constant":
+                for key in pricing:
+                    if key not in ("kind", "value"):
+                        self._diag(
+                            ASM_SYN_PARSE,
+                            f"{field}.pricing.{key}",
+                            {"reason": "unknown_key", "key": key},
+                        )
+                self._check_money_atom_shape(pricing.get("value"), f"{field}.pricing.value")
+            elif pkind == "time_series":
+                self._enum(pricing.get("mode"), _PRICE_SERIES_MODES, f"{field}.pricing.mode")
+                self._check_price_source_shape(pricing, f"{field}.pricing", {"kind", "mode"})
+            elif pkind == "monthly_daily":
+                for key in pricing:
+                    if key not in ("kind", "months"):
+                        self._diag(
+                            ASM_SYN_PARSE,
+                            f"{field}.pricing.{key}",
+                            {"reason": "unknown_key", "key": key},
+                        )
+                months = self._require_map(pricing.get("months"), f"{field}.pricing.months")
+                if months is not None:
+                    missing_m = _MONTH_KEYS - set(months)
+                    extra_m = set(months) - _MONTH_KEYS
+                    if missing_m:
+                        self._diag(
+                            ASM_SYN_FIELD,
+                            f"{field}.pricing.months",
+                            {"reason": "missing_months", "months": sorted(missing_m)},
+                        )
+                    for mk in sorted(extra_m):
+                        self._diag(
+                            ASM_SYN_PARSE,
+                            f"{field}.pricing.months.{mk}",
+                            {"reason": "unknown_key", "key": mk},
+                        )
+                    for mk in sorted(set(months) & _MONTH_KEYS):
+                        msrc = self._require_map(months[mk], f"{field}.pricing.months.{mk}")
+                        if msrc is not None:
+                            self._check_price_source_shape(msrc, f"{field}.pricing.months.{mk}", set())
+            elif pkind == "monthly_tiered":
+                for key in pricing:
+                    if key not in ("kind", "tiers"):
+                        self._diag(
+                            ASM_SYN_PARSE,
+                            f"{field}.pricing.{key}",
+                            {"reason": "unknown_key", "key": key},
+                        )
+                tiers = pricing.get("tiers")
+                if not isinstance(tiers, list) or len(tiers) < 2:
+                    self._diag(ASM_SYN_TYPE, f"{field}.pricing.tiers", {"reason": "expected_list_min_2"})
+                else:
+                    for idx, raw_tier in enumerate(tiers):
+                        tf = f"{field}.pricing.tiers[{idx}]"
+                        tm = self._require_map(raw_tier, tf)
+                        if tm is None:
+                            continue
+                        for key in tm:
+                            if key not in ("up_to", "price"):
+                                self._diag(
+                                    ASM_SYN_PARSE,
+                                    f"{tf}.{key}",
+                                    {"reason": "unknown_key", "key": key},
+                                )
+                        if "up_to" not in tm:
+                            self._diag(
+                                ASM_SYN_FIELD,
+                                f"{tf}.up_to",
+                                {"reason": "missing_field", "key": "up_to"},
+                            )
+                        elif tm["up_to"] is not None:
+                            self._check_money_atom_shape(tm["up_to"], f"{tf}.up_to")
+                        self._check_money_atom_shape(tm.get("price"), f"{tf}.price")
+        if "max_capacity_charge" in m and m["max_capacity_charge"] is not None:
+            mf = f"{field}.max_capacity_charge"
+            mcc = self._require_map(m["max_capacity_charge"], mf)
+            if mcc is not None:
+                for key in mcc:
+                    if key not in ("rate", "tax_category"):
+                        self._diag(ASM_SYN_PARSE, f"{mf}.{key}", {"reason": "unknown_key", "key": key})
+                self._check_money_atom_shape(mcc.get("rate"), f"{mf}.rate")
+                self._local_id(mcc.get("tax_category"), f"{mf}.tax_category")
+
+    def _build_construction_list(self, value: Any, field: str) -> None:
+        if not isinstance(value, list):
+            self._diag(ASM_SYN_TYPE, field, {"reason": "expected_list"})
+            return
+        for idx, raw_item in enumerate(value):
+            cf = f"{field}[{idx}]"
+            cm = self._require_map(raw_item, cf)
+            if cm is None:
+                continue
+            for key in cm:
+                if key not in ("id", "tax_category", "fixed", "linear"):
+                    self._diag(ASM_SYN_PARSE, f"{cf}.{key}", {"reason": "unknown_key", "key": key})
+            self._local_id(cm.get("id"), f"{cf}.id")
+            self._local_id(cm.get("tax_category"), f"{cf}.tax_category")
+            if "fixed" in cm and cm["fixed"] is not None:
+                self._check_money_atom_shape(cm["fixed"], f"{cf}.fixed")
+            if "linear" in cm and cm["linear"] is not None:
+                lin = cm["linear"]
+                if not isinstance(lin, list):
+                    self._diag(ASM_SYN_TYPE, f"{cf}.linear", {"reason": "expected_list"})
+                else:
+                    for lidx, raw_f in enumerate(lin):
+                        lf = f"{cf}.linear[{lidx}]"
+                        fm = self._require_map(raw_f, lf)
+                        if fm is None:
+                            continue
+                        for key in fm:
+                            if key not in ("property", "unit_cost"):
+                                self._diag(
+                                    ASM_SYN_PARSE,
+                                    f"{lf}.{key}",
+                                    {"reason": "unknown_key", "key": key},
+                                )
+                        self._str(fm, "property", f"{lf}.property", required=True)
+                        self._check_money_atom_shape(fm.get("unit_cost"), f"{lf}.unit_cost")
+
+    def _build_maintenance_list(self, value: Any, field: str) -> None:
+        if not isinstance(value, list):
+            self._diag(ASM_SYN_TYPE, field, {"reason": "expected_list"})
+            return
+        for idx, raw_item in enumerate(value):
+            mf = f"{field}[{idx}]"
+            mm = self._require_map(raw_item, mf)
+            if mm is None:
+                continue
+            self._local_id(mm.get("id"), f"{mf}.id")
+            self._local_id(mm.get("tax_category"), f"{mf}.tax_category")
+            kind = self._enum(mm.get("kind"), _MAINTENANCE_KINDS, f"{mf}.kind")
+            if kind == "annual_constant":
+                for key in mm:
+                    if key not in ("id", "kind", "tax_category", "property", "unit_cost"):
+                        self._diag(ASM_SYN_PARSE, f"{mf}.{key}", {"reason": "unknown_key", "key": key})
+                if "property" in mm and mm["property"] is not None:
+                    self._str(mm, "property", f"{mf}.property", required=True)
+                self._check_money_atom_shape(mm.get("unit_cost"), f"{mf}.unit_cost")
+            elif kind == "annual_series":
+                for key in mm:
+                    if key not in ("id", "kind", "tax_category", "property", "schedule"):
+                        self._diag(ASM_SYN_PARSE, f"{mf}.{key}", {"reason": "unknown_key", "key": key})
+                if "property" in mm and mm["property"] is not None:
+                    self._str(mm, "property", f"{mf}.property", required=True)
+                sched = self._require_map(mm.get("schedule"), f"{mf}.schedule")
+                if sched is not None:
+                    for yr_key, yr_val in sched.items():
+                        self._check_money_atom_shape(yr_val, f"{mf}.schedule.{yr_key}")
+            elif kind == "interface_flow":
+                for key in mm:
+                    if key not in ("id", "kind", "tax_category", "interface", "aggregation", "unit_cost"):
+                        self._diag(ASM_SYN_PARSE, f"{mf}.{key}", {"reason": "unknown_key", "key": key})
+                self._str(mm, "interface", f"{mf}.interface", required=True)
+                self._enum(mm.get("aggregation"), _AGGREGATIONS, f"{mf}.aggregation")
+                self._check_money_atom_shape(mm.get("unit_cost"), f"{mf}.unit_cost")
 
     def _build_connections(self, value: Any, field: str) -> None:
         m = self._require_map(value, field)
@@ -671,50 +812,6 @@ class _DocBuilder:
                     self._diag(
                         ASM_SYN_PARSE, f"{field}.{conn_id}.{key}", {"reason": "unknown_key", "key": key}
                     )
-
-    def _build_tariff_bindings(self, value: Any, field: str) -> None:
-        """tariff_bindings: {binding_id: {price, instance, interface, aggregation}}。"""
-        m = self._require_map(value, field)
-        if m is None:
-            return
-        for binding_id in m:
-            self._local_id(binding_id, f"{field}.{binding_id}")
-            entry = self._require_map(m[binding_id], f"{field}.{binding_id}")
-            if entry is None:
-                continue
-            self._str(entry, "price", f"{field}.{binding_id}.price", required=True)
-            self._str(entry, "instance", f"{field}.{binding_id}.instance", required=True)
-            self._str(entry, "interface", f"{field}.{binding_id}.interface", required=True)
-            self._enum(
-                entry.get("aggregation"), _TARIFF_AGGREGATIONS,
-                f"{field}.{binding_id}.aggregation",
-            )
-            for key in entry:
-                if key not in _TARIFF_BINDING_KEYS:
-                    self._diag(
-                        ASM_SYN_PARSE, f"{field}.{binding_id}.{key}",
-                        {"reason": "unknown_key", "key": key},
-                    )
-
-    def _build_demand_bindings(self, value: Any, field: str) -> None:
-        """billing_id → explicit demand charge and metered power interface."""
-        m = self._require_map(value, field)
-        if m is None:
-            return
-        for billing_id, raw in m.items():
-            self._local_id(billing_id, f"{field}.{billing_id}")
-            if not re.fullmatch(r"[a-z][a-z0-9_]*", str(billing_id)):
-                self._diag(ASM_SYN_PARSE, f"{field}.{billing_id}", {"reason": "invalid_billing_id"})
-            entry = self._require_map(raw, f"{field}.{billing_id}")
-            if entry is None:
-                continue
-            for key in ("charge", "instance", "interface"):
-                self._str(entry, key, f"{field}.{billing_id}.{key}", required=True)
-            for key in set(entry) - {"charge", "instance", "interface"}:
-                self._diag(
-                    ASM_SYN_PARSE, f"{field}.{billing_id}.{key}",
-                    {"reason": "unknown_key", "key": key},
-                )
 
     def _build_planning(self, value: Any, field: str) -> None:
         """planning: {objective: {sense, expression}, variables?, constraints?}。
@@ -784,16 +881,23 @@ class _DocBuilder:
                         self._diag(ASM_SYN_FIELD, f"{field}.construction_units.{unit_id}.scales",
                                    {"reason": "empty_scales"})
                     for variable_id, raw_scale in scales.items():
-                        self._local_id(variable_id, f"{field}.construction_units.{unit_id}.scales.{variable_id}")
-                        scale = self._require_map(raw_scale, f"{field}.construction_units.{unit_id}.scales.{variable_id}")
+                        sfield = f"{field}.construction_units.{unit_id}.scales.{variable_id}"
+                        self._local_id(variable_id, sfield)
+                        scale = self._require_map(raw_scale, sfield)
                         if scale is not None:
                             for key, val in scale.items():
                                 if key not in ("active_lower_bound", "active_upper_bound"):
-                                    self._diag(ASM_SYN_PARSE, f"{field}.construction_units.{unit_id}.scales.{variable_id}.{key}",
-                                               {"reason": "unknown_key", "key": key})
+                                    self._diag(
+                                        ASM_SYN_PARSE,
+                                        f"{sfield}.{key}",
+                                        {"reason": "unknown_key", "key": key},
+                                    )
                                 elif val is not None and not isinstance(val, str):
-                                    self._diag(ASM_SYN_TYPE, f"{field}.construction_units.{unit_id}.scales.{variable_id}.{key}",
-                                               {"reason": "wrong_type"})
+                                    self._diag(
+                                        ASM_SYN_TYPE,
+                                        f"{sfield}.{key}",
+                                        {"reason": "wrong_type"},
+                                    )
         constraints = m.get("constraints")
         if constraints is not None:
             cm = self._require_map(constraints, f"{field}.constraints")
@@ -830,28 +934,50 @@ class _DocBuilder:
                             if not refs:
                                 self._diag(ASM_SYN_FIELD, ref_field, {"reason": "empty_references"})
                             for alias, target in refs.items():
-                                if not isinstance(alias, str) or re.fullmatch(r"[a-z][a-z0-9_]*", alias) is None:
-                                    self._diag(ASM_SYN_FIELD, f"{ref_field}.{alias}", {"reason": "invalid_alias"})
+                                if (
+                                    not isinstance(alias, str)
+                                    or re.fullmatch(r"[a-z][a-z0-9_]*", alias) is None
+                                ):
+                                    self._diag(
+                                        ASM_SYN_FIELD,
+                                        f"{ref_field}.{alias}",
+                                        {"reason": "invalid_alias"},
+                                    )
                                 detail = self._require_map(target, f"{ref_field}.{alias}")
                                 if detail is not None:
                                     ref_keys = (
-                                        ("instance", "interface") if kind == "step_relation" else ("kind", "id")
+                                        ("instance", "interface")
+                                        if kind == "step_relation"
+                                        else ("kind", "id")
                                     )
                                     for key in ref_keys:
-                                        self._str(detail, key, f"{ref_field}.{alias}.{key}", required=True)
+                                        self._str(
+                                            detail,
+                                            key,
+                                            f"{ref_field}.{alias}.{key}",
+                                            required=True,
+                                        )
                                     if kind == "amount_relation":
-                                        self._require_map(detail.get("period"), f"{ref_field}.{alias}.period")
-                                    allowed_refs = (*ref_keys, "period") if kind == "amount_relation" else ref_keys
+                                        self._require_map(
+                                            detail.get("period"), f"{ref_field}.{alias}.period"
+                                        )
+                                    allowed_refs = (
+                                        (*ref_keys, "period")
+                                        if kind == "amount_relation"
+                                        else ref_keys
+                                    )
                                     for key in detail:
                                         if key not in allowed_refs:
                                             self._diag(
-                                                ASM_SYN_PARSE, f"{ref_field}.{alias}.{key}",
+                                                ASM_SYN_PARSE,
+                                                f"{ref_field}.{alias}.{key}",
                                                 {"reason": "unknown_key", "key": key},
                                             )
                     for key in entry:
                         allowed = (
                             ("type", "expression", "enabled", "references")
-                            if kind in ("step_relation", "amount_relation") else ("type", "expression", "enabled")
+                            if kind in ("step_relation", "amount_relation")
+                            else ("type", "expression", "enabled")
                         )
                         if key not in allowed:
                             self._diag(

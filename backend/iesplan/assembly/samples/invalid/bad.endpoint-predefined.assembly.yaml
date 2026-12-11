@@ -41,17 +41,6 @@ finance:
     path: finance/campus.effective-finance.yaml
   profile_id: cn-north-demo
 
-finance_binding:
-  instances:
-    grid:
-      type: none
-    elec_load:
-      type: none
-
-tariff_bindings: {}
-
-demand_bindings: {}
-
 planning:
   objective:
     sense: minimize

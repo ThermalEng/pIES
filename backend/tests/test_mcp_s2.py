@@ -168,7 +168,7 @@ def _calc_config_body(**overrides: Any) -> dict[str, Any]:
         "schema_version": "1.0.0",
         "mode": "planning",
         "predictions": [],
-        "generator": "ies.generator.highs_milp@1.1.0",
+        "generator": "ies.generator.highs_milp@1.2.0",
         "solver": "ies.solver.highs@1.16.1",
         "algorithm": None,
         "evaluators": [],
@@ -189,7 +189,6 @@ def _valid_evaluation() -> dict[str, Any]:
         "operation_years": 1,
         "discount_rate": 0.08,
         "construction_payments": [{"t": 0, "ratio": 0.5}, {"t": 1, "ratio": 0.5}],
-        "maintenance_expenses": [{"year": 2, "amount": "1000", "currency": "CNY"}],
     }
 
 
@@ -368,23 +367,11 @@ def _author_computable_project_via_mcp(
                     "payload": {
                         "patch": {
                             "mode": "fixed_operation",
-                            "generator": "ies.generator.highs_milp@1.1.0",
+                            "generator": "ies.generator.highs_milp@1.2.0",
                             "solver": "ies.solver.highs@1.16.1",
                             "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
                         }
                     },
-                },
-                {
-                    "id": "cmd-finbind",
-                    "unit": "assembly",
-                    "type": "assembly.set_finance_binding",
-                    "payload": {"instances": {device_name: {"type": "none"}}},
-                },
-                {
-                    "id": "cmd-tariff",
-                    "unit": "assembly",
-                    "type": "assembly.set_tariff_bindings",
-                    "payload": {"bindings": {}},
                 },
             ],
         },
@@ -970,7 +957,7 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
         ("retry_task", {"project_id": pid, "task_id": 1}),
         (
             "retry_task_evaluator",
-            {"project_id": pid, "task_id": 1, "evaluator": "ies.evaluator.finance@1.0.1"},
+            {"project_id": pid, "task_id": 1, "evaluator": "ies.evaluator.finance@1.1.0"},
         ),
         (
             "select_task_result",
@@ -1166,7 +1153,7 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
         },
         "evaluator_results": [
             {
-                "evaluator": "ies.evaluator.finance@1.0.1",
+                "evaluator": "ies.evaluator.finance@1.1.0",
                 "status": "failed",
                 "error": {"code": "EVAL-TIMEOUT", "message": "timeout"},
             }

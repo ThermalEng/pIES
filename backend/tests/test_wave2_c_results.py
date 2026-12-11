@@ -208,7 +208,7 @@ def _build_payload(snapshot_id: int, hourly_object_ids: list[int], created_by: i
 #: 同值, 经 config.patch 草稿命令显式声明, 不得依赖回退。
 EXPLICIT_CALC_PATCH = {
     "mode": "fixed_operation",
-    "generator": "ies.generator.highs_milp@1.1.0",
+    "generator": "ies.generator.highs_milp@1.2.0",
     "solver": "ies.solver.highs@1.16.1",
     "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
 }
@@ -244,24 +244,7 @@ def _declare_optimization_ready(
     )
     device_ref, revision = declare_compute_device(client, pid, _h(client, user))
     save_compute_planning(db, pid, user.id, device_ref)
-    revision = _declare_explicit_calc(client, user, pid, revision)
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={"expected_revision": revision, "commands": [
-            {
-                "id": "c-finbind", "unit": "assembly",
-                "type": "assembly.set_finance_binding",
-                "payload": {"instances": {device_ref: {"type": "none"}}},
-            },
-            {
-                "id": "c-tariff", "unit": "assembly",
-                "type": "assembly.set_tariff_bindings",
-                "payload": {"bindings": {}},
-            },
-        ]},
-        headers=_h(client, user),
-    )
-    assert resp.status_code == 200, resp.text
+    _declare_explicit_calc(client, user, pid, revision)
 
 
 #: 当前 CalculationConfig 的最小有效正文。
@@ -270,7 +253,7 @@ _CONFIG_BODY: dict = {
     "schema_version": "1.0.0",
     "mode": "planning",
     "predictions": [],
-    "generator": "ies.generator.highs_milp@1.1.0",
+    "generator": "ies.generator.highs_milp@1.2.0",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
     "evaluators": [],
@@ -301,7 +284,6 @@ def _prepare_running(
                 "evaluation_years": 1, "construction_period": 0,
                 "operation_years": 1, "discount_rate": 0.08,
                 "construction_payments": [{"t": 0, "ratio": 1}],
-                "maintenance_expenses": [],
             }, idempotency_key=key,
         **_registries(client),
     )

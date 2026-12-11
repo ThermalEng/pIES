@@ -66,6 +66,245 @@
         "relations": {"type": "array", "items": {"type": "object", "required": ["id", "expression"], "additionalProperties": false,
           "properties": {"id": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "expression": {"type": "string", "minLength": 1}}}}
       }
+    },
+    "nonnegMoney": {
+      "type": "object",
+      "required": ["value", "unit"],
+      "properties": {
+        "value": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
+        "unit": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "signedMoney": {
+      "type": "object",
+      "required": ["value", "unit"],
+      "properties": {
+        "value": {"type": "string", "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$"},
+        "unit": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "seriesMeta": {
+      "type": "object",
+      "required": ["resolution", "point_count", "unit"],
+      "properties": {
+        "resolution": {"type": "string", "enum": ["15min", "30min", "1h"]},
+        "point_count": {"type": "integer", "minimum": 1},
+        "unit": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "monthlyDaySource": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["path"],
+          "properties": {
+            "path": {"type": "string", "minLength": 1},
+            "series_meta": {"$ref": "#/$defs/seriesMeta"}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["ref", "series_meta"],
+          "properties": {
+            "ref": {"type": "string", "minLength": 1},
+            "series_meta": {"$ref": "#/$defs/seriesMeta"}
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "energyPricing": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "value"],
+          "properties": {
+            "kind": {"const": "constant"},
+            "value": {"$ref": "#/$defs/signedMoney"}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "mode", "path"],
+          "properties": {
+            "kind": {"const": "time_series"},
+            "mode": {"type": "string", "enum": ["data_repeat", "data_full"]},
+            "path": {"type": "string", "minLength": 1},
+            "series_meta": {"$ref": "#/$defs/seriesMeta"}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "mode", "ref", "series_meta"],
+          "properties": {
+            "kind": {"const": "time_series"},
+            "mode": {"type": "string", "enum": ["data_repeat", "data_full"]},
+            "ref": {"type": "string", "minLength": 1},
+            "series_meta": {"$ref": "#/$defs/seriesMeta"}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "months"],
+          "properties": {
+            "kind": {"const": "monthly_daily"},
+            "months": {
+              "type": "object",
+              "required": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"],
+              "patternProperties": {
+                "^(?:[1-9]|1[0-2])$": {"$ref": "#/$defs/monthlyDaySource"}
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "tiers"],
+          "properties": {
+            "kind": {"const": "monthly_tiered"},
+            "tiers": {
+              "type": "array",
+              "minItems": 2,
+              "items": {
+                "type": "object",
+                "required": ["up_to", "price"],
+                "properties": {
+                  "up_to": {
+                    "oneOf": [
+                      {"$ref": "#/$defs/nonnegMoney"},
+                      {"type": "null"}
+                    ]
+                  },
+                  "price": {"$ref": "#/$defs/signedMoney"}
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "deviceEconomicsExisting": {
+      "type": "object",
+      "properties": {
+        "energy_tariffs": {
+          "type": "object",
+          "propertyNames": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+          "additionalProperties": {
+            "type": "object",
+            "required": ["direction", "tax_category", "pricing"],
+            "properties": {
+              "direction": {"type": "string", "enum": ["purchase", "sale"]},
+              "tax_category": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+              "aggregation": {"type": "string", "enum": ["integrate_positive", "sum_positive"]},
+              "pricing": {"$ref": "#/$defs/energyPricing"},
+              "max_capacity_charge": {
+                "type": "object",
+                "required": ["rate", "tax_category"],
+                "properties": {
+                  "rate": {"$ref": "#/$defs/nonnegMoney"},
+                  "tax_category": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "deviceEconomicsNew": {
+      "type": "object",
+      "properties": {
+        "construction": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "tax_category"],
+            "properties": {
+              "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+              "tax_category": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+              "fixed": {"$ref": "#/$defs/nonnegMoney"},
+              "linear": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["property", "unit_cost"],
+                  "properties": {
+                    "property": {"type": "string", "minLength": 1},
+                    "unit_cost": {"$ref": "#/$defs/nonnegMoney"}
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "maintenance": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": ["id", "kind", "tax_category", "unit_cost"],
+                "properties": {
+                  "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+                  "kind": {"const": "annual_constant"},
+                  "tax_category": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+                  "property": {"type": "string", "minLength": 1},
+                  "unit_cost": {"$ref": "#/$defs/nonnegMoney"}
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": ["id", "kind", "tax_category", "schedule"],
+                "properties": {
+                  "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+                  "kind": {"const": "annual_series"},
+                  "tax_category": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+                  "property": {"type": "string", "minLength": 1},
+                  "schedule": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "patternProperties": {
+                      "^[1-9][0-9]*$": {"$ref": "#/$defs/nonnegMoney"}
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": ["id", "kind", "tax_category", "interface", "aggregation", "unit_cost"],
+                "properties": {
+                  "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+                  "kind": {"const": "interface_flow"},
+                  "tax_category": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+                  "interface": {"type": "string", "minLength": 1},
+                  "aggregation": {"type": "string", "enum": ["integrate_positive", "sum_positive"]},
+                  "unit_cost": {"$ref": "#/$defs/nonnegMoney"}
+                },
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
     }
   },
   "required": [
@@ -76,9 +315,6 @@
     "devices",
     "connections",
     "finance",
-    "finance_binding",
-    "tariff_bindings",
-    "demand_bindings",
     "planning",
     "outputs",
     "extensions"
@@ -256,8 +492,22 @@
                 }
               ]
             }
+          },
+          "economics": {
+            "type": "object",
+            "description": "设备实例内聚经济配置，按 asset_origin 严格二分（existing 仅允许 energy_tariffs，new 仅允许 construction[] 与 maintenance[]）"
           }
         },
+        "allOf": [
+          {
+            "if": {"properties": {"asset_origin": {"const": "existing"}}, "required": ["asset_origin"]},
+            "then": {"properties": {"economics": {"$ref": "#/$defs/deviceEconomicsExisting"}}}
+          },
+          {
+            "if": {"properties": {"asset_origin": {"const": "new"}}, "required": ["asset_origin"]},
+            "then": {"properties": {"economics": {"$ref": "#/$defs/deviceEconomicsNew"}}}
+          }
+        ],
         "additionalProperties": false
       }
     },
@@ -340,193 +590,6 @@
         }
       },
       "additionalProperties": false
-    },
-    "finance_binding": {
-      "type": "object",
-      "required": [
-        "instances"
-      ],
-      "properties": {
-        "instances": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "object",
-            "oneOf": [
-              {
-                "properties": {
-                  "type": {
-                    "const": "costed"
-                  },
-                  "finance_type": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "drivers": {
-                    "type": "object",
-                    "description": "成本驱动目标: property 或 interface+aggregation，二者封闭互斥",
-                    "additionalProperties": {
-                      "oneOf": [
-                        {
-                          "properties": {
-                            "property": {
-                              "type": "string",
-                              "minLength": 1
-                            }
-                          },
-                          "required": [
-                            "property"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "properties": {
-                            "interface": {
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            "aggregation": {
-                              "type": "string",
-                              "enum": [
-                                "integrate_positive",
-                                "sum_positive"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "interface",
-                            "aggregation"
-                          ],
-                          "additionalProperties": false
-                        }
-                      ]
-                    }
-                  },
-                  "cost_occurrence": {
-                    "type": "object",
-                    "description": "每个成本分量/叶子的显式发生条件",
-                    "additionalProperties": {
-                      "oneOf": [
-                        {
-                          "type": "object",
-                          "required": [
-                            "kind"
-                          ],
-                          "properties": {
-                            "kind": {
-                              "const": "always"
-                            }
-                          },
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "required": [
-                            "kind",
-                            "unit_ref"
-                          ],
-                          "properties": {
-                            "kind": {
-                              "const": "construction_unit"
-                            },
-                            "unit_ref": {
-                              "type": "string",
-                              "minLength": 1
-                            }
-                          },
-                          "additionalProperties": false
-                        }
-                      ]
-                    }
-                  }
-                },
-                "required": [
-                  "type",
-                  "finance_type"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "properties": {
-                  "type": {
-                    "const": "none"
-                  }
-                },
-                "required": [
-                  "type"
-                ],
-                "additionalProperties": false
-              }
-            ]
-          }
-        }
-      },
-      "additionalProperties": false
-    },
-    "tariff_bindings": {
-      "type": "object",
-      "propertyNames": {
-        "pattern": "^[a-z][a-z0-9_]*$"
-      },
-      "additionalProperties": {
-        "type": "object",
-        "required": [
-          "price",
-          "instance",
-          "interface",
-          "aggregation"
-        ],
-        "properties": {
-          "price": {
-            "type": "string",
-            "minLength": 1
-          },
-          "instance": {
-            "type": "string",
-            "minLength": 1
-          },
-          "interface": {
-            "type": "string",
-            "minLength": 1
-          },
-          "aggregation": {
-            "type": "string",
-            "enum": [
-              "integrate_positive",
-              "sum_positive"
-            ]
-          }
-        },
-        "additionalProperties": false
-      }
-    },
-    "demand_bindings": {
-      "type": "object",
-      "propertyNames": {
-        "pattern": "^[a-z][a-z0-9_]*$"
-      },
-      "additionalProperties": {
-        "type": "object",
-        "required": [
-          "charge",
-          "instance",
-          "interface"
-        ],
-        "properties": {
-          "charge": {
-            "type": "string",
-            "minLength": 1
-          },
-          "instance": {
-            "type": "string",
-            "minLength": 1
-          },
-          "interface": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "additionalProperties": false
-      }
     },
     "planning": {
       "type": "object",

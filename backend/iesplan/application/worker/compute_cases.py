@@ -236,27 +236,41 @@ def _restore_artifact_resources_config(
     return artifact, resources, config, seed
 
 
-def _wanted_price_ids(doc: Mapping[str, Any], finance: EffectiveFinanceConfig) -> list[str]:
-    wanted: list[str] = []
-    for binding_id in sorted(doc.get("tariff_bindings") or {}):
-        price_id = (doc["tariff_bindings"][binding_id] or {}).get("price")
-        price = (finance.energy_prices or {}).get(price_id)
-        if price is not None and price.kind in ("time_series", "monthly_daily") and price_id not in wanted:
-            wanted.append(price_id)
-    return wanted
+def _iter_device_price_specs(
+    doc: Mapping[str, Any],
+) -> list[tuple[str, str, Mapping[str, Any]]]:
+    specs: list[tuple[str, str, Mapping[str, Any]]] = []
+    devices = doc.get("devices") or {}
+    for inst in sorted(devices):
+        dev = devices[inst]
+        if not isinstance(dev, Mapping) or dev.get("asset_origin") != "existing":
+            continue
+        tariffs = (dev.get("economics") or {}).get("energy_tariffs") or {}
+        for iface in sorted(tariffs):
+            entry = tariffs[iface]
+            if not isinstance(entry, Mapping):
+                continue
+            pricing = entry.get("pricing")
+            if isinstance(pricing, Mapping) and pricing.get("kind") in (
+                "time_series",
+                "monthly_daily",
+            ):
+                specs.append((inst, iface, pricing))
+    return specs
 
 
-def _collect_price_resource_ids(
-    doc: Mapping[str, Any], finance: EffectiveFinanceConfig
-) -> tuple[str, ...]:
+def _collect_price_resource_ids(doc: Mapping[str, Any]) -> tuple[str, ...]:
     found: set[str] = set()
-    for price_id in _wanted_price_ids(doc, finance):
-        price = finance.energy_prices[price_id]
-        if price.kind == "time_series" and price.ref:
-            found.add(str(price.ref))
-        elif price.kind == "monthly_daily" and price.months:
+    for _inst, _iface, pricing in _iter_device_price_specs(doc):
+        pkind = pricing.get("kind")
+        if pkind == "time_series" and pricing.get("ref"):
+            found.add(str(pricing["ref"]))
+        elif pkind == "monthly_daily":
+            months = pricing.get("months") or {}
             for month in range(1, 13):
-                found.add(str(price.months[str(month)].ref))
+                ref = (months.get(str(month)) or {}).get("ref")
+                if ref:
+                    found.add(str(ref))
     return tuple(sorted(found))
 
 
@@ -302,7 +316,7 @@ def load_compute_inputs(
     if not materialize_series:
         doc = json.loads(artifact.canonical_text)
         fixed_resources: dict[str, Content] = dict(resources)
-        for object_id in _collect_price_resource_ids(doc, finance):
+        for object_id in _collect_price_resource_ids(doc):
             if object_id not in fixed_resources:
                 key: int | str = int(object_id) if object_id.isdigit() else object_id
                 fixed_resources[object_id] = get_object_content(db, key)
@@ -316,7 +330,7 @@ def load_compute_inputs(
     materialized = materialize_non_predictive_series(
         artifact, raw_resources, operation_years=operation_years
     )
-    prices = _materialize_price_series(db, artifact, finance, operation_years=operation_years)
+    prices = _materialize_price_series(db, artifact, operation_years=operation_years)
     if prices:
         materialized = MaterializedSet(
             operation_years=materialized.operation_years,
@@ -330,22 +344,19 @@ def load_compute_inputs(
 def _materialize_price_series(
     db: Session,
     artifact: ValidatedAssemblyArtifact,
-    finance: EffectiveFinanceConfig,
     *,
-    operation_years: int | None = None,
+    operation_years: int,
 ) -> tuple[MaterializedPriceSeries, ...]:
-    """Restore only tariff-bound price sources from the frozen finance revision.
-
-    Full-term series remain untouched. Monthly day sources are interpreted by
-    the actual Gregorian operating calendar, not by repeating an annual array.
-    Input validity belongs to the single submit boundary; these reads are
-    trusted and do not reparse the full upload protocol.
-    """
+    """Restore device-bound time_series and monthly_daily price series (1.8.0)."""
+    from iesplan.core.contracts import horizon_point_count
     from iesplan.finance import expand_monthly_daily_prices, read_trusted_price_values
 
     doc = json.loads(artifact.canonical_text)
     baseline = doc["project_baseline"]
-    wanted = _wanted_price_ids(doc, finance)
+    resolution = str(baseline["resolution"])
+    start_year = int(baseline["start_year"])
+    expected_points = horizon_point_count(resolution, start_year, operation_years)
+    specs = _iter_device_price_specs(doc)
     decoded: dict[str, tuple[float, ...]] = {}
 
     def read_oid(oid: str) -> tuple[float, ...]:
@@ -354,29 +365,45 @@ def _materialize_price_series(
         return decoded[oid]
 
     out: list[MaterializedPriceSeries] = []
-    for price_id in wanted:
-        price = finance.energy_prices[price_id]
-        if price.kind == "time_series":
-            values = read_oid(price.ref)
-            meta = price.series_meta
-            source = {"kind": "price_series", "object_id": price.ref}
+    for inst, iface, pricing in specs:
+        price_id = f"{inst}__{iface}"
+        pkind = pricing.get("kind")
+        if pkind == "time_series":
+            oid = str(pricing["ref"])
+            raw_vals = read_oid(oid)
+            mode = str(pricing.get("mode") or "data_full")
+            if mode == "data_repeat":
+                period = len(raw_vals)
+                values = tuple(raw_vals[i % period] for i in range(expected_points))
+            else:
+                values = raw_vals
+            meta = pricing["series_meta"]
+            source: dict[str, Any] = {
+                "kind": "price_series",
+                "mode": mode,
+                "object_id": oid,
+                "instance": inst,
+                "interface": iface,
+            }
         else:
-            month_sources = price.months
+            month_sources = pricing["months"]
             curves = {
-                month: read_oid(month_sources[str(month)].ref)
+                month: read_oid(str(month_sources[str(month)]["ref"]))
                 for month in range(1, 13)
             }
             values = expand_monthly_daily_prices(
                 curves,
-                resolution=baseline["resolution"],
-                start_year=baseline["start_year"],
+                resolution=resolution,
+                start_year=start_year,
                 operation_years=operation_years,
             )
-            meta = month_sources["1"].series_meta
+            meta = month_sources["1"]["series_meta"]
             source = {
                 "kind": "monthly_daily",
+                "instance": inst,
+                "interface": iface,
                 "months": {
-                    str(month): month_sources[str(month)].ref
+                    str(month): str(month_sources[str(month)]["ref"])
                     for month in range(1, 13)
                 },
             }
@@ -384,8 +411,8 @@ def _materialize_price_series(
             MaterializedPriceSeries(
                 price_id=price_id,
                 point_count=len(values),
-                resolution=meta.resolution,
-                unit=meta.unit,
+                resolution=str(meta["resolution"]),
+                unit=str(meta["unit"]),
                 values=values,
                 source=source,
             )
@@ -861,7 +888,7 @@ def _can_normalize_stage_input(artifact: Any, finance: Any, snapshot: Any) -> bo
         isinstance(ev, Mapping)
         and "construction_period" in ev
         and hasattr(artifact, "receipt")
-        and hasattr(finance, "tax_rules")
+        and hasattr(finance, "tax_categories")
     )
 
 

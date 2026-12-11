@@ -11,6 +11,8 @@ import pytest
 from iesplan.core.contracts import horizon_point_count
 from iesplan.finance import (
     DAY_POINTS as EXPORTED_DAY_POINTS,
+)
+from iesplan.finance import (
     expand_monthly_daily_prices as exported_expand_monthly_daily_prices,
 )
 from iesplan.finance.monthly_daily import (

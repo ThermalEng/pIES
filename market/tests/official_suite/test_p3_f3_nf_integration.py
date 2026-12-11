@@ -20,6 +20,7 @@ from iesplan.application.tasks.finance_relations import check_financial_relation
 from iesplan.computation import materialize_non_predictive_series
 from iesplan.finance import (
     EvaluationInput,
+    FinanceOverrides,
     FinanceProfile,
     freeze_comparison,
     merge_effective,
@@ -47,11 +48,6 @@ def _case(efficiency, unit_price, comparison=None):
     doc["devices"]["route"]["properties"]["efficiency"] = {"value": efficiency, "unit": "1"}
     doc["planning"]["variables"]["route_capacity"].update(lower_bound="0", upper_bound="10")
     doc["planning"]["objective"] = {"sense": "maximize", "expression": "system.after_tax_npv"}
-    doc["finance_binding"]["instances"]["route"] = {
-        "type": "costed",
-        "finance_type": "same",
-        "drivers": {"cap": {"property": "capacity"}},
-    }
     doc["system_equations"] = {
         "delivery": {
             "constants": {"start": {"value": 0, "unit": "kWh"}},
@@ -83,11 +79,8 @@ def _case(efficiency, unit_price, comparison=None):
         {"block": "delivery", "variable": name} for name in ("meter", "energy")
     ]
     profile = _finance_payload()
-    profile["finance_types"] = {
-        "same": {"upfront_capex": {"linear": {"cap": {"unit_cost": _money("0", "CNY/kW")}}}},
-    }
     _relations(profile)
-    # The asset purchase is its own occurrence/payment, not a second capex.
+    # 1.8.0: project-entity amounts/cash_movements/assets go through FinanceOverrides.
     profile["amounts"]["purchase_quote"] = {
         "unit": "CNY",
         "axis": "scalar",
@@ -96,10 +89,9 @@ def _case(efficiency, unit_price, comparison=None):
             "scale": {
                 "coefficient": _money(unit_price, "CNY/kW"),
                 "source": {
-                    "kind": "driver",
-                    "finance_type": "same",
-                    "driver": "cap",
-                    "scope": {"kind": "instances", "instances": ["route"]},
+                    "kind": "device_property",
+                    "instance": "route",
+                    "property": "capacity",
                     "period": {"kind": "scalar"},
                 },
             }
@@ -111,7 +103,7 @@ def _case(efficiency, unit_price, comparison=None):
         "constant": _money("0"),
         "terms": {
             "metered": {
-                "coefficient": _money("0.01", "CNY/kWh"),
+                "coefficient": _money("0.011", "CNY/kWh"),
                 "source": {
                     "kind": "system_quantity",
                     "block": "delivery",
@@ -122,21 +114,48 @@ def _case(efficiency, unit_price, comparison=None):
             }
         },
     }
+    profile["cash_movements"]["purchase"]["recognition"] = {
+        "kind": "at",
+        "at": {"kind": "tax_month", "month": 1},
+    }
     profile["cash_movements"]["purchase"]["payments"] = [
         {"offset": 0, "ratio": "0.5"},
-        {"offset": 3, "ratio": "0.5"},
+        {"offset": 36, "ratio": "0.5"},
     ]
+    profile["assets"]["machine"]["basis_from"]["period"] = {"kind": "tax_month", "month": 1}
+    profile["assets"]["machine"]["capitalized_at"] = {"kind": "tax_month", "month": 1}
+    profile["cash_movements"]["sales"]["recognition"] = {
+        "kind": "each",
+        "axis": "financial_year",
+        "first": 1,
+        "last": 3,
+    }
     profile["cash_movements"]["sales"]["amount"]["period"] = {"kind": "current"}
-    profile["tax_rules"]["income"]["depreciation"][0]["life_years"] = 4
-    finance = merge_effective(FinanceProfile.from_dict(profile), None)
+    profile["tax_categories"]["cap_machine"]["depreciation"]["life_years"] = 4
+    override_fields = {
+        key: profile.pop(key) for key in ("amounts", "cash_movements", "assets") if profile.get(key)
+    }
+    profile["amounts"] = {}
+    profile["cash_movements"] = {}
+    profile["assets"] = {}
+    base_profile = FinanceProfile.from_dict(profile)
+    overrides = FinanceOverrides.from_dict(
+        {
+            "schema": "ies.finance-overrides",
+            "schema_version": "1.0.0",
+            "profile_ref": {"id": base_profile.profile_id},
+            **override_fields,
+        },
+        profile=base_profile,
+    )
+    finance = merge_effective(base_profile, overrides)
     evaluation = parse_evaluation_input(
         {
-            "construction_period": 0,
+            "construction_period": 1,
             "operation_years": 2,
-            "evaluation_years": 2,
+            "evaluation_years": 3,
             "discount_rate": 0.1,
             "construction_payments": [{"t": 0, "ratio": 1}],
-            "maintenance_expenses": [],
         }
     )
     if comparison is not None:
@@ -173,12 +192,11 @@ def _run(inputs, directory):
     directory.mkdir()
     artifact, models, materialized, finance, config, _base_eval = inputs
     evaluation = EvaluationInput(
-        construction_period=0,
+        construction_period=1,
         operation_years=2,
-        evaluation_years=2,
+        evaluation_years=3,
         discount_rate=0.1,
         construction_payments=(),
-        maintenance_expenses=(),
         comparison=_base_eval.comparison,
     )
     bundle = HIGHS_MILP_PROVIDER.generate(artifact, models, materialized, finance, config, evaluation)
@@ -219,40 +237,43 @@ def _run(inputs, directory):
 
 def _check_accounts(fin, *, gross, basis, depreciation, vat_paid, levy, income, cash):
     movement = {(row["id"], row["period"]): row for row in fin["cash_movements"]}
-    purchase = movement[("purchase", 0)]
+    purchase = movement[("purchase", 1)]
     assert float(purchase["gross"]) == pytest.approx(gross)
     assert float(purchase["deductible_input"]) == pytest.approx(gross - basis)
     assert float(purchase["net_basis"]) == pytest.approx(basis)
-    assert [p["at"]["year"] for p in purchase["payments"]] == [0, 3]
+    assert [p["at"]["month"] for p in purchase["payments"]] == [1, 37]
     assert [float(p["amount"]) for p in purchase["payments"]] == pytest.approx([gross / 2] * 2)
     assert float(purchase["end_unpaid"]) == pytest.approx(gross / 2)
-    assert [float(movement[("sales", y)]["gross"]) for y in (1, 2)] == pytest.approx([385.44] * 2)
-    assert [float(movement[("sales", y)]["net_revenue"]) for y in (1, 2)] == pytest.approx([350.4] * 2)
+    assert [float(movement[("sales", y)]["gross"]) for y in (2, 3)] == pytest.approx([385.44] * 2)
+    assert [float(movement[("sales", y)]["net_revenue"]) for y in (2, 3)] == pytest.approx([350.4] * 2)
     asset = fin["assets"][0]
     assert asset["id"] == "machine"
     assert float(asset["basis"]) == pytest.approx(basis)
     assert [float(row["value"]) for row in asset["book_values"]] == pytest.approx(
-        [basis - depreciation, basis - 2 * depreciation],
+        [basis, basis - depreciation, basis - 2 * depreciation],
     )
     tax = fin["tax_cash"]
     assert [float(row["amount"]) for row in tax["depreciation"]] == pytest.approx([depreciation] * 2)
     vat = {row["month"]: row for row in tax["vat"]}
-    assert set(vat) == set(range(1, 25))
-    assert [float(vat[m]["paid"]) for m in (12, 24)] == pytest.approx(vat_paid)
-    rules = {row["month"]: row for row in tax["vat_rules"]}
+    assert set(vat) == set(range(1, 37))
+    assert [float(vat[m]["paid"]) for m in (24, 36)] == pytest.approx(vat_paid)
+    cats = {(row["tax_category"], row["month"]): row for row in tax["vat_categories"]}
     derived = {row["period"]: row for row in tax["derived"]}
-    assert set(rules) == set(derived) == set(vat)
-    for month in range(1, 25):
-        assert float(vat[month]["paid"]) == pytest.approx(vat_paid[month // 12 - 1] if month % 12 == 0 else 0)
-        assert float(rules[month]["deductible_input"]) == pytest.approx(gross - basis if month == 1 else 0)
-        assert float(rules[month]["output_tax"]) == pytest.approx(35.04 if month % 12 == 0 else 0)
-        assert float(derived[month]["assessed"]) == pytest.approx(
-            levy[month // 12 - 1] if month % 12 == 0 else 0
+    assert set(derived) == set(vat)
+    for month in range(1, 37):
+        expected_paid = vat_paid[0] if month == 24 else (vat_paid[1] if month == 36 else 0)
+        assert float(vat[month]["paid"]) == pytest.approx(expected_paid)
+        assert float(cats[("op_10_noded_cit", month)]["deductible_input"]) == pytest.approx(
+            gross - basis if month == 1 else 0
         )
+        assert float(cats[("op_10_cit", month)]["output_tax"]) == pytest.approx(
+            35.04 if month in (24, 36) else 0
+        )
+        expected_levy = levy[0] if month == 24 else (levy[1] if month == 36 else 0)
+        assert float(derived[month]["assessed"]) == pytest.approx(expected_levy)
         assert derived[month]["payment_period"] == month + 1
-    assert [float(row["tax"]) for row in tax["income"]] == pytest.approx(income)
+    assert [float(row["tax"]) for row in tax["income"]] == pytest.approx([0.0, *income])
     assert [float(cf) for cf in fin["annual_net_flows"]] == pytest.approx(cash)
-    # Named sales/payments are not also hidden in original operating expenses.
     assert [float(row["net"]) for row in fin["annual_operation"]] == [0, 0]
 
 
@@ -266,7 +287,7 @@ def test_network_and_finance_share_physical_cash_tax_asset_and_frozen_baseline(t
         vat_paid=[5.04, 35.04],
         levy=[0.2016, 1.4016],
         income=[68.7996, 68.4996],
-        cash=[-165, 311.6004, 281.6988],
+        cash=[0, -165, 311.6004, 281.6988],
     )
     request = parse_comparison(
         {
@@ -283,16 +304,16 @@ def test_network_and_finance_share_physical_cash_tax_asset_and_frozen_baseline(t
                 "prior_vat": {"kind": "tax", "source": {"kind": "pool", "id": "pool"}, "measure": "paid"},
                 "prior_income": {
                     "kind": "tax",
-                    "source": {"kind": "rule", "id": "income"},
+                    "source": {"kind": "income_tax"},
                     "measure": "assessed",
                 },
             },
         },
-        years=2,
+        years=3,
     )
     comparison = freeze_comparison(
         request,
-        years=2,
+        years=3,
         currency="CNY",
         financial=prior,
         source={
@@ -312,7 +333,7 @@ def test_network_and_finance_share_physical_cash_tax_asset_and_frozen_baseline(t
         vat_paid=[0, 30.08],
         levy=[0, 1.2032],
         income=[62.6, 62.2992],
-        cash=[-220, 322.84, 293.0608],
+        cash=[0, -220, 322.84, 293.0608],
     )
     for result, supply in ((baseline, 4), (candidate, 5)):
         curves = result.outputs["series"]
@@ -342,11 +363,15 @@ def test_network_and_finance_share_physical_cash_tax_asset_and_frozen_baseline(t
     }
     assert comparison["facts"]["prior_vat"]["values"] == [row["paid"] for row in prior["tax_cash"]["vat"]]
     assert [float(v) for v in comparison["facts"]["prior_sales"]["values"]] == pytest.approx(
-        [0, 350.4, 350.4]
+        [0, 0, 385.44, 385.44]
     )
     assert comparison["baseline_net_flows"] == prior["annual_net_flows"]
-    assert [float(v) for v in comparison["evaluation_net_flows"]] == pytest.approx([-55, 11.2396, 11.362])
-    expected_npv = Decimal("-55") + Decimal("11.2396") / Decimal("1.1") + Decimal("11.362") / Decimal("1.21")
+    assert [float(v) for v in comparison["evaluation_net_flows"]] == pytest.approx([0, -55, 11.2396, 11.362])
+    expected_npv = (
+        Decimal("-55") / Decimal("1.1")
+        + Decimal("11.2396") / Decimal("1.21")
+        + Decimal("11.362") / Decimal("1.331")
+    )
     assert float(fin["evaluation"]["npv"]) == pytest.approx(float(expected_npv))
     assert float(candidate.outputs["solution"]["objective_value"]) == pytest.approx(float(expected_npv))
     sources = read_bundle_records(bundle)["model_sources"]["sources"]

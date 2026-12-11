@@ -1,16 +1,13 @@
-"""评价确认提交闸门 + 快照 5.0.0 冻结 + 运营期覆盖核对。
+"""评价确认提交闸门 + 快照冻结 + 运营期覆盖核对（1.8.0 契约）。
 
 - 提交边界类型化解析(``parse_evaluation_input``): 顶层 ``evaluation`` 块
-  必填六字段, 缺失/形态非法 → 400 TASK-REQ-015(无默认值); 评价年限含
-  建设期(``evaluation_years == construction_period + operation_years``,
-  旧实现不是权威, 无旧语义兼容); 建设期显式非负整数年(K=0 须明写,
-  不缺省); 付款比例按十进制语义求和精确为 1; 维护发生年/金额/币种显式。
-  折现率须为 ``0..1`` 区间内有限数(宪法 §7.3 比例口径)。
-- 快照冻结: 顶层 ``evaluation`` 块含年限/建设期/运营期/折现率/付款/维护/
-  确认人/确认时间, 不进 ``calc_config`` 正文与 ``task_params``; 复用身份
-  包含新冻结字段(确认时间只存档); 任一不同 → 新快照。
-- 运营期覆盖(``check_tariff_horizon_coverage``): 期望点数由运行起始年 +
-  已确认运营年限 + 分辨率推导, 不一致 → 400 TASK-REQ-017。
+  必填五字段(``evaluation_years``、``construction_period``、``operation_years``、
+  ``discount_rate``、``construction_payments``) + 可选 ``comparison``；
+  旧 ``maintenance_expenses`` 已退役(一律 400 TASK-REQ-015 拒收)；
+- 快照冻结: 顶层 ``evaluation`` 块含时轴/折现率/付款/确认人/确认时间，不进
+  ``calc_config`` 正文与 ``task_params``；
+- 运营期覆盖(``check_tariff_horizon_coverage``): 按 1.8.0 设备内聚
+  ``devices.<id>.economics.energy_tariffs.<iface>.pricing`` 核对 ``data_full``/``data_repeat``。
 """
 
 from __future__ import annotations
@@ -36,7 +33,6 @@ from iesplan import tasks as tasks_domain
 from iesplan.finance import (
     ConstructionPayment,
     EvaluationInput,
-    MaintenanceExpense,
 )
 from iesplan.tasks.contracts import (
     InvalidRequestError,
@@ -46,14 +42,13 @@ from iesplan.tasks.contracts import (
 
 
 def _eval(**overrides):
-    """合法评价输入基线(K=1、N=2、E=3，付款 0.6/0.4，一项维护)。"""
+    """合法评价输入基线(K=1、N=2、E=3，付款 0.6/0.4)。"""
     base = {
         "evaluation_years": 3,
         "construction_period": 1,
         "operation_years": 2,
         "discount_rate": 0.08,
         "construction_payments": [{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}],
-        "maintenance_expenses": [{"year": 3, "amount": "1000.00", "currency": "CNY"}],
     }
     base.update(overrides)
     return base
@@ -64,14 +59,16 @@ def _eval(**overrides):
 # ---------------------------------------------------------------------------
 
 
-def test_evaluation_missing_blocked_015() -> None:
-    """缺失形态专用: 块缺失/空/缺必填键/未知键 → 015。"""
+def test_evaluation_missing_and_retired_keys_blocked_015() -> None:
+    """缺失形态、未知键及已退役 maintenance_expenses 一律 400 TASK-REQ-015。"""
     for raw in (
         None,
         {},
         {"evaluation_years": 3},
         {"discount_rate": 0.08},
         dict(_eval(), extra=1),
+        dict(_eval(), maintenance_expenses=[]),
+        dict(_eval(), maintenance_expenses=[{"year": 3, "amount": "1000", "currency": "CNY"}]),
     ):
         with pytest.raises(InvalidRequestError) as exc_info:
             parse_evaluation_input(raw)
@@ -80,8 +77,6 @@ def test_evaluation_missing_blocked_015() -> None:
 
 @pytest.mark.parametrize("years", [0, -1, True, "3", 1.0, None])
 def test_evaluation_bad_years_points_at_years_field(years) -> None:
-    """非法评价年限以完整合法基线为底只改单字段: 失败定位须指向
-    evaluation.evaluation_years(证明是年限规则被测, 非缺失门挡住)。"""
     with pytest.raises(InvalidRequestError) as exc_info:
         parse_evaluation_input(_eval(evaluation_years=years))
     assert exc_info.value.code == "TASK-REQ-015"
@@ -90,9 +85,6 @@ def test_evaluation_bad_years_points_at_years_field(years) -> None:
 
 @pytest.mark.parametrize("rate", [-0.01, 1.01, 2, float("inf"), float("nan"), True, "0.08", None])
 def test_evaluation_bad_discount_rate_points_at_rate_field(rate) -> None:
-    """非法折现率以完整合法基线为底只改单字段: 失败定位须指向
-    evaluation.discount_rate(范围/布尔/非有限/字符串都被该规则拒绝)。
-    阴性对照见 test_evaluation_single_year_parses(0 与 1 合法)。"""
     with pytest.raises(InvalidRequestError) as exc_info:
         parse_evaluation_input(_eval(discount_rate=rate))
     assert exc_info.value.code == "TASK-REQ-015"
@@ -100,7 +92,6 @@ def test_evaluation_bad_discount_rate_points_at_rate_field(rate) -> None:
 
 
 def test_evaluation_multi_year_accepted_as_continuous_horizon() -> None:
-    """多年不再阻断: 运营年限 >= 1 均为合法连续运营输入。"""
     for years in (1, 2, 3, 25):
         parsed = parse_evaluation_input(
             _eval(
@@ -108,7 +99,6 @@ def test_evaluation_multi_year_accepted_as_continuous_horizon() -> None:
                 construction_period=0,
                 operation_years=years,
                 construction_payments=[{"t": 0, "ratio": 1}],
-                maintenance_expenses=[],
             )
         )
         assert parsed == EvaluationInput(
@@ -117,7 +107,6 @@ def test_evaluation_multi_year_accepted_as_continuous_horizon() -> None:
             operation_years=years,
             discount_rate=0.08,
             construction_payments=(ConstructionPayment(t=0, ratio="1"),),
-            maintenance_expenses=(),
         )
 
 
@@ -128,7 +117,6 @@ def test_evaluation_single_year_parses() -> None:
             construction_period=0,
             operation_years=1,
             construction_payments=[{"t": 0, "ratio": 1}],
-            maintenance_expenses=[],
         )
     ) == EvaluationInput(
         evaluation_years=1,
@@ -136,21 +124,18 @@ def test_evaluation_single_year_parses() -> None:
         operation_years=1,
         discount_rate=0.08,
         construction_payments=(ConstructionPayment(t=0, ratio="1"),),
-        maintenance_expenses=(),
     )
     assert parse_evaluation_input(_eval(discount_rate=0)).discount_rate == 0.0
     assert parse_evaluation_input(_eval(discount_rate=1)).discount_rate == 1.0
 
 
 def test_evaluation_explicit_zero_construction_period() -> None:
-    """K=0 须明写且合法：不缺省为零，不拒绝显式零。"""
     parsed = parse_evaluation_input(
         _eval(
             evaluation_years=2,
             construction_period=0,
             operation_years=2,
             construction_payments=[{"t": 0, "ratio": 1}],
-            maintenance_expenses=[],
         )
     )
     assert (parsed.evaluation_years, parsed.construction_period) == (2, 0)
@@ -174,7 +159,6 @@ def test_evaluation_bad_operation_years_blocked_015(operation) -> None:
     "years,period,operation", [(2, 1, 2), (4, 1, 2), (3, 0, 2), (3, 2, 2)]
 )
 def test_evaluation_relation_mismatch_blocked_015(years, period, operation) -> None:
-    """E != K+N 即阻断：旧实现不是权威，无旧语义兼容。"""
     with pytest.raises(InvalidRequestError) as exc_info:
         parse_evaluation_input(
             _eval(
@@ -220,7 +204,6 @@ def test_evaluation_bad_construction_payments_blocked_015(payments) -> None:
 
 
 def test_evaluation_decimal_ratio_sum_exactly_one() -> None:
-    """0.6+0.4 按十进制语义精确为 1（二进制浮点不断言）。"""
     parsed = parse_evaluation_input(_eval())
     assert parsed.construction_payments == (
         ConstructionPayment(t=0, ratio="0.6"),
@@ -235,70 +218,31 @@ def test_evaluation_zero_construction_single_payment() -> None:
             construction_period=0,
             operation_years=2,
             construction_payments=[{"t": 0, "ratio": 1}],
-            maintenance_expenses=[],
         )
     )
     assert parsed.construction_payments == (ConstructionPayment(t=0, ratio="1"),)
 
 
-@pytest.mark.parametrize(
-    "expenses",
-    [
-        "x",
-        [{"year": 3, "amount": "1000.00"}],
-        [{"year": 3, "currency": "CNY"}],
-        [{"amount": "1000.00", "currency": "CNY"}],
-        [{"year": 3, "amount": "1000.00", "currency": "CNY", "extra": 1}],
-        [{"year": 0, "amount": "1000.00", "currency": "CNY"}],
-        [{"year": 1, "amount": "1000.00", "currency": "CNY"}],
-        [{"year": 4, "amount": "1000.00", "currency": "CNY"}],
-        [{"year": True, "amount": "1000.00", "currency": "CNY"}],
-        [{"year": 3, "amount": "-1", "currency": "CNY"}],
-        [{"year": 3, "amount": "nan", "currency": "CNY"}],
-        [{"year": 3, "amount": True, "currency": "CNY"}],
-        [{"year": 3, "amount": "1000.00", "currency": ""}],
-        [{"year": 3, "amount": "1000.00", "currency": None}],
-    ],
-)
-def test_evaluation_bad_maintenance_expenses_blocked_015(expenses) -> None:
-    with pytest.raises(InvalidRequestError) as exc_info:
-        parse_evaluation_input(_eval(maintenance_expenses=expenses))
-    assert exc_info.value.code == "TASK-REQ-015"
-
-
-def test_evaluation_empty_maintenance_means_none() -> None:
-    assert parse_evaluation_input(_eval(maintenance_expenses=[])).maintenance_expenses == ()
-
-
-def test_evaluation_maintenance_entry_normalized() -> None:
-    assert parse_evaluation_input(_eval()).maintenance_expenses == (
-        MaintenanceExpense(year=3, amount="1000", currency="CNY"),
-    )
-
-
-@pytest.mark.parametrize("amount", [500, 1000.5, True])
-def test_evaluation_maintenance_number_amount_blocked_015(amount) -> None:
-    """维护金额权威形态是十进制定点字符串: int/float/bool 一律拒收
-    (不能靠 float→str 事后补回已丢精度)。"""
-    with pytest.raises(InvalidRequestError) as exc_info:
-        parse_evaluation_input(_eval(maintenance_expenses=[{"year": 3, "amount": amount, "currency": "CNY"}]))
-    assert exc_info.value.code == "TASK-REQ-015"
-    assert (exc_info.value.location or {}).get("field") == ("evaluation.maintenance_expenses[0].amount")
-
-
-def test_evaluation_maintenance_long_precision_string_kept_exact() -> None:
-    """超过默认 Decimal 精度的合法金额字符串不丢位: 纯表示规范化只去
-    指数形态与尾零, 不做数值舍入。"""
-    raw = "12345678901234567890123456789.123456789"
-    parsed = parse_evaluation_input(
-        _eval(maintenance_expenses=[{"year": 3, "amount": raw, "currency": "CNY"}])
-    )
-    assert parsed.maintenance_expenses == (MaintenanceExpense(year=3, amount=raw, currency="CNY"),)
-
-
 # ---------------------------------------------------------------------------
-# 运营期覆盖核对
+# 运营期覆盖核对（1.8.0 设备内聚计价）
 # ---------------------------------------------------------------------------
+
+
+def _devices_with_pricing(pricing: dict) -> dict:
+    return {
+        "grid": {
+            "asset_origin": "existing",
+            "economics": {
+                "energy_tariffs": {
+                    "electricity_import": {
+                        "direction": "purchase",
+                        "tax_category": "op_elec",
+                        "pricing": pricing,
+                    }
+                }
+            },
+        }
+    }
 
 
 def test_horizon_coverage_passes_for_matching_series() -> None:
@@ -306,19 +250,30 @@ def test_horizon_coverage_passes_for_matching_series() -> None:
         baseline_resolution="1h",
         baseline_start_year=2024,
         operation_years=1,
-        tariff_bindings={"m1": {"price": "tou", "instance": "d", "interface": "p"}},
-        price_series={"tou": {"kind": "time_series", "point_count": 8784}},
+        devices=_devices_with_pricing(
+            {
+                "kind": "time_series",
+                "mode": "data_full",
+                "ref": "a" * 64,
+                "series_meta": {"resolution": "1h", "point_count": 8784, "unit": "CNY/kWh"},
+            }
+        ),
     )
 
 
 def test_horizon_coverage_multi_year_scales_with_calendar() -> None:
-    """多年期望点数逐年按公历推导(2024 闰年 8784 + 2025 平年 8760)。"""
     check_tariff_horizon_coverage(
         baseline_resolution="1h",
         baseline_start_year=2024,
         operation_years=2,
-        tariff_bindings={"m1": {"price": "tou", "instance": "d", "interface": "p"}},
-        price_series={"tou": {"kind": "time_series", "point_count": 8784 + 8760}},
+        devices=_devices_with_pricing(
+            {
+                "kind": "time_series",
+                "mode": "data_full",
+                "ref": "a" * 64,
+                "series_meta": {"resolution": "1h", "point_count": 8784 + 8760, "unit": "CNY/kWh"},
+            }
+        ),
     )
 
 
@@ -328,28 +283,54 @@ def test_horizon_coverage_blocks_mismatch_017() -> None:
             baseline_resolution="1h",
             baseline_start_year=2024,
             operation_years=1,
-            tariff_bindings={"m1": {"price": "tou", "instance": "d", "interface": "p"}},
-            price_series={"tou": {"kind": "time_series", "point_count": 8760}},
+            devices=_devices_with_pricing(
+                {
+                    "kind": "time_series",
+                    "mode": "data_full",
+                    "ref": "a" * 64,
+                    "series_meta": {"resolution": "1h", "point_count": 8760, "unit": "CNY/kWh"},
+                }
+            ),
         )
     assert exc_info.value.code == "TASK-REQ-017"
     assert exc_info.value.params["expected_point_count"] == 8784
 
 
-def test_horizon_coverage_ignores_constant_and_blocks_unknown_price() -> None:
+def test_horizon_coverage_constant_and_data_repeat() -> None:
     check_tariff_horizon_coverage(
         baseline_resolution="1h",
         baseline_start_year=2026,
         operation_years=1,
-        tariff_bindings={"m1": {"price": "flat", "instance": "d", "interface": "p"}},
-        price_series={"flat": {"kind": "constant"}},
+        devices=_devices_with_pricing(
+            {"kind": "constant", "value": {"value": "0.7", "unit": "CNY/kWh"}}
+        ),
+    )
+    check_tariff_horizon_coverage(
+        baseline_resolution="1h",
+        baseline_start_year=2026,
+        operation_years=2,
+        devices=_devices_with_pricing(
+            {
+                "kind": "time_series",
+                "mode": "data_repeat",
+                "ref": "a" * 64,
+                "series_meta": {"resolution": "1h", "point_count": 24, "unit": "CNY/kWh"},
+            }
+        ),
     )
     with pytest.raises(InvalidRequestError) as exc_info:
         check_tariff_horizon_coverage(
             baseline_resolution="1h",
             baseline_start_year=2026,
             operation_years=1,
-            tariff_bindings={"m1": {"price": "ghost", "instance": "d", "interface": "p"}},
-            price_series={},
+            devices=_devices_with_pricing(
+                {
+                    "kind": "time_series",
+                    "mode": "data_repeat",
+                    "ref": "a" * 64,
+                    "series_meta": {"resolution": "1h", "point_count": 0, "unit": "CNY/kWh"},
+                }
+            ),
         )
     assert exc_info.value.code == "TASK-REQ-017"
 
@@ -370,7 +351,6 @@ def _post(client, pid, user, config, key, evaluation="default"):  # noqa: F811
             "operation_years": 1,
             "discount_rate": 0.08,
             "construction_payments": [{"t": 0, "ratio": 1}],
-            "maintenance_expenses": [],
         }
     if evaluation is not None:
         body["evaluation"] = evaluation
@@ -394,7 +374,6 @@ def test_submit_without_evaluation_400_015(client, db) -> None:  # noqa: F811
 
 
 def test_submit_evaluation_in_config_ignored_015(client, db) -> None:  # noqa: F811
-    """评价确认只走顶层任务输入: 塞进 config 的未知键直接 400 TASK-REQ-001 拒绝。"""
     from auth_helpers import make_user
     from test_task_config_revision import _prepare_project, _save_config
 
@@ -402,31 +381,33 @@ def test_submit_evaluation_in_config_ignored_015(client, db) -> None:  # noqa: F
     pid = _prepare_project(client, db, owner, name="评价顶层项目")
     rev = _save_config(client, pid, owner)
     resp = _post(
-        client, pid, owner,
-        {"config_revision": rev,
-         "evaluation": {"evaluation_years": 1, "discount_rate": 0.08}},
-        "eval-cfg-1", evaluation=None,
+        client,
+        pid,
+        owner,
+        {
+            "config_revision": rev,
+            "evaluation": {"evaluation_years": 1, "discount_rate": 0.08},
+        },
+        "eval-cfg-1",
+        evaluation=None,
     )
     assert resp.status_code == 400, resp.text
     assert resp.json()["error"]["code"] == "TASK-REQ-001"
 
 
 def _k1n2(rate=0.08):
-    """K=1、N=2、E=3 提交输入（付款 0.6/0.4，一项 t=3 维护）。"""
     return {
         "evaluation_years": 3,
         "construction_period": 1,
         "operation_years": 2,
         "discount_rate": rate,
         "construction_payments": [{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}],
-        "maintenance_expenses": [{"year": 3, "amount": "1000.00", "currency": "CNY"}],
     }
 
 
 def test_snapshot_freezes_evaluation_and_identity(  # noqa: F811
     client, db, factory
 ) -> None:
-    """快照 5.0.0: evaluation 块冻结时轴/付款/维护/确认人/时间; 任一不同 → 新快照。"""
     from auth_helpers import make_user
     from test_task_config_revision import _prepare_project, _save_config
 
@@ -438,7 +419,9 @@ def test_snapshot_freezes_evaluation_and_identity(  # noqa: F811
 
     def _submit_eval(payload, key):
         resp = _post(
-            client, pid, owner,
+            client,
+            pid,
+            owner,
             {"config_revision": rev},
             key,
             evaluation=payload,
@@ -459,35 +442,30 @@ def test_snapshot_freezes_evaluation_and_identity(  # noqa: F811
     assert evaluation["operation_years"] == 2
     assert evaluation["discount_rate"] == 0.08
     assert evaluation["construction_payments"] == [
-        {"t": 0, "ratio": "0.6"}, {"t": 1, "ratio": "0.4"},
+        {"t": 0, "ratio": "0.6"},
+        {"t": 1, "ratio": "0.4"},
     ]
-    assert evaluation["maintenance_expenses"] == [
-        {"year": 3, "amount": "1000", "currency": "CNY", "terms": []},
-    ]
+    assert "maintenance_expenses" not in evaluation
     assert evaluation["confirmed_by"] == owner.id
     assert evaluation["confirmed_at"]
 
     # 同输入复用快照
     replay = _submit_eval(_k1n2(), "eval-snap-2")
     assert replay["calc_snapshot_id"] == first["calc_snapshot_id"]
-    # 折现率不同 → 复用身份不同 → 新快照
+    # 折现率不同 → 新快照
     other = _submit_eval(_k1n2(rate=0.05), "eval-snap-3")
     assert other["calc_snapshot_id"] != first["calc_snapshot_id"]
-    # 付款不同 → 复用身份不同 → 新快照(财务含义不同)
+    # 付款不同 → 新快照
     other_pay = _k1n2()
     other_pay["construction_payments"] = [{"t": 0, "ratio": 0.5}, {"t": 1, "ratio": 0.5}]
     branched = _submit_eval(other_pay, "eval-snap-4")
     assert branched["calc_snapshot_id"] != first["calc_snapshot_id"]
-    # 维护不同 → 复用身份不同 → 新快照
-    other_maint = _k1n2()
-    other_maint["maintenance_expenses"] = []
-    branched_maint = _submit_eval(other_maint, "eval-snap-5")
-    assert branched_maint["calc_snapshot_id"] != first["calc_snapshot_id"]
 
-    # 多年提交直达快照冻结(时轴/付款/维护/确认人/确认时间存于快照顶层,
-    # 不进配置正文; 实际现金流计算由后续切片消费, 本切片只验提交与冻结)
+    # 多年无建设期提交直达快照冻结
     resp = _post(
-        client, pid, owner,
+        client,
+        pid,
+        owner,
         {"config_revision": rev},
         "eval-snap-multi",
         evaluation={
@@ -496,7 +474,6 @@ def test_snapshot_freezes_evaluation_and_identity(  # noqa: F811
             "operation_years": 2,
             "discount_rate": 0.08,
             "construction_payments": [{"t": 0, "ratio": 1}],
-            "maintenance_expenses": [],
         },
     )
     assert resp.status_code == 201, resp.text
@@ -514,42 +491,38 @@ def test_snapshot_freezes_evaluation_and_identity(  # noqa: F811
     assert multi_eval["confirmed_at"]
 
 
-def test_snapshot_maintenance_currency_mismatch_blocked_015(  # noqa: F811
+def test_submit_retired_maintenance_expenses_blocked_015(  # noqa: F811
     client, db,
 ) -> None:
-    """维护币种与有效财务配置不一致 → 提交边界阻断(持本次闸门快照核对)。"""
     from auth_helpers import make_user
     from test_task_config_revision import _prepare_project, _save_config
 
-    owner = make_user(db, "owner_eval_ccy")
-    pid = _prepare_project(client, db, owner, name="维护币种项目")
+    owner = make_user(db, "owner_eval_retired")
+    pid = _prepare_project(client, db, owner, name="退役维护清单项目")
     rev = _save_config(client, pid, owner)
     payload = _k1n2()
-    payload["maintenance_expenses"] = [
-        {"year": 3, "amount": "1000.00", "currency": "USD"}
-    ]
-    resp = _post(client, pid, owner, {"config_revision": rev}, "eval-ccy-1", evaluation=payload)
+    payload["maintenance_expenses"] = [{"year": 3, "amount": "1000.00", "currency": "CNY"}]
+    resp = _post(client, pid, owner, {"config_revision": rev}, "eval-retired-1", evaluation=payload)
     assert resp.status_code == 400, resp.text
     assert resp.json()["error"]["code"] == "TASK-REQ-015"
 
 
 def test_snapshot_reuse_identity_includes_confirmer() -> None:
-    """复用身份含确认人(防错归)、含新冻结字段，不含确认时间(否则复用永不命中)。"""
     from iesplan.application.tasks.submissions import _evaluation_identity
 
     base = {
-        "evaluation_years": 3, "construction_period": 1, "operation_years": 2,
+        "evaluation_years": 3,
+        "construction_period": 1,
+        "operation_years": 2,
         "discount_rate": 0.08,
-        "construction_payments": [{"t": 0, "ratio": "0.6"}],
-        "maintenance_expenses": [{"year": 3, "amount": "1000", "currency": "CNY"}],
-        "confirmed_by": 7, "confirmed_at": "2026-10-09T00:00:00+00:00",
+        "construction_payments": [{"t": 0, "ratio": "0.6"}, {"t": 1, "ratio": "0.4"}],
+        "confirmed_by": 7,
+        "confirmed_at": "2026-10-09T00:00:00+00:00",
     }
     same_user = dict(base, confirmed_at="2026-10-10T00:00:00+00:00")
     other_user = dict(base, confirmed_by=9)
     other_period = dict(base, construction_period=0)
-    other_pay = dict(
-        base, construction_payments=[{"t": 0, "ratio": "1"}]
-    )
+    other_pay = dict(base, construction_payments=[{"t": 0, "ratio": "1"}])
     assert _evaluation_identity(same_user) == _evaluation_identity(base)
     assert _evaluation_identity(other_user) != _evaluation_identity(base)
     assert _evaluation_identity(other_period) != _evaluation_identity(base)

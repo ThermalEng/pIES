@@ -84,8 +84,6 @@ from iesplan.core.diagnostics import (
 from iesplan.core.errors import AppError, ConflictError, NotFoundError
 from iesplan.core.idgen import new_id
 from iesplan.core.jsonutil import jsonable
-from iesplan.core.units import UnitError, dims_of, normalize_unit
-from iesplan.finance import maintenance_term_to_dict as finance_term_to_dict
 from iesplan.identity.contracts import UserRecord
 from iesplan.project.contracts import ProjectRecord, ProjectVersionRecord
 from iesplan.storage import (
@@ -230,7 +228,6 @@ def _evaluation_identity(evaluation: object) -> object:
         "operation_years": evaluation.get("operation_years"),
         "discount_rate": evaluation.get("discount_rate"),
         "construction_payments": jsonable(evaluation.get("construction_payments")),
-        "maintenance_expenses": jsonable(evaluation.get("maintenance_expenses")),
         "comparison": jsonable(evaluation.get("comparison", {"mode": "absolute"})),
         "confirmed_by": evaluation.get("confirmed_by"),
         "confirmation_channel": evaluation.get("confirmation_channel", "web_session"),
@@ -602,15 +599,6 @@ def _assemble_snapshot(
             {"t": payment.t, "ratio": payment.ratio}
             for payment in evaluation.construction_payments
         ],
-        "maintenance_expenses": [
-            {
-                "year": expense.year,
-                "amount": expense.amount,
-                "currency": expense.currency,
-                "terms": [finance_term_to_dict(term) for term in expense.terms],
-            }
-            for expense in evaluation.maintenance_expenses
-        ],
         "confirmed_by": actor.id,
         "confirmed_at": datetime.now(UTC).isoformat(),
         "confirmation_channel": confirmation_channel,
@@ -694,20 +682,16 @@ def _assemble_snapshot(
     )
     device_models = _freeze_device_models(artifact, gate.device_documents)
     # 提交边界运营期覆盖核对(装配不核对点数; 已确认运营年限后在此阻断):
-    # 规范文本基线 + 冻结财务快照时变序列点数 == 运营期总点数。
-    _check_submit_coverage(db=db, artifact=artifact, evaluation=frozen_evaluation, effective=effective)
-    # 提交边界税务跨输入对应核对(B1c): 规则引用的评价维护项与确认期必须
-    # 落在本次评价输入内(能力拒绝之前，先给可定位的输入错误)。复用闸门
-    # 实际消费的不可变快照与已解析评价输入，不读当前财务行、不二次解析。
+    # 规范文本基线 + 设备端口时变序列点数 == 运营期总点数。
+    _check_submit_coverage(db=db, artifact=artifact, evaluation=frozen_evaluation)
+    # 提交边界税务跨输入对应核对: 退款确认期与显式净现金时点须落在评价期内。
     _check_tax_evaluation_refs(evaluation, effective)
     _check_amount_evaluation_refs(evaluation, artifact, effective)
     from iesplan.application.tasks.finance_relations import check_financial_relation_inputs
     check_financial_relation_inputs(evaluation, artifact, effective)
-    # 提交边界税务能力闸门(C3): 凭本次已解析所选描述符能力核对，
-    # 缺项明确 007，不静默按税前执行。复用执行引用解析带回的能力元组与
-    # 闸门实际消费的不可变快照，不二次取目录、不二次解析。
+    # 提交边界能力闸门: 凭本次已解析所选描述符能力核对，缺项明确 TASK-REQ-007。
     _check_construction_capabilities(
-        artifact, effective, selected_ref, generator_capabilities
+        artifact, selected_ref, generator_capabilities
     )
     _check_amount_capabilities(
         artifact, effective, selected_ref, generator_capabilities
@@ -719,7 +703,10 @@ def _assemble_snapshot(
         artifact, selected_ref, generator_capabilities
     )
     _check_monthly_daily_capabilities(
-        artifact, effective, selected_ref, generator_capabilities
+        artifact, selected_ref, generator_capabilities
+    )
+    _check_monthly_tiered_capabilities(
+        artifact, selected_ref, generator_capabilities
     )
     _check_step_constraint_capability(
         artifact, selected_ref, generator_capabilities
@@ -728,8 +715,6 @@ def _assemble_snapshot(
         artifact, device_models, selected_ref, generator_capabilities
     )
     _check_system_capabilities(artifact, selected_ref, generator_capabilities)
-    _check_maintenance_refs(evaluation, artifact, device_models, effective)
-    _check_maintenance_capability(evaluation, selected_ref, generator_capabilities)
     receipt = artifact.receipt.to_dict()
     # 预测输入冻结核对(B5-1 双向匹配 + B5-2 算法相容): 失败不建快照。
     _check_prediction_inputs(
@@ -737,9 +722,8 @@ def _assemble_snapshot(
         predictor_registry=predictor_registry,
     )
     # 快照对实际计费使用的价格对象建 storage owner 引用（与快照同事务；
-    # add_ref 幂等，复用路径重复建引用不重复计数）：价格数据集侧引用解除
-    # 后快照仍保留对象，Worker 可信读取不受影响。不另建索引/元数据事实。
-    price_oids = _used_price_oids(artifact, effective)
+    # add_ref 幂等，复用路径重复建引用不重复计数）。
+    price_oids = _used_price_oids(artifact)
     for candidate in tasks_domain.list_snapshots_for_version(db, version.id):
         if _snapshot_inputs_equal(
             candidate,
@@ -782,223 +766,13 @@ def _assemble_snapshot(
     return snapshot
 
 
-def _check_maintenance_refs(
-    evaluation: _EvaluationInput, artifact: Any,
-    device_models: Mapping[str, Any], effective: EffectiveFinanceConfig,
-) -> None:
-    """提交边界关联项引用及量纲核对；只消费本次签发的装配事实。
-
-    property 由同次冻结的逐实例数学贡献证明；规划接管及 finance_binding
-    由规范装配声明，不读取当前草稿或按 finance_type 反推实例。
-    """
-    from iesplan.finance import CostComponentShareTerm, ScaleUnitCostTerm
-
-    doc = json.loads(artifact.canonical_text)
-    devices = doc["devices"]
-    bindings = doc["finance_binding"]["instances"]
-    planned = {
-        (var["device_ref"], var["parameter"])
-        for var in (doc["planning"].get("variables") or {}).values()
-    }
-    for idx, expense in enumerate(evaluation.maintenance_expenses):
-        root = f"evaluation.maintenance_expenses[{idx}]"
-
-        def fail(field: str, reason: str, **params: Any) -> None:
-            raise InvalidRequestError(
-                reason, code="TASK-REQ-015", params=params,
-                location={"object_type": "task", "field": field},
-            )
-
-        if expense.currency != effective.currency:
-            fail(f"{root}.currency", "维护币种须与有效财务配置一致",
-                 currency=expense.currency, effective_currency=effective.currency)
-        for pos, term in enumerate(expense.terms):
-            field = f"{root}.terms[{pos}]"
-            if term.instance_id not in devices:
-                fail(f"{field}.instance_id", "维护关联实例不存在", instance_id=term.instance_id)
-            if isinstance(term, ScaleUnitCostTerm):
-                prop = device_models[term.instance_id]["variables"].get(term.property)
-                if prop is None or prop["kind"] != "property":
-                    fail(f"{field}.property", "维护规模引用须为该实例的标量属性",
-                         instance_id=term.instance_id, property=term.property)
-                source = (devices[term.instance_id].get("properties") or {}).get(term.property, prop)
-                scalar = source.get("value")
-                if isinstance(scalar, bool) or not isinstance(scalar, (int, float)):
-                    fail(f"{field}.property", "维护规模属性须为数值标量",
-                         instance_id=term.instance_id, property=term.property)
-                if (term.instance_id, term.property) not in planned and scalar < 0:
-                    fail(f"{field}.property", "未被规划接管的维护规模属性须非负",
-                         instance_id=term.instance_id, property=term.property)
-                prop_unit = prop["unit"]
-                unit = term.unit_cost.unit
-                try:
-                    actual = normalize_unit(unit)
-                    expected = dims_of(effective.currency)
-                    expected.subtract(dims_of(prop_unit))
-                    matches = (
-                        {key: value for key, value in dims_of(actual).items() if value}
-                        == {key: value for key, value in expected.items() if value}
-                    )
-                except UnitError:
-                    matches = False
-                    actual = unit
-                # 量纲相同的 USD/kW 与 CNY/kW 仍不能自动换汇。
-                currencies = re.findall(r"(?<![A-Za-z])(?:CNY|USD)(?![A-Za-z])", actual)
-                if not matches or currencies != [effective.currency]:
-                    fail(f"{field}.unit_cost.unit", "维护单位费用须为本项目币种/该实例属性单位",
-                         unit=unit, property_unit=prop_unit, currency=effective.currency)
-            elif isinstance(term, CostComponentShareTerm):
-                binding = bindings[term.instance_id]
-                ft = (effective.finance_types.get(binding.get("finance_type"))
-                      if binding["type"] == "costed" else None)
-                if (
-                    devices[term.instance_id]["asset_origin"] != "new"
-                    or ft is None or ft.upfront_capex is None
-                ):
-                    fail(f"{field}.component", "实例不产生本课题 upfront_capex 总分量",
-                         instance_id=term.instance_id, component=term.component)
-
-
-def _check_maintenance_capability(
-    evaluation: _EvaluationInput, generator_ref: object, capabilities: tuple[str, ...],
-) -> None:
-    """关联金额必须由所选生成器完整支持；纯确定金额无需新能力。"""
-    fields = [
-        f"evaluation.maintenance_expenses[{idx}].terms"
-        for idx, expense in enumerate(evaluation.maintenance_expenses) if expense.terms
-    ]
-    if fields and "finance.affine_maintenance" not in capabilities:
-        raise InvalidRequestError(
-            "所选生成器尚不支持维护关联金额（现金、税务与恢复须同次求解）",
-            code="TASK-REQ-007",
-            params={"generator": generator_ref,
-                    "missing_capabilities": ["finance.affine_maintenance"], "fields": fields},
-            location={"object_type": "task", "field": fields[0]},
-        )
-
-
 def _check_tax_evaluation_refs(
     evaluation: _EvaluationInput,
     effective: EffectiveFinanceConfig,
 ) -> None:
-    """税务规则与本次评价输入的跨输入对应核对(B1c)。
-
-    税则可为空，但净现金项目仍须核对。一次性核对，不在快照/持久化/
-    Worker/Generator 重复：
-    - ``maintenance_input_tax`` / ``deductible_maintenance.items`` 的
-      ``(year, position)`` 必须在本次冻结 ``maintenance_expenses`` 清单中
-      存在(year 为评价年，position 为同年内 1 起顺序；两维度独立核对，
-      金额不复制)；
-    - 显式建设确认 ``schedule[].period`` 与池 ``refunds[].period`` 必须在
-      本次评价月份 ``1..12E`` 内(E 为已确认评价总年限)；``arrival_period``
-      不限上界(晚到为期末应收，不等于到账)；
-    - ``opening_losses.last_usable_year`` 与折旧 ``first_year`` 不加评价期
-      限制(口径见正式财务契约，此处不复核)。
-    文件边界已保证正整数/比例/到达不早于确认，此处只核对跨输入归属。
-    失败为 400 TASK-REQ-015(与评价相关的输入错误体系)，带规则/字段与
-    引用值位置。
-    """
-    from iesplan.finance import ConstructionVatRule, IncomeTaxRule, VatRule
-
+    """税务与净现金时点的跨输入范围核对(1.8.0)。"""
     months = 12 * int(evaluation.evaluation_years)
-    year_sizes: dict[int, int] = {}
-    for expense in evaluation.maintenance_expenses:
-        year_sizes[expense.year] = year_sizes.get(expense.year, 0) + 1
-
-    def _require_maint(rule_id: str, field: str, year: int, position: int) -> None:
-        if year_sizes.get(year, 0) < position:
-            raise InvalidRequestError(
-                "税务规则引用的维护项在本次评价清单中不存在",
-                code="TASK-REQ-015",
-                params={"rule": rule_id, "year": year, "position": position},
-                location={
-                    "object_type": "task",
-                    "field": f"effective_finance.tax_rules.{rule_id}.{field}",
-                },
-            )
-
-    def _require_month(rule_id: str, field: str, period: int) -> None:
-        if period > months:
-            raise InvalidRequestError(
-                "税务确认期超出本次评价月份上界",
-                code="TASK-REQ-015",
-                params={"rule": rule_id, "period": period, "months": months},
-                location={
-                    "object_type": "task",
-                    "field": f"effective_finance.tax_rules.{rule_id}.{field}",
-                },
-            )
-
-    K = int(evaluation.construction_period)
     E = int(evaluation.evaluation_years)
-    # 本次全部所得税规则共同占用同一维护项身份空间：跨规则也不得
-    # 一边资本化折旧，一边作为当期费用全额扣除。
-    deductible_maint = {
-        (item.year, item.position): rule_id
-        for rule_id, rule in effective.tax_rules.items()
-        if isinstance(rule, IncomeTaxRule)
-        for item in rule.deductible_maintenance.items
-        if item.deductible
-    }
-
-    for rule_id, rule in effective.tax_rules.items():
-        if isinstance(rule, VatRule):
-            for entry in rule.maintenance_input_tax:
-                _require_maint(rule_id, "maintenance_input_tax", entry.year, entry.position)
-        elif isinstance(rule, IncomeTaxRule):
-            items = rule.deductible_maintenance.items
-            for entry in items:
-                _require_maint(rule_id, "deductible_maintenance.items", entry.year, entry.position)
-            for entry in rule.depreciation:
-                if entry.base_from.kind == "upfront_capex_net":
-                    ft_name = entry.base_from.finance_type
-                    ft_entry = effective.finance_types.get(ft_name)
-                    if ft_entry is None or ft_entry.upfront_capex is None:
-                        raise InvalidRequestError(
-                            "折旧引用的初建成本类别不存在或无 upfront_capex",
-                            code="TASK-REQ-015",
-                            params={"rule": rule_id, "finance_type": ft_name},
-                            location={
-                                "object_type": "task",
-                                "field": f"effective_finance.tax_rules.{rule_id}.depreciation",
-                            },
-                        )
-                elif entry.base_from.kind == "maintenance_expense_net":
-                    m_year = entry.base_from.year
-                    m_pos = entry.base_from.position
-                    _require_maint(rule_id, "depreciation.base_from", m_year, m_pos)
-                    # 期间检查：换新在评价年末发生，折旧首年须晚于发生年 (K + first_year > m_year)
-                    if K + entry.first_year <= m_year:
-                        raise InvalidRequestError(
-                            "换新折旧首年须晚于维护支付发生年",
-                            code="TASK-REQ-015",
-                            params={
-                                "rule": rule_id,
-                                "year": m_year,
-                                "first_year": entry.first_year,
-                                "depreciation_start_evaluation_year": K + entry.first_year,
-                            },
-                            location={
-                                "object_type": "task",
-                                "field": f"effective_finance.tax_rules.{rule_id}.depreciation",
-                            },
-                        )
-                    deducted_by = deductible_maint.get((m_year, m_pos))
-                    if deducted_by is not None:
-                        raise InvalidRequestError(
-                            "维护项已作为折旧来源，不得同时声明为当期费用扣除",
-                            code="TASK-REQ-015",
-                            params={"rule": rule_id, "deductible_rule": deducted_by,
-                                    "year": m_year, "position": m_pos},
-                            location={
-                                "object_type": "task",
-                                "field": f"effective_finance.tax_rules.{rule_id}.depreciation",
-                            },
-                        )
-        elif isinstance(rule, ConstructionVatRule):
-            if rule.confirmation.method == "explicit_schedule":
-                for entry in rule.confirmation.schedule:
-                    _require_month(rule_id, "confirmation.schedule", entry.period)
     for pool_id, pool in effective.credit_pools.items():
         for refund in pool.refunds:
             if refund.period > months:
@@ -1012,55 +786,26 @@ def _check_tax_evaluation_refs(
                     },
                 )
     for cf_id, cf in effective.net_cashflows.items():
-        if cf.at.kind == "financial_year":
-            if cf.at.year > E:
-                raise InvalidRequestError(
-                    "净现金项目时点超出评价期上界",
-                    code="TASK-REQ-015",
-                    params={"cashflow_id": cf_id, "year": cf.at.year, "evaluation_years": E},
-                    location={
-                        "object_type": "task",
-                        "field": f"effective_finance.net_cashflows.{cf_id}.at",
-                    },
-                )
-        if cf.amount.kind == "source_share":
-            bf = cf.amount.base_from
-            if bf.kind == "upfront_capex_net":
-                ft_entry = effective.finance_types.get(bf.finance_type)
-                if ft_entry is None or ft_entry.upfront_capex is None:
-                    raise InvalidRequestError(
-                        "净现金项目引用的初建成本类别不存在或无 upfront_capex",
-                        code="TASK-REQ-015",
-                        params={"cashflow_id": cf_id, "finance_type": bf.finance_type},
-                        location={
-                            "object_type": "task",
-                            "field": f"effective_finance.net_cashflows.{cf_id}.amount",
-                        },
-                    )
-            elif bf.kind == "maintenance_expense_net":
-                if year_sizes.get(bf.year, 0) < bf.position:
-                    raise InvalidRequestError(
-                        "净现金项目引用的维护项在本次评价清单中不存在",
-                        code="TASK-REQ-015",
-                        params={"cashflow_id": cf_id, "year": bf.year, "position": bf.position},
-                        location={
-                            "object_type": "task",
-                            "field": f"effective_finance.net_cashflows.{cf_id}.amount",
-                        },
-                    )
+        if cf.at.kind == "financial_year" and cf.at.year > E:
+            raise InvalidRequestError(
+                "净现金项目时点超出评价期上界",
+                code="TASK-REQ-015",
+                params={"cashflow_id": cf_id, "year": cf.at.year, "evaluation_years": E},
+                location={
+                    "object_type": "task",
+                    "field": f"effective_finance.net_cashflows.{cf_id}.at",
+                },
+            )
 
 
 def _check_amount_evaluation_refs(
     evaluation: _EvaluationInput, artifact: Any, effective: EffectiveFinanceConfig,
 ) -> None:
-    """Bind explicit finance periods and maintenance identities once on submit."""
+    """Bind explicit finance periods once on submit."""
     from iesplan.assembly import consumed_amounts
 
     doc = json.loads(artifact.canonical_text)
     years = evaluation.evaluation_years
-    maintenance = {}
-    for expense in evaluation.maintenance_expenses:
-        maintenance[expense.year] = maintenance.get(expense.year, 0) + 1
 
     def fail(field, reason, **params):
         raise InvalidRequestError(
@@ -1096,9 +841,6 @@ def _check_amount_evaluation_refs(
             field = f"effective_finance.amounts.{amount_id}.terms.{term_id}.source"
             if "period" in source:
                 period_check(source["period"], f"{field}.period")
-            if source["kind"] == "maintenance" and maintenance.get(source["year"], 0) < source["position"]:
-                fail(field, "金额引用的维护项在本次评价清单中不存在",
-                     year=source["year"], position=source["position"])
 
 
 def _check_amount_capabilities(
@@ -1107,7 +849,6 @@ def _check_amount_capabilities(
 ) -> None:
     """Require complete execution only for actually consumed named relations."""
     from iesplan.assembly import consumed_amounts
-    from iesplan.finance import ConstructionVatRule, DerivedTaxRule, IncomeTaxRule, VatRule
 
     doc = json.loads(artifact.canonical_text)
     required: dict[str, list[str]] = {}
@@ -1119,27 +860,7 @@ def _check_amount_capabilities(
         require("finance.cash_movements", f"effective_finance.cash_movements.{movement_id}")
     for asset_id in effective.assets:
         require("finance.assets", f"effective_finance.assets.{asset_id}")
-    for rule_id, rule in effective.tax_rules.items():
-        if isinstance(rule, DerivedTaxRule):
-            require("finance.derived_tax", f"effective_finance.tax_rules.{rule_id}")
 
-    for instance, binding in sorted(doc["finance_binding"]["instances"].items()):
-        if binding["type"] != "costed":
-            continue
-        ft = effective.finance_types[binding["finance_type"]]
-        components = (
-            ("upfront_capex", "annual_fixed_om", "period_variable_om")
-            if doc["devices"][instance]["asset_origin"] == "new" else ("period_variable_om",)
-        )
-        for component in components:
-            entry = getattr(ft, component)
-            if entry is not None and entry.items:
-                field = f"finance_binding.instances.{instance}"
-                require("finance.named_items", field)
-                if component == "annual_fixed_om" and any(
-                    item.fixed is not None for item in entry.items.values()
-                ):
-                    require("finance.affine_annual_om", field)
     for constraint_id, constraint in sorted(doc["planning"].get("constraints", {}).items()):
         if constraint["type"] == "amount_relation" and constraint.get("enabled", True):
             field = f"planning.constraints.{constraint_id}"
@@ -1157,14 +878,13 @@ def _check_amount_capabilities(
             if source["kind"] == "baseline":
                 require("finance.frozen_baseline", source_field)
             if source["kind"] == "tax":
-                if source["source"]["kind"] == "pool":
+                src_kind = source["source"]["kind"]
+                if src_kind == "pool":
                     require("finance.credit_pools", source_field)
-                else:
-                    tax_rule = effective.tax_rules[source["source"]["id"]]
-                    require({
-                        VatRule: "finance.vat", ConstructionVatRule: "finance.construction_input_vat",
-                        IncomeTaxRule: "finance.income_tax", DerivedTaxRule: "finance.derived_tax",
-                    }[type(tax_rule)], source_field)
+                elif src_kind == "income_tax":
+                    require("finance.income_tax", source_field)
+                elif src_kind == "surtax":
+                    require("finance.derived_tax", source_field)
             marker = {
                 "system_quantity": "modeling.system_equations",
                 "construction_unit": "planning.construction_activation",
@@ -1189,51 +909,17 @@ def _check_amount_capabilities(
 
 
 def _check_construction_capabilities(
-    artifact: Any, effective: EffectiveFinanceConfig,
-    generator_ref: object, capabilities: tuple[str, ...],
+    artifact: Any,
+    generator_ref: object,
+    capabilities: tuple[str, ...],
 ) -> None:
-    """实际建设、条件费用与初建来源使用所选描述符，不重复装配校验。"""
-    from iesplan.finance import IncomeTaxRule, UpfrontCapexNetBaseFrom
-
+    """建设单元激活要求所选生成器声明对应能力与财务事实恢复能力。"""
     doc = json.loads(artifact.canonical_text)
     required: dict[str, list[str]] = {}
     for unit_id in sorted((doc.get("planning") or {}).get("construction_units") or {}):
         required.setdefault("planning.construction_activation", []).append(
             f"planning.construction_units.{unit_id}"
         )
-    bindings = doc["finance_binding"]["instances"]
-    for inst_id, binding in sorted(bindings.items()):
-        for path, condition in sorted(binding.get("cost_occurrence", {}).items()):
-            if condition["kind"] != "always":
-                required.setdefault("finance.cost_occurrence", []).append(
-                    f"finance_binding.instances.{inst_id}.cost_occurrence.{path}"
-                )
-
-    # 只识别正在消费的来源；闲置财务类别或没有新增成本实例的空来源不触发。
-    sources = [
-        (f"effective_finance.tax_rules.{rule_id}.depreciation[{index}].base_from", entry.base_from)
-        for rule_id, rule in sorted(effective.tax_rules.items())
-        if isinstance(rule, IncomeTaxRule)
-        for index, entry in enumerate(rule.depreciation)
-    ]
-    sources.extend(
-        (f"effective_finance.net_cashflows.{cash_id}.amount.base_from", entry.amount.base_from)
-        for cash_id, entry in sorted(effective.net_cashflows.items())
-        if entry.amount.kind == "source_share"
-    )
-    new_cost_types = {
-        inst_id: binding["finance_type"]
-        for inst_id, binding in bindings.items()
-        if binding["type"] == "costed" and doc["devices"][inst_id]["asset_origin"] == "new"
-        and effective.finance_types[binding["finance_type"]].upfront_capex is not None
-    }
-    for field, source in sources:
-        if isinstance(source, UpfrontCapexNetBaseFrom) and any(
-            finance_type == source.finance_type
-            and (source.scope_kind == "all_new_instances" or inst_id in source.instances)
-            for inst_id, finance_type in new_cost_types.items()
-        ):
-            required.setdefault("finance.scoped_amount_sources", []).append(field)
     if required:
         required["finance.financial_facts"] = sorted({
             field for fields in required.values() for field in fields
@@ -1242,7 +928,7 @@ def _check_construction_capabilities(
     if missing:
         fields = sorted({field for marker in missing for field in required[marker]})
         raise InvalidRequestError(
-            "所选生成器缺建设激活、条件费用或金额来源及同次恢复能力",
+            "所选生成器缺建设激活或同次财务事实恢复能力",
             code="TASK-REQ-007",
             params={"generator": generator_ref, "missing_capabilities": missing, "fields": fields},
             location={"object_type": "task", "field": fields[0]},
@@ -1250,23 +936,28 @@ def _check_construction_capabilities(
 
 
 def _check_demand_capabilities(artifact: Any, generator_ref: object, capabilities: tuple[str, ...]) -> None:
-    """实际需量绑定须同时具备精确月峰和同次财务事实恢复能力。
-
-    仅消费已签发装配与已解析生成器描述符；闲置费项不要求支持。
-    """
-    bindings = json.loads(artifact.canonical_text)["demand_bindings"]
+    """端口 max_capacity_charge 须同时具备精确月峰和同次财务事实恢复能力。"""
+    doc = json.loads(artifact.canonical_text)
+    fields: list[str] = []
+    for inst, dev in sorted((doc.get("devices") or {}).items()):
+        if not isinstance(dev, Mapping) or dev.get("asset_origin") != "existing":
+            continue
+        tariffs = (dev.get("economics") or {}).get("energy_tariffs") or {}
+        for iface, entry in sorted(tariffs.items()):
+            if isinstance(entry, Mapping) and entry.get("max_capacity_charge") is not None:
+                fields.append(f"devices.{inst}.economics.energy_tariffs.{iface}.max_capacity_charge")
     required = {"finance.monthly_demand", "finance.financial_facts"}
-    missing = sorted(required.difference(capabilities)) if bindings else []
+    missing = sorted(required.difference(capabilities)) if fields else []
     if missing:
         raise InvalidRequestError(
-            "所选生成器缺自然月需量及同次财务事实能力；不忽略费用",
+            "所选生成器缺自然月最大容量费及同次财务事实能力；不忽略费用",
             code="TASK-REQ-007",
             params={
                 "generator": generator_ref,
                 "missing_capabilities": missing,
-                "fields": [f"demand_bindings.{key}" for key in sorted(bindings)],
+                "fields": fields,
             },
-            location={"object_type": "task", "field": f"demand_bindings.{sorted(bindings)[0]}"},
+            location={"object_type": "task", "field": fields[0]},
         )
 
 
@@ -1275,92 +966,55 @@ def _check_tax_capabilities(
     capabilities: tuple[str, ...],
     effective: EffectiveFinanceConfig,
 ) -> None:
-    """税务提交能力闸门(C3)：凭所选生成器已解析描述符能力核对。
-
-    ``finance.vat``/``finance.construction_input_vat``/``finance.income_tax``
-    分别对应三种税则种类；``finance.credit_pools`` 对应抵扣池存在；采用
-    任一税则或池还要求 ``finance.financial_facts``。空税则且空池不要求
-    税务能力（既有路径不变）。缺项返回 TASK-REQ-007 并标明缺失能力、
-    所选生成器与触发字段，不静默按税前执行，不按 provider 名称猜测。
-    能力元组由本次提交执行引用解析复用，不二次取目录。
-    """
-    from iesplan.finance import ConstructionVatRule, IncomeTaxRule, VatRule
+    """税务提交能力闸门(1.8.0)：按财税科目、抵扣池、附加税、所得税与显式净现金核对。"""
+    from iesplan.finance import CapitalTaxCategory, OperatingTaxCategory
 
     required: dict[str, list[str]] = {}
-    for rule_id, rule in effective.tax_rules.items():
-        if isinstance(rule, VatRule):
-            marker: str | None = "finance.vat"
-        elif isinstance(rule, ConstructionVatRule):
-            marker = "finance.construction_input_vat"
-        elif isinstance(rule, IncomeTaxRule):
-            marker = "finance.income_tax"
-        else:
-            # 无对应声明标记的未知种类不在此猜测，由生成阶段能力边界报告；
-            # 财务事实输出要求仍适用（下文按非空税则统一核对）。
-            marker = None
-        field = f"effective_finance.tax_rules.{rule_id}"
-        if marker is not None and marker not in capabilities:
-            required.setdefault(marker, []).append(field)
     if effective.credit_pools:
-        if "finance.credit_pools" not in capabilities:
-            required.setdefault("finance.credit_pools", []).extend(
-                f"effective_finance.credit_pools.{pool_id}"
-                for pool_id in sorted(effective.credit_pools)
+        pool_fields = [
+            f"effective_finance.credit_pools.{pool_id}" for pool_id in sorted(effective.credit_pools)
+        ]
+        for marker in ("finance.credit_pools", "finance.vat", "finance.financial_facts"):
+            if marker not in capabilities:
+                required.setdefault(marker, []).extend(pool_fields)
+    for cat_id, cat in sorted(effective.tax_categories.items()):
+        field = f"effective_finance.tax_categories.{cat_id}"
+        if cat.vat_rate.value:
+            marker = (
+                "finance.construction_input_vat"
+                if isinstance(cat, CapitalTaxCategory)
+                else "finance.vat"
+                if isinstance(cat, OperatingTaxCategory)
+                else None
             )
-        if "finance.financial_facts" not in capabilities:
-            required.setdefault("finance.financial_facts", []).extend(
-                f"effective_finance.credit_pools.{pool_id}"
-                for pool_id in sorted(effective.credit_pools)
-            )
-    if effective.tax_rules and "finance.financial_facts" not in capabilities:
-        required.setdefault("finance.financial_facts", []).extend(
-            f"effective_finance.tax_rules.{rule_id}"
-            for rule_id in sorted(effective.tax_rules)
-        )
-    # 通用财务计算能力闸门（未接通生成器的关系明确拒收）。
+            if marker is not None and marker not in capabilities:
+                required.setdefault(marker, []).append(field)
+            if "finance.financial_facts" not in capabilities:
+                required.setdefault("finance.financial_facts", []).append(field)
+    if effective.income_tax.enabled:
+        for marker in ("finance.income_tax", "finance.financial_facts"):
+            if marker not in capabilities:
+                required.setdefault(marker, []).append("effective_finance.income_tax")
+    if effective.surtaxes:
+        surtax_fields = [
+            f"effective_finance.surtaxes.{sid}" for sid in sorted(effective.surtaxes)
+        ]
+        for marker in ("finance.derived_tax", "finance.financial_facts"):
+            if marker not in capabilities:
+                required.setdefault(marker, []).extend(surtax_fields)
     if effective.net_cashflows:
-        if "finance.net_cashflows" not in capabilities:
-            required.setdefault("finance.net_cashflows", []).extend(
-                f"effective_finance.net_cashflows.{cf_id}" for cf_id in sorted(effective.net_cashflows)
-            )
-    for ft_name, ft in effective.finance_types.items():
-        if ft.annual_fixed_om is not None and ft.annual_fixed_om.fixed is not None:
-            if "finance.affine_annual_om" not in capabilities:
-                required.setdefault("finance.affine_annual_om", []).append(
-                    f"effective_finance.finance_types.{ft_name}.annual_fixed_om.fixed"
-                )
-    for rule_id, rule in effective.tax_rules.items():
-        if isinstance(rule, IncomeTaxRule):
-            for entry in rule.depreciation:
-                if entry.base_from.kind == "maintenance_expense_net":
-                    if "finance.maintenance_depreciation" not in capabilities:
-                        required.setdefault("finance.maintenance_depreciation", []).append(
-                            f"effective_finance.tax_rules.{rule_id}.depreciation"
-                        )
-                if entry.residual.unit == "1":
-                    if "finance.ratio_residual" not in capabilities:
-                        required.setdefault("finance.ratio_residual", []).append(
-                            f"effective_finance.tax_rules.{rule_id}.depreciation.residual"
-                        )
-        elif isinstance(rule, VatRule):
-            for entry in rule.om_input_tax:
-                if entry.for_path.count(".") >= 2:
-                    if "finance.subcomponent_vat" not in capabilities:
-                        required.setdefault("finance.subcomponent_vat", []).append(
-                            f"effective_finance.tax_rules.{rule_id}.om_input_tax"
-                        )
-        elif isinstance(rule, ConstructionVatRule):
-            if rule.for_path.count(".") >= 2:
-                if "finance.subcomponent_vat" not in capabilities:
-                    required.setdefault("finance.subcomponent_vat", []).append(
-                        f"effective_finance.tax_rules.{rule_id}.for"
-                    )
+        cf_fields = [
+            f"effective_finance.net_cashflows.{cf_id}" for cf_id in sorted(effective.net_cashflows)
+        ]
+        for marker in ("finance.net_cashflows", "finance.financial_facts"):
+            if marker not in capabilities:
+                required.setdefault(marker, []).extend(cf_fields)
     if not required:
         return
     missing = sorted(required)
-    fields = [field for marker in missing for field in required[marker]]
+    fields = sorted({field for marker in missing for field in required[marker]})
     raise InvalidRequestError(
-        "所选生成器缺税务计算能力，不按税前执行",
+        "所选生成器缺税务或财务计算能力，不按税前执行",
         code="TASK-REQ-007",
         params={
             "generator": generator_ref,
@@ -1373,27 +1027,60 @@ def _check_tax_capabilities(
 
 def _check_monthly_daily_capabilities(
     artifact: Any,
-    effective: EffectiveFinanceConfig,
     generator_ref: object,
     capabilities: tuple[str, ...],
 ) -> None:
-    """Require calendar daily price support only for actually tariff-bound IDs."""
+    """Require calendar daily price support only for actually declared monthly_daily tariffs."""
     if "finance.monthly_daily_prices" in capabilities:
         return
-    bindings = json.loads(artifact.canonical_text).get("tariff_bindings") or {}
-    fields = [
-        f"tariff_bindings.{key}"
-        for key in sorted(bindings)
-        if (effective.energy_prices or {}).get(bindings[key].get("price")) is not None
-        and effective.energy_prices[bindings[key]["price"]].kind == "monthly_daily"
-    ]
+    doc = json.loads(artifact.canonical_text)
+    fields: list[str] = []
+    for inst, dev in sorted((doc.get("devices") or {}).items()):
+        if not isinstance(dev, Mapping) or dev.get("asset_origin") != "existing":
+            continue
+        tariffs = (dev.get("economics") or {}).get("energy_tariffs") or {}
+        for iface, entry in sorted(tariffs.items()):
+            pricing = entry.get("pricing") if isinstance(entry, Mapping) else None
+            if isinstance(pricing, Mapping) and pricing.get("kind") == "monthly_daily":
+                fields.append(f"devices.{inst}.economics.energy_tariffs.{iface}.pricing")
     if fields:
         raise InvalidRequestError(
-            "所选生成器不支持自然月份日价格，不忽略已绑定来源",
+            "所选生成器不支持自然月份日价格，不忽略已声明计价",
             code="TASK-REQ-007",
             params={
                 "generator": generator_ref,
                 "missing_capabilities": ["finance.monthly_daily_prices"],
+                "fields": fields,
+            },
+            location={"object_type": "task", "field": fields[0]},
+        )
+
+
+def _check_monthly_tiered_capabilities(
+    artifact: Any,
+    generator_ref: object,
+    capabilities: tuple[str, ...],
+) -> None:
+    """Require monthly tiered pricing and financial_facts support when monthly_tiered is used."""
+    doc = json.loads(artifact.canonical_text)
+    fields: list[str] = []
+    for inst, dev in sorted((doc.get("devices") or {}).items()):
+        if not isinstance(dev, Mapping) or dev.get("asset_origin") != "existing":
+            continue
+        tariffs = (dev.get("economics") or {}).get("energy_tariffs") or {}
+        for iface, entry in sorted(tariffs.items()):
+            pricing = entry.get("pricing") if isinstance(entry, Mapping) else None
+            if isinstance(pricing, Mapping) and pricing.get("kind") == "monthly_tiered":
+                fields.append(f"devices.{inst}.economics.energy_tariffs.{iface}.pricing")
+    required = {"finance.monthly_tiered_prices", "finance.financial_facts"}
+    missing = sorted(required.difference(capabilities)) if fields else []
+    if missing:
+        raise InvalidRequestError(
+            "所选生成器不支持按月阶梯计价及同次财务事实能力，不忽略已声明阶梯电价",
+            code="TASK-REQ-007",
+            params={
+                "generator": generator_ref,
+                "missing_capabilities": missing,
                 "fields": fields,
             },
             location={"object_type": "task", "field": fields[0]},
@@ -1481,26 +1168,34 @@ def _check_system_capabilities(artifact: Any, generator_ref: object, capabilitie
         )
 
 
-def _used_price_oids(artifact: Any, effective: EffectiveFinanceConfig) -> list[str]:
-    """Distinct frozen object refs actually used by canonical tariff bindings."""
+def _used_price_oids(artifact: Any) -> list[str]:
+    """Distinct frozen object refs actually used by device energy_tariffs."""
     canonical = json.loads(artifact.canonical_text)
     oids: list[str] = []
-    for binding_id in sorted(canonical.get("tariff_bindings") or {}):
-        entry = canonical["tariff_bindings"][binding_id]
-        if not isinstance(entry, Mapping):
+    for _inst, dev in sorted((canonical.get("devices") or {}).items()):
+        if not isinstance(dev, Mapping) or dev.get("asset_origin") != "existing":
             continue
-        price = (effective.energy_prices or {}).get(entry.get("price"))
-        if price is None:
-            continue
-        if price.kind == "time_series":
-            refs = (price.ref,)
-        elif price.kind == "monthly_daily":
-            refs = (price.months[str(month)].ref for month in range(1, 13))
-        else:
-            continue
-        for ref in refs:
-            if isinstance(ref, str) and ref and ref not in oids:
-                oids.append(ref)
+        tariffs = (dev.get("economics") or {}).get("energy_tariffs") or {}
+        for iface in sorted(tariffs):
+            entry = tariffs[iface]
+            if not isinstance(entry, Mapping):
+                continue
+            pricing = entry.get("pricing")
+            if not isinstance(pricing, Mapping):
+                continue
+            pkind = pricing.get("kind")
+            if pkind == "time_series":
+                refs = (pricing.get("ref"),)
+            elif pkind == "monthly_daily":
+                months = pricing.get("months") or {}
+                refs = tuple(
+                    (months.get(str(month)) or {}).get("ref") for month in range(1, 13)
+                )
+            else:
+                continue
+            for ref in refs:
+                if isinstance(ref, str) and ref and ref not in oids:
+                    oids.append(ref)
     return oids
 
 
@@ -1509,142 +1204,185 @@ def _check_submit_coverage(
     db: Session,
     artifact: Any,
     evaluation: Mapping[str, Any],
-    effective: EffectiveFinanceConfig,
 ) -> None:
-    """The unique horizon & source-metadata validation at submit.
-
-    Only actually tariff-bound prices are consulted. Whole-term time_series
-    requires the exact horizon; monthly_daily each source requires exactly one
-    complete day. Authoritative DB ingest metadata (`dataset_versions` /
-    `dataset_files`) is checked for each referenced object ID without re-reading
-    CSV bytes (falling back to object parse only for unregistered test objects).
-    """
+    """The unique horizon & source-metadata validation at submit (1.8.0)."""
     from iesplan.finance import DAY_POINTS, parse_price_series_file
     from iesplan.storage.contracts import ObjectCorruptError
 
     canonical = json.loads(artifact.canonical_text)
     baseline = canonical.get("project_baseline") or {}
     resolution = baseline["resolution"]
-    bindings = canonical.get("tariff_bindings") or {}
-    price_catalog = effective.energy_prices or {}
-    series = {
-        price_id: {
-            "kind": price.kind,
-            "point_count": price.series_meta.point_count if price.series_meta else None,
-        }
-        for price_id, price in price_catalog.items()
-    }
+    devices = canonical.get("devices") or {}
     _check_tariff_horizon_coverage(
         baseline_resolution=resolution,
         baseline_start_year=baseline["start_year"],
         operation_years=evaluation["operation_years"],
-        tariff_bindings=bindings,
-        price_series=series,
+        devices=devices,
     )
     expected_horizon = horizon_point_count(
         resolution, baseline["start_year"], evaluation["operation_years"],
     )
     source_meta_by_oid: dict[str, tuple[int, str, str]] = {}
-    for binding_id in sorted(bindings):
-        price_id = bindings[binding_id]["price"]
-        price = price_catalog.get(price_id)
-        if price is None or price.kind == "constant":
+    for inst in sorted(devices):
+        dev = devices[inst]
+        if not isinstance(dev, Mapping) or dev.get("asset_origin") != "existing":
             continue
-        if price.kind == "time_series":
-            refs_meta = (("time_series", price.ref, price.series_meta, expected_horizon),)
-        elif price.kind == "monthly_daily":
-            refs_meta = tuple(
-                (str(month), price.months[str(month)].ref,
-                 price.months[str(month)].series_meta, DAY_POINTS[resolution])
-                for month in range(1, 13)
-            )
-        else:
-            continue
-        for month, oid, declared, expected_points in refs_meta:
-            field = f"tariff_bindings.{binding_id}.price"
-            if oid not in source_meta_by_oid:
-                try:
-                    obj = object_info(db, oid)
-                except NotFoundError:
-                    raise InvalidRequestError(
-                        "价格来源对象不存在或不可读取",
-                        code="TASK-REQ-017",
-                        params={"binding_id": binding_id, "price": price_id,
-                                "month": month, "reason": "object_unavailable"},
-                        location={"object_type": "tariff_binding",
-                                  "object_id": str(binding_id), "field": field},
-                    ) from None
-                ver = dataset_domain.get_version_by_object_id(db, obj["id"])
-                if ver is not None:
-                    qr = ver.quality_report if isinstance(ver.quality_report, Mapping) else {}
-                    if qr.get("schema") != "ies.price-series" or qr.get("row_count") is None:
-                        raise InvalidRequestError(
-                            "价格来源对象内容不可解析",
-                            code="TASK-REQ-017",
-                            params={"binding_id": binding_id, "price": price_id,
-                                    "month": month, "reason": "object_unparsable"},
-                            location={"object_type": "tariff_binding",
-                                      "object_id": str(binding_id), "field": field},
-                        )
-                    source_meta_by_oid[oid] = (
-                        int(qr["row_count"]),
-                        str(qr.get("resolution") or ver.resolution or ""),
-                        str(qr.get("unit") or (ver.units or {}).get("price") or ""),
+        tariffs = (dev.get("economics") or {}).get("energy_tariffs") or {}
+        for iface in sorted(tariffs):
+            entry = tariffs[iface]
+            if not isinstance(entry, Mapping):
+                continue
+            pricing = entry.get("pricing")
+            if not isinstance(pricing, Mapping):
+                continue
+            pkind = pricing.get("kind")
+            if pkind == "time_series":
+                mode = pricing.get("mode")
+                exp_pts = expected_horizon if mode == "data_full" else None
+                refs_meta = (
+                    ("time_series", pricing.get("ref"), pricing.get("series_meta"), exp_pts),
+                )
+            elif pkind == "monthly_daily":
+                months = pricing.get("months") or {}
+                refs_meta = tuple(
+                    (
+                        str(month),
+                        (months.get(str(month)) or {}).get("ref"),
+                        (months.get(str(month)) or {}).get("series_meta"),
+                        DAY_POINTS[resolution],
                     )
-                else:
+                    for month in range(1, 13)
+                )
+            else:
+                continue
+            field = f"devices.{inst}.economics.energy_tariffs.{iface}.pricing"
+            for month, oid, declared, expected_points in refs_meta:
+                if not isinstance(oid, str) or not oid or not isinstance(declared, Mapping):
+                    raise InvalidRequestError(
+                        "价格来源对象引用缺失",
+                        code="TASK-REQ-017",
+                        params={"instance": inst, "interface": iface, "month": month},
+                        location={"object_type": "device", "object_id": str(inst), "field": field},
+                    )
+                if oid not in source_meta_by_oid:
                     try:
-                        raw = get_object(db, oid)
-                    except (NotFoundError, ObjectCorruptError):
+                        obj = object_info(db, oid)
+                    except NotFoundError:
                         raise InvalidRequestError(
                             "价格来源对象不存在或不可读取",
                             code="TASK-REQ-017",
-                            params={"binding_id": binding_id, "price": price_id,
-                                    "month": month, "reason": "object_unavailable"},
-                            location={"object_type": "tariff_binding",
-                                      "object_id": str(binding_id), "field": field},
+                            params={
+                                "instance": inst,
+                                "interface": iface,
+                                "month": month,
+                                "reason": "object_unavailable",
+                            },
+                            location={
+                                "object_type": "device",
+                                "object_id": str(inst),
+                                "field": field,
+                            },
                         ) from None
-                    parsed, diagnostics = parse_price_series_file(raw)
-                    if parsed is None or any(d.blocking for d in diagnostics):
-                        raise InvalidRequestError(
-                            "价格来源对象内容不可解析",
-                            code="TASK-REQ-017",
-                            params={"binding_id": binding_id, "price": price_id,
-                                    "month": month, "reason": "object_unparsable"},
-                            location={"object_type": "tariff_binding",
-                                      "object_id": str(binding_id), "field": field},
+                    ver = dataset_domain.get_version_by_object_id(db, obj["id"])
+                    if ver is not None:
+                        qr = ver.quality_report if isinstance(ver.quality_report, Mapping) else {}
+                        if qr.get("schema") != "ies.price-series" or qr.get("row_count") is None:
+                            raise InvalidRequestError(
+                                "价格来源对象内容不可解析",
+                                code="TASK-REQ-017",
+                                params={
+                                    "instance": inst,
+                                    "interface": iface,
+                                    "month": month,
+                                    "reason": "object_unparsable",
+                                },
+                                location={
+                                    "object_type": "device",
+                                    "object_id": str(inst),
+                                    "field": field,
+                                },
+                            )
+                        source_meta_by_oid[oid] = (
+                            int(qr["row_count"]),
+                            str(qr.get("resolution") or ver.resolution or ""),
+                            str(qr.get("unit") or (ver.units or {}).get("price") or ""),
                         )
-                    source_meta_by_oid[oid] = (
-                        len(parsed.values),
-                        parsed.meta.resolution,
-                        parsed.meta.unit,
-                    )
-            actual_count, actual_resolution, actual_unit = source_meta_by_oid[oid]
-            if (
-                actual_count != expected_points
-                or declared.point_count != expected_points
-                or declared.resolution != resolution
-                or actual_resolution != declared.resolution
-                or actual_unit != declared.unit
-            ):
-                raise InvalidRequestError(
-                    "价格来源长度／分辨率／单位与冻结声明或运营时轴不相容",
-                    code="TASK-REQ-017",
-                    params={
-                        "binding_id": binding_id,
-                        "price": price_id,
-                        "month": month,
-                        "actual_point_count": actual_count,
-                        "declared_point_count": declared.point_count,
-                        "expected_point_count": expected_points,
-                        "source_resolution": actual_resolution,
-                        "declared_resolution": declared.resolution,
-                        "project_resolution": resolution,
-                        "source_unit": actual_unit,
-                        "declared_unit": declared.unit,
-                    },
-                    location={"object_type": "tariff_binding",
-                              "object_id": str(binding_id), "field": field},
+                    else:
+                        try:
+                            raw = get_object(db, oid)
+                        except (NotFoundError, ObjectCorruptError):
+                            raise InvalidRequestError(
+                                "价格来源对象不存在或不可读取",
+                                code="TASK-REQ-017",
+                                params={
+                                    "instance": inst,
+                                    "interface": iface,
+                                    "month": month,
+                                    "reason": "object_unavailable",
+                                },
+                                location={
+                                    "object_type": "device",
+                                    "object_id": str(inst),
+                                    "field": field,
+                                },
+                            ) from None
+                        parsed, diagnostics = parse_price_series_file(raw)
+                        if parsed is None or any(d.blocking for d in diagnostics):
+                            raise InvalidRequestError(
+                                "价格来源对象内容不可解析",
+                                code="TASK-REQ-017",
+                                params={
+                                    "instance": inst,
+                                    "interface": iface,
+                                    "month": month,
+                                    "reason": "object_unparsable",
+                                },
+                                location={
+                                    "object_type": "device",
+                                    "object_id": str(inst),
+                                    "field": field,
+                                },
+                            )
+                        source_meta_by_oid[oid] = (
+                            len(parsed.values),
+                            parsed.meta.resolution,
+                            parsed.meta.unit,
+                        )
+                actual_count, actual_resolution, actual_unit = source_meta_by_oid[oid]
+                decl_count = declared.get("point_count")
+                decl_res = declared.get("resolution")
+                decl_unit = declared.get("unit")
+                count_bad = (
+                    expected_points is not None
+                    and (actual_count != expected_points or decl_count != expected_points)
+                ) or (
+                    expected_points is None
+                    and (actual_count < 1 or actual_count != decl_count)
                 )
+                if (
+                    count_bad
+                    or decl_res != resolution
+                    or actual_resolution != decl_res
+                    or actual_unit != decl_unit
+                ):
+                    raise InvalidRequestError(
+                        "价格来源长度／分辨率／单位与冻结声明或运营时轴不相容",
+                        code="TASK-REQ-017",
+                        params={
+                            "instance": inst,
+                            "interface": iface,
+                            "month": month,
+                            "actual_point_count": actual_count,
+                            "declared_point_count": decl_count,
+                            "expected_point_count": expected_points,
+                            "source_resolution": actual_resolution,
+                            "declared_resolution": decl_res,
+                            "project_resolution": resolution,
+                            "source_unit": actual_unit,
+                            "declared_unit": decl_unit,
+                        },
+                        location={"object_type": "device", "object_id": str(inst), "field": field},
+                    )
 
 
 def _export_finance_for(
@@ -1753,9 +1491,8 @@ def _assembly_gate(
     (effective_finance {profile_id, overrides_revision, revision} /
     planning_config {revision})，
     按钉选 revision 经公开门面取不可变行；不读项目 latest/current 指针，
-    不 fallback，缺席/档案不符明确失败。finance_binding/tariff_bindings
-    只透传项目内容已声明的节(起草命令写入)，缺席即对应装配节缺失阻断，
-    不猜测、不补默认。
+    不 fallback，缺席/档案不符明确失败。设备经济参数内聚在
+    devices.<id>.economics 中，按 asset_origin 严格二分校验。
     ``operation_years`` 为提交时已确认运营年限(调用方从类型化评价输入
     透传)：``data_full`` 文件长度须等于其推导的运营期总点数。
     返回 (闸门结果, 本次实际消费的不可变 Effective 财务快照): 调用方
@@ -1795,9 +1532,6 @@ def _assembly_gate(
         export_content,
         dataset_contents=contents,
         finance=finance,
-        finance_binding=content.get("finance_binding"),
-        tariff_bindings=content.get("tariff_bindings"),
-        demand_bindings=content.get("demand_bindings"),
         planning=planning,
         finance_snapshots=finance_snapshots,
         operation_years=operation_years,

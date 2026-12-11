@@ -507,16 +507,15 @@ def _draft_put(client: TestClient, pid: int, user, revision: int, commands: list
 
 def _prepare_predict_project(
     client: TestClient, db: Session, user, targets: list[tuple[str, str, list[float]]],
-    *, tariff_bindings: dict | None = None, planning_body: dict | None = None,
+    *, planning_body: dict | None = None,
     version_factory=None,
 ) -> tuple[int, dict[str, int]]:
     """真实预测项目（B5-2a 声明入口 + 域级历史版本）：返回 (pid, {dev: vid})。
 
     targets 为 (设备名, 目标类型, 历史值)；每目标独立数据集版本。
-    tariff_bindings/planning_body 缺省为无电价绑定 + 恒零目标（目标与负荷
-    无关，只验链路）；耦合测试传入真实电价绑定与电价目标以使求解结果
-    随预测序列变化。version_factory 缺省为域级历史版本创建；公开上传
-    链测试传入 HTTP 上传工厂，不再域级 crafting。
+    planning_body 缺省为恒零目标（目标与负荷无关，只验链路）。
+    version_factory 缺省为域级历史版本创建；公开上传链测试传入 HTTP 上传工厂，
+    不再域级 crafting。
     """
     from test_worker_compute_chain import PLANNING_BODY  # noqa: E402
 
@@ -601,21 +600,6 @@ def _prepare_predict_project(
     instances.update({dev: {"type": "none"} for dev, _tt, _hist in targets})
     view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
     revision = _declare_assembly_sections(client, pid, user, view["draft"]["revision"], instances)
-    if tariff_bindings is not None:
-        resp = client.put(
-            f"/api/projects/{pid}/draft",
-            json={
-                "expected_revision": revision,
-                "commands": [{
-                    "id": "c-tariff-bind", "unit": "assembly",
-                    "type": "assembly.set_tariff_bindings",
-                    "payload": {"bindings": tariff_bindings},
-                }],
-            },
-            headers=_h(client, user),
-        )
-        assert resp.status_code == 200, resp.text
-        revision = resp.json()["revision"]
     _bind_and_freeze(client, pid, user, None, revision=revision)
     return pid, vids
 

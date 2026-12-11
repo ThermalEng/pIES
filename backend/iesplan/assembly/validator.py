@@ -15,8 +15,8 @@
    (run_phase_b) + rules.solvability (run_phase_d);端口不可达与悬空输入
    由本模块独立补充;年步数由项目计算基线显式推导后传入上下文;
 4. 输出引用 + 财务完整性:outputs 引用存在；finance 精确引用(对象注入
-   或包内文件经 finance 公开边界解析)；finance_binding 实例全覆盖；
-   tariff_bindings 计费绑定；planning 目标/变量/约束(公共表达式引擎)。
+   或包内文件经 finance 公开边界解析)；devices.<id>.economics 内聚经济配置
+   (existing/new 二分)；planning 目标/变量/约束(公共表达式引擎)。
 
 输出格式:
   AssemblyValidationResult(diagnostics, artifact) — artifact 为 None 时校验失败。
@@ -150,41 +150,21 @@ def validate_project_export(
     *,
     dataset_contents: Mapping[str, Mapping[str, Any]] | None = None,
     finance: Mapping[str, Any] | None = None,
-    finance_binding: Mapping[str, Any] | None = None,
-    tariff_bindings: Mapping[str, Any] | None = None,
-    demand_bindings: Mapping[str, Any] | None = None,
     planning: Mapping[str, Any] | None = None,
     finance_snapshots: Mapping[str, EffectiveFinanceConfig] | None = None,
     operation_years: int | None = None,
     device_documents: Mapping[str, Any] | None = None,
     device_base_ids: Mapping[str, str] | None = None,
 ) -> AssemblyValidationResult:
-    """GUI 项目导出入口:
-
-    项目内容 → 构造器构造 ies.assembly 3.0.0 文档 → 与手写文件同一校验
-    入口(结构一次 + 领域阶段)。dataset_contents 为合成路径到对象字节的
-    显式注入(供文档内 data 绑定消费)；finance /
-    finance_binding / tariff_bindings / planning 为调用方显式提供的财务
-    引用、成本绑定、计费绑定与规划(缺席则对应装配节缺失阻断，不猜测)；
-    finance_snapshots 为密封快照显式注入(kind=object 用)。设备数据序列
-    来源声明由独立入口提供(S2c)，构造器不做数据集列映射。
-    ``device_documents`` 为调用方显式提供的成员已启用的设备和本项目模型文档；构造器与校验器共用，本入口不访问 DB/storage。
-    ``operation_years`` 为提交时已确认运营年限(仅提交闸门传入)：
-    ``data_full`` 文件长度须等于其推导的运营期总点数；缺席时不核对
-    运营期长度(项目导出等非提交调用不受影响)。
-    """
+    """GUI 项目导出入口（1.8.0: 设备经济参数内聚于设备实例，不再传递外部绑定表）。"""
     built = build_assembly_doc_from_content(
         content,
         finance=finance,
-        finance_binding=finance_binding,
-        tariff_bindings=tariff_bindings,
-        demand_bindings=demand_bindings,
         planning=planning,
         device_documents=device_documents,
     )
     if built.doc is None:
         return AssemblyValidationResult(diagnostics=list(built.diagnostics), artifact=None)
-    # builder 内部产生的阻断诊断合并
     return validate_assembly_doc(
         built.doc,
         dataset_contents=dataset_contents,
@@ -210,13 +190,11 @@ def _run_validation(
     device_documents: Mapping[str, Any] | None = None,
     device_base_ids: Mapping[str, str] | None = None,
 ) -> AssemblyValidationResult:
-    from iesplan.assembly.rules.demand import check_demand_bindings
     from iesplan.assembly.rules.finance import (
-        check_finance_binding,
+        check_device_economics,
         resolve_finance_snapshot,
     )
     from iesplan.assembly.rules.planning import check_planning
-    from iesplan.assembly.rules.tariff import check_tariff_bindings
 
     diags: list[Diagnostic] = []
     registry = device_documents or {}
@@ -256,17 +234,15 @@ def _run_validation(
     assert snapshot is not None
     baseline = doc.get("project_baseline") or {}
     resolution = baseline.get("resolution")
-    check_tariff_bindings(
-        doc, snapshot, registry,
+    check_device_economics(
+        doc,
+        snapshot,
+        registry,
         baseline_resolution=resolution,
+        package_dir=package_dir,
+        dataset_contents=dataset_contents,
         diags=diags,
     )
-    if _any_blocking(diags):
-        return AssemblyValidationResult(diagnostics=diags, artifact=None)
-    check_demand_bindings(doc, snapshot, registry, diags)
-    if _any_blocking(diags):
-        return AssemblyValidationResult(diagnostics=diags, artifact=None)
-    check_finance_binding(doc, snapshot, registry, diags)
     if _any_blocking(diags):
         return AssemblyValidationResult(diagnostics=diags, artifact=None)
     check_planning(doc, snapshot, registry, diags)
@@ -408,7 +384,12 @@ def _check_properties(doc: dict, registry, diags: list[Diagnostic]) -> None:
                             ASM_INPUT_RANGE,
                             severity="error",
                             blocking=False,
-                            params={"device": dev_id, "param": name, "value": float(value), "min": ps.minimum},
+                            params={
+                                "device": dev_id,
+                                "param": name,
+                                "value": float(value),
+                                "min": ps.minimum,
+                            },
                             location={
                                 "object_type": "device",
                                 "object_id": dev_id,
@@ -422,7 +403,12 @@ def _check_properties(doc: dict, registry, diags: list[Diagnostic]) -> None:
                             ASM_INPUT_RANGE,
                             severity="error",
                             blocking=False,
-                            params={"device": dev_id, "param": name, "value": float(value), "max": ps.maximum},
+                            params={
+                                "device": dev_id,
+                                "param": name,
+                                "value": float(value),
+                                "max": ps.maximum,
+                            },
                             location={
                                 "object_type": "device",
                                 "object_id": dev_id,

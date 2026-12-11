@@ -149,7 +149,6 @@ def _campus_evaluation():
         operation_years=1,
         discount_rate=0.08,
         construction_payments=(),
-        maintenance_expenses=(),
     )
 
 

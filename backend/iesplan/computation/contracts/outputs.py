@@ -403,6 +403,7 @@ _FIN_EVAL_INT_MINS = (
 _FIN_EVAL_LIST_FIELDS = (
     "construction_units",
     "payments_applied",
+    "salvage_recoveries",
     "net_cashflows",
     "cost_items",
     "amounts",
@@ -410,17 +411,23 @@ _FIN_EVAL_LIST_FIELDS = (
     "assets",
     "annual_operation",
     "monthly_demand",
+    "monthly_tiered_bills",
     "annual_net_flows",
 )
 _FIN_EVAL_TAX_LIST_FIELDS = (
     "vat",
-    "vat_rules",
+    "vat_categories",
     "refunds",
     "income",
     "depreciation",
     "loss_balances",
     "derived",
 )
+
+_COST_ITEM_COMPONENTS = frozenset(
+    ("construction", "maintenance", "energy_purchase", "energy_sale", "max_capacity")
+)
+_SALVAGE_COMPONENTS = frozenset(("construction", "maintenance", "composite_asset"))
 
 
 _FIN_LIST_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = {
@@ -431,23 +438,34 @@ _FIN_LIST_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ..
         ("financial_year",),
         ("energy_net", "variable_om", "fixed_om", "maintenance", "demand_charge", "net"),
     ),
-    "cost_items": (
-        ("instance_id", "finance_type", "component", "item_id", "axis", "unit"),
-        ("period",),
-        ("raw", "gross", "deductible_input", "net_basis"),
-    ),
 }
 _FIN_TAX_LIST_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = {
-    "vat": (("pool",), ("month",), ("paid", "refund_claimed", "refund_arrived", "carry", "receivable")),
-    "vat_rules": (("rule", "pool"), ("month",), ("output_tax", "deductible_input")),
+    "vat": (
+        ("pool",),
+        ("month",),
+        (
+            "output_tax",
+            "deductible_input",
+            "paid",
+            "refund_claimed",
+            "refund_arrived",
+            "carry",
+            "receivable",
+        ),
+    ),
+    "vat_categories": (
+        ("tax_category", "pool"),
+        ("month",),
+        ("output_tax", "deductible_input"),
+    ),
     "refunds": (("pool",), ("period", "arrival_period"), ("amount",)),
     "income": (
-        ("rule",),
+        (),
         ("year",),
         ("taxable_base", "loss_used", "loss_generated", "loss_expired", "assessed", "tax"),
     ),
-    "loss_balances": (("rule", "vintage_id"), ("year", "last_usable_year"), ("amount",)),
-    "derived": (("rule", "axis"), ("period", "payment_period"), ("assessed", "paid")),
+    "loss_balances": (("vintage_id",), ("year", "last_usable_year"), ("amount",)),
+    "derived": (("surtax_id", "axis"), ("period", "payment_period"), ("assessed", "paid")),
 }
 
 
@@ -493,14 +511,74 @@ def _validate_fin_construction_unit(
         _require_str(s_map["unit"], f"{s_label}.unit", fail)
 
 
+def _validate_fin_cost_item(
+    item: Mapping[str, Any], label: str, fail: Callable[[str], NoReturn]
+) -> None:
+    _require_keys(
+        item,
+        (
+            "instance_id",
+            "component",
+            "item_id",
+            "interface_id",
+            "tax_category",
+            "axis",
+            "period",
+            "raw",
+            "gross",
+            "deductible_input",
+            "output_tax",
+            "net_basis",
+            "net_revenue",
+            "unit",
+        ),
+        label,
+        fail,
+    )
+    for k in ("instance_id", "tax_category", "axis", "unit"):
+        _require_str(item[k], f"{label}.{k}", fail)
+    comp = _require_str(item["component"], f"{label}.component", fail)
+    if comp not in _COST_ITEM_COMPONENTS:
+        fail(f"{label}.component 须为 {sorted(_COST_ITEM_COMPONENTS)} 之一，得到 {comp!r}")
+    if comp in ("construction", "maintenance"):
+        _require_str(item["item_id"], f"{label}.item_id", fail)
+        if item["interface_id"] is not None:
+            fail(f"{label}.interface_id 对于 {comp} 须为 null")
+    else:
+        if item["item_id"] is not None:
+            fail(f"{label}.item_id 对于 {comp} 须为 null")
+        _require_str(item["interface_id"], f"{label}.interface_id", fail)
+    _require_int(item["period"], f"{label}.period", fail)
+    for k in ("raw", "gross", "deductible_input", "output_tax", "net_basis", "net_revenue"):
+        _require_amount_or_num(item[k], f"{label}.{k}", fail)
+
+
+def _validate_fin_salvage_recovery(
+    item: Mapping[str, Any], label: str, fail: Callable[[str], NoReturn]
+) -> None:
+    _require_keys(item, ("asset_id", "instance_id", "component", "item_id", "t", "amount"), label, fail)
+    _require_str(item["asset_id"], f"{label}.asset_id", fail)
+    comp = _require_str(item["component"], f"{label}.component", fail)
+    if comp not in _SALVAGE_COMPONENTS:
+        fail(f"{label}.component 须为 {sorted(_SALVAGE_COMPONENTS)} 之一，得到 {comp!r}")
+    if comp == "composite_asset":
+        if item["instance_id"] is not None or item["item_id"] is not None:
+            fail(f"{label} 全局组合资产的 instance_id 与 item_id 须为 null")
+    else:
+        _require_str(item["instance_id"], f"{label}.instance_id", fail)
+        _require_str(item["item_id"], f"{label}.item_id", fail)
+    _require_int(item["t"], f"{label}.t", fail)
+    _require_amount_or_num(item["amount"], f"{label}.amount", fail)
+
+
 def _validate_fin_monthly_demand(
     item: Mapping[str, Any], label: str, fail: Callable[[str], NoReturn]
 ) -> None:
     _require_keys(
         item,
         (
-            "billing_id",
-            "charge_id",
+            "instance_id",
+            "interface_id",
             "calendar_year",
             "calendar_month",
             "financial_year",
@@ -512,7 +590,7 @@ def _validate_fin_monthly_demand(
         label,
         fail,
     )
-    for k in ("billing_id", "charge_id", "peak_unit"):
+    for k in ("instance_id", "interface_id", "peak_unit"):
         _require_str(item[k], f"{label}.{k}", fail)
     for k in ("calendar_year", "calendar_month", "financial_year"):
         _require_int(item[k], f"{label}.{k}", fail)
@@ -522,6 +600,51 @@ def _validate_fin_monthly_demand(
     _require_keys(rate, ("value", "unit"), f"{label}.rate", fail)
     _require_amount_or_num(rate["value"], f"{label}.rate.value", fail)
     _require_str(rate["unit"], f"{label}.rate.unit", fail)
+
+
+def _validate_fin_monthly_tiered_bill(
+    item: Mapping[str, Any], label: str, fail: Callable[[str], NoReturn]
+) -> None:
+    _require_keys(
+        item,
+        (
+            "instance_id",
+            "interface_id",
+            "direction",
+            "calendar_year",
+            "calendar_month",
+            "financial_year",
+            "total_quantity",
+            "quantity_unit",
+            "tiers",
+            "total_charge",
+        ),
+        label,
+        fail,
+    )
+    for k in ("instance_id", "interface_id", "quantity_unit"):
+        _require_str(item[k], f"{label}.{k}", fail)
+    direction = _require_str(item["direction"], f"{label}.direction", fail)
+    if direction not in ("purchase", "sale"):
+        fail(f"{label}.direction 须为 'purchase' 或 'sale'，得到 {direction!r}")
+    for k in ("calendar_year", "calendar_month", "financial_year"):
+        _require_int(item[k], f"{label}.{k}", fail)
+    for k in ("total_quantity", "total_charge"):
+        _require_amount_or_num(item[k], f"{label}.{k}", fail)
+    tiers = _require_list(item["tiers"], f"{label}.tiers", fail)
+    for idx, raw_tier in enumerate(tiers):
+        t_label = f"{label}.tiers[{idx}]"
+        t_map = _require_mapping(raw_tier, t_label, fail)
+        _require_keys(t_map, ("tier_index", "quantity", "rate", "charge"), t_label, fail)
+        t_idx = _require_int(t_map["tier_index"], f"{t_label}.tier_index", fail)
+        if t_idx < 0:
+            fail(f"{t_label}.tier_index 须为非负整数")
+        _require_amount_or_num(t_map["quantity"], f"{t_label}.quantity", fail)
+        _require_amount_or_num(t_map["charge"], f"{t_label}.charge", fail)
+        rate = _require_mapping(t_map["rate"], f"{t_label}.rate", fail)
+        _require_keys(rate, ("value", "unit"), f"{t_label}.rate", fail)
+        _require_amount_or_num(rate["value"], f"{t_label}.rate.value", fail)
+        _require_str(rate["unit"], f"{t_label}.rate.unit", fail)
 
 
 def _validate_fin_amount(
@@ -541,7 +664,7 @@ def _validate_fin_amount(
 def _validate_fin_cash_movement(
     item: Mapping[str, Any], label: str, fail: Callable[[str], NoReturn]
 ) -> None:
-    str_keys = ("id", "axis", "direction", "price_basis")
+    str_keys = ("id", "axis", "direction")
     num_keys = (
         "raw",
         "gross",
@@ -551,9 +674,10 @@ def _validate_fin_cash_movement(
         "net_revenue",
         "end_unpaid",
     )
-    _require_keys(item, (*str_keys, "period", *num_keys, "payments"), label, fail)
+    _require_keys(item, (*str_keys, "period", "tax_category", *num_keys, "payments"), label, fail)
     for k in str_keys:
         _require_str(item[k], f"{label}.{k}", fail)
+    _require_opt_str(item["tax_category"], f"{label}.tax_category", fail)
     _require_int(item["period"], f"{label}.period", fail)
     for k in num_keys:
         _require_amount_or_num(item[k], f"{label}.{k}", fail)
@@ -569,8 +693,11 @@ def _validate_fin_cash_movement(
 def _validate_fin_asset(
     item: Mapping[str, Any], label: str, fail: Callable[[str], NoReturn]
 ) -> None:
-    _require_keys(item, ("id", "basis", "capitalized_at", "available_from", "book_values"), label, fail)
+    _require_keys(
+        item, ("id", "tax_category", "basis", "capitalized_at", "available_from", "book_values"), label, fail
+    )
     _require_str(item["id"], f"{label}.id", fail)
+    _require_str(item["tax_category"], f"{label}.tax_category", fail)
     _require_amount_or_num(item["basis"], f"{label}.basis", fail)
     _validate_fin_time_point(item["capitalized_at"], f"{label}.capitalized_at", fail)
     _require_int(item["available_from"], f"{label}.available_from", fail)
@@ -585,20 +712,11 @@ def _validate_fin_asset(
 def _validate_fin_depreciation(
     item: Mapping[str, Any], label: str, fail: Callable[[str], NoReturn]
 ) -> None:
-    _require_keys(item, ("rule", "year", "amount", "base_from"), label, fail)
-    _require_str(item["rule"], f"{label}.rule", fail)
+    _require_keys(item, ("tax_category", "base_from", "year", "amount"), label, fail)
+    _require_str(item["tax_category"], f"{label}.tax_category", fail)
+    _require_str(item["base_from"], f"{label}.base_from", fail)
     _require_int(item["year"], f"{label}.year", fail)
     _require_amount_or_num(item["amount"], f"{label}.amount", fail)
-    src = _require_mapping(item["base_from"], f"{label}.base_from", fail)
-    kind = _require_str(src.get("kind"), f"{label}.base_from.kind", fail)
-    if kind == "upfront_capex_net":
-        _require_str(src.get("finance_type"), f"{label}.base_from.finance_type", fail)
-    elif kind == "asset":
-        _require_str(src.get("id"), f"{label}.base_from.id", fail)
-    else:
-        _require_keys(src, ("year", "position"), f"{label}.base_from", fail)
-        _require_int(src["year"], f"{label}.base_from.year", fail)
-        _require_int(src["position"], f"{label}.base_from.position", fail)
 
 
 def _validate_fin_comparison(
@@ -651,10 +769,16 @@ def _validate_fin_list_item(
     obj = _require_mapping(item, label, fail)
     if key in _FIN_LIST_SPECS:
         _validate_fin_spec_row(obj, _FIN_LIST_SPECS[key], label, fail)
+    elif key == "cost_items":
+        _validate_fin_cost_item(obj, label, fail)
+    elif key == "salvage_recoveries":
+        _validate_fin_salvage_recovery(obj, label, fail)
     elif key == "construction_units":
         _validate_fin_construction_unit(obj, label, fail)
     elif key == "monthly_demand":
         _validate_fin_monthly_demand(obj, label, fail)
+    elif key == "monthly_tiered_bills":
+        _validate_fin_monthly_tiered_bill(obj, label, fail)
     elif key == "amounts":
         _validate_fin_amount(obj, label, fail)
     elif key == "cash_movements":

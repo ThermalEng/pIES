@@ -76,10 +76,10 @@ def _valid_13_config(**overrides: Any) -> dict[str, Any]:
         "schema_version": "1.0.0",
         "mode": "planning",
         "predictions": [],
-        "generator": "ies.generator.highs_milp@1.1.0",
+        "generator": "ies.generator.highs_milp@1.2.0",
         "solver": "ies.solver.highs@1.16.1",
         "algorithm": None,
-        "evaluators": [{"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}}],
+        "evaluators": [{"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}}],
         "precision": "medium",
         "time_limit_seconds": 60,
         "options": {"generator": {"acceleration": {"mode": "on_demand_mutex"}}, "solver": {}},
@@ -544,7 +544,7 @@ def test_parallel_evaluators_partial_failure_single_retry_and_hardlinks(tmp_path
         )
         cfg = _valid_13_config(
             evaluators=[
-                {"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}},
+                {"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}},
                 {"evaluator": report_eval_ref, "parameters": {}},
             ]
         )
@@ -570,8 +570,8 @@ def test_parallel_evaluators_partial_failure_single_retry_and_hardlinks(tmp_path
         assert len(body1["evaluation_reports"]) == 1
         assert body1["evaluation_reports"][0]["evaluator"] == report_eval_ref
         by_eval1 = {e["evaluator"]: e for e in body1["evaluator_results"]}
-        assert by_eval1["ies.evaluator.finance@1.0.0"]["status"] == "failed"
-        assert by_eval1["ies.evaluator.finance@1.0.0"]["error"] is not None
+        assert by_eval1["ies.evaluator.finance@1.1.0"]["status"] == "failed"
+        assert by_eval1["ies.evaluator.finance@1.1.0"]["error"] is not None
         assert by_eval1[report_eval_ref]["status"] == "succeeded"
 
         # Succeeded evaluator is non-retryable -> 409.
@@ -586,7 +586,7 @@ def test_parallel_evaluators_partial_failure_single_retry_and_hardlinks(tmp_path
         retry_resp = env["client"].post(
             f"/api/projects/{env['pid']}/tasks/{task_id}/result/evaluators/retry",
             json={
-                "evaluator": "ies.evaluator.finance@1.0.0",
+                "evaluator": "ies.evaluator.finance@1.1.0",
                 "idempotency_key": "retry-fin-1",
             },
             headers=headers,
@@ -596,7 +596,7 @@ def test_parallel_evaluators_partial_failure_single_retry_and_hardlinks(tmp_path
         retry_task_id = retry_body["task"]["id"]
         assert retry_body["replayed"] is False
         assert retry_body["source_task_id"] == task_id
-        assert retry_body["evaluator"] == "ies.evaluator.finance@1.0.0"
+        assert retry_body["evaluator"] == "ies.evaluator.finance@1.1.0"
         assert retry_task_id != task_id
         assert retry_body["task"]["type"] == "evaluator_retry"
         assert retry_body["task"]["status"] == "queued"
@@ -616,7 +616,7 @@ def test_parallel_evaluators_partial_failure_single_retry_and_hardlinks(tmp_path
         replay_resp = env["client"].post(
             f"/api/projects/{env['pid']}/tasks/{task_id}/result/evaluators/retry",
             json={
-                "evaluator": "ies.evaluator.finance@1.0.0",
+                "evaluator": "ies.evaluator.finance@1.1.0",
                 "idempotency_key": "retry-fin-1",
             },
             headers=headers,
@@ -645,7 +645,7 @@ def test_parallel_evaluators_partial_failure_single_retry_and_hardlinks(tmp_path
         assert len(body2["evaluation_reports"]) == 1
         assert body2["evaluation_reports"][0]["title"] == "Carbon Intensity Report"
         by_eval2 = {e["evaluator"]: e for e in body2["evaluator_results"]}
-        assert by_eval2["ies.evaluator.finance@1.0.0"]["status"] == "succeeded"
+        assert by_eval2["ies.evaluator.finance@1.1.0"]["status"] == "succeeded"
         assert by_eval2[report_eval_ref]["status"] == "succeeded"
 
         # Verify old immutable EvidencePackage content was never modified and source task never reopened.
@@ -752,7 +752,7 @@ def test_unified_algorithm_mode_pipeline_and_checkpoint_recovery(tmp_path: Path)
             precisions=("medium",),
             outputs=("solution", "metrics"),
             capabilities=OFFICIAL_HIGHS_MILP_PROVIDER.descriptor.capabilities,
-            evaluators=("ies.evaluator.finance@1.0.0",),
+            evaluators=("ies.evaluator.finance@1.1.0",),
             parameters_schema={"type": "object", "additionalProperties": False, "properties": {}},
         )
 
@@ -986,7 +986,6 @@ def test_grouped_prediction_without_convergence(tmp_path: Path) -> None:
                     "operation_years": 1,
                     "discount_rate": 0.08,
                     "construction_payments": [],
-                    "maintenance_expenses": [],
                 },
                 canonical_assembly_text=json.dumps(doc),
                 assembly_receipt=ValidationReceipt().to_dict(),
@@ -1196,7 +1195,7 @@ def test_codex_f4_evaluator_protocol_failure_isolated_from_core_and_siblings(
         )
         cfg = _valid_13_config(
             evaluators=[
-                {"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}},
+                {"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}},
                 {"evaluator": report_ref, "parameters": {}},
             ]
         )
@@ -1212,7 +1211,7 @@ def test_codex_f4_evaluator_protocol_failure_isolated_from_core_and_siblings(
         body = res.json()["result"]
         assert body["financial_evaluation"] is not None
         by_ref = {entry["evaluator"]: entry for entry in body["evaluator_results"]}
-        assert by_ref["ies.evaluator.finance@1.0.0"]["status"] == "succeeded"
+        assert by_ref["ies.evaluator.finance@1.1.0"]["status"] == "succeeded"
         assert by_ref[report_ref]["status"] == "failed"
         assert by_ref[report_ref]["contract"] is None
         assert by_ref[report_ref]["error"]["code"] == "EVAL-PROTOCOL-001"
@@ -1327,7 +1326,6 @@ def test_codex_f4_predictor_group_checkpoint_recovery_and_retry_cleanup(
                     "operation_years": 1,
                     "discount_rate": 0.08,
                     "construction_payments": [],
-                    "maintenance_expenses": [],
                 },
                 canonical_assembly_text=json.dumps(doc),
                 assembly_receipt=ValidationReceipt().to_dict(),
@@ -1380,7 +1378,7 @@ def test_codex_f4_predictor_group_checkpoint_recovery_and_retry_cleanup(
                 env["user"],
                 env["pid"],
                 ev_task_id,
-                evaluator="ies.evaluator.finance@1.0.0",
+                evaluator="ies.evaluator.finance@1.1.0",
                 idempotency_key="retry-while-running",
             )
         _ = (MemoryContent, ev_claim, MaterializedSeries, PredictedTarget)
@@ -1504,7 +1502,7 @@ def test_codex_r2_rejects_malformed_evaluator_outputs_and_contradictory_solution
         cfg = _valid_13_config(
             evaluators=[
                 {"evaluator": bad_ref, "parameters": {}},
-                {"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}},
+                {"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}},
             ]
         )
         task_id = _save_and_submit(env, cfg, idempotency_key="f4-r1-malformed-report")
@@ -1522,7 +1520,7 @@ def test_codex_r2_rejects_malformed_evaluator_outputs_and_contradictory_solution
         by_eval = {item["evaluator"]: item for item in result_view["evaluator_results"]}
         assert by_eval[bad_ref]["status"] == "failed"
         assert by_eval[bad_ref]["error"]["code"] == "EVAL-PROTOCOL-001"
-        assert by_eval["ies.evaluator.finance@1.0.0"]["status"] == "succeeded"
+        assert by_eval["ies.evaluator.finance@1.1.0"]["status"] == "succeeded"
     finally:
         env["db"].close()
         env["engine"].dispose()
@@ -1558,7 +1556,7 @@ def test_p1_02_failed_or_cancelled_retry_preserves_completed_source_and_allows_r
         # Start retry #1 -> simulate unexpected child failure before submit.
         r1 = env["client"].post(
             f"/api/projects/{env['pid']}/tasks/{source_id}/result/evaluators/retry",
-            json={"evaluator": "ies.evaluator.finance@1.0.0", "idempotency_key": "p1-02-r1"},
+            json={"evaluator": "ies.evaluator.finance@1.1.0", "idempotency_key": "p1-02-r1"},
             headers=headers,
         )
         assert r1.status_code == 201, r1.text
@@ -1588,7 +1586,7 @@ def test_p1_02_failed_or_cancelled_retry_preserves_completed_source_and_allows_r
         # Start retry #2 -> cancel child retry -> source still completed & baseline intact.
         r2 = env["client"].post(
             f"/api/projects/{env['pid']}/tasks/{source_id}/result/evaluators/retry",
-            json={"evaluator": "ies.evaluator.finance@1.0.0", "idempotency_key": "p1-02-r2"},
+            json={"evaluator": "ies.evaluator.finance@1.1.0", "idempotency_key": "p1-02-r2"},
             headers=headers,
         )
         assert r2.status_code == 201, r2.text
@@ -1633,7 +1631,7 @@ def test_p1_02_failed_or_cancelled_retry_preserves_completed_source_and_allows_r
         fail_mode["mode"] = "ok"
         r3 = env["client"].post(
             f"/api/projects/{env['pid']}/tasks/{source_id}/result/evaluators/retry",
-            json={"evaluator": "ies.evaluator.finance@1.0.0", "idempotency_key": "p1-02-r3"},
+            json={"evaluator": "ies.evaluator.finance@1.1.0", "idempotency_key": "p1-02-r3"},
             headers=headers,
         )
         assert r3.status_code == 201, r3.text
@@ -1782,7 +1780,7 @@ def test_p2_03_evaluator_start_failure_isolated_and_control_signals_propagated(
         cfg = _valid_13_config(
             evaluators=[
                 {"evaluator": start_err_ref, "parameters": {}},
-                {"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}},
+                {"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}},
             ]
         )
         task_id = _save_and_submit(env, cfg, idempotency_key="p2-03-isolate")
@@ -1794,7 +1792,7 @@ def test_p2_03_evaluator_start_failure_isolated_and_control_signals_propagated(
         result_view = res.json()["result"]
         assert result_view["financial_evaluation"] is not None
         by_eval = {item["evaluator"]: item for item in result_view["evaluator_results"]}
-        assert by_eval["ies.evaluator.finance@1.0.0"]["status"] == "succeeded"
+        assert by_eval["ies.evaluator.finance@1.1.0"]["status"] == "succeeded"
         assert by_eval[start_err_ref]["status"] == "failed"
         assert by_eval[start_err_ref]["error"]["code"] == "EVAL-START-001"
 
@@ -1973,7 +1971,7 @@ def test_evaluator_retry_preserves_newer_version_latest_result_index(tmp_path: P
         fail_finance["should_fail"] = False
         r1 = env["client"].post(
             f"/api/projects/{env['pid']}/tasks/{t1_id}/result/evaluators/retry",
-            json={"evaluator": "ies.evaluator.finance@1.0.0", "idempotency_key": "idx-t1-retry"},
+            json={"evaluator": "ies.evaluator.finance@1.1.0", "idempotency_key": "idx-t1-retry"},
             headers=headers,
         )
         assert r1.status_code == 201, r1.text
@@ -2019,7 +2017,7 @@ def test_evaluator_retry_preserves_newer_version_latest_result_index(tmp_path: P
 
         r_old = env["client"].post(
             f"/api/projects/{env['pid']}/tasks/{t_old_id}/result/evaluators/retry",
-            json={"evaluator": "ies.evaluator.finance@1.0.0", "idempotency_key": "idx-told-retry"},
+            json={"evaluator": "ies.evaluator.finance@1.1.0", "idempotency_key": "idx-told-retry"},
             headers=headers,
         )
         assert r_old.status_code == 201, r_old.text
@@ -2120,6 +2118,7 @@ def test_r1_strict_output_contracts_and_variable_map_stream_invariants(tmp_path:
         "annual_fixed_om": "10",
         "construction_units": [],
         "payments_applied": [],
+        "salvage_recoveries": [],
         "net_cashflows": [],
         "cost_items": [],
         "amounts": [],
@@ -2127,11 +2126,12 @@ def test_r1_strict_output_contracts_and_variable_map_stream_invariants(tmp_path:
         "assets": [],
         "annual_operation": [],
         "monthly_demand": [],
+        "monthly_tiered_bills": [],
         "annual_net_flows": ["10"],
         "comparison": {"mode": "absolute"},
         "tax_cash": {
             "vat": [],
-            "vat_rules": [],
+            "vat_categories": [],
             "refunds": [],
             "income": [],
             "depreciation": [],
@@ -2207,15 +2207,22 @@ def test_r1_strict_output_contracts_and_variable_map_stream_invariants(tmp_path:
     if env_root := os.environ.get("PIES_REPO_ROOT"):
         repo_candidates.insert(0, Path(env_root))
     for root in repo_candidates:
-        baselines_dir = (
-            root / "market" / "tests" / "official_suite" / "fixtures" / "f3_legacy_115_baselines"
+        v180_fixture = (
+            root
+            / "market"
+            / "artifacts"
+            / "ies"
+            / "ies.evaluator.finance"
+            / "1.1.0"
+            / "plugin"
+            / "tests"
+            / "minimal"
+            / "expected"
+            / "financial_evaluation.json"
         )
-        if baselines_dir.is_dir():
-            baseline_files = sorted(baselines_dir.glob("*.json"))
-            assert baseline_files
-            for bf in baseline_files:
-                doc = json.loads(bf.read_text(encoding="utf-8"))["financial_evaluation"]
-                validate_financial_evaluation_doc(doc)
+        if v180_fixture.is_file():
+            doc = json.loads(v180_fixture.read_text(encoding="utf-8"))
+            validate_financial_evaluation_doc(doc)
             break
 
     # P1-02: Variable Map gap expression ID must fail, duplicate series_id & unclosed group fail
@@ -2330,7 +2337,7 @@ def test_concurrent_evaluator_retry_rejected_until_previous_retry_finishes(tmp_p
         )
         cfg = _valid_13_config(
             evaluators=[
-                {"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}},
+                {"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}},
                 {"evaluator": report_eval_ref, "parameters": {}},
             ]
         )
@@ -2343,7 +2350,7 @@ def test_concurrent_evaluator_retry_rejected_until_previous_retry_finishes(tmp_p
         # 1) Submit retry A (finance) -> 201 queued
         r_a = env["client"].post(
             retry_url,
-            json={"evaluator": "ies.evaluator.finance@1.0.0", "idempotency_key": "retry-a-1"},
+            json={"evaluator": "ies.evaluator.finance@1.1.0", "idempotency_key": "retry-a-1"},
             headers=headers,
         )
         assert r_a.status_code == 201, r_a.text
@@ -2352,7 +2359,7 @@ def test_concurrent_evaluator_retry_rejected_until_previous_retry_finishes(tmp_p
         # Same idempotency key still replays cleanly while retry A is active
         r_a_replay = env["client"].post(
             retry_url,
-            json={"evaluator": "ies.evaluator.finance@1.0.0", "idempotency_key": "retry-a-1"},
+            json={"evaluator": "ies.evaluator.finance@1.1.0", "idempotency_key": "retry-a-1"},
             headers=headers,
         )
         assert r_a_replay.status_code == 200 and r_a_replay.json()["replayed"] is True
@@ -2395,7 +2402,7 @@ def test_concurrent_evaluator_retry_rejected_until_previous_retry_finishes(tmp_p
         assert final_res.status_code == 200, final_res.text
         final_body = final_res.json()["result"]
         by_eval = {e["evaluator"]: e for e in final_body["evaluator_results"]}
-        assert by_eval["ies.evaluator.finance@1.0.0"]["status"] == "succeeded"
+        assert by_eval["ies.evaluator.finance@1.1.0"]["status"] == "succeeded"
         assert by_eval[report_eval_ref]["status"] == "succeeded"
         assert final_body["financial_evaluation"] is not None
         assert len(final_body["evaluation_reports"]) == 1

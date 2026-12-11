@@ -1257,7 +1257,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
         "requires {unit, type, payload} where `unit` matches the prefix of `type` before `.` "
         "(e.g. unit='model' for model.upsert_device / model.remove_device / model.upsert_connection / "
         "model.remove_connection; unit='dataset' for dataset.bind / dataset.unbind; "
-        "unit='assembly' for assembly.set_finance_binding / assembly.set_tariff_bindings; "
+        "unit='assembly' for assembly.set_system_equations; "
         "unit='config' for config.patch).",
         {
             "type": "object",
@@ -1286,7 +1286,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                                 "description": (
                                     "Command type (e.g. 'model.upsert_device', "
                                     "'model.upsert_connection', 'dataset.bind', "
-                                    "'assembly.set_finance_binding')."
+                                    "'assembly.set_system_equations')."
                                 ),
                             },
                             "payload": {
@@ -1500,7 +1500,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                     "description": (
                         "Mandatory top-level evaluation confirmation inputs "
                         "(evaluation_years, construction_period, operation_years, discount_rate, "
-                        "construction_payments, maintenance_expenses, optional comparison)."
+                        "construction_payments, optional comparison)."
                     ),
                 },
                 "idempotency_key": _IDEMPOTENCY_KEY_SCHEMA,

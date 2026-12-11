@@ -98,17 +98,14 @@ def _npv(doc, _profile):
 
 def _surcharge(doc, profile, *, rate="0.1", yearly=False):
     _npv(doc, profile)
-    profile["tax_rules"]["surcharge"] = {
-        "kind": "derived_tax", "label_ref": "demand_label",
+    profile["surtaxes"]["surcharge"] = {
+        "display_name": "附加税",
         "axis": "financial_year" if yearly else "tax_month",
-        "base_from": {
-            "kind": "tax", "source": {"kind": "pool", "id": "pool"}, "measure": "paid",
-            "period": {"kind": "year_months", "year": "current"} if yearly else {"kind": "current"},
-        },
-        "rate": _money(rate, "1"), "payment_lag": 0,
+        "base_pool": "pool",
+        "rate": _money(rate, "1"),
+        "payment_lag": 0,
+        "cit_deductible": True,
     }
-    if "income_demand" in profile["tax_rules"]:
-        profile["tax_rules"]["income_demand"]["derived_tax_cost"] = ["surcharge"]
 
 
 def _shape(bundle):
@@ -164,7 +161,7 @@ def test_taxed_npv_epigraph_matches_exact_maximum(
     assert not shape[b"bit"] and not shape[b"select_"]
     steps = 8760 if resolution == "1h" else 17520
     assert len(shape[b"floor_"]) == steps
-    monkeypatch.setattr(project, "monotone_demand_meters", lambda *_: frozenset())
+    monkeypatch.setattr(project, "monotone_demand_meters", lambda *_, **__: frozenset())
     exact, exact_sealed, exact_bundle = _solved(inputs, tmp_path / "exact")
     exact_shape = _shape(exact_bundle)
     assert len(exact_shape[b"bit"]) == (120 if resolution == "1h" else 132)
@@ -183,15 +180,14 @@ def test_discounted_vat_and_income_loss_carry_match_exact_maximum(tmp_path, monk
     def configure(doc, profile):
         _surcharge(doc, profile)
         profile["credit_pools"]["pool"]["opening_credit"] = _money("10000")
-        income = profile["tax_rules"]["income_demand"]
-        income["loss_carryforward_years"] = 3
-        income["opening_losses"] = [{"amount": _money("80000"), "last_usable_year": 3}]
+        profile["income_tax"]["loss_carryforward_years"] = 3
+        profile["income_tax"]["opening_losses"] = [{"amount": _money("80000"), "last_usable_year": 3}]
 
     inputs = _inputs(start_year=2023, vat=True, income=True, sales=True, dispatch=True,
                      operation_years=2, discount_rate=0.07, configure=configure)
     facts, sealed, bundle = _solved(inputs, tmp_path / "envelope")
     assert not _shape(bundle)[b"bit"]
-    monkeypatch.setattr(project, "monotone_demand_meters", lambda *_: frozenset())
+    monkeypatch.setattr(project, "monotone_demand_meters", lambda *_, **__: frozenset())
     exact, exact_sealed, _ = _solved(inputs, tmp_path / "exact")
     for field in ("monthly_demand", "annual_operation", "tax_cash", "annual_net_flows"):
         _assert_same_facts(facts[field], exact[field])
@@ -204,7 +200,7 @@ def test_epigraph_changes_dispatch_identically_to_exact_model(tmp_path, monkeypa
     inputs = _inputs(start_year=2023, rate="1000", dispatch=True)
     facts, sealed, bundle = _solved(inputs, tmp_path / "envelope")
     assert not _shape(bundle)[b"bit"]
-    monkeypatch.setattr(project, "monotone_demand_meters", lambda *_: frozenset())
+    monkeypatch.setattr(project, "monotone_demand_meters", lambda *_, **__: frozenset())
     exact, exact_sealed, _ = _solved(inputs, tmp_path / "exact")
     assert all(float(row["peak_power"]) == pytest.approx(0, abs=1e-5)
                for row in facts["monthly_demand"])
@@ -220,16 +216,22 @@ def test_zero_weight_and_non_economic_objectives_keep_exact_encoding(rate, confi
 
 
 def test_shared_peak_considers_all_bindings_and_positive_total_cost():
-    assert _certificate(_inputs(rate="0", second_rate="4", configure=_npv)) == {("grid1", "supply")}
+    # 1.8.0: grid1.supply has rate 0 (uncertified); heater1.electricity_in has rate 4 (certified).
+    assert _certificate(_inputs(rate="0", second_rate="4", configure=_npv)) == {("heater1", "electricity_in")}
 
     def constrained(doc, profile):
         _npv(doc, profile)
         doc["planning"]["constraints"] = {
-            "fee_floor": {"type": "annual_purchase_cost_limit", "enabled": True,
-                          "expression": "second__period_demand_charge >= 1000 CNY"},
+            "fee_floor": {
+                "type": "annual_purchase_cost_limit",
+                "enabled": True,
+                "expression": "heater1__electricity_in__max_capacity_charge >= 1000 CNY",
+            },
         }
 
-    assert not _certificate(_inputs(second_rate="4", configure=constrained))
+    # 1.8.0: constraining heater1.electricity_in blocks only that meter; grid1.supply stays certified.
+    assert _certificate(_inputs(second_rate="4", configure=constrained)) == {("grid1", "supply")}
+    assert not _certificate(_inputs(rate="0", second_rate="4", configure=constrained))
 
 
 def _refund(doc, profile):
@@ -244,15 +246,20 @@ def test_actual_refund_claim_prevents_epigraph_even_with_positive_cost():
 
 
 def _demand_source():
-    return {"kind": "demand", "charge": "charge_a", "bindings": ["first"],
-            "basis": "raw", "period": {"kind": "tax_month", "month": 13}}
+    return {
+        "kind": "device_max_capacity",
+        "instance": "grid1",
+        "interface": "supply",
+        "basis": "raw",
+        "period": {"kind": "tax_month", "month": 13},
+    }
 
 
 @pytest.mark.parametrize("source", [
     _demand_source(),
     {"kind": "tax", "source": {"kind": "pool", "id": "pool"},
      "measure": "paid", "period": {"kind": "tax_month", "month": 13}},
-    {"kind": "tax", "source": {"kind": "rule", "id": "income_demand"},
+    {"kind": "tax", "source": {"kind": "income_tax"},
      "measure": "assessed", "period": {"kind": "financial_year", "year": 2}},
 ])
 def test_consumed_amount_constraints_keep_exact_demand_and_tax_facts(source):
@@ -295,7 +302,7 @@ def test_extra_cash_movement_based_on_demand_is_not_a_cost_only_use():
         profile["amounts"] = {"fee": _amount(_demand_source())}
         profile["cash_movements"] = {"demand_revenue": {
             "amount": {"kind": "amount", "id": "fee", "period": {"kind": "scalar"}},
-            "price_basis": "tax_inclusive", "direction": "inflow",
+            "tax_category": None, "direction": "inflow",
             "recognition": {"kind": "at", "at": {"kind": "tax_month", "month": 13}},
             "payments": [{"offset": 0, "ratio": "1"}],
         }}
@@ -306,18 +313,26 @@ def test_extra_cash_movement_based_on_demand_is_not_a_cost_only_use():
 def test_full_income_tax_shield_has_no_strict_cost_and_keeps_exact_peak():
     def configure(doc, profile):
         _npv(doc, profile)
-        profile["tax_rules"]["income_demand"]["rate"] = _money("1", "1")
+        profile["income_tax"]["rate"] = _money("1", "1")
 
     assert not _certificate(_inputs(vat=True, income=True, configure=configure))
 
 
 def test_surcharge_on_income_tax_is_not_a_vat_savings_certificate():
     def configure(doc, profile):
-        _surcharge(doc, profile, yearly=True)
-        profile["tax_rules"]["income_demand"]["derived_tax_cost"] = []
-        profile["tax_rules"]["surcharge"]["base_from"] = {
-            "kind": "tax", "source": {"kind": "rule", "id": "income_demand"},
-            "measure": "assessed", "period": {"kind": "current"},
+        _npv(doc, profile)
+        profile["surtaxes"]["surcharge"] = {
+            "display_name": "所得税附加",
+            "axis": "financial_year",
+            "base_from": {
+                "kind": "tax",
+                "source": {"kind": "income_tax"},
+                "measure": "assessed",
+                "period": {"kind": "current"},
+            },
+            "rate": _money("0.1", "1"),
+            "payment_lag": 0,
+            "cit_deductible": False,
         }
 
     assert not _certificate(_inputs(vat=True, income=True, configure=configure))
@@ -343,14 +358,16 @@ def test_shared_zero_and_positive_rate_real_solve_matches_exact(tmp_path, monkey
         start_year=2023, rate="0", second_rate="4", vat=True, income=True,
         sales=True, dispatch=True, configure=_npv,
     )
-    assert _certificate(inputs) == {("grid1", "supply")}
+    assert _certificate(inputs) == {("heater1", "electricity_in")}
     facts, sealed, bundle = _solved(inputs, tmp_path / "envelope")
-    shape = _shape(bundle)
-    assert not shape[b"bit"] and not shape[b"select_"]
-    monkeypatch.setattr(project, "monotone_demand_meters", lambda *_: frozenset())
+    raw = materialized_file(bundle, "input/problem.mps")
+    assert not re.findall(rb"heater1__electricity_in__demand_peak_m\d+__bit\d+", raw)
+    assert re.findall(rb"grid1__supply__demand_peak_m\d+__bit\d+", raw)
+    monkeypatch.setattr(project, "monotone_demand_meters", lambda *_, **__: frozenset())
     exact, exact_sealed, exact_bundle = _solved(inputs, tmp_path / "exact")
     assert _shape(exact_bundle)[b"bit"]
-    first, second = facts["monthly_demand"][:12], facts["monthly_demand"][12:]
+    first = [r for r in facts["monthly_demand"] if r["instance_id"] == "grid1"]
+    second = [r for r in facts["monthly_demand"] if r["instance_id"] == "heater1"]
     assert all(
         float(row["peak_power"]) == pytest.approx(POWER_KW, abs=1e-5)
         and float(row["charge"]) == pytest.approx(0.0, abs=1e-6)
@@ -371,8 +388,9 @@ def test_shared_zero_rate_constrained_keeps_exact_encoding():
         _npv(doc, _profile)
         doc["planning"]["constraints"] = {
             "zero_floor": {
-                "type": "annual_purchase_cost_limit", "enabled": True,
-                "expression": "first__period_demand_charge >= 0 CNY",
+                "type": "annual_purchase_cost_limit",
+                "enabled": True,
+                "expression": "heater1__electricity_in__max_capacity_charge >= 0 CNY",
             },
         }
 
@@ -382,17 +400,26 @@ def test_shared_zero_rate_constrained_keeps_exact_encoding():
 
 
 def test_negative_margin_counterexamples_keep_exact_peak():
-    # g=1, c=1/11, k=11, h=0.25 => margin = 1 - 12/11 - 0.25*(10/11) = -3.5/11 < 0
-    inputs = _inputs(
-        vat=True, income=True, sales=True,
-        configure=lambda doc, profile: _surcharge(doc, profile, rate="11"),
-    )
+    # g=1, vat=0.5 (c=1/3), surtaxes=0.8+0.8=1.6, h=0.5 => margin = 1 - 2.6/3 - 1/3 = -0.2 < 0
+    def neg_margin(doc, profile):
+        _surcharge(doc, profile, rate="0.8")
+        profile["tax_categories"]["op_demand"]["vat_rate"] = _money("0.5", "1")
+        profile["income_tax"]["rate"] = _money("0.5", "1")
+        profile["surtaxes"]["surcharge2"] = {
+            "display_name": "附加税2",
+            "axis": "tax_month",
+            "base_pool": "pool",
+            "rate": _money("0.8", "1"),
+            "payment_lag": 0,
+            "cit_deductible": True,
+        }
+
+    inputs = _inputs(vat=True, income=True, sales=True, configure=neg_margin)
     assert not _certificate(inputs)
 
-    # Shared meter where charge_a has margin < 0 and charge_b has margin > 0 stays exact.
     shared = _inputs(
         rate="12", second_rate="12", vat=True, income=True, sales=True,
-        configure=lambda doc, profile: _surcharge(doc, profile, rate="11"),
+        configure=neg_margin,
     )
     assert not _certificate(shared)
     assert _shape(HIGHS_MILP_PROVIDER.generate(*shared))[b"bit"]
@@ -402,11 +429,24 @@ def test_special_references_assets_cashflows_taxes_and_disabled_constraints():
     # 1. Consumed asset basis_from referencing demand via movement keeps exact encoding.
     def with_asset(doc, profile):
         _npv(doc, profile)
+        profile["tax_categories"]["cap_0"] = {
+            "kind": "capital",
+            "display_name": "无税资本",
+            "vat_rate": _money("0", "1"),
+            "deductible_ratio": _money("1", "1"),
+            "credit_pool": None,
+            "depreciation": {
+                "method": "straight_line",
+                "life_years": 5,
+                "residual_ratio": _money("0", "1"),
+                "salvage_recovery": False,
+            },
+        }
         profile["amounts"] = {"fee": _amount(_demand_source())}
         profile["cash_movements"] = {
             "demand_cap": {
                 "amount": {"kind": "amount", "id": "fee", "period": {"kind": "scalar"}},
-                "price_basis": "tax_inclusive", "direction": "outflow",
+                "tax_category": None, "direction": "outflow",
                 "recognition": {"kind": "at", "at": {"kind": "financial_year", "year": 2}},
                 "payments": [{"offset": 0, "ratio": "1"}],
             },
@@ -417,6 +457,7 @@ def test_special_references_assets_cashflows_taxes_and_disabled_constraints():
                     "kind": "movement", "id": "demand_cap", "basis": "net_basis",
                     "period": {"kind": "financial_year", "year": 2},
                 },
+                "tax_category": "cap_0",
                 "capitalized_at": {"kind": "financial_year", "year": 2},
                 "available_from": 2,
             },
@@ -460,21 +501,21 @@ def test_special_references_assets_cashflows_taxes_and_disabled_constraints():
             },
             "off_scalar": {
                 "type": "annual_purchase_cost_limit", "enabled": False,
-                "expression": "first__period_demand_charge >= 100 CNY",
+                "expression": "grid1__supply__max_capacity_charge >= 100 CNY",
             },
         }
 
     assert _certificate(_inputs(configure=with_disabled)) == {("grid1", "supply")}
 
-    # 4. Tax measures credit_balance / deductible_input / loss_used / derived.paid block epigraph.
+    # 4. Tax measures credit_balance / deductible_input / loss_used / surtax.paid block epigraph.
     for source in (
         {"kind": "tax", "source": {"kind": "pool", "id": "pool"},
          "measure": "credit_balance", "period": {"kind": "tax_month", "month": 13}},
-        {"kind": "tax", "source": {"kind": "rule", "id": "vat_demand"},
+        {"kind": "tax", "source": {"kind": "pool", "id": "pool"},
          "measure": "deductible_input", "period": {"kind": "tax_month", "month": 13}},
-        {"kind": "tax", "source": {"kind": "rule", "id": "income_demand"},
+        {"kind": "tax", "source": {"kind": "income_tax"},
          "measure": "loss_used", "period": {"kind": "financial_year", "year": 2}},
-        {"kind": "tax", "source": {"kind": "rule", "id": "surcharge"},
+        {"kind": "tax", "source": {"kind": "surtax", "id": "surcharge"},
          "measure": "paid", "period": {"kind": "tax_month", "month": 13}},
     ):
         def with_tax_ref(doc, profile, src=source):
@@ -494,23 +535,37 @@ def test_special_references_assets_cashflows_taxes_and_disabled_constraints():
 
     # 5. Derived tax on credit_balance and nested derived tax on surcharge.paid block epigraph.
     def with_credit_surcharge(doc, profile):
-        _surcharge(doc, profile)
-        profile["tax_rules"]["surcharge"]["base_from"] = {
-            "kind": "tax", "source": {"kind": "pool", "id": "pool"},
-            "measure": "credit_balance", "period": {"kind": "current"},
+        _npv(doc, profile)
+        profile["surtaxes"]["surcharge"] = {
+            "display_name": "留抵附加",
+            "axis": "tax_month",
+            "base_from": {
+                "kind": "tax",
+                "source": {"kind": "pool", "id": "pool"},
+                "measure": "credit_balance",
+                "period": {"kind": "current"},
+            },
+            "rate": _money("0.1", "1"),
+            "payment_lag": 0,
+            "cit_deductible": True,
         }
 
     assert not _certificate(_inputs(vat=True, income=True, sales=True, configure=with_credit_surcharge))
 
     def with_nested_surcharge(doc, profile):
         _surcharge(doc, profile)
-        profile["tax_rules"]["surcharge_nested"] = {
-            "kind": "derived_tax", "label_ref": "demand_label", "axis": "tax_month",
+        profile["surtaxes"]["surcharge_nested"] = {
+            "display_name": "嵌套附加",
+            "axis": "tax_month",
             "base_from": {
-                "kind": "tax", "source": {"kind": "rule", "id": "surcharge"},
-                "measure": "paid", "period": {"kind": "current"},
+                "kind": "tax",
+                "source": {"kind": "surtax", "id": "surcharge"},
+                "measure": "paid",
+                "period": {"kind": "current"},
             },
-            "rate": _money("0.05", "1"), "payment_lag": 0,
+            "rate": _money("0.05", "1"),
+            "payment_lag": 0,
+            "cit_deductible": True,
         }
 
     assert not _certificate(_inputs(vat=True, income=True, sales=True, configure=with_nested_surcharge))
@@ -523,11 +578,10 @@ def test_lagged_surcharge_and_discounted_cross_year_hand_check(tmp_path, monkeyp
     """Cross-year (2023 + leap 2024), r=0.07, opening credit & loss, lagged surcharge."""
     def configure(doc, profile):
         _surcharge(doc, profile, rate="0.1", yearly=False)
-        profile["tax_rules"]["surcharge"]["payment_lag"] = 1
+        profile["surtaxes"]["surcharge"]["payment_lag"] = 1
         profile["credit_pools"]["pool"]["opening_credit"] = _money("10000")
-        income = profile["tax_rules"]["income_demand"]
-        income["loss_carryforward_years"] = 3
-        income["opening_losses"] = [{"amount": _money("20000"), "last_usable_year": 3}]
+        profile["income_tax"]["loss_carryforward_years"] = 3
+        profile["income_tax"]["opening_losses"] = [{"amount": _money("20000"), "last_usable_year": 3}]
 
     inputs = _inputs(
         start_year=2023, vat=True, income=True, sales=True, dispatch=True,
@@ -536,7 +590,7 @@ def test_lagged_surcharge_and_discounted_cross_year_hand_check(tmp_path, monkeyp
     assert _certificate(inputs) == {("grid1", "supply")}
     facts, sealed, bundle = _solved(inputs, tmp_path / "envelope")
     assert not _shape(bundle)[b"bit"]
-    monkeypatch.setattr(project, "monotone_demand_meters", lambda *_: frozenset())
+    monkeypatch.setattr(project, "monotone_demand_meters", lambda *_, **__: frozenset())
     exact, exact_sealed, _ = _solved(inputs, tmp_path / "exact")
     for field in ("monthly_demand", "annual_operation", "tax_cash", "annual_net_flows"):
         _assert_same_facts(facts[field], exact[field])
@@ -564,9 +618,10 @@ def test_lagged_surcharge_and_discounted_cross_year_hand_check(tmp_path, monkeyp
     surcharge_paid_in_y3 = 0.1 * sum(float(row["paid"]) for row in vat_y3[:-1])
     assert sum(float(row["assessed"]) for row in derived_y3) == pytest.approx(surcharge_assessed_y3, abs=1e-4)
     assert derived_y3[-1]["payment_period"] == 37
-    # Income tax: net_rev - demand_net - surcharge_assessed - opening_loss(20000 in yr2).
-    taxable_y2 = (rev_y2 - out_vat_y2) - (demand_yr - in_vat_yr)
-    taxable_y3 = (rev_y3 - out_vat_y3) - (demand_yr - in_vat_yr) - surcharge_assessed_y3
+    # Income tax: net_rev - util_energy - demand_net - surcharge_assessed - opening_loss(20000 in yr2).
+    # Note: in 1.8.0, grid1.supply energy purchase uses op_0 (cit_included=True), so util_y2/util_y3 deduct too.
+    taxable_y2 = (rev_y2 - out_vat_y2) - util_y2 - (demand_yr - in_vat_yr)
+    taxable_y3 = (rev_y3 - out_vat_y3) - util_y3 - (demand_yr - in_vat_yr) - surcharge_assessed_y3
     inc_y2 = next(r for r in facts["tax_cash"]["income"] if r["year"] == 2)
     inc_y3 = next(r for r in facts["tax_cash"]["income"] if r["year"] == 3)
     assert float(inc_y2["loss_used"]) == pytest.approx(20000.0, abs=1e-4)
@@ -584,16 +639,28 @@ def test_mixed_certified_and_uncertified_meters_isolated_in_same_model(tmp_path,
     """One meter uses epigraph while an uncertified sibling meter keeps binary selection."""
     def configure(doc, profile):
         _npv(doc, profile)
-        doc["demand_bindings"]["gen_dem"] = {
-            "charge": "charge_b", "instance": "gen1", "interface": "supply",
+        doc["devices"]["gen1"]["asset_origin"] = "existing"
+        doc["devices"]["gen1"]["economics"] = {
+            "energy_tariffs": {
+                "supply": {
+                    "direction": "purchase",
+                    "tax_category": "op_0",
+                    "aggregation": "integrate_positive",
+                    "pricing": {"kind": "constant", "value": _money("0.005", "CNY/kWh")},
+                    "max_capacity_charge": {
+                        "rate": _money("2", "CNY/kW"),
+                        "tax_category": "op_0",
+                    },
+                }
+            }
         }
-        profile["demand_charges"]["charge_b"] = {"rate": _money("2", "CNY/kW")}
-        profile["finance_types"]["local_generator"]["period_variable_om"]["linear"][
-            "throughput"]["unit_cost"]["value"] = "0.005"
         profile["amounts"] = {
             "gen_fee": _amount({
-                "kind": "demand", "charge": "charge_b", "bindings": ["gen_dem"],
-                "basis": "raw", "period": {"kind": "tax_month", "month": 13},
+                "kind": "device_max_capacity",
+                "instance": "gen1",
+                "interface": "supply",
+                "basis": "raw",
+                "period": {"kind": "tax_month", "month": 13},
             }),
         }
         doc["planning"]["constraints"] = {
@@ -626,13 +693,13 @@ def test_mixed_certified_and_uncertified_meters_isolated_in_same_model(tmp_path,
     assert len(epigraph_peaks) == 12
     assert all(name.startswith("grid1__supply__demand_peak_m") for name in epigraph_peaks)
 
-    monkeypatch.setattr(project, "monotone_demand_meters", lambda *_: frozenset())
+    monkeypatch.setattr(project, "monotone_demand_meters", lambda *_, **__: frozenset())
     exact, exact_sealed, _ = _solved(inputs, tmp_path / "exact")
     for field in ("monthly_demand", "annual_operation", "tax_cash", "annual_net_flows"):
         _assert_same_facts(facts[field], exact[field])
     _assert_same_facts(sealed["evaluation"], exact_sealed["evaluation"])
-    gen_rows = [r for r in facts["monthly_demand"] if r["billing_id"] == "gen_dem"]
-    grid_rows = [r for r in facts["monthly_demand"] if r["billing_id"] == "first"]
+    gen_rows = [r for r in facts["monthly_demand"] if r["instance_id"] == "gen1"]
+    grid_rows = [r for r in facts["monthly_demand"] if r["instance_id"] == "grid1"]
     assert all(float(r["peak_power"]) == pytest.approx(POWER_KW, abs=1e-5) for r in gen_rows)
     assert all(float(r["peak_power"]) == pytest.approx(0.0, abs=1e-5) for r in grid_rows)
 
@@ -642,9 +709,10 @@ def test_real_highs_tight_demand_envelope_publishes_zero_peak(tmp_path):
 
     def configure(doc, profile):
         _npv(doc, profile)
-        profile["energy_prices"]["heat_sale"]["value"] = _money("0.2", "CNY/kWh")
-        profile["finance_types"]["local_generator"]["period_variable_om"]["linear"][
-            "throughput"]["unit_cost"]["value"] = "0.005"
+        doc["devices"]["load1"]["economics"]["energy_tariffs"]["heat_in"]["pricing"]["value"] = _money(
+            "0.2", "CNY/kWh"
+        )
+        doc["devices"]["gen1"]["economics"]["maintenance"][0]["unit_cost"]["value"] = "0.005"
 
     inputs = _inputs(
         start_year=2023, rate="2000", vat=True, income=True, sales=True,

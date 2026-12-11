@@ -10,6 +10,7 @@ calendar helpers, or dependency-graph builders):
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
@@ -40,6 +41,58 @@ def amount_basis(raw: float, gross: float, net: float, basis: str) -> float:
     if basis in ("net_basis", "net_revenue"):
         return net
     return gross - net
+
+
+def category_tax_factors(
+    price_basis: str,
+    *,
+    vat_rate: float,
+    deductible_ratio: float,
+    direction: str,
+) -> tuple[float, float, float, float, float]:
+    """Return ``(gross, deductible_input, output_tax, net_basis, net_revenue)`` multipliers on raw M.
+
+    Unified 1.8.0 contract for both signed purchases/costs (``outflow``) and sales/revenues (``inflow``):
+    - ``tax_inclusive``: ``gross = M``, ``vat_full = M * v / (1 + v)``;
+    - ``tax_exclusive``: ``gross = M * (1 + v)``, ``vat_full = M * v``.
+    """
+    v = float(vat_rate)
+    d = float(deductible_ratio)
+    exclusive = price_basis == "tax_exclusive"
+    gross = (1.0 + v) if exclusive else 1.0
+    vat_full = v if exclusive else (v / (1.0 + v) if v else 0.0)
+    if direction == "outflow":
+        ded_in = vat_full * d
+        return gross, ded_in, 0.0, gross - ded_in, 0.0
+    return gross, 0.0, vat_full, 0.0, gross - vat_full
+
+
+def evaluate_tiered_bill(
+    total_qty: float,
+    tiers: Sequence[tuple[float | None, float]],
+) -> tuple[list[tuple[int, float, float, float]], float]:
+    """Exact progressive bracket billing for non-negative cumulative quantity.
+
+    Each tier is ``(up_to_si_or_None, price_si)`` with strictly increasing positive
+    thresholds and final ``None``. Returns ``([(tier_index, qty_si, price_si, charge)], total_charge)``.
+    """
+    rem = max(0.0, float(total_qty))
+    prev = 0.0
+    rows: list[tuple[int, float, float, float]] = []
+    total = 0.0
+    for idx, (up_to, price) in enumerate(tiers):
+        if up_to is None:
+            take = rem
+        else:
+            width = max(0.0, float(up_to) - prev)
+            take = min(rem, width)
+            prev = float(up_to)
+        rem -= take
+        p_val = float(price)
+        charge = take * p_val
+        rows.append((idx, take, p_val, charge))
+        total += charge
+    return rows, total
 
 
 @dataclass(frozen=True, slots=True)

@@ -121,35 +121,48 @@ profile_id: e5b-ref-finance
 currency: CNY
 base_year: 2025
 price_basis: tax_inclusive
-cost_method: fixed_plus_linear
-demand_charges: {}
-taxes: {}
 credit_pools: {}
-tax_rules: {}
+tax_categories:
+  cap_chp:
+    kind: capital
+    display_name: CHP 资本化
+    vat_rate:
+      value: "0"
+      unit: "1"
+    deductible_ratio:
+      value: "1"
+      unit: "1"
+    credit_pool: null
+    depreciation:
+      method: straight_line
+      life_years: 20
+      residual_ratio:
+        value: "0"
+        unit: "1"
+      salvage_recovery: false
+  op_energy:
+    kind: operating
+    display_name: 能源购售
+    vat_rate:
+      value: "0"
+      unit: "1"
+    deductible_ratio:
+      value: "1"
+      unit: "1"
+    credit_pool: null
+    cit_included: true
+surtaxes: {}
+income_tax:
+  enabled: false
+  rate:
+    value: "0.25"
+    unit: "1"
+  loss_carryforward_years: 5
+  opening_losses: []
 net_cashflows: {}
-finance_types:
-  chp_sys:
-    upfront_capex:
-      linear:
-        rated_kw:
-          unit_cost:
-            value: "100"
-            unit: CNY/kW
-energy_prices:
-  grid_import:
-    carrier: electricity
-    direction: purchase
-    kind: constant
-    value:
-      value: "0.80"
-      unit: CNY/kWh
-  gas_purchase:
-    carrier: gas
-    direction: purchase
-    kind: constant
-    value:
-      value: "3.20"
-      unit: CNY/m3
+amounts: {}
+cash_movements: {}
+assets: {}
 """
 
 
@@ -239,12 +252,38 @@ def _build_multi_energy_inputs(*, include_tes: bool = True) -> tuple[
                 "max_export_power_kw": {"value": 0, "unit": "kW"},
             },
             "predefined_interfaces": {},
+            "economics": {
+                "energy_tariffs": {
+                    "electricity_import": {
+                        "direction": "purchase",
+                        "tax_category": "op_energy",
+                        "aggregation": "integrate_positive",
+                        "pricing": {
+                            "kind": "constant",
+                            "value": {"value": "0.80", "unit": "CNY/kWh"},
+                        },
+                    }
+                }
+            },
         },
         "gas_src": {
             "definition": {"id": "acme.device.gas_source"},
             "asset_origin": "existing",
             "properties": {"max_flow_m3h": {"value": 1000, "unit": "m3/h"}},
             "predefined_interfaces": {},
+            "economics": {
+                "energy_tariffs": {
+                    "gas_out": {
+                        "direction": "purchase",
+                        "tax_category": "op_energy",
+                        "aggregation": "integrate_positive",
+                        "pricing": {
+                            "kind": "constant",
+                            "value": {"value": "3.20", "unit": "CNY/m3"},
+                        },
+                    }
+                }
+            },
         },
         "wind": {
             "definition": {"id": "ies.device.wind_turbine"},
@@ -259,6 +298,20 @@ def _build_multi_energy_inputs(*, include_tes: bool = True) -> tuple[
             "asset_origin": "new",
             "properties": {"rated_electric_kw": {"value": 1000, "unit": "kW"}},
             "predefined_interfaces": {},
+            "economics": {
+                "construction": [
+                    {
+                        "id": "equip",
+                        "tax_category": "cap_chp",
+                        "linear": [
+                            {
+                                "property": "rated_electric_kw",
+                                "unit_cost": {"value": "100", "unit": "CNY/kW"},
+                            }
+                        ],
+                    }
+                ]
+            },
         },
         "chiller": {
             "definition": {"id": "ies.device.absorption_chiller"},
@@ -303,15 +356,6 @@ def _build_multi_energy_inputs(*, include_tes: bool = True) -> tuple[
         "chp_to_chiller_h": {"from": "chp.heat_out", "to": "chiller.heat_in"},
         "chiller_to_cool": {"from": "chiller.cool_out", "to": "cool_load.cool_in"},
     }
-    none_finance_names = [
-        "grid",
-        "gas_src",
-        "wind",
-        "chiller",
-        "elec_load",
-        "heat_load",
-        "cool_load",
-    ]
     if include_tes:
         devices["tes"] = {
             "definition": {"id": "ies.device.thermal_storage"},
@@ -325,7 +369,6 @@ def _build_multi_energy_inputs(*, include_tes: bool = True) -> tuple[
         connections["chp_to_tes"] = {"from": "chp.heat_out", "to": "tes.heat"}
         connections["tes_to_heat"] = {"from": "tes.heat", "to": "heat_load.heat_in"}
         connections["tes_to_chiller_h"] = {"from": "tes.heat", "to": "chiller.heat_in"}
-        none_finance_names.append("tes")
 
     assembly_doc: dict[str, Any] = {
         "schema": "ies.assembly",
@@ -338,37 +381,12 @@ def _build_multi_energy_inputs(*, include_tes: bool = True) -> tuple[
             "ref": {"kind": "object", "object_id": "obj-finance", "media_type": "application/yaml"},
             "profile_id": "e5b-ref-finance",
         },
-        "finance_binding": {
-            "instances": {
-                **{name: {"type": "none"} for name in none_finance_names},
-                "chp": {
-                    "type": "costed",
-                    "finance_type": "chp_sys",
-                    "drivers": {"rated_kw": {"property": "rated_electric_kw"}},
-                },
-            }
-        },
-        "tariff_bindings": {
-            "grid_meter": {
-                "price": "grid_import",
-                "instance": "grid",
-                "interface": "electricity_import",
-                "aggregation": "integrate_positive",
-            },
-            "gas_meter": {
-                "price": "gas_purchase",
-                "instance": "chp",
-                "interface": "gas_in",
-                "aggregation": "integrate_positive",
-            },
-        },
-        "demand_bindings": {},
         "planning": {
             "objective": {
                 "sense": "minimize",
                 "expression": (
-                    "chp__upfront_capex + grid_meter__period_energy_purchase"
-                    " + gas_meter__period_energy_purchase"
+                    "chp__construction + grid__electricity_import__energy_purchase"
+                    " + gas_src__gas_out__energy_purchase"
                 ),
             },
             "variables": {
@@ -414,7 +432,6 @@ def _build_multi_energy_inputs(*, include_tes: bool = True) -> tuple[
         operation_years=1,
         discount_rate=0.08,
         construction_payments=(),
-        maintenance_expenses=(),
     )
     return checked.artifact, models, materialized, finance, evaluation, assembly_doc
 
@@ -463,7 +480,7 @@ def test_four_reference_device_models_validate_and_solve_multi_energy_assembly(t
     cfg = CalculationConfig(
         mode="planning",
         predictions=(),
-        generator="ies.generator.highs_milp@1.1.0",
+        generator="ies.generator.highs_milp@1.2.0",
         solver="ies.solver.highs@1.16.1",
         algorithm=None,
         evaluators=(),
@@ -540,7 +557,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     cfg = CalculationConfig(
         mode="planning",
         predictions=(),
-        generator="ies.generator.highs_milp@1.1.0",
+        generator="ies.generator.highs_milp@1.2.0",
         solver="ies.solver.highs@1.16.1",
         algorithm=None,
         evaluators=(),
@@ -765,7 +782,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
             snap = CalcSnapshot(
                 project_version_id=ver.id,
                 dataset_version_ids=[],
-                calc_config_snapshot={"params": {}, "algorithm": "ies.generator.highs_milp@1.1.0"},
+                calc_config_snapshot={"params": {}, "algorithm": "ies.generator.highs_milp@1.2.0"},
                 program_version="1.2.0",
                 extension_versions={},
                 random_seed=7,
