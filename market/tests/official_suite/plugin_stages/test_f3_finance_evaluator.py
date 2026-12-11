@@ -207,7 +207,7 @@ def test_evaluator_finance_manifest_and_offline_minimal_fixture(tmp_path: Path) 
     assert manifest.plugin_id == "ies.evaluator.finance"
     assert manifest.version == "1.1.0"
     assert manifest.kind == "evaluator"
-    assert manifest.compatibility["pies"] == ">=1.7.0,<2.0.0"
+    assert manifest.compatibility["pies"] == ">=1.8.0,<2.0.0"
     assert list(manifest.consumes) == ["ies.engineering-solution@1.0.0"]
     assert list(manifest.produces) == ["ies.financial-evaluation@1.0.0"]
     assert manifest.parameters_schema["additionalProperties"] is False

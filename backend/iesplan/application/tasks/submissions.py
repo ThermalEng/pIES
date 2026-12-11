@@ -708,6 +708,9 @@ def _assemble_snapshot(
     _check_monthly_tiered_capabilities(
         artifact, selected_ref, generator_capabilities
     )
+    _check_maintenance_capabilities(
+        artifact, selected_ref, generator_capabilities
+    )
     _check_step_constraint_capability(
         artifact, selected_ref, generator_capabilities
     )
@@ -1087,6 +1090,35 @@ def _check_monthly_tiered_capabilities(
         )
 
 
+def _check_maintenance_capabilities(
+    artifact: Any,
+    generator_ref: object,
+    capabilities: tuple[str, ...],
+) -> None:
+    """Require finance.affine_maintenance and finance.financial_facts when maintenance[] is declared."""
+    doc = json.loads(artifact.canonical_text)
+    fields: list[str] = []
+    for inst, dev in sorted((doc.get("devices") or {}).items()):
+        if not isinstance(dev, Mapping) or dev.get("asset_origin") != "new":
+            continue
+        maint = (dev.get("economics") or {}).get("maintenance") or []
+        if isinstance(maint, list) and maint:
+            fields.append(f"devices.{inst}.economics.maintenance")
+    required = {"finance.affine_maintenance", "finance.financial_facts"}
+    missing = sorted(required.difference(capabilities)) if fields else []
+    if missing:
+        raise InvalidRequestError(
+            "所选生成器不支持新建设备混合维护项及同次财务事实能力，不忽略已声明维护费",
+            code="TASK-REQ-007",
+            params={
+                "generator": generator_ref,
+                "missing_capabilities": missing,
+                "fields": fields,
+            },
+            location={"object_type": "task", "field": fields[0]},
+        )
+
+
 
 def _check_step_constraint_capability(
     artifact: Any, generator_ref: object, capabilities: tuple[str, ...],
@@ -1206,7 +1238,7 @@ def _check_submit_coverage(
     evaluation: Mapping[str, Any],
 ) -> None:
     """The unique horizon & source-metadata validation at submit (1.8.0)."""
-    from iesplan.finance import DAY_POINTS, parse_price_series_file
+    from iesplan.finance import DAY_POINTS, parse_price_series_file, price_repeat_cycle_lengths
     from iesplan.storage.contracts import ObjectCorruptError
 
     canonical = json.loads(artifact.canonical_text)
@@ -1238,7 +1270,11 @@ def _check_submit_coverage(
             pkind = pricing.get("kind")
             if pkind == "time_series":
                 mode = pricing.get("mode")
-                exp_pts = expected_horizon if mode == "data_full" else None
+                exp_pts: tuple[int, ...] = (
+                    (expected_horizon,)
+                    if mode == "data_full"
+                    else price_repeat_cycle_lengths(resolution)
+                )
                 refs_meta = (
                     ("time_series", pricing.get("ref"), pricing.get("series_meta"), exp_pts),
                 )
@@ -1249,7 +1285,7 @@ def _check_submit_coverage(
                         str(month),
                         (months.get(str(month)) or {}).get("ref"),
                         (months.get(str(month)) or {}).get("series_meta"),
-                        DAY_POINTS[resolution],
+                        (DAY_POINTS[resolution],),
                     )
                     for month in range(1, 13)
                 )
@@ -1353,11 +1389,7 @@ def _check_submit_coverage(
                 decl_res = declared.get("resolution")
                 decl_unit = declared.get("unit")
                 count_bad = (
-                    expected_points is not None
-                    and (actual_count != expected_points or decl_count != expected_points)
-                ) or (
-                    expected_points is None
-                    and (actual_count < 1 or actual_count != decl_count)
+                    actual_count not in expected_points or decl_count != actual_count
                 )
                 if (
                     count_bad
@@ -1374,7 +1406,9 @@ def _check_submit_coverage(
                             "month": month,
                             "actual_point_count": actual_count,
                             "declared_point_count": decl_count,
-                            "expected_point_count": expected_points,
+                            "expected_point_count": (
+                                expected_points[0] if len(expected_points) == 1 else list(expected_points)
+                            ),
                             "source_resolution": actual_resolution,
                             "declared_resolution": decl_res,
                             "project_resolution": resolution,

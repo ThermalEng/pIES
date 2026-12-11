@@ -379,13 +379,19 @@ def _resolve_materialized_series(
                     month: _read_oid(str(month_sources[str(month)]["ref"]))
                     for month in range(1, 13)
                 }
+                month_units = {
+                    month: str(month_sources[str(month)]["series_meta"]["unit"])
+                    for month in range(1, 13)
+                }
+                meta = month_sources["1"]["series_meta"]
                 values = expand_monthly_daily_prices(
                     curves,
                     resolution=resolution,
                     start_year=start_year,
                     operation_years=evaluation.operation_years,
+                    units=month_units,
+                    target_unit=str(meta["unit"]),
                 )
-                meta = month_sources["1"]["series_meta"]
                 source = {
                     "kind": "monthly_daily",
                     "instance": inst,

@@ -120,3 +120,25 @@ def test_signed_prices_and_independent_manual_step_charge():
     assert manual == Decimal("-0.100")
     # Existing sale-direction sign is -raw_charge, not a mutation of price.
     assert -sum(out[i] * Decimal("1") for i in range(3)) == Decimal("0.100")
+
+
+def test_mixed_compatible_month_units_convert_before_concatenation():
+    """Month 1 CNY/kWh + Month 2 CNY/MWh (500 == 0.5 CNY/kWh) must convert to month 1 unit."""
+    entries = {month: (Decimal("0.5"),) * 24 for month in range(1, 13)}
+    entries[2] = (Decimal("500"),) * 24
+    units = {month: "CNY/kWh" for month in range(1, 13)}
+    units[2] = "CNY/MWh"
+    out = expand_monthly_daily_prices(
+        entries,
+        resolution="1h",
+        start_year=2024,  # leap year: Feb has 29 days
+        operation_years=1,
+        units=units,
+        target_unit="CNY/kWh",
+    )
+    assert len(out) == 8784
+    jan_end = 31 * 24
+    feb_end = (31 + 29) * 24
+    assert all(v == Decimal("0.5") for v in out[:jan_end])
+    assert all(v == Decimal("0.5") for v in out[jan_end:feb_end])
+    assert all(v == Decimal("0.5") for v in out[feb_end:])

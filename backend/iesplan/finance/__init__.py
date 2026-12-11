@@ -24,7 +24,11 @@ from iesplan.finance.confirmation import (
     ConstructionPayment,
     EvaluationInput,
 )
-from iesplan.finance.monthly_daily import DAY_POINTS, expand_monthly_daily_prices
+from iesplan.finance.monthly_daily import (
+    DAY_POINTS,
+    expand_monthly_daily_prices,
+    price_repeat_cycle_lengths,
+)
 from iesplan.finance.pricecsv import (
     SCHEMA_ID as PRICE_SERIES_SCHEMA_ID,
 )
@@ -175,6 +179,7 @@ __all__ = [
     "effective_to_yaml",
     "expand_amount_period",
     "expand_monthly_daily_prices",
+    "price_repeat_cycle_lengths",
     "merge_effective",
     "parse_amount_period",
     "parse_amount_reference",

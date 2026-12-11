@@ -2143,3 +2143,655 @@ def test_codex_review_migration_replaces_active_17_drafts_and_is_idempotent(
         # Project 2 clean 1.8 draft untouched
         cur2 = project_domain.get_current_draft(db, p2_id)
         assert cur2 is not None and cur2.id == p2_draft_id
+
+
+# ---------------------------------------------------------------------------
+# Test 10: ChatGPT S2/S3 review regressions (data_repeat, zero-flow bounds,
+#          and full production ResultAdapter + solver_stage pipeline parity)
+# ---------------------------------------------------------------------------
+
+
+def test_assembly_rejects_invalid_data_repeat_price_length(tmp_path: Path) -> None:
+    """Assembly finance rule rejects 23-point 1h data_repeat price CSV before submit."""
+    descriptors, _ = _parse_models(_GRID_DEVICE_YAML, _LOAD_DEVICE_YAML, _GEN_DEVICE_YAML)
+    finance = EffectiveFinanceConfig.from_dict(
+        {
+            "schema": "ies.effective-finance-config",
+            "schema_version": "1.0.0",
+            "profile_id": "repeat-len-check",
+            "currency": "CNY",
+            "base_year": 2026,
+            "price_basis": "tax_inclusive",
+            "credit_pools": {},
+            "tax_categories": {
+                "op_elec": {
+                    "kind": "operating",
+                    "display_name": "Elec",
+                    "vat_rate": {"value": "0", "unit": "1"},
+                    "deductible_ratio": {"value": "1", "unit": "1"},
+                    "credit_pool": None,
+                    "cit_included": True,
+                },
+            },
+            "surtaxes": {},
+            "income_tax": {
+                "enabled": False,
+                "rate": {"value": "0.25", "unit": "1"},
+                "loss_carryforward_years": 0,
+                "opening_losses": [],
+            },
+            "net_cashflows": {},
+            "amounts": {},
+            "cash_movements": {},
+            "assets": {},
+        }
+    )
+    csv_dir = tmp_path / "data"
+    csv_dir.mkdir()
+    rows = "\n".join(f"{s},0.5" for s in range(23))
+    (csv_dir / "bad23.csv").write_text(
+        "# schema: ies.price-series\n"
+        "# schema_version: 1.0.0\n"
+        "# resolution: 1h\n"
+        "# unit: CNY/kWh\n"
+        f"step,price\n{rows}\n",
+        encoding="utf-8",
+    )
+    doc = {
+        "schema": "ies.assembly",
+        "schema_version": "1.0.0",
+        "assembly": {"id": "bad_repeat_23", "name": "Bad 23pt Repeat"},
+        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+        "devices": {
+            "grid": {
+                "definition": {"id": "ies.device.test_grid"},
+                "asset_origin": "existing",
+                "properties": {"max_kw": {"value": 100, "unit": "kW"}},
+                "predefined_interfaces": {},
+                "economics": {
+                    "energy_tariffs": {
+                        "import_e": {
+                            "direction": "purchase",
+                            "tax_category": "op_elec",
+                            "pricing": {
+                                "kind": "time_series",
+                                "mode": "data_repeat",
+                                "path": "data/bad23.csv",
+                            },
+                        },
+                    },
+                },
+            },
+            "load": {
+                "definition": {"id": "ies.device.test_load"},
+                "asset_origin": "existing",
+                "properties": {},
+                "predefined_interfaces": {"demand_e": {"mode": "constant", "value": 10}},
+            },
+            "gen": {
+                "definition": {"id": "ies.device.test_gen"},
+                "asset_origin": "new",
+                "properties": {"cap_kw": {"value": 0, "unit": "kW"}},
+                "predefined_interfaces": {},
+                "economics": {"construction": [], "maintenance": []},
+            },
+        },
+        "connections": {"c1": {"from": "grid.import_e", "to": "load.in_e"}},
+        "finance": {
+            "profile_id": "repeat-len-check",
+            "ref": {"kind": "object", "object_id": "fin-1"},
+            "revision": 1,
+        },
+        "planning": {
+            "objective": {"sense": "maximize", "expression": "system.after_tax_npv"},
+            "variables": {
+                "gen_cap": {
+                    "device_ref": "gen",
+                    "parameter": "cap_kw",
+                    "lower_bound": "0",
+                    "upper_bound": "0",
+                    "unit": "kW",
+                },
+            },
+            "constraints": {},
+        },
+        "outputs": {"series": [], "metrics": []},
+        "extensions": {},
+    }
+    res = validate_assembly_doc(
+        doc,
+        package_dir=tmp_path,
+        finance_snapshots={"fin-1": finance},
+        device_documents=descriptors,
+    )
+    assert not res.ok and res.artifact is None
+    assert any(
+        d.params.get("reason") == "price_repeat_point_count_invalid" for d in res.diagnostics
+    )
+
+
+def test_optional_zero_flow_numerical_boundaries(tmp_path: Path) -> None:
+    """Optional zero-flow proof handles large-scale 1e6 kW vars and cross-step storage states."""
+    storage_yaml = """\
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.test_opt_storage
+  names:
+    zh-CN: 可选大尺度储能
+    en-US: Optional Large Storage
+properties:
+  cap_kwh:
+    value: 1000000
+    unit: kWh
+    valid_range:
+      minimum: 0
+      maximum: 1000000
+  p_kw:
+    value: 500000
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: 500000
+interfaces:
+  charge_e:
+    type: in
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum:
+        property_ref: p_kw
+  discharge_e:
+    type: out
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum:
+        property_ref: p_kw
+equations:
+  variables:
+    soc:
+      unit: kWh
+      valid_range:
+        minimum: 0
+        maximum:
+          property_ref: cap_kwh
+      initial:
+        expression: "0 * cap_kwh"
+  relations:
+    - id: soc_balance
+      expression: soc[t] = soc[t-1] + (charge_e[t] - discharge_e[t]) * step_duration
+    - id: mutex
+      expression: charge_e[t] * discharge_e[t] = 0
+"""
+    descriptors, contribs = _parse_models(storage_yaml, _GRID_DEVICE_YAML, _LOAD_DEVICE_YAML)
+    finance = EffectiveFinanceConfig.from_dict(
+        {
+            "schema": "ies.effective-finance-config",
+            "schema_version": "1.0.0",
+            "profile_id": "opt-storage-bounds",
+            "currency": "CNY",
+            "base_year": 2026,
+            "price_basis": "tax_inclusive",
+            "credit_pools": {},
+            "tax_categories": {
+                "op_elec": {
+                    "kind": "operating",
+                    "display_name": "Elec",
+                    "vat_rate": {"value": "0", "unit": "1"},
+                    "deductible_ratio": {"value": "1", "unit": "1"},
+                    "credit_pool": None,
+                    "cit_included": False,
+                },
+                "cap_bat": {
+                    "kind": "capital",
+                    "display_name": "Bat Cap",
+                    "vat_rate": {"value": "0", "unit": "1"},
+                    "deductible_ratio": {"value": "1", "unit": "1"},
+                    "credit_pool": None,
+                    "depreciation": {
+                        "method": "straight_line",
+                        "life_years": 10,
+                        "residual_ratio": {"value": "0", "unit": "1"},
+                        "salvage_recovery": False,
+                    },
+                },
+            },
+            "surtaxes": {},
+            "income_tax": {
+                "enabled": False,
+                "rate": {"value": "0.25", "unit": "1"},
+                "loss_carryforward_years": 0,
+                "opening_losses": [],
+            },
+            "net_cashflows": {},
+            "amounts": {},
+            "cash_movements": {},
+            "assets": {},
+        }
+    )
+    doc = {
+        "schema": "ies.assembly",
+        "schema_version": "1.0.0",
+        "assembly": {"id": "opt_large_storage", "name": "Optional Large Storage"},
+        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+        "devices": {
+            "grid": {
+                "definition": {"id": "ies.device.test_grid"},
+                "asset_origin": "existing",
+                "properties": {"max_kw": {"value": 1000000, "unit": "kW"}},
+                "predefined_interfaces": {},
+                "economics": {
+                    "energy_tariffs": {
+                        "import_e": {
+                            "direction": "purchase",
+                            "tax_category": "op_elec",
+                            "pricing": {"kind": "constant", "value": {"value": "0.5", "unit": "CNY/kWh"}},
+                        },
+                    },
+                },
+            },
+            "bat": {
+                "definition": {"id": "ies.device.test_opt_storage"},
+                "asset_origin": "new",
+                "properties": {},
+                "predefined_interfaces": {},
+                "economics": {
+                    "construction": [
+                        {
+                            "id": "cells",
+                            "tax_category": "cap_bat",
+                            "fixed": {"value": "500000", "unit": "CNY"},
+                            "linear": [
+                                {"property": "cap_kwh", "unit_cost": {"value": "1000", "unit": "CNY/kWh"}}
+                            ],
+                        }
+                    ],
+                    "maintenance": [],
+                },
+            },
+            "load": {
+                "definition": {"id": "ies.device.test_load"},
+                "asset_origin": "existing",
+                "properties": {},
+                "predefined_interfaces": {"demand_e": {"mode": "constant", "value": 10}},
+            },
+        },
+        "connections": {
+            "c1": {"from": "grid.import_e", "to": "load.in_e"},
+            "c2": {"from": "grid.import_e", "to": "bat.charge_e"},
+            "c3": {"from": "bat.discharge_e", "to": "load.in_e"},
+        },
+        "finance": {
+            "profile_id": "opt-storage-bounds",
+            "ref": {"kind": "object", "object_id": "fin-snap"},
+            "revision": 1,
+        },
+        "planning": {
+            "objective": {"sense": "maximize", "expression": "system.after_tax_npv"},
+            "variables": {
+                "bat_e": {
+                    "device_ref": "bat",
+                    "parameter": "cap_kwh",
+                    "lower_bound": "0",
+                    "upper_bound": "1000000",
+                    "unit": "kWh",
+                },
+                "bat_p": {
+                    "device_ref": "bat",
+                    "parameter": "p_kw",
+                    "lower_bound": "0",
+                    "upper_bound": "500000",
+                    "unit": "kW",
+                },
+            },
+            "construction_units": {
+                "bat_unit": {
+                    "device_ref": "bat",
+                    "mode": "optional",
+                    "scales": {
+                        "bat_e": {"active_lower_bound": "0", "active_upper_bound": None},
+                        "bat_p": {"active_lower_bound": "0", "active_upper_bound": None},
+                    },
+                }
+            },
+            "constraints": {},
+        },
+        "outputs": {"series": [], "metrics": []},
+        "extensions": {},
+    }
+    evaluation = EvaluationInput(
+        evaluation_years=1,
+        construction_period=0,
+        operation_years=1,
+        discount_rate=Decimal("0"),
+        construction_payments=(ConstructionPayment(t=0, ratio=Decimal("1")),),
+    )
+    gen_facts, eval_doc, _, _ = _solve_bundle_and_evaluate(
+        doc=doc,
+        finance=finance,
+        evaluation=evaluation,
+        descriptors=descriptors,
+        contribs_by_dev_id=contribs,
+        series=(
+            MaterializedSeries(
+                device="load",
+                interface="demand_e",
+                mode="constant",
+                resolution="1h",
+                point_count=8760,
+                values=tuple(10.0 for _ in range(8760)),
+                source={"kind": "constant"},
+            ),
+        ),
+        tmp_path=tmp_path,
+    )
+    _assert_parity(gen_facts, eval_doc)
+    assert eval_doc["construction_units"][0]["built"] is False
+    assert float(eval_doc["construction_total"]) == 0.0
+
+
+def test_production_result_adapter_pipeline_tiered_and_salvage_parity(tmp_path: Path) -> None:
+    """Full official generator -> solver_stage -> production ResultAdapter -> evaluator parity."""
+    import os
+    import subprocess
+
+    from iesplan.computation.bundle import manifest_to_yaml_bytes, validate_bundle
+    from iesplan.computation.protocols import ExecutionReceipt
+    from iesplan.computation.result_adapters.adapter import restore_from_bundle_dir
+
+    gen_fn, eval_fn, _ = _load_official_modules()
+    solver_dir = get_unpacked_official_plugins()[OFFICIAL_SOLVER_REF]
+    descriptors, contribs = _parse_models(_GRID_DEVICE_YAML, _LOAD_DEVICE_YAML, _GEN_DEVICE_YAML)
+    finance = EffectiveFinanceConfig.from_dict(
+        {
+            "schema": "ies.effective-finance-config",
+            "schema_version": "1.0.0",
+            "profile_id": "prod-adapter-parity",
+            "currency": "CNY",
+            "base_year": 2026,
+            "price_basis": "tax_inclusive",
+            "credit_pools": {
+                "vat_main": {
+                    "opening_credit": {"value": "0", "unit": "CNY"},
+                    "receivable_policy": "end_receivable",
+                    "refunds": [],
+                },
+            },
+            "tax_categories": {
+                "op_elec": {
+                    "kind": "operating",
+                    "display_name": "Elec",
+                    "vat_rate": {"value": "0.13", "unit": "1"},
+                    "deductible_ratio": {"value": "1", "unit": "1"},
+                    "credit_pool": "vat_main",
+                    "cit_included": True,
+                },
+                "cap_gen": {
+                    "kind": "capital",
+                    "display_name": "Gen Equip",
+                    "vat_rate": {"value": "0.13", "unit": "1"},
+                    "deductible_ratio": {"value": "1", "unit": "1"},
+                    "credit_pool": "vat_main",
+                    "depreciation": {
+                        "method": "straight_line",
+                        "life_years": 4,
+                        "residual_ratio": {"value": "0", "unit": "1"},
+                        "salvage_recovery": True,
+                    },
+                },
+            },
+            "surtaxes": {},
+            "income_tax": {
+                "enabled": False,
+                "rate": {"value": "0.25", "unit": "1"},
+                "loss_carryforward_years": 0,
+                "opening_losses": [],
+            },
+            "net_cashflows": {},
+            "amounts": {},
+            "cash_movements": {},
+            "assets": {},
+        }
+    )
+    doc = {
+        "schema": "ies.assembly",
+        "schema_version": "1.0.0",
+        "assembly": {"id": "prod_adapter_tiered", "name": "Prod Adapter Tiered & Salvage"},
+        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+        "devices": {
+            "grid": {
+                "definition": {"id": "ies.device.test_grid"},
+                "asset_origin": "existing",
+                "properties": {"max_kw": {"value": 100, "unit": "kW"}},
+                "predefined_interfaces": {},
+                "economics": {
+                    "energy_tariffs": {
+                        "import_e": {
+                            "direction": "purchase",
+                            "tax_category": "op_elec",
+                            "pricing": {
+                                "kind": "monthly_tiered",
+                                "tiers": [
+                                    {
+                                        "up_to": {"value": "5000", "unit": "kWh"},
+                                        "price": {"value": "0.5", "unit": "CNY/kWh"},
+                                    },
+                                    {
+                                        "up_to": None,
+                                        "price": {"value": "0.9", "unit": "CNY/kWh"},
+                                    },
+                                ],
+                            },
+                        },
+                    },
+                },
+            },
+            "gen": {
+                "definition": {"id": "ies.device.test_gen"},
+                "asset_origin": "new",
+                "properties": {"cap_kw": {"value": 10, "unit": "kW"}},
+                "predefined_interfaces": {},
+                "economics": {
+                    "construction": [
+                        {
+                            "id": "equip",
+                            "tax_category": "cap_gen",
+                            "linear": [
+                                {"property": "cap_kw", "unit_cost": {"value": "452", "unit": "CNY/kW"}}
+                            ],
+                        }
+                    ],
+                    "maintenance": [],
+                },
+            },
+            "load": {
+                "definition": {"id": "ies.device.test_load"},
+                "asset_origin": "existing",
+                "properties": {},
+                "predefined_interfaces": {"demand_e": {"mode": "constant", "value": 10}},
+            },
+        },
+        "connections": {
+            "c1": {"from": "grid.import_e", "to": "load.in_e"},
+            "c2": {"from": "gen.out_e", "to": "load.in_e"},
+        },
+        "finance": {
+            "profile_id": "prod-adapter-parity",
+            "ref": {"kind": "object", "object_id": "fin-snap"},
+            "revision": 1,
+        },
+        "planning": {
+            "objective": {"sense": "maximize", "expression": "system.after_tax_npv"},
+            "variables": {
+                "gen_cap": {
+                    "device_ref": "gen",
+                    "parameter": "cap_kw",
+                    "lower_bound": "0",
+                    "upper_bound": "10",
+                    "unit": "kW",
+                },
+            },
+            "construction_units": {
+                "gen_unit": {
+                    "device_ref": "gen",
+                    "mode": "optional",
+                    "scales": {
+                        "gen_cap": {"active_lower_bound": "2", "active_upper_bound": None},
+                    },
+                }
+            },
+            "constraints": {},
+        },
+        "outputs": {"series": [], "metrics": []},
+        "extensions": {},
+    }
+    evaluation = EvaluationInput(
+        evaluation_years=1,
+        construction_period=0,
+        operation_years=1,
+        discount_rate=Decimal("0"),
+        construction_payments=(ConstructionPayment(t=0, ratio=Decimal("1")),),
+    )
+    res = validate_assembly_doc(
+        doc,
+        device_documents=descriptors,
+        finance_snapshots={"fin-snap": finance},
+        operation_years=1,
+    )
+    assert res.ok and res.artifact is not None
+    inst_models = {inst: contribs[d["definition"]["id"]] for inst, d in doc["devices"].items()}
+    config = CalculationConfig(
+        mode="planning",
+        predictions=(),
+        generator=OFFICIAL_GENERATOR_REF,
+        solver=OFFICIAL_SOLVER_REF,
+        evaluators=({"evaluator": OFFICIAL_EVALUATOR_FINANCE_REF, "parameters": {}},),
+        precision="medium",
+        time_limit_seconds=60,
+        options={"generator": {}, "solver": {"mip_rel_gap": 0.01}},
+        seed=0,
+        outputs=("solution", "metrics"),
+    )
+    materialized = MaterializedSet(
+        operation_years=1,
+        series=(
+            MaterializedSeries(
+                device="load",
+                interface="demand_e",
+                mode="constant",
+                resolution="1h",
+                point_count=8760,
+                values=tuple(10.0 for _ in range(8760)),
+                source={"kind": "constant"},
+            ),
+        ),
+        prices=(),
+    )
+    request_payload, _ = build_normalized_stage_input(
+        artifact=res.artifact,
+        models=inst_models,
+        finance=finance,
+        evaluation=evaluation,
+        materialized=materialized,
+        config=config,
+        inline_series=True,
+    )
+    bundle = gen_fn(request_payload, work_in=None)
+
+    # Write bundle (including validated bundle.yaml) to real /work/in/bundle and run solver_stage.py
+    backend_manifest = validate_bundle(bundle.manifest.to_dict(), config=config)
+    work_in = tmp_path / "solver_in"
+    work_out = tmp_path / "solver_out"
+    bundle_dir = work_in / "bundle"
+    bundle_dir.mkdir(parents=True, exist_ok=True)
+    (bundle_dir / "bundle.yaml").write_bytes(manifest_to_yaml_bytes(backend_manifest))
+    for rel, content in bundle.files.items():
+        dest = bundle_dir / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"".join(content.iter_chunks()))
+    (work_in / "parameters.json").write_text(json.dumps({"threads": 1}), encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(solver_dir / "solver_stage.py")],
+        env={**os.environ, "PIES_WORK_IN": str(work_in), "PIES_WORK_OUT": str(work_out)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+    # Restore via real production ResultAdapter spawn subprocess
+    receipt = ExecutionReceipt(
+        receipt_id="prod-pipe-1",
+        bundle_id="prod-bundle-1",
+        assembly_id="prod_adapter_tiered",
+        calculation_config_id="prod-cfg-1",
+        attempt_id="att-1",
+        generator_ref=OFFICIAL_GENERATOR_REF,
+        solver_ref=OFFICIAL_SOLVER_REF,
+        executor_ref="test.executor@1.0.0",
+        executable_ref=OFFICIAL_SOLVER_REF,
+        result_adapter_ref=None,
+        status="succeeded",
+        exit_code=0,
+        termination_reason="exited",
+        started_at="2026-12-11T00:00:00Z",
+        ended_at="2026-12-11T00:00:01Z",
+    )
+    sol_path = tmp_path / "engineering_solution.json"
+    outcome = restore_from_bundle_dir(
+        bundle_dir,
+        work_out / "primal_solution.json",
+        receipt,
+        solution_output_path=sol_path,
+    )
+    assert outcome.compute_result.math_status == "solved"
+    eng_sol = outcome.load_engineering_solution()
+    jsonschema.validate(eng_sol, load_contract_schema("engineering-solution-1.0.0.schema.json"))
+    eval_doc = eval_fn(eng_sol, request_payload, work_in=None)
+    validate_financial_evaluation_doc(eval_doc)
+    jsonschema.validate(eval_doc, FIN_EVAL_SCHEMA)
+    # Direct parity between ResultAdapter objective_value and evaluator NPV
+    assert eng_sol["solver_summary"]["objective_value"] == pytest.approx(
+        float(eval_doc["evaluation"]["npv"]), rel=1e-6, abs=1e-2
+    )
+    # Account-level parity between generator parameters.jsonl facts (on solver_stage primals) and evaluator
+    primal_doc = json.loads((work_out / "primal_solution.json").read_text(encoding="utf-8"))
+    primals = primal_doc["values"]
+    expressions: dict[int, float] = {}
+    facts_raw: dict[str, Any] = {}
+    cur_expr_id: int | None = None
+    cur_expr_val = 0.0
+    for line in (bundle_dir / "input/parameters.jsonl").read_text(encoding="utf-8").splitlines():
+        rec = json.loads(line)
+        tag = rec[0]
+        if tag == "expression":
+            cur_expr_id = int(rec[1])
+            cur_expr_val = float(rec[2])
+        elif tag == "terms":
+            for col, coeff in rec[1]:
+                cur_expr_val += float(coeff) * primals[int(col)]
+        elif tag == "expression_end":
+            assert cur_expr_id is not None
+            expressions[cur_expr_id] = cur_expr_val
+            cur_expr_id = None
+        elif tag == "facts":
+            facts_raw = rec[1]
+
+    def _resolve_node(node: Any) -> Any:
+        if isinstance(node, dict):
+            if "expression" in node and len(node) == 1:
+                return expressions[int(node["expression"])]
+            return {k: _resolve_node(v) for k, v in node.items()}
+        if isinstance(node, list):
+            return [_resolve_node(item) for item in node]
+        return node
+
+    gen_facts = _resolve_node(facts_raw)
+    _assert_parity(gen_facts, eval_doc)
+    assert len(eval_doc["monthly_tiered_bills"]) == 12
+    assert len(eval_doc["salvage_recoveries"]) == 1
+    assert len(eval_doc["tax_cash"]["income"]) == 1
+    assert eval_doc["tax_cash"]["income"][0]["tax"] == "0"

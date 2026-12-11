@@ -9,10 +9,10 @@ name:
 description: Official 1.8.0 deterministic HiGHS MILP Solver Bundle generator supporting device-bound economics, monthly tiered/capacity billing, regional tax categories, and on_demand_mutex acceleration rules.
 license: MPL-2.0
 compatibility:
-  pies: '>=1.7.0,<2.0.0'
+  pies: '>=1.8.0,<2.0.0'
 consumes: [ies.stage-input@1.0.0]
 produces: [ies.solver-bundle.mps@1.0.0]
-capabilities: [affine, mutex_bigm, finance.vat, finance.construction_input_vat, finance.income_tax, finance.credit_pools, finance.financial_facts, finance.frozen_baseline, finance.cashflow_difference, finance.cash_movements, finance.assets, finance.derived_tax, finance.monthly_demand, finance.monthly_daily_prices, finance.monthly_tiered_prices, finance.net_cashflows, technical.step_constraints, network.closed_ports, modeling.system_equations, outputs.system_series, planning.construction_activation, finance.amount_references, finance.amount_constraints]
+capabilities: [affine, mutex_bigm, finance.vat, finance.construction_input_vat, finance.income_tax, finance.credit_pools, finance.financial_facts, finance.frozen_baseline, finance.cashflow_difference, finance.cash_movements, finance.assets, finance.derived_tax, finance.monthly_demand, finance.monthly_daily_prices, finance.monthly_tiered_prices, finance.affine_maintenance, finance.net_cashflows, technical.step_constraints, network.closed_ports, modeling.system_equations, outputs.system_series, planning.construction_activation, finance.amount_references, finance.amount_constraints]
 modes: [planning]
 precisions: [medium]
 outputs: [solution, metrics]

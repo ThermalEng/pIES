@@ -10,5 +10,5 @@ description: Official 1.8.0 deterministic HiGHS MILP Solver Bundle generator sup
 publisher: ies
 license: MPL-2.0
 compatibility:
-  pies: '>=1.7.0,<2.0.0'
+  pies: '>=1.8.0,<2.0.0'
 delisted: false

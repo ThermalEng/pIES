@@ -35,6 +35,7 @@ from iesplan.finance import (
     SeriesMeta,
     effective_from_yaml,
     parse_price_series_file,
+    price_repeat_cycle_lengths,
 )
 
 _DIM_TIME = "time"
@@ -416,6 +417,16 @@ def _check_existing_economics(
                         {"expected": baseline_resolution, "actual": meta.resolution},
                         dev_id,
                     )
+                if pricing.get("mode") == "data_repeat" and meta.resolution in DAY_POINTS:
+                    allowed = price_repeat_cycle_lengths(meta.resolution)
+                    if meta.point_count not in allowed:
+                        _tar_fail(
+                            diags,
+                            pfield,
+                            "price_repeat_point_count_invalid",
+                            {"allowed": list(allowed), "actual": meta.point_count},
+                            dev_id,
+                        )
                 _check_price_unit_dims(
                     meta.unit, spec.unit, agg, snapshot.currency,
                     field=pfield, diags=diags, object_id=dev_id,

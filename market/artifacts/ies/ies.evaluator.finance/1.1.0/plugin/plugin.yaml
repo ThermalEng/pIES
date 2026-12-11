@@ -9,7 +9,7 @@ name:
 description: Official 1.8.0 financial evaluator computing device-bound project cash flows, regional taxes, monthly tiered/capacity billing, salvage recoveries, and investment indicators from ies.engineering-solution@1.0.0.
 license: MPL-2.0
 compatibility:
-  pies: ">=1.7.0,<2.0.0"
+  pies: ">=1.8.0,<2.0.0"
 consumes:
   - ies.engineering-solution@1.0.0
 produces:

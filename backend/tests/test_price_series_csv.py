@@ -666,3 +666,165 @@ def test_monthly_capability_required_only_for_declared_monthly_daily() -> None:
         {"kind": "constant", "value": {"value": "0.4", "unit": "CNY/kWh"}}
     )
     _check_monthly_daily_capabilities(const_art, "unsupported@1", ())
+
+
+def test_worker_and_stage_inputs_convert_mixed_monthly_daily_units(db, tmp_path) -> None:
+    """Worker & stage_inputs both convert mixed CNY/kWh + CNY/MWh monthly_daily curves cleanly."""
+    from iesplan.application.worker.compute_cases import _materialize_price_series  # noqa: E402
+    from iesplan.computation.stage_inputs import _resolve_materialized_series  # noqa: E402
+    from iesplan.config import settings  # noqa: E402
+    from iesplan.finance import ConstructionPayment, EffectiveFinanceConfig, EvaluationInput  # noqa: E402
+
+    settings.data_dir = tmp_path
+    mwh_meta = [
+        "# unit: CNY/MWh" if line.startswith("# unit:") else line
+        for line in PRICE_META
+    ]
+    kwh_bytes = _price_bytes(_hourly_rows(["0.5"], 24))
+    mwh_bytes = _price_bytes(_hourly_rows(["500"], 24), meta=mwh_meta)
+    oid_kwh = put_object(db, kwh_bytes, "text/csv", "user_upload").oid
+    oid_mwh = put_object(db, mwh_bytes, "text/csv", "user_upload").oid
+    months = {
+        str(m): {
+            "ref": oid_mwh if m == 2 else oid_kwh,
+            "series_meta": {
+                "resolution": "1h",
+                "point_count": 24,
+                "unit": "CNY/MWh" if m == 2 else "CNY/kWh",
+            },
+        }
+        for m in range(1, 13)
+    }
+    art = _artifact_with_tariffs({"kind": "monthly_daily", "months": months}, start_year=2024)
+    worker_prices = _materialize_price_series(db, art, operation_years=1)
+    assert len(worker_prices) == 1
+    assert worker_prices[0].unit == "CNY/kWh"
+    jan_end = 31 * 24
+    feb_end = (31 + 29) * 24
+    assert all(v == pytest.approx(0.5) for v in worker_prices[0].values[:jan_end])
+    assert all(v == pytest.approx(0.5) for v in worker_prices[0].values[jan_end:feb_end])
+
+    # Verify stage_inputs path matches worker identically
+    from iesplan.application.worker.compute_cases import FrozenSeriesInputs  # noqa: E402
+    from iesplan.core.content import MemoryContent  # noqa: E402
+
+    frozen = FrozenSeriesInputs(
+        operation_years=1,
+        fixed_resources={
+            oid_kwh: MemoryContent(kwh_bytes),
+            oid_mwh: MemoryContent(mwh_bytes),
+        },
+        predicted_series=(),
+        prices=(),
+    )
+    ev = EvaluationInput(
+        evaluation_years=1,
+        construction_period=0,
+        operation_years=1,
+        discount_rate=Decimal("0"),
+        construction_payments=(ConstructionPayment(t=0, ratio=Decimal("1")),),
+    )
+    dummy_fin = EffectiveFinanceConfig.from_dict(
+        {
+            "schema": "ies.effective-finance-config",
+            "schema_version": "1.0.0",
+            "profile_id": "unit-conv",
+            "currency": "CNY",
+            "base_year": 2024,
+            "price_basis": "tax_inclusive",
+            "credit_pools": {},
+            "tax_categories": {},
+            "surtaxes": {},
+            "income_tax": {
+                "enabled": False,
+                "rate": {"value": "0.25", "unit": "1"},
+                "loss_carryforward_years": 0,
+                "opening_losses": [],
+            },
+            "net_cashflows": {},
+            "amounts": {},
+            "cash_movements": {},
+            "assets": {},
+        }
+    )
+    _, stage_prices = _resolve_materialized_series(
+        artifact=art,
+        doc=json.loads(art.canonical_text),
+        finance=dummy_fin,
+        evaluation=ev,
+        materialized=frozen,
+    )
+    assert stage_prices[0].unit == "CNY/kWh"
+    assert stage_prices[0].values == worker_prices[0].values
+
+
+@pytest.mark.parametrize("bad_count", [3, 23, 25, 167, 8784])
+def test_data_repeat_rejects_incomplete_cycle_lengths_at_submit(db, tmp_path, bad_count: int) -> None:
+    """S1 price-series-csv.md: data_repeat allows only 1-day, 1-week, or 365-day lengths."""
+    oid = _stored_price(db, tmp_path, ["0.3", "0.6"], bad_count)
+    art = _artifact_with_tariffs(_ts_pricing(oid, bad_count, mode="data_repeat"))
+    with pytest.raises(InvalidRequestError) as exc_info:
+        _check_submit_coverage(db=db, artifact=art, evaluation={"operation_years": 1})
+    assert exc_info.value.code == "TASK-REQ-017"
+    assert exc_info.value.params["actual_point_count"] == bad_count
+    assert exc_info.value.params["expected_point_count"] == [24, 168, 8760]
+
+
+def test_data_repeat_accepts_legal_cycles_and_aligns_365d_across_leap_year(db, tmp_path) -> None:
+    """1h data_repeat accepts 24/168/8760 and deterministically wraps 365d over leap year 2024."""
+    from iesplan.application.worker.compute_cases import _materialize_price_series  # noqa: E402
+
+    for legal_count in (24, 168, 8760):
+        oid = _stored_price(db, tmp_path, ["0.3", "0.6"], legal_count)
+        art = _artifact_with_tariffs(_ts_pricing(oid, legal_count, mode="data_repeat"))
+        _check_submit_coverage(db=db, artifact=art, evaluation={"operation_years": 1})
+
+    # 365-day baseline repeated over 2 years starting in leap year 2024 (8784 + 8760 = 17544 steps)
+    year_rows = [f"{i / 10000:.4f}" for i in range(8760)]
+    oid_365 = _stored_price(db, tmp_path, year_rows, 8760)
+    art_leap = _artifact_with_tariffs(
+        _ts_pricing(oid_365, 8760, mode="data_repeat"), start_year=2024
+    )
+    _check_submit_coverage(db=db, artifact=art_leap, evaluation={"operation_years": 2})
+    prices = _materialize_price_series(db, art_leap, operation_years=2)
+    assert prices[0].point_count == 8784 + 8760
+    assert prices[0].values[:24] == prices[0].values[8760:8784]
+
+
+def test_maintenance_capability_required_only_when_declared() -> None:
+    """S1 generators.md: finance.affine_maintenance + financial_facts gated on non-empty maintenance[]."""
+    from types import SimpleNamespace
+
+    from iesplan.application.tasks.submissions import _check_maintenance_capabilities  # noqa: E402
+
+    doc = {
+        "devices": {
+            "gen1": {
+                "asset_origin": "new",
+                "economics": {
+                    "maintenance": [
+                        {
+                            "id": "om",
+                            "kind": "annual_constant",
+                            "tax_category": "op_maint",
+                            "unit_cost": {"value": "100", "unit": "CNY/a"},
+                        }
+                    ]
+                },
+            }
+        }
+    }
+    art_with_maint = SimpleNamespace(canonical_text=json.dumps(doc))
+    with pytest.raises(InvalidRequestError) as exc_info:
+        _check_maintenance_capabilities(art_with_maint, "stub@1.0.0", ("finance.financial_facts",))
+    assert exc_info.value.code == "TASK-REQ-007"
+    assert exc_info.value.params["missing_capabilities"] == ["finance.affine_maintenance"]
+    _check_maintenance_capabilities(
+        art_with_maint,
+        "supported@1.0.0",
+        ("finance.affine_maintenance", "finance.financial_facts"),
+    )
+
+    doc_empty = {"devices": {"gen1": {"asset_origin": "new", "economics": {"maintenance": []}}}}
+    art_empty = SimpleNamespace(canonical_text=json.dumps(doc_empty))
+    _check_maintenance_capabilities(art_empty, "stub@1.0.0", ())
