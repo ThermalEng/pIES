@@ -27,6 +27,40 @@ _LEGACY_170_KEYS: frozenset[str] = frozenset(
     }
 )
 
+_LEGACY_170_DRAFT_KEYS: frozenset[str] = frozenset(
+    {
+        "finance_binding",
+        "tariff_bindings",
+        "demand_bindings",
+    }
+)
+
+
+def _has_legacy_170_draft_content(content: dict[str, Any]) -> bool:
+    if _LEGACY_170_DRAFT_KEYS & set(content):
+        return True
+    model = content.get("model")
+    if isinstance(model, dict):
+        devices = model.get("devices")
+        if isinstance(devices, list):
+            for dev in devices:
+                if isinstance(dev, dict) and (_LEGACY_170_DRAFT_KEYS & set(dev)):
+                    return True
+    working = content.get("task_working_inputs")
+    if isinstance(working, dict) and "maintenance_expenses" in working:
+        return True
+    return False
+
+
+def _draft_needs_180_cleanup(content: dict[str, Any], *, project_affected: bool) -> bool:
+    if _has_legacy_170_draft_content(content):
+        return True
+    if not project_affected:
+        return False
+    model = content.get("model")
+    has_model = isinstance(model, dict) and bool(model.get("devices") or model.get("connections"))
+    return has_model or bool(content.get("task_working_inputs")) or bool(content.get("dataset_bindings"))
+
 
 def _parse_json(raw: Any) -> dict[str, Any] | None:
     if isinstance(raw, dict):
@@ -105,6 +139,55 @@ def upgrade_device_bound_economics(conn: Connection) -> int:
                 fpid is not None and int(fpid) in legacy_profile_ids
             ):
                 affected_project_ids.add(int(pid))
+
+    if "drafts" in tables and "objects" in tables:
+        from sqlalchemy import select
+        from sqlalchemy.orm import Session
+
+        from iesplan import project as project_domain
+        from iesplan.application.projects.content_objects import (
+            load_content_object,
+            store_content_object,
+        )
+        from iesplan.project.persistence import Draft
+
+        with Session(bind=conn, autoflush=False, expire_on_commit=False) as db:
+            active_drafts = db.execute(
+                select(Draft).where(Draft.is_current.is_(True)).order_by(Draft.project_id, Draft.id)
+            ).scalars().all()
+            replacements: list[tuple[int, int, str]] = []
+            for draft in active_drafts:
+                content = load_content_object(db, int(draft.content_object_id))
+                pid = int(draft.project_id)
+                if _draft_needs_180_cleanup(content, project_affected=pid in affected_project_ids):
+                    affected_project_ids.add(pid)
+                    lang = content.get("language")
+                    replacements.append(
+                        (pid, int(draft.updated_by), lang if isinstance(lang, str) else "zh-CN")
+                    )
+            for pid, updated_by, lang in replacements:
+                new_oid = store_content_object(db, project_domain.initial_content(lang))
+                project_domain.create_draft(
+                    db,
+                    project_id=pid,
+                    content_object_id=new_oid,
+                    updated_by=updated_by,
+                )
+                changed += 1
+            if replacements:
+                db.flush()
+
+    if "finance_overrides" in tables and affected_project_ids:
+        known_override_ids = set(legacy_override_ids)
+        rows = conn.execute(
+            text("SELECT id, project_id FROM finance_overrides")
+        ).fetchall()
+        for row_id, project_id in rows:
+            if int(project_id) in affected_project_ids and int(row_id) not in known_override_ids:
+                legacy_override_ids.append(int(row_id))
+                known_override_ids.add(int(row_id))
+
+    if "projects" in tables and affected_project_ids:
         for pid in sorted(affected_project_ids):
             conn.execute(
                 text(

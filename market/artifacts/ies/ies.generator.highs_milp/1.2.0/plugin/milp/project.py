@@ -1602,13 +1602,16 @@ class _ProjectBuilder:
                             (item.get("schedule") or {}).items(), key=lambda kv: int(kv[0])
                         ):
                             j = int(yr_str)
-                            if 1 <= j <= op_years:
-                                amt_si = (
-                                    self._unit_cost_money_to_internal(raw_amt)
-                                    if prop_name is not None
-                                    else self._money_to_internal(raw_amt)
+                            if j < 1 or j > op_years:
+                                raise LoweringUnsupportedError(
+                                    f"设备 {inst!r} 维护计划 {item_id!r} 年份 {j} 超出运营年限 1..{op_years}"
                                 )
-                                sched.append((j, amt_si))
+                            amt_si = (
+                                self._unit_cost_money_to_internal(raw_amt)
+                                if prop_name is not None
+                                else self._money_to_internal(raw_amt)
+                            )
+                            sched.append((j, amt_si))
                         spec_m = MaintenanceItemSpec(
                             inst, item_id, mkind, cat_id,
                             property_name=str(prop_name) if prop_name is not None else None,
@@ -1740,7 +1743,7 @@ class _ProjectBuilder:
                         rate_val = float(rate["value"])
                         rate_unit = str(rate["unit"])
                         rate_si = self._money_to_internal(rate)
-                        mcc_cat_id = str(mcc["tax_category"])
+                        mcc_cat_id = str(mcc.get("tax_category") or cat_id)
                         denom = (
                             rate_unit.split("/", 1)[1].strip("()")
                             if "/" in rate_unit
@@ -2637,6 +2640,14 @@ class _ProjectBuilder:
                 zero = _AffineAcc()
                 for measure in ("taxable_base", "loss_used", "assessed", "paid"):
                     self._financial_values[("income_tax", "income_tax", "financial_year", yr, measure)] = zero
+                self._fact_income.append({
+                    "year": yr,
+                    "base": zero,
+                    "used_acc": zero,
+                    "gen_acc": zero,
+                    "expired_acc": zero,
+                    "tax_acc": zero,
+                })
                 self._income_built = yr
             return
         if self._income_iterator is None:

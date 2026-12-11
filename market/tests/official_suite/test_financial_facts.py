@@ -435,7 +435,8 @@ def test_facts_post_period_refund_retained_not_cash(tmp_path) -> None:
     expected = _hand_npv_with_vat(paids, arrivals={22: Decimal("1500")})
     assert value == pytest.approx(float(expected), rel=1e-6)
     assert float(sealed["evaluation"]["npv"]) == pytest.approx(float(expected), rel=1e-6)
-    assert sealed["tax_cash"]["income"] == []
+    assert len(sealed["tax_cash"]["income"]) == 3
+    assert all(row["tax"] == "0" and row["assessed"] == "0" for row in sealed["tax_cash"]["income"])
 
 
 def test_facts_empty_rules_full_cashflow(tmp_path) -> None:
@@ -460,7 +461,18 @@ def test_facts_empty_rules_full_cashflow(tmp_path) -> None:
         "vat": [],
         "vat_categories": [],
         "refunds": [],
-        "income": [],
+        "income": [
+            {
+                "year": yr,
+                "taxable_base": "0",
+                "loss_used": "0",
+                "loss_generated": "0",
+                "loss_expired": "0",
+                "assessed": "0",
+                "tax": "0",
+            }
+            for yr in (1, 2, 3)
+        ],
         "depreciation": facts["tax_cash"]["depreciation"],
         "loss_balances": [],
         "derived": [],

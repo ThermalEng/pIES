@@ -833,7 +833,17 @@ class TestT2CashflowChain:
                 float(row["net"]), abs=1e-4,
             )
         assert fin["tax_cash"]["vat"] == []
-        assert fin["tax_cash"]["income"] == []
+        assert len(fin["tax_cash"]["income"]) == 3
+        assert all(
+            row["year"] == idx + 1
+            and row["taxable_base"] == "0"
+            and row["loss_used"] == "0"
+            and row["loss_generated"] == "0"
+            and row["loss_expired"] == "0"
+            and row["assessed"] == "0"
+            and row["tax"] == "0"
+            for idx, row in enumerate(fin["tax_cash"]["income"])
+        )
         c = float(fin["construction_total"])
         assert float(fin["annual_net_flows"][0]) == pytest.approx(-0.6 * c)
         assert float(fin["annual_net_flows"][1]) == pytest.approx(-0.4 * c)

@@ -516,7 +516,9 @@ class _ForwardFinanceEvaluator:
                 for yr_str, raw_amt in sorted(schedule.items(), key=lambda kv: int(kv[0])):
                     j = int(yr_str)
                     if j < 1 or j > N:
-                        continue
+                        raise ValueError(
+                            f"设备 {inst!r} 维护计划 {item_id!r} 年份 {j} 超出运营年限 1..{N}"
+                        )
                     y = K + j
                     if prop_name is not None:
                         raw_j = self._prop_si(inst, str(prop_name)) * self._unit_cost_to_internal(raw_amt)
@@ -743,7 +745,7 @@ class _ForwardFinanceEvaluator:
                 rate_val = float(rate["value"])
                 rate_unit = str(rate["unit"])
                 rate_si = self._money_to_internal(rate)
-                mcc_cat_id = str(mcc["tax_category"])
+                mcc_cat_id = str(mcc.get("tax_category") or cat_id)
                 mcc_cat = self.finance.tax_categories[mcc_cat_id]
                 mg, md, _, mnb, _ = self._cat_factors(mcc_cat_id, "outflow")
 
@@ -1268,6 +1270,17 @@ class _ForwardFinanceEvaluator:
             for year in range(self._income_built + 1, target_year + 1):
                 for m in ("taxable_base", "loss_used", "assessed", "paid"):
                     self._financial_values[("income_tax", "income_tax", "financial_year", year, m)] = 0.0
+                self._fact_income.append(
+                    {
+                        "year": year,
+                        "taxable_base": "0",
+                        "loss_used": "0",
+                        "loss_generated": "0",
+                        "loss_expired": "0",
+                        "assessed": "0",
+                        "tax": "0",
+                    }
+                )
                 self._income_built = year
             return
 

@@ -254,14 +254,16 @@ def _resolve_price_series_meta(
     if raw_bytes is None:
         return None  # 离线手写无实体文件时由提交/包校验闸门检查物理文件存在性
 
-    try:
-        parsed = parse_price_series_file(raw_bytes)
-    except Exception as exc:  # noqa: BLE001
-        _tar_fail(diags, f"{field}.path", "price_file_invalid", {"detail": str(exc)}, object_id)
+    parsed, file_diags = parse_price_series_file(raw_bytes)
+    if parsed is None or any(d.blocking for d in file_diags):
+        if file_diags:
+            diags.extend(file_diags)
+        else:
+            _tar_fail(diags, f"{field}.path", "price_file_invalid", {}, object_id)
         return None
     return SeriesMeta(
         resolution=parsed.meta.resolution,
-        point_count=parsed.meta.point_count,
+        point_count=len(parsed.values),
         unit=parsed.meta.unit,
     )
 
@@ -562,12 +564,13 @@ def _check_existing_economics(
                     {"unit": spec.unit},
                     dev_id,
                 )
-            mcc_cat_id = mcc.get("tax_category")
+            raw_mcc_cat = mcc.get("tax_category")
+            mcc_cat_id = raw_mcc_cat if raw_mcc_cat is not None else cat_id
             mcc_cat = snapshot.tax_categories.get(mcc_cat_id)
             if mcc_cat is None or not isinstance(mcc_cat, OperatingTaxCategory):
                 _tar_fail(
                     diags,
-                    f"{mfield}.tax_category",
+                    f"{mfield}.tax_category" if raw_mcc_cat is not None else f"{tfield}.tax_category",
                     "max_capacity_requires_operating_category",
                     {"tax_category": mcc_cat_id},
                     dev_id,

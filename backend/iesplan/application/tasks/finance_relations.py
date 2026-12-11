@@ -8,7 +8,6 @@ from decimal import Decimal
 
 from iesplan.assembly import financial_dependency_graph
 from iesplan.finance import (
-    OperatingTaxCategory,
     asset_basis_sources,
     cash_movement_occurrences,
     expand_amount_period,
@@ -69,25 +68,39 @@ def check_financial_relation_inputs(evaluation, artifact, finance) -> None:
                 limit=limit,
             )
 
+    op_years = years - construction
+    for dev_id, dev in sorted((doc.get("devices") or {}).items()):
+        if not isinstance(dev, dict) or dev.get("asset_origin") != "new":
+            continue
+        econ = dev.get("economics") or {}
+        for idx, item in enumerate(econ.get("maintenance") or ()):
+            if not isinstance(item, dict) or item.get("kind") != "annual_series":
+                continue
+            sched = item.get("schedule") or {}
+            for yr_str in sorted(sched, key=int):
+                op_yr = int(yr_str)
+                if op_yr < 1 or op_yr > op_years:
+                    reject(
+                        f"devices.{dev_id}.economics.maintenance[{idx}].schedule.{yr_str}",
+                        "maintenance_schedule_outside_operation_years",
+                        year=op_yr,
+                        operation_years=op_years,
+                    )
+
     for asset_id, asset in finance.assets.items():
         reference_period_limit(asset.basis_from, f"effective_finance.assets.{asset_id}.basis_from")
+        if asset.available_from > op_years:
+            reject(
+                f"effective_finance.assets.{asset_id}.available_from",
+                "asset_available_from_outside_operation_years",
+                available_from=asset.available_from,
+                operation_years=op_years,
+            )
 
     for movement_id, movement in finance.cash_movements.items():
         field = f"effective_finance.cash_movements.{movement_id}"
         for at in occurrences[movement_id]:
             period_limit(at, field + ".recognition")
-            if (
-                at.axis == "financial_year"
-                and at.period == 0
-                and movement.tax_category is not None
-            ):
-                cat = finance.tax_categories.get(movement.tax_category)
-                if isinstance(cat, OperatingTaxCategory) and cat.vat_rate.value:
-                    reject(
-                        field + ".recognition",
-                        "year_zero_taxable_movement_unsupported",
-                        movement=movement_id,
-                    )
             for index, payment in enumerate(movement.payments):
                 paid_at = at.period + payment.offset
                 if paid_at < (1 if at.axis == "tax_month" else 0):

@@ -210,7 +210,7 @@
               "pricing": {"$ref": "#/$defs/energyPricing"},
               "max_capacity_charge": {
                 "type": "object",
-                "required": ["rate", "tax_category"],
+                "required": ["rate"],
                 "properties": {
                   "rate": {"$ref": "#/$defs/nonnegMoney"},
                   "tax_category": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}

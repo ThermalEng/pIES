@@ -89,7 +89,7 @@ def _ordered(value: Any, order: tuple[str, ...] = ()) -> Any:
 
 
 def _normalize_doc(doc: Mapping) -> dict:
-    """规范形态预处理:数值 → 唯一有限 JSON 形态。
+    """规范形态预处理:数值 → 唯一有限 JSON 形态，并补齐端口继承的容量费科目。
 
     返回深度复制的 plain dict(JSON 可序列化);任何非有限值确定性拒绝。
     预定义文件绑定的 content 身份由校验器就地写入，与 path 一并保留。
@@ -97,6 +97,24 @@ def _normalize_doc(doc: Mapping) -> dict:
     out: dict[str, Any] = {}
     for key, value in doc.items():
         out[key] = _normalize_value(value)
+    devices = out.get("devices")
+    if isinstance(devices, dict):
+        for dev in devices.values():
+            if not isinstance(dev, dict):
+                continue
+            econ = dev.get("economics")
+            if not isinstance(econ, dict):
+                continue
+            tariffs = econ.get("energy_tariffs")
+            if not isinstance(tariffs, dict):
+                continue
+            for tariff in tariffs.values():
+                if not isinstance(tariff, dict):
+                    continue
+                mcc = tariff.get("max_capacity_charge")
+                port_cat = tariff.get("tax_category")
+                if isinstance(mcc, dict) and mcc.get("tax_category") is None and isinstance(port_cat, str):
+                    mcc["tax_category"] = port_cat
     return out
 
 

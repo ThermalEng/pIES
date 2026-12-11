@@ -1500,8 +1500,19 @@ def test_capitalized_overhaul_and_cit_disabled_salvage_parity(tmp_path: Path) ->
         tmp_path=tmp_path,
     )
     _assert_parity(gen_facts, eval_doc)
-    # Income tax disabled -> empty income rows
-    assert eval_doc["tax_cash"]["income"] == []
+    # Income tax disabled -> E rows (1..E) with all amounts strictly "0" (S1 solver-bundle.md:109)
+    assert eval_doc["tax_cash"]["income"] == [
+        {
+            "year": yr,
+            "taxable_base": "0",
+            "loss_used": "0",
+            "loss_generated": "0",
+            "loss_expired": "0",
+            "assessed": "0",
+            "tax": "0",
+        }
+        for yr in (1, 2)
+    ]
     # Book depreciation STILL computed independently of income_tax.enabled:
     # equip: net_basis = 4000, 4y SL => 1000/yr in y1, y2 -> end BV = 2000
     # overhaul (op_year_1): net_basis = 2000, available_from=2, 2y SL => 1000 in y2 -> end BV = 1000
@@ -1640,3 +1651,497 @@ def test_v180_migration_cleans_legacy_finance_preserves_evidence() -> None:
             conn.exec_driver_sql("SELECT payload FROM calc_snapshots WHERE id = 1").scalar_one()
             == "sealed-1.7-snapshot"
         )
+
+
+# ---------------------------------------------------------------------------
+# Test 9: Codex review regression coverage (findings 1-7)
+# ---------------------------------------------------------------------------
+
+
+def test_codex_review_regressions_path_csv_missing_pricing_and_mcc_inherit(tmp_path: Path) -> None:
+    """Verify Findings #1 (path price CSV), #2 (missing pricing), #3 (omitted mcc tax_category)."""
+    descriptors, _ = _parse_models(_GRID_DEVICE_YAML, _LOAD_DEVICE_YAML, _GEN_DEVICE_YAML)
+    finance = EffectiveFinanceConfig.from_dict(
+        {
+            "schema": "ies.effective-finance-config",
+            "schema_version": "1.0.0",
+            "profile_id": "codex-reg-1",
+            "currency": "CNY",
+            "base_year": 2026,
+            "price_basis": "tax_inclusive",
+            "credit_pools": {
+                "vat_main": {
+                    "opening_credit": {"value": "0", "unit": "CNY"},
+                    "receivable_policy": "end_receivable",
+                    "refunds": [],
+                },
+            },
+            "tax_categories": {
+                "op_elec": {
+                    "kind": "operating",
+                    "display_name": "Elec",
+                    "vat_rate": {"value": "0.13", "unit": "1"},
+                    "deductible_ratio": {"value": "1", "unit": "1"},
+                    "credit_pool": "vat_main",
+                    "cit_included": True,
+                },
+            },
+            "surtaxes": {},
+            "income_tax": {
+                "enabled": False,
+                "rate": {"value": "0.25", "unit": "1"},
+                "loss_carryforward_years": 0,
+                "opening_losses": [],
+            },
+            "net_cashflows": {},
+            "amounts": {},
+            "cash_movements": {},
+            "assets": {},
+        }
+    )
+    csv_dir = tmp_path / "data"
+    csv_dir.mkdir()
+    rows = "\n".join(f"{s},0.5" for s in range(24))
+    (csv_dir / "p.csv").write_text(
+        "# schema: ies.price-series\n"
+        "# schema_version: 1.0.0\n"
+        "# resolution: 1h\n"
+        "# unit: CNY/kWh\n"
+        f"step,price\n{rows}\n",
+        encoding="utf-8",
+    )
+
+    # Finding #1 + #3: valid 24-point path CSV + max_capacity_charge omitting tax_category
+    base_doc = {
+        "schema": "ies.assembly",
+        "schema_version": "1.0.0",
+        "assembly": {"id": "p_csv_test", "name": "Path CSV & MCC Inherit"},
+        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+        "devices": {
+            "grid": {
+                "definition": {"id": "ies.device.test_grid"},
+                "asset_origin": "existing",
+                "properties": {"max_kw": {"value": 100, "unit": "kW"}},
+                "predefined_interfaces": {},
+                "economics": {
+                    "energy_tariffs": {
+                        "import_e": {
+                            "direction": "purchase",
+                            "tax_category": "op_elec",
+                            "pricing": {
+                                "kind": "time_series",
+                                "mode": "data_repeat",
+                                "path": "data/p.csv",
+                            },
+                            "max_capacity_charge": {
+                                "rate": {"value": "33", "unit": "CNY/kW"},
+                            },
+                        },
+                    },
+                },
+            },
+            "load": {
+                "definition": {"id": "ies.device.test_load"},
+                "asset_origin": "existing",
+                "properties": {},
+                "predefined_interfaces": {"demand_e": {"mode": "constant", "value": 10}},
+            },
+            "gen": {
+                "definition": {"id": "ies.device.test_gen"},
+                "asset_origin": "new",
+                "properties": {"cap_kw": {"value": 0, "unit": "kW"}},
+                "predefined_interfaces": {},
+                "economics": {"construction": [], "maintenance": []},
+            },
+        },
+        "connections": {"c1": {"from": "grid.import_e", "to": "load.in_e"}},
+        "finance": {
+            "profile_id": "codex-reg-1",
+            "ref": {"kind": "object", "object_id": "fin-1"},
+            "revision": 1,
+        },
+        "planning": {
+            "objective": {"sense": "maximize", "expression": "system.after_tax_npv"},
+            "variables": {
+                "gen_cap": {
+                    "device_ref": "gen",
+                    "parameter": "cap_kw",
+                    "lower_bound": "0",
+                    "upper_bound": "0",
+                    "unit": "kW",
+                },
+            },
+            "constraints": {},
+        },
+        "outputs": {"series": [], "metrics": []},
+        "extensions": {},
+    }
+    res_ok = validate_assembly_doc(
+        base_doc,
+        package_dir=tmp_path,
+        finance_snapshots={"fin-1": finance},
+        device_documents=descriptors,
+    )
+    assert res_ok.ok, res_ok.diagnostics
+    assert res_ok.artifact is not None
+    canon = json.loads(res_ok.artifact.canonical_text)
+    assert (
+        canon["devices"]["grid"]["economics"]["energy_tariffs"]["import_e"]["max_capacity_charge"][
+            "tax_category"
+        ]
+        == "op_elec"
+    )
+    # Explicit identical tax_category must produce byte-identical canonical_text
+    doc_explicit = json.loads(json.dumps(base_doc))
+    doc_explicit["devices"]["grid"]["economics"]["energy_tariffs"]["import_e"]["max_capacity_charge"][
+        "tax_category"
+    ] = "op_elec"
+    res_exp = validate_assembly_doc(
+        doc_explicit,
+        package_dir=tmp_path,
+        finance_snapshots={"fin-1": finance},
+        device_documents=descriptors,
+    )
+    assert res_exp.ok and res_exp.artifact is not None
+    assert res_ok.artifact.canonical_text == res_exp.artifact.canonical_text
+
+    # Finding #1 negative: malformed path price CSV reports parser diagnostics (not AttributeError)
+    (csv_dir / "bad.csv").write_text("step,price\n0,0.5\n", encoding="utf-8")
+    doc_bad_csv = json.loads(json.dumps(base_doc))
+    doc_bad_csv["devices"]["grid"]["economics"]["energy_tariffs"]["import_e"]["pricing"]["path"] = (
+        "data/bad.csv"
+    )
+    res_bad_csv = validate_assembly_doc(
+        doc_bad_csv,
+        package_dir=tmp_path,
+        finance_snapshots={"fin-1": finance},
+        device_documents=descriptors,
+    )
+    assert not res_bad_csv.ok
+    assert any(d.code.startswith("PRICE-CSV-") for d in res_bad_csv.diagnostics)
+
+    # Finding #2: missing/null pricing must fail structural gate (no artifact)
+    doc_no_pricing = json.loads(json.dumps(base_doc))
+    del doc_no_pricing["devices"]["grid"]["economics"]["energy_tariffs"]["import_e"]["pricing"]
+    res_no_pricing = validate_assembly_doc(
+        doc_no_pricing,
+        package_dir=tmp_path,
+        finance_snapshots={"fin-1": finance},
+        device_documents=descriptors,
+    )
+    assert not res_no_pricing.ok and res_no_pricing.artifact is None
+    assert any(
+        d.location and d.location.get("field", "").endswith(".pricing")
+        for d in res_no_pricing.diagnostics
+    )
+
+
+def test_codex_review_year_zero_vat_movement_and_composite_asset_parity(tmp_path: Path) -> None:
+    """Verify Finding #7: year-0 VAT-bearing cash_movement + composite asset solves with exact parity."""
+    descriptors, contribs = _parse_models(_GRID_DEVICE_YAML, _LOAD_DEVICE_YAML, _GEN_DEVICE_YAML)
+    finance = EffectiveFinanceConfig.from_dict(
+        {
+            "schema": "ies.effective-finance-config",
+            "schema_version": "1.0.0",
+            "profile_id": "codex-reg-y0",
+            "currency": "CNY",
+            "base_year": 2026,
+            "price_basis": "tax_inclusive",
+            "credit_pools": {
+                "vat_main": {
+                    "opening_credit": {"value": "0", "unit": "CNY"},
+                    "receivable_policy": "end_receivable",
+                    "refunds": [],
+                },
+            },
+            "tax_categories": {
+                "op_site_vat": {
+                    "kind": "operating",
+                    "display_name": "Site Prep VAT",
+                    "vat_rate": {"value": "0.10", "unit": "1"},
+                    "deductible_ratio": {"value": "1", "unit": "1"},
+                    "credit_pool": "vat_main",
+                    "cit_included": False,
+                },
+                "cap_site": {
+                    "kind": "capital",
+                    "display_name": "Site Asset",
+                    "vat_rate": {"value": "0", "unit": "1"},
+                    "deductible_ratio": {"value": "1", "unit": "1"},
+                    "credit_pool": None,
+                    "depreciation": {
+                        "method": "straight_line",
+                        "life_years": 2,
+                        "residual_ratio": {"value": "0", "unit": "1"},
+                        "salvage_recovery": False,
+                    },
+                },
+                "op_elec": {
+                    "kind": "operating",
+                    "display_name": "Elec",
+                    "vat_rate": {"value": "0.10", "unit": "1"},
+                    "deductible_ratio": {"value": "1", "unit": "1"},
+                    "credit_pool": "vat_main",
+                    "cit_included": True,
+                },
+            },
+            "surtaxes": {},
+            "income_tax": {
+                "enabled": True,
+                "rate": {"value": "0.25", "unit": "1"},
+                "loss_carryforward_years": 0,
+                "opening_losses": [],
+            },
+            "net_cashflows": {},
+            "amounts": {
+                "site_fee": {
+                    "unit": "CNY",
+                    "axis": "scalar",
+                    "constant": {"value": "1100", "unit": "CNY"},
+                    "terms": {},
+                },
+            },
+            "cash_movements": {
+                "site_prep": {
+                    "amount": {"kind": "amount", "id": "site_fee", "period": {"kind": "scalar"}},
+                    "direction": "outflow",
+                    "tax_category": "op_site_vat",
+                    "recognition": {"kind": "at", "at": {"kind": "financial_year", "year": 0}},
+                    "payments": [{"offset": 0, "ratio": "1"}],
+                },
+            },
+            "assets": {
+                "site_asset": {
+                    "tax_category": "cap_site",
+                    "basis_from": {
+                        "kind": "movement",
+                        "id": "site_prep",
+                        "basis": "net_basis",
+                        "period": {"kind": "financial_year", "year": 0},
+                    },
+                    "capitalized_at": {"kind": "financial_year", "year": 0},
+                    "available_from": 1,
+                },
+            },
+        }
+    )
+    evaluation = EvaluationInput(
+        evaluation_years=1,
+        construction_period=0,
+        operation_years=1,
+        discount_rate=Decimal("0"),
+        construction_payments=(ConstructionPayment(t=0, ratio=Decimal("1")),),
+    )
+    doc = {
+        "schema": "ies.assembly",
+        "schema_version": "1.0.0",
+        "assembly": {"id": "y0_vat", "name": "Year 0 VAT Movement"},
+        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+        "devices": {
+            "grid": {
+                "definition": {"id": "ies.device.test_grid"},
+                "asset_origin": "existing",
+                "properties": {"max_kw": {"value": 100, "unit": "kW"}},
+                "predefined_interfaces": {},
+                "economics": {
+                    "energy_tariffs": {
+                        "import_e": {
+                            "direction": "purchase",
+                            "tax_category": "op_elec",
+                            "pricing": {"kind": "constant", "value": {"value": "1", "unit": "CNY/kWh"}},
+                        },
+                    },
+                },
+            },
+            "load": {
+                "definition": {"id": "ies.device.test_load"},
+                "asset_origin": "existing",
+                "properties": {},
+                "predefined_interfaces": {"demand_e": {"mode": "constant", "value": 1}},
+            },
+            "gen": {
+                "definition": {"id": "ies.device.test_gen"},
+                "asset_origin": "new",
+                "properties": {"cap_kw": {"value": 0, "unit": "kW"}},
+                "predefined_interfaces": {},
+                "economics": {"construction": [], "maintenance": []},
+            },
+        },
+        "connections": {"c1": {"from": "grid.import_e", "to": "load.in_e"}},
+        "finance": {
+            "profile_id": "codex-reg-y0",
+            "ref": {"kind": "object", "object_id": "fin-snap"},
+            "revision": 1,
+        },
+        "planning": {
+            "objective": {"sense": "maximize", "expression": "system.after_tax_npv"},
+            "variables": {
+                "gen_cap": {
+                    "device_ref": "gen",
+                    "parameter": "cap_kw",
+                    "lower_bound": "0",
+                    "upper_bound": "0",
+                    "unit": "kW",
+                },
+            },
+            "constraints": {},
+        },
+        "outputs": {"series": [], "metrics": []},
+        "extensions": {},
+    }
+    gen_facts, eval_doc, _, _ = _solve_bundle_and_evaluate(
+        doc=doc,
+        finance=finance,
+        evaluation=evaluation,
+        descriptors=descriptors,
+        contribs_by_dev_id=contribs,
+        series=(
+            MaterializedSeries(
+                device="load",
+                interface="demand_e",
+                mode="constant",
+                resolution="1h",
+                point_count=8760,
+                values=tuple(1.0 for _ in range(8760)),
+                source={"kind": "constant"},
+            ),
+        ),
+        tmp_path=tmp_path,
+    )
+    _assert_parity(gen_facts, eval_doc)
+    # site_prep raw=1100 tax_inclusive @ 10% -> deductible_input=100 confirmed in m1, net_basis=1000
+    m1_cat = next(
+        r
+        for r in eval_doc["tax_cash"]["vat_categories"]
+        if r["tax_category"] == "op_site_vat" and r["month"] == 1
+    )
+    assert abs(float(m1_cat["deductible_input"]) - 100.0) < 1e-4
+    # Composite asset basis=1000, 2y SL -> year 1 depreciation = 500
+    dep_y1 = next(
+        r
+        for r in eval_doc["tax_cash"]["depreciation"]
+        if r["base_from"] == "site_asset" and r["year"] == 1
+    )
+    assert abs(float(dep_y1["amount"]) - 500.0) < 1e-4
+
+
+def test_codex_review_migration_replaces_active_17_drafts_and_is_idempotent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify Finding #6: active 1.7 drafts with legacy bindings/maintenance are replaced cleanly."""
+    from sqlalchemy.orm import Session
+
+    from iesplan import project as project_domain
+    from iesplan.application.projects.content_objects import (
+        load_content_object,
+        store_content_object,
+    )
+    from iesplan.config import settings as app_settings
+    from iesplan.db import Base
+    from iesplan.identity.persistence import User
+    from iesplan.project.persistence import Draft, ProjectVersion
+    from iesplan.storage import service as storage_service
+    from iesplan.storage.adapters.filesystem import FileSystemBlobStore
+
+    monkeypatch.setattr(app_settings, "data_dir", tmp_path)
+    monkeypatch.setattr(storage_service, "_blob_store", FileSystemBlobStore())
+
+    eng = sa.create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(eng)
+    with Session(eng) as db:
+        user = User(username="migrator", display_name="Migrator", status="active")
+        db.add(user)
+        db.flush()
+
+        # Project 1: 1.7 active draft with legacy finance_binding / tariff_bindings / maintenance_expenses
+        p1 = project_domain.create_project(
+            db,
+            name="Legacy 1.7 Project",
+            owner_id=user.id,
+            created_by=user.id,
+            baseline_resolution="1h",
+            baseline_start_year=2026,
+            baseline_scenario_mode="single",
+        )
+        legacy_content = project_domain.initial_content("zh-CN")
+        legacy_content["model"]["devices"] = [
+            {
+                "name": "grid1",
+                "device_type": "ies.device.grid_connection",
+                "kind": "existing",
+                "tariff_bindings": {"p_import": "grid_import"},
+                "demand_bindings": {"p_import": "peak"},
+            },
+            {
+                "name": "bat1",
+                "device_type": "ies.device.battery",
+                "kind": "new",
+                "finance_binding": "factory_battery",
+            },
+        ]
+        legacy_content["task_working_inputs"] = {"maintenance_expenses": [{"year": 5, "amount": "1000"}]}
+        old_oid = store_content_object(db, legacy_content)
+        old_draft = project_domain.create_draft(
+            db, project_id=p1.id, content_object_id=old_oid, updated_by=user.id
+        )
+        # Sealed historical project_version must stay completely untouched!
+        ver = ProjectVersion(
+            project_id=p1.id,
+            version_no=1,
+            name="v1",
+            created_by=user.id,
+            source_draft_id=old_draft.id,
+            source_draft_revision=old_draft.revision,
+            reason="sealed 1.7 version",
+            baseline_resolution="1h",
+            baseline_start_year=2026,
+            baseline_scenario_mode="single",
+            currency="CNY",
+            schema_version=1,
+            content_object_id=old_oid,
+        )
+        db.add(ver)
+
+        # Project 2: already clean 1.8 active draft (must NOT be touched)
+        p2 = project_domain.create_project(
+            db,
+            name="Clean 1.8 Project",
+            owner_id=user.id,
+            created_by=user.id,
+            baseline_resolution="1h",
+            baseline_start_year=2026,
+            baseline_scenario_mode="single",
+        )
+        v18_content = project_domain.initial_content("zh-CN")
+        v18_content["model"]["devices"] = [
+            {"name": "gen1", "device_type": "acme.gen", "kind": "new", "economics": {"construction": []}}
+        ]
+        p2_oid = store_content_object(db, v18_content)
+        p2_draft = project_domain.create_draft(
+            db, project_id=p2.id, content_object_id=p2_oid, updated_by=user.id
+        )
+        db.commit()
+        p1_id, p2_id, old_draft_id, p2_draft_id = p1.id, p2.id, old_draft.id, p2_draft.id
+
+    with eng.begin() as conn:
+        changed = v1_8_0_device_bound_economics.upgrade_device_bound_economics(conn)
+        assert changed >= 2
+        # Second run is strictly idempotent
+        assert v1_8_0_device_bound_economics.upgrade_device_bound_economics(conn) == 0
+
+    with Session(eng) as db:
+        cur1 = project_domain.get_current_draft(db, p1_id)
+        assert cur1 is not None and cur1.id != old_draft_id and cur1.revision == 2
+        cur1_doc = load_content_object(db, cur1.content_object_id)
+        assert cur1_doc["model"]["devices"] == []
+        assert "task_working_inputs" not in cur1_doc
+        old_row = db.get(Draft, old_draft_id)
+        assert old_row is not None and old_row.is_current is False
+        # Historical version still points to original untouched 1.7 content object
+        ver_row = db.execute(sa.select(ProjectVersion).where(ProjectVersion.project_id == p1_id)).scalar_one()
+        assert ver_row.content_object_id == old_oid
+        ver_doc = load_content_object(db, ver_row.content_object_id)
+        assert ver_doc["task_working_inputs"]["maintenance_expenses"]
+        # Project 2 clean 1.8 draft untouched
+        cur2 = project_domain.get_current_draft(db, p2_id)
+        assert cur2 is not None and cur2.id == p2_draft_id

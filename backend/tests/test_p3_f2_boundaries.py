@@ -140,7 +140,9 @@ def test_asset_capitalization_availability_and_depreciation_are_separate():
 
     payload["assets"]["unit"] = _asset(capitalized=8, available=9)
     _, artifact, finance, evaluation = _context(payload)
-    check_financial_relation_inputs(evaluation, artifact, finance)  # future formation is not forced into E
+    with pytest.raises(InvalidRequestError) as err_late:
+        check_financial_relation_inputs(evaluation, artifact, finance)
+    assert err_late.value.params["reason"] == "asset_available_from_outside_operation_years"
 
 
 def test_shared_source_fractions_are_exact_and_full_deduction_conflicts():
@@ -403,19 +405,69 @@ def test_asset_book_depreciation_decoupled_from_income_tax_graph():
     assert not any(key[0] == "income_tax" for key in nodes)
 
 
-def test_year_zero_taxable_movement_unsupported():
+def test_year_zero_taxable_movement_supported_and_ordered_before_m1_vat():
     payload = _profile()
     payload["cash_movements"]["purchase"] = _movement(year=0, tax_category="op_cap_feed")
-    _, artifact, finance, evaluation = _context(payload)
-    with pytest.raises(InvalidRequestError) as error:
-        check_financial_relation_inputs(evaluation, artifact, finance)
-    assert error.value.params["reason"] == "year_zero_taxable_movement_unsupported"
-    assert error.value.location["field"].endswith("purchase.recognition")
-
-    # 零税率或无税科目在 year=0 放行
-    payload["cash_movements"]["purchase"]["tax_category"] = "op_exempt"
-    _, artifact, finance, evaluation = _context(payload)
+    doc, artifact, finance, evaluation = _context(payload)
     check_financial_relation_inputs(evaluation, artifact, finance)
+
+    graph = financial_dependency_graph(doc, finance, evaluation)
+    assert graph.unresolved == ()
+    mov_key = ("movement", "purchase", "financial_year", 0, "raw")
+    pool_key = ("pool", "main_pool", "tax_month", 1, "paid")
+    assert mov_key in graph.order and pool_key in graph.order
+    assert graph.order.index(mov_key) < graph.order.index(pool_key)
+
+
+def test_out_of_range_maintenance_schedule_and_asset_available_from_rejected():
+    payload = _profile()
+    doc, artifact, finance, evaluation = _context(payload)
+    # evaluation has K=1, E=4 -> operation_years N=3
+    doc_bad_sched = json.loads(artifact.canonical_text)
+    doc_bad_sched["devices"]["gen1"] = {
+        "definition": {"id": "acme.gen"},
+        "asset_origin": "new",
+        "properties": {},
+        "predefined_interfaces": {},
+        "economics": {
+            "maintenance": [
+                {
+                    "id": "overhaul",
+                    "kind": "annual_series",
+                    "tax_category": "op_exempt",
+                    "schedule": {"4": {"value": "100", "unit": "CNY"}},
+                }
+            ]
+        },
+    }
+    bad_art = SimpleNamespace(canonical_text=json.dumps(doc_bad_sched))
+    with pytest.raises(InvalidRequestError) as error:
+        check_financial_relation_inputs(evaluation, bad_art, finance)
+    assert error.value.params["reason"] == "maintenance_schedule_outside_operation_years"
+    assert error.value.params["year"] == 4
+    assert error.value.params["operation_years"] == 3
+
+    payload_bad_asset = _profile()
+    payload_bad_asset["cash_movements"]["purchase"] = _movement(year=1, tax_category="op_cap_feed")
+    payload_bad_asset["assets"] = {
+        "late": {
+            "tax_category": "cap_equip",
+            "basis_from": {
+                "kind": "movement",
+                "id": "purchase",
+                "basis": "net_basis",
+                "period": {"kind": "financial_year", "year": 1},
+            },
+            "capitalized_at": {"kind": "financial_year", "year": 1},
+            "available_from": 4,
+        }
+    }
+    _, art2, fin2, eval2 = _context(payload_bad_asset)
+    with pytest.raises(InvalidRequestError) as err2:
+        check_financial_relation_inputs(eval2, art2, fin2)
+    assert err2.value.params["reason"] == "asset_available_from_outside_operation_years"
+    assert err2.value.params["available_from"] == 4
+    assert err2.value.params["operation_years"] == 3
 
 
 def test_direct_asset_basis_cannot_hide_an_out_of_range_period():

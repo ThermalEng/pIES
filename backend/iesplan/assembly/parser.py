@@ -637,7 +637,12 @@ class _DocBuilder:
         self._local_id(m.get("tax_category"), f"{field}.tax_category")
         if "aggregation" in m:
             self._enum(m.get("aggregation"), _AGGREGATIONS, f"{field}.aggregation")
-        pricing = self._require_map(m.get("pricing"), f"{field}.pricing")
+        raw_pricing = m.get("pricing")
+        if raw_pricing is None:
+            self._diag(ASM_SYN_FIELD, f"{field}.pricing", {"reason": "missing_field", "key": "pricing"})
+            pricing = None
+        else:
+            pricing = self._require_map(raw_pricing, f"{field}.pricing")
         if pricing is not None:
             pkind = self._enum(pricing.get("kind"), _PRICING_KINDS, f"{field}.pricing.kind")
             if pkind == "constant":
@@ -660,7 +665,16 @@ class _DocBuilder:
                             f"{field}.pricing.{key}",
                             {"reason": "unknown_key", "key": key},
                         )
-                months = self._require_map(pricing.get("months"), f"{field}.pricing.months")
+                raw_months = pricing.get("months")
+                if raw_months is None:
+                    self._diag(
+                        ASM_SYN_FIELD,
+                        f"{field}.pricing.months",
+                        {"reason": "missing_field", "key": "months"},
+                    )
+                    months = None
+                else:
+                    months = self._require_map(raw_months, f"{field}.pricing.months")
                 if months is not None:
                     missing_m = _MONTH_KEYS - set(months)
                     extra_m = set(months) - _MONTH_KEYS
@@ -721,7 +735,8 @@ class _DocBuilder:
                     if key not in ("rate", "tax_category"):
                         self._diag(ASM_SYN_PARSE, f"{mf}.{key}", {"reason": "unknown_key", "key": key})
                 self._check_money_atom_shape(mcc.get("rate"), f"{mf}.rate")
-                self._local_id(mcc.get("tax_category"), f"{mf}.tax_category")
+                if "tax_category" in mcc and mcc["tax_category"] is not None:
+                    self._local_id(mcc["tax_category"], f"{mf}.tax_category")
 
     def _build_construction_list(self, value: Any, field: str) -> None:
         if not isinstance(value, list):
@@ -784,7 +799,16 @@ class _DocBuilder:
                         self._diag(ASM_SYN_PARSE, f"{mf}.{key}", {"reason": "unknown_key", "key": key})
                 if "property" in mm and mm["property"] is not None:
                     self._str(mm, "property", f"{mf}.property", required=True)
-                sched = self._require_map(mm.get("schedule"), f"{mf}.schedule")
+                raw_sched = mm.get("schedule")
+                if raw_sched is None:
+                    self._diag(
+                        ASM_SYN_FIELD,
+                        f"{mf}.schedule",
+                        {"reason": "missing_field", "key": "schedule"},
+                    )
+                    sched = None
+                else:
+                    sched = self._require_map(raw_sched, f"{mf}.schedule")
                 if sched is not None:
                     for yr_key, yr_val in sched.items():
                         self._check_money_atom_shape(yr_val, f"{mf}.schedule.{yr_key}")
