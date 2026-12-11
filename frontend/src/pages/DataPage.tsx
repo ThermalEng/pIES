@@ -11,7 +11,6 @@ import {
   createSampleDataset,
   datasetProfile,
 } from '../features/datasets'
-import { getProject } from '../features/projects'
 import { downloadBlob } from '../shared/download'
 import { DiagnosticsList } from '../components/DiagnosticsList'
 import { useWorkbench } from './workbench'
@@ -913,7 +912,6 @@ export function DataPage() {
 
   const [datasets, setDatasets] = useState<Dataset[] | null>(null)
   const [versions, setVersions] = useState<Record<number, DatasetVersion[]>>({})
-  const [draftUsage, setDraftUsage] = useState<DraftDatasetUsage | undefined>(undefined)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
@@ -924,6 +922,16 @@ export function DataPage() {
   const [templateBusy, setTemplateBusy] = useState(false)
   const [refreshTick, setRefreshTick] = useState(0)
 
+  // 仅当工作台已持有缓存项目主体（例如从系统建模页切回数据管理页）时通过 Provider
+  // 重读最新草稿以同步刚保存的设备引用；首载或整页刷新由 Provider 自身加载，避免重复 GET /projects/:id。
+  const hasCachedProjectOnMount = useRef(project !== null && !projectLoading && !projectError)
+  useEffect(() => {
+    if (hasCachedProjectOnMount.current) {
+      void refreshDetailed()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pid])
+
   useEffect(() => {
     let cancelled = false
     async function load() {
@@ -933,11 +941,7 @@ export function DataPage() {
       setVersions({})
       setVersionsTarget(null)
       try {
-        // 同步读取最新项目草稿以准确反映建模页刚刚保存的设备引用关系
-        const [page, freshProject] = await Promise.all([
-          listDatasets({ project_id: pid, limit: 100 }),
-          getProject(pid),
-        ])
+        const page = await listDatasets({ project_id: pid, limit: 100 })
         if (cancelled) return
         const entries = await Promise.all(
           page.items.map(async (ds) => {
@@ -948,7 +952,6 @@ export function DataPage() {
         if (cancelled) return
         setDatasets(page.items)
         setVersions(Object.fromEntries(entries))
-        setDraftUsage(freshProject.draft?.dataset_usage)
       } catch (err) {
         if (!cancelled) setLoadError(errorMessage(err))
       } finally {
@@ -1000,7 +1003,7 @@ export function DataPage() {
   }
 
   const proj = project as Project
-  const effectiveUsage = draftUsage ?? proj.draft?.dataset_usage
+  const effectiveUsage = proj.draft?.dataset_usage
 
   if (loading && !datasets) {
     return (

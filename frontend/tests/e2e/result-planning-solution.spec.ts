@@ -35,11 +35,27 @@ test.describe('S3-A: 规划解参数预览与历史来源', () => {
     const token = await loginToken(apiCtx.request, username, password)
     const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, profileId)
 
-    // 加第二台同类型热泵 hp2(仅并网, 热侧不接, 1.8.0 设备内聚 economics)。
+    // 加第二台同类型热泵 hp2(仅并网, 热侧不接, 1.8.0 设备内聚 economics)，
+    // 同时让 load1 引用脚手架样例 e2e-sample v1（供结果页历史数据来源不变性验证）。
+    const initDsList = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}/datasets`, undefined, token)
+    const sampleDs = initDsList.datasets.find((d: { dataset: { name: string } }) => d.dataset.name === 'e2e-sample')
+    const sampleDetail = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}/datasets/${sampleDs.dataset.id}`, undefined, token)
+    const sampleVid: number = sampleDetail.versions[0].id
     const view0 = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}`, undefined, token)
     const put2 = await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
       expected_revision: view0.draft.revision,
       commands: [
+        {
+          id: 's3a-grid-headroom', unit: 'model', type: 'model.upsert_device',
+          payload: { name: 'grid1', params: { max_import_power_kw: 5000, max_export_power_kw: 200 } },
+        },
+        {
+          id: 's3a-load1-sample', unit: 'model', type: 'model.upsert_device',
+          payload: {
+            name: 'load1',
+            params: { peak_power_kw: 2500, electricity_demand: { mode: 'data_repeat', dataset_version_id: sampleVid } },
+          },
+        },
         {
           id: 's3a-dev-hp2', unit: 'model', type: 'model.upsert_device',
           payload: {

@@ -1393,7 +1393,7 @@ def _prepare_build_project(
     }
     config_cases.save_planning_config(db, pid, planning, user.id)
     revision = _set_explicit_calc(client, pid, user, revision)
-    _bind_and_freeze(client, pid, user, load_vid, revision=revision)
+    _bind_and_freeze(client, pid, user, None, revision=revision)
     return pid
 
 
@@ -1669,7 +1669,7 @@ def _prepare_hp_project(client: TestClient, db: Session, user) -> int:
     }
     config_cases.save_planning_config(db, pid, planning, user.id)
     revision = _set_explicit_calc(client, pid, user, revision)
-    _bind_and_freeze(client, pid, user, heat_vid, revision=revision)
+    _bind_and_freeze(client, pid, user, None, revision=revision)
     return pid
 
 
