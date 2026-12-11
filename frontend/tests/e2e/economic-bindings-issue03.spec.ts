@@ -131,25 +131,39 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
   await page.getByLabel('maintenance[1].unit_cost.value').fill('0.008')
   await page.getByLabel('maintenance[1].unit_cost.unit').fill('CNY/kWh')
 
-  // 逐年维护(annual_series)：校验重复年份拒绝覆盖原记录 + 支持单年份删除
+  // 逐年维护(annual_series)：校验逐键输入多位年份不串行重排、重复年份拒绝覆盖原记录 + 支持单年份删除
   await page.locator('#mp-maint-add-btn').click()
   await page.locator('#mp-maint-id-2').fill('overhaul')
   await page.locator('#mp-maint-kind-2').selectOption('annual_series')
   await page.locator('#mp-maint-cat-2').selectOption('cap_equip')
-  await page.getByLabel('maintenance[2].year[1]', { exact: true }).fill('5')
-  await page.getByLabel('maintenance[2].schedule[5].value').fill('12000')
+  const y1Input = page.getByLabel('maintenance[2].year[1]', { exact: true })
+  await y1Input.fill('2')
+  await y1Input.press('Enter')
+  await page.getByLabel('maintenance[2].schedule[2].value').fill('12000')
   await page.getByRole('button', { name: /\+ 添加运营年|\+ Add year/ }).click()
-  await page.getByLabel('maintenance[2].year[6]', { exact: true }).fill('10')
-  await page.getByLabel('maintenance[2].schedule[10].value').fill('25000')
-  // 将第 5 年改为已存在的第 10 年：必须报错提示冲突且保留原有第 5 年与第 10 年记录
-  await page.getByLabel('maintenance[2].year[5]', { exact: true }).fill('10')
+  const y3Input = page.getByLabel('maintenance[2].year[3]', { exact: true })
+  await y3Input.fill('5')
+  await y3Input.press('Enter')
+  await page.getByLabel('maintenance[2].schedule[5].value').fill('25000')
+  // 真实逐键输入：在 {2: 12000, 5: 25000} 下选中第 5 年逐键输入 "10" 并提交，不得因键重排串改第 2 年
+  const y5Input = page.getByLabel('maintenance[2].year[5]', { exact: true })
+  await y5Input.click()
+  await y5Input.selectText()
+  await y5Input.pressSequentially('10')
+  await y5Input.press('Enter')
+  await expect(page.getByLabel('maintenance[2].schedule[2].value')).toHaveValue('12000')
+  await expect(page.getByLabel('maintenance[2].schedule[10].value')).toHaveValue('25000')
+  // 将第 2 年改为已存在的第 10 年：失焦/回车必须报错提示冲突且保留原有第 2 年与第 10 年记录
+  const y2Input = page.getByLabel('maintenance[2].year[2]', { exact: true })
+  await y2Input.fill('10')
+  await y2Input.press('Enter')
   await expect(econPanel.getByRole('alert')).toContainText(/运营年 10 已存在|Operating year 10 already exists/)
   await expect(page.getByLabel('maintenance[2].schedule[10].value')).toHaveValue('25000')
-  await expect(page.getByLabel('maintenance[2].schedule[5].value')).toHaveValue('12000')
-  // 删除第 5 年，仅保留第 10 年
-  await page.getByRole('button', { name: 'remove maintenance[2].year[5]', exact: true }).click()
+  await expect(page.getByLabel('maintenance[2].schedule[2].value')).toHaveValue('12000')
+  // 删除第 2 年，仅保留第 10 年 (25000)
+  await page.getByRole('button', { name: 'remove maintenance[2].year[2]', exact: true }).click()
   await expect(page.getByLabel('maintenance[2].schedule[10].value')).toHaveValue('25000')
-  await expect(page.getByLabel('maintenance[2].schedule[5].value')).toHaveCount(0)
+  await expect(page.getByLabel('maintenance[2].schedule[2].value')).toHaveCount(0)
 
   // 切换到 YAML 模式确认可无损查看并保存
   await page.getByTestId('mp-econ-mode-yaml').click()

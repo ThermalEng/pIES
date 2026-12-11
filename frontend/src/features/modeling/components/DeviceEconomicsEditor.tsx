@@ -312,21 +312,29 @@ function AnnualSeriesScheduleEditor({
     })
   }, [schedule])
 
-  const handleYearChange = (yr: string, raw: string) => {
+  const commitYearRename = (yr: string) => {
+    const raw = yearDrafts[yr]
+    if (raw === undefined) return
     const result = renameAnnualSeriesYear(schedule, yr, raw)
-    if (result.ok) {
-      setConflictYear(null)
-      setYearDrafts((prev) => {
-        if (!(yr in prev)) return prev
-        const copy = { ...prev }
-        delete copy[yr]
-        return copy
-      })
-      if (result.schedule !== schedule) onChange(result.schedule)
+    if (!result.ok) {
+      if (result.reason === 'duplicate') {
+        setConflictYear(result.conflictYear ?? raw.trim())
+      } else {
+        setYearDrafts((prev) => {
+          const copy = { ...prev }
+          delete copy[yr]
+          return copy
+        })
+      }
       return
     }
-    setYearDrafts((prev) => ({ ...prev, [yr]: raw }))
-    setConflictYear(result.reason === 'duplicate' ? (result.conflictYear ?? raw.trim()) : null)
+    setConflictYear(null)
+    setYearDrafts((prev) => {
+      const copy = { ...prev }
+      delete copy[yr]
+      return copy
+    })
+    if (result.schedule !== schedule) onChange(result.schedule)
   }
 
   return (
@@ -338,21 +346,22 @@ function AnnualSeriesScheduleEditor({
             : `Operating year ${conflictYear} already exists; existing entry preserved. Use another year or remove the conflicting entry first.`}
         </Alert>
       ) : null}
-      {Object.entries(schedule).map(([yr, atom], rowIdx) => (
-        <div key={rowIdx} className="ies-flex" style={{ gap: '4px', alignItems: 'center' }}>
+      {Object.entries(schedule).map(([yr, atom]) => (
+        <div key={yr} className="ies-flex" style={{ gap: '4px', alignItems: 'center' }}>
           <Input
             aria-label={`maintenance[${itemIdx}].year[${yr}]`}
             value={yearDrafts[yr] ?? yr}
             disabled={disabled}
             style={{ maxWidth: '58px' }}
-            onChange={(e) => handleYearChange(yr, e.target.value)}
-            onBlur={() => {
-              if (yearDrafts[yr] !== undefined && !yearDrafts[yr].trim()) {
-                setYearDrafts((prev) => {
-                  const copy = { ...prev }
-                  delete copy[yr]
-                  return copy
-                })
+            onChange={(e) => {
+              setConflictYear(null)
+              setYearDrafts((prev) => ({ ...prev, [yr]: e.target.value }))
+            }}
+            onBlur={() => commitYearRename(yr)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                commitYearRename(yr)
               }
             }}
           />
