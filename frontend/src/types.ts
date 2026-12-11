@@ -331,10 +331,10 @@ export type EnergyTariffPricing =
   | { kind: 'monthly_daily'; months: Record<string, { ref: string; series_meta: PriceSeriesMeta }> }
   | { kind: 'monthly_tiered'; tiers: MonthlyTierEntry[] }
 
-/** 1.8.0 存量设备端口可选最大容量费(按自然月峰值功率计费)。 */
+/** 1.8.0 存量设备端口可选最大容量费(按自然月峰值功率计费；tax_category 可省略以继承端口科目)。 */
 export interface MaxCapacityChargeSpec {
   rate: MonetaryAmountAtom
-  tax_category: string
+  tax_category?: string
 }
 
 /** 1.8.0 存量设备单端口能源计价声明。 */

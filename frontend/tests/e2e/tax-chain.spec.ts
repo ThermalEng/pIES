@@ -482,8 +482,7 @@ function expectedExcelFinancialPairs(fin: SealedEvaluation): Array<[string, stri
   }
   if (fin.tax_cash.refunds.length === 0) rows.push(['退款计划 / Refunds', '无适用规则 / No applicable rules'])
   for (const item of fin.tax_cash.income) {
-    const label = item.rule ? ` ${item.rule}` : ''
-    const head = `所得税${label} y=${item.year} / Income${label} y=${item.year}`
+    const head = `所得税 y=${item.year} / Income y=${item.year}`
     rows.push([`${head} 税基 / base`, `${item.taxable_base} ${ccy}`])
     rows.push([`${head} 抵亏 / used`, `${item.loss_used} ${ccy}`])
     rows.push([`${head} 新生亏损 / generated`, `${item.loss_generated} ${ccy}`])
@@ -493,18 +492,15 @@ function expectedExcelFinancialPairs(fin: SealedEvaluation): Array<[string, stri
   }
   if (fin.tax_cash.income.length === 0) rows.push(['所得税 / Income tax', '无适用规则 / No applicable rules'])
   for (const item of fin.tax_cash.depreciation) {
-    const identity = typeof item.base_from === 'string' ? item.base_from : JSON.stringify(item.base_from)
-    const catOrRule = item.tax_category || item.rule || ''
     rows.push([
-      `计税折旧 ${catOrRule} ${identity} y=${item.year} / Depreciation ${catOrRule} ${identity} y=${item.year}`,
+      `计税折旧 ${item.tax_category} ${item.base_from} y=${item.year} / Depreciation ${item.tax_category} ${item.base_from} y=${item.year}`,
       `${item.amount} ${ccy}`,
     ])
   }
   if (fin.tax_cash.depreciation.length === 0) rows.push(['计税折旧 / Depreciation', '无适用规则 / No applicable rules'])
   for (const item of fin.tax_cash.loss_balances) {
-    const label = item.rule ? ` ${item.rule}` : ''
     rows.push([
-      `亏损余额${label} ${item.vintage_id} y=${item.year} (可用至y=${item.last_usable_year}) / Loss balance`,
+      `亏损余额 ${item.vintage_id} y=${item.year} (可用至y=${item.last_usable_year}) / Loss balance`,
       `${item.amount} ${ccy}`,
     ])
   }

@@ -96,6 +96,8 @@ const econEditor = require('/tmp/v180-econ-editor.cjs')
     '    pricing:',
     '      kind: constant',
     '      value: { value: "0.65", unit: CNY/kWh }',
+    '    max_capacity_charge:',
+    '      rate: { value: "30", unit: CNY/kW }',
   ].join('\n'))
   assert.equal(econEditor.checkFormRepresentableEconomics('existing', validExisting.value), null)
 

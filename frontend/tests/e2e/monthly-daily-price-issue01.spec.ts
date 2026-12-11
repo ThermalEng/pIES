@@ -212,9 +212,39 @@ test.describe('ISSUE-01 (1.8.0) 设备端口分月典型日价格与真实计费
     await page.reload()
     await expect(page.locator('#finance-overrides-doc')).toHaveValue(/0\.15/)
 
-    // 建模页设备经济参数：合法 YAML 语法但结构未完成时切回表单不崩溃、保留原文并给出提示
+    // 建模页设备经济参数：
+    // 1) 未保存输入在切换 EN/中文界面语言后仍保留原文与 dirty 可保存态；
+    // 2) 省略 max_capacity_charge.tax_category（契约允许继承端口科目）的合法 YAML 可正常切回表单；
+    // 3) 合法 YAML 语法但结构未完成时切回表单不崩溃、保留原文并给出提示。
     await page.goto(`${APP}/projects/${pid}/model`)
     await page.getByText('grid1', { exact: true }).first().click()
+    const priceInput = page.locator('#mp-tariff-const-val-electricity_import')
+    await expect(priceInput).toBeVisible()
+    await priceInput.fill('0.88')
+    await expect(page.locator('#mp-econ-save')).toBeEnabled()
+    await page.getByRole('button', { name: '语言', exact: true }).click()
+    await expect(priceInput).toHaveValue('0.88')
+    await expect(page.locator('#mp-econ-save')).toBeEnabled()
+    await page.getByRole('button', { name: 'Language', exact: true }).click()
+    await expect(priceInput).toHaveValue('0.88')
+
+    await page.getByTestId('mp-econ-mode-yaml').click()
+    const omittedMccCatYaml = [
+      'energy_tariffs:',
+      '  electricity_import:',
+      '    direction: purchase',
+      '    tax_category: op_elec',
+      '    pricing:',
+      '      kind: constant',
+      '      value: { value: "0.7", unit: CNY/kWh }',
+      '    max_capacity_charge:',
+      '      rate: { value: "30", unit: CNY/kW }',
+    ].join('\n')
+    await page.locator('#mp-econ-yaml').fill(omittedMccCatYaml)
+    await page.getByTestId('mp-econ-mode-form').click()
+    await expect(page.locator('#mp-tariff-mcc-rate-electricity_import')).toHaveValue('30')
+    await expect(page.locator('#mp-tariff-mcc-cat-electricity_import')).toHaveValue('')
+
     await page.getByTestId('mp-econ-mode-yaml').click()
     const incompleteYaml = 'energy_tariffs:\n  electricity_import:\n    direction: purchase\n'
     await page.locator('#mp-econ-yaml').fill(incompleteYaml)

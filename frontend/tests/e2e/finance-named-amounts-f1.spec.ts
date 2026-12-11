@@ -149,6 +149,10 @@ test('F1 (1.8.0) overrides named amount -> amount_relation -> same-solve facts -
   const effectiveText = await page.locator('pre.ies-pre').last().textContent() ?? ''
   expect(effectiveText).toContain('capacity_quote')
   expect(effectiveText).toContain('rated_heat_kw')
+  const persistedOverrides = (await requestJson(page.request, 'GET', `/api/projects/${pid}/finance-overrides`)).finance_overrides
+  expect(persistedOverrides.amounts.capacity_quote).toEqual(overrides.amounts.capacity_quote)
+  const persistedEffective = (await requestJson(page.request, 'GET', `/api/projects/${pid}/effective-finance`)).effective_finance_config
+  expect(persistedEffective.amounts.capacity_quote).toEqual(overrides.amounts.capacity_quote)
 
   await page.goto(`/projects/${pid}/planning`)
   await page.getByRole('button', { name: /完整 YAML 文档|Full YAML document/ }).click()

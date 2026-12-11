@@ -113,9 +113,13 @@ export function checkFormRepresentableEconomics(kind: DeviceKind, value: unknown
       } else {
         return `${pfx}.pricing.kind`
       }
-      if (rawTariff.max_capacity_charge !== undefined) {
+      if (rawTariff.max_capacity_charge !== undefined && rawTariff.max_capacity_charge !== null) {
         const mcc = rawTariff.max_capacity_charge
-        if (!isPlainObject(mcc) || !isAmountAtom(mcc.rate) || typeof mcc.tax_category !== 'string') {
+        if (
+          !isPlainObject(mcc)
+          || !isAmountAtom(mcc.rate)
+          || (mcc.tax_category !== undefined && typeof mcc.tax_category !== 'string')
+        ) {
           return `${pfx}.max_capacity_charge`
         }
       }
@@ -300,13 +304,8 @@ export function DeviceEconomicsEditor({
   )
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(() =>
-    initialIncomplete
-      ? (zh
-          ? `当前经济参数结构未完整（缺少或无效字段：${initialIncomplete}），已保留 YAML 视图，请补全后再切换表单。`
-          : `Economics YAML is incomplete (${initialIncomplete}); staying in YAML view until completed.`)
-      : null,
-  )
+  const [incompleteField, setIncompleteField] = useState<string | null>(() => initialIncomplete)
+  const [error, setError] = useState<string | null>(null)
   const [savedMsg, setSavedMsg] = useState<string | null>(null)
   const [newPortName, setNewPortName] = useState<string>('')
 
@@ -329,24 +328,22 @@ export function DeviceEconomicsEditor({
     setNewPortName('')
   }, [deviceId, deviceKind])
 
+  // 仅随设备切换或服务端已保存 economics 事实变化重新水合，严禁依赖界面语言(zh)，
+  // 避免用户编辑未保存参数时点击 EN/中文切换丢弃未保存输入。
   useEffect(() => {
     const cloned = cloneEconomics(economics)
     const empty = isEmptyEconomics(cloned)
     const incomplete = empty ? null : checkFormRepresentableEconomics(deviceKind, cloned)
     setYamlText(empty ? '' : serializeYamlDoc(cloned))
     setDirty(false)
+    setIncompleteField(incomplete)
     if (incomplete) {
       setDraft({})
       setMode('yaml')
-      setError(
-        zh
-          ? `当前经济参数结构未完整（缺少或无效字段：${incomplete}），已保留 YAML 视图，请补全后再切换表单。`
-          : `Economics YAML is incomplete (${incomplete}); staying in YAML view until completed.`,
-      )
     } else {
       setDraft(cloned)
     }
-  }, [deviceId, deviceKind, economics, zh])
+  }, [deviceId, deviceKind, economics])
 
   const updateDraft = (updater: (prev: DeviceEconomics) => DeviceEconomics) => {
     setDraft((prev) => {
@@ -356,6 +353,7 @@ export function DeviceEconomicsEditor({
     })
     setDirty(true)
     setError(null)
+    setIncompleteField(null)
     setSavedMsg(null)
   }
 
@@ -370,11 +368,13 @@ export function DeviceEconomicsEditor({
     if (!yamlText.trim()) {
       setDraft({})
       setError(null)
+      setIncompleteField(null)
       setMode('form')
       return
     }
     const parsed = parseYamlOrJsonObject(yamlText)
     if (parsed.errorKind || !parsed.value) {
+      setIncompleteField(null)
       setError(
         zh
           ? `YAML/JSON 解析失败，请先修正语法${parsed.detail ? `：${parsed.detail}` : ''}`
@@ -384,15 +384,13 @@ export function DeviceEconomicsEditor({
     }
     const incomplete = checkFormRepresentableEconomics(deviceKind, parsed.value)
     if (incomplete) {
-      setError(
-        zh
-          ? `当前 YAML 结构未完整（缺少或无效字段：${incomplete}），无法切换至表单，请在 YAML 中补全。`
-          : `YAML structure is incomplete (${incomplete}); complete it in YAML before switching to Form.`,
-      )
+      setError(null)
+      setIncompleteField(incomplete)
       return
     }
     setDraft(parsed.value as DeviceEconomics)
     setError(null)
+    setIncompleteField(null)
     setMode('form')
   }
 
@@ -457,6 +455,7 @@ export function DeviceEconomicsEditor({
     pool: TaxCategoryOption[],
     onChange: (next: string) => void,
     ariaLabel: string,
+    emptyLabel?: string,
   ) => (
     <Select
       id={id}
@@ -465,7 +464,7 @@ export function DeviceEconomicsEditor({
       disabled={disabled || saving}
       onChange={(e) => onChange(e.target.value)}
     >
-      <option value="">{zh ? '选择财税科目' : 'Select tax category'}</option>
+      <option value="">{emptyLabel ?? (zh ? '选择财税科目' : 'Select tax category')}</option>
       {value && !pool.some((c) => c.id === value) ? (
         <option value={value}>{value}</option>
       ) : null}
@@ -606,6 +605,13 @@ export function DeviceEconomicsEditor({
         </Alert>
       ) : null}
 
+      {incompleteField ? (
+        <Alert variant="error" closable onClose={() => setIncompleteField(null)}>
+          {zh
+            ? `当前 YAML 结构未完整（缺少或无效字段：${incompleteField}），已保留 YAML 视图，请补全后再切换表单。`
+            : `Economics YAML is incomplete (${incompleteField}); staying in YAML view until completed.`}
+        </Alert>
+      ) : null}
       {error ? (
         <Alert variant="error" closable onClose={() => setError(null)}>
           {error}
@@ -629,6 +635,7 @@ export function DeviceEconomicsEditor({
               setYamlText(e.target.value)
               setDirty(true)
               setError(null)
+              setIncompleteField(null)
               setSavedMsg(null)
             }}
             placeholder={
@@ -1080,17 +1087,19 @@ export function DeviceEconomicsEditor({
                         </div>
                         {renderCategorySelect(
                           `mp-tariff-mcc-cat-${portName}`,
-                          tariff.max_capacity_charge.tax_category,
+                          tariff.max_capacity_charge.tax_category ?? '',
                           operatingCats,
-                          (cat) =>
+                          (cat) => {
+                            const nextMcc = { ...tariff.max_capacity_charge! }
+                            if (cat) nextMcc.tax_category = cat
+                            else delete nextMcc.tax_category
                             setPortTariff(portName, {
                               ...tariff,
-                              max_capacity_charge: {
-                                ...tariff.max_capacity_charge!,
-                                tax_category: cat,
-                              },
-                            }),
+                              max_capacity_charge: nextMcc,
+                            })
+                          },
                           `${portName} max capacity tax category`,
+                          zh ? '继承端口科目（默认）' : 'Inherit port category (default)',
                         )}
                       </div>
                     ) : null}
