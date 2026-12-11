@@ -1,8 +1,8 @@
-"""Project binding for finance's named amounts at the public input boundary.
+"""Project binding for finance's named amounts at the public input boundary (1.8.0).
 
-Finance owns file-local identities and dependency validity. This module binds
-only consumed definitions to the project's actual instances, ports and meters;
-trusted snapshots and workers do not call these checks again.
+Finance owns file-local identities, project-entity bans on regional Profiles,
+and same-period DAG validity. This module binds consumed ``amounts`` sources
+to actual project device instances, ports, economics entries, and system blocks.
 """
 
 from __future__ import annotations
@@ -12,7 +12,11 @@ from collections import Counter
 from collections.abc import Mapping
 
 from iesplan.assembly.diags import ASM_PLAN_DIM, ASM_PLAN_SYNTAX, ASM_PLAN_UNDEF, make_asm_diag
-from iesplan.assembly.rules.finance import add_dimensions, driver_dimensions, required_components
+from iesplan.assembly.rules.finance import (
+    add_dimensions,
+    driver_dimensions,
+    nonnegative_instance_lower_bound,
+)
 from iesplan.core.contracts import compile_planning_expression
 from iesplan.core.expression import ExpressionCodeError, ExpressionDimensionError, ExpressionError
 from iesplan.core.units import ALIAS_MAP, UNITS, UnitError, dims_of
@@ -20,7 +24,7 @@ from iesplan.finance import amount_dependency_closure
 
 
 def consumed_amounts(doc: Mapping, finance) -> tuple[str, ...]:
-    """The one deterministic consumption closure shared by submit and generation."""
+    """Deterministic consumption closure shared by submit and generation."""
     roots = {
         target["id"]
         for constraint in (doc.get("planning", {}).get("constraints") or {}).values()
@@ -85,11 +89,7 @@ def _degree(ir):
 
 
 def check_amount_relations(planning: Mapping, finance, diags: list, *, baseline_facts=None) -> None:
-    """Resolve local amount aliases once on planning save or assembly input.
-
-    Evaluation-owned baseline units cannot be inferred at planning-save time;
-    submission binds those units after resolving its frozen baseline.
-    """
+    """Resolve local amount aliases once on planning save or assembly input."""
     reserved = set(planning.get("variables") or {}) | {"step_duration"}
     for constraint_id, entry in sorted((planning.get("constraints") or {}).items()):
         if entry.get("type") != "amount_relation":
@@ -151,117 +151,196 @@ def check_amount_relations(planning: Mapping, finance, diags: list, *, baseline_
             )
 
 
-def _selected_instances(doc, source):
-    bindings = doc["finance_binding"]["instances"]
-    matching = {
-        instance
-        for instance, binding in bindings.items()
-        if binding["type"] == "costed" and binding["finance_type"] == source["finance_type"]
-    }
-    scope = source["scope"]
-    if scope["kind"] == "all_new_instances":
-        return sorted(
-            instance for instance in matching if doc["devices"][instance]["asset_origin"] == "new"
-        ), set()
-    selected = set(scope["instances"])
-    return sorted(selected & matching), selected - matching
-
-
 def check_amount_sources(doc: Mapping, finance, registry: Mapping, diags: list) -> None:
-    """Bind actual source ranges/units once, without evaluating money or solving."""
+    """Bind consumed amount sources to project devices, ports, economics, and system blocks."""
+    devices = doc.get("devices") or {}
+    planning_variables = (doc.get("planning") or {}).get("variables") or {}
+    currency_dims = dict(dims_of(finance.currency))
+
     for amount_id in consumed_amounts(doc, finance):
         amount = finance.amounts[amount_id]
         for term_id, term in sorted(amount.terms.items()):
             source = term.source.to_dict()
             kind = source["kind"]
             field = f"effective_finance.amounts.{amount_id}.terms.{term_id}.source"
-            source_dims = []
+            source_dims: list[dict[str, int]] = []
             broken = False
-            period = source.get("period", {"kind": "scalar"})
-            axis = _period_axis(period, amount.axis)
-            if kind in ("driver", "cost"):
-                if kind == "cost":
-                    source = {**source, "finance_type": source["path"].split(".", 1)[0]}
-                selected, invalid = _selected_instances(doc, source)
-                if invalid:
+
+            if kind == "device_property":
+                inst = source["instance"]
+                dev = devices.get(inst)
+                if not isinstance(dev, Mapping):
                     _reject(
                         diags,
                         ASM_PLAN_UNDEF,
-                        field + ".scope",
-                        "amount_scope_wrong_instance",
-                        instances=sorted(invalid),
-                        finance_type=source["finance_type"],
+                        field + ".instance",
+                        "amount_unknown_device",
+                        instance=inst,
                     )
                     broken = True
-                for instance in selected:
-                    binding = doc["finance_binding"]["instances"][instance]
-                    if kind == "cost":
-                        component = source["path"].split(".")[1]
-                        if component not in required_components(doc["devices"][instance]["asset_origin"]):
+                else:
+                    desc = registry.get((dev.get("definition") or {}).get("id"))
+                    if desc is not None:
+                        prop_spec = desc.properties.get(source["property"])
+                        if prop_spec is None:
                             _reject(
                                 diags,
                                 ASM_PLAN_UNDEF,
-                                field + ".scope",
-                                "amount_sunk_component_reference",
-                                instance=instance,
+                                field + ".property",
+                                "amount_unknown_property",
+                                instance=inst,
+                                property=source["property"],
                             )
                             broken = True
-                            continue
-                        continue
-                    target = binding["drivers"].get(source["driver"])
-                    if target is None:
+                        else:
+                            source_dims.append(dict(dims_of(prop_spec.unit)))
+
+            elif kind == "device_flow":
+                inst, iface = source["instance"], source["interface"]
+                dev = devices.get(inst)
+                if not isinstance(dev, Mapping):
+                    _reject(
+                        diags,
+                        ASM_PLAN_UNDEF,
+                        field + ".instance",
+                        "amount_unknown_device",
+                        instance=inst,
+                    )
+                    broken = True
+                else:
+                    desc = registry.get((dev.get("definition") or {}).get("id"))
+                    if desc is not None:
+                        spec = desc.interfaces.get(iface)
+                        if spec is None or spec.type not in ("in", "out"):
+                            _reject(
+                                diags,
+                                ASM_PLAN_UNDEF,
+                                field + ".interface",
+                                "amount_unknown_or_non_unidirectional_interface",
+                                instance=inst,
+                                interface=iface,
+                            )
+                            broken = True
+                        elif not nonnegative_instance_lower_bound(
+                            spec, dev, desc, instance_id=inst, planning_variables=planning_variables
+                        ):
+                            _reject(
+                                diags,
+                                ASM_PLAN_UNDEF,
+                                field + ".interface",
+                                "amount_interface_requires_nonnegative_port",
+                                instance=inst,
+                                interface=iface,
+                            )
+                            broken = True
+                        else:
+                            source_dims.append(driver_dimensions(spec.unit, source["aggregation"]))
+
+            elif kind == "device_cost":
+                inst, target = source["instance"], source["target"]
+                dev = devices.get(inst)
+                if not isinstance(dev, Mapping) or dev.get("asset_origin") != "new":
+                    _reject(
+                        diags,
+                        ASM_PLAN_UNDEF,
+                        field + ".instance",
+                        "amount_device_cost_requires_new_instance",
+                        instance=inst,
+                    )
+                    broken = True
+                else:
+                    econ = dev.get("economics") or {}
+                    parts = target.split(".", 1)
+                    section = econ.get(parts[0]) or []
+                    if len(parts) == 1:
+                        if not section:
+                            _reject(
+                                diags,
+                                ASM_PLAN_UNDEF,
+                                field + ".target",
+                                "amount_device_cost_target_missing",
+                                instance=inst,
+                                target=target,
+                            )
+                            broken = True
+                    elif not any(entry.get("id") == parts[1] for entry in section):
                         _reject(
                             diags,
                             ASM_PLAN_UNDEF,
-                            field,
-                            "amount_driver_binding_missing",
-                            instance=instance,
-                            driver=source["driver"],
+                            field + ".target",
+                            "amount_device_cost_item_missing",
+                            instance=inst,
+                            target=target,
                         )
                         broken = True
-                        continue
-                    descriptor = registry[doc["devices"][instance]["definition"]["id"]]
-                    if "property" in target:
-                        if axis != "scalar":
-                            _reject(
-                                diags,
-                                ASM_PLAN_UNDEF,
-                                field + ".period",
-                                "amount_property_requires_scalar",
-                                instance=instance,
-                            )
-                            broken = True
-                        source_dims.append(dict(dims_of(descriptor.properties[target["property"]].unit)))
+                    if not broken:
+                        source_dims.append(currency_dims)
+
+            elif kind == "device_tariff":
+                inst, iface = source["instance"], source["interface"]
+                dev = devices.get(inst)
+                if not isinstance(dev, Mapping) or dev.get("asset_origin") != "existing":
+                    _reject(
+                        diags,
+                        ASM_PLAN_UNDEF,
+                        field + ".instance",
+                        "amount_device_tariff_requires_existing_instance",
+                        instance=inst,
+                    )
+                    broken = True
+                else:
+                    tariff = ((dev.get("economics") or {}).get("energy_tariffs") or {}).get(iface)
+                    if not isinstance(tariff, Mapping):
+                        _reject(
+                            diags,
+                            ASM_PLAN_UNDEF,
+                            field + ".interface",
+                            "amount_device_tariff_missing",
+                            instance=inst,
+                            interface=iface,
+                        )
+                        broken = True
                     else:
-                        if axis == "scalar":
+                        direction = tariff.get("direction")
+                        basis = source["basis"]
+                        if direction == "purchase" and basis in ("output_tax", "net_revenue"):
                             _reject(
-                                diags,
-                                ASM_PLAN_UNDEF,
-                                field + ".period",
-                                "amount_interface_requires_period",
-                                instance=instance,
+                                diags, ASM_PLAN_UNDEF, field + ".basis",
+                                "amount_tariff_basis_direction_mismatch",
+                                direction=direction, basis=basis,
                             )
                             broken = True
-                        source_dims.append(
-                            driver_dimensions(
-                                descriptor.interfaces[target["interface"]].unit,
-                                target["aggregation"],
+                        elif direction == "sale" and basis in ("deductible_input", "net_basis"):
+                            _reject(
+                                diags, ASM_PLAN_UNDEF, field + ".basis",
+                                "amount_tariff_basis_direction_mismatch",
+                                direction=direction, basis=basis,
                             )
-                        )
-            elif kind in ("tariff", "demand"):
-                binding_table = doc["tariff_bindings" if kind == "tariff" else "demand_bindings"]
-                selector = "price" if kind == "tariff" else "charge"
-                for binding_id in source["bindings"]:
-                    binding = binding_table.get(binding_id)
-                    if binding is None or binding[selector] != source[selector]:
-                        _reject(
-                            diags,
-                            ASM_PLAN_UNDEF,
-                            field + ".bindings",
-                            "amount_binding_wrong_source",
-                            binding=binding_id,
-                        )
-                        broken = True
+                            broken = True
+                        else:
+                            source_dims.append(currency_dims)
+
+            elif kind == "device_max_capacity":
+                inst, iface = source["instance"], source["interface"]
+                dev = devices.get(inst)
+                tariff = (
+                    ((dev.get("economics") or {}).get("energy_tariffs") or {}).get(iface)
+                    if isinstance(dev, Mapping) and dev.get("asset_origin") == "existing"
+                    else None
+                )
+                if not isinstance(tariff, Mapping) or tariff.get("max_capacity_charge") is None:
+                    _reject(
+                        diags,
+                        ASM_PLAN_UNDEF,
+                        field,
+                        "amount_device_max_capacity_missing",
+                        instance=inst,
+                        interface=iface,
+                    )
+                    broken = True
+                else:
+                    source_dims.append(currency_dims)
+
             elif kind == "construction_unit":
                 if source["unit_ref"] not in (doc["planning"].get("construction_units") or {}):
                     _reject(
@@ -272,9 +351,12 @@ def check_amount_sources(doc: Mapping, finance, registry: Mapping, diags: list) 
                         unit_ref=source["unit_ref"],
                     )
                     broken = True
+                else:
+                    source_dims.append({})
+
             elif kind == "system_quantity":
-                block = doc.get("system_equations", {}).get(source["block"], {})
-                variable = block.get("variables", {}).get(source["variable"])
+                block = (doc.get("system_equations") or {}).get(source["block"]) or {}
+                variable = (block.get("variables") or {}).get(source["variable"])
                 if variable is None:
                     _reject(
                         diags,
@@ -287,9 +369,15 @@ def check_amount_sources(doc: Mapping, finance, registry: Mapping, diags: list) 
                     broken = True
                 else:
                     source_dims.append(driver_dimensions(variable["unit"], source["aggregation"]))
-            # File-local amount/cost/tax identities, constant units and DAG are
-            # finance-owned. Maintenance identity and period limits need the
-            # submitted evaluation and are intentionally not guessed here.
+
+            elif kind in ("movement", "asset", "tax"):
+                source_dims.append(currency_dims)
+
+            elif kind == "amount":
+                target_amt = finance.amounts.get(source["id"])
+                if target_amt is not None:
+                    source_dims.append(dict(dims_of(target_amt.unit)))
+
             if broken:
                 continue
             for dimensions in source_dims:
@@ -309,25 +397,6 @@ def check_amount_sources(doc: Mapping, finance, registry: Mapping, diags: list) 
                         actual=actual,
                     )
                     break
-
-    # Direct capitalized cost sources have project-owned scopes too; amount
-    # combinations above already reach the same checker through the closure.
-    for asset_id, asset in finance.assets.items():
-        reference = asset.basis_from
-        if reference.kind != "cost":
-            continue
-        source = reference.to_dict()
-        source["finance_type"] = source["path"].split(".", 1)[0]
-        selected, invalid = _selected_instances(doc, source)
-        invalid.update(instance for instance in selected if doc["devices"][instance]["asset_origin"] != "new")
-        if invalid:
-            _reject(
-                diags,
-                ASM_PLAN_UNDEF,
-                f"effective_finance.assets.{asset_id}.basis_from.scope",
-                "asset_scope_wrong_new_instance",
-                instances=sorted(invalid),
-            )
 
 
 __all__ = ["consumed_amounts", "check_amount_relations", "check_amount_sources"]

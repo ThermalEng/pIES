@@ -1,4 +1,4 @@
-"""Tests for F3 `ies.evaluator.finance@1.0.0` forward financial evaluator stage."""
+"""Tests for F3 `ies.evaluator.finance@1.1.0` forward financial evaluator stage."""
 
 from __future__ import annotations
 
@@ -183,7 +183,6 @@ def _load_campus_frozen_inputs() -> tuple[Any, dict[str, Any], Any, Any, Evaluat
         operation_years=1,
         discount_rate=0.08,
         construction_payments=(),
-        maintenance_expenses=(),
     )
     return artifact, models, materialized, finance, evaluation, resources
 
@@ -195,7 +194,6 @@ def _evaluation_to_dict(ev: EvaluationInput) -> dict[str, Any]:
         "operation_years": ev.operation_years,
         "discount_rate": ev.discount_rate,
         "construction_payments": [{"t": p.t, "ratio": str(p.ratio)} for p in ev.construction_payments],
-        "maintenance_expenses": [],
         "comparison": ev.comparison.to_dict(),
     }
 
@@ -207,9 +205,9 @@ def test_evaluator_finance_manifest_and_offline_minimal_fixture(tmp_path: Path) 
     check_compatibility(manifest)
 
     assert manifest.plugin_id == "ies.evaluator.finance"
-    assert manifest.version == "1.0.0"
+    assert manifest.version == "1.1.0"
     assert manifest.kind == "evaluator"
-    assert manifest.compatibility["pies"] == ">=1.3.0,<2.0.0"
+    assert manifest.compatibility["pies"] == ">=1.8.0,<2.0.0"
     assert list(manifest.consumes) == ["ies.engineering-solution@1.0.0"]
     assert list(manifest.produces) == ["ies.financial-evaluation@1.0.0"]
     assert manifest.parameters_schema["additionalProperties"] is False
@@ -279,10 +277,10 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
     target_cfg = CalculationConfig(
         mode="planning",
         predictions=(),
-        generator="ies.generator.highs_milp@1.1.0",
+        generator="ies.generator.highs_milp@1.2.0",
         solver="ies.solver.highs@1.16.1",
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}},),
         precision="medium",
         time_limit_seconds=120,
         options={"generator": {}, "solver": {}},
@@ -331,7 +329,7 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
         assembly_id="campus_demo",
         calculation_config_id="f3-cfg-1",
         attempt_id="f3-att-1",
-        generator_ref="ies.generator.highs_milp@1.1.0",
+        generator_ref="ies.generator.highs_milp@1.2.0",
         solver_ref="ies.solver.highs@1.16.1",
         executor_ref=EXECUTOR_REF,
         executable_ref=SOLVER_REF,
@@ -375,7 +373,7 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
         device_models=models,
     )
 
-    # Run `ies.evaluator.finance@1.0.0` via `run_plugin` with ONLY solution.json + frozen context
+    # Run `ies.evaluator.finance@1.1.0` via `run_plugin` with ONLY solution.json + frozen context
     # (NO SolverBundle, NO problem.mps, NO variable_map/parameters.json*)
     eval_in = tmp_path / "f3_eval_in"
     eval_out = tmp_path / "f3_eval_out"
@@ -398,7 +396,25 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
     actual_eval = read_financial_evaluation(eval_out / "financial_evaluation.json")
     assert actual_eval["status"] == "evaluated"
     _assert_eval_close(actual_eval, expected_eval)
-    _assert_eval_close(actual_eval, baseline["financial_evaluation"])
+    base_eval = baseline["financial_evaluation"]
+    _assert_eval_close(actual_eval["construction_total"], base_eval["construction_total"])
+    _assert_eval_close(actual_eval["annual_fixed_om"], base_eval["annual_fixed_om"])
+    _assert_eval_close(
+        actual_eval["annual_operation"][0]["energy_net"],
+        base_eval["annual_operation"][0]["energy_net"],
+    )
+    _assert_eval_close(actual_eval["construction_units"], base_eval["construction_units"])
+    assert "vat_categories" in actual_eval["tax_cash"]
+    assert "vat_rules" not in actual_eval["tax_cash"]
+    assert actual_eval["monthly_tiered_bills"] == []
+    assert len(actual_eval["cost_items"]) > 0
+    salvage_total = sum((Decimal(r["amount"]) for r in actual_eval["salvage_recoveries"]), Decimal("0"))
+    assert float(salvage_total) == pytest.approx(1943100.0, rel=1e-7, abs=1e-6)
+    assert float(Decimal(actual_eval["annual_net_flows"][1])) == pytest.approx(
+        float(Decimal(actual_eval["annual_operation"][0]["net"]) + salvage_total),
+        rel=1e-7,
+        abs=1e-6,
+    )
 
 
 def test_f3_independent_algorithm_to_evaluator_without_bundle(tmp_path: Path) -> None:
@@ -589,25 +605,21 @@ def test_f3_complex_tax_serialized_device_models_and_system_quantity_unit_mismat
 
     tax_doc = deepcopy(base_doc)
     tax_doc["devices"]["g"]["properties"] = {"rated_capacity_kwp": {"value": 10.0, "unit": "kWp"}}
+    tax_doc["devices"]["g"]["economics"]["construction"][0]["linear"][0]["property"] = "rated_capacity_kwp"
+    tax_doc["devices"]["g"]["economics"]["maintenance"][1]["interface"] = "electric_out"
+    tax_doc["connections"]["c1"]["from"] = "g.electric_out"
     tax_doc["planning"]["variables"] = {
         "cap_v": {"device_ref": "g", "parameter": "rated_capacity_kwp", "unit": "kWp"}
     }
-    tax_doc["finance_binding"]["instances"]["g"]["drivers"] = {
-        "cap": {"property": "rated_capacity_kwp"},
-        "energy": {"interface": "electric_out", "aggregation": "integrate_positive"},
-    }
-    tax_doc["tariff_bindings"]["sell"]["interface"] = "electric_out"
-    tax_doc["demand_bindings"]["dem"]["interface"] = "electric_out"
 
     tax_sol = deepcopy(base_sol)
     tax_sol["construction_units"][0]["scales"][0]["unit"] = "kWp"
-    tax_sol["series"] = {
-        "g.electric_out": {
-            "instance_id": "g",
-            "variable_id": "electric_out",
-            "unit": "kW",
-            "values": [1.0] * 8760,
-        }
+    tax_sol["series"].pop("g.out_e", None)
+    tax_sol["series"]["g.electric_out"] = {
+        "instance_id": "g",
+        "variable_id": "electric_out",
+        "unit": "kW",
+        "values": [1.0] * 8760,
     }
 
     tax_in = tmp_path / "tax_in"
@@ -620,7 +632,8 @@ def test_f3_complex_tax_serialized_device_models_and_system_quantity_unit_mismat
     }
     from iesplan.computation.stage_inputs import resolve_unit_spec
 
-    tax_req["device_models"] = {"g": pv_contrib}
+    tax_req["device_models"]["g"] = pv_contrib
+    tax_req["port_network"]["buses"][0]["port_refs"] = ["g.electric_out", "grid.export_e"]
     tax_req["unit_conversions"]["kWp"] = resolve_unit_spec("kWp")
     write_json_file(tax_in / "request.json", tax_req)
     write_engineering_solution(tax_in / "solution.json", tax_sol)

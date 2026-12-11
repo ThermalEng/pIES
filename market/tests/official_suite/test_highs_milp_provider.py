@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import MappingProxyType
 
 import pytest
 from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model
@@ -61,7 +60,6 @@ def _evaluation():
         operation_years=1,
         discount_rate=0.08,
         construction_payments=(),
-        maintenance_expenses=(),
     )
 
 
@@ -276,7 +274,12 @@ def test_generate_accepts_bound_time_series_with_prices() -> None:
     """实际绑定的时变价格随第三项价格区接受；未绑定的快照条目不触发。"""
     artifact, models, materialized, finance, config, evaluation = _campus_inputs()
     doc = json.loads(artifact.canonical_text)
-    doc["tariff_bindings"]["import_meter"]["price"] = "grid_import_tou"
+    doc["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"] = {
+        "kind": "time_series",
+        "mode": "data_full",
+        "ref": "test-oid",
+        "series_meta": {"resolution": "1h", "point_count": 8760, "unit": "CNY/kWh"},
+    }
     rebound = ValidatedAssemblyArtifact(
         canonical_text=json.dumps(doc), receipt=ValidationReceipt(),
     )
@@ -286,7 +289,7 @@ def test_generate_accepts_bound_time_series_with_prices() -> None:
         pending_predict=materialized.pending_predict,
         prices=(
             MaterializedPriceSeries(
-                price_id="grid_import_tou",
+                price_id="grid__electricity_import",
                 point_count=8760,
                 resolution="1h",
                 unit="CNY/kWh",
@@ -301,21 +304,18 @@ def test_generate_accepts_bound_time_series_with_prices() -> None:
 
 
 def test_generate_rejects_unknown_price_kind() -> None:
-    """未知价格类型仍明确拒绝（门禁残留分支；三元组无法表示该类型，
-    此处以冻结值对象旁路构造仅为触达门禁）。"""
-    import copy
-
+    """未知价格类型仍明确拒绝（门禁残留分支；经冻结制品旁路构造触达门禁）。"""
     artifact, models, materialized, finance, config, evaluation = _campus_inputs()
-    weird = copy.copy(finance.energy_prices["grid_import"])
-    object.__setattr__(weird, "kind", "weird_kind")
-    tampered = copy.copy(finance)
-    object.__setattr__(
-        tampered, "energy_prices",
-        MappingProxyType({**finance.energy_prices, "grid_import": weird}),
+    doc = json.loads(artifact.canonical_text)
+    doc["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"] = {
+        "kind": "weird_kind",
+    }
+    tampered = ValidatedAssemblyArtifact(
+        canonical_text=json.dumps(doc), receipt=ValidationReceipt(),
     )
     provider = build_registry((HIGHS_MILP_PROVIDER,)).resolve(config)
     with pytest.raises(ComputationUnavailableError) as exc_info:
-        provider.generate(artifact, models, materialized, tampered, config, evaluation)
+        provider.generate(tampered, models, materialized, finance, config, evaluation)
     assert exc_info.value.reason == "unsupported-tariff"
 
 
@@ -483,6 +483,6 @@ def test_step_series_declared_from_variable_path() -> None:
         )
         assert all(col in model_names for col in entry["columns"])
         assert isinstance(entry["scale"], float) and isinstance(entry["offset"], float)
-    assert metadata["generator"] == GENERATOR_REF == "ies.generator.highs_milp@1.1.0"
+    assert metadata["generator"] == GENERATOR_REF == "ies.generator.highs_milp@1.2.0"
     assert bundle.manifest.bundle["generator"] == GENERATOR_REF
     assert bundle.manifest.bundle["contract"] == "ies.solver-bundle.mps@1.0.0"

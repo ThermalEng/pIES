@@ -152,7 +152,7 @@ def _body(**overrides: Any) -> dict[str, Any]:
         "schema_version": "1.0.0",
         "mode": "planning",
         "predictions": [],
-        "generator": "ies.generator.highs_milp@1.1.0",
+        "generator": "ies.generator.highs_milp@1.2.0",
         "solver": "ies.solver.highs@1.16.1",
         "algorithm": None,
         "evaluators": [],
@@ -192,7 +192,6 @@ def _submit(
                 "evaluation_years": 1, "construction_period": 0,
                 "operation_years": 1, "discount_rate": 0.08,
                 "construction_payments": [{"t": 0, "ratio": 1}],
-                "maintenance_expenses": [],
             }
     resp = client.post(f"/api/projects/{pid}/tasks", json=payload, headers=_h(client, user))
     return resp.status_code, resp.json()
@@ -369,7 +368,7 @@ def test_scheduling_config_accepted_without_task_params(
     assert snap is not None
     frozen = dict(snap.calc_config_snapshot)
     assert "task_params" not in frozen
-    assert frozen["mode"] == "planning" and frozen["generator"] == "ies.generator.highs_milp@1.1.0"
+    assert frozen["mode"] == "planning" and frozen["generator"] == "ies.generator.highs_milp@1.2.0"
 
 
 def test_detail_shows_config_revision(client: TestClient, db: Session) -> None:
@@ -793,7 +792,7 @@ def test_missing_generator_registry_is_server_error() -> None:
     )
     from iesplan.core.errors import AppError  # noqa: E402
 
-    body = _body(generator="ies.generator.highs_milp@1.1.0", solver="ies.solver.highs@1.16.1")
+    body = _body(generator="ies.generator.highs_milp@1.2.0", solver="ies.solver.highs@1.16.1")
     try:
         _resolve_execution_refs(body, None, project_id=1)
     except AppError as exc:
@@ -1017,7 +1016,7 @@ def test_unified_algorithm_submit_freezes_14_field_snapshot(
             precisions=("medium",),
             outputs=("solution",),
             capabilities=("network.closed_ports",),
-            evaluators=("ies.evaluator.finance@1.0.0", "custom.evaluator@1.0.0"),
+            evaluators=("ies.evaluator.finance@1.1.0", "custom.evaluator@1.0.0"),
             parameters_schema={"type": "object", "additionalProperties": False},
         )
         ref = descriptor.ref
@@ -1075,7 +1074,7 @@ def test_unified_algorithm_submit_freezes_14_field_snapshot(
         precisions=("medium",),
         outputs=("solution",),
         capabilities=("network.closed_ports",),
-        evaluators=("ies.evaluator.finance@1.0.0", "custom.evaluator@1.0.0"),
+        evaluators=("ies.evaluator.finance@1.1.0", "custom.evaluator@1.0.0"),
         parameters_schema={"type": "object", "additionalProperties": False},
     )
     seed_test_stage_plugin(

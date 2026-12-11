@@ -88,13 +88,12 @@ def test_tax_selectors_use_rule_identity_and_actual_payment_period_not_shared_po
         "currency": "CNY",
         "evaluation_years": 2,
         "tax_cash": {
-            "vat_rules": [
-                {"rule": "sale", "month": m, "output_tax": "7", "deductible_input": "0"} for m in range(1, 25)
-            ],
             "vat": [
                 {
                     "pool": "p",
                     "month": m,
+                    "output_tax": "7",
+                    "deductible_input": "0",
                     "paid": "3",
                     "refund_claimed": "0",
                     "refund_arrived": "0",
@@ -103,9 +102,12 @@ def test_tax_selectors_use_rule_identity_and_actual_payment_period_not_shared_po
                 }
                 for m in range(1, 25)
             ],
+            "vat_categories": [
+                {"tax_category": "sale", "pool": "p", "month": m, "output_tax": "7", "deductible_input": "0"}
+                for m in range(1, 25)
+            ],
             "income": [
                 {
-                    "rule": "cit",
                     "year": y,
                     "taxable_base": "20",
                     "loss_used": "0",
@@ -116,7 +118,7 @@ def test_tax_selectors_use_rule_identity_and_actual_payment_period_not_shared_po
             ],
             "derived": [
                 {
-                    "rule": "levy",
+                    "surtax_id": "levy",
                     "axis": "financial_year",
                     "period": y,
                     "payment_period": y + 1,
@@ -128,11 +130,11 @@ def test_tax_selectors_use_rule_identity_and_actual_payment_period_not_shared_po
         },
     }
     selectors = {
-        "output": {"kind": "tax", "source": {"kind": "rule", "id": "sale"}, "measure": "output_tax"},
+        "output": {"kind": "tax", "source": {"kind": "pool", "id": "p"}, "measure": "output_tax"},
         "pool": {"kind": "tax", "source": {"kind": "pool", "id": "p"}, "measure": "paid"},
         "credit": {"kind": "tax", "source": {"kind": "pool", "id": "p"}, "measure": "receivable"},
-        "cit": {"kind": "tax", "source": {"kind": "rule", "id": "cit"}, "measure": "assessed"},
-        "levy": {"kind": "tax", "source": {"kind": "rule", "id": "levy"}, "measure": "paid"},
+        "cit": {"kind": "tax", "source": {"kind": "income_tax"}, "measure": "assessed"},
+        "levy": {"kind": "tax", "source": {"kind": "surtax", "id": "levy"}, "measure": "paid"},
     }
     facts = select(fin, selectors).facts
     assert facts["output"].values == ("7",) * 24
@@ -141,7 +143,7 @@ def test_tax_selectors_use_rule_identity_and_actual_payment_period_not_shared_po
     assert facts["cit"].values == ("0", "5", "5")
     assert facts["levy"].values == ("0", "0", "2")
     missing = deepcopy(fin)
-    del missing["tax_cash"]["vat_rules"][3]["output_tax"]
+    del missing["tax_cash"]["vat"][3]["output_tax"]
     with pytest.raises(ComparisonError) as error:
         select(missing, selectors)
     assert "facts.output" in error.value.field
@@ -160,11 +162,11 @@ def test_missing_amount_period_and_unknown_tax_are_not_filled_from_current_confi
                 "values": [{"period": 1, "value": "10"}],
             }
         ],
-        "tax_cash": {"vat_rules": [], "vat": [], "income": [], "derived": []},
+        "tax_cash": {"vat_categories": [], "vat": [], "income": [], "derived": []},
     }
     for selector in (
         {"kind": "amount", "id": "budget"},
-        {"kind": "tax", "source": {"kind": "rule", "id": "missing"}, "measure": "paid"},
+        {"kind": "tax", "source": {"kind": "surtax", "id": "missing"}, "measure": "paid"},
     ):
         with pytest.raises(ComparisonError):
             select(fin, {"missing": selector})
@@ -202,7 +204,7 @@ def test_all_non_tax_selector_kinds_preserve_occurrence_payment_and_asset_identi
             }
         ],
         "tax_cash": {
-            "depreciation": [{"base_from": {"kind": "asset", "id": "machine"}, "year": 2, "amount": "9"}]
+            "depreciation": [{"tax_category": "cap_0", "base_from": "machine", "year": 2, "amount": "9"}]
         },
     }
     selectors = {

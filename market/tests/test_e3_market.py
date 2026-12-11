@@ -776,10 +776,10 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
     assert summary["exported_count"] == 25
     assert list((target_repo / "artifacts" / "ies").rglob("official_inject.yaml")) == []
     assert (
-        target_repo / "artifacts/ies/ies.generator.highs_milp/1.1.0/plugin/_ies_shared/finance_rules.py"
+        target_repo / "artifacts/ies/ies.generator.highs_milp/1.2.0/plugin/_ies_shared/finance_rules.py"
     ).is_file()
     assert (
-        target_repo / "artifacts/ies/ies.evaluator.finance/1.0.0/plugin/_ies_shared/finance_rules.py"
+        target_repo / "artifacts/ies/ies.evaluator.finance/1.1.0/plugin/_ies_shared/finance_rules.py"
     ).is_file()
 
     (target_repo / "artifacts" / "acme" / "acme.device.keep" / "r1").mkdir(parents=True)

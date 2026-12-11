@@ -253,11 +253,6 @@ class TestAssemblyBoundaryUniqueness:
             "        path: data/campus_heat.data.csv\n" + gas_device + "\nconnections:",
             1,
         )
-        anchor_binding = "    heat_load:\n      type: none\n"
-        assert anchor_binding in text
-        text = text.replace(
-            anchor_binding, anchor_binding + "    gas1:\n      type: none\n", 1,
-        )
         text = _with_extra_var(
             text,
             _var_block("gas_cap", "gas1", "rated_heat_kw", "0", "500", "kW")

@@ -65,52 +65,50 @@ PROFILE_PAYLOAD: dict = {
         "currency": "CNY",
         "base_year": 2025,
         "price_basis": "tax_inclusive",
-        "cost_method": "fixed_plus_linear",
     },
-    "finance_types": {
-        "pv_system": {
-            "upfront_capex": {
-                "fixed": {"value": "0", "unit": "CNY"},
-                "linear": {"capacity_kw": {"unit_cost": {"value": "3500", "unit": "CNY/kW"}}},
-            },
-            "annual_fixed_om": {
-                "linear": {"capacity_kw": {"unit_cost": {"value": "35", "unit": "CNY/kW/a"}}},
-            },
-            "period_variable_om": {
-                "linear": {"generated_kwh": {"unit_cost": {"value": "0.01", "unit": "CNY/kWh"}}},
-            },
-        },
-        "battery_system": {
-            "upfront_capex": {
-                "linear": {"energy_kwh": {"unit_cost": {"value": "900", "unit": "CNY/kWh"}}},
-            },
-            "annual_fixed_om": {
-                "linear": {"energy_kwh": {"unit_cost": {"value": "18", "unit": "CNY/kWh/a"}}},
-            },
-            "period_variable_om": {
-                "linear": {"cycled_kwh": {"unit_cost": {"value": "0.002", "unit": "CNY/kWh"}}},
-            },
-        },
-    },
-    "energy_prices": {
-        "grid_import": {
-            "carrier": "electricity",
-            "direction": "purchase",
-            "kind": "constant",
-            "value": {"value": "0.7", "unit": "CNY/kWh"},
-        },
-        "pv_export": {
-            "carrier": "electricity",
-            "direction": "sale",
-            "kind": "constant",
-            "value": {"value": "0.4", "unit": "CNY/kWh"},
-        },
-    },
-    "demand_charges": {},
-    "taxes": {},
     "credit_pools": {},
-    "tax_rules": {},
+    "tax_categories": {
+        "cap_equip": {
+            "kind": "capital",
+            "display_name": "设备购置",
+            "vat_rate": {"value": "0", "unit": "1"},
+            "deductible_ratio": {"value": "1", "unit": "1"},
+            "credit_pool": None,
+            "depreciation": {
+                "method": "straight_line",
+                "life_years": 20,
+                "residual_ratio": {"value": "0.05", "unit": "1"},
+                "salvage_recovery": True,
+            },
+        },
+        "op_elec": {
+            "kind": "operating",
+            "display_name": "电力能源",
+            "vat_rate": {"value": "0", "unit": "1"},
+            "deductible_ratio": {"value": "1", "unit": "1"},
+            "credit_pool": None,
+            "cit_included": True,
+        },
+        "op_maint": {
+            "kind": "operating",
+            "display_name": "运维服务",
+            "vat_rate": {"value": "0", "unit": "1"},
+            "deductible_ratio": {"value": "1", "unit": "1"},
+            "credit_pool": None,
+            "cit_included": True,
+        },
+    },
+    "surtaxes": {},
+    "income_tax": {
+        "enabled": False,
+        "rate": {"value": "0.25", "unit": "1"},
+        "loss_carryforward_years": 5,
+        "opening_losses": [],
+    },
     "net_cashflows": {},
+    "amounts": {},
+    "cash_movements": {},
+    "assets": {},
 }
 
 
@@ -119,16 +117,9 @@ def _overrides_payload(profile: FinanceProfile) -> dict:
         "schema": "ies.finance-overrides",
         "schema_version": "1.0.0",
         "profile_ref": {"id": profile.profile_id},
-        "finance_types": {
-            "pv_system": {
-                "upfront_capex": {
-                    "fixed": {"value": "1500", "unit": "CNY"},
-                    "linear": {"capacity_kw": {"unit_cost": {"value": "3200", "unit": "CNY/kW"}}},
-                },
-            },
-        },
-        "energy_prices": {
-            "grid_import": {"kind": "constant", "value": {"value": "0.75", "unit": "CNY/kWh"}},
+        "income_tax": {
+            "rate": {"value": "0.15", "unit": "1"},
+            "loss_carryforward_years": 10,
         },
     }
 
@@ -276,10 +267,9 @@ def test_list_finance_profiles_dedup_latest(client: TestClient, db_session: Sess
     # 同 id 登记不同内容(新内容写入新行)
     profile2_payload = {
         **PROFILE_PAYLOAD,
-        "energy_prices": {
-            **PROFILE_PAYLOAD["energy_prices"],
-            "grid_import": {**PROFILE_PAYLOAD["energy_prices"]["grid_import"],
-                            "value": {"value": "0.71", "unit": "CNY/kWh"}},
+        "income_tax": {
+            **PROFILE_PAYLOAD["income_tax"],
+            "rate": {"value": "0.15", "unit": "1"},
         },
     }
     resp = client.post("/api/finance-profiles", json={"finance_profile": profile2_payload}, headers=headers)
@@ -352,9 +342,9 @@ def test_overrides_save_remerges_effective(client: TestClient, db_session: Sessi
     assert body["revision"] == 2  # 空覆盖(1) + 本次真实覆盖(2)
     # 覆盖生效: 被覆盖叶子为新值, 未覆盖叶子保留
     eff = EffectiveFinanceConfig.from_dict(body["effective_finance_config"])
-    assert eff.finance_types["pv_system"].upfront_capex.fixed.value == Decimal("1500")  # type: ignore[union-attr]
-    assert eff.energy_prices["grid_import"].value.value == Decimal("0.75")  # type: ignore[union-attr]
-    assert eff.energy_prices["pv_export"].value.value == Decimal("0.4")  # type: ignore[union-attr]
+    assert eff.income_tax.rate.value == Decimal("0.15")
+    assert eff.income_tax.loss_carryforward_years == 10
+    assert eff.tax_categories["op_elec"].cit_included is True
     # GET overrides 一致
     resp = client.get(f"/api/projects/{pid}/finance-overrides", headers=headers)
     assert resp.status_code == 200
@@ -364,16 +354,6 @@ def test_overrides_save_remerges_effective(client: TestClient, db_session: Sessi
 def _tax_profile_payload() -> dict:
     payload = dict(PROFILE_PAYLOAD)
     payload["profile"] = {**PROFILE_PAYLOAD["profile"], "id": "cn-tax-demo", "region": "CN-Tax"}
-    payload["taxes"] = {
-        "vat_label": {
-            "display_name": "合成增值税", "tax_type": "value_added_tax",
-            "applies_to": "grid_import",
-        },
-        "income_label": {
-            "display_name": "合成所得税", "tax_type": "income_tax",
-            "applies_to": "pv_export",
-        },
-    }
     payload["credit_pools"] = {
         "main_pool": {
             "opening_credit": {"value": "0", "unit": "CNY"},
@@ -381,39 +361,50 @@ def _tax_profile_payload() -> dict:
             "refunds": [],
         },
     }
-    payload["tax_rules"] = {
-        "operating_vat": {
-            "kind": "vat", "label_ref": "vat_label", "settlement": "monthly",
-            "in_tax": [{"price": "grid_import", "rate": {"value": "0.13", "unit": "1"},
-                        "deductible_ratio": {"value": "1", "unit": "1"}}],
-            "out_tax": [{"price": "pv_export", "rate": {"value": "0.13", "unit": "1"}}],
-            "om_input_tax": [], "maintenance_input_tax": [],
-            "credit_pool": "main_pool", "confirmation": "same_period",
+    payload["tax_categories"] = {
+        "cap_equip": {
+            "kind": "capital",
+            "display_name": "设备购置13%",
+            "vat_rate": {"value": "0.13", "unit": "1"},
+            "deductible_ratio": {"value": "1", "unit": "1"},
+            "credit_pool": "main_pool",
+            "depreciation": {
+                "method": "straight_line",
+                "life_years": 20,
+                "residual_ratio": {"value": "0", "unit": "1"},
+                "salvage_recovery": False,
+            },
         },
-        "income": {
-            "kind": "income_tax", "label_ref": "income_label",
-            "rate": {"value": "0.25", "unit": "1"},
-            "revenue": ["pv_export"], "energy_cost": ["grid_import"],
-            "annual_om": ["pv_system.annual_fixed_om"],
-            "variable_om": ["pv_system.period_variable_om"],
-            "deductible_maintenance": {"mode": "explicit_items", "items": []},
-            "depreciation": [
-                {"base_from": {"kind": "upfront_capex_net", "finance_type": "pv_system", "scope": {"kind": "all_new_instances"}},
-                 "method": "straight_line", "life_years": 20,
-                 "residual": {"value": "0", "unit": "CNY"}, "first_year": 1},
-            ],
-            "loss_carryforward_years": 5, "opening_losses": [],
+        "op_elec": {
+            "kind": "operating",
+            "display_name": "电力13%",
+            "vat_rate": {"value": "0.13", "unit": "1"},
+            "deductible_ratio": {"value": "1", "unit": "1"},
+            "credit_pool": "main_pool",
+            "cit_included": True,
         },
+    }
+    payload["surtaxes"] = {
+        "urban": {
+            "display_name": "城建税",
+            "axis": "tax_month",
+            "base_pool": "main_pool",
+            "rate": {"value": "0.07", "unit": "1"},
+            "payment_lag": 0,
+            "cit_deductible": True,
+        },
+    }
+    payload["income_tax"] = {
+        "enabled": True,
+        "rate": {"value": "0.25", "unit": "1"},
+        "loss_carryforward_years": 5,
+        "opening_losses": [],
     }
     return payload
 
 
 def test_tax_rules_revision_roundtrip_and_effective(client: TestClient, db_session: Session) -> None:
-    """含税则/池的 Profile 登记 → 覆盖保存 → Effective 重合并往返相等。
-
-    写入读回后 tax_rules/credit_pools 相等；旧 Profile 对象不受新覆盖修改
-    （合并前后登记内容复用同一幂等行）。
-    """
+    """含税类/池/附加税/所得税的 Profile 登记 → 覆盖保存 → Effective 重合并往返相等。"""
     headers, pid = _owner(client, db_session, name="tax_owner")
     tax_payload = _tax_profile_payload()
     resp = client.post(
@@ -436,13 +427,13 @@ def test_tax_rules_revision_roundtrip_and_effective(client: TestClient, db_sessi
                              "arrival_period": 15}],
             },
         },
-        "tax_rules": {
-            "income": {
-                "deductible_maintenance": {
-                    "mode": "explicit_items",
-                    "items": [{"year": 2, "position": 1, "deductible": True}],
-                },
+        "surtaxes": {
+            "urban": {
+                "rate": {"value": "0.05", "unit": "1"},
             },
+        },
+        "income_tax": {
+            "rate": {"value": "0.15", "unit": "1"},
         },
     }
     resp = client.put(
@@ -453,18 +444,18 @@ def test_tax_rules_revision_roundtrip_and_effective(client: TestClient, db_sessi
     assert resp.status_code == 200, resp.text
     body = resp.json()
     effective = EffectiveFinanceConfig.from_dict(body["effective_finance_config"])
-    assert effective.tax_rules["income"].deductible_maintenance.items[0].deductible is True  # type: ignore[union-attr]
+    assert effective.income_tax.rate.value == Decimal("0.15")
+    assert effective.surtaxes["urban"].rate.value == Decimal("0.05")
     assert effective.credit_pools["main_pool"].opening_credit.value == Decimal("90000")
     assert [(r.period, r.arrival_period) for r in
             effective.credit_pools["main_pool"].refunds] == [(14, 15)]
-    # 原规则集合完整保留
-    assert set(effective.tax_rules) == {"operating_vat", "income"}
+    assert set(effective.tax_categories) == {"cap_equip", "op_elec"}
     # GET 读回覆盖与发送一致
     resp = client.get(f"/api/projects/{pid}/finance-overrides", headers=headers)
     assert resp.status_code == 200
     reread = FinanceOverrides.from_dict(resp.json()["finance_overrides"])
-    assert reread.to_dict()["tax_rules"]["income"] == FinanceOverrides.from_dict(
-        tax_overrides).to_dict()["tax_rules"]["income"]
+    assert reread.to_dict()["income_tax"] == FinanceOverrides.from_dict(
+        tax_overrides).to_dict()["income_tax"]
     # 登记的 Profile 内容仍为原文（幂等复用同一行，未被覆盖修改）
     again = client.post(
         "/api/finance-profiles", json={"finance_profile": tax_payload}, headers=headers)
@@ -472,7 +463,7 @@ def test_tax_rules_revision_roundtrip_and_effective(client: TestClient, db_sessi
 
 
 def test_overrides_scope_violations_rejected(client: TestClient, db_session: Session) -> None:
-    """越权覆盖(新增 finance_type/price_id/改单位/改 carrier)一律拒绝。"""
+    """越权覆盖(未知池/未知附加税/改单位/改币种/旧字段/非精确 profile_ref)一律拒绝。"""
     headers, pid = _owner(client, db_session)
     _register_profile(client, headers)
     client.put(
@@ -483,33 +474,20 @@ def test_overrides_scope_violations_rejected(client: TestClient, db_session: Ses
     base = _overrides(_profile()).to_dict()
 
     cases: list[dict] = [
-        # 新增 finance_type
-        {**base, "finance_types": {
-            **base["finance_types"],
-            "new_tech": {"upfront_capex": {"fixed": {"value": "1", "unit": "CNY"}}},
+        # 未知抵扣池
+        {**base, "credit_pools": {
+            "unknown_pool": {"opening_credit": {"value": "1", "unit": "CNY"}},
         }},
-        # 新增 price_id
-        {**base, "energy_prices": {
-            **base["energy_prices"],
-            "new_price": {"kind": "constant", "value": {"value": "1", "unit": "CNY/kWh"}},
+        # 未知附加税
+        {**base, "surtaxes": {
+            "unknown_surtax": {"rate": {"value": "0.05", "unit": "1"}},
         }},
-        {
-            **base,
-            "finance_types": {
-                "pv_system": {
-                    "upfront_capex": {
-                        "fixed": {"value": "1500", "unit": "USD"},  # 改单位(且币种不符)
-                    },
-                },
-            },
-        },
-        # 改写 carrier
-        {**base, "energy_prices": {
-            "grid_import": {
-                "carrier": "heat", "direction": "purchase", "kind": "constant",
-                "value": {"value": "1", "unit": "CNY/kWh"},
-            },
+        # 税率超界
+        {**base, "income_tax": {
+            "rate": {"value": "1.5", "unit": "1"},
         }},
+        # 已退役 1.7 顶层字段
+        {**base, "energy_prices": {}},
         # profile_ref 非精确 {id} 形态
         {**base, "profile_ref": {"id": "cn-north-demo", "revision": 1}},
     ]
@@ -818,20 +796,19 @@ def test_profile_reregister_reuses_row_no_drift(
     # 同 profile_id 登记不同内容 → 200 复用既有行(不改写内容)
     profile2_payload = {
         **PROFILE_PAYLOAD,
-        "energy_prices": {
-            **PROFILE_PAYLOAD["energy_prices"],
-            "grid_import": {**PROFILE_PAYLOAD["energy_prices"]["grid_import"],
-                            "value": {"value": "0.71", "unit": "CNY/kWh"}},
+        "income_tax": {
+            **PROFILE_PAYLOAD["income_tax"],
+            "rate": {"value": "0.15", "unit": "1"},
         },
     }
     resp = client.post("/api/finance-profiles", json={"finance_profile": profile2_payload}, headers=headers)
     assert resp.status_code == 200
     assert resp.json()["row"]["id"] == previous_row_id
-    assert resp.json()["finance_profile"]["energy_prices"]["grid_import"]["value"]["value"] == "0.7"
+    assert resp.json()["finance_profile"]["income_tax"]["rate"]["value"] == "0.25"
     # 已绑定项目不漂移: 仍指向既有行与既有内容
     body = client.get(f"/api/projects/{pid}/finance-profile", headers=headers).json()
     assert body["row"]["id"] == previous_row_id
-    assert body["finance_profile"]["energy_prices"]["grid_import"]["value"]["value"] == "0.7"
+    assert body["finance_profile"]["income_tax"]["rate"]["value"] == "0.25"
     # 引用未登记 id → 404(不静默回退)
     resp = client.put(
         f"/api/projects/{pid}/finance-profile",
@@ -958,8 +935,9 @@ def test_net_cashflow_effective_content_and_project_version_freeze(
         json={"finance_overrides": override, "expected_revision": 1}, headers=headers,
     )
     assert resp.status_code == 200, resp.text
-    assert resp.json()["effective_finance_config"]["net_cashflows"]["rebate"]["amount"]["value"]["value"] == "200"
-    assert resp.json()["effective_finance_config"]["schema_version"] == "1.0.0"
+    eff_cfg = resp.json()["effective_finance_config"]
+    assert eff_cfg["net_cashflows"]["rebate"]["amount"]["value"]["value"] == "200"
+    assert eff_cfg["schema_version"] == "1.0.0"
 
     old_row = db_session.execute(
         select(EffectiveFinanceRevision).where(
@@ -1084,7 +1062,7 @@ def test_invalid_overrides_input_rejected_before_write(
     before = _counts()
     assert before[0] >= 1 and before[1] >= 1 and before[2] >= 1
     bad = _overrides_payload(profile)
-    bad["energy_prices"] = {"no_such_price": {"kind": "constant", "value": {"value": "1", "unit": "CNY/kWh"}}}
+    bad["credit_pools"] = {"no_such_pool": {"opening_credit": {"value": "1", "unit": "CNY"}}}
     from iesplan.application.configuration.revisions import InvalidRequestError
 
     with pytest.raises(InvalidRequestError):

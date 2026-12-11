@@ -170,7 +170,7 @@ def _gate_repeat_artifact():
     from test_assembly_artifact import (  # noqa: E402
         _EXPORT_FINANCE,
         _EXPORT_PLANNING,
-        _EXPORT_TARIFF,
+        _HP_ECONOMICS,
         _finance_snapshots,
     )
 
@@ -191,6 +191,7 @@ def _gate_repeat_artifact():
                     "device_type": "ies.device.heat_pump",
                     "kind": "new",
                     "params": {"rated_heat_kw": 600, "cop": 3.5},
+                    "economics": _HP_ECONOMICS,
                 },
                 {
                     "name": "load1",
@@ -224,22 +225,6 @@ def _gate_repeat_artifact():
     result = validate_project_export(
         content,
         finance=dict(_EXPORT_FINANCE),
-        finance_binding={
-            "instances": {
-                "grid1": {"type": "none"},
-                "hp1": {
-                    "type": "costed",
-                    "finance_type": "heat_pump_system",
-                    "drivers": {
-                        "heat_kw": {"property": "rated_heat_kw"},
-                        "consumed_kwh": {"interface": "electricity_in", "aggregation": "integrate_positive"},
-                    },
-                },
-                "load1": {"type": "none"},
-            }
-        },
-        tariff_bindings=dict(_EXPORT_TARIFF),
-        demand_bindings={},
         finance_snapshots=_finance_snapshots(),
         planning=dict(_EXPORT_PLANNING),
         dataset_contents=contents,
@@ -279,7 +264,7 @@ class TestGateAndMaterialize:
         from test_assembly_artifact import (  # noqa: E402
             _EXPORT_FINANCE,
             _EXPORT_PLANNING,
-            _EXPORT_TARIFF,
+            _HP_ECONOMICS,
             _finance_snapshots,
         )
 
@@ -330,6 +315,7 @@ class TestGateAndMaterialize:
                         "device_type": "ies.device.heat_pump",
                         "kind": "new",
                         "params": {"rated_heat_kw": 600, "cop": 3.5},
+                        "economics": _HP_ECONOMICS,
                     },
                     {
                         "name": "load1",
@@ -363,25 +349,6 @@ class TestGateAndMaterialize:
         result = validate_project_export(
             content,
             finance=dict(_EXPORT_FINANCE),
-            finance_binding={
-                "instances": {
-                    "grid1": {"type": "none"},
-                    "hp1": {
-                        "type": "costed",
-                        "finance_type": "heat_pump_system",
-                        "drivers": {
-                            "heat_kw": {"property": "rated_heat_kw"},
-                            "consumed_kwh": {
-                                "interface": "electricity_in",
-                                "aggregation": "integrate_positive",
-                            },
-                        },
-                    },
-                    "load1": {"type": "none"},
-                }
-            },
-            tariff_bindings=dict(_EXPORT_TARIFF),
-            demand_bindings={},
             finance_snapshots=_finance_snapshots(),
             planning=dict(_EXPORT_PLANNING),
             dataset_contents=contents,

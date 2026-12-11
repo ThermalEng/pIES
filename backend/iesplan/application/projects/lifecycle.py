@@ -606,15 +606,15 @@ def _validate_device_type_ref(
 def _cmd_model_upsert_device(content: dict, payload: dict) -> dict:
     """upsert 设备实例(模型内容契约表示；布局位置入 layout 节，domain-model §项目聚合)。
 
-    2.0 设备契约只允许 name/device_type/kind/params/position；额外字段
-    (如无 2.0 去向的 model_fidelity)当场拒绝，不静默丢弃。
-    params 提供即完整替换（含清空）；非对象 params 当场拒绝。
+    2.0 设备契约允许 name/device_type/kind/params/position/economics；额外字段
+    (如无去向的 model_fidelity)当场拒绝，不静默丢弃。
+    params/economics 提供即完整替换（economics 为 null 时清除）；非对象当场拒绝。
     device_type 新建必须提供；引用归属由草稿写入前的项目边界校验判定。
     """
     name = payload.get("name")
     if not isinstance(name, str) or not name:
         raise InvalidRequestError("model.upsert_device 缺少设备名称", code="PROJ-CMD-005")
-    allowed = ("name", "device_type", "kind", "params", "position")
+    allowed = ("name", "device_type", "kind", "params", "position", "economics")
     extra = sorted(k for k in payload if k not in allowed)
     if extra:
         raise InvalidRequestError(
@@ -644,6 +644,18 @@ def _cmd_model_upsert_device(content: dict, payload: dict) -> dict:
                 params={"name": name},
             )
         device["params"] = dict(payload["params"])
+    if "economics" in payload:
+        raw_econ = payload["economics"]
+        if raw_econ is None:
+            device.pop("economics", None)
+        elif not isinstance(raw_econ, dict):
+            raise InvalidRequestError(
+                "设备 economics 必须为对象或 null",
+                code="PROJ-CMD-005",
+                params={"name": name},
+            )
+        else:
+            device["economics"] = dict(raw_econ)
     if "position" in payload:
         content["layout"].setdefault("positions", {})[name] = payload["position"]
     return {"device": name, "stored": True}
@@ -824,46 +836,6 @@ def _cmd_project_set_extensions(content: dict, payload: dict) -> dict:
     return {"stored": True}
 
 
-def _cmd_assembly_set_finance_binding(content: dict, payload: dict) -> dict:
-    """声明设备成本绑定节(装配 finance_binding 原样存入)。
-
-    只做容器形态守卫(实例映射)，类别/driver/量纲由装配闸门判定；
-    起草阶段不复制财务校验(宪法 §2.6)。
-    """
-    instances = payload.get("instances")
-    if not isinstance(instances, dict):
-        raise InvalidRequestError(
-            "assembly.set_finance_binding 需要 instances 对象", code="PROJ-CMD-005"
-        )
-    content["finance_binding"] = {"instances": instances}
-    return {"stored": True, "instances": sorted(instances)}
-
-
-def _cmd_assembly_set_tariff_bindings(content: dict, payload: dict) -> dict:
-    """声明能源计费绑定节(装配 tariff_bindings 原样存入)。
-
-    只做容器形态守卫(条目映射)，价格/载体/方向/序列元数据由装配闸门判定。
-    """
-    bindings = payload.get("bindings")
-    if not isinstance(bindings, dict):
-        raise InvalidRequestError(
-            "assembly.set_tariff_bindings 需要 bindings 对象", code="PROJ-CMD-005"
-        )
-    content["tariff_bindings"] = dict(bindings)
-    return {"stored": True, "bindings": sorted(bindings)}
-
-
-def _cmd_assembly_set_demand_bindings(content: dict, payload: dict) -> dict:
-    """Replace the whole explicit monthly demand meter section."""
-    bindings = payload.get("bindings")
-    if not isinstance(bindings, dict):
-        raise InvalidRequestError(
-            "assembly.set_demand_bindings 需要 bindings 对象", code="PROJ-CMD-005"
-        )
-    content["demand_bindings"] = dict(bindings)
-    return {"stored": True, "bindings": sorted(bindings)}
-
-
 def _cmd_task_set_working_inputs(content: dict, payload: dict) -> dict:
     """暂存任务提交工作输入(任务对话框可编辑态的草稿侧副本)。
 
@@ -910,9 +882,6 @@ _COMMAND_HANDLERS.update(
         "config.set_variable": _cmd_config_set_variable,
         "project.set_language": _cmd_project_set_language,
         "project.set_extensions": _cmd_project_set_extensions,
-        "assembly.set_finance_binding": _cmd_assembly_set_finance_binding,
-        "assembly.set_tariff_bindings": _cmd_assembly_set_tariff_bindings,
-        "assembly.set_demand_bindings": _cmd_assembly_set_demand_bindings,
         "assembly.set_system_equations": _cmd_assembly_set_system_equations,
         "task.set_working_inputs": _cmd_task_set_working_inputs,
     }

@@ -14,7 +14,6 @@ import pytest
 from _compiler_testkit import HIGHS_MILP_PROVIDER
 from _plugin_testkit import (
     StageIOError,
-    dump_safe_yaml,
     load_safe_yaml,
     run_plugin,
     safe_work_in_subpath,
@@ -118,7 +117,6 @@ def _load_campus_inputs(*, assembly_text: str | None = None, samples_dir: Path =
         operation_years=1,
         discount_rate=0.08,
         construction_payments=(),
-        maintenance_expenses=(),
     )
     return artifact, models, resources, finance, evaluation
 
@@ -132,7 +130,6 @@ def _evaluation_to_dict(ev: EvaluationInput) -> dict[str, Any]:
         "construction_payments": [
             {"t": p.t, "ratio": p.ratio} for p in ev.construction_payments
         ],
-        "maintenance_expenses": [],
         "comparison": ev.comparison.to_dict(),
     }
 
@@ -191,6 +188,7 @@ def _campus_with_tou_and_predict(
         encoding="utf-8",
     )
 
+    tou_oid = "sha256:" + "1" * 64
     source_text = (samples_copy / "valid" / "campus.assembly.yaml").read_text(encoding="utf-8")
     updated_text = source_text.replace(
         "      electricity_demand:\n"
@@ -202,12 +200,23 @@ def _campus_with_tou_and_predict(
         "        target_type: load",
         1,
     ).replace(
-        "  import_meter:\n    price: grid_import\n",
-        "  import_meter:\n    price: grid_import_tou\n",
+        "          pricing:\n"
+        "            kind: constant\n"
+        "            value:\n"
+        '              value: "0.7"\n'
+        "              unit: CNY/kWh\n",
+        "          pricing:\n"
+        "            kind: time_series\n"
+        "            mode: data_full\n"
+        f"            ref: {tou_oid}\n"
+        "            series_meta:\n"
+        "              resolution: 1h\n"
+        "              point_count: 8760\n"
+        "              unit: CNY/kWh\n",
         1,
     )
     assert "mode: data_predict" in updated_text
-    assert "price: grid_import_tou" in updated_text
+    assert "kind: time_series" in updated_text
 
     artifact, models, resources, finance, evaluation = _load_campus_inputs(
         assembly_text=updated_text, samples_dir=samples_copy
@@ -229,8 +238,11 @@ def test_frozen_series_inputs_docker_equivalence(tmp_path: Path) -> None:
         pytest.skip(f"Docker daemon or image {PLUGIN_BASE_IMAGE!r} unavailable")
 
     artifact, models, resources, finance, evaluation, tou_csv = _campus_with_tou_and_predict(tmp_path)
-    tou_price = finance.energy_prices["grid_import_tou"]
-    assert tou_price.ref is not None and tou_price.series_meta is not None
+    tou_pricing = json.loads(artifact.canonical_text)["devices"]["grid"]["economics"]["energy_tariffs"][
+        "electricity_import"
+    ]["pricing"]
+    tou_ref = str(tou_pricing["ref"])
+    tou_meta = tou_pricing["series_meta"]
 
     pred_entry = {
         "target": {"instance": "elec_load", "interface": "electricity_demand"},
@@ -243,7 +255,7 @@ def test_frozen_series_inputs_docker_equivalence(tmp_path: Path) -> None:
         generator=GENERATOR_REF,
         solver=SOLVER_REF,
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}},),
         precision="medium",
         time_limit_seconds=600,
         options={"generator": {}, "solver": {}},
@@ -255,12 +267,12 @@ def test_frozen_series_inputs_docker_equivalence(tmp_path: Path) -> None:
     base_mat = materialize_non_predictive_series(artifact, resources, operation_years=1)
     price_series = (
         MaterializedPriceSeries(
-            price_id="grid_import_tou",
+            price_id="grid__electricity_import",
             point_count=8760,
-            resolution=tou_price.series_meta.resolution,
-            unit=tou_price.series_meta.unit,
+            resolution=str(tou_meta["resolution"]),
+            unit=str(tou_meta["unit"]),
             values=read_trusted_price_values(tou_csv),
-            source={"kind": "price_series", "object_id": tou_price.ref},
+            source={"kind": "price_series", "object_id": tou_ref},
         ),
     )
     base_with_prices = MaterializedSet(
@@ -302,7 +314,7 @@ def test_frozen_series_inputs_docker_equivalence(tmp_path: Path) -> None:
     gen_out.mkdir()
 
     all_objects = dict(resources)
-    all_objects[tou_price.ref] = tou_csv
+    all_objects[tou_ref] = tou_csv
     fixed_resources = _stage_hardlinked_objects(gen_in, staging, all_objects)
 
     req_path = write_json_file(
@@ -368,8 +380,11 @@ def test_frozen_series_inputs_docker_equivalence(tmp_path: Path) -> None:
 def test_frozen_series_inputs_with_mounted_prediction_json(tmp_path: Path) -> None:
     """`frozen_series_inputs` reuses mounted `/work/in/prediction.json` over empty `predicted_series`."""
     artifact, models, resources, finance, evaluation, tou_csv = _campus_with_tou_and_predict(tmp_path)
-    tou_price = finance.energy_prices["grid_import_tou"]
-    assert tou_price.ref is not None and tou_price.series_meta is not None
+    tou_pricing = json.loads(artifact.canonical_text)["devices"]["grid"]["economics"]["energy_tariffs"][
+        "electricity_import"
+    ]["pricing"]
+    tou_ref = str(tou_pricing["ref"])
+    tou_meta = tou_pricing["series_meta"]
 
     pred_entry = {
         "target": {"instance": "elec_load", "interface": "electricity_demand"},
@@ -382,7 +397,7 @@ def test_frozen_series_inputs_with_mounted_prediction_json(tmp_path: Path) -> No
         generator=GENERATOR_REF,
         solver=SOLVER_REF,
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}},),
         precision="medium",
         time_limit_seconds=600,
         options={"generator": {}, "solver": {}},
@@ -408,12 +423,12 @@ def test_frozen_series_inputs_with_mounted_prediction_json(tmp_path: Path) -> No
             pending_predict=base_mat.pending_predict,
             prices=(
                 MaterializedPriceSeries(
-                    price_id="grid_import_tou",
+                    price_id="grid__electricity_import",
                     point_count=8760,
-                    resolution=tou_price.series_meta.resolution,
-                    unit=tou_price.series_meta.unit,
+                    resolution=str(tou_meta["resolution"]),
+                    unit=str(tou_meta["unit"]),
                     values=read_trusted_price_values(tou_csv),
-                    source={"kind": "price_series", "object_id": tou_price.ref},
+                    source={"kind": "price_series", "object_id": tou_ref},
                 ),
             ),
         ),
@@ -501,28 +516,29 @@ def test_frozen_series_inputs_monthly_daily_price_equivalence(tmp_path: Path) ->
     samples_copy = tmp_path / "samples"
     shutil.copytree(IESPLAN_SAMPLES, samples_copy)
     month_oids = {str(m): f"sha256:{m:064x}" for m in range(1, 13)}
-    finance_path = samples_copy / "finance" / "campus.effective-finance.yaml"
-    finance_yaml = load_safe_yaml(finance_path.read_text(encoding="utf-8"))
-    finance_yaml["energy_prices"]["grid_import_monthly"] = {
-        "carrier": "electricity",
-        "direction": "purchase",
-        "kind": "monthly_daily",
-        "months": {
-            m: {
-                "ref": oid,
-                "series_meta": {"resolution": "1h", "point_count": 24, "unit": "CNY/kWh"},
-            }
-            for m, oid in month_oids.items()
-        },
-    }
-    finance_path.write_text(dump_safe_yaml(finance_yaml), encoding="utf-8")
-
+    month_lines = "\n".join(
+        f'              "{m}":\n'
+        f"                ref: {oid}\n"
+        "                series_meta:\n"
+        "                  resolution: 1h\n"
+        "                  point_count: 24\n"
+        "                  unit: CNY/kWh"
+        for m, oid in month_oids.items()
+    )
     assembly_text = (samples_copy / "valid" / "campus.assembly.yaml").read_text(encoding="utf-8")
     assembly_text = assembly_text.replace(
-        "  import_meter:\n    price: grid_import\n",
-        "  import_meter:\n    price: grid_import_monthly\n",
+        "          pricing:\n"
+        "            kind: constant\n"
+        "            value:\n"
+        '              value: "0.7"\n'
+        "              unit: CNY/kWh\n",
+        "          pricing:\n"
+        "            kind: monthly_daily\n"
+        "            months:\n"
+        f"{month_lines}\n",
         1,
     )
+    assert "kind: monthly_daily" in assembly_text
     artifact, models, resources, finance, evaluation = _load_campus_inputs(
         assembly_text=assembly_text, samples_dir=samples_copy
     )
@@ -541,7 +557,7 @@ def test_frozen_series_inputs_monthly_daily_price_equivalence(tmp_path: Path) ->
         generator=GENERATOR_REF,
         solver=SOLVER_REF,
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}},),
         precision="medium",
         time_limit_seconds=600,
         options={"generator": {}, "solver": {}},
@@ -556,7 +572,7 @@ def test_frozen_series_inputs_monthly_daily_price_equivalence(tmp_path: Path) ->
         pending_predict=(),
         prices=(
             MaterializedPriceSeries(
-                price_id="grid_import_monthly",
+                price_id="grid__electricity_import",
                 point_count=len(expanded),
                 resolution="1h",
                 unit="CNY/kWh",
@@ -615,7 +631,7 @@ def test_frozen_series_inputs_missing_object_fails_visibly(tmp_path: Path) -> No
         generator=GENERATOR_REF,
         solver=SOLVER_REF,
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}},),
         precision="medium",
         time_limit_seconds=600,
         options={"generator": {}, "solver": {}},

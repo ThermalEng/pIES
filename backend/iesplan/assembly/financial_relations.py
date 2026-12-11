@@ -1,9 +1,10 @@
-"""Pure, period-specific financial dependencies shared by input and generation.
+"""Pure, period-specific financial dependency graph shared by submit and generation (1.8.0).
 
-Keys contain business identities only: (kind, id, axis, period, measure).
-Technical quantities and original costs are terminal leaves, not expanded
-into another operating model. Building this graph never solves or evaluates
-an amount. The public submission boundary owns rejection of cyclic inputs.
+Keys contain business identities only: ``(kind, id, axis, period, measure)``.
+Covers ``amount``, ``movement``, ``asset``, ``pool``, ``surtax``, and ``income_tax``
+on exact tax months ``1..12E`` and evaluation financial years ``1..E`` so cross-period
+carry-forwards resolve deterministically while any same-period cycle leaves ``unresolved``
+non-empty.
 """
 
 from __future__ import annotations
@@ -13,10 +14,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from iesplan.finance import (
-    ConstructionVatRule,
-    DerivedTaxRule,
-    IncomeTaxRule,
-    VatRule,
+    OperatingTaxCategory,
     cash_movement_occurrences,
     expand_amount_period,
     parse_amount_period,
@@ -55,19 +53,17 @@ class FinancialDependencyGraph:
 
 
 def financial_dependency_graph(doc, finance, evaluation) -> FinancialDependencyGraph:
-    """Return immutable selector nodes and deterministic dependency-first order.
-
-    A cyclic graph has a partial order and nonempty ``unresolved``. No
-    diagnostics are emitted here: trusted generation can reuse the same
-    decomposition without running a second public-input validation pass.
-    """
+    """Return immutable period-indexed nodes and deterministic dependency-first order."""
     years = evaluation.evaluation_years
+    construction_period = evaluation.construction_period
     occurrences = {
-        identity: cash_movement_occurrences(movement) for identity, movement in finance.cash_movements.items()
+        identity: cash_movement_occurrences(movement)
+        for identity, movement in finance.cash_movements.items()
     }
-    roots = set()
-    for constraint in doc.get("planning", {}).get("constraints", {}).values():
-        if constraint["type"] != "amount_relation" or not constraint.get("enabled", True):
+
+    roots: set[FinancialNodeKey] = set()
+    for constraint in (doc.get("planning", {}).get("constraints") or {}).values():
+        if constraint.get("type") != "amount_relation" or not constraint.get("enabled", True):
             continue
         for reference in constraint["references"].values():
             if reference["kind"] == "amount":
@@ -86,22 +82,20 @@ def financial_dependency_graph(doc, finance, evaluation) -> FinancialDependencyG
         for identity in finance.assets
         for year in range(1, years + 1)
     )
-    for identity, rule in finance.tax_rules.items():
-        axis = "financial_year" if isinstance(rule, IncomeTaxRule) else "tax_month"
-        if isinstance(rule, DerivedTaxRule):
-            axis = rule.axis
-        measure = "assessed" if isinstance(rule, (IncomeTaxRule, DerivedTaxRule)) else "output_tax"
+    for pool_id in finance.credit_pools:
+        roots.update(("pool", pool_id, "tax_month", month, "paid") for month in range(1, 12 * years + 1))
+    for surtax_id, surtax in finance.surtaxes.items():
+        limit = 12 * years if surtax.axis == "tax_month" else years
+        roots.update(("surtax", surtax_id, surtax.axis, period, "assessed") for period in range(1, limit + 1))
+        roots.update(("surtax", surtax_id, surtax.axis, period, "paid") for period in range(1, limit + 1))
+    if finance.income_tax.enabled:
         roots.update(
-            ("tax_rule", identity, axis, period, measure)
-            for period in range(1, years * (12 if axis == "tax_month" else 1) + 1)
+            ("income_tax", "income_tax", "financial_year", year, "paid")
+            for year in range(1, years + 1)
         )
-    for identity in finance.credit_pools:
-        roots.update(("pool", identity, "tax_month", period, "paid") for period in range(1, 12 * years + 1))
 
-    def reference_edges(reference, axis, period, field):
-        if reference.kind == "maintenance":
-            return []
-        selected_axis, selected = expand_amount_period(reference.period, axis, period)
+    def reference_edges(reference, axis: str, period: int, field: str) -> list[FinancialDependencyEdge]:
+        selected_axis, selected = expand_amount_period(reference.effective_period, axis, period)
         kind = reference.kind
         if kind in ("amount", "movement", "asset"):
             measure = "value" if kind == "amount" else "raw" if kind == "movement" else reference.measure
@@ -110,24 +104,29 @@ def financial_dependency_graph(doc, finance, evaluation) -> FinancialDependencyG
                 for p in selected
             ]
         if kind == "tax":
-            owner = "pool" if reference.source.kind == "pool" else "tax_rule"
-            return [
-                FinancialDependencyEdge(
-                    (owner, reference.source.id, selected_axis, p, reference.measure), field
-                )
-                for p in selected
-            ]
+            src = reference.source
+            if src.kind == "pool":
+                return [
+                    FinancialDependencyEdge(("pool", src.id, selected_axis, p, reference.measure), field)
+                    for p in selected
+                ]
+            if src.kind == "income_tax":
+                return [
+                    FinancialDependencyEdge(
+                        ("income_tax", "income_tax", selected_axis, p, reference.measure), field
+                    )
+                    for p in selected
+                ]
+            if src.kind == "surtax":
+                return [
+                    FinancialDependencyEdge(("surtax", src.id, selected_axis, p, reference.measure), field)
+                    for p in selected
+                ]
         return []
 
-    def confirm_months(entry, at):
-        if entry.confirmation.method == "recognition_period":
-            return (at.period if at.axis == "tax_month" else 12 * at.period,)
-        schedule = next(item for item in entry.confirmation.occurrences if item.at == at)
-        return tuple(item.period for item in schedule.schedule if item.ratio)
-
-    def node_edges(key):
+    def node_edges(key: FinancialNodeKey) -> FinancialDependencyNode:
         kind, identity, axis, period, measure = key
-        edges = []
+        edges: list[FinancialDependencyEdge] = []
         if kind == "amount":
             field = f"effective_finance.amounts.{identity}"
             for term_id, term in finance.amounts[identity].terms.items():
@@ -142,116 +141,112 @@ def financial_dependency_graph(doc, finance, evaluation) -> FinancialDependencyG
             field = f"effective_finance.assets.{identity}.basis_from"
             if measure == "basis":
                 edges.extend(reference_edges(finance.assets[identity].basis_from, "scalar", 0, field))
-            elif measure == "book_value" or any(
-                entry.base_from.kind == "asset"
-                and entry.base_from.id == identity
-                and evaluation.construction_period + entry.first_year
-                <= period
-                < evaluation.construction_period + entry.first_year + entry.life_years
-                for rule in finance.tax_rules.values()
-                if isinstance(rule, IncomeTaxRule)
-                for entry in rule.depreciation
-            ):
+            else:
                 edges.append(FinancialDependencyEdge(("asset", identity, "scalar", 0, "basis"), field))
         elif kind == "pool":
             field = f"effective_finance.credit_pools.{identity}"
-            if measure in ("paid", "credit_balance"):
-                if period > 1:
+            if measure in ("paid", "credit_balance", "receivable") and period > 1:
+                edges.append(
+                    FinancialDependencyEdge(("pool", identity, axis, period - 1, "credit_balance"), field)
+                )
+            for mid, mov in finance.cash_movements.items():
+                if mov.tax_category is None:
+                    continue
+                cat = finance.tax_categories[mov.tax_category]
+                if (
+                    not isinstance(cat, OperatingTaxCategory)
+                    or cat.credit_pool != identity
+                    or not cat.vat_rate.value
+                ):
+                    continue
+                if mov.direction == "outflow" and not cat.deductible_ratio.value:
+                    continue
+                for at in occurrences[mid]:
+                    confirm_month = at.period if at.axis == "tax_month" else max(1, 12 * at.period)
+                    if confirm_month == period:
+                        edges.append(
+                            FinancialDependencyEdge(
+                                ("movement", mid, at.axis, at.period, "raw"),
+                                f"effective_finance.cash_movements.{mid}.tax_category",
+                            )
+                        )
+        elif kind == "surtax":
+            surtax = finance.surtaxes[identity]
+            field = f"effective_finance.surtaxes.{identity}"
+            if measure == "paid":
+                source_period = period - surtax.payment_lag
+                if source_period >= 1:
                     edges.append(
-                        FinancialDependencyEdge(("pool", identity, axis, period - 1, "credit_balance"), field)
+                        FinancialDependencyEdge(
+                            ("surtax", identity, axis, source_period, "assessed"),
+                            f"{field}.payment_lag",
+                        )
                     )
-                for rule_id, rule in finance.tax_rules.items():
-                    if isinstance(rule, (VatRule, ConstructionVatRule)) and rule.credit_pool == identity:
-                        edges.extend(
-                            FinancialDependencyEdge(("tax_rule", rule_id, axis, period, value), field)
-                            for value in ("output_tax", "deductible_input")
+            elif surtax.rate.value:
+                edges.extend(reference_edges(surtax.effective_base_from, axis, period, f"{field}.base_from"))
+        elif kind == "income_tax":
+            field = "effective_finance.income_tax"
+            if measure != "taxable_base":
+                edges.append(
+                    FinancialDependencyEdge(("income_tax", "income_tax", axis, period, "taxable_base"), field)
+                )
+                for prev in range(max(1, period - finance.income_tax.loss_carryforward_years), period):
+                    edges.append(
+                        FinancialDependencyEdge(
+                            ("income_tax", "income_tax", axis, prev, "taxable_base"),
+                            f"{field}.loss_carryforward_years",
+                        )
+                    )
+            else:
+                for mid, mov in finance.cash_movements.items():
+                    if mov.tax_category is None:
+                        continue
+                    cat = finance.tax_categories[mov.tax_category]
+                    if not isinstance(cat, OperatingTaxCategory) or not cat.cit_included:
+                        continue
+                    for at in occurrences[mid]:
+                        year = max(1, at.period) if at.axis == "financial_year" else (at.period + 11) // 12
+                        if year == period:
+                            edges.append(
+                                FinancialDependencyEdge(
+                                    ("movement", mid, at.axis, at.period, "raw"),
+                                    f"effective_finance.cash_movements.{mid}",
+                                )
+                            )
+                for sid, surtax in finance.surtaxes.items():
+                    if not surtax.cit_deductible:
+                        continue
+                    selected = (
+                        (period,)
+                        if surtax.axis == "financial_year"
+                        else range(12 * (period - 1) + 1, 12 * period + 1)
+                    )
+                    edges.extend(
+                        FinancialDependencyEdge(
+                            ("surtax", sid, surtax.axis, p, "assessed"),
+                            f"effective_finance.surtaxes.{sid}.cit_deductible",
+                        )
+                        for p in selected
+                    )
+                for asid, asset in finance.assets.items():
+                    cat = finance.tax_categories[asset.tax_category]
+                    start = construction_period + asset.available_from
+                    if start <= period < start + cat.depreciation.life_years:
+                        edges.append(
+                            FinancialDependencyEdge(
+                                ("asset", asid, "scalar", 0, "basis"),
+                                f"effective_finance.assets.{asid}",
+                            )
                         )
         else:
-            rule = finance.tax_rules[identity]
-            field = f"effective_finance.tax_rules.{identity}"
-            if isinstance(rule, DerivedTaxRule):
-                if measure == "paid":
-                    source_period = period - rule.payment_lag
-                    if source_period >= 1:
-                        edges.append(
-                            FinancialDependencyEdge(
-                                ("tax_rule", identity, axis, source_period, "assessed"),
-                                field + ".payment_lag",
-                            )
-                        )
-                elif rule.rate.value:
-                    edges.extend(reference_edges(rule.base_from, axis, period, field + ".base_from"))
-            elif isinstance(rule, VatRule):
-                component = "movement_output_tax" if measure == "output_tax" else "movement_input_tax"
-                entries = getattr(rule, component)
-                for index, entry in enumerate(entries):
-                    if not entry.rate.value or (measure != "output_tax" and not entry.deductible_ratio.value):
-                        continue
-                    for at in occurrences[entry.movement]:
-                        if period in confirm_months(entry, at):
-                            edges.append(
-                                FinancialDependencyEdge(
-                                    ("movement", entry.movement, at.axis, at.period, "raw"),
-                                    f"{field}.{component}[{index}]",
-                                )
-                            )
-            elif isinstance(rule, IncomeTaxRule):
-                if measure != "taxable_base":
-                    edges.append(
-                        FinancialDependencyEdge(("tax_rule", identity, axis, period, "taxable_base"), field)
-                    )
-                    # Ordered loss usage depends on prior bases, not on their
-                    # tax payments. This retains actual forward loss links.
-                    for previous in range(max(1, period - rule.loss_carryforward_years), period):
-                        edges.append(
-                            FinancialDependencyEdge(
-                                ("tax_rule", identity, axis, previous, "taxable_base"),
-                                field + ".loss_carryforward_years",
-                            )
-                        )
-                else:
-                    for component in ("movement_revenue", "movement_cost"):
-                        for movement_id in getattr(rule, component):
-                            for at in occurrences[movement_id]:
-                                year = (
-                                    max(1, at.period)
-                                    if at.axis == "financial_year"
-                                    else (at.period + 11) // 12
-                                )
-                                if year == period:
-                                    edges.append(
-                                        FinancialDependencyEdge(
-                                            ("movement", movement_id, at.axis, at.period, "raw"),
-                                            f"{field}.{component}",
-                                        )
-                                    )
-                    for tax_id in rule.derived_tax_cost:
-                        tax_axis = finance.tax_rules[tax_id].axis
-                        selected = (
-                            (period,)
-                            if tax_axis == "financial_year"
-                            else range(12 * (period - 1) + 1, 12 * period + 1)
-                        )
-                        edges.extend(
-                            FinancialDependencyEdge(
-                                ("tax_rule", tax_id, tax_axis, p, "assessed"), field + ".derived_tax_cost"
-                            )
-                            for p in selected
-                        )
-                    for index, entry in enumerate(rule.depreciation):
-                        start = evaluation.construction_period + entry.first_year
-                        if entry.base_from.kind == "asset" and start <= period < start + entry.life_years:
-                            edges.append(
-                                FinancialDependencyEdge(
-                                    ("asset", entry.base_from.id, "scalar", 0, "basis"),
-                                    f"{field}.depreciation[{index}].base_from",
-                                )
-                            )
+            field = f"effective_finance.{kind}.{identity}"
         return FinancialDependencyNode(
-            key, tuple(sorted(set(edges), key=lambda edge: (edge.dependency, edge.field_path))), field
+            key,
+            tuple(sorted(set(edges), key=lambda edge: (edge.dependency, edge.field_path))),
+            field,
         )
 
-    nodes = {}
+    nodes: dict[FinancialNodeKey, FinancialDependencyNode] = {}
     pending = list(sorted(roots, reverse=True))
     while pending:
         key = pending.pop()
@@ -259,15 +254,16 @@ def financial_dependency_graph(doc, finance, evaluation) -> FinancialDependencyG
             continue
         node = node_edges(key)
         nodes[key] = node
-        pending.extend(dependency for dependency in reversed(node.dependencies) if dependency not in nodes)
+        pending.extend(dep for dep in reversed(node.dependencies) if dep not in nodes)
+
     remaining = {key: len(node.dependencies) for key, node in nodes.items()}
-    consumers = defaultdict(list)
+    consumers: dict[FinancialNodeKey, list[FinancialNodeKey]] = defaultdict(list)
     for key, node in nodes.items():
-        for dependency in node.dependencies:
-            consumers[dependency].append(key)
+        for dep in node.dependencies:
+            consumers[dep].append(key)
     ready = [key for key, count in remaining.items() if count == 0]
     heapq.heapify(ready)
-    order = []
+    order: list[FinancialNodeKey] = []
     while ready:
         key = heapq.heappop(ready)
         order.append(key)
@@ -276,14 +272,16 @@ def financial_dependency_graph(doc, finance, evaluation) -> FinancialDependencyG
             if remaining[consumer] == 0:
                 heapq.heappush(ready, consumer)
     return FinancialDependencyGraph(
-        tuple(nodes[key] for key in sorted(nodes)), tuple(sorted(roots)), tuple(order)
+        tuple(nodes[key] for key in sorted(nodes)),
+        tuple(sorted(roots)),
+        tuple(order),
     )
 
 
 __all__ = [
-    "FinancialNodeKey",
     "FinancialDependencyEdge",
-    "FinancialDependencyNode",
     "FinancialDependencyGraph",
+    "FinancialDependencyNode",
+    "FinancialNodeKey",
     "financial_dependency_graph",
 ]

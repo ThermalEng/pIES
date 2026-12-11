@@ -252,7 +252,7 @@ def _submit_tax_calc_task(client: TestClient, db: Session) -> int:
     pid = _prepare_tax_loop(client, db, user)
     cfg_body = {
         **dict(_CONFIG_BODY),
-        "evaluators": [{"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}}],
+        "evaluators": [{"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}}],
     }
     rev = _save_config_body(client, pid, user, cfg_body)
     status, body = _submit_task(
@@ -432,11 +432,11 @@ class TestComputeChainEndToEnd:
         assert sealed["compute_result"]["receipt_id"] == sealed["receipt"]["receipt_id"]
         assert sealed["receipt"]["status"] == "succeeded"
         assert sealed["receipt"]["executable_ref"] == "ies.solver.highs@1.16.1"
-        assert sealed["bundle_manifest"]["bundle"]["generator"] == ("ies.generator.highs_milp@1.1.0")
+        assert sealed["bundle_manifest"]["bundle"]["generator"] == ("ies.generator.highs_milp@1.2.0")
         snapshot = worker_app.get_snapshot_record(db, task.calc_snapshot_id)
         assert snapshot is not None
         assert sealed["bundle_manifest"]["bundle"] == {
-            "generator": "ies.generator.highs_milp@1.1.0",
+            "generator": "ies.generator.highs_milp@1.2.0",
             "contract": "ies.solver-bundle.mps@1.0.0",
         }
         assert sealed["receipt"]["executor_ref"] == snapshot.executor
@@ -477,7 +477,7 @@ class TestComputeChainEndToEnd:
         assert sealed["outcome"] == "normal_completion"
         assert sealed["compute_result"]["math_status"] == "solved"
         assert sealed["receipt"]["bundle_id"] == f"snapshot-{snapshot.id}:attempt-{claim.attempt_id}"
-        assert sealed["bundle_manifest"]["bundle"]["generator"] == "ies.generator.highs_milp@1.1.0"
+        assert sealed["bundle_manifest"]["bundle"]["generator"] == "ies.generator.highs_milp@1.2.0"
 
         fin = sealed["financial_evaluation"]
         assert fin["schema"] == "ies.financial-evaluation"
@@ -488,9 +488,10 @@ class TestComputeChainEndToEnd:
             "schema", "schema_version", "status", "perspective", "evaluation_years",
             "construction_period", "operation_years", "currency", "price_basis",
             "base_year", "profile_id", "discount_rate", "construction_total",
-            "construction_total_unit", "annual_fixed_om", "payments_applied", "net_cashflows",
-            "construction_units", "cost_items", "amounts", "cash_movements", "assets",
-            "annual_operation", "monthly_demand", "tax_cash", "annual_net_flows", "evaluation",
+            "construction_total_unit", "annual_fixed_om", "payments_applied",
+            "salvage_recoveries", "net_cashflows", "construction_units", "cost_items",
+            "amounts", "cash_movements", "assets", "annual_operation", "monthly_demand",
+            "monthly_tiered_bills", "tax_cash", "annual_net_flows", "evaluation",
             "comparison",
         }
         assert fin["construction_units"] == []  # 未声明建设单元仍保留公开结果字段
@@ -498,7 +499,10 @@ class TestComputeChainEndToEnd:
         assert fin["amounts"] == []
         assert fin["cash_movements"] == []
         assert fin["assets"] == []
-        assert fin["tax_cash"]["derived"] == []
+        assert len(fin["tax_cash"]["derived"]) == 12
+        for row in fin["tax_cash"]["derived"]:
+            assert float(row["assessed"]) == pytest.approx(0.0, abs=1e-9)
+            assert float(row["paid"]) == pytest.approx(0.0, abs=1e-9)
         # K=0/E=1/N=1：单池 12 月 VAT 全零（无计费绑定，留抵恒零强制成立）。
         vat = fin["tax_cash"]["vat"]
         assert len(vat) == 12
@@ -506,9 +510,9 @@ class TestComputeChainEndToEnd:
             assert row["pool"] == "main_pool"
             for key in ("paid", "refund_claimed", "refund_arrived", "carry", "receivable"):
                 assert float(row[key]) == pytest.approx(0.0, abs=1e-9)
-        # 所得税单规则单年：无利润故税为零；负税基全部转为新生亏损。
+        # 所得税单年：无利润故税为零；负税基全部转为新生亏损。
         income = fin["tax_cash"]["income"]
-        assert [(row["rule"], row["year"]) for row in income] == [("income", 1)]
+        assert [row["year"] for row in income] == [1]
         only = income[0]
         assert float(only["tax"]) == pytest.approx(0.0, abs=1e-9)
         assert only["assessed"] == only["tax"]
@@ -848,7 +852,7 @@ def _controlled_plane(plane, mode: str, started: threading.Event, timeout: float
     )
 
     gen_reg = GeneratorRegistry({
-        "ies.generator.highs_milp@1.1.0": _ControlledGenerator(mode, started, timeout),
+        "ies.generator.highs_milp@1.2.0": _ControlledGenerator(mode, started, timeout),
     })
     probe_desc = StageContainerDescriptor(
         plugin_id="test.solver.probe",
@@ -1077,7 +1081,7 @@ def test_step_relation_real_task_freezes_ports_and_survives_later_draft(
     }
     assert result["execution_status"] == "completed"
     assert sealed["receipt"]["status"] == "succeeded"
-    assert sealed["bundle_manifest"]["bundle"]["generator"] == "ies.generator.highs_milp@1.1.0"
+    assert sealed["bundle_manifest"]["bundle"]["generator"] == "ies.generator.highs_milp@1.2.0"
     # Fixed columns and tautological rows may be eliminated before MPS export.
     # The restored port must still satisfy the frozen constraint, and the sealed
     # result must remain attached to the old task after a later draft edit.
@@ -1144,7 +1148,7 @@ def test_standalone_planning_variables_flow_to_task_solution_and_finance(
         user,
         {
             **dict(_CONFIG_BODY),
-            "evaluators": [{"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}}],
+            "evaluators": [{"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}}],
         },
     )
     status, body = _submit_task(

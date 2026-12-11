@@ -144,7 +144,13 @@ def test_project_lifecycle_flow(client: TestClient, db_session: Session) -> None
     # 1. 创建项目: 创建者=所有者, 初始草稿 revision=1
     resp = client.post(
         "/api/projects",
-        json={"name": "园区综合能源", "currency": "CNY", "baseline_resolution": "1h", "baseline_start_year": 2026, "baseline_scenario_mode": "single"},
+        json={
+            "name": "园区综合能源",
+            "currency": "CNY",
+            "baseline_resolution": "1h",
+            "baseline_start_year": 2026,
+            "baseline_scenario_mode": "single",
+        },
         headers=owner_h,
     )
     assert resp.status_code == 201
@@ -319,7 +325,10 @@ def test_restore_version(client: TestClient, db_session: Session) -> None:
     # 继续编辑(修订 3): 追加锅炉
     resp = client.put(
         f"/api/projects/{pid}/draft",
-        json={"expected_revision": 2, "commands": [_device_cmd("r-cmd-3", "锅炉1", "ies.device.gas_boiler", "existing")]},
+        json={
+            "expected_revision": 2,
+            "commands": [_device_cmd("r-cmd-3", "锅炉1", "ies.device.gas_boiler", "existing")],
+        },
         headers=owner_h,
     )
     assert resp.status_code == 200 and resp.json()["revision"] == 3
@@ -612,9 +621,17 @@ def test_upsert_device_params_full_replace_and_strict(client: TestClient, db_ses
     def put(payload: dict, rev: int):
         return client.put(
             f"/api/projects/{pid}/draft",
-            json={"expected_revision": rev, "commands": [
-                {"id": f"dev-replace-{rev}", "unit": "model", "type": "model.upsert_device", "payload": payload},
-            ]},
+            json={
+                "expected_revision": rev,
+                "commands": [
+                    {
+                        "id": f"dev-replace-{rev}",
+                        "unit": "model",
+                        "type": "model.upsert_device",
+                        "payload": payload,
+                    },
+                ],
+            },
             headers=owner_h,
         )
 
@@ -870,16 +887,16 @@ def test_issue04_demand_bindings_draft_receipts_remain_bounded_and_idempotent(
         cmd = {
             "id": f"d1-repeat-{index}",
             "unit": "assembly",
-            "type": "assembly.set_demand_bindings",
-            "payload": {"bindings": {}},
+            "type": "assembly.set_system_equations",
+            "payload": {"system_equations": {}, "outputs": {}},
         }
         put = client.put(endpoint, headers=headers, json={"commands": [cmd]})
         assert put.status_code == 200, put.text
         reply = put.json()
         assert reply["revision"] == revision + 1
-        assert reply["results"][0]["result"] == {"stored": True, "bindings": []}
+        assert reply["results"][0]["result"] == {"stored": True}
         view = client.get(f"/api/projects/{pid}", headers=headers).json()
-        assert view["draft"]["content"]["demand_bindings"] == {}
+        assert view["draft"]["content"]["system_equations"] == {}
         content = load_content_object(db_session, view["draft"]["content_object_id"])
         assert "applied_commands" not in content
         sizes.append(len(json.dumps(content, ensure_ascii=False)))

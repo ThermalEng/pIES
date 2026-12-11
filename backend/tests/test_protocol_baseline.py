@@ -155,7 +155,7 @@ def _declare_explicit_calc(
             "id": "c-calc", "unit": "config", "type": "config.patch",
             "payload": {
                 "mode": "fixed_operation",
-                "generator": "ies.generator.highs_milp@1.1.0",
+                "generator": "ies.generator.highs_milp@1.2.0",
                 "solver": "ies.solver.highs@1.16.1",
                 "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
             },
@@ -176,24 +176,6 @@ def _declare_explicit_calc(
     )
     device_ref, revision = declare_compute_device(client, pid, _bearer(token))
     save_compute_planning(db, pid, user_id, device_ref)
-    # 无意图计算任务的装配声明占位(机械测试用；真实项目声明真实目标/绑定)。
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={"expected_revision": revision, "commands": [
-            {
-                "id": "c-finbind", "unit": "assembly",
-                "type": "assembly.set_finance_binding",
-                "payload": {"instances": {device_ref: {"type": "none"}}},
-            },
-            {
-                "id": "c-tariff", "unit": "assembly",
-                "type": "assembly.set_tariff_bindings",
-                "payload": {"bindings": {}},
-            },
-        ]},
-        headers=_bearer(token),
-    )
-    assert resp.status_code == 200, resp.text
 
 
 def _add_device(client: TestClient, token: str, pid: int) -> None:
@@ -266,7 +248,7 @@ _CALC_PAYLOAD: dict = {
     "schema_version": "1.0.0",
     "mode": "planning",
     "predictions": [],
-    "generator": "ies.generator.highs_milp@1.1.0",
+    "generator": "ies.generator.highs_milp@1.2.0",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
     "evaluators": [],
@@ -435,7 +417,6 @@ def test_success_wrappers_tasks_results_domain(client: TestClient, db: Session) 
                 "evaluation_years": 1, "construction_period": 0,
                 "operation_years": 1, "discount_rate": 0.08,
                 "construction_payments": [{"t": 0, "ratio": 1}],
-                "maintenance_expenses": [],
             }, "idempotency_key": "wrap-task-1"}, headers=_bearer(tok),
     )
     assert resp.status_code == 201, resp.text

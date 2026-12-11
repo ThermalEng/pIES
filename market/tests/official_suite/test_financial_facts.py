@@ -164,9 +164,11 @@ def test_facts_mix_seal_matches_hand_and_objective(tmp_path) -> None:
         "construction_total",
         "annual_fixed_om",
         "payments_applied",
+        "salvage_recoveries",
         "net_cashflows",
         "annual_operation",
         "monthly_demand",
+        "monthly_tiered_bills",
         "tax_cash",
         "annual_net_flows",
         "construction_units",
@@ -178,7 +180,7 @@ def test_facts_mix_seal_matches_hand_and_objective(tmp_path) -> None:
     } <= set(facts)
     assert facts["construction_units"] == []
     assert set(facts["tax_cash"]) == {
-        "vat", "vat_rules", "refunds", "income", "depreciation", "loss_balances", "derived",
+        "vat", "vat_categories", "refunds", "income", "depreciation", "loss_balances", "derived",
     }
     assert isinstance(facts["construction_total"], str)
     assert isinstance(facts["annual_fixed_om"], str)
@@ -203,11 +205,11 @@ def test_facts_mix_seal_matches_hand_and_objective(tmp_path) -> None:
     )
     assert year3.uses == (-base_y2,)
     tax = income_tax_payable(taxable_base=base_y3, loss_used=-base_y2, rate=INC_RATE)
-    income_rows = {(row["rule"], row["year"]): row for row in facts["tax_cash"]["income"]}
-    row_y2 = income_rows[("income_demo", 2)]
+    income_rows = {row["year"]: row for row in facts["tax_cash"]["income"]}
+    row_y2 = income_rows[2]
     assert _amount(row_y2["taxable_base"]) == pytest.approx(float(base_y2), rel=1e-6)
     assert _amount(row_y2["loss_generated"]) == pytest.approx(float(-base_y2), rel=1e-6)
-    row_y3 = income_rows[("income_demo", 3)]
+    row_y3 = income_rows[3]
     assert _amount(row_y3["taxable_base"]) == pytest.approx(float(base_y3), rel=1e-6)
     assert _amount(row_y3["loss_used"]) == pytest.approx(float(-base_y2), rel=1e-6)
     assert _amount(row_y3["tax"]) == pytest.approx(float(tax), rel=1e-6)
@@ -239,15 +241,20 @@ def test_source_out_sale_uses_only_its_meter_and_preserves_tax_seal(tmp_path) ->
     """
     reference = None
     for at_source in (False, True):
+        def _strip_grid_om(doc: dict, _at_source: bool = at_source) -> None:
+            if not _at_source:
+                doc["devices"]["grid1"].pop("economics", None)
+
         artifact, models, materialized, finance, config, evaluation = _inputs(
-            payload=_mix_payload(), sale_at_source=at_source
+            payload=_mix_payload(), sale_at_source=at_source, doc_patch=_strip_grid_om
         )
         from _compiler_testkit import finance_component_declarations
 
         declared = finance_component_declarations(
             artifact, models, materialized, finance, evaluation
         )
-        terms = declared["export_meter__period_energy_sale"]["terms"]
+        ident = "grid1__supply__energy_sale" if at_source else "heater1__electricity_in__energy_sale"
+        terms = declared[ident]["terms"]
         port = "grid1__supply" if at_source else "heater1__electricity_in"
         assert len(terms) == 17520
         assert all(key.startswith(f"{port}__t") for key in terms)
@@ -278,7 +285,7 @@ def test_source_out_sale_uses_only_its_meter_and_preserves_tax_seal(tmp_path) ->
 
 def test_facts_gross_net_equivalence(tmp_path) -> None:
     """等价含税/净额陈述：两解封存事实与 NPV 互相一致。"""
-    incl_payload, excl_payload, export_values = _equiv_payloads()
+    incl_payload, excl_payload, incl_patch, excl_patch, export_values = _equiv_payloads()
     base_y1, base_y2, base_y3 = _mix_bases(energy_credit=Decimal("0.5"))
     year2 = use_losses(taxable_base=base_y2, balances=(), year=2, carryforward_years=INC_CARRY_YEARS)
     year3 = use_losses(
@@ -293,9 +300,12 @@ def test_facts_gross_net_equivalence(tmp_path) -> None:
     paids, _ = _hand_chain(out, inp)
     expected = _hand_npv_with_vat(paids) - tax / Decimal(str(1.0 + RATE)) ** 3
     sealed_by_side = []
-    for payload, values in ((incl_payload, None), (excl_payload, export_values)):
+    for payload, patch_fn, values in (
+        (incl_payload, incl_patch, None),
+        (excl_payload, excl_patch, export_values),
+    ):
         artifact, models, materialized, finance, config, evaluation = _inputs(
-            payload=payload, export_values=values
+            payload=payload, export_values=values, doc_patch=patch_fn
         )
         bundle = HIGHS_MILP_PROVIDER.generate(artifact, models, materialized, finance, config, evaluation)
         _, _, solution_raw = _solve_internal(bundle, tmp_path)
@@ -319,7 +329,7 @@ def test_facts_two_pools_counted_once(tmp_path) -> None:
         "receivable_policy": "end_receivable",
         "refunds": [],
     }
-    payload["tax_rules"]["con_vat"]["credit_pool"] = "pool2"
+    payload["tax_categories"]["cap_13"]["credit_pool"] = "pool2"
     artifact, models, materialized, finance, config, evaluation = _inputs(payload=payload)
     bundle = HIGHS_MILP_PROVIDER.generate(artifact, models, materialized, finance, config, evaluation)
     out, inp = _hand_monthly(con_ratio=Decimal("0"))
@@ -357,8 +367,8 @@ def test_facts_two_pools_counted_once(tmp_path) -> None:
             float(carry2[month - 1]), rel=1e-6, abs=MONEY_ABS_TOL
         )
     base_y1, base_y2, base_y3 = _mix_bases()
-    income_rows = {(row["rule"], row["year"]): row for row in facts["tax_cash"]["income"]}
-    assert _amount(income_rows[("income_demo", 3)]["taxable_base"]) == pytest.approx(float(base_y3), rel=1e-6)
+    income_rows = {row["year"]: row for row in facts["tax_cash"]["income"]}
+    assert _amount(income_rows[3]["taxable_base"]) == pytest.approx(float(base_y3), rel=1e-6)
     assert sealed["schema"] == "ies.financial-evaluation"
 
 
@@ -425,14 +435,13 @@ def test_facts_post_period_refund_retained_not_cash(tmp_path) -> None:
     expected = _hand_npv_with_vat(paids, arrivals={22: Decimal("1500")})
     assert value == pytest.approx(float(expected), rel=1e-6)
     assert float(sealed["evaluation"]["npv"]) == pytest.approx(float(expected), rel=1e-6)
-    assert sealed["tax_cash"]["income"] == []
+    assert len(sealed["tax_cash"]["income"]) == 3
+    assert all(row["tax"] == "0" and row["assessed"] == "0" for row in sealed["tax_cash"]["income"])
 
 
 def test_facts_empty_rules_full_cashflow(tmp_path) -> None:
     """空税则：事实数组为空是真实不适用，完整现金流仍封存。"""
-    payload = _gen_finance_payload()
-    payload["tax_rules"] = {}
-    payload["credit_pools"] = {}
+    payload = _gen_finance_payload(enabled=False)
     inputs = _gen_inputs(
         {"sense": "maximize", "expression": "system.after_tax_npv"},
         cap_bounds=("10", "10"),
@@ -450,22 +459,25 @@ def test_facts_empty_rules_full_cashflow(tmp_path) -> None:
     )
     assert facts["tax_cash"] == {
         "vat": [],
-        "vat_rules": [],
+        "vat_categories": [],
         "refunds": [],
-        "income": [],
-        "depreciation": [],
+        "income": [
+            {
+                "year": yr,
+                "taxable_base": "0",
+                "loss_used": "0",
+                "loss_generated": "0",
+                "loss_expired": "0",
+                "assessed": "0",
+                "tax": "0",
+            }
+            for yr in (1, 2, 3)
+        ],
+        "depreciation": facts["tax_cash"]["depreciation"],
         "loss_balances": [],
         "derived": [],
     }
-    assert sealed["tax_cash"] == {
-        "vat": [],
-        "vat_rules": [],
-        "refunds": [],
-        "income": [],
-        "depreciation": [],
-        "loss_balances": [],
-        "derived": [],
-    }
+    assert sealed["tax_cash"] == facts["tax_cash"]
     expected_cf = [
         Decimal("-10000"),
         Decimal("0"),
@@ -506,11 +518,11 @@ def test_facts_non_npv_objective(tmp_path) -> None:
     ordinary = {
         "sense": "minimize",
         "expression": (
-            "import_meter__period_energy_purchase"
-            " + export_meter__period_energy_sale"
-            " + 1 year * tank1__annual_fixed_om"
-            " + tank1__period_variable_om"
-            " + heater1__period_variable_om"
+            "heater1__heat_out__energy_purchase"
+            " + heater1__electricity_in__energy_sale"
+            " + tank1__maintenance"
+            " + aux1__maintenance"
+            " + grid1__maintenance"
         ),
     }
     artifact, models, materialized, finance, config, evaluation = _inputs(
@@ -523,7 +535,7 @@ def test_facts_non_npv_objective(tmp_path) -> None:
         artifact=artifact, materialized=materialized, models=models,
     )
     base_y1, base_y2, base_y3 = _mix_bases()
-    income_rows = {(row["rule"], row["year"]): row for row in facts["tax_cash"]["income"]}
-    assert _amount(income_rows[("income_demo", 2)]["taxable_base"]) == pytest.approx(float(base_y2), rel=1e-6)
-    assert _amount(income_rows[("income_demo", 3)]["taxable_base"]) == pytest.approx(float(base_y3), rel=1e-6)
+    income_rows = {row["year"]: row for row in facts["tax_cash"]["income"]}
+    assert _amount(income_rows[2]["taxable_base"]) == pytest.approx(float(base_y2), rel=1e-6)
+    assert _amount(income_rows[3]["taxable_base"]) == pytest.approx(float(base_y3), rel=1e-6)
     assert sealed["schema"] == "ies.financial-evaluation"

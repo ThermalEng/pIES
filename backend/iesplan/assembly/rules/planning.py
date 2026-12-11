@@ -1,36 +1,28 @@
-"""规划目标与约束校验(ASM-PLAN-001/002/003)。
+"""规划目标与约束校验（1.8.0: ASM-PLAN-001/002/003）。
 
-``planning`` 的目标与约束表达式只接受普通标识符 ``Name``(财务分量
-标识符与已声明规划变量名), 别名改写与编译收敛到
-``core.contracts.planning_expression`` 公共入口，不新造第二套解析器。
-财务标识符含 ``__``(引擎安全边界禁止)：未知 ``__`` 标记先按规范
-分类阻断，不送入引擎。
+``planning`` 的目标与约束表达式只接受普通标识符 ``Name``（设备内聚财务分量
+标识符与已声明规划变量名），别名改写与编译收敛到
+``core.contracts.planning_expression`` 公共入口。
 
-标识符映射(assembly-yaml.md §规划表达式)：
-- ``<instance>__<upfront_capex|annual_fixed_om|period_variable_om>``：
-  实例须 costed、其 finance_type 声明该分量且该分量 driver 按增量语义
-  齐全；existing 不得引用沉没分量(upfront/annual)。
-- ``<binding>__<period_energy_purchase|period_energy_sale>``：
-  后缀须与价格条目 ``direction`` 一致。
-- 其余(模型技术量等)不在装配阶段定义域内，未定义即阻断。
-
-量纲：设备成本分量 currency、annual_fixed_om 为 currency/年(annual
-与时间跨度字面量相乘后方可与 currency 相加，由引擎量纲核对强制)；
-能源分量 currency；变量量纲取其声明单位(与设备参数单位一致)。
-金额字面量币种必须与快照 currency 一致(引擎只核币种类别)。
+1.8.0 财务分量标识符（assembly-yaml.md §规划表达式中的财务分量标识符，量纲统一为 currency）：
+- 新建设备：
+  - ``<instance_id>__construction`` / ``<instance_id>__construction__<item_id>``
+  - ``<instance_id>__maintenance`` / ``<instance_id>__maintenance__<item_id>``
+- 已建设备：
+  - ``<instance_id>__<interface_id>__energy_purchase``
+  - ``<instance_id>__<interface_id>__energy_sale``
+  - ``<instance_id>__<interface_id>__max_capacity_charge``
 """
 
 from __future__ import annotations
 
 import re
 from collections import Counter
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from iesplan.assembly.diags import ASM_PLAN_DIM, ASM_PLAN_SYNTAX, ASM_PLAN_UNDEF
 from iesplan.assembly.diags import make_asm_diag as make_diag
-from iesplan.assembly.rules.finance import required_components
-from iesplan.assembly.rules.tariff import binding_prices
-from iesplan.core.contracts.planning_config import ConstructionUnit
 from iesplan.core.contracts import (
     SYSTEM_AFTER_TAX_NPV,
     Constraint,
@@ -39,6 +31,7 @@ from iesplan.core.contracts import (
     PlanningVariable,
     compile_planning_expression,
 )
+from iesplan.core.contracts.planning_config import ConstructionUnit
 from iesplan.core.diagnostics import Diagnostic
 from iesplan.core.expression import (
     ExpressionCodeError,
@@ -47,19 +40,19 @@ from iesplan.core.expression import (
     ExpressionSyntaxError,
 )
 from iesplan.core.units import ALIAS_MAP, UNITS, dims_of
-from iesplan.finance import EffectiveFinanceConfig, FinanceTypeEntry
+from iesplan.finance import EffectiveFinanceConfig
 
-#: 分量后缀族(实例前缀合法)与能源后缀族(绑定前缀合法)
-_COST_SUFFIXES: tuple[str, ...] = ("upfront_capex", "annual_fixed_om", "period_variable_om")
-_ENERGY_SUFFIXES: tuple[str, ...] = ("period_energy_purchase", "period_energy_sale")
-_DEMAND_SUFFIX = "period_demand_charge"
-
-#: 标识符词元
 _IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
-def _plan_fail(diags, code, field, reason, extra=None):
-    params: dict = {"reason": reason}
+def _plan_fail(
+    diags: list[Diagnostic],
+    code: str,
+    field: str,
+    reason: str,
+    extra: dict[str, Any] | None = None,
+) -> None:
+    params: dict[str, Any] = {"reason": reason}
     if extra:
         params.update(extra)
     diags.append(
@@ -73,117 +66,109 @@ def _plan_fail(diags, code, field, reason, extra=None):
     )
 
 
-def _produced_components(
-    origin: str, ft_entry: FinanceTypeEntry, mapped: set[str]
-) -> set[str]:
-    """该绑定下实际产生的分量(声明 + 该分量 driver 齐全；fixed 无需 driver)。"""
-    produced: set[str] = set()
-    for component in required_components(origin):
-        comp = getattr(ft_entry, component)
-        if comp is None:
-            continue
-        needed = set(comp.linear or {})
-        for item in comp.items.values():
-            needed.update(item.linear or {})
-        if needed <= mapped:
-            produced.add(component)
-    return produced
-
-
 def finance_identifiers(
     doc: Mapping[str, Any],
     snapshot: EffectiveFinanceConfig,
-) -> tuple[dict[str, Counter], dict[str, dict]]:
-    """({标识符: 量纲}, {instance: 生产信息})；调用方保证绑定已过校验。"""
-    dims: dict[str, Counter] = {}
-    prod: dict[str, dict] = {}
+) -> tuple[dict[str, Counter[str]], dict[str, dict[str, Any]]]:
+    """返回 ``({标识符: 量纲}, {instance_id: 元信息})``，供规划校验与 stage_inputs 共用。"""
+    del snapshot  # 所有设备内聚全期财务分量标识符量纲均为 currency
+    dims: dict[str, Counter[str]] = {}
+    prod: dict[str, dict[str, Any]] = {}
+    currency_dim = Counter({"currency": 1})
     devices = doc.get("devices") or {}
-    instances = ((doc.get("finance_binding") or {}).get("instances")) or {}
-    for dev_id, dev in devices.items():
-        entry = instances.get(dev_id)
-        info: dict = {
-            "origin": (dev.get("asset_origin") if isinstance(dev, Mapping) else None),
-            "costed": False,
-            "produced": set(),
+
+    for dev_id, dev in sorted(devices.items()):
+        if not isinstance(dev, Mapping):
+            continue
+        origin = dev.get("asset_origin")
+        econ = dev.get("economics") or {}
+        info: dict[str, Any] = {
+            "origin": origin,
+            "construction_items": set(),
+            "maintenance_items": set(),
+            "tariffs": {},
+            "max_capacity_ports": set(),
         }
         prod[str(dev_id)] = info
-        if not isinstance(entry, Mapping) or entry.get("type") != "costed":
+        if not isinstance(econ, Mapping):
             continue
-        ft_entry = snapshot.finance_types.get(entry.get("finance_type"))
-        if ft_entry is None:
-            continue
-        info["costed"] = True
-        mapped = set((entry.get("drivers") or {}))
-        produced = _produced_components(info["origin"], ft_entry, mapped)
-        info["produced"] = produced
-        for component in produced:
-            ident = f"{dev_id}__{component}"
-            if component == "annual_fixed_om":
-                dims[ident] = Counter({"currency": 1, "time": -1})
-            else:
-                dims[ident] = Counter({"currency": 1})
-    tariff = binding_prices(doc, snapshot)
-    for binding_id, price in tariff.items():
-        suffix = "period_energy_purchase" if price.direction == "purchase" else "period_energy_sale"
-        dims[f"{binding_id}__{suffix}"] = Counter({"currency": 1})
-    for billing_id in sorted(doc.get("demand_bindings") or {}):
-        dims[f"{billing_id}__{_DEMAND_SUFFIX}"] = Counter({"currency": 1})
+
+        if origin == "new":
+            c_items = econ.get("construction") or []
+            if c_items:
+                dims[f"{dev_id}__construction"] = currency_dim
+                for entry in c_items:
+                    cid = entry.get("id")
+                    if cid:
+                        info["construction_items"].add(cid)
+                        dims[f"{dev_id}__construction__{cid}"] = currency_dim
+            m_items = econ.get("maintenance") or []
+            if m_items:
+                dims[f"{dev_id}__maintenance"] = currency_dim
+                for entry in m_items:
+                    mid = entry.get("id")
+                    if mid:
+                        info["maintenance_items"].add(mid)
+                        dims[f"{dev_id}__maintenance__{mid}"] = currency_dim
+        elif origin == "existing":
+            for iface_id, tariff in sorted((econ.get("energy_tariffs") or {}).items()):
+                direction = tariff.get("direction")
+                if direction in ("purchase", "sale"):
+                    info["tariffs"][iface_id] = direction
+                    dims[f"{dev_id}__{iface_id}__energy_{direction}"] = currency_dim
+                if tariff.get("max_capacity_charge") is not None:
+                    info["max_capacity_ports"].add(iface_id)
+                    dims[f"{dev_id}__{iface_id}__max_capacity_charge"] = currency_dim
     return dims, prod
+
+
+def _classify_unknown_dunder(token: str, prod: Mapping[str, dict[str, Any]]) -> str:
+    parts = token.split("__")
+    inst = parts[0]
+    info = prod.get(inst)
+    if info is None:
+        return "undefined_identifier"
+    origin = info.get("origin")
+    if len(parts) == 2 and parts[1] in ("construction", "maintenance"):
+        return "existing_forbids_capex_maintenance" if origin == "existing" else "unproduced_component"
+    if len(parts) == 3 and parts[1] in ("construction", "maintenance"):
+        return "existing_forbids_capex_maintenance" if origin == "existing" else "unproduced_component"
+    if len(parts) == 3 and parts[2] in ("energy_purchase", "energy_sale", "max_capacity_charge"):
+        if origin == "new":
+            return "new_forbids_energy_tariff"
+        iface = parts[1]
+        if parts[2] == "max_capacity_charge":
+            return "unproduced_component"
+        if iface in info.get("tariffs", {}):
+            return "direction_suffix_mismatch"
+        return "unproduced_component"
+    return "undefined_identifier"
 
 
 def _check_expression(
     expr: str,
     *,
     field: str,
-    allowed: Mapping[str, Counter],
+    allowed: Mapping[str, Counter[str]],
     currency: str,
-    instance_ids: set[str],
-    binding_ids: set[str],
-    demand_ids: set[str],
-    prod: Mapping[str, dict],
+    prod: Mapping[str, dict[str, Any]],
     diags: list[Diagnostic],
 ) -> None:
     """单个表达式：__ 预分类 → 别名改写 → 公共引擎（含币种与量纲检查）。"""
     for token in _IDENT_RE.findall(expr):
         if "__" not in token or token in allowed:
             continue
-        prefix, _, suffix = token.partition("__")
-        if prefix in instance_ids:
-            if suffix in _COST_SUFFIXES:
-                info = prod.get(prefix, {})
-                if (
-                    info.get("costed")
-                    and info.get("origin") == "existing"
-                    and suffix != "period_variable_om"
-                ):
-                    reason = "sunk_component_reference"
-                else:
-                    reason = "unproduced_component"
-            elif suffix in _ENERGY_SUFFIXES or suffix == _DEMAND_SUFFIX:
-                reason = "component_prefix_mismatch"
-            else:
-                reason = "undefined_identifier"
-        elif prefix in binding_ids:
-            if suffix in _ENERGY_SUFFIXES:
-                reason = "direction_suffix_mismatch"
-            elif suffix in _COST_SUFFIXES or suffix == _DEMAND_SUFFIX:
-                reason = "component_prefix_mismatch"
-            else:
-                reason = "undefined_identifier"
-        elif prefix in demand_ids:
-            reason = "undefined_identifier" if suffix == _DEMAND_SUFFIX else "component_prefix_mismatch"
-        else:
-            reason = "undefined_identifier"
-        _plan_fail(
-            diags, ASM_PLAN_UNDEF, field, reason,
-            {"expression": expr, "identifier": token},
-        )
+        reason = _classify_unknown_dunder(token, prod)
+        _plan_fail(diags, ASM_PLAN_UNDEF, field, reason, {"expression": expr, "identifier": token})
         return
     try:
         compile_planning_expression(expr, allowed, currency=currency)
     except ExpressionSyntaxError as exc:
         _plan_fail(
-            diags, ASM_PLAN_SYNTAX, field, "expression_syntax",
+            diags,
+            ASM_PLAN_SYNTAX,
+            field,
+            "expression_syntax",
             {"expression": expr, "detail": str(exc)},
         )
     except ExpressionDimensionError as exc:
@@ -192,19 +177,22 @@ def _check_expression(
             if "literal" in exc.params and "currency" in exc.params
             else "dimension_mismatch"
         )
-        _plan_fail(
-            diags, ASM_PLAN_DIM, field, reason,
-            {"expression": expr, "detail": str(exc), **exc.params},
-        )
+        _plan_fail(diags, ASM_PLAN_DIM, field, reason, {"expression": expr, "detail": str(exc), **exc.params})
     except ExpressionCodeError as exc:
         symbol = str(exc.params.get("variable", ""))
         _plan_fail(
-            diags, ASM_PLAN_UNDEF, field, "undefined_identifier",
-            {"expression": expr, "identifier": symbol or str(exc)[:80]},
+            diags,
+            ASM_PLAN_UNDEF,
+            field,
+            "undefined_identifier",
+            {"expression": expr, "identifier": symbol},
         )
     except ExpressionError as exc:
         _plan_fail(
-            diags, ASM_PLAN_SYNTAX, field, "expression_rejected",
+            diags,
+            ASM_PLAN_SYNTAX,
+            field,
+            "expression_invalid",
             {"expression": expr, "detail": str(exc)},
         )
 
@@ -212,201 +200,188 @@ def _check_expression(
 def check_planning(
     doc: Mapping[str, Any],
     snapshot: EffectiveFinanceConfig,
-    registry,
+    registry: Mapping[str, Any],
     diags: list[Diagnostic],
 ) -> None:
-    """planning: 目标/变量/约束形状(核心契约) + 标识符映射 + 量纲。
-
-    建设变量核对无年度索引依赖，在输入边界统一执行。
-    """
-    devices = doc.get("devices") or {}
-    planning = doc.get("planning") or {}
-    objective_raw = planning.get("objective") or {}
-    try:
-        Objective.from_dict(
-            {"sense": objective_raw.get("sense"), "expression": objective_raw.get("expression")}
-        )
-    except PlanningConfigError as exc:
-        _plan_fail(
-            diags, ASM_PLAN_UNDEF, "planning.objective", "objective_invalid",
-            {"detail": str(exc)},
-        )
+    """校验装配 planning 节（目标、规划变量、建设单元、标量/逐步/金额约束）。"""
+    planning = doc.get("planning")
+    if not isinstance(planning, Mapping):
         return
-    finance_dims, prod = finance_identifiers(doc, snapshot)
-    allowed: dict[str, Counter] = dict(finance_dims)
+    devices = doc.get("devices") or {}
+
+    objective_raw = planning.get("objective")
+    if not isinstance(objective_raw, Mapping):
+        _plan_fail(diags, ASM_PLAN_UNDEF, "planning.objective", "objective_missing")
+        return
+    try:
+        Objective.from_dict(objective_raw)
+    except PlanningConfigError as exc:
+        _plan_fail(diags, ASM_PLAN_UNDEF, "planning.objective", "objective_invalid", {"detail": str(exc)})
+        return
+
+    fin_dims, prod = finance_identifiers(doc, snapshot)
+    allowed: dict[str, Counter[str]] = dict(fin_dims)
+
     variables = planning.get("variables") or {}
-    # 同一实例同一参数只允许一个建设变量：与保存边界领域层
-    # validate_planning_domain 同一规则键，此处按装配诊断口径
-    # 报告（含变量名与字段定位）；只读已解析变量，不重验可信内容。
+    if not isinstance(variables, Mapping) or not variables:
+        _plan_fail(diags, ASM_PLAN_UNDEF, "planning.variables", "variables_required")
+        return
+
     seen_targets: dict[tuple[str, str], str] = {}
-    for var_name in sorted(variables):
-        entry = variables[var_name]
+    for var_name, raw_var in sorted(variables.items()):
         field = f"planning.variables.{var_name}"
-        if not isinstance(entry, Mapping):
+        if not isinstance(raw_var, Mapping):
+            _plan_fail(diags, ASM_PLAN_UNDEF, field, "variable_invalid")
             continue
         try:
-            variable = PlanningVariable.from_dict(entry)
+            pvar = PlanningVariable.from_dict(raw_var)
         except PlanningConfigError as exc:
-            _plan_fail(
-                diags, ASM_PLAN_UNDEF, field, "variable_invalid",
-                {"detail": str(exc)},
-            )
+            _plan_fail(diags, ASM_PLAN_UNDEF, field, "variable_invalid", {"detail": str(exc)})
             continue
-        target = (variable.device_ref, variable.parameter)
-        first = seen_targets.get(target)
+        key = (pvar.device_ref, pvar.parameter)
+        first = seen_targets.get(key)
         if first is None:
-            seen_targets[target] = var_name
+            seen_targets[key] = str(var_name)
         else:
             _plan_fail(
-                diags, ASM_PLAN_UNDEF, field, "variable_duplicate_target",
+                diags,
+                ASM_PLAN_UNDEF,
+                field,
+                "variable_duplicate_target",
                 {
                     "variable": var_name,
                     "conflict": first,
-                    "device_ref": variable.device_ref,
-                    "parameter": variable.parameter,
+                    "device_ref": pvar.device_ref,
+                    "parameter": pvar.parameter,
                 },
             )
             continue
-        if var_name == "step_duration":
+        if str(var_name) == "step_duration":
             _plan_fail(
-                diags, ASM_PLAN_UNDEF, field, "variable_reserved_collision",
+                diags,
+                ASM_PLAN_UNDEF,
+                field,
+                "variable_reserved_collision",
                 {"variable": var_name, "reserved": "step_duration"},
             )
             continue
-        if var_name in finance_dims:
+        if (
+            "__" in str(var_name)
+            or str(var_name) in fin_dims
+            or re.fullmatch(r"(?:pfin|qconst)\d+", str(var_name))
+        ):
+            _plan_fail(diags, ASM_PLAN_UNDEF, field, "variable_reserved_collision", {"variable": var_name})
+            continue
+        if str(var_name).lower() in ALIAS_MAP or str(var_name) in UNITS:
+            _plan_fail(diags, ASM_PLAN_UNDEF, field, "variable_unit_word_collision", {"variable": var_name})
+            continue
+        dev = devices.get(pvar.device_ref)
+        if not isinstance(dev, Mapping):
             _plan_fail(
-                diags, ASM_PLAN_UNDEF, field, "variable_reserved_collision",
-                {"variable": var_name},
+                diags, ASM_PLAN_UNDEF, f"{field}.device_ref", "variable_unknown_device",
+                {"device_ref": pvar.device_ref},
             )
             continue
-        if re.fullmatch(r"qconst\d+", var_name):
-            _plan_fail(
-                diags, ASM_PLAN_UNDEF, field, "variable_reserved_collision",
-                {"variable": var_name},
-            )
-            continue
-        if var_name.lower() in ALIAS_MAP or var_name in UNITS:
-            # 变量名与单位词相同会劫持数值单位字面量(别名改写破坏字面量)，
-            # 必须拒绝(引擎单位词汇见 core.units)。
-            _plan_fail(
-                diags, ASM_PLAN_UNDEF, field, "variable_unit_word_collision",
-                {"variable": var_name},
-            )
-            continue
-        dev = devices.get(variable.device_ref)
-        if dev is None or not isinstance(dev, Mapping):
-            _plan_fail(
-                diags, ASM_PLAN_UNDEF, field, "variable_unknown_device",
-                {"variable": var_name, "device_ref": variable.device_ref},
-            )
-            continue
-        descriptor = None
-        definition = dev.get("definition") or {}
-        if isinstance(definition, Mapping):
-            descriptor = registry.get(definition.get("id"))
+        descriptor = registry.get((dev.get("definition") or {}).get("id"))
         if descriptor is None:
             continue
-        pspec = descriptor.properties.get(variable.parameter)
-        if pspec is None:
+        prop_spec = descriptor.properties.get(pvar.parameter)
+        if prop_spec is None:
             _plan_fail(
-                diags, ASM_PLAN_UNDEF, field, "variable_unknown_parameter",
-                {"variable": var_name, "parameter": variable.parameter},
+                diags, ASM_PLAN_UNDEF, f"{field}.parameter", "variable_unknown_parameter",
+                {"device_ref": pvar.device_ref, "parameter": pvar.parameter},
             )
             continue
-        if variable.unit is not None and variable.unit != pspec.unit:
-            _plan_fail(
-                diags, ASM_PLAN_UNDEF, field, "variable_unit_mismatch",
-                {
-                    "variable": var_name,
-                    "unit": variable.unit,
-                    "parameter_unit": pspec.unit,
-                },
-            )
-            continue
-        var_range = pspec.valid_range
-        if var_range is not None and (
-            variable.lower_bound is not None or variable.upper_bound is not None
-        ):
-            low, high = var_range
-            bad = False
-            if variable.lower_bound is not None and low is not None:
-                bad = bad or float(variable.lower_bound) < low
-            if variable.upper_bound is not None and high is not None:
-                bad = bad or float(variable.upper_bound) > high
-            if bad:
-                _plan_fail(
-                    diags, ASM_PLAN_UNDEF, field, "variable_bound_out_of_range",
-                    {"variable": var_name},
-                )
-                continue
-        unit = variable.unit or pspec.unit
+
+        var_unit = pvar.unit or prop_spec.unit
         try:
-            allowed[var_name] = Counter(dict(dims_of(unit)))
-        except Exception as exc:
+            var_dims = Counter(dict(dims_of(var_unit)))
+            prop_dims = Counter(dict(dims_of(prop_spec.unit)))
+        except Exception as exc:  # noqa: BLE001
+            _plan_fail(diags, ASM_PLAN_DIM, f"{field}.unit", "variable_unit_invalid", {"detail": str(exc)})
+            continue
+        if var_dims != prop_dims:
             _plan_fail(
-                diags, ASM_PLAN_UNDEF, field, "variable_unit_unrecognized",
-                {"variable": var_name, "unit": unit, "detail": str(exc)},
+                diags,
+                ASM_PLAN_DIM,
+                f"{field}.unit",
+                "variable_unit_dimension_mismatch",
+                {"expected": prop_spec.unit, "actual": var_unit},
             )
-            allowed[var_name] = Counter()
-    # A construction unit binds one *new* instance and one or more of its
-    # existing planning variables. Never infer mode from hard bounds or costs.
+            continue
+        allowed[str(var_name)] = var_dims
+
+    # construction_units 校验
+    units_raw = planning.get("construction_units") or {}
     seen_units: set[str] = set()
     seen_scales: set[str] = set()
-    raw_units = planning.get("construction_units", {})
-    if not isinstance(raw_units, Mapping):
-        _plan_fail(diags, ASM_PLAN_UNDEF, "planning.construction_units",
-                   "construction_units_invalid", {"detail": "必须为映射"})
-        raw_units = {}
-    for unit_id, spec in sorted(raw_units.items()):
+    for unit_id, raw_unit in sorted(units_raw.items()):
         field = f"planning.construction_units.{unit_id}"
         try:
-            unit = ConstructionUnit.from_dict(spec)
+            unit = ConstructionUnit.from_dict(raw_unit)
         except PlanningConfigError as exc:
-            _plan_fail(diags, ASM_PLAN_UNDEF, field, "construction_unit_invalid",
-                       {"detail": str(exc)})
+            _plan_fail(diags, ASM_PLAN_UNDEF, field, "construction_unit_invalid", {"detail": str(exc)})
             continue
         dev = devices.get(unit.device_ref)
-        if not isinstance(dev, Mapping) or dev.get("asset_origin") != "new":
-            _plan_fail(diags, ASM_PLAN_UNDEF, field, "construction_unit_requires_new",
-                       {"device_ref": unit.device_ref})
+        if not isinstance(dev, Mapping):
+            _plan_fail(
+                diags, ASM_PLAN_UNDEF, f"{field}.device_ref", "construction_unit_unknown_device",
+                {"device_ref": unit.device_ref},
+            )
+            continue
+        if dev.get("asset_origin") != "new":
+            _plan_fail(
+                diags, ASM_PLAN_UNDEF, f"{field}.device_ref", "construction_unit_requires_new_device",
+                {"device_ref": unit.device_ref},
+            )
+            continue
         if unit.device_ref in seen_units:
-            _plan_fail(diags, ASM_PLAN_UNDEF, field, "construction_unit_duplicate_instance",
-                       {"device_ref": unit.device_ref})
+            _plan_fail(
+                diags, ASM_PLAN_UNDEF, f"{field}.device_ref", "construction_unit_duplicate_device",
+                {"device_ref": unit.device_ref},
+            )
+            continue
         seen_units.add(unit.device_ref)
         for variable_id in unit.scales:
             entry = variables.get(variable_id)
             if not isinstance(entry, Mapping) or entry.get("device_ref") != unit.device_ref:
-                _plan_fail(diags, ASM_PLAN_UNDEF, f"{field}.scales.{variable_id}",
-                           "construction_unit_scale_wrong_instance",
-                           {"variable": variable_id, "device_ref": unit.device_ref})
+                _plan_fail(
+                    diags,
+                    ASM_PLAN_UNDEF,
+                    f"{field}.scales.{variable_id}",
+                    "construction_unit_scale_wrong_instance",
+                    {"variable": variable_id, "device_ref": unit.device_ref},
+                )
             if variable_id in seen_scales:
-                _plan_fail(diags, ASM_PLAN_UNDEF, f"{field}.scales.{variable_id}",
-                           "construction_unit_duplicate_scale", {"variable": variable_id})
+                _plan_fail(
+                    diags,
+                    ASM_PLAN_UNDEF,
+                    f"{field}.scales.{variable_id}",
+                    "construction_unit_duplicate_scale",
+                    {"variable": variable_id},
+                )
             seen_scales.add(variable_id)
-    instance_ids = {str(k) for k in devices}
-    binding_ids = {str(k) for k in binding_prices(doc, snapshot)}
-    demand_ids = {str(k) for k in (doc.get("demand_bindings") or {})}
+
     objective_expr = objective_raw.get("expression")
     if isinstance(objective_expr, str) and objective_expr.strip() == SYSTEM_AFTER_TAX_NPV:
-        # 显式全周期 NPV 保留目标：只核对方向，不送标识符/编译检查；
-        # 约束中的点分形态仍走下方通用路径明确拒绝。
         if objective_raw.get("sense") != "maximize":
             _plan_fail(
-                diags, ASM_PLAN_UNDEF, "planning.objective", "objective_invalid",
+                diags,
+                ASM_PLAN_UNDEF,
+                "planning.objective",
+                "objective_invalid",
                 {"detail": f"{SYSTEM_AFTER_TAX_NPV} 目标方向须为 maximize"},
             )
     else:
         _check_expression(
-            objective_expr,
+            str(objective_expr),
             field="planning.objective.expression",
             allowed=allowed,
             currency=snapshot.currency,
-            instance_ids=instance_ids,
-            binding_ids=binding_ids,
-            demand_ids=demand_ids,
             prod=prod,
             diags=diags,
         )
+
     constraints = planning.get("constraints") or {}
     for const_name in sorted(constraints):
         entry = constraints[const_name]
@@ -414,34 +389,25 @@ def check_planning(
         if not isinstance(entry, Mapping):
             continue
         try:
-            # 约束形状唯一权威归公共 Constraint 契约(type 白名单/expression/
-            # enabled)，此处不另设字段定义，只做装配标识符映射与量纲。
             constraint = Constraint.from_dict(entry)
         except PlanningConfigError as exc:
-            _plan_fail(
-                diags, ASM_PLAN_UNDEF, field, "constraint_invalid",
-                {"detail": str(exc)},
-            )
+            _plan_fail(diags, ASM_PLAN_UNDEF, field, "constraint_invalid", {"detail": str(exc)})
             continue
-        if constraint.type in ("step_relation", "amount_relation"):
-            continue  # 引用、[t] 和量纲由本模块下方公共逐步关系闸门处理。
-        if not constraint.enabled:
+        if constraint.type in ("step_relation", "amount_relation") or not constraint.enabled:
             continue
         _check_expression(
             constraint.expression,
             field=f"{field}.expression",
             allowed=allowed,
             currency=snapshot.currency,
-            instance_ids=instance_ids,
-            binding_ids=binding_ids,
-            demand_ids=demand_ids,
             prod=prod,
             diags=diags,
         )
 
-    from iesplan.assembly.rules.step import check_step_relations
-    check_step_relations(planning, devices, registry, diags)
     from iesplan.assembly.amounts import check_amount_relations
+    from iesplan.assembly.rules.step import check_step_relations
+
+    check_step_relations(planning, devices, registry, diags)
     check_amount_relations(planning, snapshot, diags)
 
 

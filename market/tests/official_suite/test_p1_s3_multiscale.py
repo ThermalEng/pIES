@@ -62,18 +62,13 @@ def _full_two_year_builder(builder_type, *, block_size: int):
         },
         "devices": devices,
         "connections": {},
-        "finance_binding": {"instances": {
-            "a": {"type": "none"}, "b": {"type": "none"},
-        }},
-        "tariff_bindings": {},
-        "demand_bindings": {},
     }
     finance = merge_effective(
         FinanceProfile.from_dict(_finance_payload()), None,
     )
     evaluation = EvaluationInput(
         evaluation_years=2, construction_period=0, operation_years=2,
-        discount_rate=0.0, construction_payments=(), maintenance_expenses=(),
+        discount_rate=0.0, construction_payments=(),
     )
     with patch.object(project, "_ProjectBuilder", builder_type):
         builder = make_synthetic_builder(

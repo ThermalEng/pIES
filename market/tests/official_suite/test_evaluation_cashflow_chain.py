@@ -44,7 +44,6 @@ from test_full_horizon_solve import (  # noqa: E402
 )
 from test_tasks_api import (  # noqa: E402
     _bind_and_freeze,
-    _declare_assembly_sections,
     _h,
     _set_explicit_calc,
     _submit_task,
@@ -54,82 +53,89 @@ from worker_testkit import claim_for_direct_run  # noqa: E402
 RATE = 0.08
 PRICE = 0.7
 
-HP_BINDING = {
-    "type": "costed",
-    "finance_type": "heat_pump_system",
-    "drivers": {
-        "heat_kw": {"property": "rated_heat_kw"},
-        "consumed_kwh": {"interface": "electricity_in", "aggregation": "integrate_positive"},
-    },
+HP_ECONOMICS: dict = {
+    "construction": [
+        {
+            "id": "equip",
+            "tax_category": "cap_equip",
+            "linear": [
+                {"property": "rated_heat_kw", "unit_cost": {"value": "2800", "unit": "CNY/kW"}},
+            ],
+        },
+    ],
+    "maintenance": [
+        {
+            "id": "annual_om",
+            "kind": "annual_constant",
+            "tax_category": "op_maint",
+            "property": "rated_heat_kw",
+            "unit_cost": {"value": "28", "unit": "CNY/kW/a"},
+        },
+        {
+            "id": "var_om",
+            "kind": "interface_flow",
+            "tax_category": "op_maint",
+            "interface": "electricity_in",
+            "aggregation": "integrate_positive",
+            "unit_cost": {"value": "0.008", "unit": "CNY/kWh"},
+        },
+    ],
 }
 
-HP_MANDATORY_BINDING = {
-    "type": "costed",
-    "finance_type": "hp_mandatory",
-    "drivers": {
-        "heat_kw": {"property": "rated_heat_kw"},
-    },
+HP_MANDATORY_ECONOMICS: dict = {
+    "construction": [
+        {
+            "id": "equip",
+            "tax_category": "cap_equip",
+            "fixed": {"value": "900000", "unit": "CNY"},
+            "linear": [
+                {"property": "rated_heat_kw", "unit_cost": {"value": "5000", "unit": "CNY/kW"}},
+            ],
+        },
+    ],
+    "maintenance": [
+        {
+            "id": "annual_om",
+            "kind": "annual_constant",
+            "tax_category": "op_maint",
+            "property": "rated_heat_kw",
+            "unit_cost": {"value": "100", "unit": "CNY/kW/a"},
+        },
+    ],
 }
 
 
-def _hp_demo_profile() -> dict:
-    """执行画像 = 标准测试画像 + 热泵分量(分量值逐字取样例有效快照)。"""
+def _grid_economics(
+    *,
+    pricing: dict | None = None,
+    max_capacity_rate: str | None = None,
+) -> dict:
+    tariff: dict = {
+        "direction": "purchase",
+        "tax_category": "op_elec",
+        "pricing": pricing or {"kind": "constant", "value": {"value": "0.7", "unit": "CNY/kWh"}},
+    }
+    if max_capacity_rate is not None:
+        tariff["max_capacity_charge"] = {
+            "rate": {"value": max_capacity_rate, "unit": "CNY/kW"},
+            "tax_category": "op_elec",
+        }
+    return {"energy_tariffs": {"electricity_import": tariff}}
+
+
+def _hp_demo_profile(profile_id: str = "t2-hp-demo") -> dict:
+    """1.8.0 地区通用财税画像（无设备/电价私有表）。"""
     import copy
 
     from test_config_revisions import PROFILE_PAYLOAD  # noqa: E402
 
     profile = copy.deepcopy(PROFILE_PAYLOAD)
-    profile["profile"]["id"] = "t2-hp-demo"
-    profile["finance_types"]["heat_pump_system"] = {
-        "upfront_capex": {
-            "linear": {"heat_kw": {"unit_cost": {"value": "2800", "unit": "CNY/kW"}}},
-        },
-        "annual_fixed_om": {
-            "linear": {"heat_kw": {"unit_cost": {"value": "28", "unit": "CNY/kW·a"}}},
-        },
-        "period_variable_om": {
-            "linear": {"consumed_kwh": {"unit_cost": {"value": "0.008", "unit": "CNY/kWh"}}},
-        },
-    }
+    profile["profile"]["id"] = profile_id
+    profile["tax_categories"]["cap_equip"]["depreciation"]["salvage_recovery"] = False
     return profile
 
 
-FIXED_PROFILE: dict = {
-    "schema": "ies.finance-profile",
-    "schema_version": "1.0.0",
-    "profile": {
-        "id": "t2-fixed-demo",
-        "region": "CN-North",
-        "currency": "CNY",
-        "base_year": 2025,
-        "price_basis": "tax_inclusive",
-        "cost_method": "fixed_plus_linear",
-    },
-    "finance_types": {
-        "hp_mandatory": {
-            "upfront_capex": {
-                "fixed": {"value": "900000", "unit": "CNY"},
-                "linear": {"heat_kw": {"unit_cost": {"value": "5000", "unit": "CNY/kW"}}},
-            },
-            "annual_fixed_om": {
-                "linear": {"heat_kw": {"unit_cost": {"value": "100", "unit": "CNY/kW/a"}}},
-            },
-        },
-    },
-    "energy_prices": {
-        "grid_import": {
-            "carrier": "electricity",
-            "direction": "purchase",
-            "kind": "constant",
-            "value": {"value": "0.7", "unit": "CNY/kWh"},
-        },
-    },
-    "demand_charges": {},
-    "taxes": {},
-    "credit_pools": {},
-    "tax_rules": {},
-    "net_cashflows": {},
-}
+FIXED_PROFILE: dict = _hp_demo_profile("t2-fixed-demo")
 
 
 def _planning(objective: str) -> dict:
@@ -154,18 +160,17 @@ def _prepare_t2_project(
     user,
     raw: bytes,
     start_year: int,
-    hp_binding: dict,
+    hp_economics: dict,
     planning: dict,
     profile: dict | None = None,
     with_existing_hp: bool = False,
-    demand_bindings: dict | None = None,
+    grid_economics: dict | None = None,
     with_heat_load: bool = False,
 ) -> int:
-    """T2 执行项目: grid1 + data_full 负荷 + 必建热泵 + 购电计费绑定。
+    """T2 执行项目: grid1(含电价/容量费) + data_full 负荷 + 必建热泵(含建维费)。
 
-    ``with_existing_hp`` 另加一台存量计费热泵 hp_old(静态 600kW, 其
-    FinanceType 含年固定费): 按公开资产口径只计可变费与能源, 不计沉
-    没建设及固定 O&M, 运行必须成功。"""
+    ``with_existing_hp`` 另加一台存量热泵 hp_old(existing 无建设/运维费),
+    按 1.8.0 严格二分不计沉没建设及固定 O&M。"""
     from iesplan.application import configuration as config_cases  # noqa: E402
     from test_tasks_api import _declare_finance  # noqa: E402
 
@@ -200,6 +205,7 @@ def _prepare_t2_project(
                 "device_type": "ies.device.grid_connection",
                 "kind": "existing",
                 "params": {"max_import_power_kw": 800, "max_export_power_kw": 200},
+                "economics": grid_economics or _grid_economics(),
                 "position": {"x": 0.0, "y": 0.0},
             },
         },
@@ -227,6 +233,7 @@ def _prepare_t2_project(
                 "device_type": "ies.device.heat_pump",
                 "kind": "new",
                 "params": {"rated_heat_kw": 600, "cop": 3.5},
+                "economics": hp_economics,
                 "position": {"x": 1.0, "y": 1.0},
             },
         },
@@ -324,62 +331,17 @@ def _prepare_t2_project(
     assert resp.status_code == 200, resp.text
     config_cases.save_planning_config(db, pid, planning, user.id)
     revision = _set_explicit_calc(client, pid, user, resp.json()["revision"])
-    instances = {
-        "grid1": {"type": "none"},
-        "load1": {"type": "none"},
-        "hp1": dict(hp_binding),
-    }
-    if heat_vid is not None:
-        instances["heat_load1"] = {"type": "none"}
-    if with_existing_hp:
-        instances["hp_old"] = dict(hp_binding)
-    view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
-    revision = _declare_assembly_sections(client, pid, user, view["draft"]["revision"], instances)
-    billing_commands = [
-        {
-            "id": "c-tariff-bind",
-            "unit": "assembly",
-            "type": "assembly.set_tariff_bindings",
-            "payload": {
-                "bindings": {
-                    "grid_import": {
-                        "price": "grid_import",
-                        "instance": "grid1",
-                        "interface": "electricity_import",
-                        "aggregation": "integrate_positive",
-                    }
-                }
-            },
-        },
-    ]
-    if demand_bindings is not None:
-        billing_commands.append({
-            "id": "c-demand-bind",
-            "unit": "assembly",
-            "type": "assembly.set_demand_bindings",
-            "payload": {"bindings": demand_bindings},
-        })
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={
-            "expected_revision": revision,
-            "commands": billing_commands,
-        },
-        headers=_h(client, user),
-    )
-    assert resp.status_code == 200, resp.text
-    _bind_and_freeze(client, pid, user, None, revision=resp.json()["revision"])
+    _bind_and_freeze(client, pid, user, None, revision=revision)
     return pid
 
 
-def _eval_k1n2(maintenance=()):
+def _eval_k1n2():
     return {
         "evaluation_years": 3,
         "construction_period": 1,
         "operation_years": 2,
         "discount_rate": RATE,
         "construction_payments": [{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}],
-        "maintenance_expenses": list(maintenance),
     }
 
 
@@ -391,7 +353,7 @@ def _solve(client, db, engine, plane, pid, user, evaluation, key, expected_revis
         client,
         pid,
         user,
-        body=_body(evaluators=[{"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}}]),
+        body=_body(evaluators=[{"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}}]),
         expected_revision=expected_revision,
     )
     status, body = _submit_task(
@@ -587,11 +549,15 @@ def plane(tmp_path: Path):
 
 
 BASE_PLANNING = _planning(
-    "grid_import__period_energy_purchase + hp1__upfront_capex"
-    " + 1 year * hp1__annual_fixed_om + hp1__period_variable_om"
+    "grid1__electricity_import__energy_purchase + hp1__construction + hp1__maintenance"
 )
 MANDATORY_PLANNING = _planning(
-    "grid_import__period_energy_purchase + hp1__upfront_capex + 1 year * hp1__annual_fixed_om"
+    "grid1__electricity_import__energy_purchase + hp1__construction + hp1__maintenance"
+)
+DEMAND_PLANNING = _planning(
+    "grid1__electricity_import__energy_purchase"
+    " + grid1__electricity_import__max_capacity_charge"
+    " + hp1__construction + hp1__maintenance"
 )
 
 
@@ -600,7 +566,9 @@ class TestT2CashflowChain:
         """K1N2E3 真求解: CF=[-.6C,-.4C,R1,R2], R1 != R2, C=140000 线性必建。"""
         raw = _full_csv(8760, 48.0, 8784, 96.0)
         user = make_user(db, "t2_owner_a")
-        pid = _prepare_t2_project(client, db, user, raw, 2023, HP_BINDING, BASE_PLANNING, _hp_demo_profile())
+        pid = _prepare_t2_project(
+            client, db, user, raw, 2023, HP_ECONOMICS, BASE_PLANNING, _hp_demo_profile()
+        )
         sealed = _solve(client, db, engine, plane, pid, user, _eval_k1n2(), "t2-k1n2-a")
         fin = _check_financial(
             db,
@@ -620,29 +588,62 @@ class TestT2CashflowChain:
         assert fin["evaluation"]["irr"] is None
 
     def test_maintenance_deducted_only_at_event_year(self, devices, client, db, engine, plane) -> None:
-        """公开提交→Worker 真实 HiGHS→Adapter→封存：同年两笔组合维护。
+        """公开提交→Worker 真实 HiGHS→Adapter→封存：1.8.0 设备内聚组合年度大修维护。
 
-        规划最优容量 50kW，本课题建设额 50×2800=140000；
-        维护分别为 1000+12×50=1600、2500.50+0.01×140000=3900.50。
-        不增加整段求解次数：复用原有一次基线、一次维护的测试路径。
+        规划最优容量 50kW；在 hp1.economics.maintenance 追加两笔运营第 2 年
+        （财务第 3 年）大修：固定 3500.50 CNY + 按容量 40 CNY/kW（合计 5500.50 CNY）。
+        并在冻结后修改当前草稿，验证已冻结快照隔离。
         """
+        import copy
+
         raw = _full_csv(8760, 48.0, 8784, 96.0)
         owner = make_user(db, "t2_owner_b")
-        pid = _prepare_t2_project(client, db, owner, raw, 2023, HP_BINDING, BASE_PLANNING, _hp_demo_profile())
+        pid = _prepare_t2_project(
+            client, db, owner, raw, 2023, HP_ECONOMICS, BASE_PLANNING, _hp_demo_profile()
+        )
         base = _solve(client, db, engine, plane, pid, owner, _eval_k1n2(), "t2-k1n2-base")
 
+        hp_with_overhaul = copy.deepcopy(HP_ECONOMICS)
+        hp_with_overhaul["maintenance"].extend([
+            {
+                "id": "overhaul_fixed",
+                "kind": "annual_series",
+                "tax_category": "op_maint",
+                "schedule": {"2": {"value": "3500.50", "unit": "CNY"}},
+            },
+            {
+                "id": "overhaul_scale",
+                "kind": "annual_series",
+                "tax_category": "op_maint",
+                "property": "rated_heat_kw",
+                "schedule": {"2": {"value": "40", "unit": "CNY/kW"}},
+            },
+        ])
+        view = client.get(f"/api/projects/{pid}", headers=_h(client, owner))
+        assert view.status_code == 200, view.text
+        upd = client.put(
+            f"/api/projects/{pid}/draft",
+            json={"expected_revision": view.json()["draft"]["revision"], "commands": [{
+                "id": "s2-add-overhaul",
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {"name": "hp1", "economics": hp_with_overhaul},
+            }]},
+            headers=_h(client, owner),
+        )
+        assert upd.status_code == 200, upd.text
+        _bind_and_freeze(client, pid, owner, None, revision=upd.json()["revision"])
+
         def change_current_draft_after_freeze():
-            view = client.get(f"/api/projects/{pid}", headers=_h(client, owner))
-            assert view.status_code == 200, view.text
+            view_now = client.get(f"/api/projects/{pid}", headers=_h(client, owner))
+            assert view_now.status_code == 200, view_now.text
             updated = client.put(
                 f"/api/projects/{pid}/draft",
-                json={"expected_revision": view.json()["draft"]["revision"], "commands": [{
-                    "id": "s2-change-finance-after-freeze", "unit": "assembly",
-                    "type": "assembly.set_finance_binding",
-                    "payload": {"instances": {
-                        "grid1": {"type": "none"}, "load1": {"type": "none"},
-                        "hp1": {"type": "none"},
-                    }},
+                json={"expected_revision": view_now.json()["draft"]["revision"], "commands": [{
+                    "id": "s2-clear-hp-econ-after-freeze",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {"name": "hp1", "economics": None},
                 }]},
                 headers=_h(client, owner),
             )
@@ -655,19 +656,7 @@ class TestT2CashflowChain:
             plane,
             pid,
             owner,
-            _eval_k1n2(
-                [
-                    {"year": 3, "amount": "1000.00", "currency": "CNY", "terms": [
-                        {"kind": "scale_unit_cost", "instance_id": "hp1",
-                         "property": "rated_heat_kw",
-                         "unit_cost": {"value": "12", "unit": "CNY/kW"}},
-                    ]},
-                    {"year": 3, "amount": "2500.50", "currency": "CNY", "terms": [
-                        {"kind": "cost_component_share", "instance_id": "hp1",
-                         "component": "upfront_capex", "ratio": 0.01},
-                    ]},
-                ]
-            ),
+            _eval_k1n2(),
             "t2-k1n2-maint",
             expected_revision=1,
             after_submit=change_current_draft_after_freeze,
@@ -689,7 +678,7 @@ class TestT2CashflowChain:
         raw = _full_csv(8784, 60.0, 8760, 30.0)
         owner = make_user(db, "t2_owner_c")
         pid = _prepare_t2_project(
-            client, db, owner, raw, 2024, HP_MANDATORY_BINDING, MANDATORY_PLANNING, FIXED_PROFILE
+            client, db, owner, raw, 2024, HP_MANDATORY_ECONOMICS, MANDATORY_PLANNING, FIXED_PROFILE
         )
         evaluation = {
             "evaluation_years": 2,
@@ -697,7 +686,6 @@ class TestT2CashflowChain:
             "operation_years": 2,
             "discount_rate": RATE,
             "construction_payments": [{"t": 0, "ratio": 1}],
-            "maintenance_expenses": [],
         }
         sealed = _solve(client, db, engine, plane, pid, owner, evaluation, "t2-k0-fixed")
         _check_financial(
@@ -715,10 +703,8 @@ class TestT2CashflowChain:
         )
 
     def test_existing_costed_counts_no_sunk_cost(self, devices, client, db, engine, plane) -> None:
-        """存量计费热泵 hp_old(静态 600kW, 画像含年固定费): 运行成功,
-        不计沉没建设(无 hp_old__upfront_capex)与存量固定 O&M(无
-        hp_old__annual_fixed_om); C 仍为 140000, 年固定仍为 28×50。
-        存量可变费与能源照常归集(空闲≈0, 不报错)。"""
+        """存量热泵 hp_old(静态 600kW): 1.8.0 严格二分下无建设/运维沉没成本，
+        C 仍为 140000, 年固定仍为 28×50。"""
         raw = _full_csv(8760, 48.0, 8784, 96.0)
         owner = make_user(db, "t2_owner_d")
         pid = _prepare_t2_project(
@@ -727,7 +713,7 @@ class TestT2CashflowChain:
             owner,
             raw,
             2023,
-            HP_BINDING,
+            HP_ECONOMICS,
             BASE_PLANNING,
             _hp_demo_profile(),
             with_existing_hp=True,
@@ -736,7 +722,7 @@ class TestT2CashflowChain:
         cost_items = sealed["financial_evaluation"]["cost_items"]
         assert not any(
             item["instance_id"] == "hp_old"
-            and item["component"] in ("upfront_capex", "annual_fixed_om")
+            and item["component"] in ("construction", "maintenance")
             for item in cost_items
         )
         _check_financial(
@@ -758,15 +744,8 @@ class TestT2CashflowChain:
         self, devices, client, db, engine, plane
     ) -> None:
         """真实提交→Worker→HiGHS→Adapter→封存: K1N2、跨年闰年、月账单、NPV。"""
-        profile = _hp_demo_profile()
-        profile["profile"]["id"] = "d2-demand-full-chain"
-        profile["demand_charges"] = {
-            "monthly": {"rate": {"value": "20", "unit": "CNY/kW"}},
-        }
+        profile = _hp_demo_profile("d2-demand-full-chain")
         user = make_user(db, "d2_demand_owner")
-        # Public data_full CSV: 2023/2024 (leap year), distinct calendar-month
-        # peaks in one operating year and alternating non-first peak positions.
-        # Month lengths imply candidate counts that are not powers of two.
         import calendar
 
         csv_lines = _full_csv(8760, 48.0, 8784, 96.0).decode("utf-8").splitlines()
@@ -787,15 +766,9 @@ class TestT2CashflowChain:
         pid = _prepare_t2_project(
             client, db, user,
             variable_month_csv,
-            2023, HP_BINDING, BASE_PLANNING, profile,
+            2023, HP_ECONOMICS, DEMAND_PLANNING, profile,
             with_heat_load=True,
-            demand_bindings={
-                "peak_meter": {
-                    "charge": "monthly",
-                    "instance": "grid1",
-                    "interface": "electricity_import",
-                },
-            },
+            grid_economics=_grid_economics(max_capacity_rate="20"),
         )
         sealed = _solve(
             client, db, engine, plane, pid, user, _eval_k1n2(), "d2-demand-worker"
@@ -804,8 +777,6 @@ class TestT2CashflowChain:
         assert fin["schema_version"] == "1.0.0"
         assert fin["construction_period"] == 1
         assert fin["operation_years"] == 2
-        # Real heat-pump planning decision (not a placeholder): its rated
-        # thermal capacity must serve the 62.5 kW second-year heat load.
         solution_doc = _sealed_solution(db, sealed)
         hp_cap = next(
             float(v["value"]) for v in solution_doc["planning_variables"]
@@ -824,11 +795,9 @@ class TestT2CashflowChain:
             (year, month) for year in (2023, 2024) for month in range(1, 13)
         ]
         for index, row in enumerate(months):
-            # 2023 heat=30kW, 2024 heat=62.5kW, COP=3.5.
-            # Both the electric load and heat-pump import reach the grid meter.
             peak = expected_peaks[index] + (30.0 if index < 12 else 62.5) / 3.5
-            assert row["billing_id"] == "peak_meter"
-            assert row["charge_id"] == "monthly"
+            assert row["instance_id"] == "grid1"
+            assert row["interface_id"] == "electricity_import"
             assert row["peak_unit"] == "kW"
             assert row["financial_year"] == (2 if index < 12 else 3)
             assert row["rate"] == {"value": "20", "unit": "CNY/kW"}
@@ -864,7 +833,17 @@ class TestT2CashflowChain:
                 float(row["net"]), abs=1e-4,
             )
         assert fin["tax_cash"]["vat"] == []
-        assert fin["tax_cash"]["income"] == []
+        assert len(fin["tax_cash"]["income"]) == 3
+        assert all(
+            row["year"] == idx + 1
+            and row["taxable_base"] == "0"
+            and row["loss_used"] == "0"
+            and row["loss_generated"] == "0"
+            and row["loss_expired"] == "0"
+            and row["assessed"] == "0"
+            and row["tax"] == "0"
+            for idx, row in enumerate(fin["tax_cash"]["income"])
+        )
         c = float(fin["construction_total"])
         assert float(fin["annual_net_flows"][0]) == pytest.approx(-0.6 * c)
         assert float(fin["annual_net_flows"][1]) == pytest.approx(-0.4 * c)
@@ -906,11 +885,8 @@ def test_monthly_daily_real_task_uses_calendar_tariff_in_cashflow(
     feb_oid = day_object(["0.8"] * 24)
     rest_oid = day_object(["0.1"] * 24)
     refs = {month: jan_oid if month == 1 else feb_oid if month == 2 else rest_oid for month in range(1, 13)}
-    profile = _hp_demo_profile()
-    profile["profile"]["id"] = "t2-issue01-monthly"
-    profile["energy_prices"]["grid_import"] = {
-        "carrier": "electricity",
-        "direction": "purchase",
+    profile = _hp_demo_profile("t2-issue01-monthly")
+    monthly_pricing = {
         "kind": "monthly_daily",
         "months": {
             str(month): {
@@ -923,7 +899,8 @@ def test_monthly_daily_real_task_uses_calendar_tariff_in_cashflow(
     user = make_user(db, "t2_issue01_monthly_owner")
     raw = _full_csv(8760, 48.0, 8784, 96.0)
     pid = _prepare_t2_project(
-        client, db, user, raw, 2023, HP_BINDING, BASE_PLANNING, profile,
+        client, db, user, raw, 2023, HP_ECONOMICS, BASE_PLANNING, profile,
+        grid_economics=_grid_economics(pricing=monthly_pricing),
     )
     sealed = _solve(
         client, db, engine, plane, pid, user,
@@ -974,34 +951,30 @@ def test_monthly_daily_real_task_uses_calendar_tariff_in_cashflow(
     assert snapshot is not None
     frozen_old = worker_app.load_compute_inputs(db, pid, snapshot)[2].prices[0]
 
-    # Binding a Profile creates its initial empty Overrides revision. Read the
-    # actual public revision and submit it as the optimistic-lock precondition;
-    # None is valid only before the very first Overrides revision exists.
+    # Mutating current draft grid pricing to constant 99 CNY/kWh cannot alter
+    # the historical computation's frozen snapshot, monthly map, or retained refs.
     headers = _h(client, user)
-    current = client.get(f"/api/projects/{pid}/finance-overrides", headers=headers)
-    assert current.status_code == 200, current.text
-    expected_revision = current.json()["revision"]
-    assert isinstance(expected_revision, int)
+    view_now = client.get(f"/api/projects/{pid}", headers=headers)
+    assert view_now.status_code == 200, view_now.text
     updated = client.put(
-        f"/api/projects/{pid}/finance-overrides",
+        f"/api/projects/{pid}/draft",
         json={
-            "finance_overrides": {
-                "schema": "ies.finance-overrides",
-                "schema_version": "1.0.0",
-                "profile_ref": {"id": profile["profile"]["id"]},
-                "energy_prices": {"grid_import": {
-                    "kind": "constant",
-                    "value": {"value": "99", "unit": "CNY/kWh"},
-                }},
-            },
-            "expected_revision": expected_revision,
+            "expected_revision": view_now.json()["draft"]["revision"],
+            "commands": [{
+                "id": "t2-issue01-replace-price",
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {
+                    "name": "grid1",
+                    "economics": _grid_economics(
+                        pricing={"kind": "constant", "value": {"value": "99", "unit": "CNY/kWh"}}
+                    ),
+                },
+            }],
         },
         headers=headers,
     )
     assert updated.status_code == 200, updated.text
-    assert updated.json()["revision"] > expected_revision
-    # A current override cannot mutate the historical computation's frozen
-    # Effective finance lineage, monthly map, or retained source references.
     restored = worker_app.load_compute_inputs(db, pid, snapshot)[2].prices[0]
     assert restored.values == frozen_old.values
     assert restored.source == frozen_old.source

@@ -14,7 +14,13 @@ from types import SimpleNamespace
 import pytest
 from _compiler_testkit import make_synthetic_builder
 from bundle_testkit import mps_columns as _mps_column_names
-from iesplan.finance import FinanceProfile, freeze_comparison, merge_effective, parse_comparison
+from iesplan.finance import (
+    FinanceOverrides,
+    FinanceProfile,
+    freeze_comparison,
+    merge_effective,
+    parse_comparison,
+)
 from iesplan.tasks.contracts import parse_evaluation_input
 from legacy_solve_testkit import HIGHS_ADAPTER_PATH
 from legacy_solve_testkit import parse_highs_solution as _parse_solution
@@ -22,140 +28,245 @@ from milp.mps import write_mps
 from milp.project import _ProjectBuilder
 
 
-def _scale(inst: str, value: str) -> dict:
-    return {
-        "kind": "scale_unit_cost", "instance_id": inst, "property": "cap_kw",
-        "unit_cost": {"value": value, "unit": "CNY/kW"},
+def _maint_item(
+    item_id: str,
+    *,
+    year: int = 1,
+    amount: str,
+    unit: str = "CNY",
+    tax_category: str = "op_0",
+    prop: str | None = None,
+) -> dict:
+    item: dict = {
+        "id": item_id,
+        "kind": "annual_series",
+        "tax_category": tax_category,
+        "schedule": {str(year): {"value": amount, "unit": unit}},
     }
-
-
-def _share(inst: str, ratio: float) -> dict:
-    return {
-        "kind": "cost_component_share", "instance_id": inst,
-        "component": "upfront_capex", "ratio": ratio,
-    }
-
-
-def _expense(amount: str, *terms: dict) -> dict:
-    return {"year": 1, "amount": amount, "currency": "CNY", "terms": list(terms)}
+    if prop is not None:
+        item["property"] = prop
+    return item
 
 
 def _maintenance_inputs(
-    expenses: list[dict], *, taxes: bool = False, second_planned: bool = False,
-    same_category: bool = True, upper: str | None = "10", fixed_capacity: bool = False,
+    expenses: list[dict] | dict[str, list[dict]] = (),
+    *,
+    taxes: bool = False,
+    second_planned: bool = False,
+    same_category: bool = True,
+    upper: str | None = "10",
+    fixed_capacity: bool = False,
     currency: str = "CNY",
-    finance_patch=None, evaluation_patch=None, doc_patch=None, comparison=None,
+    finance_patch=None,
+    evaluation_patch=None,
+    doc_patch=None,
+    comparison=None,
 ):
-    """S1 已冻结的形态直接进入生产 builder：设备仅含标量 property。"""
-    vat_rule = {
-        "kind": "vat", "label_ref": "vat_tag", "settlement": "monthly",
-        "in_tax": [], "out_tax": [], "om_input_tax": [],
-        "maintenance_input_tax": [
-            {"year": 1, "position": pos, "rate": {"value": "0.13", "unit": "1"},
-             "deductible_ratio": {"value": ratio, "unit": "1"}}
-            for pos, ratio in ((1, "1"), (2, "0"))
-        ],
-        "credit_pool": "pool", "confirmation": "same_period",
+    """1.8.0 标量合成夹具：经济参数归设备实例，地区财税规则归 profile/overrides。"""
+    cap_cat_default = {
+        "kind": "capital",
+        "display_name": "合成资本",
+        "vat_rate": {"value": "0", "unit": "1"},
+        "deductible_ratio": {"value": "1", "unit": "1"},
+        "credit_pool": None,
+        "depreciation": {
+            "method": "straight_line",
+            "life_years": 4,
+            "residual_ratio": {"value": "1", "unit": "1"},
+            "salvage_recovery": False,
+        },
     }
-    income_rule = {
-        "kind": "income_tax", "label_ref": "income_tag",
-        "rate": {"value": "0.25", "unit": "1"},
-        "revenue": [], "energy_cost": [], "annual_om": [], "variable_om": [],
-        "deductible_maintenance": {"mode": "explicit_items", "items": [
-            {"year": 1, "position": 1, "deductible": True},
-            {"year": 1, "position": 2, "deductible": False},
-        ]},
-        "depreciation": [], "loss_carryforward_years": 5, "opening_losses": [],
+    tax_categories: dict = {
+        "cap_0": cap_cat_default,
+        "op_0": {
+            "kind": "operating",
+            "display_name": "无税经营",
+            "vat_rate": {"value": "0", "unit": "1"},
+            "deductible_ratio": {"value": "1", "unit": "1"},
+            "credit_pool": None,
+            "cit_included": True,
+        },
     }
-    payload = {
-        "schema": "ies.finance-profile", "schema_version": "1.0.0",
+    if taxes:
+        tax_categories.update(
+            {
+                "cap_overhaul": {
+                    "kind": "capital",
+                    "display_name": "资本化大修13%",
+                    "vat_rate": {"value": "0.13", "unit": "1"},
+                    "deductible_ratio": {"value": "1", "unit": "1"},
+                    "credit_pool": "pool",
+                    "depreciation": {
+                        "method": "straight_line",
+                        "life_years": 2,
+                        "residual_ratio": {"value": "0", "unit": "1"},
+                        "salvage_recovery": False,
+                    },
+                },
+                "op_maint_ded": {
+                    "kind": "operating",
+                    "display_name": "维护13%全抵",
+                    "vat_rate": {"value": "0.13", "unit": "1"},
+                    "deductible_ratio": {"value": "1", "unit": "1"},
+                    "credit_pool": "pool",
+                    "cit_included": True,
+                },
+                "op_maint_noded": {
+                    "kind": "operating",
+                    "display_name": "维护13%不抵",
+                    "vat_rate": {"value": "0.13", "unit": "1"},
+                    "deductible_ratio": {"value": "0", "unit": "1"},
+                    "credit_pool": "pool",
+                    "cit_included": False,
+                },
+            }
+        )
+    payload: dict = {
+        "schema": "ies.finance-profile",
+        "schema_version": "1.0.0",
         "profile": {
-            "id": "maintenance-tiny", "region": "CN-North", "currency": currency,
-            "base_year": 2025, "price_basis": "tax_inclusive",
-            "cost_method": "fixed_plus_linear",
+            "id": "maintenance-tiny",
+            "region": "CN-North",
+            "currency": currency,
+            "base_year": 2025,
+            "price_basis": "tax_inclusive",
         },
-        "finance_types": {
-            name: {"upfront_capex": {"linear": {
-                "cap": {"unit_cost": {"value": cost, "unit": f"{currency}/kW"}},
-            }}}
-            for name, cost in (("same", "200"), ("alternative", "220"))
+        "credit_pools": (
+            {
+                "pool": {
+                    "opening_credit": {"value": "0", "unit": currency},
+                    "receivable_policy": "end_receivable",
+                    "refunds": [],
+                }
+            }
+            if taxes
+            else {}
+        ),
+        "tax_categories": tax_categories,
+        "surtaxes": {},
+        "income_tax": {
+            "enabled": bool(taxes),
+            "rate": {"value": "0.25" if taxes else "0", "unit": "1"},
+            "loss_carryforward_years": 5 if taxes else 0,
+            "opening_losses": [],
         },
-        # 财务画像契约要求至少一个合法价格；本测试仅研究维护费用，
-        # 故用未被 tariff_bindings 引用的价格，不引入任何能源现金流。
-        "energy_prices": {
-            "unused_purchase": {
-                "carrier": "electricity", "direction": "purchase", "kind": "constant",
-                "value": {"value": "0.1", "unit": f"{currency}/kWh"},
-            },
-        },
-        "demand_charges": {},
-        "taxes": ({
-            "vat_tag": {"display_name": "维护增值税", "tax_type": "vat", "applies_to": "same.upfront_capex"},
-            "income_tag": {
-                "display_name": "维护所得税",
-                "tax_type": "income_tax",
-                "applies_to": "same.upfront_capex",
-            },
-        } if taxes else {}),
-        "credit_pools": ({
-            "pool": {"opening_credit": {"value": "0", "unit": "CNY"},
-                     "receivable_policy": "end_receivable", "refunds": []},
-        } if taxes else {}),
-        "tax_rules": ({"maint_vat": vat_rule, "maint_income": income_rule} if taxes else {}),
         "net_cashflows": {},
+        "amounts": {},
+        "cash_movements": {},
+        "assets": {},
     }
     if finance_patch is not None:
         finance_patch(payload)
-    finance = merge_effective(FinanceProfile.from_dict(payload), None)
+    # 1.8.0: 项目实例专属 amounts / cash_movements / assets / net_cashflows 经 overrides 合并。
+    override_fields: dict = {}
+    for key in ("amounts", "cash_movements", "assets", "net_cashflows"):
+        if payload.get(key):
+            override_fields[key] = payload[key]
+            payload[key] = {}
+    profile = FinanceProfile.from_dict(payload)
+    overrides = (
+        FinanceOverrides.from_dict(
+            {
+                "schema": "ies.finance-overrides",
+                "schema_version": "1.0.0",
+                "profile_ref": {"id": profile.profile_id},
+                **override_fields,
+            },
+            profile=profile,
+        )
+        if override_fields
+        else None
+    )
+    finance = merge_effective(profile, overrides)
     planning = {
-        "cap_a": {"device_ref": "a", "parameter": "cap_kw",
-                  "lower_bound": "10" if fixed_capacity else "0", "unit": "kW"},
+        "cap_a": {
+            "device_ref": "a",
+            "parameter": "cap_kw",
+            "lower_bound": "10" if fixed_capacity else "0",
+            "unit": "kW",
+        },
     }
     if upper is not None:
         planning["cap_a"]["upper_bound"] = upper
     constraints = {}
     if second_planned:
         planning["cap_b"] = {
-            "device_ref": "b", "parameter": "cap_kw", "lower_bound": "0",
-            "upper_bound": "10", "unit": "kW",
+            "device_ref": "b",
+            "parameter": "cap_kw",
+            "lower_bound": "0",
+            "upper_bound": "10",
+            "unit": "kW",
         }
         constraints = {
             "min_total": {"type": "capacity_limit", "expression": "cap_a + cap_b >= 10 kW"},
             "max_total": {"type": "capacity_limit", "expression": "cap_a + cap_b <= 10 kW"},
         }
+    maint_by_dev: dict[str, list[dict]] = {}
+    if isinstance(expenses, dict):
+        for inst_id, items in expenses.items():
+            maint_by_dev[inst_id] = list(items)
+    elif expenses:
+        maint_by_dev["a"] = list(expenses)
+
+    def _econ(inst_id: str, unit_cost: str) -> dict:
+        out: dict = {
+            "construction": [
+                {
+                    "id": "main",
+                    "tax_category": "cap_0",
+                    "linear": [
+                        {"property": "cap_kw", "unit_cost": {"value": unit_cost, "unit": f"{currency}/kW"}}
+                    ],
+                }
+            ]
+        }
+        if maint_by_dev.get(inst_id):
+            out["maintenance"] = maint_by_dev[inst_id]
+        return out
+
     doc = {
         "project_baseline": {"resolution": "1h", "start_year": 2025},
         "devices": {
-            "a": {"definition": {"id": "ies.device.synthetic_capacity"},
-                  "asset_origin": "new", "properties": {"cap_kw": {"value": 60, "unit": "kW"}}},
-            "b": {"definition": {"id": "ies.device.synthetic_capacity"},
-                  "asset_origin": "new", "properties": {"cap_kw": {"value": 100, "unit": "kW"}}},
-            "old": {"definition": {"id": "ies.device.synthetic_capacity"},
-                    "asset_origin": "existing", "properties": {"cap_kw": {"value": 20, "unit": "kW"}}},
+            "a": {
+                "definition": {"id": "ies.device.synthetic_capacity"},
+                "asset_origin": "new",
+                "properties": {"cap_kw": {"value": 60, "unit": "kW"}},
+                "economics": _econ("a", "200"),
+            },
+            "b": {
+                "definition": {"id": "ies.device.synthetic_capacity"},
+                "asset_origin": "new",
+                "properties": {"cap_kw": {"value": 100, "unit": "kW"}},
+                "economics": _econ("b", "200" if same_category else "220"),
+            },
+            "old": {
+                "definition": {"id": "ies.device.synthetic_capacity"},
+                "asset_origin": "existing",
+                "properties": {"cap_kw": {"value": 20, "unit": "kW"}},
+            },
         },
-        "finance_binding": {"instances": {
-            name: {"type": "costed", "finance_type": (
-                "same" if same_category or name != "b" else "alternative"
-            ), "drivers": {"cap": {"property": "cap_kw"}}}
-            for name in ("a", "b", "old")
-        }},
         "planning": {
             "objective": {"sense": "maximize", "expression": "system.after_tax_npv"},
-            "variables": planning, "constraints": constraints,
+            "variables": planning,
+            "constraints": constraints,
         },
-        "tariff_bindings": {}, "demand_bindings": {}, "connections": {},
+        "connections": {},
         "outputs": {"series": [], "metrics": []},
     }
     scalar = SimpleNamespace(kind="property", value=1.0, unit="kW")
     contribution = SimpleNamespace(
         device_id="ies.device.synthetic_capacity",
-        variables={"cap_kw": scalar}, interfaces={}, relations=(), states=(),
+        variables={"cap_kw": scalar},
+        interfaces={},
+        relations=(),
+        states=(),
     )
     evaluation_data = {
-        "evaluation_years": 2, "construction_period": 0,
-        "operation_years": 2, "discount_rate": 0.0,
+        "evaluation_years": 2,
+        "construction_period": 0,
+        "operation_years": 2,
+        "discount_rate": 0.0,
         "construction_payments": [{"t": 0, "ratio": 1}],
-        "maintenance_expenses": expenses,
     }
     if evaluation_patch is not None:
         evaluation_patch(evaluation_data)
@@ -169,7 +280,7 @@ def _maintenance_inputs(
     return doc, {name: contribution for name in doc["devices"]}, finance, evaluation
 
 
-def _builder(expenses, **kwargs) -> _ProjectBuilder:
+def _builder(expenses=(), **kwargs) -> _ProjectBuilder:
     return _compile_maintenance(_maintenance_inputs(expenses, **kwargs))
 
 
@@ -196,62 +307,40 @@ def _collect_only(builder: _ProjectBuilder) -> _ProjectBuilder:
 
 
 def test_pre_lowering_amount_sources_bind_cost_and_maintenance_to_income() -> None:
-    """Capacity -> amount -> depreciation -> income is one inspectable graph."""
+    """Capacity -> construction/maintenance -> income is one inspectable graph."""
 
     def patch(profile: dict) -> None:
-        profile["tax_rules"]["maint_income"]["depreciation"] = [
-            {
-                "base_from": {
-                    "kind": "upfront_capex_net", "finance_type": "same",
-                    "scope": {"kind": "all_new_instances"},
-                },
-                "method": "straight_line", "life_years": 4,
-                "residual": {"value": "0", "unit": "1"}, "first_year": 1,
-            },
-            {
-                "base_from": {
-                    "kind": "maintenance_expense_net", "year": 1, "position": 1,
-                },
-                "method": "straight_line", "life_years": 2,
-                "residual": {"value": "0", "unit": "1"}, "first_year": 1,
-            },
-        ]
+        profile["tax_categories"]["cap_0"]["depreciation"]["residual_ratio"] = {
+            "value": "0",
+            "unit": "1",
+        }
 
-    builder = _collect_only(_builder(
-        # The shared synthetic VAT rule explicitly references positions 1
-        # and 2; both must exist at the collection barrier.  Position 2 is
-        # intentionally non-deductible and is not a depreciation source.
-        [_expense("11", _scale("a", "2"), _share("a", 0.1)),
-         _expense("0")],
-        taxes=True, finance_patch=patch,
-    ))
+    builder = _collect_only(
+        _builder(
+            [
+                _maint_item("overhaul", year=1, amount="22", unit="CNY/kW", tax_category="cap_overhaul", prop="cap_kw"),
+                _maint_item("routine", year=1, amount="11", unit="CNY", tax_category="op_maint_ded"),
+            ],
+            taxes=True,
+            finance_patch=patch,
+        )
+    )
     analysis = builder.analysis
 
-    cost_a = analysis.operation("cost.a__upfront_capex")
+    cost_a = analysis.operation("construction_item.a.main")
     assert cost_a.input_symbols == ("cap_a",)
     assert cost_a.identity in analysis.uses["cap_a"]
-    assert cost_a.payload.terms[0].symbol == "cap_a"
 
-    upfront = analysis.operation("depreciation.maint_income.0")
-    assert upfront.input_symbols == ("a__upfront_capex", "b__upfront_capex")
-    assert upfront.depends_on == (
-        "cost.a__upfront_capex", "cost.b__upfront_capex",
-    )
-    assert "('upfront_capex_net', 'same')" not in upfront.input_symbols
+    maint_overhaul = analysis.operation("maintenance_item.a.overhaul")
+    assert "cap_a" in maint_overhaul.input_symbols
+    assert maint_overhaul.identity in analysis.uses["cap_a"]
 
-    maintenance = analysis.operation("maintenance.y1.p1")
-    assert "cap_a" in maintenance.input_symbols
-    maint_dep = analysis.operation("depreciation.maint_income.1")
-    assert maint_dep.input_symbols == ("maintenance.y1.p1",)
-    assert maint_dep.depends_on == ("maintenance.y1.p1",)
-
-    year1 = analysis.operation("income.maint_income.y1")
-    assert upfront.identity in year1.depends_on
-    assert maint_dep.identity in year1.depends_on
-    assert {term.source_relation for term in year1.payload.amount_terms} >= {
-        upfront.identity, maint_dep.identity, maintenance.identity,
-    }
-    assert year1.identity in analysis.dependencies["income.maint_income"]
+    year1 = analysis.operation("income.y1")
+    assert cost_a.identity in year1.depends_on
+    assert "construction_item.b.main" in year1.depends_on
+    assert maint_overhaul.identity in year1.depends_on
+    assert "maintenance_item.a.routine" in year1.depends_on
+    assert year1.identity in analysis.dependencies["income"]
     assert not any(name.startswith("inc__") for name in builder.variables)
 
 
@@ -284,38 +373,42 @@ def _tiny_solve(builder: _ProjectBuilder, tmp_path, *, with_model=False):
 
 
 def test_affine_amount_instance_scope_zero_and_full_cash() -> None:
-    """同财务类别实例不串成本；旧设备有规模现金而无沉没建设额。"""
-    builder = _builder([
-        _expense("11", _scale("a", "2"), _share("a", 0.1)),
-        _expense("17", _scale("b", "3"), _share("b", 0.02), _scale("old", "4")),
-    ])
+    """不同新建设备实例维护独立归集；存量设备无沉没建设额。"""
+    builder = _builder(
+        {
+            "a": [
+                _maint_item("m_fixed", year=1, amount="11"),
+                _maint_item("m_scale", year=1, amount="22", unit="CNY/kW", prop="cap_kw"),
+            ],
+            "b": [
+                _maint_item("m_fixed", year=1, amount="17"),
+                _maint_item("m_scale", year=1, amount="7", unit="CNY/kW", prop="cap_kw"),
+            ],
+        }
+    )
     builder.build()
-    first = builder._maintenance_items[(1, 1)]
-    second = builder._maintenance_items[(1, 2)]
-    assert first.constant == pytest.approx(11)
-    assert first.terms == pytest.approx({"cap_a": 0.022})
-    assert second.constant == pytest.approx(17 + 3 * 100 + 0.02 * 200 * 100 + 4 * 20)
-    assert second.terms == {}
     facts = builder.financial_facts()
     maintenance = facts["annual_operation"][0]["maintenance"]
-    assert isinstance(maintenance, dict) and maintenance["constant"] == pytest.approx(808)
-    assert _amount(maintenance, cap_a=0) == pytest.approx(808)  # 规模零时仍有确定项
-    assert _amount(maintenance, cap_a=10000) == pytest.approx(1028)
-    # 建设额：只有本课题 a/b，旧设备 upfront 沉没不进入 CF[0]。
+    # b: 17 + 7*100 = 717; a fixed: 11 => constant 728; a scale: 22 CNY/kW * 10 kW = 220 => 948
+    assert isinstance(maintenance, dict) and maintenance["constant"] == pytest.approx(728)
+    assert _amount(maintenance, cap_a=0) == pytest.approx(728)
+    assert _amount(maintenance, cap_a=10000) == pytest.approx(948)
+    # 建设额：只有本课题新建 a/b，存量 old 沉没不进入 CF[0]。
     assert _amount(facts["construction_total"], cap_a=10000) == pytest.approx(22000)
     assert _amount(facts["annual_net_flows"][0], cap_a=10000) == pytest.approx(-22000)
-    assert _amount(facts["annual_net_flows"][1], cap_a=10000) == pytest.approx(-1028)
+    assert _amount(facts["annual_net_flows"][1], cap_a=10000) == pytest.approx(-948)
     assert _amount(facts["annual_net_flows"][2], cap_a=10000) == pytest.approx(0)
 
 
 def test_usd_unit_cost_preserves_currency_without_fx() -> None:
     """合法 USD/kW 单价只将规模换成 SI，既不拒绝也不推测美元汇率。"""
-    builder = _builder([{
-        "year": 1, "amount": "5", "currency": "USD", "terms": [
-            {**_scale("a", "2"), "unit_cost": {"value": "2", "unit": "USD/kW"}},
-            _share("a", 0.1),
+    builder = _builder(
+        [
+            _maint_item("m_fixed", year=1, amount="5", unit="USD"),
+            _maint_item("m_scale", year=1, amount="22", unit="USD/kW", prop="cap_kw"),
         ],
-    }], currency="USD")
+        currency="USD",
+    )
     builder.build()
     amount = builder.financial_facts()["annual_operation"][0]["maintenance"]
     assert _amount(amount, cap_a=0) == pytest.approx(5)
@@ -323,20 +416,34 @@ def test_usd_unit_cost_preserves_currency_without_fx() -> None:
 
 
 def test_vat_income_losses_and_same_payment_identity_on_tiny_solve(tmp_path) -> None:
-    """税则只引用(年,原序号)；不抵扣不影响现金，负所得进入 B0。"""
-    builder = _builder([
-        _expense("11", _scale("a", "2"), _share("a", 0.1)),
-        _expense("17", _scale("b", "3"), _share("b", 0.02), _scale("old", "4")),
-    ], taxes=True, fixed_capacity=True)
+    """维护按科目分流 VAT 与所得税；不抵扣不影响现金，负所得进入 B0。"""
+    builder = _builder(
+        {
+            "a": [
+                _maint_item("m_fixed", year=1, amount="11", tax_category="op_maint_ded"),
+                _maint_item(
+                    "m_scale", year=1, amount="22", unit="CNY/kW", tax_category="op_maint_ded", prop="cap_kw"
+                ),
+            ],
+            "b": [
+                _maint_item("m_fixed", year=1, amount="17", tax_category="op_maint_noded"),
+                _maint_item(
+                    "m_scale", year=1, amount="7", unit="CNY/kW", tax_category="op_maint_noded", prop="cap_kw"
+                ),
+            ],
+        },
+        taxes=True,
+        fixed_capacity=True,
+    )
     solved, facts = _tiny_solve(builder, tmp_path)
-    paid1 = Decimal("231")   # 11 + 2×10 + 0.1×(200×10)
-    paid2 = Decimal("797")   # 17 + 3×100 + 0.02×(200×100) + 4×20
+    paid1 = Decimal("231")  # 11 + 22×10
+    paid2 = Decimal("717")  # 17 + 7×100
     credit = paid1 * Decimal("0.13") / Decimal("1.13")
     deduction = paid1 - credit
     assert _amount(facts["annual_operation"][0]["maintenance"], **solved) == pytest.approx(
         float(paid1 + paid2)
     )
-    assert _amount(facts["annual_net_flows"][1], **solved) == pytest.approx(-1028)
+    assert _amount(facts["annual_net_flows"][1], **solved) == pytest.approx(-float(paid1 + paid2))
     vat = {(row["pool"], row["month"]): row for row in facts["tax_cash"]["vat"]}
     assert _amount(vat[("pool", 12)]["paid"], **solved) == pytest.approx(0)
     assert _amount(vat[("pool", 12)]["carry"], **solved) == pytest.approx(float(credit))
@@ -349,16 +456,23 @@ def test_vat_income_losses_and_same_payment_identity_on_tiny_solve(tmp_path) -> 
     assert _amount(income[2]["loss_used"], **solved) == pytest.approx(0)
     assert _amount(income[2]["tax"], **solved) == pytest.approx(0)
     assert _amount(facts["annual_net_flows"][0], **solved) == pytest.approx(-22000)
-    assert sum(_amount(row, **solved) for row in facts["annual_net_flows"]) == pytest.approx(-23028)
+    assert sum(_amount(row, **solved) for row in facts["annual_net_flows"]) == pytest.approx(
+        -22000 - float(paid1 + paid2)
+    )
 
 
 def test_maintenance_coefficient_switches_optimal_plan_without_hourly_solve(tmp_path) -> None:
-    """同一建设需求选 a/b：无维护选低建设单价 a，维护比例升高选 b。"""
+    """同一建设需求选 a/b：无维护选低建设单价 a，维护单价升高选 b。"""
     no_maintenance = _builder([], second_planned=True, same_category=False)
     values0, facts0 = _tiny_solve(no_maintenance, tmp_path / "base")
-    with_maintenance = _builder([
-        _expense("7", _share("a", 0.2)),
-    ], second_planned=True, same_category=False)
+    with_maintenance = _builder(
+        [
+            _maint_item("m_fixed", year=1, amount="7"),
+            _maint_item("m_scale", year=1, amount="40", unit="CNY/kW", prop="cap_kw"),
+        ],
+        second_planned=True,
+        same_category=False,
+    )
     values1, facts1 = _tiny_solve(with_maintenance, tmp_path / "maint")
     assert (values0["cap_a"], values0["cap_b"]) == pytest.approx((10000, 0))
     assert (values1["cap_a"], values1["cap_b"]) == pytest.approx((0, 10000))
@@ -369,33 +483,26 @@ def test_maintenance_coefficient_switches_optimal_plan_without_hourly_solve(tmp_
 
 
 def test_unbounded_maintenance_tax_split_does_not_invent_a_capacity_cap() -> None:
-    items = [_expense("0", _scale("a", "2")), _expense("0")]
-    # 无税链时不对纯 NPV 仿射虚构最小建设量或上界。
-    _builder(items, upper=None).build()
+    items = [_maint_item("m_scale", year=1, amount="2", unit="CNY/kW", tax_category="op_maint_ded", prop="cap_kw")]
+    _builder(
+        [_maint_item("m_scale", year=1, amount="2", unit="CNY/kW", tax_category="op_0", prop="cap_kw")],
+        upper=None,
+    ).build()
     builder = _builder(items, upper=None, taxes=True)
     model, _, _ = builder.build()
     assert builder.analysis.variable_bounds("cap_a")[1] is None
-    # These deductible expenses have a proven sign; tax parts remain affine.
     assert not model.sos1
 
 
 def test_s3_scoped_fixed_residual_is_invariant_to_binding_order(tmp_path) -> None:
-    """Same category a off / b on: source R belongs once to the whole scope.
-
-    Reversing JSON insertion order must not change depreciation or tax/NPV.
-    A positive active lower bound makes a's inactive state unambiguous.
-    """
+    """Same capital category a off / b on: reversing device order preserves depreciation & tax."""
     from collections import OrderedDict
 
     def patch(profile: dict) -> None:
-        profile["tax_rules"]["maint_income"]["depreciation"] = [{
-            "base_from": {
-                "kind": "upfront_capex_net", "finance_type": "same",
-                "scope": {"kind": "instances", "instances": ["b", "a"]},
-            },
-            "method": "straight_line", "life_years": 4, "first_year": 1,
-            "residual": {"value": "100", "unit": "CNY"},
-        }]
+        profile["tax_categories"]["cap_0"]["depreciation"]["residual_ratio"] = {
+            "value": "0.1",
+            "unit": "1",
+        }
 
     def make(reverse: bool) -> _ProjectBuilder:
         def adjust_document(doc):
@@ -405,32 +512,30 @@ def test_s3_scoped_fixed_residual_is_invariant_to_binding_order(tmp_path) -> Non
             doc["planning"]["constraints"] = {}
             doc["planning"]["construction_units"] = {
                 "a_unit": {
-                    "device_ref": "a", "mode": "optional",
-                    "scales": {"cap_a": {
-                        "active_lower_bound": "1", "active_upper_bound": "10",
-                    }},
+                    "device_ref": "a",
+                    "mode": "optional",
+                    "scales": {
+                        "cap_a": {"active_lower_bound": "1", "active_upper_bound": "10"},
+                    },
                 },
                 "b_unit": {
-                    "device_ref": "b", "mode": "mandatory",
-                    "scales": {"cap_b": {
-                        "active_lower_bound": "5", "active_upper_bound": "5",
-                    }},
+                    "device_ref": "b",
+                    "mode": "mandatory",
+                    "scales": {
+                        "cap_b": {"active_lower_bound": "5", "active_upper_bound": "5"},
+                    },
                 },
             }
-            bindings = doc["finance_binding"]["instances"]
-            for inst_id, unit_id in (("a", "a_unit"), ("b", "b_unit")):
-                bindings[inst_id]["cost_occurrence"] = {
-                    "upfront_capex": {
-                        "kind": "construction_unit", "unit_ref": unit_id,
-                    },
-                }
+            devices = doc["devices"]
             order = ("b", "a", "old") if reverse else ("a", "b", "old")
-            doc["finance_binding"]["instances"] = OrderedDict(
-                (name, bindings[name]) for name in order
-            )
+            doc["devices"] = OrderedDict((name, devices[name]) for name in order)
+
         return _builder(
-            [_expense("0"), _expense("0")],
-            taxes=True, second_planned=True, finance_patch=patch, doc_patch=adjust_document,
+            [],
+            taxes=True,
+            second_planned=True,
+            finance_patch=patch,
+            doc_patch=adjust_document,
         )
 
     outcomes = []
@@ -439,12 +544,17 @@ def test_s3_scoped_fixed_residual_is_invariant_to_binding_order(tmp_path) -> Non
         solved, facts = _tiny_solve(builder, tmp_path / name)
         assert solved["built__a_unit"] == pytest.approx(0)
         assert solved["built__b_unit"] == pytest.approx(1)
-        dep = next(row for row in facts["tax_cash"]["depreciation"]
-                   if row["year"] == 1 and row["rule"] == "maint_income")
-        outcomes.append((
-            _amount(dep["amount"], **solved),
-            _amount(facts["annual_net_flows"][0], **solved),
-            _amount(facts["tax_cash"]["income"][0]["tax"], **solved),
-        ))
+        dep_y1 = sum(
+            _amount(row["amount"], **solved)
+            for row in facts["tax_cash"]["depreciation"]
+            if row["year"] == 1
+        )
+        outcomes.append(
+            (
+                dep_y1,
+                _amount(facts["annual_net_flows"][0], **solved),
+                _amount(facts["tax_cash"]["income"][0]["tax"], **solved),
+            )
+        )
     assert outcomes[0] == pytest.approx(outcomes[1])
-    assert outcomes[0][0] == pytest.approx((1000 - 100) / 4)
+    assert outcomes[0][0] == pytest.approx((1000 * 0.9) / 4)

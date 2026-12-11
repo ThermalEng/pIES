@@ -413,7 +413,7 @@ def test_unified_algorithm_descriptor_and_registry_capability_checks() -> None:
         modes=("planning", "search"),
         precisions=("low", "medium"),
         outputs=("solution", "metrics"),
-        evaluators=("ies.evaluator.finance@1.0.0",),
+        evaluators=("ies.evaluator.finance@1.1.0",),
         parameters_schema={
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "type": "object",
@@ -429,7 +429,7 @@ def test_unified_algorithm_descriptor_and_registry_capability_checks() -> None:
     good = CalculationConfig(
         mode="search",
         algorithm=algo_desc.ref,
-        evaluators=[{"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}}],
+        evaluators=[{"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}}],
         precision="medium",
         time_limit_seconds=600,
         options={"algorithm": {"max_steps": 50}},
@@ -512,7 +512,7 @@ def test_unified_algorithm_descriptor_and_registry_capability_checks() -> None:
         CalculationConfig(
             mode="planning",
             algorithm=no_ev_algo.ref,
-            evaluators=[{"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}}],
+            evaluators=[{"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}}],
             precision="medium",
             time_limit_seconds=600,
             options={},

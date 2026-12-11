@@ -235,7 +235,7 @@ def test_non_owner_cannot_cancel_or_retry_task(client: TestClient, db: Session) 
             "id": "c-calc", "unit": "config", "type": "config.patch",
             "payload": {
                 "mode": "fixed_operation",
-                "generator": "ies.generator.highs_milp@1.1.0",
+                "generator": "ies.generator.highs_milp@1.2.0",
                 "solver": "ies.solver.highs@1.16.1",
                 "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
             },
@@ -259,23 +259,6 @@ def test_non_owner_cannot_cancel_or_retry_task(client: TestClient, db: Session) 
     )
     device_ref, revision = declare_compute_device(client, pid, _bearer(owner_token))
     save_compute_planning(db, pid, owner.id, device_ref)
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={"expected_revision": revision, "commands": [
-            {
-                "id": "c-finbind", "unit": "assembly",
-                "type": "assembly.set_finance_binding",
-                "payload": {"instances": {device_ref: {"type": "none"}}},
-            },
-            {
-                "id": "c-tariff", "unit": "assembly",
-                "type": "assembly.set_tariff_bindings",
-                "payload": {"bindings": {}},
-            },
-        ]},
-        headers=_bearer(owner_token),
-    )
-    assert resp.status_code == 200, resp.text
 
     # 所有者提交任务(须绑定已保存配置 revision)
     resp = client.put(
@@ -285,7 +268,7 @@ def test_non_owner_cannot_cancel_or_retry_task(client: TestClient, db: Session) 
             "schema_version": "1.0.0",
             "mode": "planning",
             "predictions": [],
-            "generator": "ies.generator.highs_milp@1.1.0",
+            "generator": "ies.generator.highs_milp@1.2.0",
             "solver": "ies.solver.highs@1.16.1",
             "algorithm": None,
             "evaluators": [],
@@ -307,7 +290,6 @@ def test_non_owner_cannot_cancel_or_retry_task(client: TestClient, db: Session) 
                 "evaluation_years": 1, "construction_period": 0,
                 "operation_years": 1, "discount_rate": 0.08,
                 "construction_payments": [{"t": 0, "ratio": 1}],
-                "maintenance_expenses": [],
             },
             "idempotency_key": "sec-task-replay-1",
         },

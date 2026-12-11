@@ -132,7 +132,7 @@ def _canonical(doc: dict[str, Any]) -> str:
 #: 同值, 经 config.patch 草稿命令显式声明, 不得依赖回退。
 EXPLICIT_CALC_PATCH = {
     "mode": "fixed_operation",
-    "generator": "ies.generator.highs_milp@1.1.0",
+    "generator": "ies.generator.highs_milp@1.2.0",
     "solver": "ies.solver.highs@1.16.1",
     "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
 }
@@ -156,31 +156,14 @@ def _set_explicit_calc(client: TestClient, pid: int, user, revision: int) -> int
 #: finance_binding/tariff_bindings 经起草命令显式声明；planning 为冻结规划
 #: 修订的确定性投影(见 assembly_fixture)，不再经草稿声明。
 def _assembly_commands(instances: dict) -> list:
-    return [
-        {
-            "id": "c-finbind", "unit": "assembly",
-            "type": "assembly.set_finance_binding",
-            "payload": {"instances": instances},
-        },
-        {
-            "id": "c-tariff", "unit": "assembly",
-            "type": "assembly.set_tariff_bindings",
-            "payload": {"bindings": {}},
-        },
-    ]
+    return []
 
 
 def _declare_assembly_sections(
     client: TestClient, pid: int, user, revision: int, instances: dict,
 ) -> int:
-    """经 assembly.* 起草命令显式声明装配节, 返回新修订号。"""
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={"expected_revision": revision, "commands": _assembly_commands(instances)},
-        headers=_h(client, user),
-    )
-    assert resp.status_code == 200, resp.text
-    return resp.json()["revision"]
+    """1.8.0 设备经济参数内聚在设备自身，不再有独立 assembly.set_finance_binding/tariff_bindings 命令。"""
+    return revision
 
 
 def _declare_finance(db: Session, user, pid: int) -> None:
@@ -235,7 +218,7 @@ _CONFIG_BODY: dict[str, Any] = {
     "schema_version": "1.0.0",
     "mode": "planning",
     "predictions": [],
-    "generator": "ies.generator.highs_milp@1.1.0",
+    "generator": "ies.generator.highs_milp@1.2.0",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
     "evaluators": [],
@@ -270,7 +253,6 @@ def _submit_task(
                 "evaluation_years": 1, "construction_period": 0,
                 "operation_years": 1, "discount_rate": 0.08,
                 "construction_payments": [{"t": 0, "ratio": 1}],
-                "maintenance_expenses": [],
             },
             "idempotency_key": idempotency_key,
         },

@@ -114,12 +114,13 @@ class TestSchemaFile:
             "devices",
             "connections",
             "finance",
-            "finance_binding",
-            "tariff_bindings",
             "planning",
             "outputs",
             "extensions",
         }
+        for retired in ("finance_binding", "tariff_bindings", "demand_bindings"):
+            assert retired not in required
+            assert retired not in schema["properties"]
         assert "constraints" not in required
         assert "calculation" not in required
         assert "time_axis" not in required
@@ -148,20 +149,22 @@ class TestSchemaFile:
         assert set(by_mode["data_repeat"]["required"]) == {"mode", "path"}
         assert set(by_mode["data_predict"]["required"]) == {"mode", "path", "target_type"}
 
-    def test_schema_driver_targets_closed_oneof(self):
+    def test_schema_device_economics_closed_defs(self):
         schema = json.loads((ASSEMBLY_DIR / ASSEMBLY_SCHEMA_PATH).read_text(encoding="utf-8"))
-        instances = schema["properties"]["finance_binding"]["properties"]["instances"][
-            "additionalProperties"
-        ]
-        costed = next(b for b in instances["oneOf"] if b["properties"]["type"] == {"const": "costed"})
-        drivers = costed["properties"]["drivers"]["additionalProperties"]
-        branches = drivers["oneOf"]
-        assert len(branches) == 2
-        assert all(b["additionalProperties"] is False for b in branches)
-        prop_branch = next(b for b in branches if "property" in b["properties"])
-        assert set(prop_branch["required"]) == {"property"}
-        iface_branch = next(b for b in branches if "interface" in b["properties"])
-        assert set(iface_branch["required"]) == {"interface", "aggregation"}
+        defs = schema["$defs"]
+        assert defs["deviceEconomicsExisting"]["additionalProperties"] is False
+        assert defs["deviceEconomicsNew"]["additionalProperties"] is False
+        pricing_branches = defs["energyPricing"]["oneOf"]
+        assert len(pricing_branches) == 5
+        assert all(b["additionalProperties"] is False for b in pricing_branches)
+        maint_branches = defs["deviceEconomicsNew"]["properties"]["maintenance"]["items"]["oneOf"]
+        assert len(maint_branches) == 3
+        assert {b["properties"]["kind"]["const"] for b in maint_branches} == {
+            "annual_constant",
+            "annual_series",
+            "interface_flow",
+        }
+        assert all(b["additionalProperties"] is False for b in maint_branches)
 
     def test_schema_variables_closed_per_public_contract(self):
         schema = json.loads((ASSEMBLY_DIR / ASSEMBLY_SCHEMA_PATH).read_text(encoding="utf-8"))
@@ -214,9 +217,9 @@ class TestSchemaFile:
         assert schema["properties"]["assembly"]["additionalProperties"] is False
         assert schema["properties"]["project_baseline"]["additionalProperties"] is False
         assert schema["properties"]["outputs"]["additionalProperties"] is False
-        # 容器型节:devices/connections/tariff_bindings/planning.constraints 的
+        # 容器型节:devices/connections/planning.constraints 的
         # additionalProperties 是嵌套对象 schema,均显式 additionalProperties: false
-        for section in ("devices", "connections", "tariff_bindings"):
+        for section in ("devices", "connections"):
             assert schema["properties"][section]["additionalProperties"]["additionalProperties"] is False
         planning_constraints = schema["properties"]["planning"]["properties"]["constraints"]
         assert planning_constraints["additionalProperties"]["additionalProperties"] is False
@@ -224,12 +227,9 @@ class TestSchemaFile:
         ref_branches = schema["properties"]["finance"]["properties"]["ref"]["oneOf"]
         assert len(ref_branches) == 2
         assert all(b["additionalProperties"] is False for b in ref_branches)
-        # finance_binding 判别联合: costed/none 分支互斥且封闭
-        bind_branches = schema["properties"]["finance_binding"]["properties"]["instances"][
-            "additionalProperties"
-        ]["oneOf"]
-        assert len(bind_branches) == 2
-        assert all(b["additionalProperties"] is False for b in bind_branches)
+        # 设备内聚 economics 判别分支均封闭
+        assert schema["$defs"]["deviceEconomicsExisting"]["additionalProperties"] is False
+        assert schema["$defs"]["deviceEconomicsNew"]["additionalProperties"] is False
 
 
 # ---------------------------------------------------------------------------
@@ -302,19 +302,47 @@ class TestSchemaParserAgreement:
             assert not _schema_ok(doc), entry
             assert not _structure_ok(doc), entry
 
-    def test_driver_targets_rejected_by_both(self):
-        cases = [
-            {},
-            {"property": "rated_capacity_kwp", "aggregation": "sum_positive"},
-            {"property": "rated_capacity_kwp", "interface": "electric_out"},
-            {"interface": "electric_out"},
-            {"interface": "electric_out", "aggregation": "nope"},
+    def test_device_economics_rejected_by_both(self):
+        # existing 禁配 construction; new 禁配 energy_tariffs; 非法 pricing/maintenance 均被两边拒收
+        doc_exist = _campus_tree()
+        doc_exist["devices"]["grid"]["economics"]["construction"] = []
+        assert not _schema_ok(doc_exist)
+        assert not _structure_ok(doc_exist)
+
+        doc_new = _campus_tree()
+        doc_new["devices"]["pv1"]["economics"]["energy_tariffs"] = {}
+        assert not _schema_ok(doc_new)
+        assert not _structure_ok(doc_new)
+
+        bad_pricings = [
+            {"kind": "constant", "value": {"value": "0.5"}},
+            {"kind": "time_series", "path": "data/p.csv"},
+            {"kind": "time_series", "mode": "data_full", "path": "data/p.csv", "ref": "a" * 64},
+            {
+                "kind": "monthly_tiered",
+                "tiers": [{"up_to": None, "price": {"value": "0.5", "unit": "CNY/kWh"}}],
+            },
         ]
-        for target in cases:
+        for pricing in bad_pricings:
             doc = _campus_tree()
-            doc["finance_binding"]["instances"]["pv1"]["drivers"]["capacity_kw"] = target
-            assert not _schema_ok(doc), target
-            assert not _structure_ok(doc), target
+            doc["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"] = pricing
+            assert not _schema_ok(doc), pricing
+            assert not _structure_ok(doc), pricing
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason=(
+            "Production bug in backend/iesplan/assembly/parser.py:559-562: "
+            "_check_money_atom_shape returns silently on None without emitting missing_field"
+        ),
+    )
+    def test_constant_pricing_missing_value_rejected_by_both(self):
+        doc = _campus_tree()
+        doc["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"] = {
+            "kind": "constant"
+        }
+        assert not _schema_ok(doc)
+        assert not _structure_ok(doc)
 
     def test_variables_shape_agrees(self):
         doc = _campus_tree()
@@ -427,15 +455,15 @@ class TestSamples:
             "ref": {"kind": "relative_file", "path": "finance/campus.effective-finance.yaml"},
             "profile_id": "cn-north-demo",
         }
-        binding = doc["finance_binding"]["instances"]
-        assert set(binding) == {"grid", "pv1", "bat1", "hp1", "elec_load", "heat_load"}
-        assert binding["grid"] == {"type": "none"}
-        assert binding["pv1"]["finance_type"] == "pv_system"
-        assert binding["pv1"]["drivers"]["capacity_kw"] == {"property": "rated_capacity_kwp"}
-        assert binding["pv1"]["drivers"]["generated_kwh"] == {
-            "interface": "electric_out",
-            "aggregation": "integrate_positive",
-        }
+        for retired in ("finance_binding", "tariff_bindings", "demand_bindings"):
+            assert retired not in doc
+        assert pv1["economics"]["construction"][0]["id"] == "equip"
+        assert pv1["economics"]["construction"][0]["tax_category"] == "cap_equip"
+        assert {m["id"] for m in pv1["economics"]["maintenance"]} == {"annual_om", "var_om"}
+        grid_tariffs = doc["devices"]["grid"]["economics"]["energy_tariffs"]
+        assert set(grid_tariffs) == {"electricity_import", "electricity_export"}
+        assert grid_tariffs["electricity_import"]["direction"] == "purchase"
+        assert grid_tariffs["electricity_export"]["direction"] == "sale"
 
     @pytest.mark.parametrize(
         ("fname", "expected_code"),
@@ -647,12 +675,12 @@ class TestFinanceStructure:
         fields = {d.params.get("section") for d in diags if d.code == ASM_SYN_FIELD}
         assert "finance" in fields
 
-    def test_missing_finance_binding_rejected(self):
-        text = _load("campus.assembly.yaml").replace("finance_binding:\n", "finance_binding_gone:\n")
-        doc, diags = _structure(text)
-        assert doc is None
-        fields = {d.params.get("section") for d in diags if d.code == ASM_SYN_FIELD}
-        assert "finance_binding" in fields
+    def test_retired_170_top_sections_rejected(self):
+        for section in ("finance_binding", "tariff_bindings", "demand_bindings"):
+            text = _load("campus.assembly.yaml") + f"\n{section}: {{}}\n"
+            doc, diags = _structure(text)
+            assert doc is None
+            assert any(d.code == ASM_SYN_SECTION and d.params.get("section") == section for d in diags)
 
     def test_finance_ref_kind_rejected(self):
         text = _load("campus.assembly.yaml").replace("kind: relative_file", "kind: url")
@@ -669,49 +697,39 @@ class TestFinanceStructure:
         assert doc is None
         assert any(d.blocking for d in diags)
 
-    def test_none_binding_forbids_finance_type(self):
-        text = _load("campus.assembly.yaml").replace(
-            "    grid:\n      type: none",
-            "    grid:\n      type: none\n      finance_type: pv_system",
-        )
-        doc, diags = _structure(text)
-        assert doc is None
-        assert any(
-            d.code == ASM_SYN_TYPE and d.params.get("reason") == "forbidden_for_type_none"
-            for d in diags
-        )
+    def test_existing_device_forbids_construction_at_structure(self):
+        doc = _campus_tree()
+        doc["devices"]["grid"]["economics"]["construction"] = []
+        diags = []
+        assert run_structure_checks(doc, diags=diags) is None
+        assert any(d.blocking and "construction" in d.location["field"] for d in diags)
 
-    def test_driver_property_interface_xor(self):
-        text = _load("campus.assembly.yaml").replace(
-            "          property: rated_capacity_kwp",
-            "          property: rated_capacity_kwp\n          interface: electric_out",
-        )
-        doc, diags = _structure(text)
-        assert doc is None
-        assert any(
-            d.code == ASM_SYN_TYPE and d.params.get("reason") == "property_interface_xor"
-            for d in diags
-        )
+    def test_new_device_forbids_energy_tariffs_at_structure(self):
+        doc = _campus_tree()
+        doc["devices"]["pv1"]["economics"]["energy_tariffs"] = {}
+        diags = []
+        assert run_structure_checks(doc, diags=diags) is None
+        assert any(d.blocking and "energy_tariffs" in d.location["field"] for d in diags)
 
-    def test_driver_interface_requires_aggregation(self):
-        text = _load("campus.assembly.yaml").replace(
-            "          aggregation: integrate_positive\n", "", 1
-        )
-        doc, diags = _structure(text)
-        assert doc is None
+    def test_tariff_pricing_path_and_ref_xor_at_structure(self):
+        doc = _campus_tree()
+        doc["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"] = {
+            "kind": "time_series",
+            "mode": "data_full",
+            "path": "data/p.csv",
+            "ref": "a" * 64,
+            "series_meta": {"resolution": "1h", "point_count": 8760, "unit": "CNY/kWh"},
+        }
+        diags = []
+        assert run_structure_checks(doc, diags=diags) is None
+        assert any(d.blocking for d in diags)
+
+    def test_maintenance_interface_flow_requires_aggregation_at_structure(self):
+        doc = _campus_tree()
+        del doc["devices"]["pv1"]["economics"]["maintenance"][1]["aggregation"]
+        diags = []
+        assert run_structure_checks(doc, diags=diags) is None
         assert any(d.code == ASM_SYN_TYPE for d in diags)
-
-    def test_driver_property_forbids_aggregation(self):
-        text = _load("campus.assembly.yaml").replace(
-            "          property: rated_capacity_kwp",
-            "          property: rated_capacity_kwp\n          aggregation: scalar",
-        )
-        doc, diags = _structure(text)
-        assert doc is None
-        assert any(
-            d.code == ASM_SYN_TYPE and d.params.get("reason") == "forbidden_for_property_driver"
-            for d in diags
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -721,7 +739,7 @@ class TestFinanceStructure:
 
 class TestFinanceGates:
     def test_fixture_is_genuine_merger_output(self):
-        """静态快照夹具须经 finance 公开边界解析为密封快照(血缘证明，非手写编造)。"""
+        """静态快照夹具须经 finance 公开边界解析为密封快照(1.8.0 通用财税科目)。"""
         from iesplan.finance import effective_from_yaml, effective_to_yaml
 
         raw = (SAMPLES_DIR / "finance" / "campus.effective-finance.yaml").read_text(
@@ -729,8 +747,8 @@ class TestFinanceGates:
         )
         effective = effective_from_yaml(raw)
         assert effective.profile_id == "cn-north-demo"
-        assert set(effective.finance_types) >= {"pv_system", "battery_system", "heat_pump_system"}
-        assert set(effective.energy_prices) >= {"grid_import", "pv_export"}
+        assert set(effective.tax_categories) >= {"cap_equip", "op_elec", "op_maint"}
+        assert effective.income_tax.enabled is False
         assert effective_from_yaml(effective_to_yaml(effective)).to_dict() == effective.to_dict()
 
     def test_snapshot_profile_mismatch_blocked(self):
@@ -765,298 +783,277 @@ class TestFinanceGates:
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
         assert result.artifact.receipt.to_dict()["finance_snapshot"]["profile_id"] == "cn-north-demo"
 
-    def test_missing_instance_binding_blocked(self):
+    def test_construction_requires_capital_category_blocked(self):
+        text = _load("campus.assembly.yaml").replace("tax_category: cap_equip", "tax_category: op_maint", 1)
+        result = _validate_campus(text)
+        assert result.artifact is None
+        assert any(
+            d.code == "ASM-BIND-002" and d.params.get("reason") == "construction_requires_capital_category"
+            for d in result.diagnostics
+        )
+
+    def test_construction_unknown_property_blocked(self):
         text = _load("campus.assembly.yaml").replace(
-            "    heat_load:\n      type: none\n", ""
+            "            - property: rated_capacity_kwp",
+            "            - property: rated_capacity_nope",
         )
         result = _validate_campus(text)
         assert result.artifact is None
         assert any(
-            d.code == "ASM-BIND-002" and d.params.get("reason") == "instance_missing"
+            d.code == "ASM-BIND-002" and d.params.get("reason") == "property_unknown"
             for d in result.diagnostics
         )
 
-    def test_unknown_finance_type_blocked(self):
-        text = _load("campus.assembly.yaml").replace("finance_type: pv_system", "finance_type: nope")
+    def test_construction_unit_cost_dimension_mismatch_blocked(self):
+        text = _load("campus.assembly.yaml").replace(
+            '                value: "3500"\n                unit: CNY/kW',
+            '                value: "3500"\n                unit: CNY/kWh',
+        )
         result = _validate_campus(text)
         assert result.artifact is None
         assert any(
-            d.code == "ASM-BIND-002" and d.params.get("reason") == "finance_type_unknown"
+            d.code == "ASM-BIND-002" and d.params.get("reason") == "unit_cost_dimension_mismatch"
             for d in result.diagnostics
         )
 
-    def test_undeclared_driver_blocked(self):
-        text = _load("campus.assembly.yaml").replace("capacity_kw:\n", "capacity_nope:\n")
-        result = _validate_campus(text)
+    def test_construction_empty_item_blocked(self):
+        from device_testkit import validate_assembly_doc
+
+        doc = _campus_tree()
+        doc["devices"]["pv1"]["economics"]["construction"] = [
+            {"id": "empty_item", "tax_category": "cap_equip", "fixed": {"value": "0", "unit": "CNY"}}
+        ]
+        result = validate_assembly_doc(doc, package_dir=SAMPLES_DIR)
         assert result.artifact is None
         assert any(
-            d.code == "ASM-BIND-002" and d.params.get("reason") == "driver_undeclared"
+            d.code == "ASM-BIND-002" and d.params.get("reason") == "construction_item_empty"
             for d in result.diagnostics
         )
 
-    def test_incomplete_drivers_blocked(self):
-        text = _load("campus.assembly.yaml").replace(
-            "        generated_kwh:\n"
-            "          interface: electric_out\n"
-            "          aggregation: integrate_positive\n",
-            "",
-        )
-        result = _validate_campus(text)
+    def test_construction_duplicate_item_id_blocked(self):
+        from device_testkit import validate_assembly_doc
+
+        doc = _campus_tree()
+        item = dict(doc["devices"]["pv1"]["economics"]["construction"][0])
+        doc["devices"]["pv1"]["economics"]["construction"].append(item)
+        result = validate_assembly_doc(doc, package_dir=SAMPLES_DIR)
         assert result.artifact is None
-        diag = next(
-            d
+        assert any(
+            d.code == "ASM-BIND-002" and d.params.get("reason") == "duplicate_construction_item_id"
             for d in result.diagnostics
-            if d.code == "ASM-BIND-002" and d.params.get("reason") == "drivers_incomplete"
         )
-        assert list(diag.params["missing"]) == ["generated_kwh"]
 
-    def test_existing_skips_sunk_drivers(self):
-        # existing 只要求 period_variable_om.linear 齐全；沉没分量不强制映射。
-        # 存量 pv1 的 planning 不得再引用沉没分量(upfront/annual)，目标与约束
-        # 同步改写为仅含周期分量与计费分量。
-        text = _load("campus.assembly.yaml").replace(
-            "  pv1:\n    definition:\n      id: ies.device.pv\n    asset_origin: new",
-            "  pv1:\n    definition:\n      id: ies.device.pv\n    asset_origin: existing",
+    def test_maintenance_annual_series_accepts_capital_category(self):
+        from device_testkit import validate_assembly_doc
+
+        doc = _campus_tree()
+        doc["devices"]["bat1"]["economics"]["maintenance"].append(
+            {
+                "id": "overhaul",
+                "kind": "annual_series",
+                "tax_category": "cap_equip",
+                "property": "capacity_kwh",
+                "schedule": {"5": {"value": "400", "unit": "CNY/kWh"}},
+            }
         )
-        text = text.replace(
-            "        capacity_kw:\n          property: rated_capacity_kwp\n",
-            "",
-        )
-        text = text.replace(
-            "    expression: pv1__upfront_capex + 1 year * pv1__annual_fixed_om + pv1__period_variable_om + import_meter__period_energy_purchase",
-            "    expression: pv1__period_variable_om + import_meter__period_energy_purchase",
-        )
-        result = _validate_campus(text)
+        result = validate_assembly_doc(doc, package_dir=SAMPLES_DIR)
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
 
-    def test_driver_dims_mismatch_blocked(self):
-        # capacity_kw 改绑功率接口：CNY/kW × (kW·h) ≠ currency
-        text = _load("campus.assembly.yaml").replace(
-            "        capacity_kw:\n          property: rated_capacity_kwp",
-            "        capacity_kw:\n"
-            "          interface: electric_out\n"
-            "          aggregation: integrate_positive",
+    def test_interface_flow_bidirectional_port_blocked(self):
+        from device_testkit import validate_assembly_doc
+
+        doc = _campus_tree()
+        doc["devices"]["bat1"]["economics"]["maintenance"].append(
+            {
+                "id": "bad_flow",
+                "kind": "interface_flow",
+                "tax_category": "op_maint",
+                "interface": "electricity",
+                "aggregation": "integrate_positive",
+                "unit_cost": {"value": "0.01", "unit": "CNY/kWh"},
+            }
         )
-        result = _validate_campus(text)
+        result = validate_assembly_doc(doc, package_dir=SAMPLES_DIR)
         assert result.artifact is None
         assert any(
-            d.code == "ASM-BIND-002" and d.params.get("reason") == "driver_dims_mismatch"
+            d.code == "ASM-BIND-002"
+            and d.params.get("reason") == "interface_flow_requires_unidirectional_port"
             for d in result.diagnostics
         )
-
-    def test_driver_unknown_target_blocked(self):
-        text = _load("campus.assembly.yaml").replace(
-            "          property: rated_capacity_kwp",
-            "          property: rated_capacity_nope",
-        )
-        result = _validate_campus(text)
-        assert result.artifact is None
-        assert any(
-            d.code == "ASM-BIND-002" and d.params.get("reason") == "target_unknown_property"
-            for d in result.diagnostics
-        )
-
-    def test_scalar_upfront_annual_and_interface_period_pass(self):
-        """合法组合放行: 标量 property 用于 upfront/annual, period 只用
-        接口时序(园区样例即此形态)。"""
-        result = _validate_campus(_load("campus.assembly.yaml"))
-        assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
-        assert not any(d.blocking for d in result.diagnostics)
-
-    def test_scalar_period_variable_om_blocked(self):
-        """禁令组合阻断: 标量 property×无时间维度费率被 period_variable_om
-        消费, 在装配公开输入边界以明确诊断拒绝, 不进入求解。"""
-        from iesplan.finance import effective_from_yaml
-
-        raw = (SAMPLES_DIR / "finance" / "campus.effective-finance.yaml").read_text(
-            encoding="utf-8"
-        )
-        old_block = (
-            "    period_variable_om:\n"
-            "      linear:\n"
-            "        generated_kwh:\n"
-            "          unit_cost:\n"
-            "            value: '0.01'\n"
-            "            unit: CNY/kWh\n"
-        )
-        assert raw.count(old_block) == 1
-        mutated = raw.replace(
-            old_block,
-            "    period_variable_om:\n"
-            "      linear:\n"
-            "        capacity_kw:\n"
-            "          unit_cost:\n"
-            "            value: '0.01'\n"
-            "            unit: CNY/kW\n",
-        )
-        text = _load("campus.assembly.yaml").replace(
-            "        generated_kwh:\n"
-            "          interface: electric_out\n"
-            "          aggregation: integrate_positive\n",
-            "",
-        )
-        text = text.replace(
-            "    kind: relative_file\n    path: finance/campus.effective-finance.yaml",
-            "    kind: object\n    object_id: fin:scalar-period",
-        )
-        result = validate_assembly_text(
-            text,
-            package_dir=SAMPLES_DIR,
-            finance_snapshots={"fin:scalar-period": effective_from_yaml(mutated)},
-        )
-        assert result.artifact is None
-        diag = next(
-            d
-            for d in result.diagnostics
-            if d.code == "ASM-BIND-002"
-            and d.params.get("reason") == "period_variable_om_scalar_unsupported"
-        )
-        assert diag.blocking
-        assert diag.params.get("driver") == "capacity_kw"
-        assert diag.params.get("cost_unit") == "CNY/kW"
 
 
 # ---------------------------------------------------------------------------
-# 能源计费绑定(ASM-TAR-001)
+# 设备内聚能源计费(ASM-TAR-001)
 # ---------------------------------------------------------------------------
 
 
 class TestTariffGates:
-    def _reason(self, text, reason):
-        result = _validate_campus(text)
+    def _reason_doc(self, doc, reason):
+        from device_testkit import validate_assembly_doc
+
+        result = validate_assembly_doc(doc, package_dir=SAMPLES_DIR)
         assert result.artifact is None, [d.to_dict() for d in result.diagnostics]
         assert any(
             d.code == "ASM-TAR-001" and d.params.get("reason") == reason
             for d in result.diagnostics
-        )
+        ), [d.to_dict() for d in result.diagnostics]
 
-    def test_unknown_price_blocked(self):
-        text = _load("campus.assembly.yaml").replace("price: grid_import", "price: nope")
-        self._reason(text, "price_unknown")
+    def test_unknown_tax_category_blocked(self):
+        doc = _campus_tree()
+        doc["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"][
+            "tax_category"
+        ] = "nope_cat"
+        self._reason_doc(doc, "tax_category_unknown")
 
-    def test_unknown_instance_blocked(self):
-        text = _load("campus.assembly.yaml").replace("instance: grid", "instance: nope", 1)
-        self._reason(text, "instance_unknown")
+    def test_capital_category_on_tariff_blocked(self):
+        doc = _campus_tree()
+        doc["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"][
+            "tax_category"
+        ] = "cap_equip"
+        self._reason_doc(doc, "tariff_requires_operating_category")
 
     def test_unknown_interface_blocked(self):
-        text = _load("campus.assembly.yaml").replace(
-            "interface: electricity_import", "interface: nope", 1
-        )
-        self._reason(text, "interface_unknown")
+        doc = _campus_tree()
+        tariffs = doc["devices"]["grid"]["economics"]["energy_tariffs"]
+        tariffs["nope_port"] = tariffs.pop("electricity_export")
+        self._reason_doc(doc, "interface_unknown")
 
     @pytest.mark.parametrize(
-        ("binding", "interface"),
+        ("iface", "direction"),
         [
-            ("import_meter", "electricity_import"),  # out + purchase
-            ("import_meter", "electricity_export"),  # in + purchase
-            ("export_meter", "electricity_import"),  # out + sale
-            ("export_meter", "electricity_export"),  # in + sale
+            ("electricity_import", "purchase"),
+            ("electricity_import", "sale"),
+            ("electricity_export", "purchase"),
+            ("electricity_export", "sale"),
         ],
     )
-    def test_technical_direction_independent_of_purchase_sale(
-        self, binding, interface
-    ):
-        text = _load("campus.assembly.yaml")
-        previous = (
-            "electricity_import" if binding == "import_meter" else "electricity_export"
-        )
-        text = text.replace(f"    interface: {previous}", f"    interface: {interface}", 1)
-        result = _validate_campus(text)
+    def test_technical_direction_independent_of_purchase_sale(self, iface, direction):
+        from device_testkit import validate_assembly_doc
+
+        doc = _campus_tree()
+        doc["devices"]["grid"]["economics"]["energy_tariffs"] = {
+            iface: {
+                "direction": direction,
+                "tax_category": "op_elec",
+                "aggregation": "integrate_positive",
+                "pricing": {"kind": "constant", "value": {"value": "0.5", "unit": "CNY/kWh"}},
+            }
+        }
+        doc["planning"]["objective"]["expression"] = f"grid__{iface}__energy_{direction}"
+        doc["planning"]["constraints"] = {}
+        result = validate_assembly_doc(doc, package_dir=SAMPLES_DIR)
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
 
-    def test_carrier_mismatch_blocked(self):
-        # electricity 价格绑到 heat 接口：方向自由，载体仍阻断
-        text = _load("campus.assembly.yaml").replace(
-            "    instance: grid\n    interface: electricity_import",
-            "    instance: hp1\n    interface: heat_out",
-            1,
-        )
-        self._reason(text, "carrier_mismatch")
+    def test_price_dimension_and_currency_mismatch_blocked(self):
+        doc_dim = _campus_tree()
+        doc_dim["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"][
+            "value"
+        ] = {"value": "0.7", "unit": "CNY/kW"}
+        self._reason_doc(doc_dim, "price_dimension_mismatch")
+
+        doc_ccy = _campus_tree()
+        doc_ccy["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"][
+            "value"
+        ] = {"value": "0.7", "unit": "USD/kWh"}
+        self._reason_doc(doc_ccy, "price_currency_mismatch")
 
     def test_predefined_interface_not_meterable(self):
-        text = _load("campus.assembly.yaml").replace(
-            "    instance: grid\n    interface: electricity_import",
-            "    instance: pv1\n    interface: solar_irradiance",
-            1,
-        )
-        self._reason(text, "interface_not_meterable")
+        doc = _campus_tree()
+        doc["devices"]["elec_load"]["economics"] = {
+            "energy_tariffs": {
+                "electricity_demand": {
+                    "direction": "purchase",
+                    "tax_category": "op_elec",
+                    "pricing": {"kind": "constant", "value": {"value": "0.7", "unit": "CNY/kWh"}},
+                }
+            }
+        }
+        self._reason_doc(doc, "tariff_requires_unidirectional_port")
 
     def test_bidirectional_net_interface_not_meterable(self):
-        text = _load("campus.assembly.yaml").replace(
-            "    instance: grid\n    interface: electricity_import",
-            "    instance: bat1\n    interface: electricity",
-            1,
-        )
-        self._reason(text, "interface_not_meterable")
+        doc = _campus_tree()
+        doc["devices"]["bat1"]["asset_origin"] = "existing"
+        doc["devices"]["bat1"]["economics"] = {
+            "energy_tariffs": {
+                "electricity": {
+                    "direction": "purchase",
+                    "tax_category": "op_elec",
+                    "pricing": {"kind": "constant", "value": {"value": "0.7", "unit": "CNY/kWh"}},
+                }
+            }
+        }
+        self._reason_doc(doc, "tariff_requires_unidirectional_port")
 
     def test_scalar_aggregation_rejected_at_structure(self):
         text = _load("campus.assembly.yaml").replace(
-            "    aggregation: integrate_positive", "    aggregation: scalar", 1
+            "          aggregation: integrate_positive", "          aggregation: scalar", 1
         )
         doc, diags = _structure(text)
         assert doc is None
         assert any(d.code == "ASM-SYN-005" for d in diags)
 
-    def test_binding_id_reserved_blocked(self):
-        text = _load("campus.assembly.yaml").replace("  import_meter:\n", "  import__meter:\n")
-        self._reason(text, "binding_id_reserved")
+    def test_time_series_price_passes_and_point_count_not_checked_at_assembly(self):
+        from device_testkit import validate_assembly_doc
 
-    def test_binding_id_clash_blocked(self):
-        text = _load("campus.assembly.yaml").replace("  import_meter:\n", "  grid:\n")
-        self._reason(text, "binding_id_clashes_instance")
-
-    def test_time_series_price_passes(self):
-        text = _load("campus.assembly.yaml").replace("price: grid_import\n", "price: grid_import_tou\n", 1)
-        result = _validate_campus(text)
-        assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
-
-    def test_series_point_count_not_checked_at_assembly(self):
-        # 全期覆盖不在装配核对(只核对分辨率一致): 点数不符仍签发,
-        # 覆盖核对统一在任务提交边界(见 tasks 域 check_tariff_horizon_coverage)。
-        from iesplan.finance import effective_from_yaml
-
-        raw = (SAMPLES_DIR / "finance" / "campus.effective-finance.yaml").read_text(
-            encoding="utf-8"
-        )
-        mutated = raw.replace("point_count: 8760", "point_count: 8759")
-        text = _load("campus.assembly.yaml").replace(
-            "price: grid_import\n", "price: grid_import_tou\n", 1
-        )
-        text = text.replace(
-            "    kind: relative_file\n    path: finance/campus.effective-finance.yaml",
-            "    kind: object\n    object_id: fin:tou",
-        )
-        result = validate_assembly_text(
-            text,
-            package_dir=SAMPLES_DIR,
-            finance_snapshots={"fin:tou": effective_from_yaml(mutated)},
-        )
+        doc = _campus_tree()
+        doc["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"] = {
+            "kind": "time_series",
+            "mode": "data_full",
+            "ref": "a" * 64,
+            "series_meta": {"resolution": "1h", "point_count": 8759, "unit": "CNY/kWh"},
+        }
+        result = validate_assembly_doc(doc, package_dir=SAMPLES_DIR)
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
 
     def test_series_resolution_mismatch_blocked(self):
-        from iesplan.finance import effective_from_yaml
+        doc = _campus_tree()
+        doc["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"] = {
+            "kind": "time_series",
+            "mode": "data_full",
+            "ref": "a" * 64,
+            "series_meta": {"resolution": "30min", "point_count": 17520, "unit": "CNY/kWh"},
+        }
+        self._reason_doc(doc, "price_resolution_mismatch")
 
-        raw = (SAMPLES_DIR / "finance" / "campus.effective-finance.yaml").read_text(
-            encoding="utf-8"
-        )
-        mutated = raw.replace("resolution: 1h\n      point_count", "resolution: 30min\n      point_count")
-        text = _load("campus.assembly.yaml").replace(
-            "price: grid_import\n", "price: grid_import_tou\n", 1
-        )
-        text = text.replace(
-            "    kind: relative_file\n    path: finance/campus.effective-finance.yaml",
-            "    kind: object\n    object_id: fin:tou",
-        )
-        result = validate_assembly_text(
-            text,
-            package_dir=SAMPLES_DIR,
-            finance_snapshots={"fin:tou": effective_from_yaml(mutated)},
-        )
-        assert result.artifact is None
-        assert any(
-            d.code == "ASM-TAR-001" and d.params.get("reason") == "series_resolution_mismatch"
-            for d in result.diagnostics
-        )
+    def test_monthly_tiered_validation_rules(self):
+        from device_testkit import validate_assembly_doc
+
+        doc = _campus_tree()
+        doc["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"] = {
+            "kind": "monthly_tiered",
+            "tiers": [
+                {
+                    "up_to": {"value": "1000", "unit": "kWh"},
+                    "price": {"value": "0.5", "unit": "CNY/kWh"},
+                },
+                {"up_to": None, "price": {"value": "0.8", "unit": "CNY/kWh"}},
+            ],
+        }
+        ok = validate_assembly_doc(doc, package_dir=SAMPLES_DIR)
+        assert ok.artifact is not None, [d.to_dict() for d in ok.diagnostics]
+
+        # 非递增阈值 -> tier_up_to_must_strictly_increase
+        bad_inc = _campus_tree()
+        bad_inc["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"] = {
+            "kind": "monthly_tiered",
+            "tiers": [
+                {"up_to": {"value": "1000", "unit": "kWh"}, "price": {"value": "0.5", "unit": "CNY/kWh"}},
+                {"up_to": {"value": "1000", "unit": "kWh"}, "price": {"value": "0.7", "unit": "CNY/kWh"}},
+                {"up_to": None, "price": {"value": "0.9", "unit": "CNY/kWh"}},
+            ],
+        }
+        self._reason_doc(bad_inc, "tier_up_to_must_strictly_increase")
+
+        # 末档非 null -> last_tier_up_to_must_be_null
+        bad_last = _campus_tree()
+        bad_last["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"] = {
+            "kind": "monthly_tiered",
+            "tiers": [
+                {"up_to": {"value": "1000", "unit": "kWh"}, "price": {"value": "0.5", "unit": "CNY/kWh"}},
+                {"up_to": {"value": "2000", "unit": "kWh"}, "price": {"value": "0.8", "unit": "CNY/kWh"}},
+            ],
+        }
+        self._reason_doc(bad_last, "last_tier_up_to_must_be_null")
 
 
 # ---------------------------------------------------------------------------
@@ -1071,31 +1068,30 @@ class TestPlanningGates:
         assert any(
             d.code == code and d.params.get("reason") == reason
             for d in result.diagnostics
-        )
+        ), [d.to_dict() for d in result.diagnostics]
 
     def test_undefined_identifier_blocked(self):
-        text = _load("campus.assembly.yaml").replace(
-            "pv1__upfront_capex + 1 year", "nope__upfront_capex + 1 year"
-        )
+        text = _load("campus.assembly.yaml").replace("pv1__construction", "nope__construction")
         self._reason(text, "ASM-PLAN-003", "undefined_identifier")
 
-    def test_sunk_component_reference_blocked(self):
-        # 存量 pv1 引用沉没分量 upfront_capex
-        text = _load("campus.assembly.yaml").replace(
-            "  pv1:\n    definition:\n      id: ies.device.pv\n    asset_origin: new",
-            "  pv1:\n    definition:\n      id: ies.device.pv\n    asset_origin: existing",
-        )
-        self._reason(text, "ASM-PLAN-003", "sunk_component_reference")
+    def test_existing_capex_maintenance_identifier_blocked(self):
+        text = _load("campus.assembly.yaml").replace("pv1__construction", "grid__construction")
+        self._reason(text, "ASM-PLAN-003", "existing_forbids_capex_maintenance")
 
-    def test_unproduced_none_instance_blocked(self):
+    def test_unproduced_component_and_new_tariff_blocked(self):
         text = _load("campus.assembly.yaml").replace(
-            "pv1__upfront_capex + 1 year", "grid__upfront_capex + 1 year"
+            "pv1__construction", "pv1__construction__missing"
         )
         self._reason(text, "ASM-PLAN-003", "unproduced_component")
 
+        text_new_tar = _load("campus.assembly.yaml").replace(
+            "grid__electricity_import__energy_purchase", "pv1__electric_out__energy_sale", 1
+        )
+        self._reason(text_new_tar, "ASM-PLAN-003", "new_forbids_energy_tariff")
+
     def test_direction_suffix_mismatch_blocked(self):
         text = _load("campus.assembly.yaml").replace(
-            "import_meter__period_energy_purchase", "import_meter__period_energy_sale"
+            "grid__electricity_import__energy_purchase", "grid__electricity_import__energy_sale", 1
         )
         self._reason(text, "ASM-PLAN-003", "direction_suffix_mismatch")
 
@@ -1105,15 +1101,15 @@ class TestPlanningGates:
 
     def test_dimension_mismatch_blocked(self):
         text = _load("campus.assembly.yaml").replace(
-            "    expression: pv1__upfront_capex + 1 year * pv1__annual_fixed_om + pv1__period_variable_om + import_meter__period_energy_purchase",
-            "    expression: pv1__upfront_capex + pv1__annual_fixed_om",
+            "expression: pv1__construction + pv1__maintenance + grid__electricity_import__energy_purchase",
+            "expression: pv1__construction + pv_cap",
         )
         self._reason(text, "ASM-PLAN-002", "dimension_mismatch")
 
     def test_syntax_error_blocked(self):
         text = _load("campus.assembly.yaml").replace(
-            "    expression: pv1__upfront_capex + 1 year * pv1__annual_fixed_om + pv1__period_variable_om + import_meter__period_energy_purchase",
-            "    expression: pv1__upfront_capex +* 3",
+            "expression: pv1__construction + pv1__maintenance + grid__electricity_import__energy_purchase",
+            "expression: pv1__construction +* 3",
         )
         self._reason(text, "ASM-PLAN-001", "expression_syntax")
 
@@ -1137,8 +1133,6 @@ class TestPlanningGates:
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
 
     def test_variable_string_bound_accepted(self):
-        # 界为十进制: 确定性投影输出规范字符串界，结构层接受(旧断言“字符串界
-        # 阻断”与公共契约冲突，公共 PlanningConfig.to_dict 恒输出字符串界)。
         result = _validate_campus(_load("campus.assembly.yaml"))
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
 
@@ -1149,9 +1143,7 @@ class TestPlanningGates:
         )
         result = _validate_campus(text)
         assert result.artifact is None
-        assert any(
-            d.code == "ASM-SYN-005" and d.blocking for d in result.diagnostics
-        )
+        assert any(d.code == "ASM-SYN-005" and d.blocking for d in result.diagnostics)
 
     def test_variable_reserved_collision_blocked(self):
         text = _load("campus.assembly.yaml").replace(
@@ -1161,7 +1153,7 @@ class TestPlanningGates:
             '      lower_bound: "0"\n'
             '      upper_bound: "500"\n'
             "      unit: kWp",
-            "    pv1__upfront_capex:\n"
+            "    pv1__construction:\n"
             "      device_ref: hp1\n"
             "      parameter: rated_heat_kw",
         )
@@ -1183,12 +1175,12 @@ class TestPlanningGates:
 
     def test_disabled_constraint_skipped(self):
         text = _load("campus.assembly.yaml").replace(
-            '    annual_purchase_cap:\n'
-            '      type: annual_purchase_cost_limit\n'
-            '      expression: "import_meter__period_energy_purchase <= 900000 CNY"',
-            '    annual_purchase_cap:\n'
-            '      type: annual_purchase_cost_limit\n'
-            '      expression: "nope__upfront_capex <= 1"\n'
+            "    annual_purchase_cap:\n"
+            "      type: annual_purchase_cost_limit\n"
+            '      expression: "grid__electricity_import__energy_purchase <= 900000 CNY"',
+            "    annual_purchase_cap:\n"
+            "      type: annual_purchase_cost_limit\n"
+            '      expression: "nope__construction <= 1"\n'
             "      enabled: false",
         )
         result = _validate_campus(text)

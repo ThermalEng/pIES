@@ -26,30 +26,50 @@ def _fix_capacity(doc, q="3", *, b_existing=True):
     doc["planning"]["variables"]["cap_a"].update({"lower_bound": q, "upper_bound": q})
     if b_existing:
         doc["devices"]["b"]["asset_origin"] = "existing"
+        doc["devices"]["b"].pop("economics", None)
 
 
-def _items(profile):
-    profile["finance_types"]["same"] = {
-        "upfront_capex": {"linear": {"cap": {"unit_cost": _money("0", "CNY/kW")}}},
-        "annual_fixed_om": {"items": {
-            "materials": {"linear": {"cap": {"unit_cost": _money("2", "CNY/kW/a")}}},
-            "service": {"fixed": _money("10", "CNY/a"),
-                        "linear": {"cap": {"unit_cost": _money("5", "CNY/kW/a")}}},
-        }},
-    }
+def _items_profile(profile):
     _vat_labels(profile)
-    profile["tax_rules"] = {
-        "vat": {
-            "kind": "vat", "label_ref": "vat_tag", "settlement": "monthly",
-            "in_tax": [], "out_tax": [],
-            "om_input_tax": [{
-                "for": "same.annual_fixed_om.items.materials",
-                "rate": _money("0.1", "1"), "deductible_ratio": _money("1", "1"),
-            }],
-            "maintenance_input_tax": [], "credit_pool": "pool", "confirmation": "same_period",
-        },
-        "income": _income([], annual=True),
+    profile["tax_categories"]["op_10_full"] = {
+        "kind": "operating",
+        "display_name": "材料维护10%全抵",
+        "vat_rate": _money("0.1", "1"),
+        "deductible_ratio": _money("1", "1"),
+        "credit_pool": "pool",
+        "cit_included": True,
     }
+    profile["income_tax"] = _income()
+
+
+def _items_doc(doc, *, b_existing=True):
+    _fix_capacity(doc, b_existing=b_existing)
+    targets = ("a",) if b_existing else ("a", "b")
+    for inst in targets:
+        doc["devices"][inst]["economics"] = {
+            "maintenance": [
+                {
+                    "id": "materials",
+                    "kind": "annual_constant",
+                    "tax_category": "op_10_full",
+                    "property": "cap_kw",
+                    "unit_cost": _money("2", "CNY/kW/a"),
+                },
+                {
+                    "id": "service_fixed",
+                    "kind": "annual_constant",
+                    "tax_category": "op_0",
+                    "unit_cost": _money("10", "CNY/a"),
+                },
+                {
+                    "id": "service_lin",
+                    "kind": "annual_constant",
+                    "tax_category": "op_0",
+                    "property": "cap_kw",
+                    "unit_cost": _money("5", "CNY/kW/a"),
+                },
+            ]
+        }
 
 
 def _adapt(builder, model, facts, tmp_path):
@@ -86,29 +106,41 @@ def _named_values(facts):
 
 
 def test_two_named_items_same_driver_have_separate_tax_and_31_year_fee(tmp_path):
-    builder = _builder([], finance_patch=_items, doc_patch=_fix_capacity)
+    builder = _builder([], finance_patch=_items_profile, doc_patch=_items_doc)
     solved, facts, model = _tiny_solve(builder, tmp_path, with_model=True)
     assert solved["cap_a"] == pytest.approx(3000)
     assert _amount(facts["annual_fixed_om"], **solved) == pytest.approx(31)
     result = _adapt(builder, model, facts, tmp_path)
     recovered = result.outputs["financial_facts"]
-    items = {(row["instance_id"], row["item_id"]): row for row in recovered["cost_items"]}
-    assert set(items) == {("a", "materials"), ("a", "service")}
-    material, service = items[("a", "materials")], items[("a", "service")]
-    assert material["unit"] == service["unit"] == "CNY/a"
+    y1_items = {
+        (row["instance_id"], row["item_id"]): row
+        for row in recovered["cost_items"]
+        if row["period"] == 1
+    }
+    assert set(y1_items) == {("a", "materials"), ("a", "service_fixed"), ("a", "service_lin")}
+    material = y1_items[("a", "materials")]
+    service_raw = float(y1_items[("a", "service_fixed")]["raw"]) + float(y1_items[("a", "service_lin")]["raw"])
+    assert material["unit"] == "CNY"
     assert float(material["raw"]) == pytest.approx(6)
-    assert float(service["raw"]) == pytest.approx(25)
+    assert service_raw == pytest.approx(25)
     assert float(material["deductible_input"]) == pytest.approx(6 / 11)
-    assert float(service["deductible_input"]) == pytest.approx(0, abs=1e-8)
+    assert float(y1_items[("a", "service_fixed")]["deductible_input"]) == pytest.approx(0, abs=1e-8)
     assert float(material["net_basis"]) == pytest.approx(6 - 6 / 11)
-    assert float(service["net_basis"]) == pytest.approx(25)
     income = recovered["tax_cash"]["income"]
     assert [float(row["taxable_base"]) for row in income] == pytest.approx([-31 + 6 / 11] * 2)
     assert [float(row["tax"]) for row in income] == pytest.approx([0, 0], abs=1e-8)
     assert [float(cf) for cf in recovered["annual_net_flows"]] == pytest.approx([0, -31, -31])
     sealed = build_financial_evaluation(
-        SimpleNamespace(evaluation={"construction_period": 0, "operation_years": 2,
-                                    "evaluation_years": 2, "discount_rate": 0.0}), builder.finance, result,
+        SimpleNamespace(
+            evaluation={
+                "construction_period": 0,
+                "operation_years": 2,
+                "evaluation_years": 2,
+                "discount_rate": 0.0,
+            }
+        ),
+        builder.finance,
+        result,
     )
     assert sealed["cost_items"] == [dict(row) for row in recovered["cost_items"]]
     assert float(sealed["evaluation"]["npv"]) == pytest.approx(-62)
@@ -116,16 +148,26 @@ def test_two_named_items_same_driver_have_separate_tax_and_31_year_fee(tmp_path)
 
 def test_two_instances_same_category_keep_named_item_identity_and_vat_separate(tmp_path):
     def two(doc):
-        _fix_capacity(doc, b_existing=False)
+        _items_doc(doc, b_existing=False)
         doc["devices"]["b"]["properties"]["cap_kw"]["value"] = 4
 
-    builder = _builder([], finance_patch=_items, doc_patch=two)
+    builder = _builder([], finance_patch=_items_profile, doc_patch=two)
     solved, facts, model = _tiny_solve(builder, tmp_path, with_model=True)
     recovered = _adapt(builder, model, facts, tmp_path).outputs["financial_facts"]
-    items = {(row["instance_id"], row["item_id"]): row for row in recovered["cost_items"]}
-    expected = {("a", "materials"): 6, ("a", "service"): 25,
-                ("b", "materials"): 8, ("b", "service"): 30}
-    assert {key: float(row["raw"]) for key, row in items.items()} == pytest.approx(expected)
+    y1_items = {
+        (row["instance_id"], row["item_id"]): row
+        for row in recovered["cost_items"]
+        if row["period"] == 1
+    }
+    expected = {
+        ("a", "materials"): 6,
+        ("a", "service_fixed"): 10,
+        ("a", "service_lin"): 15,
+        ("b", "materials"): 8,
+        ("b", "service_fixed"): 10,
+        ("b", "service_lin"): 20,
+    }
+    assert {key: float(row["raw"]) for key, row in y1_items.items()} == pytest.approx(expected)
     assert float(recovered["annual_fixed_om"]) == pytest.approx(69)
     by_month = {row["month"]: row for row in recovered["tax_cash"]["vat"]}
     assert float(by_month[12]["carry"]) == pytest.approx(14 / 11)
@@ -135,25 +177,32 @@ def test_two_instances_same_category_keep_named_item_identity_and_vat_separate(t
 
 @pytest.mark.parametrize("built", [False, True])
 def test_conditional_named_fixed_and_linear_use_same_state_not_always_cost(tmp_path, built):
-    def patch(profile):
-        profile["finance_types"]["same"] = {"upfront_capex": {"items": {
-            "conditional": {"fixed": _money("10"),
-                            "linear": {"cap": {"unit_cost": _money("2", "CNY/kW")}}},
-            "always": {"fixed": _money("7")},
-        }}}
-
+    """1.8.0 Option A: optional unit gates ALL construction[] items on z; unconditional cost lives on mandatory unit."""
     def activation(doc):
-        doc["devices"]["b"]["asset_origin"] = "existing"
+        doc["devices"]["b"]["asset_origin"] = "new"
+        doc["devices"]["b"]["economics"] = {
+            "construction": [{"id": "always", "tax_category": "cap_0", "fixed": _money("7")}]
+        }
+        doc["devices"]["a"]["economics"] = {
+            "construction": [
+                {
+                    "id": "conditional",
+                    "tax_category": "cap_0",
+                    "fixed": _money("10"),
+                    "linear": [{"property": "cap_kw", "unit_cost": _money("2", "CNY/kW")}],
+                }
+            ]
+        }
         doc["planning"]["variables"]["cap_a"]["lower_bound"] = "3" if built else "0"
         doc["planning"]["construction_units"] = {
-            "build_a": {"device_ref": "a", "mode": "optional",
-                        "scales": {"cap_a": {"active_lower_bound": "0", "active_upper_bound": None}}},
-        }
-        doc["finance_binding"]["instances"]["a"]["cost_occurrence"] = {
-            "upfront_capex.items.conditional": {"kind": "construction_unit", "unit_ref": "build_a"},
+            "build_a": {
+                "device_ref": "a",
+                "mode": "optional",
+                "scales": {"cap_a": {"active_lower_bound": "0", "active_upper_bound": None}},
+            },
         }
 
-    builder = _builder([], finance_patch=patch, doc_patch=activation)
+    builder = _builder([], doc_patch=activation)
     solved, facts, model = _tiny_solve(builder, tmp_path, with_model=True)
     assert solved["built__build_a"] == pytest.approx(float(built))
     assert solved["cap_a"] == pytest.approx(3000 if built else 0)
@@ -168,22 +217,32 @@ def test_conditional_named_fixed_and_linear_use_same_state_not_always_cost(tmp_p
 
 
 def _definition(source, coefficient="1", *, unit="CNY", axis="scalar", constant="0"):
-    return {"unit": unit, "axis": axis, "constant": _money(constant, unit),
-            "terms": {} if source is None else {
-                "term": {"coefficient": _money(coefficient, "1"), "source": source},
-            }}
+    return {
+        "unit": unit,
+        "axis": axis,
+        "constant": _money(constant, unit),
+        "terms": {}
+        if source is None
+        else {"term": {"coefficient": _money(coefficient, "1"), "source": source}},
+    }
 
 
 def _capacity_source():
-    return {"kind": "driver", "finance_type": "same", "driver": "cap",
-            "scope": {"kind": "instances", "instances": ["a"]}, "period": {"kind": "scalar"}}
+    return {
+        "kind": "device_property",
+        "instance": "a",
+        "property": "cap_kw",
+        "period": {"kind": "scalar"},
+    }
 
 
 def _amount_limit(doc, amount="spend", period=None, expression="spend <= 6 CNY"):
     doc["planning"]["constraints"]["limit"] = {
-        "type": "amount_relation", "enabled": True,
-        "references": {"spend": {"kind": "amount", "id": amount,
-                                   "period": period or {"kind": "scalar"}}},
+        "type": "amount_relation",
+        "enabled": True,
+        "references": {
+            "spend": {"kind": "amount", "id": amount, "period": period or {"kind": "scalar"}}
+        },
         "expression": expression,
     }
 
@@ -197,14 +256,18 @@ def _capacity_income(profile):
     profile["amounts"]["spend"]["terms"]["term"]["coefficient"] = _money("2", "CNY/kW")
     profile["amounts"]["reward"]["terms"]["term"]["coefficient"] = _money("400", "CNY/kW")
     profile["net_cashflows"] = {
-        "reward": {"at": {"kind": "evaluation_end"}, "direction": "inflow",
-                   "amount": {"kind": "amount_ref", "id": "reward"}},
+        "reward": {
+            "at": {"kind": "evaluation_end"},
+            "direction": "inflow",
+            "amount": {"kind": "amount_ref", "id": "reward"},
+        },
     }
 
 
 def test_amount_constraint_changes_capacity_and_is_visible_before_exact_conversion(tmp_path):
     def constrained():
         return _builder([], finance_patch=_capacity_income, doc_patch=_amount_limit)
+
     analyzed = _collect_only(constrained())
     assert analyzed.analysis.variable_bounds("cap_a")[1] == pytest.approx(3000)
     relation = analyzed.analysis.operation("planning.amount.limit")
@@ -227,37 +290,38 @@ def test_amount_constraint_changes_capacity_and_is_visible_before_exact_conversi
 
 def test_year_rate_current_and_explicit_range_keep_period_and_unit(tmp_path):
     def patch(profile):
-        _items(profile)
-        profile["taxes"], profile["tax_rules"], profile["credit_pools"] = {}, {}, {}
-        cost = {"kind": "cost", "path": "same.annual_fixed_om", "basis": "raw",
-                "scope": {"kind": "instances", "instances": ["a"]}}
+        cost = {
+            "kind": "device_cost",
+            "instance": "a",
+            "target": "maintenance",
+            "basis": "raw",
+        }
         profile["amounts"] = {
-            "annual_rate": _definition({**cost, "period": {"kind": "scalar"}}, unit="CNY/a"),
             "annual_cash": _definition({**cost, "period": {"kind": "current"}}, axis="financial_year"),
-            "two_years": _definition({"kind": "amount", "id": "annual_cash",
-                                       "period": {"kind": "range", "axis": "financial_year",
-                                                  "first": 1, "last": 2}}),
+            "two_years": _definition(
+                {
+                    "kind": "amount",
+                    "id": "annual_cash",
+                    "period": {"kind": "range", "axis": "financial_year", "first": 1, "last": 2},
+                }
+            ),
         }
         for definition in profile["amounts"].values():
             definition["terms"]["term"]["coefficient"] = _money("1", "1")
 
     def document(doc):
-        _fix_capacity(doc)
+        _items_doc(doc, b_existing=True)
+        for item in doc["devices"]["a"]["economics"]["maintenance"]:
+            item["tax_category"] = "op_0"
         _amount_limit(doc, "two_years", expression="spend <= 62 CNY")
-        doc["planning"]["constraints"]["rate_limit"] = {
-            "type": "amount_relation", "enabled": True,
-            "references": {"fee": {"kind": "amount", "id": "annual_rate", "period": {"kind": "scalar"}}},
-            "expression": "fee * 1 year <= 31 CNY",
-        }
 
     builder = _builder([], finance_patch=patch, doc_patch=document)
     _, facts, model = _tiny_solve(builder, tmp_path, with_model=True)
     recovered = _adapt(builder, model, facts, tmp_path).outputs["financial_facts"]
-    assert _named_values(recovered) == pytest.approx({
-        ("annual_rate", 0): 31, ("annual_cash", 1): 31, ("annual_cash", 2): 31, ("two_years", 0): 62,
-    })
+    assert _named_values(recovered) == pytest.approx(
+        {("annual_cash", 1): 31, ("annual_cash", 2): 31, ("two_years", 0): 62}
+    )
     by_id = {entry["id"]: entry for entry in recovered["amounts"]}
-    assert by_id["annual_rate"]["unit"] == "CNY/a"
     assert by_id["annual_cash"]["unit"] == "CNY"
     assert by_id["annual_cash"]["axis"] == "financial_year"
     assert [float(cf) for cf in recovered["annual_net_flows"]] == pytest.approx([0, -31, -31])
@@ -269,7 +333,7 @@ def test_named_amount_ordering_is_deterministic_and_idle_definitions_do_not_pay(
     def reversed_profile(profile):
         _capacity_income(profile)
         profile["amounts"] = dict(reversed(tuple(profile["amounts"].items())))
-        profile["finance_types"] = dict(reversed(tuple(profile["finance_types"].items())))
+        profile["tax_categories"] = dict(reversed(tuple(profile["tax_categories"].items())))
 
     second = _builder([], finance_patch=reversed_profile, doc_patch=_amount_limit)
     _, facts1, model1 = _tiny_solve(first, tmp_path / "first", with_model=True)
@@ -289,67 +353,159 @@ def test_monthly_system_tariff_demand_and_conditional_cost_share_the_main_soluti
     from test_p3_system_equations import _attach, _block
     from test_project_model import LOAD_YAML
 
+    bounded_source = SOURCE.replace(
+        "properties: {}",
+        "properties:\n  cap_kw: {value: 20, unit: kW, valid_range: {minimum: 0, maximum: 20}}",
+    ).replace(
+        "power_out: {type: out, carrier: electricity, unit: kW, valid_range: {minimum: 0, maximum: 20}}",
+        "power_out: {type: out, carrier: electricity, unit: kW, valid_range: {minimum: 0, maximum: {property_ref: cap_kw}}}",
+    )
     inputs, doc, documents = _case(
-        {"source": SOURCE, "load": LOAD_YAML.replace("heat", "electricity")},
+        {"source": bounded_source, "load": LOAD_YAML.replace("heat", "electricity")},
         {"delivery": {"from": "source.power_out", "to": "load.electricity_in"}},
         {"load": {"electricity_demand": {"mode": "constant", "value": 4}}},
     )
     finance = inputs[3].to_dict()
-    finance["energy_prices"]["heat_import"].update({
-        "carrier": "electricity", "value": _money("1", "CNY/kWh"),
-    })
-    finance["demand_charges"] = {"fee": {"rate": _money("33", "CNY/kW")}}
-    finance["finance_types"]["dispatch"] = {"period_variable_om": {"items": {
-        "service": {"linear": {"energy": {"unit_cost": _money("1", "CNY/kWh")}}},
-    }}}
-    sources = {
-        "dispatch_month": ({"kind": "system_quantity", "block": "account", "variable": "dispatch",
-                            "aggregation": "integrate_positive", "period": {"kind": "current"}}, "CNY/kWh"),
-        "purchase_month": ({"kind": "tariff", "price": "heat_import", "bindings": ["purchase"],
-                            "basis": "raw", "period": {"kind": "current"}}, "1"),
-        "peak_month": ({"kind": "demand", "charge": "fee", "bindings": ["peak"],
-                        "basis": "gross", "period": {"kind": "current"}}, "1"),
-        "cost_month": ({"kind": "cost", "path": "dispatch.period_variable_om.items.service",
-                        "scope": {"kind": "instances", "instances": ["source"]},
-                        "basis": "net_basis", "period": {"kind": "current"}}, "1"),
+    finance["tax_categories"].setdefault(
+        "op_0",
+        {
+            "kind": "operating",
+            "display_name": "无税经营",
+            "vat_rate": _money("0", "1"),
+            "deductible_ratio": _money("1", "1"),
+            "credit_pool": None,
+            "cit_included": True,
+        },
+    )
+    monthly_sources = {
+        "dispatch_month": (
+            {
+                "kind": "system_quantity",
+                "block": "account",
+                "variable": "dispatch",
+                "aggregation": "integrate_positive",
+                "period": {"kind": "current"},
+            },
+            "CNY/kWh",
+        ),
+        "purchase_month": (
+            {
+                "kind": "device_tariff",
+                "instance": "load",
+                "interface": "electricity_in",
+                "basis": "raw",
+                "period": {"kind": "current"},
+            },
+            "1",
+        ),
+        "peak_month": (
+            {
+                "kind": "device_max_capacity",
+                "instance": "load",
+                "interface": "electricity_in",
+                "basis": "gross",
+                "period": {"kind": "current"},
+            },
+            "1",
+        ),
     }
     finance["amounts"] = {}
-    for name, (source, coefficient_unit) in sources.items():
+    for name, (source, coefficient_unit) in monthly_sources.items():
         definition = _definition(source, axis="tax_month")
         definition["terms"]["term"]["coefficient"] = _money("1", coefficient_unit)
         finance["amounts"][name] = definition
+    cost_year_def = _definition(
+        {
+            "kind": "device_cost",
+            "instance": "source",
+            "target": "maintenance.service",
+            "basis": "net_basis",
+            "period": {"kind": "current"},
+        },
+        axis="financial_year",
+    )
+    cost_year_def["terms"]["term"]["coefficient"] = _money("1", "1")
+    finance["amounts"]["cost_year"] = cost_year_def
     finance["amounts"]["all_months"] = {
-        "axis": "scalar", "unit": "CNY", "constant": _money("0"),
-        "terms": {name: {"coefficient": _money("1", "1"), "source": {
-            "kind": "amount", "id": name,
-            "period": {"kind": "range", "axis": "tax_month", "first": 1, "last": 12},
-        }} for name in sources},
+        "axis": "scalar",
+        "unit": "CNY",
+        "constant": _money("0"),
+        "terms": {
+            **{
+                name: {
+                    "coefficient": _money("1", "1"),
+                    "source": {
+                        "kind": "amount",
+                        "id": name,
+                        "period": {"kind": "range", "axis": "tax_month", "first": 1, "last": 12},
+                    },
+                }
+                for name in monthly_sources
+            },
+            "cost_year": {
+                "coefficient": _money("1", "1"),
+                "source": {
+                    "kind": "amount",
+                    "id": "cost_year",
+                    "period": {"kind": "financial_year", "year": 1},
+                },
+            },
+        },
     }
     effective = EffectiveFinanceConfig.from_dict(finance)
     inputs = (*inputs[:3], effective, *inputs[4:])
     doc["devices"]["source"]["asset_origin"] = "new"
-    doc["finance_binding"]["instances"]["source"] = {
-        "type": "costed", "finance_type": "dispatch",
-        "drivers": {"energy": {"interface": "power_out", "aggregation": "integrate_positive"}},
-        "cost_occurrence": {"period_variable_om.items.service": {
-            "kind": "construction_unit", "unit_ref": "build_source",
-        }},
+    doc["devices"]["source"]["economics"] = {
+        "maintenance": [
+            {
+                "id": "service",
+                "kind": "interface_flow",
+                "tax_category": "op_0",
+                "interface": "power_out",
+                "aggregation": "integrate_positive",
+                "unit_cost": _money("1", "CNY/kWh"),
+            }
+        ]
     }
-    doc["planning"]["construction_units"] = {"build_source": {
-        "device_ref": "source", "mode": "optional", "scales": {"fixture_scale": {
-            "active_lower_bound": "1", "active_upper_bound": "1",
-        }},
-    }}
-    doc["tariff_bindings"] = {"purchase": {
-        "price": "heat_import", "instance": "load", "interface": "electricity_in",
-        "aggregation": "integrate_positive",
-    }}
-    doc["demand_bindings"] = {"peak": {"charge": "fee", "instance": "source", "interface": "power_out"}}
-    doc["planning"]["constraints"] = {"budget": {
-        "type": "amount_relation", "references": {
-            "spend": {"kind": "amount", "id": "all_months", "period": {"kind": "scalar"}},
-        }, "expression": "spend <= 106704 CNY", "enabled": True,
-    }}
+    doc["devices"]["load"]["asset_origin"] = "existing"
+    doc["devices"]["load"]["economics"] = {
+        "energy_tariffs": {
+            "electricity_in": {
+                "direction": "purchase",
+                "tax_category": "op_0",
+                "aggregation": "integrate_positive",
+                "pricing": {"kind": "constant", "value": _money("1", "CNY/kWh")},
+                "max_capacity_charge": {
+                    "rate": _money("33", "CNY/kW"),
+                    "tax_category": "op_0",
+                },
+            }
+        }
+    }
+    doc["planning"]["variables"]["source_cap"] = {
+        "device_ref": "source",
+        "parameter": "cap_kw",
+        "unit": "kW",
+        "lower_bound": "20",
+        "upper_bound": "20",
+    }
+    doc["planning"]["construction_units"] = {
+        "build_source": {
+            "device_ref": "source",
+            "mode": "optional",
+            "scales": {"source_cap": {"active_lower_bound": "20", "active_upper_bound": "20"}},
+        }
+    }
+    doc["planning"]["constraints"] = {
+        "budget": {
+            "type": "amount_relation",
+            "references": {
+                "spend": {"kind": "amount", "id": "all_months", "period": {"kind": "scalar"}},
+            },
+            "expression": "spend <= 106704 CNY",
+            "enabled": True,
+        }
+    }
     block = _block()
     block["references"] = {"supply": {"kind": "interface", "instance": "source", "interface": "power_out"}}
     block["variables"] = {"dispatch": {"unit": "kW", "valid_range": {"minimum": 0, "maximum": None}}}
@@ -418,11 +574,11 @@ def test_monthly_system_tariff_demand_and_conditional_cost_share_the_main_soluti
     amounts = _named_values(facts)
     assert amounts[("dispatch_month", 1)] == pytest.approx(2976)
     assert amounts[("purchase_month", 1)] == pytest.approx(2976)
-    assert amounts[("cost_month", 1)] == pytest.approx(2976)
+    assert amounts[("cost_year", 1)] == pytest.approx(35040)
     assert amounts[("peak_month", 1)] == pytest.approx(132)
     assert amounts[("all_months", 0)] == pytest.approx(106704)
-    assert float(facts["cost_items"][0]["raw"]) == pytest.approx(35040)
-    # Amount definitions explain existing costs; they must not book them again.
+    maint_item = next(row for row in facts["cost_items"] if row["component"] == "maintenance")
+    assert float(maint_item["raw"]) == pytest.approx(35040)
     assert [float(value) for value in facts["annual_net_flows"]] == pytest.approx([0, -71664])
 
 

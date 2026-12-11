@@ -1,4 +1,4 @@
-"""F3 tests: pure forward financial evaluation & full 1.1.5 reconciliation."""
+"""F3 tests: 1.8.0 pure forward financial evaluation & generator-evaluator parity."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 from _compiler_testkit import evaluate_forward_finance, generate_highs_bundle
-from device_testkit import list_devices, validate_assembly_text
+from device_testkit import list_devices, validate_assembly_doc, validate_assembly_text
 from forward_evaluator import FINANCIAL_EVALUATION_SCHEMA, FINANCIAL_EVALUATION_VERSION
 from iesplan.computation import PRIMAL_SOLUTION_OUTPUT_PATH
 from iesplan.computation.result_adapters import ResultAdapter
@@ -24,14 +24,10 @@ from iesplan.computation.sequences import (
 from iesplan.core.content import read_content
 from iesplan.finance import (
     ConstructionPayment,
-    CostComponentShareTerm,
     EffectiveFinanceConfig,
     EvaluationInput,
     FinanceOverrides,
     FinanceProfile,
-    MaintenanceExpense,
-    MaintenanceUnitCost,
-    ScaleUnitCostTerm,
     freeze_comparison,
     merge_effective,
     parse_comparison,
@@ -51,7 +47,6 @@ _MONEY_TOL = 1e-6
 def _assert_eval_close(actual: Any, expected: Any, *, path: str = "root") -> None:
     """Recursively assert exact literals and numerically equal Decimal money strings."""
     if path.startswith("root.payments_applied[") and path.endswith("].ratio"):
-        # F3 preserves canonical string payment.ratio ("1", "0.4") while 1.1.5 emits JSON float.
         assert Decimal(str(actual)) == Decimal(str(expected)), f"{path}: {actual!r} != {expected!r}"
         return
     if isinstance(expected, dict):
@@ -99,7 +94,8 @@ def _assert_eval_close(actual: Any, expected: Any, *, path: str = "root") -> Non
     assert actual == expected, f"{path}: {actual!r} != {expected!r}"
 
 
-def _solve_target_bundle_to_solution(bundle: Any, tmp_path: Path) -> dict[str, Any]:
+def _solve_bundle_with_facts(bundle: Any, tmp_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Solve bundle with official HiGHS CLI and restore both engineering-solution and generator facts."""
     run_dir = tmp_path / "target_run"
     for rel, content in bundle.files.items():
         dest = run_dir / rel
@@ -134,17 +130,113 @@ def _solve_target_bundle_to_solution(bundle: Any, tmp_path: Path) -> dict[str, A
         {PRIMAL_SOLUTION_OUTPUT_PATH: json.dumps(primal_payload).encode("utf-8")},
         solution_output_path=sol_out,
     )
-    return outcome.load_engineering_solution()
+    solution = outcome.load_engineering_solution()
+
+    primals = primal_payload["values"]
+    expressions: dict[int, float] = {}
+    facts_raw: dict[str, Any] = {}
+    cur_expr_id: int | None = None
+    cur_expr_val = 0.0
+    for line in read_content(bundle.files["input/parameters.jsonl"]).decode("utf-8").splitlines():
+        if not line:
+            continue
+        rec = json.loads(line)
+        tag = rec[0]
+        if tag == "expression":
+            cur_expr_id = int(rec[1])
+            cur_expr_val = float(rec[2])
+        elif tag == "terms":
+            for col, coeff in rec[1]:
+                cur_expr_val += float(coeff) * float(primals[int(col)])
+        elif tag == "expression_end":
+            assert cur_expr_id is not None
+            expressions[cur_expr_id] = cur_expr_val
+            cur_expr_id = None
+        elif tag == "facts":
+            facts_raw = rec[1]
+
+    def _resolve(node: Any) -> Any:
+        if isinstance(node, dict):
+            if "expression" in node and len(node) == 1:
+                return expressions[int(node["expression"])]
+            return {k: _resolve(v) for k, v in node.items()}
+        if isinstance(node, list):
+            return [_resolve(item) for item in node]
+        return node
+
+    return solution, _resolve(facts_raw)
+
+
+def _assert_generator_evaluator_parity(
+    actual: dict[str, Any],
+    gen_facts: dict[str, Any],
+    *,
+    objective_value: float | None = None,
+) -> None:
+    """Assert 1.8.0 forward evaluator matches generator financial_facts on all shared accounts."""
+    assert float(actual["construction_total"]) == pytest.approx(
+        float(gen_facts["construction_total"]), rel=1e-6, abs=1e-5
+    )
+    assert float(actual["annual_fixed_om"]) == pytest.approx(
+        float(gen_facts["annual_fixed_om"]), rel=1e-6, abs=1e-5
+    )
+    assert len(actual["annual_net_flows"]) == len(gen_facts["annual_net_flows"])
+    for idx, (a_cf, g_cf) in enumerate(
+        zip(actual["annual_net_flows"], gen_facts["annual_net_flows"], strict=True)
+    ):
+        assert float(a_cf) == pytest.approx(float(g_cf), rel=1e-6, abs=1e-4), (
+            f"annual_net_flows[{idx}]: {a_cf} != {g_cf}"
+        )
+    assert len(actual["annual_operation"]) == len(gen_facts["annual_operation"])
+    for idx, (a_op, g_op) in enumerate(
+        zip(actual["annual_operation"], gen_facts["annual_operation"], strict=True)
+    ):
+        assert a_op["financial_year"] == g_op["financial_year"]
+        for key in ("energy_net", "variable_om", "fixed_om", "maintenance", "demand_charge", "net"):
+            assert float(a_op[key]) == pytest.approx(float(g_op[key]), rel=1e-6, abs=1e-4), (
+                f"annual_operation[{idx}].{key}: {a_op[key]} != {g_op[key]}"
+            )
+    assert len(actual["salvage_recoveries"]) == len(gen_facts["salvage_recoveries"])
+    for a_s, g_s in zip(actual["salvage_recoveries"], gen_facts["salvage_recoveries"], strict=True):
+        assert (a_s["asset_id"], a_s["t"]) == (g_s["asset_id"], g_s["t"])
+        assert float(a_s["amount"]) == pytest.approx(float(g_s["amount"]), rel=1e-6, abs=1e-4)
+    assert len(actual["monthly_demand"]) == len(gen_facts["monthly_demand"])
+    for a_d, g_d in zip(actual["monthly_demand"], gen_facts["monthly_demand"], strict=True):
+        assert (a_d["instance_id"], a_d["interface_id"], a_d["calendar_year"], a_d["calendar_month"]) == (
+            g_d["instance_id"],
+            g_d["interface_id"],
+            g_d["calendar_year"],
+            g_d["calendar_month"],
+        )
+        assert float(a_d["peak_power"]) == pytest.approx(float(g_d["peak_power"]), rel=1e-6, abs=1e-4)
+        assert float(a_d["charge"]) == pytest.approx(float(g_d["charge"]), rel=1e-6, abs=1e-4)
+    for tax_key, num_keys in (
+        ("vat", ("output_tax", "deductible_input", "paid", "carry", "receivable")),
+        ("vat_categories", ("output_tax", "deductible_input")),
+        ("income", ("taxable_base", "loss_used", "loss_generated", "loss_expired", "assessed", "tax")),
+        ("depreciation", ("amount",)),
+        ("derived", ("assessed", "paid")),
+    ):
+        a_rows = actual["tax_cash"][tax_key]
+        g_rows = gen_facts["tax_cash"][tax_key]
+        assert len(a_rows) == len(g_rows), f"tax_cash.{tax_key}: {len(a_rows)} != {len(g_rows)}"
+        for idx, (a_r, g_r) in enumerate(zip(a_rows, g_rows, strict=True)):
+            for nk in num_keys:
+                assert float(a_r[nk]) == pytest.approx(float(g_r[nk]), rel=1e-6, abs=1e-4), (
+                    f"tax_cash.{tax_key}[{idx}].{nk}: {a_r[nk]} != {g_r[nk]}"
+                )
+    if objective_value is not None:
+        assert float(actual["evaluation"]["npv"]) == pytest.approx(objective_value, rel=1e-6, abs=1e-4)
 
 
 def _load_legacy_115_baseline(case_id: str) -> dict[str, Any]:
-    """Load frozen authentic ``b490989e`` 1.1.5 golden objective and evaluation baseline."""
+    """Load frozen campus objective and core operating totals baseline."""
     path = Path(__file__).with_name("fixtures") / "f3_legacy_115_baselines" / f"{case_id}.json"
     return json.loads(path.read_text(encoding="utf-8"))
 
 
 def test_campus_forward_finance_reconciles_with_highs_evaluation(tmp_path: Path) -> None:
-    """Campus end-to-end: F2 restored engineering-solution -> forward finance matches 1.1.5."""
+    """Campus end-to-end: F2 restored engineering-solution -> 1.8.0 forward finance parity."""
     from test_highs_milp_provider import SAMPLES
 
     raw_text = (SAMPLES / "valid" / "campus.assembly.yaml").read_text(encoding="utf-8")
@@ -155,7 +247,7 @@ def test_campus_forward_finance_reconciles_with_highs_evaluation(tmp_path: Path)
         "      mode: optional\n"
         "      scales:\n"
         "        pv_cap:\n"
-        "          active_lower_bound: \"0\"\n"
+        '          active_lower_bound: "0"\n'
         "          active_upper_bound: null\n"
     )
     campus_res = validate_assembly_text(
@@ -174,9 +266,9 @@ def test_campus_forward_finance_reconciles_with_highs_evaluation(tmp_path: Path)
         _target_campus_config(),
         evaluation,
     )
-    solution = _solve_target_bundle_to_solution(target_bundle, tmp_path)
+    solution, gen_facts = _solve_bundle_with_facts(target_bundle, tmp_path)
     baseline = _load_legacy_115_baseline("campus")
-    expected = baseline["financial_evaluation"]
+    base_eval = baseline["financial_evaluation"]
     assert solution["solver_summary"]["objective_value"] == pytest.approx(
         baseline["objective_value"], rel=1e-7, abs=1e-6
     )
@@ -192,7 +284,16 @@ def test_campus_forward_finance_reconciles_with_highs_evaluation(tmp_path: Path)
     assert actual_direct["schema"] == FINANCIAL_EVALUATION_SCHEMA
     assert actual_direct["schema_version"] == FINANCIAL_EVALUATION_VERSION
     assert actual_direct["status"] == "evaluated"
-    _assert_eval_close(actual_direct, expected)
+    _assert_generator_evaluator_parity(actual_direct, gen_facts)
+    _assert_eval_close(actual_direct["construction_total"], base_eval["construction_total"])
+    _assert_eval_close(actual_direct["annual_fixed_om"], base_eval["annual_fixed_om"])
+    _assert_eval_close(
+        actual_direct["annual_operation"][0]["energy_net"],
+        base_eval["annual_operation"][0]["energy_net"],
+    )
+    _assert_eval_close(actual_direct["construction_units"], base_eval["construction_units"])
+    salvage_total = sum((Decimal(r["amount"]) for r in actual_direct["salvage_recoveries"]), Decimal("0"))
+    assert float(salvage_total) == pytest.approx(1943100.0, rel=1e-7, abs=1e-6)
 
     # Also verify frozen dict inputs + split prices/device_series work identically
     frozen_eval = {
@@ -203,7 +304,6 @@ def test_campus_forward_finance_reconciles_with_highs_evaluation(tmp_path: Path)
         "construction_payments": [
             {"t": p.t, "ratio": p.ratio} for p in evaluation.construction_payments
         ],
-        "maintenance_expenses": [],
         "comparison": {"mode": "absolute"},
     }
     actual_frozen = evaluate_forward_finance(
@@ -215,7 +315,7 @@ def test_campus_forward_finance_reconciles_with_highs_evaluation(tmp_path: Path)
         device_series=[s.to_dict() for s in materialized.series],
         device_models={inst: contribution_to_dict(c) for inst, c in models.items()},
     )
-    _assert_eval_close(actual_frozen, expected)
+    _assert_eval_close(actual_frozen, actual_direct)
 
 
 def _money(value: str, unit: str = "CNY") -> dict[str, Any]:
@@ -228,10 +328,37 @@ def _empty_overrides(profile_id: str) -> FinanceOverrides:
     )
 
 
+def _dump_yaml(val: Any, indent: int = 0) -> str:
+    pad = " " * indent
+    if isinstance(val, dict):
+        if not val:
+            return "{}"
+        lines = []
+        for k, v in val.items():
+            if isinstance(v, (dict, list)) and v:
+                lines.append(f"{pad}{k}:\n{_dump_yaml(v, indent + 2)}")
+            else:
+                lines.append(f"{pad}{k}: {_dump_yaml(v, 0)}")
+        return "\n".join(lines)
+    if isinstance(val, list):
+        if not val:
+            return "[]"
+        out = []
+        for item in val:
+            if isinstance(item, dict) and item:
+                sub = _dump_yaml(item, indent + 2).splitlines()
+                out.append(f"{pad}- {sub[0].lstrip()}")
+                out.extend(sub[1:])
+            else:
+                out.append(f"{pad}- {_dump_yaml(item, 0)}")
+        return "\n".join(out)
+    return json.dumps(val, ensure_ascii=False)
+
+
 def _complex_finance_case(
     *, optional_built: bool, comparison_mode: str = "difference"
 ) -> tuple[Any, Any, MaterializedSet, EffectiveFinanceConfig, EvaluationInput]:
-    """Multi-year scenario exercising VAT, derived/income tax, assets, demand, and comparison."""
+    """1.8.0 multi-year scenario exercising VAT, surtax, CIT, assets, movements, demand, overhaul, diff."""
     device_contribs = {}
     for dev_doc in list_devices():
         built_dev = build_math_contribution(dev_doc)
@@ -247,59 +374,6 @@ def _complex_finance_case(
             "currency": "CNY",
             "base_year": 2025,
             "price_basis": "tax_exclusive",
-            "cost_method": "fixed_plus_linear",
-        },
-        "finance_types": {
-            "grid_ft": {
-                "upfront_capex": {
-                    "fixed": _money("100"),
-                    "linear": {"cap": {"unit_cost": _money("50", "CNY/kW")}},
-                },
-                "annual_fixed_om": {
-                    "items": {
-                        "materials": {"linear": {"cap": {"unit_cost": _money("2", "CNY/kW/a")}}},
-                        "service": {
-                            "fixed": _money("10", "CNY/a"),
-                            "linear": {"cap": {"unit_cost": _money("3", "CNY/kW/a")}},
-                        },
-                    }
-                },
-                "period_variable_om": {
-                    "items": {
-                        "chem": {"linear": {"energy": {"unit_cost": _money("0.05", "CNY/kWh")}}},
-                        "misc": {"linear": {"energy": {"unit_cost": _money("0.02", "CNY/kWh")}}},
-                    }
-                },
-            },
-        },
-        "energy_prices": {
-            "elec_buy": {
-                "carrier": "electricity",
-                "direction": "purchase",
-                "kind": "time_series",
-                "series_meta": {"resolution": "1h", "point_count": 17520, "unit": "CNY/kWh"},
-                "ref": "price:elec_buy",
-            },
-        },
-        "demand_charges": {
-            "cap_charge": {"rate": _money("10", "CNY/kW")},
-        },
-        "taxes": {
-            "vat_tag": {
-                "display_name": "VAT",
-                "tax_type": "vat",
-                "applies_to": "grid_ft.upfront_capex",
-            },
-            "income_tag": {
-                "display_name": "CIT",
-                "tax_type": "income_tax",
-                "applies_to": "grid_ft.upfront_capex",
-            },
-            "surtax_tag": {
-                "display_name": "Surtax",
-                "tax_type": "vat_surcharge",
-                "applies_to": "grid_ft.upfront_capex",
-            },
         },
         "credit_pools": {
             "pool": {
@@ -308,6 +382,134 @@ def _complex_finance_case(
                 "refunds": [{"period": 1, "amount": _money("40"), "arrival_period": 13}],
             }
         },
+        "tax_categories": {
+            "cap_equip": {
+                "kind": "capital",
+                "display_name": "设备购置10%",
+                "vat_rate": _money("0.1", "1"),
+                "deductible_ratio": _money("1", "1"),
+                "credit_pool": "pool",
+                "depreciation": {
+                    "method": "straight_line",
+                    "life_years": 4,
+                    "residual_ratio": _money("0.05", "1"),
+                    "salvage_recovery": True,
+                },
+            },
+            "cap_overhaul": {
+                "kind": "capital",
+                "display_name": "资本化大修6%",
+                "vat_rate": _money("0.06", "1"),
+                "deductible_ratio": _money("1", "1"),
+                "credit_pool": "pool",
+                "depreciation": {
+                    "method": "straight_line",
+                    "life_years": 2,
+                    "residual_ratio": _money("0", "1"),
+                    "salvage_recovery": False,
+                },
+            },
+            "cap_plant": {
+                "kind": "capital",
+                "display_name": "组合资产",
+                "vat_rate": _money("0", "1"),
+                "deductible_ratio": _money("1", "1"),
+                "credit_pool": None,
+                "depreciation": {
+                    "method": "straight_line",
+                    "life_years": 4,
+                    "residual_ratio": _money("0.05", "1"),
+                    "salvage_recovery": True,
+                },
+            },
+            "op_elec": {
+                "kind": "operating",
+                "display_name": "购电13%",
+                "vat_rate": _money("0.13", "1"),
+                "deductible_ratio": _money("1", "1"),
+                "credit_pool": "pool",
+                "cit_included": True,
+            },
+            "op_demand": {
+                "kind": "operating",
+                "display_name": "需量6%",
+                "vat_rate": _money("0.06", "1"),
+                "deductible_ratio": _money("1", "1"),
+                "credit_pool": "pool",
+                "cit_included": True,
+            },
+            "op_maint_13": {
+                "kind": "operating",
+                "display_name": "运维13%",
+                "vat_rate": _money("0.13", "1"),
+                "deductible_ratio": _money("1", "1"),
+                "credit_pool": "pool",
+                "cit_included": True,
+            },
+            "op_maint_half": {
+                "kind": "operating",
+                "display_name": "化辅13%半抵",
+                "vat_rate": _money("0.13", "1"),
+                "deductible_ratio": _money("0.5", "1"),
+                "credit_pool": "pool",
+                "cit_included": True,
+            },
+            "op_maint_free": {
+                "kind": "operating",
+                "display_name": "免税运维",
+                "vat_rate": _money("0", "1"),
+                "deductible_ratio": _money("1", "1"),
+                "credit_pool": None,
+                "cit_included": True,
+            },
+            "op_mov_in": {
+                "kind": "operating",
+                "display_name": "采购收付5%",
+                "vat_rate": _money("0.05", "1"),
+                "deductible_ratio": _money("1", "1"),
+                "credit_pool": "pool",
+                "cit_included": False,
+            },
+            "op_mov_out": {
+                "kind": "operating",
+                "display_name": "服务收入6%",
+                "vat_rate": _money("0.06", "1"),
+                "deductible_ratio": _money("1", "1"),
+                "credit_pool": "pool",
+                "cit_included": True,
+            },
+        },
+        "surtaxes": {
+            "levy": {
+                "display_name": "城建及附加",
+                "axis": "tax_month",
+                "base_pool": "pool",
+                "rate": _money("0.07", "1"),
+                "payment_lag": 1,
+                "cit_deductible": True,
+            }
+        },
+        "income_tax": {
+            "enabled": True,
+            "rate": _money("0.25", "1"),
+            "loss_carryforward_years": 1,
+            "opening_losses": [{"amount": _money("80"), "last_usable_year": 1}],
+        },
+        "net_cashflows": {
+            "fixed_grant": {
+                "at": {"kind": "financial_year", "year": 2},
+                "direction": "inflow",
+                "amount": {"kind": "fixed", "value": _money("50")},
+            }
+        },
+        "amounts": {},
+        "cash_movements": {},
+        "assets": {},
+    }
+    overrides_payload: dict[str, Any] = {
+        "schema": "ies.finance-overrides",
+        "schema_version": "1.0.0",
+        "profile_ref": {"id": "complex-f3"},
         "amounts": {
             "capex_gross": {
                 "unit": "CNY",
@@ -317,10 +519,10 @@ def _complex_finance_case(
                     "c": {
                         "coefficient": _money("1", "1"),
                         "source": {
-                            "kind": "cost",
-                            "path": "grid_ft.upfront_capex",
+                            "kind": "device_cost",
+                            "instance": "hp",
+                            "target": "construction.equip",
                             "basis": "gross",
-                            "scope": {"kind": "instances", "instances": ["grid"]},
                             "period": {"kind": "scalar"},
                         },
                     }
@@ -336,7 +538,7 @@ def _complex_finance_case(
                         "coefficient": _money("10", "CNY"),
                         "source": {
                             "kind": "construction_unit",
-                            "unit_ref": "u_grid",
+                            "unit_ref": "u_hp",
                             "period": {"kind": "scalar"},
                         },
                     }
@@ -362,14 +564,14 @@ def _complex_finance_case(
         "cash_movements": {
             "equip_pay": {
                 "amount": {"kind": "amount", "id": "capex_gross", "period": {"kind": "scalar"}},
-                "price_basis": "tax_inclusive",
+                "tax_category": "op_mov_in",
                 "direction": "outflow",
-                "recognition": {"kind": "at", "at": {"kind": "financial_year", "year": 1}},
-                "payments": [{"offset": 0, "ratio": "0.5"}, {"offset": 3, "ratio": "0.5"}],
+                "recognition": {"kind": "at", "at": {"kind": "tax_month", "month": 1}},
+                "payments": [{"offset": 0, "ratio": "0.5"}, {"offset": 36, "ratio": "0.5"}],
             },
             "service_rev": {
                 "amount": {"kind": "amount", "id": "grant_base", "period": {"kind": "scalar"}},
-                "price_basis": "tax_exclusive",
+                "tax_category": "op_mov_out",
                 "direction": "inflow",
                 "recognition": {"kind": "each", "axis": "financial_year", "first": 2, "last": 3},
                 "payments": [{"offset": 0, "ratio": "1"}],
@@ -381,131 +583,12 @@ def _complex_finance_case(
                     "kind": "movement",
                     "id": "equip_pay",
                     "basis": "net_basis",
-                    "period": {"kind": "financial_year", "year": 1},
+                    "period": {"kind": "tax_month", "month": 1},
                 },
-                "capitalized_at": {"kind": "financial_year", "year": 1},
+                "tax_category": "cap_plant",
+                "capitalized_at": {"kind": "tax_month", "month": 1},
                 "available_from": 1,
             }
-        },
-        "tax_rules": {
-            "capex_vat": {
-                "kind": "construction_input_vat",
-                "label_ref": "vat_tag",
-                "for": "grid_ft.upfront_capex",
-                "rate": _money("0.1", "1"),
-                "deductible_ratio": _money("1", "1"),
-                "credit_pool": "pool",
-                "confirmation": {"method": "payment_period"},
-            },
-            "op_vat": {
-                "kind": "vat",
-                "label_ref": "vat_tag",
-                "settlement": "monthly",
-                "in_tax": [
-                    {"price": "elec_buy", "rate": _money("0.13", "1"), "deductible_ratio": _money("1", "1")}
-                ],
-                "out_tax": [],
-                "om_input_tax": [
-                    {
-                        "for": "grid_ft.annual_fixed_om.items.materials",
-                        "rate": _money("0.13", "1"),
-                        "deductible_ratio": _money("1", "1"),
-                    },
-                    {
-                        "for": "grid_ft.period_variable_om.items.chem",
-                        "rate": _money("0.13", "1"),
-                        "deductible_ratio": _money("0.5", "1"),
-                    },
-                ],
-                "maintenance_input_tax": [
-                    {
-                        "year": 2,
-                        "position": 1,
-                        "rate": _money("0.06", "1"),
-                        "deductible_ratio": _money("1", "1"),
-                    }
-                ],
-                "demand_input_tax": [
-                    {
-                        "charge": "cap_charge",
-                        "rate": _money("0.06", "1"),
-                        "deductible_ratio": _money("1", "1"),
-                    }
-                ],
-                "movement_input_tax": [
-                    {
-                        "movement": "equip_pay",
-                        "rate": _money("0.05", "1"),
-                        "deductible_ratio": _money("1", "1"),
-                        "confirmation": {
-                            "method": "explicit_schedule",
-                            "occurrences": [
-                                {
-                                    "at": {"kind": "financial_year", "year": 1},
-                                    "schedule": [{"period": 1, "ratio": "1"}],
-                                }
-                            ],
-                        },
-                    }
-                ],
-                "movement_output_tax": [
-                    {
-                        "movement": "service_rev",
-                        "rate": _money("0.06", "1"),
-                        "confirmation": {"method": "recognition_period"},
-                    }
-                ],
-                "credit_pool": "pool",
-                "confirmation": "same_period",
-            },
-            "levy": {
-                "kind": "derived_tax",
-                "label_ref": "surtax_tag",
-                "axis": "tax_month",
-                "base_from": {
-                    "kind": "tax",
-                    "source": {"kind": "pool", "id": "pool"},
-                    "measure": "paid",
-                    "period": {"kind": "current"},
-                },
-                "rate": _money("0.07", "1"),
-                "payment_lag": 1,
-            },
-            "cit": {
-                "kind": "income_tax",
-                "label_ref": "income_tag",
-                "rate": _money("0.25", "1"),
-                "revenue": [],
-                "energy_cost": ["elec_buy"],
-                "annual_om": ["grid_ft.annual_fixed_om"],
-                "variable_om": ["grid_ft.period_variable_om"],
-                "demand_cost": ["cap_charge"],
-                "deductible_maintenance": {
-                    "mode": "explicit_items",
-                    "items": [{"year": 2, "position": 1, "deductible": True}],
-                },
-                "depreciation": [
-                    {
-                        "base_from": {"kind": "asset", "id": "plant_asset"},
-                        "method": "straight_line",
-                        "life_years": 4,
-                        "first_year": 1,
-                        "residual": _money("100"),
-                    },
-                    {
-                        "base_from": {"kind": "maintenance_expense_net", "year": 2, "position": 1},
-                        "method": "straight_line",
-                        "life_years": 2,
-                        "first_year": 1,
-                        "residual": _money("0", "1"),
-                    },
-                ],
-                "loss_carryforward_years": 1,
-                "opening_losses": [{"amount": _money("80"), "last_usable_year": 1}],
-                "movement_revenue": ["service_rev"],
-                "movement_cost": [],
-                "derived_tax_cost": ["levy"],
-            },
         },
         "net_cashflows": {
             "residual_end": {
@@ -518,29 +601,13 @@ def _complex_finance_case(
                 "direction": "inflow",
                 "amount": {"kind": "amount_ref", "id": "asset_salvage"},
             },
-            "capex_share": {
-                "at": {"kind": "financial_year", "year": 3},
-                "direction": "inflow",
-                "amount": {
-                    "kind": "source_share",
-                    "base_from": {
-                        "kind": "upfront_capex_net",
-                        "finance_type": "grid_ft",
-                        "scope": {"kind": "instances", "instances": ["grid"]},
-                    },
-                    "ratio": _money("0.05", "1"),
-                },
-            },
-            "fixed_grant": {
-                "at": {"kind": "financial_year", "year": 2},
-                "direction": "inflow",
-                "amount": {"kind": "fixed", "value": _money("50")},
-            },
         },
     }
-    finance = merge_effective(FinanceProfile.from_dict(profile_payload), _empty_overrides("complex-f3"))
+    base_profile = FinanceProfile.from_dict(profile_payload)
+    overrides = FinanceOverrides.from_dict(overrides_payload, profile=base_profile)
+    finance = merge_effective(base_profile, overrides)
 
-    load_demand_val = 10.0 if optional_built else 0.0
+    heat_demand_val = 20.0 if optional_built else 0.0
     assembly_doc = {
         "schema": "ies.assembly",
         "schema_version": "1.0.0",
@@ -553,80 +620,113 @@ def _complex_finance_case(
         "devices": {
             "grid": {
                 "definition": {"id": "ies.device.grid_connection"},
-                "asset_origin": "new",
+                "asset_origin": "existing",
                 "properties": {
                     "max_import_power_kw": {"value": 100.0, "unit": "kW"},
                     "max_export_power_kw": {"value": 0.0, "unit": "kW"},
                 },
                 "predefined_interfaces": {},
+                "economics": {
+                    "energy_tariffs": {
+                        "electricity_import": {
+                            "direction": "purchase",
+                            "tax_category": "op_elec",
+                            "pricing": {
+                                "kind": "time_series",
+                                "mode": "data_full",
+                                "ref": "price:elec_buy",
+                                "series_meta": {
+                                    "resolution": "1h",
+                                    "point_count": 17520,
+                                    "unit": "CNY/kWh",
+                                },
+                            },
+                            "max_capacity_charge": {
+                                "rate": _money("10", "CNY/kW"),
+                                "tax_category": "op_demand",
+                            },
+                        }
+                    }
+                },
             },
-            "load": {
-                "definition": {"id": "ies.device.electric_load"},
+            "hp": {
+                "definition": {"id": "ies.device.heat_pump"},
+                "asset_origin": "new",
+                "properties": {
+                    "rated_heat_kw": {"value": 40.0, "unit": "kW"},
+                    "cop": {"value": 2.0, "unit": "1"},
+                },
+                "predefined_interfaces": {},
+                "economics": {
+                    "construction": [
+                        {
+                            "id": "equip",
+                            "tax_category": "cap_equip",
+                            "fixed": _money("100"),
+                            "linear": [{"property": "rated_heat_kw", "unit_cost": _money("50", "CNY/kW")}],
+                        }
+                    ],
+                    "maintenance": [
+                        {
+                            "id": "materials",
+                            "kind": "annual_constant",
+                            "tax_category": "op_maint_13",
+                            "property": "rated_heat_kw",
+                            "unit_cost": _money("2", "CNY/kW/a"),
+                        },
+                        {
+                            "id": "service",
+                            "kind": "annual_constant",
+                            "tax_category": "op_maint_free",
+                            "unit_cost": _money("10", "CNY/a"),
+                        },
+                        {
+                            "id": "chem",
+                            "kind": "interface_flow",
+                            "tax_category": "op_maint_half",
+                            "interface": "electricity_in",
+                            "aggregation": "integrate_positive",
+                            "unit_cost": _money("0.05", "CNY/kWh"),
+                        },
+                        {
+                            "id": "overhaul",
+                            "kind": "annual_series",
+                            "tax_category": "cap_overhaul",
+                            "schedule": {"1": _money("60")},
+                        },
+                    ],
+                },
+            },
+            "hload": {
+                "definition": {"id": "ies.device.heat_load"},
                 "asset_origin": "existing",
-                "properties": {"peak_power_kw": {"value": 100.0, "unit": "kW"}},
+                "properties": {"peak_heat_kw": {"value": 100.0, "unit": "kW"}},
                 "predefined_interfaces": {
-                    "electricity_demand": {"mode": "constant", "value": load_demand_val},
+                    "heat_demand": {"mode": "constant", "value": heat_demand_val},
                 },
             },
         },
         "connections": {
-            "e_grid_load": {"from": "grid.electricity_import", "to": "load.electricity_in"},
+            "e_grid_hp": {"from": "grid.electricity_import", "to": "hp.electricity_in"},
+            "h_hp_load": {"from": "hp.heat_out", "to": "hload.heat_in"},
         },
         "finance": {
             "ref": {"kind": "object", "object_id": "fin:complex"},
             "profile_id": "complex-f3",
         },
-        "finance_binding": {
-            "instances": {
-                "grid": {
-                    "type": "costed",
-                    "finance_type": "grid_ft",
-                    "drivers": {
-                        "cap": {"property": "max_import_power_kw"},
-                        "energy": {
-                            "interface": "electricity_import",
-                            "aggregation": "integrate_positive",
-                        },
-                    },
-                    "cost_occurrence": {
-                        "upfront_capex": {"kind": "construction_unit", "unit_ref": "u_grid"},
-                        "annual_fixed_om.items.service": {
-                            "kind": "construction_unit",
-                            "unit_ref": "u_grid",
-                        },
-                    },
-                },
-                "load": {"type": "none"},
-            }
-        },
-        "tariff_bindings": {
-            "buy_e": {
-                "instance": "grid",
-                "interface": "electricity_import",
-                "aggregation": "integrate_positive",
-                "price": "elec_buy",
-            }
-        },
-        "demand_bindings": {
-            "grid_demand": {
-                "instance": "grid",
-                "interface": "electricity_import",
-                "charge": "cap_charge",
-            }
-        },
         "planning": {
             "variables": {
                 "v_cap": {
-                    "device_ref": "grid",
-                    "parameter": "max_import_power_kw",
+                    "device_ref": "hp",
+                    "parameter": "rated_heat_kw",
                     "unit": "kW",
                     "lower_bound": "20" if optional_built else "0",
                     "upper_bound": "20" if optional_built else "0",
                 }
             },
             "construction_units": {
-                "u_grid": {
-                    "device_ref": "grid",
+                "u_hp": {
+                    "device_ref": "hp",
                     "mode": "optional",
                     "scales": {
                         "v_cap": {
@@ -640,33 +740,13 @@ def _complex_finance_case(
             "objective": {"sense": "maximize", "expression": "system.after_tax_npv"},
         },
         "outputs": {
-            "series": ["grid.electricity_import"],
+            "series": ["grid.electricity_import", "hp.electricity_in", "hp.heat_out"],
             "metrics": [],
         },
         "extensions": {},
     }
-    def _dump_yaml(val: Any, indent: int = 0) -> str:
-        pad = " " * indent
-        if isinstance(val, dict):
-            if not val:
-                return "{}"
-            lines = []
-            for k, v in val.items():
-                if isinstance(v, (dict, list)) and v:
-                    lines.append(f"{pad}{k}:\n{_dump_yaml(v, indent + 2)}")
-                else:
-                    lines.append(f"{pad}{k}: {_dump_yaml(v, 0)}")
-            return "\n".join(lines)
-        if isinstance(val, list):
-            if not val:
-                return "[]"
-            return "\n".join(f"{pad}- {_dump_yaml(item, 0)}" for item in val)
-        return json.dumps(val, ensure_ascii=False)
-
-    yaml_text = _dump_yaml(assembly_doc) + "\n"
-    load_vals = tuple([load_demand_val] * 17520)
-    raw_artifact = validate_assembly_text(
-        yaml_text,
+    raw_artifact = validate_assembly_doc(
+        assembly_doc,
         finance_snapshots={"fin:complex": finance},
     )
     assert raw_artifact.artifact is not None, raw_artifact.diagnostics
@@ -696,27 +776,6 @@ def _complex_finance_case(
             ConstructionPayment(t=0, ratio="0.4"),
             ConstructionPayment(t=1, ratio="0.6"),
         ),
-        maintenance_expenses=(
-            MaintenanceExpense(
-                year=2,
-                amount="50",
-                currency="CNY",
-                terms=(
-                    ScaleUnitCostTerm(
-                        kind="scale_unit_cost",
-                        instance_id="grid",
-                        property="max_import_power_kw",
-                        unit_cost=MaintenanceUnitCost(value="1", unit="CNY/kW"),
-                    ),
-                    CostComponentShareTerm(
-                        kind="cost_component_share",
-                        instance_id="grid",
-                        component="upfront_capex",
-                        ratio=0.05,
-                    ),
-                ),
-            ),
-        ),
         comparison=comp,
     )
 
@@ -725,18 +784,18 @@ def _complex_finance_case(
         operation_years=2,
         series=(
             MaterializedSeries(
-                device="load",
-                interface="electricity_demand",
+                device="hload",
+                interface="heat_demand",
                 mode="constant",
                 resolution="1h",
                 point_count=17520,
-                values=load_vals,
+                values=(heat_demand_val,) * 17520,
                 source={"kind": "constant"},
             ),
         ),
         prices=(
             MaterializedPriceSeries(
-                price_id="elec_buy",
+                price_id="grid__electricity_import",
                 point_count=17520,
                 resolution="1h",
                 unit="CNY/kWh",
@@ -747,7 +806,8 @@ def _complex_finance_case(
     )
     models = {
         "grid": device_contribs["ies.device.grid_connection"],
-        "load": device_contribs["ies.device.electric_load"],
+        "hp": device_contribs["ies.device.heat_pump"],
+        "hload": device_contribs["ies.device.heat_load"],
     }
     return raw_artifact.artifact, models, materialized, finance, evaluation
 
@@ -756,26 +816,14 @@ def _complex_finance_case(
 def test_forward_finance_reconciles_complex_tax_demand_and_comparison(
     tmp_path: Path, optional_built: bool
 ) -> None:
-    """Complex multi-year VAT/income/derived/assets/movements/demand/maintenance/comparison matches 1.1.5."""
+    """Complex 1.8.0 multi-year VAT/surtax/CIT/assets/movements/demand/overhaul/diff parity."""
     artifact, models, materialized, finance, evaluation = _complex_finance_case(
         optional_built=optional_built, comparison_mode="difference"
     )
-    target_cfg = _target_campus_config()
-
     target_bundle = generate_highs_bundle(
-        artifact, models, materialized, finance, target_cfg, evaluation
+        artifact, models, materialized, finance, _target_campus_config(), evaluation
     )
-    solution = _solve_target_bundle_to_solution(target_bundle, tmp_path / f"b_{optional_built}")
-    case_id = (
-        "complex_tax_demand_comparison_built"
-        if optional_built
-        else "complex_tax_demand_comparison_unbuilt"
-    )
-    baseline = _load_legacy_115_baseline(case_id)
-    expected = baseline["financial_evaluation"]
-    assert solution["solver_summary"]["objective_value"] == pytest.approx(
-        baseline["objective_value"], rel=1e-7, abs=1e-6
-    )
+    solution, gen_facts = _solve_bundle_with_facts(target_bundle, tmp_path / f"b_{optional_built}")
 
     actual = evaluate_forward_finance(
         solution,
@@ -785,11 +833,16 @@ def test_forward_finance_reconciles_complex_tax_demand_and_comparison(
         materialized=materialized,
         device_models=models,
     )
-    _assert_eval_close(actual, expected)
+    _assert_generator_evaluator_parity(
+        actual,
+        gen_facts,
+        objective_value=solution["solver_summary"]["objective_value"],
+    )
     assert actual["comparison"]["mode"] == "difference"
     assert actual["construction_units"][0]["built"] is optional_built
+    if not optional_built:
+        assert Decimal(actual["construction_total"]) == Decimal("0")
 
-    # Serialized device_models (valid_range dicts from contribution_to_dict) must match dataclasses
     serialized_models = {inst: contribution_to_dict(model) for inst, model in models.items()}
     actual_serialized = evaluate_forward_finance(
         solution,
@@ -803,7 +856,7 @@ def test_forward_finance_reconciles_complex_tax_demand_and_comparison(
 
 
 def test_pure_forward_finance_synthetic_solution_without_highs() -> None:
-    """Pure forward evaluation from synthetic engineering-solution@1.0.0 without HiGHS/bundle."""
+    """Pure 1.8.0 forward evaluation from synthetic engineering-solution@1.0.0 without HiGHS."""
     profile_payload = {
         "schema": "ies.finance-profile",
         "schema_version": "1.0.0",
@@ -813,66 +866,37 @@ def test_pure_forward_finance_synthetic_solution_without_highs() -> None:
             "currency": "CNY",
             "base_year": 2025,
             "price_basis": "tax_inclusive",
-            "cost_method": "fixed_plus_linear",
-        },
-        "finance_types": {
-            "gen": {
-                "upfront_capex": {
-                    "fixed": _money("200"),
-                    "linear": {"cap": {"unit_cost": _money("10", "CNY/kW")}},
-                },
-                "annual_fixed_om": {"fixed": _money("30", "CNY/a")},
-                "period_variable_om": {
-                    "linear": {"energy": {"unit_cost": _money("0.1", "CNY/kWh")}}
-                },
-            }
-        },
-        "energy_prices": {
-            "grid_sell": {
-                "carrier": "electricity",
-                "direction": "sale",
-                "kind": "constant",
-                "value": _money("1.0", "CNY/kWh"),
-            }
-        },
-        "demand_charges": {
-            "dc": {"rate": _money("2", "CNY/kW")},
-        },
-        "taxes": {
-            "income_tag": {
-                "display_name": "CIT",
-                "tax_type": "income_tax",
-                "applies_to": "gen.upfront_capex",
-            },
         },
         "credit_pools": {},
-        "tax_rules": {
-            "cit": {
-                "kind": "income_tax",
-                "label_ref": "income_tag",
-                "rate": _money("0.25", "1"),
-                "revenue": ["grid_sell"],
-                "energy_cost": [],
-                "annual_om": ["gen.annual_fixed_om"],
-                "variable_om": ["gen.period_variable_om"],
-                "demand_cost": ["dc"],
-                "deductible_maintenance": {"mode": "explicit_items", "items": []},
-                "depreciation": [
-                    {
-                        "base_from": {
-                            "kind": "upfront_capex_net",
-                            "finance_type": "gen",
-                            "scope": {"kind": "all_new_instances"},
-                        },
-                        "method": "straight_line",
-                        "life_years": 2,
-                        "first_year": 1,
-                        "residual": _money("0", "1"),
-                    }
-                ],
-                "loss_carryforward_years": 2,
-                "opening_losses": [{"amount": _money("100"), "last_usable_year": 1}],
-            }
+        "tax_categories": {
+            "cap_2y": {
+                "kind": "capital",
+                "display_name": "2年折旧",
+                "vat_rate": _money("0", "1"),
+                "deductible_ratio": _money("1", "1"),
+                "credit_pool": None,
+                "depreciation": {
+                    "method": "straight_line",
+                    "life_years": 2,
+                    "residual_ratio": _money("0", "1"),
+                    "salvage_recovery": False,
+                },
+            },
+            "op_cit": {
+                "kind": "operating",
+                "display_name": "计入所得税",
+                "vat_rate": _money("0", "1"),
+                "deductible_ratio": _money("1", "1"),
+                "credit_pool": None,
+                "cit_included": True,
+            },
+        },
+        "surtaxes": {},
+        "income_tax": {
+            "enabled": True,
+            "rate": _money("0.25", "1"),
+            "loss_carryforward_years": 2,
+            "opening_losses": [{"amount": _money("100"), "last_usable_year": 1}],
         },
         "net_cashflows": {
             "end_bonus": {
@@ -881,47 +905,69 @@ def test_pure_forward_finance_synthetic_solution_without_highs() -> None:
                 "amount": {"kind": "fixed", "value": _money("50")},
             }
         },
+        "amounts": {},
+        "cash_movements": {},
+        "assets": {},
     }
     finance = merge_effective(FinanceProfile.from_dict(profile_payload), _empty_overrides("pure-fwd"))
 
     assembly_doc = {
         "schema": "ies.assembly",
-        "schema_version": "3.0.0",
+        "schema_version": "1.0.0",
         "assembly": {"id": "pure_synth", "name": "Pure Synthetic"},
         "project_baseline": {
             "resolution": "1h",
             "start_year": 2025,
-            "scenario_mode": "single_year",
+            "scenario_mode": "single",
         },
         "devices": {
-            "g": {"asset_origin": "new", "properties": {"cap_kw": {"value": 10.0, "unit": "kW"}}},
-        },
-        "finance_binding": {
-            "instances": {
-                "g": {
-                    "type": "costed",
-                    "finance_type": "gen",
-                    "drivers": {
-                        "cap": {"property": "cap_kw"},
-                        "energy": {"interface": "out_e", "aggregation": "integrate_positive"},
-                    },
-                }
-            }
-        },
-        "tariff_bindings": {
-            "sell": {
-                "instance": "g",
-                "interface": "out_e",
-                "aggregation": "integrate_positive",
-                "price": "grid_sell",
-            }
-        },
-        "demand_bindings": {
-            "dem": {
-                "instance": "g",
-                "interface": "out_e",
-                "charge": "dc",
-            }
+            "g": {
+                "asset_origin": "new",
+                "properties": {"cap_kw": {"value": 10.0, "unit": "kW"}},
+                "economics": {
+                    "construction": [
+                        {
+                            "id": "main",
+                            "tax_category": "cap_2y",
+                            "fixed": _money("200"),
+                            "linear": [{"property": "cap_kw", "unit_cost": _money("10", "CNY/kW")}],
+                        }
+                    ],
+                    "maintenance": [
+                        {
+                            "id": "fix_om",
+                            "kind": "annual_constant",
+                            "tax_category": "op_cit",
+                            "unit_cost": _money("30", "CNY/a"),
+                        },
+                        {
+                            "id": "var_om",
+                            "kind": "interface_flow",
+                            "tax_category": "op_cit",
+                            "interface": "out_e",
+                            "aggregation": "integrate_positive",
+                            "unit_cost": _money("0.1", "CNY/kWh"),
+                        },
+                    ],
+                },
+            },
+            "grid": {
+                "asset_origin": "existing",
+                "properties": {},
+                "economics": {
+                    "energy_tariffs": {
+                        "out_e": {
+                            "direction": "sale",
+                            "tax_category": "op_cit",
+                            "pricing": {"kind": "constant", "value": _money("1.0", "CNY/kWh")},
+                            "max_capacity_charge": {
+                                "rate": _money("2", "CNY/kW"),
+                                "tax_category": "op_cit",
+                            },
+                        }
+                    }
+                },
+            },
         },
         "planning": {
             "variables": {
@@ -934,7 +980,6 @@ def test_pure_forward_finance_synthetic_solution_without_highs() -> None:
         },
     }
 
-    # 1 operating year (8760 steps @ 1h): constant 1 kW -> 8760 kWh/yr, peak 1 kW * 12 mo = 24 CNY
     solution = {
         "schema": "ies.engineering-solution",
         "schema_version": "1.0.0",
@@ -962,12 +1007,17 @@ def test_pure_forward_finance_synthetic_solution_without_highs() -> None:
                 "variable_id": "out_e",
                 "unit": "kW",
                 "values": [1.0] * 8760,
-            }
+            },
+            "grid.out_e": {
+                "instance_id": "grid",
+                "variable_id": "out_e",
+                "unit": "kW",
+                "values": [1.0] * 8760,
+            },
         },
         "system_series": {},
     }
 
-    # Use canonical frozen evaluation dict with string ratio via parse_evaluation_input
     from iesplan.tasks.contracts import parse_evaluation_input
 
     parsed_eval = parse_evaluation_input(
@@ -977,7 +1027,6 @@ def test_pure_forward_finance_synthetic_solution_without_highs() -> None:
             "operation_years": 1,
             "discount_rate": 0.0,
             "construction_payments": [{"t": 0, "ratio": 1}],
-            "maintenance_expenses": [],
         }
     )
     assert parsed_eval.construction_payments[0].ratio == "1"
@@ -1010,14 +1059,12 @@ def test_pure_forward_finance_synthetic_solution_without_highs() -> None:
     assert len(out["monthly_demand"]) == 12
     assert all(Decimal(row["peak_power"]) == Decimal("1") for row in out["monthly_demand"])
 
-    # Also verify non-validating frozen dict reconstruction works with string ratio
     frozen_eval = {
         "evaluation_years": 1,
         "construction_period": 0,
         "operation_years": 1,
         "discount_rate": 0.0,
         "construction_payments": [{"t": 0, "ratio": "1"}],
-        "maintenance_expenses": [],
     }
     out_frozen = evaluate_forward_finance(
         solution,
@@ -1028,7 +1075,6 @@ def test_pure_forward_finance_synthetic_solution_without_highs() -> None:
     assert out_frozen["payments_applied"] == out["payments_applied"]
     assert out_frozen["annual_net_flows"] == out["annual_net_flows"]
 
-    # Omission of planned variable / construction unit must raise, never fall back to property default
     missing_scale_sol = deepcopy(solution)
     missing_scale_sol["construction_units"][0]["scales"] = []
     with pytest.raises(KeyError, match="cap_v"):
@@ -1043,7 +1089,6 @@ def test_pure_forward_finance_synthetic_solution_without_highs() -> None:
             missing_unit_sol, artifact=assembly_doc, finance=finance, evaluation=parsed_eval
         )
 
-    # Infeasible solution rejected explicitly
     bad_sol = deepcopy(solution)
     bad_sol["solver_summary"]["has_feasible_solution"] = False
     bad_sol["solver_summary"]["math_status"] = "infeasible"
@@ -1052,7 +1097,7 @@ def test_pure_forward_finance_synthetic_solution_without_highs() -> None:
 
 
 def test_forward_finance_reconciles_zero_realized_loss_sign_crossing_base(tmp_path: Path) -> None:
-    """Sign-crossing taxable base (base_lo < 0, realized base > 0) retains zero-balance v0 like 1.1.5."""
+    """Sign-crossing taxable base (base_lo < 0, realized base > 0) produces 0 loss_balances."""
     device_contribs = {}
     for dev_doc in list_devices():
         built_dev = build_math_contribution(dev_doc)
@@ -1068,52 +1113,47 @@ def test_forward_finance_reconciles_zero_realized_loss_sign_crossing_base(tmp_pa
             "currency": "CNY",
             "base_year": 2025,
             "price_basis": "tax_inclusive",
-            "cost_method": "fixed_plus_linear",
-        },
-        "finance_types": {
-            "grid_ft": {
-                "upfront_capex": {"linear": {"cap": {"unit_cost": _money("10", "CNY/kW")}}},
-                "annual_fixed_om": {"fixed": _money("50", "CNY/a")},
-            },
-        },
-        "energy_prices": {
-            "elec_sell": {
-                "carrier": "electricity",
-                "direction": "sale",
-                "kind": "constant",
-                "value": _money("1.0", "CNY/kWh"),
-            }
-        },
-        "demand_charges": {},
-        "taxes": {
-            "income_tag": {
-                "display_name": "CIT",
-                "tax_type": "income_tax",
-                "applies_to": "grid_ft.upfront_capex",
-            }
         },
         "credit_pools": {},
-        "tax_rules": {
-            "cit": {
-                "kind": "income_tax",
-                "label_ref": "income_tag",
-                "rate": _money("0.25", "1"),
-                "revenue": ["elec_sell"],
-                "energy_cost": [],
-                "annual_om": ["grid_ft.annual_fixed_om"],
-                "variable_om": [],
-                "deductible_maintenance": {"mode": "explicit_items", "items": []},
-                "depreciation": [],
-                "loss_carryforward_years": 2,
-                "opening_losses": [],
-            }
+        "tax_categories": {
+            "cap_0": {
+                "kind": "capital",
+                "display_name": "无税资本",
+                "vat_rate": _money("0", "1"),
+                "deductible_ratio": _money("1", "1"),
+                "credit_pool": None,
+                "depreciation": {
+                    "method": "straight_line",
+                    "life_years": 20,
+                    "residual_ratio": _money("0", "1"),
+                    "salvage_recovery": False,
+                },
+            },
+            "op_cit": {
+                "kind": "operating",
+                "display_name": "所得税经营",
+                "vat_rate": _money("0", "1"),
+                "deductible_ratio": _money("1", "1"),
+                "credit_pool": None,
+                "cit_included": True,
+            },
+        },
+        "surtaxes": {},
+        "income_tax": {
+            "enabled": True,
+            "rate": _money("0.25", "1"),
+            "loss_carryforward_years": 2,
+            "opening_losses": [],
         },
         "net_cashflows": {},
+        "amounts": {},
+        "cash_movements": {},
+        "assets": {},
     }
     finance = merge_effective(
         FinanceProfile.from_dict(profile_payload), _empty_overrides("zero-loss-sign-cross")
     )
-    assembly_yaml = """schema: ies.assembly
+    pv_yaml = """schema: ies.assembly
 schema_version: "1.0.0"
 assembly:
   id: zero_loss_sign_cross
@@ -1126,7 +1166,7 @@ devices:
   grid:
     definition:
       id: ies.device.grid_connection
-    asset_origin: new
+    asset_origin: existing
     properties:
       max_import_power_kw:
         value: 0
@@ -1135,91 +1175,17 @@ devices:
         value: 20
         unit: kW
     predefined_interfaces: {}
-  load:
-    definition:
-      id: ies.device.electric_load
-    asset_origin: existing
-    properties:
-      peak_power_kw:
-        value: 10
-        unit: kW
-    predefined_interfaces:
-      electricity_demand:
-        mode: constant
-        value: 5
-connections:
-  e_export:
-    from: load.electricity_in
-    to: grid.electricity_export
-finance:
-  ref:
-    kind: object
-    object_id: fin:zero-cross
-  profile_id: zero-loss-sign-cross
-finance_binding:
-  instances:
-    grid:
-      type: costed
-      finance_type: grid_ft
-      drivers:
-        cap:
-          property: max_export_power_kw
-    load:
-      type: none
-tariff_bindings:
-  sell_e:
-    instance: grid
-    interface: electricity_export
-    aggregation: integrate_positive
-    price: elec_sell
-demand_bindings: {}
-planning:
-  objective:
-    sense: maximize
-    expression: system.after_tax_npv
-  variables:
-    v_cap:
-      device_ref: grid
-      parameter: max_export_power_kw
-      unit: kW
-      lower_bound: "10"
-      upper_bound: "10"
-  construction_units:
-    u_grid:
-      device_ref: grid
-      mode: mandatory
-      scales:
-        v_cap:
-          active_lower_bound: "10"
-          active_upper_bound: "10"
-  constraints: {}
-outputs:
-  series:
-    - grid.electricity_export
-  metrics: []
-extensions: {}
-"""
-    # Replace fixed load with expandable PV ([0, 10] kWp) so base_lo < 0 (-50 fixed OM)
-    # while optimal realized taxable_base > 0 (+~87k sale revenue), matching 1.1.5 v0 retention.
-    pv_yaml = (
-        assembly_yaml.replace(
-            """  load:
-    definition:
-      id: ies.device.electric_load
-    asset_origin: existing
-    properties:
-      peak_power_kw:
-        value: 10
-        unit: kW
-    predefined_interfaces:
-      electricity_demand:
-        mode: constant
-        value: 5
-connections:
-  e_export:
-    from: load.electricity_in
-    to: grid.electricity_export""",
-            """  pv1:
+    economics:
+      energy_tariffs:
+        electricity_export:
+          direction: sale
+          tax_category: op_cit
+          pricing:
+            kind: constant
+            value:
+              value: "1.0"
+              unit: CNY/kWh
+  pv1:
     definition:
       id: ies.device.pv
     asset_origin: new
@@ -1234,38 +1200,36 @@ connections:
       ambient_temperature:
         mode: constant
         value: 25
+    economics:
+      construction:
+        - id: pv_capex
+          tax_category: cap_0
+          linear:
+            - property: rated_capacity_kwp
+              unit_cost:
+                value: "10"
+                unit: CNY/kW
+      maintenance:
+        - id: pv_om
+          kind: annual_constant
+          tax_category: op_cit
+          unit_cost:
+            value: "50"
+            unit: CNY/a
 connections:
   e_export:
     from: pv1.electric_out
-    to: grid.electricity_export""",
-        )
-        .replace(
-            """    load:
-      type: none""",
-            """    pv1:
-      type: none""",
-        )
-        .replace(
-            """    v_cap:
-      device_ref: grid
-      parameter: max_export_power_kw
-      unit: kW
-      lower_bound: "10"
-      upper_bound: "10"
-  construction_units:
-    u_grid:
-      device_ref: grid
-      mode: mandatory
-      scales:
-        v_cap:
-          active_lower_bound: "10"
-          active_upper_bound: "10\"""",
-            """    v_cap:
-      device_ref: grid
-      parameter: max_export_power_kw
-      unit: kW
-      lower_bound: "10"
-      upper_bound: "10"
+    to: grid.electricity_export
+finance:
+  ref:
+    kind: object
+    object_id: fin:zero-cross
+  profile_id: zero-loss-sign-cross
+planning:
+  objective:
+    sense: maximize
+    expression: system.after_tax_npv
+  variables:
     v_pv:
       device_ref: pv1
       parameter: rated_capacity_kwp
@@ -1273,22 +1237,20 @@ connections:
       lower_bound: "0"
       upper_bound: "10"
   construction_units:
-    u_grid:
-      device_ref: grid
-      mode: mandatory
-      scales:
-        v_cap:
-          active_lower_bound: "10"
-          active_upper_bound: "10"
     u_pv:
       device_ref: pv1
       mode: mandatory
       scales:
         v_pv:
           active_lower_bound: "0"
-          active_upper_bound: "10\"""",
-        )
-    )
+          active_upper_bound: "10"
+  constraints: {}
+outputs:
+  series:
+    - grid.electricity_export
+  metrics: []
+extensions: {}
+"""
     res = validate_assembly_text(pv_yaml, finance_snapshots={"fin:zero-cross": finance})
     assert res.artifact is not None, res.diagnostics
     artifact = res.artifact
@@ -1329,18 +1291,12 @@ connections:
             "operation_years": 1,
             "discount_rate": 0.08,
             "construction_payments": [{"t": 0, "ratio": 1}],
-            "maintenance_expenses": [],
         }
     )
     target_bundle = generate_highs_bundle(
         artifact, models, materialized, finance, _target_campus_config(), evaluation
     )
-    solution = _solve_target_bundle_to_solution(target_bundle, tmp_path / "t")
-    baseline = _load_legacy_115_baseline("zero_realized_loss_sign_crossing_base")
-    expected = baseline["financial_evaluation"]
-    assert solution["solver_summary"]["objective_value"] == pytest.approx(
-        baseline["objective_value"], rel=1e-7, abs=1e-6
-    )
+    solution, gen_facts = _solve_bundle_with_facts(target_bundle, tmp_path / "t")
     actual = evaluate_forward_finance(
         solution,
         artifact=artifact,
@@ -1352,8 +1308,11 @@ connections:
     assert Decimal(actual["tax_cash"]["income"][0]["taxable_base"]) > Decimal("0")
     assert Decimal(actual["tax_cash"]["income"][0]["loss_generated"]) == Decimal("0")
     assert actual["tax_cash"]["loss_balances"] == []
-    expected["tax_cash"]["loss_balances"] = []
-    _assert_eval_close(actual, expected)
+    _assert_generator_evaluator_parity(
+        actual,
+        gen_facts,
+        objective_value=solution["solver_summary"]["objective_value"],
+    )
 
 
 def test_forward_finance_reconciles_shared_expression_cancellation_no_loss_balances(
@@ -1375,33 +1334,47 @@ def test_forward_finance_reconciles_shared_expression_cancellation_no_loss_balan
             "currency": "CNY",
             "base_year": 2025,
             "price_basis": "tax_exclusive",
-            "cost_method": "fixed_plus_linear",
-        },
-        "finance_types": {
-            "grid_ft": {
-                "upfront_capex": {
-                    "fixed": _money("100"),
-                    "linear": {"cap": {"unit_cost": _money("50", "CNY/kW")}},
-                },
-            },
-        },
-        "energy_prices": {
-            "elec_buy": {
-                "carrier": "electricity",
-                "direction": "purchase",
-                "kind": "constant",
-                "value": _money("0.5", "CNY/kWh"),
-            }
-        },
-        "demand_charges": {},
-        "taxes": {
-            "income_tag": {
-                "display_name": "CIT",
-                "tax_type": "income_tax",
-                "applies_to": "grid_ft.upfront_capex",
-            }
         },
         "credit_pools": {},
+        "tax_categories": {
+            "cap_1y": {
+                "kind": "capital",
+                "display_name": "1年折旧",
+                "vat_rate": _money("0", "1"),
+                "deductible_ratio": _money("1", "1"),
+                "credit_pool": None,
+                "depreciation": {
+                    "method": "straight_line",
+                    "life_years": 1,
+                    "residual_ratio": _money("0", "1"),
+                    "salvage_recovery": False,
+                },
+            },
+            "op_cit": {
+                "kind": "operating",
+                "display_name": "所得税经营",
+                "vat_rate": _money("0", "1"),
+                "deductible_ratio": _money("1", "1"),
+                "credit_pool": None,
+                "cit_included": True,
+            },
+        },
+        "surtaxes": {},
+        "income_tax": {
+            "enabled": True,
+            "rate": _money("0.25", "1"),
+            "loss_carryforward_years": 2,
+            "opening_losses": [],
+        },
+        "net_cashflows": {},
+        "amounts": {},
+        "cash_movements": {},
+        "assets": {},
+    }
+    overrides_payload = {
+        "schema": "ies.finance-overrides",
+        "schema_version": "1.0.0",
+        "profile_ref": {"id": "shared-cancel"},
         "amounts": {
             "capex_net_amt": {
                 "unit": "CNY",
@@ -1411,10 +1384,10 @@ def test_forward_finance_reconciles_shared_expression_cancellation_no_loss_balan
                     "c": {
                         "coefficient": _money("1", "1"),
                         "source": {
-                            "kind": "cost",
-                            "path": "grid_ft.upfront_capex",
+                            "kind": "device_cost",
+                            "instance": "hp",
+                            "target": "construction.equip",
                             "basis": "net_basis",
-                            "scope": {"kind": "instances", "instances": ["grid"]},
                             "period": {"kind": "scalar"},
                         },
                     }
@@ -1424,55 +1397,17 @@ def test_forward_finance_reconciles_shared_expression_cancellation_no_loss_balan
         "cash_movements": {
             "capex_offset": {
                 "amount": {"kind": "amount", "id": "capex_net_amt", "period": {"kind": "scalar"}},
-                "price_basis": "tax_exclusive",
+                "tax_category": "op_cit",
                 "direction": "inflow",
                 "recognition": {"kind": "at", "at": {"kind": "financial_year", "year": 1}},
                 "payments": [{"offset": 0, "ratio": "1"}],
             }
         },
-        "assets": {
-            "capex_asset": {
-                "basis_from": {
-                    "kind": "cost",
-                    "path": "grid_ft.upfront_capex",
-                    "basis": "net_basis",
-                    "scope": {"kind": "instances", "instances": ["grid"]},
-                    "period": {"kind": "scalar"},
-                },
-                "capitalized_at": {"kind": "financial_year", "year": 1},
-                "available_from": 1,
-            }
-        },
-        "tax_rules": {
-            "cit": {
-                "kind": "income_tax",
-                "label_ref": "income_tag",
-                "rate": _money("0.25", "1"),
-                "revenue": [],
-                "energy_cost": [],
-                "annual_om": [],
-                "variable_om": [],
-                "deductible_maintenance": {"mode": "explicit_items", "items": []},
-                "depreciation": [
-                    {
-                        "base_from": {"kind": "asset", "id": "capex_asset"},
-                        "method": "straight_line",
-                        "life_years": 1,
-                        "first_year": 1,
-                        "residual": _money("0", "1"),
-                    }
-                ],
-                "movement_revenue": ["capex_offset"],
-                "movement_cost": [],
-                "loss_carryforward_years": 2,
-                "opening_losses": [],
-            }
-        },
-        "net_cashflows": {},
     }
-    finance = merge_effective(
-        FinanceProfile.from_dict(profile_payload), _empty_overrides("shared-cancel")
-    )
+    base_profile = FinanceProfile.from_dict(profile_payload)
+    overrides = FinanceOverrides.from_dict(overrides_payload, profile=base_profile)
+    finance = merge_effective(base_profile, overrides)
+
     assembly_yaml = """schema: ies.assembly
 schema_version: "1.0.0"
 assembly:
@@ -1486,7 +1421,7 @@ devices:
   grid:
     definition:
       id: ies.device.grid_connection
-    asset_origin: new
+    asset_origin: existing
     properties:
       max_import_power_kw:
         value: 20
@@ -1495,57 +1430,68 @@ devices:
         value: 0
         unit: kW
     predefined_interfaces: {}
-  load:
+  hp:
     definition:
-      id: ies.device.electric_load
+      id: ies.device.heat_pump
+    asset_origin: new
+    properties:
+      rated_heat_kw:
+        value: 20
+        unit: kW
+      cop:
+        value: 2.0
+        unit: "1"
+    predefined_interfaces: {}
+    economics:
+      construction:
+        - id: equip
+          tax_category: cap_1y
+          fixed:
+            value: "100"
+            unit: CNY
+          linear:
+            - property: rated_heat_kw
+              unit_cost:
+                value: "50"
+                unit: CNY/kW
+  hload:
+    definition:
+      id: ies.device.heat_load
     asset_origin: existing
     properties:
-      peak_power_kw:
+      peak_heat_kw:
         value: 20
         unit: kW
     predefined_interfaces:
-      electricity_demand:
+      heat_demand:
         mode: constant
         value: 0
 connections:
-  e_grid_load:
+  e_grid_hp:
     from: grid.electricity_import
-    to: load.electricity_in
+    to: hp.electricity_in
+  h_hp_load:
+    from: hp.heat_out
+    to: hload.heat_in
 finance:
   ref:
     kind: object
     object_id: fin:shared-cancel
   profile_id: shared-cancel
-finance_binding:
-  instances:
-    grid:
-      type: costed
-      finance_type: grid_ft
-      drivers:
-        cap:
-          property: max_import_power_kw
-      cost_occurrence:
-        upfront_capex:
-          kind: construction_unit
-          unit_ref: u_grid
-    load:
-      type: none
-tariff_bindings: {}
-demand_bindings: {}
 planning:
   objective:
     sense: maximize
     expression: system.after_tax_npv
   variables:
     v_cap:
-      device_ref: grid
-      parameter: max_import_power_kw
+      device_ref: hp
+      parameter: rated_heat_kw
       unit: kW
       lower_bound: "0"
       upper_bound: "20"
   construction_units:
-    u_grid:
-      device_ref: grid
+    u_hp:
+      device_ref: hp
       mode: optional
       scales:
         v_cap:
@@ -1563,14 +1509,15 @@ extensions: {}
     artifact = res.artifact
     models = {
         "grid": device_contribs["ies.device.grid_connection"],
-        "load": device_contribs["ies.device.electric_load"],
+        "hp": device_contribs["ies.device.heat_pump"],
+        "hload": device_contribs["ies.device.heat_load"],
     }
     materialized = MaterializedSet(
         operation_years=1,
         series=(
             MaterializedSeries(
-                device="load",
-                interface="electricity_demand",
+                device="hload",
+                interface="heat_demand",
                 mode="constant",
                 resolution="1h",
                 point_count=8760,
@@ -1589,18 +1536,12 @@ extensions: {}
             "operation_years": 1,
             "discount_rate": 0.08,
             "construction_payments": [{"t": 0, "ratio": 1}],
-            "maintenance_expenses": [],
         }
     )
     target_bundle = generate_highs_bundle(
         artifact, models, materialized, finance, _target_campus_config(), evaluation
     )
-    solution = _solve_target_bundle_to_solution(target_bundle, tmp_path / "t")
-    baseline = _load_legacy_115_baseline("shared_expression_cancellation_no_loss_balances")
-    expected = baseline["financial_evaluation"]
-    assert solution["solver_summary"]["objective_value"] == pytest.approx(
-        baseline["objective_value"], rel=1e-7, abs=1e-6
-    )
+    solution, gen_facts = _solve_bundle_with_facts(target_bundle, tmp_path / "t")
     actual = evaluate_forward_finance(
         solution,
         artifact=artifact,
@@ -1610,9 +1551,12 @@ extensions: {}
         device_models={inst: contribution_to_dict(m) for inst, m in models.items()},
     )
     assert Decimal(actual["tax_cash"]["income"][0]["taxable_base"]) == Decimal("0")
-    assert expected["tax_cash"]["loss_balances"] == []
     assert actual["tax_cash"]["loss_balances"] == []
-    _assert_eval_close(actual, expected)
+    _assert_generator_evaluator_parity(
+        actual,
+        gen_facts,
+        objective_value=solution["solver_summary"]["objective_value"],
+    )
 
 
 def test_finance_package_has_no_assembly_or_domain_imports() -> None:
@@ -1640,7 +1584,7 @@ def test_finance_package_has_no_assembly_or_domain_imports() -> None:
 def test_forward_finance_resolves_standalone_planning_variables_without_construction_units(
     tmp_path: Path,
 ) -> None:
-    """Standalone planning.variables without construction_units drive forward finance."""
+    """Standalone planning.variables without construction_units drive 1.8.0 forward finance."""
     device_contribs = {}
     for dev_doc in list_devices():
         built_dev = build_math_contribution(dev_doc)
@@ -1655,28 +1599,39 @@ def test_forward_finance_resolves_standalone_planning_variables_without_construc
             "currency": "CNY",
             "base_year": 2025,
             "price_basis": "tax_exclusive",
-            "cost_method": "fixed_plus_linear",
         },
-        "finance_types": {
-            "grid_ft": {
-                "upfront_capex": {
-                    "linear": {
-                        "cap_imp": {"unit_cost": _money("10", "CNY/kW")},
-                    }
+        "credit_pools": {},
+        "tax_categories": {
+            "cap_0": {
+                "kind": "capital",
+                "display_name": "无税资本",
+                "vat_rate": _money("0", "1"),
+                "deductible_ratio": _money("1", "1"),
+                "credit_pool": None,
+                "depreciation": {
+                    "method": "straight_line",
+                    "life_years": 20,
+                    "residual_ratio": _money("0", "1"),
+                    "salvage_recovery": False,
                 },
             },
         },
-        "energy_prices": {
-            "elec_buy": {
-                "carrier": "electricity",
-                "direction": "purchase",
-                "kind": "constant",
-                "value": _money("0.5", "CNY/kWh"),
-            }
+        "surtaxes": {},
+        "income_tax": {
+            "enabled": False,
+            "rate": _money("0.25", "1"),
+            "loss_carryforward_years": 5,
+            "opening_losses": [],
         },
-        "demand_charges": {},
-        "taxes": {},
-        "credit_pools": {},
+        "net_cashflows": {},
+        "amounts": {},
+        "cash_movements": {},
+        "assets": {},
+    }
+    overrides_payload = {
+        "schema": "ies.finance-overrides",
+        "schema_version": "1.0.0",
+        "profile_ref": {"id": "standalone-pvar"},
         "amounts": {
             "cap_amt": {
                 "unit": "CNY",
@@ -1686,10 +1641,9 @@ def test_forward_finance_resolves_standalone_planning_variables_without_construc
                     "d": {
                         "coefficient": _money("2", "CNY/kW"),
                         "source": {
-                            "kind": "driver",
-                            "finance_type": "grid_ft",
-                            "driver": "cap_imp",
-                            "scope": {"kind": "instances", "instances": ["grid"]},
+                            "kind": "device_property",
+                            "instance": "grid",
+                            "property": "max_import_power_kw",
                             "period": {"kind": "scalar"},
                         },
                     }
@@ -1699,19 +1653,17 @@ def test_forward_finance_resolves_standalone_planning_variables_without_construc
         "cash_movements": {
             "cap_inflow": {
                 "amount": {"kind": "amount", "id": "cap_amt", "period": {"kind": "scalar"}},
-                "price_basis": "tax_exclusive",
+                "tax_category": None,
                 "direction": "inflow",
                 "recognition": {"kind": "at", "at": {"kind": "financial_year", "year": 1}},
                 "payments": [{"offset": 0, "ratio": "1"}],
             },
         },
-        "assets": {},
-        "tax_rules": {},
-        "net_cashflows": {},
     }
-    finance = merge_effective(
-        FinanceProfile.from_dict(profile_payload), _empty_overrides("standalone-pvar")
-    )
+    base_profile = FinanceProfile.from_dict(profile_payload)
+    overrides = FinanceOverrides.from_dict(overrides_payload, profile=base_profile)
+    finance = merge_effective(base_profile, overrides)
+
     assembly_yaml = """schema: ies.assembly
 schema_version: "1.0.0"
 assembly:
@@ -1734,6 +1686,15 @@ devices:
         value: 0
         unit: kW
     predefined_interfaces: {}
+    economics:
+      construction:
+        - id: conn
+          tax_category: cap_0
+          linear:
+            - property: max_import_power_kw
+              unit_cost:
+                value: "10"
+                unit: CNY/kW
   load:
     definition:
       id: ies.device.electric_load
@@ -1755,18 +1716,6 @@ finance:
     kind: object
     object_id: fin:standalone-pvar
   profile_id: standalone-pvar
-finance_binding:
-  instances:
-    grid:
-      type: costed
-      finance_type: grid_ft
-      drivers:
-        cap_imp:
-          property: max_import_power_kw
-    load:
-      type: none
-tariff_bindings: {}
-demand_bindings: {}
 planning:
   objective:
     sense: minimize
@@ -1816,13 +1765,12 @@ extensions: {}
             "operation_years": 1,
             "discount_rate": 0.08,
             "construction_payments": [{"t": 0, "ratio": 1}],
-            "maintenance_expenses": [],
         }
     )
     target_bundle = generate_highs_bundle(
         artifact, models, materialized, finance, _target_campus_config(), evaluation
     )
-    solution = _solve_target_bundle_to_solution(target_bundle, tmp_path / "standalone")
+    solution, _gen_facts = _solve_bundle_with_facts(target_bundle, tmp_path / "standalone")
     assert solution["construction_units"] == []
     assert solution["planning_variables"] == [
         {"planning_variable_id": "v_imp", "value": pytest.approx(5.0), "unit": "kW"}
@@ -1837,3 +1785,4 @@ extensions: {}
     )
     assert actual["construction_units"] == []
     assert Decimal(actual["construction_total"]) == Decimal("50")
+    assert Decimal(actual["cash_movements"][0]["gross"]) == Decimal("10")

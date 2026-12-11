@@ -84,7 +84,7 @@ def test_p0_3_oom_receipt_without_exit_code_137_does_not_raise() -> None:
     bundle = SimpleNamespace(
         manifest=SimpleNamespace(
             outputs=(),
-            bundle={"generator": "ies.generator.highs_milp@1.1.0"},
+            bundle={"generator": "ies.generator.highs_milp@1.2.0"},
         )
     )
     stage_result = SimpleNamespace(
@@ -483,10 +483,25 @@ def test_f02_f03_f04_constant_source_validation_plugin_catalog_and_traceback_str
         {
             "model": {
                 "devices": [
-                    {"name": "d1", "device_type": "acme.device.dummy", "params": {"demand": 1.0}}
+                    {
+                        "name": "d1",
+                        "device_type": "acme.device.dummy",
+                        "params": {"demand": 1.0},
+                        "economics": {
+                            "energy_tariffs": {
+                                "electricity_import": {
+                                    "direction": "purchase",
+                                    "tax_category": "op_elec",
+                                    "pricing": {
+                                        "kind": "dataset_series",
+                                        "dataset_version_id": 1,
+                                    },
+                                }
+                            }
+                        },
+                    }
                 ]
             },
-            "tariff_bindings": [{"mode": "monthly_daily", "dataset_version_id": 1}],
         },
         {"acme.device.dummy": dummy_doc},
     )

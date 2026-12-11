@@ -76,7 +76,6 @@ def _evaluation(tid, evidence_id):
         "operation_years": 1,
         "discount_rate": 0.08,
         "construction_payments": [{"t": 0, "ratio": 1}],
-        "maintenance_expenses": [],
         "comparison": {
             "mode": "difference",
             "baseline": {"kind": "task_result", "task_id": tid, "evidence_id": evidence_id},
