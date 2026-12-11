@@ -10,16 +10,22 @@ from __future__ import annotations
 
 from calendar import monthrange
 from collections.abc import Mapping, Sequence
-from typing import TypeVar
+from decimal import Decimal
 
+from iesplan.core.units import convert as _convert_unit
 
-_Points = TypeVar("_Points")
 DAY_POINTS = {"15min": 96, "30min": 48, "1h": 24}
 MONTHS = frozenset(range(1, 13))
 
 
-def check_monthly_daily_curves(
-    curves: Mapping[int, Sequence[_Points]], *, resolution: str
+def price_repeat_cycle_lengths(resolution: str) -> tuple[int, int, int]:
+    """S1 price-series-csv.md: data_repeat 合法周期点数（单日 / 单周 / 365天平年）。"""
+    day = DAY_POINTS[resolution]
+    return (day, day * 7, day * 365)
+
+
+def check_monthly_daily_curves[Points](
+    curves: Mapping[int, Sequence[Points]], *, resolution: str
 ) -> None:
     """Validate only month coverage and daily length at an input boundary.
 
@@ -46,23 +52,47 @@ def check_monthly_daily_curves(
             )
 
 
-def expand_monthly_daily_prices(
-    curves: Mapping[int, Sequence[_Points]], *,
-    resolution: str, start_year: int, operation_years: int
-) -> tuple[_Points, ...]:
+def expand_monthly_daily_prices[Points](
+    curves: Mapping[int, Sequence[Points]],
+    *,
+    resolution: str,
+    start_year: int,
+    operation_years: int,
+    units: Mapping[int, str] | None = None,
+    target_unit: str | None = None,
+) -> tuple[Points, ...]:
     """Expand trusted 12-month/day curves over *operating* calendar years.
 
     The first step is January 1 of start_year. Every day selects its natural
     month and repeats that month's 24h curve. February 29 is another February
     day; the next calendar month switches immediately at midnight.
 
+    When ``units`` is supplied (month -> price unit), each month's curve is
+    converted into ``target_unit`` (defaulting to month 1's unit) before
+    concatenation so mixed compatible units (e.g. CNY/kWh + CNY/MWh) produce
+    one numerically consistent materialized series.
+
     Inputs must already have passed check_monthly_daily_curves and source-object
     validation at the public submit boundary. Like existing Worker materializers,
     this function does not revalidate the signed input or calculate a hash.
     """
-    values: list[_Points] = []
+    dest_unit = target_unit or (units[1] if units is not None else None)
+    converted: dict[int, tuple[Points, ...]] = {}
+    for month in range(1, 13):
+        raw = tuple(curves[month])
+        if units is not None and dest_unit is not None and units[month] != dest_unit:
+            src_unit = units[month]
+            if raw and isinstance(raw[0], Decimal):
+                factor = Decimal(str(_convert_unit(1.0, src_unit, dest_unit)))
+                converted[month] = tuple(v * factor for v in raw)  # type: ignore[misc]
+            else:
+                converted[month] = tuple(
+                    _convert_unit(float(v), src_unit, dest_unit) for v in raw  # type: ignore[arg-type]
+                )  # type: ignore[assignment]
+        else:
+            converted[month] = raw
+    values: list[Points] = []
     for year in range(start_year, start_year + operation_years):
         for month in range(1, 13):
-            day_curve = tuple(curves[month])
-            values.extend(day_curve * monthrange(year, month)[1])
+            values.extend(converted[month] * monthrange(year, month)[1])
     return tuple(values)

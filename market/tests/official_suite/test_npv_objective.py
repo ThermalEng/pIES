@@ -23,7 +23,6 @@ from iesplan.finance import (
     ConstructionPayment,
     EvaluationInput,
     FinanceProfile,
-    MaintenanceExpense,
     merge_effective,
 )
 from iesplan.modeling import build_math_contribution
@@ -90,39 +89,42 @@ def _finance_payload() -> dict:
             "currency": "CNY",
             "base_year": 2025,
             "price_basis": "tax_inclusive",
-            "cost_method": "fixed_plus_linear",
         },
-        "demand_charges": {},
-        "taxes": {},
         "credit_pools": {},
-        "tax_rules": {},
-        "net_cashflows": {},
-        "finance_types": {
-            "sys1": {
-                "upfront_capex": {"linear": {"cap": {"unit_cost": {"value": "1000", "unit": "CNY/kW"}}}},
-                "annual_fixed_om": {"linear": {"cap": {"unit_cost": {"value": "35", "unit": "CNY/kW/a"}}}},
-                "period_variable_om": {
-                    "linear": {"thr": {"unit_cost": {"value": "0.01", "unit": "CNY/kWh"}}}
+        "tax_categories": {
+            "cap_0": {
+                "kind": "capital",
+                "display_name": "资本0%",
+                "vat_rate": {"value": "0", "unit": "1"},
+                "deductible_ratio": {"value": "1", "unit": "1"},
+                "credit_pool": None,
+                "depreciation": {
+                    "method": "straight_line",
+                    "life_years": 20,
+                    "residual_ratio": {"value": "0", "unit": "1"},
+                    "salvage_recovery": False,
                 },
             },
-            "sys_var": {
-                "period_variable_om": {"linear": {"e": {"unit_cost": {"value": "0.02", "unit": "CNY/kWh"}}}},
+            "op_0": {
+                "kind": "operating",
+                "display_name": "经营0%",
+                "vat_rate": {"value": "0", "unit": "1"},
+                "deductible_ratio": {"value": "1", "unit": "1"},
+                "credit_pool": None,
+                "cit_included": True,
             },
         },
-        "energy_prices": {
-            "heat_import": {
-                "carrier": "heat",
-                "direction": "purchase",
-                "kind": "constant",
-                "value": {"value": "0.7", "unit": "CNY/kWh"},
-            },
-            "export_neg": {
-                "carrier": "electricity",
-                "direction": "sale",
-                "kind": "constant",
-                "value": {"value": "-0.05", "unit": "CNY/kWh"},
-            },
+        "surtaxes": {},
+        "income_tax": {
+            "enabled": False,
+            "rate": {"value": "0", "unit": "1"},
+            "loss_carryforward_years": 0,
+            "opening_losses": [],
         },
+        "net_cashflows": {},
+        "amounts": {},
+        "cash_movements": {},
+        "assets": {},
     }
 
 
@@ -230,6 +232,28 @@ def _doc(
                 "asset_origin": "existing",
                 "properties": {},
                 "predefined_interfaces": {},
+                "economics": {
+                    "energy_tariffs": {
+                        "heat_out": {
+                            "direction": "purchase",
+                            "tax_category": "op_0",
+                            "aggregation": "integrate_positive",
+                            "pricing": {
+                                "kind": "constant",
+                                "value": {"value": "0.7", "unit": "CNY/kWh"},
+                            },
+                        },
+                        "electricity_in": {
+                            "direction": "sale",
+                            "tax_category": "op_0",
+                            "aggregation": "integrate_positive",
+                            "pricing": {
+                                "kind": "constant",
+                                "value": {"value": "-0.05", "unit": "CNY/kWh"},
+                            },
+                        },
+                    }
+                },
             },
             "tank1": {
                 "definition": {"id": "acme.device.tank"},
@@ -241,6 +265,49 @@ def _doc(
                     "step_c": {"value": 0, "unit": "1"},
                 },
                 "predefined_interfaces": {"flow": {"mode": "constant", "value": 5}},
+                "economics": {
+                    "construction": [
+                        {
+                            "id": "main",
+                            "tax_category": "cap_0",
+                            "linear": [
+                                {"property": "rated_kw", "unit_cost": {"value": "1000", "unit": "CNY/kW"}}
+                            ],
+                        }
+                    ],
+                    "maintenance": [
+                        {
+                            "id": "fixed_om",
+                            "kind": "annual_constant",
+                            "tax_category": "op_0",
+                            "property": "rated_kw",
+                            "unit_cost": {"value": "35", "unit": "CNY/kW/a"},
+                        },
+                        {
+                            "id": "var_om",
+                            "kind": "annual_constant",
+                            "tax_category": "op_0",
+                            "unit_cost": {"value": str(VAROM_YEAR), "unit": "CNY/a"},
+                        },
+                        {
+                            "id": "sched_a",
+                            "kind": "annual_series",
+                            "tax_category": "op_0",
+                            "schedule": {
+                                "1": {"value": "1200.50", "unit": "CNY"},
+                                "2": {"value": "500", "unit": "CNY"},
+                            },
+                        },
+                        {
+                            "id": "sched_b",
+                            "kind": "annual_series",
+                            "tax_category": "op_0",
+                            "schedule": {
+                                "1": {"value": "300", "unit": "CNY"},
+                            },
+                        },
+                    ],
+                },
             },
             "load1": {
                 "definition": {"id": "acme.device.load"},
@@ -250,9 +317,21 @@ def _doc(
             },
             "grid1": {
                 "definition": {"id": "acme.device.grid"},
-                "asset_origin": "existing",
+                "asset_origin": "new",
                 "properties": {},
                 "predefined_interfaces": {},
+                "economics": {
+                    "maintenance": [
+                        {
+                            "id": "var_om",
+                            "kind": "interface_flow",
+                            "tax_category": "op_0",
+                            "interface": "supply",
+                            "aggregation": "integrate_positive",
+                            "unit_cost": {"value": "0.02", "unit": "CNY/kWh"},
+                        }
+                    ]
+                },
             },
         },
         "connections": {
@@ -263,43 +342,6 @@ def _doc(
             "ref": {"kind": "object", "object_id": "obj-finance", "media_type": "application/yaml"},
             "profile_id": "npv-demo",
         },
-        "finance_binding": {
-            "instances": {
-                "heater1": {
-                    "type": "costed",
-                    "finance_type": "sys_var",
-                    "drivers": {
-                        "e": {"interface": "electricity_in", "aggregation": "integrate_positive"},
-                    },
-                },
-                "tank1": {
-                    "type": "costed",
-                    "finance_type": "sys1",
-                    "drivers": {
-                        "cap": {"property": "rated_kw"},
-                        "thr": {"interface": "flow", "aggregation": "integrate_positive"},
-                    },
-                },
-                "load1": {"type": "none"},
-                "grid1": {"type": "none"},
-            }
-        },
-        "tariff_bindings": {
-            # 明确选定两个计量端口；价格购售符号不从技术 in/out 推导。
-            "import_meter": {
-                "price": "heat_import",
-                "instance": "heater1",
-                "interface": "heat_out",
-                "aggregation": "integrate_positive",
-            },
-            "export_meter": {
-                "price": "export_neg",
-                "instance": "heater1",
-                "interface": "electricity_in",
-                "aggregation": "integrate_positive",
-            },
-        },
-        "demand_bindings": {},
         "planning": {
             "objective": {"sense": sense, "expression": expression},
             # 产品要求至少一个规划变量：销钉 soc 初值（仅状态初值引用，
@@ -331,11 +373,6 @@ def _evaluation(*, rate: float = RATE, payments=((0, "0.6"), (1, "0.4"))):
         operation_years=2,
         discount_rate=rate,
         construction_payments=tuple(ConstructionPayment(t=t, ratio=ratio) for t, ratio in payments),
-        maintenance_expenses=(
-            MaintenanceExpense(year=2, amount="1200.50", currency="CNY"),
-            MaintenanceExpense(year=2, amount="300", currency="CNY"),
-            MaintenanceExpense(year=3, amount="500", currency="CNY"),
-        ),
     )
 
 
@@ -362,6 +399,7 @@ def _issued_artifact(doc: dict, finance, device_ids: tuple[str, ...]):
         doc,
         finance_snapshots={"obj-finance": finance},
         device_documents={key: documents[key] for key in device_ids},
+        operation_years=2,
     )
     assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
     return result.artifact
@@ -425,8 +463,7 @@ def _strip_year_offset(text: str) -> str:
 
 
 _CAMPUS_OBJECTIVE = (
-    "    expression: pv1__upfront_capex + 1 year * pv1__annual_fixed_om"
-    " + pv1__period_variable_om + import_meter__period_energy_purchase"
+    "    expression: pv1__construction + pv1__maintenance + grid__electricity_import__energy_purchase"
 )
 
 
@@ -464,7 +501,7 @@ def test_gate_rejects_dotted_marker_variant() -> None:
 def test_gate_rejects_marker_in_constraint() -> None:
     """保留标记进入约束即阻断。"""
     text = _campus_with_objective("maximize", NPV_MARKER)
-    old = '      expression: "import_meter__period_energy_purchase <= 900000 CNY"'
+    old = '      expression: "grid__electricity_import__energy_purchase <= 900000 CNY"'
     assert old in text
     result = _validate_campus(text.replace(old, f'      expression: "{NPV_MARKER} <= 1"', 1))
     assert result.artifact is None
@@ -501,10 +538,12 @@ def test_npv_objective_affine_matches_hand_cashflows() -> None:
     assert coeffs["heater1__heat_out__t17519"] == pytest.approx(-0.0007 / df3, rel=1e-9)
     # 可变 OM：预定义流量为常数（无变量项），年金额进常数项（已对手算）。
     assert not any(name.startswith("tank1__flow__t") for name in coeffs)
-    # 同列两项合并：可变 OM -0.02/1000，负价售电记账为 +0.05 系数（成本向），
-    # NPV 取能源净收益（相反数），合计 -0.07/1000 按年折现。
-    assert coeffs["heater1__electricity_in__t0"] == pytest.approx(-0.00007 / df2, rel=1e-9)
-    assert coeffs["heater1__electricity_in__t8760"] == pytest.approx(-0.00007 / df3, rel=1e-9)
+    # 可变 OM -0.02/1000 位于新建 grid1.supply，负价售电 -0.05/1000 位于存量 heater1.electricity_in，
+    # 经母线守恒合计 -0.07/1000 按年折现。
+    assert coeffs["heater1__electricity_in__t0"] == pytest.approx(-0.00005 / df2, rel=1e-9)
+    assert coeffs["grid1__supply__t0"] == pytest.approx(-0.00002 / df2, rel=1e-9)
+    assert coeffs["heater1__electricity_in__t8760"] == pytest.approx(-0.00005 / df3, rel=1e-9)
+    assert coeffs["grid1__supply__t8760"] == pytest.approx(-0.00002 / df3, rel=1e-9)
     # 负价售电：符号反转为正分量（与变量可变 OM 同列合并，见下）。
     # 常数项只含常数现金流（建设/固定/预定义可变/维护）；能量与倒送
     # 为变量项，在解处求值（见真实求解对照），此处不断言。
@@ -542,17 +581,22 @@ def test_npv_payment_timing_moves_value() -> None:
 
 
 def test_generate_rejects_unsupported_tax_relations() -> None:
-    """未知税则类型在唯一建模能力边界明确拒绝，不按税前生成。"""
-    from milp.linear import LoweringUnsupportedError
+    """未知价格形态在生成器边界明确拒绝，不静默忽略。"""
+    from _compiler_testkit import _normalize_inputs
+    from milp.highs_milp import generate_highs_bundle_from_normalized
+    from milp.normalized_input import ComputationUnavailableError
 
     artifact, models, materialized, finance, config, evaluation = _inputs()
-    taxed = replace(finance, tax_rules={"rule1": object()})
-    with pytest.raises(LoweringUnsupportedError, match="超出已实现关系"):
-        HIGHS_MILP_PROVIDER.generate(artifact, models, materialized, taxed, config, evaluation)
+    req = _normalize_inputs(artifact, models, materialized, finance, config, evaluation)
+    doc = json.loads(req["artifact"]["canonical_text"])
+    doc["devices"]["heater1"]["economics"]["energy_tariffs"]["heat_out"]["pricing"]["kind"] = "unknown_pricing"
+    req["artifact"]["canonical_text"] = json.dumps(doc)
+    with pytest.raises(ComputationUnavailableError):
+        generate_highs_bundle_from_normalized(req)
 
 
 def test_generate_accepts_pool_without_rules() -> None:
-    """仅抵扣池（无税则）可生成：期初留抵参与连续结转。"""
+    """仅抵扣池（无税率科目）可生成：期初留抵参与连续结转。"""
     from iesplan.finance import CreditPool
 
     artifact, models, materialized, finance, config, evaluation = _inputs()
@@ -561,7 +605,9 @@ def test_generate_accepts_pool_without_rules() -> None:
             "opening_credit": {"value": "100", "unit": "CNY"},
             "receivable_policy": "end_receivable",
             "refunds": [],
-        }
+        },
+        currency="CNY",
+        field="credit_pools.pool1",
     )
     credited = replace(finance, credit_pools={"pool1": pool})
     bundle = HIGHS_MILP_PROVIDER.generate(artifact, models, materialized, credited, config, evaluation)
@@ -654,42 +700,9 @@ equations:
 
 
 def _choice_finance_payload() -> dict:
-    return {
-        "schema": "ies.finance-profile",
-        "schema_version": "1.0.0",
-        "profile": {
-            "id": "npv-choice",
-            "region": "CN-North",
-            "currency": "CNY",
-            "base_year": 2025,
-            "price_basis": "tax_inclusive",
-            "cost_method": "fixed_plus_linear",
-        },
-        "demand_charges": {},
-        "taxes": {},
-        "credit_pools": {},
-        "tax_rules": {},
-        "net_cashflows": {},
-        "finance_types": {
-            "gen_sys": {
-                "upfront_capex": {"linear": {"cap": {"unit_cost": {"value": "1000", "unit": "CNY/kW"}}}},
-                "annual_fixed_om": {"linear": {"cap": {"unit_cost": {"value": "10", "unit": "CNY/kW/a"}}}},
-            }
-        },
-        "energy_prices": {
-            "gen_sale": {
-                "carrier": "electricity",
-                "direction": "sale",
-                "kind": "time_series",
-                "ref": "c" * 64,
-                "series_meta": {
-                    "resolution": "1h",
-                    "point_count": 17520,
-                    "unit": "CNY/kWh",
-                },
-            },
-        },
-    }
+    payload = _finance_payload()
+    payload["profile"] = {**payload["profile"], "id": "npv-choice"}
+    return payload
 
 
 def _choice_doc(objective: dict, *, cap_bounds: tuple[str, str] = ("0", "10")) -> dict:
@@ -708,35 +721,61 @@ def _choice_doc(objective: dict, *, cap_bounds: tuple[str, str] = ("0", "10")) -
                 "asset_origin": "new",
                 "properties": {},
                 "predefined_interfaces": {},
+                "economics": {
+                    "construction": [
+                        {
+                            "id": "main",
+                            "tax_category": "cap_0",
+                            "linear": [
+                                {"property": "cap_kw", "unit_cost": {"value": "1000", "unit": "CNY/kW"}}
+                            ],
+                        }
+                    ],
+                    "maintenance": [
+                        {
+                            "id": "fixed_om",
+                            "kind": "annual_constant",
+                            "tax_category": "op_0",
+                            "property": "cap_kw",
+                            "unit_cost": {"value": "10", "unit": "CNY/kW/a"},
+                        }
+                    ],
+                },
+            },
+            "meter1": {
+                "definition": {"id": "acme.device.gen"},
+                "asset_origin": "existing",
+                "properties": {},
+                "predefined_interfaces": {},
+                "economics": {
+                    "energy_tariffs": {
+                        "meter_in": {
+                            "direction": "sale",
+                            "tax_category": "op_0",
+                            "aggregation": "integrate_positive",
+                            "pricing": {
+                                "kind": "time_series",
+                                "mode": "data_full",
+                                "ref": "c" * 64,
+                                "series_meta": {
+                                    "resolution": "1h",
+                                    "point_count": 17520,
+                                    "unit": "CNY/kWh",
+                                },
+                            },
+                        }
+                    }
+                },
             },
         },
         "connections": {
             # 计量分接边：母线守恒即出力等于计量值，无需设备内关系。
-            "link1": {"from": "gen1.power_out", "to": "gen1.meter_in"},
+            "link1": {"from": "gen1.power_out", "to": "meter1.meter_in"},
         },
         "finance": {
             "ref": {"kind": "object", "object_id": "obj-finance", "media_type": "application/yaml"},
             "profile_id": "npv-choice",
         },
-        "finance_binding": {
-            "instances": {
-                "gen1": {
-                    "type": "costed",
-                    "finance_type": "gen_sys",
-                    "drivers": {"cap": {"property": "cap_kw"}},
-                },
-            }
-        },
-        "tariff_bindings": {
-            # 此例在 in 口显式售电（计量分接与出力同值）；out 口也合法。
-            "meter": {
-                "price": "gen_sale",
-                "instance": "gen1",
-                "interface": "meter_in",
-                "aggregation": "integrate_positive",
-            },
-        },
-        "demand_bindings": {},
         "planning": {
             "objective": objective,
             "variables": {
@@ -759,13 +798,13 @@ def _choice_inputs(objective: dict, *, cap_bounds: tuple[str, str] = ("0", "10")
     from iesplan.computation import MaterializedPriceSeries, MaterializedSet
 
     doc = _choice_doc(objective, cap_bounds=cap_bounds)
-    models = {"gen1": _contribution(GEN_YAML)}
+    models = {"gen1": _contribution(GEN_YAML), "meter1": _contribution(GEN_YAML)}
     finance = merge_effective(FinanceProfile.from_dict(_choice_finance_payload()), None)
     artifact = _issued_artifact(doc, finance, ("acme.device.gen",))
     materialized = materialize_non_predictive_series(artifact, {}, operation_years=2)
     prices = (
         MaterializedPriceSeries(
-            price_id="gen_sale",
+            price_id="meter1__meter_in",
             point_count=17520,
             resolution="1h",
             unit="CNY/kWh",
@@ -793,7 +832,6 @@ def _choice_inputs(objective: dict, *, cap_bounds: tuple[str, str] = ("0", "10")
         operation_years=2,
         discount_rate=RATE,
         construction_payments=(ConstructionPayment(t=0, ratio="1.0"),),
-        maintenance_expenses=(),
     )
     return artifact, models, materialized, finance, config, evaluation
 
@@ -910,7 +948,7 @@ def test_npv_selects_zero_build_where_total_sum_selects_max(tmp_path) -> None:
             {
                 "sense": "minimize",
                 "expression": (
-                    "gen1__upfront_capex + 2 year * gen1__annual_fixed_om + meter__period_energy_sale"
+                    "gen1__construction + gen1__maintenance + meter1__meter_in__energy_sale"
                 ),
             }
         )

@@ -1,6 +1,5 @@
 """Test inputs for the official compiler and evaluator regressions."""
 
-import copy
 import json
 from collections.abc import Mapping
 from types import SimpleNamespace
@@ -24,8 +23,6 @@ def _coerce_evaluation(evaluation: Any) -> Any:
         return EvaluationInput.from_frozen(evaluation)
     if hasattr(evaluation, "to_dict"):
         return EvaluationInput.from_frozen(evaluation.to_dict())
-    from iesplan.finance import maintenance_term_to_dict
-
     comp = evaluation.comparison
     comp_dict = comp.to_dict() if hasattr(comp, "to_dict") else {"mode": "absolute"}
     return EvaluationInput.from_frozen(
@@ -36,15 +33,6 @@ def _coerce_evaluation(evaluation: Any) -> Any:
             "discount_rate": evaluation.discount_rate,
             "construction_payments": [
                 {"t": p.t, "ratio": str(p.ratio)} for p in evaluation.construction_payments
-            ],
-            "maintenance_expenses": [
-                {
-                    "year": m.year,
-                    "amount": str(m.amount),
-                    "currency": m.currency,
-                    "terms": [maintenance_term_to_dict(t) for t in m.terms],
-                }
-                for m in evaluation.maintenance_expenses
             ],
             "comparison": comp_dict,
         }
@@ -62,8 +50,6 @@ def _normalize_inputs(
     include_planning_compiled: bool = True,
 ) -> dict[str, Any]:
     """Normalize `iesplan` domain objects via `stage_inputs.build_normalized_stage_input`."""
-    from types import MappingProxyType
-
     from iesplan.computation.stage_inputs import build_normalized_stage_input
     from iesplan.finance import EffectiveFinanceConfig
 
@@ -88,40 +74,11 @@ def _normalize_inputs(
     else:
         finance_obj = finance
 
-    tampered_kinds: dict[str, str] = {}
-    unsupported_rules: dict[str, Any] = {}
     if not hasattr(finance_obj, "to_dict"):
         raise TypeError(f"Unsupported finance object: {type(finance_obj)}")
     if not isinstance(finance_obj, EffectiveFinanceConfig):
         finance_obj = EffectiveFinanceConfig.from_dict(finance_obj.to_dict())
     patched_finance = finance_obj
-
-    if finance_obj is not None and hasattr(finance_obj, "energy_prices"):
-        patched_prices = {}
-        need_price_patch = False
-        for k, p in finance_obj.energy_prices.items():
-            if getattr(p, "kind", None) not in ("constant", "time_series", "monthly_daily"):
-                tampered_kinds[k] = str(p.kind)
-                p_copy = copy.copy(p)
-                object.__setattr__(p_copy, "kind", "constant")
-                patched_prices[k] = p_copy
-                need_price_patch = True
-            else:
-                patched_prices[k] = p
-        patched_rules = {}
-        need_rule_patch = False
-        for rk, rv in finance_obj.tax_rules.items():
-            if not hasattr(rv, "to_dict"):
-                unsupported_rules[rk] = {"kind": getattr(rv, "kind", "unsupported_test_rule")}
-                need_rule_patch = True
-            else:
-                patched_rules[rk] = rv
-        if need_price_patch or need_rule_patch:
-            patched_finance = copy.copy(finance_obj)
-            if need_price_patch:
-                object.__setattr__(patched_finance, "energy_prices", MappingProxyType(patched_prices))
-            if need_rule_patch:
-                object.__setattr__(patched_finance, "tax_rules", MappingProxyType(patched_rules))
 
     from iesplan.modeling import DeviceMathContribution as BackendContrib
 
@@ -164,10 +121,6 @@ def _normalize_inputs(
         inline_series=True,
         include_planning_compiled=include_planning_compiled,
     )
-    for k, bad_kind in tampered_kinds.items():
-        req["finance"]["energy_prices"][k]["kind"] = bad_kind
-    for rk, bad_rule in unsupported_rules.items():
-        req["finance"]["tax_rules"][rk] = bad_rule
     return req
 
 
@@ -381,7 +334,7 @@ def make_synthetic_builder(*, doc, devices, models, series, finance, evaluation,
         years = max(1, (point_count + 8759) // 8760)
         evaluation = EvaluationInput(
             evaluation_years=years, construction_period=0, operation_years=years,
-            discount_rate=0.0, construction_payments=(), maintenance_expenses=(),
+            discount_rate=0.0, construction_payments=(),
         )
     if finance is None:
         finance = merge_effective(FinanceProfile.from_dict(_finance_payload()), None)

@@ -39,7 +39,7 @@ def battery():
 
 def _rows(battery, *, capacity=None, power=None, soc=0.5, minimum=0.1,
           maximum=0.9, charge_efficiency=0.95, discharge_efficiency=0.95,
-          finance=None, finance_binding=None, evaluation=None, block_size=256):
+          finance=None, economics=None, evaluation=None, block_size=256):
     """由真实通用贡献生成两小时 SI 数学行；规划容量不设有限上界。"""
     props = {
         "initial_soc": (soc, "1"),
@@ -58,10 +58,7 @@ def _rows(battery, *, capacity=None, power=None, soc=0.5, minimum=0.1,
         "project_baseline": {
             "resolution": "1h", "start_year": 2026, "scenario_mode": "single",
         },
-        "connections": {}, "tariff_bindings": {}, "demand_bindings": {},
-        "finance_binding": {
-            "instances": {"cell": finance_binding} if finance_binding else {},
-        },
+        "connections": {},
     }
     if capacity is None:
         doc["planning"]["variables"]["battery_size"] = {
@@ -74,12 +71,18 @@ def _rows(battery, *, capacity=None, power=None, soc=0.5, minimum=0.1,
             "device_ref": "cell", "parameter": "rated_power_kw",
             "lower_bound": "0", "upper_bound": "6", "unit": "kW",
         }
+    cell_dev: dict = {
+        "definition": {"id": battery.device_id},
+        "asset_origin": "new",
+        "properties": {
+            key: {"value": value, "unit": unit} for key, (value, unit) in props.items()
+        },
+    }
+    if economics is not None:
+        cell_dev["economics"] = economics
     builder = make_synthetic_builder(
         doc=doc,
-        devices={"cell": {"definition": {"id": battery.device_id},
-                          "asset_origin": "new", "properties": {
-            key: {"value": value, "unit": unit} for key, (value, unit) in props.items()
-        }}},
+        devices={"cell": cell_dev},
         models={"cell": battery},
         series=(), finance=finance, evaluation=evaluation,
         point_count=2, step_s=3600,
@@ -94,7 +97,7 @@ def _rows(battery, *, capacity=None, power=None, soc=0.5, minimum=0.1,
     # barrier. Finance tests must provide their *complete* frozen-like inputs
     # before collection, never mutate them after the inventory is sealed.
     if finance is not None:
-        assert finance_binding is not None and evaluation is not None
+        assert economics is not None and evaluation is not None
         builder._collect_semantic_relations([], {"cell": bound})
     else:
         builder.inventory.seal()
@@ -244,40 +247,46 @@ def test_saved_model_fixed_power_limits_are_instance_values(battery, tmp_path):
 
 def test_cost_and_annual_maintenance_use_the_same_planned_size(battery):
     # Financial quantities must use the same capacity variable as energy constraints.
-    from iesplan.finance import FinanceProfile, merge_effective
-    from test_npv_objective import _finance_payload
+    from iesplan.finance import EvaluationInput, FinanceProfile, merge_effective
+    from test_project_model import _finance_payload
 
     payload = _finance_payload()
-    profile = payload["finance_types"]["sys1"]
-    profile["upfront_capex"]["linear"]["cap"]["unit_cost"] = {
-        "value": "50", "unit": "CNY/kWh",
-    }
-    profile["annual_fixed_om"]["linear"]["cap"]["unit_cost"] = {
-        "value": "12", "unit": "CNY/kWh/a",
-    }
-    from iesplan.finance import EvaluationInput
-
     b = _rows(
         battery, power=6,
         finance=merge_effective(FinanceProfile.from_dict(payload), None),
-        finance_binding={
-            "type": "costed", "finance_type": "sys1",
-            "drivers": {
-                "cap": {"property": "capacity_kwh"},
-                "thr": {"interface": "electricity",
-                        "aggregation": "integrate_positive"},
-            },
+        economics={
+            "construction": [
+                {
+                    "id": "equip",
+                    "tax_category": "cap_equip",
+                    "linear": [
+                        {
+                            "property": "capacity_kwh",
+                            "unit_cost": {"value": "50", "unit": "CNY/kWh"},
+                        },
+                    ],
+                },
+            ],
+            "maintenance": [
+                {
+                    "id": "annual_om",
+                    "kind": "annual_constant",
+                    "tax_category": "op_maint",
+                    "property": "capacity_kwh",
+                    "unit_cost": {"value": "12", "unit": "CNY/kWh/a"},
+                },
+            ],
         },
         evaluation=EvaluationInput(
             evaluation_years=1, construction_period=0, operation_years=1,
             discount_rate=0.0, construction_payments=(),
-            maintenance_expenses=(),
         ),
     )
     assert b.inventory.sealed
-    assert any(op.kind == "cost" for op in b.inventory.operations)
+    assert any(op.kind == "construction_item" for op in b.inventory.operations)
+    assert any(op.kind == "maintenance_item" for op in b.inventory.operations)
     components = b.finance_components()
-    for field in ("upfront_capex", "annual_fixed_om"):
+    for field in ("construction", "maintenance"):
         component = components[f"cell__{field}"]
         assert component["constant"] == 0
         terms = component["terms"]
@@ -347,65 +356,72 @@ def test_planned_capacity_capex_and_dated_maintenance_recover_from_one_solution(
     battery, tmp_path,
 ):
     # 同一真实 HiGHS 主解 C=10 kWh → CAPEX=500 CNY；
-    # 第 2 年维护 = 20 CNY 固定 + 3 CNY/kWh×10 kWh + 10%×CAPEX = 100 CNY。
-    # 第 3 年未安排维护：不能把年度固定 O&M 误充 maintenance_expenses。
+    # 运行第 1 年（财务第 2 年）指定年维护 = 20 CNY 固定 + 8 CNY/kWh×10 kWh = 100 CNY。
+    # 运行第 2 年（财务第 3 年）未安排指定年维护：常年固定 O&M 120 CNY/a 与指定年维护独立。
     from _compiler_testkit import evaluate_forward_finance
     from iesplan.finance import (
         ConstructionPayment,
-        CostComponentShareTerm,
         EvaluationInput,
         FinanceProfile,
-        MaintenanceExpense,
-        MaintenanceUnitCost,
-        ScaleUnitCostTerm,
         merge_effective,
     )
-    from test_npv_objective import _finance_payload
+    from test_project_model import _finance_payload
 
     payload = _finance_payload()
-    profile = payload["finance_types"]["sys1"]
-    profile["upfront_capex"]["linear"]["cap"]["unit_cost"] = {
-        "value": "50", "unit": "CNY/kWh",
-    }
-    profile["annual_fixed_om"]["linear"]["cap"]["unit_cost"] = {
-        "value": "12", "unit": "CNY/kWh/a",
-    }
-    profile.pop("period_variable_om")  # 只验证容量、建设、年费与指定年维护。
-
     evaluation = EvaluationInput(
         evaluation_years=3, construction_period=1, operation_years=2,
         discount_rate=0.0,
         construction_payments=(ConstructionPayment(t=0, ratio="1"),),
-        maintenance_expenses=(
-            MaintenanceExpense(
-                year=2, amount="20", currency="CNY", terms=(
-                    ScaleUnitCostTerm(
-                        kind="scale_unit_cost", instance_id="cell",
-                        property="capacity_kwh",
-                        unit_cost=MaintenanceUnitCost(value="3", unit="CNY/kWh"),
-                    ),
-                    CostComponentShareTerm(
-                        kind="cost_component_share", instance_id="cell",
-                        component="upfront_capex", ratio=0.1,
-                    ),
-                ),
-            ),
-        ),
     )
     finance = merge_effective(FinanceProfile.from_dict(payload), None)
     b = _rows(
         battery, discharge_efficiency=1, power=6,
         finance=finance,
-        finance_binding={
-            "type": "costed", "finance_type": "sys1",
-            "drivers": {"cap": {"property": "capacity_kwh"}},
+        economics={
+            "construction": [
+                {
+                    "id": "equip",
+                    "tax_category": "cap_equip",
+                    "linear": [
+                        {
+                            "property": "capacity_kwh",
+                            "unit_cost": {"value": "50", "unit": "CNY/kWh"},
+                        },
+                    ],
+                },
+            ],
+            "maintenance": [
+                {
+                    "id": "annual_om",
+                    "kind": "annual_constant",
+                    "tax_category": "op_maint",
+                    "property": "capacity_kwh",
+                    "unit_cost": {"value": "12", "unit": "CNY/kWh/a"},
+                },
+                {
+                    "id": "dated_fixed",
+                    "kind": "annual_series",
+                    "tax_category": "op_maint",
+                    "schedule": {
+                        "1": {"value": "20", "unit": "CNY"},
+                    },
+                },
+                {
+                    "id": "dated_cap",
+                    "kind": "annual_series",
+                    "tax_category": "op_maint",
+                    "property": "capacity_kwh",
+                    "schedule": {
+                        "1": {"value": "8", "unit": "CNY/kWh"},
+                    },
+                },
+            ],
         },
         evaluation=evaluation,
     )
     assert b.inventory.sealed
-    assert len(b.analysis.relations("maintenance")) == 1
+    assert len(b.analysis.relations("maintenance_item")) == 3
     assert len(b.analysis.relations("annual_cash")) == 2
-    b._retain_maintenance()
     b._retain_operating_facts()
     declared = b.financial_facts()
     assert declared["annual_operation"][0]["financial_year"] == 2

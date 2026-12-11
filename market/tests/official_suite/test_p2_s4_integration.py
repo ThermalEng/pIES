@@ -32,9 +32,44 @@ from test_project_model import (
 
 def test_unified_bound_consumption_by_all_converters() -> None:
     """互斥、月峰、增值税及所得税全部经过 CompilerAnalysis 查询，记录 BoundRequest。"""
-    from test_vat_monthly import _inputs
-    inputs = _inputs()
-    artifact, models, materialized, finance, config, evaluation = inputs
+    import json
+    from dataclasses import replace
+
+    from iesplan.finance import ConstructionPayment, FinanceProfile, merge_effective
+    from test_project_model import _finance_payload
+
+    artifact, models, materialized, _finance, _config, evaluation = _gen_inputs()
+    doc = json.loads(artifact.canonical_text)
+    doc["planning"]["variables"]["gen_floor"]["lower_bound"] = "0"
+    doc["devices"]["gen1"]["economics"]["construction"] = [
+        {
+            "id": "equip",
+            "tax_category": "cap_equip",
+            "linear": [
+                {"property": "cap_kw", "unit_cost": {"value": "3500", "unit": "CNY/kW"}},
+            ],
+        },
+    ]
+    doc["planning"]["objective"] = {"sense": "maximize", "expression": "system.after_tax_npv"}
+    artifact = replace(artifact, canonical_text=json.dumps(doc))
+    payload = _finance_payload()
+    payload["credit_pools"] = {
+        "general": {
+            "opening_credit": {"value": "0", "unit": "CNY"},
+            "receivable_policy": "end_receivable",
+            "refunds": [],
+        },
+    }
+    payload["tax_categories"]["cap_equip"]["vat_rate"] = {"value": "0.13", "unit": "1"}
+    payload["tax_categories"]["cap_equip"]["credit_pool"] = "general"
+    payload["tax_categories"]["op_maint"]["vat_rate"] = {"value": "0.06", "unit": "1"}
+    payload["tax_categories"]["op_maint"]["credit_pool"] = "general"
+    payload["income_tax"]["enabled"] = True
+    finance = merge_effective(FinanceProfile.from_dict(payload), None)
+    evaluation = replace(
+        evaluation, construction_payments=(ConstructionPayment(t=0, ratio="1"),),
+    )
+
     builder = _new_builder(artifact, models, materialized, finance, evaluation)
     model, _, _ = builder.build()
 
@@ -44,8 +79,9 @@ def test_unified_bound_consumption_by_all_converters() -> None:
     requests = analysis.bound_requests
     assert requests, "必须通过统一分析入口记录 bound requests"
     req_relations = {r.relation_id for r in requests}
-    # 包含增值税相关转换关系
+    # 包含增值税与所得税相关转换关系
     assert any("vat" in r for r in req_relations)
+    assert any("income" in r for r in req_relations)
 
 
 def test_no_arbitrary_big_m_guessing_when_unbounded() -> None:

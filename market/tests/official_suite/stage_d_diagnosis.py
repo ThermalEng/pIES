@@ -167,7 +167,9 @@ def diagnose(years: int, factor: int, mode: str, seconds: int, log_path: Path,
         package = build(*args, **kwargs)
         captured["model"], captured["sources"] = package[0], package[-1]
         captured["financial_declarations"] = package[3]
-        captured["tax_rules"] = len(args[0]["finance"]["tax_rules"])
+        captured["tax_rules"] = len(args[0]["finance"].get("tax_categories", {})) + len(
+            args[0]["finance"].get("surtaxes", {})
+        )
         return package
 
     def capture_mps(*args, **kwargs):

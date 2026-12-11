@@ -324,7 +324,6 @@ def test_load_evaluation_and_algorithm_checkpoints_consumed_by_runner(
             "operation_years": 1,
             "discount_rate": 0.08,
             "construction_payments": [],
-            "maintenance_expenses": [],
         }
         snap = tasks_domain.create_snapshot(
             db,
@@ -460,7 +459,7 @@ def test_stage_runner_prepare_workspace_hardlinks_and_falls_back_on_oserror(
     spec = StageExecutionSpec(
         attempt_id="10",
         stage_id="gen",
-        image="pies-plugin/ies.generator.highs_milp:1.0.0",
+        image="pies-plugin/ies.generator.highs_milp:1.2.0",
         input_files={
             f"objects/{handle.id}": content,
             "inline.txt": MemoryContent(b"hello"),
@@ -517,15 +516,6 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
         profile_payload = {
             **PROFILE_PAYLOAD,
             "profile": {**PROFILE_PAYLOAD["profile"], "id": "cn-ts"},
-            "energy_prices": {
-                "grid": {
-                    "carrier": "electricity",
-                    "direction": "purchase",
-                    "kind": "time_series",
-                    "ref": price_handle.oid,
-                    "series_meta": {"resolution": "1h", "point_count": 1, "unit": "CNY/kWh"},
-                }
-            },
         }
         config_cases.register_finance_profile(db, profile_payload, user.id)
         _, eff, _ = config_cases.set_project_finance_profile(db, proj.id, "cn-ts", user.id)
@@ -537,7 +527,7 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
                 "schema_version": "1.0.0",
                 "mode": "planning",
                 "predictions": [],
-                "generator": "ies.generator.highs_milp@1.1.0",
+                "generator": "ies.generator.highs_milp@1.2.0",
                 "solver": "ies.solver.highs@1.16.1",
                 "algorithm": None,
                 "evaluators": [],
@@ -564,15 +554,32 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
             "project_baseline": {"resolution": "1h", "start_year": 2026},
             "devices": {
                 "load1": {
+                    "asset_origin": "existing",
                     "predefined_interfaces": {
                         "e_load": {
                             "mode": "data_repeat",
                             "content": {"object_id": str(csv_handle.id)},
                         }
-                    }
+                    },
+                    "economics": {
+                        "energy_tariffs": {
+                            "elec_in": {
+                                "direction": "purchase",
+                                "tax_category": "op_elec",
+                                "pricing": {
+                                    "kind": "time_series",
+                                    "ref": price_handle.oid,
+                                    "series_meta": {
+                                        "resolution": "1h",
+                                        "point_count": 1,
+                                        "unit": "CNY/kWh",
+                                    },
+                                },
+                            }
+                        }
+                    },
                 }
             },
-            "tariff_bindings": {"b1": {"price": "grid"}},
         }
         receipt_doc = {
             "schema": "ies.validation-receipt",
@@ -605,7 +612,6 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
                 "operation_years": 1,
                 "discount_rate": 0.08,
                 "construction_payments": [],
-                "maintenance_expenses": [],
             },
             canonical_assembly_text=json.dumps(canonical_doc),
             assembly_receipt=receipt_doc,
@@ -965,6 +971,7 @@ def test_adapt_result_uses_current_claim_attempt_id_when_reusing_older_receipt(
         "construction_total_unit": "CNY",
         "annual_fixed_om": "0",
         "payments_applied": [],
+        "salvage_recoveries": [],
         "net_cashflows": [],
         "cost_items": [],
         "amounts": [],
@@ -973,6 +980,7 @@ def test_adapt_result_uses_current_claim_attempt_id_when_reusing_older_receipt(
         "construction_units": [],
         "annual_operation": [],
         "monthly_demand": [],
+        "monthly_tiered_bills": [],
         "tax_cash": {
             "depreciation": [],
             "derived": [],
@@ -980,11 +988,21 @@ def test_adapt_result_uses_current_claim_attempt_id_when_reusing_older_receipt(
             "loss_balances": [],
             "refunds": [],
             "vat": [],
-            "vat_rules": [],
+            "vat_categories": [],
         },
         "annual_net_flows": ["0", "0"],
         "comparison": {"mode": "absolute"},
-        "evaluation": {"rows": [], "npv": "0", "irr_status": "no_solution"},
+        "evaluation": {
+            "rows": [],
+            "npv": "0",
+            "npv_unit": "CNY",
+            "irr": None,
+            "irr_status": "no_solution",
+            "static_payback": None,
+            "static_status": "not_recovered",
+            "dynamic_payback": None,
+            "dynamic_status": "not_recovered",
+        },
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -1062,7 +1080,7 @@ def test_adapt_result_uses_current_claim_attempt_id_when_reusing_older_receipt(
         assembly_id="a-1",
         calculation_config_id="c-1",
         attempt_id=str(old_claim.attempt_id),
-        generator_ref="ies.generator.highs_milp@1.1.0",
+        generator_ref="ies.generator.highs_milp@1.2.0",
         solver_ref="ies.solver.highs@1.16.1",
         executor_ref="ies.executor.container@1.0.0",
         executable_ref="ies.solver.highs@1.16.1",
@@ -1090,7 +1108,7 @@ def test_adapt_result_uses_current_claim_attempt_id_when_reusing_older_receipt(
         ),
         claim=new_claim,
         idx=0,
-        evaluator_ref="ies.evaluator.finance@1.0.0",
+        evaluator_ref="ies.evaluator.finance@1.1.0",
         parameters={},
         solution_ref=sol_ref,
         snapshot=fake_snapshot,
@@ -1174,7 +1192,6 @@ def test_runner_checkpoint_hits_cleanup_residual_stages_and_fresh_run_skips(
                 "operation_years": 1,
                 "discount_rate": 0.08,
                 "construction_payments": [],
-                "maintenance_expenses": [],
             },
             canonical_assembly_text=json.dumps(
                 {

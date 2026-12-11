@@ -11,7 +11,13 @@ from device_testkit import validate_assembly_doc
 from iesplan.computation import CalculationConfig, materialize_non_predictive_series
 from iesplan.core.yamlmini import load as yaml_load
 from iesplan.devices.parser2 import parse_device_model_v2
-from iesplan.finance import ConstructionPayment, EvaluationInput, FinanceProfile, merge_effective
+from iesplan.finance import (
+    ConstructionPayment,
+    EvaluationInput,
+    FinanceOverrides,
+    FinanceProfile,
+    merge_effective,
+)
 from legacy_solve_testkit import (
     SOLUTION_PATH,
     read_bundle_records,
@@ -48,131 +54,158 @@ def _inputs(*, resolution="1h", start_year=2024, rate="12",
     doc = _doc()
     doc["project_baseline"]["resolution"] = resolution
     doc["project_baseline"]["start_year"] = start_year
-    doc["tariff_bindings"] = {}
     doc["planning"]["objective"] = {"sense": "minimize", "expression": "0 CNY"}
-    doc["demand_bindings"] = {} if empty else {
-        "first": {
-            "charge": "charge_a", "instance": "grid1", "interface": "supply",
-        },
-    }
-    if second_rate is not None and not empty:
-        doc["demand_bindings"]["second"] = {
-            "charge": "charge_b", "instance": "grid1", "interface": "supply",
-        }
-    profile = _finance_payload()
-    profile["credit_pools"] = {}
-    profile["tax_rules"] = {}
-    profile["demand_charges"] = {
-        "charge_a": {"rate": {"value": rate, "unit": "CNY/kW"}},
-    }
-    if second_rate is not None:
-        profile["demand_charges"]["charge_b"] = {
-            "rate": {"value": second_rate, "unit": "CNY/kW"},
-        }
-    profile["profile"]["price_basis"] = basis
-    if sales:
-        # This sale meter explicitly selects the load's receiving heat_in port,
-        # rather than the heater's out port; either direction may be sold.
-        # The 7 kW heat-load equality makes the selected flow measurable.
-        doc["tariff_bindings"] = {
-            "heat_sales_meter": {
-                "price": "heat_sale", "instance": "load1",
-                "interface": "heat_in", "aggregation": "integrate_positive",
-            },
-        }
-        doc["finance_binding"]["instances"]["heater1"] = {"type": "none"}
-        doc["finance_binding"]["instances"]["tank1"] = {"type": "none"}
-        profile["energy_prices"]["heat_sale"] = {
-            "carrier": "heat", "direction": "sale", "kind": "constant",
-            "value": {"value": "1", "unit": "CNY/kWh"},
-        }
-    if dispatch:
-        # One real dispatch decision: costly local generator vs cheap utility.
-        # Demand cost drives utility consumption down in the same NPV solve.
-        doc["devices"]["gen1"] = {
-            "definition": {"id": "acme.device.grid"},
-            "asset_origin": "existing",
-            "properties": {}, "predefined_interfaces": {},
-        }
-        doc["connections"]["gen_link"] = {
-            "from": "gen1.supply", "to": "heater1.electricity_in",
-        }
-        doc["finance_binding"]["instances"]["gen1"] = {
-            "type": "costed", "finance_type": "local_generator",
-            "drivers": {
-                "throughput": {
-                    "interface": "supply", "aggregation": "integrate_positive",
-                },
-            },
-        }
-        profile["finance_types"]["local_generator"] = {
-            "period_variable_om": {
-                "linear": {
-                    "throughput": {
-                        "unit_cost": {"value": "1", "unit": "CNY/kWh"},
+    # Strip default demo economics from heater1/tank1/aux1/grid1 so demand scenarios stay clean.
+    doc["devices"].pop("aux1", None)
+    doc["devices"]["tank1"].pop("economics", None)
+    doc["devices"]["heater1"].pop("economics", None)
+    doc["devices"]["grid1"]["asset_origin"] = "existing"
+    doc["devices"]["grid1"].pop("economics", None)
+    doc["devices"]["load1"].pop("economics", None)
+
+    demand_cat = "op_demand" if (vat or income) else "op_0"
+    if not empty:
+        doc["devices"]["grid1"]["economics"] = {
+            "energy_tariffs": {
+                "supply": {
+                    "direction": "purchase",
+                    "tax_category": "op_0",
+                    "aggregation": "integrate_positive",
+                    "pricing": {"kind": "constant", "value": {"value": "0", "unit": "CNY/kWh"}},
+                    "max_capacity_charge": {
+                        "rate": {"value": rate, "unit": "CNY/kW"},
+                        "tax_category": demand_cat,
                     },
-                },
-            },
+                }
+            }
         }
-        profile["energy_prices"]["utility_energy"] = {
-            "carrier": "electricity", "direction": "purchase", "kind": "constant",
-            "value": {"value": "0.01", "unit": "CNY/kWh"},
+    if second_rate is not None and not empty:
+        doc["devices"]["heater1"]["economics"] = {
+            "energy_tariffs": {
+                "electricity_in": {
+                    "direction": "purchase",
+                    "tax_category": "op_0",
+                    "aggregation": "integrate_positive",
+                    "pricing": {"kind": "constant", "value": {"value": "0", "unit": "CNY/kWh"}},
+                    "max_capacity_charge": {
+                        "rate": {"value": second_rate, "unit": "CNY/kW"},
+                        "tax_category": demand_cat,
+                    },
+                }
+            }
         }
-        doc["tariff_bindings"]["utility"] = {
-            "price": "utility_energy", "instance": "grid1",
-            "interface": "supply", "aggregation": "integrate_positive",
+
+    profile = _finance_payload()
+    profile["profile"]["price_basis"] = basis
+    profile["credit_pools"] = {}
+    profile["tax_categories"] = {
+        "op_0": {
+            "kind": "operating",
+            "display_name": "无税经营",
+            "vat_rate": {"value": "0", "unit": "1"},
+            "deductible_ratio": {"value": "1", "unit": "1"},
+            "credit_pool": None,
+            "cit_included": True,
         }
-        doc["planning"]["objective"] = {
-            "sense": "maximize", "expression": "system.after_tax_npv",
-        }
-    if vat or income:
-        profile["taxes"]["demand_label"] = {
-            "display_name": "Synthetic demand input", "tax_type": "value_added_tax",
-            "applies_to": "demand_charges.charge_a",
-        }
+    }
     if vat:
         profile["credit_pools"] = {
             "pool": {
                 "opening_credit": {"value": "0", "unit": "CNY"},
-                "receivable_policy": "end_receivable", "refunds": [],
+                "receivable_policy": "end_receivable",
+                "refunds": [],
+            }
+        }
+    if vat or income:
+        profile["tax_categories"]["op_demand"] = {
+            "kind": "operating",
+            "display_name": "需量进项",
+            "vat_rate": {"value": "0.1" if vat else "0", "unit": "1"},
+            "deductible_ratio": {"value": deductible if vat else "1", "unit": "1"},
+            "credit_pool": "pool" if vat else None,
+            "cit_included": income_deduct_demand,
+        }
+    if sales:
+        sale_cat = "op_sale_13" if vat else "op_0"
+        if vat:
+            profile["tax_categories"]["op_sale_13"] = {
+                "kind": "operating",
+                "display_name": "售热销项13%",
+                "vat_rate": {"value": "0.13", "unit": "1"},
+                "deductible_ratio": {"value": "1", "unit": "1"},
+                "credit_pool": "pool",
+                "cit_included": True,
+            }
+        doc["devices"]["load1"]["economics"] = {
+            "energy_tariffs": {
+                "heat_in": {
+                    "direction": "sale",
+                    "tax_category": sale_cat,
+                    "aggregation": "integrate_positive",
+                    "pricing": {"kind": "constant", "value": {"value": "1", "unit": "CNY/kWh"}},
+                }
+            }
+        }
+    if dispatch:
+        doc["devices"]["gen1"] = {
+            "definition": {"id": "acme.device.grid"},
+            "asset_origin": "new",
+            "properties": {},
+            "predefined_interfaces": {},
+            "economics": {
+                "maintenance": [
+                    {
+                        "id": "var_om",
+                        "kind": "interface_flow",
+                        "tax_category": "op_0",
+                        "interface": "supply",
+                        "aggregation": "integrate_positive",
+                        "unit_cost": {"value": "1", "unit": "CNY/kWh"},
+                    }
+                ]
             },
         }
-        profile["tax_rules"]["vat_demand"] = {
-            "kind": "vat", "label_ref": "demand_label",
-            "settlement": "monthly", "in_tax": [],
-            "out_tax": ([{
-                "price": "heat_sale", "rate": {"value": "0.13", "unit": "1"},
-            }] if sales else []),
-            "om_input_tax": [], "maintenance_input_tax": [],
-            "demand_input_tax": [{
-                "charge": "charge_a",
-                "rate": {"value": "0.1", "unit": "1"},
-                "deductible_ratio": {"value": deductible, "unit": "1"},
-            }],
-            "credit_pool": "pool", "confirmation": "same_period",
+        doc["connections"]["gen_link"] = {
+            "from": "gen1.supply",
+            "to": "heater1.electricity_in",
+        }
+        doc["devices"]["grid1"]["economics"]["energy_tariffs"]["supply"]["pricing"] = {
+            "kind": "constant",
+            "value": {"value": "0.01", "unit": "CNY/kWh"},
+        }
+        doc["planning"]["objective"] = {
+            "sense": "maximize",
+            "expression": "system.after_tax_npv",
         }
     if income:
-        profile["taxes"]["income_label"] = {
-            "display_name": "Synthetic income", "tax_type": "income_tax",
-            "applies_to": "demand_charges.charge_a",
-        }
-        profile["tax_rules"]["income_demand"] = {
-            "kind": "income_tax", "label_ref": "income_label",
+        profile["income_tax"] = {
+            "enabled": True,
             "rate": {"value": "0.25", "unit": "1"},
-            "revenue": ["heat_sale"] if sales else [],
-            "energy_cost": [],
-            "demand_cost": ["charge_a"] if income_deduct_demand else [],
-            "annual_om": [], "variable_om": [],
-            "deductible_maintenance": {"mode": "explicit_items", "items": []},
-            "depreciation": [], "loss_carryforward_years": 0,
+            "loss_carryforward_years": 0,
             "opening_losses": [],
         }
     if configure is not None:
         configure(doc, profile)
-    finance = merge_effective(FinanceProfile.from_dict(profile), None)
-    # Nonnegative alone is insufficient for the negative-bound test.
-    # A fixed load indirectly bounds the meter through the existing bus;
-    # use a genuinely unbounded connected sink when bounded=False.
+    override_fields: dict = {}
+    for key in ("amounts", "cash_movements", "assets", "net_cashflows"):
+        if profile.get(key):
+            override_fields[key] = profile[key]
+            profile[key] = {}
+    base_profile = FinanceProfile.from_dict(profile)
+    overrides = (
+        FinanceOverrides.from_dict(
+            {
+                "schema": "ies.finance-overrides",
+                "schema_version": "1.0.0",
+                "profile_ref": {"id": base_profile.profile_id},
+                **override_fields,
+            },
+            profile=base_profile,
+        )
+        if override_fields
+        else None
+    )
+    finance = merge_effective(base_profile, overrides)
     heater_yaml = HEATER_YAML if bounded else HEATER_UNBOUNDED_YAML
     load_yaml = LOAD_YAML if bounded else LOAD_UNBOUNDED_YAML
     docs = _device_docs(heater_yaml=heater_yaml, load_yaml=load_yaml)
@@ -195,13 +228,13 @@ def _inputs(*, resolution="1h", start_year=2024, rate="12",
         models["gen1"] = _contribution(grid_yaml)
     result = validate_assembly_doc(
         doc, finance_snapshots={"obj-finance": finance}, device_documents=docs,
+        operation_years=operation_years,
     )
     assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
     evaluation = EvaluationInput(
         evaluation_years=1 + operation_years, construction_period=1, operation_years=operation_years,
         discount_rate=discount_rate,
         construction_payments=(ConstructionPayment(t=0, ratio="1"),),
-        maintenance_expenses=(),
     )
     mat = materialize_non_predictive_series(result.artifact, {}, operation_years=operation_years)
     config = CalculationConfig(
@@ -246,7 +279,8 @@ def test_zero_rate_non_economic_still_real_peak(tmp_path, resolution):
         (2024, month) for month in range(1, 13)
     ]
     for row in rows:
-        assert row["billing_id"] == "first"
+        assert row["instance_id"] == "grid1"
+        assert row["interface_id"] == "supply"
         assert row["financial_year"] == 2
         assert row["peak_unit"] == "kW"
         assert float(row["peak_power"]) == pytest.approx(POWER_KW, abs=1e-5)
@@ -256,15 +290,17 @@ def test_zero_rate_non_economic_still_real_peak(tmp_path, resolution):
 
 
 def test_two_rates_same_meter_no_energy_tariff(tmp_path):
-    """Two user-declared charges on the same physical meter are independent."""
+    """Two user-declared capacity charges on the same bus are independent."""
     facts, sealed, bundle = _solved(_inputs(second_rate="4"), tmp_path)
     sources = read_bundle_records(bundle)["model_sources"]["sources"]
-    assert sources["relation:demand.second.m13"]["depends_on"] == ["relation:demand.first.m13"]
+    assert "relation:demand.grid1.supply.m13" in sources
+    assert "relation:demand.heater1.electricity_in.m13" in sources
     rows = facts["monthly_demand"]
     assert len(rows) == 24
-    assert [(row["billing_id"], row["calendar_month"]) for row in rows] == [
-        (billing, month)
-        for billing in ("first", "second") for month in range(1, 13)
+    assert [(row["instance_id"], row["interface_id"], row["calendar_month"]) for row in rows] == [
+        (inst, iface, month)
+        for inst, iface in (("grid1", "supply"), ("heater1", "electricity_in"))
+        for month in range(1, 13)
     ]
     first, second = rows[:12], rows[12:]
     for a, b in zip(first, second, strict=True):
@@ -312,7 +348,8 @@ def test_demand_vat_gross_cash_and_income_scope(tmp_path, basis, deductible):
         * float(deductible)
     )
     assert len(facts["monthly_demand"]) == 12
-    assert all(float(r["charge"]) == pytest.approx(gross, abs=1e-4)
+    # 1.8.0: monthly_demand.charge follows contract basis (raw), while annual_operation.demand_charge is gross.
+    assert all(float(r["charge"]) == pytest.approx(base_month, abs=1e-4)
                for r in facts["monthly_demand"])
     demand_total = 12 * gross
     assert float(facts["annual_operation"][0]["demand_charge"]) == pytest.approx(
@@ -326,7 +363,7 @@ def test_demand_vat_gross_cash_and_income_scope(tmp_path, basis, deductible):
     )
     income_year2 = next(
         row for row in facts["tax_cash"]["income"]
-        if row["rule"] == "income_demand" and row["year"] == 2
+        if row["year"] == 2
     )
     assert float(income_year2["taxable_base"]) == pytest.approx(
         -(demand_total - 12 * deductible_input), abs=1e-4,
@@ -429,7 +466,7 @@ def test_nonzero_sales_vat_income_and_after_tax_npv_by_hand(
     assert float(facts["tax_cash"]["vat"][-1]["carry"]) == pytest.approx(0, abs=1e-5)
     year2 = next(
         row for row in facts["tax_cash"]["income"]
-        if row["rule"] == "income_demand" and row["year"] == 2
+        if row["year"] == 2
     )
     assert float(year2["taxable_base"]) == pytest.approx(hand_taxable, abs=1e-4)
     assert float(year2["tax"]) == pytest.approx(hand_income_paid, abs=1e-4)

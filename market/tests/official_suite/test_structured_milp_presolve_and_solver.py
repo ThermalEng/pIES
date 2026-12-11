@@ -325,7 +325,7 @@ def test_presolve_interleaved_series_nonzero_fixed_and_single_counted_objective(
         "schema": VARIABLE_MAP_SCHEMA,
         "schema_version": VARIABLE_MAP_VERSION,
         "assembly": {"id": "test_presolve", "schema_version": "1.0.0"},
-        "generator": "ies.generator.highs_milp@1.1.0",
+        "generator": "ies.generator.highs_milp@1.2.0",
         "records": RECORDS_PATH,
         "column_count": len(presolved.model.columns),
         "objective_offset": obj_offset,
@@ -355,7 +355,7 @@ def test_presolve_interleaved_series_nonzero_fixed_and_single_counted_objective(
     }
     bundle = SolverBundle(
         manifest=SolverBundleManifest(
-            bundle={"generator": "ies.generator.highs_milp@1.1.0", "contract": "ies.solver-bundle.mps@1.0.0"},
+            bundle={"generator": "ies.generator.highs_milp@1.2.0", "contract": "ies.solver-bundle.mps@1.0.0"},
             inputs=[
                 {"path": PROBLEM_PATH, "media_type": "application/mps"},
                 {"path": PARAMETERS_PATH, "media_type": "application/json"},
@@ -1988,96 +1988,196 @@ def test_end_to_end_presolve_fixed_false_vs_true_equivalence_through_result_adap
     import milp.highs_milp as hm_mod
     from _compiler_testkit import HIGHS_MILP_PROVIDER
     from bundle_testkit import materialized_file
-    from iesplan.computation import PRIMAL_SOLUTION_OUTPUT_PATH, CalculationConfig
-    from iesplan.finance import EffectiveFinanceConfig
+    from device_testkit import validate_assembly_doc
+    from iesplan.computation import (
+        PRIMAL_SOLUTION_OUTPUT_PATH,
+        CalculationConfig,
+        materialize_non_predictive_series,
+    )
+    from iesplan.core.yamlmini import load as yaml_load
+    from iesplan.devices.parser2 import parse_device_model_v2
+    from iesplan.finance import EffectiveFinanceConfig, EvaluationInput
+    from iesplan.modeling import build_math_contribution
     from legacy_solve_testkit import (
         parse_highs_solution,
         restore_bundle_solution,
         succeeded_receipt,
         v1_sol_to_primal_json,
     )
-    from test_finance_s2_execution import _money
-    from test_p3_network_boundaries import _case
     from test_p3_port_network import SOURCE
-    from test_p3_system_equations import _attach, _block
     from test_project_model import LOAD_YAML
 
-    inputs, doc, documents = _case(
-        {"source": SOURCE, "load": LOAD_YAML.replace("heat", "electricity")},
-        {"delivery": {"from": "source.power_out", "to": "load.electricity_in"}},
-        {"load": {"electricity_demand": {"mode": "constant", "value": 4}}},
-    )
-    finance = inputs[3].to_dict()
-    finance["energy_prices"]["heat_import"].update(
-        {"carrier": "electricity", "value": _money("1", "CNY/kWh")}
-    )
-    finance["demand_charges"] = {"fee": {"rate": _money("33", "CNY/kW")}}
-    finance["finance_types"]["dispatch"] = {
-        "period_variable_om": {
-            "items": {
-                "service": {"linear": {"energy": {"unit_cost": _money("1", "CNY/kWh")}}}
+    raw_texts = {"source": SOURCE, "load": LOAD_YAML.replace("heat", "electricity")}
+    documents = {}
+    models = {}
+    for inst, text in raw_texts.items():
+        raw = yaml_load(text)
+        if inst == "source":
+            raw["properties"]["fixture_scale"] = {
+                "value": 1,
+                "unit": "1",
+                "valid_range": {"minimum": 1, "maximum": 1},
             }
-        }
-    }
-    effective = EffectiveFinanceConfig.from_dict(finance)
-    inputs = (*inputs[:3], effective, *inputs[4:])
-    doc["devices"]["source"]["asset_origin"] = "new"
-    doc["finance_binding"]["instances"]["source"] = {
-        "type": "costed",
-        "finance_type": "dispatch",
-        "drivers": {"energy": {"interface": "power_out", "aggregation": "integrate_positive"}},
-    }
-    doc["tariff_bindings"] = {
-        "purchase": {
-            "price": "heat_import",
-            "instance": "load",
-            "interface": "electricity_in",
-            "aggregation": "integrate_positive",
-        }
-    }
-    doc["demand_bindings"] = {
-        "peak": {"charge": "fee", "instance": "source", "interface": "power_out"}
-    }
-    doc["planning"]["objective"] = {
-        "sense": "minimize",
-        "expression": (
-            "purchase__period_energy_purchase + source__period_variable_om"
-            " + peak__period_demand_charge"
-        ),
-    }
-    block = _block()
-    block["constants"] = {"zero_kw": {"value": 0, "unit": "kW"}}
-    block["references"] = {
-        "supply": {"kind": "interface", "instance": "source", "interface": "power_out"}
-    }
-    block["variables"] = {
-        "dispatch": {"unit": "kW", "valid_range": {"minimum": 0, "maximum": None}},
-        "idle_zero": {"unit": "kW", "valid_range": {"minimum": 0, "maximum": 0}},
-    }
-    block["relations"] = [
-        {"id": "actual", "expression": "dispatch[t] = supply[t]"},
-        {"id": "idle_link", "expression": "idle_zero[t] = zero_kw"},
-    ]
-    checked, base_inputs = _attach(
-        inputs,
-        doc,
-        documents,
-        block,
-        outputs=[
-            {"block": "account", "variable": "dispatch"},
-            {"block": "account", "variable": "idle_zero"},
-        ],
-    )
-    assert checked.ok, [(d.location, d.params) for d in checked.diagnostics]
+        parsed = parse_device_model_v2(raw, file=f"{inst}.yaml")
+        assert parsed.ok, parsed.diagnostics
+        document = parsed.document
+        documents[document.device.id] = document
+        built = build_math_contribution(document)
+        assert built.ok, built.diagnostics
+        models[inst] = built.contribution
 
-    artifact, models, materialized, eff_finance, base_cfg, evaluation = base_inputs
+    eff_finance = EffectiveFinanceConfig.from_dict(
+        {
+            "schema": "ies.effective-finance-config",
+            "schema_version": "1.0.0",
+            "profile_id": "presolve-equiv",
+            "currency": "CNY",
+            "base_year": 2025,
+            "price_basis": "tax_inclusive",
+            "credit_pools": {},
+            "tax_categories": {
+                "op_elec": {
+                    "kind": "operating",
+                    "display_name": "电力运维与购电",
+                    "vat_rate": {"value": "0", "unit": "1"},
+                    "deductible_ratio": {"value": "1", "unit": "1"},
+                    "credit_pool": None,
+                    "cit_included": True,
+                }
+            },
+            "surtaxes": {},
+            "income_tax": {
+                "enabled": False,
+                "rate": {"value": "0.25", "unit": "1"},
+                "loss_carryforward_years": 5,
+                "opening_losses": [],
+            },
+            "net_cashflows": {},
+            "amounts": {},
+            "cash_movements": {},
+            "assets": {},
+        }
+    )
+    block = {
+        "constants": {"zero_kw": {"value": 0, "unit": "kW"}},
+        "references": {
+            "supply": {"kind": "interface", "instance": "source", "interface": "power_out"}
+        },
+        "variables": {
+            "dispatch": {"unit": "kW", "valid_range": {"minimum": 0, "maximum": None}},
+            "idle_zero": {"unit": "kW", "valid_range": {"minimum": 0, "maximum": 0}},
+        },
+        "relations": [
+            {"id": "actual", "expression": "dispatch[t] = supply[t]"},
+            {"id": "idle_link", "expression": "idle_zero[t] = zero_kw"},
+        ],
+    }
+    doc = {
+        "schema": "ies.assembly",
+        "schema_version": "1.0.0",
+        "assembly": {"id": "presolve_equiv", "name": "Presolve Equivalence"},
+        "project_baseline": {"resolution": "1h", "start_year": 2025, "scenario_mode": "single"},
+        "devices": {
+            "source": {
+                "definition": {"id": models["source"].device_id},
+                "asset_origin": "new",
+                "properties": {},
+                "predefined_interfaces": {},
+                "economics": {
+                    "maintenance": [
+                        {
+                            "id": "service",
+                            "kind": "interface_flow",
+                            "tax_category": "op_elec",
+                            "interface": "power_out",
+                            "aggregation": "integrate_positive",
+                            "unit_cost": {"value": "1", "unit": "CNY/kWh"},
+                        }
+                    ]
+                },
+            },
+            "load": {
+                "definition": {"id": models["load"].device_id},
+                "asset_origin": "existing",
+                "properties": {},
+                "predefined_interfaces": {
+                    "electricity_demand": {"mode": "constant", "value": 4},
+                },
+                "economics": {
+                    "energy_tariffs": {
+                        "electricity_in": {
+                            "direction": "purchase",
+                            "tax_category": "op_elec",
+                            "aggregation": "integrate_positive",
+                            "pricing": {
+                                "kind": "constant",
+                                "value": {"value": "1", "unit": "CNY/kWh"},
+                            },
+                            "max_capacity_charge": {
+                                "tax_category": "op_elec",
+                                "rate": {"value": "33", "unit": "CNY/kW"},
+                            },
+                        }
+                    }
+                },
+            },
+        },
+        "connections": {"delivery": {"from": "source.power_out", "to": "load.electricity_in"}},
+        "finance": {
+            "ref": {"kind": "object", "object_id": "obj-finance", "media_type": "application/yaml"},
+            "profile_id": "presolve-equiv",
+        },
+        "planning": {
+            "objective": {
+                "sense": "minimize",
+                "expression": (
+                    "load__electricity_in__energy_purchase + source__maintenance"
+                    " + load__electricity_in__max_capacity_charge"
+                ),
+            },
+            "variables": {
+                "fixture_scale": {
+                    "device_ref": "source",
+                    "parameter": "fixture_scale",
+                    "unit": "1",
+                    "lower_bound": "1",
+                    "upper_bound": "1",
+                }
+            },
+            "constraints": {},
+        },
+        "system_equations": {"account": block},
+        "outputs": {
+            "series": [],
+            "metrics": [],
+            "system_series": [
+                {"block": "account", "variable": "dispatch"},
+                {"block": "account", "variable": "idle_zero"},
+            ],
+        },
+        "extensions": {},
+    }
+    checked = validate_assembly_doc(
+        doc, device_documents=documents, finance_snapshots={"obj-finance": eff_finance}
+    )
+    assert checked.ok, [(d.code, d.location, d.params) for d in checked.diagnostics]
+    artifact = checked.artifact
+    assert artifact is not None
+    materialized = materialize_non_predictive_series(artifact, {}, operation_years=1)
+    evaluation = EvaluationInput(
+        evaluation_years=1,
+        construction_period=0,
+        operation_years=1,
+        discount_rate=0.0,
+        construction_payments=(),
+    )
     cfg_off = CalculationConfig(
-        mode=base_cfg.mode,
-        generator=base_cfg.generator,
-        solver=base_cfg.solver,
-        precision=base_cfg.precision,
+        mode="planning",
+        generator=HIGHS_MILP_PROVIDER.ref,
+        solver="ies.solver.highs@1.16.1",
+        precision="medium",
         time_limit_seconds=30,
-        outputs=list(base_cfg.outputs),
+        outputs=["solution"],
         options={"generator": {"acceleration": {"mode": "off"}}},
     )
     gen_inputs = (artifact, models, materialized, eff_finance, cfg_off, evaluation)

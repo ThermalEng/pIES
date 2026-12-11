@@ -1,22 +1,21 @@
-"""F2 domain input: occurrence identities, tax/asset references and sparse parameters."""
+"""F2 domain input (1.8.0): cash_movements, composite assets, surtaxes, and sparse overrides."""
+
+from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import FrozenInstanceError
 from decimal import Decimal
 
 import pytest
-from test_finance_s1_triplet_contract import _valid_profile_dict
 from test_p3_f1_contract import _amount, _money, _patch, _profile_data
 
 from iesplan.finance import (
     AmountPeriod,
-    AssetBaseFrom,
-    DerivedTaxRule,
     EffectiveFinanceConfig,
     FinanceOverrides,
     FinanceProfile,
     FinanceTripletError,
-    Money,
+    SurtaxRule,
     asset_basis_sources,
     cash_movement_occurrences,
     effective_from_yaml,
@@ -28,21 +27,33 @@ from iesplan.finance import (
 
 def _fixture():
     data = _profile_data()
-    data["amounts"] = {"purchase_quote": _amount(), "service_quote": _amount()}
+    data["income_tax"]["enabled"] = True
+    data["amounts"] = {
+        "purchase_quote": _amount(),
+        "install_quote": _amount(),
+        "service_quote": _amount(),
+    }
     for definition in data["amounts"].values():
         definition["constant"] = _money("100")
     data["cash_movements"] = {
         "purchase_invoice": {
             "amount": {"kind": "amount", "id": "purchase_quote", "period": {"kind": "scalar"}},
-            "price_basis": "tax_inclusive",
             "direction": "outflow",
+            "tax_category": "op_cap_feed",
             "recognition": {"kind": "at", "at": {"kind": "financial_year", "year": 0}},
             "payments": [{"offset": 0, "ratio": "0.4"}, {"offset": 2, "ratio": "0.6"}],
         },
+        "install_invoice": {
+            "amount": {"kind": "amount", "id": "install_quote", "period": {"kind": "scalar"}},
+            "direction": "outflow",
+            "tax_category": None,
+            "recognition": {"kind": "at", "at": {"kind": "financial_year", "year": 1}},
+            "payments": [{"offset": 0, "ratio": "1"}],
+        },
         "service": {
             "amount": {"kind": "amount", "id": "service_quote", "period": {"kind": "scalar"}},
-            "price_basis": "tax_exclusive",
             "direction": "outflow",
+            "tax_category": "op_maint",
             "recognition": {"kind": "each", "axis": "financial_year", "first": 1, "last": 2},
             "payments": [{"offset": 0, "ratio": "1"}],
         },
@@ -55,52 +66,25 @@ def _fixture():
                 "basis": "net_basis",
                 "period": {"kind": "financial_year", "year": 0},
             },
+            "tax_category": "cap_equip",
             "capitalized_at": {"kind": "financial_year", "year": 1},
             "available_from": 1,
         }
     }
-    data["tax_rules"] = deepcopy(_valid_profile_dict()["tax_rules"])
-    vat = data["tax_rules"]["op_vat"]
-    for field in ("in_tax", "out_tax", "om_input_tax", "maintenance_input_tax"):
-        vat[field] = []
-    vat["movement_input_tax"] = [
-        {
-            "movement": "service",
-            "rate": _money("0.1", "1"),
-            "deductible_ratio": _money("1", "1"),
-            "confirmation": {
-                "method": "explicit_schedule",
-                "occurrences": [
-                    {"at": {"kind": "financial_year", "year": 2}, "schedule": [{"period": 25, "ratio": "1"}]},
-                    {"at": {"kind": "financial_year", "year": 1}, "schedule": [{"period": 13, "ratio": "1"}]},
-                ],
+    data["surtaxes"] = {
+        "surcharge": {
+            "display_name": "附加税",
+            "axis": "tax_month",
+            "base_from": {
+                "kind": "tax",
+                "source": {"kind": "pool", "id": "main_pool"},
+                "measure": "paid",
+                "period": {"kind": "current"},
             },
+            "rate": _money("0.04", "1"),
+            "payment_lag": 1,
+            "cit_deductible": True,
         }
-    ]
-    income = data["tax_rules"]["cit_rule"]
-    income["depreciation"] = [
-        {
-            "base_from": {"kind": "asset", "id": "asset_a"},
-            "method": "straight_line",
-            "life_years": 5,
-            "residual": _money("0"),
-            "first_year": 1,
-        }
-    ]
-    income["movement_cost"] = ["service"]
-    income["derived_tax_cost"] = ["surcharge"]
-    data["tax_rules"]["surcharge"] = {
-        "kind": "derived_tax",
-        "label_ref": "vat_label",
-        "axis": "tax_month",
-        "base_from": {
-            "kind": "tax",
-            "source": {"kind": "pool", "id": "main_pool"},
-            "measure": "paid",
-            "period": {"kind": "current"},
-        },
-        "rate": _money("0.04", "1"),
-        "payment_lag": 1,
     }
     return data
 
@@ -116,20 +100,19 @@ def test_f2_complete_input_roundtrip_and_owned_occurrence_ids():
     purchase = profile.cash_movements["purchase_invoice"]
     assert purchase.payments[1].ratio == Decimal("0.6")
     assert purchase.recognition.at.period == 0
+    assert purchase.tax_category == "op_cap_feed"
     assert profile.assets["asset_a"].capitalized_at.year == 1
-    assert isinstance(profile.tax_rules["cit_rule"].depreciation[0].base_from, AssetBaseFrom)
-    assert isinstance(profile.tax_rules["surcharge"], DerivedTaxRule)
-    occurrences = profile.tax_rules["op_vat"].movement_input_tax[0].confirmation.occurrences
-    assert [(item.at.period, item.schedule[0].period) for item in occurrences] == [(1, 13), (2, 25)]
+    assert profile.assets["asset_a"].tax_category == "cap_equip"
+    assert isinstance(profile.surtaxes["surcharge"], SurtaxRule)
     effective = merge_effective(profile, None)
     assert EffectiveFinanceConfig.from_dict(effective.to_dict()).to_dict() == effective.to_dict()
     assert effective_from_yaml(effective_to_yaml(effective)).to_dict() == effective.to_dict()
     raw["cash_movements"]["purchase_invoice"]["payments"][0]["ratio"] = "1"
     assert purchase.payments[0].ratio == Decimal("0.4")
     with pytest.raises(TypeError):
-        profile.assets["other"] = profile.assets["asset_a"]
+        profile.assets["other"] = profile.assets["asset_a"]  # type: ignore[index]
     with pytest.raises(FrozenInstanceError):
-        purchase.payments = ()
+        purchase.payments = ()  # type: ignore[misc]
 
 
 def test_prepaid_occurrence_remains_an_independent_signed_transaction():
@@ -152,7 +135,9 @@ def test_prepaid_occurrence_remains_an_independent_signed_transaction():
         {"recognition": {"kind": "at", "at": {"kind": "tax_month", "month": 0}}},
         {"amount": {"kind": "amount", "id": "missing", "period": {"kind": "scalar"}}},
         {"amount": {"kind": "amount", "id": "service_quote", "period": {"kind": "current"}}},
-        {"price_basis": "guess"},
+        {"price_basis": "tax_inclusive"},
+        {"tax_category": "cap_equip"},
+        {"tax_category": "ghost_cat"},
         {"direction": "unknown"},
     ],
 )
@@ -176,14 +161,13 @@ def test_asset_combinations_keep_original_sources_periods_and_exact_shares():
                 "period": {"kind": "financial_year", "year": 0},
             },
         },
-        "initial": {
+        "install": {
             "coefficient": _money("0.4", "1"),
             "source": {
-                "kind": "cost",
-                "path": "pv_system.upfront_capex",
-                "scope": {"kind": "instances", "instances": ["pv2", "pv1"]},
+                "kind": "movement",
+                "id": "install_invoice",
                 "basis": "net_basis",
-                "period": {"kind": "scalar"},
+                "period": {"kind": "financial_year", "year": 1},
             },
         },
     }
@@ -194,12 +178,10 @@ def test_asset_combinations_keep_original_sources_periods_and_exact_shares():
     }
     profile = FinanceProfile.from_dict(raw)
     leaves = asset_basis_sources(profile, profile.assets["asset_a"].basis_from)
-    assert [(leaf.source.kind, leaf.share) for leaf in leaves] == [
-        ("cost", Decimal("0.4")),
-        ("movement", Decimal("0.6")),
+    assert [(leaf.source.id, leaf.source.period.year, leaf.share) for leaf in leaves] == [
+        ("install_invoice", 1, Decimal("0.4")),
+        ("purchase_invoice", 0, Decimal("0.6")),
     ]
-    assert leaves[1].source.period.year == 0
-    assert leaves[0].source.scope.instances == ("pv1", "pv2")
 
 
 @pytest.mark.parametrize(
@@ -219,10 +201,10 @@ def test_asset_combinations_keep_original_sources_periods_and_exact_shares():
         },
         {"kind": "movement", "id": "service", "basis": "net_basis", "period": {"kind": "current"}},
         {
-            "kind": "cost",
-            "path": "pv_system.annual_fixed_om",
+            "kind": "device_cost",
+            "instance": "pv1",
+            "target": "construction.equip",
             "basis": "net_basis",
-            "scope": {"kind": "all_new_instances"},
             "period": {"kind": "scalar"},
         },
         {
@@ -234,121 +216,85 @@ def test_asset_combinations_keep_original_sources_periods_and_exact_shares():
         {"kind": "amount", "id": "purchase_quote", "period": {"kind": "scalar"}},
     ],
 )
-def test_asset_basis_rejects_noncapital_roots_hand_filled_constants_or_current(basis):
-    raw = _fixture()
-    raw["assets"]["asset_a"]["basis_from"] = basis
+def test_asset_basis_rejects_non_movement_roots_hand_filled_constants_or_current(basis):
+    effective_doc = merge_effective(FinanceProfile.from_dict(_fixture()), None).to_dict()
+    effective_doc["assets"]["asset_a"]["basis_from"] = basis
     with pytest.raises(FinanceTripletError):
-        FinanceProfile.from_dict(raw)
+        EffectiveFinanceConfig.from_dict(effective_doc)
 
 
 @pytest.mark.parametrize(
     "mutate",
     [
-        lambda data: data["tax_rules"]["op_vat"]["movement_input_tax"].append(
-            deepcopy(data["tax_rules"]["op_vat"]["movement_input_tax"][0])
+        lambda data: data["cash_movements"]["purchase_invoice"].update(direction="inflow"),
+        lambda data: data["cash_movements"]["purchase_invoice"].update(tax_category="op_maint"),
+        lambda data: data["assets"]["asset_a"].update(tax_category="op_maint"),
+        lambda data: data["assets"]["asset_a"].update(tax_category="ghost_cat"),
+        lambda data: data["assets"]["asset_a"]["basis_from"].update(
+            period={"kind": "financial_year", "year": 9}
         ),
-        lambda data: data["cash_movements"]["service"].update(direction="inflow"),
-        lambda data: data["tax_rules"]["cit_rule"]["movement_cost"].append("purchase_invoice"),
-        lambda data: data["tax_rules"]["cit_rule"]["derived_tax_cost"].append("unknown"),
-        lambda data: data["tax_rules"]["cit_rule"]["depreciation"][0]["base_from"].update(id="unknown"),
-        lambda data: data["assets"]["asset_a"].update(available_from=2),
+        lambda data: data["assets"].update(asset_b=deepcopy(data["assets"]["asset_a"])),
     ],
 )
-def test_tax_rules_reject_wrong_direction_repeated_claims_and_expense_capital_conflict(mutate):
+def test_asset_and_movement_reject_wrong_direction_cit_conflict_or_double_claim(mutate):
     raw = _fixture()
     mutate(raw)
     with pytest.raises(FinanceTripletError):
         FinanceProfile.from_dict(raw)
 
 
-@pytest.mark.parametrize(
-    "occurrences",
-    [
-        [{"at": {"kind": "financial_year", "year": 1}, "schedule": [{"period": 13, "ratio": "0.5"}]}],
-        [
-            {
-                "at": {"kind": "financial_year", "year": 1},
-                "schedule": [{"period": 13, "ratio": "0.5"}, {"period": 13, "ratio": "0.5"}],
-            }
-        ],
-        [{"at": {"kind": "financial_year", "year": 1}, "schedule": [{"period": 13, "ratio": "1"}]}] * 2,
-    ],
-)
-def test_each_vat_schedule_is_per_occurrence_not_a_shared_sum(occurrences):
+def test_surtax_rate_ratio_bounds_and_measure_validation():
     raw = _fixture()
-    raw["tax_rules"]["op_vat"]["movement_input_tax"][0]["confirmation"]["occurrences"] = occurrences
-    with pytest.raises(FinanceTripletError):
+    raw["surtaxes"]["surcharge"]["rate"] = _money("1.2", "1")
+    with pytest.raises(FinanceTripletError, match="不得超过 1"):
+        FinanceProfile.from_dict(raw)
+    raw = _fixture()
+    raw["surtaxes"]["surcharge"]["base_from"]["measure"] = "inferred_tax"
+    with pytest.raises(FinanceTripletError, match="不适用于税额来源"):
         FinanceProfile.from_dict(raw)
 
 
-def test_derived_rate_is_nonnegative_not_a_tax_name_branch_or_bounded_to_one():
-    raw = _fixture()
-    raw["tax_rules"]["surcharge"]["rate"] = _money("1.2", "1")
-    profile = FinanceProfile.from_dict(raw)
-    assert profile.tax_rules["surcharge"].rate.value == Decimal("1.2")
-    raw["tax_rules"]["surcharge"]["base_from"]["measure"] = "inferred_tax"
-    with pytest.raises(FinanceTripletError):
-        FinanceProfile.from_dict(raw)
-
-
-def test_f2_overrides_replace_only_declared_parameters_without_changing_identities(monkeypatch):
+def test_f2_overrides_replace_parameters_and_add_project_entries():
     profile = FinanceProfile.from_dict(_fixture())
     patch = _patch(
         profile,
         cash_movements={"purchase_invoice": {"payments": [{"offset": 0, "ratio": "1"}]}},
         assets={"asset_a": {"capitalized_at": {"kind": "tax_month", "month": 12}}},
-        tax_rules={
-            "surcharge": {"rate": _money("0.05", "1"), "payment_lag": 2},
-            "op_vat": {"movement_input_tax": {"service": {"rate": _money("0.2", "1")}}},
-        },
+        surtaxes={"surcharge": {"rate": _money("0.05", "1"), "payment_lag": 2}},
     )
     overrides = FinanceOverrides.from_dict(patch, profile=profile)
     patch["cash_movements"]["purchase_invoice"]["payments"][0]["ratio"] = "0"
-
-    def unexpected(*args, **kwargs):
-        raise AssertionError("trusted typed parameters must not be reparsed")
-
-    monkeypatch.setattr(Money, "from_dict", unexpected)
     effective = merge_effective(profile, overrides)
     assert effective.cash_movements["purchase_invoice"].payments[0].ratio == Decimal("1")
-    assert (
-        effective.cash_movements["purchase_invoice"].amount
-        is profile.cash_movements["purchase_invoice"].amount
-    )
+    assert effective.cash_movements["purchase_invoice"].amount.id == "purchase_quote"
     assert effective.assets["asset_a"].capitalized_at.month == 12
-    assert effective.tax_rules["surcharge"].rate.value == Decimal("0.05")
-    assert effective.tax_rules["surcharge"].payment_lag == 2
-    assert effective.tax_rules["op_vat"].movement_input_tax[0].rate.value == Decimal("0.2")
-    assert effective.tax_rules["cit_rule"].movement_cost == ("service",)
-    assert effective.tax_rules["cit_rule"].derived_tax_cost == ("surcharge",)
+    assert effective.surtaxes["surcharge"].rate.value == Decimal("0.05")
+    assert effective.surtaxes["surcharge"].payment_lag == 2
 
 
 @pytest.mark.parametrize(
     "patch",
     [
-        {"cash_movements": {"unknown": {"payments": [{"offset": 0, "ratio": "1"}]}}},
-        {"cash_movements": {"service": {"direction": "inflow"}}},
+        {"cash_movements": {"purchase_invoice": {"direction": "inflow"}}},
+        {"cash_movements": {"purchase_invoice": {"tax_category": "op_maint"}}},
+        {"assets": {"asset_a": {"tax_category": "op_maint"}}},
         {
-            "cash_movements": {
-                "service": {
-                    "amount": {"kind": "amount", "id": "purchase_quote", "period": {"kind": "scalar"}}
+            "surtaxes": {
+                "surcharge": {
+                    "base_pool": "main_pool",
+                    "base_from": {
+                        "kind": "tax",
+                        "source": {"kind": "pool", "id": "main_pool"},
+                        "measure": "paid",
+                        "period": {"kind": "current"},
+                    },
                 }
             }
         },
-        {"assets": {"asset_a": {"basis_from": {"id": "service"}}}},
-        {"tax_rules": {"surcharge": {"axis": "financial_year"}}},
-        {"tax_rules": {"cit_rule": {"movement_cost": []}}},
-        {"tax_rules": {"op_vat": {"movement_input_tax": {"unknown": {"rate": _money("0.1", "1")}}}}},
-        {
-            "tax_rules": {
-                "op_vat": {
-                    "movement_input_tax": {"service": {"confirmation": {"method": "recognition_period"}}}
-                }
-            }
-        },
+        {"surtaxes": {"surcharge": {"axis": "financial_year"}}},
     ],
 )
-def test_f2_sparse_overrides_do_not_add_identities_change_scope_or_method(patch):
+def test_f2_overrides_reject_invalid_scope_or_conflicts(patch):
     profile = FinanceProfile.from_dict(_fixture())
     with pytest.raises(FinanceTripletError):
         FinanceOverrides.from_dict(_patch(profile, **patch), profile=profile)
@@ -360,38 +306,12 @@ def test_f2_sparse_overrides_do_not_add_identities_change_scope_or_method(patch)
         merge_effective(profile, unbound)
 
 
-def test_vat_override_replaces_complete_occurrence_schedules_by_movement_identity():
-    profile = FinanceProfile.from_dict(_fixture())
-    rows = [
-        {
-            "at": {"kind": "financial_year", "year": year},
-            "schedule": [{"period": year * 12 + 2, "ratio": "1"}],
-        }
-        for year in (1, 2)
-    ]
-    overrides = FinanceOverrides.from_dict(
-        _patch(
-            profile,
-            tax_rules={
-                "op_vat": {
-                    "movement_input_tax": {"service": {"confirmation": {"occurrences": rows}}},
-                }
-            },
-        ),
-        profile=profile,
-    )
-    effective = merge_effective(profile, overrides)
-    occurrences = effective.tax_rules["op_vat"].movement_input_tax[0].confirmation.occurrences
-    assert [occ.schedule[0].period for occ in occurrences] == [14, 26]
-    assert occurrences[0].at.period == 1
-
-
 def test_entity_cycles_are_not_mistaken_for_same_period_dependencies():
     raw = _fixture()
     raw["amounts"]["tax_followup"] = _amount(
         {
             "kind": "tax",
-            "source": {"kind": "rule", "id": "cit_rule"},
+            "source": {"kind": "income_tax"},
             "measure": "paid",
             "period": {"kind": "financial_year", "year": 1},
         }
@@ -399,18 +319,51 @@ def test_entity_cycles_are_not_mistaken_for_same_period_dependencies():
     raw["cash_movements"]["followup"] = {
         "amount": {"kind": "amount", "id": "tax_followup", "period": {"kind": "scalar"}},
         "direction": "outflow",
-        "price_basis": "tax_inclusive",
+        "tax_category": "op_maint",
         "recognition": {"kind": "at", "at": {"kind": "financial_year", "year": 2}},
         "payments": [{"offset": 0, "ratio": "1"}],
     }
-    raw["tax_rules"]["cit_rule"]["movement_cost"].append("followup")
     profile = FinanceProfile.from_dict(raw)
     assert profile.cash_movements["followup"].recognition.at.year == 2
 
+    # 改为同期间 current 引用 -> 触发完整同期间 DAG 循环拦截
+    same_period = deepcopy(raw)
+    same_period["amounts"]["tax_followup"] = _amount(
+        {
+            "kind": "tax",
+            "source": {"kind": "income_tax"},
+            "measure": "paid",
+            "period": {"kind": "current"},
+        },
+        axis="financial_year",
+    )
+    same_period["cash_movements"]["followup"]["amount"]["period"] = {"kind": "current"}
+    with pytest.raises(FinanceTripletError, match="循环引用"):
+        FinanceProfile.from_dict(same_period)
 
-def test_source_share_does_not_implicitly_expand_to_named_assets():
+
+def test_net_cashflows_uses_amount_ref_and_rejects_retired_source_share():
     raw = _fixture()
+    raw["amounts"]["asset_basis"] = _amount(
+        {
+            "kind": "asset",
+            "id": "asset_a",
+            "measure": "basis",
+            "period": {"kind": "scalar"},
+        },
+        coefficient=_money("0.1", "1"),
+    )
     raw["net_cashflows"] = {
+        "recovery": {
+            "at": {"kind": "evaluation_end"},
+            "direction": "inflow",
+            "amount": {"kind": "amount_ref", "id": "asset_basis"},
+        }
+    }
+    assert FinanceProfile.from_dict(raw) is not None
+
+    retired = _fixture()
+    retired["net_cashflows"] = {
         "recovery": {
             "at": {"kind": "evaluation_end"},
             "direction": "inflow",
@@ -421,8 +374,8 @@ def test_source_share_does_not_implicitly_expand_to_named_assets():
             },
         }
     }
-    with pytest.raises(FinanceTripletError, match="资产使用amount_ref"):
-        FinanceProfile.from_dict(raw)
+    with pytest.raises(FinanceTripletError, match="fixed/amount_ref"):
+        FinanceProfile.from_dict(retired)
 
 
 def test_period_helper_preserves_current_axis_and_explicit_summation():
@@ -437,20 +390,13 @@ def test_period_helper_preserves_current_axis_and_explicit_summation():
     )
 
 
-@pytest.mark.parametrize("target", ["payments", "confirmation"])
-def test_proportion_sum_is_exact_beyond_default_decimal_context(target):
+def test_proportion_sum_is_exact_beyond_default_decimal_context():
     raw = _fixture()
     almost_zero = "0.00000000000000000000000000001"
-    if target == "payments":
-        raw["cash_movements"]["service"]["payments"] = [
-            {"offset": 0, "ratio": "1"},
-            {"offset": 1, "ratio": almost_zero},
-        ]
-    else:
-        raw["tax_rules"]["op_vat"]["movement_input_tax"][0]["confirmation"]["occurrences"][0]["schedule"] = [
-            {"period": 25, "ratio": "1"},
-            {"period": 26, "ratio": almost_zero},
-        ]
+    raw["cash_movements"]["service"]["payments"] = [
+        {"offset": 0, "ratio": "1"},
+        {"offset": 1, "ratio": almost_zero},
+    ]
     with pytest.raises(FinanceTripletError, match="精确"):
         FinanceProfile.from_dict(raw)
 
@@ -469,29 +415,28 @@ def test_new_same_id_profile_rebinds_f2_patches_to_new_uncovered_sources():
     new_data["amounts"]["replacement_quote"] = _amount()
     new_data["amounts"]["replacement_quote"]["constant"] = _money("200")
     new_data["cash_movements"]["purchase_invoice"]["amount"]["id"] = "replacement_quote"
-    new_data["assets"]["asset_a"]["basis_from"] = {
-        "kind": "cost",
-        "path": "pv_system.upfront_capex",
-        "basis": "net_basis",
-        "scope": {"kind": "instances", "instances": ["pv1"]},
-        "period": {"kind": "scalar"},
-    }
     second = FinanceProfile.from_dict(new_data)
     effective = merge_effective(second, overrides)
     assert effective.cash_movements["purchase_invoice"].amount.id == "replacement_quote"
     assert effective.cash_movements["purchase_invoice"].payments[0].ratio == Decimal("1")
-    assert effective.assets["asset_a"].basis_from.kind == "cost"
     assert effective.assets["asset_a"].capitalized_at.month == 12
 
 
-def test_asset_upfront_cost_cannot_use_an_annual_period():
+def test_asset_basis_from_amount_must_use_scalar_period():
     raw = _fixture()
+    raw["amounts"]["annual_basis"] = _amount(
+        {
+            "kind": "movement",
+            "id": "install_invoice",
+            "basis": "net_basis",
+            "period": {"kind": "financial_year", "year": 1},
+        },
+        axis="financial_year",
+    )
     raw["assets"]["asset_a"]["basis_from"] = {
-        "kind": "cost",
-        "path": "pv_system.upfront_capex",
-        "basis": "net_basis",
-        "scope": {"kind": "all_new_instances"},
+        "kind": "amount",
+        "id": "annual_basis",
         "period": {"kind": "financial_year", "year": 1},
     }
-    with pytest.raises(FinanceTripletError, match="期间|来源轴"):
+    with pytest.raises(FinanceTripletError, match="scalar"):
         FinanceProfile.from_dict(raw)

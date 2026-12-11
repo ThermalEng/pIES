@@ -561,8 +561,7 @@ def test_template_prediction_created_then_confirmed_and_submitted(client, db_ses
     status, result = _submit_task(
         client, pid, user, config={"config_revision": revision},
         evaluation={"evaluation_years": 1, "construction_period": 0, "operation_years": 1,
-                    "discount_rate": 0.08, "construction_payments": [{"t": 0, "ratio": 1}],
-                    "maintenance_expenses": []},
+                    "discount_rate": 0.08, "construction_payments": [{"t": 0, "ratio": 1}]},
         idempotency_key="s1-template-prediction",
     )
     assert status == 201, result

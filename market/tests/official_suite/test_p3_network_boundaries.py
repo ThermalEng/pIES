@@ -73,8 +73,6 @@ def _case(texts, connections, predefined=None):
             "properties": {}, "predefined_interfaces": (predefined or {}).get(inst, {}),
         }
     doc["connections"] = connections
-    doc["finance_binding"] = {"instances": {inst: {"type": "none"} for inst in models}}
-    doc["tariff_bindings"], doc["demand_bindings"] = {}, {}
     doc["planning"] = {"objective": {"sense": "minimize", "expression": "0"},
                        "variables": {"fixture_scale": {
                            "device_ref": next(iter(texts)), "parameter": "fixture_scale", "unit": "1",

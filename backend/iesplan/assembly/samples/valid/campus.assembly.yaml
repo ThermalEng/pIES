@@ -23,6 +23,26 @@ devices:
         value: 200
         unit: kW
     predefined_interfaces: {}
+    economics:
+      energy_tariffs:
+        electricity_import:
+          direction: purchase
+          tax_category: op_elec
+          aggregation: integrate_positive
+          pricing:
+            kind: constant
+            value:
+              value: "0.7"
+              unit: CNY/kWh
+        electricity_export:
+          direction: sale
+          tax_category: op_elec
+          aggregation: integrate_positive
+          pricing:
+            kind: constant
+            value:
+              value: "0.4"
+              unit: CNY/kWh
   pv1:
     definition:
       id: ies.device.pv
@@ -38,6 +58,34 @@ devices:
       ambient_temperature:
         mode: constant
         value: 25
+    economics:
+      construction:
+        - id: equip
+          tax_category: cap_equip
+          fixed:
+            value: "0"
+            unit: CNY
+          linear:
+            - property: rated_capacity_kwp
+              unit_cost:
+                value: "3500"
+                unit: CNY/kW
+      maintenance:
+        - id: annual_om
+          kind: annual_constant
+          tax_category: op_maint
+          property: rated_capacity_kwp
+          unit_cost:
+            value: "35"
+            unit: CNY/kW/a
+        - id: var_om
+          kind: interface_flow
+          tax_category: op_maint
+          interface: electric_out
+          aggregation: integrate_positive
+          unit_cost:
+            value: "0.01"
+            unit: CNY/kWh
   bat1:
     definition:
       id: ies.device.battery
@@ -50,6 +98,23 @@ devices:
         value: 200
         unit: kW
     predefined_interfaces: {}
+    economics:
+      construction:
+        - id: equip
+          tax_category: cap_equip
+          linear:
+            - property: capacity_kwh
+              unit_cost:
+                value: "900"
+                unit: CNY/kWh
+      maintenance:
+        - id: annual_om
+          kind: annual_constant
+          tax_category: op_maint
+          property: capacity_kwh
+          unit_cost:
+            value: "18"
+            unit: CNY/kWh/a
   hp1:
     definition:
       id: ies.device.heat_pump
@@ -62,6 +127,31 @@ devices:
         value: 3.5
         unit: "1"
     predefined_interfaces: {}
+    economics:
+      construction:
+        - id: equip
+          tax_category: cap_equip
+          linear:
+            - property: rated_heat_kw
+              unit_cost:
+                value: "2800"
+                unit: CNY/kW
+      maintenance:
+        - id: annual_om
+          kind: annual_constant
+          tax_category: op_maint
+          property: rated_heat_kw
+          unit_cost:
+            value: "28"
+            unit: CNY/kW/a
+        - id: var_om
+          kind: interface_flow
+          tax_category: op_maint
+          interface: electricity_in
+          aggregation: integrate_positive
+          unit_cost:
+            value: "0.008"
+            unit: CNY/kWh
   elec_load:
     definition:
       id: ies.device.electric_load
@@ -114,60 +204,10 @@ finance:
     path: finance/campus.effective-finance.yaml
   profile_id: cn-north-demo
 
-finance_binding:
-  instances:
-    grid:
-      type: none
-    pv1:
-      type: costed
-      finance_type: pv_system
-      drivers:
-        capacity_kw:
-          property: rated_capacity_kwp
-        generated_kwh:
-          interface: electric_out
-          aggregation: integrate_positive
-    bat1:
-      type: costed
-      finance_type: battery_system
-      drivers:
-        energy_kwh:
-          property: capacity_kwh
-        cycled_kwh:
-          interface: electricity
-          aggregation: integrate_positive
-    hp1:
-      type: costed
-      finance_type: heat_pump_system
-      drivers:
-        heat_kw:
-          property: rated_heat_kw
-        consumed_kwh:
-          interface: electricity_in
-          aggregation: integrate_positive
-    elec_load:
-      type: none
-    heat_load:
-      type: none
-
-tariff_bindings:
-  import_meter:
-    price: grid_import
-    instance: grid
-    interface: electricity_import
-    aggregation: integrate_positive
-  export_meter:
-    price: pv_export
-    instance: grid
-    interface: electricity_export
-    aggregation: integrate_positive
-
-demand_bindings: {}
-
 planning:
   objective:
     sense: minimize
-    expression: pv1__upfront_capex + 1 year * pv1__annual_fixed_om + pv1__period_variable_om + import_meter__period_energy_purchase
+    expression: pv1__construction + pv1__maintenance + grid__electricity_import__energy_purchase
   variables:
     pv_cap:
       device_ref: pv1
@@ -178,7 +218,7 @@ planning:
   constraints:
     annual_purchase_cap:
       type: annual_purchase_cost_limit
-      expression: "import_meter__period_energy_purchase <= 900000 CNY"
+      expression: "grid__electricity_import__energy_purchase <= 900000 CNY"
 
 outputs:
   series:

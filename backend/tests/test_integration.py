@@ -317,7 +317,7 @@ def _bind_dataset(client: TestClient, user_id: int, project_id: int, revision: i
 #: 这些字段, 夹具必须经 config.patch 显式声明, 不得依赖回退。
 EXPLICIT_CALC_PATCH = {
     "mode": "fixed_operation",
-    "generator": "ies.generator.highs_milp@1.1.0",
+    "generator": "ies.generator.highs_milp@1.2.0",
     "solver": "ies.solver.highs@1.16.1",
     "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
 }
@@ -353,38 +353,16 @@ def _declare_finance(db: Session, user_id: int, pid: int) -> None:
 
 
 def _assembly_commands(instances: dict[str, Any]) -> list[dict[str, Any]]:
-    """装配两节起草命令: finance_binding 实例全覆盖(机械测试声明无成本,
-    真实项目按成本逐实例声明 costed；tariff 无计费绑定；
-    均为显式声明而非系统默认；planning 改走冻结规划修订投影)。"""
-    return [
-        {
-            "id": "c-finbind", "unit": "assembly",
-            "type": "assembly.set_finance_binding",
-            "payload": {"instances": instances},
-        },
-        {
-            "id": "c-tariff", "unit": "assembly",
-            "type": "assembly.set_tariff_bindings",
-            "payload": {"bindings": {}},
-        },
-    ]
+    """1.8.0 设备经济参数内聚在设备自身，不再有独立 assembly.set_finance_binding/tariff_bindings 命令。"""
+    return []
 
 
 def _declare_assembly_sections(
     client: TestClient, user_id: int, project_id: int, revision: int,
     instances: dict[str, Any] | None = None,
 ) -> int:
-    """经 assembly.* 起草命令显式声明装配节, 返回新修订号。"""
-    resp = client.put(
-        f"/api/projects/{project_id}/draft",
-        json={
-            "expected_revision": revision,
-            "commands": _assembly_commands(instances or {}),
-        },
-        headers=_h(client, user_id),
-    )
-    assert resp.status_code == 200, resp.text
-    return resp.json()["revision"]
+    """1.8.0 不再需要独立 assembly.set_finance_binding/tariff_bindings 起草命令。"""
+    return revision
 
 
 def _finance_instances(names: list[str]) -> dict[str, Any]:
@@ -438,7 +416,7 @@ CALC_PAYLOAD: dict[str, Any] = {
     "schema_version": "1.0.0",
     "mode": "planning",
     "predictions": [],
-    "generator": "ies.generator.highs_milp@1.1.0",
+    "generator": "ies.generator.highs_milp@1.2.0",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
     "evaluators": [],
@@ -500,7 +478,6 @@ def _submit_calc_task(
             "evaluation_years": 1, "construction_period": 0,
             "operation_years": 1, "discount_rate": 0.08,
             "construction_payments": [{"t": 0, "ratio": 1}],
-            "maintenance_expenses": [],
         },
     }
     if idempotency_key is not None:
@@ -961,7 +938,7 @@ def test_config_gate(client: TestClient, db: Session) -> None:
 
     # 合法保存 → revision 1 → 读回一致
     body = _save_config(client, eng_id, pid)
-    assert body["calculation_config"]["generator"] == "ies.generator.highs_milp@1.1.0"
+    assert body["calculation_config"]["generator"] == "ies.generator.highs_milp@1.2.0"
     resp = client.get(f"/api/projects/{pid}/config", headers=_h(client, eng_id))
     assert resp.status_code == 200, resp.text
     assert resp.json() == body

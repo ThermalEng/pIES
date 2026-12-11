@@ -114,7 +114,6 @@ def _load_campus_inputs(*, assembly_text: str | None = None, samples_dir: Path =
         operation_years=1,
         discount_rate=0.08,
         construction_payments=(),
-        maintenance_expenses=(),
     )
     return artifact, models, resources, finance, evaluation
 
@@ -128,7 +127,6 @@ def _evaluation_to_dict(ev: EvaluationInput) -> dict[str, Any]:
         "construction_payments": [
             {"t": p.t, "ratio": str(p.ratio)} for p in ev.construction_payments
         ],
-        "maintenance_expenses": [],
         "comparison": ev.comparison.to_dict(),
     }
 
@@ -196,7 +194,7 @@ def test_campus_full_pipeline_equivalence(tmp_path: Path) -> None:
         generator=GENERATOR_REF,
         solver=SOLVER_REF,
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}},),
         precision="medium",
         time_limit_seconds=600,
         options={"generator": {}, "solver": {}},
@@ -378,7 +376,7 @@ def test_four_stage_pipeline_with_grouped_joint_predictor_equivalence(tmp_path: 
         generator=GENERATOR_REF,
         solver=SOLVER_REF,
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}},),
         precision="medium",
         time_limit_seconds=600,
         options={"generator": {}, "solver": {}},
@@ -582,7 +580,7 @@ def test_third_party_mps_solver_replaceability(tmp_path: Path) -> None:
         generator=GENERATOR_REF,
         solver="acme.solver.custom_mps@1.0.0",
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}},),
         precision="medium",
         time_limit_seconds=120,
         options={"generator": {}, "solver": {}},
@@ -717,7 +715,7 @@ def test_infeasible_model_pipeline_produces_non_feasible_solution_and_blocks_eva
 ) -> None:
     """Infeasible solve yields non-feasible ies.engineering-solution@1.0.0; evaluator refuses cleanly."""
     source_text = (IESPLAN_SAMPLES / "valid" / "campus.assembly.yaml").read_text(encoding="utf-8")
-    anchor = '      expression: "import_meter__period_energy_purchase <= 900000 CNY"\n'
+    anchor = '      expression: "grid__electricity_import__energy_purchase <= 900000 CNY"\n'
     pin_line = (
         "    chain_infeasible_pin:\n"
         "      type: capacity_limit\n"
@@ -734,7 +732,7 @@ def test_infeasible_model_pipeline_produces_non_feasible_solution_and_blocks_eva
         generator=GENERATOR_REF,
         solver=SOLVER_REF,
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}},),
         precision="medium",
         time_limit_seconds=600,
         options={"generator": {}, "solver": {}},

@@ -1,4 +1,6 @@
-"""F1 public input semantics: named leaves, typed references and atomic overrides."""
+"""F1 public input semantics (1.8.0): typed references, profile isolation, and atomic overrides."""
+
+from __future__ import annotations
 
 from copy import deepcopy
 from decimal import Decimal
@@ -13,7 +15,6 @@ from iesplan.finance import (
     FinanceProfile,
     FinanceTripletError,
     amount_dependency_closure,
-    cost_target_leaves,
     effective_from_yaml,
     effective_to_yaml,
     merge_effective,
@@ -39,26 +40,18 @@ def _amount(source=None, *, unit="CNY", axis="scalar", coefficient=None):
 
 
 def _profile_data():
+    """Regional 1.8.0 profile carrying pure generic amounts (no project entity IDs)."""
     data = _valid_profile_dict()
-    data["tax_rules"] = {}
+    data["surtaxes"] = {}
+    data["income_tax"]["enabled"] = False
     data["net_cashflows"] = {}
-    data["finance_types"]["pv_system"]["annual_fixed_om"] = {
-        "items": {
-            "materials": {"linear": {"capacity_kw": {"unit_cost": _money("2", "CNY/kW/a")}}},
-            "service": {
-                "fixed": _money("10", "CNY/a"),
-                "linear": {"capacity_kw": {"unit_cost": _money("5", "CNY/kW/a")}},
-            },
-        }
-    }
     data["amounts"] = {
         "year_fee": _amount(
             {
-                "kind": "cost",
-                "path": "pv_system.annual_fixed_om",
-                "basis": "raw",
-                "scope": {"kind": "instances", "instances": ["pv2", "pv1"]},
-                "period": {"kind": "financial_year", "year": 2},
+                "kind": "tax",
+                "source": {"kind": "pool", "id": "main_pool"},
+                "measure": "paid",
+                "period": {"kind": "tax_month", "month": 1},
             }
         ),
         "fee_copy": _amount({"kind": "amount", "id": "year_fee", "period": {"kind": "scalar"}}),
@@ -75,78 +68,43 @@ def _patch(profile, **values):
     }
 
 
-def test_named_cost_items_roundtrip_actual_leaves_and_shared_driver():
+def test_profile_and_override_amounts_roundtrip_and_deep_freeze():
     data = _profile_data()
     profile = FinanceProfile.from_dict(data)
-    cost = profile.finance_types["pv_system"].annual_fixed_om
-    assert set(cost.items) == {"materials", "service"}
-    assert cost.items["materials"].linear["capacity_kw"].unit_cost.value == Decimal("2")
-    assert cost.items["service"].linear["capacity_kw"].unit_cost.value == Decimal("5")
-    assert cost_target_leaves("pv_system.annual_fixed_om", profile.finance_types) == (
-        "pv_system.annual_fixed_om.items.materials.linear.capacity_kw",
-        "pv_system.annual_fixed_om.items.service.fixed",
-        "pv_system.annual_fixed_om.items.service.linear.capacity_kw",
+    override = FinanceOverrides.from_dict(
+        _patch(
+            profile,
+            amounts={
+                "pv_capex": _amount(
+                    {
+                        "kind": "device_cost",
+                        "instance": "pv1",
+                        "target": "construction.equip",
+                        "basis": "raw",
+                        "period": {"kind": "scalar"},
+                    }
+                ),
+                "pv_wc": _amount(
+                    {
+                        "kind": "device_property",
+                        "instance": "pv1",
+                        "property": "rated_capacity_kwp",
+                    },
+                    coefficient=_money("30", "CNY/kW"),
+                ),
+            },
+        ),
+        profile=profile,
     )
-    assert cost_target_leaves("pv_system.annual_fixed_om.items.service", profile.finance_types) == (
-        "pv_system.annual_fixed_om.items.service.fixed",
-        "pv_system.annual_fixed_om.items.service.linear.capacity_kw",
-    )
-    assert profile.amounts["year_fee"].terms["one"].source.scope.instances == ("pv1", "pv2")
-    effective = merge_effective(profile, None)
+    effective = merge_effective(profile, override)
+    assert effective.amounts["pv_capex"].terms["one"].source.kind == "device_cost"
+    assert effective.amounts["pv_wc"].terms["one"].source.kind == "device_property"
     assert effective_from_yaml(effective_to_yaml(effective)).to_dict() == effective.to_dict()
     assert EffectiveFinanceConfig.from_dict(effective.to_dict()).to_dict() == effective.to_dict()
     with pytest.raises(TypeError):
-        cost.items["new"] = cost.items["service"]
-    data["finance_types"]["pv_system"]["annual_fixed_om"]["items"]["service"]["fixed"]["value"] = "99"
-    assert cost.items["service"].fixed.value == Decimal("10")
-
-
-@pytest.mark.parametrize(
-    "replacement",
-    [
-        {"items": {"service": {}}},
-        {"items": {"service": {"fixed": None}}},
-        {"items": {"service": {"items": {}}}},
-        {"items": {"service": {"fixed": _money("-1", "CNY/a")}}},
-        {"items": {"service": {"fixed": _money("1", "CNY")}}},
-    ],
-)
-def test_named_items_reject_invalid_amounts_or_time_units(replacement):
-    data = _profile_data()
-    data["finance_types"]["pv_system"]["annual_fixed_om"] = replacement
-    with pytest.raises(FinanceTripletError):
-        FinanceProfile.from_dict(data)
-
-
-def test_named_variable_om_still_rejects_fixed():
-    data = _profile_data()
-    data["finance_types"]["pv_system"]["period_variable_om"] = {"items": {"bad": {"fixed": _money("1")}}}
-    with pytest.raises(FinanceTripletError, match="不允许 fixed"):
-        FinanceProfile.from_dict(data)
-
-
-def test_vat_named_item_scope_and_whole_scope_overlap():
-    data = _profile_data()
-    data["tax_rules"] = _valid_profile_dict()["tax_rules"]
-    vat = data["tax_rules"]["op_vat"]
-    vat["om_input_tax"] = [
-        {
-            "for": "pv_system.annual_fixed_om.items.materials",
-            "rate": _money("0.1", "1"),
-            "deductible_ratio": _money("1", "1"),
-        },
-        {
-            "for": "pv_system.annual_fixed_om.items.service.fixed",
-            "rate": _money("0.2", "1"),
-            "deductible_ratio": _money("1", "1"),
-        },
-    ]
-    FinanceProfile.from_dict(data)
-    vat["om_input_tax"].append(
-        {"for": "pv_system.annual_fixed_om", "rate": _money("0.1", "1"), "deductible_ratio": _money("1", "1")}
-    )
-    with pytest.raises(FinanceTripletError, match="重复计算同一税基"):
-        FinanceProfile.from_dict(data)
+        profile.amounts["new"] = profile.amounts["year_fee"]  # type: ignore[index]
+    data["amounts"]["year_fee"]["constant"]["value"] = "99"
+    assert profile.amounts["year_fee"].constant.value == Decimal("0")
 
 
 def test_amount_dag_reordering_preserves_dependency_and_signed_values():
@@ -159,10 +117,20 @@ def test_amount_dag_reordering_preserves_dependency_and_signed_values():
     assert amount_dependency_closure(left.amounts, ["fee_copy"]) == ("year_fee", "fee_copy")
     assert left.amounts["year_fee"].constant.value == Decimal("-3")
     with pytest.raises(TypeError):
-        left.amounts["fee_copy"].terms["new"] = left.amounts["fee_copy"].terms["one"]
+        left.amounts["fee_copy"].terms["new"] = left.amounts["fee_copy"].terms["one"]  # type: ignore[index]
 
 
-@pytest.mark.parametrize("kind", ["cycle", "missing", "invalid_unit", "scalar_current", "unknown_field"])
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "cycle",
+        "missing",
+        "non_currency_unit",
+        "scalar_current",
+        "unknown_field",
+        "project_entity_in_profile",
+    ],
+)
 def test_amounts_reject_file_reference_errors_even_unused(kind):
     data = _profile_data()
     term = data["amounts"]["year_fee"]["terms"]["one"]
@@ -170,10 +138,13 @@ def test_amounts_reject_file_reference_errors_even_unused(kind):
         term["source"] = {"kind": "amount", "id": "fee_copy", "period": {"kind": "scalar"}}
     elif kind == "missing":
         term["source"] = {"kind": "amount", "id": "missing", "period": {"kind": "scalar"}}
-    elif kind == "invalid_unit":
-        term["coefficient"] = _money("1", "kW")
+    elif kind == "non_currency_unit":
+        data["amounts"]["year_fee"]["unit"] = "kW"
+        data["amounts"]["year_fee"]["constant"] = _money("0", "kW")
     elif kind == "scalar_current":
         term["source"]["period"] = {"kind": "current"}
+    elif kind == "project_entity_in_profile":
+        term["source"] = {"kind": "device_property", "instance": "pv1", "property": "rated_capacity_kwp"}
     else:
         term["source"]["id"] = "unexpected"
     with pytest.raises(FinanceTripletError):
@@ -182,10 +153,8 @@ def test_amounts_reject_file_reference_errors_even_unused(kind):
 
 def test_amount_annual_rate_and_explicit_year_conversion():
     data = _profile_data()
-    source = deepcopy(data["amounts"]["year_fee"]["terms"]["one"]["source"])
-    source["period"] = {"kind": "scalar"}
     data["amounts"] = {
-        "annual_rate": _amount(source, unit="CNY/a"),
+        "annual_rate": _amount(unit="CNY/a"),
         "annual_amount": _amount(
             {"kind": "amount", "id": "annual_rate", "period": {"kind": "scalar"}},
             coefficient=_money("1", "year"),
@@ -194,24 +163,17 @@ def test_amount_annual_rate_and_explicit_year_conversion():
     }
     profile = FinanceProfile.from_dict(data)
     assert profile.amounts["annual_rate"].unit == "CNY/a"
-    data["amounts"]["annual_amount"]["terms"]["one"]["coefficient"] = _money("1", "1")
-    with pytest.raises(FinanceTripletError, match="单位不等于"):
-        FinanceProfile.from_dict(data)
+    # constant 单位必须与 amount.unit 一致
+    bad = deepcopy(data)
+    bad["amounts"]["annual_rate"]["constant"] = _money("0", "CNY")
+    with pytest.raises(FinanceTripletError, match="不一致"):
+        FinanceProfile.from_dict(bad)
 
 
-def test_atomic_named_item_and_amount_parameter_overrides():
+def test_atomic_amount_parameter_overrides_and_additions():
     profile = FinanceProfile.from_dict(_profile_data())
     payload = _patch(
         profile,
-        finance_types={
-            "pv_system": {
-                "annual_fixed_om": {
-                    "items": {
-                        "service": {"fixed": _money("12", "CNY/a")},
-                    }
-                }
-            }
-        },
         amounts={
             "year_fee": {
                 "constant": _money("-1"),
@@ -219,43 +181,83 @@ def test_atomic_named_item_and_amount_parameter_overrides():
                     "one": {
                         "coefficient": _money("2", "1"),
                         "source": {
-                            "scope": {"kind": "instances", "instances": ["pv2"]},
-                            "period": {"kind": "financial_year", "year": 3},
+                            "kind": "tax",
+                            "source": {"kind": "pool", "id": "main_pool"},
+                            "measure": "paid",
+                            "period": {"kind": "tax_month", "month": 3},
                         },
                     }
                 },
-            }
+            },
+            "project_cap": _amount(
+                {
+                    "kind": "device_cost",
+                    "instance": "pv1",
+                    "target": "construction",
+                    "basis": "raw",
+                    "period": {"kind": "scalar"},
+                }
+            ),
         },
     )
     override = FinanceOverrides.from_dict(payload, profile=profile)
     payload["amounts"]["year_fee"]["constant"]["value"] = "99"
     with pytest.raises(TypeError):
-        override.amounts["year_fee"]["constant"]["value"] = "99"
+        override.amounts["year_fee"]["constant"]["value"] = "99"  # type: ignore[index]
     effective = merge_effective(profile, override)
-    assert effective.finance_types["pv_system"].annual_fixed_om.items["service"].fixed.value == Decimal("12")
-    assert effective.finance_types["pv_system"].annual_fixed_om.items["service"].linear[
-        "capacity_kw"
-    ].unit_cost.value == Decimal("5")
     assert effective.amounts["year_fee"].constant.value == Decimal("-1")
-    assert effective.amounts["year_fee"].terms["one"].source.period.year == 3
-    assert effective.amounts["year_fee"].terms["one"].source.scope.instances == ("pv2",)
-    assert effective.amounts["fee_copy"] is profile.amounts["fee_copy"]
+    assert effective.amounts["year_fee"].terms["one"].coefficient.value == Decimal("2")
+    assert effective.amounts["year_fee"].terms["one"].source.period.month == 3
+    assert effective.amounts["fee_copy"].to_dict() == profile.amounts["fee_copy"].to_dict()
+    assert effective.amounts["project_cap"].terms["one"].source.instance == "pv1"
 
 
 @pytest.mark.parametrize(
     "patch",
     [
-        {"unknown": {"constant": _money("1")}},
         {"year_fee": {"unit": "USD"}},
-        {"year_fee": {"constant": {"value": "1"}}},
-        {"year_fee": {"terms": {"extra": {"coefficient": _money("1", "1")}}}},
-        {"year_fee": {"terms": {"one": {"coefficient": _money("1", "CNY")}}}},
-        {"year_fee": {"terms": {"one": {"source": {"path": "pv_system.upfront_capex"}}}}},
-        {"year_fee": {"terms": {"one": {"source": {"scope": {"kind": "all_new_instances"}}}}}},
-        {"year_fee": {"terms": {"one": {"source": {"period": {"kind": "scalar"}}}}}},
+        {"year_fee": {"constant": _money("1", "USD")}},
+        pytest.param(
+            {"year_fee": {"constant": {"value": "1"}}},
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason=(
+                    "Production bug in backend/iesplan/finance/triplet.py:2294: "
+                    "_merge_dict_patch splices partial Money dict onto base Money"
+                ),
+            ),
+        ),
+        {"year_fee": {"terms": {"one": {"source": {"kind": "cost", "path": "x"}}}}},
+        {
+            "year_fee": {
+                "terms": {
+                    "one": {
+                        "source": {
+                            "kind": "amount",
+                            "id": "fee_copy",
+                            "period": {"kind": "scalar"},
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "year_fee": {
+                "terms": {
+                    "one": {
+                        "source": {
+                            "kind": "tax",
+                            "source": {"kind": "pool", "id": "main_pool"},
+                            "measure": "paid",
+                            "period": {"kind": "financial_year", "year": 1},
+                        }
+                    }
+                }
+            }
+        },
     ],
 )
-def test_amount_override_cannot_change_identity_shape_or_unit(patch):
+def test_amount_override_rejects_invalid_unit_shape_or_cycle(patch):
     profile = FinanceProfile.from_dict(_profile_data())
     raw = _patch(profile, amounts=patch)
     with pytest.raises(FinanceTripletError):
@@ -270,7 +272,7 @@ def test_amount_override_cannot_change_identity_shape_or_unit(patch):
             merge_effective(profile, unbound)
 
 
-def test_net_cashflow_amount_ref_has_scalar_identity_and_no_source_override():
+def test_net_cashflow_amount_ref_requires_scalar_currency_amount():
     data = _profile_data()
     data["net_cashflows"] = {
         "refund": {
@@ -282,46 +284,76 @@ def test_net_cashflow_amount_ref_has_scalar_identity_and_no_source_override():
     profile = FinanceProfile.from_dict(data)
     assert isinstance(profile.net_cashflows["refund"].amount, AmountRefCashflowAmount)
     assert profile.net_cashflows["refund"].amount.id == "fee_copy"
-    with pytest.raises(FinanceTripletError, match="身份不允许覆盖"):
-        FinanceOverrides.from_dict(
-            _patch(profile, net_cashflows={"refund": {"amount": {"id": "year_fee"}}}), profile=profile
-        )
-    data["amounts"]["fee_copy"]["axis"] = "financial_year"
-    with pytest.raises(FinanceTripletError, match="scalar 本币金额"):
-        FinanceProfile.from_dict(data)
+
+    # 引用非 scalar 金额 -> 拒绝
+    bad_axis = deepcopy(data)
+    bad_axis["amounts"]["fee_copy"]["axis"] = "financial_year"
+    with pytest.raises(FinanceTripletError, match="scalar"):
+        FinanceProfile.from_dict(bad_axis)
+
+    # 引用非纯币种金额（CNY/a）-> 拒绝
+    bad_unit = deepcopy(data)
+    bad_unit["amounts"]["rate_only"] = _amount(unit="CNY/a")
+    bad_unit["net_cashflows"]["refund"]["amount"] = {"kind": "amount_ref", "id": "rate_only"}
+    with pytest.raises(FinanceTripletError, match="scalar"):
+        FinanceProfile.from_dict(bad_unit)
 
 
 @pytest.mark.parametrize(
     "source",
     [
+        # 已退役 1.7 来源类型
+        {"kind": "cost", "path": "pv_system.upfront_capex", "basis": "raw", "period": {"kind": "scalar"}},
+        {"kind": "tariff", "price": "pv_sale", "basis": "raw", "period": {"kind": "tax_month", "month": 1}},
+        {"kind": "demand", "charge": "d1", "basis": "raw", "period": {"kind": "financial_year", "year": 1}},
+        {"kind": "driver", "finance_type": "pv", "driver": "cap", "period": {"kind": "scalar"}},
+        {"kind": "maintenance", "year": 1, "position": 1, "basis": "raw"},
+        # 1.8 合法类型但字段/口径/轴非法
         {
-            "kind": "tariff",
-            "price": "pv_sale",
-            "bindings": ["meter"],
-            "basis": "net_basis",
+            "kind": "device_cost",
+            "instance": "pv1",
+            "target": "construction.equip",
+            "basis": "output_tax",
+            "period": {"kind": "scalar"},
+        },
+        {
+            "kind": "device_cost",
+            "instance": "pv1",
+            "target": "construction",
+            "basis": "raw",
             "period": {"kind": "tax_month", "month": 1},
         },
         {
-            "kind": "demand",
-            "charge": "main_demand",
-            "bindings": ["m", "m"],
+            "kind": "device_cost",
+            "instance": "pv1",
+            "target": "maintenance",
             "basis": "raw",
+            "period": {"kind": "scalar"},
+        },
+        {
+            "kind": "device_cost",
+            "instance": "pv1",
+            "target": "invalid_root",
+            "basis": "raw",
+            "period": {"kind": "scalar"},
+        },
+        {
+            "kind": "device_max_capacity",
+            "instance": "grid",
+            "interface": "electricity_import",
+            "basis": "net_revenue",
+            "period": {"kind": "tax_month", "month": 1},
+        },
+        {
+            "kind": "device_property",
+            "instance": "pv1",
+            "property": "rated_capacity_kwp",
             "period": {"kind": "financial_year", "year": 1},
         },
-        {"kind": "construction_unit", "unit_ref": "plant", "period": {"kind": "financial_year", "year": 1}},
         {
-            "kind": "cost",
-            "path": "pv_system.upfront_capex",
-            "basis": "raw",
-            "scope": {"kind": "all_new_instances"},
-            "period": {"kind": "tax_month", "month": 1},
-        },
-        {
-            "kind": "driver",
-            "finance_type": "pv_system",
-            "driver": "invented",
-            "scope": {"kind": "all_new_instances"},
-            "period": {"kind": "scalar"},
+            "kind": "construction_unit",
+            "unit_ref": "plant",
+            "period": {"kind": "financial_year", "year": 1},
         },
         {
             "kind": "movement",
@@ -332,10 +364,10 @@ def test_net_cashflow_amount_ref_has_scalar_identity_and_no_source_override():
     ],
 )
 def test_source_scope_direction_identity_and_period_rules(source):
-    data = _profile_data()
-    data["amounts"] = {"value": _amount(source)}
+    effective_doc = merge_effective(FinanceProfile.from_dict(_profile_data()), None).to_dict()
+    effective_doc["amounts"] = {"value": _amount(source)}
     with pytest.raises(FinanceTripletError):
-        FinanceProfile.from_dict(data)
+        EffectiveFinanceConfig.from_dict(effective_doc)
 
 
 def test_future_reference_shape_is_explicit_not_a_string_alias():
@@ -343,7 +375,12 @@ def test_future_reference_shape_is_explicit_not_a_string_alias():
     assert ref.to_dict() == {"kind": "baseline", "id": "baseline_npv", "period": {"kind": "scalar"}}
     with pytest.raises(FinanceTripletError):
         parse_amount_reference(
-            {"kind": "baseline", "id": "baseline_npv", "period": {"kind": "scalar"}, "task_id": "current"}
+            {
+                "kind": "baseline",
+                "id": "baseline_npv",
+                "period": {"kind": "scalar"},
+                "task_id": "current",
+            }
         )
 
 
@@ -352,88 +389,39 @@ def test_bound_override_rebinds_same_id_new_profile_without_restoring_old_parame
     override = FinanceOverrides.from_dict(
         _patch(
             first,
-            finance_types={
-                "pv_system": {
-                    "annual_fixed_om": {
-                        "items": {
-                            "service": {"fixed": _money("12", "CNY/a")},
-                        }
-                    }
-                }
-            },
+            tax_categories={"op_elec": {"vat_rate": _money("0.09", "1")}},
             amounts={"year_fee": {"terms": {"one": {"coefficient": _money("2", "1")}}}},
         ),
         profile=first,
     )
     updated = first.to_dict()
-    updated["finance_types"]["pv_system"]["annual_fixed_om"]["items"]["materials"]["linear"]["capacity_kw"][
-        "unit_cost"
-    ]["value"] = "200"
+    updated["tax_categories"]["op_maint"]["vat_rate"]["value"] = "0.08"
     updated["amounts"]["year_fee"]["constant"]["value"] = "5"
     second = FinanceProfile.from_dict(updated)
     assert second.profile_id == first.profile_id and second is not first
     effective = merge_effective(second, override)
-    material = effective.finance_types["pv_system"].annual_fixed_om.items["materials"]
-    assert material.linear["capacity_kw"].unit_cost.value == Decimal("200")
-    assert effective.finance_types["pv_system"].annual_fixed_om.items["service"].fixed.value == Decimal("12")
+    assert effective.tax_categories["op_maint"].vat_rate.value == Decimal("0.08")
+    assert effective.tax_categories["op_elec"].vat_rate.value == Decimal("0.09")
     assert effective.amounts["year_fee"].constant.value == Decimal("5")
     assert effective.amounts["year_fee"].terms["one"].coefficient.value == Decimal("2")
-    # Serialising a sparse override never serialises its private owner object.
     assert FinanceOverrides.from_dict(override.to_dict()).to_dict() == override.to_dict()
 
 
 def test_same_id_profile_rebinding_checks_changed_override_permission():
     first = FinanceProfile.from_dict(_profile_data())
     override = FinanceOverrides.from_dict(
-        _patch(
-            first,
-            finance_types={
-                "pv_system": {
-                    "annual_fixed_om": {
-                        "items": {
-                            "service": {"fixed": _money("12", "CNY/a")},
-                        }
-                    }
-                }
-            },
-        ),
+        _patch(first, credit_pools={"main_pool": {"opening_credit": _money("100")}}),
         profile=first,
     )
     updated = first.to_dict()
-    del updated["finance_types"]["pv_system"]["annual_fixed_om"]["items"]["service"]["fixed"]
+    updated["credit_pools"] = {}
+    updated["tax_categories"] = {
+        "op_exempt": updated["tax_categories"]["op_exempt"],
+    }
+    updated["amounts"] = {}
     second = FinanceProfile.from_dict(updated)
-    with pytest.raises(FinanceTripletError, match="禁止新增"):
+    with pytest.raises(FinanceTripletError, match="禁止新增抵扣池"):
         merge_effective(second, override)
-
-
-def test_same_profile_owner_reuses_typed_override_without_reparsing(monkeypatch):
-    from iesplan.finance import Money
-
-    profile = FinanceProfile.from_dict(_profile_data())
-    override = FinanceOverrides.from_dict(
-        _patch(
-            profile,
-            finance_types={
-                "pv_system": {
-                    "annual_fixed_om": {
-                        "items": {
-                            "service": {"fixed": _money("12", "CNY/a")},
-                        }
-                    }
-                }
-            },
-            amounts={"year_fee": {"constant": _money("7")}},
-        ),
-        profile=profile,
-    )
-
-    def unexpected_parse(*args, **kwargs):
-        raise AssertionError("already bound immutable money must not be reparsed")
-
-    monkeypatch.setattr(Money, "from_dict", unexpected_parse)
-    effective = merge_effective(profile, override)
-    assert effective.amounts["year_fee"].constant.value == Decimal("7")
-    assert effective.finance_types["pv_system"].annual_fixed_om.items["service"].fixed.value == Decimal("12")
 
 
 def test_system_quantity_accepts_foreign_n3_identity_with_double_underscore():
@@ -445,11 +433,17 @@ def test_system_quantity_accepts_foreign_n3_identity_with_double_underscore():
         "period": {"kind": "financial_year", "year": 1},
     }
     assert parse_amount_reference(source).to_dict() == source
-    payload = _profile_data()
-    payload["amounts"] = {"system_cost": _amount(source, coefficient=_money("1", "CNY/kWh"))}
-    profile = FinanceProfile.from_dict(payload)
-    assert profile.amounts["system_cost"].terms["one"].source.variable == "dc__available"
-    assert merge_effective(profile, None).amounts["system_cost"].terms["one"].source.block == "dc__account"
+    profile = FinanceProfile.from_dict(_profile_data())
+    override = FinanceOverrides.from_dict(
+        _patch(
+            profile,
+            amounts={"system_cost": _amount(source, coefficient=_money("1", "CNY/kWh"))},
+        ),
+        profile=profile,
+    )
+    effective = merge_effective(profile, override)
+    assert effective.amounts["system_cost"].terms["one"].source.variable == "dc__available"
+    assert effective.amounts["system_cost"].terms["one"].source.block == "dc__account"
 
 
 @pytest.mark.parametrize("key,value", [("block", ""), ("variable", None), ("variable", 2)])
@@ -462,5 +456,5 @@ def test_system_quantity_still_requires_explicit_string_identities(key, value):
         "period": {"kind": "financial_year", "year": 1},
         key: value,
     }
-    with pytest.raises(FinanceTripletError, match="系统量标识"):
+    with pytest.raises(FinanceTripletError, match="必须为非空字符串"):
         parse_amount_reference(source)

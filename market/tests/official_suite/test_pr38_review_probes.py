@@ -103,24 +103,13 @@ def test_optional_fixed_residual_uses_real_source_identity():
     from test_p2_s3_activation import _activation_inputs
     args = list(_activation_inputs(optional=True, fixed_fee=50000.0, lower_kw=0.0))
     p = _finance_payload()
-    p["finance_types"]["tank_sys"]["upfront_capex"] = {
-        "fixed": {"value": "50000", "unit": "CNY"},
-        "linear": {"cap": {"unit_cost": {"value": "3500", "unit": "CNY/kW"}}},
+    p["tax_categories"]["cap_equip"]["depreciation"] = {
+        "method": "straight_line",
+        "life_years": 20,
+        "residual_ratio": {"value": "0.05", "unit": "1"},
+        "salvage_recovery": True,
     }
-    p["taxes"] = {"income_tag": {
-        "display_name": "Synthetic income", "tax_type": "income_tax",
-        "applies_to": "tank_sys.upfront_capex",
-    }}
-    p["tax_rules"] = {"income": {
-        "kind": "income_tax", "label_ref": "income_tag", "rate": {"value": "0.25", "unit": "1"},
-        "revenue": [], "energy_cost": [], "annual_om": [], "variable_om": [],
-        "deductible_maintenance": {"mode": "explicit_items", "items": []},
-        "depreciation": [{
-            "base_from": {"kind": "upfront_capex_net", "finance_type": "tank_sys", "scope": {"kind": "all_new_instances"}},
-            "method": "straight_line", "life_years": 20, "first_year": 1,
-            "residual": {"value": "100", "unit": "CNY"},
-        }], "loss_carryforward_years": 5, "opening_losses": [],
-    }}
+    p["income_tax"]["enabled"] = True
     args[3] = merge_effective(FinanceProfile.from_dict(p), None)
     build_project_model(*args)
 

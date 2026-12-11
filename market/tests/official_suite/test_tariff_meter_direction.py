@@ -32,25 +32,21 @@ from test_npv_objective import (
 def _case(interface: str, direction: str, price: str = "0.7", *, bad_unit=False,
           negative_port=False, property_floor=None, planned_floor=False,
           planning_lower="0"):
-    carrier = "heat" if interface == "heat_out" else "electricity"
-    doc = _doc(expression=f"meter__period_energy_{direction}", sense="minimize")
-    doc["tariff_bindings"] = {
-        "meter": {
-            "price": "meter_price",
-            "instance": "heater1",
-            "interface": interface,
-            "aggregation": "integrate_positive",
+    doc = _doc(expression=f"heater1__{interface}__energy_{direction}", sense="minimize")
+    doc["devices"]["heater1"]["economics"] = {
+        "energy_tariffs": {
+            interface: {
+                "direction": direction,
+                "tax_category": "op_0",
+                "aggregation": "integrate_positive",
+                "pricing": {
+                    "kind": "constant",
+                    "value": {"value": price, "unit": "CNY/kW" if bad_unit else "CNY/kWh"},
+                },
+            }
         }
     }
     payload = deepcopy(_finance_payload())
-    payload["energy_prices"] = {
-        "meter_price": {
-            "carrier": carrier,
-            "direction": direction,
-            "kind": "constant",
-            "value": {"value": price, "unit": "CNY/kW" if bad_unit else "CNY/kWh"},
-        }
-    }
     finance = merge_effective(FinanceProfile.from_dict(payload), None)
     device_yamls = {
         "heater1": HEATER_YAML,
@@ -92,6 +88,7 @@ def _case(interface: str, direction: str, price: str = "0.7", *, bad_unit=False,
         doc,
         finance_snapshots={"obj-finance": finance},
         device_documents=documents,
+        operation_years=2,
     )
     return checked, finance, device_yamls
 
@@ -114,9 +111,9 @@ def test_four_port_and_settlement_combinations_reach_cashflow(interface, directi
         checked.artifact, models, materialized, finance, config, _evaluation()
     )
     assert unit == "CNY"
-    name = f"meter__period_energy_{direction}"
+    name = f"heater1__{interface}__energy_{direction}"
     assert name in components
-    assert f"meter__period_energy_{'sale' if direction == 'purchase' else 'purchase'}" not in components
+    assert f"heater1__{interface}__energy_{'sale' if direction == 'purchase' else 'purchase'}" not in components
     sign = 1 if direction == "purchase" else -1
     # 1h kW → kWh: LP watts×0.0007 CNY/W; zero/negative price handled below.
     expected = sign * 0.0007
@@ -153,7 +150,7 @@ def test_source_out_sale_keeps_signed_positive_zero_negative_prices(price, expec
     _, _, _, facts, components, _, _ = build_project_model_package(
         checked.artifact, models, materialized, finance, config, _evaluation()
     )
-    source = components["meter__period_energy_sale"]
+    source = components["heater1__heat_out__energy_sale"]
     assert source["terms"].get("heater1__heat_out__t0", 0) == pytest.approx(expected)
     assert facts["annual_operation"][0]["energy_net"]["terms"].get(
         "heater1__heat_out__t0", 0
@@ -162,8 +159,8 @@ def test_source_out_sale_keeps_signed_positive_zero_negative_prices(price, expec
 
 @pytest.mark.parametrize(
     ("options", "reason"),
-    [({"bad_unit": True}, "meter_price_unit_mismatch"),
-     ({"negative_port": True}, "interface_not_nonnegative")],
+    [({"bad_unit": True}, "price_dimension_mismatch"),
+     ({"negative_port": True}, "tariff_requires_nonnegative_port")],
 )
 def test_direction_freedom_does_not_waive_meter_guards(options, reason):
     checked, _, _ = _case("heat_out", "sale", **options)
@@ -192,7 +189,7 @@ def test_property_ref_meter_uses_effective_planning_floor(
         assert checked.artifact is None
         assert any(
             d.code == "ASM-TAR-001"
-            and d.params.get("reason") == "interface_not_nonnegative"
+            and d.params.get("reason") == "tariff_requires_nonnegative_port"
             for d in checked.diagnostics
         )
         return

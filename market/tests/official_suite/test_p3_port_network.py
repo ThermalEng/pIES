@@ -105,9 +105,6 @@ def _inputs(demand: float = 4.0, parallel_demand: float | None = None):
         doc["connections"]["delivery_two"] = {
             "from": "route.power_out", "to": "load_two.electricity_in",
         }
-    doc["finance_binding"] = {"instances": {inst: {"type": "none"} for inst in models}}
-    doc["tariff_bindings"] = {}
-    doc["demand_bindings"] = {}
     doc["planning"] = {
         "objective": {"sense": "minimize", "expression": "route_capacity"},
         "variables": {"route_capacity": {

@@ -11,7 +11,6 @@ from decimal import Decimal
 
 import pytest
 from _compiler_testkit import HIGHS_MILP_PROVIDER
-from bundle_testkit import materialized_file
 from device_testkit import validate_assembly_doc
 from ies_official_compute.finance_rules import LossBalance, income_tax_payable, use_losses
 from iesplan.computation import (
@@ -33,8 +32,6 @@ from test_npv_objective import GEN_YAML, RATE, _contribution
 from test_vat_monthly import (
     ELEC_KW,
     GROSS_FACTOR,
-    HOURS_2026,
-    HOURS_2027,
     _collection_builder,
     _finance_payload,
     _hand_chain,
@@ -67,7 +64,7 @@ INC_CARRY_YEARS = 5
 DEPR_LIFE = 10
 
 
-def _gen_finance_payload(*, opening=(), carry_years=INC_CARRY_YEARS):
+def _gen_finance_payload(*, opening=(), carry_years=INC_CARRY_YEARS, enabled=True, residual_ratio="0"):
     return {
         "schema": "ies.finance-profile",
         "schema_version": "1.0.0",
@@ -77,67 +74,45 @@ def _gen_finance_payload(*, opening=(), carry_years=INC_CARRY_YEARS):
             "currency": "CNY",
             "base_year": 2025,
             "price_basis": "tax_inclusive",
-            "cost_method": "fixed_plus_linear",
-        },
-        "finance_types": {
-            "gen_choice": {
-                "upfront_capex": {"linear": {"cap": {"unit_cost": {"value": "1000", "unit": "CNY/kW"}}}},
-                "annual_fixed_om": {"linear": {"cap": {"unit_cost": {"value": "10", "unit": "CNY/kW/a"}}}},
-            },
-        },
-        "energy_prices": {
-            "gen_sale_ii": {
-                "carrier": "electricity",
-                "direction": "sale",
-                "kind": "time_series",
-                "ref": "e" * 64,
-                "series_meta": {
-                    "resolution": "1h",
-                    "point_count": 17520,
-                    "unit": "CNY/kWh",
-                },
-            },
-        },
-        "demand_charges": {},
-        "taxes": {
-            "income_ii": {
-                "display_name": "合成所得税",
-                "tax_type": "income_tax",
-                "applies_to": "gen_sale_ii",
-            },
-        },
-        "tax_rules": {
-            "income_gen": {
-                "kind": "income_tax",
-                "label_ref": "income_ii",
-                "rate": {"value": "0.25", "unit": "1"},
-                "revenue": ["gen_sale_ii"],
-                "energy_cost": [],
-                "annual_om": ["gen_choice.annual_fixed_om"],
-                "variable_om": [],
-                "deductible_maintenance": {"mode": "explicit_items", "items": []},
-                "depreciation": [
-                    {
-                        "base_from": {
-                            "kind": "upfront_capex_net",
-                            "finance_type": "gen_choice",
-                            "scope": {"kind": "all_new_instances"},
-                        },
-                        "method": "straight_line",
-                        "life_years": DEPR_LIFE,
-                        "residual": {"value": "0", "unit": "CNY"},
-                        "first_year": 1,
-                    },
-                ],
-                "loss_carryforward_years": carry_years,
-                "opening_losses": [
-                    {"amount": {"value": str(amount), "unit": "CNY"}, "last_usable_year": last}
-                    for amount, last in opening
-                ],
-            },
         },
         "credit_pools": {},
+        "tax_categories": {
+            "cap_gen": {
+                "kind": "capital",
+                "display_name": "合成设备",
+                "vat_rate": {"value": "0", "unit": "1"},
+                "deductible_ratio": {"value": "1", "unit": "1"},
+                "credit_pool": None,
+                "depreciation": {
+                    "method": "straight_line",
+                    "life_years": DEPR_LIFE,
+                    "residual_ratio": {"value": residual_ratio, "unit": "1"},
+                    "salvage_recovery": False,
+                },
+            },
+            "op_gen": {
+                "kind": "operating",
+                "display_name": "合成经营",
+                "vat_rate": {"value": "0", "unit": "1"},
+                "deductible_ratio": {"value": "1", "unit": "1"},
+                "credit_pool": None,
+                "cit_included": True,
+            },
+        },
+        "surtaxes": {},
+        "income_tax": {
+            "enabled": enabled,
+            "rate": {"value": "0.25", "unit": "1"},
+            "loss_carryforward_years": carry_years,
+            "opening_losses": [
+                {"amount": {"value": str(amount), "unit": "CNY"}, "last_usable_year": last}
+                for amount, last in opening
+            ],
+        },
         "net_cashflows": {},
+        "amounts": {},
+        "cash_movements": {},
+        "assets": {},
     }
 
 
@@ -157,33 +132,60 @@ def _gen_doc(objective: dict, *, cap_bounds: tuple[str, str] = ("0", "10")) -> d
                 "asset_origin": "new",
                 "properties": {},
                 "predefined_interfaces": {},
+                "economics": {
+                    "construction": [
+                        {
+                            "id": "main",
+                            "tax_category": "cap_gen",
+                            "linear": [
+                                {"property": "cap_kw", "unit_cost": {"value": "1000", "unit": "CNY/kW"}}
+                            ],
+                        }
+                    ],
+                    "maintenance": [
+                        {
+                            "id": "fixed_om",
+                            "kind": "annual_constant",
+                            "tax_category": "op_gen",
+                            "property": "cap_kw",
+                            "unit_cost": {"value": "10", "unit": "CNY/kW/a"},
+                        }
+                    ],
+                },
+            },
+            "meter1": {
+                "definition": {"id": "acme.device.gen"},
+                "asset_origin": "existing",
+                "properties": {},
+                "predefined_interfaces": {},
+                "economics": {
+                    "energy_tariffs": {
+                        "meter_in": {
+                            "direction": "sale",
+                            "tax_category": "op_gen",
+                            "aggregation": "integrate_positive",
+                            "pricing": {
+                                "kind": "time_series",
+                                "mode": "data_full",
+                                "ref": "e" * 64,
+                                "series_meta": {
+                                    "resolution": "1h",
+                                    "point_count": 17520,
+                                    "unit": "CNY/kWh",
+                                },
+                            },
+                        }
+                    }
+                },
             },
         },
         "connections": {
-            "link1": {"from": "gen1.power_out", "to": "gen1.meter_in"},
+            "link1": {"from": "gen1.power_out", "to": "meter1.meter_in"},
         },
         "finance": {
             "ref": {"kind": "object", "object_id": "obj-finance", "media_type": "application/yaml"},
             "profile_id": "income-gen",
         },
-        "finance_binding": {
-            "instances": {
-                "gen1": {
-                    "type": "costed",
-                    "finance_type": "gen_choice",
-                    "drivers": {"cap": {"property": "cap_kw"}},
-                },
-            }
-        },
-        "tariff_bindings": {
-            "meter": {
-                "price": "gen_sale_ii",
-                "instance": "gen1",
-                "interface": "meter_in",
-                "aggregation": "integrate_positive",
-            },
-        },
-        "demand_bindings": {},
         "planning": {
             "objective": objective,
             "variables": {
@@ -210,7 +212,10 @@ def _gen_inputs(
     price_y3: Decimal = GEN_PRICE_Y3,
 ):
     doc = _gen_doc(objective, cap_bounds=cap_bounds)
-    models = {"gen1": _contribution(INCOME_GEN_YAML)}
+    models = {
+        "gen1": _contribution(INCOME_GEN_YAML),
+        "meter1": _contribution(INCOME_GEN_YAML),
+    }
     finance = merge_effective(
         FinanceProfile.from_dict(payload if payload is not None else _gen_finance_payload()),
         None,
@@ -221,13 +226,14 @@ def _gen_inputs(
         doc,
         finance_snapshots={"obj-finance": finance},
         device_documents={"acme.device.gen": parsed.document},
+        operation_years=2,
     )
     assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
     artifact = result.artifact
     materialized = materialize_non_predictive_series(artifact, {}, operation_years=2)
     prices = (
         MaterializedPriceSeries(
-            price_id="gen_sale_ii",
+            price_id="meter1__meter_in",
             point_count=17520,
             resolution="1h",
             unit="CNY/kWh",
@@ -255,7 +261,6 @@ def _gen_inputs(
         operation_years=2,
         discount_rate=RATE,
         construction_payments=(ConstructionPayment(t=0, ratio="1.0"),),
-        maintenance_expenses=(),
     )
     return artifact, models, materialized, finance, config, evaluation
 
@@ -267,28 +272,13 @@ def test_pre_lowering_income_years_and_loss_claims_are_explicit() -> None:
         payload=payload,
     ))
     analysis = builder.analysis
-    years = tuple(
-        relation for relation in analysis.relations("income_year")
-        if relation.payload.rule_id == "income_gen"
-    )
+    years = tuple(analysis.relations("income_year"))
     assert [relation.payload.year for relation in years] == [1, 2, 3]
     assert years[0].identity in years[1].depends_on
-    assert "income.income_gen.loss_balance.y1" in years[1].input_symbols
-    assert years[1].payload.amount_terms
-    assert any(
-        term.role == "income_depreciation"
-        and term.source_relation == "depreciation.income_gen.0"
-        for term in years[1].payload.amount_terms
-    )
-    assert all(
-        term.source_relation in years[1].depends_on
-        for term in years[1].payload.amount_terms
-    )
+    assert "income.loss_balance.y1" in years[1].input_symbols
+    assert "construction_item.gen1.main" in years[1].depends_on
 
-    claims = tuple(
-        relation for relation in analysis.relations("income_loss_claim")
-        if relation.payload.rule_id == "income_gen"
-    )
+    claims = tuple(analysis.relations("income_loss_claim"))
     assert any(
         relation.payload.use_year == 2
         and relation.payload.origin_kind == "opening"
@@ -301,10 +291,10 @@ def test_pre_lowering_income_years_and_loss_claims_are_explicit() -> None:
         and relation.payload.origin_kind == "generated"
         and relation.payload.origin_index == 1
     )
-    assert generated_y1_to_y2.depends_on == ("income.income_gen.y1",)
-    assert "income.income_gen.generated_loss.y1" in generated_y1_to_y2.input_symbols
+    assert generated_y1_to_y2.depends_on == ("income.y1",)
+    assert "income.generated_loss.y1" in generated_y1_to_y2.input_symbols
 
-    parent = analysis.operation("income.income_gen")
+    parent = analysis.operation("income")
     assert all(relation.identity in parent.depends_on for relation in years)
     assert generated_y1_to_y2.identity in parent.depends_on
     assert not any(name.startswith("inc__") for name in builder.variables)
@@ -400,10 +390,8 @@ def test_income_reversal_selects_post_tax_optimum(tmp_path) -> None:
 
 
 def test_income_reversal_pretax_prefers_build(tmp_path) -> None:
-    """税前（空税则）求解建满：同一模型的税前最优与税后最优排序反转。"""
-    payload = _gen_finance_payload()
-    payload["tax_rules"] = {}
-    payload["credit_pools"] = {}
+    """税前（关闭所得税）求解建满：同一模型的税前最优与税后最优排序反转。"""
+    payload = _gen_finance_payload(enabled=False)
     inputs = _gen_inputs({"sense": "maximize", "expression": NPV_MARKER}, payload=payload)
     value, solved = _gen_solve(inputs, tmp_path)
     assert solved["gen_cap"] == pytest.approx(10000.0, rel=1e-6)
@@ -444,7 +432,7 @@ def test_income_loss_expiry_and_order(tmp_path) -> None:
     assert year3.uses == (Decimal("0"), Decimal("800"), Decimal("1100"))
     tax = income_tax_payable(taxable_base=base_y3, loss_used=sum(year3.uses), rate=INC_RATE)
     assert tax == Decimal("2973")
-    prefix = "inc__income_gen"
+    prefix = "inc"
     assert solved[f"{prefix}__profit__y2"] == pytest.approx(0.0, abs=1e-6)
     assert solved[f"{prefix}__gen__y2"] == pytest.approx(1100.0, rel=1e-6)
     assert solved.get(f"{prefix}__use__y2__v0", 0.0) == pytest.approx(0.0, abs=1e-6)
@@ -483,7 +471,7 @@ def test_income_same_expiry_input_order(tmp_path) -> None:
         carryforward_years=INC_CARRY_YEARS,
     )
     assert year3.uses == (Decimal("8000"), Decimal("5792"), Decimal("0"))
-    prefix = "inc__income_gen"
+    prefix = "inc"
     assert solved[f"{prefix}__use__y3__v0"] == pytest.approx(8000.0, rel=1e-6)
     assert solved[f"{prefix}__use__y3__v1"] == pytest.approx(5792.0, rel=1e-6)
     assert solved[f"{prefix}__use__y3__v2"] == pytest.approx(0.0, abs=1e-6)
@@ -510,7 +498,7 @@ def test_income_generated_loss_expires_without_carry(tmp_path) -> None:
     assert year3.write_offs == (Decimal("1100"),)
     tax = income_tax_payable(taxable_base=base_y3, loss_used=Decimal("0"), rate=INC_RATE)
     assert tax == Decimal("3448")
-    prefix = "inc__income_gen"
+    prefix = "inc"
     assert solved.get(f"{prefix}__use__y3__v0", 0.0) == pytest.approx(0.0, abs=1e-6)
     assert solved[f"{prefix}__profit__y3"] == pytest.approx(float(base_y3), rel=1e-6)
     expected = _gen_pretax_npv(GEN_CAP_MAX) - tax / Decimal(str(1.0 + RATE)) ** 3
@@ -527,11 +515,11 @@ def test_income_non_npv_objective_keeps_exact_balances(tmp_path) -> None:
     payload = _gen_finance_payload(opening=opening)
     ordinary = {
         "sense": "minimize",
-        "expression": "gen1__upfront_capex + 2 year * gen1__annual_fixed_om + meter__period_energy_sale",
+        "expression": "gen1__construction + gen1__maintenance + meter1__meter_in__energy_sale",
     }
     inputs = _gen_inputs(ordinary, cap_bounds=("10", "10"), payload=payload)
     _, solved = _gen_solve(inputs, tmp_path)
-    prefix = "inc__income_gen"
+    prefix = "inc"
     assert solved[f"{prefix}__profit__y3"] == pytest.approx(13792.0, rel=1e-6)
     assert solved[f"{prefix}__use__y3__v1"] == pytest.approx(800.0, rel=1e-6)
     assert solved[f"{prefix}__use__y3__v2"] == pytest.approx(1100.0, rel=1e-6)
@@ -540,41 +528,12 @@ def test_income_non_npv_objective_keeps_exact_balances(tmp_path) -> None:
 def _mix_payload():
     """VAT 全规则（含税）+ 建设可抵 50% + 所得税规则的混合载荷。"""
     payload = _finance_payload()
-    payload["tax_rules"]["con_vat"]["deductible_ratio"] = {"value": "0.5", "unit": "1"}
-    payload["taxes"]["income_demo"] = {
-        "display_name": "合成所得税",
-        "tax_type": "income_tax",
-        "applies_to": "export_ts",
-    }
-    payload["tax_rules"]["income_demo"] = {
-        "kind": "income_tax",
-        "label_ref": "income_demo",
+    payload["tax_categories"]["cap_13"]["deductible_ratio"] = {"value": "0.5", "unit": "1"}
+    payload["tax_categories"]["op_maint_0ded"]["cit_included"] = False
+    payload["income_tax"] = {
+        "enabled": True,
         "rate": {"value": "0.25", "unit": "1"},
-        "revenue": ["export_ts"],
-        "energy_cost": ["heat_import"],
-        "annual_om": ["sys1.annual_fixed_om"],
-        "variable_om": ["sys1.period_variable_om", "sys_var.period_variable_om"],
-        "deductible_maintenance": {
-            "mode": "explicit_items",
-            "items": [
-                {"year": 2, "position": 1, "deductible": True},
-                {"year": 2, "position": 2, "deductible": False},
-            ],
-        },
-        "depreciation": [
-            {
-                "base_from": {
-                    "kind": "upfront_capex_net",
-                    "finance_type": "sys1",
-                    "scope": {"kind": "all_new_instances"},
-                },
-                "method": "straight_line",
-                "life_years": 20,
-                "residual": {"value": "0", "unit": "CNY"},
-                "first_year": 1,
-            },
-        ],
-        "loss_carryforward_years": 5,
+        "loss_carryforward_years": INC_CARRY_YEARS,
         "opening_losses": [],
     }
     return payload
@@ -584,15 +543,8 @@ VAT_RATE = Decimal("0.13")
 VAT_UNIT = Decimal("1") + VAT_RATE
 
 
-def _mix_bases(*, energy_credit=Decimal("1"), residual=Decimal("0")):
-    """混合夹具评价年 1..3 应税基础手算（含税；建设可抵 50%）。
-
-    计税收入 = 实际销售收款 − 已声明销项税；可扣购能 = 实际含税付款 −
-    已声明可抵进项（不可抵部分保留）；年固定 OM 可抵半、tank 可变全抵、
-    sys_var 可变无声明（按陈述）；维护 (2,1) 可扣净额、(2,2) 不可扣但
-    现金不变；折旧 =（6000 − 建设可抵半 − 残值）/ 20，残值须由调用方
-    保证不超过计税基础。负价保留符号。
-    """
+def _mix_bases(*, energy_credit=Decimal("1"), residual_ratio=Decimal("0")):
+    """混合夹具评价年 1..3 应税基础手算（含税；建设可抵 50%）。"""
     energy_kwh = Decimal(str(ELEC_KW)) * Decimal("8760")
     heat_kwh = Decimal("7") * Decimal("8760")
     gross_y2 = Decimal("-0.05") * energy_kwh
@@ -605,41 +557,35 @@ def _mix_bases(*, energy_credit=Decimal("1"), residual=Decimal("0")):
     var_thr = Decimal("5") * Decimal("8760") * Decimal("0.01") * (Decimal("1") - GROSS_FACTOR)
     var_e = energy_kwh * Decimal("0.02")
     maint_y2 = Decimal("1200.50") * (Decimal("1") - GROSS_FACTOR)
-    depr = (Decimal("6000") - Decimal("6000") * GROSS_FACTOR * Decimal("0.5") - residual) / Decimal("20")
+    maint_y3 = Decimal("500")
+    capex_net = Decimal("6000") - Decimal("6000") * GROSS_FACTOR * Decimal("0.5")
+    depr = capex_net * (Decimal("1") - residual_ratio) / Decimal("20")
     base_y1 = Decimal("0")
     base_y2 = rev_y2 - energy - om_fixed - var_thr - var_e - maint_y2 - depr
-    base_y3 = rev_y3 - energy - om_fixed - var_thr - var_e - depr
+    base_y3 = rev_y3 - energy - om_fixed - var_thr - var_e - maint_y3 - depr
     return base_y1, base_y2, base_y3
 
 
 def test_income_vat_mix_matches_hand_and_b0(tmp_path) -> None:
     """VAT 与所得税同源组合维护：同年两笔独立抵扣身份、B0 亏损、NPV。"""
-    from dataclasses import replace
-
-    from iesplan.finance import (
-        CostComponentShareTerm,
-        MaintenanceUnitCost,
-        ScaleUnitCostTerm,
-    )
-
-    artifact, models, materialized, finance, config, evaluation = _inputs(payload=_mix_payload())
-    # 原维护 (2,1) 可抵 VAT + 可扣所得税；(2,2) 均不可扣。
-    # 规模项 3×60=180，当前实例本课题 upfront_capex 6000×0.1=600。
+    # 在 tank1 新增第 1 运营年（财务年第 2 年）按容量维护项：13 CNY/kW × 60 kW = 780 CNY，
+    # 归属 op_maint_13（可抵 VAT 13% 且所得税税前可扣）；maint_2 (300) 不可抵 VAT 且不扣 CIT。
     extra = Decimal("780")
-    first, *remaining = evaluation.maintenance_expenses
-    evaluation = replace(evaluation, maintenance_expenses=(
-        replace(first, terms=(
-            ScaleUnitCostTerm(
-                kind="scale_unit_cost", instance_id="tank1", property="rated_kw",
-                unit_cost=MaintenanceUnitCost(value="3", unit="CNY/kW"),
-            ),
-            CostComponentShareTerm(
-                kind="cost_component_share", instance_id="tank1",
-                component="upfront_capex", ratio=0.1,
-            ),
-        )),
-        *remaining,
-    ))
+
+    def _add_extra_maint(doc: dict) -> None:
+        doc["devices"]["tank1"]["economics"]["maintenance"].append(
+            {
+                "id": "overhaul_y2",
+                "kind": "annual_series",
+                "tax_category": "op_maint_13",
+                "property": "rated_kw",
+                "schedule": {"1": {"value": "13", "unit": "CNY/kW"}},
+            }
+        )
+
+    artifact, models, materialized, finance, config, evaluation = _inputs(
+        payload=_mix_payload(), doc_patch=_add_extra_maint
+    )
     bundle = HIGHS_MILP_PROVIDER.generate(artifact, models, materialized, finance, config, evaluation)
     out, inp = _hand_monthly(con_ratio=Decimal("0.5"))
     inp[12 * 2 - 1] += extra * GROSS_FACTOR
@@ -670,37 +616,32 @@ def test_income_vat_mix_matches_hand_and_b0(tmp_path) -> None:
     )
     assert year3.uses == (-base_y2,)
     tax = income_tax_payable(taxable_base=base_y3, loss_used=-base_y2, rate=INC_RATE)
-    prefix = "inc__income_demo"
+    prefix = "inc"
     assert solved[f"{prefix}__profit__y2"] == pytest.approx(0.0, abs=1e-6)
     assert solved[f"{prefix}__gen__y2"] == pytest.approx(float(-base_y2), rel=1e-6)
     assert solved[f"{prefix}__profit__y3"] == pytest.approx(float(base_y3), rel=1e-6)
     assert solved[f"{prefix}__use__y3__v0"] == pytest.approx(float(-base_y2), rel=1e-6)
-    expected = (_hand_npv_with_vat(paids) - extra / Decimal(str(1.0 + RATE)) ** 2
-                - tax / Decimal(str(1.0 + RATE)) ** 3)
+    expected = (
+        _hand_npv_with_vat(paids)
+        - extra / Decimal(str(1.0 + RATE)) ** 2
+        - tax / Decimal(str(1.0 + RATE)) ** 3
+    )
     assert value == pytest.approx(float(expected), rel=1e-6)
 
 
 def _mix_payload_exclusive_half_energy():
-    """不含税混合载荷：同值陈述视作净额，购能可抵比例改为 50%。
-
-    覆盖不含税口径的销售（销项已声明）、部分可抵购能、年度/使用 OM
-    加成、维护恒含税、建设部分可抵折旧。
-    """
+    """不含税混合载荷：同值陈述视作净额，购能改走半抵科目 op_13_half。"""
     payload = _mix_payload()
     payload["profile"]["price_basis"] = "tax_exclusive"
-    payload["tax_rules"]["vat_op"]["in_tax"][0]["deductible_ratio"] = {
-        "value": "0.5",
-        "unit": "1",
-    }
     return payload
 
 
-def _mix_bases_exclusive_half_energy():
-    """不含税混合手算：实际收付 = 陈述 × 1.13，再减明确税额/抵免。
+def _half_energy_doc_patch(doc: dict) -> None:
+    doc["devices"]["heater1"]["economics"]["energy_tariffs"]["heat_out"]["tax_category"] = "op_13_half"
 
-    购能可抵 50%、年固定 OM 可抵 50%、tank 可变全抵、sys_var 无声明、
-    维护恒含税拆价、折旧基础 = 6000×1.13 − 6000×0.13×0.5。
-    """
+
+def _mix_bases_exclusive_half_energy():
+    """不含税混合手算（1.8.0 统一 price_basis，覆盖设备 maintenance[]）。"""
     markup = VAT_UNIT
     energy_kwh = Decimal(str(ELEC_KW)) * Decimal("8760")
     heat_kwh = Decimal("7") * Decimal("8760")
@@ -713,50 +654,29 @@ def _mix_bases_exclusive_half_energy():
     stated_thr = Decimal("5") * Decimal("8760") * Decimal("0.01")
     var_thr = stated_thr * markup - stated_thr * VAT_RATE
     var_e = energy_kwh * Decimal("0.02")
-    maint_y2 = Decimal("1200.50") * (Decimal("1") - GROSS_FACTOR)
+    maint_y2 = Decimal("1200.50") * markup - Decimal("1200.50") * VAT_RATE
+    maint_y3 = Decimal("500")
     depr = (Decimal("6000") * markup - Decimal("6000") * VAT_RATE * Decimal("0.5")) / Decimal("20")
     base_y1 = Decimal("0")
     base_y2 = rev_y2 - energy - om_fixed - var_thr - var_e - maint_y2 - depr
-    base_y3 = rev_y3 - energy - om_fixed - var_thr - var_e - depr
+    base_y3 = rev_y3 - energy - om_fixed - var_thr - var_e - maint_y3 - depr
     return base_y1, base_y2, base_y3
 
 
 def _hand_monthly_exclusive_half_energy():
-    """不含税 + 购能半抵的 36 个月 (out, in) 手算（业务 Decimal）。
-
-    税额系数取净额税率 0.13；维护恒按含税拆价；其余与含税链同口径。
-    """
-    out = [Decimal("0")] * 36
-    inp = [Decimal("0")] * 36
-    deductible_total = Decimal("6000") * VAT_RATE * Decimal("0.5")
-    inp[0] += Decimal("0.6") * deductible_total
-    inp[12] += Decimal("0.4") * deductible_total
-    for index, hours in enumerate(HOURS_2026):
-        month = 13 + index
-        energy = Decimal("7") * Decimal(str(hours))
-        inp[month - 1] += energy * Decimal("0.7") * VAT_RATE * Decimal("0.5")
-        inp[month - 1] += Decimal("5") * Decimal(str(hours)) * Decimal("0.01") * VAT_RATE
-        out[month - 1] += Decimal(str(ELEC_KW)) * Decimal(str(hours)) * Decimal("-0.05") * VAT_RATE
-    for index, hours in enumerate(HOURS_2027):
-        month = 25 + index
-        energy = Decimal("7") * Decimal(str(hours))
-        inp[month - 1] += energy * Decimal("0.7") * VAT_RATE * Decimal("0.5")
-        inp[month - 1] += Decimal("5") * Decimal(str(hours)) * Decimal("0.01") * VAT_RATE
-        out[month - 1] += Decimal(str(ELEC_KW)) * Decimal(str(hours)) * Decimal("2.0") * VAT_RATE
-    inp[23] += Decimal("2100") * VAT_RATE * Decimal("0.5")
-    inp[35] += Decimal("2100") * VAT_RATE * Decimal("0.5")
-    inp[23] += Decimal("1200.50") * GROSS_FACTOR
-    return out, inp
+    """不含税 + 购能半抵的 36 个月 (out, in) 手算（1.8.0 统一 price_basis）。"""
+    return _hand_monthly(
+        tax_factor=VAT_RATE,
+        con_ratio=Decimal("0.5"),
+        energy_ratio=Decimal("0.5"),
+    )
 
 
 def test_income_vat_mix_exclusive_matches_hand_and_b0(tmp_path) -> None:
-    """不含税口径混合全链：税基按净额语义，税后 NPV 同源一致。
-
-    销售/购能/OM 先形成实际收付再扣明确税额；购能半抵与年固定 OM
-    半抵验证部分可抵；无声明的 sys_var 按陈述；维护现金不变。
-    """
+    """不含税口径混合全链：税基按净额语义，税后 NPV 同源一致。"""
     artifact, models, materialized, finance, config, evaluation = _inputs(
-        payload=_mix_payload_exclusive_half_energy()
+        payload=_mix_payload_exclusive_half_energy(),
+        doc_patch=_half_energy_doc_patch,
     )
     assert finance.price_basis == "tax_exclusive"
     bundle = HIGHS_MILP_PROVIDER.generate(artifact, models, materialized, finance, config, evaluation)
@@ -786,7 +706,7 @@ def test_income_vat_mix_exclusive_matches_hand_and_b0(tmp_path) -> None:
     )
     assert year3.uses == (-base_y2,)
     tax = income_tax_payable(taxable_base=base_y3, loss_used=-base_y2, rate=INC_RATE)
-    prefix = "inc__income_demo"
+    prefix = "inc"
     assert solved[f"{prefix}__profit__y2"] == pytest.approx(0.0, abs=1e-6)
     assert solved[f"{prefix}__gen__y2"] == pytest.approx(float(-base_y2), rel=1e-6)
     assert solved[f"{prefix}__profit__y3"] == pytest.approx(float(base_y3), rel=1e-6)
@@ -796,47 +716,34 @@ def test_income_vat_mix_exclusive_matches_hand_and_b0(tmp_path) -> None:
 
 
 def _equiv_payloads():
-    """等价陈述对：同一实际交易，含税总额 vs 不含税净额（÷1.13）。
-
-    购能可抵比例两边同取 50%；仅已声明税率的陈述值（购能价、建设/
-    年固定/使用 OM 单价、倒送序列）按净额缩放，无声明的 sys_var 单价
-    与维护实际金额两边相同。
-    """
-    half = {"value": "0.5", "unit": "1"}
+    """等价陈述对：同一实际交易，含税总额 vs 不含税净额（÷1.13）。"""
     incl = _mix_payload()
-    incl["tax_rules"]["vat_op"]["in_tax"][0]["deductible_ratio"] = dict(half)
     excl = _mix_payload()
-    excl["tax_rules"]["vat_op"]["in_tax"][0]["deductible_ratio"] = dict(half)
     excl["profile"]["price_basis"] = "tax_exclusive"
 
     def as_net(stated: str) -> str:
-        # 净额保留 10 位小数（公开金额精度门禁要求；引入相对误差约
-        # 1e-12，不影响 1e-6 对照）。
         return str((Decimal(stated) / VAT_UNIT).quantize(Decimal("0.0000000001")))
 
-    heat = excl["energy_prices"]["heat_import"]["value"]
-    heat["value"] = as_net(heat["value"])
-    sys1 = excl["finance_types"]["sys1"]
-    sys1["upfront_capex"]["linear"]["cap"]["unit_cost"]["value"] = as_net(
-        sys1["upfront_capex"]["linear"]["cap"]["unit_cost"]["value"]
-    )
-    sys1["annual_fixed_om"]["linear"]["cap"]["unit_cost"]["value"] = as_net(
-        sys1["annual_fixed_om"]["linear"]["cap"]["unit_cost"]["value"]
-    )
-    sys1["period_variable_om"]["linear"]["thr"]["unit_cost"]["value"] = as_net(
-        sys1["period_variable_om"]["linear"]["thr"]["unit_cost"]["value"]
-    )
+    def excl_doc_patch(doc: dict) -> None:
+        _half_energy_doc_patch(doc)
+        heat = doc["devices"]["heater1"]["economics"]["energy_tariffs"]["heat_out"]["pricing"]["value"]
+        heat["value"] = as_net(heat["value"])
+        tank_con = doc["devices"]["tank1"]["economics"]["construction"][0]["linear"][0]["unit_cost"]
+        tank_con["value"] = as_net(tank_con["value"])
+        tank_om = doc["devices"]["tank1"]["economics"]["maintenance"][0]["unit_cost"]
+        tank_om["value"] = as_net(tank_om["value"])
+        aux_m = doc["devices"]["aux1"]["economics"]["maintenance"]
+        aux_m[0]["unit_cost"]["value"] = as_net(aux_m[0]["unit_cost"]["value"])
+        aux_m[1]["schedule"]["1"]["value"] = as_net(aux_m[1]["schedule"]["1"]["value"])
+        aux_m[2]["schedule"]["1"]["value"] = as_net(aux_m[2]["schedule"]["1"]["value"])
+
     export_values = tuple(float(Decimal(str(v)) / VAT_UNIT) for v in _price_values())
-    return incl, excl, export_values
+    return incl, excl, _half_energy_doc_patch, excl_doc_patch, export_values
 
 
 def test_income_equivalent_gross_net_statement_matches(tmp_path) -> None:
-    """等价含税/不含税陈述：计税基础与税后 NPV 一致。
-
-    两边独立手算期望（销售 gross−销项、购能半抵、年度/使用 OM、
-    维护、折旧），再断言两求解的税基变量、月税链与目标值互相一致。
-    """
-    incl_payload, excl_payload, export_values = _equiv_payloads()
+    """等价含税/不含税陈述：计税基础与税后 NPV 一致。"""
+    incl_payload, excl_payload, incl_patch, excl_patch, export_values = _equiv_payloads()
     base_y1, base_y2, base_y3 = _mix_bases(energy_credit=Decimal("0.5"))
     year2 = use_losses(taxable_base=base_y2, balances=(), year=2, carryforward_years=INC_CARRY_YEARS)
     year3 = use_losses(
@@ -847,23 +754,23 @@ def test_income_equivalent_gross_net_statement_matches(tmp_path) -> None:
     )
     assert year3.uses == (-base_y2,)
     tax = income_tax_payable(taxable_base=base_y3, loss_used=-base_y2, rate=INC_RATE)
-    prefix = "inc__income_demo"
+    prefix = "inc"
     wanted = {
         f"{prefix}__gen__y2": float(-base_y2),
         f"{prefix}__profit__y3": float(base_y3),
         f"{prefix}__use__y3__v0": float(-base_y2),
     }
     out, inp = _hand_monthly(con_ratio=Decimal("0.5"), energy_ratio=Decimal("0.5"))
-    paids, carries = _hand_chain(out, inp)
-    # 同一实际交易按绝对值应得同一月链：不含税净额 × 税率恒等于含税
-    # 总额 × 含税拆价，故双方共用同一份手算期望。
+    paids, _ = _hand_chain(out, inp)
     expected = _hand_npv_with_vat(paids) - tax / Decimal(str(1.0 + RATE)) ** 3
 
-    artifact, models, materialized, finance, config, evaluation = _inputs(payload=incl_payload)
+    artifact, models, materialized, finance, config, evaluation = _inputs(
+        payload=incl_payload, doc_patch=incl_patch
+    )
     bundle = HIGHS_MILP_PROVIDER.generate(artifact, models, materialized, finance, config, evaluation)
     value_incl, solved_incl, _ = _solve_internal(bundle, tmp_path)
     artifact, models, materialized, finance, config, evaluation = _inputs(
-        payload=excl_payload, export_values=export_values
+        payload=excl_payload, export_values=export_values, doc_patch=excl_patch
     )
     assert finance.price_basis == "tax_exclusive"
     bundle = HIGHS_MILP_PROVIDER.generate(artifact, models, materialized, finance, config, evaluation)
@@ -886,22 +793,20 @@ def test_income_equivalent_gross_net_statement_matches(tmp_path) -> None:
     assert value_excl == pytest.approx(value_incl, rel=1e-6)
 
 
-def _residual_payload(base, residual: str):
-    """复制载荷并将首条折旧残值改写（不改其他业务）。"""
+def _residual_payload(base, residual_ratio: str):
+    """复制载荷并将资本科目折旧残值率改写（1.8.0 采用 residual_ratio ∈ [0,1]）。"""
     payload = base()
-    payload["tax_rules"]["income_gen" if "income_gen" in payload["tax_rules"] else "income_demo"][
-        "depreciation"
-    ][0]["residual"] = {"value": residual, "unit": "CNY"}
+    cat_key = "cap_gen" if "cap_gen" in payload["tax_categories"] else "cap_13"
+    payload["tax_categories"][cat_key]["depreciation"]["residual_ratio"] = {
+        "value": residual_ratio,
+        "unit": "1",
+    }
     return payload
 
 
 def test_income_depreciation_zero_build_no_fictitious_income(tmp_path) -> None:
-    """零容量 + 正残值：静态已知未形成资产，不计提且无虚构所得。
-
-    容量固定为 0、残值 100：旧实现给出 profit_y2=10 的反例；修正后
-    两年所得与目标值均为零。
-    """
-    payload = _residual_payload(_gen_finance_payload, "100")
+    """零容量 + 正残值率：静态已知未形成资产，不计提且无虚构所得。"""
+    payload = _residual_payload(_gen_finance_payload, "0.05")
     inputs = _gen_inputs(
         {"sense": "maximize", "expression": NPV_MARKER},
         cap_bounds=("0", "0"),
@@ -909,25 +814,21 @@ def test_income_depreciation_zero_build_no_fictitious_income(tmp_path) -> None:
     )
     value, solved = _gen_solve(inputs, tmp_path)
     assert solved["gen_cap"] == pytest.approx(0.0, abs=1e-6)
-    assert solved["inc__income_gen__profit__y2"] == pytest.approx(0.0, abs=1e-6)
-    assert solved["inc__income_gen__profit__y3"] == pytest.approx(0.0, abs=1e-6)
+    assert solved["inc__profit__y2"] == pytest.approx(0.0, abs=1e-6)
+    assert solved["inc__profit__y3"] == pytest.approx(0.0, abs=1e-6)
     assert value == pytest.approx(0.0, abs=1e-6)
 
 
 def test_income_depreciation_variable_capacity_positive_residual_solves_exactly(tmp_path) -> None:
-    """真实求解同时覆盖可选零建设和固定残值实际建设，不预设最优必须建满。
-
-    本例税后最优是零建设。另锁定 10kW 实际建成，独立手算验证折旧、
-    亏损抵扣、所得税以及现金流目标；不通过改业务目标人为强迫最优。
-    """
+    """真实求解同时覆盖可选零建设和比例残值实际建设，不预设最优必须建满。"""
     objective = {"sense": "maximize", "expression": NPV_MARKER}
-    payload = _residual_payload(_gen_finance_payload, "100")
+    payload = _residual_payload(_gen_finance_payload, "0.01")
     optional_value, optional = _gen_solve(
         _gen_inputs(objective, cap_bounds=("0", "10"), payload=payload),
         tmp_path,
     )
     assert optional["gen_cap"] == pytest.approx(0.0, abs=1e-6)
-    assert optional["inc__income_gen__profit__y2"] == pytest.approx(0.0, abs=1e-6)
+    assert optional["inc__profit__y2"] == pytest.approx(0.0, abs=1e-6)
     assert optional_value == pytest.approx(0.0, abs=1e-6)
 
     forced_value, built = _gen_solve(
@@ -941,7 +842,7 @@ def test_income_depreciation_variable_capacity_positive_residual_solves_exactly(
     assert built["gen_cap"] == pytest.approx(float(cap * 1000), rel=1e-6)
     assert base["gen_cap"] == pytest.approx(float(cap * 1000), rel=1e-6)
     fixed = GEN_FIXED * cap
-    depreciation = (GEN_UPFRONT * cap - Decimal("100")) / Decimal(DEPR_LIFE)
+    depreciation = GEN_UPFRONT * cap * Decimal("0.99") / Decimal(DEPR_LIFE)
     base_y2 = -fixed - depreciation
     base_y3 = GEN_PRICE_Y3 * GEN_HOURS * cap - fixed - depreciation
     year2 = use_losses(
@@ -956,26 +857,23 @@ def test_income_depreciation_variable_capacity_positive_residual_solves_exactly(
         taxable_base=base_y3, loss_used=sum(year3.uses, Decimal("0")),
         rate=INC_RATE,
     )
-    assert built["inc__income_gen__gen__y2"] == pytest.approx(float(-base_y2), rel=1e-6)
-    assert built["inc__income_gen__profit__y3"] == pytest.approx(float(base_y3), rel=1e-6)
+    assert built["inc__gen__y2"] == pytest.approx(float(-base_y2), rel=1e-6)
+    assert built["inc__profit__y3"] == pytest.approx(float(base_y3), rel=1e-6)
     assert forced_value == pytest.approx(
         float(_gen_pretax_npv(cap) - tax / Decimal(str(1.0 + RATE)) ** 3), rel=1e-6,
     )
-    assert forced_value < base_value  # 正残值减少折旧抵扣，不能凭空增加收益
+    assert forced_value < base_value
+
 
 def test_income_depreciation_static_residual_matches_hand(tmp_path) -> None:
-    """静态已形成资产 + 合法正残值：残值 100 在计税基础内，精确计提。
-
-    固定 60kW 上限资产计税基础 6000 − 建设可抵半；折旧少提 5/年，
-    两年税基各 +5，税后 NPV 同源变化。
-    """
-    payload = _residual_payload(_mix_payload, "100")
+    """静态已形成资产 + 合法正残值率：残值率 5% 精确计提折旧。"""
+    payload = _residual_payload(_mix_payload, "0.05")
     artifact, models, materialized, finance, config, evaluation = _inputs(payload=payload)
     bundle = HIGHS_MILP_PROVIDER.generate(artifact, models, materialized, finance, config, evaluation)
     out, inp = _hand_monthly(con_ratio=Decimal("0.5"))
     paids, _ = _hand_chain(out, inp)
     value, solved, _ = _solve_internal(bundle, tmp_path)
-    base_y1, base_y2, base_y3 = _mix_bases(residual=Decimal("100"))
+    base_y1, base_y2, base_y3 = _mix_bases(residual_ratio=Decimal("0.05"))
     year2 = use_losses(taxable_base=base_y2, balances=(), year=2, carryforward_years=INC_CARRY_YEARS)
     year3 = use_losses(
         taxable_base=base_y3,
@@ -985,7 +883,7 @@ def test_income_depreciation_static_residual_matches_hand(tmp_path) -> None:
     )
     assert year3.uses == (-base_y2,)
     tax = income_tax_payable(taxable_base=base_y3, loss_used=-base_y2, rate=INC_RATE)
-    prefix = "inc__income_demo"
+    prefix = "inc"
     assert solved[f"{prefix}__gen__y2"] == pytest.approx(float(-base_y2), rel=1e-6)
     assert solved[f"{prefix}__profit__y3"] == pytest.approx(float(base_y3), rel=1e-6)
     assert solved[f"{prefix}__use__y3__v0"] == pytest.approx(float(-base_y2), rel=1e-6)
@@ -993,38 +891,18 @@ def test_income_depreciation_static_residual_matches_hand(tmp_path) -> None:
     assert value == pytest.approx(float(expected), rel=1e-6)
 
 
-def test_income_depreciation_excess_residual_rejected(tmp_path) -> None:
-    """固定新增资产残值超过计税基础时必须在同次真实求解中判不可行。
+def test_income_depreciation_excess_residual_rejected() -> None:
+    """1.8.0 残值率超出 [0, 1] 时在领域解析入口即被拒绝，不可能形成负折旧。"""
+    from iesplan.finance import FinanceTripletError
 
-    P2 不再静态拒绝可选建设：B=0 时残值不发生；已形成资产若 B<R，
-    B<=U*z、B>=R*z 应证明模型不可行，而非生成负折旧金额。
-    """
-    import subprocess
+    payload = _residual_payload(_mix_payload, "1.05")
+    with pytest.raises(FinanceTripletError):
+        FinanceProfile.from_dict(payload)
 
-    from legacy_solve_testkit import parse_highs_solution as _parse_solution
-    from test_vat_monthly import HIGHS_ADAPTER_PATH
-
-    payload = _residual_payload(_mix_payload, "100000")
-    bundle = HIGHS_MILP_PROVIDER.generate(*_inputs(payload=payload))
-    (tmp_path / "input").mkdir(exist_ok=True)
-    (tmp_path / "output").mkdir(exist_ok=True)
-    (tmp_path / "input" / "problem.mps").write_bytes(materialized_file(bundle, "input/problem.mps"))
-    completed = subprocess.run(
-        [HIGHS_ADAPTER_PATH, "input/problem.mps", "--solution_file",
-         "output/solution.sol", "--time_limit", "300", "--random_seed", "0"],
-        cwd=tmp_path, capture_output=True, text=True, timeout=330, check=False,
-    )
-    assert completed.returncode == 0, completed.stderr
-    solution = _parse_solution((tmp_path / "output" / "solution.sol").read_bytes())
-    assert solution["model_status"] == "HighsModelStatus.kInfeasible"
 
 def test_income_depreciation_skipped_without_new_asset(tmp_path) -> None:
-    """无本课题新增可折旧资产：既有资产不计提，残值无影响。
-
-    tank 转既有后建设/固定 OM 进项与折旧同步消失；收入/购能/可变
-    OM/维护口径不变，税基与 NPV 与显式手算一致。
-    """
-    payload = _residual_payload(_mix_payload, "100")
+    """无本课题新增可折旧资产：既有资产不计提，残值率无影响。"""
+    payload = _residual_payload(_mix_payload, "0.05")
     artifact, models, materialized, finance, config, evaluation = _inputs(
         payload=payload, tank_origin="existing"
     )
@@ -1043,8 +921,9 @@ def test_income_depreciation_skipped_without_new_asset(tmp_path) -> None:
     var_thr = Decimal("5") * Decimal("8760") * Decimal("0.01") * (Decimal("1") - GROSS_FACTOR)
     var_e = energy_kwh * Decimal("0.02")
     maint_y2 = Decimal("1200.50") * (Decimal("1") - GROSS_FACTOR)
+    maint_y3 = Decimal("500")
     base_y2 = rev_y2 - energy - var_thr - var_e - maint_y2
-    base_y3 = rev_y3 - energy - var_thr - var_e
+    base_y3 = rev_y3 - energy - var_thr - var_e - maint_y3
     year2 = use_losses(taxable_base=base_y2, balances=(), year=2, carryforward_years=INC_CARRY_YEARS)
     year3 = use_losses(
         taxable_base=base_y3,
@@ -1054,7 +933,7 @@ def test_income_depreciation_skipped_without_new_asset(tmp_path) -> None:
     )
     assert year3.uses == (-base_y2,)
     tax = income_tax_payable(taxable_base=base_y3, loss_used=-base_y2, rate=INC_RATE)
-    prefix = "inc__income_demo"
+    prefix = "inc"
     assert solved[f"{prefix}__gen__y2"] == pytest.approx(float(-base_y2), rel=1e-6)
     assert solved[f"{prefix}__profit__y3"] == pytest.approx(float(base_y3), rel=1e-6)
     expected = _hand_npv_with_vat(paids, upfront=Decimal("0"), fixed_om=Decimal("0"))

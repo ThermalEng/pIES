@@ -81,6 +81,7 @@ def _sample_fin_eval(
         "construction_total_unit": "CNY",
         "annual_fixed_om": "1000",
         "payments_applied": [{"t": 0, "ratio": "1.0", "amount": "100000"}],
+        "salvage_recoveries": [],
         "net_cashflows": [],
         "construction_units": [],
         "cost_items": [],
@@ -89,9 +90,10 @@ def _sample_fin_eval(
         "assets": [],
         "annual_operation": [],
         "monthly_demand": [],
+        "monthly_tiered_bills": [],
         "tax_cash": {
             "vat": [],
-            "vat_rules": [],
+            "vat_categories": [],
             "refunds": [],
             "income": [],
             "depreciation": [],
@@ -236,11 +238,15 @@ def test_manifest_capabilities_and_composition_drive_descriptors_without_id_infe
         cash_movements={},
         net_cashflows={},
         assets={},
-        tax_rules={},
+        tax_categories={},
+        surtaxes={},
+        income_tax=SimpleNamespace(enabled=False),
         credit_pools={},
     )
     evaluation = SimpleNamespace(
         evaluation_years=2,
+        construction_period=0,
+        operation_years=2,
         comparison=SimpleNamespace(mode="difference", facts={}),
     )
     check_comparison_inputs(

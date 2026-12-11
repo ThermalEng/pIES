@@ -31,6 +31,10 @@ from iesplan.migrations.v1_5_0_retire_legacy_batch import (
     MIGRATION_VERSION as RETIRE_LEGACY_BATCH_MIGRATION_VERSION,
 )
 from iesplan.migrations.v1_5_0_retire_legacy_batch import upgrade_retire_legacy_batch
+from iesplan.migrations.v1_8_0_device_bound_economics import (
+    MIGRATION_VERSION as DEVICE_BOUND_ECONOMICS_MIGRATION_VERSION,
+)
+from iesplan.migrations.v1_8_0_device_bound_economics import upgrade_device_bound_economics
 
 MIGRATIONS: tuple[tuple[str, Callable[[Connection], int]], ...] = (
     (MIGRATION_VERSION, upgrade_calc_configs),
@@ -39,6 +43,7 @@ MIGRATIONS: tuple[tuple[str, Callable[[Connection], int]], ...] = (
     (MCP_TOKENS_MIGRATION_VERSION, upgrade_mcp_tokens),
     (RETIRE_LEGACY_BATCH_MIGRATION_VERSION, upgrade_retire_legacy_batch),
     (RETIRE_BUILTIN_ASSESSMENT_MIGRATION_VERSION, upgrade_retire_builtin_assessment),
+    (DEVICE_BOUND_ECONOMICS_MIGRATION_VERSION, upgrade_device_bound_economics),
 )
 
 

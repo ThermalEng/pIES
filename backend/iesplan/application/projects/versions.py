@@ -667,7 +667,6 @@ _WORKING_EVALUATION_KEYS: tuple[str, ...] = (
     "operation_years",
     "discount_rate",
     "construction_payments",
-    "maintenance_expenses",
     "comparison",
 )
 

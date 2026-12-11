@@ -61,10 +61,10 @@ def _budget(profile):
                 "cost": {
                     "coefficient": _money("1", "1"),
                     "source": {
-                        "kind": "cost",
-                        "path": "same.upfront_capex",
+                        "kind": "device_cost",
+                        "instance": "a",
+                        "target": "construction",
                         "basis": "raw",
-                        "scope": {"kind": "instances", "instances": ["a"]},
                         "period": {"kind": "scalar"},
                     },
                 }
@@ -76,6 +76,7 @@ def _budget(profile):
 def test_frozen_budget_binds_directly_into_constraint_with_units_and_provenance(tmp_path):
     def mutate(doc):
         doc["devices"]["b"]["asset_origin"] = "existing"
+        doc["devices"]["b"].pop("economics", None)
         doc["planning"]["objective"]["expression"] = "cap_a"
         doc["planning"]["constraints"] = {
             "budget_limit": {
@@ -111,28 +112,28 @@ def test_frozen_budget_binds_directly_into_constraint_with_units_and_provenance(
 @pytest.mark.parametrize("candidate,baseline,delta", [("4", "10", 6), ("10", "4", -6)])
 def test_difference_subtracts_after_separate_tax_not_tax_of_difference(tmp_path, candidate, baseline, delta):
     def profile_patch(profile):
-        for ft in profile["finance_types"].values():
-            ft["upfront_capex"]["linear"]["cap"]["unit_cost"] = _money("0", "CNY/kW")
         profile["amounts"] = {
             "expense": {"unit": "CNY", "axis": "scalar", "constant": _money(candidate), "terms": {}}
         }
         profile["cash_movements"] = {
             "operating": {
                 "amount": {"kind": "amount", "id": "expense", "period": {"kind": "scalar"}},
-                "price_basis": "tax_inclusive",
+                "tax_category": "op_0",
                 "direction": "outflow",
                 "recognition": {"kind": "at", "at": {"kind": "financial_year", "year": 1}},
                 "payments": [{"offset": 0, "ratio": "1"}],
             }
         }
         _vat_labels(profile)
-        profile["tax_rules"] = {
-            "cit": {**_income([]), "rate": _money("0.2", "1"), "movement_cost": ["operating"]}
-        }
+        profile["income_tax"] = _income(rate="0.2")
+
+    def doc_patch(doc):
+        for inst in ("a", "b"):
+            doc["devices"][inst].pop("economics", None)
 
     raw = declared()
     raw["baseline"]["annual_net_flows"] = ["0", "-" + baseline, "0"]
-    builder = _builder([], finance_patch=profile_patch, comparison=raw)
+    builder = _builder([], finance_patch=profile_patch, doc_patch=doc_patch, comparison=raw)
     _, declaration, model = _tiny_solve(builder, tmp_path, with_model=True)
     result = _adapt(builder, model, declaration, tmp_path)
     sealed = _seal(builder, result)
@@ -155,8 +156,6 @@ def test_capability_gate_and_baseline_period_errors_at_submission():
 
 def test_period_indexed_baseline_amount_participates_in_cash_without_automatic_subtraction(tmp_path):
     def patch(profile):
-        for entry in profile["finance_types"].values():
-            entry["upfront_capex"]["linear"]["cap"]["unit_cost"] = _money("0", "CNY/kW")
         profile["amounts"] = {
             "revenue": {
                 "unit": "CNY",
@@ -174,13 +173,19 @@ def test_period_indexed_baseline_amount_participates_in_cash_without_automatic_s
             "sales": {
                 "amount": {"kind": "amount", "id": "revenue", "period": {"kind": "current"}},
                 "direction": "inflow",
-                "price_basis": "tax_inclusive",
+                "tax_category": "op_0",
                 "recognition": {"kind": "each", "axis": "financial_year", "first": 1, "last": 2},
                 "payments": [{"offset": 0, "ratio": "1"}],
             }
         }
 
-    inputs = _maintenance_inputs([], finance_patch=patch, comparison=declared("reference"))
+    def zero_doc(doc):
+        for inst in ("a", "b"):
+            doc["devices"][inst].pop("economics", None)
+
+    inputs = _maintenance_inputs(
+        [], finance_patch=patch, doc_patch=zero_doc, comparison=declared("reference")
+    )
     _check_submission(inputs)
     builder = _compile_maintenance(inputs)
     _, declaration, model = _tiny_solve(builder, tmp_path, with_model=True)
@@ -228,6 +233,7 @@ def test_usd_baseline_amount_and_rate_keep_project_currency(tmp_path, unit):
 
     def mutate(doc):
         doc["devices"]["b"]["asset_origin"] = "existing"
+        doc["devices"]["b"].pop("economics", None)
         doc["planning"]["objective"]["expression"] = "cap_a"
         doc["planning"]["constraints"] = {
             "budget_limit": {
@@ -253,8 +259,6 @@ def test_usd_baseline_amount_and_rate_keep_project_currency(tmp_path, unit):
 
 def _tax_month_baseline(recognition_at):
     def patch(profile):
-        for entry in profile["finance_types"].values():
-            entry["upfront_capex"]["linear"]["cap"]["unit_cost"] = _money("0", "CNY/kW")
         profile["amounts"] = {
             "revenue": {
                 "unit": "CNY",
@@ -276,18 +280,22 @@ def _tax_month_baseline(recognition_at):
             "sales": {
                 "amount": {"kind": "amount", "id": "revenue", "period": {"kind": "current"}},
                 "direction": "inflow",
-                "price_basis": "tax_inclusive",
+                "tax_category": "op_0",
                 "recognition": recognition_at,
                 "payments": [{"offset": 0, "ratio": "1"}],
             }
         }
+
+    def zero_doc(doc):
+        for inst in ("a", "b"):
+            doc["devices"][inst].pop("economics", None)
 
     raw = declared("reference")
     raw["baseline"]["facts"] = {
         "monthly": {"unit": "CNY", "axis": "tax_month", "values": [str(i) for i in range(1, 25)]}
     }
     raw["facts"] = {"monthly": {"kind": "declared_fact", "id": "monthly"}}
-    return _maintenance_inputs([], finance_patch=patch, comparison=raw)
+    return _maintenance_inputs([], finance_patch=patch, doc_patch=zero_doc, comparison=raw)
 
 
 def test_baseline_current_months_are_checked_for_every_consumed_period():

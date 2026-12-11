@@ -79,35 +79,50 @@ PROFILE_PAYLOAD: dict = {
         "currency": "CNY",
         "base_year": 2025,
         "price_basis": "tax_inclusive",
-        "cost_method": "fixed_plus_linear",
     },
-    "finance_types": {
-        "pv_system": {
-            "upfront_capex": {
-                "fixed": {"value": "0", "unit": "CNY"},
-                "linear": {"capacity_kw": {"unit_cost": {"value": "3500", "unit": "CNY/kW"}}},
-            },
-            "annual_fixed_om": {
-                "linear": {"capacity_kw": {"unit_cost": {"value": "35", "unit": "CNY/kW/a"}}},
-            },
-            "period_variable_om": {
-                "linear": {"generated_kwh": {"unit_cost": {"value": "0.01", "unit": "CNY/kWh"}}},
-            },
-        },
-    },
-    "energy_prices": {
-        "grid_import": {
-            "carrier": "electricity",
-            "direction": "purchase",
-            "kind": "constant",
-            "value": {"value": "0.7", "unit": "CNY/kWh"},
-        },
-    },
-    "demand_charges": {},
-    "taxes": {},
     "credit_pools": {},
-    "tax_rules": {},
+    "tax_categories": {
+        "cap_equip": {
+            "kind": "capital",
+            "display_name": "设备购置",
+            "vat_rate": {"value": "0", "unit": "1"},
+            "deductible_ratio": {"value": "1", "unit": "1"},
+            "credit_pool": None,
+            "depreciation": {
+                "method": "straight_line",
+                "life_years": 20,
+                "residual_ratio": {"value": "0.05", "unit": "1"},
+                "salvage_recovery": True,
+            },
+        },
+        "op_elec": {
+            "kind": "operating",
+            "display_name": "电力能源",
+            "vat_rate": {"value": "0", "unit": "1"},
+            "deductible_ratio": {"value": "1", "unit": "1"},
+            "credit_pool": None,
+            "cit_included": True,
+        },
+        "op_maint": {
+            "kind": "operating",
+            "display_name": "运维服务",
+            "vat_rate": {"value": "0", "unit": "1"},
+            "deductible_ratio": {"value": "1", "unit": "1"},
+            "credit_pool": None,
+            "cit_included": True,
+        },
+    },
+    "surtaxes": {},
+    "income_tax": {
+        "enabled": False,
+        "rate": {"value": "0.25", "unit": "1"},
+        "loss_carryforward_years": 5,
+        "opening_losses": [],
+    },
     "net_cashflows": {},
+    "amounts": {},
+    "cash_movements": {},
+    "assets": {},
 }
 
 
@@ -116,16 +131,12 @@ def _overrides_payload(profile: FinanceProfile) -> dict:
         "schema": "ies.finance-overrides",
         "schema_version": SCHEMA_VERSION,
         "profile_ref": {"id": profile.profile_id},
-        "finance_types": {
-            "pv_system": {
-                "upfront_capex": {
-                    "fixed": {"value": "1500", "unit": "CNY"},
-                    "linear": {"capacity_kw": {"unit_cost": {"value": "3200", "unit": "CNY/kW"}}},
-                },
-            },
+        "tax_categories": {
+            "op_elec": {"deductible_ratio": {"value": "0.75", "unit": "1"}},
         },
-        "energy_prices": {
-            "grid_import": {"kind": "constant", "value": {"value": "0.75", "unit": "CNY/kWh"}},
+        "income_tax": {
+            "rate": {"value": "0.15", "unit": "1"},
+            "loss_carryforward_years": 10,
         },
     }
 
@@ -215,7 +226,9 @@ def _create_project(client: TestClient, user, name: str = "配置包项目") -> 
     return resp.json()["project"]["id"]
 
 
-def _setup_finance(client: TestClient, user, pid: int) -> tuple[FinanceProfile, FinanceOverrides, EffectiveFinanceConfig]:
+def _setup_finance(
+    client: TestClient, user, pid: int
+) -> tuple[FinanceProfile, FinanceOverrides, EffectiveFinanceConfig]:
     """登记 Profile → 项目引用(空覆盖 rev1) → 保存真实覆盖(rev2)。"""
     profile = FinanceProfile.from_dict(PROFILE_PAYLOAD)
     resp = client.post(
@@ -407,9 +420,6 @@ def test_named_amounts_and_local_constraint_survive_project_package(client: Test
     pid = _create_project(client, owner)
     payload = deepcopy(PROFILE_PAYLOAD)
     payload["profile"]["id"] = "named-amount-package"
-    payload["finance_types"]["pv_system"]["annual_fixed_om"]["items"] = {
-        "service": {"fixed": {"value": "10", "unit": "CNY/a"}},
-    }
     payload["amounts"] = {
         "budget": {
             "unit": "CNY", "axis": "financial_year",
@@ -438,9 +448,6 @@ def test_named_amounts_and_local_constraint_survive_project_package(client: Test
     assert response.status_code == 200
     restored = response.json()["effective_finance_config"]
     assert restored["amounts"] == payload["amounts"]
-    assert restored["finance_types"]["pv_system"]["annual_fixed_om"]["items"] == (
-        payload["finance_types"]["pv_system"]["annual_fixed_om"]["items"]
-    )
 
     # The package upload boundary shares the planning-save amount unit check.
     from iesplan.core.yamlmini import load as yaml_load
@@ -584,7 +591,7 @@ def test_import_rejects_planning_domain_violation(client: TestClient, db: Sessio
 
 def _overrides_payload_with_price(profile: FinanceProfile, price: str) -> dict:
     payload = _overrides_payload(profile)
-    payload["energy_prices"]["grid_import"]["value"]["value"] = price
+    payload["tax_categories"]["op_elec"]["deductible_ratio"]["value"] = price
     return payload
 
 
@@ -594,7 +601,9 @@ def _planning_payload_with_bound(upper_bound: str) -> dict:
     return payload
 
 
-def _put_overrides(client: TestClient, user, pid: int, profile: FinanceProfile, price: str, expected_revision) -> None:
+def _put_overrides(
+    client: TestClient, user, pid: int, profile: FinanceProfile, price: str, expected_revision
+) -> None:
     if expected_revision is None:
         current = client.get(f"/api/projects/{pid}/finance-overrides", headers=_h(client, user)).json()
         expected_revision = current["revision"]
@@ -730,7 +739,7 @@ def test_imported_history_versions_restore_original_deps(client: TestClient, db:
 
     # 导入后当前工作状态保持导出时实际选择(覆盖 0.95/规划 2000/绑定 B), 不隐式切换
     ovr = client.get(f"/api/projects/{new_pid}/finance-overrides", headers=_h(client, importer)).json()
-    assert ovr["finance_overrides"]["energy_prices"]["grid_import"]["value"]["value"] == "0.95"
+    assert ovr["finance_overrides"]["tax_categories"]["op_elec"]["deductible_ratio"]["value"] == "0.95"
     plan = client.get(f"/api/projects/{new_pid}/planning-config", headers=_h(client, importer)).json()
     assert plan["planning_config"]["variables"]["hp_cap"]["upper_bound"] == "2000"
     ids, loads = _bound_e_loads(client, db, importer, new_pid)
@@ -748,7 +757,7 @@ def test_imported_history_versions_restore_original_deps(client: TestClient, db:
     )
     assert resp.status_code == 200, resp.text
     ovr = client.get(f"/api/projects/{new_pid}/finance-overrides", headers=_h(client, importer)).json()
-    assert ovr["finance_overrides"]["energy_prices"]["grid_import"]["value"]["value"] == "0.75"
+    assert ovr["finance_overrides"]["tax_categories"]["op_elec"]["deductible_ratio"]["value"] == "0.75"
     plan = client.get(f"/api/projects/{new_pid}/planning-config", headers=_h(client, importer)).json()
     assert plan["planning_config"]["variables"]["hp_cap"]["upper_bound"] == "1000"
     ids, loads = _bound_e_loads(client, db, importer, new_pid)
@@ -762,7 +771,7 @@ def test_imported_history_versions_restore_original_deps(client: TestClient, db:
     )
     assert resp.status_code == 200, resp.text
     ovr = client.get(f"/api/projects/{new_pid}/finance-overrides", headers=_h(client, importer)).json()
-    assert ovr["finance_overrides"]["energy_prices"]["grid_import"]["value"]["value"] == "0.95"
+    assert ovr["finance_overrides"]["tax_categories"]["op_elec"]["deductible_ratio"]["value"] == "0.95"
     plan = client.get(f"/api/projects/{new_pid}/planning-config", headers=_h(client, importer)).json()
     assert plan["planning_config"]["variables"]["hp_cap"]["upper_bound"] == "2000"
     ids, loads = _bound_e_loads(client, db, importer, new_pid)
@@ -773,7 +782,7 @@ def test_imported_history_versions_restore_original_deps(client: TestClient, db:
     src_versions = client.get(f"/api/projects/{pid}/versions", headers=_h(client, owner)).json()["versions"]
     assert len(src_versions) == 2
     src_ovr = client.get(f"/api/projects/{pid}/finance-overrides", headers=_h(client, owner)).json()
-    assert src_ovr["finance_overrides"]["energy_prices"]["grid_import"]["value"]["value"] == "0.95"
+    assert src_ovr["finance_overrides"]["tax_categories"]["op_elec"]["deductible_ratio"]["value"] == "0.95"
     src_ids, src_loads = _bound_e_loads(client, db, owner, pid)
     assert sorted(src_ids) == sorted([dvid1, dvid2])
     assert src_loads == [100.0, 1100.0]
@@ -804,12 +813,14 @@ def test_imported_restore_resolves_version_scoped_config(client: TestClient, db:
     )
     assert resp.status_code == 200, resp.text
     ovr = client.get(f"/api/projects/{new_pid}/finance-overrides", headers=_h(client, importer)).json()
-    assert ovr["finance_overrides"]["energy_prices"]["grid_import"]["value"]["value"] == "0.75"
+    assert ovr["finance_overrides"]["tax_categories"]["op_elec"]["deductible_ratio"]["value"] == "0.75"
     plan = client.get(f"/api/projects/{new_pid}/planning-config", headers=_h(client, importer)).json()
     assert plan["planning_config"]["variables"]["hp_cap"]["upper_bound"] == "1000"
 
 
-def test_imported_restore_recovers_history_planning_despite_absent_current(client: TestClient, db: Session) -> None:
+def test_imported_restore_recovers_history_planning_despite_absent_current(
+    client: TestClient, db: Session
+) -> None:
     """导出时当前规划指针已被清空: 包内仍带历史规划依赖, 恢复成功取历史值,
     当前规划缺席真实保持缺席(404), 不回填。"""
     owner = make_user(db, "omit_owner")
@@ -835,12 +846,15 @@ def test_imported_restore_recovers_history_planning_despite_absent_current(clien
     plan = client.get(f"/api/projects/{new_pid}/planning-config", headers=_h(client, importer)).json()
     assert plan["planning_config"]["variables"]["hp_cap"]["upper_bound"] == "1000"
     ovr = client.get(f"/api/projects/{new_pid}/finance-overrides", headers=_h(client, importer)).json()
-    assert ovr["finance_overrides"]["energy_prices"]["grid_import"]["value"]["value"] == "0.75"
+    assert ovr["finance_overrides"]["tax_categories"]["op_elec"]["deductible_ratio"]["value"] == "0.75"
 
 
 def _rezip_with_manifest(zip_bytes: bytes, mutate) -> bytes:
     buf = io.BytesIO()
-    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zin, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout:
+    with (
+        zipfile.ZipFile(io.BytesIO(zip_bytes)) as zin,
+        zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout,
+    ):
         for info in zin.infolist():
             raw = zin.read(info.filename)
             if info.filename == "manifest.json":
@@ -987,7 +1001,9 @@ def test_imported_history_resolves_distinct_profiles_cross_db(
         assert resp.status_code == 201, resp.text
         new_pid = resp.json()["project"]["id"]
 
-        listed = client2.get(f"/api/projects/{new_pid}/versions", headers=_h(client2, importer)).json()["versions"]
+        listed = client2.get(
+            f"/api/projects/{new_pid}/versions", headers=_h(client2, importer)
+        ).json()["versions"]
         assert len(listed) == 2
         by_name = {v["name"]: v for v in listed}
         resp = client2.post(
@@ -998,7 +1014,7 @@ def test_imported_history_resolves_distinct_profiles_cross_db(
         eff = client2.get(f"/api/projects/{new_pid}/effective-finance", headers=_h(client2, importer)).json()
         assert eff["effective_finance_config"]["profile_id"] == "cn-north-demo"
         ovr = client2.get(f"/api/projects/{new_pid}/finance-overrides", headers=_h(client2, importer)).json()
-        assert ovr["finance_overrides"]["energy_prices"]["grid_import"]["value"]["value"] == "0.75"
+        assert ovr["finance_overrides"]["tax_categories"]["op_elec"]["deductible_ratio"]["value"] == "0.75"
         resp = client2.post(
             f"/api/projects/{new_pid}/versions/{by_name['xdb-b']['id']}/restore",
             headers=_h(client2, importer),
@@ -1007,7 +1023,7 @@ def test_imported_history_resolves_distinct_profiles_cross_db(
         eff = client2.get(f"/api/projects/{new_pid}/effective-finance", headers=_h(client2, importer)).json()
         assert eff["effective_finance_config"]["profile_id"] == "cn-east-demo"
         ovr = client2.get(f"/api/projects/{new_pid}/finance-overrides", headers=_h(client2, importer)).json()
-        assert ovr["finance_overrides"]["energy_prices"]["grid_import"]["value"]["value"] == "0.95"
+        assert ovr["finance_overrides"]["tax_categories"]["op_elec"]["deductible_ratio"]["value"] == "0.95"
     finally:
         settings.data_dir = prev_data_dir
         eng2.dispose()
@@ -1050,7 +1066,10 @@ def test_import_refuses_conflicting_profile_identity(
 def _rezip_mutate(zip_bytes: bytes, mutations: dict[str, bytes]) -> bytes:
     """替换包内条目并同步对象清单大小(非法输入变异用, 保持包体自洽)。"""
     buf = io.BytesIO()
-    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zin, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout:
+    with (
+        zipfile.ZipFile(io.BytesIO(zip_bytes)) as zin,
+        zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout,
+    ):
         for info in zin.infolist():
             raw = mutations.get(info.filename, zin.read(info.filename))
             if info.filename == "manifest.json":
@@ -1155,9 +1174,9 @@ def test_import_rejects_current_effective_value_mismatch(client: TestClient, db:
     zip_bytes = _export_zip(client, owner, pid)
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
         doc = yaml_load(zf.read("effective_finance.yaml").decode("utf-8"))
-    price = doc["energy_prices"]["grid_import"]["value"]
-    assert price["value"] == "0.75"
-    price["value"] = "0.95"
+    ratio = doc["tax_categories"]["op_elec"]["deductible_ratio"]
+    assert ratio["value"] == "0.75"
+    ratio["value"] = "0.95"
     bad = _rezip_mutate(zip_bytes, {
         "effective_finance.yaml": yaml_dump(doc).encode("utf-8"),
     })
@@ -1249,7 +1268,7 @@ def test_confirm_does_not_rerun_upload_gate(client: TestClient, db: Session, mon
     new_pid = resp.json()["project"]["id"]
 
     ovr = client.get(f"/api/projects/{new_pid}/finance-overrides", headers=_h(client, importer)).json()
-    assert ovr["finance_overrides"]["energy_prices"]["grid_import"]["value"]["value"] == "0.75"
+    assert ovr["finance_overrides"]["tax_categories"]["op_elec"]["deductible_ratio"]["value"] == "0.75"
     plan = client.get(f"/api/projects/{new_pid}/planning-config", headers=_h(client, importer)).json()
     assert plan["planning_config"]["variables"]["hp_cap"]["upper_bound"] == "1000"
 
@@ -1363,7 +1382,7 @@ def test_confirm_failure_rolls_back_all_writes(client: TestClient, db: Session, 
     assert resp.status_code == 201, resp.text
     new_pid = resp.json()["project"]["id"]
     ovr = client.get(f"/api/projects/{new_pid}/finance-overrides", headers=_h(client, importer)).json()
-    assert ovr["finance_overrides"]["energy_prices"]["grid_import"]["value"]["value"] == "0.75"
+    assert ovr["finance_overrides"]["tax_categories"]["op_elec"]["deductible_ratio"]["value"] == "0.75"
 
 
 def test_unconfirmed_proposal_creates_no_project(client: TestClient, db: Session) -> None:
@@ -1439,14 +1458,14 @@ def test_confirm_replay_returns_same_project(client: TestClient, db: Session) ->
 
 
 def test_import_rejects_override_scope_violation(client: TestClient, db: Session) -> None:
-    """包内 Overrides 越权(新增 finance_type) → 拒绝。"""
+    """包内 Overrides 越权(新增未在 Profile 声明的抵扣池) → 拒绝。"""
     importer = make_user(db, "rej_imp_5")
     entries, configs_meta = _valid_triplet_entries()
     from iesplan.core.yamlmini import load as yaml_load
 
     overrides_doc = yaml_load(entries["finance_overrides.yaml"].decode("utf-8"))
-    overrides_doc["finance_types"]["new_tech"] = {
-        "upfront_capex": {"fixed": {"value": "1", "unit": "CNY"}}
+    overrides_doc["credit_pools"] = {
+        "new_pool": {"opening_credit": {"value": "1", "unit": "CNY"}},
     }
     entries["finance_overrides.yaml"] = yaml_dump(overrides_doc).encode("utf-8")
     zip_bytes = _build_package(entries, configs_meta)
@@ -1456,59 +1475,41 @@ def test_import_rejects_override_scope_violation(client: TestClient, db: Session
 
 
 # ---------------------------------------------------------------------------
-# 非空税则/池随包携带(B1b): 多税率/维护两维度/退款与期初亏损/显式确认表
+# 非空税则/池随包携带(B1b): 多税类/折旧残值/退款与期初亏损
 # ---------------------------------------------------------------------------
 
 
 def _tax_package_profile() -> dict:
-    """非空税则包画像(合成，不读 0.15)：多税率、维护两维度、显式确认表。"""
+    """非空税则包画像(合成)：多税类、残值回收与抵扣池。"""
     from test_config_revisions import _tax_profile_payload
 
     payload = _tax_profile_payload()
-    vat = payload["tax_rules"]["operating_vat"]
-    vat["om_input_tax"] = [
-        {
-            "for": "pv_system.annual_fixed_om",
-            "rate": {"value": "0.06", "unit": "1"},
-            "deductible_ratio": {"value": "1", "unit": "1"},
-        },
-        {
-            "for": "pv_system.period_variable_om",
-            "rate": {"value": "0.06", "unit": "1"},
-            "deductible_ratio": {"value": "0.5", "unit": "1"},
-        },
-    ]
-    vat["maintenance_input_tax"] = [
-        {
-            "year": 2,
-            "position": 1,
-            "rate": {"value": "0.13", "unit": "1"},
-            "deductible_ratio": {"value": "0", "unit": "1"},
-        },
-        {
-            "year": 2,
-            "position": 2,
-            "rate": {"value": "0.13", "unit": "1"},
-            "deductible_ratio": {"value": "1", "unit": "1"},
-        },
-    ]
-    payload["tax_rules"]["building_vat"] = {
-        "kind": "construction_input_vat",
-        "label_ref": "vat_label",
-        "for": "pv_system.upfront_capex",
-        "rate": {"value": "0.09", "unit": "1"},
+    payload["tax_categories"]["op_maint"] = {
+        "kind": "operating",
+        "display_name": "运维服务6%",
+        "vat_rate": {"value": "0.06", "unit": "1"},
+        "deductible_ratio": {"value": "0.5", "unit": "1"},
+        "credit_pool": "main_pool",
+        "cit_included": True,
+    }
+    payload["tax_categories"]["cap_civil"] = {
+        "kind": "capital",
+        "display_name": "土建9%",
+        "vat_rate": {"value": "0.09", "unit": "1"},
         "deductible_ratio": {"value": "0.8", "unit": "1"},
         "credit_pool": "main_pool",
-        "confirmation": {
-            "method": "explicit_schedule",
-            "schedule": [{"period": 1, "ratio": "0.6"}, {"period": 13, "ratio": "0.4"}],
+        "depreciation": {
+            "method": "straight_line",
+            "life_years": 20,
+            "residual_ratio": {"value": "0.05", "unit": "1"},
+            "salvage_recovery": True,
         },
     }
     return payload
 
 
 def _tax_package_overrides(rate: str, refund_amount: str) -> dict:
-    """非空税则包覆盖: 所得税率 + 维护两维度 + 期初亏损 + 池期初/退款。"""
+    """非空税则包覆盖: 所得税率 + 税类比例 + 期初亏损 + 池期初/退款。"""
     return {
         "schema": "ies.finance-overrides",
         "schema_version": SCHEMA_VERSION,
@@ -1525,18 +1526,12 @@ def _tax_package_overrides(rate: str, refund_amount: str) -> dict:
                 ],
             },
         },
-        "tax_rules": {
-            "income": {
-                "rate": {"value": rate, "unit": "1"},
-                "deductible_maintenance": {
-                    "mode": "explicit_items",
-                    "items": [
-                        {"year": 2, "position": 1, "deductible": True},
-                        {"year": 2, "position": 2, "deductible": False},
-                    ],
-                },
-                "opening_losses": [{"amount": {"value": "30000", "unit": "CNY"}, "last_usable_year": 6}],
-            },
+        "tax_categories": {
+            "op_maint": {"deductible_ratio": {"value": "0.75", "unit": "1"}},
+        },
+        "income_tax": {
+            "rate": {"value": rate, "unit": "1"},
+            "opening_losses": [{"amount": {"value": "30000", "unit": "CNY"}, "last_usable_year": 6}],
         },
     }
 
@@ -1567,7 +1562,7 @@ def _put_tax_overrides(client: TestClient, user, pid: int, payload: dict, expect
 
 
 def test_export_import_roundtrip_with_nonempty_tax_rules(client: TestClient, db: Session) -> None:
-    """非空税则/池随真实包导出→上传提案→确认导入→公开读回，源项目不受影响。"""
+    """非空税类/池随真实包导出→上传提案→确认导入→公开读回，源项目不受影响。"""
     from decimal import Decimal
 
     from iesplan.core.yamlmini import load as yaml_load
@@ -1581,28 +1576,19 @@ def test_export_import_roundtrip_with_nonempty_tax_rules(client: TestClient, db:
     zip_bytes = _export_zip(client, owner, pid)
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
         profile = FinanceProfile.from_dict(yaml_load(zf.read("finance_profile.yaml").decode("utf-8")))
-        assert profile.tax_rules["income"].rate.value == Decimal("0.25")  # type: ignore[union-attr]
-        om = profile.tax_rules["operating_vat"].om_input_tax  # type: ignore[union-attr]
-        assert [e.deductible_ratio.value for e in om] == [Decimal("1"), Decimal("0.5")]
-        sched = profile.tax_rules["building_vat"].confirmation  # type: ignore[union-attr]
-        assert sched.method == "explicit_schedule"
-        assert [(e.period, e.ratio) for e in sched.schedule] == [(1, Decimal("0.6")), (13, Decimal("0.4"))]
+        assert profile.income_tax.rate.value == Decimal("0.25")
+        assert profile.tax_categories["op_maint"].deductible_ratio.value == Decimal("0.5")
+        assert profile.tax_categories["cap_civil"].depreciation.residual_ratio.value == Decimal("0.05")
         effective = EffectiveFinanceConfig.from_dict(
             yaml_load(zf.read("effective_finance.yaml").decode("utf-8"))
         )
-        assert effective.tax_rules["income"].rate.value == Decimal("0.2")  # type: ignore[union-attr]
+        assert effective.income_tax.rate.value == Decimal("0.2")
+        assert effective.tax_categories["op_maint"].deductible_ratio.value == Decimal("0.75")
         assert effective.credit_pools["main_pool"].opening_credit.value == Decimal("90000")
         assert [(r.period, r.arrival_period) for r in effective.credit_pools["main_pool"].refunds] == [
             (14, 15)
         ]
-        income_items = effective.tax_rules["income"].deductible_maintenance.items  # type: ignore[union-attr]
-        assert [(i.year, i.position, i.deductible) for i in income_items] == [(2, 1, True), (2, 2, False)]
-        vat_items = effective.tax_rules["operating_vat"].maintenance_input_tax  # type: ignore[union-attr]
-        assert [(i.year, i.position, i.deductible_ratio.value) for i in vat_items] == [
-            (2, 1, Decimal("0")),
-            (2, 2, Decimal("1")),
-        ]
-        losses = effective.tax_rules["income"].opening_losses  # type: ignore[union-attr]
+        losses = effective.income_tax.opening_losses
         assert [(o.amount.value, o.last_usable_year) for o in losses] == [(Decimal("30000"), 6)]
 
     new_pid, _ = _import_new_project(client, importer, zip_bytes)
@@ -1611,18 +1597,15 @@ def test_export_import_roundtrip_with_nonempty_tax_rules(client: TestClient, db:
         "effective_finance_config"
     ]
     assert EffectiveFinanceConfig.from_dict(eff_body).to_dict() == effective.to_dict()
-    assert eff_body["tax_rules"]["income"]["rate"] == {"value": "0.2", "unit": "1"}
-    assert eff_body["tax_rules"]["building_vat"]["confirmation"]["schedule"] == [
-        {"period": 1, "ratio": "0.6"},
-        {"period": 13, "ratio": "0.4"},
-    ]
+    assert eff_body["income_tax"]["rate"] == {"value": "0.2", "unit": "1"}
+    assert eff_body["tax_categories"]["op_maint"]["deductible_ratio"] == {"value": "0.75", "unit": "1"}
     assert eff_body["credit_pools"]["main_pool"]["opening_credit"] == {"value": "90000", "unit": "CNY"}
     assert eff_body["credit_pools"]["main_pool"]["refunds"][0]["amount"] == {"value": "1500", "unit": "CNY"}
     ovr_body = client.get(f"/api/projects/{new_pid}/finance-overrides", headers=_h(client, importer)).json()[
         "finance_overrides"
     ]
-    assert ovr_body["tax_rules"]["income"]["rate"] == {"value": "0.2", "unit": "1"}
-    assert ovr_body["tax_rules"]["income"]["opening_losses"] == [
+    assert ovr_body["income_tax"]["rate"] == {"value": "0.2", "unit": "1"}
+    assert ovr_body["income_tax"]["opening_losses"] == [
         {"amount": {"value": "30000", "unit": "CNY"}, "last_usable_year": 6}
     ]
 
@@ -1630,7 +1613,7 @@ def test_export_import_roundtrip_with_nonempty_tax_rules(client: TestClient, db:
         "effective_finance_config"
     ]
     assert EffectiveFinanceConfig.from_dict(src_eff).to_dict() == effective.to_dict()
-    assert src_eff["tax_rules"]["income"]["rate"] == {"value": "0.2", "unit": "1"}
+    assert src_eff["income_tax"]["rate"] == {"value": "0.2", "unit": "1"}
 
 
 def test_imported_history_versions_restore_distinct_tax_overrides(client: TestClient, db: Session) -> None:
@@ -1658,7 +1641,7 @@ def test_imported_history_versions_restore_distinct_tax_overrides(client: TestCl
     ovr = client.get(f"/api/projects/{new_pid}/finance-overrides", headers=_h(client, importer)).json()[
         "finance_overrides"
     ]
-    assert ovr["tax_rules"]["income"]["rate"] == {"value": "0.2", "unit": "1"}
+    assert ovr["income_tax"]["rate"] == {"value": "0.2", "unit": "1"}
     assert ovr["credit_pools"]["main_pool"]["refunds"][0]["amount"] == {"value": "1500", "unit": "CNY"}
 
     resp = client.post(
@@ -1669,12 +1652,12 @@ def test_imported_history_versions_restore_distinct_tax_overrides(client: TestCl
     ovr = client.get(f"/api/projects/{new_pid}/finance-overrides", headers=_h(client, importer)).json()[
         "finance_overrides"
     ]
-    assert ovr["tax_rules"]["income"]["rate"] == {"value": "0.15", "unit": "1"}
+    assert ovr["income_tax"]["rate"] == {"value": "0.15", "unit": "1"}
     assert ovr["credit_pools"]["main_pool"]["refunds"][0]["amount"] == {"value": "2500", "unit": "CNY"}
 
 
 def test_import_rejects_tampered_tax_values(client: TestClient, db: Session) -> None:
-    """包内 Effective 税率被改坏 / Overrides 越权加范围 → 上传边界拒绝，不能确认补救。"""
+    """包内 Effective 税率被改坏 / Overrides 越权改科目 kind → 上传边界拒绝，不能确认补救。"""
     from iesplan.core.yamlmini import load as yaml_load
 
     owner = make_user(db, "taxtamper_owner")
@@ -1687,8 +1670,8 @@ def test_import_rejects_tampered_tax_values(client: TestClient, db: Session) -> 
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
         eff_doc = yaml_load(zf.read("effective_finance.yaml").decode("utf-8"))
         ovr_doc = yaml_load(zf.read("finance_overrides.yaml").decode("utf-8"))
-    assert eff_doc["tax_rules"]["income"]["rate"]["value"] == "0.2"
-    eff_doc["tax_rules"]["income"]["rate"]["value"] = "0.99"
+    assert eff_doc["income_tax"]["rate"]["value"] == "0.2"
+    eff_doc["income_tax"]["rate"]["value"] = "0.99"
     bad = _rezip_mutate(zip_bytes, {"effective_finance.yaml": yaml_dump(eff_doc).encode("utf-8")})
     resp = client.post(
         "/api/projects/import",
@@ -1698,7 +1681,7 @@ def test_import_rejects_tampered_tax_values(client: TestClient, db: Session) -> 
     assert resp.status_code == 400, resp.text
     assert any("合并结果" in r for r in resp.json()["error"]["params"]["reasons"])
 
-    ovr_doc["tax_rules"]["income"]["revenue"] = []
+    ovr_doc["tax_categories"]["op_maint"]["kind"] = "capital"
     bad = _rezip_mutate(zip_bytes, {"finance_overrides.yaml": yaml_dump(ovr_doc).encode("utf-8")})
     resp = client.post(
         "/api/projects/import",
@@ -1709,7 +1692,7 @@ def test_import_rejects_tampered_tax_values(client: TestClient, db: Session) -> 
 
 
 def test_issue04_d1_demand_rate_and_binding_package_roundtrip(client: TestClient, db: Session) -> None:
-    """Real package: profile/rate override + draft/version demand bindings survive import."""
+    """Real package: device-cohesive max_capacity_charge + tax override survive export/import/restore."""
     from copy import deepcopy
 
     from iesplan.core.yamlmini import load as yaml_load
@@ -1719,15 +1702,12 @@ def test_issue04_d1_demand_rate_and_binding_package_roundtrip(client: TestClient
     pid = _create_project(client, owner, "D1 synthetic demand package")
     profile_doc = deepcopy(PROFILE_PAYLOAD)
     profile_doc["profile"]["id"] = "d1-rate-profile"
-    profile_doc["demand_charges"] = {
-        "month_kw": {"rate": {"value": "22", "unit": "CNY/kW"}},
-    }
     _register_profile(client, owner, profile_doc)
     _set_profile(client, owner, pid, "d1-rate-profile")
     override = FinanceOverrides.from_dict({
         "schema": "ies.finance-overrides", "schema_version": SCHEMA_VERSION,
         "profile_ref": {"id": "d1-rate-profile"},
-        "demand_charges": {"month_kw": {"rate": {"value": "33", "unit": "CNY/kW"}}},
+        "tax_categories": {"op_elec": {"deductible_ratio": {"value": "0.8", "unit": "1"}}},
     }, profile=FinanceProfile.from_dict(profile_doc))
     resp = client.put(
         f"/api/projects/{pid}/finance-overrides",
@@ -1736,15 +1716,35 @@ def test_issue04_d1_demand_rate_and_binding_package_roundtrip(client: TestClient
     )
     assert resp.status_code == 200, resp.text
 
-    binding = {
-        "billing_main": {"charge": "month_kw", "instance": "grid1", "interface": "electricity_import"},
+    grid_economics = {
+        "energy_tariffs": {
+            "electricity_import": {
+                "direction": "purchase",
+                "tax_category": "op_elec",
+                "pricing": {
+                    "kind": "constant",
+                    "value": {"value": "0.7", "unit": "CNY/kWh"},
+                },
+                "max_capacity_charge": {
+                    "rate": {"value": "33", "unit": "CNY/kW"},
+                    "tax_category": "op_elec",
+                },
+            }
+        }
     }
     view = client.get(f"/api/projects/{pid}", headers=_h(client, owner)).json()
     resp = client.put(
         f"/api/projects/{pid}/draft",
         json={"expected_revision": view["draft"]["revision"], "commands": [{
-            "id": "d1-explicit-demand-binding", "unit": "assembly",
-            "type": "assembly.set_demand_bindings", "payload": {"bindings": binding},
+            "id": "d1-device-demand-econ", "unit": "model",
+            "type": "model.upsert_device",
+            "payload": {
+                "name": "grid1",
+                "device_type": "ies.device.grid_connection",
+                "kind": "existing",
+                "params": {},
+                "economics": grid_economics,
+            },
         }]},
         headers=_h(client, owner),
     )
@@ -1752,21 +1752,34 @@ def test_issue04_d1_demand_rate_and_binding_package_roundtrip(client: TestClient
     _create_hist_version(client, owner, pid, "D1 frozen binding")
     package = _export_zip(client, owner, pid)
     with zipfile.ZipFile(io.BytesIO(package)) as zipped:
-        assert json.loads(zipped.read("draft.json"))["content"]["demand_bindings"] == binding
+        draft_dev = next(
+            d for d in json.loads(zipped.read("draft.json"))["content"]["model"]["devices"]
+            if d["name"] == "grid1"
+        )
+        assert draft_dev["economics"] == grid_economics
         history = json.loads(zipped.read("versions/0001.json"))
-        assert history["content"]["demand_bindings"] == binding
+        hist_dev = next(
+            d for d in history["content"]["model"]["devices"] if d["name"] == "grid1"
+        )
+        assert hist_dev["economics"] == grid_economics
         effective = yaml_load(zipped.read("effective_finance.yaml").decode("utf-8"))
         assert effective["schema_version"] == SCHEMA_VERSION
-        assert effective["demand_charges"]["month_kw"]["rate"]["value"] == "33"
+        assert effective["tax_categories"]["op_elec"]["deductible_ratio"]["value"] == "0.8"
         overrides = yaml_load(zipped.read("finance_overrides.yaml").decode("utf-8"))
-        assert overrides["demand_charges"]["month_kw"]["rate"]["value"] == "33"
+        assert overrides["tax_categories"]["op_elec"]["deductible_ratio"]["value"] == "0.8"
     new_pid, _ = _import_new_project(client, importer, package)
     view = client.get(f"/api/projects/{new_pid}", headers=_h(client, importer)).json()
-    assert view["draft"]["content"]["demand_bindings"] == binding
+    imported_dev = next(
+        d for d in view["draft"]["content"]["model"]["devices"] if d["name"] == "grid1"
+    )
+    assert imported_dev["economics"] == grid_economics
     effective = client.get(f"/api/projects/{new_pid}/effective-finance", headers=_h(client, importer))
     assert effective.status_code == 200
-    assert effective.json()["effective_finance_config"]["demand_charges"]["month_kw"]["rate"]["value"] == "33"
-    versions = client.get(f"/api/projects/{new_pid}/versions", headers=_h(client, importer)).json()["versions"]
+    eff_cat = effective.json()["effective_finance_config"]["tax_categories"]["op_elec"]
+    assert eff_cat["deductible_ratio"]["value"] == "0.8"
+    versions = client.get(
+        f"/api/projects/{new_pid}/versions", headers=_h(client, importer)
+    ).json()["versions"]
     assert len(versions) == 1
     restored = client.post(
         f"/api/projects/{new_pid}/versions/{versions[0]['id']}/restore",
@@ -1774,7 +1787,10 @@ def test_issue04_d1_demand_rate_and_binding_package_roundtrip(client: TestClient
     )
     assert restored.status_code == 200, restored.text
     view = client.get(f"/api/projects/{new_pid}", headers=_h(client, importer)).json()
-    assert view["draft"]["content"]["demand_bindings"] == binding
+    restored_dev = next(
+        d for d in view["draft"]["content"]["model"]["devices"] if d["name"] == "grid1"
+    )
+    assert restored_dev["economics"] == grid_economics
 
 
 
@@ -1835,7 +1851,7 @@ def _step_package_fixture(client: TestClient, db: Session, owner, *, version=Fal
 def test_construction_package_roundtrip_preserves_current_and_historical_declarations(
     client: TestClient, db: Session,
 ) -> None:
-    """Current/history packages retain construction, occurrence and scoped amounts."""
+    """Current/history packages retain device economics, construction units, and scoped amounts."""
     from copy import deepcopy
 
     from assembly_fixture import declare_compute_device
@@ -1848,28 +1864,73 @@ def test_construction_package_roundtrip_preserves_current_and_historical_declara
     instance, _ = declare_compute_device(client, pid, _h(client, owner))
     profile = deepcopy(PROFILE_PAYLOAD)
     profile["profile"]["id"] = "p2pkg-profile"
-    profile["finance_types"]["pv_system"].pop("period_variable_om")
-    source = {"kind": "upfront_capex_net", "finance_type": "pv_system",
-              "scope": {"kind": "instances", "instances": [instance]}}
-    profile["net_cashflows"] = {"recovery": {
-        "at": {"kind": "evaluation_end"}, "direction": "inflow",
-        "amount": {"kind": "source_share", "base_from": source,
-                   "ratio": {"value": "0.05", "unit": "1"}},
-    }}
     _register_profile(client, owner, profile)
-    # The referenced instance must have its explicit finance binding before
-    # the profile is adopted at the public project boundary.
+
+    device_econ = {
+        "construction": [
+            {
+                "id": "main",
+                "tax_category": "cap_equip",
+                "fixed": {"value": "1500", "unit": "CNY"},
+                "linear": [
+                    {
+                        "property": "rated_power_kw",
+                        "unit_cost": {"value": "3200", "unit": "CNY/kW"},
+                    }
+                ],
+            }
+        ],
+    }
     view = client.get(f"/api/projects/{pid}", headers=_h(client, owner)).json()
     response = client.put(f"/api/projects/{pid}/draft", json={
         "expected_revision": view["draft"]["revision"],
-        "commands": [{"id": "p2pkg-binding", "unit": "assembly",
-                      "type": "assembly.set_finance_binding", "payload": {"instances": {
-                          instance: {"type": "costed", "finance_type": "pv_system",
-                                     "drivers": {"capacity_kw": {"property": "rated_power_kw"}}},
-                      }}}],
+        "commands": [{
+            "id": "p2pkg-econ", "unit": "model",
+            "type": "model.upsert_device",
+            "payload": {"name": instance, "economics": device_econ},
+        }],
     }, headers=_h(client, owner))
     assert response.status_code == 200, response.text
     _set_profile(client, owner, pid, profile["profile"]["id"])
+    recovery_source = {
+        "kind": "device_cost",
+        "instance": instance,
+        "target": "construction.main",
+        "basis": "net_basis",
+        "period": {"kind": "scalar"},
+    }
+    overrides = {
+        "schema": "ies.finance-overrides",
+        "schema_version": SCHEMA_VERSION,
+        "profile_ref": {"id": profile["profile"]["id"]},
+        "amounts": {
+            "recovery_amt": {
+                "unit": "CNY",
+                "axis": "scalar",
+                "constant": {"value": "0", "unit": "CNY"},
+                "terms": {
+                    "cap": {
+                        "coefficient": {"value": "0.05", "unit": "1"},
+                        "source": recovery_source,
+                    }
+                },
+            }
+        },
+        "net_cashflows": {
+            "recovery": {
+                "at": {"kind": "evaluation_end"},
+                "direction": "inflow",
+                "amount": {"kind": "amount_ref", "id": "recovery_amt"},
+            }
+        },
+    }
+    response = client.put(
+        f"/api/projects/{pid}/finance-overrides",
+        json={"finance_overrides": overrides, "expected_revision": 1},
+        headers=_h(client, owner),
+    )
+    assert response.status_code == 200, response.text
+
     planning = {
         "objective": {"sense": "minimize", "expression": "0"},
         "variables": {"capacity": {
@@ -1883,20 +1944,6 @@ def test_construction_package_roundtrip_preserves_current_and_historical_declara
         }},
     }
     config_cases.save_planning_config(db, pid, planning, owner.id)
-    view = client.get(f"/api/projects/{pid}", headers=_h(client, owner)).json()
-    binding = {
-        "type": "costed", "finance_type": "pv_system",
-        "drivers": {"capacity_kw": {"property": "rated_power_kw"}},
-        "cost_occurrence": {"upfront_capex.fixed": {
-            "kind": "construction_unit", "unit_ref": "storage_build",
-        }},
-    }
-    response = client.put(f"/api/projects/{pid}/draft", json={
-        "expected_revision": view["draft"]["revision"],
-        "commands": [{"id": "p2pkg-occurrence", "unit": "assembly",
-                      "type": "assembly.set_finance_binding", "payload": {"instances": {instance: binding}}}],
-    }, headers=_h(client, owner))
-    assert response.status_code == 200, response.text
     _create_hist_version(client, owner, pid, "optional-build")
 
     current = deepcopy(planning)
@@ -1926,11 +1973,16 @@ def test_construction_package_roundtrip_preserves_current_and_historical_declara
         draft = client.get(
             f"/api/projects/{imported.id}", headers=_h(client, importer),
         ).json()["draft"]["content"]
-        assert draft["finance_binding"]["instances"][instance] == binding
+        restored_dev = next(d for d in draft["model"]["devices"] if d["name"] == instance)
+        assert restored_dev["economics"] == device_econ
         effective = client.get(
             f"/api/projects/{imported.id}/effective-finance", headers=_h(client, importer),
         ).json()["effective_finance_config"]
-        assert effective["net_cashflows"]["recovery"]["amount"]["base_from"] == source
+        assert effective["amounts"]["recovery_amt"]["terms"]["cap"]["source"] == recovery_source
+        assert effective["net_cashflows"]["recovery"]["amount"] == {
+            "kind": "amount_ref",
+            "id": "recovery_amt",
+        }
 
 
 def _rewrite_step_package(raw: bytes, planning_path: str, *, instance=None,

@@ -27,9 +27,12 @@ from iesplan.finance import (
     FinanceProfile,
     merge_effective,
 )
-from milp.linear import LinearVariable
+from milp.compiler_ir import AutoAssetSpec
+from milp.linear import LinearVariable, LoweringUnsupportedError
 from milp.project import _AffineAcc, _ProjectBuilder
 from test_project_model import (
+    LOAD_YAML,
+    _contribution,
     _evaluation_n,
     _finance_payload,
     _gen_inputs,
@@ -37,13 +40,37 @@ from test_project_model import (
 
 
 def _activation_inputs(*, optional: bool = True, fixed_fee: float = 900000.0, lower_kw: float = 0.0):
-    """Synthetic inputs with construction activation."""
+    """Synthetic inputs with 1.8.0 construction activation."""
     _artifact, models, _materialized, _finance, config, _ = _gen_inputs()
     doc = json.loads(_artifact.canonical_text)
     doc["devices"]["gen1"]["properties"] = {
         "floor_kw": {"value": "0", "unit": "kW"},
     }
-    doc["planning"]["objective"]["expression"] = "gen1__upfront_capex"
+    doc["devices"]["gen1"]["economics"] = {
+        "construction": [
+            {
+                "id": "equip",
+                "tax_category": "cap_equip",
+                "fixed": {"value": str(fixed_fee), "unit": "CNY"},
+                "linear": [
+                    {
+                        "property": "cap_kw",
+                        "unit_cost": {"value": "3500", "unit": "CNY/kW"},
+                    },
+                ],
+            },
+        ],
+        "maintenance": [
+            {
+                "id": "annual_om",
+                "kind": "annual_constant",
+                "tax_category": "op_maint",
+                "property": "cap_kw",
+                "unit_cost": {"value": "35", "unit": "CNY/kW/a"},
+            },
+        ],
+    }
+    doc["planning"]["objective"]["expression"] = "gen1__construction"
     doc["planning"]["variables"] = {
         "gen_cap": {
             "device_ref": "gen1",
@@ -51,7 +78,7 @@ def _activation_inputs(*, optional: bool = True, fixed_fee: float = 900000.0, lo
             "lower_bound": str(lower_kw),
             "upper_bound": "500",
             "unit": "kW",
-                    },
+        },
     }
     doc["planning"]["construction_units"] = {
         "gen_build": {
@@ -64,16 +91,7 @@ def _activation_inputs(*, optional: bool = True, fixed_fee: float = 900000.0, lo
             },
         }
     }
-    doc["finance_binding"]["instances"]["gen1"]["cost_occurrence"] = {
-        "upfront_capex.fixed": {
-            "kind": "construction_unit", "unit_ref": "gen_build"
-        }
-    }
     payload = _finance_payload()
-    payload["finance_types"]["tank_sys"]["upfront_capex"] = {
-        "fixed": {"value": str(fixed_fee), "unit": "CNY"},
-        "linear": {"cap": {"unit_cost": {"value": "3500", "unit": "CNY/kW"}}},
-    }
     finance = merge_effective(FinanceProfile.from_dict(payload), None)
     artifact = ValidatedAssemblyArtifact(
         canonical_text=json.dumps(doc), receipt=ValidationReceipt(),
@@ -110,7 +128,7 @@ def test_optional_construction_declares_binary_and_conditional_cost() -> None:
     assert terms[("built__gen_build", 0)] == pytest.approx(-500000.0)
 
     # 3. 条件固定费：F * built__gen_build，不再是无条件常数
-    upfront = decls["gen1__upfront_capex"]
+    upfront = decls["gen1__construction"]
     assert upfront["constant"] == pytest.approx(0.0)
     assert upfront["terms"]["built__gen_build"] == pytest.approx(50000.0)
     assert upfront["terms"]["gen_cap"] == pytest.approx(3.5)  # 3500 CNY/kW = 3.5 CNY/W
@@ -138,73 +156,78 @@ def test_construction_active_upper_is_an_effective_scale_bound() -> None:
     assert dict(max_row.expression.terms)[("built__gen_build", 0)] == pytest.approx(-100_000.0)
 
 
-def test_fixed_residual_zero_basis_does_not_request_a_lower_bound() -> None:
-    """B <= 0 needs only max(B); an unrelated missing lower bound is irrelevant."""
-
-    class AnalysisSpy:
-        def __init__(self) -> None:
-            self.sides: list[str] = []
-
-        def affine_side(self, affine, *, side, label, relation, period, required=True):
-            self.sides.append(side)
-            return 0.0
-
-    source = SimpleNamespace(identity="asset_source", to_dict=lambda: {"identity": "asset_source"})
-    entry = SimpleNamespace(
-        base_from=source,
-        residual=SimpleNamespace(value=100.0, unit="CNY"),
-        life_years=10,
-    )
-    relation = SimpleNamespace(
-        identity="depreciation.depreciation.0",
-        payload=SimpleNamespace(entry=entry, rule_id="depreciation"),
-    )
+def _stub_asset_builder(evaluation_years: int = 1, construction_period: int = 0) -> _ProjectBuilder:
     builder = object.__new__(_ProjectBuilder)
-    builder._source_net = lambda _source, relation=None: _AffineAcc()
-    builder.analysis = AnalysisSpy()
-    builder._fixed_residuals = {}
+    builder.evaluation = SimpleNamespace(
+        evaluation_years=evaluation_years,
+        construction_period=construction_period,
+    )
+    builder._depr_by_year = {}
     builder._fact_depr = []
-    builder._depreciation_values = {}
-    builder._source = lambda *args, **kwargs: None
+    builder._fact_assets = []
+    builder._fact_salvage = []
+    builder._fact_cash = {}
     builder.rows = []
+    return builder
 
-    amount = builder._income_depreciation_affine(relation, 1, {}, "evaluation")
-    assert builder.analysis.sides == ["max"]
-    assert amount.terms == {}
-    assert amount.constant == 0.0
+
+def test_fixed_residual_zero_basis_does_not_request_a_lower_bound() -> None:
+    """1.8.0 比例残值下零资产原值产生零折旧与零残值回收，不引入辅助行或界请求。"""
+    builder = _stub_asset_builder(evaluation_years=1, construction_period=0)
+    spec = AutoAssetSpec(
+        asset_id="construction:gen1:equip",
+        tax_category="cap_equip",
+        component="construction",
+        instance_id="gen1",
+        item_id="equip",
+        cap_year=0,
+        capitalized_at={"kind": "financial_year", "year": 0},
+        available_from=1,
+        life_years=10,
+        residual_ratio=0.05,
+        salvage_recovery=True,
+    )
+    builder._register_asset_schedule(spec, _AffineAcc())
+    assert len(builder._fact_depr) == 1
+    assert builder._fact_depr[0]["amount"].terms == {}
+    assert builder._fact_depr[0]["amount"].constant == 0.0
+    assert len(builder._fact_salvage) == 1
+    assert builder._fact_salvage[0]["amount"].terms == {}
+    assert builder._fact_salvage[0]["amount"].constant == 0.0
+    assert builder.rows == []
 
 
 def test_fixed_residual_formed_basis_uses_only_its_proven_lower_side() -> None:
-    """B=50000+3500q, q>=0, R=100 needs no finite capacity upper bound."""
+    """1.8.0 比例残值直线折旧完全仿射：B=50000+3500q（q>=0 无有限上界）无需辅助行。"""
     from milp.compiler_ir import CompilerAnalysis, CompilerInventory
 
     inventory = CompilerInventory()
     inventory.seal()
-    source = SimpleNamespace(identity="formed_asset", to_dict=lambda: {})
-    entry = SimpleNamespace(
-        base_from=source, residual=SimpleNamespace(value=100.0, unit="CNY"),
-        life_years=10,
-    )
-    relation = SimpleNamespace(
-        identity="depreciation.income.0", source=None,
-        payload=SimpleNamespace(entry=entry, rule_id="income"),
-    )
+    builder = _stub_asset_builder(evaluation_years=1, construction_period=0)
+    builder.analysis = CompilerAnalysis(inventory, {"q": LinearVariable("q", 0.0, None)})
     basis = _AffineAcc()
     basis.add_const(50000.0)
     basis.add_term("q", 3500.0)
-    builder = object.__new__(_ProjectBuilder)
-    builder.analysis = CompilerAnalysis(inventory, {"q": LinearVariable("q", 0.0, None)})
-    builder._source_net = lambda _source, relation=None: basis
-    builder._fixed_residuals = {}
-    builder._fact_depr = []
-    builder._depreciation_values = {}
-    builder._source = lambda *args, **kwargs: None
-    builder.rows = []
-
-    annual = builder._income_depreciation_affine(relation, 1, {}, "income")
-    assert annual.constant == 4990.0
-    assert annual.terms == {"q": 350.0}
+    spec = AutoAssetSpec(
+        asset_id="construction:gen1:equip",
+        tax_category="cap_equip",
+        component="construction",
+        instance_id="gen1",
+        item_id="equip",
+        cap_year=0,
+        capitalized_at={"kind": "financial_year", "year": 0},
+        available_from=1,
+        life_years=10,
+        residual_ratio=0.05,
+        salvage_recovery=True,
+    )
+    builder._register_asset_schedule(spec, basis)
+    annual = builder._fact_depr[0]["amount"]
+    # (1 - 0.05) / 10 = 0.095 -> 50000 * 0.095 = 4750, 3500 * 0.095 = 332.5
+    assert annual.constant == pytest.approx(4750.0)
+    assert annual.terms == {"q": pytest.approx(332.5)}
     assert builder.rows == []
+    assert builder.analysis.bound_requests == []
 
 
 def test_mandatory_construction_fixes_status_to_one() -> None:
@@ -222,7 +245,7 @@ def test_mandatory_construction_fixes_status_to_one() -> None:
     assert z_var.upper == 1.0
 
     # 必建固定费按常数发生
-    upfront = decls["gen1__upfront_capex"]
+    upfront = decls["gen1__construction"]
     assert upfront["constant"] == pytest.approx(90000.0)
 
 
@@ -257,21 +280,18 @@ def test_multiple_scales_share_same_activation_status() -> None:
 
 
 def test_two_instances_do_not_conflate_construction_states() -> None:
-    """共享同一财务类别的不同实例各自拥有独立的二元状态，不串用。"""
+    """不同实例各自拥有独立的二元状态，不串用。"""
+    import copy
+
     artifact, models, materialized, finance, config, evaluation = _activation_inputs(
         optional=True, fixed_fee=30000.0, lower_kw=0.0,
     )
     doc = json.loads(artifact.canonical_text)
-    # Add second instance gen2 with same definition and finance_type
-    doc["devices"]["gen2"] = dict(doc["devices"]["gen1"])
-    doc["finance_binding"]["instances"]["gen2"] = dict(doc["finance_binding"]["instances"]["gen1"])
+    doc["devices"]["gen2"] = copy.deepcopy(doc["devices"]["gen1"])
     models["gen2"] = models["gen1"]
     doc["planning"]["construction_units"]["gen2_build"] = {
         "device_ref": "gen2", "mode": "optional",
         "scales": {"gen2_cap": {"active_lower_bound": "0", "active_upper_bound": None}},
-    }
-    doc["finance_binding"]["instances"]["gen2"]["cost_occurrence"] = {
-        "upfront_capex.fixed": {"kind": "construction_unit", "unit_ref": "gen2_build"}
     }
     doc["planning"]["variables"]["gen2_cap"] = {
         "device_ref": "gen2",
@@ -279,7 +299,7 @@ def test_two_instances_do_not_conflate_construction_states() -> None:
         "lower_bound": "0",
         "upper_bound": "300",
         "unit": "kW",
-            }
+    }
     new_art = replace(artifact, canonical_text=json.dumps(doc))
     model, _, _ = build_project_model(new_art, models, materialized, finance, config, evaluation)
     decls = finance_component_declarations(new_art, models, materialized, finance, evaluation)
@@ -288,8 +308,8 @@ def test_two_instances_do_not_conflate_construction_states() -> None:
     assert "built__gen_build" in by_var
     assert "built__gen2_build" in by_var
 
-    upfront_gen1 = decls["gen1__upfront_capex"]
-    upfront_gen2 = decls["gen2__upfront_capex"]
+    upfront_gen1 = decls["gen1__construction"]
+    upfront_gen2 = decls["gen2__construction"]
     assert "built__gen_build" in upfront_gen1["terms"] and "built__gen2_build" not in upfront_gen1["terms"]
     assert "built__gen2_build" in upfront_gen2["terms"] and "built__gen_build" not in upfront_gen2["terms"]
 
@@ -322,44 +342,26 @@ def test_highs_solve_optional_construction_zero_and_active(tmp_path) -> None:
     artifact, models, materialized, finance, config, evaluation = _activation_inputs(
         optional=True, fixed_fee=50000.0, lower_kw=0.0,
     )
-    # Tax and terminal recovery consume the same optional asset, including
-    # a positive fixed annual fee and a fixed residual. Zero build must not
-    # create a payment, deductible expense, depreciation or recovery.
+    # Tax and terminal salvage recovery consume the same optional asset, including
+    # a positive fixed annual maintenance fee. Zero build must not create a payment,
+    # deductible expense, depreciation or salvage recovery.
     payload = _finance_payload()
-    payload["finance_types"]["tank_sys"]["upfront_capex"] = {
-        "fixed": {"value": "50000", "unit": "CNY"},
-        "linear": {"cap": {"unit_cost": {"value": "3500", "unit": "CNY/kW"}}},
+    payload["tax_categories"]["cap_equip"]["depreciation"] = {
+        "method": "straight_line",
+        "life_years": 10,
+        "residual_ratio": {"value": "0.05", "unit": "1"},
+        "salvage_recovery": True,
     }
-    payload["finance_types"]["tank_sys"]["annual_fixed_om"]["fixed"] = {
-        "value": "200", "unit": "CNY/a",
-    }
-    payload["taxes"] = {"income_tag": {
-        "display_name": "Synthetic income", "tax_type": "income_tax",
-        "applies_to": "tank_sys.upfront_capex",
-    }}
-    source = {"kind": "upfront_capex_net", "finance_type": "tank_sys",
-              "scope": {"kind": "all_new_instances"}}
-    payload["tax_rules"] = {"income": {
-        "kind": "income_tax", "label_ref": "income_tag", "rate": {"value": "0.25", "unit": "1"},
-        "revenue": [], "energy_cost": [], "annual_om": ["tank_sys.annual_fixed_om"],
-        "variable_om": [], "deductible_maintenance": {"mode": "explicit_items", "items": []},
-        "depreciation": [{
-            "base_from": source, "method": "straight_line", "life_years": 10,
-            "first_year": 1, "residual": {"value": "100", "unit": "CNY"},
-        }],
-        "loss_carryforward_years": 5, "opening_losses": [],
-    }}
-    payload["net_cashflows"] = {"recovery": {
-        "at": {"kind": "evaluation_end"}, "direction": "inflow",
-        "amount": {"kind": "source_share", "base_from": source,
-                   "ratio": {"value": "0.05", "unit": "1"}},
-    }}
+    payload["income_tax"]["enabled"] = True
     finance = merge_effective(FinanceProfile.from_dict(payload), None)
     doc = json.loads(artifact.canonical_text)
+    doc["devices"]["gen1"]["economics"]["maintenance"].append({
+        "id": "fixed_om",
+        "kind": "annual_constant",
+        "tax_category": "op_maint",
+        "unit_cost": {"value": "200", "unit": "CNY/a"},
+    })
     doc["planning"]["objective"] = {"sense": "maximize", "expression": "system.after_tax_npv"}
-    doc["finance_binding"]["instances"]["gen1"]["cost_occurrence"]["annual_fixed_om.fixed"] = {
-        "kind": "construction_unit", "unit_ref": "gen_build",
-    }
     artifact = replace(artifact, canonical_text=json.dumps(doc))
     evaluation = replace(
         evaluation, construction_payments=(ConstructionPayment(t=0, ratio=1.0),),
@@ -397,10 +399,10 @@ def test_highs_solve_optional_construction_zero_and_active(tmp_path) -> None:
     assert scale["value"] == 0.0 and scale["unit"] == "kW"
     assert float(sealed["construction_total"]) == 0.0
     assert float(sealed["annual_fixed_om"]) == 0.0
-    assert len(sealed["payments_applied"]) == len(sealed["net_cashflows"]) == 1
+    assert len(sealed["payments_applied"]) == len(sealed["salvage_recoveries"]) == 1
     assert len(sealed["tax_cash"]["depreciation"]) == len(sealed["tax_cash"]["income"]) == 1
     assert all(float(item["amount"]) == 0.0 for item in sealed["payments_applied"])
-    assert all(float(item["amount"]) == 0.0 for item in sealed["net_cashflows"])
+    assert all(float(item["amount"]) == 0.0 for item in sealed["salvage_recoveries"])
     assert all(float(item["amount"]) == 0.0 for item in sealed["tax_cash"]["depreciation"])
     assert all(float(item["tax"]) == 0.0 for item in sealed["tax_cash"]["income"])
     assert all(float(value) == 0.0 for value in sealed["annual_net_flows"])
@@ -496,14 +498,65 @@ def test_explicit_mandatory_construction_survives_public_value_roundtrip() -> No
     assert status.lower == status.upper == 1.0
 
 
-def test_unconditional_fixed_cost_is_not_gated_by_optional_build() -> None:
-    """No occurrence declaration means always, even when construction optional."""
+def test_optional_unit_auto_gates_all_fees_and_rejects_unconstrained_connected_port() -> None:
+    """1.8.0 方案 A：可选建全部建设/维护费自动随 z 门控，且未受 scales 归零约束的已连外端口明确拒收。"""
     artifact, models, materialized, finance, config, evaluation = _activation_inputs()
     doc = json.loads(artifact.canonical_text)
-    doc["finance_binding"]["instances"]["gen1"].pop("cost_occurrence")
-    artifact = replace(artifact, canonical_text=json.dumps(doc))
+    doc["devices"]["gen1"]["economics"]["maintenance"].append({
+        "id": "fixed_om",
+        "kind": "annual_constant",
+        "tax_category": "op_maint",
+        "unit_cost": {"value": "200", "unit": "CNY/a"},
+    })
+    art_gated = replace(artifact, canonical_text=json.dumps(doc))
     decls = finance_component_declarations(
-        artifact, models, materialized, finance, evaluation,
+        art_gated, models, materialized, finance, evaluation,
     )
-    assert decls["gen1__upfront_capex"]["constant"] == pytest.approx(900000.0)
-    assert "built__gen_build" not in decls["gen1__upfront_capex"]["terms"]
+    assert decls["gen1__construction"]["constant"] == pytest.approx(0.0)
+    assert decls["gen1__construction"]["terms"]["built__gen_build"] == pytest.approx(900000.0)
+    assert decls["gen1__maintenance__fixed_om"]["constant"] == pytest.approx(0.0)
+    assert decls["gen1__maintenance__fixed_om"]["terms"]["built__gen_build"] == pytest.approx(200.0)
+
+    # Physical Option A check: connect gen1.power_out to an external load while scales
+    # only controls spare_kw (leaving cap_kw fixed at 60 kW), so z=0 cannot prove
+    # gen1.power_out in [0, 0].
+    doc2 = json.loads(artifact.canonical_text)
+    elec_load_yaml = LOAD_YAML.replace("acme.device.load", "acme.device.eload").replace(
+        "heat", "electricity"
+    )
+    doc2["devices"]["load1"] = {
+        "definition": {"id": "acme.device.eload"},
+        "asset_origin": "existing",
+        "properties": {},
+        "predefined_interfaces": {"electricity_demand": {"mode": "constant", "value": 5}},
+    }
+    doc2["connections"] = {
+        "feed": {"from": "gen1.power_out", "to": "load1.electricity_in"},
+    }
+    doc2["planning"]["variables"] = {
+        "spare_cap": {
+            "device_ref": "gen1",
+            "parameter": "spare_kw",
+            "lower_bound": "0",
+            "upper_bound": "100",
+            "unit": "kW",
+        },
+    }
+    doc2["planning"]["construction_units"] = {
+        "gen_build": {
+            "device_ref": "gen1",
+            "mode": "optional",
+            "scales": {
+                "spare_cap": {"active_lower_bound": "0", "active_upper_bound": None},
+            },
+        },
+    }
+    art_unconstrained = ValidatedAssemblyArtifact(
+        canonical_text=json.dumps(doc2), receipt=ValidationReceipt(),
+    )
+    models2 = {**models, "load1": _contribution(elec_load_yaml)}
+    mat2 = materialize_non_predictive_series(art_unconstrained, {}, operation_years=1)
+    with pytest.raises(LoweringUnsupportedError) as exc_info:
+        build_project_model(art_unconstrained, models2, mat2, finance, config, evaluation)
+    assert exc_info.value.model_source is not None
+    assert exc_info.value.model_source["role"] == "optional_unconstrained_port"

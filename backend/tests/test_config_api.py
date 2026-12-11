@@ -135,7 +135,7 @@ def _valid_payload() -> dict[str, Any]:
         "schema_version": "1.0.0",
         "mode": "planning",
         "predictions": [],
-        "generator": "ies.generator.highs_milp@1.1.0",
+        "generator": "ies.generator.highs_milp@1.2.0",
         "solver": "ies.solver.highs@1.16.1",
         "algorithm": None,
         "evaluators": [],
@@ -375,7 +375,7 @@ class _SyntheticUnifiedAlgorithm:
             modes=("planning", "search"),
             precisions=("low", "high"),
             outputs=("solution", "metrics"),
-            evaluators=("ies.evaluator.finance@1.0.0",),
+            evaluators=("ies.evaluator.finance@1.1.0",),
             parameters_schema={
                 "type": "object",
                 "properties": {"max_steps": {"type": "integer", "minimum": 1}},
@@ -403,14 +403,14 @@ def test_save_unified_algorithm_mode_roundtrip_and_checks(
         "generator": None,
         "solver": None,
         "algorithm": algo.ref,
-        "evaluators": [{"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}}],
+        "evaluators": [{"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}}],
         "mode": "search",
         "precision": "high",
         "options": {"algorithm": {"max_steps": 25}},
         "outputs": ["solution", "metrics"],
     }
     # 互斥冲突拒绝
-    conflict = {**unified_body, "generator": "ies.generator.highs_milp@1.1.0"}
+    conflict = {**unified_body, "generator": "ies.generator.highs_milp@1.2.0"}
     resp = client.put(
         f"/api/projects/{project.id}/config",
         json={"calculation_config": conflict, "expected_revision": None},

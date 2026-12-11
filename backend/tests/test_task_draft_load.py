@@ -201,7 +201,6 @@ def test_load_draft_restores_frozen_inputs(client: TestClient, db: Session) -> N
         "operation_years",
         "discount_rate",
         "construction_payments",
-        "maintenance_expenses",
     ):
         assert working[key] == frozen_eval[key]
     assert "task_params" not in working
@@ -309,7 +308,6 @@ def test_load_draft_writes_working_evaluation_and_params(client: TestClient, db:
         "operation_years": 2,
         "discount_rate": 0.06,
         "construction_payments": [{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}],
-        "maintenance_expenses": [{"year": 2, "amount": "10.50", "currency": "CNY"}],
     }
     status, body = _submit_task(
         client,
@@ -339,15 +337,14 @@ def test_load_draft_writes_working_evaluation_and_params(client: TestClient, db:
         "operation_years",
         "discount_rate",
         "construction_payments",
-        "maintenance_expenses",
     ):
         assert working[key] == frozen[key]
-    # 付款比例/维护金额保持冻结形态（定点字符串），不转显示用 number。
+    # 付款比例保持冻结形态（定点字符串），不转显示用 number。
     assert working["construction_payments"] == [
         {"t": 0, "ratio": "0.6"},
         {"t": 1, "ratio": "0.4"},
     ]
-    assert working["maintenance_expenses"] == [{"year": 2, "amount": "10.5", "currency": "CNY", "terms": []}]
+    assert "maintenance_expenses" not in working
     assert "task_params" not in working
     # 服务端确认人/时间不进入工作副本（重提时由服务端重写）。
     assert "confirmed_by" not in working

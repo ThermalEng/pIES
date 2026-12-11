@@ -376,7 +376,6 @@ def test_deployment_semantics_public(client: TestClient) -> None:
     domains = semantics["domains"]
     assert set(domains) == {
         "finance",
-        "economic_bindings",
         "planning",
         "calculation_config",
         "evaluation",
@@ -389,10 +388,6 @@ def test_deployment_semantics_public(client: TestClient) -> None:
             assert item["description"]["en-US"], f"{domain_name}.{field_name} missing en description"
             assert item["impact"]["zh-CN"], f"{domain_name}.{field_name} missing zh impact"
             assert item["impact"]["en-US"], f"{domain_name}.{field_name} missing en impact"
-    assert set(domains["economic_bindings"]["aggregation"]["options"]) == {
-        "integrate_positive",
-        "sum_positive",
-    }
     assert set(domains["calculation_config"]["precision"]["options"]) == {"low", "medium", "high"}
     assert set(domains["evaluation"]["comparison"]["options"]) == {
         "absolute",

@@ -126,7 +126,7 @@ def test_inputs_returns_frozen_snapshot(client: TestClient, db: Session) -> None
     # 付款比例冻结为规范定点字符串（提交边界只收 JSON number，见 contracts；
     # 预填时按同一数值转回 number，金额 amount 本就是字符串，直通）。
     assert frozen_eval["construction_payments"] == [{"t": 0, "ratio": "1"}]
-    assert frozen_eval["maintenance_expenses"] == []
+    assert "maintenance_expenses" not in frozen_eval
     assert frozen_eval["confirmed_by"] == owner.id
     assert isinstance(frozen_eval["confirmed_at"], str) and frozen_eval["confirmed_at"]
     assert isinstance(snap["device_models"], dict)

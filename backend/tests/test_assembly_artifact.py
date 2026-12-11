@@ -51,24 +51,41 @@ def _finance_snapshots():
     return {"fin:campus": _campus_snapshot()}
 
 
-#: 热泵成本绑定(driver 按增量语义齐全：new 全量)
-_HP_BINDING = {
-    "type": "costed",
-    "finance_type": "heat_pump_system",
-    "drivers": {
-        "heat_kw": {"property": "rated_heat_kw"},
-        "consumed_kwh": {"interface": "electricity_in", "aggregation": "integrate_positive"},
-    },
+#: 热泵设备内聚经济配置(1.8.0: 建设项 + 运维项)
+_HP_ECONOMICS = {
+    "construction": [
+        {
+            "id": "equip",
+            "tax_category": "cap_equip",
+            "linear": [
+                {"property": "rated_heat_kw", "unit_cost": {"value": "2800", "unit": "CNY/kW"}},
+            ],
+        },
+    ],
+    "maintenance": [
+        {
+            "id": "annual_om",
+            "kind": "annual_constant",
+            "tax_category": "op_maint",
+            "property": "rated_heat_kw",
+            "unit_cost": {"value": "28", "unit": "CNY/kW/a"},
+        },
+        {
+            "id": "var_om",
+            "kind": "interface_flow",
+            "tax_category": "op_maint",
+            "interface": "electricity_in",
+            "aggregation": "integrate_positive",
+            "unit_cost": {"value": "0.008", "unit": "CNY/kWh"},
+        },
+    ],
 }
 
-#: 导出计费绑定(空：样例项目无能源计费声明)
-_EXPORT_TARIFF = {}
-
-#: 导出规划(d2 热泵三项分量齐全的目标；单变量无约束)
+#: 导出规划(热泵建设 + 维护分量目标；单变量无约束)
 _EXPORT_PLANNING = {
     "objective": {
         "sense": "minimize",
-        "expression": "hp1__upfront_capex + 1 year * hp1__annual_fixed_om + hp1__period_variable_om",
+        "expression": "hp1__construction + hp1__maintenance",
     },
     "variables": {
         "hp_cap": {
@@ -142,8 +159,11 @@ class TestUnhappyPath:
     def test_undeclared_parameter_blocks(self):
         text = (VALID_DIR / "campus.assembly.yaml").read_text(encoding="utf-8")
         text = text.replace(
-            "      cop:\n        value: 3.5\n        unit: \"1\"\n",
-            "      cop:\n        value: 3.5\n        unit: \"1\"\n      magic:\n        value: 1\n        unit: \"1\"\n",
+            '      cop:\n        value: 3.5\n        unit: "1"\n',
+            (
+                '      cop:\n        value: 3.5\n        unit: "1"\n'
+                '      magic:\n        value: 1\n        unit: "1"\n'
+            ),
         )
         result = validate_assembly_text(text, package_dir=SAMPLES_DIR)
         assert result.artifact is None
@@ -153,7 +173,12 @@ class TestUnhappyPath:
         text = (VALID_DIR / "campus.assembly.yaml").read_text(encoding="utf-8")
         text = text.replace(
             "    predefined_interfaces: {}",
-            "    predefined_interfaces:\n      electricity_import:\n        mode: constant\n        value: 1\n",
+            (
+                "    predefined_interfaces:\n"
+                "      electricity_import:\n"
+                "        mode: constant\n"
+                "        value: 1\n"
+            ),
             1,
         )
         result = validate_assembly_text(text, package_dir=SAMPLES_DIR)
@@ -206,12 +231,6 @@ class TestUnhappyPath:
             "    kind: object\n"
             '    object_id: "fin:campus"\n'
             "  profile_id: cn-north-demo\n"
-            "finance_binding:\n"
-            "  instances:\n"
-            "    hp1:\n"
-            "      type: none\n"
-            "tariff_bindings: {}\n"
-            "demand_bindings: {}\n"
             "planning:\n"
             "  objective:\n"
             "    sense: minimize\n"
@@ -263,6 +282,7 @@ class TestProjectExport:
                             "rated_heat_kw": 600,
                             "cop": 3.5,
                         },
+                        "economics": _HP_ECONOMICS,
                     },
                     {
                         "name": "load1",
@@ -299,15 +319,6 @@ class TestProjectExport:
         result = validate_project_export(
             content,
             finance=_EXPORT_FINANCE,
-            finance_binding={
-                "instances": {
-                    "grid1": {"type": "none"},
-                    "hp1": _HP_BINDING,
-                    "load1": {"type": "none"},
-                }
-            },
-            tariff_bindings=_EXPORT_TARIFF,
-            demand_bindings={},
             planning=_EXPORT_PLANNING,
             finance_snapshots=_finance_snapshots(),
         )
@@ -343,6 +354,7 @@ class TestProjectExport:
                             "rated_heat_kw": 600,
                             "cop": 3.5,
                         },
+                        "economics": _HP_ECONOMICS,
                     },
                     {
                         "name": "load1",
@@ -391,16 +403,6 @@ class TestProjectExport:
         result = validate_project_export(
             content,
             finance=_EXPORT_FINANCE,
-            finance_binding={
-                "instances": {
-                    "grid1": {"type": "none"},
-                    "hp1": _HP_BINDING,
-                    "load1": {"type": "none"},
-                    "pipe1": {"type": "none"},
-                }
-            },
-            tariff_bindings=_EXPORT_TARIFF,
-            demand_bindings={},
             planning=_EXPORT_PLANNING,
             finance_snapshots=_finance_snapshots(),
         )
@@ -500,6 +502,7 @@ class TestProjectExport:
                             "rated_heat_kw": 600,
                             "cop": 3.5,
                         },
+                        "economics": _HP_ECONOMICS,
                     },
                     {
                         "name": "hload1",
@@ -533,15 +536,6 @@ class TestProjectExport:
         result = validate_project_export(
             content,
             finance=_EXPORT_FINANCE,
-            finance_binding={
-                "instances": {
-                    "grid1": {"type": "none"},
-                    "hp1": _HP_BINDING,
-                    "hload1": {"type": "none"},
-                }
-            },
-            tariff_bindings=_EXPORT_TARIFF,
-            demand_bindings={},
             planning=_EXPORT_PLANNING,
             finance_snapshots=_finance_snapshots(),
         )
@@ -600,7 +594,14 @@ class TestProjectExport:
     def test_project_export_rejects_bad_connections(self):
         # 无名 / 端点缺失 / 设备或接口不可解析 / 边 id 重复一律阻断, 无静默丢弃;
         # 阻断统一使用 ASM-CONV-001 并携带对应 reason
-        base_devices = [{"name": "grid1", "device_type": "ies.device.grid_connection", "kind": "existing", "params": {}}]
+        base_devices = [
+            {
+                "name": "grid1",
+                "device_type": "ies.device.grid_connection",
+                "kind": "existing",
+                "params": {},
+            }
+        ]
         good = {
             "name": "c1",
             "from_device": "grid1",

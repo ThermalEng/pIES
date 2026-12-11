@@ -97,8 +97,8 @@ def test_income_conversion_dependency_is_predeclared_and_stable() -> None:
     )
     income = SemanticRelation(
         "income.t", "income", IndexDomain("year"),
-        IncomeTaxOperation("t", object()),
-        SourceLocation("finance.tax_rules.t"),
+        IncomeTaxOperation(object()),
+        SourceLocation("finance.income_tax"),
         depends_on=("vat.p",),
         requires_bounds=True,
     )

@@ -57,9 +57,6 @@ def build_assembly_doc_from_content(
     content: Mapping,
     *,
     finance: Mapping[str, Any] | None = None,
-    finance_binding: Mapping[str, Any] | None = None,
-    tariff_bindings: Mapping[str, Any] | None = None,
-    demand_bindings: Mapping[str, Any] | None = None,
     planning: Mapping[str, Any] | None = None,
     device_documents: Mapping[str, Any] | None = None,
 ) -> BuildDocResult:
@@ -89,8 +86,8 @@ def build_assembly_doc_from_content(
     - connections: 2.0 名键形态, 每个连接必须有 name 且 from_device/
       from_port/to_device/to_port 显式可解析(端口名即真实 interface ID),
       否则阻断; 只映射显式端点引用，不解释、不合成、不补绑定。
-    - finance/finance_binding/tariff_bindings/planning: 调用方显式提供,
-      原样透传进文档(缺席则结构阶段按节缺失阻断)。
+    - finance/planning: 调用方显式提供, 原样透传进文档(缺席则结构阶段按节缺失阻断);
+      设备经济参数内聚在 devices.<id>.economics 中。
     - device_documents: 调用方显式提供的项目设备文档(已保存模型),
       与公开目录合并消费且同 ID 以显式文档为准; 本构造器不访问 DB/storage。
 
@@ -342,14 +339,7 @@ def build_assembly_doc_from_content(
     # 6) extensions(空映射)
     extensions_out: dict = {}
 
-    # 7) finance_binding 由调用方显式提供，原样透传，不增补、不猜测
-    merged_binding: dict | None = None
-    if finance_binding is not None:
-        merged_binding = dict(finance_binding)
-
-    # 8) 组装(装配不包含 calculation；resources 注册表已删除，来源直挂设备；
-    # finance/finance_binding/tariff_bindings/planning 由调用方显式提供，
-    # 不猜测；缺席则结构阶段阻断)
+    # 7) 组装（1.8.0 起设备经济配置直接内聚于 devices.<id>.economics，不再产出独立绑定表）
     doc = {
         "schema": "ies.assembly",
         "schema_version": SCHEMA_VERSION,
@@ -364,12 +354,6 @@ def build_assembly_doc_from_content(
     }
     if finance is not None:
         doc["finance"] = dict(finance)
-    if merged_binding is not None:
-        doc["finance_binding"] = merged_binding
-    if tariff_bindings is not None:
-        doc["tariff_bindings"] = dict(tariff_bindings)
-    if demand_bindings is not None:
-        doc["demand_bindings"] = dict(demand_bindings)
     if planning is not None:
         doc["planning"] = dict(planning)
     if "system_equations" in content:
@@ -552,15 +536,15 @@ def _build_instance(
 
     if any(d.blocking for d in diags):
         return None, diags
-    return (
-        {
-            "definition": {"id": type_id},
-            "asset_origin": asset_origin,
-            "properties": properties_out,
-            "predefined_interfaces": predefined_out,
-        },
-        diags,
-    )
+    inst_doc: dict[str, Any] = {
+        "definition": {"id": type_id},
+        "asset_origin": asset_origin,
+        "properties": properties_out,
+        "predefined_interfaces": predefined_out,
+    }
+    if "economics" in device and device["economics"] is not None:
+        inst_doc["economics"] = device["economics"]
+    return inst_doc, diags
 
 
 def _slugify_id(text: str) -> str:

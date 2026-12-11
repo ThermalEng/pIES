@@ -28,11 +28,7 @@ from iesplan.core.errors import AppError, ConflictError, NotFoundError
 #: 任务提交边界仍负责 HTTP 解析、领域校验与 TASK-REQ-015 错误映射。
 from iesplan.finance import (
     ConstructionPayment,
-    CostComponentShareTerm,
     EvaluationInput,
-    MaintenanceExpense,
-    MaintenanceUnitCost,
-    ScaleUnitCostTerm,
 )
 
 #: 幂等键格式(字母/数字/._:-, 1-128 位)。任务域唯一权威:
@@ -120,7 +116,6 @@ EVALUATION_INPUT_KEYS: frozenset[str] = frozenset(
         "operation_years",
         "discount_rate",
         "construction_payments",
-        "maintenance_expenses",
     }
 )
 
@@ -210,16 +205,11 @@ def parse_evaluation_input(raw: Mapping[str, Any] | None) -> EvaluationInput:
     (正整数, 含建设期的财务评价总年限)、``construction_period``(非负整数
     建设期年数, 显式 0 合法, 不缺省为零)、``operation_years``(正整数投产后
     运营年限)、``discount_rate``(``0..1`` 区间内有限数, 宪法 §7.3 比例口径)、
-    ``construction_payments``(付款比例清单)、``maintenance_expenses``
-    (维护/换新清单，含可选有序 terms); 缺失或形态非法 → 400 TASK-REQ-015(无默认值, 不回退)。
+    ``construction_payments``(付款比例清单)以及可选 ``comparison``; 缺失或形态
+    非法 → 400 TASK-REQ-015(无默认值, 不回退)。
     必须满足 ``evaluation_years == construction_period + operation_years``;
     付款比例按十进制语义求和须精确等于 1(时点为开工起整数年
-    ``0..construction_period``); 维护发生年为财务时轴索引
-    ``construction_period+1..evaluation_years``(对应 ``CF[year]``),
-    金额为非负十进制定点字符串(拒 JSON number, 无精度上限), 关联项仅允许
-    scale_unit_cost 或 cost_component_share; 币种为非空字符串(与有效财务配置
-    一致性由提交边界持快照核对, 不在此重复读取)。
-    布尔值一律不接受为数值。
+    ``0..construction_period``)。布尔值一律不接受为数值。
     返回不可变 ``EvaluationInput``。
     """
     if not isinstance(raw, Mapping):
@@ -336,134 +326,12 @@ def parse_evaluation_input(raw: Mapping[str, Any] | None) -> EvaluationInput:
             {"total": str(total)},
             "evaluation.construction_payments",
         )
-    maintenance_raw = raw.get("maintenance_expenses")
-    if not isinstance(maintenance_raw, (list, tuple)):
-        raise _evaluation_fail(
-            "evaluation.maintenance_expenses 须为维护/换新清单(无支出给空清单)",
-            {"maintenance_expenses": maintenance_raw},
-            "evaluation.maintenance_expenses",
-        )
-    maintenance: list[MaintenanceExpense] = []
-    for index, entry in enumerate(maintenance_raw):
-        field = f"evaluation.maintenance_expenses[{index}]"
-        if not isinstance(entry, Mapping):
-            raise _evaluation_fail(
-                f"{field} 须为 {{year, amount, currency}} 字典",
-                {"entry": entry},
-                field,
-            )
-        if (not {"year", "amount", "currency"} <= set(entry)
-                or set(entry) - {"year", "amount", "currency", "terms"}):
-            raise _evaluation_fail(
-                f"{field} 须包含 year、amount、currency 与可选 terms",
-                {"entry": dict(entry)},
-                field,
-            )
-        year = entry.get("year")
-        if not isinstance(year, int) or isinstance(year, bool) or year < period + 1 or year > years:
-            raise _evaluation_fail(
-                f"{field}.year 须为财务发生年 {period + 1}..{years}(对应 CF[year])",
-                {"year": year},
-                f"{field}.year",
-            )
-        amount = _as_decimal(
-            entry.get("amount"),
-            f"maintenance_expenses[{index}].amount",
-            allow_str=True,
-        )
-        if amount < 0:
-            raise _evaluation_fail(
-                f"{field}.amount 须为非负十进制金额",
-                {"amount": entry.get("amount")},
-                f"{field}.amount",
-            )
-        currency = entry.get("currency")
-        if not isinstance(currency, str) or not currency:
-            raise _evaluation_fail(
-                f"{field}.currency 须为非空币种字符串",
-                {"currency": currency},
-                f"{field}.currency",
-            )
-        terms_raw = entry.get("terms", [])
-        if not isinstance(terms_raw, (list, tuple)):
-            raise _evaluation_fail(f"{field}.terms 须为关联项列表", {"terms": terms_raw}, f"{field}.terms")
-        terms = []
-        for pos, term in enumerate(terms_raw):
-            term_field = f"{field}.terms[{pos}]"
-            if not isinstance(term, Mapping):
-                raise _evaluation_fail(f"{term_field} 须为关联项对象", {"term": term}, term_field)
-            kind = term.get("kind")
-            if kind == "scale_unit_cost":
-                if set(term) != {"kind", "instance_id", "property", "unit_cost"}:
-                    raise _evaluation_fail(f"{term_field} 规模项字段非法", {"term": dict(term)}, term_field)
-                prop = term["property"]
-                cost = term["unit_cost"]
-                if not isinstance(prop, str) or not prop:
-                    raise _evaluation_fail(
-                        f"{term_field}.property 须为属性名", {"property": prop}, f"{term_field}.property"
-                    )
-                if not isinstance(cost, Mapping) or set(cost) != {"value", "unit"}:
-                    raise _evaluation_fail(
-                        f"{term_field}.unit_cost 须恰含 value、unit", {"unit_cost": cost},
-                        f"{term_field}.unit_cost",
-                    )
-                cost_value = _as_decimal(
-                    cost["value"], f"maintenance_expenses[{index}].terms[{pos}].unit_cost.value",
-                    allow_str=True,
-                )
-                if cost_value < 0:
-                    raise _evaluation_fail(
-                        f"{term_field}.unit_cost.value 须非负", {"value": cost["value"]},
-                        f"{term_field}.unit_cost.value",
-                    )
-                unit = cost["unit"]
-                if not isinstance(unit, str) or not unit:
-                    raise _evaluation_fail(
-                        f"{term_field}.unit_cost.unit 须为单位",
-                        {"unit": unit},
-                        f"{term_field}.unit_cost.unit",
-                    )
-                value = ScaleUnitCostTerm(
-                    kind=kind, instance_id=term["instance_id"], property=prop,
-                    unit_cost=MaintenanceUnitCost(value=_as_fixed_str(cost_value), unit=unit),
-                )
-            elif kind == "cost_component_share":
-                if set(term) != {"kind", "instance_id", "component", "ratio"}:
-                    raise _evaluation_fail(f"{term_field} 比例项字段非法", {"term": dict(term)}, term_field)
-                if term["component"] != "upfront_capex":
-                    raise _evaluation_fail(
-                        f"{term_field}.component 只支持 upfront_capex",
-                        {"component": term["component"]}, f"{term_field}.component",
-                    )
-                ratio = _as_decimal(
-                    term["ratio"], f"maintenance_expenses[{index}].terms[{pos}].ratio", allow_str=False
-                )
-                if ratio < 0 or ratio > 1:
-                    raise _evaluation_fail(
-                        f"{term_field}.ratio 须在 0..1", {"ratio": term["ratio"]}, f"{term_field}.ratio"
-                    )
-                value = CostComponentShareTerm(
-                    kind=kind, instance_id=term["instance_id"], component="upfront_capex",
-                    ratio=float(ratio),
-                )
-            else:
-                raise _evaluation_fail(f"{term_field}.kind 不支持", {"kind": kind}, f"{term_field}.kind")
-            if not isinstance(value.instance_id, str) or not value.instance_id:
-                raise _evaluation_fail(
-                    f"{term_field}.instance_id 须为实例 ID", {"instance_id": value.instance_id},
-                    f"{term_field}.instance_id",
-                )
-            terms.append(value)
-        maintenance.append(
-            MaintenanceExpense(year=year, amount=_as_fixed_str(amount), currency=currency, terms=tuple(terms))
-        )
     return EvaluationInput(
         evaluation_years=years,
         construction_period=period,
         operation_years=operation,
         discount_rate=float(rate),
         construction_payments=tuple(payments),
-        maintenance_expenses=tuple(maintenance),
     )
 
 
@@ -472,47 +340,71 @@ def check_tariff_horizon_coverage(
     baseline_resolution: str,
     baseline_start_year: int,
     operation_years: int,
-    tariff_bindings: Mapping[str, Any],
-    price_series: Mapping[str, Mapping[str, Any]],
+    devices: Mapping[str, Any],
 ) -> None:
-    """时变价格运营期覆盖核对(任务提交边界唯一权威)。
+    """时变价格运营期覆盖核对(任务提交边界唯一权威, 1.8.0 设备内聚计价)。
 
-    期望点数由运行起始年 + 已确认运营年限 + 分辨率逐年按公历唯一推导
-    (``horizon_point_count``); 引用 ``time_series`` 价格的绑定, 其序列
-    ``point_count`` 不等 → 400 TASK-REQ-017, 不重采样。``constant`` 价格
-    无序列, 不参与核对。未知价格引用同样阻断(装配闸门已保证存在, 此处
-    不假设)。
+    仅核对 ``existing`` 设备 ``economics.energy_tariffs.<iface>.pricing`` 中
+    ``kind: time_series`` 的条目：
+    - ``mode: data_full`` 要求 ``series_meta.point_count == horizon_point_count``，
+      不等 → 400 TASK-REQ-017，不重采样；
+    - ``mode: data_repeat`` 要求 ``series_meta.point_count >= 1``。
     """
     from iesplan.core.contracts import horizon_point_count
 
     expected = horizon_point_count(baseline_resolution, baseline_start_year, operation_years)
-    for binding_id in sorted(tariff_bindings):
-        entry = tariff_bindings[binding_id]
-        if not isinstance(entry, Mapping):
+    for inst in sorted(devices):
+        dev = devices[inst]
+        if not isinstance(dev, Mapping) or dev.get("asset_origin") != "existing":
             continue
-        price_id = entry.get("price")
-        meta = price_series.get(price_id) if isinstance(price_id, str) else None
-        if meta is None:
-            raise InvalidRequestError(
-                "计费绑定引用的价格不存在, 无法核对全期覆盖",
-                code="TASK-REQ-017",
-                params={"binding_id": binding_id, "price": price_id},
-                location={"object_type": "tariff_binding", "object_id": str(binding_id)},
-            )
-        if meta.get("kind") != "time_series":
+        tariffs = (dev.get("economics") or {}).get("energy_tariffs") or {}
+        if not isinstance(tariffs, Mapping):
             continue
-        if meta.get("point_count") != expected:
-            raise InvalidRequestError(
-                "时变价格序列未覆盖运营期(点数不等于运营期总点数)",
-                code="TASK-REQ-017",
-                params={
-                    "binding_id": binding_id,
-                    "price": price_id,
-                    "series_point_count": meta.get("point_count"),
-                    "expected_point_count": expected,
-                },
-                location={"object_type": "tariff_binding", "object_id": str(binding_id)},
-            )
+        for iface in sorted(tariffs):
+            entry = tariffs[iface]
+            if not isinstance(entry, Mapping):
+                continue
+            pricing = entry.get("pricing")
+            if not isinstance(pricing, Mapping) or pricing.get("kind") != "time_series":
+                continue
+            meta = pricing.get("series_meta")
+            point_count = meta.get("point_count") if isinstance(meta, Mapping) else None
+            mode = pricing.get("mode")
+            if mode == "data_full":
+                if point_count != expected:
+                    raise InvalidRequestError(
+                        "时变价格序列未覆盖运营期(点数不等于运营期总点数)",
+                        code="TASK-REQ-017",
+                        params={
+                            "instance": inst,
+                            "interface": iface,
+                            "mode": mode,
+                            "series_point_count": point_count,
+                            "expected_point_count": expected,
+                        },
+                        location={
+                            "object_type": "device",
+                            "object_id": str(inst),
+                            "field": f"economics.energy_tariffs.{iface}.pricing",
+                        },
+                    )
+            elif mode == "data_repeat":
+                if not isinstance(point_count, int) or isinstance(point_count, bool) or point_count < 1:
+                    raise InvalidRequestError(
+                        "重复周期时变价格序列点数须为正整数",
+                        code="TASK-REQ-017",
+                        params={
+                            "instance": inst,
+                            "interface": iface,
+                            "mode": mode,
+                            "series_point_count": point_count,
+                        },
+                        location={
+                            "object_type": "device",
+                            "object_id": str(inst),
+                            "field": f"economics.energy_tariffs.{iface}.pricing",
+                        },
+                    )
 
 
 @dataclass(frozen=True, slots=True)

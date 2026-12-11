@@ -191,8 +191,7 @@ def _iter_domain_files():
 #: 仅承认一类公开不可变跨域复用；不允许引入整个子模块/域，
 #: 不允许其他文件或任意财务业务函数。实际域业务依赖继续交由本门禁阻断。
 _APPROVED_TASK_FINANCE_TYPES = frozenset({
-    "ConstructionPayment", "EvaluationInput", "MaintenanceExpense",
-    "MaintenanceUnitCost", "ScaleUnitCostTerm", "CostComponentShareTerm",
+    "ConstructionPayment", "EvaluationInput",
 })
 
 
@@ -223,8 +222,7 @@ def test_approved_cross_domain_contract_imports_are_narrow() -> None:
         return _is_approved_public_contract_import(domain, path, node)
 
     assert accepted("tasks", task_path,
-                    "from iesplan.finance import ConstructionPayment, EvaluationInput, MaintenanceExpense, "
-                    "MaintenanceUnitCost, ScaleUnitCostTerm, CostComponentShareTerm")
+                    "from iesplan.finance import ConstructionPayment, EvaluationInput")
     from iesplan import finance
     for name in _APPROVED_TASK_FINANCE_TYPES:
         value_type = getattr(finance, name)

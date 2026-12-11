@@ -70,7 +70,7 @@ CALC_CONFIG_SAMPLE: dict[str, Any] = {
     "schema_version": "1.0.0",
     "mode": "planning",
     "precision": "medium",
-    "generator": "ies.generator.highs_milp@1.1.0",
+    "generator": "ies.generator.highs_milp@1.2.0",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
     "predictions": [],
@@ -196,6 +196,15 @@ def _seed_rich_project(
                     "cop": 3.6,
                     "load_profile": {"mode": "data_repeat", "dataset_version_id": ds2_v1.id},
                 },
+                "economics": {
+                    "construction": [
+                        {
+                            "id": "equip",
+                            "tax_category": "cap_equip",
+                            "fixed": {"value": "1000", "unit": "CNY"},
+                        }
+                    ],
+                },
                 "position": {"x": 120, "y": 80},
             },
         },
@@ -236,27 +245,6 @@ def _seed_rich_project(
             "payload": {"dataset_version_id": ds2_v1.id, "dataset_id": ds2.id, "role": "weather"},
         },
         {
-            "id": "c6",
-            "unit": "assembly",
-            "type": "assembly.set_finance_binding",
-            "payload": {"instances": {"热泵1": {"type": "none"}}},
-        },
-        {
-            "id": "c7",
-            "unit": "assembly",
-            "type": "assembly.set_tariff_bindings",
-            "payload": {
-                "bindings": {
-                    "grid_buy": {
-                        "price": "grid_import",
-                        "instance": "热泵1",
-                        "interface": "elec_in",
-                        "aggregation": "integrate_positive",
-                    }
-                }
-            },
-        },
-        {
             "id": "c8",
             "unit": "task",
             "type": "task.set_working_inputs",
@@ -273,11 +261,8 @@ def _seed_rich_project(
         "schema": "ies.finance-overrides",
         "schema_version": "1.0.0",
         "profile_ref": {"id": profile.profile_id},
-        "energy_prices": {
-            "grid_import": {
-                "kind": "constant",
-                "value": {"value": "0.85", "unit": "CNY/kWh"},
-            }
+        "income_tax": {
+            "rate": {"value": "0.15", "unit": "1"},
         },
     }
     save_finance_overrides(db_session, pid, overrides_payload, owner.id)
@@ -453,8 +438,8 @@ def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
     assert [d["name"] for d in cloned_content["model"]["devices"]] == ["热泵1", "电锅炉1"]
     assert len(cloned_content["model"]["connections"]) == 1
     assert cloned_content["layout"]["positions"]["热泵1"] == {"x": 120, "y": 80}
-    assert cloned_content["finance_binding"] == {"instances": {"热泵1": {"type": "none"}}}
-    assert "grid_buy" in cloned_content["tariff_bindings"]
+    cloned_hp = next(d for d in cloned_content["model"]["devices"] if d["name"] == "热泵1")
+    assert cloned_hp["economics"]["construction"][0]["id"] == "equip"
     assert cloned_content["task_working_inputs"] == {"task_type": "planning", "operation_years": 15}
 
     # 3. 数据集当前版本引用复制且底层 CSV StoredObject 零物理拷贝（ObjectRef 共享）
@@ -518,7 +503,7 @@ def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
 
     cloned_ovr = configuration_domain.get_overrides_revision(db_session, cloned_id, 1)
     assert cloned_ovr is not None
-    assert cloned_ovr.content["energy_prices"]["grid_import"]["value"]["value"] == "0.85"
+    assert cloned_ovr.content["income_tax"]["rate"]["value"] == "0.15"
 
     cloned_eff = configuration_domain.get_effective_revision(db_session, cloned_id, 1)
     assert cloned_eff is not None
@@ -569,11 +554,8 @@ def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
             "schema": "ies.finance-overrides",
             "schema_version": "1.0.0",
             "profile_ref": {"id": PROFILE_PAYLOAD["profile"]["id"]},
-            "energy_prices": {
-                "grid_import": {
-                    "kind": "constant",
-                    "value": {"value": "1.25", "unit": "CNY/kWh"},
-                }
+            "income_tax": {
+                "rate": {"value": "0.20", "unit": "1"},
             },
         },
         owner.id,
@@ -597,7 +579,7 @@ def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
         db_session, pid, project_domain.require_project(db_session, pid).overrides_revision
     )
     assert src_ovr_after is not None
-    assert src_ovr_after.content["energy_prices"]["grid_import"]["value"]["value"] == "0.85"
+    assert src_ovr_after.content["income_tax"]["rate"]["value"] == "0.15"
     src_calc_after = configuration_domain.get_latest_calculation_config(db_session, pid)
     assert src_calc_after is not None
     assert src_calc_after.content["options"]["time_limit_s"] == 300

@@ -435,9 +435,11 @@ def make_minimal_highs_bundle(
             "assets": [],
             "annual_operation": [],
             "monthly_demand": [],
+            "monthly_tiered_bills": [],
+            "salvage_recoveries": [],
             "tax_cash": {
                 "vat": [],
-                "vat_rules": [],
+                "vat_categories": [],
                 "refunds": [],
                 "income": [],
                 "depreciation": [],
@@ -700,9 +702,6 @@ def evaluate_builder_forward_finance(
     doc_payload = dict(builder.doc)
     doc_payload.setdefault("devices", builder.devices)
     doc_payload.setdefault("connections", {})
-    doc_payload.setdefault("tariff_bindings", {})
-    doc_payload.setdefault("demand_bindings", {})
-    doc_payload.setdefault("finance_binding", {"instances": {}})
     planning = doc_payload.get("planning") or {}
     plan_vars = planning.get("variables") or {}
     decl_units = planning.get("construction_units") or {}

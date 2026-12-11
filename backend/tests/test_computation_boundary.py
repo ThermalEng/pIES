@@ -114,26 +114,42 @@ _FINANCE_PAYLOAD = {
         "currency": "CNY",
         "base_year": 2025,
         "price_basis": "tax_inclusive",
-        "cost_method": "fixed_plus_linear",
     },
-    "finance_types": {
-        "pv_system": {
-            "upfront_capex": {"fixed": {"value": "0", "unit": "CNY"}},
-        }
-    },
-    "energy_prices": {
-        "grid_import": {
-            "carrier": "electricity",
-            "direction": "purchase",
-            "kind": "constant",
-            "value": {"value": "0.7", "unit": "CNY/kWh"},
-        }
-    },
-    "demand_charges": {},
-    "taxes": {},
     "credit_pools": {},
-    "tax_rules": {},
+    "tax_categories": {
+        "cap_equip": {
+            "kind": "capital",
+            "display_name": "设备购置",
+            "vat_rate": {"value": "0", "unit": "1"},
+            "deductible_ratio": {"value": "1", "unit": "1"},
+            "credit_pool": None,
+            "depreciation": {
+                "method": "straight_line",
+                "life_years": 20,
+                "residual_ratio": {"value": "0.05", "unit": "1"},
+                "salvage_recovery": True,
+            },
+        },
+        "op_elec": {
+            "kind": "operating",
+            "display_name": "电力能源",
+            "vat_rate": {"value": "0", "unit": "1"},
+            "deductible_ratio": {"value": "1", "unit": "1"},
+            "credit_pool": None,
+            "cit_included": True,
+        },
+    },
+    "surtaxes": {},
+    "income_tax": {
+        "enabled": False,
+        "rate": {"value": "0.25", "unit": "1"},
+        "loss_carryforward_years": 5,
+        "opening_losses": [],
+    },
     "net_cashflows": {},
+    "amounts": {},
+    "cash_movements": {},
+    "assets": {},
 }
 
 
@@ -196,7 +212,6 @@ def _evaluation():
         operation_years=1,
         discount_rate=0.08,
         construction_payments=(),
-        maintenance_expenses=(),
     )
 
 

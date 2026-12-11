@@ -935,6 +935,7 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
         "construction_total_unit": "CNY",
         "annual_fixed_om": "0",
         "payments_applied": [],
+        "salvage_recoveries": [],
         "net_cashflows": [],
         "cost_items": [],
         "amounts": [],
@@ -943,6 +944,7 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
         "construction_units": [],
         "annual_operation": [],
         "monthly_demand": [],
+        "monthly_tiered_bills": [],
         "tax_cash": {
             "depreciation": [],
             "derived": [],
@@ -950,7 +952,7 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
             "loss_balances": [],
             "refunds": [],
             "vat": [],
-            "vat_rules": [],
+            "vat_categories": [],
         },
         "annual_net_flows": ["0", "0"],
         "comparison": {"mode": "absolute"},
@@ -1136,7 +1138,7 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
         attempt=attempt,
         claim=claim,
         idx=0,
-        evaluator_ref="ies.evaluator.finance@1.0.0",
+        evaluator_ref="ies.evaluator.finance@1.1.0",
         parameters={},
         solution_ref=sol_ref,
         snapshot=fake_snapshot,
@@ -1199,7 +1201,7 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
         assert loaded_algo.hourly_meta == expected_hourly_meta
         assert loaded_algo.hourly_ref is not None
         assert loaded_algo.solution_ref is not None
-    assert events == ["cleanup:eval-r1-0-ies.evaluator.finance-1.0.0", "cleanup:algorithm-r1"]
+    assert events == ["cleanup:eval-r1-0-ies.evaluator.finance-1.1.0", "cleanup:algorithm-r1"]
 
 
 def test_build_receipt_from_stage_does_not_fabricate_missing_execution_facts() -> None:

@@ -21,6 +21,7 @@
     "construction_total_unit",
     "annual_fixed_om",
     "payments_applied",
+    "salvage_recoveries",
     "net_cashflows",
     "cost_items",
     "amounts",
@@ -29,6 +30,7 @@
     "construction_units",
     "annual_operation",
     "monthly_demand",
+    "monthly_tiered_bills",
     "tax_cash",
     "annual_net_flows",
     "comparison",
@@ -60,6 +62,7 @@
     "construction_total_unit": { "type": "string", "minLength": 1 },
     "annual_fixed_om": { "type": "string", "minLength": 1 },
     "payments_applied": { "type": "array" },
+    "salvage_recoveries": { "type": "array" },
     "net_cashflows": { "type": "array" },
     "cost_items": { "type": "array" },
     "amounts": { "type": "array" },
@@ -68,6 +71,7 @@
     "construction_units": { "type": "array" },
     "annual_operation": { "type": "array" },
     "monthly_demand": { "type": "array" },
+    "monthly_tiered_bills": { "type": "array" },
     "annual_net_flows": {
       "type": "array",
       "items": { "$ref": "#/$defs/amount" }
@@ -83,7 +87,7 @@
       "type": "object",
       "required": [
         "vat",
-        "vat_rules",
+        "vat_categories",
         "refunds",
         "income",
         "depreciation",
@@ -92,7 +96,7 @@
       ],
       "properties": {
         "vat": { "type": "array" },
-        "vat_rules": { "type": "array" },
+        "vat_categories": { "type": "array" },
         "refunds": { "type": "array" },
         "income": { "type": "array" },
         "depreciation": { "type": "array" },

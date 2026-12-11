@@ -88,6 +88,37 @@ def _export_content() -> dict:
                         "rated_heat_kw": 600,
                         "cop": 3.5,
                     },
+                    "economics": {
+                        "construction": [
+                            {
+                                "id": "equip",
+                                "tax_category": "cap_equip",
+                                "linear": [
+                                    {
+                                        "property": "rated_heat_kw",
+                                        "unit_cost": {"value": "2800", "unit": "CNY/kW"},
+                                    }
+                                ],
+                            }
+                        ],
+                        "maintenance": [
+                            {
+                                "id": "annual_om",
+                                "kind": "annual_constant",
+                                "tax_category": "op_maint",
+                                "property": "rated_heat_kw",
+                                "unit_cost": {"value": "28", "unit": "CNY/kW/a"},
+                            },
+                            {
+                                "id": "var_om",
+                                "kind": "interface_flow",
+                                "tax_category": "op_maint",
+                                "interface": "electricity_in",
+                                "aggregation": "integrate_positive",
+                                "unit_cost": {"value": "0.008", "unit": "CNY/kWh"},
+                            },
+                        ],
+                    },
                 },
             ],
             "connections": [
@@ -275,7 +306,7 @@ class TestDependencyDirection:
 
 
 def _export_finance():
-    """导出 finance 显式输入(引用 + 成本绑定 + 快照密封注入)。"""
+    """导出 finance 显式输入(引用 + 规划 + 快照密封注入)。"""
     from iesplan.finance import effective_from_yaml
 
     snapshot_text = (SAMPLES_DIR / "finance" / "campus.effective-finance.yaml").read_text(
@@ -286,30 +317,10 @@ def _export_finance():
         "ref": {"kind": "object", "object_id": "fin:campus"},
         "profile_id": "cn-north-demo",
     }
-    binding = {
-        "instances": {
-            "grid1": {"type": "none"},
-            "hp1": {
-                "type": "costed",
-                "finance_type": "heat_pump_system",
-                "drivers": {
-                    "heat_kw": {"property": "rated_heat_kw"},
-                    "consumed_kwh": {
-                        "interface": "electricity_in",
-                        "aggregation": "integrate_positive",
-                    },
-                },
-            },
-        }
-    }
-    tariff = {}
     planning = {
         "objective": {
             "sense": "minimize",
-            "expression": (
-                "hp1__upfront_capex + 1 year * hp1__annual_fixed_om"
-                " + hp1__period_variable_om"
-            ),
+            "expression": "hp1__construction + hp1__maintenance",
         },
         "variables": {
             "hp_cap": {
@@ -322,7 +333,7 @@ def _export_finance():
         },
         "constraints": {},
     }
-    return finance, binding, tariff, planning, {"fin:campus": snapshot}
+    return finance, planning, {"fin:campus": snapshot}
 
 
 class TestProductionPipeline:
@@ -332,13 +343,10 @@ class TestProductionPipeline:
             _sample_text(), package_dir=SAMPLES_DIR
         )
         assert text_result.ok and text_result.artifact is not None
-        finance, binding, tariff, planning, snapshots = _export_finance()
+        finance, planning, snapshots = _export_finance()
         export_result = validate_project_export(
             _export_content(),
             finance=finance,
-            finance_binding=binding,
-            tariff_bindings=tariff,
-            demand_bindings={},
             planning=planning,
             finance_snapshots=snapshots,
         )

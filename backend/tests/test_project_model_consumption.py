@@ -127,7 +127,7 @@ CONFIG_BODY: dict = {
     "schema_version": "1.0.0",
     "mode": "planning",
     "predictions": [],
-    "generator": "ies.generator.highs_milp@1.1.0",
+    "generator": "ies.generator.highs_milp@1.2.0",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
     "evaluators": [],
@@ -140,7 +140,7 @@ CONFIG_BODY: dict = {
 
 EXPLICIT_CALC_PATCH = {
     "mode": "fixed_operation",
-    "generator": "ies.generator.highs_milp@1.1.0",
+    "generator": "ies.generator.highs_milp@1.2.0",
     "solver": "ies.solver.highs@1.16.1",
     "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
 }
@@ -299,29 +299,7 @@ def _declare_calc(client: TestClient, user, pid: int, revision: int) -> int:
 
 
 def _declare_assembly(client: TestClient, user, pid: int, revision: int, instances: dict) -> int:
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={
-            "expected_revision": revision,
-            "commands": [
-                {
-                    "id": "consume-finbind",
-                    "unit": "assembly",
-                    "type": "assembly.set_finance_binding",
-                    "payload": {"instances": instances},
-                },
-                {
-                    "id": "consume-tariff",
-                    "unit": "assembly",
-                    "type": "assembly.set_tariff_bindings",
-                    "payload": {"bindings": {}},
-                },
-            ],
-        },
-        headers=_h(client, user),
-    )
-    assert resp.status_code == 200, resp.text
-    return resp.json()["revision"]
+    return revision
 
 
 def _registries(client: TestClient) -> dict[str, Any]:
@@ -496,7 +474,6 @@ def test_snapshot_freezes_project_model_math(
             "operation_years": 1,
             "discount_rate": 0.08,
             "construction_payments": [{"t": 0, "ratio": 1}],
-            "maintenance_expenses": [],
         },
         idempotency_key="consume-task-1",
         **_registries(client),

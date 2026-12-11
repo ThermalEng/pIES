@@ -33,6 +33,7 @@ def _sealed() -> dict:
             {"t": 0, "ratio": "0.6", "amount": "84000.0"},
             {"t": 1, "ratio": "0.4", "amount": "56000.0"},
         ],
+        "salvage_recoveries": [],
         "net_cashflows": [],
         "construction_units": [],
         "cost_items": [],
@@ -50,12 +51,13 @@ def _sealed() -> dict:
             },
         ],
         "monthly_demand": [],
+        "monthly_tiered_bills": [],
         "annual_net_flows": ["-84000.0", "-56000.0", "8500", "6979.50"],
         "comparison": {"mode": "absolute"},
         # 无税展示夹具: 五个数组显式为空(合法"不适用"), 不用缺字段伪装。
         "tax_cash": {
             "vat": [],
-            "vat_rules": [],
+            "vat_categories": [],
             "refunds": [],
             "income": [],
             "depreciation": [],

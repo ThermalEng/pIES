@@ -1,4 +1,4 @@
-"""F1's public planning/assembly/submit boundaries with public synthetic data."""
+"""F1's public planning/assembly/submit boundaries (1.8.0 device-bound economics)."""
 
 from __future__ import annotations
 
@@ -23,10 +23,9 @@ from iesplan.assembly import (
     parse_assembly_doc,
 )
 from iesplan.assembly.amounts import check_amount_relations, check_amount_sources
-from iesplan.assembly.rules.finance import linear_drivers, required_driver_names
 from iesplan.core.contracts import Constraint, PlanningConfig, PlanningConfigError
 from iesplan.core.yamlmini import dump as yaml_dump
-from iesplan.finance import EffectiveFinanceConfig, effective_from_yaml
+from iesplan.finance import EffectiveFinanceConfig, EvaluationInput, FinanceTripletError, effective_from_yaml
 
 SAMPLES = Path(__file__).resolve().parents[1] / "iesplan" / "assembly" / "samples"
 
@@ -44,13 +43,11 @@ def _amount(source=None, *, unit="CNY", axis="scalar", coefficient="CNY/kW"):
     }
 
 
-def _driver(**changes):
+def _device_property(**changes):
     return {
-        "kind": "driver",
-        "finance_type": "pv_system",
-        "driver": "capacity_kw",
-        "scope": {"kind": "instances", "instances": ["pv1"]},
-        "period": {"kind": "scalar"},
+        "kind": "device_property",
+        "instance": "pv1",
+        "property": "rated_capacity_kwp",
         **changes,
     }
 
@@ -59,7 +56,9 @@ def _constraint(*, period=None, enabled=True):
     return {
         "type": "amount_relation",
         "expression": "spend <= 6 CNY",
-        "references": {"spend": {"kind": "amount", "id": "spend", "period": period or {"kind": "scalar"}}},
+        "references": {
+            "spend": {"kind": "amount", "id": "spend", "period": period or {"kind": "scalar"}}
+        },
         "enabled": enabled,
     }
 
@@ -67,8 +66,10 @@ def _constraint(*, period=None, enabled=True):
 @pytest.fixture
 def context():
     doc = parse_assembly_doc((SAMPLES / "valid/campus.assembly.yaml").read_text()).doc
-    finance = effective_from_yaml((SAMPLES / "finance/campus.effective-finance.yaml").read_text()).to_dict()
-    finance["amounts"] = {"spend": _amount(_driver())}
+    finance = effective_from_yaml(
+        (SAMPLES / "finance/campus.effective-finance.yaml").read_text()
+    ).to_dict()
+    finance["amounts"] = {"spend": _amount(_device_property())}
     doc["finance"]["ref"] = {"kind": "object", "object_id": "test-finance"}
     doc["planning"]["constraints"]["spend_limit"] = _constraint()
     return doc, finance, {entry.device.id: entry for entry in list_devices()}
@@ -91,7 +92,6 @@ def test_amount_constraint_roundtrip_deep_freeze_and_schema(context):
     assert frozen.to_dict() == _constraint()
     schema = json.loads((SAMPLES.parent / ASSEMBLY_SCHEMA_PATH).read_text())
     jsonschema.validate(doc, schema)
-    # The file parser and canonical output retain the same local reference.
     parsed = parse_assembly_doc(yaml_dump(doc))
     assert parsed.ok, parsed.diagnostics
     result = _validate(doc, finance)
@@ -136,7 +136,7 @@ def test_local_amount_expression_is_affine_and_unit_checked(context, expression,
     assert any(d.params.get("reason") == reason for d in result.diagnostics), result.diagnostics
 
 
-@pytest.mark.parametrize("alias", ["pv_cap", "step_duration", "qconst1", "pv1__upfront_capex"])
+@pytest.mark.parametrize("alias", ["pv_cap", "step_duration", "qconst1", "pv1__construction"])
 def test_local_alias_cannot_shadow_public_symbols(context, alias):
     doc, finance, _ = context
     relation = doc["planning"]["constraints"]["spend_limit"]
@@ -147,67 +147,142 @@ def test_local_alias_cannot_shadow_public_symbols(context, alias):
     assert any(d.params.get("reason") == "alias_reserved_collision" for d in result.diagnostics)
 
 
-def test_named_items_share_one_driver_binding_and_occurrence_leaf_scope(context):
-    doc, finance, _ = context
-    finance["finance_types"]["pv_system"]["annual_fixed_om"] = {
-        "items": {
-            "materials": {"linear": {"capacity_kw": {"unit_cost": {"value": "2", "unit": "CNY/kW/a"}}}},
-            "service": {
-                "fixed": {"value": "10", "unit": "CNY/a"},
-                "linear": {"capacity_kw": {"unit_cost": {"value": "5", "unit": "CNY/kW/a"}}},
+def test_device_cost_whole_and_item_references_check_new_instance_and_item_ids(context):
+    doc, finance, registry = context
+    for target, period in (
+        ("construction", {"kind": "scalar"}),
+        ("construction.equip", {"kind": "scalar"}),
+        ("maintenance", {"kind": "financial_year", "year": 1}),
+        ("maintenance.annual_om", {"kind": "financial_year", "year": 1}),
+    ):
+        finance["amounts"]["spend"] = _amount(
+            {
+                "kind": "device_cost",
+                "instance": "pv1",
+                "target": target,
+                "basis": "raw",
+                "period": period,
             },
-        },
-    }
-    effective = EffectiveFinanceConfig.from_dict(finance)
-    assert required_driver_names("new", effective.finance_types["pv_system"]) == {
-        "capacity_kw",
-        "generated_kwh",
-    }
-    declared = linear_drivers(effective.finance_types["pv_system"])
-    assert len(declared["capacity_kw"]) == 3  # initial capex and both O&M items
-    binding = doc["finance_binding"]["instances"]["pv1"]
-    binding["cost_occurrence"] = {"annual_fixed_om.items.service": {"kind": "always"}}
-    result = _validate(doc, finance)
-    assert result.artifact, [d.to_dict() for d in result.diagnostics]
-    binding["cost_occurrence"]["annual_fixed_om"] = {"kind": "always"}
-    result = _validate(doc, finance)
-    assert result.artifact is None
-    assert any(d.params.get("reason") == "occurrence_overlapping_paths" for d in result.diagnostics), [
-        d.to_dict() for d in result.diagnostics
-    ]
+            coefficient="1",
+        )
+        diags = []
+        check_amount_sources(doc, EffectiveFinanceConfig.from_dict(finance), registry, diags)
+        assert diags == [], diags
 
-
-def test_used_driver_requires_binding_even_for_sunk_cost_instance(context):
-    doc, finance, registry = context
-    doc["devices"]["pv1"]["asset_origin"] = "existing"
-    del doc["finance_binding"]["instances"]["pv1"]["drivers"]["capacity_kw"]
-    diags = []
-    check_amount_sources(doc, EffectiveFinanceConfig.from_dict(finance), registry, diags)
-    assert [d.params["reason"] for d in diags] == ["amount_driver_binding_missing"]
-    assert "spend.terms.scale.source" in diags[0].location["field"]
-
-
-def test_source_binding_is_exact_not_first_matching_instance(context):
-    doc, finance, registry = context
-    finance["amounts"]["spend"]["terms"]["scale"]["source"]["scope"]["instances"] = ["bat1"]
-    diags = []
-    check_amount_sources(doc, EffectiveFinanceConfig.from_dict(finance), registry, diags)
-    assert diags[0].params["reason"] == "amount_scope_wrong_instance"
-    assert diags[0].params["instances"] == ("bat1",)
-    finance["amounts"]["spend"]["terms"]["scale"]["source"] = _driver(scope={"kind": "all_new_instances"})
-    doc["devices"]["pv1"]["asset_origin"] = "existing"
-    diags = []
-    check_amount_sources(doc, EffectiveFinanceConfig.from_dict(finance), registry, diags)
-    assert diags == []  # an explicitly empty all-new scope is known zero
-
-
-def test_used_tariff_binding_cannot_point_to_another_price(context):
-    doc, finance, registry = context
+    # 不存在的子项 -> amount_device_cost_item_missing
     finance["amounts"]["spend"] = _amount(
         {
-            "kind": "tariff",
-            "price": "grid_import",
-            "bindings": ["export_meter"],
+            "kind": "device_cost",
+            "instance": "pv1",
+            "target": "construction.missing_item",
+            "basis": "raw",
+            "period": {"kind": "scalar"},
+        },
+        coefficient="1",
+    )
+    diags = []
+    check_amount_sources(doc, EffectiveFinanceConfig.from_dict(finance), registry, diags)
+    assert [d.params["reason"] for d in diags] == ["amount_device_cost_item_missing"]
+
+    # existing 设备不允许 device_cost -> amount_device_cost_requires_new_instance
+    finance["amounts"]["spend"] = _amount(
+        {
+            "kind": "device_cost",
+            "instance": "grid",
+            "target": "construction",
+            "basis": "raw",
+            "period": {"kind": "scalar"},
+        },
+        coefficient="1",
+    )
+    diags = []
+    check_amount_sources(doc, EffectiveFinanceConfig.from_dict(finance), registry, diags)
+    assert [d.params["reason"] for d in diags] == ["amount_device_cost_requires_new_instance"]
+
+
+def test_device_property_and_flow_sources_check_instance_property_and_port(context):
+    doc, finance, registry = context
+    # 未知实例
+    finance["amounts"]["spend"] = _amount(_device_property(instance="ghost"))
+    diags = []
+    check_amount_sources(doc, EffectiveFinanceConfig.from_dict(finance), registry, diags)
+    assert [d.params["reason"] for d in diags] == ["amount_unknown_device"]
+
+    # 未知属性
+    finance["amounts"]["spend"] = _amount(_device_property(property="ghost_prop"))
+    diags = []
+    check_amount_sources(doc, EffectiveFinanceConfig.from_dict(finance), registry, diags)
+    assert [d.params["reason"] for d in diags] == ["amount_unknown_property"]
+
+    # device_flow 单向非负端口合法
+    finance["amounts"]["spend"] = _amount(
+        {
+            "kind": "device_flow",
+            "instance": "pv1",
+            "interface": "electric_out",
+            "aggregation": "integrate_positive",
+            "period": {"kind": "financial_year", "year": 1},
+        },
+        coefficient="CNY/kWh",
+    )
+    diags = []
+    check_amount_sources(doc, EffectiveFinanceConfig.from_dict(finance), registry, diags)
+    assert diags == [], diags
+
+    # device_flow 双向端口拒绝
+    finance["amounts"]["spend"] = _amount(
+        {
+            "kind": "device_flow",
+            "instance": "bat1",
+            "interface": "electricity",
+            "aggregation": "integrate_positive",
+            "period": {"kind": "financial_year", "year": 1},
+        },
+        coefficient="CNY/kWh",
+    )
+    diags = []
+    check_amount_sources(doc, EffectiveFinanceConfig.from_dict(finance), registry, diags)
+    assert [d.params["reason"] for d in diags] == ["amount_unknown_or_non_unidirectional_interface"]
+
+
+def test_device_tariff_checks_existing_device_interface_and_direction_basis(context):
+    doc, finance, registry = context
+    # purchase 端口不允许 net_revenue
+    finance["amounts"]["spend"] = _amount(
+        {
+            "kind": "device_tariff",
+            "instance": "grid",
+            "interface": "electricity_import",
+            "basis": "net_revenue",
+            "period": {"kind": "financial_year", "year": 2},
+        },
+        coefficient="1",
+    )
+    diags = []
+    check_amount_sources(doc, EffectiveFinanceConfig.from_dict(finance), registry, diags)
+    assert [d.params["reason"] for d in diags] == ["amount_tariff_basis_direction_mismatch"]
+
+    # sale 端口不允许 net_basis
+    finance["amounts"]["spend"] = _amount(
+        {
+            "kind": "device_tariff",
+            "instance": "grid",
+            "interface": "electricity_export",
+            "basis": "net_basis",
+            "period": {"kind": "financial_year", "year": 2},
+        },
+        coefficient="1",
+    )
+    diags = []
+    check_amount_sources(doc, EffectiveFinanceConfig.from_dict(finance), registry, diags)
+    assert [d.params["reason"] for d in diags] == ["amount_tariff_basis_direction_mismatch"]
+
+    # new 设备不允许 device_tariff
+    finance["amounts"]["spend"] = _amount(
+        {
+            "kind": "device_tariff",
+            "instance": "pv1",
+            "interface": "electric_out",
             "basis": "raw",
             "period": {"kind": "financial_year", "year": 2},
         },
@@ -215,20 +290,42 @@ def test_used_tariff_binding_cannot_point_to_another_price(context):
     )
     diags = []
     check_amount_sources(doc, EffectiveFinanceConfig.from_dict(finance), registry, diags)
-    assert diags[0].params["reason"] == "amount_binding_wrong_source"
-    assert diags[0].params["binding"] == "export_meter"
+    assert [d.params["reason"] for d in diags] == ["amount_device_tariff_requires_existing_instance"]
 
 
-def test_property_driver_period_is_not_guessed_from_amount_axis(context):
+def test_device_max_capacity_source_requires_declared_max_capacity_charge(context):
     doc, finance, registry = context
+    finance["amounts"]["spend"] = _amount(
+        {
+            "kind": "device_max_capacity",
+            "instance": "grid",
+            "interface": "electricity_import",
+            "basis": "raw",
+            "period": {"kind": "tax_month", "month": 1},
+        },
+        coefficient="1",
+    )
+    diags = []
+    check_amount_sources(doc, EffectiveFinanceConfig.from_dict(finance), registry, diags)
+    assert [d.params["reason"] for d in diags] == ["amount_device_max_capacity_missing"]
+
+    doc["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"]["max_capacity_charge"] = {
+        "rate": {"value": "30", "unit": "CNY/kW"},
+        "tax_category": "op_elec",
+    }
+    diags = []
+    check_amount_sources(doc, EffectiveFinanceConfig.from_dict(finance), registry, diags)
+    assert diags == []
+
+
+def test_property_source_period_is_strictly_scalar(context):
+    _, finance, _ = context
     finance["amounts"]["spend"]["terms"]["scale"]["source"]["period"] = {
         "kind": "financial_year",
         "year": 2,
     }
-    diagnostics = []
-    check_amount_sources(doc, EffectiveFinanceConfig.from_dict(finance), registry, diagnostics)
-    assert diagnostics[0].params["reason"] == "amount_property_requires_scalar"
-    assert diagnostics[0].params["instance"] == "pv1"
+    with pytest.raises(FinanceTripletError, match="scalar"):
+        EffectiveFinanceConfig.from_dict(finance)
 
 
 def test_system_quantity_uses_real_variable_unit_and_scope(context):
@@ -259,14 +356,12 @@ def test_system_quantity_uses_real_variable_unit_and_scope(context):
 
 def test_consumption_closure_does_not_activate_unused_definitions(context):
     doc, finance, _ = context
-    finance["amounts"]["idle"] = _amount(
-        _driver(scope={"kind": "instances", "instances": ["not_in_project"]})
-    )
+    finance["amounts"]["idle"] = _amount(_device_property(instance="not_in_project"))
     finance["amounts"]["spend"]["terms"]["scale"] = {
         "coefficient": {"value": "1", "unit": "1"},
         "source": {"kind": "amount", "id": "underlying", "period": {"kind": "scalar"}},
     }
-    finance["amounts"]["underlying"] = _amount(_driver())
+    finance["amounts"]["underlying"] = _amount(_device_property())
     effective = EffectiveFinanceConfig.from_dict(finance)
     assert set(consumed_amounts(doc, effective)) == {"spend", "underlying"}
     doc["planning"]["constraints"]["spend_limit"]["enabled"] = False
@@ -300,7 +395,7 @@ def test_active_amount_requires_source_execution_and_same_solution_recovery(cont
     )
 
 
-def test_tax_source_requires_actual_rule_or_pool_capabilities(context):
+def test_tax_source_requires_actual_pool_surtax_or_income_capabilities(context):
     from test_finance_s1_triplet_contract import _valid_profile_dict
 
     from iesplan.finance import FinanceProfile, merge_effective
@@ -320,7 +415,6 @@ def test_tax_source_requires_actual_rule_or_pool_capabilities(context):
         )
     }
     effective = merge_effective(FinanceProfile.from_dict(payload), None)
-    doc["finance_binding"] = {"instances": {}}
     artifact = SimpleNamespace(canonical_text=json.dumps(doc))
     capabilities = ("finance.amount_constraints", "finance.amount_references", "finance.financial_facts")
     with pytest.raises(InvalidRequestError) as error:
@@ -329,57 +423,64 @@ def test_tax_source_requires_actual_rule_or_pool_capabilities(context):
     assert error.value.params["missing_capabilities"] == ["finance.credit_pools"]
     assert error.value.params["fields"] == ["effective_finance.amounts.spend.terms.scale.source"]
     _check_amount_capabilities(
-        artifact, effective, "test.generator", capabilities + ("finance.credit_pools",),
+        artifact,
+        effective,
+        "test.generator",
+        capabilities + ("finance.credit_pools",),
     )
     doc["planning"]["constraints"]["spend_limit"]["enabled"] = False
     artifact.canonical_text = json.dumps(doc)
     _check_amount_capabilities(artifact, effective, "test.generator", ())
 
 
-def test_named_item_capabilities_are_only_required_for_actual_incremental_costs(context):
+def test_system_and_construction_unit_amount_capabilities_only_when_consumed(context):
     doc, finance, _ = context
-    doc["planning"]["constraints"]["spend_limit"]["enabled"] = False
-    finance["finance_types"]["pv_system"]["annual_fixed_om"] = {
-        "items": {"service": {"fixed": {"value": "10", "unit": "CNY/a"}}},
-    }
+    finance["amounts"]["spend"] = _amount(
+        {
+            "kind": "construction_unit",
+            "unit_ref": "u1",
+            "period": {"kind": "scalar"},
+        },
+        coefficient="CNY",
+    )
     effective = EffectiveFinanceConfig.from_dict(finance)
     artifact = SimpleNamespace(canonical_text=json.dumps(doc))
+    base_caps = ("finance.amount_constraints", "finance.amount_references", "finance.financial_facts")
     with pytest.raises(InvalidRequestError) as error:
-        _check_amount_capabilities(artifact, effective, "test.generator", ())
-    assert error.value.params["missing_capabilities"] == [
-        "finance.affine_annual_om",
-        "finance.financial_facts",
-        "finance.named_items",
-    ]
-    doc["devices"]["pv1"]["asset_origin"] = "existing"
-    artifact.canonical_text = json.dumps(doc)
-    _check_amount_capabilities(artifact, effective, "test.generator", ())
+        _check_amount_capabilities(artifact, effective, "test.generator", base_caps)
+    assert error.value.params["missing_capabilities"] == ["planning.construction_activation"]
+    _check_amount_capabilities(
+        artifact, effective, "test.generator", base_caps + ("planning.construction_activation",)
+    )
 
 
 def test_fixed_periods_checked_once_with_actual_evaluation(context):
     doc, finance, _ = context
     finance["amounts"]["spend"] = _amount(
         {
-            "kind": "maintenance",
-            "year": 2,
-            "position": 2,
-            "basis": "gross",
+            "kind": "device_tariff",
+            "instance": "grid",
+            "interface": "electricity_import",
+            "basis": "raw",
+            "period": {"kind": "financial_year", "year": 4},
         },
         coefficient="1",
     )
     effective = EffectiveFinanceConfig.from_dict(finance)
     artifact = SimpleNamespace(canonical_text=json.dumps(doc))
-    from iesplan.finance import EvaluationInput, MaintenanceExpense
-
     evaluation = EvaluationInput(
-        evaluation_years=3, construction_period=1, operation_years=2, discount_rate=0.08,
+        evaluation_years=3,
+        construction_period=1,
+        operation_years=2,
+        discount_rate=0.08,
         construction_payments=(),
-        maintenance_expenses=(MaintenanceExpense(year=2, amount="1", currency="CNY"),),
     )
     with pytest.raises(InvalidRequestError) as error:
         _check_amount_evaluation_refs(evaluation, artifact, effective)
     assert error.value.code == "TASK-REQ-015"
-    assert error.value.params == {"year": 2, "position": 2}
+    assert error.value.params["limit"] == 3
+    assert error.value.location["field"] == "effective_finance.amounts.spend.terms.scale.source.period"
+
     finance["amounts"]["spend"] = _amount(axis="financial_year")
     effective = EffectiveFinanceConfig.from_dict(finance)
     doc["planning"]["constraints"]["spend_limit"]["references"]["spend"]["period"] = {
@@ -448,8 +549,8 @@ def test_planning_revision_persists_amount_references_and_rejects_bad_units(cont
     from iesplan.application.projects import lifecycle
     from iesplan.config import settings
     from iesplan.db import Base
-    from iesplan.identity.persistence import User  # noqa: F401 — register FK target for isolated schema
-    from iesplan.tasks.persistence import Task  # noqa: F401 — register FK target for isolated schema
+    from iesplan.identity.persistence import User  # noqa: F401
+    from iesplan.tasks.persistence import Task  # noqa: F401
 
     doc, finance, _ = context
     profile_payload = {
@@ -461,21 +562,23 @@ def test_planning_revision_persists_amount_references_and_rejects_bad_units(cont
             "currency": "CNY",
             "base_year": 2026,
             "price_basis": "tax_inclusive",
-            "cost_method": "fixed_plus_linear",
         },
         **{
             key: deepcopy(finance[key])
             for key in (
-                "finance_types",
-                "energy_prices",
-                "demand_charges",
-                "taxes",
-                "tax_rules",
                 "credit_pools",
+                "tax_categories",
+                "surtaxes",
+                "income_tax",
                 "net_cashflows",
-                "amounts",
             )
         },
+    }
+    overrides_payload = {
+        "schema": "ies.finance-overrides",
+        "schema_version": "1.0.0",
+        "profile_ref": {"id": "amount-save"},
+        "amounts": deepcopy(finance["amounts"]),
     }
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     engine = create_engine("sqlite+pysqlite://")
@@ -493,6 +596,7 @@ def test_planning_revision_persists_amount_references_and_rejects_bad_units(cont
             )
             revisions.register_finance_profile(session, profile_payload, owner.id)
             revisions.set_project_finance_profile(session, project.id, "amount-save", owner.id)
+            revisions.save_finance_overrides(session, project.id, overrides_payload, owner.id)
             _, revision = revisions.save_planning_config(session, project.id, doc["planning"], owner.id)
             restored, read_revision, _ = revisions.get_planning_config(session, project.id)
             assert read_revision == revision

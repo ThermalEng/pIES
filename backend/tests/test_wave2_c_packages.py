@@ -392,12 +392,10 @@ def test_export_excel_renders_sealed_financial_evaluation(
     assert "no_solution" in text and "not_recovered" in text
     wb = load_workbook(io.BytesIO(new_bytes))
     assert wb["建设决策"].cell(row=3, column=1).value == "未声明建设单元 / No construction units declared"
-    assert wb["需量月账单"].cell(row=3, column=1).value == "无计量绑定 / No demand meter bindings"
-    assert wb["命名成本明细"].cell(row=3, column=1).value == (
-        "无适用命名成本项 / No applicable named cost items"
-    )
+    assert wb["最大容量费账单"].cell(row=3, column=1).value == "无最大容量费声明 / No max capacity charges"
+    assert wb["经济明细"].cell(row=3, column=1).value == "无适用经济明细 / No applicable cost items"
     assert wb["命名金额"].cell(row=3, column=1).value == "无适用命名金额 / No applicable named amounts"
-    for name in ("收付发生项", "收付支付计划", "资产基础", "资产账面值", "规则级增值税", "派生税费"):
+    for name in ("收付发生项", "收付支付计划", "资产基础", "资产账面值", "科目级增值税", "派生税费"):
         assert wb[name].cell(row=3, column=1).value == "无适用项 / No applicable items"
 
 
@@ -410,13 +408,14 @@ def test_export_excel_preserves_named_costs_and_amount_values(
     vid = _version(client, owner, pid)
     fin = _sealed_k1n2()
     fin["cost_items"] = [
-        {"instance_id": "first", "finance_type": "shared", "component": "annual_fixed_om",
-         "item_id": "service", "axis": "scalar", "period": 0,
+        {"instance_id": "first", "component": "maintenance", "item_id": "service",
+         "interface_id": None, "tax_category": "op_shared", "axis": "financial_year", "period": 2,
          "raw": "25.0000000000000000000001", "gross": "27.50", "deductible_input": "2.50",
-         "net_basis": "25.0000", "unit": "CNY/a"},
-        {"instance_id": "second", "finance_type": "shared", "component": "annual_fixed_om",
-         "item_id": "service", "axis": "financial_year", "period": 2,
-         "raw": "0", "gross": "0", "deductible_input": "0", "net_basis": "0", "unit": "CNY"},
+         "output_tax": "0", "net_basis": "25.0000", "net_revenue": "0", "unit": "CNY"},
+        {"instance_id": "second", "component": "maintenance", "item_id": "service",
+         "interface_id": None, "tax_category": "op_shared", "axis": "financial_year", "period": 2,
+         "raw": "0", "gross": "0", "deductible_input": "0",
+         "output_tax": "0", "net_basis": "0", "net_revenue": "0", "unit": "CNY"},
     ]
     fin["amounts"] = [
         {"id": "signed", "axis": "scalar", "unit": "CNY",
@@ -433,11 +432,11 @@ def test_export_excel_preserves_named_costs_and_amount_values(
     )
     user = identity_domain.get_user(db, owner.id)
     wb = load_workbook(io.BytesIO(transfers_uc.export_excel(db, user, pid, evidence_id)))
-    assert list(wb["命名成本明细"].iter_rows(min_row=3, values_only=True)) == [
-        ("first", "shared", "annual_fixed_om", "service", "scalar", 0,
-         "25.0000000000000000000001", "27.50", "2.50", "25.0000", "CNY/a"),
-        ("second", "shared", "annual_fixed_om", "service", "financial_year", 2,
-         "0", "0", "0", "0", "CNY"),
+    assert list(wb["经济明细"].iter_rows(min_row=3, values_only=True)) == [
+        ("first", "maintenance", "service", None, "op_shared", "financial_year", 2,
+         "25.0000000000000000000001", "27.50", "2.50", "0", "25.0000", "0", "CNY"),
+        ("second", "maintenance", "service", None, "op_shared", "financial_year", 2,
+         "0", "0", "0", "0", "0", "0", "CNY"),
     ]
     assert list(wb["命名金额"].iter_rows(min_row=3, values_only=True)) == [
         ("signed", "scalar", 0, "-4.5000000000000000000001", "CNY"),
@@ -445,7 +444,7 @@ def test_export_excel_preserves_named_costs_and_amount_values(
         ("annual_rate", "financial_year", 3, "0", "CNY/a"),
         ("monthly", "tax_month", 13, "8.1250", "CNY"),
     ]
-    assert wb["命名成本明细"]["G3"].data_type == "s"
+    assert wb["经济明细"]["H3"].data_type == "s"
     assert wb["命名金额"]["D3"].data_type == "s"
     assert wb["命名金额"]["C3"].data_type == "n"
     summary = {row[0].value: row[1].value for row in wb["财务摘要"].iter_rows(min_row=3)}
@@ -463,7 +462,7 @@ def test_export_excel_preserves_occurrence_payments_assets_and_tax_outlets(
     fin = _sealed_k1n2()
     fin["cash_movements"] = [
         {"id": "purchase", "axis": "financial_year", "period": 0,
-         "direction": "outflow", "price_basis": "tax_exclusive", "raw": "100.000000000000000000001",
+         "direction": "outflow", "tax_category": "op_purchase", "raw": "100.000000000000000000001",
          "gross": "110", "deductible_input": "10", "net_basis": "100", "output_tax": "0",
          "net_revenue": "110", "end_unpaid": "66",
          "payments": [
@@ -471,32 +470,33 @@ def test_export_excel_preserves_occurrence_payments_assets_and_tax_outlets(
              {"at": {"kind": "financial_year", "year": 4}, "ratio": "0.6", "amount": "66"},
          ]},
         {"id": "service", "axis": "tax_month", "period": 13,
-         "direction": "outflow", "price_basis": "tax_inclusive", "raw": "0", "gross": "0",
+         "direction": "outflow", "tax_category": "op_service", "raw": "0", "gross": "0",
          "deductible_input": "0", "net_basis": "0", "output_tax": "0", "net_revenue": "0",
          "end_unpaid": "0",
          "payments": [{"at": {"kind": "tax_month", "month": 14}, "ratio": "1", "amount": "0"}]},
     ]
     fin["assets"] = [{
-        "id": "asset_a", "basis": "100", "capitalized_at": {"kind": "financial_year", "year": 1},
+        "id": "asset_a", "tax_category": "cap_equip", "basis": "100",
+        "capitalized_at": {"kind": "financial_year", "year": 1},
         "available_from": 1,
         "book_values": [{"year": 2, "value": "80.0000"}, {"year": 3, "value": "60.0000"}],
     }]
     fin["tax_cash"] = {
         "vat": [{"pool": "shared", "month": 36, "paid": "10", "refund_claimed": "3",
                  "refund_arrived": "0", "carry": "0", "receivable": "3.000000000000000001"}],
-        "vat_rules": [
-            {"rule": "purchase_vat", "pool": "shared", "month": 13,
+        "vat_categories": [
+            {"tax_category": "purchase_vat", "pool": "shared", "month": 13,
              "output_tax": "0", "deductible_input": "10.0000"},
-            {"rule": "sale_vat", "pool": "shared", "month": 13,
+            {"tax_category": "sale_vat", "pool": "shared", "month": 13,
              "output_tax": "20.0000", "deductible_input": "0"},
         ],
         "refunds": [],
-        "income": [{"rule": "cit", "year": 3, "taxable_base": "20", "loss_used": "0",
+        "income": [{"year": 3, "taxable_base": "20", "loss_used": "0",
                     "loss_generated": "0", "loss_expired": "0", "assessed": "5.0000", "tax": "5"}],
-        "depreciation": [{"rule": "cit", "base_from": {"kind": "asset", "id": "asset_a"},
+        "depreciation": [{"tax_category": "cap_equip", "base_from": "asset_a",
                           "year": 3, "amount": "20.0000"}],
         "loss_balances": [],
-        "derived": [{"rule": "surcharge", "axis": "tax_month", "period": 36,
+        "derived": [{"surtax_id": "surcharge", "axis": "tax_month", "period": 36,
                      "assessed": "0.400000000000000001", "payment_period": 38,
                      "paid": "0.400000000000000001"}],
     }
@@ -506,9 +506,9 @@ def test_export_excel_preserves_occurrence_payments_assets_and_tax_outlets(
     user = identity_domain.get_user(db, owner.id)
     wb = load_workbook(io.BytesIO(transfers_uc.export_excel(db, user, pid, eid)))
     assert list(wb["收付发生项"].iter_rows(min_row=3, values_only=True)) == [
-        ("purchase", "financial_year", 0, "outflow", "tax_exclusive", "100.000000000000000000001",
+        ("purchase", "financial_year", 0, "outflow", "op_purchase", "100.000000000000000000001",
          "110", "10", "100", "0", "110", "66", "CNY"),
-        ("service", "tax_month", 13, "outflow", "tax_inclusive", "0", "0", "0", "0", "0", "0", "0", "CNY"),
+        ("service", "tax_month", 13, "outflow", "op_service", "0", "0", "0", "0", "0", "0", "0", "CNY"),
     ]
     assert list(wb["收付支付计划"].iter_rows(min_row=3, values_only=True)) == [
         ("purchase", "financial_year", 0, 1, "financial_year", 0, "0.4", "44", "CNY"),
@@ -516,12 +516,12 @@ def test_export_excel_preserves_occurrence_payments_assets_and_tax_outlets(
         ("service", "tax_month", 13, 1, "tax_month", 14, "1", "0", "CNY"),
     ]
     assert list(wb["资产基础"].iter_rows(min_row=3, values_only=True)) == [
-        ("asset_a", "100", "financial_year", 1, 1, "CNY"),
+        ("asset_a", "cap_equip", "100", "financial_year", 1, 1, "CNY"),
     ]
     assert list(wb["资产账面值"].iter_rows(min_row=3, values_only=True)) == [
         ("asset_a", 2, "80.0000", "CNY"), ("asset_a", 3, "60.0000", "CNY"),
     ]
-    assert list(wb["规则级增值税"].iter_rows(min_row=3, values_only=True)) == [
+    assert list(wb["科目级增值税"].iter_rows(min_row=3, values_only=True)) == [
         ("purchase_vat", "shared", 13, "0", "10.0000", "CNY"),
         ("sale_vat", "shared", 13, "20.0000", "0", "CNY"),
     ]
@@ -532,8 +532,8 @@ def test_export_excel_preserves_occurrence_payments_assets_and_tax_outlets(
     assert summary["增值税 shared m=36 / VAT shared m=36 期末退款应收(非现金) / receivable"] == (
         "3.000000000000000001 CNY"
     )
-    assert summary["所得税 cit y=3 / Income cit y=3 应计税额 / assessed"] == "5.0000 CNY"
-    assert summary["计税折旧 cit asset:asset_a y=3 / Depreciation cit asset:asset_a y=3"] == "20.0000 CNY"
+    assert any("5.0000 CNY" == str(v) for v in summary.values())
+    assert any("20.0000 CNY" == str(v) for v in summary.values())
     assert summary["税后现金流 CF[t=3] / After-tax CF[t=3]"] == "6979.50 CNY"
     assert json.dumps(fin, sort_keys=True) == original
 
@@ -584,13 +584,13 @@ def test_export_excel_consumes_frozen_monthly_demand_with_units_and_ids(
     fin["annual_operation"][0]["net"] = "8375.00"
     fin["monthly_demand"] = [
         {
-            "billing_id": "site_import", "charge_id": "peak_fee",
+            "instance_id": "site_import", "interface_id": "peak_fee",
             "calendar_year": 2025, "calendar_month": 1, "financial_year": 2,
             "peak_power": "12.5", "peak_unit": "kW",
             "rate": {"value": "10", "unit": "CNY/kW"}, "charge": "125.00",
         },
         {
-            "billing_id": "zero_meter", "charge_id": "zero_fee",
+            "instance_id": "zero_meter", "interface_id": "zero_fee",
             "calendar_year": 2025, "calendar_month": 2, "financial_year": 2,
             "peak_power": "20.25", "peak_unit": "kW",
             "rate": {"value": "0", "unit": "CNY/kW"}, "charge": "0",
@@ -600,7 +600,7 @@ def test_export_excel_consumes_frozen_monthly_demand_with_units_and_ids(
     ep_id = _seed_evidence(db, pid, vid, owner.id, content_text=content)
     user = identity_domain.get_user(db, owner.id)
     wb = load_workbook(io.BytesIO(transfers_uc.export_excel(db, user, pid, ep_id)))
-    sheet = wb["需量月账单"]
+    sheet = wb["最大容量费账单"]
     expected = [
         ["site_import", "peak_fee", 2025, 1, 2, "12.5", "kW", "10", "CNY/kW", "125.00", "CNY"],
         ["zero_meter", "zero_fee", 2025, 2, 2, "20.25", "kW", "0", "CNY/kW", "0", "CNY"],

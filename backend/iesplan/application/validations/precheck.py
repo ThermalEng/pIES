@@ -698,7 +698,7 @@ def _project_uses_only_non_dataset_sources(
     devices, _ = _model_section(dict(content))
     if not devices:
         return False
-    if _tariff_references_dataset(content.get("tariff_bindings")):
+    if any(_tariff_references_dataset(dev.get("economics")) for dev in devices):
         return False
     predefined_count = 0
     for dev in devices:
@@ -828,18 +828,15 @@ def _check_planning(
         return
     devices_map: dict[str, dict[str, Any]] = {}
     for ref, dev in zip(refs, devices_list, strict=True):
-        devices_map[ref] = {
+        entry: dict[str, Any] = {
             "definition": {"id": dev.get("device_type")},
             "asset_origin": dev.get("kind"),
         }
-    finance_binding = content.get("finance_binding")
-    tariff_bindings = content.get("tariff_bindings")
-    demand_bindings = content.get("demand_bindings")
+        if isinstance(dev.get("economics"), Mapping):
+            entry["economics"] = dict(dev["economics"])
+        devices_map[ref] = entry
     doc = {
         "devices": devices_map,
-        "finance_binding": finance_binding if isinstance(finance_binding, Mapping) else {},
-        "tariff_bindings": tariff_bindings if isinstance(tariff_bindings, Mapping) else {},
-        "demand_bindings": demand_bindings if isinstance(demand_bindings, Mapping) else {},
         "planning": PlanningConfig.from_dict(planning_row.content).to_dict(),
     }
     snapshot = EffectiveFinanceConfig.from_dict(eff_row.content)

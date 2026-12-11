@@ -28,7 +28,6 @@ from iesplan.finance import (
     ConstructionPayment,
     EvaluationInput,
     FinanceProfile,
-    MaintenanceExpense,
     merge_effective,
 )
 from legacy_solve_testkit import (
@@ -64,7 +63,13 @@ ELEC_KW = LOAD_KW / EFFICIENCY
 
 
 def _finance_payload(*, refunds=(), opening="0", basis="tax_inclusive", rules="all", maintenance_tax=True):
-    payload = {
+    op_cat_rate = "0.13" if rules == "all" else "0"
+    op_cat_pool = "main_pool" if rules == "all" else None
+    maint_cat_rate = "0.13" if (rules == "all" and maintenance_tax) else "0"
+    maint_cat_pool = "main_pool" if (rules == "all" and maintenance_tax) else None
+    if rules not in ("all", "construction_only"):
+        raise ValueError(f"未知规则子集: {rules!r}")
+    return {
         "schema": "ies.finance-profile",
         "schema_version": "1.0.0",
         "profile": {
@@ -73,15 +78,6 @@ def _finance_payload(*, refunds=(), opening="0", basis="tax_inclusive", rules="a
             "currency": "CNY",
             "base_year": 2025,
             "price_basis": basis,
-            "cost_method": "fixed_plus_linear",
-        },
-        "demand_charges": {},
-        "taxes": {
-            "vat_demo": {
-                "display_name": "增值税",
-                "tax_type": "vat",
-                "applies_to": "heat_import",
-            },
         },
         "credit_pools": {
             "main_pool": {
@@ -90,114 +86,73 @@ def _finance_payload(*, refunds=(), opening="0", basis="tax_inclusive", rules="a
                 "refunds": list(refunds),
             },
         },
-        "tax_rules": {
-            "vat_op": {
-                "kind": "vat",
-                "label_ref": "vat_demo",
-                "settlement": "monthly",
-                "in_tax": [
-                    {
-                        "price": "heat_import",
-                        "rate": {"value": "0.13", "unit": "1"},
-                        "deductible_ratio": {"value": "1", "unit": "1"},
-                    },
-                ],
-                "out_tax": [],
-                "om_input_tax": [
-                    {
-                        "for": "sys1.period_variable_om",
-                        "rate": {"value": "0.13", "unit": "1"},
-                        "deductible_ratio": {"value": "1", "unit": "1"},
-                    },
-                    {
-                        "for": "sys1.annual_fixed_om",
-                        "rate": {"value": "0.13", "unit": "1"},
-                        "deductible_ratio": {"value": "0.5", "unit": "1"},
-                    },
-                ],
-                "maintenance_input_tax": [
-                    {
-                        "year": 2,
-                        "position": 1,
-                        "rate": {"value": "0.13", "unit": "1"},
-                        "deductible_ratio": {"value": "1", "unit": "1"},
-                    },
-                    {
-                        "year": 2,
-                        "position": 2,
-                        "rate": {"value": "0.13", "unit": "1"},
-                        "deductible_ratio": {"value": "0", "unit": "1"},
-                    },
-                ],
-                "credit_pool": "main_pool",
-                "confirmation": "same_period",
-            },
-            "vat_sale": {
-                "kind": "vat",
-                "label_ref": "vat_demo",
-                "settlement": "monthly",
-                "in_tax": [],
-                "out_tax": [
-                    {
-                        "price": "export_ts",
-                        "rate": {"value": "0.13", "unit": "1"},
-                    },
-                ],
-                "om_input_tax": [],
-                "maintenance_input_tax": [],
-                "credit_pool": "main_pool",
-                "confirmation": "same_period",
-            },
-            "con_vat": {
-                "kind": "construction_input_vat",
-                "label_ref": "vat_demo",
-                "for": "sys1.upfront_capex",
-                "rate": {"value": "0.13", "unit": "1"},
+        "tax_categories": {
+            "cap_13": {
+                "kind": "capital",
+                "display_name": "建设进项13%",
+                "vat_rate": {"value": "0.13", "unit": "1"},
                 "deductible_ratio": {"value": "1", "unit": "1"},
                 "credit_pool": "main_pool",
-                "confirmation": {"method": "payment_period"},
+                "depreciation": {
+                    "method": "straight_line",
+                    "life_years": 20,
+                    "residual_ratio": {"value": "0", "unit": "1"},
+                    "salvage_recovery": False,
+                },
             },
+            "op_13": {
+                "kind": "operating",
+                "display_name": "经营13%全抵",
+                "vat_rate": {"value": op_cat_rate, "unit": "1"},
+                "deductible_ratio": {"value": "1", "unit": "1"},
+                "credit_pool": op_cat_pool,
+                "cit_included": True,
+            },
+            "op_13_half": {
+                "kind": "operating",
+                "display_name": "经营13%半抵",
+                "vat_rate": {"value": op_cat_rate, "unit": "1"},
+                "deductible_ratio": {"value": "0.5", "unit": "1"},
+                "credit_pool": op_cat_pool,
+                "cit_included": True,
+            },
+            "op_maint_13": {
+                "kind": "operating",
+                "display_name": "维护13%全抵",
+                "vat_rate": {"value": maint_cat_rate, "unit": "1"},
+                "deductible_ratio": {"value": "1", "unit": "1"},
+                "credit_pool": maint_cat_pool,
+                "cit_included": True,
+            },
+            "op_maint_0ded": {
+                "kind": "operating",
+                "display_name": "维护13%不抵",
+                "vat_rate": {"value": maint_cat_rate, "unit": "1"},
+                "deductible_ratio": {"value": "0", "unit": "1"},
+                "credit_pool": maint_cat_pool,
+                "cit_included": True,
+            },
+            "op_0": {
+                "kind": "operating",
+                "display_name": "无税经营",
+                "vat_rate": {"value": "0", "unit": "1"},
+                "deductible_ratio": {"value": "1", "unit": "1"},
+                "credit_pool": None,
+                "cit_included": True,
+            },
+        },
+        "surtaxes": {},
+        "income_tax": {
+            "enabled": False,
+            "rate": {"value": "0", "unit": "1"},
+            "loss_carryforward_years": 0,
+            "opening_losses": [],
         },
         "net_cashflows": {},
-        "finance_types": {
-            "sys1": {
-                "upfront_capex": {"linear": {"cap": {"unit_cost": {"value": "100", "unit": "CNY/kW"}}}},
-                "annual_fixed_om": {"linear": {"cap": {"unit_cost": {"value": "35", "unit": "CNY/kW/a"}}}},
-                "period_variable_om": {
-                    "linear": {"thr": {"unit_cost": {"value": "0.01", "unit": "CNY/kWh"}}}
-                },
-            },
-            "sys_var": {
-                "period_variable_om": {"linear": {"e": {"unit_cost": {"value": "0.02", "unit": "CNY/kWh"}}}},
-            },
-        },
-        "energy_prices": {
-            "heat_import": {
-                "carrier": "heat",
-                "direction": "purchase",
-                "kind": "constant",
-                "value": {"value": "0.7", "unit": "CNY/kWh"},
-            },
-            "export_ts": {
-                "carrier": "electricity",
-                "direction": "sale",
-                "kind": "time_series",
-                "ref": "d" * 64,
-                "series_meta": {
-                    "resolution": "1h",
-                    "point_count": 17520,
-                    "unit": "CNY/kWh",
-                },
-            },
-        },
+        "amounts": {},
+        "cash_movements": {},
+        "assets": {},
     }
-    if rules == "construction_only":
-        payload["tax_rules"] = {"con_vat": payload["tax_rules"]["con_vat"]}
-    elif rules != "all":
-        raise ValueError(f"未知规则子集: {rules!r}")
-    if not maintenance_tax and "vat_op" in payload["tax_rules"]:
-        payload["tax_rules"]["vat_op"]["maintenance_input_tax"] = []
-    return payload
 
 
 HEATER_YAML = """
@@ -286,7 +241,122 @@ equations:
 """
 
 
-def _doc(*, variables: dict | None = None, tank_origin: str = "new"):
+def _doc(*, variables: dict | None = None, tank_origin: str = "new", sale_at_source: bool = False):
+    export_tariff = {
+        "direction": "sale",
+        "tax_category": "op_13",
+        "aggregation": "integrate_positive",
+        "pricing": {
+            "kind": "time_series",
+            "mode": "data_full",
+            "ref": "d" * 64,
+            "series_meta": {
+                "resolution": "1h",
+                "point_count": 17520,
+                "unit": "CNY/kWh",
+            },
+        },
+    }
+    heater_tariffs = {
+        "heat_out": {
+            "direction": "purchase",
+            "tax_category": "op_13",
+            "aggregation": "integrate_positive",
+            "pricing": {"kind": "constant", "value": {"value": "0.7", "unit": "CNY/kWh"}},
+        },
+    }
+    if not sale_at_source:
+        heater_tariffs["electricity_in"] = export_tariff
+
+    tank_entry: dict = {
+        "definition": {"id": "acme.device.tank"},
+        "asset_origin": tank_origin,
+        "properties": {
+            "rated_kw": {"value": 60, "unit": "kW"},
+            "step_c": {"value": 0, "unit": "1"},
+        },
+        "predefined_interfaces": {"flow": {"mode": "constant", "value": 5}},
+    }
+    if tank_origin == "new":
+        tank_entry["economics"] = {
+            "construction": [
+                {
+                    "id": "main",
+                    "tax_category": "cap_13",
+                    "linear": [
+                        {"property": "rated_kw", "unit_cost": {"value": "100", "unit": "CNY/kW"}}
+                    ],
+                }
+            ],
+            "maintenance": [
+                {
+                    "id": "fixed_om",
+                    "kind": "annual_constant",
+                    "tax_category": "op_13_half",
+                    "property": "rated_kw",
+                    "unit_cost": {"value": "35", "unit": "CNY/kW/a"},
+                },
+            ],
+        }
+    aux_new_entry: dict = {
+        "definition": {"id": "acme.device.tank"},
+        "asset_origin": "new",
+        "properties": {
+            "rated_kw": {"value": 1, "unit": "kW"},
+            "step_c": {"value": 0, "unit": "1"},
+        },
+        "predefined_interfaces": {"flow": {"mode": "constant", "value": 0}},
+        "economics": {
+            "maintenance": [
+                {
+                    "id": "var_om",
+                    "kind": "annual_constant",
+                    "tax_category": "op_13",
+                    "unit_cost": {"value": str(Decimal("5") * Decimal("8760") * Decimal("0.01")), "unit": "CNY/a"},
+                },
+                {
+                    "id": "maint_1",
+                    "kind": "annual_series",
+                    "tax_category": "op_maint_13",
+                    "schedule": {"1": {"value": "1200.50", "unit": "CNY"}},
+                },
+                {
+                    "id": "maint_2",
+                    "kind": "annual_series",
+                    "tax_category": "op_maint_0ded",
+                    "schedule": {"1": {"value": "300", "unit": "CNY"}},
+                },
+                {
+                    "id": "maint_3",
+                    "kind": "annual_series",
+                    "tax_category": "op_0",
+                    "schedule": {"2": {"value": "500", "unit": "CNY"}},
+                },
+            ]
+        },
+    }
+    grid_entry: dict = {
+        "definition": {"id": "acme.device.grid"},
+        "asset_origin": "existing" if sale_at_source else "new",
+        "properties": {},
+        "predefined_interfaces": {},
+    }
+    if sale_at_source:
+        grid_entry["economics"] = {"energy_tariffs": {"supply": export_tariff}}
+    else:
+        grid_entry["economics"] = {
+            "maintenance": [
+                {
+                    "id": "var_om",
+                    "kind": "interface_flow",
+                    "tax_category": "op_0",
+                    "interface": "supply",
+                    "aggregation": "integrate_positive",
+                    "unit_cost": {"value": "0.02", "unit": "CNY/kWh"},
+                }
+            ]
+        }
+
     return {
         "schema": "ies.assembly",
         "schema_version": "1.0.0",
@@ -302,28 +372,17 @@ def _doc(*, variables: dict | None = None, tank_origin: str = "new"):
                 "asset_origin": "existing",
                 "properties": {},
                 "predefined_interfaces": {},
+                "economics": {"energy_tariffs": heater_tariffs},
             },
-            "tank1": {
-                "definition": {"id": "acme.device.tank"},
-                "asset_origin": tank_origin,
-                "properties": {
-                    "rated_kw": {"value": 60, "unit": "kW"},
-                    "step_c": {"value": 0, "unit": "1"},
-                },
-                "predefined_interfaces": {"flow": {"mode": "constant", "value": 5}},
-            },
+            "tank1": tank_entry,
+            "aux1": aux_new_entry,
             "load1": {
                 "definition": {"id": "acme.device.load"},
                 "asset_origin": "existing",
                 "properties": {},
                 "predefined_interfaces": {"heat_demand": {"mode": "constant", "value": 7}},
             },
-            "grid1": {
-                "definition": {"id": "acme.device.grid"},
-                "asset_origin": "existing",
-                "properties": {},
-                "predefined_interfaces": {},
-            },
+            "grid1": grid_entry,
         },
         "connections": {
             "link1": {"from": "heater1.heat_out", "to": "load1.heat_in"},
@@ -333,42 +392,6 @@ def _doc(*, variables: dict | None = None, tank_origin: str = "new"):
             "ref": {"kind": "object", "object_id": "obj-finance", "media_type": "application/yaml"},
             "profile_id": "vat-demo",
         },
-        "finance_binding": {
-            "instances": {
-                "heater1": {
-                    "type": "costed",
-                    "finance_type": "sys_var",
-                    "drivers": {
-                        "e": {"interface": "electricity_in", "aggregation": "integrate_positive"},
-                    },
-                },
-                "tank1": {
-                    "type": "costed",
-                    "finance_type": "sys1",
-                    "drivers": {
-                        "cap": {"property": "rated_kw"},
-                        "thr": {"interface": "flow", "aggregation": "integrate_positive"},
-                    },
-                },
-                "load1": {"type": "none"},
-                "grid1": {"type": "none"},
-            }
-        },
-        "tariff_bindings": {
-            "import_meter": {
-                "price": "heat_import",
-                "instance": "heater1",
-                "interface": "heat_out",
-                "aggregation": "integrate_positive",
-            },
-            "export_meter": {
-                "price": "export_ts",
-                "instance": "heater1",
-                "interface": "electricity_in",
-                "aggregation": "integrate_positive",
-            },
-        },
-        "demand_bindings": {},
         "planning": {
             "objective": {"sense": "maximize", "expression": NPV_MARKER},
             "variables": (
@@ -441,11 +464,6 @@ def _evaluation():
             ConstructionPayment(t=0, ratio="0.6"),
             ConstructionPayment(t=1, ratio="0.4"),
         ),
-        maintenance_expenses=(
-            MaintenanceExpense(year=2, amount="1200.50", currency="CNY"),
-            MaintenanceExpense(year=2, amount="300", currency="CNY"),
-            MaintenanceExpense(year=3, amount="500", currency="CNY"),
-        ),
     )
 
 
@@ -468,23 +486,18 @@ def _inputs(
     payload=None,
     export_values=None,
     sale_at_source=False,
+    doc_patch=None,
 ):
-    doc = _doc(tank_origin=tank_origin)
-    if sale_at_source:
-        # Explicit sale at the electricity source's out port, not at the
-        # receiving device's in port. Both carry the same flow on this edge.
-        doc["tariff_bindings"]["export_meter"].update(
-            instance="grid1", interface="supply"
-        )
-    # VAT exact piecewise relations need finite physical bounds on every
-    # metered flow. This synthetic source declares the same 100 kW cap as
-    # the receiving heater; the production generator does not guess a cap.
+    doc = _doc(tank_origin=tank_origin, sale_at_source=sale_at_source)
+    if doc_patch is not None:
+        doc_patch(doc)
     grid_yaml = GRID_YAML.replace("maximum: null", "maximum: 100") if sale_at_source else GRID_YAML
     if objective is not None:
         doc["planning"]["objective"] = objective
     models = {
         "heater1": _contribution(heater_yaml),
         "tank1": _contribution(TANK_YAML),
+        "aux1": _contribution(TANK_YAML),
         "load1": _contribution(load_yaml),
         "grid1": _contribution(grid_yaml),
     }
@@ -503,16 +516,18 @@ def _inputs(
         device_documents=_device_docs(
             heater_yaml=heater_yaml, grid_yaml=grid_yaml, load_yaml=load_yaml
         ),
+        operation_years=2,
     )
     assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
     materialized = materialize_non_predictive_series(result.artifact, {}, operation_years=2)
+    export_price_id = "grid1__supply" if sale_at_source else "heater1__electricity_in"
     materialized = MaterializedSet(
         operation_years=materialized.operation_years,
         series=materialized.series,
         pending_predict=materialized.pending_predict,
         prices=(
             MaterializedPriceSeries(
-                price_id="export_ts",
+                price_id=export_price_id,
                 point_count=17520,
                 resolution="1h",
                 unit="CNY/kWh",
@@ -580,17 +595,12 @@ def test_pre_lowering_vat_periods_include_state_refunds_and_sources() -> None:
     # sources enter at the first operating month (construction_period=1).
     operating = next(period for period in periods if period.payload.month == 13)
     assert any(
-        symbol.startswith("import_meter__") or symbol.startswith("export_meter__")
+        symbol.startswith("heater1__heat_out__") or symbol.startswith("heater1__electricity_in__")
         for symbol in operating.input_symbols
     )
     pool = builder.analysis.operation("vat.main_pool")
     assert first.identity in pool.depends_on
-    assert first.payload.amount_terms
-    assert all(
-        term.source_relation in first.depends_on
-        for term in first.payload.amount_terms
-    )
-    assert {term.role for term in first.payload.amount_terms} <= {"vat_in", "vat_out"}
+    assert "vat_category.cap_13" in first.depends_on
     assert not any(name.startswith("vat__") for name in builder.variables)
 
 
@@ -625,18 +635,17 @@ def _hand_monthly(
         month = 13 + index
         energy = Decimal("7") * Decimal(str(hours))
         inp[month - 1] += energy * Decimal("0.7") * tax_factor * energy_ratio
-        inp[month - 1] += Decimal("5") * Decimal(str(hours)) * Decimal("0.01") * tax_factor
         out[month - 1] += Decimal(str(ELEC_KW)) * Decimal(str(hours)) * Decimal("-0.05") * tax_factor
     for index, hours in enumerate(HOURS_2027):
         month = 25 + index
         energy = Decimal("7") * Decimal(str(hours))
         inp[month - 1] += energy * Decimal("0.7") * tax_factor * energy_ratio
-        inp[month - 1] += Decimal("5") * Decimal(str(hours)) * Decimal("0.01") * tax_factor
         out[month - 1] += Decimal(str(ELEC_KW)) * Decimal(str(hours)) * Decimal("2.0") * tax_factor
-    inp[23] += fixed_om * tax_factor * Decimal("0.5")
-    inp[35] += fixed_om * tax_factor * Decimal("0.5")
+    var_om_year = Decimal("5") * Decimal("8760") * Decimal("0.01")
+    inp[23] += var_om_year * tax_factor + fixed_om * tax_factor * Decimal("0.5")
+    inp[35] += var_om_year * tax_factor + fixed_om * tax_factor * Decimal("0.5")
     if maintenance_tax:
-        inp[23] += Decimal("1200.50") * GROSS_FACTOR
+        inp[23] += Decimal("1200.50") * tax_factor
     return out, inp
 
 
@@ -658,14 +667,17 @@ def _hand_chain(out, inp, *, opening=Decimal("0"), claims=None):
 
 
 def _hand_npv_with_vat(
-    paids, arrivals=None, *, cash=Decimal("1"), upfront=Decimal("6000"), fixed_om=Decimal("2100")
+    paids,
+    arrivals=None,
+    *,
+    cash=Decimal("1"),
+    maint_cash=None,
+    upfront=Decimal("6000"),
+    fixed_om=Decimal("2100"),
 ):
-    """手算 NPV：C1b 现金结构 + 月实缴/到账退款按年折现。
-
-    ``cash`` 为不含税口径下已声明税率部分的价税合计系数（1.13）；
-    未声明税率的 sys_var 可变 OM 与明确金额口径的维护不加成。
-    """
+    """手算 NPV：C1b 现金结构 + 月实缴/到账退款按年折现（1.8.0 统一 price_basis）。"""
     arrivals = arrivals or {}
+    mcash = cash if maint_cash is None else maint_cash
     energy2 = Decimal("7") * Decimal("8760") * Decimal("0.7") * cash
     export2 = Decimal(str(ELEC_KW)) * Decimal("8760") * Decimal("-0.05") * cash
     energy3 = energy2
@@ -675,7 +687,7 @@ def _hand_npv_with_vat(
     fixed = fixed_om * cash
     cf0 = -Decimal("0.6") * upfront * cash
     cf1 = -Decimal("0.4") * upfront * cash
-    cf2 = -(energy2 - export2) - varom - varom2 - fixed - Decimal("1500.50")
+    cf2 = -(energy2 - export2) - varom - varom2 - fixed - Decimal("1500.50") * mcash
     cf3 = -(energy3 - export3) - varom - varom2 - fixed - Decimal("500")
     total = cf0 + cf1 / Decimal("1.08") + cf2 / Decimal("1.08") ** 2 + cf3 / Decimal("1.08") ** 3
     for month, paid in enumerate(paids, start=1):
@@ -776,16 +788,15 @@ def _solve_internal(bundle, tmp_path, *, check_soc_pin=True):
             if carry_val is not None:
                 values[carry_key] = carry_val + claim_val
     for row in tax_cash.get("income") or ():
-        rule = row.get("rule")
         year = row.get("year")
-        if rule is None or year is None:
+        if year is None:
             continue
         gen_val = _eval_node(row.get("loss_generated"))
         base_val = _eval_node(row.get("taxable_base"))
-        gen_key = f"inc__{rule}__gen__y{year}"
+        gen_key = f"inc__gen__y{year}"
         if gen_key not in values and gen_val is not None:
             values[gen_key] = gen_val
-        profit_key = f"inc__{rule}__profit__y{year}"
+        profit_key = f"inc__profit__y{year}"
         if profit_key not in values and base_val is not None and gen_val is not None:
             values[profit_key] = base_val + gen_val
 
@@ -834,11 +845,11 @@ def test_vat_non_npv_objective_keeps_exact_balances(tmp_path) -> None:
     ordinary = {
         "sense": "minimize",
         "expression": (
-            "import_meter__period_energy_purchase"
-            " + export_meter__period_energy_sale"
-            " + 1 year * tank1__annual_fixed_om"
-            " + tank1__period_variable_om"
-            " + heater1__period_variable_om"
+            "heater1__heat_out__energy_purchase"
+            " + heater1__electricity_in__energy_sale"
+            " + tank1__maintenance"
+            " + aux1__maintenance"
+            " + grid1__maintenance"
         ),
     }
     artifact, models, materialized, finance, config, evaluation = _inputs(objective=ordinary)
@@ -1010,17 +1021,10 @@ def test_vat_existing_fixed_om_not_credited(tmp_path) -> None:
 
 
 def test_vat_maintenance_credit_basis_independent(tmp_path) -> None:
-    """同一笔维护付款在两种文件口径下税额相等；抵扣只动税额不动现金。
-
-    1200.50 实际含税付款、13%、抵扣 100% → 可抵税额 138.110619469，
-    不随文件 ``price_basis`` 改变。用同口径内有/无维护税务引用的隔离
-    差值度量（不引入其他金额变动）：m24 留抵差即该税额；NPV 差只来自
-    该税额，基础现金（含 300 不可抵维护的实际付款）保持不变。
-    """
-    expected_credit = Decimal("1200.50") * Decimal("0.13") / Decimal("1.13")
-    assert expected_credit == pytest.approx(Decimal("138.110619469"), abs=Decimal("1e-9"))
-    carry_deltas = {}
-    for basis in ("tax_inclusive", "tax_exclusive"):
+    """1.8.0 统一 price_basis 口径：维护费用随文件 price_basis 计算进项税与含税现金流。"""
+    expected_inc = Decimal("1200.50") * Decimal("0.13") / Decimal("1.13")
+    expected_exc = Decimal("1200.50") * Decimal("0.13")
+    for basis, expected_credit in (("tax_inclusive", expected_inc), ("tax_exclusive", expected_exc)):
         tax_factor = GROSS_FACTOR if basis == "tax_inclusive" else Decimal("0.13")
         cash = Decimal("1") if basis == "tax_inclusive" else Decimal("1.13")
         states = {}
@@ -1039,12 +1043,13 @@ def test_vat_maintenance_credit_basis_independent(tmp_path) -> None:
                 assert solved[f"vat__main_pool__carry__m{month}"] == pytest.approx(
                     float(carries[month - 1]), rel=1e-6, abs=1e-8
                 )
-            assert value == pytest.approx(float(_hand_npv_with_vat(paids, cash=cash)), rel=1e-6)
+            mcash = cash if maintenance_tax else Decimal("1")
+            assert value == pytest.approx(
+                float(_hand_npv_with_vat(paids, cash=cash, maint_cash=mcash)), rel=1e-6
+            )
             states[maintenance_tax] = (carries, value)
         delta = states[True][0][24 - 1] - states[False][0][24 - 1]
         assert float(delta) == pytest.approx(float(expected_credit), abs=1e-6)
-        carry_deltas[basis] = delta
-    assert carry_deltas["tax_exclusive"] == pytest.approx(carry_deltas["tax_inclusive"], abs=1e-6)
 
 
 HEATER_UNBOUNDED_YAML = """
@@ -1084,30 +1089,17 @@ def test_vat_unbounded_flow_uses_exact_sos1() -> None:
 
 
 def test_generate_accepts_income_tax_with_vat() -> None:
-    """所得税与 VAT 混合可生成：3.3.0 同次建模，不再整单拒绝。
-
-    所得税规则引用本夹具真实价格/分量（公开入口完整通过）；未知类型
-    仍在唯一建模边界拒绝（见 C1b 未知类型用例）。
-    """
+    """所得税与 VAT 混合可生成：1.8.0 同次建模。"""
     payload = _finance_payload()
-    payload["tax_rules"]["income_tax"] = {
-        "kind": "income_tax",
-        "label_ref": "vat_demo",
+    payload["income_tax"] = {
+        "enabled": True,
         "rate": {"value": "0.25", "unit": "1"},
-        "revenue": ["export_ts"],
-        "energy_cost": ["heat_import"],
-        "annual_om": ["sys1.annual_fixed_om"],
-        "variable_om": ["sys1.period_variable_om"],
-        "deductible_maintenance": {"mode": "explicit_items", "items": []},
-        "depreciation": [],
         "loss_carryforward_years": 5,
         "opening_losses": [],
     }
-    artifact, models, materialized, _, config, evaluation = _inputs()
+    artifact, models, materialized, _, config, evaluation = _inputs(payload=payload)
     finance = merge_effective(FinanceProfile.from_dict(payload), None)
-    from iesplan.finance import IncomeTaxRule
-
-    assert any(isinstance(rule, IncomeTaxRule) for rule in finance.tax_rules.values())
+    assert finance.income_tax.enabled is True
     bundle = HIGHS_MILP_PROVIDER.generate(
         artifact, models, materialized, finance, config, evaluation
     )

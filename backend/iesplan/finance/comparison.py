@@ -1,4 +1,4 @@
-"""Evaluation comparison: public input and pure selection of sealed facts.
+"""Evaluation comparison: public input and pure selection of sealed facts (1.8.0).
 
 Only the submission application resolves task permissions and storage objects.
 These immutable values cross the existing evaluation boundary; no baseline
@@ -293,7 +293,7 @@ def parse_comparison(raw, *, years: int) -> ComparisonRequest:
 
 
 def _select_fact(fin, selector, years, path):
-    """Project published identities, never arbitrary paths or current rules."""
+    """Project published 1.8.0 identities, never arbitrary paths or current rules."""
     currency = fin["currency"]
     kind, identity, measure = selector.kind, selector.id, selector.measure
 
@@ -356,41 +356,40 @@ def _select_fact(fin, selector, years, path):
             rows = [
                 row
                 for row in fin["tax_cash"]["depreciation"]
-                if row["base_from"] == {"kind": "asset", "id": identity}
+                if row["base_from"] == identity
             ]
             if not rows:
                 raise ComparisonError(path, "asset depreciation not published")
             return indexed(rows, "year", "amount", "financial_year")
         tax = fin["tax_cash"]
-        identity = selector.source.id
-        if selector.source.kind == "pool":
+        src = selector.source
+        if src.kind == "pool":
             fields = {
+                "output_tax": "output_tax",
+                "deductible_input": "deductible_input",
                 "paid": "paid",
                 "refund_confirmed": "refund_claimed",
                 "refund_received": "refund_arrived",
                 "credit_balance": "carry",
                 "receivable": "receivable",
             }
-            rows = matched(tax["vat"], "pool", identity)
+            rows = matched(tax["vat"], "pool", src.id)
             if measure not in fields:
                 raise ComparisonError(path, "measure incompatible with VAT pool")
             return indexed(rows, "month", fields[measure], "tax_month", complete=True)
-        for directory, allowed in (
-            ("vat_rules", {"output_tax", "deductible_input"}),
-            ("income", {"taxable_base", "loss_used", "assessed", "paid"}),
-            ("derived", {"assessed", "paid"}),
-        ):
-            rows = [row for row in tax[directory] if row["rule"] == identity]
+        if src.kind == "income_tax":
+            rows = tax["income"]
             if not rows:
-                continue
-            if measure not in allowed:
-                raise ComparisonError(path, "measure incompatible with published rule kind")
-            if directory == "vat_rules":
-                return indexed(rows, "month", measure, "tax_month", complete=True)
-            if directory == "income":
-                return indexed(
-                    rows, "year", "tax" if measure == "paid" else measure, "financial_year", complete=True
-                )
+                raise ComparisonError(path, "income tax schedule not published")
+            if measure not in {"taxable_base", "loss_used", "assessed", "paid"}:
+                raise ComparisonError(path, "measure incompatible with income_tax")
+            return indexed(
+                rows, "year", "tax" if measure == "paid" else measure, "financial_year", complete=True
+            )
+        if src.kind == "surtax":
+            rows = matched(tax["derived"], "surtax_id", src.id)
+            if measure not in {"assessed", "paid"}:
+                raise ComparisonError(path, "measure incompatible with surtax")
             return indexed(
                 rows,
                 "payment_period" if measure == "paid" else "period",
@@ -398,7 +397,7 @@ def _select_fact(fin, selector, years, path):
                 rows[0]["axis"],
                 complete=measure == "assessed",
             )
-        raise ComparisonError(path, f"tax rule not published: {identity}")
+        raise ComparisonError(path, f"unsupported tax source: {src.to_dict()}")
     except KeyError as exc:
         raise ComparisonError(path, f"selector {selector.to_dict()} missing published field {exc}") from exc
 

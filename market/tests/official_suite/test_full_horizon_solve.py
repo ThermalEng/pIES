@@ -58,7 +58,7 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 from test_assembly_artifact import (  # noqa: E402
     _EXPORT_FINANCE,
     _EXPORT_PLANNING,
-    _EXPORT_TARIFF,
+    _HP_ECONOMICS,
     _finance_snapshots,
 )
 from test_tasks_api import (  # noqa: E402
@@ -81,8 +81,20 @@ YEAR1_KW = 48.0
 YEAR2_KW = 96.0
 
 
+def _grid_const_economics(price: str = "0.7") -> dict:
+    return {
+        "energy_tariffs": {
+            "electricity_import": {
+                "direction": "purchase",
+                "tax_category": "op_elec",
+                "pricing": {"kind": "constant", "value": {"value": price, "unit": "CNY/kWh"}},
+            }
+        }
+    }
+
+
 def _eval_k0(*, discount_rate: float = 0.08) -> dict:
-    """零建设期评价输入（K=0、N=2、E=2；建设款 t=0 全额，无维护）。
+    """零建设期评价输入（K=0、N=2、E=2；建设款 t=0 全额）。
 
     本文件既有执行链场景沿用旧运营覆盖（2 年序列），迁移后显式确认
     K=0，不把缺省当 0。
@@ -93,7 +105,6 @@ def _eval_k0(*, discount_rate: float = 0.08) -> dict:
         "operation_years": YEARS,
         "discount_rate": discount_rate,
         "construction_payments": [{"t": 0, "ratio": 1}],
-        "maintenance_expenses": [],
     }
 
 
@@ -132,12 +143,14 @@ def _gate_full_artifact(raw: bytes):
                     "device_type": "ies.device.grid_connection",
                     "kind": "existing",
                     "params": {"max_import_power_kw": 800, "max_export_power_kw": 200},
+                    "economics": _grid_const_economics(),
                 },
                 {
                     "name": "hp1",
                     "device_type": "ies.device.heat_pump",
                     "kind": "new",
                     "params": {"rated_heat_kw": 600, "cop": 3.5},
+                    "economics": _HP_ECONOMICS,
                 },
                 {
                     "name": "load1",
@@ -175,22 +188,6 @@ def _gate_full_artifact(raw: bytes):
     return validate_project_export(
         content,
         finance=dict(_EXPORT_FINANCE),
-        finance_binding={
-            "instances": {
-                "grid1": {"type": "none"},
-                "hp1": {
-                    "type": "costed",
-                    "finance_type": "heat_pump_system",
-                    "drivers": {
-                        "heat_kw": {"property": "rated_heat_kw"},
-                        "consumed_kwh": {"interface": "electricity_in", "aggregation": "integrate_positive"},
-                    },
-                },
-                "load1": {"type": "none"},
-            }
-        },
-        tariff_bindings=dict(_EXPORT_TARIFF),
-        demand_bindings={},
         finance_snapshots=_finance_snapshots(),
         planning=dict(_EXPORT_PLANNING),
         dataset_contents=contents,
@@ -364,6 +361,7 @@ def _prepare_full_project(client: TestClient, db: Session, user, raw: bytes) -> 
                 "device_type": "ies.device.grid_connection",
                 "kind": "existing",
                 "params": {"max_import_power_kw": 800, "max_export_power_kw": 200},
+                "economics": _grid_const_economics(),
                 "position": {"x": 0.0, "y": 0.0},
             },
         },
@@ -409,34 +407,13 @@ def _prepare_full_project(client: TestClient, db: Session, user, raw: bytes) -> 
     planning = dict(PLANNING_BODY)
     planning["objective"] = {
         "sense": "minimize",
-        "expression": "grid_import__period_energy_purchase",
+        "expression": "grid1__electricity_import__energy_purchase",
     }
     config_cases.save_planning_config(db, pid, planning, user.id)
     revision = _set_explicit_calc(client, pid, user, revision)
     instances = {device_ref: {"type": "none"}, "grid1": {"type": "none"}, "load1": {"type": "none"}}
     view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
     revision = _declare_assembly_sections(client, pid, user, view["draft"]["revision"], instances)
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={
-            "expected_revision": revision,
-            "commands": [{
-                "id": "c-tariff-bind", "unit": "assembly",
-                "type": "assembly.set_tariff_bindings",
-                "payload": {"bindings": {
-                    "grid_import": {
-                        "price": "grid_import",
-                        "instance": "grid1",
-                        "interface": "electricity_import",
-                        "aggregation": "integrate_positive",
-                    }
-                }},
-            }],
-        },
-        headers=_h(client, user),
-    )
-    assert resp.status_code == 200, resp.text
-    revision = resp.json()["revision"]
     _bind_and_freeze(client, pid, user, None, revision=revision)
     return pid
 
@@ -572,6 +549,18 @@ def _store_doc() -> dict:
                 "asset_origin": "new",
                 "properties": {},
                 "predefined_interfaces": {},
+                "economics": {
+                    "maintenance": [
+                        {
+                            "id": "chg_fee",
+                            "kind": "interface_flow",
+                            "tax_category": "op_maint",
+                            "interface": "charge",
+                            "aggregation": "integrate_positive",
+                            "unit_cost": {"value": "0.7", "unit": "CNY/kWh"},
+                        }
+                    ],
+                },
             },
         },
         "connections": {},
@@ -583,21 +572,11 @@ def _store_doc() -> dict:
             },
             "profile_id": "cn-north-demo",
         },
-        "finance_binding": {"instances": {"store1": {"type": "none"}}},
         "outputs": {"series": [], "metrics": []},
-        "demand_bindings": {},
-        "tariff_bindings": {
-            "meter1": {
-                "price": "power_import",
-                "instance": "store1",
-                "interface": "charge",
-                "aggregation": "integrate_positive",
-            },
-        },
         "planning": {
             "objective": {
                 "sense": "minimize",
-                "expression": "meter1__period_energy_purchase",
+                "expression": "store1__maintenance",
             },
             "variables": {
                 "pmax": {
@@ -628,7 +607,6 @@ def _frozen_evaluation():
         operation_years=YEARS,
         discount_rate=0.08,
         construction_payments=(),
-        maintenance_expenses=(),
     )
 
 
@@ -672,7 +650,7 @@ class _RecordingGenerator:
 
 
 def test_from_frozen_restores_typed_facts_in_order() -> None:
-    """冻结恢复只还原类型：关键值与付款/维护顺序一致，多余审计键忽略。"""
+    """冻结恢复只还原类型：关键值与付款顺序一致，多余审计键忽略。"""
     from iesplan.finance import EvaluationInput
 
     restored = EvaluationInput.from_frozen(
@@ -682,10 +660,6 @@ def test_from_frozen_restores_typed_facts_in_order() -> None:
             "operation_years": 2,
             "discount_rate": 0.05,
             "construction_payments": [{"t": 0, "ratio": "0.4"}, {"t": 1, "ratio": "0.6"}],
-            "maintenance_expenses": [
-                {"year": 2, "amount": "100", "currency": "CNY", "terms": []},
-                {"year": 3, "amount": "50", "currency": "CNY", "terms": []},
-            ],
             "confirmed_by": 7,
             "confirmed_at": "2026-01-01T00:00:00",
         }
@@ -697,10 +671,6 @@ def test_from_frozen_restores_typed_facts_in_order() -> None:
     ) == (3, 1, 2)
     assert restored.discount_rate == 0.05
     assert [(p.t, p.ratio) for p in restored.construction_payments] == [(0, "0.4"), (1, "0.6")]
-    assert [(e.year, e.amount, e.currency) for e in restored.maintenance_expenses] == [
-        (2, "100", "CNY"),
-        (3, "50", "CNY"),
-    ]
 
 
 def _prepare_predict_n2(client: TestClient, db: Session, user) -> int:
@@ -744,6 +714,7 @@ def _prepare_predict_n2(client: TestClient, db: Session, user) -> int:
                 "device_type": "ies.device.grid_connection",
                 "kind": "existing",
                 "params": {"max_import_power_kw": 800, "max_export_power_kw": 200},
+                "economics": _grid_const_economics(),
                 "position": {"x": 0.0, "y": 0.0},
             },
         }
@@ -789,7 +760,7 @@ def _prepare_predict_n2(client: TestClient, db: Session, user) -> int:
     planning = dict(PLANNING_BODY)
     planning["objective"] = {
         "sense": "minimize",
-        "expression": "grid_import__period_energy_purchase",
+        "expression": "grid1__electricity_import__energy_purchase",
     }
     config_cases.save_planning_config(db, pid, planning, user.id)
     revision = _set_explicit_calc(client, pid, user, revision)
@@ -797,27 +768,6 @@ def _prepare_predict_n2(client: TestClient, db: Session, user) -> int:
     instances.update({dev: {"type": "none"} for dev in vids})
     view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
     revision = _declare_assembly_sections(client, pid, user, view["draft"]["revision"], instances)
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={
-            "expected_revision": revision,
-            "commands": [{
-                "id": "c-tariff-bind", "unit": "assembly",
-                "type": "assembly.set_tariff_bindings",
-                "payload": {"bindings": {
-                    "grid_import": {
-                        "price": "grid_import",
-                        "instance": "grid1",
-                        "interface": "electricity_import",
-                        "aggregation": "integrate_positive",
-                    }
-                }},
-            }],
-        },
-        headers=_h(client, user),
-    )
-    assert resp.status_code == 200, resp.text
-    revision = resp.json()["revision"]
     _bind_and_freeze(client, pid, user, None, revision=revision)
     return pid
 
@@ -886,16 +836,10 @@ class TestGeneratorEmptySeriesHorizon:
         assert materialized.operation_years == YEARS
         models = {"store1": _contribution(STORE_YAML)}
         payload = _finance_payload()
-        payload["energy_prices"]["power_import"] = {
-            "carrier": "electricity",
-            "direction": "purchase",
-            "kind": "constant",
-            "value": {"value": "0.7", "unit": "CNY/kWh"},
-        }
         finance = merge_effective(FinanceProfile.from_dict(payload), None)
         config = CalculationConfig(
             mode="planning",
-            generator="ies.generator.highs_milp@1.1.0",
+            generator="ies.generator.highs_milp@1.2.0",
             solver="ies.solver.highs@1.16.1",
             precision="medium",
             time_limit_seconds=600,
@@ -1018,26 +962,8 @@ def _tou_price_bytes() -> bytes:
 
 
 def _declare_tou_finance(db: Session, user, pid: int, price_oid: str) -> None:
-    """登记购电时变 Profile：grid_import 改 time_series（ref=真实 oid）。"""
-    from iesplan.application import configuration as config_cases  # noqa: E402
-    from test_config_revisions import PROFILE_PAYLOAD  # noqa: E402
-
-    payload = json.loads(json.dumps(PROFILE_PAYLOAD))
-    payload["energy_prices"]["grid_import"] = {
-        "carrier": "electricity",
-        "direction": "purchase",
-        "kind": "time_series",
-        "ref": price_oid,
-        "series_meta": {
-            "resolution": "1h",
-            "point_count": FULL_STEPS,
-            "unit": "CNY/kWh",
-        },
-    }
-    config_cases.register_finance_profile(db, payload, user.id)
-    config_cases.set_project_finance_profile(
-        db, pid, payload["profile"]["id"], user.id
-    )
+    """1.8.0 时变电价归属设备实例，此处仅登记通用地区财税 Profile。"""
+    _declare_finance(db, user, pid)
 
 
 def _prepare_tou_project(client: TestClient, db: Session, user, raw: bytes) -> tuple[int, str]:
@@ -1078,6 +1004,32 @@ def _prepare_tou_project(client: TestClient, db: Session, user, raw: bytes) -> t
                 "device_type": "ies.device.grid_connection",
                 "kind": "existing",
                 "params": {"max_import_power_kw": 800, "max_export_power_kw": 200},
+                "economics": {
+                    "energy_tariffs": {
+                        "electricity_import": {
+                            "direction": "purchase",
+                            "tax_category": "op_elec",
+                            "pricing": {
+                                "kind": "time_series",
+                                "mode": "data_full",
+                                "ref": price_oid,
+                                "series_meta": {
+                                    "resolution": "1h",
+                                    "point_count": FULL_STEPS,
+                                    "unit": "CNY/kWh",
+                                },
+                            },
+                        },
+                        "electricity_export": {
+                            "direction": "sale",
+                            "tax_category": "op_elec",
+                            "pricing": {
+                                "kind": "constant",
+                                "value": {"value": "0.4", "unit": "CNY/kWh"},
+                            },
+                        },
+                    }
+                },
                 "position": {"x": 0.0, "y": 0.0},
             },
         },
@@ -1124,8 +1076,8 @@ def _prepare_tou_project(client: TestClient, db: Session, user, raw: bytes) -> t
     planning["objective"] = {
         "sense": "minimize",
         "expression": (
-            "grid_import__period_energy_purchase"
-            " + grid_export__period_energy_sale"
+            "grid1__electricity_import__energy_purchase"
+            " + grid1__electricity_export__energy_sale"
         ),
     }
     config_cases.save_planning_config(db, pid, planning, user.id)
@@ -1133,33 +1085,6 @@ def _prepare_tou_project(client: TestClient, db: Session, user, raw: bytes) -> t
     instances = {device_ref: {"type": "none"}, "grid1": {"type": "none"}, "load1": {"type": "none"}}
     view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
     revision = _declare_assembly_sections(client, pid, user, view["draft"]["revision"], instances)
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={
-            "expected_revision": revision,
-            "commands": [{
-                "id": "c-tariff-bind", "unit": "assembly",
-                "type": "assembly.set_tariff_bindings",
-                "payload": {"bindings": {
-                    "grid_import": {
-                        "price": "grid_import",
-                        "instance": "grid1",
-                        "interface": "electricity_import",
-                        "aggregation": "integrate_positive",
-                    },
-                    "grid_export": {
-                        "price": "pv_export",
-                        "instance": "grid1",
-                        "interface": "electricity_export",
-                        "aggregation": "integrate_positive",
-                    },
-                }},
-            }],
-        },
-        headers=_h(client, user),
-    )
-    assert resp.status_code == 200, resp.text
-    revision = resp.json()["revision"]
     _bind_and_freeze(client, pid, user, None, revision=revision)
     return pid, price_oid
 
@@ -1323,22 +1248,39 @@ def _prepare_build_project(
     含该正固定费的地区 Profile（必建变量可达常数计费路径）。
     cap_lower 为 None 时省略下界（模型语义下界为 0）。
     """
-    import copy  # noqa: E402
-
     from iesplan.application import configuration as config_cases  # noqa: E402
 
     pid = _create_dated_project(client, user, project_name, START_YEAR)
     _declare_finance(db, user, pid)
+    pv_construction_item: dict = {
+        "id": "pv_capex",
+        "tax_category": "cap_equip",
+        "linear": [
+            {"property": "rated_capacity_kwp", "unit_cost": {"value": "3500", "unit": "CNY/kW"}},
+        ],
+    }
     if fixed_upfront is not None:
-        from test_config_revisions import PROFILE_PAYLOAD  # noqa: E402
-
-        payload = copy.deepcopy(PROFILE_PAYLOAD)
-        payload["profile"]["id"] = "cn-north-fixed-demo"
-        payload["finance_types"]["pv_system"]["upfront_capex"]["fixed"] = {
-            "value": fixed_upfront, "unit": "CNY",
-        }
-        config_cases.register_finance_profile(db, payload, user.id)
-        config_cases.set_project_finance_profile(db, pid, "cn-north-fixed-demo", user.id)
+        pv_construction_item["fixed"] = {"value": fixed_upfront, "unit": "CNY"}
+    pv_economics = {
+        "construction": [pv_construction_item],
+        "maintenance": [
+            {
+                "id": "pv_fixed_om",
+                "kind": "annual_constant",
+                "tax_category": "op_maint",
+                "property": "rated_capacity_kwp",
+                "unit_cost": {"value": "35", "unit": "CNY/kW/a"},
+            },
+            {
+                "id": "pv_var_om",
+                "kind": "interface_flow",
+                "tax_category": "op_maint",
+                "interface": "electric_out",
+                "aggregation": "integrate_positive",
+                "unit_cost": {"value": "0.01", "unit": "CNY/kWh"},
+            },
+        ],
+    }
     load_vid = _craft_series_version(
         db, client, pid, user, "load2y",
         _annual_csv("load_two_years", "ies.device.electric_load",
@@ -1381,6 +1323,7 @@ def _prepare_build_project(
                 "device_type": "ies.device.grid_connection",
                 "kind": "existing",
                 "params": {"max_import_power_kw": 800, "max_export_power_kw": 200},
+                "economics": _grid_const_economics(),
                 "position": {"x": 0.0, "y": 0.0},
             },
         },
@@ -1425,6 +1368,7 @@ def _prepare_build_project(
                         "dataset_version_id": temp_vid,
                     },
                 },
+                "economics": pv_economics,
                 "position": {"x": 1.0, "y": 1.0},
             },
         },
@@ -1464,8 +1408,8 @@ def _prepare_build_project(
         "objective": {
             "sense": "minimize",
             "expression": (
-                "pv1__upfront_capex + 1 year * pv1__annual_fixed_om"
-                " + pv1__period_variable_om + import_meter__period_energy_purchase"
+                "pv1__construction + pv1__maintenance"
+                " + grid1__electricity_import__energy_purchase"
             ),
         },
         "variables": {
@@ -1481,44 +1425,6 @@ def _prepare_build_project(
     }
     config_cases.save_planning_config(db, pid, planning, user.id)
     revision = _set_explicit_calc(client, pid, user, revision)
-    instances = {
-        "pv1": {
-            "type": "costed",
-            "finance_type": "pv_system",
-            "drivers": {
-                "capacity_kw": {"property": "rated_capacity_kwp"},
-                "generated_kwh": {
-                    "interface": "electric_out",
-                    "aggregation": "integrate_positive",
-                },
-            },
-        },
-        "grid1": {"type": "none"},
-        "load1": {"type": "none"},
-    }
-    view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
-    revision = _declare_assembly_sections(client, pid, user, view["draft"]["revision"], instances)
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={
-            "expected_revision": revision,
-            "commands": [{
-                "id": "c-tariff-bind", "unit": "assembly",
-                "type": "assembly.set_tariff_bindings",
-                "payload": {"bindings": {
-                    "import_meter": {
-                        "price": "grid_import",
-                        "instance": "grid1",
-                        "interface": "electricity_import",
-                        "aggregation": "integrate_positive",
-                    }
-                }},
-            }],
-        },
-        headers=_h(client, user),
-    )
-    assert resp.status_code == 200, resp.text
-    revision = resp.json()["revision"]
     _bind_and_freeze(client, pid, user, load_vid, revision=revision)
     return pid
 
@@ -1712,6 +1618,7 @@ def _prepare_hp_project(client: TestClient, db: Session, user) -> int:
                 "device_type": "ies.device.grid_connection",
                 "kind": "existing",
                 "params": {"max_import_power_kw": 800, "max_export_power_kw": 200},
+                "economics": _grid_const_economics(),
                 "position": {"x": 0.0, "y": 0.0},
             },
         },
@@ -1780,7 +1687,7 @@ def _prepare_hp_project(client: TestClient, db: Session, user) -> int:
     planning = {
         "objective": {
             "sense": "minimize",
-            "expression": "import_meter__period_energy_purchase",
+            "expression": "grid1__electricity_import__energy_purchase",
         },
         "variables": {
             "hp_cap": {
@@ -1794,34 +1701,6 @@ def _prepare_hp_project(client: TestClient, db: Session, user) -> int:
     }
     config_cases.save_planning_config(db, pid, planning, user.id)
     revision = _set_explicit_calc(client, pid, user, revision)
-    instances = {
-        "hp1": {"type": "none"},
-        "grid1": {"type": "none"},
-        "heat_load1": {"type": "none"},
-    }
-    view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
-    revision = _declare_assembly_sections(client, pid, user, view["draft"]["revision"], instances)
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={
-            "expected_revision": revision,
-            "commands": [{
-                "id": "c-tariff-bind", "unit": "assembly",
-                "type": "assembly.set_tariff_bindings",
-                "payload": {"bindings": {
-                    "import_meter": {
-                        "price": "grid_import",
-                        "instance": "grid1",
-                        "interface": "electricity_import",
-                        "aggregation": "integrate_positive",
-                    }
-                }},
-            }],
-        },
-        headers=_h(client, user),
-    )
-    assert resp.status_code == 200, resp.text
-    revision = resp.json()["revision"]
     _bind_and_freeze(client, pid, user, heat_vid, revision=revision)
     return pid
 
@@ -1908,9 +1787,6 @@ class TestConstructionPeriodSubmitFreeze:
                 "operation_years": 2,
                 "discount_rate": 0.08,
                 "construction_payments": [{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}],
-                "maintenance_expenses": [
-                    {"year": 2, "amount": "500.00", "currency": "CNY"}
-                ],
             },
             idempotency_key="k1n2-freeze",
         )
@@ -1927,9 +1803,6 @@ class TestConstructionPeriodSubmitFreeze:
         assert frozen["operation_years"] == 2
         assert [dict(entry) for entry in frozen["construction_payments"]] == [
             {"t": 0, "ratio": "0.6"}, {"t": 1, "ratio": "0.4"},
-        ]
-        assert [dict(entry) for entry in frozen["maintenance_expenses"]] == [
-            {"year": 2, "amount": "500", "currency": "CNY", "terms": ()},
         ]
         assert frozen["confirmed_by"] == user.id
         assert frozen["confirmed_at"]

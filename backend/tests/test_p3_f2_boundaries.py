@@ -1,4 +1,4 @@
-"""F2 actual-period, spending-identity and capability boundary evidence."""
+"""F2 actual-period, spending-identity and capability boundary evidence (1.8.0)."""
 
 from __future__ import annotations
 
@@ -7,12 +7,11 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
-from test_config_revisions import PROFILE_PAYLOAD
+from test_finance_s1_triplet_contract import _valid_profile_dict
 
 from iesplan.application.tasks.finance_relations import check_financial_relation_inputs
 from iesplan.application.tasks.submissions import InvalidRequestError, _check_amount_capabilities
 from iesplan.assembly import consumed_amounts, financial_dependency_graph
-from iesplan.assembly.amounts import check_amount_sources
 from iesplan.finance import FinanceProfile, FinanceTripletError, merge_effective
 
 
@@ -29,17 +28,17 @@ def _amount(value="100", *, axis="scalar", source=None):
     }
 
 
-def _movement(*, year=0, offset=0):
+def _movement(*, year=0, offset=0, tax_category=None):
     return {
         "amount": {"kind": "amount", "id": "quote", "period": {"kind": "scalar"}},
-        "price_basis": "tax_exclusive",
         "direction": "outflow",
+        "tax_category": tax_category,
         "recognition": {"kind": "at", "at": {"kind": "financial_year", "year": year}},
         "payments": [{"offset": offset, "ratio": "1"}],
     }
 
 
-def _asset(source=None, *, capitalized=1, available=1):
+def _asset(source=None, *, capitalized=1, available=1, tax_category="cap_equip"):
     return {
         "basis_from": source
         or {
@@ -48,47 +47,21 @@ def _asset(source=None, *, capitalized=1, available=1):
             "basis": "net_basis",
             "period": {"kind": "financial_year", "year": 0},
         },
+        "tax_category": tax_category,
         "capitalized_at": {"kind": "financial_year", "year": capitalized},
         "available_from": available,
     }
 
 
-def _income(*, assets=(), movement_cost=()):
-    return {
-        "kind": "income_tax",
-        "label_ref": "income_tag",
-        "rate": {"value": "0.25", "unit": "1"},
-        "revenue": [],
-        "energy_cost": [],
-        "annual_om": [],
-        "variable_om": [],
-        "deductible_maintenance": {"mode": "explicit_items", "items": []},
-        "depreciation": [
-            {
-                "base_from": {"kind": "asset", "id": identity},
-                "method": "straight_line",
-                "life_years": 5,
-                "residual": {"value": "0", "unit": "1"},
-                "first_year": 1,
-            }
-            for identity in assets
-        ],
-        "loss_carryforward_years": 5,
-        "opening_losses": [],
-        "movement_cost": list(movement_cost),
-    }
-
-
 def _profile():
-    value = deepcopy(PROFILE_PAYLOAD)
+    value = _valid_profile_dict()
     value["profile"]["id"] = "f2-periods"
+    value["surtaxes"] = {}
+    value["income_tax"]["enabled"] = False
+    value["net_cashflows"] = {}
     value["amounts"] = {"quote": _amount()}
     value["cash_movements"] = {"purchase": _movement()}
     value["assets"] = {}
-    value["taxes"] = {
-        name: {"display_name": name, "tax_type": name, "applies_to": "pv_system.upfront_capex"}
-        for name in ("vat_tag", "income_tag", "derived_tag")
-    }
     return value
 
 
@@ -97,18 +70,9 @@ def _context(payload=None):
     doc = {
         "devices": {"pv1": {"asset_origin": "new"}, "pv2": {"asset_origin": "new"}},
         "planning": {"constraints": {}},
-        "finance_binding": {
-            "instances": {
-                identity: {"type": "costed", "finance_type": "pv_system"} for identity in ("pv1", "pv2")
-            }
-        },
-        "tariff_bindings": {},
-        "demand_bindings": {},
     }
     artifact = SimpleNamespace(canonical_text=json.dumps(doc))
-    evaluation = SimpleNamespace(
-        evaluation_years=4, construction_period=1, operation_years=3, maintenance_expenses=[]
-    )
+    evaluation = SimpleNamespace(evaluation_years=4, construction_period=1, operation_years=3)
     return doc, artifact, finance, evaluation
 
 
@@ -137,86 +101,48 @@ def test_payment_before_axis_start_rejected_not_clamped():
     assert error.value.location["field"].endswith("payments[0].offset")
 
 
-def _vat(confirmation):
-    return {
-        "kind": "vat",
-        "label_ref": "vat_tag",
-        "settlement": "monthly",
-        "in_tax": [],
-        "out_tax": [],
-        "om_input_tax": [],
-        "maintenance_input_tax": [],
-        "credit_pool": "pool",
-        "confirmation": "same_period",
-        "movement_input_tax": [
-            {
-                "movement": "purchase",
-                "rate": {"value": "0.1", "unit": "1"},
-                "deductible_ratio": {"value": "1", "unit": "1"},
-                "confirmation": confirmation,
-            }
-        ],
-    }
-
-
-def _with_pool(payload):
-    payload["credit_pools"] = {
-        "pool": {
-            "opening_credit": {"value": "0", "unit": "CNY"},
-            "receivable_policy": "end_receivable",
-            "refunds": [],
-        }
-    }
-
-
-def test_each_occurrence_has_its_own_invoice_schedule_and_reordering_is_irrelevant():
+def test_each_occurrence_maps_to_fixed_tax_month_and_reordering_is_irrelevant():
     payload = _profile()
-    payload["cash_movements"]["purchase"]["recognition"] = {
-        "kind": "each",
-        "axis": "financial_year",
-        "first": 1,
-        "last": 2,
+    payload["cash_movements"]["purchase"] = {
+        "amount": {"kind": "amount", "id": "quote", "period": {"kind": "scalar"}},
+        "direction": "outflow",
+        "tax_category": "op_cap_feed",
+        "recognition": {"kind": "each", "axis": "financial_year", "first": 1, "last": 2},
+        "payments": [{"offset": 0, "ratio": "1"}],
     }
-    _with_pool(payload)
-    schedules = [
-        {"at": {"kind": "financial_year", "year": year}, "schedule": [{"period": month, "ratio": "1"}]}
-        for year, month in ((2, 25), (1, 13))
-    ]
-    payload["tax_rules"] = {"vat": _vat({"method": "explicit_schedule", "occurrences": schedules})}
     doc, artifact, finance, evaluation = _context(payload)
     check_financial_relation_inputs(evaluation, artifact, finance)
     graph = financial_dependency_graph(doc, finance, evaluation)
     nodes = {node.key: node for node in graph.nodes}
     assert ("movement", "purchase", "financial_year", 1, "raw") in nodes[
-        ("tax_rule", "vat", "tax_month", 13, "deductible_input")
+        ("pool", "main_pool", "tax_month", 12, "paid")
     ].dependencies
     assert ("movement", "purchase", "financial_year", 2, "raw") in nodes[
-        ("tax_rule", "vat", "tax_month", 25, "deductible_input")
+        ("pool", "main_pool", "tax_month", 24, "paid")
     ].dependencies
-    assert not nodes[("tax_rule", "vat", "tax_month", 12, "deductible_input")].dependencies
-    schedules.pop()
-    _, artifact, finance, evaluation = _context(payload)
-    with pytest.raises(InvalidRequestError) as error:
-        check_financial_relation_inputs(evaluation, artifact, finance)
-    assert error.value.params["reason"] == "movement_vat_occurrence_coverage_mismatch"
-    assert error.value.params["missing"] == [("financial_year", 1)]
+    assert ("movement", "purchase", "financial_year", 1, "raw") not in nodes[
+        ("pool", "main_pool", "tax_month", 11, "paid")
+    ].dependencies
 
 
 def test_asset_capitalization_availability_and_depreciation_are_separate():
     payload = _profile()
+    payload["income_tax"]["enabled"] = True
     payload["assets"] = {"unit": _asset()}
-    payload["tax_rules"] = {"income": _income(assets=("unit",))}
     _, artifact, finance, evaluation = _context(payload)
     check_financial_relation_inputs(evaluation, artifact, finance)
+
     payload["assets"]["unit"]["capitalized_at"]["year"] = 2
     _, artifact, finance, evaluation = _context(payload)
     with pytest.raises(InvalidRequestError) as error:
         check_financial_relation_inputs(evaluation, artifact, finance)
     assert error.value.params["reason"] == "asset_available_before_capitalization"
+
     payload["assets"]["unit"] = _asset(capitalized=8, available=9)
-    payload["tax_rules"]["income"]["depreciation"][0]["first_year"] = 9
     _, artifact, finance, evaluation = _context(payload)
-    check_financial_relation_inputs(evaluation, artifact, finance)  # future formation is not forced into E
+    with pytest.raises(InvalidRequestError) as err_late:
+        check_financial_relation_inputs(evaluation, artifact, finance)
+    assert err_late.value.params["reason"] == "asset_available_from_outside_operation_years"
 
 
 def test_shared_source_fractions_are_exact_and_full_deduction_conflicts():
@@ -231,88 +157,107 @@ def test_shared_source_fractions_are_exact_and_full_deduction_conflicts():
     }
     _, artifact, finance, evaluation = _context(payload)
     check_financial_relation_inputs(evaluation, artifact, finance)
-    payload["amounts"]["basis_a"]["terms"]["source"]["coefficient"]["value"] = "0.5"
-    _, artifact, finance, evaluation = _context(payload)
-    with pytest.raises(InvalidRequestError) as error:
-        check_financial_relation_inputs(evaluation, artifact, finance)
-    assert error.value.params["reason"] == "capitalized_source_share_exceeds_one"
-    assert error.value.params["share"] == "1.1"
-    payload["amounts"]["basis_a"]["terms"]["source"]["coefficient"]["value"] = "0.4"
-    payload["tax_rules"] = {"income": _income(movement_cost=("purchase",))}
-    # The file already contains both complete identities; reject once there,
-    # not again at submission or frozen-input reads.
-    with pytest.raises(FinanceTripletError, match="已资本化发生项"):
-        _context(payload)
+
+    # 累计份额 1.1 > 1 在文件边界即拒绝
+    over = deepcopy(payload)
+    over["amounts"]["basis_a"]["terms"]["source"]["coefficient"]["value"] = "0.5"
+    with pytest.raises(FinanceTripletError, match="超过 1"):
+        _context(over)
+
+    # 底层收付改绑 cit_included=true 科目 -> 在文件边界即拒绝
+    cit_conflict = deepcopy(payload)
+    cit_conflict["cash_movements"]["purchase"]["tax_category"] = "op_maint"
+    with pytest.raises(FinanceTripletError, match="cit_included=true"):
+        _context(cit_conflict)
 
 
 def test_identical_amount_recipe_is_not_the_identity_of_an_occurrence():
     payload = _profile()
-    payload["cash_movements"]["another"] = deepcopy(payload["cash_movements"]["purchase"])
+    payload["income_tax"]["enabled"] = True
+    payload["cash_movements"]["another"] = _movement(year=1, tax_category="op_maint")
     payload["assets"] = {"unit": _asset()}
-    payload["tax_rules"] = {"income": _income(movement_cost=("another",))}
     _, artifact, finance, evaluation = _context(payload)
     check_financial_relation_inputs(evaluation, artifact, finance)
 
 
-def test_same_period_pool_amount_movement_cycle_reports_precise_periods():
-    payload = _profile()
-    _with_pool(payload)
-    payload["amounts"]["quote"] = _amount(
+def test_same_period_pool_amount_movement_cycle_detected_at_both_static_and_period_boundaries():
+    # 1. 同期间 current 引用：在三件套静态 DAG 校验边界即拒绝
+    static_cycle = _profile()
+    static_cycle["amounts"]["quote"] = _amount(
         "0",
         axis="tax_month",
         source={
             "kind": "tax",
-            "source": {"kind": "pool", "id": "pool"},
+            "source": {"kind": "pool", "id": "main_pool"},
             "measure": "paid",
             "period": {"kind": "current"},
         },
     )
-    movement = payload["cash_movements"]["purchase"]
-    movement["amount"]["period"] = {"kind": "current"}
-    movement["direction"] = "inflow"
-    movement["recognition"] = {"kind": "each", "axis": "tax_month", "first": 1, "last": 48}
-    vat = _vat({"method": "recognition_period"})
-    entry = vat.pop("movement_input_tax")[0]
-    entry.pop("deductible_ratio")
-    vat["movement_output_tax"] = [entry]
-    payload["tax_rules"] = {"vat": vat}
-    _, artifact, finance, evaluation = _context(payload)
+    static_cycle["cash_movements"]["purchase"] = {
+        "amount": {"kind": "amount", "id": "quote", "period": {"kind": "current"}},
+        "direction": "inflow",
+        "tax_category": "op_elec",
+        "recognition": {"kind": "each", "axis": "tax_month", "first": 1, "last": 48},
+        "payments": [{"offset": 0, "ratio": "1"}],
+    }
+    with pytest.raises(FinanceTripletError, match="循环引用"):
+        _context(static_cycle)
+
+    # 2. 显式指向固定税务月 1 的跨形式回环：在提交期精确期间图中按具体期间报告循环
+    period_cycle = _profile()
+    period_cycle["amounts"]["quote"] = _amount(
+        "0",
+        axis="scalar",
+        source={
+            "kind": "tax",
+            "source": {"kind": "pool", "id": "main_pool"},
+            "measure": "paid",
+            "period": {"kind": "tax_month", "month": 1},
+        },
+    )
+    period_cycle["cash_movements"]["purchase"] = {
+        "amount": {"kind": "amount", "id": "quote", "period": {"kind": "scalar"}},
+        "direction": "inflow",
+        "tax_category": "op_elec",
+        "recognition": {"kind": "at", "at": {"kind": "tax_month", "month": 1}},
+        "payments": [{"offset": 0, "ratio": "1"}],
+    }
+    _, artifact, finance, evaluation = _context(period_cycle)
     with pytest.raises(InvalidRequestError) as error:
         check_financial_relation_inputs(evaluation, artifact, finance)
     assert error.value.params["reason"] == "financial_period_dependency_cycle"
-    assert {key[3] for key in error.value.params["cycle"]} == {1}
+    assert any(key[0] == "pool" and key[3] == 1 for key in error.value.params["cycle"])
     assert any("amounts.quote" in field for field in error.value.params["fields"])
 
 
 def test_cross_period_self_paid_reference_is_not_a_static_entity_cycle():
     payload = _profile()
-    payload["tax_rules"] = {
+    payload["surtaxes"] = {
         "lagged": {
-            "kind": "derived_tax",
-            "label_ref": "derived_tag",
+            "display_name": "滞后附加税",
             "axis": "financial_year",
             "base_from": {
                 "kind": "tax",
-                "source": {"kind": "rule", "id": "lagged"},
+                "source": {"kind": "surtax", "id": "lagged"},
                 "measure": "paid",
                 "period": {"kind": "current"},
             },
             "rate": {"value": "0.1", "unit": "1"},
             "payment_lag": 1,
+            "cit_deductible": False,
         }
     }
     doc, artifact, finance, evaluation = _context(payload)
     check_financial_relation_inputs(evaluation, artifact, finance)
     graph = financial_dependency_graph(doc, finance, evaluation)
     assert not graph.unresolved
-    earlier = ("tax_rule", "lagged", "financial_year", 1, "assessed")
-    later = ("tax_rule", "lagged", "financial_year", 2, "assessed")
+    earlier = ("surtax", "lagged", "financial_year", 1, "assessed")
+    later = ("surtax", "lagged", "financial_year", 2, "assessed")
     assert graph.order.index(earlier) < graph.order.index(later)
-    payload["tax_rules"]["lagged"]["payment_lag"] = 0
-    _, artifact, finance, evaluation = _context(payload)
-    with pytest.raises(InvalidRequestError) as error:
-        check_financial_relation_inputs(evaluation, artifact, finance)
-    assert error.value.params["reason"] == "financial_period_dependency_cycle"
+
+    payload["surtaxes"]["lagged"]["payment_lag"] = 0
+    with pytest.raises(FinanceTripletError, match="循环引用"):
+        _context(payload)
 
 
 def test_amount_graph_expands_only_real_consumption_periods_and_is_deterministic():
@@ -333,8 +278,6 @@ def test_amount_graph_expands_only_real_consumption_periods_and_is_deterministic
             "period": {"kind": "current"},
         },
     )
-    # This definition is intentionally not a root. Its missing occurrence is
-    # legal until it is actually consumed.
     payload["amounts"]["idle"] = _amount(
         "0",
         source={
@@ -362,95 +305,11 @@ def test_amount_graph_expands_only_real_consumption_periods_and_is_deterministic
     assert financial_dependency_graph(doc, finance, evaluation) == graph
 
 
-def _cost_source(instance, path="pv_system.upfront_capex.linear.capacity_kw"):
-    return {
-        "kind": "cost",
-        "path": path,
-        "basis": "net_basis",
-        "scope": {"kind": "instances", "instances": [instance]},
-        "period": {"kind": "scalar"},
-    }
-
-
-def test_asset_ownership_resolves_project_instances_and_actual_cost_leaves():
-    payload = _profile()
-    payload["assets"] = {
-        "a": _asset(_cost_source("pv1")),
-        "b": _asset(_cost_source("pv2")),
-        "fixed": _asset(_cost_source("pv1", "pv_system.upfront_capex.fixed")),
-    }
-    _, artifact, finance, evaluation = _context(payload)
-    check_financial_relation_inputs(evaluation, artifact, finance)
-    payload["assets"]["duplicate"] = _asset(_cost_source("pv1"))
-    _, artifact, finance, evaluation = _context(payload)
-    with pytest.raises(InvalidRequestError) as error:
-        check_financial_relation_inputs(evaluation, artifact, finance)
-    assert error.value.params["source"] == ("cost", "pv1", "pv_system.upfront_capex.linear.capacity_kw")
-    assert error.value.params["share"] == "2"
-
-
-def test_direct_cost_depreciation_and_named_asset_cannot_reclaim_same_leaf():
-    payload = _profile()
-    payload["assets"] = {"a": _asset(_cost_source("pv1"))}
-    income = _income(assets=("a",))
-    entry = deepcopy(income["depreciation"][0])
-    entry["base_from"] = {
-        "kind": "upfront_capex_net",
-        "finance_type": "pv_system",
-        "scope": {"kind": "all_new_instances"},
-    }
-    income["depreciation"].append(entry)
-    payload["tax_rules"] = {"income": income}
-    _, artifact, finance, evaluation = _context(payload)
-    with pytest.raises(InvalidRequestError) as error:
-        check_financial_relation_inputs(evaluation, artifact, finance)
-    assert error.value.params["reason"] == "capitalized_source_share_exceeds_one"
-    assert error.value.params["source"] == ("cost", "pv1", "pv_system.upfront_capex.linear.capacity_kw")
-
-
-def test_direct_asset_scope_is_checked_at_assembly_not_repeated_by_worker():
-    payload = _profile()
-    payload["assets"] = {"a": _asset(_cost_source("unbound"))}
-    doc, _, finance, _ = _context(payload)
-    diagnostics = []
-    check_amount_sources(doc, finance, {}, diagnostics)
-    assert diagnostics[0].params["reason"] == "asset_scope_wrong_new_instance"
-    assert diagnostics[0].location["field"] == "effective_finance.assets.a.basis_from.scope"
-
-
-def test_named_maintenance_asset_respects_original_expense_identity():
-    payload = _profile()
-    payload["assets"] = {
-        "a": _asset(
-            {
-                "kind": "maintenance",
-                "year": 2,
-                "position": 1,
-                "basis": "net_basis",
-            },
-            capitalized=2,
-            available=2,
-        )
-    }
-    income = _income()
-    income["deductible_maintenance"]["items"] = [{"year": 2, "position": 1, "deductible": True}]
-    payload["tax_rules"] = {"income": income}
-    _, artifact, finance, evaluation = _context(payload)
-    evaluation.maintenance_expenses = [SimpleNamespace(year=2)]
-    with pytest.raises(InvalidRequestError) as error:
-        check_financial_relation_inputs(evaluation, artifact, finance)
-    assert error.value.params["reason"] == "capitalized_maintenance_also_expensed"
-    assert error.value.params["source"] == ("maintenance", 2, 1)
-    evaluation.maintenance_expenses = []
-    with pytest.raises(InvalidRequestError) as error:
-        check_financial_relation_inputs(evaluation, artifact, finance)
-    assert error.value.params["reason"] == "capitalized_maintenance_source_missing"
-
-
 def test_reference_must_select_an_actual_occurrence_not_a_payment_date():
-    payload = _profile()
-    payload["cash_movements"]["purchase"] = _movement(year=1, offset=1)
-    payload["assets"] = {
+    # 1. 组合资产引用无对应发生记录的年份（仅付款落在第 2 年）-> 三件套即拒收
+    asset_bad = _profile()
+    asset_bad["cash_movements"]["purchase"] = _movement(year=1, offset=1)
+    asset_bad["assets"] = {
         "a": _asset(
             {
                 "kind": "movement",
@@ -462,11 +321,31 @@ def test_reference_must_select_an_actual_occurrence_not_a_payment_date():
             available=2,
         )
     }
-    _, artifact, finance, evaluation = _context(payload)
+    with pytest.raises(FinanceTripletError, match="无对应发生记录"):
+        _context(asset_bad)
+
+    # 2. 被消费的 amount 引用收付未发生期 -> 提交边界检查报 movement_reference_occurrence_missing
+    amt_bad = _profile()
+    amt_bad["cash_movements"]["purchase"] = _movement(year=1, offset=1)
+    amt_bad["amounts"]["bad_ref"] = _amount(
+        "0",
+        source={
+            "kind": "movement",
+            "id": "purchase",
+            "basis": "gross",
+            "period": {"kind": "financial_year", "year": 2},
+        },
+    )
+    amt_bad["net_cashflows"]["trigger"] = {
+        "at": {"kind": "evaluation_end"},
+        "direction": "inflow",
+        "amount": {"kind": "amount_ref", "id": "bad_ref"},
+    }
+    _, artifact, finance, evaluation = _context(amt_bad)
     with pytest.raises(InvalidRequestError) as error:
         check_financial_relation_inputs(evaluation, artifact, finance)
     assert error.value.params["reason"] == "movement_reference_occurrence_missing"
-    assert error.value.params["periods"] == [("financial_year", 2)]
+    assert error.value.params["period"] == 2
 
 
 def test_repeated_movement_asset_shares_are_per_occurrence_not_definition_id():
@@ -494,61 +373,116 @@ def test_repeated_movement_asset_shares_are_per_occurrence_not_definition_id():
     check_financial_relation_inputs(evaluation, artifact, finance)
 
 
-def test_asset_depreciation_is_zero_without_a_declared_tax_depreciation_relation():
+def test_asset_book_depreciation_decoupled_from_income_tax_graph():
+    """income_tax.enabled=False 时资产账面折旧与净值仍依赖自身 basis，且不建立 income_tax 节点。"""
     payload = _profile()
+    payload["income_tax"]["enabled"] = False
     payload["assets"] = {"a": _asset()}
-    payload["amounts"]["quote"] = _amount(
+    payload["amounts"]["depr_obs"] = _amount(
+        "0",
         source={
             "kind": "asset",
             "id": "a",
             "measure": "depreciation",
             "period": {"kind": "financial_year", "year": 2},
-        }
+        },
     )
+    payload["net_cashflows"]["obs"] = {
+        "at": {"kind": "evaluation_end"},
+        "direction": "inflow",
+        "amount": {"kind": "amount_ref", "id": "depr_obs"},
+    }
     doc, artifact, finance, evaluation = _context(payload)
     check_financial_relation_inputs(evaluation, artifact, finance)
     graph = financial_dependency_graph(doc, finance, evaluation)
     nodes = {node.key: node for node in graph.nodes}
-    assert not nodes[("asset", "a", "financial_year", 2, "depreciation")].dependencies
+    assert nodes[("asset", "a", "financial_year", 2, "depreciation")].dependencies == (
+        ("asset", "a", "scalar", 0, "basis"),
+    )
     assert nodes[("asset", "a", "financial_year", 2, "book_value")].dependencies == (
         ("asset", "a", "scalar", 0, "basis"),
     )
+    assert not any(key[0] == "income_tax" for key in nodes)
 
 
-def test_year_zero_vat_requires_explicit_schedule_and_invoice_stays_in_evaluation():
+def test_year_zero_taxable_movement_supported_and_ordered_before_m1_vat():
     payload = _profile()
-    _with_pool(payload)
-    payload["tax_rules"] = {"vat": _vat({"method": "recognition_period"})}
-    _, artifact, finance, evaluation = _context(payload)
-    with pytest.raises(InvalidRequestError) as error:
-        check_financial_relation_inputs(evaluation, artifact, finance)
-    assert error.value.params["reason"] == "year_zero_movement_requires_explicit_vat_schedule"
-    payload["tax_rules"]["vat"]["movement_input_tax"][0]["confirmation"] = {
-        "method": "explicit_schedule",
-        "occurrences": [
-            {
-                "at": {"kind": "financial_year", "year": 0},
-                "schedule": [{"period": 49, "ratio": "1"}],
-            }
-        ],
+    payload["cash_movements"]["purchase"] = _movement(year=0, tax_category="op_cap_feed")
+    doc, artifact, finance, evaluation = _context(payload)
+    check_financial_relation_inputs(evaluation, artifact, finance)
+
+    graph = financial_dependency_graph(doc, finance, evaluation)
+    assert graph.unresolved == ()
+    mov_key = ("movement", "purchase", "financial_year", 0, "raw")
+    pool_key = ("pool", "main_pool", "tax_month", 1, "paid")
+    assert mov_key in graph.order and pool_key in graph.order
+    assert graph.order.index(mov_key) < graph.order.index(pool_key)
+
+
+def test_out_of_range_maintenance_schedule_and_asset_available_from_rejected():
+    payload = _profile()
+    doc, artifact, finance, evaluation = _context(payload)
+    # evaluation has K=1, E=4 -> operation_years N=3
+    doc_bad_sched = json.loads(artifact.canonical_text)
+    doc_bad_sched["devices"]["gen1"] = {
+        "definition": {"id": "acme.gen"},
+        "asset_origin": "new",
+        "properties": {},
+        "predefined_interfaces": {},
+        "economics": {
+            "maintenance": [
+                {
+                    "id": "overhaul",
+                    "kind": "annual_series",
+                    "tax_category": "op_exempt",
+                    "schedule": {"4": {"value": "100", "unit": "CNY"}},
+                }
+            ]
+        },
     }
-    _, artifact, finance, evaluation = _context(payload)
+    bad_art = SimpleNamespace(canonical_text=json.dumps(doc_bad_sched))
     with pytest.raises(InvalidRequestError) as error:
-        check_financial_relation_inputs(evaluation, artifact, finance)
-    assert error.value.params["reason"] == "movement_vat_confirmation_outside_evaluation"
-    assert error.value.location["field"].endswith("occurrences[0].schedule[0].period")
+        check_financial_relation_inputs(evaluation, bad_art, finance)
+    assert error.value.params["reason"] == "maintenance_schedule_outside_operation_years"
+    assert error.value.params["year"] == 4
+    assert error.value.params["operation_years"] == 3
+
+    payload_bad_asset = _profile()
+    payload_bad_asset["cash_movements"]["purchase"] = _movement(year=1, tax_category="op_cap_feed")
+    payload_bad_asset["assets"] = {
+        "late": {
+            "tax_category": "cap_equip",
+            "basis_from": {
+                "kind": "movement",
+                "id": "purchase",
+                "basis": "net_basis",
+                "period": {"kind": "financial_year", "year": 1},
+            },
+            "capitalized_at": {"kind": "financial_year", "year": 1},
+            "available_from": 4,
+        }
+    }
+    _, art2, fin2, eval2 = _context(payload_bad_asset)
+    with pytest.raises(InvalidRequestError) as err2:
+        check_financial_relation_inputs(eval2, art2, fin2)
+    assert err2.value.params["reason"] == "asset_available_from_outside_operation_years"
+    assert err2.value.params["available_from"] == 4
+    assert err2.value.params["operation_years"] == 3
 
 
-def test_direct_asset_amount_selector_cannot_hide_an_out_of_range_period():
+def test_direct_asset_basis_cannot_hide_an_out_of_range_period():
     payload = _profile()
-    payload["amounts"]["basis"] = _amount("0", axis="financial_year", source=_cost_source("pv1"))
+    payload["cash_movements"]["purchase"] = _movement(year=5)
     payload["assets"] = {
         "a": _asset(
             {
-                "kind": "amount",
-                "id": "basis",
+                "kind": "movement",
+                "id": "purchase",
+                "basis": "net_basis",
                 "period": {"kind": "financial_year", "year": 5},
-            }
+            },
+            capitalized=5,
+            available=6,
         )
     }
     _, artifact, finance, evaluation = _context(payload)
@@ -560,12 +494,15 @@ def test_direct_asset_amount_selector_cannot_hide_an_out_of_range_period():
 
 
 def test_f2_execution_requires_declared_source_and_same_solution_fact_capabilities():
-    _, artifact, finance, _ = _context()
+    payload = _profile()
+    payload["assets"] = {"unit": _asset()}
+    _, artifact, finance, _ = _context(payload)
     with pytest.raises(InvalidRequestError) as error:
         _check_amount_capabilities(artifact, finance, "custom.generator", ())
     assert error.value.code == "TASK-REQ-007"
     assert set(error.value.params["missing_capabilities"]) == {
         "finance.amount_references",
+        "finance.assets",
         "finance.cash_movements",
         "finance.financial_facts",
     }
@@ -575,6 +512,7 @@ def test_f2_execution_requires_declared_source_and_same_solution_fact_capabiliti
         "custom.generator",
         (
             "finance.amount_references",
+            "finance.assets",
             "finance.cash_movements",
             "finance.financial_facts",
         ),

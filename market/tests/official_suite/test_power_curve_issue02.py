@@ -51,14 +51,19 @@ def _finance() -> EffectiveFinanceConfig:
         "currency": "CNY",
         "base_year": 2026,
         "price_basis": "tax_inclusive",
-        "cost_method": "fixed_plus_linear",
-        "finance_types": {},
-        "energy_prices": {},
-        "demand_charges": {},
-        "taxes": {},
         "credit_pools": {},
-        "tax_rules": {},
+        "tax_categories": {},
+        "surtaxes": {},
+        "income_tax": {
+            "enabled": False,
+            "rate": {"value": "0.25", "unit": "1"},
+            "loss_carryforward_years": 5,
+            "opening_losses": [],
+        },
         "net_cashflows": {},
+        "amounts": {},
+        "cash_movements": {},
+        "assets": {},
     })
 
 
@@ -113,14 +118,6 @@ finance:
     object_id: synthetic-finance
     media_type: application/yaml
   profile_id: synthetic-curve
-finance_binding:
-  instances:
-    curve1:
-      type: none
-    grid1:
-      type: none
-tariff_bindings: {{}}
-demand_bindings: {{}}
 planning:
   objective:
     sense: maximize
@@ -169,7 +166,7 @@ def _inputs(capacity_kw: float, *, optimize: bool = False):
     )
     evaluation = EvaluationInput(
         evaluation_years=1, construction_period=0, operation_years=1,
-        discount_rate=0.0, construction_payments=(), maintenance_expenses=(),
+        discount_rate=0.0, construction_payments=(),
     )
     return result.artifact, models, materialized, _finance(), config, evaluation
 

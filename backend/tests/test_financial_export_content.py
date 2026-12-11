@@ -79,14 +79,13 @@ def _tax_seal() -> dict:
         "net_cashflows": [{"id": "recovery", "t": 1, "direction": "inflow", "amount": "37.25"}],
         "tax_cash": {
             "vat": vat,
-            "vat_rules": [],
+            "vat_categories": [],
             "refunds": [
                 {"pool": "main_pool", "period": 3, "arrival_period": 5, "amount": "5.0"},
                 {"pool": "main_pool", "period": 11, "arrival_period": 14, "amount": "7.5"},
             ],
             "income": [
                 {
-                    "rule": "income",
                     "year": 1,
                     "taxable_base": "2000.0",
                     "loss_used": "500.0",
@@ -96,10 +95,16 @@ def _tax_seal() -> dict:
                     "tax": "375.0",
                 }
             ],
-            "depreciation": [{"rule": "depr", "base_from": {"kind": "upfront_capex_net", "finance_type": "pv_system"}, "year": 1, "amount": "800.0"}],
+            "depreciation": [
+                {
+                    "tax_category": "cap_equip",
+                    "base_from": "upfront_capex_net:pv_system",
+                    "year": 1,
+                    "amount": "800.0",
+                }
+            ],
             "loss_balances": [
                 {
-                    "rule": "income",
                     "vintage_id": "vintage-with-a-very-long-identifier-0001",
                     "year": 1,
                     "last_usable_year": 6,
@@ -170,7 +175,7 @@ def test_current_tax_rows_keep_receivable_and_assessed_distinct():
         for month in range(1, 13)
     ]
     assert [(label, value) for label, value in rows if label.endswith(" / assessed")] == [
-        ("所得税 income y=1 / Income income y=1 应计税额 / assessed", "375.0 CNY"),
+        ("所得税 y=1 / Income y=1 应计税额 / assessed", "375.0 CNY"),
     ]
 
 

@@ -162,7 +162,7 @@ _CONFIG_BODY: dict = {
     "schema_version": "1.0.0",
     "mode": "planning",
     "predictions": [],
-    "generator": "ies.generator.highs_milp@1.1.0",
+    "generator": "ies.generator.highs_milp@1.2.0",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
     "evaluators": [],
@@ -179,7 +179,7 @@ _CONFIG_BODY: dict = {
 #: 同值, 经 config.patch 草稿命令显式声明, 不得依赖回退。
 EXPLICIT_CALC_PATCH = {
     "mode": "fixed_operation",
-    "generator": "ies.generator.highs_milp@1.1.0",
+    "generator": "ies.generator.highs_milp@1.2.0",
     "solver": "ies.solver.highs@1.16.1",
     "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
 }
@@ -215,33 +215,14 @@ def _declare_finance(db: Session, user, pid: int) -> None:
 #: finance_binding/tariff_bindings 经起草命令显式声明；planning 已改为冻结
 #: PlanningConfig 修订的确定性投影(见 assembly_fixture)，不再经草稿声明。
 def _assembly_commands(instances: dict) -> list:
-    return [
-        {
-            "id": "c-finbind",
-            "unit": "assembly",
-            "type": "assembly.set_finance_binding",
-            "payload": {"instances": instances},
-        },
-        {
-            "id": "c-tariff",
-            "unit": "assembly",
-            "type": "assembly.set_tariff_bindings",
-            "payload": {"bindings": {}},
-        },
-    ]
+    return []
 
 
 def _declare_assembly_sections(
     client: TestClient, user, pid: int, revision: int, instances: dict,
 ) -> int:
-    """经 assembly.* 起草命令显式声明装配节, 返回新修订号。"""
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={"expected_revision": revision, "commands": _assembly_commands(instances)},
-        headers=_h(client, user),
-    )
-    assert resp.status_code == 200, resp.text
-    return resp.json()["revision"]
+    """1.8.0 设备经济参数内聚在设备自身，不再有独立 assembly.set_finance_binding/tariff_bindings 命令。"""
+    return revision
 
 
 def _declare_optimization_ready(
@@ -284,7 +265,6 @@ def test_submit_compute_task_snapshot_replay_and_reuse(
                 "evaluation_years": 1, "construction_period": 0,
                 "operation_years": 1, "discount_rate": 0.08,
                 "construction_payments": [{"t": 0, "ratio": 1}],
-                "maintenance_expenses": [],
             }, idempotency_key="w2c-opt-1",
         **_registries(client),
     )
@@ -297,7 +277,6 @@ def test_submit_compute_task_snapshot_replay_and_reuse(
                 "evaluation_years": 1, "construction_period": 0,
                 "operation_years": 1, "discount_rate": 0.08,
                 "construction_payments": [{"t": 0, "ratio": 1}],
-                "maintenance_expenses": [],
             }, idempotency_key="w2c-opt-1",
         **_registries(client),
     )
@@ -311,7 +290,6 @@ def test_submit_compute_task_snapshot_replay_and_reuse(
                 "evaluation_years": 1, "construction_period": 0,
                 "operation_years": 1, "discount_rate": 0.08,
                 "construction_payments": [{"t": 0, "ratio": 1}],
-                "maintenance_expenses": [],
             }, idempotency_key="w2c-opt-2",
         **_registries(client),
     )
@@ -348,7 +326,6 @@ def test_submit_without_frozen_refs_fails_explicitly(
                 "evaluation_years": 1, "construction_period": 0,
                 "operation_years": 1, "discount_rate": 0.08,
                 "construction_payments": [{"t": 0, "ratio": 1}],
-                "maintenance_expenses": [],
             }, idempotency_key="w2c-noref-1",
         **_registries(client),
         )
@@ -369,7 +346,6 @@ def test_submit_without_frozen_refs_fails_explicitly(
                 "evaluation_years": 1, "construction_period": 0,
                 "operation_years": 1, "discount_rate": 0.08,
                 "construction_payments": [{"t": 0, "ratio": 1}],
-                "maintenance_expenses": [],
             }, idempotency_key="w2c-noref-2",
         **_registries(client),
         )
@@ -405,7 +381,6 @@ def test_restore_version_keeps_frozen_pins(client: TestClient, db: Session) -> N
                 "evaluation_years": 1, "construction_period": 0,
                 "operation_years": 1, "discount_rate": 0.08,
                 "construction_payments": [{"t": 0, "ratio": 1}],
-                "maintenance_expenses": [],
             }, idempotency_key="w2c-restore-1",
         **_registries(client),
     )
@@ -480,7 +455,6 @@ def test_restore_version_keeps_frozen_pins(client: TestClient, db: Session) -> N
                 "evaluation_years": 1, "construction_period": 0,
                 "operation_years": 1, "discount_rate": 0.08,
                 "construction_payments": [{"t": 0, "ratio": 1}],
-                "maintenance_expenses": [],
             }, idempotency_key="w2c-restore-2",
         **_registries(client),
     )
@@ -581,7 +555,6 @@ def test_restore_version_without_finance_clears_pointers(
                 "evaluation_years": 1, "construction_period": 0,
                 "operation_years": 1, "discount_rate": 0.08,
                 "construction_payments": [{"t": 0, "ratio": 1}],
-                "maintenance_expenses": [],
             }, idempotency_key="w2c-early-1",
         **_registries(client),
         )
@@ -750,7 +723,6 @@ def test_retry_terminal_task_consistent(client: TestClient, db: Session, engine:
                 "evaluation_years": 1, "construction_period": 0,
                 "operation_years": 1, "discount_rate": 0.08,
                 "construction_payments": [{"t": 0, "ratio": 1}],
-                "maintenance_expenses": [],
             }, idempotency_key="w2c-t1",
         **_registries(client),
     )
@@ -767,7 +739,6 @@ def test_retry_terminal_task_consistent(client: TestClient, db: Session, engine:
                 "evaluation_years": 1, "construction_period": 0,
                 "operation_years": 1, "discount_rate": 0.08,
                 "construction_payments": [{"t": 0, "ratio": 1}],
-                "maintenance_expenses": [],
             }, idempotency_key="w2c-t2",
         **_registries(client),
     )
@@ -804,7 +775,6 @@ def test_submit_task_without_idempotency_key_creates_distinct_tasks(
             "evaluation_years": 1, "construction_period": 0,
             "operation_years": 1, "discount_rate": 0.08,
             "construction_payments": [{"t": 0, "ratio": 1}],
-            "maintenance_expenses": [],
         },
     }
 

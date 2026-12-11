@@ -139,7 +139,6 @@ def _campus_evaluation():
         operation_years=1,
         discount_rate=0.08,
         construction_payments=(),
-        maintenance_expenses=(),
     )
 
 
@@ -406,7 +405,7 @@ def test_chain_infeasible_model_reports_math_status() -> None:
     # 文本级插入（保留装配 YAML 规范风格，json/yaml 来回倒换会破坏
     # 风格校验），再走公开装配校验入口得到 artifact。
     source = (SAMPLES / "valid" / "campus.assembly.yaml").read_text(encoding="utf-8")
-    anchor = '      expression: "import_meter__period_energy_purchase <= 900000 CNY"\n'
+    anchor = '      expression: "grid__electricity_import__energy_purchase <= 900000 CNY"\n'
     assert anchor in source, "campus 样本约束锚点变化，pin 插入位置需重审"
     pinned_text = source.replace(anchor, anchor + pin_lines, 1)
     revalidated = validate_assembly_text(pinned_text, package_dir=SAMPLES)
@@ -444,31 +443,7 @@ def test_gas_volume_driver_same_source_across_gates() -> None:
     raw_fin = (SAMPLES / "finance" / "campus.effective-finance.yaml").read_text(
         encoding="utf-8"
     )
-    gas_type = (
-        "  gas_boiler_system:\n"
-        "    upfront_capex:\n"
-        "      linear:\n"
-        "        heat_kw:\n"
-        "          unit_cost:\n"
-        "            value: '1500'\n"
-        "            unit: CNY/kW\n"
-        "    annual_fixed_om:\n"
-        "      linear:\n"
-        "        heat_kw:\n"
-        "          unit_cost:\n"
-        "            value: '15'\n"
-        "            unit: CNY/kW·a\n"
-        "    period_variable_om:\n"
-        "      linear:\n"
-        "        gas_m3h:\n"
-        "          unit_cost:\n"
-        "            value: '2.5'\n"
-        "            unit: CNY/m3\n"
-    )
-    assert raw_fin.count("\nenergy_prices:\n") == 1
-    finance = _effective_from_yaml(
-        raw_fin.replace("\nenergy_prices:\n", "\n" + gas_type + "\nenergy_prices:\n")
-    )
+    finance = _effective_from_yaml(raw_fin)
 
     text = (SAMPLES / "valid" / "campus.assembly.yaml").read_text(encoding="utf-8")
     gb_device = (
@@ -481,33 +456,42 @@ def test_gas_volume_driver_same_source_across_gates() -> None:
         "        value: 500\n"
         "        unit: kW\n"
         "    predefined_interfaces: {}\n"
+        "    economics:\n"
+        "      construction:\n"
+        "        - id: equip\n"
+        "          tax_category: cap_equip\n"
+        "          linear:\n"
+        "            - property: rated_heat_kw\n"
+        "              unit_cost:\n"
+        "                value: \"1500\"\n"
+        "                unit: CNY/kW\n"
+        "      maintenance:\n"
+        "        - id: annual_om\n"
+        "          kind: annual_constant\n"
+        "          tax_category: op_maint\n"
+        "          property: rated_heat_kw\n"
+        "          unit_cost:\n"
+        "            value: \"15\"\n"
+        "            unit: CNY/kW·a\n"
+        "        - id: var_om\n"
+        "          kind: interface_flow\n"
+        "          tax_category: op_maint\n"
+        "          interface: gas_in\n"
+        "          aggregation: integrate_positive\n"
+        "          unit_cost:\n"
+        "            value: \"2.5\"\n"
+        "            unit: CNY/m3\n"
     )
     assert text.count("  elec_load:\n    definition:") == 1
     text = text.replace(
         "  elec_load:\n    definition:", gb_device + "  elec_load:\n    definition:"
     )
-    gb_binding = (
-        "    gb1:\n"
-        "      type: costed\n"
-        "      finance_type: gas_boiler_system\n"
-        "      drivers:\n"
-        "        heat_kw:\n"
-        "          property: rated_heat_kw\n"
-        "        gas_m3h:\n"
-        "          interface: gas_in\n"
-        "          aggregation: integrate_positive\n"
-    )
-    assert text.count("    elec_load:\n      type: none") == 1
-    text = text.replace(
-        "    elec_load:\n      type: none",
-        gb_binding + "    elec_load:\n      type: none",
-    )
     old_objective = (
-        "expression: pv1__upfront_capex + 1 year * pv1__annual_fixed_om"
-        " + pv1__period_variable_om + import_meter__period_energy_purchase"
+        "expression: pv1__construction + pv1__maintenance"
+        " + grid__electricity_import__energy_purchase"
     )
     assert text.count(old_objective) == 1
-    text = text.replace(old_objective, old_objective + " + gb1__period_variable_om")
+    text = text.replace(old_objective, old_objective + " + gb1__maintenance__var_om")
     text = text.replace(
         "    kind: relative_file\n    path: finance/campus.effective-finance.yaml",
         "    kind: object\n    object_id: fin:gas",
@@ -587,11 +571,11 @@ def _solution_components(solution) -> dict:
 def test_chain_success_reports_declared_components() -> None:
     """成功链发布声明财务分量：键/单位/口径与同解交叉核对一致。
 
-    campus 手算关系（发布值均为业务单位）：
-    pv1__upfront_capex == 3500 × pv_cap；
-    pv1__annual_fixed_om == 35 × pv_cap；
-    objective == upfront + annual×1年 + pv1__period_variable_om
-      + import_meter__period_energy_purchase。
+    campus 手算关系（发布值均为业务单位 CNY）：
+    pv1__construction == 3500 × pv_cap；
+    pv1__maintenance__annual_om == 35 × pv_cap；
+    objective == pv1__construction + pv1__maintenance
+      + grid__electricity_import__energy_purchase。
     """
     inputs = _timed("components.inputs", _campus_inputs)
     bundle = _timed("components.generate_bundle", _generate_bundle, inputs)
@@ -604,41 +588,47 @@ def test_chain_success_reports_declared_components() -> None:
     solution = result.outputs["solution"]
     components = _solution_components(solution)
     assert set(components) == {
-        "pv1__upfront_capex",
-        "pv1__annual_fixed_om",
-        "pv1__period_variable_om",
-        "bat1__upfront_capex",
-        "bat1__annual_fixed_om",
-        "bat1__period_variable_om",
-        "hp1__upfront_capex",
-        "hp1__annual_fixed_om",
-        "hp1__period_variable_om",
-        # 计费绑定只发布与价格方向一致的后缀，不双计：
-        # import_meter 为购电、export_meter 为售电。
-        "import_meter__period_energy_purchase",
-        "export_meter__period_energy_sale",
+        "pv1__construction",
+        "pv1__construction__equip",
+        "pv1__maintenance",
+        "pv1__maintenance__annual_om",
+        "pv1__maintenance__var_om",
+        "bat1__construction",
+        "bat1__construction__equip",
+        "bat1__maintenance",
+        "bat1__maintenance__annual_om",
+        "hp1__construction",
+        "hp1__construction__equip",
+        "hp1__maintenance",
+        "hp1__maintenance__annual_om",
+        "hp1__maintenance__var_om",
+        # 端口计费只发布与方向一致的后缀，不双计：
+        # electricity_import 为购电、electricity_export 为售电。
+        "grid__electricity_import__energy_purchase",
+        "grid__electricity_export__energy_sale",
     }
     for name, entry in components.items():
         assert set(entry) == {"value", "unit", "caliber"}
-        if name.endswith("__annual_fixed_om"):
-            assert entry["unit"] == "CNY/a", name
-            assert entry["caliber"] == "annual", name
+        assert entry["unit"] == "CNY", name
+        if "__construction" in name:
+            assert entry["caliber"] == "upfront", name
         else:
-            assert entry["unit"] == "CNY", name
-            assert entry["caliber"] in ("upfront", "period"), name
+            assert entry["caliber"] == "period", name
         assert math.isfinite(entry["value"])
 
     by_name = {item["name"]: item for item in solution["variables"]}
     pv_cap = by_name["pv_cap"]["value"]
-    upfront = components["pv1__upfront_capex"]["value"]
-    annual = components["pv1__annual_fixed_om"]["value"]
+    upfront = components["pv1__construction"]["value"]
+    annual = components["pv1__maintenance__annual_om"]["value"]
     assert upfront == pytest.approx(3500.0 * pv_cap, rel=1e-9)
     assert annual == pytest.approx(35.0 * pv_cap, rel=1e-9)
+    assert components["pv1__maintenance"]["value"] == pytest.approx(
+        annual + components["pv1__maintenance__var_om"]["value"], rel=1e-9
+    )
     expect = (
         upfront
-        + annual
-        + components["pv1__period_variable_om"]["value"]
-        + components["import_meter__period_energy_purchase"]["value"]
+        + components["pv1__maintenance"]["value"]
+        + components["grid__electricity_import__energy_purchase"]["value"]
     )
     assert solution["objective_value"] == pytest.approx(expect, rel=1e-9)
 
@@ -646,18 +636,21 @@ def test_chain_success_reports_declared_components() -> None:
 def _yearly_flows(solution) -> tuple[float, float]:
     """单次真实解 → (t=0 投资取负, 年净流)。
 
-    t=0 投资 = −upfront 口径合计；年净流 = −(annual + period 口径合计)，
-    其中 sale 分量已带负号（收益自动抵减成本），purchase 为正成本。
-    只用真实声明分量，不引入基线等外部金额。
+    只汇总设备顶层聚合分量（`<inst>__construction`、`<inst>__maintenance`）与端口
+    计费分量（不与子项明细重复累计）：t=0 投资 = −construction 合计；年净流 =
+    −(maintenance + tariff 合计)，其中 sale 分量已带负号。
     """
     components = _solution_components(solution)
     upfront = sum(
-        entry["value"] for name, entry in components.items()
-        if entry["caliber"] == "upfront"
+        entry["value"]
+        for name, entry in components.items()
+        if len(name.split("__")) == 2 and name.endswith("__construction")
     )
     annual_cost = sum(
-        entry["value"] for name, entry in components.items()
-        if entry["caliber"] in ("annual", "period")
+        entry["value"]
+        for name, entry in components.items()
+        if (len(name.split("__")) == 2 and name.endswith("__maintenance"))
+        or name.endswith(("__energy_purchase", "__energy_sale", "__max_capacity_charge"))
     )
     return -upfront, -annual_cost
 
@@ -665,10 +658,10 @@ def _yearly_flows(solution) -> tuple[float, float]:
 def test_chain_two_solves_feed_yearly_evaluation() -> None:
     """两份独立真实求解作为评价输入：无复制，指标与明细同源。
 
-    仅为契约测试数据组织，不是产品级多年编排：第二年用不同冻结财务
-    （购电价 0.7→0.5 CNY/kWh，经财务公开解析入口重载；降价不破坏原
+    仅为契约测试数据组织，不是产品级多年编排：第二年用不同冻结装配
+    （电网购电价 0.7→0.5 CNY/kWh，经公开装配校验入口重签；降价不破坏原
     约束可行性），运行条件不同但建设方案经断言相同（pv_cap 均为 0，
-    upfront 分项一致），t=0 投资一致才保留两年评价；两年年净流必须
+    construction 分项一致），t=0 投资一致才保留两年评价；两年年净流必须
     不同，否则即复制单年结果。campus 样例无正净流，如实断言无解/
     未回收，不虚构收入。
     """
@@ -682,18 +675,20 @@ def test_chain_two_solves_feed_yearly_evaluation() -> None:
     assert receipt1.status == "succeeded", receipt1.termination_reason
     solution1 = _timed("yearly.adapt_one", _adapt, bundle1, receipt1, collected1).outputs["solution"]
 
-    finance_source = (
-        SAMPLES / "finance" / "campus.effective-finance.yaml"
+    assembly_source = (
+        SAMPLES / "valid" / "campus.assembly.yaml"
     ).read_text(encoding="utf-8")
-    anchor = "      value: '0.7'\n"
-    assert finance_source.count(anchor) == 1, "campus 购电价格锚点变化，需重审"
-    finance2 = effective_from_yaml(
-        finance_source.replace(anchor, "      value: '0.5'\n", 1)
+    anchor = '              value: "0.7"\n'
+    assert assembly_source.count(anchor) == 1, "campus 购电价格锚点变化，需重审"
+    validated2 = validate_assembly_text(
+        assembly_source.replace(anchor, '              value: "0.5"\n', 1),
+        package_dir=SAMPLES,
     )
-    artifact, models, materialized, _finance, config, evaluation = inputs1
+    assert validated2.ok, [(d.code, d.params) for d in validated2.diagnostics if d.blocking]
+    _artifact1, models, materialized, finance, config, evaluation = inputs1
     bundle2 = _timed(
         "yearly.generate_two", _generate_bundle,
-        (artifact, models, materialized, finance2, config, evaluation),
+        (validated2.artifact, models, materialized, finance, config, evaluation),
     )
     receipt2, collected2 = _timed(
         "yearly.solve_two", runtime.run, bundle2, _attempt("yr2"), command=_command()
