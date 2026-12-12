@@ -627,19 +627,20 @@ test.describe('E5a open ecosystem product integration', () => {
     await page.locator('#calc-catalog-solver').selectOption('ies.solver.highs@1.16.1')
     const cacheBox = page.locator('#calc-slot-generator-use_cache')
     await cacheBox.check()
-    await expect.poll(async () => JSON.parse(await page.locator('#calc-options').inputValue())).toMatchObject({
-      generator: { use_cache: true },
-    })
+    await page.locator('#calc-view-yaml').click()
+    await expect(page.locator('#calc-yaml')).toHaveValue(/use_cache:\s*true/)
+    await page.locator('#calc-view-form').click()
     await cacheBox.uncheck()
-    await expect.poll(async () => JSON.parse(await page.locator('#calc-options').inputValue())).toMatchObject({
-      generator: { use_cache: false },
-    })
+    await page.locator('#calc-view-yaml').click()
+    await expect(page.locator('#calc-yaml')).toHaveValue(/use_cache:\s*false/)
+    await page.locator('#calc-view-form').click()
     await page.locator('#calc-catalog-predictor-instance').fill('pv1')
     await page.locator('#calc-catalog-predictor-interface').fill('power_out')
     await page.getByRole('button', { name: /加入 predictions\[\]|Add to predictions\[\]/i }).click()
     await page.locator('#calc-mode').fill('planning')
     await page.locator('#calc-precision').selectOption('medium')
-    await page.locator('#calc-outputs').fill('["solution","metrics"]')
+    await page.locator('#calc-output-solution').check()
+    await page.locator('#calc-output-metrics').check()
     await page.getByRole('button', { name: /保存计算配置|Save calculation config/i }).click()
     await expect.poll(() => capturedConfigPayload).not.toBeNull()
     const savedCfg = (capturedConfigPayload as unknown as { calculation_config: Record<string, unknown> }).calculation_config

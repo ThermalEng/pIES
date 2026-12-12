@@ -69,6 +69,17 @@ const PAGE_MESSAGES_ZH: Record<string, string> = {
   // 计算配置(0.12-A1 起 CalculationConfig revision; 旧形态经济/变量键已移除)
   // -------------------------------------------------------------------------
   'ies.config.no_project': '请从项目工作台进入计算配置页面',
+  'ies.config.view_label': '计算配置编辑视图',
+  'ies.config.form_tab': '表单编辑',
+  'ies.config.document_tab': '完整 YAML 文档',
+  'ies.config.document_label': '计算配置 YAML',
+  'ies.config.document_hint': '使用 YAML 1.2 编辑完整计算配置（兼容直接粘贴 JSON），与表单视图双向同步；可在此直接填写未列于目录的插件引用、自定义 outputs 或原始 options。',
+  'ies.config.outputs_label': '输出请求',
+  'ies.config.outputs_hint': '勾选需要产出的结果类别；如需填写自定义输出项请切换至「完整 YAML 文档」。',
+  'ies.config.yaml_invalid': 'YAML/JSON 语法无效，请修正后再切换或保存',
+  'ies.config.yaml_not_object': '计算配置 YAML 根节点必须为键值映射对象',
+  'ies.config.yaml_invalid_field': '字段「{field}」类型非法，请修正后再切换或保存',
+  'ies.config.yaml_unknown_keys': '包含表单未展开的未知字段（{keys}），请先在 YAML 文档中修正后再切回表单',
 
   // -------------------------------------------------------------------------
   // 诊断渲染(数据/配置共用)
@@ -458,6 +469,17 @@ const PAGE_MESSAGES_EN: Record<string, string> = {
   // Calc config (CalculationConfig revision since 0.12-A1; legacy params keys removed)
   // -------------------------------------------------------------------------
   'ies.config.no_project': 'Open the calculation config from a project workbench',
+  'ies.config.view_label': 'Calculation config editor view',
+  'ies.config.form_tab': 'Form editor',
+  'ies.config.document_tab': 'Full YAML document',
+  'ies.config.document_label': 'Calculation config YAML',
+  'ies.config.document_hint': 'Edit the full CalculationConfig in YAML 1.2 (also accepts pasted JSON); syncs two-way with Form editor for custom plugin refs, outputs, or raw options.',
+  'ies.config.outputs_label': 'Requested outputs',
+  'ies.config.outputs_hint': 'Select output categories to produce; switch to Full YAML document to add custom output keys.',
+  'ies.config.yaml_invalid': 'Invalid YAML/JSON syntax; fix before switching views or saving',
+  'ies.config.yaml_not_object': 'Calculation config YAML root must be a key-value mapping',
+  'ies.config.yaml_invalid_field': 'Field "{field}" has an invalid type; fix before switching views or saving',
+  'ies.config.yaml_unknown_keys': 'Unknown top-level fields ({keys}) are not shown in Form editor; fix them in YAML first',
 
   // Diagnostic rendering (data / config shared)
   'ies.diag.location': 'Location',

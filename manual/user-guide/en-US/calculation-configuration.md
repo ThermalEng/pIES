@@ -48,14 +48,16 @@ With the official generator, positive/negative VAT and income-tax splits do not 
 
 Open **Calc Config** to configure solver execution options for the run (**this page does not contain evaluation years or discount rate**, which are confirmed at task submission). Calculation Config uses the **13 required top-level fields** of the unidirectional pipeline contract (including slotted `options` and parallel `evaluators[]`):
 
-### Stage Plugin Catalog and Form Composer
+### Form Editor and Full YAML Document Dual Views
 
-The top panel loads `/api/ecosystem/stage-catalog`, uniformly listing ready algorithm plugins installed and enabled for the current account (official suite plugins and third-party plugins are treated with full parity):
+The top of **Calc Config** provides a segmented toggle between **Form editor** and **Full YAML document** (matching **Planning config**; YAML 1.2 natively accepts pasted JSON, removing duplicated raw advanced fields below the form):
 
-- **Staged (`generator` + `solver`) or Unified (`algorithm`)**: Mutually exclusive execution modes; picking a plugin renders scalar inputs from `parameters_schema` and syncs them into slotted `options` (`{"generator": {...}, "solver": {...}}` or `{"algorithm": {...}}`).
-- **Object and array parameters**: Edit these in the corresponding JSON area (clicking **Edit in JSON** opens a two-way synced inline JSON editor for advanced parameters); hover over (or focus/click) any annotated parameter path or field label (marked with a subtle dotted underline) to open its two-layer engineering guidance popover (formal definition plus practical engineering impact).
-- **Pre-solve predictions (`predictions[]`)**: Pick a `predictor` plugin and enter target `{instance, interface}` identifiers (deduplicated per target and grouped per plugin into joint multi-target prediction runs).
-- **Parallel evaluators (`evaluators[]`)**: Compose `0..N` post-solve evaluation plugins (at most **1** primary financial evaluator producing `ies.financial-evaluation@1.0.0` per task—such as official `ies.evaluator.finance@1.1.0` or a third-party financial evaluator—while generic `ies.evaluation-report@1.0.0` evaluators are unlimited; `[]` skips evaluation and delivers engineering solution & curves directly), each with per-evaluator `parameters`.
+- **Form editor**: The first card configures core parameters (`mode`, `precision`, `time_limit_seconds`, `seed`, and `outputs` checkboxes); the second card loads `/api/ecosystem/stage-catalog`, uniformly listing ready algorithm plugins installed and enabled for the current account (official suite plugins and third-party plugins are treated with full parity):
+  - **Staged (`generator` + `solver`) or Unified (`algorithm`)**: Mutually exclusive execution modes; picking a plugin renders scalar inputs from `parameters_schema` and syncs them into slotted `options` (`{"generator": {...}, "solver": {...}}` or `{"algorithm": {...}}`).
+  - **Object and array parameters**: Click **Edit in JSON** to open a two-way synced inline editor in place, or **View in YAML document** to inspect/edit the full YAML; hover over (or focus/click) any annotated parameter path or field label (marked with a subtle dotted underline) to open its two-layer engineering guidance popover.
+  - **Pre-solve predictions (`predictions[]`)**: Pick a `predictor` plugin and enter target `{instance, interface}` identifiers (deduplicated per target and grouped per plugin into joint multi-target prediction runs).
+  - **Parallel evaluators (`evaluators[]`)**: Compose `0..N` post-solve evaluation plugins (at most **1** primary financial evaluator producing `ies.financial-evaluation@1.0.0` per task—such as official `ies.evaluator.finance@1.1.0` or a third-party financial evaluator—while generic `ies.evaluation-report@1.0.0` evaluators are unlimited; `[]` skips evaluation and delivers engineering solution & curves directly), each with per-evaluator `parameters`.
+- **Full YAML document**: Edit the complete 13-field CalculationConfig directly (including custom `outputs`, unlisted plugin refs, or raw `options`), syncing bidirectionally with Form editor and supporting direct save.
 
 ### `1.8.0` Official Baseline & Replaceable Sample Plugins
 
