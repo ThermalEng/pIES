@@ -124,9 +124,20 @@ const TEMPLATE_SKELETON = [
   '',
 ].join('\n')
 
-const ARTIFACT_KINDS: Array<'all' | ArtifactKindDto> = [
-  'all',
+type MarketSection = 'models' | 'plugins'
+type PluginKindFilter = 'all' | Exclude<ArtifactKindDto, 'device_model'>
+
+const ARTIFACT_KINDS: readonly ArtifactKindDto[] = [
   'device_model',
+  'predictor',
+  'generator',
+  'solver',
+  'evaluator',
+  'algorithm',
+]
+
+const PLUGIN_KINDS: readonly PluginKindFilter[] = [
+  'all',
   'predictor',
   'generator',
   'solver',
@@ -155,8 +166,20 @@ export default function CustomizationPage() {
   const activeTab: PageTab = searchParams.get('tab') === 'market' ? 'market' : 'mine'
   const setActiveTab = (next: PageTab) => {
     const updated = new URLSearchParams(searchParams)
-    if (next === 'market') updated.set('tab', 'market')
-    else updated.delete('tab')
+    if (next === 'market') {
+      updated.set('tab', 'market')
+    } else {
+      updated.delete('tab')
+      updated.delete('section')
+    }
+    setSearchParams(updated, { replace: true })
+  }
+  const marketSection: MarketSection = searchParams.get('section') === 'plugins' ? 'plugins' : 'models'
+  const setMarketSection = (next: MarketSection) => {
+    const updated = new URLSearchParams(searchParams)
+    updated.set('tab', 'market')
+    if (next === 'plugins') updated.set('section', 'plugins')
+    else updated.delete('section')
     setSearchParams(updated, { replace: true })
   }
 
@@ -171,7 +194,7 @@ export default function CustomizationPage() {
   const [ecoBusyKey, setEcoBusyKey] = useState<string | null>(null)
 
   // 「市场与已安装」筛选
-  const [kindFilter, setKindFilter] = useState<'all' | ArtifactKindDto>('all')
+  const [pluginKindFilter, setPluginKindFilter] = useState<PluginKindFilter>('all')
   const [searchQuery, setSearchQuery] = useState('')
 
   // 模板草稿状态（与既有 /custom 完全兼容）
@@ -657,22 +680,36 @@ export default function CustomizationPage() {
     [localArtifacts, marketItems, settings?.market_mode],
   )
 
-  const visibleCatalogEntries = useMemo(() => {
+  const searchedEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    return mergedEntries.filter((entry) => {
-      if (kindFilter !== 'all' && entry.kind !== kindFilter) return false
-      if (!q) return true
-      return [
+    if (!q) return mergedEntries
+    return mergedEntries.filter((entry) =>
+      [
         entry.id,
         entry.displayNameZh,
         entry.displayNameEn,
         entry.description,
         entry.publisher ?? '',
         entry.maintainerEmail ?? '',
-      ]
-        .some((v) => v.toLowerCase().includes(q))
-    })
-  }, [mergedEntries, kindFilter, searchQuery])
+      ].some((v) => v.toLowerCase().includes(q)),
+    )
+  }, [mergedEntries, searchQuery])
+
+  const modelEntries = useMemo(
+    () => searchedEntries.filter((entry) => entry.kind === 'device_model'),
+    [searchedEntries],
+  )
+
+  const pluginEntries = useMemo(
+    () => searchedEntries.filter((entry) => entry.kind !== 'device_model'),
+    [searchedEntries],
+  )
+
+  const visibleCatalogEntries = useMemo(() => {
+    if (marketSection === 'models') return modelEntries
+    if (pluginKindFilter === 'all') return pluginEntries
+    return pluginEntries.filter((entry) => entry.kind === pluginKindFilter)
+  }, [marketSection, modelEntries, pluginEntries, pluginKindFilter])
 
   return (
     <div className="ies-custom-page">
@@ -727,206 +764,230 @@ export default function CustomizationPage() {
             </Alert>
           ) : null}
 
-          <Card>
-            <div className="ies-form-row" style={{ gap: 'var(--ies-space-3)' }}>
-              <div style={{ flex: '1 1 220px', minWidth: '200px' }}>
-                <Input
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={pt('ies.eco.search_placeholder')}
-                  aria-label={pt('ies.eco.search_placeholder')}
-                />
-              </div>
-              <div className="ies-segmented" role="group" aria-label={pt('ies.eco.filter_kind')}>
-                {ARTIFACT_KINDS.map((kind) => (
-                  <button
-                    key={kind}
-                    type="button"
-                    className={`ies-segmented__btn${kindFilter === kind ? ' is-active' : ''}`}
-                    aria-pressed={kindFilter === kind}
-                    onClick={() => setKindFilter(kind)}
-                  >
-                    {pt(`ies.eco.kind.${kind}`)}
-                  </button>
-                ))}
-              </div>
-              <Button size="sm" variant="secondary" onClick={() => void reloadEcosystem()} loading={ecoLoading}>
-                {pt('ies.eco.refresh')}
-              </Button>
-            </div>
-          </Card>
+          <Tabs<MarketSection>
+            idPrefix="ies-eco-market-section"
+            activeId={marketSection}
+            ariaLabel={pt('ies.eco.market_section_label')}
+            onChange={setMarketSection}
+            items={[
+              { id: 'models', label: pt('ies.eco.section_models'), badge: modelEntries.length },
+              { id: 'plugins', label: pt('ies.eco.section_plugins'), badge: pluginEntries.length },
+            ]}
+          />
 
-          {ecoLoading ? (
-            <div className="ies-page-placeholder"><Spinner size="lg" /></div>
-          ) : visibleCatalogEntries.length === 0 && !marketError ? (
-            <EmptyState icon="info" title={pt('ies.eco.catalog_empty')} />
-          ) : (
-            <div className="ies-custom-list">
-              {visibleCatalogEntries.map((entry) => {
-                const title = locale === 'en' ? entry.displayNameEn : entry.displayNameZh
-                const localLife = entry.localArtifact ? resolveArtifactLifecycleStatus(entry.localArtifact) : null
-                const isLocalReady = localLife === null || localLife === 'ready'
-                const stateLabel =
-                  entry.memberState === 'remote'
-                    ? pt('ies.eco.state_remote')
-                    : entry.memberState === 'local_installed'
-                      ? pt('ies.eco.state_local_installed')
-                      : pt('ies.eco.state_local_uninstalled')
-                const stateVariant =
-                  entry.memberState === 'local_installed'
-                    ? 'success'
-                    : entry.memberState === 'local_uninstalled'
-                      ? 'info'
-                      : 'neutral'
-                const lifeVariant =
-                  localLife === 'build_failed' || localLife === 'rejected'
-                    ? 'danger'
-                    : localLife === 'building'
-                      ? 'info'
-                      : 'warning'
-                const detailHref = `/custom/artifacts/${entry.kind}/${encodeURIComponent(entry.id)}`
-                return (
-                  <div key={entry.key} className="ies-custom-card ies-custom-card--compact" data-artifact-key={entry.key}>
-                    <div className="ies-custom-card__row">
-                      <div className="ies-custom-card__title-col">
-                        <Link to={detailHref} className="ies-custom-card__title-link">
-                          <strong>{title}</strong>
-                        </Link>
-                        <span className="ies-custom-card__id-line">
-                          {entry.id}
-                          {entry.publisher ? ` · ${entry.publisher}` : ''}
-                          {entry.description ? ` — ${entry.description}` : ''}
-                        </span>
-                        {(entry.maintainerEmail || entry.license || entry.sha256) ? (
-                          <div className="ies-custom-card__meta" style={{ marginTop: 2 }}>
-                            {entry.maintainerEmail ? (
-                              <span>
-                                {pt('ies.eco.maintainer')}：{' '}
-                                <a
-                                  href={`mailto:${entry.maintainerEmail}`}
-                                  className="ies-inline-link"
-                                  title={pt('ies.eco.maintainer_hint')}
-                                  data-testid="catalog-maintainer-email"
-                                >
-                                  {entry.maintainerEmail}
-                                </a>
-                              </span>
-                            ) : null}
-                            {entry.license ? <span>{pt('ies.eco.license')}：{entry.license}</span> : null}
-                            {entry.sha256 ? <span>SHA-256：<code>{entry.sha256.slice(0, 12)}…</code></span> : null}
-                          </div>
-                        ) : null}
-                      </div>
-                      <div className="ies-custom-card__right">
-                        <div className="ies-flex">
-                          <Badge variant="neutral" size="sm" label={pt(`ies.eco.kind.${entry.kind}`)} />
-                          <Badge variant="neutral" size="sm" label={entry.versionOrRevision} />
-                          {localLife && localLife !== 'ready' ? (
-                            <Badge
-                              variant={lifeVariant}
-                              size="sm"
-                              icon={localLife === 'build_failed' || localLife === 'rejected' ? 'cross' : 'clock'}
-                              label={pt(`ies.eco.life.${localLife}`)}
-                            />
-                          ) : (
-                            <Badge
-                              variant={stateVariant}
-                              size="sm"
-                              icon={entry.memberState === 'local_installed' ? 'check' : 'info'}
-                              label={stateLabel}
-                            />
-                          )}
-                          {entry.localArtifact && entry.memberState === 'local_installed' && !entry.localArtifact.enabled ? (
-                            <Badge variant="warning" size="sm" icon="warning" label={pt('ies.custom.status.disabled')} />
+          <div
+            id={`ies-eco-market-section-panel-${marketSection}`}
+            role="tabpanel"
+            aria-labelledby={`ies-eco-market-section-tab-${marketSection}`}
+            data-market-section={marketSection}
+            className="ies-stack"
+          >
+            <Card>
+              <div className="ies-form-row" style={{ gap: 'var(--ies-space-3)' }}>
+                <div style={{ flex: '1 1 220px', minWidth: '200px' }}>
+                  <Input
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={pt('ies.eco.search_placeholder')}
+                    aria-label={pt('ies.eco.search_placeholder')}
+                  />
+                </div>
+                {marketSection === 'plugins' ? (
+                  <div className="ies-segmented" role="group" aria-label={pt('ies.eco.filter_plugin_kind')}>
+                    {PLUGIN_KINDS.map((kind) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        className={`ies-segmented__btn${pluginKindFilter === kind ? ' is-active' : ''}`}
+                        aria-pressed={pluginKindFilter === kind}
+                        onClick={() => setPluginKindFilter(kind)}
+                      >
+                        {pt(`ies.eco.kind.${kind}`)}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                <Button size="sm" variant="secondary" onClick={() => void reloadEcosystem()} loading={ecoLoading}>
+                  {pt('ies.eco.refresh')}
+                </Button>
+              </div>
+            </Card>
+
+            {ecoLoading ? (
+              <div className="ies-page-placeholder"><Spinner size="lg" /></div>
+            ) : visibleCatalogEntries.length === 0 && !marketError ? (
+              <EmptyState
+                icon="info"
+                title={pt(marketSection === 'models' ? 'ies.eco.catalog_empty_models' : 'ies.eco.catalog_empty_plugins')}
+              />
+            ) : (
+              <div className="ies-custom-list">
+                {visibleCatalogEntries.map((entry) => {
+                  const title = locale === 'en' ? entry.displayNameEn : entry.displayNameZh
+                  const localLife = entry.localArtifact ? resolveArtifactLifecycleStatus(entry.localArtifact) : null
+                  const isLocalReady = localLife === null || localLife === 'ready'
+                  const stateLabel =
+                    entry.memberState === 'remote'
+                      ? pt('ies.eco.state_remote')
+                      : entry.memberState === 'local_installed'
+                        ? pt('ies.eco.state_local_installed')
+                        : pt('ies.eco.state_local_uninstalled')
+                  const stateVariant =
+                    entry.memberState === 'local_installed'
+                      ? 'success'
+                      : entry.memberState === 'local_uninstalled'
+                        ? 'info'
+                        : 'neutral'
+                  const lifeVariant =
+                    localLife === 'build_failed' || localLife === 'rejected'
+                      ? 'danger'
+                      : localLife === 'building'
+                        ? 'info'
+                        : 'warning'
+                  const detailHref = `/custom/artifacts/${entry.kind}/${encodeURIComponent(entry.id)}`
+                  return (
+                    <div key={entry.key} className="ies-custom-card ies-custom-card--compact" data-artifact-key={entry.key}>
+                      <div className="ies-custom-card__row">
+                        <div className="ies-custom-card__title-col">
+                          <Link to={detailHref} className="ies-custom-card__title-link">
+                            <strong>{title}</strong>
+                          </Link>
+                          <span className="ies-custom-card__id-line">
+                            {entry.id}
+                            {entry.publisher ? ` · ${entry.publisher}` : ''}
+                            {entry.description ? ` — ${entry.description}` : ''}
+                          </span>
+                          {(entry.maintainerEmail || entry.license || entry.sha256) ? (
+                            <div className="ies-custom-card__meta" style={{ marginTop: 2 }}>
+                              {entry.maintainerEmail ? (
+                                <span>
+                                  {pt('ies.eco.maintainer')}：{' '}
+                                  <a
+                                    href={`mailto:${entry.maintainerEmail}`}
+                                    className="ies-inline-link"
+                                    title={pt('ies.eco.maintainer_hint')}
+                                    data-testid="catalog-maintainer-email"
+                                  >
+                                    {entry.maintainerEmail}
+                                  </a>
+                                </span>
+                              ) : null}
+                              {entry.license ? <span>{pt('ies.eco.license')}：{entry.license}</span> : null}
+                              {entry.sha256 ? <span>SHA-256：<code>{entry.sha256.slice(0, 12)}…</code></span> : null}
+                            </div>
                           ) : null}
                         </div>
-                        <div className="ies-table__actions">
-                          {isLocalReady && entry.memberState === 'remote' ? (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              loading={ecoBusyKey === `remote_install-${entry.key}`}
-                              disabled={ecoBusyKey !== null}
-                              onClick={() => void handleCatalogAction(entry, 'remote_install')}
-                            >
-                              {pt('ies.eco.download_install')}
-                            </Button>
-                          ) : null}
-                          {isLocalReady && entry.memberState === 'local_uninstalled' && entry.localArtifact ? (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              loading={ecoBusyKey === `local_install-${entry.key}`}
-                              disabled={ecoBusyKey !== null}
-                              onClick={() => void handleCatalogAction(entry, 'local_install')}
-                            >
-                              {pt('ies.eco.install')}
-                            </Button>
-                          ) : null}
-                          {isLocalReady && entry.memberState === 'local_installed' && entry.localArtifact ? (
-                            <>
+                        <div className="ies-custom-card__right">
+                          <div className="ies-flex">
+                            <Badge variant="neutral" size="sm" label={pt(`ies.eco.kind.${entry.kind}`)} />
+                            <Badge variant="neutral" size="sm" label={entry.versionOrRevision} />
+                            {localLife && localLife !== 'ready' ? (
+                              <Badge
+                                variant={lifeVariant}
+                                size="sm"
+                                icon={localLife === 'build_failed' || localLife === 'rejected' ? 'cross' : 'clock'}
+                                label={pt(`ies.eco.life.${localLife}`)}
+                              />
+                            ) : (
+                              <Badge
+                                variant={stateVariant}
+                                size="sm"
+                                icon={entry.memberState === 'local_installed' ? 'check' : 'info'}
+                                label={stateLabel}
+                              />
+                            )}
+                            {entry.localArtifact && entry.memberState === 'local_installed' && !entry.localArtifact.enabled ? (
+                              <Badge variant="warning" size="sm" icon="warning" label={pt('ies.custom.status.disabled')} />
+                            ) : null}
+                          </div>
+                          <div className="ies-table__actions">
+                            {isLocalReady && entry.memberState === 'remote' ? (
                               <Button
                                 size="sm"
                                 variant="secondary"
-                                loading={ecoBusyKey === `${entry.localArtifact.enabled ? 'disable' : 'enable'}-${entry.key}`}
+                                loading={ecoBusyKey === `remote_install-${entry.key}`}
                                 disabled={ecoBusyKey !== null}
-                                onClick={() =>
-                                  void handleCatalogAction(
-                                    entry,
-                                    entry.localArtifact?.enabled ? 'disable' : 'enable',
-                                  )
-                                }
+                                onClick={() => void handleCatalogAction(entry, 'remote_install')}
                               >
-                                {entry.localArtifact.enabled ? pt('ies.custom.disable') : pt('ies.custom.enable')}
+                                {pt('ies.eco.download_install')}
                               </Button>
+                            ) : null}
+                            {isLocalReady && entry.memberState === 'local_uninstalled' && entry.localArtifact ? (
                               <Button
                                 size="sm"
-                                variant="danger-outline"
-                                loading={ecoBusyKey === `uninstall-${entry.key}`}
+                                variant="secondary"
+                                loading={ecoBusyKey === `local_install-${entry.key}`}
                                 disabled={ecoBusyKey !== null}
-                                onClick={() => void handleCatalogAction(entry, 'uninstall')}
+                                onClick={() => void handleCatalogAction(entry, 'local_install')}
                               >
-                                {pt('ies.eco.uninstall')}
+                                {pt('ies.eco.install')}
                               </Button>
-                            </>
-                          ) : null}
-                          {isLocalReady && entry.updateAvailable ? (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              loading={ecoBusyKey === `remote_install-${entry.key}`}
-                              disabled={ecoBusyKey !== null}
-                              onClick={() => void handleCatalogAction(entry, 'remote_install')}
+                            ) : null}
+                            {isLocalReady && entry.memberState === 'local_installed' && entry.localArtifact ? (
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  loading={ecoBusyKey === `${entry.localArtifact.enabled ? 'disable' : 'enable'}-${entry.key}`}
+                                  disabled={ecoBusyKey !== null}
+                                  onClick={() =>
+                                    void handleCatalogAction(
+                                      entry,
+                                      entry.localArtifact?.enabled ? 'disable' : 'enable',
+                                    )
+                                  }
+                                >
+                                  {entry.localArtifact.enabled ? pt('ies.custom.disable') : pt('ies.custom.enable')}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="danger-outline"
+                                  loading={ecoBusyKey === `uninstall-${entry.key}`}
+                                  disabled={ecoBusyKey !== null}
+                                  onClick={() => void handleCatalogAction(entry, 'uninstall')}
+                                >
+                                  {pt('ies.eco.uninstall')}
+                                </Button>
+                              </>
+                            ) : null}
+                            {isLocalReady && entry.updateAvailable ? (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                loading={ecoBusyKey === `remote_install-${entry.key}`}
+                                disabled={ecoBusyKey !== null}
+                                onClick={() => void handleCatalogAction(entry, 'remote_install')}
+                              >
+                                {pt('ies.eco.upgrade_to', { ver: entry.remoteVersionOrRevision ?? '' })}
+                              </Button>
+                            ) : null}
+                            {entry.kind === 'device_model' && entry.localArtifact ? (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                loading={ecoBusyKey === `export-${entry.localArtifact.id}`}
+                                disabled={ecoBusyKey !== null}
+                                onClick={() => void handleExportDevice(entry.localArtifact!.id)}
+                              >
+                                {pt('ies.eco.export_device')}
+                              </Button>
+                            ) : null}
+                            <Link
+                              to={detailHref}
+                              className="ies-btn ies-btn--ghost ies-btn--sm"
+                              data-testid="artifact-detail-link"
                             >
-                              {pt('ies.eco.upgrade_to', { ver: entry.remoteVersionOrRevision ?? '' })}
-                            </Button>
-                          ) : null}
-                          {entry.kind === 'device_model' && entry.localArtifact ? (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              loading={ecoBusyKey === `export-${entry.localArtifact.id}`}
-                              disabled={ecoBusyKey !== null}
-                              onClick={() => void handleExportDevice(entry.localArtifact!.id)}
-                            >
-                              {pt('ies.eco.export_device')}
-                            </Button>
-                          ) : null}
-                          <Link
-                            to={detailHref}
-                            className="ies-btn ies-btn--ghost ies-btn--sm"
-                            data-testid="artifact-detail-link"
-                          >
-                            {pt('ies.eco.detail_btn')}
-                          </Link>
+                              {pt('ies.eco.detail_btn')}
+                            </Link>
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </div>
-                )
-              })}
-            </div>
-          )}
+                  )
+                })}
+              </div>
+            )}
+          </div>
         </div>
       ) : (
         <div className="ies-stack" style={{ marginTop: 'var(--ies-space-4)' }}>
@@ -1536,7 +1597,7 @@ export default function CustomizationPage() {
               <div className="ies-form-grid">
                 <FormField label={pt('ies.eco.col_kind')} htmlFor="sub-kind">
                   <Select id="sub-kind" value={subKind} onChange={(e) => setSubKind(e.target.value as ArtifactKindDto)}>
-                    {ARTIFACT_KINDS.filter((k) => k !== 'all').map((k) => (
+                    {ARTIFACT_KINDS.map((k) => (
                       <option key={k} value={k}>{k}</option>
                     ))}
                   </Select>

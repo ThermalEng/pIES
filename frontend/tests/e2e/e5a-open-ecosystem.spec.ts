@@ -376,6 +376,7 @@ test.describe('E5a open ecosystem product integration', () => {
 
     // 在线市场三态: remote -> download -> local_uninstalled + 维护者邮箱展示
     await page.getByRole('tab', { name: /市场与已安装|Market & Installed/i }).click()
+    await page.getByRole('tab', { name: /算法插件|Algorithm Plugins/i }).click()
     const mktCard = page.locator('[data-artifact-key="evaluator:acme.evaluator.carbon"]')
     const maintainerLink = mktCard.locator('[data-testid="catalog-maintainer-email"]')
     await expect(maintainerLink).toBeVisible()
@@ -662,9 +663,11 @@ test.describe('E5a open ecosystem product integration', () => {
 
     await page.goto('/custom?tab=market')
     await expect(page.getByRole('tab', { name: /市场与已安装|Market & Installed/i })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('tab', { name: /设备模型|Device Models/i })).toHaveAttribute('aria-selected', 'true')
 
     const hpCard = page.locator('[data-artifact-key="device_model:ies.device.heat_pump"]')
     await expect(hpCard).toBeVisible()
+    await expect(page.locator('[data-artifact-key="solver:ies.solver.highs"]')).toHaveCount(0)
     await hpCard.getByTestId('artifact-detail-link').click()
 
     await expect(page).toHaveURL(/\/custom\/artifacts\/device_model\/ies\.device\.heat_pump$/)
@@ -691,10 +694,11 @@ test.describe('E5a open ecosystem product integration', () => {
     await expect(page.getByRole('cell', { name: 'heat_out', exact: true })).toBeVisible()
     await expect(page.getByRole('cell', { name: 'cop', exact: true })).toBeVisible()
 
-    // Back link preserves ?tab=market
+    // Back link preserves ?tab=market (models section)
     await page.getByTestId('artifact-detail-back').click()
     await expect(page).toHaveURL(/\/custom\?tab=market$/)
     await expect(page.getByRole('tab', { name: /市场与已安装|Market & Installed/i })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('tab', { name: /设备模型|Device Models/i })).toHaveAttribute('aria-selected', 'true')
 
     // P2-01 regression: grid_connection property_ref valid_range shows property name without [object Object]
     const gcCard = page.locator('[data-artifact-key="device_model:ies.device.grid_connection"]')
@@ -704,6 +708,26 @@ test.describe('E5a open ecosystem product integration', () => {
     await page.getByRole('tab', { name: /技术规格与参数|Specs & Parameters/i }).click()
     await expect(page.getByRole('cell', { name: '0 ~ max_import_power_kw', exact: true })).toBeVisible()
     await expect(page.locator('body')).not.toContainText('[object Object]')
+
+    // Separate Plugins section: switch tab, filter by solver, inspect detail, and navigate back to ?tab=market&section=plugins
+    await page.getByTestId('artifact-detail-back').click()
+    await expect(page).toHaveURL(/\/custom\?tab=market$/)
+    await page.getByRole('tab', { name: /算法插件|Algorithm Plugins/i }).click()
+    await expect(page).toHaveURL(/\/custom\?tab=market&section=plugins$/)
+    await expect(page.getByRole('tab', { name: /算法插件|Algorithm Plugins/i })).toHaveAttribute('aria-selected', 'true')
+    await expect(hpCard).toHaveCount(0)
+    const solverCard = page.locator('[data-artifact-key="solver:ies.solver.highs"]')
+    const evalCard = page.locator('[data-artifact-key="evaluator:ies.evaluator.finance"]')
+    await expect(solverCard).toBeVisible()
+    await expect(evalCard).toBeVisible()
+    await page.getByRole('button', { name: /^求解器$|^Solver$/i }).click()
+    await expect(solverCard).toBeVisible()
+    await expect(evalCard).toHaveCount(0)
+    await solverCard.getByTestId('artifact-detail-link').click()
+    await expect(page).toHaveURL(/\/custom\/artifacts\/solver\/ies\.solver\.highs$/)
+    await page.getByTestId('artifact-detail-back').click()
+    await expect(page).toHaveURL(/\/custom\?tab=market&section=plugins$/)
+    await expect(page.getByRole('tab', { name: /算法插件|Algorithm Plugins/i })).toHaveAttribute('aria-selected', 'true')
     sess.assertNoErrors()
   })
 

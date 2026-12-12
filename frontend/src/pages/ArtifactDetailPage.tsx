@@ -119,6 +119,7 @@ export default function ArtifactDetailPage() {
   const { kind: rawKind, artifactId: rawArtifactId } = useParams<{ kind: string; artifactId: string }>()
   const decodedId = rawArtifactId ? decodeURIComponent(rawArtifactId) : ''
   const validKind = rawKind && VALID_KINDS.has(rawKind as ArtifactKindDto) ? (rawKind as ArtifactKindDto) : null
+  const marketBackHref = validKind && validKind !== 'device_model' ? '/custom?tab=market&section=plugins' : '/custom?tab=market'
 
   const [activeTab, setActiveTab] = useState<DetailTab>('overview')
   const [loading, setLoading] = useState(true)
@@ -295,7 +296,7 @@ export default function ArtifactDetailPage() {
           icon="warning"
           title={pt('ies.eco.detail_not_found')}
           action={
-            <Link to="/custom?tab=market" className="ies-btn ies-btn--secondary">
+            <Link to={marketBackHref} className="ies-btn ies-btn--secondary">
               ← {pt('ies.eco.detail_back')}
             </Link>
           }
@@ -316,7 +317,7 @@ export default function ArtifactDetailPage() {
     return (
       <div className="ies-stack">
         <div>
-          <Link to="/custom?tab=market" className="ies-btn ies-btn--ghost ies-btn--sm">
+          <Link to={marketBackHref} className="ies-btn ies-btn--ghost ies-btn--sm">
             ← {pt('ies.eco.detail_back')}
           </Link>
         </div>
@@ -336,7 +337,7 @@ export default function ArtifactDetailPage() {
           icon="info"
           title={pt('ies.eco.detail_not_found')}
           action={
-            <Link to="/custom?tab=market" className="ies-btn ies-btn--secondary">
+            <Link to={marketBackHref} className="ies-btn ies-btn--secondary">
               ← {pt('ies.eco.detail_back')}
             </Link>
           }
@@ -398,7 +399,7 @@ export default function ArtifactDetailPage() {
   return (
     <div className="ies-stack ies-eco-detail">
       <div>
-        <Link to="/custom?tab=market" className="ies-btn ies-btn--ghost ies-btn--sm" data-testid="artifact-detail-back">
+        <Link to={marketBackHref} className="ies-btn ies-btn--ghost ies-btn--sm" data-testid="artifact-detail-back">
           ← {pt('ies.eco.detail_back')}
         </Link>
       </div>
