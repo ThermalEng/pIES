@@ -6,7 +6,7 @@
 
 ## Responsibilities and Boundaries
 
-- **Input sources**: Project exports (with pinned versions and configs) and hand-authored `ies.assembly` YAML share the exact same parsed model `AssemblySpec`, injected alongside the device catalog snapshot, equation contracts, and canonical dataset version references.
+- **Input sources**: Project exports (with pinned versions and configs) and hand-authored `ies.assembly` YAML share the exact same parsed model `AssemblySpec`; because device nodes inline their physical parameters, ports, and equations directly (Copy-on-Drop), no external global device catalog snapshot is required—only equation contracts and canonical dataset/price version references are injected.
 - **Output artifact**: `ValidatedAssemblyArtifact` (composed of canonicalized assembly bytes plus a validation receipt with full dependency locks), preserving exact business units; any blocking error produces an ordered diagnostic collection with no partial output.
 - **Strict isolation**: Does not read ORMs or sessions, generate solver input files or commands, or choose `generator`/`solver`/precision (those live separately in `CalculationConfig`).
 - **Validity vs. solvability**: Passing assembly indicates complete, domain-valid inputs—it does not guarantee a given generator supports every mathematical form or that an optimal mathematical solution exists.
@@ -14,7 +14,7 @@
 ## Four-Stage Validation and Canonicalization
 
 1. **Structural checks**: YAML 1.2 safe-subset parsing, `schema` header, ID namespaces, and required fields.
-2. **Model and data checks**: Verifies instance `properties`, `equations`, unique source bindings for every `predefined` interface (`constant` / `data_repeat` / `data_full` / `data_predict`), resolution consistency, and contiguous `step` rules (`data_full` and full-horizon price lengths undergo final step-count checks at task submission once operating years are confirmed).
+2. **Model and data checks**: Verifies each self-contained node's inline `properties`, `interfaces`, `equations`, unique source bindings for every `predefined` interface (`constant` / `data_repeat` / `data_full` / `data_predict` plus optional `column` resolution and dimensional compatibility), resolution consistency, and contiguous `step` rules (`data_full` and full-horizon price lengths undergo final step-count checks at task submission once operating years are confirmed; read-only `source_prototype` provenance never triggers catalog lookups).
 3. **Graph and system checks**: Validates port connection directions, carrier and dimensional compatibility; rejects self-loops, duplicate edges, and wiring on `blind`/`predefined` ports; verifies `system_equations` and `planning.constraints` (including `step_relation` and `amount_relation`) references.
 4. **Instance economic partition, tax-category & planning completeness checks**: Confirms instance `asset_origin` (`existing` / `new`) and strict `economics` partitioning (`existing` restricted to unidirectional non-negative port `energy_tariffs` and optional `max_capacity_charge`; `new` restricted to multi-category `construction[]` and additive `maintenance[]` lists), verifies that every referenced `tax_category` exists in `EffectiveFinanceConfig.tax_categories` with matching `operating`/`capital` kind, checks strictly increasing `monthly_tiered` brackets ending in `null`, and validates financial identifiers (including `<instance_id>__construction__<item_id>`) and dimensions in planning objectives.
 

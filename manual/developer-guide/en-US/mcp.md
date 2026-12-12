@@ -48,14 +48,14 @@ MCP preserves an unbroken workflow across discovery, dataset import, model/confi
 | Operation Category | Default Credential | Compute-Authorized Credential |
 |---|---|---|
 | Query platform engineering semantics, public contract schemas, Help Center docs, and regional `FinanceProfile`s | Allowed | Allowed |
-| Query enabled device models/ports and available stage plugins/`parameters_schema` | Allowed | Allowed |
+| Query Device Library prototypes (categories/tiers/ports/default economics/seed series) and available stage plugins/`parameters_schema` | Allowed | Allowed |
 | Query project lists, details, version history, task status, and sealed results/windowed step series | Allowed | Allowed |
 | Create projects, lightweight clone (`clone`), and archive/unarchive (`archive`/`unarchive`) | Allowed | Allowed |
-| Create datasets, upload canonical `step` CSVs (with `conversion_note`), and query dimension profiles/windows | Allowed | Allowed |
-| Edit canvas topology/instance drafts, project device models, finance/planning/calc configs, and save project versions | Allowed | Allowed |
+| Create datasets, upload canonical `# device_id`-free `step` CSVs (with `conversion_note`), and query dimension profiles/windows | Allowed | Allowed |
+| Edit canvas topology and self-contained device node drafts (Copy-on-Drop cloning, inline equation tweaks, Save-to-Library), finance/planning/calc configs, and save project versions | Allowed | Allowed |
 | Run full-project assembly and configuration validation diagnostics | Allowed | Allowed |
 | Apply solved planning parameters to derive a new project version and working draft (`apply-result`) | Allowed | Allowed |
-| Static validation of device model YAMLs and plugin packages; standard local-catalog import, self-test diagnostics, and member install/enable for approved ready artifacts | Allowed | Allowed |
+| Static validation of device prototypes (`.device.yaml` / `.device.zip`) and plugin packages; standard local-catalog import, self-test diagnostics, and member install/palette preferences for approved ready artifacts | Allowed | Allowed |
 | Submit formal computation tasks (`calc`/`optimization`), cancel (`cancel`), and retry failed tasks (`retry`) | Denied | Allowed |
 | Retry individual failed evaluators (`evaluators/retry`) | Denied | Allowed |
 | Record result adoption or reference baseline selection (`select`: `adopt`/`reference`) | Denied | Allowed |
@@ -77,7 +77,7 @@ CSVs cleaned from external spreadsheets, `.device.yaml` files, and plugin archiv
 
 MCP exposes two distinct operations for device model and algorithm plugin development:
 
-1. **Stateless static validation**: Validates `.device.yaml` or `plugin.yaml`/archive layout and public contract compatibility, returning structured diagnostics **without mutating the database or active local catalog**;
+1. **Stateless static validation**: Validates `.device.yaml` / `.device.zip` prototype packages or `plugin.yaml`/archive layout and public contract compatibility, returning structured diagnostics **without mutating the database or active local catalog**;
 2. **Standard local-catalog import**: Reuses the exact import/upload use cases governed by [Models and Algorithms](customization-center.md#orthogonal-operating-modes-approval-toggle-and-direct-uninstall), inheriting `local_upload_requires_approval` and single-active-version rules verbatim—under required local approval, non-admin MCP submissions enter `pending_approval` without triggering image builds; approved/exempt submissions execute controlled builds and `--network=none` self-tests; duplicate ready versions return `409` (`build_failed` entries allow same-version replacement), with no parallel unapproved sandbox catalog.
 
 ## Collaborative Knowledge Division (Official Skill vs. MCP Prompts)

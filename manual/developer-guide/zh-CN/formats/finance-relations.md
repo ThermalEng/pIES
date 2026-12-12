@@ -2,7 +2,7 @@
 
 > 所有者：`finance`；状态：`1.8.0` 生效目标契约；上位规范：[架构宪法](../ARCHITECTURE_CONSTITUTION.md)
 
-本页定义财务三件套 `1.0.0` 中面向项目级全局与特殊跨设备结算的可选扩展节：`amounts`、`cash_movements`、`assets` 与**派生税费**。常规单设备的建设费列表、混合维护费列表、端口能源价格与最大使用容量费均直接在[装配 YAML](assembly-yaml.md#设备实例内聚经济配置-economics) 的设备实例上声明，无需编写本页扩展节；地区通用财税科目见[财务 YAML 契约](finance-yaml.md)，评价基准比较见[公共契约](../contracts.md#评价范围与冻结基准)。
+本页定义财务三件套 `1.0.0` 中面向项目级全局与特殊跨设备结算的可选扩展节：`amounts`、`cash_movements`、`assets` 与**派生税费**。常规单设备的建设费列表、混合维护费列表、端口能源价格与最大使用容量费均直接在[装配 YAML](assembly-yaml.md#设备节点内聚经济配置-economics) 的设备节点上声明，无需编写本页扩展节；地区通用财税科目见[财务 YAML 契约](finance-yaml.md)，评价基准比较见[公共契约](../contracts.md#评价范围与冻结基准)。
 
 ## 金额、发生与用途三层分离
 

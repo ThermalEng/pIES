@@ -8,7 +8,7 @@ pIES separates "declarative business content" from "executable computation capab
 
 | Extension Type | Owning Module | Pinning and Versioning Mechanism | Discovery and Runtime Behavior |
 |---|---|---|---|
-| Device Technical Model | `devices` | Stable `device.id` + publication `revision` + unified `ies.device-model` schema (no per-device semver) | Published via declarative YAML parsing; all devices share one parser and equation AST |
+| Self-Contained Device Prototype | `devices` | Stable `device.id` + publication `revision` + unified `ies.device-model` schema (standalone `.device.yaml` or `.device.zip` package, no per-device semver) | Published via declarative YAML/ZIP parsing with classification/tiers, default economics, and seed series; cloned via Copy-on-Drop into projects |
 | Computation Stages & Algorithm Plugins (effective `1.2.0`) | `computation` / `customization` | Unified `ies.algorithm-plugin@1.0.0` (`plugin.yaml`) covering `predictor`, `generator`, `solver`, `evaluator`, and `algorithm`, maintaining a single current active semantic version per `(kind, stable_id)` | Both built-in and third-party plugins package into computation images launched by `backend` via `job_runner` as ephemeral network-disabled containers; never hot-loaded into control-plane processes |
 | Storage Adapter | `storage` | Namespaced ID + three-part semantic version | Injected by composition root; handles byte-level I/O and health state only |
 
@@ -23,13 +23,13 @@ Trusted platform infrastructure capabilities (such as storage adapters, `job_run
   3. **Replaceability**: Swapping any contract-compliant plugin requires zero changes to `backend` orchestration, API routes, or unrelated domain modules;
   4. **Dependency isolation**: Computation images MUST NOT depend on main-app internal packages (zero `iesplan`), databases, ORMs, Redis, or backend internal services, verified by running a standalone zero-SDK reference plugin authored solely against public file contracts without touching main-app business logic.
 
-## Device Content Integration
+## Device Prototype Integration
 
-Device descriptors originate solely from [Device Model YAML](formats/device-model-yaml.md), defining only time-invariant technical `properties`, five classes of time-series `interfaces`, and restricted declarative `equations`.
+Device descriptors originate from [Device Model YAML and Prototype Package](formats/device-model-yaml.md), unifying classification metadata (`category` / `tier` / `tags`), scalar technical `properties`, five classes of time-series `interfaces`, restricted declarative `equations`, and optional isomorphic default `asset_origin`, `predefined_interfaces`, `economics`, and bundled `data/*.csv` seed series.
 
-- Device definitions MUST NOT carry costs, prices, taxes, calculation precision, or execution paths;
-- `predefined` interfaces declare only slot metadata, units, and valid ranges inside the device definition; project-level data sources (`constant` / `data_repeat` / `data_full` / `data_predict`) bind on assembly instances;
-- Adding new devices requires no device-ID special cases in the frontend, assembly, or generators.
+- Device prototypes MUST NOT embed regional tax rates, depreciation regimes, calculation precision, or executable paths;
+- Dropping a prototype onto a project canvas performs Copy-on-Drop into a self-contained project node with zero runtime uninstall lock on the global Device Library;
+- Adding new device prototypes requires no device-ID special cases in the frontend, assembly, or generators.
 
 ## Equation Capability Extension
 
@@ -57,7 +57,7 @@ Each plugin declares public `consumes` / `produces` data contract IDs, supported
 
 ## Standard Workflow for Developing a New Extension
 
-1. Choose the extension category (declarative `ies.device-model` YAML, one of the five `ies.algorithm-plugin` kinds, or an internal storage adapter) and assign a stable namespaced ID (plus three-part semver for plugins);
+1. Choose the extension category (self-contained `ies.device-model` `.device.yaml`/`.device.zip` prototype, one of the five `ies.algorithm-plugin` kinds, or an internal storage adapter) and assign a stable namespaced ID (plus three-part semver for plugins);
 2. Author `plugin.yaml` (declaring `consumes`/`produces`, `runtime.entrypoint`, `parameters_schema`, and network-free `tests` fixtures) and implement a standalone CLI script against the public file contracts;
 3. Validate archive safety, I/O contracts, unit boundaries, and deterministic offline self-tests against `contracts/schemas/` and `pies_market.check_pr --docker-selftest`;
 4. Import offline into a local instance or submit to the public market (passing `job_runner`'s controlled build and `--network=none` self-test gate);

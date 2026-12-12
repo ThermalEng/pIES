@@ -8,11 +8,11 @@ pIES 的核心业务文档与离线交换包使用独立、可验证的公共格
 
 | 格式契约 | 推荐文件名 / 后缀 | 职责 | 主要消费者 |
 |---|---|---|---|
-| [设备模型 YAML](formats/device-model-yaml.md) | `*.device.yaml` | 设备身份、非时变技术参数、五类序列接口与声明式方程 | 设备目录、前端表单 Schema、装配与方程解析 |
-| [设备数据 CSV](formats/device-data-csv.md) | `*.data.csv` | 带连续 `step`、分辨率与单位的设备时序输入 | 数据导入、装配绑定核对、序列物化 |
+| [设备模型 YAML 与设备原型包](formats/device-model-yaml.md) | `*.device.yaml` / `*.device.zip` | 自包含设备原型身份与分类分层、物理参数、五类端口、声明式方程、同构默认经济参数与可选自带初始序列 | 设备库中心、设备市场选型卡片、建模画布 Copy-on-Drop 克隆 |
+| [设备数据 CSV](formats/device-data-csv.md) | `*.data.csv` | 无 `device_id` 耦合、带连续 `step`、分辨率与逐列物理单位的通用时序输入 | 数据导入、装配端口量纲列绑定、序列物化 |
 | [价格序列 CSV](formats/price-series-csv.md) | `*.price.csv` | 直接绑定到已建设备端口的能源全期、循环或日内价格曲线 | 数据导入、装配端口计费核对、价格物化 |
 | [财务 YAML 契约](formats/finance-yaml.md) | `finance_profile.yaml` / `finance_overrides.yaml` / `effective_finance.yaml` | 地区通用财税规则、标准财税/折旧科目字典与项目级稀疏覆盖快照 | 财务合并器、装配财税科目校验、生成与评价 |
-| [装配 YAML](formats/assembly-yaml.md) | `*.assembly.yaml` | 项目基线、设备实例、来源绑定、内聚设备经济参数（`economics`）、连接拓扑与规划配置 | 装配校验器 |
+| [装配 YAML](formats/assembly-yaml.md) | `*.assembly.yaml` | 项目基线、自包含设备节点（内联参数/端口/方程/来源绑定与 `economics`）、连接拓扑与规划配置 | 装配校验器 |
 | [网络边界与系统方程](formats/network-relations.md) | 装配内的 `system_equations` | 跨实例分配、辅助技术变量与未连接端口关闭语义 | 装配校验、公共技术贡献、生成器 |
 | [命名金额、支付与资产](formats/finance-relations.md) | 财务三件套内可选全局扩展节 | 项目级全局金额公式、具名收付、组合资产与派生税 | 财务合并器、生成器、结果适配 |
 | [Solver Bundle](formats/solver-bundle.md) | `bundle.yaml` + 输入输出目录 | 求解器输入文件、结构化命令、输出清单与结果映射 | 求解运行时、结果适配器 |
@@ -31,11 +31,11 @@ FinanceProfile（地区基准） + FinanceOverrides（项目覆盖）
 EffectiveFinanceConfig（不可变快照）
         │ 精确引用
         ▼
-设备 YAML + 数据 CSV + 装配 YAML ──→ ValidatedAssemblyArtifact
-                                              │
-                     计算配置 + 评价确认 ─────┼→ 序列物化 → GeneratorProvider → Solver Bundle
-                                                                                      │
-                                                ComputeResult ← ExecutionReceipt ← SolverRuntime
+自包含装配 YAML（可由设备原型克隆生成） + 数据/价格 CSV ──→ ValidatedAssemblyArtifact
+                                                              │
+                                     计算配置 + 评价确认 ─────┼→ 序列物化 → GeneratorProvider → Solver Bundle
+                                                                                                      │
+                                                                ComputeResult ← ExecutionReceipt ← SolverRuntime
 ```
 
 装配 YAML 聚焦系统结构、绑定与规划意图，不包含计算配置选项（生成器、求解器、精度等）或进程/路径信息。
@@ -62,7 +62,7 @@ YAML 统一使用 **YAML 1.2 安全子集**：两空格缩进，禁止 Tab、自
 - 历史冻结快照与已封存结果按原记录保留，不强制用当前程序重新求解历史格式。
 - 项目包可移植依赖要求：
   - 每个数据集版本在包内拥有独立元数据与文件目录；
-  - 包须自包含当前草稿及包内历史版本所需的精确财务三件套、规划配置与项目模型规范文本，携带集合须与实际引用集合完全一致；
+  - 包须自包含当前草稿及包内历史版本（内联全部自包含设备节点）所需的精确财务三件套、规划配置与所引用的数据集及价格序列文件，携带集合须与实际引用集合完全一致；
   - 确认导入时通过正式保存路径在目标库重建新身份并重映射全部内部引用，不复用源库数据库 ID 或修订号。
 
 ## 前端表单与规范化
@@ -70,11 +70,11 @@ YAML 统一使用 **YAML 1.2 安全子集**：两空格缩进，禁止 Tab、自
 1. **统一入口**：对于以文件契约为权威输入的配置（如设备模型、财务文档、规划完整文档），前端结构化表单提交前必须序列化为完整文档并送入同一后端正式解析入口，避免前后端各自维护第二套解析逻辑。
 2. **唯一规范形态**：进入装配产物前，校验器执行安全解析、依赖解析、稳定键排序与注释剥离，形成唯一规范字节与校验回执；两者共同构成进入生成器的唯一凭证 `ValidatedAssemblyArtifact`。
 
-## 插件与离线交付最小集
+## 设备原型与离线交付最小集
 
-交付一套新的设备技术内容时，应提供可独立通过校验的最小闭环：
+交付一套新的工程设备原型内容时，应提供可独立通过校验的最小闭环：
 
-1. `*.device.yaml` 设备技术定义；
-2. 最小合法与典型 `*.data.csv` 样例；
-3. 引用该设备的最小 `*.assembly.yaml`；
+1. `*.device.yaml` 或包含 `meta.yaml`、`data/*.csv` 与原理图的 `*.device.zip` 设备原型包；
+2. 最小合法与典型无 `# device_id` 的 `*.data.csv` / `*.price.csv` 样例；
+3. 克隆或内联该设备节点的最小自包含 `*.assembly.yaml`；
 4. 正向及常见非法样例的契约测试与可复核计算基线。

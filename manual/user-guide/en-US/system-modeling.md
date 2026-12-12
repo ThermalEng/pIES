@@ -20,7 +20,7 @@ Before building a model, watch the currency and autosave status in the workbench
 
 ## Device-Bound Economic Configuration (`economics`)
 
-The device inspector offers **form + YAML dual-mode editing** (the YAML editor accepts pasted JSON; both views operate on the same assembly document and preserve valid fields and exact decimal strings when switching views). All economic fields follow a strict `existing` vs `new` split (full schema in [Device-Bound Economic Configuration (`economics`)](../../developer-guide/en-US/formats/assembly-yaml.md#device-bound-economic-configuration-economics)):
+The device inspector offers **form + YAML dual-mode editing** (the YAML editor accepts pasted JSON; both views operate on the same assembly document and preserve valid fields and exact decimal strings when switching views). All economic fields follow a strict `existing` vs `new` split (full schema in [Device Node Inline Economic Configuration (`economics`)](../../developer-guide/en-US/formats/assembly-yaml.md#device-node-inline-economic-configuration-economics)):
 
 ### 1. Existing and Virtual Boundary Devices (`asset_origin: existing`)
 
