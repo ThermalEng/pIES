@@ -102,6 +102,14 @@ import './model/model.css'
 
 type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error'
 
+type DevicePatchObject = Partial<
+  Pick<
+    LocalDevice,
+    'name' | 'kind' | 'properties' | 'interfaces' | 'equations' | 'predefinedInterfaces' | 'economics'
+  >
+>
+type DevicePatchInput = DevicePatchObject | ((current: LocalDevice) => DevicePatchObject)
+
 interface IssueItem {
   id: string
   severity: 'error' | 'warning'
@@ -507,22 +515,15 @@ function ModelCanvas({ projectId }: { projectId: number }) {
   const lastPatchErrorRef = useRef<string | null>(null)
 
   const patchDevice = useCallback(
-    async (
-      selectedId: string,
-      patch: Partial<
-        Pick<
-          LocalDevice,
-          'name' | 'kind' | 'properties' | 'interfaces' | 'equations' | 'predefinedInterfaces' | 'economics'
-        >
-      >,
-    ) => {
+    async (selectedId: string, patchInput: DevicePatchInput) => {
       const original = devicesRef.current.find((d) => d.id === selectedId)
       if (!original) return
-      const hasEconomicsPatch = 'economics' in patch
       const execute = async () => {
         if (cancelledRef.current) return
         const current = devicesRef.current.find((d) => d.editorId === original.editorId)
         if (!current) return
+        const patch = typeof patchInput === 'function' ? patchInput(current) : patchInput
+        const hasEconomicsPatch = 'economics' in patch
         const deviceId = current.id
         const nextName = patch.name !== undefined ? patch.name.trim() : current.name
         if (!nextName) return
@@ -1739,14 +1740,7 @@ function DeviceSidebar({
   taxCategoriesState: 'idle' | 'loading' | 'ready' | 'error'
   taxCategoriesError: string | null
   onRetryTaxCategories: () => void
-  onPatch: (
-    patch: Partial<
-      Pick<
-        LocalDevice,
-        'name' | 'kind' | 'properties' | 'interfaces' | 'equations' | 'predefinedInterfaces' | 'economics'
-      >
-    >,
-  ) => Promise<LocalDevice | undefined>
+  onPatch: (patch: DevicePatchInput) => Promise<LocalDevice | undefined>
   onSaveEconomics: (next: LocalDevice['economics']) => Promise<void>
   onDuplicate: () => void
   onSaveToLibrary: () => void
@@ -1925,13 +1919,14 @@ function DeviceSidebar({
       }
       nextValue = num
     }
-    const nextProps: Record<string, DevicePropertySpec> = {
-      ...device.properties,
-      [key]: { ...spec, value: nextValue },
-    }
     const editSeq = propEdits.current.get(key)
     const editor = currentEditor.current
-    void onPatch({ properties: nextProps }).then((saved) => {
+    void onPatch((cur) => ({
+      properties: {
+        ...cur.properties,
+        [key]: { ...(cur.properties[key] ?? spec), value: nextValue },
+      },
+    })).then((saved) => {
       if (!saved || currentEditor.current !== editor) return
       if (propEdits.current.get(key) === editSeq) propEdits.current.delete(key)
     })
@@ -1940,8 +1935,10 @@ function DeviceSidebar({
 
   const switchKind = (kind: LocalDevice['kind']) => {
     if (kind === device.kind) return
-    const clearIncompatibleEconomics = device.economics != null ? { economics: null } : {}
-    void onPatch({ kind, ...clearIncompatibleEconomics })
+    void onPatch((cur) => ({
+      kind,
+      ...(cur.economics != null ? { economics: null } : {}),
+    }))
   }
 
   // ---- 预定义接口来源（多列共享数据集按 column 精确绑定） ----
@@ -2004,17 +2001,19 @@ function DeviceSidebar({
     }
 
     if (!draft.mode) {
-      const nextPredef = { ...device.predefinedInterfaces }
-      delete nextPredef[iface]
-      void onPatch({ predefinedInterfaces: nextPredef }).then(finish)
+      void onPatch((cur) => {
+        const nextPredef = { ...cur.predefinedInterfaces }
+        delete nextPredef[iface]
+        return { predefinedInterfaces: nextPredef }
+      }).then(finish)
       return true
     }
     if (draft.mode === 'constant') {
       const num = Number(draft.value)
       if (draft.value.trim() === '' || !Number.isFinite(num)) return false
-      void onPatch({
-        predefinedInterfaces: { ...device.predefinedInterfaces, [iface]: { mode: 'constant', value: num } },
-      }).then(finish)
+      void onPatch((cur) => ({
+        predefinedInterfaces: { ...cur.predefinedInterfaces, [iface]: { mode: 'constant', value: num } },
+      })).then(finish)
       return true
     }
     if (!draft.datasetVersionId) return false
@@ -2024,9 +2023,9 @@ function DeviceSidebar({
     }
     if (draft.column.trim()) decl.column = draft.column.trim()
     if (draft.mode === 'data_predict' && draft.targetType.trim()) decl.target_type = draft.targetType.trim()
-    void onPatch({
-      predefinedInterfaces: { ...device.predefinedInterfaces, [iface]: decl },
-    }).then(finish)
+    void onPatch((cur) => ({
+      predefinedInterfaces: { ...cur.predefinedInterfaces, [iface]: decl },
+    })).then(finish)
     return true
   }
 
@@ -2235,10 +2234,15 @@ function DeviceSidebar({
                       aria-label={key}
                       value={propDrafts[key] ?? String(propSpec.value)}
                       onChange={(e) => {
+                        const nextBool = e.target.value === 'true'
                         propEdits.current.set(key, ++editSequence.current)
                         setPropDrafts((prev) => ({ ...prev, [key]: e.target.value }))
-                        const nextProps = { ...device.properties, [key]: { ...propSpec, value: e.target.value === 'true' } }
-                        void onPatch({ properties: nextProps })
+                        void onPatch((cur) => ({
+                          properties: {
+                            ...cur.properties,
+                            [key]: { ...(cur.properties[key] ?? propSpec), value: nextBool },
+                          },
+                        }))
                       }}
                     >
                       <option value="true">true</option>
