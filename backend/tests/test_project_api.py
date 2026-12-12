@@ -113,12 +113,14 @@ def _create_project(client: TestClient, user, name: str, **kw: Any) -> int:
 
 
 def _device_cmd(cid: str, name: str, device_type: str = "ies.device.heat_pump", kind: str = "new") -> dict:
-    """构造设备 upsert 命令。"""
+    """构造自包含设备 upsert 命令。"""
+    from device_testkit import make_draft_device
+
     return {
         "id": cid,
         "unit": "model",
         "type": "model.upsert_device",
-        "payload": {"name": name, "device_type": device_type, "kind": kind},
+        "payload": make_draft_device(name, device_type, asset_origin=kind, economics={}),
     }
 
 
@@ -199,12 +201,20 @@ def test_project_lifecycle_flow(client: TestClient, db_session: Session) -> None
     )
     assert ver_resp.status_code == 201, ver_resp.text
     dvid = ver_resp.json()["dataset_version"]["id"]
+    from device_testkit import make_draft_device
+
     commands = [
         {
             "id": "cmd-1", "project_id": pid, "expected_revision": 1, "session": "win-1",
             "unit": "model", "type": "model.upsert_device",
-            "payload": {"name": "热泵1", "device_type": "ies.device.heat_pump", "kind": "new",
-                        "params": {"capacity_kw": 1200}, "position": {"x": 100, "y": 200}},
+            "payload": make_draft_device(
+                "热泵1",
+                "ies.device.heat_pump",
+                asset_origin="new",
+                params={"rated_heat_kw": 1200},
+                economics={},
+                position={"x": 100, "y": 200},
+            ),
         },
         {
             "id": "cmd-2", "unit": "config", "type": "config.patch",
@@ -212,13 +222,14 @@ def test_project_lifecycle_flow(client: TestClient, db_session: Session) -> None
         },
         {
             "id": "cmd-3", "unit": "model", "type": "model.upsert_device",
-            "payload": {
-                "name": "电负荷1",
-                "device_type": "ies.device.electric_load",
-                "kind": "existing",
-                "params": {"electricity_demand": {"mode": "data_repeat", "dataset_version_id": dvid}},
-                "position": {"x": 200, "y": 200},
-            },
+            "payload": make_draft_device(
+                "电负荷1",
+                "ies.device.electric_load",
+                asset_origin="existing",
+                params={"electricity_demand": {"mode": "data_repeat", "dataset_version_id": dvid}},
+                economics={},
+                position={"x": 200, "y": 200},
+            ),
         },
     ]
     resp = client.put(
@@ -238,7 +249,7 @@ def test_project_lifecycle_flow(client: TestClient, db_session: Session) -> None
     assert view["draft"]["content"]["calc_config"]["params"]["tariff"] == 0.6
     assert view["draft"]["content"]["model"]["devices"][0]["name"] == "热泵1"
     load_dev = next(d for d in view["draft"]["content"]["model"]["devices"] if d["name"] == "电负荷1")
-    assert load_dev["params"]["electricity_demand"]["dataset_version_id"] == dvid
+    assert load_dev["predefined_interfaces"]["electricity_demand"]["dataset_version_id"] == dvid
 
     # 5. 版本创建(不可变快照)
     resp = client.post(
@@ -591,9 +602,11 @@ def test_upsert_device_rejects_extra_fields(
     pid = _create_project(client, owner, "设备边界测试")
     view = client.get(f"/api/projects/{pid}", headers=owner_h).json()
     revision = view["draft"]["revision"]
+    from device_testkit import make_draft_device
+
     payload = {
-        "name": "d1", "device_type": "ies.device.pv", "kind": "new",
-        "params": {}, **extra,
+        **make_draft_device("d1", "ies.device.pv", asset_origin="new", economics={}),
+        **extra,
     }
     resp = client.put(
         f"/api/projects/{pid}/draft",
@@ -613,11 +626,9 @@ def test_upsert_device_rejects_extra_fields(
 
 
 def test_upsert_device_params_full_replace_and_strict(client: TestClient, db_session: Session) -> None:
-    """upsert params 完整替换: 后写覆盖全部旧值, 清空后旧值消失。
+    """upsert 自包含节点 properties 完整替换与新建/类型必填约束(400 PROJ-CMD-005)。"""
+    from device_testkit import make_draft_device
 
-    非对象 params、未注册 device_type、新建缺 device_type 一律 400
-    PROJ-CMD-005 且不推进修订, 不静默忽略。
-    """
     owner = make_user(db_session, "owner_dev_replace")
     owner_h = _h(client, owner)
     pid = _create_project(client, owner, "参数替换测试")
@@ -647,36 +658,41 @@ def test_upsert_device_params_full_replace_and_strict(client: TestClient, db_ses
         return view["draft"]["content"]["model"]["devices"]
 
     rev = revision()
-    resp = put({"name": "PV1", "device_type": "ies.device.pv", "kind": "new",
-                "params": {"a": 1, "b": 2}}, rev)
+    resp = put(
+        make_draft_device(
+            "PV1",
+            "ies.device.pv",
+            asset_origin="new",
+            params={"installed_capacity_kw": 120},
+            economics={},
+        ),
+        rev,
+    )
     assert resp.status_code == 200, resp.text
     rev = resp.json()["revision"]
-    # 只传子集 → 整体替换, 未出现的旧键消失
-    resp = put({"name": "PV1", "params": {"b": 3}}, rev)
+    # 只传 properties → 整体替换, 未出现的旧键消失
+    resp = put({"name": "PV1", "properties": {"b": {"value": 3, "unit": "1"}}}, rev)
     assert resp.status_code == 200, resp.text
     rev = resp.json()["revision"]
-    assert devices() == [{"name": "PV1", "device_type": "ies.device.pv",
-                          "kind": "new", "params": {"b": 3},
-                          "ref": "pv1", "display_name": "PV1"}]
-    # 传空对象 → 清空
-    resp = put({"name": "PV1", "params": {}}, rev)
+    assert devices()[0]["properties"] == {"b": {"value": 3, "unit": "1"}}
+    assert devices()[0]["ref"] == "pv1"
+    # 传空 properties → 清空
+    resp = put({"name": "PV1", "properties": {}}, rev)
     assert resp.status_code == 200, resp.text
     rev = resp.json()["revision"]
-    assert devices() == [{"name": "PV1", "device_type": "ies.device.pv",
-                          "kind": "new", "params": {},
-                          "ref": "pv1", "display_name": "PV1"}]
-    # 非对象 params 拒绝, 修订不推进
-    resp = put({"name": "PV1", "params": [1]}, rev)
+    assert devices()[0]["properties"] == {}
+    # 非对象 properties 拒绝, 修订不推进
+    resp = put({"name": "PV1", "properties": [1]}, rev)
     assert resp.status_code == 400, resp.text
     assert resp.json()["error"]["code"] == "PROJ-CMD-005"
     assert revision() == rev
-    # 未注册 device_type 拒绝
-    resp = put({"name": "PV2", "device_type": "ies.device.nope", "kind": "new"}, rev)
+    # 退役 legacy device_type 拒绝
+    resp = put({"name": "PV2", "device_type": "ies.device.pv", "kind": "new"}, rev)
     assert resp.status_code == 400, resp.text
     assert resp.json()["error"]["code"] == "PROJ-CMD-005"
     assert revision() == rev
-    # 新建缺 device_type 拒绝
-    resp = put({"name": "PV3", "kind": "new"}, rev)
+    # 新建缺 properties/interfaces/equations 拒绝
+    resp = put({"name": "PV3", "asset_origin": "new"}, rev)
     assert resp.status_code == 400, resp.text
     assert resp.json()["error"]["code"] == "PROJ-CMD-005"
     assert revision() == rev

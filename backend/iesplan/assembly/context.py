@@ -20,6 +20,7 @@ from iesplan.assembly.schema import (
 )
 from iesplan.core import units
 from iesplan.core.contracts import is_leap_year
+from iesplan.core.econ_units import unit_category, units_compatible
 from iesplan.core.errors import AppError
 from iesplan.devices import DeviceModelDocument as DeviceTypeSpec
 
@@ -147,9 +148,9 @@ def derive_device_ports(spec: AssemblySpec, ctx: CheckContext, device: AssemblyD
     不再按显式端口声明回退。端口载体/方向/量纲一律以注册表为准，
     2.0 无显式覆盖入口。
     """
-    type_spec = resolve_model(ctx, device.definition_id)
+    type_spec = resolve_model(ctx, device.id) or resolve_model(ctx, device.definition_id)
     if type_spec is None:
-        return []  # 模型未注册,端口无从推导(REF-002 已报)
+        return []  # 节点未解析,端口无从推导
     assert type_spec.device is not None
     return yaml_device_ports(device, type_spec)
 
@@ -175,45 +176,8 @@ def ensure_ports(spec: AssemblySpec, ctx: CheckContext) -> dict[str, AssemblyPor
 
 
 # ---------------------------------------------------------------------------
-# 单位量纲辅助
+# 单位量纲辅助(复用 core.econ_units)
 # ---------------------------------------------------------------------------
-
-
-def unit_category(unit: str) -> str | None:
-    """单位类别(core/units 注册表类别;未注册返回 None)。"""
-    from iesplan.core.units import ALIAS_MAP, UNITS
-
-    uid = ALIAS_MAP.get(unit.lower())
-    if uid is not None and uid in UNITS:
-        return UNITS[uid].category
-    return None
-
-
-def units_compatible(u1: str | None, u2: str | None) -> bool:
-    """两端单位量纲是否可换算(core/units.py convert 判定;无量纲 "-"/"" 与自身相容)。
-
-    能量↔功率视为相容(数据列按步能量 kWh 声明、端口按功率 W 的领域约定,
-    引擎按步长换算 kWh×1000/步长小时 → W)。
-    """
-    a, b = (u1 or "").strip(), (u2 or "").strip()
-    if a == b:
-        return True
-    dimensionless = ("", "-", "1")
-    if a in dimensionless and b in dimensionless:
-        return True
-    if a in dimensionless or b in dimensionless:
-        return False
-    try:
-        units.convert(1.0, a, b)
-        return True
-    except units.UnitError:
-        pass
-    # 能量↔功率: 数据列按步能量声明, 端口按功率; 业务单位到求解器内部单位的换算
-    # 只发生在 GeneratorProvider 边界(宪法 §4.5/§7.4)。
-    cats = {unit_category(a), unit_category(b)}
-    if cats == {"energy", "power"}:
-        return True
-    return False
 
 
 def to_watts(value: float | None, unit: str | None) -> float | None:

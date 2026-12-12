@@ -380,20 +380,23 @@
       "additionalProperties": {
         "type": "object",
         "required": [
-          "definition",
-          "asset_origin"
+          "asset_origin",
+          "properties",
+          "interfaces",
+          "equations",
+          "predefined_interfaces"
         ],
         "properties": {
-          "definition": {
+          "names": {
             "type": "object",
-            "required": [
-              "id"
-            ],
+            "additionalProperties": { "type": "string", "minLength": 1 }
+          },
+          "source_prototype": {
+            "type": "object",
+            "required": ["id"],
             "properties": {
-              "id": {
-                "type": "string",
-                "description": "稳定设备模型 ID(裸 ID，禁止 @版本钉选)"
-              }
+              "id": { "type": "string", "minLength": 1 },
+              "revision": { "type": "integer", "minimum": 1 }
             },
             "additionalProperties": false
           },
@@ -407,7 +410,7 @@
           },
           "properties": {
             "type": "object",
-            "description": "非时变技术常量覆盖，只允许模型已声明字段",
+            "description": "节点标量技术常量（含可选 valid_range/engineering_semantics）",
             "additionalProperties": {
               "type": "object",
               "required": [
@@ -426,14 +429,36 @@
                 "unit": {
                   "type": "string",
                   "minLength": 1
+                },
+                "valid_range": {
+                  "type": ["object", "null"],
+                  "additionalProperties": true
+                },
+                "engineering_semantics": {
+                  "type": "object",
+                  "additionalProperties": true
                 }
               },
               "additionalProperties": false
             }
           },
+          "interfaces": {
+            "type": "object",
+            "description": "节点五类序列端口映射",
+            "additionalProperties": { "type": "object", "additionalProperties": true }
+          },
+          "equations": {
+            "type": "object",
+            "required": ["variables", "relations"],
+            "properties": {
+              "variables": { "type": "object", "additionalProperties": true },
+              "relations": { "type": "array" }
+            },
+            "additionalProperties": false
+          },
           "predefined_interfaces": {
             "type": "object",
-            "description": "每个 predefined 槽恰好一个显式来源声明，三种模式封闭互斥",
+            "description": "每个 predefined 槽恰好一个显式来源声明（支持可选 column）",
             "additionalProperties": {
               "oneOf": [
                 {
@@ -454,12 +479,37 @@
                 {
                   "properties": {
                     "mode": {
+                      "const": "data_full"
+                    },
+                    "path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "项目目录内 CSV 相对路径"
+                    },
+                    "column": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "mode",
+                    "path"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "properties": {
+                    "mode": {
                       "const": "data_repeat"
                     },
                     "path": {
                       "type": "string",
                       "minLength": 1,
                       "description": "项目目录内 CSV 相对路径"
+                    },
+                    "column": {
+                      "type": "string",
+                      "minLength": 1
                     }
                   },
                   "required": [
@@ -481,6 +531,10 @@
                     "target_type": {
                       "type": "string",
                       "minLength": 1
+                    },
+                    "column": {
+                      "type": "string",
+                      "minLength": 1
                     }
                   },
                   "required": [
@@ -496,6 +550,10 @@
           "economics": {
             "type": "object",
             "description": "设备实例内聚经济配置，按 asset_origin 严格二分（existing 仅允许 energy_tariffs，new 仅允许 construction[] 与 maintenance[]）"
+          },
+          "extensions": {
+            "type": "object",
+            "additionalProperties": true
           }
         },
         "allOf": [

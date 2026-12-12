@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 from device_testkit import (
     build_assembly_doc_from_content,
+    make_draft_device,
     validate_assembly_text,
     validate_project_export,
 )
@@ -71,24 +72,25 @@ def _export_content() -> dict:
         "name": "wave1_pipeline",
         "model": {
             "devices": [
-                {
-                    "name": "grid1",
-                    "device_type": "ies.device.grid_connection",
-                    "kind": "existing",
-                    "params": {
+                make_draft_device(
+                    "grid1",
+                    "ies.device.grid_connection",
+                    asset_origin="existing",
+                    params={
                         "max_import_power_kw": 800,
                         "max_export_power_kw": 200,
                     },
-                },
-                {
-                    "name": "hp1",
-                    "device_type": "ies.device.heat_pump",
-                    "kind": "new",
-                    "params": {
+                    economics={},
+                ),
+                make_draft_device(
+                    "hp1",
+                    "ies.device.heat_pump",
+                    asset_origin="new",
+                    params={
                         "rated_heat_kw": 600,
                         "cop": 3.5,
                     },
-                    "economics": {
+                    economics={
                         "construction": [
                             {
                                 "id": "equip",
@@ -119,7 +121,7 @@ def _export_content() -> dict:
                             },
                         ],
                     },
-                },
+                ),
             ],
             "connections": [
                 {
@@ -360,13 +362,15 @@ class TestProductionPipeline:
 
     def test_export_failure_blocks_without_artifact(self):
         content = _export_content()
-        content["model"]["devices"][1]["device_type"] = "ies.device.unknown"
+        content["model"]["devices"][1].pop("equations", None)
         result = validate_project_export(content)
         assert result.artifact is None
         assert any(d.blocking for d in result.diagnostics)
 
     def test_missing_device_documents_block_without_fallback(self):
-        result = assembly.validate_project_export(_export_content(), device_documents={})
+        content = _export_content()
+        content["model"]["devices"][1]["kind"] = "unknown"
+        result = assembly.validate_project_export(content)
         assert result.artifact is None
         assert any(d.blocking for d in result.diagnostics)
 
@@ -385,13 +389,13 @@ class TestAssemblyUnitHandling:
         assert units_compatible("kW", "unknown_unit") is False  # 未知单位返回 False
 
     def test_units_compatible_unexpected_error_propagates(self, monkeypatch):
-        import iesplan.core.units as units
+        import iesplan.core.econ_units as econ_units
         from iesplan.assembly.context import units_compatible
 
         def broken_convert(*args, **kwargs):
             raise TypeError("unexpected internal bug")
 
-        monkeypatch.setattr(units, "convert", broken_convert)
+        monkeypatch.setattr(econ_units, "convert", broken_convert)
         with pytest.raises(TypeError, match="unexpected internal bug"):
             units_compatible("kW", "MW")
 

@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model
 from bundle_testkit import content_bytes, materialized_file
-from device_testkit import list_devices, validate_assembly_text
+from device_testkit import validate_assembly_text
 from iesplan.assembly import ValidatedAssemblyArtifact, ValidationReceipt
 from iesplan.computation import (
     CalculationConfig,
@@ -71,16 +71,14 @@ def _campus_inputs(*, outputs=("solution", "metrics"), seed=None):
         (d.code, d.params) for d in validated.diagnostics if d.blocking
     ]
     artifact = validated.artifact
-    contributions = {}
-    for doc in list_devices():
-        built = build_math_contribution(doc)
-        assert built.ok, (doc.device.id, built.diagnostics)
-        contributions[doc.device.id] = built.contribution
+    from iesplan.devices import document_from_assembly_node
+
     doc = json.loads(artifact.canonical_text)
-    models = {
-        inst: contributions[dev["definition"]["id"]]
-        for inst, dev in doc["devices"].items()
-    }
+    models = {}
+    for inst, dev in doc["devices"].items():
+        built = build_math_contribution(document_from_assembly_node(inst, dev))
+        assert built.ok, (inst, built.diagnostics)
+        models[inst] = built.contribution
     finance = effective_from_yaml(
         (SAMPLES / "finance" / "campus.effective-finance.yaml").read_text(
             encoding="utf-8"
@@ -483,6 +481,6 @@ def test_step_series_declared_from_variable_path() -> None:
         )
         assert all(col in model_names for col in entry["columns"])
         assert isinstance(entry["scale"], float) and isinstance(entry["offset"], float)
-    assert metadata["generator"] == GENERATOR_REF == "ies.generator.highs_milp@1.2.0"
+    assert metadata["generator"] == GENERATOR_REF == "ies.generator.highs_milp@1.3.0"
     assert bundle.manifest.bundle["generator"] == GENERATOR_REF
     assert bundle.manifest.bundle["contract"] == "ies.solver-bundle.mps@1.0.0"

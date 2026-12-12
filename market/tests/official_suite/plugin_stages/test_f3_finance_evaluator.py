@@ -1,4 +1,4 @@
-"""Tests for F3 `ies.evaluator.finance@1.1.0` forward financial evaluator stage."""
+"""Tests for F3 `ies.evaluator.finance@1.2.0` forward financial evaluator stage."""
 
 from __future__ import annotations
 
@@ -147,14 +147,14 @@ def _load_campus_frozen_inputs() -> tuple[Any, dict[str, Any], Any, Any, Evaluat
     assert validated.ok and validated.artifact is not None
     artifact = validated.artifact
 
-    contributions = {}
-    for dev in list_devices():
-        built = build_math_contribution(dev)
-        assert built.ok
-        contributions[dev.device.id] = built.contribution
+    from iesplan.devices import document_from_assembly_node
 
     doc = json.loads(artifact.canonical_text)
-    models = {inst: contributions[dev["definition"]["id"]] for inst, dev in doc["devices"].items()}
+    models = {}
+    for inst, dev in doc["devices"].items():
+        built = build_math_contribution(document_from_assembly_node(inst, dev))
+        assert built.ok, (inst, built.diagnostics)
+        models[inst] = built.contribution
     finance = effective_from_yaml(
         (IESPLAN_SAMPLES / "finance" / "campus.effective-finance.yaml").read_text(encoding="utf-8")
     )
@@ -205,9 +205,9 @@ def test_evaluator_finance_manifest_and_offline_minimal_fixture(tmp_path: Path) 
     check_compatibility(manifest)
 
     assert manifest.plugin_id == "ies.evaluator.finance"
-    assert manifest.version == "1.1.0"
+    assert manifest.version == "1.2.0"
     assert manifest.kind == "evaluator"
-    assert manifest.compatibility["pies"] == ">=1.8.0,<2.0.0"
+    assert manifest.compatibility["pies"] == ">=1.9.0,<2.0.0"
     assert list(manifest.consumes) == ["ies.engineering-solution@1.0.0"]
     assert list(manifest.produces) == ["ies.financial-evaluation@1.0.0"]
     assert manifest.parameters_schema["additionalProperties"] is False
@@ -277,10 +277,10 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
     target_cfg = CalculationConfig(
         mode="planning",
         predictions=(),
-        generator="ies.generator.highs_milp@1.2.0",
+        generator="ies.generator.highs_milp@1.3.0",
         solver="ies.solver.highs@1.16.1",
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}},),
         precision="medium",
         time_limit_seconds=120,
         options={"generator": {}, "solver": {}},
@@ -329,7 +329,7 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
         assembly_id="campus_demo",
         calculation_config_id="f3-cfg-1",
         attempt_id="f3-att-1",
-        generator_ref="ies.generator.highs_milp@1.2.0",
+        generator_ref="ies.generator.highs_milp@1.3.0",
         solver_ref="ies.solver.highs@1.16.1",
         executor_ref=EXECUTOR_REF,
         executable_ref=SOLVER_REF,
@@ -373,7 +373,7 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
         device_models=models,
     )
 
-    # Run `ies.evaluator.finance@1.1.0` via `run_plugin` with ONLY solution.json + frozen context
+    # Run `ies.evaluator.finance@1.2.0` via `run_plugin` with ONLY solution.json + frozen context
     # (NO SolverBundle, NO problem.mps, NO variable_map/parameters.json*)
     eval_in = tmp_path / "f3_eval_in"
     eval_out = tmp_path / "f3_eval_out"
@@ -419,8 +419,8 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
 
 def test_f3_independent_algorithm_to_evaluator_without_bundle(tmp_path: Path) -> None:
     """Algorithm outputting ies.engineering-solution@1.0.0 feeds evaluator_finance with zero bundle."""
-    # First run standalone ies.algorithm.economic_dispatch@1.0.1 via runner to confirm independent dispatch
-    ref_dir = REPO_ROOT / "market" / "artifacts" / "ies" / "ies.algorithm.economic_dispatch" / "1.0.1" / "plugin"
+    # First run standalone ies.algorithm.economic_dispatch@1.1.0 via runner to confirm independent dispatch
+    ref_dir = REPO_ROOT / "market" / "artifacts" / "ies" / "ies.algorithm.economic_dispatch" / "1.1.0" / "plugin"
     ref_in = tmp_path / "ref_in"
     ref_out = tmp_path / "ref_out"
     shutil.copytree(ref_dir / "tests" / "dispatch_loop" / "in", ref_in)

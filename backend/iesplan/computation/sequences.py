@@ -32,6 +32,8 @@ from typing import Any
 from iesplan.assembly.contracts import ValidatedAssemblyArtifact
 from iesplan.computation.predictors import PredictedTarget, Predictor
 from iesplan.core.contracts import horizon_point_count
+from iesplan.core.econ_units import convert_value_to_unit
+from iesplan.devices import resolve_device_data_column
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,7 +251,16 @@ def materialize_non_predictive_series(
                         "固定资源缺失（必要输入不完整）: "
                         f"{device_id!r} x {interface_id!r} x object {object_id!r}"
                     )
-                cycle = _project_column(resources[object_id], interface_id)
+                col_opt = binding.get("column")
+                dev_ifaces = devices[device_id].get("interfaces") or {}
+                iface_unit = (dev_ifaces.get(interface_id) or {}).get("unit")
+                cycle = _project_column(
+                    resources[object_id],
+                    interface_id,
+                    column=str(col_opt) if col_opt is not None else None,
+                    target_unit=str(iface_unit) if iface_unit else None,
+                    resolution=resolution,
+                )
                 if not cycle:
                     raise ValueError(
                         "重复基线为空（违反已签发事实）: "
@@ -274,7 +285,16 @@ def materialize_non_predictive_series(
                         "固定资源缺失（必要输入不完整）: "
                         f"{device_id!r} x {interface_id!r} x object {object_id!r}"
                     )
-                full = _project_column(resources[object_id], interface_id)
+                col_opt = binding.get("column")
+                dev_ifaces = devices[device_id].get("interfaces") or {}
+                iface_unit = (dev_ifaces.get(interface_id) or {}).get("unit")
+                full = _project_column(
+                    resources[object_id],
+                    interface_id,
+                    column=str(col_opt) if col_opt is not None else None,
+                    target_unit=str(iface_unit) if iface_unit else None,
+                    resolution=resolution,
+                )
                 series.append(
                     MaterializedSeries(
                         device=device_id,
@@ -312,28 +332,64 @@ def materialize_non_predictive_series(
     )
 
 
-def project_column(data: bytes, interface_id: str) -> list[float]:
-    """从已确认 CSV 字节投影单列数值（文件顺序即 step 顺序）。
+def project_column(
+    data: bytes,
+    interface_id: str,
+    *,
+    column: str | None = None,
+    target_unit: str | None = None,
+    resolution: str | None = None,
+) -> list[float]:
+    """从已确认 CSV 字节投影目标数据列并换算至目标端口物理单位。
 
-    只读取不校验：UTF-8 解码（BOM 按标准库语义），跳过前置 ``#`` 元数据
-    行与空行（与校验器同一行语义），首个数据行为表头，按校验器同一
-    归一化规则（去空白小写）定位契约列后逐行 float 转换。无宽容修复；
-    内部损坏让实际 decode/csv/索引/float 错误可见。
+    支持 1.9.0 无 ``device_id`` 单列/多列 CSV 与显式 ``column`` 选择，
+    并按 ``# unit.<col>`` 与项目 ``resolution`` 自动换算为 ``target_unit``。
     """
     lines = data.decode("utf-8-sig").splitlines()
-    header_index = next(
-        index
-        for index, line in enumerate(lines)
-        if line.strip() and not line.strip().startswith("#")
-    )
+    units_map: dict[str, str] = {}
+    meta_resolution: str | None = None
+    header_index: int | None = None
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            body = stripped[1:].strip()
+            if ":" in body:
+                k, _, v = body.partition(":")
+                k_clean = k.strip()
+                v_clean = v.strip()
+                if k_clean.startswith("unit."):
+                    units_map[k_clean[5:].strip().lower()] = v_clean
+                elif k_clean == "resolution":
+                    meta_resolution = v_clean
+            continue
+        header_index = index
+        break
+    assert header_index is not None
     rows = list(csv.reader(lines[header_index:]))
     header = [cell.strip().lower() for cell in rows[0]]
-    column = header.index(interface_id.lower())
-    return [
-        float(cells[column].strip())
+    resolved_col, err = resolve_device_data_column(
+        header,
+        interface_id.lower(),
+        column.strip().lower() if column else None,
+    )
+    if resolved_col is None:
+        raise ValueError(f"无法解析设备数据列: interface={interface_id!r}, column={column!r} ({err})")
+    col_idx = header.index(resolved_col)
+    raw_values = [
+        float(cells[col_idx].strip())
         for cells in rows[1:]
         if any(cell.strip() for cell in cells)
     ]
+    src_unit = units_map.get(resolved_col)
+    res_eff = resolution or meta_resolution
+    if target_unit and src_unit and src_unit.strip() != target_unit.strip():
+        return [
+            convert_value_to_unit(val, src_unit, target_unit, resolution=res_eff)
+            for val in raw_values
+        ]
+    return raw_values
 
 
 _project_column = project_column
@@ -396,7 +452,17 @@ def materialize_predicted_series(
                     "固定资源缺失（必要输入不完整）: "
                     f"{device_id!r} x {interface_id!r} x object {object_id!r}"
                 )
-            history = tuple(_project_column(resources[object_id], str(interface_id)))
+            col_opt = binding.get("column")
+            iface_unit = ((devices[device_id].get("interfaces") or {}).get(interface_id) or {}).get("unit")
+            history = tuple(
+                _project_column(
+                    resources[object_id],
+                    str(interface_id),
+                    column=str(col_opt) if col_opt is not None else None,
+                    target_unit=str(iface_unit) if iface_unit else None,
+                    resolution=str(baseline_data["resolution"]),
+                )
+            )
             # 参数形态已由配置冻结入口校核, 此处直接使用, 不重复验证。
             parameters = entry.get("parameters") or {}
             predicted.append(

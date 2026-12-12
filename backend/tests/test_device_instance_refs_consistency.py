@@ -1,30 +1,33 @@
 """小型定向测试：证明项目查询返回的引用与装配生成的实例引用一致，包含中文设备名称。"""
 
-from device_testkit import build_assembly_doc_from_content
+from device_testkit import build_assembly_doc_from_content, make_draft_device
 
 from iesplan.assembly import annotate_device_refs
 
 
 def test_project_view_and_assembly_instance_refs_consistent():
     devices_raw = [
-        {
-            "name": "厂房屋顶光伏",
-            "device_type": "ies.device.power_curve",
-            "kind": "new",
-            "params": {"installed_capacity_kw": 200},
-        },
-        {
-            "name": "既有储能系统",
-            "device_type": "ies.device.battery",
-            "kind": "existing",
-            "params": {"capacity_kwh": 500, "rated_power_kw": 250},
-        },
-        {
-            "name": "grid_main",
-            "device_type": "ies.device.grid_connection",
-            "kind": "existing",
-            "params": {"max_import_power_kw": 1000},
-        },
+        make_draft_device(
+            "厂房屋顶光伏",
+            "ies.device.power_curve",
+            asset_origin="new",
+            params={"installed_capacity_kw": 200},
+            economics={},
+        ),
+        make_draft_device(
+            "既有储能系统",
+            "ies.device.battery",
+            asset_origin="existing",
+            params={"capacity_kwh": 500, "rated_power_kw": 250},
+            economics={},
+        ),
+        make_draft_device(
+            "grid_main",
+            "ies.device.grid_connection",
+            asset_origin="existing",
+            params={"max_import_power_kw": 1000},
+            economics={},
+        ),
     ]
 
     # 1. 项目查询返回的实例引用（lifecycle.py 中经装配公开门面生成）
@@ -63,5 +66,5 @@ def test_project_view_and_assembly_instance_refs_consistent():
     for qd in query_devices:
         assert qd["ref"] in assembly_devices
         inst = assembly_devices[qd["ref"]]
-        assert inst["definition"]["id"] == qd["device_type"]
-        assert inst["asset_origin"] == qd["kind"]
+        assert inst["source_prototype"]["id"] == qd["source_prototype"]["id"]
+        assert inst["asset_origin"] == qd["asset_origin"]

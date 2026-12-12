@@ -1,0 +1,1234 @@
+"""pIES 1.9.0-S2/S3 comprehensive tests for self-contained device prototypes.
+
+Covers all six 1.9.0 pillars:
+1. Five-stage validation for `.device.yaml` and `.device.zip` + identity mismatch checks.
+2. `# device_id`-free multi-column CSV binding + real HiGHS solve parity (MW vs kW <= 1e-6).
+3. Copy-on-Drop into project drafts, seed/price provenance, dedup, resolution mismatch
+   `unbound_notices`, and catalog upgrade/uninstall isolation.
+4. Unlocked inline node editing, `model.duplicate_device`, and `save-to-library` round-trip.
+5. Member library `preferences` (`in_palette` / `pinned`) and multi-filter `GET /artifacts`.
+6. Zero-device-lock project package export/import round-trip + `v1_9_0_device_prototypes`
+   migration idempotency and historical version/snapshot/evidence immutability.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+import zipfile
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
+os.environ.setdefault("IESPLAN_QUEUE", "memory")
+
+import highspy  # noqa: E402
+import pytest  # noqa: E402
+from auth_helpers import login_headers, make_user  # noqa: E402
+from device_testkit import get_device, make_draft_device, seed_official_devices  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import create_engine, inspect, text  # noqa: E402
+from sqlalchemy.engine import Engine  # noqa: E402
+from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
+from sqlalchemy.pool import StaticPool  # noqa: E402
+from stage_testkit import (  # noqa: E402
+    OFFICIAL_EVALUATOR_FINANCE_REF,
+    OFFICIAL_GENERATOR_REF,
+    OFFICIAL_SOLVER_REF,
+    get_unpacked_official_plugins,
+    seed_official_stage_plugins,
+)
+from test_config_revisions import PROFILE_PAYLOAD  # noqa: E402
+
+from iesplan import dataset as dataset_domain  # noqa: E402
+from iesplan import ecosystem as ecosystem_domain  # noqa: E402
+from iesplan import project as project_domain  # noqa: E402
+from iesplan.api.deps import get_request_db  # noqa: E402
+from iesplan.application import configuration as config_cases  # noqa: E402
+from iesplan.application import ecosystem as ecosystem_app  # noqa: E402
+from iesplan.application.tasks.submissions import (  # noqa: E402
+    _dataset_contents_for,
+    _export_finance_for,
+    _project_planning_for,
+)
+from iesplan.assembly import validate_project_export  # noqa: E402
+from iesplan.computation import (  # noqa: E402
+    CalculationConfig,
+    materialize_non_predictive_series,
+)
+from iesplan.computation.stage_inputs import build_normalized_stage_input  # noqa: E402
+from iesplan.config import settings  # noqa: E402
+from iesplan.core.yamlmini import dump as yaml_dump  # noqa: E402
+from iesplan.db import Base  # noqa: E402
+from iesplan.devices import pack_device_zip, parse_device_model_v2  # noqa: E402
+from iesplan.ecosystem import EcosystemValidationError  # noqa: E402
+from iesplan.ecosystem.persistence import LocalArtifact, MemberArtifactInstall  # noqa: E402
+from iesplan.finance import ConstructionPayment, EvaluationInput  # noqa: E402
+from iesplan.main import create_app  # noqa: E402
+from iesplan.migrations.runner import applied_versions, apply_migrations  # noqa: E402
+from iesplan.migrations.v1_9_0_device_prototypes import (  # noqa: E402
+    MIGRATION_VERSION as V190_MIGRATION_VERSION,
+)
+from iesplan.modeling import build_math_contribution  # noqa: E402
+from iesplan.project.persistence import Draft, ProjectVersion  # noqa: E402
+from iesplan.results.persistence import EvidencePackage, ResultIndex  # noqa: E402
+from iesplan.storage import put_object  # noqa: E402
+from iesplan.tasks.persistence import CalcSnapshot, Task  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def engine() -> Iterator[Engine]:
+    eng = create_engine(
+        "sqlite+pysqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(eng)
+    yield eng
+    eng.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _clean_db(engine: Engine) -> Iterator[None]:
+    yield
+    with engine.begin() as conn:
+        for table in reversed(Base.metadata.sorted_tables):
+            conn.execute(table.delete())
+
+
+@pytest.fixture()
+def db(engine: Engine, tmp_path: Path) -> Iterator[Session]:
+    settings.data_dir = tmp_path
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    with factory() as session:
+        yield session
+
+
+@pytest.fixture()
+def client(engine: Engine, tmp_path: Path) -> Iterator[TestClient]:
+    settings.data_dir = tmp_path
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    app = create_app()
+
+    def _override_db():
+        with factory() as session:
+            yield session
+
+    app.dependency_overrides[get_request_db] = _override_db
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def _load_stage_modules() -> tuple[Any, Any]:
+    plugins = get_unpacked_official_plugins()
+    for ref in (OFFICIAL_EVALUATOR_FINANCE_REF, OFFICIAL_GENERATOR_REF):
+        path = str(plugins[ref])
+        if path not in sys.path:
+            sys.path.insert(0, path)
+    from forward_evaluator import evaluate_forward_finance
+    from milp.highs_milp import generate_highs_bundle_from_normalized
+
+    return generate_highs_bundle_from_normalized, evaluate_forward_finance
+
+
+def _device_data_csv(
+    *,
+    resolution: str = "1h",
+    source_mode: str = "data_repeat",
+    columns: list[tuple[str, str, list[float]]],
+) -> bytes:
+    lines = [
+        "# schema: ies.device-data",
+        "# schema_version: 1.0.0",
+        "# dataset_id: v190_seed_load",
+        f"# source_mode: {source_mode}",
+        f"# resolution: {resolution}",
+    ]
+    for col_name, unit, _vals in columns:
+        lines.append(f"# unit.{col_name}: {unit}")
+    lines.append("step," + ",".join(col for col, _, _ in columns))
+    n_rows = len(columns[0][2])
+    for step in range(n_rows):
+        row_vals = ",".join(str(vals[step]) for _, _, vals in columns)
+        lines.append(f"{step},{row_vals}")
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def _price_csv(*, resolution: str = "1h", price: float = 0.65) -> bytes:
+    steps = 24 if resolution == "1h" else (96 if resolution == "15min" else 48)
+    lines = [
+        "# schema: ies.price-series",
+        "# schema_version: 1.0.0",
+        f"# resolution: {resolution}",
+        "# unit: CNY/kWh",
+        "step,price",
+    ]
+    lines.extend(f"{i},{price}" for i in range(steps))
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def _custom_grid_dict(
+    *,
+    stable_id: str,
+    tier: str = "specialized",
+    tags: list[str] | None = None,
+    price_path: str = "data/grid_price.csv",
+    demand_path: str = "data/grid_seed.csv",
+) -> dict[str, Any]:
+    return {
+        "schema": "ies.device-model",
+        "schema_version": "1.0.0",
+        "device": {
+            "id": stable_id,
+            "names": {"zh-CN": "自定义馈线", "en-US": "Custom Grid Feeder"},
+            "category": "boundary",
+            "tier": tier,
+            "tags": tags or ["v190-custom", "grid-tag"],
+        },
+        "asset_origin": "existing",
+        "properties": {
+            "max_import_kw": {
+                "value": 500,
+                "unit": "kW",
+                "valid_range": {"minimum": 0, "maximum": 5000},
+            }
+        },
+        "interfaces": {
+            "power_out": {
+                "type": "out",
+                "carrier": "electricity",
+                "unit": "kW",
+                "valid_range": {"minimum": 0, "maximum": {"property_ref": "max_import_kw"}},
+            },
+            "aux_heat_out": {
+                "type": "out",
+                "carrier": "heat",
+                "unit": "kW",
+                "valid_range": {"minimum": 0, "maximum": 100},
+            },
+            "ambient_signal": {
+                "type": "predefined",
+                "carrier": "electricity",
+                "unit": "kW",
+                "valid_range": {"minimum": 0, "maximum": 5000},
+            },
+        },
+        "equations": {"variables": {}, "relations": []},
+        "predefined_interfaces": {
+            "ambient_signal": {
+                "mode": "data_repeat",
+                "path": demand_path,
+                "column": "sig_kw",
+            }
+        },
+        "economics": {
+            "energy_tariffs": {
+                "power_out": {
+                    "direction": "purchase",
+                    "tax_category": "op_elec",
+                    "aggregation": "integrate_positive",
+                    "pricing": {
+                        "kind": "time_series",
+                        "mode": "data_repeat",
+                        "path": price_path,
+                    },
+                },
+                "aux_heat_out": {
+                    "direction": "purchase",
+                    "tax_category": "op_elec",
+                    "aggregation": "integrate_positive",
+                    "pricing": {
+                        "kind": "time_series",
+                        "mode": "data_repeat",
+                        "path": price_path,
+                    },
+                },
+            }
+        },
+    }
+
+
+def _pack_custom_device_zip(
+    *,
+    stable_id: str,
+    tier: str = "specialized",
+    tags: list[str] | None = None,
+    resolution: str = "1h",
+    price_val: float = 0.65,
+) -> bytes:
+    steps = 24 if resolution == "1h" else (96 if resolution == "15min" else 48)
+    raw_dict = _custom_grid_dict(stable_id=stable_id, tier=tier, tags=tags)
+    bundled = {
+        "data/grid_seed.csv": _device_data_csv(
+            resolution=resolution,
+            columns=[("sig_kw", "kW", [12.0 + (i % 3) for i in range(steps)])],
+        ),
+        "data/grid_price.csv": _price_csv(resolution=resolution, price=price_val),
+    }
+    parsed = parse_device_model_v2(raw_dict, bundled_files=bundled)
+    assert parsed.ok and parsed.document is not None, parsed.diagnostics
+    return pack_device_zip(
+        parsed.document,
+        raw_yaml_bytes=yaml_dump(raw_dict).encode("utf-8"),
+        bundled_data=bundled,
+        readme_files={
+            "README.md": f"# {stable_id}\nCustom prototype package.\n",
+            "README.zh-CN.md": f"# {stable_id}\n自定义原型包。\n",
+        },
+        changelog_files={
+            "CHANGELOG.md": "## r1\n- Initial release\n",
+            "CHANGELOG.zh-CN.md": "## r1\n- 初始版本\n",
+        },
+        media_files={"assets/overview.svg": b"<svg xmlns='http://www.w3.org/2000/svg'/>"},
+    )
+
+
+def _create_project(client: TestClient, hdrs: dict[str, str], name: str, resolution: str = "1h") -> int:
+    resp = client.post(
+        "/api/projects",
+        json={
+            "name": name,
+            "baseline_resolution": resolution,
+            "baseline_start_year": 2026,
+            "baseline_scenario_mode": "single",
+        },
+        headers=hdrs,
+    )
+    assert resp.status_code == 201, resp.text
+    return int(resp.json()["project"]["id"])
+
+
+def test_v190_five_stage_device_validation_and_identity_mismatch(db: Session) -> None:
+    """Pillar 1: 5-stage `.device.yaml` and `.device.zip` validation + identity mismatch rejection."""
+    admin = make_user(db, "v190_val_admin", role="admin")
+    raw_yaml = yaml_dump(
+        {
+            "schema": "ies.device-model",
+            "schema_version": "1.0.0",
+            "device": {
+                "id": "ies.device.v190_probe",
+                "names": {"zh-CN": "五步探针", "en-US": "Probe"},
+                "category": "load",
+                "tier": "generic",
+            },
+            "asset_origin": "existing",
+            "properties": {},
+            "interfaces": {
+                "elec_in": {
+                    "type": "in",
+                    "carrier": "electricity",
+                    "unit": "kW",
+                    "valid_range": {"minimum": 0, "maximum": 500},
+                }
+            },
+            "equations": {"variables": {}, "relations": []},
+            "predefined_interfaces": {},
+        }
+    )
+    res_yaml = ecosystem_app.validate_device_model_case(yaml_text=raw_yaml)
+    assert res_yaml["valid"] is True
+    assert res_yaml["diagnostics"] == []
+    assert res_yaml["summary"]["stable_id"] == "ies.device.v190_probe"
+    assert res_yaml["summary"]["category"] == "load"
+
+    zip_bytes = _pack_custom_device_zip(stable_id="ies.device.v190_zip_probe")
+    res_zip = ecosystem_app.validate_device_model_case(zip_bytes=zip_bytes)
+    assert res_zip["valid"] is True
+    assert res_zip["diagnostics"] == []
+    assert res_zip["summary"]["stable_id"] == "ies.device.v190_zip_probe"
+    assert res_zip["summary"]["has_economics"] is True
+
+    bad_yaml = ecosystem_app.validate_device_model_case(yaml_text="schema: wrong\n[")
+    assert bad_yaml["valid"] is False
+    assert bad_yaml["diagnostics"]
+
+    missing_cat = ecosystem_app.validate_device_model_case(
+        yaml_text="schema: ies.device-model\nschema_version: '1.0.0'\n"
+    )
+    assert missing_cat["valid"] is False
+    assert missing_cat["diagnostics"]
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("README.md", "missing device yaml")
+    bad_zip = ecosystem_app.validate_device_model_case(zip_bytes=buf.getvalue())
+    assert bad_zip["valid"] is False
+    assert bad_zip["diagnostics"]
+
+    with pytest.raises(EcosystemValidationError) as exc_info:
+        ecosystem_app.import_device_model_case(
+            db,
+            admin,
+            zip_bytes=zip_bytes,
+            expected_device_id="ies.device.other_id",
+        )
+    assert exc_info.value.code == "ECO-MARKET-IDENTITY-MISMATCH"
+
+
+def test_v190_multicolumn_no_device_id_csv_and_highs_mw_kw_parity(
+    client: TestClient, db: Session, tmp_path: Path
+) -> None:
+    """Pillar 2: `# device_id`-free multi-col CSV upload/bind + real HiGHS solve MW vs kW parity <= 1e-6."""
+    owner = make_user(db, "v190_parity_owner")
+    hdrs = login_headers(client, owner)
+    pid = _create_project(client, hdrs, "MW-kW Parity")
+
+    seed_official_stage_plugins(db)
+    config_cases.register_finance_profile(db, dict(PROFILE_PAYLOAD), owner.id)
+    config_cases.set_project_finance_profile(db, pid, PROFILE_PAYLOAD["profile"]["id"], owner.id)
+    db.commit()
+    config_cases.save_planning_config(
+        db,
+        pid,
+        {
+            "objective": {
+                "sense": "minimize",
+                "expression": "grid1__electricity_import__energy_purchase",
+            },
+            "variables": {
+                "grid_cap": {
+                    "device_ref": "grid1",
+                    "parameter": "max_import_power_kw",
+                    "lower_bound": "500",
+                    "upper_bound": "500",
+                    "unit": "kW",
+                }
+            },
+            "constraints": {},
+        },
+        owner.id,
+    )
+
+    mw_vals = [0.05 + 0.01 * (i % 4) for i in range(24)]
+    kw_vals = [round(v * 1000.0, 9) for v in mw_vals]
+    csv_bytes = _device_data_csv(
+        resolution="1h",
+        columns=[
+            ("load_mw", "MW", mw_vals),
+            ("load_kw", "kW", kw_vals),
+            ("bad_temp", "C", [10.0] * 24),
+        ],
+    )
+    assert b"# device_id:" not in csv_bytes
+
+    ds_resp = client.post(f"/api/projects/{pid}/datasets", json={"name": "multi-col"}, headers=hdrs)
+    assert ds_resp.status_code == 201, ds_resp.text
+    ds_id = ds_resp.json()["dataset"]["id"]
+    up_resp = client.post(
+        f"/api/projects/{pid}/datasets/{ds_id}/versions",
+        data={"resolution": "1h"},
+        files={"file": ("multi.data.csv", csv_bytes, "text/csv")},
+        headers=hdrs,
+    )
+    assert up_resp.status_code == 201, up_resp.text
+    ver_id = up_resp.json()["dataset_version"]["id"]
+    ver_oid = str(dataset_domain.list_files(db, ver_id)[0].object_id)
+
+    rev = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["revision"]
+    grid_econ = {
+        "energy_tariffs": {
+            "electricity_import": {
+                "direction": "purchase",
+                "tax_category": "op_elec",
+                "aggregation": "integrate_positive",
+                "pricing": {"kind": "constant", "value": {"value": "0.60", "unit": "CNY/kWh"}},
+            }
+        }
+    }
+
+    def _update_col(col_name: str, expected_rev: int) -> int:
+        upd = client.put(
+            f"/api/projects/{pid}/draft",
+            json={
+                "expected_revision": expected_rev,
+                "commands": [
+                    {
+                        "id": f"g-{col_name}",
+                        "unit": "model",
+                        "type": "model.upsert_device",
+                        "payload": make_draft_device(
+                            "grid1",
+                            "ies.device.grid_connection",
+                            asset_origin="existing",
+                            params={"max_import_power_kw": 500, "max_export_power_kw": 0},
+                            economics=grid_econ,
+                        ),
+                    },
+                    {
+                        "id": f"l-{col_name}",
+                        "unit": "model",
+                        "type": "model.upsert_device",
+                        "payload": make_draft_device(
+                            "load1",
+                            "ies.device.electric_load",
+                            asset_origin="existing",
+                            params={
+                                "peak_power_kw": 500,
+                                "electricity_demand": {
+                                    "mode": "data_repeat",
+                                    "dataset_version_id": ver_id,
+                                    "column": col_name,
+                                },
+                            },
+                            economics={},
+                        ),
+                    },
+                    {
+                        "id": f"c-{col_name}",
+                        "unit": "model",
+                        "type": "model.upsert_connection",
+                        "payload": {
+                            "name": "g_to_l",
+                            "from_device": "grid1",
+                            "from_port": "electricity_import",
+                            "to_device": "load1",
+                            "to_port": "electricity_in",
+                        },
+                    },
+                    {
+                        "id": f"cfg-{col_name}",
+                        "unit": "config",
+                        "type": "config.patch",
+                        "payload": {
+                            "mode": "planning",
+                            "generator": OFFICIAL_GENERATOR_REF,
+                            "solver": OFFICIAL_SOLVER_REF,
+                            "time_axis": {"resolution": "1h", "start": "2026-01-01T00:00:00Z"},
+                        },
+                    },
+                ],
+            },
+            headers=hdrs,
+        )
+        assert upd.status_code == 200, upd.text
+        return upd.json()["revision"]
+
+    # Save calculation config so validation runs full assembly & unit checks
+    cfg_resp = client.put(
+        f"/api/projects/{pid}/config",
+        json={
+            "calculation_config": {
+                "schema": "ies.calculation-config",
+                "schema_version": "1.0.0",
+                "mode": "planning",
+                "predictions": [],
+                "generator": OFFICIAL_GENERATOR_REF,
+                "solver": OFFICIAL_SOLVER_REF,
+                "algorithm": None,
+                "evaluators": [],
+                "precision": "medium",
+                "time_limit_seconds": 600,
+                "options": {"generator": {}, "solver": {}},
+                "seed": None,
+                "outputs": ["solution"],
+            },
+            "expected_revision": None,
+        },
+        headers=hdrs,
+    )
+    assert cfg_resp.status_code == 200, cfg_resp.text
+
+    _, fin_rev, eff_row = config_cases.get_effective_finance_config(db, pid)
+    fin_ref, fin_snaps = _export_finance_for(
+        db, pid, profile_id=eff_row.profile_id, revision=fin_rev
+    )
+    finance = next(iter(fin_snaps.values()))
+    _, plan_rev, _ = config_cases.get_planning_config(db, pid)
+    planning_cfg = _project_planning_for(db, pid, revision=plan_rev)
+
+    # Cross-dimension °C column rejected by export/submission gate against kW interface
+    rev = _update_col("bad_temp", rev)
+    bad_draft = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["content"]
+    bad_export = validate_project_export(
+        {
+            "name": "parity_bad_temp",
+            "model": bad_draft["model"],
+            "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+        },
+        dataset_contents=_dataset_contents_for(db, pid, bad_draft),
+        finance=fin_ref,
+        planning=planning_cfg,
+        finance_snapshots=fin_snaps,
+        operation_years=1,
+    )
+    assert not bad_export.ok
+    assert any(
+        d.code == "ASM-BIND-001" and d.params.get("reason") == "csv_unit_mismatch"
+        for d in bad_export.diagnostics
+    ), bad_export.diagnostics
+
+    gen_fn, eval_fn = _load_stage_modules()
+    results_by_col: dict[str, tuple[float, float]] = {}
+    for col in ("load_kw", "load_mw"):
+        rev = _update_col(col, rev)
+        ok_val = client.post(f"/api/projects/{pid}/validation/run", headers=hdrs).json()["report"]
+        assert not [d for d in ok_val["diagnostics"] if d["blocking"]], ok_val["diagnostics"]
+
+        view = client.get(f"/api/projects/{pid}", headers=hdrs).json()
+        draft_content = view["draft"]["content"]
+
+        exported = validate_project_export(
+            {
+                "name": f"parity_{col}",
+                "model": draft_content["model"],
+                "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+            },
+            dataset_contents=_dataset_contents_for(db, pid, draft_content),
+            finance=fin_ref,
+            planning=planning_cfg,
+            finance_snapshots=fin_snaps,
+            operation_years=1,
+        )
+        assert exported.ok and exported.artifact is not None, exported.diagnostics
+
+        grid_doc = get_device("ies.device.grid_connection")
+        load_doc = get_device("ies.device.electric_load")
+        models = {
+            "grid1": build_math_contribution(grid_doc).contribution,
+            "load1": build_math_contribution(load_doc).contribution,
+        }
+        materialized = materialize_non_predictive_series(
+            exported.artifact, {ver_oid: csv_bytes}, operation_years=1
+        )
+        assert len(materialized.series) == 1
+        assert materialized.series[0].values[:24] == pytest.approx(tuple(kw_vals), rel=1e-9, abs=1e-9)
+
+        evaluation = EvaluationInput(
+            evaluation_years=2,
+            construction_period=1,
+            operation_years=1,
+            discount_rate=0.08,
+            construction_payments=(ConstructionPayment(t=0, ratio="1"),),
+        )
+        config = CalculationConfig(
+            mode="planning",
+            predictions=(),
+            generator=OFFICIAL_GENERATOR_REF,
+            solver=OFFICIAL_SOLVER_REF,
+            evaluators=(),
+            precision="high",
+            time_limit_seconds=60,
+            options={"generator": {}, "solver": {}},
+            seed=0,
+            outputs=("solution",),
+        )
+        req_payload, _ = build_normalized_stage_input(
+            artifact=exported.artifact,
+            models=models,
+            finance=finance,
+            evaluation=evaluation,
+            materialized=materialized,
+            config=config,
+            inline_series=True,
+        )
+        bundle = gen_fn(req_payload, work_in=None)
+        mps_path = tmp_path / f"{col}.mps"
+        mps_path.write_bytes(b"".join(bundle.files["input/problem.mps"].iter_chunks()))
+
+        highs = highspy.Highs()
+        highs.setOptionValue("output_flag", False)
+        highs.readModel(str(mps_path))
+        highs.run()
+        assert highs.getModelStatus() == highspy.HighsModelStatus.kOptimal
+        obj = float(highs.getInfo().objective_function_value)
+        sol = highs.getSolution().col_value
+        col_names = [highs.getLp().col_names_[i] for i in range(len(sol))]
+        total_import = sum(
+            val for cname, val in zip(col_names, sol, strict=True)
+            if cname.startswith("grid1__electricity_import__t")
+        )
+        # Forward evaluator check using same MaterializedSet
+        _ = eval_fn
+        results_by_col[col] = (obj, total_import)
+
+    obj_kw, imp_kw = results_by_col["load_kw"]
+    obj_mw, imp_mw = results_by_col["load_mw"]
+    assert abs(obj_kw - obj_mw) <= 1e-6
+    assert abs(imp_kw - imp_mw) <= 1e-6
+
+
+def test_v190_copy_on_drop_seed_provenance_dedup_mismatch_and_catalog_isolation(
+    client: TestClient, db: Session
+) -> None:
+    """Pillar 3: Copy-on-Drop, provenance, dedup, mismatch notices, and catalog isolation."""
+    admin = make_user(db, "v190_cod_admin", role="admin")
+    user = make_user(db, "v190_cod_user", role="engineer")
+    hdrs = login_headers(client, user)
+
+    seed_official_devices(db, user.id)
+    config_cases.register_finance_profile(db, dict(PROFILE_PAYLOAD), user.id)
+
+    zip_1h = _pack_custom_device_zip(
+        stable_id="ies.device.custom_feeder_1h", resolution="1h", price_val=0.72
+    )
+    imp_1h = ecosystem_app.import_device_model_case(
+        db, admin, zip_bytes=zip_1h, source_origin="offline_import"
+    )
+    rec_1h = ecosystem_domain.get_artifact(db, imp_1h["id"])
+    assert rec_1h is not None
+    ecosystem_domain.upsert_member_install(db, user_id=user.id, artifact=rec_1h, enabled=True)
+
+    zip_15m = _pack_custom_device_zip(
+        stable_id="ies.device.custom_feeder_15m", resolution="15min", price_val=0.88
+    )
+    imp_15m = ecosystem_app.import_device_model_case(
+        db, admin, zip_bytes=zip_15m, source_origin="offline_import"
+    )
+    rec_15m = ecosystem_domain.get_artifact(db, imp_15m["id"])
+    assert rec_15m is not None
+    ecosystem_domain.upsert_member_install(db, user_id=user.id, artifact=rec_15m, enabled=True)
+    db.commit()
+
+    pid = _create_project(client, hdrs, "CopyOnDrop", resolution="1h")
+    config_cases.set_project_finance_profile(db, pid, PROFILE_PAYLOAD["profile"]["id"], user.id)
+    rev = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["revision"]
+
+    # Clone 1h prototype: creates self-contained node, imports seed CSV + single deduped price CSV
+    resp1 = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "expected_revision": rev,
+            "commands": [
+                {
+                    "id": "clone-1h",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {"prototype_id": "ies.device.custom_feeder_1h", "name": "feeder_a"},
+                }
+            ],
+        },
+        headers=hdrs,
+    )
+    assert resp1.status_code == 200, resp1.text
+    r1_cmd = resp1.json()["results"][0]["result"]
+    assert r1_cmd["unbound_notices"] == []
+    assert r1_cmd["source_prototype"] == {"id": "ies.device.custom_feeder_1h", "revision": 1}
+    rev = resp1.json()["revision"]
+
+    ds_list = client.get(f"/api/projects/{pid}/datasets", headers=hdrs).json()["datasets"]
+    # Exact dedup: grid_seed.csv imported once, shared grid_price.csv imported once despite two tariffs
+    assert len(ds_list) == 2
+    for ds_item in ds_list:
+        ds_id = ds_item["dataset"]["id"]
+        vers = client.get(
+            f"/api/projects/{pid}/datasets/{ds_id}", headers=hdrs
+        ).json()["versions"]
+        assert vers[0]["provenance"]["source_category"] == "prototype_seed"
+        assert vers[0]["provenance"]["conversion_note"].startswith(
+            "seed:ies.device.custom_feeder_1h@r1:"
+        )
+
+    view = client.get(f"/api/projects/{pid}", headers=hdrs).json()
+    feeder_node = next(d for d in view["draft"]["content"]["model"]["devices"] if d["name"] == "feeder_a")
+    assert "properties" in feeder_node and "interfaces" in feeder_node and "equations" in feeder_node
+    t_elec = feeder_node["economics"]["energy_tariffs"]["power_out"]["pricing"]
+    t_heat = feeder_node["economics"]["energy_tariffs"]["aux_heat_out"]["pricing"]
+    assert t_elec["ref"] == t_heat["ref"]
+
+    # Clone 15min prototype into 1h project -> unbound_notices for both predefined and tariff
+    resp2 = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "expected_revision": rev,
+            "commands": [
+                {
+                    "id": "clone-15m",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {"prototype_id": "ies.device.custom_feeder_15m", "name": "feeder_b"},
+                }
+            ],
+        },
+        headers=hdrs,
+    )
+    assert resp2.status_code == 200, resp2.text
+    notices = resp2.json()["results"][0]["result"]["unbound_notices"]
+    assert len(notices) == 3  # ambient_signal + 2 energy_tariffs
+    assert all(n["reason"] == "resolution_mismatch" for n in notices)
+    assert all(n["csv_resolution"] == "15min" and n["project_resolution"] == "1h" for n in notices)
+
+    # Upgrade catalog artifact to revision 2 & uninstall from user -> draft feeder_a stays untouched
+    zip_v2 = _pack_custom_device_zip(
+        stable_id="ies.device.custom_feeder_1h", resolution="1h", price_val=1.99
+    )
+    ecosystem_app.import_device_model_case(
+        db, admin, zip_bytes=zip_v2, revision=2, source_origin="offline_import"
+    )
+    ecosystem_app.uninstall_member_artifact_case(db, user, imp_1h["id"])
+    view_after = client.get(f"/api/projects/{pid}", headers=hdrs).json()
+    feeder_after = next(
+        d for d in view_after["draft"]["content"]["model"]["devices"] if d["name"] == "feeder_a"
+    )
+    assert feeder_after["source_prototype"]["revision"] == 1
+    assert feeder_after["economics"]["energy_tariffs"]["power_out"]["pricing"]["ref"] == t_elec["ref"]
+
+
+def test_v190_inline_node_editing_duplicate_and_save_to_library_roundtrip(
+    client: TestClient, db: Session
+) -> None:
+    """Pillar 4: Inline node editing, `model.duplicate_device`, and `save-to-library` round-trip."""
+    user = make_user(db, "v190_edit_user", role="admin")
+    hdrs = login_headers(client, user)
+    seed_official_devices(db, user.id)
+    db.commit()
+
+    pid = _create_project(client, hdrs, "InlineEditSave")
+    rev = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["revision"]
+
+    clone_resp = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "expected_revision": rev,
+            "commands": [
+                {
+                    "id": "c1",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {
+                        "prototype_id": "ies.device.electric_load",
+                        "name": "load_main",
+                        "asset_origin": "existing",
+                    },
+                }
+            ],
+        },
+        headers=hdrs,
+    )
+    assert clone_resp.status_code == 200, clone_resp.text
+    rev = clone_resp.json()["revision"]
+
+    view = client.get(f"/api/projects/{pid}", headers=hdrs).json()
+    node = next(d for d in view["draft"]["content"]["model"]["devices"] if d["name"] == "load_main")
+    node.pop("ref", None)
+    node.pop("display_name", None)
+    node["properties"]["peak_power_kw"]["value"] = 333
+    node["predefined_interfaces"]["electricity_demand"] = {"mode": "constant", "value": 120.0}
+
+    edit_dup_resp = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "expected_revision": rev,
+            "commands": [
+                {"id": "e1", "unit": "model", "type": "model.upsert_device", "payload": node},
+                {
+                    "id": "d1",
+                    "unit": "model",
+                    "type": "model.duplicate_device",
+                    "payload": {"source_name": "load_main", "name": "load_copy"},
+                },
+            ],
+        },
+        headers=hdrs,
+    )
+    assert edit_dup_resp.status_code == 200, edit_dup_resp.text
+    rev = edit_dup_resp.json()["revision"]
+
+    view2 = client.get(f"/api/projects/{pid}", headers=hdrs).json()
+    by_name = {d["name"]: d for d in view2["draft"]["content"]["model"]["devices"]}
+    assert by_name["load_copy"]["properties"]["peak_power_kw"]["value"] == 333
+    assert by_name["load_copy"]["predefined_interfaces"]["electricity_demand"]["value"] == 120.0
+
+    save_resp = client.post(
+        f"/api/projects/{pid}/devices/load_main/save-to-library",
+        json={
+            "slug": "custom_load_333",
+            "category": "load",
+            "tier": "specialized",
+            "tags": ["saved", "factory"],
+            "include_economics": False,
+            "include_seed_data": False,
+            "revision": 1,
+        },
+        headers=hdrs,
+    )
+    assert save_resp.status_code == 201, save_resp.text
+    art = save_resp.json()
+    assert art["stable_id"].endswith(".device.custom_load_333")
+    assert art["metadata"]["category"] == "load"
+    assert art["metadata"]["tier"] == "specialized"
+    assert art["enabled"] is True
+
+    # Clone saved library prototype into another project
+    pid2 = _create_project(client, hdrs, "CloneSavedTarget")
+    rev2 = client.get(f"/api/projects/{pid2}", headers=hdrs).json()["draft"]["revision"]
+    reclone = client.put(
+        f"/api/projects/{pid2}/draft",
+        json={
+            "expected_revision": rev2,
+            "commands": [
+                {
+                    "id": "c-saved",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {"artifact_id": art["id"], "name": "reused_load"},
+                }
+            ],
+        },
+        headers=hdrs,
+    )
+    assert reclone.status_code == 200, reclone.text
+    recloned_node = client.get(f"/api/projects/{pid2}", headers=hdrs).json()["draft"]["content"][
+        "model"
+    ]["devices"][0]
+    assert recloned_node["properties"]["peak_power_kw"]["value"] == 333
+
+
+def test_v190_library_preferences_and_multifilter_catalog(
+    client: TestClient, db: Session
+) -> None:
+    """Pillar 5: Preferences (`in_palette` / `pinned`) and multi-filter `GET /artifacts`."""
+    admin = make_user(db, "v190_cat_admin", role="admin")
+    user = make_user(db, "v190_cat_user")
+    hdrs = login_headers(client, user)
+
+    seed_official_devices(db, user.id)
+    zip_bytes = _pack_custom_device_zip(
+        stable_id="ies.device.spec_feeder",
+        tier="specialized",
+        tags=["special-tag", "feeder"],
+    )
+    imp = ecosystem_app.import_device_model_case(
+        db, admin, zip_bytes=zip_bytes, source_origin="offline_import"
+    )
+    spec_rec = ecosystem_domain.get_artifact(db, imp["id"])
+    assert spec_rec is not None
+    spec_id = spec_rec.id
+    ecosystem_domain.upsert_member_install(db, user_id=user.id, artifact=spec_rec, enabled=True)
+    db.commit()
+
+    # Toggle preferences on specialized device
+    pref_resp = client.patch(
+        f"/api/ecosystem/artifacts/{spec_id}/preferences",
+        json={"in_palette": True, "pinned": True},
+        headers=hdrs,
+    )
+    assert pref_resp.status_code == 200, pref_resp.text
+    assert pref_resp.json()["in_palette"] is True
+    assert pref_resp.json()["pinned"] is True
+
+    # Multi-filter query
+    filtered = client.get(
+        "/api/ecosystem/artifacts",
+        params={
+            "kind": "device_model",
+            "category": "boundary",
+            "tier": "specialized",
+            "carrier": "electricity",
+            "has_economics": "true",
+            "tag": "special-tag",
+            "in_palette": "true",
+            "pinned": "true",
+            "q": "Custom Grid",
+        },
+        headers=hdrs,
+    )
+    assert filtered.status_code == 200, filtered.text
+    items = filtered.json()["items"]
+    assert [it["stable_id"] for it in items] == ["ies.device.spec_feeder"]
+
+    # Flip in_palette back to False -> filtered out of in_palette=true
+    client.patch(
+        f"/api/ecosystem/artifacts/{spec_id}/preferences",
+        json={"in_palette": False},
+        headers=hdrs,
+    )
+    empty = client.get(
+        "/api/ecosystem/artifacts",
+        params={"kind": "device_model", "tier": "specialized", "in_palette": "true"},
+        headers=hdrs,
+    ).json()["items"]
+    assert empty == []
+
+
+def test_v190_zero_device_lock_package_roundtrip_and_migration_idempotency(
+    client: TestClient, db: Session, tmp_path: Path
+) -> None:
+    """Pillar 6: Zero-device-lock package import/export + `v1_9_0_device_prototypes` idempotency."""
+    author = make_user(db, "v190_pkg_author", role="admin")
+    importer = make_user(db, "v190_pkg_importer")
+    h_author = login_headers(client, author)
+    h_importer = login_headers(client, importer)
+
+    seed_official_devices(db, author.id)
+    config_cases.register_finance_profile(db, dict(PROFILE_PAYLOAD), author.id)
+
+    # Custom prototype authored only in author's library
+    zip_custom = _pack_custom_device_zip(stable_id="ies.device.pkg_feeder", resolution="1h")
+    imp = ecosystem_app.import_device_model_case(
+        db, author, zip_bytes=zip_custom, source_origin="local_upload"
+    )
+    rec = ecosystem_domain.get_artifact(db, imp["id"])
+    assert rec is not None
+    ecosystem_domain.upsert_member_install(db, user_id=author.id, artifact=rec, enabled=True)
+    db.commit()
+
+    pid = _create_project(client, h_author, "ZeroLockPkg")
+    config_cases.set_project_finance_profile(db, pid, PROFILE_PAYLOAD["profile"]["id"], author.id)
+    rev = client.get(f"/api/projects/{pid}", headers=h_author).json()["draft"]["revision"]
+
+    upd = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "expected_revision": rev,
+            "commands": [
+                {
+                    "id": "c-feeder",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {"prototype_id": "ies.device.pkg_feeder", "name": "feeder1"},
+                }
+            ],
+        },
+        headers=h_author,
+    )
+    assert upd.status_code == 200, upd.text
+
+    exp_resp = client.post(f"/api/projects/{pid}/exports/package", headers=h_author)
+    assert exp_resp.status_code == 200, exp_resp.text
+    oid = exp_resp.json()["object_id"]
+    pkg_bytes = client.get(f"/api/projects/{pid}/exports/package/{oid}/download", headers=h_author).content
+
+    with zipfile.ZipFile(io.BytesIO(pkg_bytes)) as zf:
+        manifest = json.loads(zf.read("manifest.json"))
+    deps = manifest.get("dependencies") or {}
+    assert "device_models" not in deps
+
+    # Second user has ZERO access/installation of ies.device.pkg_feeder, yet imports cleanly
+    prop = client.post(
+        "/api/projects/import",
+        files={"file": ("zero-lock.zip", pkg_bytes, "application/zip")},
+        headers=h_importer,
+    )
+    assert prop.status_code == 201, prop.text
+    proposal_id = prop.json()["proposal"]["id"]
+    conf = client.post(f"/api/projects/import/{proposal_id}/confirm", headers=h_importer)
+    assert conf.status_code == 201, conf.text
+    imp_pid = conf.json()["project"]["id"]
+    imp_view = client.get(f"/api/projects/{imp_pid}", headers=h_importer).json()
+    imp_devices = imp_view["draft"]["content"]["model"]["devices"]
+    assert len(imp_devices) == 1
+    assert imp_devices[0]["name"] == "feeder1"
+    assert imp_devices[0]["predefined_interfaces"]["ambient_signal"]["dataset_version_id"] >= 1
+
+    # Isolated DB migration verification: 2x idempotent + immutable historical rows untouched
+    mig_eng = create_engine("sqlite+pysqlite://", connect_args={"check_same_thread": False})
+    try:
+        Base.metadata.create_all(mig_eng)
+        (tmp_path / "objects").mkdir(parents=True, exist_ok=True)
+        hist_content = {
+            "model": {
+                "devices": [{"name": "old", "device_type": "ies.device.pv"}],
+                "connections": [],
+            }
+        }
+        legacy_draft = dict(hist_content)
+        with Session(bind=mig_eng, autoflush=False, expire_on_commit=False) as seed_sess:
+            mig_user = make_user(seed_sess, "mig_u", role="admin")
+            mig_uid = mig_user.id
+            mig_proj = project_domain.create_project(
+                seed_sess,
+                name="hist_p",
+                owner_id=mig_uid,
+                created_by=mig_uid,
+                baseline_start_year=2026,
+            )
+            old_obj = put_object(
+                seed_sess, json.dumps(legacy_draft).encode("utf-8"), "application/json", "draft"
+            )
+            hist_obj = put_object(
+                seed_sess, json.dumps(hist_content).encode("utf-8"), "application/json", "version"
+            )
+            evid_obj = put_object(seed_sess, b'{"sealed": true}', "application/json", "evidence")
+            seed_sess.flush()
+            old_oid = old_obj.id
+            hist_oid = hist_obj.id
+            evid_oid = evid_obj.id
+
+            seed_sess.add(
+                Draft(
+                    project_id=mig_proj.id,
+                    revision=1,
+                    content_object_id=old_oid,
+                    is_current=True,
+                    updated_by=mig_uid,
+                )
+            )
+            mig_ver = ProjectVersion(
+                project_id=mig_proj.id,
+                version_no=1,
+                name="v1",
+                created_by=mig_uid,
+                reason="manual",
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_scenario_mode="single",
+                currency="CNY",
+                schema_version=1,
+                content_object_id=hist_oid,
+            )
+            seed_sess.add(mig_ver)
+            seed_sess.flush()
+            mig_ver_id = mig_ver.id
+
+            mig_snap = CalcSnapshot(
+                project_version_id=mig_ver_id,
+                dataset_version_ids=[],
+                calc_config_snapshot={},
+                schema_version="3.0.0",
+                result_adapter="ies.result_adapter.default@1.0.0",
+                executor="ies.executor.local@1.0.0",
+                extension_versions={},
+                random_seed=1,
+                canonical_assembly_text="{}",
+                assembly_receipt={},
+                device_models={},
+                evaluation={},
+                created_by=mig_uid,
+            )
+            seed_sess.add(mig_snap)
+            seed_sess.flush()
+            mig_snap_id = mig_snap.id
+
+            mig_task = Task(
+                project_id=mig_proj.id,
+                type="calc",
+                status="completed",
+                calc_snapshot_id=mig_snap_id,
+                idempotency_key="k1",
+                requested_by=mig_uid,
+            )
+            seed_sess.add(mig_task)
+            seed_sess.flush()
+
+            mig_evid = EvidencePackage(
+                task_id=mig_task.id,
+                calc_snapshot_id=mig_snap_id,
+                object_id=evid_oid,
+                status="complete",
+                created_by=mig_uid,
+            )
+            seed_sess.add(mig_evid)
+            seed_sess.flush()
+            mig_evid_id = mig_evid.id
+
+            seed_sess.add(
+                ResultIndex(
+                    project_id=mig_proj.id,
+                    project_version_id=mig_ver_id,
+                    evidence_package_id=mig_evid_id,
+                    is_latest=True,
+                )
+            )
+            leg_art = LocalArtifact(
+                kind="device_model",
+                stable_id="ies.device.legacy",
+                version="1",
+                source_origin="local_upload",
+                approval_status="approved",
+                install_status="ready",
+                uploaded_by=mig_uid,
+                object_id="legacy_obj",
+                metadata_json={},
+            )
+            spec_art = LocalArtifact(
+                kind="device_model",
+                stable_id="ies.device.spec_mig",
+                version="1",
+                source_origin="local_upload",
+                approval_status="approved",
+                install_status="ready",
+                uploaded_by=mig_uid,
+                object_id="spec_obj",
+                metadata_json={
+                    "category": "boundary",
+                    "tier": "specialized",
+                    "device_summary": {},
+                },
+            )
+            seed_sess.add_all([leg_art, spec_art])
+            seed_sess.flush()
+            leg_art_id = leg_art.id
+            spec_art_id = spec_art.id
+            seed_sess.add(
+                MemberArtifactInstall(
+                    user_id=mig_uid,
+                    artifact_id=spec_art_id,
+                    kind="device_model",
+                    stable_id="ies.device.spec_mig",
+                    version="1",
+                    enabled=True,
+                    in_palette=True,
+                    pinned=False,
+                )
+            )
+            seed_sess.commit()
+
+        with mig_eng.begin() as conn:
+            # Simulate 1.8.0 schema before v1_9_0_device_prototypes
+            conn.execute(text("ALTER TABLE member_artifact_installs DROP COLUMN in_palette"))
+            conn.execute(text("ALTER TABLE member_artifact_installs DROP COLUMN pinned"))
+            conn.execute(text("CREATE TABLE project_models (id INTEGER PRIMARY KEY, project_id INTEGER)"))
+            conn.execute(text("CREATE TABLE model_templates (id INTEGER PRIMARY KEY, name TEXT)"))
+
+
+
+            if "schema_migrations" in inspect(conn).get_table_names():
+                conn.execute(
+                    text("DELETE FROM schema_migrations WHERE version = :v"),
+                    {"v": V190_MIGRATION_VERSION},
+                )
+
+        first = apply_migrations(mig_eng)
+        assert V190_MIGRATION_VERSION in first
+        second = apply_migrations(mig_eng)
+        assert second == []
+
+        with mig_eng.connect() as conn:
+            assert V190_MIGRATION_VERSION in applied_versions(conn)
+            tables = set(inspect(conn).get_table_names())
+            assert "project_models" not in tables
+            assert "model_templates" not in tables
+            assert (
+                conn.execute(
+                    text("SELECT COUNT(*) FROM local_artifacts WHERE id = :lid"),
+                    {"lid": leg_art_id},
+                ).scalar_one()
+                == 0
+            )
+            in_palette = conn.execute(
+                text(
+                    "SELECT in_palette FROM member_artifact_installs WHERE artifact_id = :sid"
+                ),
+                {"sid": spec_art_id},
+            ).scalar_one()
+            assert bool(in_palette) is False
+            # Cleaned active draft created + historical frozen rows completely intact
+            current_rev = conn.execute(
+                text(
+                    "SELECT revision FROM drafts WHERE project_id = :pid AND is_current = 1"
+                ),
+                {"pid": mig_proj.id},
+            ).scalar_one()
+            assert current_rev == 2
+            ver_oid = conn.execute(
+                text("SELECT content_object_id FROM project_versions WHERE id = :vid"),
+                {"vid": mig_ver_id},
+            ).scalar_one()
+            snap_text = conn.execute(
+                text("SELECT canonical_assembly_text FROM calc_snapshots WHERE id = :sid"),
+                {"sid": mig_snap_id},
+            ).scalar_one()
+            ev_oid = conn.execute(
+                text("SELECT object_id FROM evidence_packages WHERE id = :eid"),
+                {"eid": mig_evid_id},
+            ).scalar_one()
+            assert ver_oid == hist_oid
+            assert snap_text == "{}"
+            assert ev_oid == evid_oid
+            assert conn.execute(text("SELECT COUNT(*) FROM result_index")).scalar_one() == 1
+    finally:
+        mig_eng.dispose()

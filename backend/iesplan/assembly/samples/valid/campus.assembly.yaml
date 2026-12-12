@@ -1,209 +1,779 @@
 schema: ies.assembly
 schema_version: "1.0.0"
-
 assembly:
   id: campus_demo
   name: 园区最小算例
-
 project_baseline:
   resolution: 1h
-  start_year: 2026
   scenario_mode: single
-
+  start_year: 2026
 devices:
-  grid:
-    definition:
-      id: ies.device.grid_connection
-    asset_origin: existing
-    properties:
-      max_import_power_kw:
-        value: 800
-        unit: kW
-      max_export_power_kw:
-        value: 200
-        unit: kW
-    predefined_interfaces: {}
-    economics:
-      energy_tariffs:
-        electricity_import:
-          direction: purchase
-          tax_category: op_elec
-          aggregation: integrate_positive
-          pricing:
-            kind: constant
-            value:
-              value: "0.7"
-              unit: CNY/kWh
-        electricity_export:
-          direction: sale
-          tax_category: op_elec
-          aggregation: integrate_positive
-          pricing:
-            kind: constant
-            value:
-              value: "0.4"
-              unit: CNY/kWh
-  pv1:
-    definition:
-      id: ies.device.pv
-    asset_origin: new
-    properties:
-      rated_capacity_kwp:
-        value: 300
-        unit: kWp
-    predefined_interfaces:
-      solar_irradiance:
-        mode: data_repeat
-        path: data/pv_irradiance.data.csv
-      ambient_temperature:
-        mode: constant
-        value: 25
-    economics:
-      construction:
-        - id: equip
-          tax_category: cap_equip
-          fixed:
-            value: "0"
-            unit: CNY
-          linear:
-            - property: rated_capacity_kwp
-              unit_cost:
-                value: "3500"
-                unit: CNY/kW
-      maintenance:
-        - id: annual_om
-          kind: annual_constant
-          tax_category: op_maint
-          property: rated_capacity_kwp
-          unit_cost:
-            value: "35"
-            unit: CNY/kW/a
-        - id: var_om
-          kind: interface_flow
-          tax_category: op_maint
-          interface: electric_out
-          aggregation: integrate_positive
-          unit_cost:
-            value: "0.01"
-            unit: CNY/kWh
   bat1:
-    definition:
-      id: ies.device.battery
+    names:
+      en-US: Battery Storage
+      zh-CN: 电池储能
     asset_origin: new
+    source_prototype:
+      id: ies.device.battery
+      revision: 3
     properties:
       capacity_kwh:
-        value: 400
+        engineering_semantics:
+          description:
+            en-US: "Rated nominal energy storage capacity E_nom (kWh), defining the usable energy window [min_soc·E_nom, max_soc·E_nom]."
+            zh-CN: "电池储能系统额定储能量上限 E_nom（单位：kWh），与最小/最大荷电状态共同决定可用能量窗口 [min_soc·E_nom, max_soc·E_nom]。"
+          impact:
+            en-US: "Governs total peak-shaving energy capacity; can be set as a capacity planning variable (e.g., enter 2000 for a 2 MWh container)."
+            zh-CN: 决定可移峰填谷的总电量；容量规划优化时可将该参数设为规划变量，按实际电池舱标称电量填写（如 2 MWh 填 2000）。
+          label:
+            en-US: Storage capacity
+            zh-CN: 储能容量
         unit: kWh
+        valid_range:
+          maximum: 10000000
+          minimum: 0
+        value: 400
+      charge_efficiency:
+        engineering_semantics:
+          description:
+            en-US: "One-way AC-to-storage charging efficiency η_ch (dimensionless, [0.5, 1]), entering ΔE_ch = charge[t]·η_ch·Δt."
+            zh-CN: "交流侧输入电能转化为电池内部存储能量的单程能量效率 η_ch（无量纲，区间 [0.5, 1]），满足 ΔE_ch = charge[t]·η_ch·Δt。"
+          example:
+            en-US: "Example: 0.95 (95%)"
+            zh-CN: "例：0.95（表示 95%）"
+          impact:
+            en-US: "Enter as a decimal (0.95 for 95%); LFP systems with PCS typically range 0.92–0.96 one-way (85–92% round-trip)."
+            zh-CN: "按小数填写（95% 填 0.95）；磷酸铁锂储能含 PCS 单程效率通常取 0.92～0.96，往返效率约 η_ch × η_dis（0.85～0.92）。"
+          label:
+            en-US: Charging efficiency
+            zh-CN: 充入效率
+        unit: "1"
+        valid_range:
+          maximum: 1
+          minimum: 0.5
+        value: 0.95
+      cycle_life:
+        engineering_semantics:
+          description:
+            en-US: Nominal rated equivalent full charge-discharge cycle life of the battery system (dimensionless technical constant).
+            zh-CN: 电池系统额定等效全充全放循环次数参考值（无量纲标称技术常量）。
+          impact:
+            en-US: Reference specification for planning or replacement scheduling (typically 6000–10000 cycles for LFP); model cell replacement costs in task maintenance expenses.
+            zh-CN: 供规划约束或全周期大修换新计划参考；磷酸铁锂储能电芯常规在 6000～10000 次，若需在运行第 10～12 年换电芯可在任务评价维护支出中配置。
+          label:
+            en-US: Cycle life
+            zh-CN: 循环寿命
+        unit: "1"
+        valid_range:
+          maximum: 20000
+          minimum: 100
+        value: 6000
+      discharge_efficiency:
+        engineering_semantics:
+          description:
+            en-US: "One-way storage-to-AC discharging efficiency η_dis (dimensionless, [0.5, 1]), entering ΔE_dis = (discharge[t]/η_dis)·Δt."
+            zh-CN: "电池内部释放能量转化为交流侧输出电能的单程能量效率 η_dis（无量纲，区间 [0.5, 1]），满足 ΔE_dis = (discharge[t]/η_dis)·Δt。"
+          impact:
+            en-US: "Enter as a decimal (0.95 for 95%); together with charging efficiency, sets the minimum peak-to-valley tariff ratio needed for profitable arbitrage."
+            zh-CN: "按小数填写（95% 填 0.95）；与充入效率共同决定峰谷套利所需的最低电价差门槛（需满足峰价/谷价 > 1/(η_ch·η_dis) 才具套利空间）。"
+          label:
+            en-US: Discharging efficiency
+            zh-CN: 放出效率
+        unit: "1"
+        valid_range:
+          maximum: 1
+          minimum: 0.5
+        value: 0.95
+      initial_soc:
+        engineering_semantics:
+          description:
+            en-US: "Initial state of charge fraction SOC_0 prior to step t=0 (dimensionless, [0, 1]), initializing E[-1] = SOC_0·E_nom."
+            zh-CN: "计算起点（t=0 之前）电池已存储能量占额定容量的初始荷电比例 SOC_0（无量纲，区间 [0, 1]），约束 E[0] = SOC_0·E_nom。"
+          impact:
+            en-US: "Keep within [min_soc, max_soc]; 0.5 (half-charged) is standard and has negligible impact on multi-year economics."
+            zh-CN: "须落在 [min_soc, max_soc] 区间内，常规长周期仿真取 0.5（半电状态）即可，对多年总收益影响极小。"
+          label:
+            en-US: Initial state of charge
+            zh-CN: 初始荷能状态
+        unit: "1"
+        valid_range:
+          maximum: 1
+          minimum: 0
+        value: 0.5
+      max_soc:
+        engineering_semantics:
+          description:
+            en-US: "Upper bound SOC_max on stored energy fraction at every step (dimensionless, [0.5, 1]): stored_energy[t] ≤ SOC_max·E_nom."
+            zh-CN: "任意时间步允许充电至的最高荷电比例上限 SOC_max（无量纲，区间 [0.5, 1]），满足 stored_energy[t] ≤ SOC_max·E_nom。"
+          impact:
+            en-US: "Prevents overcharging; typically 0.9–0.95, with (max_soc − min_soc) determining usable depth of discharge (DOD)."
+            zh-CN: 防止过充并延长循环寿命；通常设 0.9～0.95，与 min_soc 之差（max_soc − min_soc）即为实际可用放电深度（DOD）。
+          label:
+            en-US: Maximum state of charge
+            zh-CN: 最大荷能状态
+        unit: "1"
+        valid_range:
+          maximum: 1
+          minimum: 0.5
+        value: 0.9
+      min_soc:
+        engineering_semantics:
+          description:
+            en-US: "Lower bound SOC_min on stored energy fraction at every step (dimensionless, [0, 0.5]): stored_energy[t] ≥ SOC_min·E_nom."
+            zh-CN: "任意时间步允许放电至的最低荷电比例下限 SOC_min（无量纲，区间 [0, 0.5]），满足 stored_energy[t] ≥ SOC_min·E_nom。"
+          impact:
+            en-US: "Prevents deep-discharge degradation; LFP systems typically use 0.1 (10% reserve), while higher values reduce usable capacity."
+            zh-CN: "防止过放损伤电池寿命；磷酸铁锂电池通常设 0.1（保留 10% 浅放裕度），调高会减少可用有效电量。"
+          label:
+            en-US: Minimum state of charge
+            zh-CN: 最小荷能状态
+        unit: "1"
+        valid_range:
+          maximum: 0.5
+          minimum: 0
+        value: 0.1
       rated_power_kw:
-        value: 200
+        engineering_semantics:
+          description:
+            en-US: "Bidirectional PCS active power ceiling P_rated (kW) bounding both charge[t] and discharge[t]."
+            zh-CN: "变流器（PCS）允许的双向有功功率上界 P_rated（单位：kW），同时约束充电功率 charge[t] 与放电功率 discharge[t]。"
+          impact:
+            en-US: "Sets maximum instantaneous peak-shaving power; typical 2-hour C&I systems pair 500 kW PCS with 1000 kWh capacity."
+            zh-CN: 决定削峰降需量的最大瞬时功率能力；常规工商业 2 小时储能系统通常按容量/功率 = 2h 配置（如 1000 kWh 配 500 kW）。
+          label:
+            en-US: Rated charge and discharge power
+            zh-CN: 额定充放功率
         unit: kW
+        valid_range:
+          maximum: 1000000
+          minimum: 0
+        value: 200
+    interfaces:
+      electricity:
+        carrier: electricity
+        engineering_semantics:
+          description:
+            en-US: "Bidirectional net active power exchanged with the electric bus (kW), defined by electricity[t] = discharge[t] − charge[t]."
+            zh-CN: "电池储能系统与交流电母线之间的双向净交换有功功率（单位：kW），由方程 electricity[t] = discharge[t] − charge[t] 唯一定义。"
+          direction:
+            en-US: Positive (+) discharges power to the bus; negative (−) draws charging power from the bus.
+            zh-CN: 正值（+）表示电池向母线放电供电，负值（−）表示从母线充电取电。
+          impact:
+            en-US: "Connect directly to the electric bus; in dispatch curves, values above zero indicate discharging and below zero indicate charging."
+            zh-CN: 直接连接园区交流电母线；查看结果出力曲线时，零轴上方为放电、零轴下方为充电。
+          label:
+            en-US: Electric power exchange
+            zh-CN: 电力交换
+        type: bidirectional
+        unit: kW
+        valid_range:
+          maximum: null
+          minimum: null
     predefined_interfaces: {}
+    equations:
+      relations:
+        - expression: "electricity[t] = discharge[t] - charge[t]"
+          id: power_balance
+        - expression: "charge[t] * discharge[t] = 0"
+          id: charge_discharge_exclusivity
+        - expression: "stored_energy[t] = stored_energy[t-1] + (charge[t] * charge_efficiency - discharge[t] / discharge_efficiency) * step_duration"
+          id: energy_update
+        - expression: "above_minimum[t] = stored_energy[t] - min_soc * capacity_kwh"
+          id: minimum_energy
+        - expression: "below_maximum[t] = max_soc * capacity_kwh - stored_energy[t]"
+          id: maximum_energy
+      variables:
+        above_minimum:
+          unit: kWh
+          valid_range:
+            maximum: null
+            minimum: 0
+        below_maximum:
+          unit: kWh
+          valid_range:
+            maximum: null
+            minimum: 0
+        charge:
+          unit: kW
+          valid_range:
+            maximum:
+              property_ref: rated_power_kw
+            minimum: 0
+        discharge:
+          unit: kW
+          valid_range:
+            maximum:
+              property_ref: rated_power_kw
+            minimum: 0
+        stored_energy:
+          initial:
+            expression: initial_soc * capacity_kwh
+          unit: kWh
+          valid_range:
+            maximum: null
+            minimum: 0
     economics:
       construction:
         - id: equip
-          tax_category: cap_equip
           linear:
             - property: capacity_kwh
               unit_cost:
                 value: "900"
                 unit: CNY/kWh
+          tax_category: cap_equip
       maintenance:
         - id: annual_om
           kind: annual_constant
-          tax_category: op_maint
           property: capacity_kwh
+          tax_category: op_maint
           unit_cost:
             value: "18"
             unit: CNY/kWh/a
-  hp1:
-    definition:
-      id: ies.device.heat_pump
-    asset_origin: new
+  elec_load:
+    names:
+      en-US: Electric Load
+      zh-CN: 电负荷
+    asset_origin: existing
+    source_prototype:
+      id: ies.device.electric_load
+      revision: 3
     properties:
-      rated_heat_kw:
-        value: 600
+      peak_power_kw:
+        engineering_semantics:
+          description:
+            en-US: "Nominal design peak electric load constant (kW); hourly balance follows electricity_in[t] = electricity_demand[t]."
+            zh-CN: "电负荷节点的设计峰值功率标称常量（单位：kW）；节点逐时平衡方程固定为 electricity_in[t] = electricity_demand[t]。"
+          impact:
+            en-US: Recorded for design reference or financial/planning references only; does not clip the bound demand curve.
+            zh-CN: 仅作设计峰值记录或供财务/规划约束引用，不直接截断绑定的逐时负荷序列，常规可填负荷曲线最大值或保持 0。
+          label:
+            en-US: Design peak electric load
+            zh-CN: 设计峰值电负荷
         unit: kW
-      cop:
-        value: 3.5
-        unit: "1"
+        valid_range:
+          maximum: 10000000
+          minimum: 0
+        value: 100
+    interfaces:
+      electricity_demand:
+        carrier: electricity
+        engineering_semantics:
+          description:
+            en-US: Active electric power demand required at every step (kW).
+            zh-CN: 每个时间步必须被严格满足的电负荷有功功率需求（单位：kW）。
+          impact:
+            en-US: Bind a power-unit (kW) load CSV and ensure combined supply plus grid import capacity exceeds the demand peak to avoid infeasibility.
+            zh-CN: 须绑定园区实测或典型电负荷功率 CSV（单位 kW，而非每步电量 kWh），确保装机与电网购电上限大于负荷峰值以免求解不可行。
+          label:
+            en-US: Electric demand series
+            zh-CN: 电负荷序列
+        type: predefined
+        unit: kW
+        valid_range:
+          maximum: null
+          minimum: 0
+      electricity_in:
+        carrier: electricity
+        engineering_semantics:
+          description:
+            en-US: Active electric power drawn by the load from the electric bus (kW).
+            zh-CN: 负荷节点从交流电母线吸收的有功电功率（单位：kW）。
+          direction:
+            en-US: Positive (+) flows from the electric bus into the load.
+            zh-CN: 正值（+）表示电功率由母线流入负荷节点。
+          label:
+            en-US: Electricity input
+            zh-CN: 电输入
+        type: in
+        unit: kW
+        valid_range:
+          maximum: null
+          minimum: 0
+    predefined_interfaces:
+      electricity_demand:
+        mode: data_repeat
+        path: data/campus_load.data.csv
+    equations:
+      relations:
+        - expression: "electricity_in[t] = electricity_demand[t]"
+          id: serve
+      variables: {}
+  grid:
+    names:
+      en-US: Grid Connection
+      zh-CN: 电网连接
+    asset_origin: existing
+    source_prototype:
+      id: ies.device.grid_connection
+      revision: 3
+    properties:
+      max_export_power_kw:
+        engineering_semantics:
+          description:
+            en-US: "Upper bound on reverse power export to the external grid (kW): electricity_export[t] ≤ max_export_power_kw, mutually exclusive with import."
+            zh-CN: "项目向外部公共电网反送上网的有功功率上界（单位：kW），约束 electricity_export[t] ≤ max_export_power_kw，且与购电满足互斥关系 electricity_export[t]·electricity_import[t] = 0。"
+          impact:
+            en-US: Keep 0 for zero-export / anti-islanding campuses; set to the utility-approved export limit when surplus feed-in is allowed.
+            zh-CN: 若园区执行“自发自用、禁止余电上网（防逆流）”保持 0 即可；允许余电上网时填入电网批复的最大并网反送功率。
+          label:
+            en-US: Maximum grid export power
+            zh-CN: 售电功率上限
+        unit: kW
+        valid_range:
+          maximum: 200000
+          minimum: 0
+        value: 200
+      max_import_power_kw:
+        engineering_semantics:
+          description:
+            en-US: "Upper bound on active power imported from the external grid into the project bus (kW): electricity_import[t] ≤ max_import_power_kw."
+            zh-CN: "外部公共电网向项目交流母线单向供电的有功功率上界（单位：kW），约束 electricity_import[t] ≤ max_import_power_kw。"
+          impact:
+            en-US: Set to campus transformer or utility contract capacity (kW); initial value is 0—leaving it at 0 blocks all grid imports and can cause infeasibility.
+            zh-CN: 按园区配电变压器总容量（kVA × 功率因数）或报装受电容量填写；默认为 0，若忘改会导致无法从电网购电而求解不可行。
+          label:
+            en-US: Maximum grid import power
+            zh-CN: 购电功率上限
+        unit: kW
+        valid_range:
+          maximum: 200000
+          minimum: 0
+        value: 800
+    interfaces:
+      electricity_export:
+        carrier: electricity
+        engineering_semantics:
+          description:
+            en-US: "Non-negative active power exported from the campus bus to the utility grid (kW), bound to feed-in sale tariffs."
+            zh-CN: 园区母线向外部公共电网反送上网的非负有功功率（单位：kW），常用于经济绑定中的余电上网结算。
+          direction:
+            en-US: Positive (+) sends surplus campus power into the external grid (export).
+            zh-CN: 正值（+）表示园区余电送入外部电网（上网售电）。
+          label:
+            en-US: Grid export power
+            zh-CN: 售电功率
+        type: in
+        unit: kW
+        valid_range:
+          maximum:
+            property_ref: max_export_power_kw
+          minimum: 0
+      electricity_import:
+        carrier: electricity
+        engineering_semantics:
+          description:
+            en-US: "Non-negative active power supplied by the external grid to the campus bus (kW), bound to import tariffs and monthly demand charges."
+            zh-CN: 外部公共电网向园区母线供给的非负有功功率（单位：kW），常用于经济绑定中的购电计费与自然月最大需量计量。
+          direction:
+            en-US: Positive (+) supplies power from the utility grid into the campus bus (import).
+            zh-CN: 正值（+）表示外网向园区母线供电（购电）。
+          label:
+            en-US: Grid import power
+            zh-CN: 购电功率
+        type: out
+        unit: kW
+        valid_range:
+          maximum:
+            property_ref: max_import_power_kw
+          minimum: 0
     predefined_interfaces: {}
+    equations:
+      relations:
+        - expression: "electricity_export[t] * electricity_import[t] = 0"
+          id: import_export_exclusivity
+      variables: {}
+    economics:
+      energy_tariffs:
+        electricity_export:
+          aggregation: integrate_positive
+          direction: sale
+          pricing:
+            kind: constant
+            value:
+              value: "0.4"
+              unit: CNY/kWh
+          tax_category: op_elec
+        electricity_import:
+          aggregation: integrate_positive
+          direction: purchase
+          pricing:
+            kind: constant
+            value:
+              value: "0.7"
+              unit: CNY/kWh
+          tax_category: op_elec
+  heat_load:
+    names:
+      en-US: Heat Load
+      zh-CN: 热负荷
+    asset_origin: existing
+    source_prototype:
+      id: ies.device.heat_load
+      revision: 3
+    properties:
+      peak_heat_kw:
+        engineering_semantics:
+          description:
+            en-US: "Nominal design peak heating load constant (kW); hourly balance follows heat_in[t] = heat_demand[t]."
+            zh-CN: "热负荷节点的设计峰值热功率标称常量（单位：kW）；逐时平衡方程固定为 heat_in[t] = heat_demand[t]。"
+          impact:
+            en-US: Reference property only; does not clip the bound heating demand series.
+            zh-CN: 仅作设计参考或约束引用，不截断绑定的逐时热负荷序列，可按热负荷峰值填写或保持 0。
+          label:
+            en-US: Design peak heating load
+            zh-CN: 设计峰值热负荷
+        unit: kW
+        valid_range:
+          maximum: 10000000
+          minimum: 0
+        value: 150
+    interfaces:
+      heat_demand:
+        carrier: heat
+        engineering_semantics:
+          description:
+            en-US: Heating power demand required at every step (kW).
+            zh-CN: 每个时间步必须被严格满足的供热热功率需求（单位：kW）。
+          impact:
+            en-US: Bind a heating power CSV (kW) and ensure total heating capacity covers peak demand to avoid infeasibility.
+            zh-CN: 绑定采暖/工艺热负荷功率 CSV（kW），确保热源总出力上限覆盖严寒峰值负荷以免求解不可行。
+          label:
+            en-US: Heat demand series
+            zh-CN: 热负荷序列
+        type: predefined
+        unit: kW
+        valid_range:
+          maximum: null
+          minimum: 0
+      heat_in:
+        carrier: heat
+        engineering_semantics:
+          description:
+            en-US: Thermal power drawn by the load from the heating bus (kW).
+            zh-CN: 负荷节点从供热母线吸收的热功率（单位：kW）。
+          direction:
+            en-US: Positive (+) flows from the heat bus into the load.
+            zh-CN: 正值（+）表示热功率由热母线流入负荷节点。
+          label:
+            en-US: Heat input
+            zh-CN: 热输入
+        type: in
+        unit: kW
+        valid_range:
+          maximum: null
+          minimum: 0
+    predefined_interfaces:
+      heat_demand:
+        mode: data_repeat
+        path: data/campus_heat.data.csv
+    equations:
+      relations:
+        - expression: "heat_in[t] = heat_demand[t]"
+          id: serve
+      variables: {}
+  hp1:
+    names:
+      en-US: Heat Pump
+      zh-CN: 热泵
+    asset_origin: new
+    source_prototype:
+      id: ies.device.heat_pump
+      revision: 3
+    properties:
+      cop:
+        engineering_semantics:
+          description:
+            en-US: "Useful thermal output divided by electric input (dimensionless COP), satisfying heat_out[t] = electricity_in[t] · COP."
+            zh-CN: "有效热或冷输出功率与输入电功率之比 COP（无量纲），满足 heat_out[t] = electricity_in[t] · COP。"
+          impact:
+            en-US: Higher COP lowers electricity use per unit of heat; typical seasonal COP is 2.5–3.5 for air-source and 3.5–4.8 for ground/water-source heat pumps.
+            zh-CN: COP 越高单位制热耗电越少；空气源热泵综合季节能效通常取 2.5～3.5，水源/地源热泵通常取 3.5～4.8。
+          label:
+            en-US: Coefficient of performance
+            zh-CN: 性能系数
+        unit: "1"
+        valid_range:
+          maximum: 6.5
+          minimum: 2.0
+        value: 3.5
+      rated_heat_kw:
+        engineering_semantics:
+          description:
+            en-US: "Sustained useful heating output ceiling Q_rated (kW), bounding heat_out[t] ≤ Q_rated."
+            zh-CN: "热泵机组持续供热出力上界 Q_rated（单位：kW），约束 heat_out[t] ≤ Q_rated。"
+          impact:
+            en-US: Size against design heat demand or optimize as a planning variable; pair with gas boilers or thermal storage for peak shaving.
+            zh-CN: 按设计热负荷规模填写或设为规划容量变量；容量不足时需由燃气锅炉或蓄热罐协同补峰。
+          label:
+            en-US: Rated heating power
+            zh-CN: 额定供热功率
+        unit: kW
+        valid_range:
+          maximum: 1000000
+          minimum: 0
+        value: 600
+    interfaces:
+      electricity_in:
+        carrier: electricity
+        engineering_semantics:
+          description:
+            en-US: Active electric power drawn from the electric bus by the heat pump (kW).
+            zh-CN: 热泵压缩机与辅机从电母线吸收的有功电功率（单位：kW）。
+          direction:
+            en-US: Positive (+) flows from the electric bus into the heat pump.
+            zh-CN: 正值（+）表示电功率流入热泵设备。
+          label:
+            en-US: Electricity input
+            zh-CN: 电输入
+        type: in
+        unit: kW
+        valid_range:
+          maximum: null
+          minimum: 0
+      heat_out:
+        carrier: heat
+        engineering_semantics:
+          description:
+            en-US: Useful thermal power supplied to the heating bus (kW).
+            zh-CN: 热泵向供热母线输出的有效热功率（单位：kW）。
+          direction:
+            en-US: Positive (+) supplies thermal power to the heat bus.
+            zh-CN: 正值（+）表示热功率由设备向热母线供给。
+          label:
+            en-US: Heat output
+            zh-CN: 供热输出
+        type: out
+        unit: kW
+        valid_range:
+          maximum:
+            property_ref: rated_heat_kw
+          minimum: 0
+    predefined_interfaces: {}
+    equations:
+      relations:
+        - expression: "heat_out[t] = electricity_in[t] * cop"
+          id: heat_conversion
+      variables: {}
     economics:
       construction:
         - id: equip
-          tax_category: cap_equip
           linear:
             - property: rated_heat_kw
               unit_cost:
                 value: "2800"
                 unit: CNY/kW
+          tax_category: cap_equip
       maintenance:
         - id: annual_om
           kind: annual_constant
-          tax_category: op_maint
           property: rated_heat_kw
+          tax_category: op_maint
           unit_cost:
             value: "28"
             unit: CNY/kW/a
-        - id: var_om
+        - aggregation: integrate_positive
+          id: var_om
+          interface: electricity_in
           kind: interface_flow
           tax_category: op_maint
-          interface: electricity_in
-          aggregation: integrate_positive
           unit_cost:
             value: "0.008"
             unit: CNY/kWh
-  elec_load:
-    definition:
-      id: ies.device.electric_load
-    asset_origin: existing
+  pv1:
+    names:
+      en-US: Photovoltaic (PV)
+      zh-CN: 光伏
+    asset_origin: new
+    source_prototype:
+      id: ies.device.pv
+      revision: 3
     properties:
-      peak_power_kw:
-        value: 100
+      rated_capacity_kwp:
+        engineering_semantics:
+          description:
+            en-US: "Nameplate peak capacity under Standard Test Conditions (irradiance G_ref and temperature T_stc), in kWp."
+            zh-CN: 标准测试条件（STC：辐照度 G_ref、组件温度 T_stc）下的直流/等效铭牌峰值装机功率（单位：kWp）。
+          impact:
+            en-US: "Enter planned installed capacity (~8–10 m² roof area per kWp), or declare it as a sizing variable on the Planning page."
+            zh-CN: 按拟建屋顶或场地可安装光伏总容量填写（约 8～10 m² 彩钢瓦屋顶装 1 kWp）；参与容量优化时可在规划页将其设为决策变量。
+          label:
+            en-US: PV peak capacity
+            zh-CN: 光伏峰值功率
+        unit: kWp
+        valid_range:
+          maximum: 1000000
+          minimum: 0
+        value: 300
+      reference_irradiance:
+        engineering_semantics:
+          description:
+            en-US: "Standard Test Condition reference irradiance G_ref (W/m²) normalizing incident irradiance G[t]/G_ref."
+            zh-CN: "标准测试条件（STC）参考太阳辐照度 G_ref（单位：W/m²），用于将入射辐照度归一化为标称出力比 G[t]/G_ref。"
+          impact:
+            en-US: Fixed at 1000 W/m² under IEC STC; keep 1000 unless using non-STC nameplate ratings.
+            zh-CN: 国际标准 STC 固定为 1000 W/m²，常规项目保持默认即可，切勿随意改动以免发电量整体成倍缩放。
+          label:
+            en-US: Reference irradiance
+            zh-CN: 参考辐照度
+        unit: W/m2
+        valid_range:
+          maximum: null
+          minimum: 0
+        value: 1000
+      stc_reference_temperature:
+        engineering_semantics:
+          description:
+            en-US: "STC thermodynamic reference temperature T_stc (kelvin, standard 298.15 K) serving as the zero-derating baseline in (T_amb[t] − T_stc)."
+            zh-CN: "标准测试条件（STC）参考热力学温度 T_stc（单位：K，默认 298.15 K），在 SI 温度差 (T_amb[t] − T_stc) 中作为零衰减基准点。"
+          impact:
+            en-US: Equivalent to 25 °C (25 + 273.15 = 298.15 K); must remain in kelvin because the equation evaluates in SI units—keep 298.15 for standard modules.
+            zh-CN: 对应工程常用的 25 ℃（25 + 273.15 = 298.15 K）；因温度修正方程在 SI 绝对温标下求值，此处必须填开尔文，常规项目保持默认 298.15 即可。
+          label:
+            en-US: Standard test reference temperature
+            zh-CN: 标准试验参考温度
+        unit: K
+        valid_range:
+          maximum: null
+          minimum: 0
+        value: 298.15
+      temp_coeff:
+        engineering_semantics:
+          description:
+            en-US: "Fractional output power change per kelvin temperature rise α_T (1/K, negative), entering 1 + α_T·(T_amb[t] − T_stc)."
+            zh-CN: "温度每升高 1 K（或 1 ℃）时光伏输出功率的相对变化率 α_T（单位：1/K，负值），参与线性修正项 1 + α_T·(T_amb[t] − T_stc)。"
+          example:
+            en-US: "Example: -0.004 (-0.4%/°C)"
+            zh-CN: "例：-0.004（对应 -0.4%/℃）"
+          impact:
+            en-US: "Enter as a negative decimal (-0.0035 to -0.004 for crystalline silicon, i.e., -0.35% to -0.40%/°C)."
+            zh-CN: "按小数负数填写：常规单晶硅组件约 -0.0035～-0.004（即 -0.35%/℃～-0.40%/℃），绝对值越大夏季高温发电衰减越明显。"
+          label:
+            en-US: Power temperature coefficient
+            zh-CN: 功率温度系数
+        unit: "1"
+        valid_range:
+          maximum: 0
+          minimum: -0.01
+        value: -0.004
+    interfaces:
+      ambient_temperature:
+        carrier: environment
+        engineering_semantics:
+          description:
+            en-US: "Step-wise ambient dry-bulb temperature (°C), automatically converted to kelvin during compilation for temperature derating."
+            zh-CN: 每个时间步的室外环境干球温度（单位：°C），编译求解时自动换算为开尔文参与温度效率修正。
+          impact:
+            en-US: "Bind local hourly temperature series, or select Constant mode with annual mean temperature (e.g., 18 or 25 °C) if unavailable."
+            zh-CN: 可绑定当地逐时气温序列，若暂缺气温数据可在来源模式选“固定常值”填年均气温（如 18 或 25）。
+          label:
+            en-US: Ambient temperature
+            zh-CN: 环境温度
+        type: predefined
+        unit: °C
+        valid_range:
+          maximum: 60
+          minimum: -50
+      electric_out:
+        carrier: electricity
+        engineering_semantics:
+          description:
+            en-US: Active electric power supplied by the PV array to the electric bus after irradiance and temperature adjustment (kW).
+            zh-CN: 光伏阵列经辐照与温度修正后向交流电母线输出的有功功率（单位：kW）。
+          direction:
+            en-US: Positive (+) supplies active power to the electric bus.
+            zh-CN: 正值（+）表示设备向电母线供电输出。
+          impact:
+            en-US: Connect to the campus electric bus; model curtailment via bus balance or system equations if required.
+            zh-CN: 连接至园区交流电母线；若系统需允许弃光，可在拓扑或系统方程中配置弃光分流。
+          label:
+            en-US: Electric output
+            zh-CN: 电输出
+        type: out
         unit: kW
+        valid_range:
+          maximum: null
+          minimum: 0
+      solar_irradiance:
+        carrier: solar
+        engineering_semantics:
+          description:
+            en-US: "Plane-of-array or global incident solar irradiance per step (W/m²), supplied via predefined data binding."
+            zh-CN: 每个时间步入射至光伏组件面的太阳总辐照度（单位：W/m²），须通过数据来源绑定提供。
+          impact:
+            en-US: Bind local 8760h POA or GHI irradiance CSV; nighttime values should be 0.
+            zh-CN: 优先绑定项目当地倾斜面辐照（POA）或水平面总辐照（GHI）8760h 气象 CSV，夜间应为 0。
+          label:
+            en-US: Solar irradiance
+            zh-CN: 太阳辐照度
+        type: predefined
+        unit: W/m2
+        valid_range:
+          maximum: 2000
+          minimum: 0
     predefined_interfaces:
-      electricity_demand:
+      ambient_temperature:
+        mode: constant
+        value: 25
+      solar_irradiance:
         mode: data_repeat
-        path: data/campus_load.data.csv
-  heat_load:
-    definition:
-      id: ies.device.heat_load
-    asset_origin: existing
-    properties:
-      peak_heat_kw:
-        value: 150
-        unit: kW
-    predefined_interfaces:
-      heat_demand:
-        mode: data_repeat
-        path: data/campus_heat.data.csv
-
+        path: data/pv_irradiance.data.csv
+    equations:
+      relations:
+        - expression: "electric_out[t] = rated_capacity_kwp * solar_irradiance[t] / reference_irradiance * (1 + temp_coeff * (ambient_temperature[t] - stc_reference_temperature))"
+          id: pv_generation
+      variables: {}
+    economics:
+      construction:
+        - fixed:
+            value: "0"
+            unit: CNY
+          id: equip
+          linear:
+            - property: rated_capacity_kwp
+              unit_cost:
+                value: "3500"
+                unit: CNY/kW
+          tax_category: cap_equip
+      maintenance:
+        - id: annual_om
+          kind: annual_constant
+          property: rated_capacity_kwp
+          tax_category: op_maint
+          unit_cost:
+            value: "35"
+            unit: CNY/kW/a
+        - aggregation: integrate_positive
+          id: var_om
+          interface: electric_out
+          kind: interface_flow
+          tax_category: op_maint
+          unit_cost:
+            value: "0.01"
+            unit: CNY/kWh
 connections:
-  e_grid_pv:
-    from: pv1.electric_out
-    to: grid.electricity_export
-  # 光伏与负荷使用同一公共母线，不能靠电网设备身份隐式连通。
-  e_pv_load:
-    from: pv1.electric_out
-    to: elec_load.electricity_in
   e_bat:
     from: grid.electricity_import
     to: bat1.electricity
-  e_hp_elec:
-    from: grid.electricity_import
-    to: hp1.electricity_in
   e_elec_load:
     from: grid.electricity_import
     to: elec_load.electricity_in
+  e_grid_pv:
+    from: pv1.electric_out
+    to: grid.electricity_export
   e_heat_load:
     from: hp1.heat_out
     to: heat_load.heat_in
-
+  e_hp_elec:
+    from: grid.electricity_import
+    to: hp1.electricity_in
+  e_pv_load:
+    from: pv1.electric_out
+    to: elec_load.electricity_in
 finance:
   ref:
     kind: relative_file
     path: finance/campus.effective-finance.yaml
   profile_id: cn-north-demo
-
 planning:
   objective:
     sense: minimize
@@ -219,11 +789,9 @@ planning:
     annual_purchase_cap:
       type: annual_purchase_cost_limit
       expression: "grid__electricity_import__energy_purchase <= 900000 CNY"
-
 outputs:
   series:
     - grid.electricity_import
   metrics:
     - system.total_energy_cost
-
 extensions: {}

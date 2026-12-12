@@ -10,7 +10,14 @@ from typing import Any
 from iesplan import assembly as assembly_domain
 from iesplan import ecosystem
 from iesplan.assembly.context import CheckContext as AssemblyCheckContext
-from iesplan.devices import DeviceModelDocument, canonical_bytes, load_device_file
+from iesplan.devices import (
+    DeviceModelDocument,
+    build_device_summary,
+    canonical_bytes,
+    load_device_file,
+    parse_device_zip,
+    to_assembly_node_dict,
+)
 from iesplan.storage import attach, put_object
 
 OFFICIAL_DEVICE_IDS = (
@@ -40,7 +47,12 @@ def official_device_path(type_id: str) -> Path:
 
 @cache
 def get_device(type_id: str) -> DeviceModelDocument:
-    return load_device_file(official_device_path(type_id))
+    path = official_device_path(type_id)
+    if path.suffix == ".zip":
+        pkg, diags = parse_device_zip(path.read_bytes(), source_name=path.name)
+        assert not diags and pkg is not None
+        return pkg.document
+    return load_device_file(path)
 
 
 def list_devices() -> list[DeviceModelDocument]:
@@ -57,7 +69,11 @@ def seed_official_devices(db, user_id: int) -> None:
         record = ecosystem.get_artifact_by_identity(db, "device_model", type_id, "1")
         if record is None:
             document = get_device(type_id)
-            obj = put_object(db, canonical_bytes(document), "application/json", "ecosystem_device_model")
+            assert document.device is not None
+            obj = put_object(
+                db, canonical_bytes(document), "application/json", "ecosystem_device_model"
+            )
+            summary = build_device_summary(document)
             record = ecosystem.create_artifact(
                 db,
                 kind="device_model",
@@ -68,7 +84,17 @@ def seed_official_devices(db, user_id: int) -> None:
                 install_status="ready",
                 uploaded_by=user_id,
                 object_id=obj.oid,
-                metadata_json={"names": dict(document.device.names), "revision": 1},
+                metadata_json={
+                    "names": dict(document.device.names),
+                    "category": document.device.category,
+                    "tier": document.device.tier,
+                    "tags": list(document.device.tags),
+                    "asset_origin": document.asset_origin,
+                    "has_economics": bool(document.economics),
+                    "device_summary": summary,
+                    "seed_datasets": list(summary.get("seed_datasets") or []),
+                    "revision": 1,
+                },
             )
             attach(
                 db, obj.id, "local_artifact", record.id,
@@ -95,6 +121,70 @@ def validate_project_export(content, *, device_documents=None, **kwargs):
 
 def build_assembly_doc_from_content(content, *, device_documents=None, **kwargs):
     return _with_devices(assembly_domain.build_assembly_doc_from_content, content, device_documents, kwargs)
+
+
+def make_inline_device(
+    type_id: str,
+    *,
+    name: str | None = None,
+    asset_origin: str = "existing",
+    property_values: dict[str, Any] | None = None,
+    predefined_interfaces: dict[str, Any] | None = None,
+    economics: dict[str, Any] | None = None,
+    revision: int = 3,
+) -> dict[str, Any]:
+    """Build a 1.9.0 self-contained assembly node from an official prototype."""
+    doc = get_device(type_id)
+    node = to_assembly_node_dict(
+        doc,
+        revision=revision,
+        asset_origin=asset_origin,
+        predefined_interfaces=predefined_interfaces,
+        economics=economics,
+    )
+    if name is not None:
+        node["name"] = name
+    for pid, val in (property_values or {}).items():
+        if pid in node["properties"] and isinstance(node["properties"][pid], dict):
+            node["properties"][pid]["value"] = val
+        else:
+            node["properties"][pid] = {"value": val, "unit": "1"}
+    return node
+
+
+def make_draft_device(
+    name: str,
+    type_id: str,
+    *,
+    asset_origin: str = "existing",
+    params: dict[str, Any] | None = None,
+    economics: dict[str, Any] | None = None,
+    position: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build a 1.9.0 self-contained `model.upsert_device` payload from legacy-shaped test kwargs."""
+    doc = get_device(type_id)
+    predef: dict[str, Any] = {}
+    prop_vals: dict[str, Any] = {}
+    for k, v in (params or {}).items():
+        iface = doc.interfaces.get(k)
+        if iface is not None and iface.type == "predefined":
+            if isinstance(v, dict):
+                predef[k] = dict(v)
+            else:
+                predef[k] = {"mode": "constant", "value": v}
+        else:
+            prop_vals[k] = v
+    node = make_inline_device(
+        type_id,
+        name=name,
+        asset_origin=asset_origin,
+        property_values=prop_vals,
+        predefined_interfaces=predef,
+        economics=economics,
+    )
+    if position is not None:
+        node["position"] = position
+    return node
 
 
 def CheckContext(*args, **kwargs):

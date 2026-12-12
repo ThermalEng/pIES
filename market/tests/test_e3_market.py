@@ -10,6 +10,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -28,6 +29,7 @@ from pies_market._contracts import (
     MarketError,
     load_contract_schema,
     load_plugin_manifest,
+    load_safe_yaml,
     validate_publishers_registry,
 )
 
@@ -135,9 +137,9 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
     assert res["delisted_artifacts"] == 0
     assert res["docker_tests_run"] == 0
 
-    seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r2"
+    seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r3"
     seed_meta_text = (seed_dev_dir / "meta.yaml").read_text(encoding="utf-8").replace(
-        "revision: 2", "revision: 1"
+        "revision: 3", "revision: 1"
     )
     seed_yaml_text = (seed_dev_dir / "ies.device.solar_pv_sample.device.yaml").read_text(encoding="utf-8")
 
@@ -162,6 +164,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         seed_yaml_text.replace("ies.device.solar_pv_sample", "acme.device.pump"),
         encoding="utf-8",
     )
+    shutil.copytree(seed_dev_dir / "data", acme_dir / "data")
     (acme_dir / "README.md").write_text("# ACME Pump\n", encoding="utf-8")
     assert check_market_pr(active_market)["artifacts_checked"] == 26
     built = build_market_index(active_market, tmp_path / "dist_acme", generated_at="2026-12-04T00:00:00Z")
@@ -218,6 +221,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         seed_yaml_text.replace("ies.device.solar_pv_sample", f"user.{ns}.device.pv"),
         encoding="utf-8",
     )
+    shutil.copytree(seed_dev_dir / "data", u_dir / "data")
     (u_dir / "README.md").write_text("# User PV\n", encoding="utf-8")
     with pytest.raises(MarketError, match="forbidden in public market"):
         check_market_pr(user_market)
@@ -261,10 +265,15 @@ def test_static_check_never_executes_untrusted_plugin_code(tmp_path: Path) -> No
 
 def test_device_validator_ast_equations_and_forbidden_fields() -> None:
     seed_dev = (
-        MARKET_ROOT / "artifacts/ies/ies.device.solar_pv_sample/r2/ies.device.solar_pv_sample.device.yaml"
+        MARKET_ROOT / "artifacts/ies/ies.device.solar_pv_sample/r3/ies.device.solar_pv_sample.device.yaml"
     )
     parsed = validate_device_model_file(seed_dev, allow_user_namespace=False)
     assert parsed["device"]["id"] == "ies.device.solar_pv_sample"
+    parsed_no_predef = {**parsed, "predefined_interfaces": {}}
+
+    # Standalone device.yaml mapping without bundled_files must reject path binding
+    with pytest.raises(MarketValidationError, match="package as .device.zip"):
+        validate_device_model_mapping(parsed)
 
     # Valid storage equations with ^ exponentiation, [t], [t-1], step_duration, and composite initial dims
     storage_doc = {
@@ -272,6 +281,7 @@ def test_device_validator_ast_equations_and_forbidden_fields() -> None:
         "schema_version": "1.0.0",
         "device": {
             "id": "ies.device.storage_sample",
+            "category": "storage",
             "names": {"en-US": "Sample Storage"},
         },
         "properties": {
@@ -343,20 +353,20 @@ def test_device_validator_ast_equations_and_forbidden_fields() -> None:
     assert validate_device_model_mapping(storage_doc)["device"]["id"] == "ies.device.storage_sample"
 
     # Rejects template inputs in published market device YAML
-    with_inputs = {**parsed, "inputs": {"rated_capacity_kwp": {"type": "number", "unit": "kWp"}}}
+    with_inputs = {**parsed_no_predef, "inputs": {"rated_capacity_kwp": {"type": "number", "unit": "kWp"}}}
     with pytest.raises(MarketValidationError, match="inputs"):
         validate_device_model_mapping(with_inputs)
 
     # Rejects missing required fields and invalid namespace
-    bad_missing_eq = {k: v for k, v in parsed.items() if k != "equations"}
+    bad_missing_eq = {k: v for k, v in parsed_no_predef.items() if k != "equations"}
     with pytest.raises(MarketValidationError, match="equations"):
         validate_device_model_mapping(bad_missing_eq)
 
     # Rejects source/mode on interfaces
     bad_iface = {
-        **parsed,
+        **parsed_no_predef,
         "interfaces": {
-            **parsed["interfaces"],
+            **parsed_no_predef["interfaces"],
             "solar_irradiance": {
                 "type": "predefined",
                 "carrier": "solar",
@@ -371,8 +381,9 @@ def test_device_validator_ast_equations_and_forbidden_fields() -> None:
 
     # Implicit omitted type and explicit 'blind' are allowed; empty valid_range is rejected
     blind_doc = {
-        **parsed,
+        **parsed_no_predef,
         "interfaces": {
+            **parsed_no_predef["interfaces"],
             "implicit_iface": {
                 "carrier": "heat",
                 "unit": "kW",
@@ -388,7 +399,7 @@ def test_device_validator_ast_equations_and_forbidden_fields() -> None:
     }
     assert validate_device_model_mapping(blind_doc)["device"]["id"] == parsed["device"]["id"]
     bad_range_doc = {
-        **parsed,
+        **parsed_no_predef,
         "interfaces": {
             "missing_minmax": {"carrier": "heat", "unit": "kW", "valid_range": {}},
         },
@@ -399,7 +410,7 @@ def test_device_validator_ast_equations_and_forbidden_fields() -> None:
     # Shared canonical schema permits null property valid_range and enforces equation initial oneOf.
     from copy import deepcopy
 
-    null_prop_range = deepcopy(parsed)
+    null_prop_range = deepcopy(parsed_no_predef)
     first_prop = next(iter(null_prop_range["properties"].values()))
     first_prop["valid_range"] = None
     assert validate_device_model_mapping(null_prop_range)["device"]["id"] == parsed["device"]["id"]
@@ -511,12 +522,16 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
         assert pkg_file.is_file()
         assert verify_external_sha256(pkg_file, entry["sha256"], required=True) == entry["sha256"]
         assert pkg_file.stat().st_size == entry["size_bytes"]
+        if entry["kind"] == "device_model":
+            assert entry["url"].endswith(".device.zip")
+            assert entry["device_summary"]["category"]
+            assert entry["device_summary"]["tier"] == "generic"
         if "readme_url" in entry:
             assert (dist1 / entry["readme_url"]).is_file()
 
     # Delisted artifact must be excluded and stale children in out_dir cleaned safely
     delisted_market = _copy_market(tmp_path / "delisted_market")
-    dev_meta = delisted_market / "artifacts/ies/ies.device.solar_pv_sample/r2/meta.yaml"
+    dev_meta = delisted_market / "artifacts/ies/ies.device.solar_pv_sample/r3/meta.yaml"
     dev_meta.write_text(
         dev_meta.read_text(encoding="utf-8").replace("delisted: false", "delisted: true"),
         encoding="utf-8",
@@ -532,7 +547,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
     assert sorted(a["id"] for a in delisted_idx["artifacts"]) == sorted(
         expected_official_ids - {"ies.device.solar_pv_sample"}
     )
-    assert not (dist_delisted / "artifacts/ies.device.solar_pv_sample-r2.device.yaml").exists()
+    assert not (dist_delisted / "artifacts/ies.device.solar_pv_sample-r3.device.zip").exists()
 
 
 def test_zero_iesplan_backend_imports() -> None:
@@ -609,12 +624,16 @@ def test_real_docker_network_none_selftest(tmp_path: Path) -> None:
 
 
 def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> None:
-    # 1) Never place fixtures under gitignored 'data/' subdirectories inside market/artifacts/
+    # 1) Never place fixtures under 'data/' inside plugin artifacts;
+    #    device_model r3 packages may bundle device_id-free seed CSVs under r3/data/
     data_dirs = [p for p in (MARKET_ROOT / "artifacts").rglob("data") if p.is_dir()]
-    assert data_dirs == []
+    assert [p for p in data_dirs if "plugin" in p.parts] == []
+    for data_dir in data_dirs:
+        for csv_file in data_dir.rglob("*.csv"):
+            assert "# device_id:" not in csv_file.read_text(encoding="utf-8")
 
     # 2) economic_dispatch consumes FrozenSeriesInputs and rejects missing assembly inputs
-    algo_manifest = MARKET_ROOT / "artifacts/ies/ies.algorithm.economic_dispatch/1.0.1/plugin/plugin.yaml"
+    algo_manifest = MARKET_ROOT / "artifacts/ies/ies.algorithm.economic_dispatch/1.1.0/plugin/plugin.yaml"
     bad_in = tmp_path / "algo_bad_in"
     bad_in.mkdir()
     (bad_in / "request.json").write_text(json.dumps({"parameters": {}}), encoding="utf-8")
@@ -625,7 +644,11 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
     frozen_in = tmp_path / "algo_frozen_in"
     (frozen_in / "objects").mkdir(parents=True)
     (frozen_in / "objects/obj-load").write_text(
-        "step,electricity_demand\n0,100\n1,200\n2,300\n", encoding="utf-8"
+        "# schema: ies.device-data\n"
+        "# schema_version: 1.0.0\n"
+        "# unit.demand_w: W\n"
+        "step,other_col,demand_w\n0,9,100000\n1,9,200000\n2,9,300000\n",
+        encoding="utf-8",
     )
     assembly_doc = {
         "schema": "ies.assembly",
@@ -634,20 +657,27 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
         "project_baseline": {"resolution": "1h", "start_year": 2026},
         "devices": {
             "my_chp": {
-                "definition": {"id": "ies.device.chp"},
+                "source_prototype": {"id": "ies.device.chp"},
+                "asset_origin": "new",
                 "properties": {"rated_electric_kw": {"value": 500, "unit": "kW"}},
                 "predefined_interfaces": {},
             },
             "my_grid": {
-                "definition": {"id": "ies.device.grid_connection"},
+                "source_prototype": {"id": "ies.device.grid_connection"},
+                "asset_origin": "existing",
                 "properties": {"max_import_power_kw": {"value": 1000, "unit": "kW"}},
                 "predefined_interfaces": {},
             },
             "my_load": {
-                "definition": {"id": "ies.device.electric_load"},
+                "source_prototype": {"id": "ies.device.electric_load"},
+                "asset_origin": "existing",
                 "properties": {"peak_power_kw": {"value": 500, "unit": "kW"}},
                 "predefined_interfaces": {
-                    "electricity_demand": {"mode": "data_repeat", "content": {"object_id": "obj-load"}}
+                    "electricity_demand": {
+                        "mode": "data_repeat",
+                        "column": "demand_w",
+                        "content": {"object_id": "obj-load"},
+                    }
                 },
             },
         },
@@ -762,8 +792,12 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
         pkg = suite1 / item["file"]
         assert pkg.read_bytes() == (suite2 / item["file"]).read_bytes()
         if item["kind"] == "device_model":
-            assert item["revision"] == 2
-            model = load_strict_yaml(pkg, label=pkg.name)
+            assert item["revision"] == 3
+            assert pkg.name.endswith(".device.zip")
+            with zipfile.ZipFile(pkg) as zf:
+                model = load_safe_yaml(
+                    zf.read(f"{item['id']}.device.yaml").decode("utf-8"),
+                )
             for entry in (*model["properties"].values(), *model["interfaces"].values()):
                 semantics = entry["engineering_semantics"]
                 assert set(semantics["description"]) == {"zh-CN", "en-US"}
@@ -776,10 +810,10 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
     assert summary["exported_count"] == 25
     assert list((target_repo / "artifacts" / "ies").rglob("official_inject.yaml")) == []
     assert (
-        target_repo / "artifacts/ies/ies.generator.highs_milp/1.2.0/plugin/_ies_shared/finance_rules.py"
+        target_repo / "artifacts/ies/ies.generator.highs_milp/1.3.0/plugin/_ies_shared/finance_rules.py"
     ).is_file()
     assert (
-        target_repo / "artifacts/ies/ies.evaluator.finance/1.1.0/plugin/_ies_shared/finance_rules.py"
+        target_repo / "artifacts/ies/ies.evaluator.finance/1.2.0/plugin/_ies_shared/finance_rules.py"
     ).is_file()
 
     (target_repo / "artifacts" / "acme" / "acme.device.keep" / "r1").mkdir(parents=True)
@@ -890,9 +924,9 @@ def test_incremental_base_ref_decouples_suspended_publisher_and_delisted(
     """PR check with --base-ref blocks new/edited artifacts by suspended publishers,
     while allowing admin PRs that only edit publishers.yaml or set delisted: true."""
     repo = _copy_market(tmp_path / "git_market")
-    seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r2"
+    seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r3"
     seed_meta_text = (seed_dev_dir / "meta.yaml").read_text(encoding="utf-8").replace(
-        "revision: 2", "revision: 1"
+        "revision: 3", "revision: 1"
     )
     seed_yaml_text = (seed_dev_dir / "ies.device.solar_pv_sample.device.yaml").read_text(encoding="utf-8")
 
@@ -911,6 +945,7 @@ def test_incremental_base_ref_decouples_suspended_publisher_and_delisted(
         seed_yaml_text.replace("ies.device.solar_pv_sample", "acme.device.pump"),
         encoding="utf-8",
     )
+    shutil.copytree(seed_dev_dir / "data", acme_r1 / "data")
     (acme_r1 / "README.md").write_text("# ACME Pump r1\n", encoding="utf-8")
 
     diff_state: dict[str, bytes] = {"stdout": b""}
@@ -961,10 +996,12 @@ def test_incremental_base_ref_decouples_suspended_publisher_and_delisted(
         (acme_r1 / "acme.device.pump.device.yaml").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
+    shutil.copytree(acme_r1 / "data", acme_r2 / "data")
     (acme_r2 / "README.md").write_text("# ACME Pump r2\n", encoding="utf-8")
     diff_state["stdout"] = (
         b"A\x00artifacts/acme/acme.device.pump/r2/meta.yaml\x00"
         b"A\x00artifacts/acme/acme.device.pump/r2/acme.device.pump.device.yaml\x00"
+        b"A\x00artifacts/acme/acme.device.pump/r2/data/typical_solar_1h.data.csv\x00"
     )
     with pytest.raises(MarketValidationError, match="explicit status='active'"):
         check_market_pr(repo, base_ref="main")
@@ -974,9 +1011,9 @@ def test_incremental_base_ref_decouples_suspended_publisher_and_delisted(
 def test_incremental_base_ref_real_git_repo(tmp_path: Path) -> None:
     """Real git CLI end-to-end verification of `--base-ref` diff & `git show` behavior."""
     repo = _copy_market(tmp_path / "real_git_market")
-    seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r2"
+    seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r3"
     seed_meta_text = (seed_dev_dir / "meta.yaml").read_text(encoding="utf-8").replace(
-        "revision: 2", "revision: 1"
+        "revision: 3", "revision: 1"
     )
     seed_yaml_text = (seed_dev_dir / "ies.device.solar_pv_sample.device.yaml").read_text(encoding="utf-8")
 
@@ -997,6 +1034,7 @@ def test_incremental_base_ref_real_git_repo(tmp_path: Path) -> None:
         seed_yaml_text.replace("ies.device.solar_pv_sample", "acme.device.pump"),
         encoding="utf-8",
     )
+    shutil.copytree(seed_dev_dir / "data", acme_r1 / "data")
     (acme_r1 / "README.md").write_text("# ACME Pump r1\n", encoding="utf-8")
 
     def git(*args: str) -> None:
@@ -1044,6 +1082,7 @@ def test_incremental_base_ref_real_git_repo(tmp_path: Path) -> None:
         (acme_r1 / "acme.device.pump.device.yaml").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
+    shutil.copytree(acme_r1 / "data", acme_r2 / "data")
     (acme_r2 / "README.md").write_text("# ACME Pump r2\n", encoding="utf-8")
     git("add", ".")
     git("commit", "-m", "submit acme r2 while suspended")
@@ -1056,9 +1095,9 @@ def test_pr_immutability_and_submission_ownership_real_git_repo(tmp_path: Path) 
     """Real git verification of published-version immutability, registry diff guards,
     and pre-merge maintainer ownership re-checks against main."""
     repo = _copy_market(tmp_path / "immutability_git_market")
-    seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r2"
+    seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r3"
     seed_meta_text = (seed_dev_dir / "meta.yaml").read_text(encoding="utf-8").replace(
-        "revision: 2", "revision: 1"
+        "revision: 3", "revision: 1"
     )
     seed_yaml_text = (seed_dev_dir / "ies.device.solar_pv_sample.device.yaml").read_text(
         encoding="utf-8"
@@ -1073,7 +1112,7 @@ def test_pr_immutability_and_submission_ownership_real_git_repo(tmp_path: Path) 
             "publisher": publisher,
             "revision": revision,
             "maintainer_email": email,
-            "package_filename": f"{artifact_id}.device.yaml",
+            "package_filename": f"{artifact_id}-r{revision}.device.zip",
             "sha256": "0" * 64,
         }
         return f"Automated submission.\n\n```json\n{json.dumps(payload, indent=2)}\n```\n"
@@ -1091,6 +1130,7 @@ def test_pr_immutability_and_submission_ownership_real_git_repo(tmp_path: Path) 
     r1_yaml = seed_yaml_text.replace("ies.device.solar_pv_sample", "acme.device.pump")
     (acme_r1 / "meta.yaml").write_text(r1_meta, encoding="utf-8")
     (acme_r1 / "acme.device.pump.device.yaml").write_text(r1_yaml, encoding="utf-8")
+    shutil.copytree(seed_dev_dir / "data", acme_r1 / "data")
     (acme_r1 / "README.md").write_text("# ACME Pump r1\n", encoding="utf-8")
 
     def git(*args: str) -> None:
@@ -1124,6 +1164,7 @@ def test_pr_immutability_and_submission_ownership_real_git_repo(tmp_path: Path) 
     acme_r2.mkdir(parents=True)
     (acme_r2 / "meta.yaml").write_text(r1_meta.replace("revision: 1", "revision: 2"), encoding="utf-8")
     (acme_r2 / "acme.device.pump.device.yaml").write_text(r1_yaml, encoding="utf-8")
+    shutil.copytree(seed_dev_dir / "data", acme_r2 / "data")
     (acme_r2 / "README.md").write_text("# ACME Pump r2\n", encoding="utf-8")
     git("add", ".")
     git("commit", "-m", "submit acme r2")
@@ -1203,6 +1244,7 @@ def test_pr_immutability_and_submission_ownership_real_git_repo(tmp_path: Path) 
     (beta_r1 / "beta.device.pump.device.yaml").write_text(
         r1_yaml.replace("acme.device.pump", "beta.device.pump"), encoding="utf-8"
     )
+    shutil.copytree(seed_dev_dir / "data", beta_r1 / "data")
     (beta_r1 / "README.md").write_text("# Beta Pump r1\n", encoding="utf-8")
     git("add", ".")
     git("commit", "-m", "register beta and submit r1")
@@ -1265,7 +1307,7 @@ def test_official_artifacts_bilingual_docs_media_and_unsafe_svg_rejection(tmp_pa
 
     # Unsafe SVG containing <script> must be rejected during market scan and plugin packaging
     bad_market = _copy_market(tmp_path / "bad_svg_market")
-    bad_svg = bad_market / "artifacts/ies/ies.device.heat_pump/r2/assets/overview.svg"
+    bad_svg = bad_market / "artifacts/ies/ies.device.heat_pump/r3/assets/overview.svg"
     bad_svg.write_text(
         '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
         encoding="utf-8",

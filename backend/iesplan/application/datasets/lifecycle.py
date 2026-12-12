@@ -15,7 +15,6 @@ from sqlalchemy.orm import Session
 from iesplan import dataset as dataset_domain
 from iesplan import identity as identity_domain
 from iesplan import project as project_domain
-from iesplan.application.ecosystem import list_user_enabled_device_documents
 from iesplan.application.projects import ensure_access
 from iesplan.core.diagnostics import (
     RES_NUM_INVALID,
@@ -551,6 +550,48 @@ def _upload_dataset_version(
     )])
 
 
+def import_seed_dataset_in_transaction(
+    db: Session,
+    *,
+    project_id: int,
+    user_id: int,
+    name: str,
+    resolution: str,
+    csv_bytes: bytes,
+    conversion_note: str,
+) -> DatasetVersionRecord:
+    """Copy-on-Drop 原子导入设备原型示例序列（按 conversion_note 去重，只 flush 不提交）。"""
+    for ds in dataset_domain.list_datasets(db, project_id):
+        for ver in dataset_domain.list_versions(db, ds.id):
+            prov = ver.provenance
+            if isinstance(prov, dict) and prov.get("conversion_note") == conversion_note:
+                return ver
+
+    existing_names = {ds.name for ds in dataset_domain.list_datasets(db, project_id)}
+    candidate_name = name
+    idx = 2
+    while candidate_name in existing_names:
+        candidate_name = f"{name} ({idx})"
+        idx += 1
+
+    dataset = _create_dataset(
+        db,
+        project_id,
+        candidate_name,
+        source_category="prototype_seed",
+        provenance={"conversion_note": conversion_note},
+        user_id=user_id,
+    )
+    return _upload_dataset_version(
+        db,
+        dataset.id,
+        resolution,
+        csv_bytes,
+        {"source_category": "prototype_seed", "conversion_note": conversion_note},
+        user_id=user_id,
+    )
+
+
 def upload_dataset_version(
     db: Session,
     dataset_id: int,
@@ -823,7 +864,6 @@ def _sample_step_csv(resolution: str, values: list[float], *, kind: str) -> byte
         list(range(len(values))), ("step", column), [{column: value} for value in values],
         meta=DeviceData2Meta(
             dataset_id="sample_electric_load",
-            device_id="ies.device.electric_load",
             source_mode="data_repeat",
             resolution=resolution,
             units={column: "kW"},
@@ -1088,14 +1128,22 @@ def get_dataset_profile_case(
     )
     values = [float(row[column]) for row in table]
     quantity_kind = None
-    if source_mode != "price":
-        for _, document in list_user_enabled_device_documents(db, user.id):
-            if document.device.id == report["device_id"]:
-                interface = document.interfaces.get(column)
-                if interface and interface.engineering_semantics:
-                    quantity_kind = interface.engineering_semantics.get("quantity_kind")
-                break
     project = project_domain.get_project(db, project_id)
+    if source_mode != "price" and project.current_draft_id is not None:
+        draft = project_domain.get_current_draft(db, project_id)
+        if draft is not None:
+            content = project_domain.parse_content_object(get_object(db, draft.content_object_id))
+            for node in (content.get("model") or {}).get("devices") or ():
+                if not isinstance(node, dict):
+                    continue
+                for iid, iface in (node.get("interfaces") or {}).items():
+                    if iid == column and isinstance(iface, dict):
+                        sem = iface.get("engineering_semantics") or {}
+                        if isinstance(sem, dict) and sem.get("quantity_kind"):
+                            quantity_kind = sem["quantity_kind"]
+                            break
+                if quantity_kind:
+                    break
     start_year = project.baseline_start_year if project.baseline_resolution == version.resolution else None
     return {
         "columns": columns,

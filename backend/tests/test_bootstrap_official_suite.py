@@ -21,7 +21,6 @@ import iesplan.configuration.persistence  # noqa: F401
 import iesplan.dataset.persistence  # noqa: F401
 import iesplan.ecosystem.persistence  # noqa: F401
 import iesplan.identity.persistence  # noqa: F401
-import iesplan.model.persistence  # noqa: F401
 import iesplan.package.persistence  # noqa: F401
 import iesplan.project.persistence  # noqa: F401
 import iesplan.results.persistence  # noqa: F401
@@ -177,7 +176,7 @@ def _create_fake_suite_dir(suite_dir: Path) -> tuple[Path, dict[str, tuple[str, 
         (
             "generator",
             "ies.generator.highs_milp",
-            "1.2.0",
+            "1.3.0",
             ["ies.stage-input@1.0.0"],
             ["ies.solver-bundle.mps@1.0.0"],
             "bundle/bundle.yaml",
@@ -185,7 +184,7 @@ def _create_fake_suite_dir(suite_dir: Path) -> tuple[Path, dict[str, tuple[str, 
                 "schema": "ies.solver-bundle",
                 "schema_version": "1.0.0",
                 "bundle": {
-                    "generator": "ies.generator.highs_milp@1.2.0",
+                    "generator": "ies.generator.highs_milp@1.3.0",
                     "contract": "ies.solver-bundle.mps@1.0.0",
                 },
                 "inputs": [{"path": "input/problem.mps", "media_type": "application/mps"}],
@@ -223,7 +222,7 @@ def _create_fake_suite_dir(suite_dir: Path) -> tuple[Path, dict[str, tuple[str, 
         (
             "evaluator",
             "ies.evaluator.finance",
-            "1.1.0",
+            "1.2.0",
             ["ies.engineering-solution@1.0.0"],
             ["ies.financial-evaluation@1.0.0"],
             "financial_evaluation.json",
@@ -296,9 +295,26 @@ def _create_fake_suite_dir(suite_dir: Path) -> tuple[Path, dict[str, tuple[str, 
         manifest_entries.append({"kind": kind, "id": pid, "version": ver, "file": filename})
         expected_by_image[f"pies-plugin/{pid}:{ver}"] = (exp_rel, exp_body)
 
+    from device_testkit import get_device
+
+    from iesplan.devices import pack_device_zip
+
     for type_id in OFFICIAL_DEVICE_IDS:
-        filename = f"{type_id}-r1.device.yaml"
-        (suite_dir / filename).write_bytes(official_device_path(type_id).read_bytes())
+        src_path = official_device_path(type_id)
+        data_dir = src_path.parent / "data"
+        if data_dir.is_dir():
+            bundled = {
+                f"data/{fp.name}": fp.read_bytes()
+                for fp in sorted(data_dir.iterdir())
+                if fp.is_file()
+            }
+            filename = f"{type_id}-r1.device.zip"
+            (suite_dir / filename).write_bytes(
+                pack_device_zip(get_device(type_id), bundled_data=bundled)
+            )
+        else:
+            filename = f"{type_id}-r1.device.yaml"
+            (suite_dir / filename).write_bytes(src_path.read_bytes())
         manifest_entries.append({"kind": "device_model", "id": type_id, "revision": 1, "file": filename})
 
     (suite_dir / "manifest.json").write_text(

@@ -1,8 +1,25 @@
-"""Lightweight structural JSON Schema validator for market device models."""
+"""Standalone 1.9.0 validator and market-summary projector for `ies.device-model` and `.device.zip`.
+
+Zero `iesplan` and zero `pies_sdk` dependencies.
+Validates:
+- `device-model-1.0.0.schema.json` (including `device.category`/`tier`/`tags`, retired `inputs`)
+- properties, interfaces, equations, `predefined_interfaces`, `economics` (`existing`/`new`,
+  single currency, dimensional consistency), and bundled `data/*.csv` (`ies.device-data@1.0.0`
+  and `ies.price-series@1.0.0` without `# device_id:`)
+- `.device.zip` archive layout, safety bounds, SVG/media checks, and `meta.yaml` consistency
+- `device_summary` projection matching `market-index-1.0.0.schema.json`
+"""
 
 from __future__ import annotations
 
+import csv
+import io
+import math
+import re
+import stat
+import zipfile
 from collections.abc import Mapping
+from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -11,15 +28,198 @@ from jsonschema import Draft202012Validator
 
 from pies_market._common import MarketValidationError
 from pies_market._contracts import (
+    MAX_MEDIA_FILES,
+    OPTIONAL_DOC_FILENAMES,
     SafeYamlError,
     check_finite_json,
+    check_relative_path,
+    collect_dir_data_files,
     load_contract_schema,
     load_safe_yaml,
     parse_artifact_id,
+    validate_doc_bytes,
+    validate_media_entry,
 )
 
 DEVICE_MODEL_SCHEMA = "ies.device-model"
 DEVICE_MODEL_VERSION = "1.0.0"
+
+DEVICE_CATEGORIES: tuple[str, ...] = (
+    "boundary",
+    "generation",
+    "conversion",
+    "storage",
+    "load",
+    "network",
+)
+DEVICE_TIERS: tuple[str, ...] = ("generic", "specialized")
+MAX_TAGS = 16
+MAX_TAG_LEN = 32
+
+MAX_ZIP_ENTRIES = 200
+MAX_ZIP_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
+
+_LOCAL_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+_ID_RE = re.compile(r"^[a-z0-9]+([._-][a-z0-9]+)*$")
+_STEP_INT_RE = re.compile(r"^(?:0|[1-9][0-9]*)$")
+_ATOM_IDENT_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(?:\s*\[\s*([^\]]+)\s*\])?")
+_TIME_OFFSET_RE = re.compile(r"^t(?:\s*-\s*1)?$")
+
+_DAY_POINTS: dict[str, int] = {"15min": 96, "30min": 48, "1h": 24}
+_CURRENCIES: frozenset[str] = frozenset({"CNY", "USD"})
+_CURRENCY_ALIASES: dict[str, str] = {
+    "cny": "CNY",
+    "元": "CNY",
+    "人民币": "CNY",
+    "usd": "USD",
+    "美元": "USD",
+}
+_MULTIPLIERS: tuple[str, ...] = ("百", "千", "万", "亿")
+_UNIT_DIMS: dict[str, dict[str, int]] = {
+    # Energy
+    "j": {"energy": 1},
+    "kj": {"energy": 1},
+    "mj": {"energy": 1},
+    "gj": {"energy": 1},
+    "wh": {"energy": 1},
+    "kwh": {"energy": 1},
+    "mwh": {"energy": 1},
+    "gwh": {"energy": 1},
+    "kcal": {"energy": 1},
+    "焦耳": {"energy": 1},
+    "千焦": {"energy": 1},
+    "兆焦": {"energy": 1},
+    "吉焦": {"energy": 1},
+    "千瓦时": {"energy": 1},
+    "度": {"energy": 1},
+    "兆瓦时": {"energy": 1},
+    "吉瓦时": {"energy": 1},
+    "千卡": {"energy": 1},
+    # Power
+    "w": {"power": 1},
+    "kw": {"power": 1},
+    "mw": {"power": 1},
+    "gw": {"power": 1},
+    "kwp": {"power": 1},
+    "mwp": {"power": 1},
+    "瓦": {"power": 1},
+    "千瓦": {"power": 1},
+    "兆瓦": {"power": 1},
+    "吉瓦": {"power": 1},
+    # Temperature
+    "k": {"temperature": 1},
+    "c": {"temperature": 1},
+    "°c": {"temperature": 1},
+    "℃": {"temperature": 1},
+    "f": {"temperature": 1},
+    "°f": {"temperature": 1},
+    "degc": {"temperature": 1},
+    "开尔文": {"temperature": 1},
+    "摄氏度": {"temperature": 1},
+    "华氏度": {"temperature": 1},
+    # Currency
+    "cny": {"currency": 1},
+    "usd": {"currency": 1},
+    "元": {"currency": 1},
+    "人民币": {"currency": 1},
+    "美元": {"currency": 1},
+    # Time
+    "s": {"time": 1},
+    "sec": {"time": 1},
+    "min": {"time": 1},
+    "minute": {"time": 1},
+    "h": {"time": 1},
+    "hr": {"time": 1},
+    "hour": {"time": 1},
+    "d": {"time": 1},
+    "day": {"time": 1},
+    "a": {"time": 1},
+    "yr": {"time": 1},
+    "year": {"time": 1},
+    "月": {"time": 1},
+    "month": {"time": 1},
+    "mo": {"time": 1},
+    "秒": {"time": 1},
+    "分": {"time": 1},
+    "分钟": {"time": 1},
+    "小时": {"time": 1},
+    "时": {"time": 1},
+    "天": {"time": 1},
+    "日": {"time": 1},
+    "年": {"time": 1},
+    # Angle
+    "rad": {"angle": 1},
+    "deg": {"angle": 1},
+    "°": {"angle": 1},
+    "degree": {"angle": 1},
+    "弧度": {"angle": 1},
+    # Mass
+    "kg": {"mass": 1},
+    "t": {"mass": 1},
+    "tco2": {"mass": 1},
+    "tco₂": {"mass": 1},
+    "tco2e": {"mass": 1},
+    "千克": {"mass": 1},
+    "公斤": {"mass": 1},
+    "吨": {"mass": 1},
+    "吨二氧化碳": {"mass": 1},
+    # Volume
+    "m3": {"volume": 1},
+    "m³": {"volume": 1},
+    "nm3": {"volume": 1},
+    "nm³": {"volume": 1},
+    "千m³": {"volume": 1},
+    "千m3": {"volume": 1},
+    "立方米": {"volume": 1},
+    "千立方米": {"volume": 1},
+    "方": {"volume": 1},
+    # Voltage
+    "v": {"voltage": 1},
+    "kv": {"voltage": 1},
+    "mv": {"voltage": 1},
+    "伏": {"voltage": 1},
+    "千伏": {"voltage": 1},
+    # Area
+    "m2": {"area": 1},
+    "m²": {"area": 1},
+    "平方米": {"area": 1},
+    "平米": {"area": 1},
+    # Dimensionless
+    "1": {},
+    "-": {},
+    "%": {},
+    "pct": {},
+    "percent": {},
+    "百分比": {},
+    "无量纲": {},
+    "dimensionless": {},
+}
+
+_ENERGY_TO_KWH: dict[str, float] = {
+    "j": 1.0 / 3_600_000.0,
+    "kj": 1.0 / 3_600.0,
+    "mj": 1.0 / 3.6,
+    "gj": 1_000.0 / 3.6,
+    "wh": 1e-3,
+    "kwh": 1.0,
+    "千瓦时": 1.0,
+    "度": 1.0,
+    "mwh": 1e3,
+    "gwh": 1e6,
+    "kcal": 4186.8 / 3_600_000.0,
+}
+_POWER_TO_KW: dict[str, float] = {
+    "w": 1e-3,
+    "瓦": 1e-3,
+    "kw": 1.0,
+    "kwp": 1.0,
+    "千瓦": 1.0,
+    "mw": 1e3,
+    "mwp": 1e3,
+    "兆瓦": 1e3,
+    "gw": 1e6,
+    "吉瓦": 1e6,
+}
 
 
 @lru_cache(maxsize=1)
@@ -27,18 +227,903 @@ def _device_model_validator() -> Draft202012Validator:
     return Draft202012Validator(load_contract_schema("device-model-1.0.0.schema.json"))
 
 
+def _add_dims(left: Mapping[str, int], right: Mapping[str, int], sign: int = 1) -> dict[str, int]:
+    out = dict(left)
+    for k, v in right.items():
+        nv = out.get(k, 0) + sign * v
+        if nv == 0:
+            out.pop(k, None)
+        else:
+            out[k] = nv
+    return out
+
+
+def _lookup_token_dims(token: str) -> dict[str, int]:
+    cleaned = token.strip()
+    if not cleaned:
+        raise MarketValidationError(f"Empty unit token in {token!r}")
+    low = cleaned.lower()
+    if low in _UNIT_DIMS:
+        return dict(_UNIT_DIMS[low])
+    for mult in _MULTIPLIERS:
+        if cleaned.startswith(mult) and len(cleaned) > len(mult):
+            sub = cleaned[len(mult) :].lower()
+            if sub in _UNIT_DIMS:
+                return dict(_UNIT_DIMS[sub])
+    raise MarketValidationError(f"Unknown unit token {token!r}")
+
+
+def parse_unit_dims(unit: str) -> dict[str, int]:
+    """Parse a unit string (`a/b/c` == `a/(b*c)`) into dimension exponents."""
+    s = (unit or "").strip()
+    if not s or "(" in s or ")" in s:
+        raise MarketValidationError(f"Invalid unit string: {unit!r}")
+    segments = s.split("/")
+    dims: dict[str, int] = {}
+    for idx, seg in enumerate(segments):
+        seg_clean = seg.strip()
+        if not seg_clean:
+            raise MarketValidationError(f"Empty segment in unit string: {unit!r}")
+        sign = 1 if idx == 0 else -1
+        for tok in re.split(r"[·*]", seg_clean):
+            tdims = _lookup_token_dims(tok)
+            dims = _add_dims(dims, tdims, sign=sign)
+    return dims
+
+
+def is_known_unit(unit: str) -> bool:
+    try:
+        parse_unit_dims(unit)
+        return True
+    except MarketValidationError:
+        return False
+
+
+def extract_currency(unit: str) -> str | None:
+    stripped = (unit or "").strip()
+    if not stripped:
+        return None
+    head = stripped.split("/", 1)[0].strip().lower()
+    return _CURRENCY_ALIASES.get(head)
+
+
+def units_compatible(u1: str, u2: str) -> bool:
+    d1 = parse_unit_dims(u1)
+    d2 = parse_unit_dims(u2)
+    if d1 == d2:
+        return True
+    return {tuple(sorted(d1.items())), tuple(sorted(d2.items()))} == {
+        (("energy", 1),),
+        (("power", 1),),
+    }
+
+
+def _convert_csv_value(val: float, from_unit: str, to_unit: str, resolution: str) -> float:
+    a = from_unit.strip()
+    b = to_unit.strip()
+    al = a.lower()
+    bl = b.lower()
+    if al == bl:
+        return val
+    da = parse_unit_dims(a)
+    db = parse_unit_dims(b)
+    if da == db:
+        if al in _POWER_TO_KW and bl in _POWER_TO_KW:
+            return val * (_POWER_TO_KW[al] / _POWER_TO_KW[bl])
+        if al in _ENERGY_TO_KWH and bl in _ENERGY_TO_KWH:
+            return val * (_ENERGY_TO_KWH[al] / _ENERGY_TO_KWH[bl])
+        if da == {"temperature": 1}:
+            def _to_k(x: float, u: str) -> float:
+                if u in ("c", "°c", "℃", "degc", "摄氏度"):
+                    return x + 273.15
+                if u in ("f", "°f", "华氏度"):
+                    return (x + 459.67) * 5.0 / 9.0
+                return x
+            def _from_k(k: float, u: str) -> float:
+                if u in ("c", "°c", "℃", "degc", "摄氏度"):
+                    return k - 273.15
+                if u in ("f", "°f", "华氏度"):
+                    return k * 9.0 / 5.0 - 459.67
+                return k
+            return _from_k(_to_k(val, al), bl)
+        # Other matching-dimension units (e.g. W/m2 vs W/m2)
+        return val
+    # Energy <-> Power step conversion
+    dt_hours = _DAY_POINTS[resolution]
+    step_h = 24.0 / dt_hours
+    if da == {"energy": 1} and db == {"power": 1}:
+        kwh = val * _ENERGY_TO_KWH[al]
+        kw = kwh / step_h
+        return kw / _POWER_TO_KW[bl]
+    if da == {"power": 1} and db == {"energy": 1}:
+        kw = val * _POWER_TO_KW[al]
+        kwh = kw * step_h
+        return kwh / _ENERGY_TO_KWH[bl]
+    raise MarketValidationError(f"Incompatible units {from_unit!r} and {to_unit!r}")
+
+
+def _driver_dimensions(port_unit: str, aggregation: str | None) -> dict[str, int]:
+    dims = parse_unit_dims(port_unit)
+    if aggregation == "integrate_positive":
+        if dims == {"power": 1}:
+            return {"energy": 1}
+        return _add_dims(dims, {"time": 1})
+    return dims
+
+
+def _resolve_tariff_aggregation(port_unit: str, declared: str | None) -> str:
+    if declared in ("integrate_positive", "sum_positive"):
+        return declared
+    dims = parse_unit_dims(port_unit)
+    if dims == {"power": 1} or dims.get("time", 0) < 0:
+        return "integrate_positive"
+    return "sum_positive"
+
+
+def _parse_money_atom(mapping: object, *, allow_negative: bool, label: str) -> tuple[Decimal, str]:
+    if not isinstance(mapping, Mapping) or set(mapping) != {"value", "unit"}:
+        raise MarketValidationError(f"{label} must contain exact keys {{value, unit}}")
+    raw_val = mapping.get("value")
+    if not isinstance(raw_val, str) or not raw_val.strip():
+        raise MarketValidationError(f"{label}.value must be a non-empty decimal string")
+    try:
+        dec = Decimal(raw_val.strip())
+    except (InvalidOperation, ValueError) as exc:
+        raise MarketValidationError(f"{label}.value invalid decimal: {raw_val!r}") from exc
+    if not dec.is_finite():
+        raise MarketValidationError(f"{label}.value must be finite")
+    if not allow_negative and dec < 0:
+        raise MarketValidationError(f"{label}.value must be non-negative: {dec}")
+    raw_unit = mapping.get("unit")
+    if not isinstance(raw_unit, str) or not raw_unit.strip():
+        raise MarketValidationError(f"{label}.unit must be a non-empty string")
+    parse_unit_dims(raw_unit.strip())
+    return dec, raw_unit.strip()
+
+
+def _check_currency_and_dims(
+    unit: str,
+    *,
+    currency: str | None,
+    extra_dims: Mapping[str, int] | None = None,
+    expected_dims: Mapping[str, int] | None = None,
+    require_slash: bool = False,
+    label: str,
+) -> str:
+    unit_currency = extract_currency(unit)
+    if unit_currency is None:
+        raise MarketValidationError(f"{label}: missing valid currency in unit {unit!r}")
+    if currency is not None and unit_currency != currency:
+        raise MarketValidationError(
+            f"{label}: currency mismatch ({currency!r} vs {unit_currency!r}); single currency required"
+        )
+    if require_slash and "/" not in unit:
+        raise MarketValidationError(f"{label}: rate unit {unit!r} must specify denominator after '/'")
+    product = parse_unit_dims(unit)
+    if extra_dims:
+        product = _add_dims(product, extra_dims)
+    target = dict(expected_dims) if expected_dims is not None else {"currency": 1}
+    if product != target:
+        raise MarketValidationError(
+            f"{label}: unit {unit!r} dimension mismatch (got {product}, expected {target})"
+        )
+    return unit_currency
+
+
+def _price_repeat_cycle_lengths(resolution: str) -> tuple[int, int, int]:
+    day = _DAY_POINTS[resolution]
+    return (day, day * 7, day * 365)
+
+
+def _is_device_data_csv(raw_bytes: bytes) -> bool:
+    return _read_csv_schema_marker(raw_bytes) == "ies.device-data"
+
+
+def _is_price_series_csv(raw_bytes: bytes) -> bool:
+    return _read_csv_schema_marker(raw_bytes) == "ies.price-series"
+
+
+def _read_csv_schema_marker(raw_bytes: bytes) -> str | None:
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if not stripped.startswith("#"):
+            break
+        body = stripped[1:].strip()
+        if ":" not in body:
+            continue
+        key, _, val = body.partition(":")
+        if key.strip() == "schema":
+            return val.strip()
+    return None
+
+
+def _parse_price_series_csv(raw_bytes: bytes, *, label: str) -> tuple[str, str, tuple[Decimal, ...]]:
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise MarketValidationError(f"{label}: invalid UTF-8 ({exc})") from exc
+
+    meta: dict[str, str] = {}
+    header: list[str] | None = None
+    rows: list[list[str]] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            if header is not None:
+                raise MarketValidationError(f"{label}: comment lines are forbidden after CSV header")
+            body = stripped[1:].strip()
+            if ":" not in body:
+                continue
+            key, _, val = body.partition(":")
+            key = key.strip()
+            if key == "device_id":
+                raise MarketValidationError(f"{label}: retired '# device_id:' metadata is forbidden")
+            if key in meta:
+                raise MarketValidationError(f"{label}: duplicate metadata key {key!r}")
+            meta[key] = val.strip()
+            continue
+        cells = [c.strip() for c in stripped.split(",")]
+        if header is None:
+            header = cells
+        else:
+            rows.append(cells)
+
+    required = ("schema", "schema_version", "resolution", "unit")
+    missing = [k for k in required if k not in meta]
+    if missing:
+        raise MarketValidationError(f"{label}: missing required price metadata {missing!r}")
+    unknown = sorted(set(meta) - set(required))
+    if unknown:
+        raise MarketValidationError(f"{label}: unknown price metadata keys {unknown!r}")
+    if meta["schema"] != "ies.price-series" or meta["schema_version"] != "1.0.0":
+        raise MarketValidationError(f"{label}: expected ies.price-series@1.0.0")
+    resolution = meta["resolution"]
+    if resolution not in _DAY_POINTS:
+        raise MarketValidationError(f"{label}: invalid resolution {resolution!r}")
+    unit = meta["unit"]
+    if not is_known_unit(unit) or extract_currency(unit) is None:
+        raise MarketValidationError(f"{label}: invalid price unit {unit!r}")
+    if header != ["step", "price"]:
+        raise MarketValidationError(f"{label}: expected header ['step', 'price'], got {header!r}")
+    if not rows:
+        raise MarketValidationError(f"{label}: price CSV has no data rows")
+
+    values: list[Decimal] = []
+    for idx, cells in enumerate(rows):
+        if len(cells) != 2 or not _STEP_INT_RE.fullmatch(cells[0]) or int(cells[0]) != idx:
+            raise MarketValidationError(f"{label}: invalid step at row {idx}")
+        try:
+            dec = Decimal(cells[1])
+        except InvalidOperation as exc:
+            raise MarketValidationError(f"{label}: invalid decimal price at row {idx}: {cells[1]!r}") from exc
+        if not dec.is_finite():
+            raise MarketValidationError(f"{label}: non-finite price at row {idx}")
+        values.append(dec)
+    return resolution, unit, tuple(values)
+
+
+def _parse_device_data_csv(
+    raw_bytes: bytes,
+    *,
+    label: str,
+) -> tuple[dict[str, str], dict[str, str], tuple[str, ...], list[list[float]]]:
+    try:
+        text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise MarketValidationError(f"{label}: invalid UTF-8 ({exc})") from exc
+    if text.startswith("\ufeff"):
+        raise MarketValidationError(f"{label}: UTF-8 BOM is forbidden in ies.device-data")
+    if "\r" in text:
+        raise MarketValidationError(f"{label}: CRLF line endings are forbidden; use LF")
+
+    lines = text.split("\n")
+    meta: dict[str, str] = {}
+    units: dict[str, str] = {}
+    header_idx: int | None = None
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            body = stripped[1:].strip()
+            if ":" not in body:
+                raise MarketValidationError(f"{label}: malformed metadata line {line!r}")
+            key, val = body.split(":", 1)
+            key = key.strip()
+            val = val.strip()
+            if key in meta:
+                raise MarketValidationError(f"{label}: duplicate metadata key {key!r}")
+            meta[key] = val
+            if key == "device_id":
+                raise MarketValidationError(f"{label}: retired '# device_id:' metadata is forbidden")
+            if key.startswith("unit."):
+                col = key[5:]
+                if not col:
+                    raise MarketValidationError(f"{label}: empty column name in {key!r}")
+                units[col] = val
+            elif key.startswith("note."):
+                continue
+            elif key not in {
+                "schema",
+                "schema_version",
+                "dataset_id",
+                "source_mode",
+                "resolution",
+                "prepared",
+                "point_count",
+            }:
+                raise MarketValidationError(f"{label}: unknown metadata key {key!r}")
+            continue
+        header_idx = idx
+        break
+
+    if header_idx is None:
+        raise MarketValidationError(f"{label}: missing CSV header")
+    for req in ("schema", "schema_version", "dataset_id", "source_mode", "resolution"):
+        if req not in meta:
+            raise MarketValidationError(f"{label}: missing required metadata {req!r}")
+    if meta["schema"] != "ies.device-data" or meta["schema_version"] != "1.0.0":
+        raise MarketValidationError(f"{label}: expected ies.device-data@1.0.0")
+    if not _ID_RE.fullmatch(meta["dataset_id"]):
+        raise MarketValidationError(f"{label}: invalid dataset_id {meta['dataset_id']!r}")
+    if meta["source_mode"] not in ("data_repeat", "data_full", "data_predict"):
+        raise MarketValidationError(f"{label}: invalid source_mode {meta['source_mode']!r}")
+    if meta["resolution"] not in _DAY_POINTS:
+        raise MarketValidationError(f"{label}: invalid resolution {meta['resolution']!r}")
+
+    header = tuple(c.strip().lower() for c in next(csv.reader([lines[header_idx]])))
+    if not header or header[0] != "step":
+        raise MarketValidationError(f"{label}: first CSV column must be 'step', got {header!r}")
+    if len(set(header)) != len(header):
+        raise MarketValidationError(f"{label}: duplicate column names in header {header!r}")
+    data_cols = header[1:]
+    if not data_cols:
+        raise MarketValidationError(f"{label}: at least one data column is required")
+    for col in data_cols:
+        if not _LOCAL_ID_RE.fullmatch(col):
+            raise MarketValidationError(f"{label}: invalid data column name {col!r}")
+        if col not in units:
+            raise MarketValidationError(f"{label}: missing '# unit.{col}:' metadata")
+        if not is_known_unit(units[col]):
+            raise MarketValidationError(f"{label}: unknown unit for column {col!r}: {units[col]!r}")
+    extra_units = sorted(set(units) - set(data_cols))
+    if extra_units:
+        raise MarketValidationError(f"{label}: unit declarations for unknown columns {extra_units!r}")
+
+    parsed_rows: list[list[float]] = []
+    reader = csv.reader(io.StringIO("\n".join(lines[header_idx + 1 :])))
+    for row_idx, row in enumerate(reader):
+        if not row or all(not c.strip() for c in row):
+            continue
+        if row[0].lstrip().startswith("#"):
+            raise MarketValidationError(f"{label}: comments are forbidden in CSV data rows")
+        if len(row) != len(header):
+            raise MarketValidationError(f"{label}: row width mismatch at data row {row_idx}")
+        if not _STEP_INT_RE.fullmatch(row[0].strip()) or int(row[0].strip()) != len(parsed_rows):
+            raise MarketValidationError(
+                f"{label}: non-sequential step at data row {len(parsed_rows)}: {row[0]!r}"
+            )
+        nums: list[float] = []
+        for col, cell in zip(data_cols, row[1:], strict=True):
+            try:
+                num = float(cell.strip())
+            except ValueError as exc:
+                raise MarketValidationError(f"{label}: invalid numeric value in {col!r}: {cell!r}") from exc
+            if not math.isfinite(num):
+                raise MarketValidationError(f"{label}: non-finite number in {col!r}: {cell!r}")
+            nums.append(num)
+        parsed_rows.append(nums)
+
+    if not parsed_rows:
+        raise MarketValidationError(f"{label}: CSV must contain at least one data row")
+
+    if meta.get("prepared") == "true":
+        pc_raw = meta.get("point_count")
+        if not pc_raw or not pc_raw.isdigit() or int(pc_raw) != len(parsed_rows):
+            raise MarketValidationError(f"{label}: prepared=true point_count mismatch")
+    elif meta["source_mode"] == "data_repeat":
+        day = _DAY_POINTS[meta["resolution"]]
+        allowed = (day, day * 7, day * 365, day * 366)
+        if len(parsed_rows) not in allowed:
+            raise MarketValidationError(
+                f"{label}: data_repeat row count {len(parsed_rows)} must be one of {allowed}"
+            )
+    return meta, units, data_cols, parsed_rows
+
+
+def _resolve_numeric_range(
+    vr: Mapping[str, Any] | None,
+    props: Mapping[str, Any],
+) -> tuple[float | None, float | None]:
+    if not isinstance(vr, Mapping):
+        return None, None
+    bounds: list[float | None] = []
+    for side in ("minimum", "maximum"):
+        raw = vr.get(side)
+        if raw is None:
+            bounds.append(None)
+        elif isinstance(raw, Mapping):
+            ref = raw.get("property_ref")
+            pval = (props.get(ref) or {}).get("value") if isinstance(ref, str) else None
+            bounds.append(
+                float(pval)
+                if isinstance(pval, (int, float)) and not isinstance(pval, bool)
+                else None
+            )
+        else:
+            bounds.append(float(raw))
+    return bounds[0], bounds[1]
+
+
+def _validate_structure_and_equations(doc: Mapping[str, Any]) -> None:
+    device = doc["device"]
+    if device.get("category") not in DEVICE_CATEGORIES:
+        raise MarketValidationError(f"device.category must be one of {DEVICE_CATEGORIES}")
+    tier = device.get("tier", "generic")
+    if tier not in DEVICE_TIERS:
+        raise MarketValidationError(f"device.tier must be one of {DEVICE_TIERS}")
+    raw_tags = device.get("tags")
+    if raw_tags is not None:
+        if len(raw_tags) > MAX_TAGS:
+            raise MarketValidationError(f"device.tags exceeds {MAX_TAGS} items")
+        seen_tags: set[str] = set()
+        for idx, tag in enumerate(raw_tags):
+            cleaned = tag.strip() if isinstance(tag, str) else ""
+            if not cleaned or len(cleaned) > MAX_TAG_LEN:
+                raise MarketValidationError(
+                    f"device.tags[{idx}] must be 1..{MAX_TAG_LEN} non-whitespace chars"
+                )
+            if cleaned in seen_tags:
+                raise MarketValidationError(f"device.tags contains duplicate tag {cleaned!r}")
+            seen_tags.add(cleaned)
+
+    props = doc.get("properties") or {}
+    for pid, prop in props.items():
+        if not _ID_RE.fullmatch(pid):
+            raise MarketValidationError(f"Invalid property id: {pid!r}")
+        if not is_known_unit(str(prop["unit"])):
+            raise MarketValidationError(f"properties.{pid}.unit unknown: {prop['unit']!r}")
+        vr = prop.get("valid_range")
+        if isinstance(vr, Mapping):
+            lo, hi = vr.get("minimum"), vr.get("maximum")
+            if lo is not None and hi is not None and float(lo) > float(hi):
+                raise MarketValidationError(f"properties.{pid}.valid_range minimum > maximum")
+
+    ifaces = doc.get("interfaces") or {}
+    for iid, iface in ifaces.items():
+        if not _ID_RE.fullmatch(iid):
+            raise MarketValidationError(f"Invalid interface id: {iid!r}")
+        if not is_known_unit(str(iface["unit"])):
+            raise MarketValidationError(f"interfaces.{iid}.unit unknown: {iface['unit']!r}")
+        vr = iface.get("valid_range") or {}
+        for side in ("minimum", "maximum"):
+            b = vr.get(side)
+            if isinstance(b, Mapping):
+                ref = b.get("property_ref")
+                if ref not in props:
+                    raise MarketValidationError(
+                        f"interfaces.{iid}.valid_range.{side} unknown property_ref {ref!r}"
+                    )
+        lo, hi = _resolve_numeric_range(vr, props)
+        if not isinstance(vr.get("minimum"), Mapping) and not isinstance(vr.get("maximum"), Mapping):
+            if lo is not None and hi is not None and lo > hi:
+                raise MarketValidationError(f"interfaces.{iid}.valid_range minimum > maximum")
+
+    eq = doc.get("equations") or {}
+    variables = eq.get("variables") or {}
+    allowed_syms = set(props) | set(ifaces) | {"step_duration"}
+    for vid, vspec in variables.items():
+        if not _ID_RE.fullmatch(vid):
+            raise MarketValidationError(f"Invalid equation variable id: {vid!r}")
+        if not is_known_unit(str(vspec["unit"])):
+            raise MarketValidationError(f"equations.variables.{vid}.unit unknown: {vspec['unit']!r}")
+        vr = vspec.get("valid_range")
+        if isinstance(vr, Mapping):
+            for side in ("minimum", "maximum"):
+                b = vr.get(side)
+                if isinstance(b, Mapping) and b.get("property_ref") not in props:
+                    ref_name = b.get("property_ref")
+                    raise MarketValidationError(
+                        f"equations.variables.{vid}.valid_range.{side} unknown property_ref {ref_name!r}"
+                    )
+        init = vspec.get("initial")
+        if isinstance(init, Mapping):
+            if "property_ref" in init and init["property_ref"] not in props:
+                raise MarketValidationError(
+                    f"equations.variables.{vid}.initial unknown property_ref {init['property_ref']!r}"
+                )
+            if "expression" in init:
+                expr = str(init["expression"])
+                if "[" in expr or "]" in expr:
+                    raise MarketValidationError(
+                        f"equations.variables.{vid}.initial expression cannot index time"
+                    )
+                for m in _ATOM_IDENT_RE.finditer(expr):
+                    if m.group(1) not in props:
+                        raise MarketValidationError(
+                            f"equations.variables.{vid}.initial references non-property {m.group(1)!r}"
+                        )
+        allowed_syms.add(vid)
+
+    seen_rel: set[str] = set()
+    for rel in eq.get("relations") or []:
+        rid = rel["id"]
+        if rid in seen_rel:
+            raise MarketValidationError(f"Duplicate equation relation id: {rid!r}")
+        seen_rel.add(rid)
+        expr = str(rel["expression"])
+        if "=" not in expr:
+            raise MarketValidationError(f"equations.relations.{rid} missing '='")
+        for m in _ATOM_IDENT_RE.finditer(expr):
+            name, idx_txt = m.group(1), m.group(2)
+            if name not in allowed_syms:
+                raise MarketValidationError(
+                    f"equations.relations.{rid} references undeclared symbol {name!r}"
+                )
+            if idx_txt is not None and not _TIME_OFFSET_RE.fullmatch(idx_txt.strip()):
+                raise MarketValidationError(
+                    f"equations.relations.{rid} invalid time index [{idx_txt}] (only [t] and [t-1] allowed)"
+                )
+
+
+def _validate_predefined_and_bundled(
+    doc: Mapping[str, Any],
+    *,
+    bundled_files: Mapping[str, bytes] | None,
+) -> None:
+    ifaces = doc.get("interfaces") or {}
+    props = doc.get("properties") or {}
+    predef = doc.get("predefined_interfaces") or {}
+    for iid, binding in predef.items():
+        fld = f"predefined_interfaces.{iid}"
+        spec = ifaces.get(iid)
+        if spec is None or spec.get("type", "blind") != "predefined":
+            raise MarketValidationError(f"{fld}: interface {iid!r} is missing or not type 'predefined'")
+        if "ref" in binding or binding.get("mode") == "data_full":
+            raise MarketValidationError(
+                f"{fld}: database 'ref' and 'data_full' are forbidden in device prototypes"
+            )
+        mode = binding.get("mode")
+        if mode == "constant":
+            val = float(binding["value"])
+            lo, hi = _resolve_numeric_range(spec.get("valid_range"), props)
+            if (lo is not None and val < lo) or (hi is not None and val > hi):
+                raise MarketValidationError(f"{fld}.value={val} out of valid_range [{lo}, {hi}]")
+        elif mode in ("data_repeat", "data_predict"):
+            path_val = str(binding["path"])
+            if bundled_files is None:
+                raise MarketValidationError(
+                    f"{fld}.path={path_val!r} is forbidden in standalone .device.yaml; package as .device.zip"
+                )
+            raw_csv = bundled_files.get(path_val)
+            if raw_csv is None:
+                raise MarketValidationError(f"{fld}.path={path_val!r} missing from device package data/")
+            meta, units, data_cols, rows = _parse_device_data_csv(raw_csv, label=path_val)
+            if meta["source_mode"] != mode:
+                raise MarketValidationError(
+                    f"{fld}: CSV source_mode {meta['source_mode']!r} != binding mode {mode!r}"
+                )
+            explicit_col = binding.get("column")
+            if explicit_col is not None:
+                if explicit_col not in data_cols:
+                    raise MarketValidationError(f"{fld}.column={explicit_col!r} not found in {path_val}")
+                col_name = str(explicit_col)
+            elif len(data_cols) == 1:
+                col_name = data_cols[0]
+            elif iid in data_cols:
+                col_name = iid
+            else:
+                raise MarketValidationError(
+                    f"{fld}: multi-column CSV {path_val} requires explicit 'column' or column named {iid!r}"
+                )
+            src_unit = units[col_name]
+            dst_unit = str(spec["unit"])
+            if not units_compatible(src_unit, dst_unit):
+                raise MarketValidationError(
+                    f"{fld}: column {col_name!r} unit {src_unit!r} incompatible "
+                    f"with interface unit {dst_unit!r}"
+                )
+            col_idx = data_cols.index(col_name)
+            lo, hi = _resolve_numeric_range(spec.get("valid_range"), props)
+            for row_idx, row in enumerate(rows):
+                converted = _convert_csv_value(row[col_idx], src_unit, dst_unit, meta["resolution"])
+                if (lo is not None and converted < lo - 1e-9) or (hi is not None and converted > hi + 1e-9):
+                    raise MarketValidationError(
+                        f"{fld}: {path_val} row {row_idx} value {converted} out of valid_range [{lo}, {hi}]"
+                    )
+
+    # Validate ALL bundled CSVs (including unreferenced candidate seed CSVs)
+    for rel_path, raw_bytes in sorted((bundled_files or {}).items()):
+        if not rel_path.startswith("data/") or not rel_path.endswith(".csv"):
+            raise MarketValidationError(f"Invalid bundled data path: {rel_path!r}")
+        if _is_device_data_csv(raw_bytes):
+            _parse_device_data_csv(raw_bytes, label=rel_path)
+        elif _is_price_series_csv(raw_bytes):
+            res, _unit, vals = _parse_price_series_csv(raw_bytes, label=rel_path)
+            allowed = _price_repeat_cycle_lengths(res)
+            if len(vals) not in allowed:
+                raise MarketValidationError(
+                    f"{rel_path}: seed price series length {len(vals)} not in repeat cycle {allowed}"
+                )
+        else:
+            raise MarketValidationError(
+                f"{rel_path}: unrecognized CSV schema (expected ies.device-data or ies.price-series)"
+            )
+
+
+def _validate_economics(
+    doc: Mapping[str, Any],
+    *,
+    bundled_files: Mapping[str, bytes] | None,
+) -> None:
+    econ = doc.get("economics") or {}
+    if not econ:
+        return
+    asset_origin = doc.get("asset_origin")
+    if asset_origin not in ("existing", "new"):
+        raise MarketValidationError("economics requires explicit asset_origin ('existing' or 'new')")
+
+    props = doc.get("properties") or {}
+    ifaces = doc.get("interfaces") or {}
+    currency: str | None = None
+
+    def _nonneg_port(iid: str, spec: Mapping[str, Any], label: str) -> None:
+        if spec.get("type", "blind") not in ("in", "out"):
+            raise MarketValidationError(f"{label}: port {iid!r} must be unidirectional in/out")
+        lo, _ = _resolve_numeric_range(spec.get("valid_range"), props)
+        if lo is None or lo < 0:
+            raise MarketValidationError(f"{label}: port {iid!r} must have non-negative lower bound")
+
+    def _validate_price_csv(
+        path_val: str,
+        *,
+        label: str,
+        port_unit: str,
+        aggregation: str,
+        monthly_daily: bool,
+    ) -> str:
+        nonlocal currency
+        if bundled_files is None:
+            raise MarketValidationError(
+                f"{label}.path={path_val!r} forbidden in standalone .device.yaml; package as .device.zip"
+            )
+        raw_bytes = bundled_files.get(path_val)
+        if raw_bytes is None:
+            raise MarketValidationError(f"{label}.path={path_val!r} missing from device package data/")
+        res, unit, vals = _parse_price_series_csv(raw_bytes, label=path_val)
+        if monthly_daily:
+            expected_day = _DAY_POINTS[res]
+            if len(vals) != expected_day:
+                raise MarketValidationError(
+                    f"{label}: monthly_daily expects {expected_day} rows for {res}, got {len(vals)}"
+                )
+        else:
+            allowed = _price_repeat_cycle_lengths(res)
+            if len(vals) not in allowed:
+                raise MarketValidationError(
+                    f"{label}: data_repeat price length {len(vals)} not in {allowed}"
+                )
+        return _check_currency_and_dims(
+            unit,
+            currency=currency,
+            extra_dims=_driver_dimensions(port_unit, aggregation),
+            label=label,
+        )
+
+    if asset_origin == "existing":
+        if "construction" in econ or "maintenance" in econ:
+            raise MarketValidationError("existing asset_origin forbids construction/maintenance economics")
+        tariffs = econ.get("energy_tariffs") or {}
+        for iid, entry in sorted(tariffs.items()):
+            tlabel = f"economics.energy_tariffs.{iid}"
+            spec = ifaces.get(iid)
+            if spec is None:
+                raise MarketValidationError(f"{tlabel}: unknown interface {iid!r}")
+            _nonneg_port(iid, spec, tlabel)
+            agg = _resolve_tariff_aggregation(str(spec["unit"]), entry.get("aggregation"))
+            expected_qty = _driver_dimensions(str(spec["unit"]), agg)
+            pricing = entry["pricing"]
+            pkind = pricing["kind"]
+            if pkind == "constant":
+                _, p_unit = _parse_money_atom(
+                    pricing["value"], allow_negative=True, label=f"{tlabel}.pricing.value"
+                )
+                currency = _check_currency_and_dims(
+                    p_unit, currency=currency, extra_dims=expected_qty, label=f"{tlabel}.pricing.value"
+                )
+            elif pkind == "time_series":
+                if "ref" in pricing or pricing.get("mode") != "data_repeat":
+                    raise MarketValidationError(
+                        f"{tlabel}.pricing: prototype only allows mode='data_repeat' with path"
+                    )
+                currency = _validate_price_csv(
+                    str(pricing["path"]),
+                    label=f"{tlabel}.pricing",
+                    port_unit=str(spec["unit"]),
+                    aggregation=agg,
+                    monthly_daily=False,
+                )
+            elif pkind == "monthly_daily":
+                for mk in [str(i) for i in range(1, 13)]:
+                    msrc = (pricing.get("months") or {}).get(mk) or {}
+                    if "ref" in msrc or "path" not in msrc:
+                        raise MarketValidationError(
+                            f"{tlabel}.pricing.months.{mk}: prototype only allows path"
+                        )
+                    currency = _validate_price_csv(
+                        str(msrc["path"]),
+                        label=f"{tlabel}.pricing.months.{mk}",
+                        port_unit=str(spec["unit"]),
+                        aggregation=agg,
+                        monthly_daily=True,
+                    )
+            elif pkind == "monthly_tiered":
+                tiers = pricing.get("tiers") or []
+                prev_up: Decimal | None = None
+                prev_up_unit: str | None = None
+                for idx, tier in enumerate(tiers):
+                    tr_label = f"{tlabel}.pricing.tiers[{idx}]"
+                    is_last = idx == len(tiers) - 1
+                    up_raw = tier.get("up_to")
+                    if is_last and up_raw is not None:
+                        raise MarketValidationError(f"{tr_label}.up_to: final tier must be null")
+                    if not is_last:
+                        if up_raw is None:
+                            raise MarketValidationError(
+                                f"{tr_label}.up_to: non-final tier must set upper bound"
+                            )
+                        up_val, up_unit = _parse_money_atom(
+                            up_raw, allow_negative=False, label=f"{tr_label}.up_to"
+                        )
+                        if up_val <= 0:
+                            raise MarketValidationError(f"{tr_label}.up_to must be positive")
+                        if parse_unit_dims(up_unit) != expected_qty:
+                            raise MarketValidationError(f"{tr_label}.up_to dimensions mismatch port quantity")
+                        if prev_up_unit is not None and up_unit != prev_up_unit:
+                            raise MarketValidationError(f"{tr_label}.up_to unit must match previous tiers")
+                        if prev_up is not None and up_val <= prev_up:
+                            raise MarketValidationError(f"{tr_label}.up_to must be strictly increasing")
+                        prev_up, prev_up_unit = up_val, up_unit
+                    _, pr_unit = _parse_money_atom(
+                        tier["price"], allow_negative=True, label=f"{tr_label}.price"
+                    )
+                    currency = _check_currency_and_dims(
+                        pr_unit, currency=currency, extra_dims=expected_qty, label=f"{tr_label}.price"
+                    )
+            mcc = entry.get("max_capacity_charge")
+            if mcc is not None:
+                if parse_unit_dims(str(spec["unit"])) != {"power": 1}:
+                    raise MarketValidationError(f"{tlabel}.max_capacity_charge only valid on power ports")
+                _, rate_unit = _parse_money_atom(
+                    mcc["rate"], allow_negative=False, label=f"{tlabel}.max_capacity_charge.rate"
+                )
+                currency = _check_currency_and_dims(
+                    rate_unit,
+                    currency=currency,
+                    extra_dims={"power": 1},
+                    require_slash=True,
+                    label=f"{tlabel}.max_capacity_charge.rate",
+                )
+        return
+
+    # asset_origin == "new"
+    if "energy_tariffs" in econ:
+        raise MarketValidationError("new asset_origin forbids energy_tariffs")
+    seen_cids: set[str] = set()
+    for idx, item in enumerate(econ.get("construction") or []):
+        clabel = f"economics.construction[{idx}]"
+        cid = item["id"]
+        if cid in seen_cids:
+            raise MarketValidationError(f"{clabel}.id duplicate: {cid!r}")
+        seen_cids.add(cid)
+        has_nonzero_fixed = False
+        if item.get("fixed") is not None:
+            fval, funit = _parse_money_atom(item["fixed"], allow_negative=False, label=f"{clabel}.fixed")
+            currency = _check_currency_and_dims(funit, currency=currency, label=f"{clabel}.fixed")
+            if fval > 0:
+                has_nonzero_fixed = True
+        linear_list = item.get("linear") or []
+        if not has_nonzero_fixed and not linear_list:
+            raise MarketValidationError(f"{clabel}: fixed and linear cannot both be empty/zero")
+        for lidx, fac in enumerate(linear_list):
+            llabel = f"{clabel}.linear[{lidx}]"
+            pname = fac["property"]
+            pspec = props.get(pname)
+            if pspec is None:
+                raise MarketValidationError(f"{llabel}.property unknown: {pname!r}")
+            _, uc_unit = _parse_money_atom(
+                fac["unit_cost"], allow_negative=False, label=f"{llabel}.unit_cost"
+            )
+            currency = _check_currency_and_dims(
+                uc_unit,
+                currency=currency,
+                extra_dims=parse_unit_dims(str(pspec["unit"])),
+                label=f"{llabel}.unit_cost",
+            )
+
+    seen_mids: set[str] = set()
+    for idx, item in enumerate(econ.get("maintenance") or []):
+        mlabel = f"economics.maintenance[{idx}]"
+        mid = item["id"]
+        if mid in seen_mids:
+            raise MarketValidationError(f"{mlabel}.id duplicate: {mid!r}")
+        seen_mids.add(mid)
+        kind = item["kind"]
+        if kind == "annual_constant":
+            prop_dims: dict[str, int] = {}
+            if item.get("property") is not None:
+                pspec = props.get(item["property"])
+                if pspec is None:
+                    raise MarketValidationError(f"{mlabel}.property unknown: {item['property']!r}")
+                prop_dims = parse_unit_dims(str(pspec["unit"]))
+            _, uc_unit = _parse_money_atom(
+                item["unit_cost"], allow_negative=False, label=f"{mlabel}.unit_cost"
+            )
+            cur = currency or extract_currency(uc_unit)
+            if cur is None:
+                raise MarketValidationError(f"{mlabel}.unit_cost missing currency: {uc_unit!r}")
+            currency = _check_currency_and_dims(
+                uc_unit,
+                currency=currency,
+                extra_dims=prop_dims,
+                expected_dims={"currency": 1, "time": -1},
+                require_slash=True,
+                label=f"{mlabel}.unit_cost",
+            )
+        elif kind == "annual_series":
+            prop_dims = {}
+            if item.get("property") is not None:
+                pspec = props.get(item["property"])
+                if pspec is None:
+                    raise MarketValidationError(f"{mlabel}.property unknown: {item['property']!r}")
+                prop_dims = parse_unit_dims(str(pspec["unit"]))
+            for yr, raw_amt in sorted((item.get("schedule") or {}).items()):
+                _, amt_unit = _parse_money_atom(
+                    raw_amt, allow_negative=False, label=f"{mlabel}.schedule.{yr}"
+                )
+                currency = _check_currency_and_dims(
+                    amt_unit,
+                    currency=currency,
+                    extra_dims=prop_dims,
+                    label=f"{mlabel}.schedule.{yr}",
+                )
+        elif kind == "interface_flow":
+            iid = item["interface"]
+            spec = ifaces.get(iid)
+            if spec is None:
+                raise MarketValidationError(f"{mlabel}.interface unknown: {iid!r}")
+            _nonneg_port(iid, spec, mlabel)
+            _, uc_unit = _parse_money_atom(
+                item["unit_cost"], allow_negative=False, label=f"{mlabel}.unit_cost"
+            )
+            currency = _check_currency_and_dims(
+                uc_unit,
+                currency=currency,
+                extra_dims=_driver_dimensions(str(spec["unit"]), item.get("aggregation")),
+                label=f"{mlabel}.unit_cost",
+            )
+
+
 def validate_device_model_mapping(
     data: Any,
     *,
     allow_user_namespace: bool = False,
+    bundled_files: Mapping[str, bytes] | None = None,
 ) -> dict[str, Any]:
-    """Validate structural JSON Schema and required fields of a device model mapping."""
+    """Validate structural JSON Schema and 1.9.0 engineering/economic rules of a device model."""
     if not isinstance(data, Mapping):
         raise MarketValidationError("Device model must be a YAML mapping")
     doc = dict(data)
     check_finite_json(doc, "device_model")
 
-    # Public market only accepts instantiated device models (never template models with `inputs`).
     if "inputs" in doc:
         raise MarketValidationError("Template 'inputs' are not allowed in published market device models")
 
@@ -53,6 +1138,9 @@ def validate_device_model_mapping(
         kind="device_model",
         allow_user_namespace=allow_user_namespace,
     )
+    _validate_structure_and_equations(doc)
+    _validate_predefined_and_bundled(doc, bundled_files=bundled_files)
+    _validate_economics(doc, bundled_files=bundled_files)
     return doc
 
 
@@ -60,8 +1148,9 @@ def validate_device_model_file(
     path: str | Path,
     *,
     allow_user_namespace: bool = False,
+    bundled_files: Mapping[str, bytes] | None = None,
 ) -> dict[str, Any]:
-    """Read and structurally validate a standalone market `*.device.yaml` file."""
+    """Read and validate a `*.device.yaml` file (loading sibling `data/*.csv` when present)."""
     target = Path(path)
     if not target.is_file():
         raise MarketValidationError(f"Device model file does not exist: {target}")
@@ -69,4 +1158,336 @@ def validate_device_model_file(
         raw = load_safe_yaml(target.read_text(encoding="utf-8"))
     except SafeYamlError as exc:
         raise MarketValidationError(f"Invalid YAML in {target.name}: {exc}") from exc
-    return validate_device_model_mapping(raw, allow_user_namespace=allow_user_namespace)
+
+    resolved_bundled = bundled_files
+    if resolved_bundled is None and (target.parent / "data").is_dir():
+        resolved_bundled = collect_dir_data_files(target.parent)
+    return validate_device_model_mapping(
+        raw,
+        allow_user_namespace=allow_user_namespace,
+        bundled_files=resolved_bundled,
+    )
+
+
+def validate_device_zip(
+    zip_source: str | Path | bytes,
+    *,
+    allow_user_namespace: bool = False,
+    require_meta: bool = True,
+) -> tuple[dict[str, Any], dict[str, bytes], dict[str, Any] | None, dict[str, bytes]]:
+    """Safely unpack and validate a `.device.zip` archive.
+
+    Returns ``(device_doc, bundled_data, meta_raw, all_entries)``.
+    """
+    try:
+        raw_stream = (
+            io.BytesIO(zip_source)
+            if isinstance(zip_source, (bytes, bytearray))
+            else Path(zip_source).open("rb")
+        )
+    except OSError as exc:
+        raise MarketValidationError(f"Cannot read device ZIP archive: {exc}") from exc
+
+    entries: dict[str, bytes] = {}
+    with raw_stream:
+        try:
+            with zipfile.ZipFile(raw_stream, "r") as zf:
+                infos = [info for info in zf.infolist() if not info.is_dir()]
+                if len(infos) > MAX_ZIP_ENTRIES:
+                    raise MarketValidationError(f"Device ZIP exceeds max entries ({MAX_ZIP_ENTRIES})")
+                total_size = 0
+                for info in infos:
+                    mode = (info.external_attr >> 16) & 0o170000
+                    if mode == stat.S_IFLNK:
+                        raise MarketValidationError(f"Symlink forbidden in device ZIP: {info.filename!r}")
+                    norm = check_relative_path(info.filename, "device_zip_entry")
+                    if norm in entries:
+                        raise MarketValidationError(f"Duplicate entry in device ZIP: {norm!r}")
+                    if info.file_size < 0:
+                        raise MarketValidationError(f"Negative ZIP entry size: {norm!r}")
+                    total_size += info.file_size
+                    if total_size > MAX_ZIP_UNCOMPRESSED_BYTES:
+                        raise MarketValidationError("Device ZIP exceeds max uncompressed size")
+                    entries[norm] = zf.read(info.filename)
+        except zipfile.BadZipFile as exc:
+            raise MarketValidationError(f"Invalid device ZIP archive: {exc}") from exc
+
+    device_yamls = [name for name in entries if "/" not in name and name.endswith(".device.yaml")]
+    if len(device_yamls) != 1:
+        raise MarketValidationError(
+            f"Device ZIP root must contain exactly 1 <id>.device.yaml (got {device_yamls!r})"
+        )
+    yaml_filename = device_yamls[0]
+
+    bundled_data: dict[str, bytes] = {}
+    meta_raw: dict[str, Any] | None = None
+    media_count = 0
+    allowed_docs = set(OPTIONAL_DOC_FILENAMES.values())
+
+    for rel_path, content in sorted(entries.items()):
+        if rel_path == yaml_filename:
+            continue
+        if rel_path == "meta.yaml":
+            try:
+                loaded_meta = load_safe_yaml(content.decode("utf-8"))
+            except (UnicodeDecodeError, SafeYamlError) as exc:
+                raise MarketValidationError(f"Invalid meta.yaml in device ZIP: {exc}") from exc
+            if not isinstance(loaded_meta, Mapping):
+                raise MarketValidationError("meta.yaml in device ZIP must be a mapping")
+            meta_raw = dict(loaded_meta)
+            check_finite_json(meta_raw, "meta.yaml")
+        elif rel_path in allowed_docs:
+            validate_doc_bytes(content, label=rel_path)
+        elif rel_path.startswith("data/") and rel_path.endswith(".csv"):
+            bundled_data[rel_path] = content
+        elif rel_path.startswith("assets/"):
+            media_count += 1
+            if media_count > MAX_MEDIA_FILES:
+                raise MarketValidationError(f"Too many media files under assets/: > {MAX_MEDIA_FILES}")
+            validate_media_entry(rel_path, content)
+        else:
+            raise MarketValidationError(f"Unauthorized entry in device ZIP: {rel_path!r}")
+
+    if require_meta and meta_raw is None:
+        raise MarketValidationError("Device ZIP missing required meta.yaml")
+
+    try:
+        raw_device = load_safe_yaml(entries[yaml_filename].decode("utf-8"))
+    except (UnicodeDecodeError, SafeYamlError) as exc:
+        raise MarketValidationError(f"Invalid {yaml_filename} in device ZIP: {exc}") from exc
+
+    device_doc = validate_device_model_mapping(
+        raw_device,
+        allow_user_namespace=allow_user_namespace,
+        bundled_files=bundled_data,
+    )
+    device_id = str(device_doc["device"]["id"])
+    expected_yaml = f"{device_id}.device.yaml"
+    if yaml_filename != expected_yaml:
+        raise MarketValidationError(
+            f"Device YAML filename {yaml_filename!r} does not match device.id {device_id!r}"
+        )
+
+    if meta_raw is not None:
+        if meta_raw.get("id") != device_id:
+            raise MarketValidationError(
+                f"meta.yaml id {meta_raw.get('id')!r} mismatches device.id {device_id!r}"
+            )
+        if meta_raw.get("kind") != "device_model":
+            raise MarketValidationError(
+                f"meta.yaml kind must be 'device_model', got {meta_raw.get('kind')!r}"
+            )
+        rev = meta_raw.get("revision")
+        if isinstance(rev, bool) or not isinstance(rev, int) or rev < 1:
+            raise MarketValidationError(f"meta.yaml revision must be integer >= 1, got {rev!r}")
+
+    return device_doc, bundled_data, meta_raw, entries
+
+
+def _summary_label(semantics: Mapping[str, Any] | None) -> dict[str, str] | None:
+    if not isinstance(semantics, Mapping):
+        return None
+    raw = semantics.get("label")
+    if not isinstance(raw, Mapping):
+        return None
+    out: dict[str, str] = {}
+    if isinstance(raw.get("zh-CN"), str) and raw["zh-CN"].strip():
+        out["zh_cn"] = raw["zh-CN"].strip()
+    if isinstance(raw.get("en-US"), str) and raw["en-US"].strip():
+        out["en_us"] = raw["en-US"].strip()
+    return out or None
+
+
+def _detect_currency(econ: Mapping[str, Any], bundled_files: Mapping[str, bytes] | None) -> str | None:
+    for item in econ.get("construction") or ():
+        if isinstance(item, Mapping):
+            fixed = item.get("fixed")
+            if isinstance(fixed, Mapping) and isinstance(fixed.get("unit"), str):
+                cur = extract_currency(fixed["unit"])
+                if cur:
+                    return cur
+            for lin in item.get("linear") or ():
+                if isinstance(lin, Mapping) and isinstance(lin.get("unit_cost"), Mapping):
+                    u = lin["unit_cost"].get("unit")
+                    if isinstance(u, str):
+                        cur = extract_currency(u)
+                        if cur:
+                            return cur
+    for item in econ.get("maintenance") or ():
+        if isinstance(item, Mapping):
+            uc = item.get("unit_cost")
+            if isinstance(uc, Mapping) and isinstance(uc.get("unit"), str):
+                cur = extract_currency(uc["unit"])
+                if cur:
+                    return cur
+            sched = item.get("schedule")
+            if isinstance(sched, Mapping):
+                for val in sched.values():
+                    if isinstance(val, Mapping) and isinstance(val.get("unit"), str):
+                        cur = extract_currency(val["unit"])
+                        if cur:
+                            return cur
+    for entry in (econ.get("energy_tariffs") or {}).values():
+        if isinstance(entry, Mapping):
+            pricing = entry.get("pricing") or {}
+            if isinstance(pricing, Mapping):
+                val = pricing.get("value")
+                if isinstance(val, Mapping) and isinstance(val.get("unit"), str):
+                    cur = extract_currency(val["unit"])
+                    if cur:
+                        return cur
+                sm = pricing.get("series_meta")
+                if isinstance(sm, Mapping) and isinstance(sm.get("unit"), str):
+                    cur = extract_currency(sm["unit"])
+                    if cur:
+                        return cur
+                for tier in pricing.get("tiers") or ():
+                    if isinstance(tier, Mapping) and isinstance(tier.get("price"), Mapping):
+                        u = tier["price"].get("unit")
+                        if isinstance(u, str):
+                            cur = extract_currency(u)
+                            if cur:
+                                return cur
+            mcc = entry.get("max_capacity_charge")
+            if isinstance(mcc, Mapping) and isinstance(mcc.get("rate"), Mapping):
+                u = mcc["rate"].get("unit")
+                if isinstance(u, str):
+                    cur = extract_currency(u)
+                    if cur:
+                        return cur
+    for rel_path, raw_bytes in sorted((bundled_files or {}).items()):
+        if _is_price_series_csv(raw_bytes):
+            _, unit, _ = _parse_price_series_csv(raw_bytes, label=rel_path)
+            cur = extract_currency(unit)
+            if cur:
+                return cur
+    return None
+
+
+def _summarize_seed_datasets(bundled_files: Mapping[str, bytes] | None) -> list[dict[str, Any]]:
+    summaries: list[dict[str, Any]] = []
+    for rel_path, raw_bytes in sorted((bundled_files or {}).items()):
+        if not rel_path.endswith(".csv"):
+            continue
+        if _is_price_series_csv(raw_bytes):
+            res, unit, values = _parse_price_series_csv(raw_bytes, label=rel_path)
+            summaries.append(
+                {
+                    "path": rel_path,
+                    "kind": "price_series",
+                    "resolution": res,
+                    "point_count": len(values),
+                    "unit": unit,
+                }
+            )
+        elif _is_device_data_csv(raw_bytes):
+            meta, units, data_cols, rows = _parse_device_data_csv(raw_bytes, label=rel_path)
+            summaries.append(
+                {
+                    "path": rel_path,
+                    "kind": "device_data",
+                    "resolution": meta["resolution"],
+                    "point_count": len(rows),
+                    "columns": [{"name": col, "unit": units.get(col, "-")} for col in data_cols],
+                }
+            )
+    return summaries
+
+
+def build_device_summary(
+    doc: Mapping[str, Any],
+    *,
+    bundled_files: Mapping[str, bytes] | None = None,
+) -> dict[str, Any]:
+    """Extract read-only `device_summary` market card projection matching market-index-1.0.0.schema.json."""
+    dev = doc["device"]
+    ifaces = doc.get("interfaces") or {}
+    props = doc.get("properties") or {}
+
+    carriers = list(dict.fromkeys(str(iface["carrier"]) for iface in ifaces.values()))
+    ports: list[dict[str, Any]] = []
+    for iid, iface in ifaces.items():
+        port_entry: dict[str, Any] = {
+            "id": str(iid),
+            "type": str(iface.get("type") or "blind"),
+            "carrier": str(iface["carrier"]),
+            "unit": str(iface["unit"]),
+        }
+        lbl = _summary_label(iface.get("engineering_semantics"))
+        if lbl is not None:
+            port_entry["label"] = lbl
+        ports.append(port_entry)
+
+    key_properties: list[dict[str, Any]] = []
+    for pid, prop in list(props.items())[:6]:
+        prop_entry: dict[str, Any] = {
+            "id": str(pid),
+            "value": prop["value"],
+            "unit": str(prop["unit"]),
+        }
+        lbl = _summary_label(prop.get("engineering_semantics"))
+        if lbl is not None:
+            prop_entry["label"] = lbl
+        key_properties.append(prop_entry)
+
+    econ = doc.get("economics") or {}
+    has_econ = bool(econ)
+    econ_summary: dict[str, Any] | None = None
+    if has_econ:
+        currency = _detect_currency(econ, bundled_files) or "CNY"
+        construction_sum: list[dict[str, Any]] = []
+        for item in econ.get("construction") or []:
+            c_entry: dict[str, Any] = {"id": item["id"]}
+            if item.get("fixed") is not None:
+                c_entry["fixed"] = dict(item["fixed"])
+            if item.get("linear"):
+                c_entry["linear"] = [
+                    {"property": f["property"], "unit_cost": dict(f["unit_cost"])} for f in item["linear"]
+                ]
+            construction_sum.append(c_entry)
+
+        maintenance_sum: list[dict[str, Any]] = []
+        for item in econ.get("maintenance") or []:
+            m_entry: dict[str, Any] = {"id": item["id"], "kind": item["kind"]}
+            if item.get("property") is not None:
+                m_entry["property"] = item["property"]
+            if item.get("unit_cost") is not None:
+                m_entry["unit_cost"] = dict(item["unit_cost"])
+            if item.get("interface") is not None:
+                m_entry["interface"] = item["interface"]
+            if isinstance(item.get("schedule"), Mapping):
+                m_entry["schedule_count"] = len(item["schedule"])
+            maintenance_sum.append(m_entry)
+
+        tariff_sum: list[dict[str, Any]] = []
+        for iface_id, entry in sorted((econ.get("energy_tariffs") or {}).items()):
+            pricing = entry.get("pricing") or {}
+            t_entry: dict[str, Any] = {
+                "interface": iface_id,
+                "direction": entry["direction"],
+                "pricing_kind": pricing["kind"],
+                "has_max_capacity_charge": entry.get("max_capacity_charge") is not None,
+            }
+            if pricing["kind"] == "constant" and "value" in pricing:
+                t_entry["value"] = dict(pricing["value"])
+            tariff_sum.append(t_entry)
+
+        econ_summary = {
+            "currency": currency,
+            "construction": construction_sum,
+            "maintenance": maintenance_sum,
+            "energy_tariffs": tariff_sum,
+        }
+
+    return {
+        "category": str(dev["category"]),
+        "tier": str(dev.get("tier") or "generic"),
+        "tags": [str(t).strip() for t in (dev.get("tags") or ())],
+        "asset_origin": doc.get("asset_origin"),
+        "carriers": carriers,
+        "ports": ports,
+        "key_properties": key_properties,
+        "has_economics": has_econ,
+        "economics_summary": econ_summary,
+        "seed_datasets": _summarize_seed_datasets(bundled_files),
+    }

@@ -25,7 +25,7 @@ import pytest
 import sqlalchemy as sa
 from auth_helpers import login_headers, make_user
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -42,7 +42,6 @@ import iesplan.configuration.persistence  # noqa: F401
 import iesplan.dataset.persistence  # noqa: F401
 import iesplan.ecosystem.persistence  # noqa: F401
 import iesplan.identity.persistence  # noqa: F401
-import iesplan.model.persistence  # noqa: F401
 import iesplan.package.persistence  # noqa: F401
 import iesplan.project.persistence  # noqa: F401
 import iesplan.results.persistence  # noqa: F401
@@ -53,7 +52,6 @@ from iesplan import project as project_domain
 from iesplan import tasks as tasks_domain
 from iesplan.application import configuration as config_app
 from iesplan.application import ecosystem as ecosystem_app
-from iesplan.application import models as models_app
 from iesplan.application.worker import compute_cases
 from iesplan.computation.config import (
     build_algorithm_registry,
@@ -126,6 +124,7 @@ def _sample_device_yaml(device_id: str, *, power_rating: float = 3.2) -> str:
         'schema_version: "1.0.0"\n'
         "device:\n"
         f"  id: {device_id}\n"
+        "  category: conversion\n"
         "  names: {zh-CN: 热泵, en-US: Heat Pump}\n"
         "properties:\n"
         "  cop:\n"
@@ -625,20 +624,19 @@ def test_device_model_import_export_conflict_and_selector_integration(
     db.commit()
 
     # Other user has not installed -> not in their selector
-    sel_other = models_app.list_project_device_types(db, other, other_proj.id)
-    assert stable_id not in {item["type_id"] for item in sel_other["items"]}
+    sel_other = ecosystem_domain.list_enabled_artifacts_for_user(db, other.id, kind="device_model")
+    assert stable_id not in {item.stable_id for item in sel_other}
 
     ecosystem_app.install_artifact_for_user_case(db, member, imp2["id"], enabled=True)
-    sel_member = models_app.list_project_device_types(db, member, proj.id)
-    by_id = {item["type_id"]: item for item in sel_member["items"]}
+    sel_member = ecosystem_domain.list_enabled_artifacts_for_user(db, member.id, kind="device_model")
+    by_id = {item.stable_id: item for item in sel_member}
     assert stable_id in by_id
-    assert by_id[stable_id]["local_revision"] == 2
-    assert by_id[stable_id]["parameters"]["cop"]["default"] == 4.5
+    assert by_id[stable_id].version == "2"
 
     # Disabling member install removes it from member's selector
     ecosystem_app.set_member_artifact_enabled_case(db, member, imp2["id"], enabled=False)
-    sel_disabled = models_app.list_project_device_types(db, member, proj.id)
-    assert stable_id not in {item["type_id"] for item in sel_disabled["items"]}
+    sel_disabled = ecosystem_domain.list_enabled_artifacts_for_user(db, member.id, kind="device_model")
+    assert stable_id not in {item.stable_id for item in sel_disabled}
 
 
 def test_plugin_zip_security_scheduler_build_dual_selftest_and_calc_config(
@@ -1011,10 +1009,6 @@ def test_postgres_migration_single_active_upgrade_and_inflight_guard(tmp_path: P
         PgSession = sessionmaker(bind=pg_engine, autoflush=False, expire_on_commit=False)
         with PgSession() as db:
             from iesplan import storage as storage_domain
-            from iesplan.model.persistence import (
-                ModelTemplate,
-                ModelTemplateRevision,
-            )
 
             admin = make_user(db, f"pg_admin_{uuid.uuid4().hex[:6]}", role="admin")
             member = make_user(db, f"pg_member_{uuid.uuid4().hex[:6]}", role="engineer")
@@ -1036,46 +1030,9 @@ def test_postgres_migration_single_active_upgrade_and_inflight_guard(tmp_path: P
                 content_object_id=ver_obj.id,
                 created_by=member.id,
             )
-            # Seed multi-revision Option B cleanup fixture before migration runs
-            tpl_obj = storage_domain.put_object(db, b"{}", "application/json", "model_template_draft")
-            tpl_row = ModelTemplate(
-                template_id=f"user.{generate_namespace()}.device.pgcleanup",
-                owner_id=member.id,
-                status="published",
-                slug="pgcleanup",
-                public_namespace=generate_namespace(),
-                draft_yaml_object_id=tpl_obj.id,
-                draft_revision=2,
-                published_revision=2,
-            )
-            db.add(tpl_row)
-            db.flush()
-            pub_old = ModelTemplateRevision(
-                template_id=tpl_row.id,
-                revision=1,
-                schema_version="1.0.0",
-                input_count=0,
-                yaml_object_id=tpl_obj.id,
-                receipt_object_id=tpl_obj.id,
-                summary_object_id=tpl_obj.id,
-                published_by=member.id,
-            )
-            pub_cur = ModelTemplateRevision(
-                template_id=tpl_row.id,
-                revision=2,
-                schema_version="1.0.0",
-                input_count=0,
-                yaml_object_id=tpl_obj.id,
-                receipt_object_id=tpl_obj.id,
-                summary_object_id=tpl_obj.id,
-                published_by=member.id,
-            )
-            db.add_all([pub_old, pub_cur])
-            db.flush()
-            tpl_row.current_published_revision_id = pub_cur.id
             db.commit()
 
-        # Verify migration idempotency, single active unique constraint, and Option B cleanup on PostgreSQL
+        # Verify migration idempotency and single active unique constraint on PostgreSQL
         apply_migrations(pg_engine)
         apply_migrations(pg_engine)
 
@@ -1088,15 +1045,6 @@ def test_postgres_migration_single_active_upgrade_and_inflight_guard(tmp_path: P
             for uq in insp.get_unique_constraints("local_artifacts")
         }
         assert uqs.get("uq_local_artifacts_identity") == ["kind", "stable_id"]
-        with PgSession() as db:
-            from iesplan.model.persistence import (
-                ModelTemplateRevision,
-            )
-
-            rem_revs = db.execute(
-                select(ModelTemplateRevision).where(ModelTemplateRevision.template_id == tpl_row.id)
-            ).scalars().all()
-            assert [r.revision for r in rem_revs] == [2]
 
         storage_service._blob_store = FileSystemBlobStore()
         transport = _FakeJobRunnerTransport(
@@ -1456,7 +1404,7 @@ def test_lifecycle_single_active_overwrite_stale_build_and_retryable_cleanup(
     )
     ecosystem_app.install_artifact_for_user_case(db, member, imp1["id"], enabled=True)
 
-    # 1. lifecycle.update_draft accepts installed ecosystem device without writing draft pins
+    # 1. lifecycle.update_draft accepts self-contained cloned prototype without writing draft pins
     upd1 = projects_app.update_draft(
         db,
         member,
@@ -1465,38 +1413,31 @@ def test_lifecycle_single_active_overwrite_stale_build_and_retryable_cleanup(
             {
                 "id": "cmd-eco-dev-1",
                 "unit": "model",
-                "type": "model.upsert_device",
-                "payload": {
-                    "name": "hp1",
-                    "device_type": dev_id,
-                    "kind": "new",
-                    "params": {"cop": 3.5},
-                },
+                "type": "model.clone_prototype",
+                "payload": {"artifact_id": imp1["id"], "name": "hp1"},
             }
         ],
     )
     assert upd1["revision"] == 2
     draft_doc = projects_app.get_current_draft_content(db, proj.id)
     assert "local_device_models" not in (draft_doc.get("extensions") or {})
+    assert draft_doc["model"]["devices"][0]["properties"]["cop"]["value"] == 3.5
 
-    # Overwrite upgrade to revision=2 updates active row in-place; selector & submission resolve revision=2
+    # Overwrite upgrade to revision=2 updates active prototype in-place without
+    # mutating existing project device (Copy-on-Drop)
     imp2 = ecosystem_app.import_device_model_case(
         db, admin, yaml_text=_sample_device_yaml(dev_id, power_rating=6.5), revision=2
     )
     assert imp2["id"] == imp1["id"]
-    sel_after = models_app.list_project_device_types(db, member, proj.id)
-    by_id = {item["type_id"]: item for item in sel_after["items"]}
-    assert by_id[dev_id]["local_revision"] == 2
-    assert by_id[dev_id]["parameters"]["cop"]["default"] == 6.5
+    draft_after = projects_app.get_current_draft_content(db, proj.id)
+    assert draft_after["model"]["devices"][0]["properties"]["cop"]["value"] == 3.5
 
-    frozen_vers, loaded_docs = ecosystem_app.verify_submission_ecosystem_artifacts(
+    frozen_vers, _ = ecosystem_app.verify_submission_ecosystem_artifacts(
         db,
         user_id=member.id,
         calc_config={},
-        device_type_ids={dev_id},
     )
-    assert frozen_vers == {dev_id: "2"}
-    assert loaded_docs[dev_id].properties["cop"].value == 6.5
+    assert frozen_vers == {}
 
     # Export does NOT invoke full parse_device_model_v2 re-validation
     def _forbid_reparse(*args: Any, **kwargs: Any) -> Any:
@@ -1577,16 +1518,15 @@ def test_lifecycle_single_active_overwrite_stale_build_and_retryable_cleanup(
     assert kept_rec.image_ref is None
     assert "cleanup_retryable" not in (kept_rec.diagnostics or {})
 
-    # 3. Disabling member install blocks submission for consumed local device
+    # 3. Disabling member install blocks cloning the local prototype without affecting global submission
     ecosystem_app.set_member_artifact_enabled_case(db, member, imp2["id"], enabled=False)
-    with pytest.raises(AppError) as missing_dev_err:
-        ecosystem_app.verify_submission_ecosystem_artifacts(
-            db,
-            user_id=member.id,
-            calc_config={},
-            device_type_ids={dev_id},
-        )
-    assert missing_dev_err.value.code == "TASK-REQ-007"
+    with pytest.raises(ecosystem_domain.EcosystemArtifactNotFoundError):
+        ecosystem_app.get_enabled_device_prototype(db, member.id, artifact_id=imp2["id"])
+    assert ecosystem_app.verify_submission_ecosystem_artifacts(
+        db,
+        user_id=member.id,
+        calc_config={},
+    ) == ({}, {})
 
     # 4. Build temp-dir rmtree failure logs warning only and does not fail a successful build
     ok_transport = _FakeJobRunnerTransport(
@@ -1689,7 +1629,8 @@ def test_codex_r3_queued_build_version_binding_replace_order_and_collaborator_pr
     assert post_rec is not None
     assert "stale_image_ref" not in (post_rec.diagnostics or {})
 
-    # 2. Acting user precheck resolves acting user's enabled devices (not project.owner_id)
+    # 2. Acting user Copy-on-Drop resolves acting user's enabled prototypes while
+    # cloned nodes remain self-contained
     ns = generate_namespace()
     collab_dev_id = f"user.{ns}.device.collab_hp"
     imp_dev = ecosystem_app.import_device_model_case(
@@ -1705,6 +1646,14 @@ def test_codex_r3_queued_build_version_binding_replace_order_and_collaborator_pr
         baseline_start_year=2025,
         baseline_scenario_mode="single",
     )
+    admin_proj = projects_app.create_project(
+        db,
+        admin,
+        name="Admin Collab Precheck Proj",
+        baseline_resolution="1h",
+        baseline_start_year=2025,
+        baseline_scenario_mode="single",
+    )
     db.commit()
     projects_app.update_draft(
         db,
@@ -1714,29 +1663,59 @@ def test_codex_r3_queued_build_version_binding_replace_order_and_collaborator_pr
             {
                 "id": "cmd-collab-dev",
                 "unit": "model",
-                "type": "model.upsert_device",
-                "payload": {
-                    "name": "hp_collab",
-                    "device_type": collab_dev_id,
-                    "kind": "new",
-                    "params": {"cop": 4.0},
-                },
+                "type": "model.clone_prototype",
+                "payload": {"artifact_id": imp_dev["id"], "name": "hp_collab"},
             }
         ],
     )
-    # Admin has view access; when admin has NOT installed collab_dev_id, admin precheck raises
-    from iesplan.core.errors import NotFoundError
-
+    # Existing self-contained cloned node stays valid for any collaborator even when prototype is disabled
     assert "report" in run_validation_case(db, owner, collab_proj.id)
-    with pytest.raises(NotFoundError):
-        run_validation_case(db, admin, collab_proj.id)
+    assert "report" in run_validation_case(db, admin, collab_proj.id)
+    with pytest.raises(ecosystem_domain.EcosystemArtifactNotFoundError):
+        projects_app.update_draft(
+            db,
+            admin,
+            admin_proj.id,
+            commands=[
+                {
+                    "id": "cmd-collab-dev-denied",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {"artifact_id": imp_dev["id"], "name": "hp_collab_denied"},
+                }
+            ],
+        )
 
-    # Flip installation: enable for admin and disable for owner -> admin succeeds, owner fails
+    # Flip installation: enable for admin and disable for owner -> admin can clone, owner cannot
     ecosystem_app.set_member_artifact_enabled_case(db, admin, imp_dev["id"], enabled=True)
     ecosystem_app.set_member_artifact_enabled_case(db, owner, imp_dev["id"], enabled=False)
-    assert "report" in run_validation_case(db, admin, collab_proj.id)
-    with pytest.raises(NotFoundError):
-        run_validation_case(db, owner, collab_proj.id)
+    projects_app.update_draft(
+        db,
+        admin,
+        admin_proj.id,
+        commands=[
+            {
+                "id": "cmd-collab-dev-admin",
+                "unit": "model",
+                "type": "model.clone_prototype",
+                "payload": {"artifact_id": imp_dev["id"], "name": "hp_collab_admin"},
+            }
+        ],
+    )
+    with pytest.raises(ecosystem_domain.EcosystemArtifactNotFoundError):
+        projects_app.update_draft(
+            db,
+            owner,
+            collab_proj.id,
+            commands=[
+                {
+                    "id": "cmd-collab-dev-owner-denied",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {"artifact_id": imp_dev["id"], "name": "hp_collab_owner_denied"},
+                }
+            ],
+        )
 
 
 def test_default_ecosystem_urls_and_backfill_migration(db: Session) -> None:

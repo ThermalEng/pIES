@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://iesplan.dev/schema/device-model/1.0.0",
   "title": "ies.device-model",
-  "description": "设备模型 YAML 1.0.0 机器可读 schema。设备模型只表达纯技术语义：稳定身份、非时变 properties、五类序列 interfaces 与受限声明式 equations。文件中禁止函数/包/模块路径、shell、凭证、价格、成本、计算精度与任意代码入口。",
+  "description": "设备原型 YAML 1.0.0 机器可读 schema（1.9.0 自包含原型契约）。包含 device（含必填 category 与可选 tier/tags）、properties、interfaces、equations，以及可选 default asset_origin、predefined_interfaces、economics 与 extensions；已退役旧版模板 inputs。",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -12,6 +12,29 @@
     "properties",
     "interfaces",
     "equations"
+  ],
+  "dependentRequired": {
+    "economics": ["asset_origin"]
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "asset_origin": { "const": "existing" } },
+        "required": ["asset_origin", "economics"]
+      },
+      "then": {
+        "properties": { "economics": { "$ref": "#/$defs/deviceEconomicsExisting" } }
+      }
+    },
+    {
+      "if": {
+        "properties": { "asset_origin": { "const": "new" } },
+        "required": ["asset_origin", "economics"]
+      },
+      "then": {
+        "properties": { "economics": { "$ref": "#/$defs/deviceEconomicsNew" } }
+      }
+    }
   ],
   "properties": {
     "schema": {
@@ -25,9 +48,31 @@
       "additionalProperties": false,
       "required": [
         "id",
-        "names"
+        "names",
+        "category"
       ],
       "properties": {
+        "category": {
+          "type": "string",
+          "enum": ["boundary", "generation", "conversion", "storage", "load", "network"],
+          "description": "6 大固定工程功能分类闭合枚举。"
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["generic", "specialized"],
+          "description": "设备通用度分层；省略默认为 generic。"
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "description": "自由检索标签列表。"
+        },
         "id": {
           "type": "string",
           "pattern": "^[a-z0-9]+([._-][a-z0-9]+)*$",
@@ -332,17 +377,279 @@
       },
       "description": "properties、接口序列与内部变量之间的受限声明式关系。"
     },
-    "inputs": {
+    "asset_origin": {
+      "type": "string",
+      "enum": ["existing", "new"],
+      "description": "可选默认存量/新增资产属性；声明 economics 时必填。"
+    },
+    "predefined_interfaces": {
       "type": "object",
+      "description": "可选默认预定义接口来源（仅允许 constant、data_repeat 与 data_predict；path 仅允许包内相对路径，禁止 ref 与 data_full）。",
       "additionalProperties": {
-        "type": "object",
-        "additionalProperties": true,
-        "description": "模板专用 input 声明；结构与语义由解析器严格校验。"
-      },
-      "description": "模板（未实例化阶段）专用的输入声明；实例化后删除，普通模型不得包含。"
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["mode", "value"],
+            "properties": {
+              "mode": { "const": "constant" },
+              "value": { "type": "number" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["mode", "path"],
+            "properties": {
+              "mode": { "const": "data_repeat" },
+              "path": { "$ref": "#/$defs/package_csv_path" },
+              "column": { "type": "string", "minLength": 1 }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["mode", "path", "target_type"],
+            "properties": {
+              "mode": { "const": "data_predict" },
+              "path": { "$ref": "#/$defs/package_csv_path" },
+              "target_type": { "type": "string", "minLength": 1 },
+              "column": { "type": "string", "minLength": 1 }
+            }
+          }
+        ]
+      }
+    },
+    "economics": {
+      "type": "object",
+      "description": "可选默认设备内聚经济配置，按 asset_origin 严格二分；内部序列仅允许包内相对 path，禁止 ref 与 data_full。"
+    },
+    "extensions": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "命名空间扩展段。"
     }
   },
   "$defs": {
+    "package_csv_path": {
+      "type": "string",
+      "pattern": "^data/(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*//)[A-Za-z0-9._/-]+\\.csv$"
+    },
+    "nonnegMoney": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "unit"],
+      "properties": {
+        "value": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$" },
+        "unit": { "type": "string", "minLength": 1 }
+      }
+    },
+    "signedMoney": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "unit"],
+      "properties": {
+        "value": { "type": "string", "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$" },
+        "unit": { "type": "string", "minLength": 1 }
+      }
+    },
+    "seriesMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["resolution", "point_count", "unit"],
+      "properties": {
+        "resolution": { "type": "string", "enum": ["15min", "30min", "1h"] },
+        "point_count": { "type": "integer", "minimum": 1 },
+        "unit": { "type": "string", "minLength": 1 }
+      }
+    },
+    "monthlyDaySource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": { "$ref": "#/$defs/package_csv_path" },
+        "series_meta": { "$ref": "#/$defs/seriesMeta" }
+      }
+    },
+    "energyPricing": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "value"],
+          "properties": {
+            "kind": { "const": "constant" },
+            "value": { "$ref": "#/$defs/signedMoney" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "mode", "path"],
+          "properties": {
+            "kind": { "const": "time_series" },
+            "mode": { "const": "data_repeat" },
+            "path": { "$ref": "#/$defs/package_csv_path" },
+            "series_meta": { "$ref": "#/$defs/seriesMeta" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "months"],
+          "properties": {
+            "kind": { "const": "monthly_daily" },
+            "months": {
+              "type": "object",
+              "required": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"],
+              "patternProperties": {
+                "^(?:[1-9]|1[0-2])$": { "$ref": "#/$defs/monthlyDaySource" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "tiers"],
+          "properties": {
+            "kind": { "const": "monthly_tiered" },
+            "tiers": {
+              "type": "array",
+              "minItems": 2,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["up_to", "price"],
+                "properties": {
+                  "up_to": {
+                    "oneOf": [
+                      { "$ref": "#/$defs/nonnegMoney" },
+                      { "type": "null" }
+                    ]
+                  },
+                  "price": { "$ref": "#/$defs/signedMoney" }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "deviceEconomicsExisting": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "energy_tariffs": {
+          "type": "object",
+          "propertyNames": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["direction", "tax_category", "pricing"],
+            "properties": {
+              "direction": { "type": "string", "enum": ["purchase", "sale"] },
+              "tax_category": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+              "aggregation": { "type": "string", "enum": ["integrate_positive", "sum_positive"] },
+              "pricing": { "$ref": "#/$defs/energyPricing" },
+              "max_capacity_charge": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["rate"],
+                "properties": {
+                  "rate": { "$ref": "#/$defs/nonnegMoney" },
+                  "tax_category": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "deviceEconomicsNew": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "construction": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "tax_category"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+              "tax_category": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+              "fixed": { "$ref": "#/$defs/nonnegMoney" },
+              "linear": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["property", "unit_cost"],
+                  "properties": {
+                    "property": { "type": "string", "minLength": 1 },
+                    "unit_cost": { "$ref": "#/$defs/nonnegMoney" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "maintenance": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "kind", "tax_category", "unit_cost"],
+                "properties": {
+                  "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+                  "kind": { "const": "annual_constant" },
+                  "tax_category": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+                  "property": { "type": "string", "minLength": 1 },
+                  "unit_cost": { "$ref": "#/$defs/nonnegMoney" }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "kind", "tax_category", "schedule"],
+                "properties": {
+                  "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+                  "kind": { "const": "annual_series" },
+                  "tax_category": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+                  "property": { "type": "string", "minLength": 1 },
+                  "schedule": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "patternProperties": {
+                      "^[1-9][0-9]*$": { "$ref": "#/$defs/nonnegMoney" }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "kind", "tax_category", "interface", "aggregation", "unit_cost"],
+                "properties": {
+                  "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+                  "kind": { "const": "interface_flow" },
+                  "tax_category": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+                  "interface": { "type": "string", "minLength": 1 },
+                  "aggregation": { "type": "string", "enum": ["integrate_positive", "sum_positive"] },
+                  "unit_cost": { "$ref": "#/$defs/nonnegMoney" }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
     "localized_text": {
       "type": "object",
       "minProperties": 1,

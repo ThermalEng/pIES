@@ -4,7 +4,7 @@
 1. 模型与拓扑、布局、经济/计费/需量绑定、系统方程、财务配置、规划配置、计算配置完整复制；
 2. 克隆后独立可编辑：修改克隆项目的草稿/财务/规划/计算配置与数据集绝不影响原项目；
 3. 数据集当前版本引用复制且底层不可变 StoredObject 共享（ObjectRef 独立挂载，不物理拷贝）；
-4. 项目自定义模型（project_models）复制、对象共享与后续后缀递增不冲突；
+4. 克隆后设备自包含副本独立可编辑；
 5. 历史任务、计算快照、历史项目版本、历史结果/报告与 imported_evidence 均不复制；
 6. 默认名称 "<原名> (副本)" / "<原名> (副本 2)"、自定义名称、显式重名 409、空白名 400；
 7. 归档项目可克隆为 active 新项目；
@@ -24,17 +24,16 @@ os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
 
 import pytest  # noqa: E402
 from auth_helpers import login_headers, make_user  # noqa: E402
+from device_testkit import make_draft_device  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine, select  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 from test_config_revisions import PROFILE_PAYLOAD  # noqa: E402
-from test_project_model_save import HEAT_PUMP_YAML  # noqa: E402
 
 from iesplan import configuration as configuration_domain  # noqa: E402
 from iesplan import dataset as dataset_domain  # noqa: E402
-from iesplan import model as model_domain  # noqa: E402
 from iesplan import project as project_domain  # noqa: E402
 from iesplan import tasks as tasks_domain  # noqa: E402
 from iesplan.api import projects as projects_api  # noqa: E402
@@ -49,7 +48,6 @@ from iesplan.application.datasets import (  # noqa: E402
     create_dataset,
     upload_dataset_version,
 )
-from iesplan.application.models import save_project_model  # noqa: E402
 from iesplan.application.projects import (  # noqa: E402
     create_version,
     get_current_draft_content,
@@ -70,7 +68,7 @@ CALC_CONFIG_SAMPLE: dict[str, Any] = {
     "schema_version": "1.0.0",
     "mode": "planning",
     "precision": "medium",
-    "generator": "ies.generator.highs_milp@1.2.0",
+    "generator": "ies.generator.highs_milp@1.3.0",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
     "predictions": [],
@@ -173,30 +171,18 @@ def _seed_rich_project(
         db_session, ds2.id, "1h", csv_bytes, {}, user_id=owner.id
     )
 
-    # 2. 保存项目自定义设备模型
-    saved_model = save_project_model(
-        db_session,
-        owner,
-        pid,
-        model_yaml=HEAT_PUMP_YAML,
-    )["project_model"]
-    custom_device_id = saved_model["device_id"]
-
-    # 3. 更新草稿：拓扑、布局、绑定、数据集引用、工作输入
+    # 2. 更新草稿：拓扑、布局、绑定、数据集引用、工作输入（1.9.0 自包含设备）
     commands = [
         {
             "id": "c1",
             "unit": "model",
             "type": "model.upsert_device",
-            "payload": {
-                "name": "热泵1",
-                "device_type": "ies.device.heat_pump",
-                "kind": "new",
-                "params": {
-                    "cop": 3.6,
-                    "load_profile": {"mode": "data_repeat", "dataset_version_id": ds2_v1.id},
-                },
-                "economics": {
+            "payload": make_draft_device(
+                "热泵1",
+                "ies.device.heat_pump",
+                asset_origin="new",
+                params={"cop": 3.6},
+                economics={
                     "construction": [
                         {
                             "id": "equip",
@@ -205,23 +191,37 @@ def _seed_rich_project(
                         }
                     ],
                 },
-                "position": {"x": 120, "y": 80},
-            },
+                position={"x": 120, "y": 80},
+            ),
         },
         {
             "id": "c2",
             "unit": "model",
             "type": "model.upsert_device",
-            "payload": {
-                "name": "电锅炉1",
-                "device_type": custom_device_id,
-                "kind": "existing",
-                "params": {
-                    "rated_power": 250,
-                    "load_v2": {"mode": "data_repeat", "dataset_version_id": v2.id},
+            "payload": make_draft_device(
+                "电负荷1",
+                "ies.device.electric_load",
+                asset_origin="existing",
+                params={
+                    "peak_power_kw": 250,
+                    "electricity_demand": {"mode": "data_repeat", "dataset_version_id": v2.id},
                 },
-                "position": {"x": 360, "y": 80},
-            },
+                position={"x": 360, "y": 80},
+            ),
+        },
+        {
+            "id": "c2_pv",
+            "unit": "model",
+            "type": "model.upsert_device",
+            "payload": make_draft_device(
+                "光伏1",
+                "ies.device.pv",
+                asset_origin="new",
+                params={
+                    "solar_irradiance": {"mode": "data_repeat", "dataset_version_id": ds2_v1.id},
+                },
+                position={"x": 240, "y": 80},
+            ),
         },
         {
             "id": "c3",
@@ -231,8 +231,8 @@ def _seed_rich_project(
                 "name": "conn_1",
                 "from_device": "热泵1",
                 "from_port": "heat_out",
-                "to_device": "电锅炉1",
-                "to_port": "heat_out",
+                "to_device": "电负荷1",
+                "to_port": "electricity_in",
             },
         },
         {
@@ -348,8 +348,6 @@ def _seed_rich_project(
         "ds2_v1_id": ds2_v1.id,
         "ds2_v2_id": ds2_v2.id,
         "profile_id": profile_row.id,
-        "custom_model_id": int(saved_model["id"]),
-        "custom_device_id": custom_device_id,
         "source_version_id": ver.id,
         "source_task_id": task.id,
         "source_draft_id": src_draft.id,
@@ -378,8 +376,6 @@ def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
         db_session, pid, src_proj_before.effective_finance_revision
     )
     assert src_eff is not None
-    src_pm = model_domain.get_project_model(db_session, seeded["custom_model_id"])
-    assert src_pm is not None
 
     csv_objects_before = (
         db_session.execute(
@@ -426,7 +422,7 @@ def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
     assert cloned_view["versions"] == []
     cloned_content = cloned_view["draft"]["content"]
     assert "imported_evidence" not in cloned_content
-    assert [d["name"] for d in cloned_content["model"]["devices"]] == ["热泵1", "电锅炉1"]
+    assert [d["name"] for d in cloned_content["model"]["devices"]] == ["热泵1", "电负荷1", "光伏1"]
     assert len(cloned_content["model"]["connections"]) == 1
     assert cloned_content["layout"]["positions"]["热泵1"] == {"x": 120, "y": 80}
     cloned_hp = next(d for d in cloned_content["model"]["devices"] if d["name"] == "热泵1")
@@ -465,26 +461,22 @@ def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
     assert dataset_domain.list_files(db_session, cloned_ds2_versions[0].id)[0].object_id == src_ds2_v1_obj_id
     assert dataset_domain.list_files(db_session, cloned_ds2_versions[1].id)[0].object_id == src_ds2_v2_obj_id
 
-    # 设备 params 引用的全部 dataset_version_id 均已重映射到克隆项目（不再有独立 dataset_bindings）
+    # 设备 predefined_interfaces 引用的全部 dataset_version_id 均已重映射到克隆项目
+    # （不再有独立 dataset_bindings）
     assert "dataset_bindings" not in cloned_content
-    hp_dev = next(d for d in cloned_content["model"]["devices"] if d["name"] == "热泵1")
-    boiler_dev = next(d for d in cloned_content["model"]["devices"] if d["name"] == "电锅炉1")
-    assert hp_dev["params"]["load_profile"]["dataset_version_id"] == cloned_ds2_versions[0].id
-    assert boiler_dev["params"]["load_v2"]["dataset_version_id"] == cloned_ds1_versions[0].id
-    assert hp_dev["params"]["load_profile"]["dataset_version_id"] != seeded["ds2_v1_id"]
-    assert boiler_dev["params"]["load_v2"]["dataset_version_id"] != seeded["ds_v2_id"]
-
-    # 4. 项目自定义模型复制、共享 model_object_id、后续新增模型后缀不冲突
-    cloned_pms = model_domain.list_project_models(db_session, cloned_id)
-    assert len(cloned_pms) == 1
-    assert cloned_pms[0].id != src_pm.id
-    assert cloned_pms[0].device_id == src_pm.device_id
-    assert cloned_pms[0].model_object_id == src_pm.model_object_id
-    assert cloned_content["project_models"][0]["id"] == str(cloned_pms[0].id)
-    extra_pm = save_project_model(
-        db_session, owner, cloned_id, model_yaml=HEAT_PUMP_YAML
-    )["project_model"]
-    assert extra_pm["suffix"] == src_pm.suffix + 1
+    pv_dev = next(d for d in cloned_content["model"]["devices"] if d["name"] == "光伏1")
+    load_dev = next(d for d in cloned_content["model"]["devices"] if d["name"] == "电负荷1")
+    assert (
+        pv_dev["predefined_interfaces"]["solar_irradiance"]["dataset_version_id"]
+        == cloned_ds2_versions[0].id
+    )
+    assert (
+        load_dev["predefined_interfaces"]["electricity_demand"]["dataset_version_id"]
+        == cloned_ds1_versions[0].id
+    )
+    assert pv_dev["predefined_interfaces"]["solar_irradiance"]["dataset_version_id"] != seeded["ds2_v1_id"]
+    assert load_dev["predefined_interfaces"]["electricity_demand"]["dataset_version_id"] != seeded["ds_v2_id"]
+    assert "project_models" not in cloned_content
 
     # 5. 财务配置、规划配置、计算配置复制且 Effective 内容对象共享
     cloned_proj = project_domain.require_project(db_session, cloned_id)
@@ -522,19 +514,29 @@ def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
                     "id": "clone-edit-1",
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {
-                        "name": "热泵1",
-                        "params": {"cop": 4.8},
-                    },
+                    "payload": make_draft_device(
+                        "热泵1",
+                        "ies.device.heat_pump",
+                        asset_origin="new",
+                        params={"cop": 4.8},
+                    ),
                 },
                 {
                     "id": "clone-edit-2",
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {
-                        "name": "电锅炉1",
-                        "params": {"rated_power": 250},
-                    },
+                    "payload": make_draft_device(
+                        "电负荷1",
+                        "ies.device.electric_load",
+                        asset_origin="existing",
+                        params={
+                            "peak_power_kw": 300,
+                            "electricity_demand": {
+                                "mode": "data_repeat",
+                                "dataset_version_id": cloned_ds1_versions[0].id,
+                            },
+                        },
+                    ),
                 },
             ]
         },
@@ -567,10 +569,11 @@ def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
     src_after_view = client.get(f"/api/projects/{pid}", headers=headers).json()
     src_devices = src_after_view["draft"]["content"]["model"]["devices"]
     src_hp = next(d for d in src_devices if d["name"] == "热泵1")
-    src_boiler = next(d for d in src_devices if d["name"] == "电锅炉1")
-    assert src_hp["params"]["cop"] == 3.6
-    assert src_hp["params"]["load_profile"]["dataset_version_id"] == seeded["ds2_v1_id"]
-    assert src_boiler["params"]["load_v2"]["dataset_version_id"] == seeded["ds_v2_id"]
+    src_pv = next(d for d in src_devices if d["name"] == "光伏1")
+    src_load = next(d for d in src_devices if d["name"] == "电负荷1")
+    assert src_hp["properties"]["cop"]["value"] == 3.6
+    assert src_pv["predefined_interfaces"]["solar_irradiance"]["dataset_version_id"] == seeded["ds2_v1_id"]
+    assert src_load["predefined_interfaces"]["electricity_demand"]["dataset_version_id"] == seeded["ds_v2_id"]
     assert len(src_after_view["versions"]) == 1
     assert len(tasks_domain.list_tasks(db_session, pid)) == 1
     src_ovr_after = configuration_domain.get_overrides_revision(
@@ -715,7 +718,6 @@ def test_clone_preserves_non_latest_price_series_and_passes_submit_coverage(
     """1.8.0 设备内聚计价(time_series / monthly_daily)引用非最新价格版本时克隆保留并可提交核对。"""
     from device_testkit import seed_official_devices
 
-    from iesplan.application.ecosystem import list_user_enabled_device_documents
     from iesplan.application.projects.content_objects import load_content_object
     from iesplan.application.tasks import submissions as submissions_mod
 
@@ -766,11 +768,11 @@ def test_clone_preserves_non_latest_price_series_and_passes_submit_coverage(
                     "id": "cp-grid",
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {
-                        "name": "grid",
-                        "device_type": "ies.device.grid_connection",
-                        "kind": "existing",
-                        "economics": {
+                    "payload": make_draft_device(
+                        "grid",
+                        "ies.device.grid_connection",
+                        asset_origin="existing",
+                        economics={
                             "energy_tariffs": {
                                 "electricity_import": {
                                     "direction": "purchase",
@@ -806,29 +808,31 @@ def test_clone_preserves_non_latest_price_series_and_passes_submit_coverage(
                                 },
                             }
                         },
-                    },
+                    ),
                 },
                 {
                     "id": "cp-bat",
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {
-                        "name": "bat1",
-                        "device_type": "ies.device.battery",
-                        "kind": "new",
-                        "params": {"capacity_kwh": 200, "rated_power_kw": 100},
-                    },
+                    "payload": make_draft_device(
+                        "bat1",
+                        "ies.device.battery",
+                        asset_origin="new",
+                        params={"capacity_kwh": 200, "rated_power_kw": 100},
+                        economics={},
+                    ),
                 },
                 {
                     "id": "cp-load",
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {
-                        "name": "eload",
-                        "device_type": "ies.device.electric_load",
-                        "kind": "existing",
-                        "params": {"electricity_demand": 80.0},
-                    },
+                    "payload": make_draft_device(
+                        "eload",
+                        "ies.device.electric_load",
+                        asset_origin="existing",
+                        params={"electricity_demand": 80.0},
+                        economics={},
+                    ),
                 },
                 {
                     "id": "cp-conn-gl",
@@ -929,10 +933,6 @@ def test_clone_preserves_non_latest_price_series_and_passes_submit_coverage(
     # 克隆项目固化版本后，_assembly_gate + _check_submit_coverage 无需重读 CSV 即可通过
     cloned_ver = create_version(db_session, owner, cloned_id, "cloned-v1", "manual_save")
     cloned_content = load_content_object(db_session, cloned_ver.content_object_id)
-    local_docs = {
-        rec.stable_id: doc
-        for rec, doc in list_user_enabled_device_documents(db_session, owner.id)
-    }
     monkeypatch.setattr(
         submissions_mod,
         "get_object",
@@ -944,7 +944,6 @@ def test_clone_preserves_non_latest_price_series_and_passes_submit_coverage(
         cloned_content,
         "calc",
         operation_years=1,
-        local_device_documents=local_docs,
     )
     submissions_mod._check_submit_coverage(
         db=db_session, artifact=gate.artifact, evaluation={"operation_years": 1}

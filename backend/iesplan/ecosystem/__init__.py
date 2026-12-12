@@ -36,6 +36,7 @@ list_artifacts = persistence.list_artifacts
 list_enabled_artifacts_for_user = persistence.list_enabled_artifacts_for_user
 list_member_installs = persistence.list_member_installs
 set_member_install_enabled = persistence.set_member_install_enabled
+set_member_install_preferences = persistence.set_member_install_preferences
 update_artifact = persistence.update_artifact
 upsert_member_install = persistence.upsert_member_install
 upsert_settings = persistence.upsert_settings
@@ -67,6 +68,7 @@ __all__ = [
     "list_enabled_artifacts_for_user",
     "list_member_installs",
     "set_member_install_enabled",
+    "set_member_install_preferences",
     "update_artifact",
     "upsert_member_install",
     "upsert_settings",

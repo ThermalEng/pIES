@@ -28,7 +28,7 @@ from iesplan.devices.datacontract2 import (
 
 def _device_doc() -> DeviceModelDocument:
     return DeviceModelDocument(
-        device=DeviceInfo(id="acme.device.electric_load", names={"zh-CN": "电负荷"}),
+        device=DeviceInfo(id="acme.device.electric_load", category="load", names={"zh-CN": "电负荷"}),
         interfaces={
             "electric_demand": InterfaceSpec(
                 id="electric_demand", type="predefined", carrier="electricity", unit="kW",
@@ -53,7 +53,7 @@ def _csv_text(
     columns: list[str] | None = None,
     units: dict[str, str] | None = None,
     rows: list[str] | None = None,
-    device_id: str = "acme.device.electric_load",
+    device_id: str | None = None,
     prepared: bool = False,
     point_count: int | None = None,
 ) -> str:
@@ -67,7 +67,7 @@ def _csv_text(
         f"# schema: {SCHEMA_ID}",
         f"# schema_version: {SCHEMA_VERSION}",
         "# dataset_id: campus.data.series",
-        f"# device_id: {device_id}",
+        *([f"# device_id: {device_id}"] if device_id else []),
         f"# source_mode: {source_mode}",
         f"# resolution: {resolution}",
     ]
@@ -268,27 +268,36 @@ class TestPreassemblyCadence:
 
 class TestBindingColumnsAndValues:
     def test_device_id_mismatch_is_rejected(self) -> None:
-        wrong_id = canonicalize_device_data_v2(
+        retired_id = canonicalize_device_data_v2(
             _csv_text(device_id="acme.device.other").encode(), _device_doc()
         )
-        assert "DATA-META-008" in _codes(wrong_id)
+        assert "DATA-META-002" in _codes(retired_id)
     def test_unknown_duplicate_and_missing_columns_are_rejected(self) -> None:
-        unknown = _csv_text().replace(
+        missing_unit = _csv_text().replace(
             "step,ambient_temperature", "step,ambient_temperature,extra"
         ).replace("0,15", "0,15,1").replace("1,16", "1,16,1").replace("2,17", "2,17,1")
+        shared_extra = missing_unit.replace(
+            "# unit.ambient_temperature: °C",
+            "# unit.ambient_temperature: °C\n# unit.extra: °C",
+        )
         duplicate = _csv_text().replace(
             "step,ambient_temperature", "step,ambient_temperature,ambient_temperature"
         )
         missing = (
-            _csv_text()
-            .replace("step,ambient_temperature", "step")
-            .replace(",15", "")
-            .replace(",16", "")
-            .replace(",17", "")
+            _csv_text(columns=["electric_demand", "extra_kw"])
+            .replace("0,15", "0,15,1")
+            .replace("1,16", "1,16,1")
+            .replace("2,17", "2,17,1")
         )
-        assert "DATA-COL-003" in _codes(canonicalize_device_data_v2(unknown.encode(), _device_doc()))
+        assert "DATA-COL-007" in _codes(canonicalize_device_data_v2(missing_unit.encode(), _device_doc()))
+        assert not _codes(canonicalize_device_data_v2(shared_extra.encode(), _device_doc()))
         assert "DATA-COL-004" in _codes(canonicalize_device_data_v2(duplicate.encode(), _device_doc()))
-        assert "DATA-COL-005" in _codes(canonicalize_device_data_v2(missing.encode(), _device_doc(), expected_interfaces=["ambient_temperature"]))
+        missing_codes = _codes(
+            canonicalize_device_data_v2(
+                missing.encode(), _device_doc(), expected_interfaces=["ambient_temperature"]
+            )
+        )
+        assert "DATA-COL-005" in missing_codes
 
     def test_units_check_dimension(self) -> None:
         good = _csv_text(

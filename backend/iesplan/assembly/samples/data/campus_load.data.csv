@@ -1,7 +1,6 @@
 # schema: ies.device-data
 # schema_version: 1.0.0
 # dataset_id: campus_load_2025
-# device_id: ies.device.electric_load
 # source_mode: data_repeat
 # resolution: 1h
 # unit.electricity_demand: kW

@@ -19,7 +19,6 @@ from iesplan.devices.contracts2 import (
     to_dict,
 )
 from iesplan.devices.parser2 import parse_device_model_v2
-from iesplan.devices.template2 import instantiate_template
 
 # ---------------------------------------------------------------------------
 # 合法样例
@@ -31,6 +30,7 @@ schema_version: "1.0.0"
 
 device:
   id: acme.device.heat_pump
+  category: conversion
   names:
     zh-CN: 热泵
     en-US: Heat Pump
@@ -120,7 +120,7 @@ class TestValidModel:
         text = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.battery, names: {zh-CN: 电池, en-US: Battery}}
+device: {id: acme.device.battery, category: storage, names: {zh-CN: 电池, en-US: Battery}}
 properties:
   charge_efficiency: {value: 0.95, unit: "1", valid_range: {minimum: 0, maximum: 1}}
   discharge_efficiency: {value: 0.95, unit: "1", valid_range: {minimum: 0, maximum: 1}}
@@ -147,7 +147,7 @@ equations:
         text = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.minimal, names: {zh-CN: 最小, en-US: Minimal}}
+device: {id: acme.device.minimal, category: conversion, names: {zh-CN: 最小, en-US: Minimal}}
 properties: {}
 interfaces: {}
 equations:
@@ -161,7 +161,7 @@ equations:
         text = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.switch, names: {zh-CN: 开关, en-US: Switch}}
+device: {id: acme.device.switch, category: conversion, names: {zh-CN: 开关, en-US: Switch}}
 properties:
   enabled: {value: true, unit: "-"}
   label: {value: "A", unit: "-"}
@@ -224,8 +224,8 @@ class TestInvalidModel:
     def test_forbidden_device_version(self):
         # device.version 是 1.0 残留字段，2.0 schema 拒绝
         d = self._diag_details(HEAT_PUMP_YAML.replace(
-            "device:\n  id: acme.device.heat_pump",
-            "device:\n  id: acme.device.heat_pump\n  version: 1.0.0",
+            "device:\n  id: acme.device.heat_pump\n  category: conversion",
+            "device:\n  id: acme.device.heat_pump\n  category: conversion\n  version: 1.0.0",
         ))
         assert any("Additional properties" in x or "version" in x for x in d)
 
@@ -238,7 +238,11 @@ class TestInvalidModel:
     @pytest.mark.parametrize("old_version", ["2.0.0", "2.1.0"])
     def test_old_header_rejected(self, old_version):
         """现行字头唯一，不设置旧版本解析旁路。"""
-        d = self._diag_details(HEAT_PUMP_YAML.replace('schema_version: "1.0.0"', f'schema_version: "{old_version}"'))
+        d = self._diag_details(
+            HEAT_PUMP_YAML.replace(
+                'schema_version: "1.0.0"', f'schema_version: "{old_version}"'
+            )
+        )
         assert d
         assert any("1.0.0" in x for x in d)
 
@@ -336,7 +340,7 @@ class TestInvalidModel:
         text = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.cycle, names: {zh-CN: 环, en-US: Cycle}}
+device: {id: acme.device.cycle, category: conversion, names: {zh-CN: 环, en-US: Cycle}}
 properties: {}
 interfaces: {}
 equations:
@@ -369,7 +373,7 @@ equations:
         text = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.multi, names: {zh-CN: 多错, en-US: Multi}}
+device: {id: acme.device.multi, category: conversion, names: {zh-CN: 多错, en-US: Multi}}
 properties:
   p1: {value: 1, unit: not-a-unit, valid_range: {minimum: 0, maximum: 1}}
 interfaces:
@@ -387,7 +391,7 @@ equations:
         text = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.multi, names: {zh-CN: 多错, en-US: Multi}}
+device: {id: acme.device.multi, category: conversion, names: {zh-CN: 多错, en-US: Multi}}
 properties:
   p1: {value: 1, unit: not-a-unit, valid_range: {minimum: 0, maximum: 1}}
 interfaces:
@@ -406,266 +410,6 @@ equations:
         text = HEAT_PUMP_YAML.replace("unit: kW", "unit: banana-unit")
         r = _parse(text)
         assert r.document is None
-
-
-class TestTemplateInstantiation:
-    TEMPLATE = """
-schema: ies.device-model
-schema_version: "1.0.0"
-device: {id: acme.device.electric_load, names: {zh-CN: 电负荷, en-US: Electric Load}}
-inputs:
-  properties:
-    peak_power_kw:
-      value:
-        type: number
-        unit: kW
-        valid_range: {minimum: 0, maximum: 1000}
-    is_switchable:
-      value: {type: boolean}
-    new_prop:
-      value: {type: number, unit: kW, valid_range: {minimum: 0, maximum: 500}}
-properties:
-  cop: {value: 3.0, unit: "1", valid_range: {minimum: 1, maximum: 10}}
-interfaces:
-  electric_demand:
-    type: predefined
-    carrier: electricity
-    unit: kW
-    valid_range: {minimum: 0, maximum: null}
-equations:
-  variables: {}
-  relations: []
-"""
-
-    def _inputs(self, **props: dict) -> dict:
-        base = {
-            "properties": {
-                "peak_power_kw": {"value": 250},
-                "is_switchable": {"value": True},
-                "new_prop": {"value": 120},
-            }
-        }
-        for key, value in props.items():
-            base["properties"][key] = value
-        return base
-
-    def test_template_parse(self):
-        r = _parse(self.TEMPLATE)
-        assert r.ok, [d.params.get("detail") for d in r.diagnostics]
-        assert r.document.inputs is not None
-
-    def test_overwrite_existing_field(self):
-        res, diags = instantiate_template(
-            yaml_load(self.TEMPLATE), self._inputs(peak_power_kw={"value": 250})
-        )
-        assert res is not None, [d.params.get("detail") for d in diags]
-        doc = res.document
-        assert doc.properties["peak_power_kw"].value == 250
-        assert doc.properties["cop"].value == 3.0  # 其他字段不受影响
-
-    def test_add_new_field(self):
-        res, _ = instantiate_template(
-            yaml_load(self.TEMPLATE), self._inputs(new_prop={"value": 120})
-        )
-        doc = res.document
-        assert doc.properties["new_prop"].value == 120
-        assert doc.properties["new_prop"].unit == "kW"
-        assert doc.properties["new_prop"].valid_range == (0.0, 500.0)
-
-    def test_boolean_add_default_unit(self):
-        res, _ = instantiate_template(
-            yaml_load(self.TEMPLATE), self._inputs(is_switchable={"value": True})
-        )
-        assert res.document.properties["is_switchable"].unit == "-"
-
-    def test_missing_required_input_rejected(self):
-        """2.2.0: 模板已声明叶子必填, 缺失不得静默保留模板值。"""
-        res, diags = instantiate_template(
-            yaml_load(self.TEMPLATE), {"properties": {"peak_power_kw": {"value": 250}}}
-        )
-        assert res is None
-        assert any("必填输入" in d.params.get("detail", "") for d in diags)
-
-    def test_template_default_rejected(self):
-        """2.2.0: 模板 inputs 不接受 default(无隐式回退)。"""
-        bad = self.TEMPLATE.replace(
-            "        valid_range: {minimum: 0, maximum: 1000}",
-            "        valid_range: {minimum: 0, maximum: 1000}\n        default: 100",
-        )
-        r = _parse(bad)
-        assert not r.ok
-        assert any("禁止声明 default" in d.params.get("detail", "") for d in r.diagnostics)
-
-    def test_inputs_removed_after_instantiation(self):
-        res, _ = instantiate_template(
-            yaml_load(self.TEMPLATE), self._inputs()
-        )
-        assert res.document.inputs is None
-        assert '"inputs"' not in res.canonical_text
-
-    def test_undeclared_field_rejected(self):
-        res, diags = instantiate_template(
-            yaml_load(self.TEMPLATE),
-            {**self._inputs(), "properties": {**self._inputs()["properties"], "evil": {"value": 1}}},
-        )
-        assert res is None
-        assert any("未在模板 inputs 中声明" in d.params.get("detail", "") for d in diags)
-
-    def test_type_error_rejected(self):
-        res, diags = instantiate_template(
-            yaml_load(self.TEMPLATE),
-            self._inputs(peak_power_kw={"value": "x"}),
-        )
-        assert res is None
-        assert any("期望 number" in d.params.get("detail", "") for d in diags)
-
-    def test_range_error_rejected(self):
-        res, diags = instantiate_template(
-            yaml_load(self.TEMPLATE),
-            self._inputs(peak_power_kw={"value": 9999}),
-        )
-        assert res is None
-        assert any("高于 valid_range.maximum" in d.params.get("detail", "") for d in diags)
-
-    def test_equivalent_direct_yaml_same_canonical(self):
-        res, diags = instantiate_template(
-            yaml_load(self.TEMPLATE),
-            self._inputs(
-                peak_power_kw={"value": 250},
-                is_switchable={"value": True},
-                new_prop={"value": 120},
-            ),
-        )
-        assert res is not None, [d.params.get("detail") for d in diags]
-        direct = """
-schema: ies.device-model
-schema_version: "1.0.0"
-device: {id: acme.device.electric_load, names: {zh-CN: 电负荷, en-US: Electric Load}}
-properties:
-  cop: {value: 3.0, unit: "1", valid_range: {minimum: 1, maximum: 10}}
-  peak_power_kw: {value: 250, unit: kW, valid_range: {minimum: 0, maximum: 1000}}
-  is_switchable: {value: true, unit: "-"}
-  new_prop: {value: 120, unit: kW, valid_range: {minimum: 0, maximum: 500}}
-interfaces:
-  electric_demand:
-    type: predefined
-    carrier: electricity
-    unit: kW
-    valid_range: {minimum: 0, maximum: null}
-equations:
-  variables: {}
-  relations: []
-"""
-        r_direct = _parse(direct)
-        assert r_direct.ok
-        assert canonical_bytes(res.document) == canonical_bytes(r_direct.document)
-
-    def test_final_model_passes_full_validation(self):
-        res, _ = instantiate_template(yaml_load(self.TEMPLATE), self._inputs())
-        # 实例化后文档应通过完整 2.2.0 校验（解析器内部已保证；此处以 to_dict 往返验证）
-        assert res is not None
-        r = parse_device_model_v2(to_dict(res.document))
-        assert r.ok
-
-    def test_template_without_inputs_rejected(self):
-        no_inputs = HEAT_PUMP_YAML  # 普通模型不是模板
-        res, diags = instantiate_template(yaml_load(no_inputs), {})
-        assert res is None
-        assert any("必须声明顶层 inputs" in d.params.get("detail", "") for d in diags)
-
-    def test_receipt_contains_traceability(self):
-        res, _ = instantiate_template(yaml_load(self.TEMPLATE), self._inputs())
-        receipt = res.receipt
-        assert receipt["instantiator"] == "ies.device-model.instantiator@1.0.0"
-
-
-ARRAY_TEMPLATE = """
-schema: ies.device-model
-schema_version: "1.0.0"
-device: {id: acme.device.relations, names: {zh-CN: 关系模板, en-US: Relations Template}}
-inputs:
-  equations:
-    relations:
-      type: array
-      items:
-        type: object
-        fields:
-          id: {type: string}
-          expression: {type: string}
-properties: {}
-interfaces: {}
-equations: {variables: {}, relations: []}
-"""
-
-
-def _instantiate(text: str, inputs: dict):
-    from iesplan.devices.template2 import instantiate_template
-
-    return instantiate_template(yaml_load(text), inputs)
-
-
-def test_empty_object_and_array_declarations_rejected():
-    """现行规则: 空 object/array 声明非法。"""
-    empty_object = ARRAY_TEMPLATE.replace(
-        """  equations:
-    relations:
-      type: array
-      items:
-        type: object
-        fields:
-          id: {type: string}
-          expression: {type: string}
-""",
-        """  equations:
-    relations:
-      type: object
-""",
-    )
-    r = _parse(empty_object)
-    assert not r.ok
-    assert any("声明不得为空" in d.params.get("detail", "") for d in r.diagnostics)
-
-    empty_array = ARRAY_TEMPLATE.replace(
-        """      items:
-        type: object
-        fields:
-          id: {type: string}
-          expression: {type: string}
-""",
-        "",
-    )
-    r = _parse(empty_array)
-    assert not r.ok
-    assert any("items" in d.params.get("detail", "") for d in r.diagnostics)
-
-
-def test_array_input_required_and_no_extra_item_inputs():
-    """array 整体必填, items 只逐元素校验, 不形成额外 path[] 必填输入。"""
-    res, diags = _instantiate(ARRAY_TEMPLATE, {})
-    assert res is None
-    assert any("必填输入" in d.params.get("detail", "") for d in diags)
-
-    # 提交空数组合法(整体提交), 且不要求 relations[].id 等额外叶子。
-    res, diags = _instantiate(ARRAY_TEMPLATE, {"equations": {"relations": []}})
-    assert res is not None, [d.params.get("detail") for d in diags]
-    assert res.document.inputs is None
-
-
-def test_array_item_fields_required_and_extra_rejected():
-    """items 元素逐元素校验: fields 全部必填并拒绝多余键。"""
-    missing = _instantiate(
-        ARRAY_TEMPLATE,
-        {"equations": {"relations": [{"id": "r1"}]}},
-    )
-    assert missing[0] is None
-    assert any("必填字段" in d.params.get("detail", "") for d in missing[1])
-
-    extra = _instantiate(
-        ARRAY_TEMPLATE,
-        {"equations": {"relations": [{"id": "r1", "expression": "", "extra": 1}]}},
-    )
-    assert extra[0] is None
-    assert any("未声明字段" in d.params.get("detail", "") for d in extra[1])
 
 
 def test_device_model_engineering_semantics_nested_options_serializable() -> None:

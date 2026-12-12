@@ -11,8 +11,8 @@ import pytest  # type: ignore[import-untyped]
 from device_testkit import OFFICIAL_DEVICE_IDS, get_device, list_devices, official_device_path
 
 from iesplan.core.yamlmini import load as yaml_load
-from iesplan.devices.contracts2 import SCHEMA_VERSION
-from iesplan.devices.loader import validate_device_file
+from iesplan.devices.contracts2 import DEVICE_CATEGORIES, SCHEMA_VERSION
+from iesplan.devices.loader import _load_sibling_data, validate_device_file
 from iesplan.devices.parser2 import parse_device_model_v2
 
 CATALOG_FILES = tuple(map(official_device_path, OFFICIAL_DEVICE_IDS))
@@ -31,12 +31,29 @@ EXPECTED_IDS = {
     "ies.device.transport_pipe",
 }
 
-BANNED_TOP_FIELDS = {"parameters", "ports", "data_inputs", "states", "model_commands", "extensions", "inputs"}
-BANNED_DEVICE_FIELDS = {"version", "capabilities", "energy_carriers", "model_method", "fidelity", "stateful", "finance_type"}
+BANNED_TOP_FIELDS = {"parameters", "ports", "data_inputs", "states", "model_commands", "inputs"}
+BANNED_DEVICE_FIELDS = {
+    "version",
+    "capabilities",
+    "energy_carriers",
+    "model_method",
+    "fidelity",
+    "stateful",
+    "finance_type",
+}
 # 注: "max_" 前缀不在此列 —— 进出口容量(max_import/export_power_kw)、
 # 储能 SOC 边界(min/max_soc)为引擎/可解性评估消费的现行纯技术参数,
 # 与已删除的价格/延迟/朝向等旧概念不同, 不得误禁。
-BANNED_SUBSTRINGS = ["annual_", "$price", "prices.yaml", "delay_steps", "delay_buffer", "delayed", "tilt", "azimuth"]
+BANNED_SUBSTRINGS = [
+    "annual_energy",
+    "$price",
+    "prices.yaml",
+    "delay_steps",
+    "delay_buffer",
+    "delayed",
+    "tilt",
+    "azimuth",
+]
 
 
 def _load_raw(path: pathlib.Path) -> dict:
@@ -77,12 +94,17 @@ class TestSixFieldsAndNoLegacy:
                 assert banned not in raw
             for banned in BANNED_DEVICE_FIELDS:
                 assert banned not in raw.get("device", {})
+            assert raw.get("device", {}).get("category") in DEVICE_CATEGORIES
             text = yaml_path.read_text(encoding="utf-8")
             for sub in BANNED_SUBSTRINGS:
                 assert sub not in text
             assert "default" not in text
             assert not validate_device_file(yaml_path)
-            res = parse_device_model_v2(raw, file=str(yaml_path))
+            res = parse_device_model_v2(
+                raw,
+                file=str(yaml_path),
+                bundled_files=_load_sibling_data(yaml_path.parent),
+            )
             assert res.ok and res.document is not None and res.document.schema_version == SCHEMA_VERSION
 
 
@@ -146,20 +168,24 @@ class TestDeviceSpecificContracts:
         doc = self._doc("ies.device.heat_pump")
         assert doc.interfaces["electricity_in"].type == "in" and doc.interfaces["heat_out"].type == "out"
         assert "cool_out" not in doc.interfaces
-        assert "heat_out[t] = electricity_in[t] * cop" in {r.id: r.expression for r in doc.equations.relations}["heat_conversion"]
+        exprs = {r.id: r.expression for r in doc.equations.relations}
+        assert "heat_out[t] = electricity_in[t] * cop" in exprs["heat_conversion"]
         assert _no_source_in_interfaces(doc)
 
     def test_pv_predefined_and_single_equation(self):
         doc = self._doc("ies.device.pv")
-        assert doc.interfaces["solar_irradiance"].type == "predefined" and doc.interfaces["ambient_temperature"].type == "predefined"
+        assert doc.interfaces["solar_irradiance"].type == "predefined"
+        assert doc.interfaces["ambient_temperature"].type == "predefined"
         assert len(doc.equations.relations) == 1
         expr = doc.equations.relations[0].expression
         assert "solar_irradiance[t]" in expr and "ambient_temperature[t]" in expr
 
     def test_gas_boiler_units(self):
         doc = self._doc("ies.device.gas_boiler")
-        assert doc.interfaces["gas_in"].unit == "m3/h" and doc.properties["lhv_kwh_per_m3"].unit == "kWh/m3"
-        assert "gas_in[t] * lhv_kwh_per_m3 * thermal_efficiency" in next(r.expression for r in doc.equations.relations if r.id == "heat_generation")
+        assert doc.interfaces["gas_in"].unit == "m3/h"
+        assert doc.properties["lhv_kwh_per_m3"].unit == "kWh/m3"
+        heat_gen = next(r.expression for r in doc.equations.relations if r.id == "heat_generation")
+        assert "gas_in[t] * lhv_kwh_per_m3 * thermal_efficiency" in heat_gen
         assert _no_source_in_interfaces(doc)
 
     def test_transport_pipe_loss_only(self):
@@ -175,10 +201,11 @@ class TestDeviceSpecificContracts:
 
 
 PER_DEVICE_VALID = {
-    "ies.device.battery": """
+    "ies.device.battery": (
+        """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: ies.device.battery, names: {zh-CN: 电池, en-US: Battery}}
+device: {id: ies.device.battery, category: storage, names: {zh-CN: 电池, en-US: Battery}}
 properties:
   capacity_kwh: {value: 800, unit: kWh, valid_range: {minimum: 0, maximum: 10000000}}
   rated_power_kw: {value: 400, unit: kW, valid_range: {minimum: 0, maximum: 1000000}}
@@ -187,7 +214,11 @@ properties:
   initial_soc: {value: 0.4, unit: "1", valid_range: {minimum: 0, maximum: 1}}
   cycle_life: {value: 5000, unit: "1", valid_range: {minimum: 100, maximum: 20000}}
 interfaces:
-  electricity: {type: bidirectional, carrier: electricity, unit: kW, valid_range: {minimum: null, maximum: null}}
+  electricity:
+    type: bidirectional
+    carrier: electricity
+    unit: kW
+    valid_range: {minimum: null, maximum: null}
 equations:
   variables:
     soc: {unit: "1", valid_range: {minimum: 0, maximum: 1}, initial: {property_ref: initial_soc}}
@@ -196,31 +227,40 @@ equations:
   relations:
     - {id: power_balance, expression: "electricity[t] = discharge[t] - charge[t]"}
     - {id: exclusivity, expression: "charge[t] * discharge[t] = 0"}
-    - {id: soc_update, expression: "soc[t] = soc[t-1] + (charge[t] * charge_efficiency - discharge[t] / discharge_efficiency) * step_duration / capacity_kwh"}
-""",
+    - {id: soc_update, """
+        'expression: "soc[t] = soc[t-1] + (charge[t] * charge_efficiency '
+        '- discharge[t] / discharge_efficiency) * step_duration / capacity_kwh"}\n'
+    ),
     "ies.device.grid_connection": """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: ies.device.grid_connection, names: {zh-CN: 电网, en-US: Grid}}
+device: {id: ies.device.grid_connection, category: boundary, names: {zh-CN: 电网, en-US: Grid}}
 properties: {}
 interfaces:
   electricity_import: {type: out, carrier: electricity, unit: kW, valid_range: {minimum: 0, maximum: null}}
   electricity_export: {type: in, carrier: electricity, unit: kW, valid_range: {minimum: 0, maximum: null}}
-equations: {variables: {}, relations: [{id: excl, expression: "electricity_import[t] * electricity_export[t] = 0"}]}
+equations:
+  variables: {}
+  relations:
+    - {id: excl, expression: "electricity_import[t] * electricity_export[t] = 0"}
 """,
     "ies.device.electric_load": """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: ies.device.electric_load, names: {zh-CN: 电负荷, en-US: Electric Load}}
+device: {id: ies.device.electric_load, category: load, names: {zh-CN: 电负荷, en-US: Electric Load}}
 properties: {}
 interfaces:
-  electricity_demand: {type: predefined, carrier: electricity, unit: kW, valid_range: {minimum: 0, maximum: null}}
+  electricity_demand:
+    type: predefined
+    carrier: electricity
+    unit: kW
+    valid_range: {minimum: 0, maximum: null}
 equations: {variables: {}, relations: []}
 """,
     "ies.device.heat_load": """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: ies.device.heat_load, names: {zh-CN: 热负荷, en-US: Heat Load}}
+device: {id: ies.device.heat_load, category: load, names: {zh-CN: 热负荷, en-US: Heat Load}}
 properties: {}
 interfaces:
   heat_demand: {type: predefined, carrier: heat, unit: kW, valid_range: {minimum: 0, maximum: null}}
@@ -229,7 +269,7 @@ equations: {variables: {}, relations: []}
     "ies.device.cooling_load": """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: ies.device.cooling_load, names: {zh-CN: 冷负荷, en-US: Cooling Load}}
+device: {id: ies.device.cooling_load, category: load, names: {zh-CN: 冷负荷, en-US: Cooling Load}}
 properties: {}
 interfaces:
   cool_demand: {type: predefined, carrier: cool, unit: kW, valid_range: {minimum: 0, maximum: null}}
@@ -238,7 +278,7 @@ equations: {variables: {}, relations: []}
     "ies.device.heat_pump": """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: ies.device.heat_pump, names: {zh-CN: 热泵, en-US: Heat Pump}}
+device: {id: ies.device.heat_pump, category: conversion, names: {zh-CN: 热泵, en-US: Heat Pump}}
 properties:
   cop: {value: 3.0, unit: "1", valid_range: {minimum: 2, maximum: 6.5}}
   rated_heat_kw: {value: 300, unit: kW, valid_range: {minimum: 0, maximum: 1000000}}
@@ -247,24 +287,34 @@ interfaces:
   heat_out: {type: out, carrier: heat, unit: kW, valid_range: {minimum: 0, maximum: null}}
 equations: {variables: {}, relations: [{id: conv, expression: "heat_out[t] = electricity_in[t] * cop"}]}
 """,
-    "ies.device.pv": """
+    "ies.device.pv": (
+        """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: ies.device.pv, names: {zh-CN: 光伏, en-US: PV}}
+device: {id: ies.device.pv, category: generation, names: {zh-CN: 光伏, en-US: PV}}
 properties:
   rated_capacity_kwp: {value: 50, unit: kWp, valid_range: {minimum: 0, maximum: 1000000}}
   reference_irradiance: {value: 1000, unit: W/m2, valid_range: {minimum: 0, maximum: null}}
   temp_coeff: {value: -0.004, unit: "1", valid_range: {minimum: -0.01, maximum: 0}}
 interfaces:
   solar_irradiance: {type: predefined, carrier: solar, unit: W/m2, valid_range: {minimum: 0, maximum: 2000}}
-  ambient_temperature: {type: predefined, carrier: environment, unit: "°C", valid_range: {minimum: -50, maximum: 60}}
+  ambient_temperature:
+    type: predefined
+    carrier: environment
+    unit: "°C"
+    valid_range: {minimum: -50, maximum: 60}
   electric_out: {type: out, carrier: electricity, unit: kW, valid_range: {minimum: 0, maximum: null}}
-equations: {variables: {}, relations: [{id: gen, expression: "electric_out[t] = rated_capacity_kwp * solar_irradiance[t] / reference_irradiance * (1 + temp_coeff * (ambient_temperature[t] - 25))"}]}
-""",
+equations:
+  variables: {}
+  relations:
+    - {id: gen, """
+        'expression: "electric_out[t] = rated_capacity_kwp * solar_irradiance[t] '
+        '/ reference_irradiance * (1 + temp_coeff * (ambient_temperature[t] - 25))"}\n'
+    ),
     "ies.device.gas_boiler": """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: ies.device.gas_boiler, names: {zh-CN: 锅炉, en-US: Boiler}}
+device: {id: ies.device.gas_boiler, category: conversion, names: {zh-CN: 锅炉, en-US: Boiler}}
 properties:
   rated_heat_kw: {value: 400, unit: kW, valid_range: {minimum: 0, maximum: 1000000}}
   thermal_efficiency: {value: 0.88, unit: "1", valid_range: {minimum: 0.5, maximum: 1}}
@@ -272,12 +322,15 @@ properties:
 interfaces:
   gas_in: {type: in, carrier: gas, unit: m3/h, valid_range: {minimum: 0, maximum: null}}
   heat_out: {type: out, carrier: heat, unit: kW, valid_range: {minimum: 0, maximum: null}}
-equations: {variables: {}, relations: [{id: gen, expression: "heat_out[t] = gas_in[t] * lhv_kwh_per_m3 * thermal_efficiency"}]}
+equations:
+  variables: {}
+  relations:
+    - {id: gen, expression: "heat_out[t] = gas_in[t] * lhv_kwh_per_m3 * thermal_efficiency"}
 """,
     "ies.device.electric_chiller": """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: ies.device.electric_chiller, names: {zh-CN: 冷机, en-US: Chiller}}
+device: {id: ies.device.electric_chiller, category: conversion, names: {zh-CN: 冷机, en-US: Chiller}}
 properties:
   rated_cooling_kw: {value: 400, unit: kW, valid_range: {minimum: 0, maximum: 1000000}}
   cop: {value: 3.5, unit: "1", valid_range: {minimum: 1.5, maximum: 8}}
@@ -289,7 +342,7 @@ equations: {variables: {}, relations: [{id: gen, expression: "cool_out[t] = elec
     "ies.device.transport_pipe": """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: ies.device.transport_pipe, names: {zh-CN: 管道, en-US: Pipe}}
+device: {id: ies.device.transport_pipe, category: network, names: {zh-CN: 管道, en-US: Pipe}}
 properties:
   loss_rate: {value: 0.03, unit: "1", valid_range: {minimum: 0, maximum: 0.5}}
 interfaces:
@@ -303,7 +356,7 @@ PER_DEVICE_INVALID = [
     ("ies.device.grid-wrong-type", """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: ies.device.grid_connection, names: {zh-CN: 电网, en-US: Grid}}
+device: {id: ies.device.grid_connection, category: boundary, names: {zh-CN: 电网, en-US: Grid}}
 properties: {}
 interfaces:
   electricity_import: {type: magic, carrier: electricity, unit: kW, valid_range: {minimum: 0, maximum: null}}
@@ -313,7 +366,7 @@ equations: {variables: {}, relations: []}
     ("ies.device.heat_pump-with-finance", """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: ies.device.heat_pump, names: {zh-CN: 热泵, en-US: HP}}
+device: {id: ies.device.heat_pump, category: conversion, names: {zh-CN: 热泵, en-US: HP}}
 properties: {cop: {value: 3.2, unit: "1", valid_range: {minimum: 2, maximum: 6}}}
 interfaces:
   electricity_in: {type: in, carrier: electricity, unit: kW, valid_range: {minimum: 0, maximum: null}}
@@ -324,7 +377,7 @@ finance_type: acme.finance.hp
     ("ies.device.pipe-with-delay", """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: ies.device.transport_pipe, names: {zh-CN: 管道, en-US: Pipe}}
+device: {id: ies.device.transport_pipe, category: network, names: {zh-CN: 管道, en-US: Pipe}}
 properties: {loss_rate: {value: 0.02, unit: "1", valid_range: {minimum: 0, maximum: 0.5}}}
 interfaces:
   heat_in: {type: in, carrier: heat, unit: kW, valid_range: {minimum: 0, maximum: null}}
@@ -335,10 +388,14 @@ delay_steps: 1
     ("ies.device.electric_load-annual", """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: ies.device.electric_load, names: {zh-CN: 电负荷, en-US: Load}}
+device: {id: ies.device.electric_load, category: load, names: {zh-CN: 电负荷, en-US: Load}}
 properties: {}
 interfaces:
-  electricity_demand: {type: predefined, carrier: electricity, unit: kW, valid_range: {minimum: 0, maximum: null}}
+  electricity_demand:
+    type: predefined
+    carrier: electricity
+    unit: kW
+    valid_range: {minimum: 0, maximum: null}
 equations: {variables: {}, relations: []}
 annual_energy: 1
 """, "annual"),

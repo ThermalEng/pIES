@@ -16,7 +16,11 @@ from __future__ import annotations
 import json
 
 import pytest
-from device_testkit import build_assembly_doc_from_content, get_device, validate_project_export
+from device_testkit import (
+    build_assembly_doc_from_content,
+    make_draft_device,
+    validate_project_export,
+)
 
 from iesplan.computation.sequences import materialize_non_predictive_series
 
@@ -32,12 +36,13 @@ def _content(params: dict) -> dict:
         "name": "decl_test",
         "model": {
             "devices": [
-                {
-                    "name": "load1",
-                    "device_type": "ies.device.electric_load",
-                    "kind": "new",
-                    "params": dict(params),
-                }
+                make_draft_device(
+                    "load1",
+                    "ies.device.electric_load",
+                    asset_origin="new",
+                    params=dict(params),
+                    economics={},
+                )
             ],
             "connections": [],
         },
@@ -120,15 +125,14 @@ class TestPrecheckAlignment:
     """
 
     def _precheck_hits(self, decl: dict):
-        from iesplan.application.validations.precheck import _validate_device_params
+        from iesplan.application.validations.precheck import _validate_inline_device_node
+        from iesplan.devices import document_from_assembly_node
 
+        dev = make_draft_device("load1", "ies.device.electric_load", params={"electricity_demand": decl})
+        spec = document_from_assembly_node("load1", dev)
         return [
             d
-            for d in _validate_device_params(
-                "ies.device.electric_load", {"electricity_demand": decl},
-                device_documents={"ies.device.electric_load": get_device("ies.device.electric_load")},
-            device_name="load1",
-            )
+            for d in _validate_inline_device_node(dev, spec, device_name="load1")
             if d.code == "PARAM-UNIT-002"
         ]
 
@@ -155,7 +159,6 @@ def _repeat_csv() -> bytes:
         "# schema: ies.device-data",
         "# schema_version: 1.0.0",
         "# dataset_id: load_repeat_day",
-        "# device_id: ies.device.electric_load",
         "# source_mode: data_repeat",
         "# resolution: 1h",
         "# unit.electricity_demand: kW",
@@ -180,28 +183,30 @@ def _gate_repeat_artifact():
         "name": "decl_gate",
         "model": {
             "devices": [
-                {
-                    "name": "grid1",
-                    "device_type": "ies.device.grid_connection",
-                    "kind": "existing",
-                    "params": {"max_import_power_kw": 800, "max_export_power_kw": 200},
-                },
-                {
-                    "name": "hp1",
-                    "device_type": "ies.device.heat_pump",
-                    "kind": "new",
-                    "params": {"rated_heat_kw": 600, "cop": 3.5},
-                    "economics": _HP_ECONOMICS,
-                },
-                {
-                    "name": "load1",
-                    "device_type": "ies.device.electric_load",
-                    "kind": "new",
-                    "params": {
+                make_draft_device(
+                    "grid1",
+                    "ies.device.grid_connection",
+                    asset_origin="existing",
+                    params={"max_import_power_kw": 800, "max_export_power_kw": 200},
+                    economics={},
+                ),
+                make_draft_device(
+                    "hp1",
+                    "ies.device.heat_pump",
+                    asset_origin="new",
+                    params={"rated_heat_kw": 600, "cop": 3.5},
+                    economics=_HP_ECONOMICS,
+                ),
+                make_draft_device(
+                    "load1",
+                    "ies.device.electric_load",
+                    asset_origin="new",
+                    params={
                         "peak_power_kw": 100,
                         "electricity_demand": {"mode": "data_repeat", "dataset_version_id": 9},
                     },
-                },
+                    economics={},
+                ),
             ],
             "connections": [
                 {
@@ -274,7 +279,6 @@ class TestGateAndMaterialize:
             "# schema: ies.device-data",
             "# schema_version: 1.0.0",
             "# dataset_id: load_repeat_neg",
-            "# device_id: ies.device.electric_load",
             "# source_mode: data_repeat",
             "# resolution: 1h",
             "# unit.electricity_demand: kW",
@@ -290,7 +294,6 @@ class TestGateAndMaterialize:
                 "object_id": "obj-neg-9",
                 "media_type": "text/csv",
                 "meta": {
-                    "device_id": report["device_id"],
                     "source_mode": report["source_mode"],
                     "resolution": report["resolution"],
                     "row_count": row_count,
@@ -304,28 +307,30 @@ class TestGateAndMaterialize:
             "name": "decl_gate_neg",
             "model": {
                 "devices": [
-                    {
-                        "name": "grid1",
-                        "device_type": "ies.device.grid_connection",
-                        "kind": "existing",
-                        "params": {"max_import_power_kw": 800, "max_export_power_kw": 200},
-                    },
-                    {
-                        "name": "hp1",
-                        "device_type": "ies.device.heat_pump",
-                        "kind": "new",
-                        "params": {"rated_heat_kw": 600, "cop": 3.5},
-                        "economics": _HP_ECONOMICS,
-                    },
-                    {
-                        "name": "load1",
-                        "device_type": "ies.device.electric_load",
-                        "kind": "new",
-                        "params": {
+                    make_draft_device(
+                        "grid1",
+                        "ies.device.grid_connection",
+                        asset_origin="existing",
+                        params={"max_import_power_kw": 800, "max_export_power_kw": 200},
+                        economics={},
+                    ),
+                    make_draft_device(
+                        "hp1",
+                        "ies.device.heat_pump",
+                        asset_origin="new",
+                        params={"rated_heat_kw": 600, "cop": 3.5},
+                        economics=_HP_ECONOMICS,
+                    ),
+                    make_draft_device(
+                        "load1",
+                        "ies.device.electric_load",
+                        asset_origin="new",
+                        params={
                             "peak_power_kw": 100,
                             "electricity_demand": {"mode": "data_repeat", "dataset_version_id": 9},
                         },
-                    },
+                        economics={},
+                    ),
                 ],
                 "connections": [
                     {
@@ -375,7 +380,6 @@ class TestGateAndMaterialize:
         def _payload(min_mw: float, max_mw: float) -> dict[str, object]:
             return {
                 "meta": {
-                    "device_id": "ies.device.electric_load",
                     "source_mode": "data_repeat",
                     "resolution": "1h",
                     "row_count": 24,
@@ -435,7 +439,6 @@ class TestGateAndMaterialize:
                 "# schema: ies.device-data",
                 "# schema_version: 1.0.0",
                 "# dataset_id: load_repeat_mw",
-                "# device_id: ies.device.electric_load",
                 "# source_mode: data_repeat",
                 "# resolution: 1h",
                 "# unit.electricity_demand: MW",

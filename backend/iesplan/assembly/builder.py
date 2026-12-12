@@ -191,17 +191,18 @@ def build_assembly_doc_from_content(
         return BuildDocResult(doc=None, diagnostics=diags)
     scenario_mode = scenario_raw
 
-    # 2) 设备实例(2.0 纯技术形态)
+    # 2) 自包含设备实例
     refs = device_instance_refs(devices_raw)
     name_ref_of: dict[str, str] = {}
-    name_type_of: dict[str, str] = {}
+    name_ifaces_of: dict[str, Mapping[str, Any]] = {}
     for d, ref in zip(devices_raw, refs, strict=True):
         if not isinstance(d, Mapping):
             continue
         name = d.get("name")
         if isinstance(name, str) and name and name not in name_ref_of:
             name_ref_of[name] = ref
-            name_type_of[name] = _resolve_type_id(d)
+            ifaces = d.get("interfaces")
+            name_ifaces_of[name] = ifaces if isinstance(ifaces, Mapping) else {}
     devices_out: dict[str, dict] = {}
     seen_refs: set[str] = set()
     for d, dev_id in sorted(zip(devices_raw, refs, strict=True), key=lambda t: t[1]):
@@ -216,8 +217,7 @@ def build_assembly_doc_from_content(
             )
             continue
         seen_refs.add(dev_id)
-        type_id = _resolve_type_id(d)
-        kind_raw = d.get("kind")
+        kind_raw = d.get("kind") or d.get("asset_origin")
         if kind_raw not in ("existing", "new"):
             diags.append(
                 make_diag(
@@ -229,9 +229,7 @@ def build_assembly_doc_from_content(
                 )
             )
             continue
-        instance, inst_diags = _build_instance(
-            d, type_id, dev_id, kind_raw, device_documents
-        )
+        instance, inst_diags = _build_instance(d, dev_id, kind_raw)
         diags.extend(inst_diags)
         if inst_diags and any(x.blocking for x in inst_diags):
             continue
@@ -294,9 +292,8 @@ def build_assembly_doc_from_content(
             continue
         bad: tuple[str, str, str] | None = None
         for side, dev, port in (("from", from_dev, from_port), ("to", to_dev, to_port)):
-            type_id = name_type_of[dev]
-            descriptor = _descriptor_of(type_id, device_documents) if type_id else None
-            if descriptor is not None and descriptor.interfaces.get(port) is None:
+            ifaces = name_ifaces_of.get(dev)
+            if ifaces and port not in ifaces:
                 bad = (side, dev, port)
                 break
         if bad is not None:
@@ -439,8 +436,8 @@ def _descriptor_unit(
     return spec.unit if spec is not None and spec.unit else "1"
 
 
-#: 数据序列来源声明允许的形态(键集合按来源模式精确匹配)。
-_SOURCE_DECL_KEYS: dict[str, frozenset] = {
+#: 数据序列来源声明允许的形态(支持可选 column 字段)。
+_SOURCE_DECL_REQUIRED_KEYS: dict[str, frozenset] = {
     "data_repeat": frozenset({"mode", "dataset_version_id"}),
     "data_full": frozenset({"mode", "dataset_version_id"}),
     "data_predict": frozenset({"mode", "dataset_version_id", "target_type"}),
@@ -450,23 +447,27 @@ _SOURCE_DECL_KEYS: dict[str, frozenset] = {
 def parse_predefined_source_declaration(value: Mapping) -> tuple[dict | None, str | None]:
     """来源声明纯解析: 映射 → (绑定声明, None), 形态不符 → (None, reason)。
 
-    接受 ``{"mode": "data_repeat", "dataset_version_id": int}``、
-    ``{"mode": "data_full", "dataset_version_id": int}`` 或
-    ``{"mode": "data_predict", "dataset_version_id": int, "target_type": str}``；
-    路径由构造器按版本合成(``dataset_export_path``)，声明方不拼路径。
-    reason ∈ unknown_source_mode / source_declaration_keys /
-    source_dataset_version / source_target_type; 纯函数不抛异常、不改写输入。
-    构造器转换与预检准入共用本解析(单一权威), 不重复实现形态规则。
+    接受 ``{"mode": "data_repeat", "dataset_version_id": int, "column"?: str}``、
+    ``{"mode": "data_full", "dataset_version_id": int, "column"?: str}`` 或
+    ``{"mode": "data_predict", "dataset_version_id": int, "target_type": str, "column"?: str}``；
+    路径由构造器按版本合成(``dataset_export_path``)。
     """
     mode = value.get("mode")
     if mode not in ("data_repeat", "data_full", "data_predict"):
         return None, "unknown_source_mode"
-    if set(value) != _SOURCE_DECL_KEYS[mode]:
+    req_keys = _SOURCE_DECL_REQUIRED_KEYS[mode]
+    allowed_keys = req_keys | {"column"}
+    if not req_keys <= set(value) or not set(value) <= allowed_keys:
         return None, "source_declaration_keys"
     vid = value.get("dataset_version_id")
     if not isinstance(vid, int) or isinstance(vid, bool):
         return None, "source_dataset_version"
     declared: dict = {"mode": mode, "path": dataset_export_path(vid)}
+    if "column" in value and value["column"] is not None:
+        col = value["column"]
+        if not isinstance(col, str) or not col.strip():
+            return None, "source_column_invalid"
+        declared["column"] = col.strip()
     if mode == "data_predict":
         target_type = value.get("target_type")
         if not isinstance(target_type, str) or not target_type:
@@ -493,57 +494,74 @@ def _predefined_source_declaration(
 
 
 def _build_instance(
-    device: dict,
-    type_id: str,
+    device: Mapping[str, Any],
     dev_id: str,
     asset_origin: str,
-    device_documents: Mapping[str, Any] | None = None,
 ) -> tuple[dict | None, list[Diagnostic]]:
-    """项目设备 → 2.0 实例形态(属性覆盖 + 预定义来源声明)。
-
-    命中 predefined 接口名的标量参数落为 constant；命中 property 名的
-    标量落为属性覆盖(单位取 descriptor)；其余标量透传由校验器判未声明。
-    数据序列来源由独立声明入口提供(S2c)，此处不做数据集列映射。
-    未注册设备仅发射 definition，由校验器阻断。显式项目设备文档优先于目录。
-    """
+    """自包含项目草稿设备 → ``assembly.devices.<dev_id>`` 节点形态。"""
     diags: list[Diagnostic] = []
-    descriptor = _descriptor_of(type_id, device_documents)
-    predefined_ids = (
-        {name for name, iface in descriptor.interfaces.items() if iface.type == "predefined"}
-        if descriptor is not None
-        else set()
-    )
-    property_ids = set(descriptor.properties) if descriptor is not None else set()
+    if (
+        "properties" not in device
+        or "interfaces" not in device
+        or "equations" not in device
+    ):
+        return None, [
+            _conv_fail(
+                dev_id,
+                "device",
+                "self_contained_node_fields_missing",
+                {"detail": "自包含设备节点必须包含 properties、interfaces 与 equations"},
+            )
+        ]
 
-    properties_out: dict[str, dict] = {}
+    properties_in = device.get("properties")
+    interfaces_in = device.get("interfaces")
+    equations_in = device.get("equations")
+    if not isinstance(properties_in, Mapping) or not isinstance(interfaces_in, Mapping) or not isinstance(
+        equations_in, Mapping
+    ):
+        return None, [
+            _conv_fail(dev_id, "device", "self_contained_node_field_not_mapping")
+        ]
+
+    properties_out = {
+        str(k): dict(v) if isinstance(v, Mapping) else v
+        for k, v in properties_in.items()
+    }
     predefined_out: dict[str, dict] = {}
-    params = device.get("params") or {}
-    # 下划线键与 dict 值不静默丢弃: 原样透传，由校验器判未声明。
-    for key, value in params.items():
-        if key in predefined_ids and isinstance(value, (int, float)) and not isinstance(value, bool):
-            predefined_out[key] = {"mode": "constant", "value": value}
-        elif key in predefined_ids and isinstance(value, Mapping):
-            declared = _predefined_source_declaration(dev_id, key, value, diags)
-            if declared is not None:
-                predefined_out[key] = declared
-        elif key in property_ids:
-            properties_out[key] = {
-                "value": value,
-                "unit": _descriptor_unit(type_id, key, device_documents),
-            }
-        else:
-            properties_out[key] = {"value": value, "unit": "1"}
+    predef_in = device.get("predefined_interfaces")
+    if isinstance(predef_in, Mapping):
+        for iface_id, val in predef_in.items():
+            if not isinstance(val, Mapping):
+                continue
+            mode = val.get("mode")
+            if mode == "constant":
+                predefined_out[str(iface_id)] = {"mode": "constant", "value": val.get("value")}
+            elif "dataset_version_id" in val or "path" not in val:
+                declared = _predefined_source_declaration(dev_id, str(iface_id), val, diags)
+                if declared is not None:
+                    predefined_out[str(iface_id)] = declared
+            else:
+                predefined_out[str(iface_id)] = dict(val)
 
     if any(d.blocking for d in diags):
         return None, diags
+
     inst_doc: dict[str, Any] = {
-        "definition": {"id": type_id},
         "asset_origin": asset_origin,
         "properties": properties_out,
+        "interfaces": {str(k): dict(v) if isinstance(v, Mapping) else v for k, v in interfaces_in.items()},
+        "equations": dict(equations_in),
         "predefined_interfaces": predefined_out,
     }
+    if isinstance(device.get("names"), Mapping) and device["names"]:
+        inst_doc["names"] = dict(device["names"])
+    if isinstance(device.get("source_prototype"), Mapping):
+        inst_doc["source_prototype"] = dict(device["source_prototype"])
     if "economics" in device and device["economics"] is not None:
         inst_doc["economics"] = device["economics"]
+    if isinstance(device.get("extensions"), Mapping) and device["extensions"]:
+        inst_doc["extensions"] = dict(device["extensions"])
     return inst_doc, diags
 
 

@@ -1,0 +1,84 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.transport_pipe
+  names:
+    zh-CN: 传输管道
+    en-US: Transport Pipeline
+  category: network
+  tier: generic
+  tags:
+    - pipeline
+    - heat-network
+    - transport
+    - network
+asset_origin: new
+properties:
+  loss_rate:
+    value: 0.02
+    unit: '1'
+    valid_range:
+      minimum: 0
+      maximum: 0.5
+    engineering_semantics:
+      label:
+        zh-CN: 输送损失率
+        en-US: Distribution loss fraction
+      description:
+        zh-CN: 热网管道输送过程中散热损失占入口热功率的无量纲比例 λ_loss（区间 [0, 0.5]），满足 heat_out[t] = heat_in[t]·(1 − λ_loss)。
+        en-US: "Dimensionless thermal loss fraction λ_loss during pipe transport ([0, 0.5]): heat_out[t] = heat_in[t]·(1 − λ_loss)."
+      impact:
+        zh-CN: 按小数填写（2% 填 0.02）；园区内直埋保温热水管网通常取 0.02～0.06，长距离蒸汽管网可取 0.05～0.12。
+        en-US: Enter as a decimal (0.02 for 2%); insulated campus hot-water pipes typically lose 0.02–0.06, longer steam lines 0.05–0.12.
+interfaces:
+  heat_in:
+    type: in
+    carrier: heat
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 热输入
+        en-US: Heat input
+      description:
+        zh-CN: 进入管道首端的热功率（单位：kW）。
+        en-US: Thermal power entering the pipeline inlet (kW).
+      direction:
+        zh-CN: 正值（+）表示热功率流入管道首端。
+        en-US: Positive (+) enters the pipeline inlet.
+  heat_out:
+    type: out
+    carrier: heat
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 供热输出
+        en-US: Heat output
+      description:
+        zh-CN: 扣除管损后从管道末端输出的热功率（单位：kW）。
+        en-US: Thermal power delivered at the pipeline outlet after losses (kW).
+      direction:
+        zh-CN: 正值（+）表示热功率从管道末端向热母线供给。
+        en-US: Positive (+) supplies thermal power from the pipeline outlet.
+equations:
+  variables: {}
+  relations: [{id: loss, expression: 'heat_out[t] = heat_in[t] * (1 - loss_rate)'}]
+economics:
+  construction:
+    - id: civil_works
+      tax_category: civil_20y
+      fixed:
+        value: "120000"
+        unit: CNY
+  maintenance:
+    - id: routine_om
+      kind: annual_constant
+      tax_category: om_service
+      unit_cost:
+        value: "2400"
+        unit: CNY/a

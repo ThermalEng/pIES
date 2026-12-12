@@ -24,7 +24,6 @@ from iesplan import audit as audit_domain
 from iesplan import configuration as configuration_domain
 from iesplan import dataset as dataset_domain
 from iesplan import ecosystem as ecosystem_domain
-from iesplan import model as model_domain
 from iesplan import project as project_domain
 from iesplan import results as results_domain
 from iesplan import tasks as tasks_domain
@@ -46,13 +45,6 @@ from iesplan.application.datasets import (
 )
 from iesplan.application.ecosystem import (
     configured_plugin_identities,
-    list_user_enabled_device_documents,
-)
-from iesplan.application.models import (
-    MODEL_MEDIA_TYPE as _MODEL_MEDIA_TYPE,
-)
-from iesplan.application.models import (
-    save_project_model_in_transaction as _save_project_model_in_transaction,
 )
 from iesplan.application.packages.archive import ArchiveBuilder, ArchiveContent
 from iesplan.application.packages.report_series import (
@@ -244,35 +236,6 @@ def _collect_evidence(db: Session, project_id: int) -> list[dict]:
     return out
 
 
-def _content_model_refs(content: dict | None) -> dict[str, dict]:
-    """内容声明的项目模型精确引用(device_id → 引用; 保存/删除模型时写入)。"""
-    refs = (content or {}).get("project_models") or []
-    return {str(ref["device_id"]): ref for ref in refs}
-
-
-def _remap_model_device_types(content: dict, model_map: dict[str, dict[str, Any]]) -> None:
-    """内容 model 节设备实例的 device_type: 来源模型 ID → 新项目模型 ID。
-
-    源项目删除过模型(suffix 空号)时新编号与来源不同, 因此一律按导入重建后
-    的真实新 ID 改写, 不假设编号不变、不产生双后缀。
-    """
-    model = content.get("model") or {}
-    for device in model.get("devices") or []:
-        mapped = model_map.get(str(device.get("device_type")))
-        if mapped is not None:
-            device["device_type"] = mapped["device_id"]
-
-
-def _remap_model_refs(content: dict, model_map: dict[str, dict[str, Any]]) -> None:
-    """内容 project_models 引用映射到新项目行身份(源行 id 不复用为目标身份)。"""
-    for ref in content.get("project_models") or []:
-        mapped = model_map.get(str(ref["device_id"]))
-        if mapped is not None:
-            ref["id"] = mapped["id"]
-            ref["device_id"] = mapped["device_id"]
-            ref["revision"] = mapped["revision"]
-
-
 def _build_package_zip(
     db: Session,
     project: ProjectRecord,
@@ -285,7 +248,7 @@ def _build_package_zip(
     """
     versions = sorted(project_domain.list_versions(db, project.id), key=lambda v: v.version_no)
 
-    # 数据集版本 id 全集: 草稿/历史版本设备引用 + 证据快照 + 设备计价价格序列 + 项目模型回执
+    # 数据集版本 id 全集: 草稿/历史版本设备引用 + 证据快照 + 设备计价价格序列
     dataset_ids: list[int] = list(_referenced_dataset_version_ids(draft_content))
     price_oids: list[str] = list(_referenced_price_oids(draft_content))
     version_contents: dict[int, dict] = {}
@@ -294,11 +257,6 @@ def _build_package_zip(
         version_contents[version.version_no] = content
         dataset_ids.extend(_referenced_dataset_version_ids(content))
         price_oids.extend(_referenced_price_oids(content))
-    for pm in model_domain.list_project_models(db, project.id):
-        receipt = json.loads(get_object(db, pm.receipt_object_id).decode("utf-8"))
-        for item in (receipt.get("data_bindings") if isinstance(receipt, dict) else None) or []:
-            if isinstance(item, dict) and isinstance(item.get("dataset_version_id"), int):
-                dataset_ids.append(item["dataset_version_id"])
     if price_oids:
         dataset_ids.extend(
             _resolve_price_dataset_version_ids(db, project.id, set(price_oids))
@@ -430,38 +388,6 @@ def _build_package_zip(
             _add(path, raw, "application/json")
             zf.writestr(path, raw)
             files_meta["versions"].append(path)
-
-        # 项目模型依赖(3.0 files.models): 携带草稿与全部历史版本内容精确
-        # 引用到的每个项目模型的已冻结规范文本(当前草稿未引用但历史版本
-        # 引用的同样携带, 与 version_configs 同理; 行缺失即 loudly 拒绝,
-        # 不静默丢弃、不携带其他项目行)。清单键 device_id 为来源最终 ID,
-        # base_device_id 供导入侧重建时按本项目重新分配编号。
-        model_refs: dict[str, dict] = _content_model_refs(draft_content)
-        for content in version_contents.values():
-            model_refs.update(_content_model_refs(content))
-        model_rows: list[model_domain.ProjectModelRecord] = []
-        for ref in model_refs.values():
-            row = model_domain.get_project_model(db, int(ref["id"]))
-            if row is None or row.project_id != project.id:
-                raise model_domain.ProjectModelNotFoundError(
-                    "内容引用的项目模型行缺失",
-                    params={"project_id": project.id, "device_id": ref["device_id"]},
-                )
-            model_rows.append(row)
-        models_meta: list[dict[str, str]] = []
-        for row in sorted(model_rows, key=lambda item: item.suffix):
-            path = f"models/{row.device_id}.json"
-            raw = get_object(db, row.model_object_id)
-            _add(path, raw, _MODEL_MEDIA_TYPE)
-            zf.writestr(path, raw)
-            models_meta.append(
-                {
-                    "device_id": row.device_id,
-                    "base_device_id": row.base_device_id,
-                    "model_text": path,
-                }
-            )
-        files_meta["models"] = models_meta
 
         # 数据集版本与溯源(数据本体 + 元数据 + 溯源/许可证/质量报告;
         # 2.0: 每个数据版本独立目录, 元数据不再按数据集共用)
@@ -934,94 +860,32 @@ def _package_content_docs(entries: dict[str, bytes], manifest: dict) -> list[tup
     return docs
 
 
-def _content_model_ref_ids(content: dict, label: str, reasons: list[str]) -> set[str]:
-    """内容声明的项目模型引用键(device_id); 形状非法即记原因, 不静默归一为空集。
-
-    字段缺席与显式 ``null`` 区分: 缺席按无引用处理; 字段存在时严格要求
-    列表/对象/非空 ``device_id`` 字符串。
-    """
-    if "project_models" not in content:
-        return set()
-    refs = content["project_models"]
-    if not isinstance(refs, list):
-        reasons.append(f"{label}的 project_models 结构非法(期望列表)")
-        return set()
-    ids: set[str] = set()
-    for ref in refs:
-        if not isinstance(ref, dict):
-            reasons.append(f"{label}的 project_models 条目结构非法(期望对象)")
-            continue
-        device_id = ref.get("device_id")
-        if not isinstance(device_id, str) or not device_id:
-            reasons.append(f"{label}的 project_models 条目缺 device_id")
-            continue
-        ids.add(device_id)
-    return ids
-
-
-def _is_carried_model_document(raw: bytes) -> bool:
-    """携带模型文本可消费的最小结构: 可解码 JSON 对象且带 ``device`` 节。
-
-    确认导入只按来源 ``base_device_id`` 改写 ``device.id``; schema/属性/
-    接口/方程等正文校验由该权威保存路径完成, 此处不重复校验语义。
-    """
-    try:
-        doc = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        return False
-    return isinstance(doc, dict) and isinstance(doc.get("device"), dict)
-
-
-def _check_content_structures(docs: list[tuple[str, dict]]) -> set[str]:
-    """内容文档消费结构校验 + 引用集合收集(上传入口, 先于其他内容消费者)。
-
-    返回内容声明的 ``project_models`` 引用集合; 以下结构被后续校验与导入
-    重映射直接消费, 形状非法即在此给可定位诊断(不落 500、不静默归一):
-
-    - ``project_models`` 引用: 列表、条目对象、``device_id`` 非空字符串;
-    - ``model`` 节: 对象、``devices``/``connections`` 列表、条目对象(设备类型
-      重映射、证据/审计与设备/连接命令消费)。
-
-    ``model`` 节按平台内容骨架(``initial_content``)要求存在——消费端按存在
-    直接读取(``content["model"]["devices"]`` 等), 缺席与显式 ``null`` 同等
-    拒绝。内容文档本身的解码与 ``content`` 对象形状由 ``_package_content_docs``
-    保证(失败即 ``ImportValidationError``)。
-    """
+def _check_content_structures(docs: list[tuple[str, dict]]) -> None:
+    """内容文档消费结构校验(上传入口, 先于其他内容消费者)。"""
     reasons: list[str] = []
-    referenced: set[str] = set()
     for label, content in docs:
-        referenced |= _content_model_ref_ids(content, label, reasons)
         _check_model_section(content, label, reasons)
     if reasons:
         raise ImportValidationError(reasons)
-    return referenced
 
 
 def _check_ecosystem_dependencies(
     db: Session,
     user_id: int,
-    contents: list[tuple[str, dict]],
-    carried_models: set[str],
-    device_documents: Mapping[str, Any],
     calculation: dict[str, Any] | None,
 ) -> None:
-    """项目包依赖目标成员已启用的实例制品。项目模型文本已随包携带。"""
-    required_devices = {
-        device["device_type"]
-        for _, content in contents
-        for device in content["model"]["devices"]
-        if isinstance(device.get("device_type"), str) and device["device_type"]
+    """项目包仅核对计算配置声明的生态算法插件（1.9.0 自包含节点零全局设备锁）。"""
+    if calculation is None:
+        return
+    required_plugins = set(configured_plugin_identities(calculation))
+    available_plugins = {
+        (record.kind, record.stable_id, record.version)
+        for record in ecosystem_domain.list_enabled_artifacts_for_user(db, user_id)
     }
-    missing = required_devices - carried_models - device_documents.keys()
-    if calculation is not None:
-        required_plugins = set(configured_plugin_identities(calculation))
-        available_plugins = {
-            (record.kind, record.stable_id, record.version)
-            for record in ecosystem_domain.list_enabled_artifacts_for_user(db, user_id)
-        }
-        missing.update(
-            f"{stable_id}@{version}" for _, stable_id, version in required_plugins - available_plugins
-        )
+    missing = {
+        f"{stable_id}@{version}"
+        for _, stable_id, version in required_plugins - available_plugins
+    }
     if missing:
         raise ImportValidationError(sorted(missing), message_key="ies.import.missing_dependencies")
 
@@ -1050,105 +914,45 @@ def _check_model_section(content: dict, label: str, reasons: list[str]) -> None:
                     reasons.append(f"{label}的 model.{key} 条目结构非法(期望对象)")
 
 
-def _check_model_dependencies(
-    entries: dict[str, bytes], manifest: dict, referenced: set[str]
-) -> None:
-    """3.0 项目模型依赖关系边界校验(上传入口一次校验, 任一失败 → 拒绝整个导入)。
-
-    前置: ``_check_content_structures`` 已校验内容形状并给出引用集合; 本函数
-    只校验携带侧与集合相等:
-
-    - ``files.models`` 条目结构合法、``device_id`` 唯一、``model_text`` 文件在包内;
-    - 包内携带的模型集合必须等于草稿与全部历史版本内容引用的集合:
-      内容引用了未携带的模型 → 拒绝(不复用源行身份、不回填、不静默丢弃);
-      携带了内容未引用的模型 → 拒绝(不把包内多余资产带进新项目)。
-
-    模型正文的正式校验由确认导入的权威保存路径一次完成(提案阶段无目标项目)。
-    """
-    files_meta = manifest["files"]
-    models_meta = files_meta.get("models")
-    reasons: list[str] = []
-    if models_meta is None:
-        models_meta = []
-    elif not isinstance(models_meta, list):
-        reasons.append("清单 files.models 结构非法(期望列表)")
-        models_meta = []
-    carried: set[str] = set()
-    for item in models_meta:
-        if not isinstance(item, dict):
-            reasons.append("清单 files.models 条目结构非法(期望对象)")
-            continue
-        device_id = item.get("device_id")
-        if not isinstance(device_id, str) or not device_id:
-            reasons.append("清单 files.models 条目缺 device_id")
-            continue
-        if device_id in carried:
-            reasons.append(f"清单 files.models 重复携带模型: {device_id}")
-        if not isinstance(item.get("base_device_id"), str) or not item["base_device_id"]:
-            reasons.append(f"模型 {device_id} 缺 base_device_id")
-        path = item.get("model_text")
-        raw = entries.get(path) if isinstance(path, str) else None
-        if raw is None:
-            reasons.append(f"模型 {device_id} 的 model_text 文件缺失: {path}")
-        elif not _is_carried_model_document(raw):
-            reasons.append(
-                f"模型 {device_id} 的 model_text 不是模型文本(需 JSON 对象且带 device 节)"
-            )
-        carried.add(device_id)
-    missing = sorted(referenced - carried)
-    if missing:
-        reasons.append("内容引用的项目模型未随包携带: " + ", ".join(missing))
-    extra = sorted(carried - referenced)
-    if extra:
-        reasons.append("包内携带了内容未引用的项目模型: " + ", ".join(extra))
-    if reasons:
-        raise ImportValidationError(reasons)
-
-
-
 def _check_package_step_relations(
     planning: PlanningConfig | None,
     content: dict,
-    entries: dict[str, bytes],
-    manifest: dict,
-    device_documents: Mapping[str, Any],
     *,
     label: str,
 ) -> None:
-    """外部包上传边界：以对应工作状态或历史版本核对逐步端口引用。
-
-    与普通规划保存共用 check_step_relations，不读取数据库最新草稿；
-    不在 confirm_import/内部恢复再次校验。包内实例键在重建模型 ID
-    前后保持稳定，设备类型 ID 则按来源包携带的精确模型解释。
-    """
+    """外部包上传边界：按自包含节点派生描述核对逐步端口引用。"""
     if planning is None or not any(
         constraint.type == "step_relation" for constraint in planning.constraints.values()
     ):
         return
 
     from iesplan.assembly import check_step_relations, device_instance_refs
-    from iesplan.devices import from_dict as device_from_dict
+    from iesplan.devices import document_from_assembly_node
 
     model = content.get("model") or {}
     devices = model.get("devices") or []
     instance_refs = device_instance_refs(devices)
     if len(set(instance_refs)) != len(instance_refs):
         raise ImportValidationError([f"{label}设备实例键重复，无法核对逐步引用"])
-    instances = {
-        inst: {"definition": {"id": device.get("device_type")}}
-        for inst, device in zip(instance_refs, devices, strict=True)
-    }
-
-    registry = dict(device_documents)
-    for item in (manifest.get("files") or {}).get("models") or []:
+    instances: dict[str, Any] = {}
+    registry: dict[str, Any] = {}
+    for inst, device in zip(instance_refs, devices, strict=True):
+        entry: dict[str, Any] = {
+            "asset_origin": device.get("asset_origin") or device.get("kind"),
+            "properties": device.get("properties") or {},
+            "interfaces": device.get("interfaces") or {},
+            "equations": device.get("equations") or {},
+            "predefined_interfaces": device.get("predefined_interfaces") or {},
+        }
+        if isinstance(device.get("economics"), Mapping):
+            entry["economics"] = dict(device["economics"])
+        instances[inst] = entry
         try:
-            raw = json.loads(entries[item["model_text"]].decode("utf-8"))
-            descriptor = device_from_dict(raw)
-        except (KeyError, UnicodeError, ValueError, TypeError) as exc:
+            registry[inst] = document_from_assembly_node(inst, device)
+        except Exception as exc:
             raise ImportValidationError(
-                [f"{label}所引用的包内设备模型无法解析: {item.get('device_id')}"]
+                [f"{label}设备节点 {inst} 结构无法解析: {exc}"]
             ) from exc
-        registry[item["device_id"]] = descriptor
 
     diagnostics = []
     check_step_relations(planning.to_dict(), instances, registry, diagnostics)
@@ -1164,7 +968,6 @@ def _check_version_dependencies(
     entries: dict[str, bytes],
     manifest: dict,
     baseline: ProjectBaseline,
-    device_documents: Mapping[str, Any],
     content_docs: list[tuple[str, dict]],
 ) -> None:
     """2.0 历史依赖关系边界校验(上传入口一次校验, 任一失败 → 拒绝整个导入)。
@@ -1242,7 +1045,7 @@ def _check_version_dependencies(
         if plan and "planning" not in group:
             raise ImportValidationError([f"版本 {key} 的规划依赖文件缺失"])
         _check_package_step_relations(
-            group.get("planning"), content, entries, manifest, device_documents, label=f"版本 {key}",
+            group.get("planning"), content, label=f"版本 {key}",
         )
     carried_dataset_version_ids: set[int] = set()
     carried_price_oids: set[str] = set()
@@ -1348,23 +1151,17 @@ def import_proposal(
     except ProjectBaselineError as exc:
         raise ImportValidationError([f"包内项目计算基线非法: {exc}"]) from exc
     content_docs = _package_content_docs(entries, manifest)
-    referenced = _check_content_structures(content_docs)
-    _check_model_dependencies(entries, manifest, referenced)
+    _check_content_structures(content_docs)
     package_configs = parse_config_files(entries, manifest)
-    device_documents = {
-        record.stable_id: doc for record, doc in list_user_enabled_device_documents(db, user.id)
-    }
     calculation = package_configs.get("calculation")
     _check_ecosystem_dependencies(
-        db, user.id, content_docs, referenced, device_documents,
-        calculation.to_dict() if calculation is not None else None,
+        db, user.id, calculation.to_dict() if calculation is not None else None,
     )
     # 历史规划按对应版本核对端口；当前规划只引用当前草稿；同时核对价格序列对象完整闭环。
-    _check_version_dependencies(entries, manifest, baseline, device_documents, content_docs)
+    _check_version_dependencies(entries, manifest, baseline, content_docs)
     if "planning" in package_configs:
         _check_package_step_relations(
-            package_configs["planning"], content_docs[0][1],
-            entries, manifest, device_documents, label="当前规划",
+            package_configs["planning"], content_docs[0][1], label="当前规划",
         )
     schema_version = int(project_meta.get("schema_version", 1) or 1)
 
@@ -1653,9 +1450,9 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
         for device in (content.get("model") or {}).get("devices") or []:
             if not isinstance(device, dict):
                 continue
-            params = device.get("params")
-            if isinstance(params, dict):
-                for decl in params.values():
+            predef = device.get("predefined_interfaces")
+            if isinstance(predef, dict):
+                for decl in predef.values():
                     if isinstance(decl, dict):
                         original = decl.get("dataset_version_id")
                         if original in dataset_id_map:
@@ -1852,41 +1649,6 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
     draft_content["imported_evidence"] = imported_evidence
     _create_draft_row(db, project.id, draft_content, user)
 
-    # 4b) 项目模型依赖重建(3.0 files.models): 按包内来源经权威保存路径重建
-    # 本项目模型资产(新 suffix/新行 id, 不复用源身份; 包内携带模型规范文本
-    # [紧凑 JSON], 其 device.id 是来源最终 ID, 按来源 base_device_id 提交后
-    # 由保存路径分配新 suffix), 再把草稿与每个历史版本内容中的引用与设备
-    # 类型串映射到新 ID。
-    model_map: dict[str, dict[str, Any]] = {}
-    for item in manifest.get("files", {}).get("models") or []:
-        source_device_id = str(item["device_id"])
-        doc = json.loads(entries[str(item["model_text"])].decode("utf-8"))
-        doc["device"]["id"] = str(item["base_device_id"])
-        saved = _save_project_model_in_transaction(
-            db,
-            user,
-            project.id,
-            model_yaml=yaml_dump(doc),
-            source="direct_yaml",
-        )["project_model"]
-        model_map[source_device_id] = {
-            "id": str(saved["id"]),
-            "device_id": saved["device_id"],
-            "revision": saved["revision"],
-        }
-    if model_map:
-        # 保存路径已按本项目清单重建草稿 project_models 引用; 这里改写草稿
-        # model 节设备实例的 device_type 并推进草稿(源引用不残留)。
-        current = project_domain.require_current_draft(db, project)
-        content = _load_content_object(db, current.content_object_id)
-        _remap_model_device_types(content, model_map)
-        project_domain.create_draft(
-            db,
-            project_id=project.id,
-            content_object_id=_store_content_object(db, content),
-            updated_by=user.id,
-        )
-
     # 5) 版本: 按包内版本顺序重建(新身份版本号, parent 链按导入顺序)
     # 经 project 域 create_version 一次完成版本行 + 内容引用 + current 指针
     # 移动(基线/币种/schema 与项目一致, 由包内基线校验保证, 与旧直写等价;
@@ -1909,9 +1671,6 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
         plan = version_content.get("planning_config")
         if plan is not None:
             plan["revision"] = config_rev_map[("planning", plan.get("revision"))]
-        # 项目模型引用/设备类型串改写: 来源身份 → 本项目重建身份(与草稿同一映射)。
-        _remap_model_refs(version_content, model_map)
-        _remap_model_device_types(version_content, model_map)
         content_object_id = _store_content_object(db, version_content)
         version = project_domain.create_version(
             db,
@@ -1978,7 +1737,6 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
             "source_object_id": proposal.source_object_id,
             "imported_versions": len(version_paths),
             "imported_datasets": len(dataset_id_map),
-            "imported_project_models": len(model_map),
             "evidence_objects": len(imported_evidence),
             "imported_configs": len([v for v in configs_meta.values() if v]),
             "mapped_config_revisions": len(config_rev_map),
@@ -2876,11 +2634,19 @@ def export_excel(
     if devices:
         _append_row(dev_sheet, ("名称 / Name", "类型 / Type", "参数 / Parameters"))
         for dev in devices:
-            params = dev.get("params") or {}
-            type_name = dev.get("device_type") or "—"
+            props = {
+                k: v.get("value") if isinstance(v, dict) and "value" in v else v
+                for k, v in (dev.get("properties") or {}).items()
+            }
+            proto = dev.get("source_prototype")
+            type_name = (
+                (proto.get("id") if isinstance(proto, dict) else None)
+                or dev.get("asset_origin")
+                or "—"
+            )
             _append_row(
                 dev_sheet,
-                (str(dev.get("name") or ""), str(type_name), json.dumps(params, ensure_ascii=False)[:300]),
+                (str(dev.get("name") or ""), str(type_name), json.dumps(props, ensure_ascii=False)[:300]),
             )
     else:
         dev_sheet.append(())

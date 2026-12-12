@@ -1,17 +1,11 @@
-"""设备模块公开门面（ies.device-model 2.0.0）。
+"""设备原型模块公开门面（ies.device-model 1.9.0）。
 
 公开边界：
-- 外部模块仅允许消费 ``list_devices`` / ``get_device`` / ``DeviceModelDocument``
-  /  ``init_registry`` / ``get_registry``；
-- 2.0 合同类型与规范化：``SCHEMA_ID`` / ``SCHEMA_VERSION`` / ``canonical_bytes``
-  等来自 ``contracts2``；
-- 发现/加载通过 ``loader`` 公开函数完成，不暴露 pricing/csv/1.0 spec 路径；
-- 设备数据 CSV 解析(``parse_data_file_v2``)与重复基线长度
-  (``repeat_cycle_lengths``)经本门面消费，不直引 ``datacontract2``；
-- 候选 YAML 文本入口门禁（``parse_candidate_text``）归属 ``candidate``，
-  供项目模型候选与模板草稿共用；
-- 不保留旧 registry/兼容层，不暴露 migration；未注册设备经 ``get_device``
-  抛 ``NotFoundError``，不返回占位描述。
+- 1.9.0 自包含原型值对象与规范化：``SCHEMA_ID`` / ``SCHEMA_VERSION`` / ``DeviceModelDocument``
+  / ``build_device_summary`` / ``to_assembly_node_dict`` / ``canonical_bytes`` 来自 ``contracts2``；
+- 五阶段原型校验与 `.device.zip` 归档门禁来自 ``parser2`` 与 ``package``；
+- 设备数据 CSV 解析（无 ``device_id``、支持多列 ``column`` 绑定与量纲换算）来自 ``datacontract2``；
+- 候选 YAML 文本入口门禁来自 ``candidate``。
 """
 
 from iesplan.devices.candidate import (
@@ -20,15 +14,26 @@ from iesplan.devices.candidate import (
     parse_candidate_text,
 )
 from iesplan.devices.contracts2 import (
+    CONNECTABLE_TYPES,
+    DEVICE_CATEGORIES,
+    DEVICE_TIERS,
+    INTERFACE_TYPES,
+    MAX_TAG_LEN,
+    MAX_TAGS,
     SCHEMA_ID,
     SCHEMA_VERSION,
     CanonicalModel,
+    DeviceInfo,
     DeviceModelDocument,
     PropertySpec,
+    build_device_summary,
     canonical_bytes,
     canonical_receipt,
+    document_from_assembly_node,
     from_dict,
     is_valid_id,
+    thaw_json,
+    to_assembly_node_dict,
     to_dict,
 )
 from iesplan.devices.datacontract2 import (
@@ -37,11 +42,13 @@ from iesplan.devices.datacontract2 import (
     ParsedDataFile2,
     build_data_quality_report_v2,
     canonical_table_bytes_v2,
+    canonicalize_device_data_v2,
     check_device_data_row_count,
     is_device_data_csv,
     parse_data_file_v2,
     read_schema_marker,
     repeat_cycle_lengths,
+    resolve_device_data_column,
 )
 from iesplan.devices.loader import (
     discover_device_dirs,
@@ -50,26 +57,43 @@ from iesplan.devices.loader import (
     validate_device_dir,
     validate_device_file,
 )
+from iesplan.devices.package import (
+    DevicePackageContents,
+    pack_device_zip,
+    parse_device_zip,
+)
 from iesplan.devices.parser2 import (
     DeviceModelParseResult,
     ParseError,
     parse_device_model_v2,
-    parse_template_inputs,
 )
-from iesplan.devices.template2 import InstantiateResult, instantiate_template
 
 __all__ = [
+    "CONNECTABLE_TYPES",
+    "DEVICE_CATEGORIES",
+    "DEVICE_TIERS",
+    "INTERFACE_TYPES",
+    "MAX_TAGS",
+    "MAX_TAG_LEN",
     "SCHEMA_ID",
     "SCHEMA_VERSION",
     "CandidateTextFailure",
+    "DeviceInfo",
     "DeviceModelDocument",
+    "DevicePackageContents",
     "PropertySpec",
     "MAX_CANDIDATE_YAML_BYTES",
     "CanonicalModel",
+    "build_device_summary",
+    "canonicalize_device_data_v2",
+    "document_from_assembly_node",
     "parse_candidate_text",
     "ParsedDataFile2",
     "parse_data_file_v2",
+    "pack_device_zip",
+    "parse_device_zip",
     "repeat_cycle_lengths",
+    "resolve_device_data_column",
     "DeviceData2Result",
     "DeviceData2Meta",
     "build_data_quality_report_v2",
@@ -80,6 +104,8 @@ __all__ = [
     "discover_device_dirs",
     "load_all_devices",
     "load_device_file",
+    "thaw_json",
+    "to_assembly_node_dict",
     "validate_device_dir",
     "validate_device_file",
     "canonical_bytes",
@@ -90,7 +116,4 @@ __all__ = [
     "DeviceModelParseResult",
     "ParseError",
     "parse_device_model_v2",
-    "parse_template_inputs",
-    "InstantiateResult",
-    "instantiate_template",
 ]

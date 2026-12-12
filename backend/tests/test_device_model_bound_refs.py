@@ -13,7 +13,11 @@ from iesplan.modeling import build_math_contribution
 def model():
     return {
         "schema": "ies.device-model", "schema_version": "1.0.0",
-        "device": {"id": "acme.device.limited_output", "names": {"en-US": "Limited output"}},
+        "device": {
+            "id": "acme.device.limited_output",
+            "category": "generation",
+            "names": {"en-US": "Limited output"},
+        },
         "properties": {
             "floor": {"value": 0, "unit": "kW"},
             "limit": {"value": 8, "unit": "kW", "valid_range": {"minimum": 0, "maximum": None}},

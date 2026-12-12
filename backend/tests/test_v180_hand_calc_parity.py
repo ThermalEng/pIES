@@ -42,7 +42,7 @@ from iesplan.computation.sequences import MaterializedPriceSeries, MaterializedS
 from iesplan.computation.stage_inputs import build_normalized_stage_input
 from iesplan.core.schemas import load_contract_schema, manual_docs_dir
 from iesplan.core.yamlmini import load as yaml_load
-from iesplan.devices import parse_device_model_v2
+from iesplan.devices import parse_device_model_v2, to_assembly_node_dict
 from iesplan.finance import (
     ConstructionPayment,
     EffectiveFinanceConfig,
@@ -81,6 +81,7 @@ schema: ies.device-model
 schema_version: 1.0.0
 device:
   id: ies.device.test_gen
+  category: generation
   names:
     zh-CN: 测试电源
     en-US: Test Generator
@@ -110,6 +111,7 @@ schema: ies.device-model
 schema_version: 1.0.0
 device:
   id: ies.device.test_grid
+  category: boundary
   names:
     zh-CN: 测试电网
     en-US: Test Grid
@@ -147,6 +149,7 @@ schema: ies.device-model
 schema_version: 1.0.0
 device:
   id: ies.device.test_load
+  category: load
   names:
     zh-CN: 测试负荷
     en-US: Test Load
@@ -178,6 +181,7 @@ schema: ies.device-model
 schema_version: 1.0.0
 device:
   id: ies.device.test_broken_opt
+  category: generation
   names:
     zh-CN: 未约束可选设备
     en-US: Unconstrained Optional Device
@@ -213,6 +217,7 @@ schema: ies.device-model
 schema_version: 1.0.0
 device:
   id: ies.device.test_decomm
+  category: conversion
   names:
     zh-CN: 无端口拆除设备
     en-US: Portless Decommissioning Device
@@ -246,6 +251,33 @@ def _parse_models(*yamls: str) -> tuple[dict[str, Any], dict[str, DeviceMathCont
     return descriptors, contribs
 
 
+def _inline(
+    descriptors: dict[str, Any],
+    type_id: str,
+    *,
+    asset_origin: str,
+    properties: dict[str, Any] | None = None,
+    predefined_interfaces: dict[str, Any] | None = None,
+    economics: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    node = to_assembly_node_dict(
+        descriptors[type_id],
+        revision=1,
+        asset_origin=asset_origin,
+        predefined_interfaces=predefined_interfaces,
+        economics=economics,
+    )
+    for key, val in (properties or {}).items():
+        if isinstance(val, dict):
+            if key in node["properties"] and isinstance(node["properties"][key], dict):
+                node["properties"][key].update(val)
+            else:
+                node["properties"][key] = dict(val)
+        elif key in node["properties"]:
+            node["properties"][key]["value"] = val
+    return node
+
+
 def _solve_bundle_and_evaluate(
     *,
     doc: dict[str, Any],
@@ -269,7 +301,10 @@ def _solve_bundle_and_evaluate(
     assert not blocking, f"Assembly validation failed: {blocking}"
     assert res.artifact is not None
 
-    inst_models = {inst: contribs_by_dev_id[dev["definition"]["id"]] for inst, dev in doc["devices"].items()}
+    inst_models = {
+        inst: contribs_by_dev_id[dev["source_prototype"]["id"]]
+        for inst, dev in doc["devices"].items()
+    }
     config = CalculationConfig(
         mode="planning",
         predictions=(),
@@ -599,11 +634,12 @@ def test_tax_inclusive_vs_exclusive_hand_calc_parity(price_basis: str, tmp_path:
         "project_baseline": {"start_year": 2025, "resolution": "1h", "scenario_mode": "single"},
         "finance": {"profile_id": f"hc-{price_basis}", "ref": {"kind": "object", "object_id": "fin-snap"}},
         "devices": {
-            "gen": {
-                "definition": {"id": "ies.device.test_gen"},
-                "asset_origin": "new",
-                "properties": {"cap_kw": {"value": 10.0, "unit": "kW"}},
-                "economics": {
+            "gen": _inline(
+                descriptors,
+                "ies.device.test_gen",
+                asset_origin="new",
+                properties={"cap_kw": {"value": 10.0, "unit": "kW"}},
+                economics={
                     "construction": [
                         {
                             "id": "equip",
@@ -641,12 +677,13 @@ def test_tax_inclusive_vs_exclusive_hand_calc_parity(price_basis: str, tmp_path:
                         },
                     ],
                 },
-            },
-            "grid": {
-                "definition": {"id": "ies.device.test_grid"},
-                "asset_origin": "existing",
-                "properties": {"max_kw": {"value": 100.0, "unit": "kW"}},
-                "economics": {
+            ),
+            "grid": _inline(
+                descriptors,
+                "ies.device.test_grid",
+                asset_origin="existing",
+                properties={"max_kw": {"value": 100.0, "unit": "kW"}},
+                economics={
                     "energy_tariffs": {
                         "export_e": {
                             "direction": "sale",
@@ -659,7 +696,7 @@ def test_tax_inclusive_vs_exclusive_hand_calc_parity(price_basis: str, tmp_path:
                         }
                     }
                 },
-            },
+            ),
         },
         "connections": {"c1": {"from": "gen.out_e", "to": "grid.export_e"}},
         "planning": {
@@ -810,10 +847,11 @@ def test_negative_spot_price_monthly_linear_offset_parity(tmp_path: Path) -> Non
         "project_baseline": {"start_year": 2025, "resolution": "1h", "scenario_mode": "single"},
         "finance": {"profile_id": "neg-spot", "ref": {"kind": "object", "object_id": "fin-snap"}},
         "devices": {
-            "grid": {
-                "definition": {"id": "ies.device.test_grid"},
-                "asset_origin": "existing",
-                "economics": {
+            "grid": _inline(
+                descriptors,
+                "ies.device.test_grid",
+                asset_origin="existing",
+                economics={
                     "energy_tariffs": {
                         "import_e": {
                             "direction": "purchase",
@@ -827,12 +865,13 @@ def test_negative_spot_price_monthly_linear_offset_parity(tmp_path: Path) -> Non
                         }
                     }
                 },
-            },
-            "load": {
-                "definition": {"id": "ies.device.test_load"},
-                "asset_origin": "existing",
-                "predefined_interfaces": {"demand_e": {"mode": "constant", "value": 1.0}},
-            },
+            ),
+            "load": _inline(
+                descriptors,
+                "ies.device.test_load",
+                asset_origin="existing",
+                predefined_interfaces={"demand_e": {"mode": "constant", "value": 1.0}},
+            ),
         },
         "connections": {"c1": {"from": "grid.import_e", "to": "load.in_e"}},
         "planning": {
@@ -968,10 +1007,11 @@ def test_optional_construction_unit_option_a(tmp_path: Path) -> None:
         "project_baseline": {"start_year": 2025, "resolution": "1h", "scenario_mode": "single"},
         "finance": {"profile_id": "opt-a", "ref": {"kind": "object", "object_id": "fin-snap"}},
         "devices": {
-            "gen": {
-                "definition": {"id": "ies.device.test_gen"},
-                "asset_origin": "new",
-                "economics": {
+            "gen": _inline(
+                descriptors,
+                "ies.device.test_gen",
+                asset_origin="new",
+                economics={
                     "construction": [
                         {"id": "c1", "tax_category": "cap_0", "fixed": {"value": "999999", "unit": "CNY"}}
                     ],
@@ -984,20 +1024,22 @@ def test_optional_construction_unit_option_a(tmp_path: Path) -> None:
                         }
                     ],
                 },
-            },
-            "decomm": {
-                "definition": {"id": "ies.device.test_decomm"},
-                "asset_origin": "new",
-                "economics": {
+            ),
+            "decomm": _inline(
+                descriptors,
+                "ies.device.test_decomm",
+                asset_origin="new",
+                economics={
                     "construction": [
                         {"id": "demo", "tax_category": "cap_0", "fixed": {"value": "50000", "unit": "CNY"}}
                     ],
                 },
-            },
-            "grid": {
-                "definition": {"id": "ies.device.test_grid"},
-                "asset_origin": "existing",
-                "economics": {
+            ),
+            "grid": _inline(
+                descriptors,
+                "ies.device.test_grid",
+                asset_origin="existing",
+                economics={
                     "energy_tariffs": {
                         "export_e": {
                             "direction": "sale",
@@ -1006,7 +1048,7 @@ def test_optional_construction_unit_option_a(tmp_path: Path) -> None:
                         }
                     }
                 },
-            },
+            ),
         },
         "connections": {"c1": {"from": "gen.out_e", "to": "grid.export_e"}},
         "planning": {
@@ -1067,19 +1109,21 @@ def test_optional_construction_unit_option_a(tmp_path: Path) -> None:
         "project_baseline": {"start_year": 2025, "resolution": "1h", "scenario_mode": "single"},
         "finance": {"profile_id": "opt-a", "ref": {"kind": "object", "object_id": "fin-snap"}},
         "devices": {
-            "bad": {
-                "definition": {"id": "ies.device.test_broken_opt"},
-                "asset_origin": "new",
-                "economics": {
+            "bad": _inline(
+                descriptors,
+                "ies.device.test_broken_opt",
+                asset_origin="new",
+                economics={
                     "construction": [
                         {"id": "c1", "tax_category": "cap_0", "fixed": {"value": "100000", "unit": "CNY"}}
                     ],
                 },
-            },
-            "grid": {
-                "definition": {"id": "ies.device.test_grid"},
-                "asset_origin": "existing",
-                "economics": {
+            ),
+            "grid": _inline(
+                descriptors,
+                "ies.device.test_grid",
+                asset_origin="existing",
+                economics={
                     "energy_tariffs": {
                         "export_e": {
                             "direction": "sale",
@@ -1088,7 +1132,7 @@ def test_optional_construction_unit_option_a(tmp_path: Path) -> None:
                         }
                     }
                 },
-            },
+            ),
         },
         "connections": {"c1": {"from": "bad.out_e", "to": "grid.export_e"}},
         "planning": {
@@ -1252,10 +1296,11 @@ def test_monthly_tiered_convex_and_nonconvex_parity(
         "project_baseline": {"start_year": 2025, "resolution": "1h", "scenario_mode": "single"},
         "finance": {"profile_id": "tiered", "ref": {"kind": "object", "object_id": "fin-snap"}},
         "devices": {
-            "grid": {
-                "definition": {"id": "ies.device.test_grid"},
-                "asset_origin": "existing",
-                "economics": {
+            "grid": _inline(
+                descriptors,
+                "ies.device.test_grid",
+                asset_origin="existing",
+                economics={
                     "energy_tariffs": {
                         "import_e": {
                             "direction": "purchase",
@@ -1264,12 +1309,13 @@ def test_monthly_tiered_convex_and_nonconvex_parity(
                         }
                     }
                 },
-            },
-            "gen": {
-                "definition": {"id": "ies.device.test_gen"},
-                "asset_origin": "new",
-                "properties": {"cap_kw": {"value": 10.0, "unit": "kW"}},
-                "economics": {
+            ),
+            "gen": _inline(
+                descriptors,
+                "ies.device.test_gen",
+                asset_origin="new",
+                properties={"cap_kw": {"value": 10.0, "unit": "kW"}},
+                economics={
                     "maintenance": [
                         {
                             "id": "fuel",
@@ -1281,12 +1327,13 @@ def test_monthly_tiered_convex_and_nonconvex_parity(
                         }
                     ],
                 },
-            },
-            "load": {
-                "definition": {"id": "ies.device.test_load"},
-                "asset_origin": "existing",
-                "predefined_interfaces": {"demand_e": {"mode": "constant", "value": 1.0}},
-            },
+            ),
+            "load": _inline(
+                descriptors,
+                "ies.device.test_load",
+                asset_origin="existing",
+                predefined_interfaces={"demand_e": {"mode": "constant", "value": 1.0}},
+            ),
         },
         "connections": {
             "c1": {"from": "grid.import_e", "to": "load.in_e"},
@@ -1430,11 +1477,12 @@ def test_capitalized_overhaul_and_cit_disabled_salvage_parity(tmp_path: Path) ->
         "project_baseline": {"start_year": 2025, "resolution": "1h", "scenario_mode": "single"},
         "finance": {"profile_id": "cap-overhaul", "ref": {"kind": "object", "object_id": "fin-snap"}},
         "devices": {
-            "gen": {
-                "definition": {"id": "ies.device.test_gen"},
-                "asset_origin": "new",
-                "properties": {"cap_kw": {"value": 10.0, "unit": "kW"}},
-                "economics": {
+            "gen": _inline(
+                descriptors,
+                "ies.device.test_gen",
+                asset_origin="new",
+                properties={"cap_kw": {"value": 10.0, "unit": "kW"}},
+                economics={
                     "construction": [
                         {"id": "equip", "tax_category": "cap_4y", "fixed": {"value": "4400", "unit": "CNY"}}
                     ],
@@ -1447,11 +1495,12 @@ def test_capitalized_overhaul_and_cit_disabled_salvage_parity(tmp_path: Path) ->
                         }
                     ],
                 },
-            },
-            "grid": {
-                "definition": {"id": "ies.device.test_grid"},
-                "asset_origin": "existing",
-                "economics": {
+            ),
+            "grid": _inline(
+                descriptors,
+                "ies.device.test_grid",
+                asset_origin="existing",
+                economics={
                     "energy_tariffs": {
                         "export_e": {
                             "direction": "sale",
@@ -1460,7 +1509,7 @@ def test_capitalized_overhaul_and_cit_disabled_salvage_parity(tmp_path: Path) ->
                         }
                     }
                 },
-            },
+            ),
         },
         "connections": {"c1": {"from": "gen.out_e", "to": "grid.export_e"}},
         "planning": {
@@ -1716,12 +1765,13 @@ def test_codex_review_regressions_path_csv_missing_pricing_and_mcc_inherit(tmp_p
         "assembly": {"id": "p_csv_test", "name": "Path CSV & MCC Inherit"},
         "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
         "devices": {
-            "grid": {
-                "definition": {"id": "ies.device.test_grid"},
-                "asset_origin": "existing",
-                "properties": {"max_kw": {"value": 100, "unit": "kW"}},
-                "predefined_interfaces": {},
-                "economics": {
+            "grid": _inline(
+                descriptors,
+                "ies.device.test_grid",
+                asset_origin="existing",
+                properties={"max_kw": {"value": 100, "unit": "kW"}},
+                predefined_interfaces={},
+                economics={
                     "energy_tariffs": {
                         "import_e": {
                             "direction": "purchase",
@@ -1737,20 +1787,21 @@ def test_codex_review_regressions_path_csv_missing_pricing_and_mcc_inherit(tmp_p
                         },
                     },
                 },
-            },
-            "load": {
-                "definition": {"id": "ies.device.test_load"},
-                "asset_origin": "existing",
-                "properties": {},
-                "predefined_interfaces": {"demand_e": {"mode": "constant", "value": 10}},
-            },
-            "gen": {
-                "definition": {"id": "ies.device.test_gen"},
-                "asset_origin": "new",
-                "properties": {"cap_kw": {"value": 0, "unit": "kW"}},
-                "predefined_interfaces": {},
-                "economics": {"construction": [], "maintenance": []},
-            },
+            ),
+            "load": _inline(
+                descriptors,
+                "ies.device.test_load",
+                asset_origin="existing",
+                predefined_interfaces={"demand_e": {"mode": "constant", "value": 10}},
+            ),
+            "gen": _inline(
+                descriptors,
+                "ies.device.test_gen",
+                asset_origin="new",
+                properties={"cap_kw": {"value": 0, "unit": "kW"}},
+                predefined_interfaces={},
+                economics={"construction": [], "maintenance": []},
+            ),
         },
         "connections": {"c1": {"from": "grid.import_e", "to": "load.in_e"}},
         "finance": {
@@ -1936,12 +1987,13 @@ def test_codex_review_year_zero_vat_movement_and_composite_asset_parity(tmp_path
         "assembly": {"id": "y0_vat", "name": "Year 0 VAT Movement"},
         "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
         "devices": {
-            "grid": {
-                "definition": {"id": "ies.device.test_grid"},
-                "asset_origin": "existing",
-                "properties": {"max_kw": {"value": 100, "unit": "kW"}},
-                "predefined_interfaces": {},
-                "economics": {
+            "grid": _inline(
+                descriptors,
+                "ies.device.test_grid",
+                asset_origin="existing",
+                properties={"max_kw": {"value": 100, "unit": "kW"}},
+                predefined_interfaces={},
+                economics={
                     "energy_tariffs": {
                         "import_e": {
                             "direction": "purchase",
@@ -1950,20 +2002,21 @@ def test_codex_review_year_zero_vat_movement_and_composite_asset_parity(tmp_path
                         },
                     },
                 },
-            },
-            "load": {
-                "definition": {"id": "ies.device.test_load"},
-                "asset_origin": "existing",
-                "properties": {},
-                "predefined_interfaces": {"demand_e": {"mode": "constant", "value": 1}},
-            },
-            "gen": {
-                "definition": {"id": "ies.device.test_gen"},
-                "asset_origin": "new",
-                "properties": {"cap_kw": {"value": 0, "unit": "kW"}},
-                "predefined_interfaces": {},
-                "economics": {"construction": [], "maintenance": []},
-            },
+            ),
+            "load": _inline(
+                descriptors,
+                "ies.device.test_load",
+                asset_origin="existing",
+                predefined_interfaces={"demand_e": {"mode": "constant", "value": 1}},
+            ),
+            "gen": _inline(
+                descriptors,
+                "ies.device.test_gen",
+                asset_origin="new",
+                properties={"cap_kw": {"value": 0, "unit": "kW"}},
+                predefined_interfaces={},
+                economics={"construction": [], "maintenance": []},
+            ),
         },
         "connections": {"c1": {"from": "grid.import_e", "to": "load.in_e"}},
         "finance": {
@@ -2203,12 +2256,13 @@ def test_assembly_rejects_invalid_data_repeat_price_length(tmp_path: Path) -> No
         "assembly": {"id": "bad_repeat_23", "name": "Bad 23pt Repeat"},
         "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
         "devices": {
-            "grid": {
-                "definition": {"id": "ies.device.test_grid"},
-                "asset_origin": "existing",
-                "properties": {"max_kw": {"value": 100, "unit": "kW"}},
-                "predefined_interfaces": {},
-                "economics": {
+            "grid": _inline(
+                descriptors,
+                "ies.device.test_grid",
+                asset_origin="existing",
+                properties={"max_kw": {"value": 100, "unit": "kW"}},
+                predefined_interfaces={},
+                economics={
                     "energy_tariffs": {
                         "import_e": {
                             "direction": "purchase",
@@ -2221,20 +2275,21 @@ def test_assembly_rejects_invalid_data_repeat_price_length(tmp_path: Path) -> No
                         },
                     },
                 },
-            },
-            "load": {
-                "definition": {"id": "ies.device.test_load"},
-                "asset_origin": "existing",
-                "properties": {},
-                "predefined_interfaces": {"demand_e": {"mode": "constant", "value": 10}},
-            },
-            "gen": {
-                "definition": {"id": "ies.device.test_gen"},
-                "asset_origin": "new",
-                "properties": {"cap_kw": {"value": 0, "unit": "kW"}},
-                "predefined_interfaces": {},
-                "economics": {"construction": [], "maintenance": []},
-            },
+            ),
+            "load": _inline(
+                descriptors,
+                "ies.device.test_load",
+                asset_origin="existing",
+                predefined_interfaces={"demand_e": {"mode": "constant", "value": 10}},
+            ),
+            "gen": _inline(
+                descriptors,
+                "ies.device.test_gen",
+                asset_origin="new",
+                properties={"cap_kw": {"value": 0, "unit": "kW"}},
+                predefined_interfaces={},
+                economics={"construction": [], "maintenance": []},
+            ),
         },
         "connections": {"c1": {"from": "grid.import_e", "to": "load.in_e"}},
         "finance": {
@@ -2277,6 +2332,7 @@ schema: ies.device-model
 schema_version: 1.0.0
 device:
   id: ies.device.test_opt_storage
+  category: storage
   names:
     zh-CN: 可选大尺度储能
     en-US: Optional Large Storage
@@ -2378,12 +2434,13 @@ equations:
         "assembly": {"id": "opt_large_storage", "name": "Optional Large Storage"},
         "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
         "devices": {
-            "grid": {
-                "definition": {"id": "ies.device.test_grid"},
-                "asset_origin": "existing",
-                "properties": {"max_kw": {"value": 1000000, "unit": "kW"}},
-                "predefined_interfaces": {},
-                "economics": {
+            "grid": _inline(
+                descriptors,
+                "ies.device.test_grid",
+                asset_origin="existing",
+                properties={"max_kw": {"value": 1000000, "unit": "kW"}},
+                predefined_interfaces={},
+                economics={
                     "energy_tariffs": {
                         "import_e": {
                             "direction": "purchase",
@@ -2392,13 +2449,13 @@ equations:
                         },
                     },
                 },
-            },
-            "bat": {
-                "definition": {"id": "ies.device.test_opt_storage"},
-                "asset_origin": "new",
-                "properties": {},
-                "predefined_interfaces": {},
-                "economics": {
+            ),
+            "bat": _inline(
+                descriptors,
+                "ies.device.test_opt_storage",
+                asset_origin="new",
+                predefined_interfaces={},
+                economics={
                     "construction": [
                         {
                             "id": "cells",
@@ -2411,13 +2468,13 @@ equations:
                     ],
                     "maintenance": [],
                 },
-            },
-            "load": {
-                "definition": {"id": "ies.device.test_load"},
-                "asset_origin": "existing",
-                "properties": {},
-                "predefined_interfaces": {"demand_e": {"mode": "constant", "value": 10}},
-            },
+            ),
+            "load": _inline(
+                descriptors,
+                "ies.device.test_load",
+                asset_origin="existing",
+                predefined_interfaces={"demand_e": {"mode": "constant", "value": 10}},
+            ),
         },
         "connections": {
             "c1": {"from": "grid.import_e", "to": "load.in_e"},
@@ -2562,12 +2619,13 @@ def test_production_result_adapter_pipeline_tiered_and_salvage_parity(tmp_path: 
         "assembly": {"id": "prod_adapter_tiered", "name": "Prod Adapter Tiered & Salvage"},
         "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
         "devices": {
-            "grid": {
-                "definition": {"id": "ies.device.test_grid"},
-                "asset_origin": "existing",
-                "properties": {"max_kw": {"value": 100, "unit": "kW"}},
-                "predefined_interfaces": {},
-                "economics": {
+            "grid": _inline(
+                descriptors,
+                "ies.device.test_grid",
+                asset_origin="existing",
+                properties={"max_kw": {"value": 100, "unit": "kW"}},
+                predefined_interfaces={},
+                economics={
                     "energy_tariffs": {
                         "import_e": {
                             "direction": "purchase",
@@ -2588,13 +2646,14 @@ def test_production_result_adapter_pipeline_tiered_and_salvage_parity(tmp_path: 
                         },
                     },
                 },
-            },
-            "gen": {
-                "definition": {"id": "ies.device.test_gen"},
-                "asset_origin": "new",
-                "properties": {"cap_kw": {"value": 10, "unit": "kW"}},
-                "predefined_interfaces": {},
-                "economics": {
+            ),
+            "gen": _inline(
+                descriptors,
+                "ies.device.test_gen",
+                asset_origin="new",
+                properties={"cap_kw": {"value": 10, "unit": "kW"}},
+                predefined_interfaces={},
+                economics={
                     "construction": [
                         {
                             "id": "equip",
@@ -2606,13 +2665,13 @@ def test_production_result_adapter_pipeline_tiered_and_salvage_parity(tmp_path: 
                     ],
                     "maintenance": [],
                 },
-            },
-            "load": {
-                "definition": {"id": "ies.device.test_load"},
-                "asset_origin": "existing",
-                "properties": {},
-                "predefined_interfaces": {"demand_e": {"mode": "constant", "value": 10}},
-            },
+            ),
+            "load": _inline(
+                descriptors,
+                "ies.device.test_load",
+                asset_origin="existing",
+                predefined_interfaces={"demand_e": {"mode": "constant", "value": 10}},
+            ),
         },
         "connections": {
             "c1": {"from": "grid.import_e", "to": "load.in_e"},
@@ -2662,7 +2721,7 @@ def test_production_result_adapter_pipeline_tiered_and_salvage_parity(tmp_path: 
         operation_years=1,
     )
     assert res.ok and res.artifact is not None
-    inst_models = {inst: contribs[d["definition"]["id"]] for inst, d in doc["devices"].items()}
+    inst_models = {inst: contribs[d["source_prototype"]["id"]] for inst, d in doc["devices"].items()}
     config = CalculationConfig(
         mode="planning",
         predictions=(),

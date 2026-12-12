@@ -178,9 +178,11 @@ def test_zero_max_capacity_charge_requires_no_generator_capability():
 )
 def test_demand_property_ref_uses_instance_minimum(instance_floor, should_accept):
     """Real 2.1 device parser + full assembly validation checks effective instance floor."""
+    from iesplan.devices import to_assembly_node_dict
     from iesplan.devices.parser2 import parse_device_model_v2
 
     raw = yaml_load(official_device_path("ies.device.grid_connection").read_text("utf-8"))
+    raw.pop("economics", None)
     raw["properties"]["import_floor_kw"] = {
         "value": 12,
         "unit": "kW",
@@ -193,15 +195,16 @@ def test_demand_property_ref_uses_instance_minimum(instance_floor, should_accept
     assert parsed.ok, [d.to_dict() for d in parsed.diagnostics]
 
     doc, effective = _assembly()
+    doc["devices"]["grid"] = to_assembly_node_dict(
+        parsed.document,
+        asset_origin="existing",
+        economics=doc["devices"]["grid"].get("economics"),
+    )
     doc["devices"]["grid"]["properties"]["import_floor_kw"] = {
         "value": instance_floor,
         "unit": "kW",
     }
-    result = _check(
-        doc,
-        effective,
-        device_documents={"ies.device.grid_connection": parsed.document},
-    )
+    result = _check(doc, effective)
     if should_accept:
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
     else:
@@ -212,9 +215,11 @@ def test_demand_property_ref_uses_instance_minimum(instance_floor, should_accept
 
 
 def test_demand_property_ref_default_is_used_without_override():
+    from iesplan.devices import to_assembly_node_dict
     from iesplan.devices.parser2 import parse_device_model_v2
 
     raw = yaml_load(official_device_path("ies.device.grid_connection").read_text("utf-8"))
+    raw.pop("economics", None)
     raw["properties"]["import_floor_kw"] = {
         "value": -1,
         "unit": "kW",
@@ -226,12 +231,13 @@ def test_demand_property_ref_default_is_used_without_override():
     parsed = parse_device_model_v2(raw, file="synthetic-grid.yaml")
     assert parsed.ok, [d.to_dict() for d in parsed.diagnostics]
     doc, effective = _assembly()
-    assert "import_floor_kw" not in doc["devices"]["grid"]["properties"]
-    result = _check(
-        doc,
-        effective,
-        device_documents={"ies.device.grid_connection": parsed.document},
+    doc["devices"]["grid"] = to_assembly_node_dict(
+        parsed.document,
+        asset_origin="existing",
+        economics=doc["devices"]["grid"].get("economics"),
     )
+    assert doc["devices"]["grid"]["properties"]["import_floor_kw"]["value"] == -1
+    result = _check(doc, effective)
     assert result.artifact is None
     assert any(
         d.params.get("reason") == "tariff_requires_nonnegative_port" for d in result.diagnostics
@@ -240,9 +246,11 @@ def test_demand_property_ref_default_is_used_without_override():
 
 @pytest.mark.parametrize("planning_lower", ["0", None])
 def test_demand_property_ref_accepts_planning_takeover_of_negative_old_value(planning_lower):
+    from iesplan.devices import to_assembly_node_dict
     from iesplan.devices.parser2 import parse_device_model_v2
 
     raw = yaml_load(official_device_path("ies.device.grid_connection").read_text("utf-8"))
+    raw.pop("economics", None)
     raw["properties"]["import_floor_kw"] = {
         "value": 1,
         "unit": "kW",
@@ -255,6 +263,11 @@ def test_demand_property_ref_accepts_planning_takeover_of_negative_old_value(pla
     assert parsed.ok, [d.to_dict() for d in parsed.diagnostics]
 
     doc, effective = _assembly()
+    doc["devices"]["grid"] = to_assembly_node_dict(
+        parsed.document,
+        asset_origin="existing",
+        economics=doc["devices"]["grid"].get("economics"),
+    )
     doc["devices"]["grid"]["properties"]["import_floor_kw"] = {"value": -1, "unit": "kW"}
     doc["planning"]["variables"]["floor_plan"] = {
         "device_ref": "grid",
@@ -263,13 +276,17 @@ def test_demand_property_ref_accepts_planning_takeover_of_negative_old_value(pla
         "lower_bound": planning_lower,
         "upper_bound": "1",
     }
-    docs = {"ies.device.grid_connection": parsed.document}
-    result = _check(doc, effective, device_documents=docs)
+    result = _check(doc, effective)
     assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
 
     unplanned, _ = _assembly()
+    unplanned["devices"]["grid"] = to_assembly_node_dict(
+        parsed.document,
+        asset_origin="existing",
+        economics=unplanned["devices"]["grid"].get("economics"),
+    )
     unplanned["devices"]["grid"]["properties"]["import_floor_kw"] = {"value": -1, "unit": "kW"}
-    no_takeover = _check(unplanned, effective, device_documents=docs)
+    no_takeover = _check(unplanned, effective)
     assert no_takeover.artifact is None
     assert any(
         d.params.get("reason") == "tariff_requires_nonnegative_port" for d in no_takeover.diagnostics

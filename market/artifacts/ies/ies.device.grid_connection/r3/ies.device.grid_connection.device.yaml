@@ -1,0 +1,116 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.grid_connection
+  names:
+    zh-CN: 电网连接
+    en-US: Grid Connection
+  category: boundary
+  tier: generic
+  tags:
+    - grid
+    - boundary
+    - tariff
+    - import-export
+asset_origin: existing
+properties:
+  max_import_power_kw:
+    value: 0
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: 200000
+    engineering_semantics:
+      label:
+        zh-CN: 购电功率上限
+        en-US: Maximum grid import power
+      description:
+        zh-CN: 外部公共电网向项目交流母线单向供电的有功功率上界（单位：kW），约束 electricity_import[t] ≤ max_import_power_kw。
+        en-US: "Upper bound on active power imported from the external grid into the project bus (kW): electricity_import[t] ≤ max_import_power_kw."
+      impact:
+        zh-CN: 按园区配电变压器总容量（kVA × 功率因数）或报装受电容量填写；默认为 0，若忘改会导致无法从电网购电而求解不可行。
+        en-US: Set to campus transformer or utility contract capacity (kW); initial value is 0—leaving it at 0 blocks all grid imports and can cause infeasibility.
+  max_export_power_kw:
+    value: 0
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: 200000
+    engineering_semantics:
+      label:
+        zh-CN: 售电功率上限
+        en-US: Maximum grid export power
+      description:
+        zh-CN: 项目向外部公共电网反送上网的有功功率上界（单位：kW），约束 electricity_export[t] ≤ max_export_power_kw，且与购电满足互斥关系 electricity_export[t]·electricity_import[t] = 0。
+        en-US: "Upper bound on reverse power export to the external grid (kW): electricity_export[t] ≤ max_export_power_kw, mutually exclusive with import."
+      impact:
+        zh-CN: 若园区执行“自发自用、禁止余电上网（防逆流）”保持 0 即可；允许余电上网时填入电网批复的最大并网反送功率。
+        en-US: Keep 0 for zero-export / anti-islanding campuses; set to the utility-approved export limit when surplus feed-in is allowed.
+interfaces:
+  electricity_import:
+    type: out
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum:
+        property_ref: max_import_power_kw
+    engineering_semantics:
+      label:
+        zh-CN: 购电功率
+        en-US: Grid import power
+      description:
+        zh-CN: 外部公共电网向园区母线供给的非负有功功率（单位：kW），常用于经济绑定中的购电计费与自然月最大需量计量。
+        en-US: Non-negative active power supplied by the external grid to the campus bus (kW), bound to import tariffs and monthly demand charges.
+      direction:
+        zh-CN: 正值（+）表示外网向园区母线供电（购电）。
+        en-US: Positive (+) supplies power from the utility grid into the campus bus (import).
+  electricity_export:
+    type: in
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum:
+        property_ref: max_export_power_kw
+    engineering_semantics:
+      label:
+        zh-CN: 售电功率
+        en-US: Grid export power
+      description:
+        zh-CN: 园区母线向外部公共电网反送上网的非负有功功率（单位：kW），常用于经济绑定中的余电上网结算。
+        en-US: Non-negative active power exported from the campus bus to the utility grid (kW), bound to feed-in sale tariffs.
+      direction:
+        zh-CN: 正值（+）表示园区余电送入外部电网（上网售电）。
+        en-US: Positive (+) sends surplus campus power into the external grid (export).
+equations:
+  variables: {}
+  relations: [{id: import_export_exclusivity, expression: 'electricity_export[t] * electricity_import[t] = 0'}]
+economics:
+  energy_tariffs:
+    electricity_import:
+      direction: purchase
+      tax_category: power_trade
+      aggregation: integrate_positive
+      pricing:
+        kind: time_series
+        mode: data_repeat
+        path: data/cn_tou_1h.price.csv
+        series_meta:
+          resolution: 1h
+          point_count: 24
+          unit: CNY/kWh
+      max_capacity_charge:
+        rate:
+          value: "38"
+          unit: CNY/kW
+        tax_category: power_trade
+    electricity_export:
+      direction: sale
+      tax_category: power_trade
+      aggregation: integrate_positive
+      pricing:
+        kind: constant
+        value:
+          value: "0.35"
+          unit: CNY/kWh

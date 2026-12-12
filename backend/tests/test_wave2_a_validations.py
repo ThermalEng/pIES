@@ -16,6 +16,7 @@ os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
 
 import pytest  # noqa: E402
 from auth_helpers import make_user  # noqa: E402
+from device_testkit import make_draft_device  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
@@ -167,11 +168,11 @@ def test_precheck_recognizes_v180_price_series_and_monthly_daily_tariffs(
                 "id": "v180-g",
                 "unit": "model",
                 "type": "model.upsert_device",
-                "payload": {
-                    "name": "grid",
-                    "device_type": "ies.device.grid_connection",
-                    "kind": "existing",
-                    "economics": {
+                "payload": make_draft_device(
+                    "grid",
+                    "ies.device.grid_connection",
+                    asset_origin="existing",
+                    economics={
                         "energy_tariffs": {
                             "electricity_import": {
                                 "direction": "purchase",
@@ -193,18 +194,18 @@ def test_precheck_recognizes_v180_price_series_and_monthly_daily_tariffs(
                             }
                         }
                     },
-                },
+                ),
             },
             {
                 "id": "v180-l",
                 "unit": "model",
                 "type": "model.upsert_device",
-                "payload": {
-                    "name": "eload",
-                    "device_type": "ies.device.electric_load",
-                    "kind": "existing",
-                    "params": {"electricity_demand": 50.0},
-                },
+                "payload": make_draft_device(
+                    "eload",
+                    "ies.device.electric_load",
+                    asset_origin="existing",
+                    params={"electricity_demand": 50.0},
+                ),
             },
         ],
     )
@@ -226,11 +227,11 @@ def test_precheck_recognizes_v180_price_series_and_monthly_daily_tariffs(
                 "id": "v180-g-real",
                 "unit": "model",
                 "type": "model.upsert_device",
-                "payload": {
-                    "name": "grid",
-                    "device_type": "ies.device.grid_connection",
-                    "kind": "existing",
-                    "economics": {
+                "payload": make_draft_device(
+                    "grid",
+                    "ies.device.grid_connection",
+                    asset_origin="existing",
+                    economics={
                         "energy_tariffs": {
                             "electricity_import": {
                                 "direction": "purchase",
@@ -248,7 +249,7 @@ def test_precheck_recognizes_v180_price_series_and_monthly_daily_tariffs(
                             }
                         }
                     },
-                },
+                ),
             }
         ],
     )
