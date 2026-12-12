@@ -65,9 +65,9 @@ Prior to materialization, sources for different devices do not need equal row co
 
 ## Upload Endpoint Recognition (`POST …/datasets/{id}/versions`)
 
-The dataset upload endpoint accepts `ies.device-data` and `ies.price-series` through their `# schema:` metadata. A missing or unknown schema returns `DATA-META-003`.
+The dataset upload endpoint dispatches validation by `# schema:` between `ies.device-data` and `ies.price-series` (a missing or unknown schema returns `DATA-META-003`):
 
-- Checks `# resolution` matches the upload request, `step` is contiguous from `0`, cells are non-empty and finite, at least one data column exists, and every column declares a valid `unit.<col>` 1-to-1 (violations return `400` `DATA-VAL-001`).
+- When `# schema: ies.device-data`, validates `# resolution` against the upload request, valid `# source_mode`, contiguous `step` from `0`, non-empty finite cells, `1..K` data columns, and 1-to-1 `unit.<col>` declarations per this page (violations return `400` `DATA-VAL-001`); when `# schema: ies.price-series`, delegates strictly to the [Price Series CSV](price-series-csv.md) contract (using single `# unit` metadata and fixed `step,price` columns without applying `unit.<col>`, `source_mode`, or `column` rules).
 - Raw `data_repeat` uploads must cover exactly one day, week, or year. Upload accepts both common-year and leap-year lengths. Assembly matches annual cycles to the project start year.
 - For `prepared: true` files, upload checks the declared `point_count` against the actual data rows.
 - Dataset versions can store source and conversion details in `provenance.conversion_note`. Cloning a project, importing seed series from a device prototype, and exchanging a project package all preserve provenance notes.

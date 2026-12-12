@@ -102,7 +102,7 @@ extensions: {}
 
 | 子字段 | 必填 | 取值规则与语义 |
 |---|---|---|
-| `id` | 是 | 稳定小写命名空间字符串 `^[a-z0-9]+([._-][a-z0-9]+)*$`（公共市场与标准入库采用三段式 `<publisher>.device.<slug>`，不含语义版本或项目实例后缀） |
+| `id` | 是 | 稳定小写命名空间字符串 `^[a-z0-9]+([._-][a-z0-9]+)*$`（遵循[稳定命名空间与所有权规则](../customization-center.md#稳定命名空间与所有权规则)：本地入库与离线导入同时接受四段式个人原型 `user.<public_namespace>.device.<slug>` 与三段式 `<publisher>.device.<slug>`，公共市场投稿与发布仅接受三段式 `<publisher>.device.<slug>`；不含单设备语义版本或项目实例后缀） |
 | `names` | 是 | 本地化显示名 `{zh-CN?, en-US?}`，至少提供一个非空语种，不参与方程引用 |
 | `category` | 市场包必填 / 单文件可选 | 6 大固定工程功能分类枚举（单文件手写省略时默认为 `conversion`，`.device.zip` 与市场投稿必填）：<br>• `boundary`：外部边界与交易（电网、气网、热网及虚拟购售边界）<br>• `generation`：发电与可再生能源（光伏、风机、出力曲线电源）<br>• `conversion`：能量转换与耦合（热泵、热电联产、燃气/电锅炉、制冷机）<br>• `storage`：储能与蓄能（电化学储能、蓄热、蓄冷、储氢）<br>• `load`：终端负荷（电、热、冷、蒸汽负荷）<br>• `network`：传输与网络（管道、母线联络、变压与输配环节） |
 | `tier` | 否 | 设备通用度分层（省略默认为 `generic`）：<br>• `generic`：**基础通用原型**（标准物理方程与通用边界，适合作为跨项目基础建模积木）<br>• `specialized`：**专有预制原型**（带特定厂家型号、园区/地区分时电价、项目询价造价或地方典型年序列的预制件；从项目画布「另存为设备库原型」时默认置为 `specialized`） |
@@ -183,14 +183,15 @@ equations:
 
 为实现“选型即见成本与典型曲线、拖入画布即具备完整初值”，设备原型直接复用与项目装配节点完全一致的 `economics` 和 `predefined_interfaces` 结构，不另设影子经济 Schema：
 
-1. **严格遵循 `existing` / `new` 二分**：
+1. **严格遵循 `existing` / `new` 二分与装配同源量纲规则**：
    - `asset_origin: new` 仅允许声明 `economics.construction[]` 与 `economics.maintenance[]`；
    - `asset_origin: existing` 仅允许在本设备非负单向 `in`/`out` 端口声明 `economics.energy_tariffs`（含可选 `max_capacity_charge`）；
-   - 原型内所有金额与单价原子（及绑定的包内价格 CSV）必须共享**单一一致币种**，且与所绑定 `property` 或 `interface` 的量纲乘积严格等于该币种；各费用项的 `tax_category` 填写标准财税科目槽位 ID（推荐对齐地区基准预设中的通用槽位：`power_trade`、`gas_heat_trade`、`om_service`、`equip_10y`、`civil_20y`、`overhaul_10y`），原型校验阶段核对 `operating` / `capital` 槽位用法合法性，具体科目税率与折旧年限在项目内由所选 `EffectiveFinanceConfig` 唯一决定。
+   - 原型内所有金额、费率与单价原子（及绑定的包内 `data/*.price.csv`）必须共享**单一一致币种**，且各费用项严格按[装配 YAML](assembly-yaml.md#设备节点内聚经济配置-economics) 对应种类的量纲公式校验（`construction[].fixed` 与 `annual_series` 无属性项为 `currency`；`construction[].linear[].unit_cost × property` 与 `annual_series` 带属性项为 `currency`；`annual_constant` 无属性项为 `currency/year`、带属性项 `unit_cost × property` 为 `currency/year`；`interface_flow` 与 `energy_tariffs.pricing` 乘端口聚合流量/能量为 `currency`；`max_capacity_charge.rate × port_power` 为 `currency`）；
+   - 各费用项的 `tax_category` 为 `lower_snake_case` 财税科目槽位 ID（推荐对齐地区基准预设中的通用槽位：`power_trade`、`gas_heat_trade`、`om_service`、`equip_10y`、`civil_20y`、`overhaul_10y`，亦允许引用项目自定义科目 ID）：设备库入库边界仅校验标识符语法与字段完整性（不在 `devices` 模块复制财税科目字典），科目在具体项目中的存在性、`operating` / `capital` 类别匹配、税率及折旧年限统一在项目装配第 4 阶段结合 `EffectiveFinanceConfig` 权威核对。
 2. **原型允许的默认序列引用边界**：
    - 禁止在设备原型中写入数据库对象引用 `ref` 或依赖特定项目起止年限的 `data_full` 全运营期序列；
    - **单文件 `<id>.device.yaml`**：无外部文件载体，`predefined_interfaces` 仅允许 `{mode: "constant", value}`，`energy_tariffs.*.pricing` 仅允许 `constant` 与 `monthly_tiered`（出现 `path` 引用时直接拒绝并提示打包为 `.device.zip`）；
-   - **原型包 `<id>-r<revision>.device.zip`**：`predefined_interfaces.<iface>` 允许 `{mode: "constant", value}`、`{mode: "data_repeat", path: "data/<file>.data.csv", column?: "<col>"}` 或 `{mode: "data_predict", path: "data/<file>.data.csv", target_type: "<type>", column?: "<col>"}`；`energy_tariffs.<iface>.pricing` 额外允许 `time_series`（限 `mode: "data_repeat"`，`path: "data/<file>.price.csv"`）与 `monthly_daily`（`"1"`..`"12"` 指向 `"data/<file>.price.csv"` 日内 24/48/96 点曲线）。所有 `path` 必须指向包内 `data/` 下实际存在且通过格式、量纲与端口 `valid_range` 校验的 CSV 文件。
+   - **原型包 `<id>-r<revision>.device.zip`**：`predefined_interfaces.<iface>` 允许 `{mode: "constant", value}`、`{mode: "data_repeat", path: "data/<file>.data.csv", column?: "<col>"}` 或 `{mode: "data_predict", path: "data/<file>.data.csv", target_type: "<type>", column?: "<col>"}`（`path` 须指向包内合法 [设备数据 CSV](device-data-csv.md)，所选数据列与端口 `unit` 量纲兼容且换算后满足端口 `valid_range`）；`energy_tariffs.<iface>.pricing` 额外允许 `time_series`（限 `mode: "data_repeat"`，`path: "data/<file>.price.csv"`）与 `monthly_daily`（`"1"`..`"12"` 指向 `"data/<file>.price.csv"` 日内 24/48/96 点曲线），其中价格文件遵循[价格序列 CSV](price-series-csv.md) 契约（允许合法负现货价格，按价格单价量纲与统一币种核对，**不**套用物理功率端口的非负 `valid_range`）。
 
 ## `.device.zip` 设备原型包结构
 
@@ -225,13 +226,13 @@ equations:
 2. `device` 稳定 ID、本地化名称与 `category` / `tier` / `tags` 枚举及长度检查；
 3. `properties` 标量/单位/值域与五类 `interfaces` 载体/量纲/引用检查；
 4. `equations` 变量、符号引用、量纲约简与 `[t]`/`[t-1]` 一阶时间索引检查；
-5. 可选 `asset_origin`、`predefined_interfaces`、`economics` 二分结构、单一币种量纲一致性及包内 `data/*.csv` 存在性、列量纲与 `valid_range` 兼容性检查。
+5. 可选 `asset_origin`、`predefined_interfaces`、`economics` 二分结构、按费用种类的量纲公式与单一币种一致性，以及包内 `data/*.data.csv`（列量纲与端口 `valid_range`）和 `data/*.price.csv`（价格契约与单价量纲）检查。
 
 ### 2. Copy-on-Drop 纯原型克隆与项目零引用锁
 
 从设备库将原型拖入项目画布（或经 MCP 添加设备节点）时，执行**纯原型克隆（Copy-on-Drop）**：
 
-- 将原型的 `names`、`properties`、`interfaces`、`equations`、`asset_origin` 与 `economics` 完整拷贝为项目 `assembly.devices.<instance_id>` 下的**自包含设备节点**，并写入只读非语义溯源字段 `source_prototype: {id, revision}`（不再创建项目私有 `_N` 模型表，也不在计算时回查全局设备库）。
+- 将原型的 `names`、`properties`、`interfaces`、`equations`、`asset_origin`、`predefined_interfaces` 与 `economics` 完整拷贝为项目 `assembly.devices.<instance_id>` 下的**自包含设备节点**（其中 `predefined_interfaces` 的 `constant` 常量绑定与 `economics` 的常量/阶梯计价直接原样保留），并写入只读非语义溯源字段 `source_prototype: {id, revision}`（不再创建项目私有 `_N` 模型表，也不在装配或计算时回查全局设备库）。
 - 若原型的默认 `predefined_interfaces` 或 `economics.energy_tariffs` 绑定了包内 `data/*.csv` 初始序列：
   - 当该 CSV 的 `# resolution` 与当前项目 `project_baseline.resolution` 一致时，自动将其导入为当前项目的数据集版本（同一项目内多次拖入同一原型修订的同一附件自动复用已导入数据集，不重复膨胀），并将新节点的对应槽位改写为该项目数据集/价格对象引用；
   - 当 `# resolution` 与项目基线不一致时，节点本体仍正常克隆上画布，对应序列槽位保持未绑定并给出明确交互提示与装配诊断，**绝不执行隐式重采样或插值**。

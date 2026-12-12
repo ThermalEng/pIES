@@ -20,7 +20,7 @@
 
 ## 设备内聚经济配置（`economics`）
 
-设备侧栏提供**结构化表单**与 **YAML 编辑**双模式（YAML 解析器兼容直接粘贴 JSON；两种视图操作同一装配文档，切换时无损保留合法字段与精确十进制原文）。所有费用均按资产性质 `asset_origin` 严格二分（字段级规范见[设备实例内聚经济配置](../../developer-guide/zh-CN/formats/assembly-yaml.md#设备实例内聚经济配置-economics)）：
+设备侧栏提供**结构化表单**与 **YAML 编辑**双模式（YAML 解析器兼容直接粘贴 JSON；两种视图操作同一装配文档，切换时无损保留合法字段与精确十进制原文）。所有费用均按资产性质 `asset_origin` 严格二分（字段级规范见[设备节点内聚经济配置](../../developer-guide/zh-CN/formats/assembly-yaml.md#设备节点内聚经济配置-economics)）：
 
 ### 1. 已建设备与虚拟边界设备（`asset_origin: existing`）
 

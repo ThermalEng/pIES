@@ -65,9 +65,9 @@ step,solar_irradiance,ambient_temp
 
 ## 上传入口识别（`POST …/datasets/{id}/versions`）
 
-数据集上传依据 `# schema:` 识别 `ies.device-data` 或 `ies.price-series`。缺失或未知的标记返回 `DATA-META-003`。
+数据集上传依据 `# schema:` 分派校验 `ies.device-data` 或 `ies.price-series`（缺失或未知的标记返回 `DATA-META-003`）：
 
-- 校验 `# resolution` 与上传请求一致、`step` 自 `0` 连续、数据单元格非空且有限、至少含 1 个数据列且每列一对一声明合法 `unit.<列>`（违规返回 400 `DATA-VAL-001`）。
+- 当 `# schema: ies.device-data` 时，按本页规范校验 `# resolution` 与上传请求一致、`# source_mode` 合法、`step` 自 `0` 连续、数据单元格非空且有限、包含 `1..K` 个数据列且每列一对一声明合法 `unit.<列>`（违规返回 400 `DATA-VAL-001`）；当 `# schema: ies.price-series` 时，按[价格序列 CSV](price-series-csv.md) 独立契约校验（使用 `# unit` 单一价格单位与 `step,price` 双列表头，不套用本页的 `unit.<列>`、`source_mode` 或 `column` 规则）。
 - 上传时检查原始 `data_repeat` 是否覆盖完整日、周或年，完整年接受平年和闰年两种长度。装配时按项目起始年匹配年度周期。
 - `prepared: true` 文件在上传时核对 `point_count` 与实际数据行数。
 - 可在版本 `provenance.conversion_note` 记录来源和转换说明。复制项目、从设备原型导入初始序列以及导入导出项目包均保留来源说明。
