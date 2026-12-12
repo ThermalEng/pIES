@@ -705,6 +705,7 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
         *,
         load_values: list[float] | None = None,
         unit_conversions: dict | None = None,
+        planning_override: dict | None = None,
         expect_fail: bool = False,
     ) -> dict | subprocess.CompletedProcess[str]:
         case_in = tmp_path / f"algo_{tag}_in"
@@ -716,7 +717,9 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
             "assembly": {"id": f"dispatch_{tag}"},
             "project_baseline": {"resolution": "1h", "start_year": 2026},
             "devices": devices_map,
-            "planning": {
+            "planning": planning_override
+            if planning_override is not None
+            else {
                 "variables": {
                     "chp_cap": {
                         "device_ref": "my_chp",
@@ -817,6 +820,86 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
     assert isinstance(bad_dim_proc, subprocess.CompletedProcess)
     assert bad_dim_proc.returncode != 0
     assert "Unsupported electricity port unit 'kWh'" in bad_dim_proc.stderr
+
+    # Pure-MW project (only W and MW in unit_conversions, no kW) inherits bound property unit when omitted
+    pure_mw_devices = json.loads(json.dumps(mw_devices))
+    pure_mw_devices["my_chp"]["properties"]["rated_electric_kw"] = {"value": 0.5, "unit": "MW"}
+    pure_mw_devices["my_chp"]["interfaces"]["electric_out"]["unit"] = "MW"
+    pure_mw_devices["my_grid"]["properties"]["max_import_power_kw"] = {"value": 1.0, "unit": "MW"}
+    pure_mw_devices["my_grid"]["interfaces"]["electricity_import"]["unit"] = "MW"
+    mw_only_uc = {
+        "W": {"to_si": 1.0, "offset": 0.0, "is_affine": False, "dims": power_dims},
+        "MW": {"to_si": 1000000.0, "offset": 0.0, "is_affine": False, "dims": power_dims},
+    }
+    plan_explicit_mw = {
+        "variables": {
+            "chp_cap": {
+                "device_ref": "my_chp",
+                "parameter": "rated_electric_kw",
+                "lower_bound": "0",
+                "upper_bound": "0.5",
+                "unit": "MW",
+            },
+            "grid_limit": {
+                "device_ref": "my_grid",
+                "parameter": "max_import_power_kw",
+                "lower_bound": "0",
+                "upper_bound": "1.0",
+                "unit": "MW",
+            },
+        },
+        "construction_units": {
+            "u_chp": {
+                "device_ref": "my_chp",
+                "mode": "optional",
+                "scales": {"chp_cap": {"active_lower_bound": "0", "active_upper_bound": "0.5"}},
+            }
+        },
+    }
+    plan_omitted_mw = {
+        "variables": {
+            "chp_cap": {
+                "device_ref": "my_chp",
+                "parameter": "rated_electric_kw",
+                "lower_bound": "0",
+                "upper_bound": "0.5",
+            },
+            "grid_limit": {
+                "device_ref": "my_grid",
+                "parameter": "max_import_power_kw",
+                "lower_bound": "0",
+                "upper_bound": "1.0",
+                "unit": None,
+            },
+        },
+        "construction_units": {
+            "u_chp": {
+                "device_ref": "my_chp",
+                "mode": "optional",
+                "scales": {"chp_cap": {"active_lower_bound": "0", "active_upper_bound": "0.5"}},
+            }
+        },
+    }
+    sol_explicit_mw = _run_dispatch_case(
+        pure_mw_devices,
+        "pure_mw_explicit",
+        load_values=[0.1, 0.2, 0.3] * 2920,
+        unit_conversions=mw_only_uc,
+        planning_override=plan_explicit_mw,
+    )
+    sol_omitted_mw = _run_dispatch_case(
+        pure_mw_devices,
+        "pure_mw_omitted",
+        load_values=[0.1, 0.2, 0.3] * 2920,
+        unit_conversions=mw_only_uc,
+        planning_override=plan_omitted_mw,
+    )
+    assert sol_omitted_mw == sol_explicit_mw
+    assert sol_omitted_mw["construction_units"][0]["scales"][0]["unit"] == "MW"
+    assert sol_omitted_mw["planning_variables"][0]["unit"] == "MW"
+    assert sol_omitted_mw["construction_units"][0]["scales"][0]["value"] == round(
+        sol["construction_units"][0]["scales"][0]["value"] / 1000.0, 6
+    )
 
     # 3) carbon_reliability ignores arbitrary instance-name substrings & reports null when no demand bound
     eval_manifest = MARKET_ROOT / "artifacts/ies/ies.evaluator.carbon_reliability/1.0.1/plugin/plugin.yaml"

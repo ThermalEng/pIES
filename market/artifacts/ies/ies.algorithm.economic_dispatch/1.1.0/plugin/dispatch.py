@@ -123,11 +123,30 @@ def _power_to_kw_factor(
 def _scale_value_to_pvar_unit(
     peak_kw: float,
     spec: object,
+    devices: Mapping[str, Any],
     unit_conversions: Mapping[str, Any] | None,
     context: str,
 ) -> tuple[float, str]:
-    raw_unit = str(spec.get("unit") or "kW").strip() if isinstance(spec, Mapping) else "kW"
-    unit = raw_unit or "kW"
+    unit = ""
+    if isinstance(spec, Mapping):
+        raw_unit = spec.get("unit")
+        if isinstance(raw_unit, str) and raw_unit.strip():
+            unit = raw_unit.strip()
+        else:
+            dev_ref = spec.get("device_ref")
+            param_id = spec.get("parameter")
+            if isinstance(dev_ref, str) and isinstance(param_id, str):
+                dev_spec = devices.get(dev_ref)
+                if isinstance(dev_spec, Mapping):
+                    props = dev_spec.get("properties")
+                    if isinstance(props, Mapping) and isinstance(props.get(param_id), Mapping):
+                        prop_unit = props[param_id].get("unit")
+                        if isinstance(prop_unit, str) and prop_unit.strip():
+                            unit = prop_unit.strip()
+    if not unit:
+        raise ValueError(
+            f"Missing unit for {context}: declare planning.variables.<id>.unit or bound property unit"
+        )
     factor = _power_to_kw_factor(unit, unit_conversions, context)
     return round(peak_kw / factor, 6), unit
 
@@ -434,6 +453,7 @@ def solve_dispatch(work_in: Path, work_out: Path) -> None:
                     break
 
     peak_dispatch = max(best_g) if best_g else 0.0
+    devices_map = doc.get("devices") if isinstance(doc.get("devices"), Mapping) else {}
     planning = doc.get("planning") or {}
     plan_vars = planning.get("variables") or {}
     raw_units = planning.get("construction_units") or {}
@@ -446,7 +466,11 @@ def solve_dispatch(work_in: Path, work_out: Path) -> None:
         scales = []
         for pvar in scale_keys:
             scaled_val, pvar_unit = _scale_value_to_pvar_unit(
-                peak_dispatch, plan_vars.get(pvar), unit_conversions, f"planning.variables.{pvar}"
+                peak_dispatch,
+                plan_vars.get(pvar),
+                devices_map,
+                unit_conversions,
+                f"planning.variables.{pvar}",
             )
             scales.append({"planning_variable_id": pvar, "value": scaled_val, "unit": pvar_unit})
         units.append(
@@ -462,7 +486,11 @@ def solve_dispatch(work_in: Path, work_out: Path) -> None:
     for pvar, spec in sorted(plan_vars.items()):
         if pvar not in unit_pvars and isinstance(spec, Mapping):
             scaled_val, pvar_unit = _scale_value_to_pvar_unit(
-                peak_dispatch, spec, unit_conversions, f"planning.variables.{pvar}"
+                peak_dispatch,
+                spec,
+                devices_map,
+                unit_conversions,
+                f"planning.variables.{pvar}",
             )
             standalone.append({"planning_variable_id": pvar, "value": scaled_val, "unit": pvar_unit})
 
