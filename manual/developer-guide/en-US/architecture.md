@@ -70,9 +70,9 @@ Independent Calculation Config ────────────────�
 
 | Stage | Input | Output | Downstream Guarantee |
 |---|---|---|---|
-| Device Definition | Device YAML | `DeviceDescriptor` | `properties`/`interfaces`/`equations` and units valid; published content identity fixed |
-| Equation Parsing | Device descriptor and restricted equations | Common AST and mathematical contributions | Variables, relations, units, and interface references unambiguous |
-| Assembly & Validation | Assembly YAML/project graph, baseline, data bindings, planning config, `EffectiveFinanceConfig` | Diagnostics or `ValidatedAssemblyArtifact` | Connection topology, data sources, finance bindings, and planning inputs complete and valid |
+| Device Prototype Library | `.device.yaml` / `.device.zip` | `DeviceDescriptor` | Classification metadata, `properties`/`interfaces`/`equations`, default economics, and seed series valid for Copy-on-Drop cloning |
+| Equation Parsing | Self-contained device node or system equations | Common AST and mathematical contributions | Variables, relations, units, and interface references unambiguous |
+| Assembly & Validation | Self-contained Assembly YAML/project graph, baseline, data bindings, planning config, `EffectiveFinanceConfig` | Diagnostics or `ValidatedAssemblyArtifact` | Inline nodes, connection topology, column dimensions, finance bindings, and planning inputs complete and valid |
 | Series Materialization | Canonical assembly, project baseline, calculation config | Full-horizon contiguous `MaterializedSet` | `constant`/`data_repeat`/`data_full`/`data_predict` aligned to the same full-horizon `step` axis |
 | Computation Generation | Assembly artifact, device contributions, materialized series, effective finance snapshot, `CalculationConfig`, evaluation confirmation | Solver Bundle | Capabilities matched; solver input files, structured commands, outputs, and adapter declarations complete |
 | Controlled Solving | Solver Bundle, resource and cancellation context | `ExecutionReceipt` and raw outputs | Commands execute in isolation; exit status, resource metrics, and outputs intact |
@@ -90,7 +90,7 @@ Independent Calculation Config ────────────────�
 | Module | Core Responsibilities | Non-Responsibilities |
 |---|---|---|
 | [core](modules/core.md) | Stateless primitive types, diagnostics, units, time axis, and canonical JSON | Business defaults, provider registration, persistence |
-| [devices](modules/devices.md) | Device identity, technical properties, interface declarations, equation text, and catalog publishing | Project instances, economic costs, calculation precision |
+| [devices](modules/devices.md) | Self-contained device prototype parsing, classification/tiers, default economics/seed-series checks, and library catalog publishing | Cloned project node runtime state, regional tax regimes, calculation precision |
 | [modeling](modules/modeling.md) | Restricted technical equation parsing, semantic validation, and common math contributions | Device catalog paths, price objectives, solver execution |
 | [assembly](modules/assembly.md) | Interface network assembly, four-stage validation, and issuing `ValidatedAssemblyArtifact` | Solver files, command lines, algorithm selection |
 | [generators](modules/generators.md) | Mathematical lowering, unit conversion, and Solver Bundle generation | Process spawning, database access, task status |

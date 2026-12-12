@@ -2,7 +2,7 @@
 
 > Code Boundary: `backend/iesplan/modeling/`; Related Formats: [Device Model YAML](../formats/device-model-yaml.md), [Network Boundaries and System Equations](../formats/network-relations.md)
 
-`modeling` parses restricted declarative expressions in device models and system equations into a unified common AST, performs lexical, semantic, and dimensional checks, and emits solver-independent declarative mathematical contributions (`ies.modeling.contribution@1.0.0`) for generators.
+`modeling` parses restricted declarative expressions in device prototypes, self-contained assembly device nodes, and system equations into a unified common AST, performs lexical, semantic, and dimensional checks, and emits solver-independent declarative mathematical contributions (`ies.modeling.contribution@1.0.0`) for generators.
 
 ## Responsibilities and Boundaries
 
@@ -13,12 +13,12 @@
 ## Conversion Pipeline
 
 ```text
-DeviceDescriptor.equations / system_equations
+Device Prototype or Self-Contained Node equations / system_equations
   ↓ Safe lexing & parsing
 Canonical Common AST (ies.equation.ast@1.0.0)
   ↓ Identifier, unit & time-index validation
-Device / System Math Contribution Template
-  ↓ Bind instance property overrides, interface refs & project baseline step_duration
+Device / System Math Contribution
+  ↓ Bind node property values (or planning variable refs), interface refs & project baseline step_duration
 Immutable Public Math Contribution (variables, relations, state transitions, initial_ast)
 ```
 

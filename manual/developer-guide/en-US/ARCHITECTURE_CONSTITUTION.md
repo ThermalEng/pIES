@@ -1,11 +1,11 @@
 # pIES Architecture Constitution
 
 > Status: Effective
-> Version: 1.26.0
+> Version: 1.27.0
 > Effective Date: 2026-08-20
-> Last Updated: 2026-12-10
+> Last Updated: 2026-12-12
 > Scope: Repository root entry points, `contracts/`, `manual/`, `docs/`, `backend/`, `frontend/`, `market/`, `market_gateway/`, database, object storage, Worker, tests, and computation plugins
-> Basis: 2026-08-20 Special Architecture Review, ADR-0001 through ADR-0008, 2026-09-07 Regional FinanceProfile Triplet Specification, User-Approved Embedded Tax Computation Ruling on 2026-10-19 (ADR-0011), User-Approved Direct Evaluation Confirmation Transmission Ruling on 2026-10-20 (ADR-0012), ADR-0013 through ADR-0015, User-Approved Unified Backend Orchestration & Ephemeral Computation Container Pipeline Ruling on 2026-11-24 (ADR-0016), User-Approved Single-Chain Stage Handoff & Single-Pass Joint Prediction Ruling on 2026-11-25 (ADR-0017), User-Approved Scientific Engineering Software Positioning & Proportionate Defense Ruling on 2026-11-28 (ADR-0018), User-Approved Standalone SDK Retirement, Backend Flat Input Standardization & Pure Process Plugin Contract Ruling on 2026-11-30, User-Approved In-Process MCP Transport Adapter & Purpose-Scoped Credential Ruling on 2026-12-03, User-Approved 1.5 Feature Freeze & Retirement of Dedicated Batch/Multi-Candidate Mechanisms and Built-in Four-Dimensional Assessment Ruling on 2026-12-05, User-Approved Device-Bound Economic Modeling & Regional Generic Tax Configuration Ruling on 2026-12-10 (ADR-0019)
+> Basis: 2026-08-20 Special Architecture Review, ADR-0001 through ADR-0008, 2026-09-07 Regional FinanceProfile Triplet Specification, User-Approved Embedded Tax Computation Ruling on 2026-10-19 (ADR-0011), User-Approved Direct Evaluation Confirmation Transmission Ruling on 2026-10-20 (ADR-0012), ADR-0013 through ADR-0015, User-Approved Unified Backend Orchestration & Ephemeral Computation Container Pipeline Ruling on 2026-11-24 (ADR-0016), User-Approved Single-Chain Stage Handoff & Single-Pass Joint Prediction Ruling on 2026-11-25 (ADR-0017), User-Approved Scientific Engineering Software Positioning & Proportionate Defense Ruling on 2026-11-28 (ADR-0018), User-Approved Standalone SDK Retirement, Backend Flat Input Standardization & Pure Process Plugin Contract Ruling on 2026-11-30, User-Approved In-Process MCP Transport Adapter & Purpose-Scoped Credential Ruling on 2026-12-03, User-Approved 1.5 Feature Freeze & Retirement of Dedicated Batch/Multi-Candidate Mechanisms and Built-in Four-Dimensional Assessment Ruling on 2026-12-05, User-Approved Device-Bound Economic Modeling & Regional Generic Tax Configuration Ruling on 2026-12-10 (ADR-0019), User-Approved Self-Contained Device Prototype Contract, Copy-on-Drop Prototype Cloning & Layered Device Library Management Ruling on 2026-12-12 (ADR-0020)
 
 ## 1. Document Precedence
 
@@ -94,10 +94,10 @@ This principle governs design, implementation, testing, and code review alike, t
 The core business pipeline is:
 
 ```text
-Device Technical Definitions / Series Data → Declarative Equations → Assembly & Validation → Computation Generation → Controlled Solving → Result Adaptation
-                                                                            ↓                         ↓                      ↓                  ↓
-                                                              Canonical Validated Assembly ──── Solver Bundle ──── Evidence / Result Objects
-                                                                            └────────── Storage & Task Infrastructure ─────────────┘
+Self-Contained Device Prototypes / Series Data → Declarative Equations → Assembly & Validation → Computation Generation → Controlled Solving → Result Adaptation
+                                                                                ↓                         ↓                      ↓                  ↓
+                                                                  Canonical Validated Assembly ──── Solver Bundle ──── Evidence / Result Objects
+                                                                                └────────── Storage & Task Infrastructure ─────────────┘
 ```
 
 The frontend-backend boundary is:
@@ -135,13 +135,13 @@ Prohibited:
 - Database access;
 - Importing any business module.
 
-### 4.2 `devices`: Device Specifications and Extension Discovery
+### 4.2 `devices`: Self-Contained Device Prototypes and Library Discovery
 
-`devices` owns device technical specifications, provider registration, and its module-local registry, exposing immutable `DeviceDescriptor` instances.
+`devices` owns the parsing, validation, classification/tier metadata (`category` / `tier` / `tags`), provider registration, and module-local library catalog of self-contained engineering device prototypes (`ies.device-model` YAML and `.device.zip` prototype packages), exposing immutable `DeviceDescriptor` instances. Device prototypes are structurally isomorphic to project assembly nodes: in addition to physical `properties`, five-kind `interfaces`, and restricted declarative `equations`, they MAY optionally carry a default `asset_origin` (`existing` / `new`), default `economics` isomorphic to assembly nodes (referencing standard `tax_categories` slot IDs), default `predefined_interfaces` source bindings, and bundled standard `ies.device-data` / `ies.price-series` seed CSV files (retiring uninstantiated template `inputs`).
 
-Prohibited: declaring independent semantic versions per device; carrying prices, costs, tax rates, financial assumptions, functions, or executable entry points in device model files; conflating pure device technical definitions with assembly instance economic parameters; or guessing fees and tax categories implicitly from names, carriers, or technical models.
+Prohibited: declaring independent semantic versions per device (positive integer release `revision` continues to apply); embedding regional tax rates, depreciation regimes, evaluation horizons/discount-rate assumptions, solver precision, functions, or arbitrary executable entry points inside device prototypes; guessing fees or tax categories implicitly from device names, carriers, or categories; or allowing project assembly device nodes to inherit dynamically from or lock global device library entries at runtime.
 
-File semantics, interface types, and edit-time gates are detailed in [Device Catalog](modules/devices.md) and [Device Model YAML](formats/device-model-yaml.md).
+File semantics, package layout, interface types, and library gates are detailed in [Device Catalog](modules/devices.md) and [Device Model YAML](formats/device-model-yaml.md).
 
 ### 4.3 `modeling`: Declarative Technical Models
 
@@ -155,7 +155,7 @@ See [Technical Equation Modeling](modules/modeling.md).
 
 Assembly is the synchronous gate into computation: it issues `ValidatedAssemblyArtifact` on success, and on failure MUST return diagnostics and block downstream computation.
 
-Assembly does not select generators, solvers, calculation precision, or solve options, nor generate solver files or commands; it consumes only an immutable effective finance snapshot without inlining a second regional tax configuration inside assembly. Device-level construction, maintenance, and energy fees reside directly on device instances (`devices.<id>.economics`) and partition strictly by `asset_origin`: existing devices (`existing`, including virtual existing source/sink boundary devices representing equipment-free external energy purchases and sales) MAY bind only unidirectional non-negative port energy tariffs (constant, time-series, monthly daily curves, or calendar-month tiered pricing) plus optional calendar-month maximum-used-capacity charges, with zero construction or maintenance fees; new devices (`new`) MAY declare only additive construction fee items (`construction[]`) and additive maintenance fee items (`maintenance[]`: scale factor times annual constant, scale factor times operating-year series, or unidirectional port cumulative flow times constant unit cost), with zero energy tariffs; each fee item explicitly references a standard `tax_category` from the effective finance snapshot without detached cost or metering binding tables.
+Assembly does not select generators, solvers, calculation precision, or solve options, nor generate solver files or commands; it consumes only an immutable effective finance snapshot without inlining a second regional tax configuration inside assembly. Dropping a device prototype into a project performs pure prototype cloning (Copy-on-Drop) into a self-contained device node under `devices.<id>` (inlining `properties`, `interfaces`, `equations`, `asset_origin`, `predefined_interfaces`, `economics`, and optional non-semantic read-only provenance `source_prototype` directly without runtime indirection through external device-type IDs or per-project `_N` private model tables). Device-level construction, maintenance, and energy fees reside directly on device nodes (`devices.<id>.economics`) and partition strictly by `asset_origin`: existing devices (`existing`, including virtual existing source/sink boundary devices representing equipment-free external energy purchases and sales) MAY bind only unidirectional non-negative port energy tariffs (constant, time-series, monthly daily curves, or calendar-month tiered pricing) plus optional calendar-month maximum-used-capacity charges, with zero construction or maintenance fees; new devices (`new`) MAY declare only additive construction fee items (`construction[]`) and additive maintenance fee items (`maintenance[]`: scale factor times annual constant, scale factor times operating-year series, or unidirectional port cumulative flow times constant unit cost), with zero energy tariffs; each fee item explicitly references a standard `tax_category` from the effective finance snapshot without detached cost or metering binding tables.
 
 Prohibited: guessing economic relevance or tax categories from names, carriers, or technical models; breaking the `existing` vs. `new` fee partition for composite cases (composite scenarios use series/parallel abstract devices or baseline difference evaluation); defaulting interfaces to bidirectional or billing negative unidirectional flows; or allowing any computation path that bypasses assembly validation.
 
@@ -189,7 +189,7 @@ Finance configuration focuses on regional generic tax/accounting policy and proj
 
 Taxation and tax depreciation are financial rules. Specific methods and parameters are expressed in finance configuration, and decision-affecting relations participate in the same full-horizon planning solve; after-tax objectives, final evaluation, UI pages, and exports use the same frozen rules and the same single solve. Core scope is project-investment after-tax optimization and evaluation; specialized value-added perspectives (such as levered equity/debt financing or levelized energy costs) extend independently through open evaluator plugins (`evaluator`) without altering core tax and cash-flow rules.
 
-`finance` owns financial rules and cash-flow semantics, `GeneratorProvider` incorporates decision-affecting relations into objectives and constraints, and `SolverRuntime` does not interpret tax policy. `finance` MUST NOT read prices from device technical definitions, depend on HTTP, databases, or frontend code, or depend back on application services. Classification of tax relations and amount/time bases follow [Finance Calculation](modules/finance.md#taxation-in-planning-and-cash-flows).
+`finance` owns financial rules and cash-flow semantics, `GeneratorProvider` incorporates decision-affecting relations into objectives and constraints, and `SolverRuntime` does not interpret tax policy. `finance` consumes only the project-cloned `economics` on assembly device nodes together with `EffectiveFinanceConfig`, never reading global device-library prototype defaults at calculation or evaluation time, and MUST NOT depend on HTTP, databases, or frontend code, or depend back on application services. Classification of tax relations and amount/time bases follow [Finance Calculation](modules/finance.md#taxation-in-planning-and-cash-flows).
 
 Cost functions, time bases, pricing, and binding rules are defined in [Finance Calculation](modules/finance.md), with field-level definitions in [Finance YAML Contract](formats/finance-yaml.md).
 
@@ -381,7 +381,7 @@ Complete collection and large-array rules appear in [Public Contracts](contracts
 ### 7.8 Public File Contracts
 
 - Unknown core fields in public files are rejected by default; extensions belong solely under namespaced `extensions` keys and MUST NOT alter core semantics or security rules;
-- Device model YAML holds pure technical semantics only; assembly YAML and Bundles MUST NOT carry executable entry points, host paths, or shell invocations;
+- Device model YAML and `.device.zip` prototype packages carry declarative physical specifications, isomorphic default economic parameters, and standard seed time series only, without embedding regional tax rates or depreciation regimes; device prototypes, assembly YAML, and Bundles MUST NOT carry executable entry points, host paths, or shell invocations;
 - Proprietary `schema` markers remain fixed at `1.0.0` prior to `2.0` release and interpret only the current contract; old numbers MUST NOT act as dispatch switches or silent downgrade triggers.
 
 Exact fields, versions, authoring subsets, and examples are defined in [File Format Standards](file-formats.md) and pages under `formats/`; financial bases are specified in [Finance Calculation](modules/finance.md).
@@ -619,7 +619,7 @@ No implementation plan or handoff may reintroduce global registries, assembly fa
 An open, clear pIES system satisfies:
 
 - Adding a new device requires no changes to frontend interface rules or legacy static registries;
-- Adding a new device technical model and sample data requires delivering only standard public YAML/CSV artifacts without exposing implementation paths or embedding prices, costs, or solver precision;
+- Adding a new self-contained device prototype (standalone `.device.yaml` or `.device.zip` with seed series and documentation assets) and sample data requires delivering only standard public YAML/CSV/ZIP artifacts without exposing implementation paths or embedding regional tax regimes or solver precision;
 - Adding a new generator requires no changes to mapping tables in assembly, API, GUI, or general runtime;
 - Adding a new solver primarily adds generator/result-adapter/executor providers without having Workers assemble command strings;
 - Swapping object storage requires no changes to projects, datasets, results, or frontend;

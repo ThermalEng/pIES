@@ -686,8 +686,12 @@ def test_manual_examples_parse_and_merge(rel_path: str) -> None:
             "developer-guide/zh-CN/formats/finance-relations.md",
             "developer-guide/en-US/formats/finance-relations.md",
         ),
+        (
+            "developer-guide/zh-CN/formats/device-model-yaml.md",
+            "developer-guide/en-US/formats/device-model-yaml.md",
+        ),
     ],
-    ids=["finance-yaml", "assembly-yaml", "finance-relations"],
+    ids=["finance-yaml", "assembly-yaml", "finance-relations", "device-model-yaml"],
 )
 def test_manual_examples_bilingual_structural_parity(zh_rel: str, en_rel: str) -> None:
     """中英文目标格式手册的所有 YAML 块必须可安全解析且结构键与技术值严格一致。"""
@@ -703,6 +707,16 @@ def test_manual_examples_bilingual_structural_parity(zh_rel: str, en_rel: str) -
     if zh_rel.endswith("assembly-yaml.md"):
         asm_doc = zh_blocks[0]
         assert isinstance(asm_doc, dict) and asm_doc.get("schema") == "ies.assembly"
+        for inst_id in ("grid", "battery_1", "load"):
+            inst = asm_doc["devices"][inst_id]
+            assert "definition" not in inst
+            assert {
+                "asset_origin",
+                "properties",
+                "interfaces",
+                "equations",
+                "predefined_interfaces",
+            } <= set(inst)
         bat_econ = asm_doc["devices"]["battery_1"]["economics"]
         assert isinstance(bat_econ["construction"], list) and len(bat_econ["construction"]) >= 2
         assert {item["id"] for item in bat_econ["construction"]} == {"equipment", "civil_works"}
@@ -711,6 +725,14 @@ def test_manual_examples_bilingual_structural_parity(zh_rel: str, en_rel: str) -
             "annual_series",
             "interface_flow",
         }
+    elif zh_rel.endswith("device-model-yaml.md"):
+        proto_doc = zh_blocks[0]
+        assert isinstance(proto_doc, dict) and proto_doc.get("schema") == "ies.device-model"
+        assert "inputs" not in proto_doc
+        assert proto_doc["device"]["category"] == "conversion"
+        assert proto_doc["device"]["tier"] == "specialized"
+        assert proto_doc["asset_origin"] == "new"
+        assert "construction" in proto_doc["economics"]
 
 
 # ---------------------------------------------------------------------------

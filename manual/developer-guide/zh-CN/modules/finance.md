@@ -8,7 +8,7 @@
 
 - **地区通用财税三件套管理**：拥有地区 `FinanceProfile`、项目 `FinanceOverrides` 与 `EffectiveFinanceConfig` 的领域校验与确定性合并语义，向装配、规划与计算暴露不可变的地区通用财税与 `tax_categories` 科目快照（字段结构以[财务 YAML 契约](../formats/finance-yaml.md)为唯一正文）。
 - **设备内聚费用与财税科目衔接**：设备多科目建设费列表（`construction[]`）、混合维护费列表（`maintenance[]`：`annual_constant` + `annual_series` + `interface_flow`）、端口能源购售费（`energy_tariffs`：按合同交易方向 `purchase` / `sale` 在自然月内执行带符号线性结算与同侧红字冲减，不逐时翻转进/销项方向；支持常量、分时序列、分月日曲线与按月梯度计价）及按自然月最大使用容量费直接声明在装配设备实例上，每项通过 `tax_category` 引用地区标准财税科目进入增值税留抵池与企业所得税/折旧核算。
-- **严格与技术模型解耦**：设备模型 `ies.device-model` 不包含任何价格、成本或税率；项目装配实例按 `existing` / `new` 显式声明 `economics` 与 `tax_category`，严禁按设备名称或技术接口物理流向隐式猜测经济属性或财税科目。
+- **财税制度与设备原型默认经济参数解耦**：设备库原型（`ies.device-model`）虽可携带与装配节点同构的默认 `economics`（仅引用标准 `tax_category` 槽位 ID，绝不内嵌增值税率、折旧年限或残值制度），但在拖入项目后即固化为该项目节点自身的 `devices.<id>.economics`；`finance` 在合并、规划与评价阶段只消费项目节点已固化的 `economics` 与 `EffectiveFinanceConfig`，绝不在运行期回查全局设备库，亦严禁按设备名称、载体或分类隐式猜测经济属性或财税科目。
 
 ### 评价边界与基准
 

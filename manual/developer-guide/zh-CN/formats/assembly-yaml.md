@@ -1,8 +1,8 @@
 # 装配 YAML
 
-> 契约标识：`ies.assembly`；目标 `schema_version`：`"1.0.0"`（`1.8.0` 生效目标契约）；推荐文件名：`<assembly-id>.assembly.yaml`
+> 契约标识：`ies.assembly`；目标 `schema_version`：`"1.0.0"`（`1.9.0` 生效目标契约）；推荐文件名：`<assembly-id>.assembly.yaml`
 
-装配 YAML 描述完整可校验的系统建模、设备经济绑定与规划输入：项目计算基线、设备实例及其数据源与内聚经济配置（`economics`）、真实端口连接、对不可变地区通用有效财税快照（`EffectiveFinanceConfig`）的精确引用以及规划配置。它不包含计算器运行选项（`generator`/`solver`/精度等，归 `CalculationConfig`）、Shell 命令或宿主机路径。配套版本关系见[单一当前契约](../file-formats.md#单一当前契约与项目包依赖)。
+装配 YAML 描述完整可校验的系统建模、自包含设备节点、经济绑定与规划输入：项目计算基线、自包含设备节点（内联技术参数、端口、方程、数据源与内聚经济配置 `economics`）、真实端口连接、对不可变地区通用有效财税快照（`EffectiveFinanceConfig`）的精确引用以及规划配置。它不依赖外部全局设备库查找，也不包含计算器运行选项（`generator`/`solver`/精度等，归 `CalculationConfig`）、Shell 命令或宿主机路径。配套版本关系见[单一当前契约](../file-formats.md#单一当前契约与项目包依赖)。
 
 ## 最小结构示例
 
@@ -21,12 +21,30 @@ project_baseline:
 
 devices:
   grid:
-    definition:
+    names:
+      zh-CN: 公共电网连接
+      en-US: Public Grid Connection
+    source_prototype:
       id: ies.device.grid_connection
+      revision: 3
     asset_origin: existing
     properties:
-      max_import_power_kw: {value: 5000, unit: kW}
-      max_export_power_kw: {value: 2000, unit: kW}
+      max_import_power_kw: {value: 5000, unit: kW, valid_range: {minimum: 0, maximum: null}}
+      max_export_power_kw: {value: 2000, unit: kW, valid_range: {minimum: 0, maximum: null}}
+    interfaces:
+      electricity_import:
+        type: out
+        carrier: electricity
+        unit: kW
+        valid_range: {minimum: 0, maximum: {property_ref: max_import_power_kw}}
+      electricity_export:
+        type: in
+        carrier: electricity
+        unit: kW
+        valid_range: {minimum: 0, maximum: {property_ref: max_export_power_kw}}
+    equations:
+      variables: {}
+      relations: []
     predefined_interfaces: {}
     economics:
       energy_tariffs:
@@ -47,12 +65,42 @@ devices:
             kind: constant
             value: {value: "0.4026", unit: CNY/kWh}
   battery_1:
-    definition:
+    names:
+      zh-CN: 磷酸铁锂储能
+      en-US: LFP Battery Storage
+    source_prototype:
       id: ies.device.battery
+      revision: 3
     asset_origin: new
     properties:
-      rated_capacity_kwh: {value: 2000, unit: kWh}
-      rated_power_kw: {value: 1000, unit: kW}
+      rated_capacity_kwh: {value: 2000, unit: kWh, valid_range: {minimum: 0, maximum: null}}
+      rated_power_kw: {value: 1000, unit: kW, valid_range: {minimum: 0, maximum: null}}
+      charge_efficiency: {value: 0.95, unit: "1", valid_range: {minimum: 0.01, maximum: 1}}
+      discharge_efficiency: {value: 0.95, unit: "1", valid_range: {minimum: 0.01, maximum: 1}}
+      initial_soc: {value: 0.5, unit: "1", valid_range: {minimum: 0, maximum: 1}}
+    interfaces:
+      electricity_in:
+        type: in
+        carrier: electricity
+        unit: kW
+        valid_range: {minimum: 0, maximum: {property_ref: rated_power_kw}}
+      electricity_out:
+        type: out
+        carrier: electricity
+        unit: kW
+        valid_range: {minimum: 0, maximum: {property_ref: rated_power_kw}}
+    equations:
+      variables:
+        soc_energy:
+          unit: kWh
+          valid_range: {minimum: 0, maximum: {property_ref: rated_capacity_kwh}}
+          initial:
+            expression: "initial_soc * rated_capacity_kwh"
+      relations:
+        - id: energy_balance
+          expression: "soc_energy[t] = soc_energy[t-1] + (electricity_in[t] * charge_efficiency - electricity_out[t] / discharge_efficiency) * step_duration"
+        - id: no_simultaneous_chg_dis
+          expression: "electricity_in[t] * electricity_out[t] = 0"
     predefined_interfaces: {}
     economics:
       construction:
@@ -87,10 +135,30 @@ devices:
           aggregation: integrate_positive
           unit_cost: {value: "0.02", unit: CNY/kWh}
   load:
-    definition:
+    names:
+      zh-CN: 园区电负荷
+      en-US: Campus Electric Load
+    source_prototype:
       id: ies.device.electric_load
+      revision: 3
     asset_origin: existing
     properties: {}
+    interfaces:
+      electricity_in:
+        type: in
+        carrier: electricity
+        unit: kW
+        valid_range: {minimum: 0, maximum: null}
+      electricity_demand:
+        type: predefined
+        carrier: electricity
+        unit: kW
+        valid_range: {minimum: 0, maximum: null}
+    equations:
+      variables: {}
+      relations:
+        - id: demand_balance
+          expression: "electricity_in[t] = electricity_demand[t]"
     predefined_interfaces:
       electricity_demand:
         mode: data_repeat
@@ -152,7 +220,7 @@ extensions: {}
 |---|---|
 | `assembly` | 稳定标识 `id` 与人类可读名称 `name` |
 | `project_baseline` | 项目创建时固定的 `resolution`、`scenario_mode`（`single`）与公历 `start_year` |
-| `devices` | 设备实例、引用设备类型、资产属性（`existing`/`new`）、技术属性覆盖、`predefined_interfaces` 来源绑定及内聚经济配置 `economics` |
+| `devices` | 自包含设备节点映射（由设备原型 Copy-on-Drop 克隆或直接内联编写，承载 `properties`、`interfaces`、`equations`、`asset_origin`、`predefined_interfaces`、`economics` 及可选只读溯源 `source_prototype`） |
 | `connections` | 真实可连接 `<device>.<interface>` 之间的有向连接 |
 | `system_equations` | 可选系统方程块映射，完整字段见[网络边界与系统方程](network-relations.md) |
 | `finance` | 指向装配前由地区 `FinanceProfile` + 项目 `FinanceOverrides` 合并签发的 `EffectiveFinanceConfig` 精确引用 |
@@ -160,16 +228,30 @@ extensions: {}
 | `outputs.system_series` | 可选系统辅助输出序列选择列表，见[网络边界与系统方程](network-relations.md#保存冻结与公开输出) |
 | `extensions` | 命名空间化扩展区 |
 
-## 设备实例与预定义来源
+## 自包含设备节点与预定义来源
 
-- **实例规则**：`asset_origin` 必填 `existing`（已建设备）或 `new`（新建设备）；`properties` 仅可覆盖设备模型已声明的属性并保留显式单位；`blind` 接口不可连线或绑定来源。
-- **预定义接口绑定**：设备的每个 `predefined` 槽必须在 `predefined_interfaces` 中恰好声明以下一种判别联合来源（`path` 为项目内相对 CSV 路径或数据集对象引用，`data_full` 的全运营期点数在任务提交边界核对）：
+每个 `devices.<instance_id>`（`instance_id` 为不含 `__` 的 `lower_snake_case` 稳定局部标识）是一个与[设备模型 YAML](device-model-yaml.md) 完全同构的**自包含工程节点**，不再使用已退役的 `definition.id` 外部模型引用或项目私有 `_N` 模型中间表：
+
+| 节点字段 | 必填 | 规则与语义 |
+|---|---|---|
+| `names` | 否 | 本地化显示名 `{zh-CN?, en-US?}`（仅用于界面与报表可读标签，不参与方程引用或计算） |
+| `source_prototype` | 否 | 只读非语义溯源标记 `{id: <namespaced_id>, revision?: <positive_int>}`，记录该节点最初从哪个设备库原型克隆而来；**不参与装配校验、目录查询或构模求解**，手写或项目内自定义节点可省略 |
+| `asset_origin` | 是 | 必填 `existing`（已建/虚拟边界设备）或 `new`（新建设备），不得隐式推断 |
+| `properties` | 是 | 本节点标量技术参数映射（无参数写 `{}`），每项 `{value, unit, valid_range?, engineering_semantics?}` 规则与 `ies.device-model` 完全一致 |
+| `interfaces` | 是 | 本节点五类序列端口映射（`in` / `out` / `bidirectional` / `predefined` / `blind`，无端口写 `{}`），`blind` 端口不可连线或绑定外部来源 |
+| `equations` | 是 | 本节点 `{variables, relations}` 受限声明式技术方程，仅引用本节点 `properties`、`interfaces`、`equations.variables` 与项目公开步长 `step_duration` |
+| `predefined_interfaces` | 是 | 本节点全部 `type: predefined` 端口的外部来源绑定映射（无 `predefined` 端口时写 `{}`） |
+| `economics` | 否 | 本节点内聚经济配置（无费用时可省略或写 `{}`），严格按 `asset_origin` 二分 |
+| `extensions` | 否 | 节点级命名空间化扩展区（省略等价于 `{}`） |
+
+- **预定义接口绑定与列选择**：本节点声明的**每一个** `predefined` 端口都必须在 `predefined_interfaces` 中恰好声明以下一种判别联合来源（手写/项目包内使用相对 CSV 路径 `path`，已持久化工作区/快照使用数据集版本对象引用；`data_full` 全运营期点数在任务提交边界核对）：
   - `{mode: constant, value}`
-  - `{mode: data_repeat, path}`
-  - `{mode: data_full, path}`
-  - `{mode: data_predict, path, target_type}`
+  - `{mode: data_repeat, path, column?}`
+  - `{mode: data_full, path, column?}`
+  - `{mode: data_predict, path, target_type, column?}`
+  其中可选 `column` 指定目标 [设备数据 CSV](device-data-csv.md) 中的数据列名：省略 `column` 时，单数据列 CSV 自动绑定唯一数据列（无需列名与端口同名），多数据列 CSV 默认按与端口同名的列 `<iface>` 匹配；装配与物化阶段统一校验 `resolution`、`source_mode` 及 `unit.<column>` 与端口 `unit` 的物理量纲兼容性并自动完成单位换算。
 
-## 设备实例内聚经济配置 `economics`
+## 设备节点内聚经济配置 `economics`
 
 设备的建设费、维护费与能源费统一在 `devices.<instance_id>.economics` 内声明（无任何费用的设备如纯负荷或无费管道可省略 `economics` 或写 `{}`），并按 `asset_origin` **严格二分**，不为复合场景开特例分支：
 

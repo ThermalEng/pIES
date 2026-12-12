@@ -70,9 +70,9 @@ pIES 将设备技术模型、拓扑连接、时序数据、财务规则与规划
 
 | 阶段 | 输入 | 输出 | 向下游提供的保证 |
 |---|---|---|---|
-| 设备定义 | 设备 YAML | `DeviceDescriptor` | `properties/interfaces/equations` 与单位合法，发布内容身份固定 |
-| 方程解析 | 设备描述符与受限方程 | 公共 AST 与数学贡献 | 变量、关系、单位和接口引用明确 |
-| 装配与检查 | 装配 YAML/项目图、基线、数据绑定、规划配置、`EffectiveFinanceConfig` | 诊断或 `ValidatedAssemblyArtifact` | 连接拓扑、数据来源、财务绑定和规划输入完整合法 |
+| 设备原型库 | `.device.yaml` / `.device.zip` | `DeviceDescriptor` | 分类元数据、`properties/interfaces/equations`、默认经济与自带序列合法，供画布 Copy-on-Drop 克隆 |
+| 方程解析 | 自包含设备节点或系统受限方程 | 公共 AST 与数学贡献 | 变量、关系、单位和接口引用明确 |
+| 装配与检查 | 自包含装配 YAML/项目图、基线、数据绑定、规划配置、`EffectiveFinanceConfig` | 诊断或 `ValidatedAssemblyArtifact` | 内联节点、连接拓扑、数据列量纲、财务绑定和规划输入完整合法 |
 | 序列物化 | 规范装配、项目基线与计算配置 | 全周期连续 `MaterializedSet` | `constant`/`data_repeat`/`data_full`/`data_predict` 对齐到同一全周期 `step` |
 | 计算生成 | 装配产物、设备贡献、物化序列、有效财务快照、`CalculationConfig`、评价确认 | Solver Bundle | 能力匹配，求解输入文件、结构化命令、输出与适配器声明完整 |
 | 受控求解 | Solver Bundle、资源与取消上下文 | `ExecutionReceipt` 与原始输出 | 命令在隔离环境执行，退出状态、资源统计和输出完整 |
@@ -90,7 +90,7 @@ pIES 将设备技术模型、拓扑连接、时序数据、财务规则与规划
 | 模块 | 核心职责 | 不负责的内容 |
 |---|---|---|
 | [core](modules/core.md) | 无状态基础类型、诊断、单位、时间轴与规范 JSON | 业务默认值、Provider 注册、持久化 |
-| [devices](modules/devices.md) | 设备身份、技术属性、接口声明、方程文本及目录发布 | 项目实例、经济成本、求解精度 |
+| [devices](modules/devices.md) | 自包含设备原型解析、分类分层、默认经济/自带序列校验及设备库目录发布 | 项目已克隆节点运行态、地区税率制度、求解精度 |
 | [modeling](modules/modeling.md) | 受限技术方程解析、语义校验与公共数学贡献 | 设备目录路径、价格目标、求解器执行 |
 | [assembly](modules/assembly.md) | 接口网络装配、四阶段校验与 `ValidatedAssemblyArtifact` 签发 | 求解器文件、命令与算法选择 |
 | [generators](modules/generators.md) | 数学降级、单位换算与 Solver Bundle 生成 | 进程启动、数据库访问、任务状态 |
