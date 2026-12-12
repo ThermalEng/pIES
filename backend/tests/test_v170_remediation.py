@@ -515,16 +515,29 @@ def test_f02_f03_f04_constant_source_validation_plugin_catalog_and_traceback_str
     assert "ies-highs-solver failed with exit code 2" in cleaned
 
 
-def test_admin_cannot_import_project_package(db: Session) -> None:
-    """管理员不持有项目：导入提案与确认导入均显式返回 403 ForbiddenError。"""
+def test_admin_can_import_project_package(db: Session) -> None:
+    """管理员兼任工程师：可创建项目包导入提案并确认导入为本人拥有的项目。"""
     from iesplan.application import packages as packages_uc
-    from iesplan.core.errors import ForbiddenError
+    from iesplan.storage import get_object
 
+    engineer = make_user(db, username="pkg_exp_eng", role="engineer")
     admin = make_user(db, username="pkg_imp_admin", role="admin")
-    with pytest.raises(ForbiddenError) as exc_propose:
-        packages_uc.propose_import(db, admin, b"not-even-parsed")
-    assert exc_propose.value.params.get("role") == "admin"
+    seed_official_devices(db, engineer.id)
+    seed_official_devices(db, admin.id)
+    db.commit()
 
-    with pytest.raises(ForbiddenError) as exc_confirm:
-        packages_uc.confirm_import(db, admin, 999999)
-    assert exc_confirm.value.params.get("role") == "admin"
+    src = projects_lifecycle.create_project(
+        db,
+        engineer,
+        name="待导入样例工程",
+        baseline_resolution="1h",
+        baseline_start_year=2026,
+        baseline_scenario_mode="single",
+    )
+    exported = packages_uc.export_package(db, engineer, src.id)
+    pkg_bytes = get_object(db, exported.object_id)
+
+    proposal = packages_uc.propose_import(db, admin, pkg_bytes)
+    imported = packages_uc.confirm_import(db, admin, proposal.id)
+    assert imported.owner_id == admin.id
+    assert [p["id"] for p in projects_lifecycle.list_visible_projects(db, admin)] == [imported.id]

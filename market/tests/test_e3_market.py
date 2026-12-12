@@ -1235,3 +1235,50 @@ def test_pr_immutability_and_submission_ownership_real_git_repo(tmp_path: Path) 
         )
 
 
+def test_official_artifacts_bilingual_docs_media_and_unsafe_svg_rejection(tmp_path: Path) -> None:
+    from pies_market._contracts import validate_plugin_package
+    from pies_market.official_suite import build_official_suite_bundle
+
+    dist = tmp_path / "dist_media"
+    idx = build_market_index(MARKET_ROOT, dist, generated_at="2026-12-12T00:00:00Z")
+    validate_market_index(idx)
+    assert len(idx["artifacts"]) == 25
+    for entry in idx["artifacts"]:
+        assert (dist / entry["readme_url"]).is_file()
+        assert (dist / entry["readme_zh_url"]).is_file()
+        assert (dist / entry["changelog_url"]).is_file()
+        assert (dist / entry["changelog_zh_url"]).is_file()
+        media = entry["media"]
+        assert len(media) == 1
+        assert media[0]["media_type"] == "image/svg+xml"
+        assert (dist / media[0]["url"]).is_file()
+
+    suite_dir = tmp_path / "suite_docs"
+    manifest = build_official_suite_bundle(MARKET_ROOT, suite_dir)
+    assert len(manifest["artifacts"]) == 15
+    for item in manifest["artifacts"]:
+        docs = item["docs"]
+        for key in ("readme_en", "readme_zh", "changelog_en", "changelog_zh"):
+            assert (suite_dir / docs[key]).is_file()
+        media = item["media"]
+        assert len(media) == 1 and (suite_dir / media[0]["file"]).is_file()
+
+    # Unsafe SVG containing <script> must be rejected during market scan and plugin packaging
+    bad_market = _copy_market(tmp_path / "bad_svg_market")
+    bad_svg = bad_market / "artifacts/ies/ies.device.heat_pump/r2/assets/overview.svg"
+    bad_svg.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+        encoding="utf-8",
+    )
+    with pytest.raises(MarketError, match="forbidden active/scriptable SVG"):
+        check_market_pr(bad_market)
+
+    bad_plugin_dir = bad_market / "artifacts/ies/ies.predictor.naive/1.0.0/plugin"
+    (bad_plugin_dir / "assets/overview.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>', encoding="utf-8"
+    )
+    with pytest.raises(MarketError, match="forbidden active/scriptable SVG"):
+        validate_plugin_package(bad_plugin_dir, require_market_fields=True)
+
+
+

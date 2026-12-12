@@ -650,4 +650,51 @@ test.describe('E5a open ecosystem product integration', () => {
     expect(savedCfg.options).toEqual({ generator: { use_cache: false } })
     sess.assertNoErrors([{ method: 'GET', path: `/api/projects/${project.id}/config`, status: 404 }])
   })
+
+  test('artifact level-2 detail page: overview, svg gallery zoom lightbox, changelog, specs & back link', async ({
+    page,
+    request,
+  }) => {
+    const userName = uniqueName('e5a-det')
+    const userPass = strongPassword()
+    const eng = await createEngineer(request, userName, userPass)
+    const sess = await createSession(page, eng.username, eng.password)
+
+    await page.goto('/custom?tab=market')
+    await expect(page.getByRole('tab', { name: /市场与已安装|Market & Installed/i })).toHaveAttribute('aria-selected', 'true')
+
+    const hpCard = page.locator('[data-artifact-key="device_model:ies.device.heat_pump"]')
+    await expect(hpCard).toBeVisible()
+    await hpCard.getByTestId('artifact-detail-link').click()
+
+    await expect(page).toHaveURL(/\/custom\/artifacts\/device_model\/ies\.device\.heat_pump$/)
+    await expect(page.locator('.ies-eco-detail__id')).toHaveText('ies.device.heat_pump')
+
+    // Overview SVG diagram loads & opens zoom lightbox
+    const galleryImg = page.locator('.ies-eco-media-img').first()
+    await expect(galleryImg).toBeVisible()
+    await expect.poll(async () => galleryImg.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0)
+
+    await page.locator('.ies-eco-media-card').first().click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    await expect(dialog.locator('.ies-eco-media-img--lightbox')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+
+    // Changelog tab
+    await page.getByRole('tab', { name: /近期更新|Recent Changes/i }).click()
+    await expect(page.getByText(/Revision r2|修订 r2/i)).toBeVisible()
+
+    // Specs tab
+    await page.getByRole('tab', { name: /技术规格与参数|Specs & Parameters/i }).click()
+    await expect(page.getByRole('cell', { name: 'heat_out', exact: true })).toBeVisible()
+    await expect(page.getByRole('cell', { name: 'cop', exact: true })).toBeVisible()
+
+    // Back link preserves ?tab=market
+    await page.getByTestId('artifact-detail-back').click()
+    await expect(page).toHaveURL(/\/custom\?tab=market$/)
+    await expect(page.getByRole('tab', { name: /市场与已安装|Market & Installed/i })).toHaveAttribute('aria-selected', 'true')
+    sess.assertNoErrors()
+  })
 })

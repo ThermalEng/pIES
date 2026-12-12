@@ -14,6 +14,8 @@ Click **Settings** in the top navigation to switch the interface language, toggl
 
 ## Administrator Operations
 
+Administrator accounts also include full engineer project-ownership capabilities (signing in lands on the administrator's own **Projects** list where they can create, import, clone, edit, and run computations on their own projects; on projects owned by others, administrators retain read-only inspection and archive/delete lifecycle control without editing another user's draft). Single-account local deployments therefore only need the administrator account and **one** MCP credential for modeling, computation, and artifact workflows, while all `/admin` governance and approval actions remain Web-only and are never exposed via MCP.
+
 - **Accounts** (**Accounts** in top navigation): View all accounts and deactivate, reactivate, reset passwords for, or delete non-built-in accounts. Resetting a password generates a one-time temporary password and revokes all active sessions for that user. Deleting an account permanently deletes all projects it owns (the confirmation dialog previews the affected project list; export backups beforehand).
 - **Settings** (**Settings** in top navigation): Toggle self-registration on the sign-in page, inspect object storage used space and object count, and inspect component health and current product version.
 - **Open Ecosystem** (**Open Ecosystem** in top navigation, `/admin/ecosystem`, admin-only):

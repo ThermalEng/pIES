@@ -208,6 +208,20 @@ export interface AdminUninstallImageResponseDto {
   image_status: string
 }
 
+export interface ArtifactMediaItemDto {
+  path: string
+  url: string
+  media_type: string
+  caption?: { zh_cn?: string; en_us?: string }
+}
+
+export interface ArtifactDocsDto {
+  readme_en?: string
+  readme_zh?: string
+  changelog_en?: string
+  changelog_zh?: string
+}
+
 /** 远端市场目录条目(GET /api/ecosystem/market/index)。 */
 export interface MarketIndexItemDto {
   id: string
@@ -225,10 +239,46 @@ export interface MarketIndexItemDto {
   sha256: string
   size_bytes: number
   readme_url?: string | null
+  readme_zh_url?: string | null
+  changelog_url?: string | null
+  changelog_zh_url?: string | null
+  media?: ArtifactMediaItemDto[]
   member_state: MemberArtifactStateDto
   local_artifact_id: number | null
   local_version: string | null
   update_available: boolean
+}
+
+export interface ArtifactDetailResponseDto {
+  source: 'local'
+  artifact: LocalArtifactDto
+  docs: ArtifactDocsDto
+  media: ArtifactMediaItemDto[]
+  specs: Record<string, unknown>
+}
+
+export interface MarketArtifactDetailResponseDto {
+  source: 'market'
+  item: {
+    id: string
+    kind: ArtifactKindDto
+    version: string
+    revision: number | null
+    name: { zh_cn?: string; en_us?: string }
+    description: string
+    publisher: string
+    maintainer_email?: string | null
+    license: string
+    compatibility: Record<string, string>
+    consumes: string[]
+    produces: string[]
+    sha256: string
+    size_bytes: number
+  }
+  local_artifact: LocalArtifactDto | null
+  docs: ArtifactDocsDto
+  media: ArtifactMediaItemDto[]
+  specs: Record<string, unknown>
 }
 
 /** 远端市场目录响应(GET /api/ecosystem/market/index)。 */

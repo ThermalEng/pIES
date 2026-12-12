@@ -11,6 +11,7 @@ const {
   formatArtifactDiagnostics,
   mergeCatalogEntries,
   parseDeviceFormFromText,
+  pickLocalizedDoc,
   resolveArtifactLifecycleStatus,
 } = await import('../src/features/customization/index.ts')
 const { addPredictionEntry, coerceSchemaFieldValue, extractSchemaFields } = await import('../src/features/config/index.ts')
@@ -19,11 +20,22 @@ const { messagesEn } = await import('../src/i18n/messages_en.ts')
 const { messagesZh } = await import('../src/i18n/messages_zh.ts')
 
 // 1. i18n keys parity for E5a customization, admin ecosystem, and config catalog
-for (const key of ['ies.nav.admin_ecosystem', 'ies.result.evaluator_retry_btn']) {
+for (const key of [
+  'ies.nav.admin_ecosystem',
+  'ies.result.evaluator_retry_btn',
+  'ies.finance.cat_id',
+  'ies.finance.cat_vat_rate',
+  'ies.finance.cat_kind_operating',
+  'ies.finance.cat_kind_capital',
+]) {
   assert.ok(messagesZh[key], `missing zh key ${key}`)
   assert.ok(messagesEn[key], `missing en key ${key}`)
 }
 for (const key of [
+  'ies.eco.detail_btn',
+  'ies.eco.detail_tab_overview',
+  'ies.eco.detail_tab_changelog',
+  'ies.eco.detail_tab_specs',
   'ies.eco.page_title',
   'ies.eco.tab_mine',
   'ies.eco.tab_market',
@@ -377,6 +389,31 @@ assert.equal(formatArtifactDiagnostics({ message: 'missing manifest' }), 'missin
     algorithm: 'ies.predictor.other@1.0.0',
   })
   assert.equal(dup.length, 1, 'duplicate {instance, interface} target must be ignored')
+}
+
+// 8. pickLocalizedDoc prefers active locale and falls back explicitly
+{
+  const docs = {
+    readme_en: '# Overview EN',
+    readme_zh: '# 功能介绍 ZH',
+    changelog_en: '## 1.0.0 EN',
+  }
+  assert.deepEqual(pickLocalizedDoc(docs, 'readme', 'zh'), {
+    content: '# 功能介绍 ZH',
+    fallbackLocale: null,
+  })
+  assert.deepEqual(pickLocalizedDoc(docs, 'readme', 'en'), {
+    content: '# Overview EN',
+    fallbackLocale: null,
+  })
+  assert.deepEqual(pickLocalizedDoc(docs, 'changelog', 'zh'), {
+    content: '## 1.0.0 EN',
+    fallbackLocale: 'en',
+  })
+  assert.deepEqual(pickLocalizedDoc({}, 'changelog', 'en'), {
+    content: null,
+    fallbackLocale: null,
+  })
 }
 
 console.log('ALL E5A ECOSYSTEM MAPPER CHECKS PASSED')

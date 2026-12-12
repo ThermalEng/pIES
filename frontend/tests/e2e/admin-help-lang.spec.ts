@@ -31,12 +31,27 @@ test.describe('场景 7: 管理员', () => {
     const page: Page = await context.newPage()
     const session = await createSession(page, 'admin', adminPassword)
 
-    // 管理员不持有项目: 默认进入账号管理, 顶栏隐藏“项目列表”, 访问 / 自动重定向回账号管理
-    await expect(page).toHaveURL(/\/admin\/users$/)
+    // 管理员兼任工程师(二合一): 默认进入本人项目列表(/), 顶栏同时提供“项目列表”与“账号管理”等管理入口
+    await expect(page).toHaveURL(/\/$/)
     const topNav = page.getByRole('navigation', { name: /项目列表|Projects/i })
-    await expect(topNav.getByRole('link', { name: /项目列表|Projects/i })).toHaveCount(0)
-    await page.goto('/')
-    await expect(page).toHaveURL(/\/admin\/users$/)
+    await expect(topNav.getByRole('link', { name: /项目列表|Projects/i })).toHaveCount(1)
+    await expect(page.getByRole('button', { name: /新建项目|New project/i }).first()).toBeVisible()
+
+    // 7a0. 管理员可直接创建并删除本人项目
+    const adminProjName = uniqueName('QA 管理员自有项目')
+    await page.getByRole('button', { name: /新建项目|New project/i }).first().click()
+    await page.getByLabel(/名称|Name/i).fill(adminProjName)
+    await page.locator('#pp-create-start-year').fill('2026')
+    await page.getByRole('button', { name: /确认|Confirm/i }).click()
+    await expect(page.getByText(adminProjName)).toBeVisible({ timeout: 10_000 })
+    const adminProjRow = page.locator('tr', { hasText: adminProjName })
+    await adminProjRow.getByRole('button', { name: /删除|Delete/i }).click()
+    const delDialog = page.getByRole('dialog')
+    await expect(delDialog).toBeVisible()
+    await delDialog.getByRole('button', { name: /^删除$|^Delete$/i }).click()
+    await expect(page.getByText(adminProjName)).toHaveCount(0, { timeout: 10_000 })
+
+    // 切换到账号管理
     await topNav.getByText('账号管理').click()
     await expect(page).toHaveURL(/\/admin\/users$/)
 

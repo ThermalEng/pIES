@@ -78,8 +78,11 @@ def export_official_artifacts(
             dst_ver_dir.mkdir(parents=True, exist_ok=True)
 
             shutil.copy2(meta_path, dst_ver_dir / "meta.yaml")
-            if (ver_dir / "README.md").is_file():
-                shutil.copy2(ver_dir / "README.md", dst_ver_dir / "README.md")
+            for doc_name in ("README.md", "README.zh-CN.md", "CHANGELOG.md", "CHANGELOG.zh-CN.md"):
+                if (ver_dir / doc_name).is_file():
+                    shutil.copy2(ver_dir / doc_name, dst_ver_dir / doc_name)
+            if (ver_dir / "assets").is_dir():
+                shutil.copytree(ver_dir / "assets", dst_ver_dir / "assets", dirs_exist_ok=True)
 
             if kind == "device_model":
                 dev_yaml = ver_dir / f"{art_id}.device.yaml"

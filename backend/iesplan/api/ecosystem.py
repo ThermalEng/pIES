@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -127,6 +127,34 @@ def list_artifacts_endpoint(
 ) -> dict[str, Any]:
     return ecosystem_app.list_catalog_artifacts_case(
         db, user, kind=kind, approval_status=approval_status
+    )
+
+
+@router.get("/artifacts/{artifact_id}/detail", summary="读取本地生态制品二级详情、文档与规格")
+def get_artifact_detail_endpoint(
+    artifact_id: int,
+    db: Annotated[Session, Depends(get_request_db)],
+    user: CurrentUser,
+) -> dict[str, Any]:
+    return ecosystem_app.get_artifact_detail_case(db, user, artifact_id)
+
+
+@router.get("/artifacts/{artifact_id}/assets/{asset_path:path}", summary="安全读取本地生态制品配图")
+def get_artifact_asset_endpoint(
+    artifact_id: int,
+    asset_path: str,
+    db: Annotated[Session, Depends(get_request_db)],
+    user: CurrentUser,
+) -> Response:
+    raw, media_type = ecosystem_app.get_artifact_asset_case(db, user, artifact_id, asset_path)
+    return Response(
+        content=raw,
+        media_type=media_type,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            "Cache-Control": "private, max-age=3600",
+        },
     )
 
 
@@ -275,6 +303,23 @@ def get_market_index_endpoint(
     user: CurrentUser,
 ) -> dict[str, Any]:
     return ecosystem_app.get_market_index_case(db, user)
+
+
+@router.get("/market/detail", summary="在线模式拉取远端公共市场制品详情与文档")
+def get_market_detail_endpoint(
+    kind: str,
+    artifact_id: str,
+    db: Annotated[Session, Depends(get_request_db)],
+    user: CurrentUser,
+    version_or_revision: str | None = None,
+) -> dict[str, Any]:
+    return ecosystem_app.get_market_artifact_detail_case(
+        db,
+        user,
+        kind=kind,
+        artifact_id=artifact_id,
+        version_or_revision=version_or_revision,
+    )
 
 
 @router.post("/market/install", summary="从在线公共市场下载并安装制品")

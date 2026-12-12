@@ -371,19 +371,26 @@ export default function FinancePage(props: FinancePageProps) {
                   <table className="ies-metric-table" aria-label={pt('ies.finance.summary_tax_categories')}>
                     <thead>
                       <tr>
-                        <th>ID</th>
+                        <th>{pt('ies.finance.cat_id')}</th>
                         <th>{pt('ies.finance.cat_kind')}</th>
                         <th>{pt('ies.finance.cat_name')}</th>
-                        <th>VAT</th>
+                        <th>{pt('ies.finance.cat_vat_rate')}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {catEntries.map(([cid, entry]) => {
                         const vatObj = entry.vat_rate as { value?: string } | undefined
+                        const rawKind = String(entry.kind ?? '')
+                        const kindLabel =
+                          rawKind === 'operating'
+                            ? pt('ies.finance.cat_kind_operating')
+                            : rawKind === 'capital'
+                              ? pt('ies.finance.cat_kind_capital')
+                              : rawKind || '—'
                         return (
                           <tr key={cid}>
                             <td className="ies-mono">{cid}</td>
-                            <td>{String(entry.kind ?? '—')}</td>
+                            <td>{kindLabel}</td>
                             <td>{String(entry.display_name ?? '—')}</td>
                             <td className="ies-mono">{vatObj?.value ?? '—'}</td>
                           </tr>

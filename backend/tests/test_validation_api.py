@@ -100,8 +100,7 @@ def engine() -> Iterator[sa.Engine]:
 def factory(engine: sa.Engine, data_dir: Path) -> Iterator[sessionmaker]:
     """会话工厂(expire_on_commit=False) + 种子用户(管理员 id=1 / 工程师 id=2)。
 
-    业务规则(0.8.0+/管理员不持有项目): 项目一律由工程师创建并持有;
-    管理员仅用于管理端点断言(health/storage/audit)。
+    本测试套中项目由工程师种子创建; 管理员用于跨用户隔离与管理端点断言。
     """
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with factory() as session:
@@ -159,7 +158,7 @@ def client(factory: sessionmaker, data_dir: Path) -> Iterator[TestClient]:
 
 
 def _create_project(factory: sessionmaker, name: str = "校验测试项目") -> int:
-    """经项目用例创建项目(工程师种子创建; 管理员不持有项目), 返回项目 id。"""
+    """经项目用例创建项目(由工程师种子持有), 返回项目 id。"""
     with factory() as session:
         engineer = session.get(User, 2)
         project = project_ops.create_project(

@@ -1,0 +1,761 @@
+/**
+ * 开放生态制品二级详情页 (/custom/artifacts/:kind/:artifactId)。
+ *
+ * 展示：
+ * 1. 制品身份头卡（名称、ID、类型、版本/修订、状态、发布者、许可证、兼容性、安装/启停/升级/导出操作）；
+ * 2. 「功能介绍」：配图画廊（支持点击放大灯箱） + 本地化 README.md（SafeMarkdown 零 HTML 注入）；
+ * 3. 「近期更新」：本地化 CHANGELOG.md；
+ * 4. 「技术规格」：设备端口/属性/方程统计或插件阶段契约/资源配额/参数 Schema 明细。
+ */
+
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+
+import { SafeMarkdown } from '../components/SafeMarkdown'
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Dialog,
+  EmptyState,
+  Spinner,
+  Table,
+  Tabs,
+  TBody,
+  TD,
+  TH,
+  THead,
+  TR,
+} from '../components/ui'
+import {
+  exportDeviceModel,
+  getEcosystemArtifactDetail,
+  getEcosystemSettings,
+  getMarketArtifactDetail,
+  getMarketIndex,
+  installEcosystemArtifact,
+  installMarketArtifact,
+  listEcosystemArtifacts,
+  mergeCatalogEntries,
+  pickLocalizedDoc,
+  resolveArtifactLifecycleStatus,
+  setEcosystemArtifactEnabled,
+  uninstallMemberArtifact,
+} from '../features/customization'
+import type {
+  ArtifactDetailResponseDto,
+  ArtifactDocsDto,
+  ArtifactKindDto,
+  ArtifactMediaItemDto,
+  EcosystemSettingsDto,
+  LocalArtifactDto,
+  MarketArtifactDetailResponseDto,
+  MarketIndexItemDto,
+  UnifiedCatalogEntry,
+} from '../features/customization'
+import { errorMessage, useI18n } from '../i18n'
+import { pt } from '../i18n/pageMessages'
+
+const VALID_KINDS = new Set<ArtifactKindDto>([
+  'device_model',
+  'predictor',
+  'generator',
+  'solver',
+  'evaluator',
+  'algorithm',
+])
+
+type DetailTab = 'overview' | 'changelog' | 'specs'
+
+function downloadTextFile(filename: string, text: string) {
+  const blob = new Blob([text], { type: 'text/yaml;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
+}
+
+function localizedSemanticsText(obj: unknown, locale: 'zh' | 'en', field: 'label' | 'description' | 'impact'): string {
+  if (!obj || typeof obj !== 'object') return ''
+  const sem = (obj as Record<string, unknown>).engineering_semantics
+  if (!sem || typeof sem !== 'object') return ''
+  const block = (sem as Record<string, unknown>)[field]
+  if (!block || typeof block !== 'object') return ''
+  const rec = block as Record<string, unknown>
+  const primary = locale === 'zh' ? rec['zh-CN'] : rec['en-US']
+  const fallback = locale === 'zh' ? rec['en-US'] : rec['zh-CN']
+  if (typeof primary === 'string' && primary.trim()) return primary
+  if (typeof fallback === 'string' && fallback.trim()) return fallback
+  return ''
+}
+
+function formatValidRange(vr: unknown): string {
+  if (!vr || typeof vr !== 'object') return '—'
+  const rec = vr as Record<string, unknown>
+  const minVal = rec.minimum !== undefined && rec.minimum !== null ? String(rec.minimum) : '-∞'
+  const maxVal = rec.maximum !== undefined && rec.maximum !== null ? String(rec.maximum) : '+∞'
+  return `${minVal} ~ ${maxVal}`
+}
+
+export default function ArtifactDetailPage() {
+  const { locale } = useI18n()
+  const { kind: rawKind, artifactId: rawArtifactId } = useParams<{ kind: string; artifactId: string }>()
+  const decodedId = rawArtifactId ? decodeURIComponent(rawArtifactId) : ''
+  const validKind = rawKind && VALID_KINDS.has(rawKind as ArtifactKindDto) ? (rawKind as ArtifactKindDto) : null
+
+  const [activeTab, setActiveTab] = useState<DetailTab>('overview')
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [busyAction, setBusyAction] = useState<string | null>(null)
+
+  const [settings, setSettings] = useState<EcosystemSettingsDto | null>(null)
+  const [localArtifacts, setLocalArtifacts] = useState<LocalArtifactDto[]>([])
+  const [marketItems, setMarketItems] = useState<MarketIndexItemDto[]>([])
+  const [localDetail, setLocalDetail] = useState<ArtifactDetailResponseDto | null>(null)
+  const [marketDetail, setMarketDetail] = useState<MarketArtifactDetailResponseDto | null>(null)
+  const [lightboxMedia, setLightboxMedia] = useState<{ src: string; caption: string } | null>(null)
+
+  const loadDetail = useCallback(async () => {
+    if (!validKind || !decodedId) {
+      setLoading(false)
+      return
+    }
+    setLoading(true)
+    setLoadError(null)
+    try {
+      const [cfg, artifacts] = await Promise.all([
+        getEcosystemSettings(),
+        listEcosystemArtifacts(),
+      ])
+      setSettings(cfg)
+      setLocalArtifacts(artifacts)
+
+      let mItems: MarketIndexItemDto[] = []
+      if (cfg.market_mode === 'online') {
+        try {
+          const market = await getMarketIndex()
+          mItems = market.items
+        } catch {
+          mItems = []
+        }
+      }
+      setMarketItems(mItems)
+
+      const matchedLocal = artifacts.find(
+        (a) => a.kind === validKind && (a.stable_id === decodedId || String(a.id) === decodedId),
+      ) ?? null
+      const stableId = matchedLocal?.stable_id ?? decodedId
+
+      let lDet: ArtifactDetailResponseDto | null = null
+      let mDet: MarketArtifactDetailResponseDto | null = null
+
+      if (matchedLocal) {
+        lDet = await getEcosystemArtifactDetail(matchedLocal.id)
+      }
+      if (
+        cfg.market_mode === 'online' &&
+        (!lDet || (Object.keys(lDet.docs || {}).length === 0 && (lDet.media || []).length === 0))
+      ) {
+        try {
+          mDet = await getMarketArtifactDetail({ kind: validKind, artifact_id: stableId })
+        } catch {
+          mDet = null
+        }
+      }
+      setLocalDetail(lDet)
+      setMarketDetail(mDet)
+    } catch (err) {
+      setLoadError(errorMessage(err))
+    } finally {
+      setLoading(false)
+    }
+  }, [validKind, decodedId])
+
+  useEffect(() => {
+    void loadDetail()
+  }, [loadDetail])
+
+  const entry: UnifiedCatalogEntry | null = useMemo(() => {
+    if (!validKind || !decodedId) return null
+    const merged = mergeCatalogEntries({
+      localArtifacts,
+      marketItems,
+      marketMode: settings?.market_mode ?? 'local',
+    })
+    return (
+      merged.find(
+        (e) =>
+          e.kind === validKind &&
+          (e.id === decodedId || (e.localArtifact && String(e.localArtifact.id) === decodedId)),
+      ) ?? null
+    )
+  }, [localArtifacts, marketItems, settings?.market_mode, validKind, decodedId])
+
+  const mergedDocs: ArtifactDocsDto = useMemo(() => {
+    return {
+      ...(marketDetail?.docs ?? {}),
+      ...(localDetail?.docs ?? {}),
+    }
+  }, [localDetail?.docs, marketDetail?.docs])
+
+  const mediaList: ArtifactMediaItemDto[] = useMemo(() => {
+    if (localDetail?.media && localDetail.media.length > 0) return localDetail.media
+    if (marketDetail?.media && marketDetail.media.length > 0) return marketDetail.media
+    return entry?.media ?? []
+  }, [localDetail?.media, marketDetail?.media, entry?.media])
+
+  const specs: Record<string, unknown> = useMemo(() => {
+    if (localDetail?.specs) return localDetail.specs
+    if (marketDetail?.specs) return marketDetail.specs
+    return {}
+  }, [localDetail?.specs, marketDetail?.specs])
+
+  const resolveMarkdownImageSrc = useCallback(
+    (rawSrc: string): string | null => {
+      const cleaned = rawSrc.trim().replace(/^\.\//, '')
+      const matched = mediaList.find(
+        (m) => m.path === cleaned || m.path.replace(/^assets\//, '') === cleaned || m.url === rawSrc,
+      )
+      if (matched) return matched.url
+      if (/^https?:\/\//i.test(cleaned) || cleaned.startsWith('/api/ecosystem/')) return cleaned
+      return null
+    },
+    [mediaList],
+  )
+
+  const handleAction = async (
+    action: 'remote_install' | 'local_install' | 'enable' | 'disable' | 'uninstall' | 'export',
+  ) => {
+    if (!entry) return
+    setBusyAction(action)
+    setActionError(null)
+    try {
+      if (action === 'remote_install') {
+        await installMarketArtifact({
+          artifact_id: entry.id,
+          kind: entry.kind,
+          version_or_revision:
+            entry.kind === 'device_model'
+              ? Number((entry.remoteVersionOrRevision ?? '').replace(/^r/, '')) || 1
+              : entry.remoteVersionOrRevision,
+        })
+      } else if (action === 'local_install' && entry.localArtifact) {
+        await installEcosystemArtifact(entry.localArtifact.id)
+      } else if (action === 'enable' && entry.localArtifact) {
+        await setEcosystemArtifactEnabled(entry.localArtifact.id, true)
+      } else if (action === 'disable' && entry.localArtifact) {
+        await setEcosystemArtifactEnabled(entry.localArtifact.id, false)
+      } else if (action === 'uninstall' && entry.localArtifact) {
+        await uninstallMemberArtifact(entry.localArtifact.id)
+      } else if (action === 'export' && entry.localArtifact) {
+        const res = await exportDeviceModel(entry.localArtifact.id)
+        downloadTextFile(res.filename, res.yaml_text)
+        return
+      }
+      await loadDetail()
+    } catch (err) {
+      setActionError(errorMessage(err))
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  if (!validKind || !decodedId) {
+    return (
+      <div className="ies-stack">
+        <EmptyState
+          icon="warning"
+          title={pt('ies.eco.detail_not_found')}
+          action={
+            <Link to="/custom?tab=market" className="ies-btn ies-btn--secondary">
+              ← {pt('ies.eco.detail_back')}
+            </Link>
+          }
+        />
+      </div>
+    )
+  }
+
+  if (loading) {
+    return (
+      <div className="ies-page-placeholder">
+        <Spinner size="lg" />
+      </div>
+    )
+  }
+
+  if (loadError) {
+    return (
+      <div className="ies-stack">
+        <div>
+          <Link to="/custom?tab=market" className="ies-btn ies-btn--ghost ies-btn--sm">
+            ← {pt('ies.eco.detail_back')}
+          </Link>
+        </div>
+        <Alert variant="error" title={loadError}>
+          <Button size="sm" variant="secondary" onClick={() => void loadDetail()}>
+            {pt('ies.eco.retry')}
+          </Button>
+        </Alert>
+      </div>
+    )
+  }
+
+  if (!entry && !localDetail && !marketDetail) {
+    return (
+      <div className="ies-stack">
+        <EmptyState
+          icon="info"
+          title={pt('ies.eco.detail_not_found')}
+          action={
+            <Link to="/custom?tab=market" className="ies-btn ies-btn--secondary">
+              ← {pt('ies.eco.detail_back')}
+            </Link>
+          }
+        />
+      </div>
+    )
+  }
+
+  const title = entry
+    ? locale === 'en'
+      ? entry.displayNameEn
+      : entry.displayNameZh
+    : localDetail?.artifact.stable_id ?? marketDetail?.item.id ?? decodedId
+  const stableId = entry?.id ?? localDetail?.artifact.stable_id ?? marketDetail?.item.id ?? decodedId
+  const verDisplay = entry?.versionOrRevision ?? localDetail?.artifact.version ?? marketDetail?.item.version ?? '—'
+  const description = entry?.description ?? marketDetail?.item.description ?? ''
+  const publisher = entry?.publisher ?? marketDetail?.item.publisher ?? null
+  const maintainerEmail = entry?.maintainerEmail ?? marketDetail?.item.maintainer_email ?? null
+  const license = entry?.license ?? marketDetail?.item.license ?? null
+  const compat = entry?.compatibility ?? marketDetail?.item.compatibility ?? {}
+
+  const localArt = entry?.localArtifact ?? localDetail?.artifact ?? null
+  const localLife = localArt ? resolveArtifactLifecycleStatus(localArt) : null
+  const isLocalReady = localLife === null || localLife === 'ready'
+  const memberState = entry?.memberState ?? (localArt?.installed ? 'local_installed' : 'local_uninstalled')
+  const stateLabel =
+    memberState === 'remote'
+      ? pt('ies.eco.state_remote')
+      : memberState === 'local_installed'
+        ? pt('ies.eco.state_local_installed')
+        : pt('ies.eco.state_local_uninstalled')
+  const stateVariant =
+    memberState === 'local_installed'
+      ? 'success'
+      : memberState === 'local_uninstalled'
+        ? 'info'
+        : 'neutral'
+
+  const readmePick = pickLocalizedDoc(mergedDocs, 'readme', locale)
+  const changelogPick = pickLocalizedDoc(mergedDocs, 'changelog', locale)
+
+  const deviceInterfaces = specs.interfaces && typeof specs.interfaces === 'object'
+    ? Object.entries(specs.interfaces as Record<string, Record<string, unknown>>)
+    : []
+  const deviceProperties = specs.properties && typeof specs.properties === 'object'
+    ? Object.entries(specs.properties as Record<string, Record<string, unknown>>)
+    : []
+  const equationsSummary = specs.equations_summary && typeof specs.equations_summary === 'object'
+    ? (specs.equations_summary as { variable_count?: number; relation_count?: number })
+    : null
+  const pluginParamSchema = specs.parameters_schema && typeof specs.parameters_schema === 'object'
+    ? ((specs.parameters_schema as Record<string, unknown>).properties as Record<string, Record<string, unknown>> | undefined)
+    : undefined
+  const pluginParamEntries = pluginParamSchema ? Object.entries(pluginParamSchema) : []
+  const pluginResources = specs.resources && typeof specs.resources === 'object'
+    ? (specs.resources as { default?: Record<string, unknown>; maximum?: Record<string, unknown> })
+    : null
+
+  return (
+    <div className="ies-stack ies-eco-detail">
+      <div>
+        <Link to="/custom?tab=market" className="ies-btn ies-btn--ghost ies-btn--sm" data-testid="artifact-detail-back">
+          ← {pt('ies.eco.detail_back')}
+        </Link>
+      </div>
+
+      {actionError ? (
+        <Alert variant="error" title={actionError} closable onClose={() => setActionError(null)} />
+      ) : null}
+
+      <Card>
+        <div className="ies-eco-detail__header">
+          <div className="ies-eco-detail__title-block">
+            <div className="ies-flex" style={{ gap: 'var(--ies-space-2)' }}>
+              <Badge variant="neutral" size="sm" label={pt(`ies.eco.kind.${validKind}`)} />
+              <Badge variant="neutral" size="sm" label={verDisplay} />
+              {localLife && localLife !== 'ready' ? (
+                <Badge
+                  variant={localLife === 'build_failed' || localLife === 'rejected' ? 'danger' : 'info'}
+                  size="sm"
+                  label={pt(`ies.eco.life.${localLife}`)}
+                />
+              ) : (
+                <Badge variant={stateVariant} size="sm" label={stateLabel} />
+              )}
+            </div>
+            <h1 className="ies-page-title" style={{ marginTop: 'var(--ies-space-2)' }}>{title}</h1>
+            <div className="ies-mono ies-eco-detail__id">{stableId}</div>
+            {description ? <p className="ies-page-subtitle" style={{ marginTop: 'var(--ies-space-1)' }}>{description}</p> : null}
+            <div className="ies-custom-card__meta" style={{ marginTop: 'var(--ies-space-2)' }}>
+              {publisher ? <span>{pt('ies.eco.publisher')}：{publisher}</span> : null}
+              {license ? <span>{pt('ies.eco.license')}：{license}</span> : null}
+              {Object.keys(compat).length > 0 ? (
+                <span>
+                  {pt('ies.eco.detail_compat')}：
+                  {Object.entries(compat).map(([k, v]) => `${k} ${v}`).join(' · ')}
+                </span>
+              ) : null}
+              {maintainerEmail ? (
+                <span>
+                  {pt('ies.eco.maintainer')}：{' '}
+                  <a href={`mailto:${maintainerEmail}`} className="ies-inline-link">
+                    {maintainerEmail}
+                  </a>
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          {entry ? (
+            <div className="ies-table__actions" style={{ alignSelf: 'flex-start' }}>
+              {isLocalReady && memberState === 'remote' ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={busyAction === 'remote_install'}
+                  disabled={busyAction !== null}
+                  onClick={() => void handleAction('remote_install')}
+                >
+                  {pt('ies.eco.download_install')}
+                </Button>
+              ) : null}
+              {isLocalReady && memberState === 'local_uninstalled' && localArt ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={busyAction === 'local_install'}
+                  disabled={busyAction !== null}
+                  onClick={() => void handleAction('local_install')}
+                >
+                  {pt('ies.eco.install')}
+                </Button>
+              ) : null}
+              {isLocalReady && memberState === 'local_installed' && localArt ? (
+                <>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={busyAction === (localArt.enabled ? 'disable' : 'enable')}
+                    disabled={busyAction !== null}
+                    onClick={() => void handleAction(localArt.enabled ? 'disable' : 'enable')}
+                  >
+                    {localArt.enabled ? pt('ies.custom.disable') : pt('ies.custom.enable')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger-outline"
+                    loading={busyAction === 'uninstall'}
+                    disabled={busyAction !== null}
+                    onClick={() => void handleAction('uninstall')}
+                  >
+                    {pt('ies.eco.uninstall')}
+                  </Button>
+                </>
+              ) : null}
+              {isLocalReady && entry.updateAvailable ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={busyAction === 'remote_install'}
+                  disabled={busyAction !== null}
+                  onClick={() => void handleAction('remote_install')}
+                >
+                  {pt('ies.eco.upgrade_to', { ver: entry.remoteVersionOrRevision ?? '' })}
+                </Button>
+              ) : null}
+              {validKind === 'device_model' && localArt ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={busyAction === 'export'}
+                  disabled={busyAction !== null}
+                  onClick={() => void handleAction('export')}
+                >
+                  {pt('ies.eco.export_device')}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </Card>
+
+      <Tabs<DetailTab>
+        activeId={activeTab}
+        ariaLabel={title}
+        onChange={setActiveTab}
+        items={[
+          { id: 'overview', label: pt('ies.eco.detail_tab_overview') },
+          { id: 'changelog', label: pt('ies.eco.detail_tab_changelog') },
+          { id: 'specs', label: pt('ies.eco.detail_tab_specs') },
+        ]}
+      />
+
+      {activeTab === 'overview' ? (
+        <div className="ies-stack">
+          {mediaList.length > 0 ? (
+            <Card title={pt('ies.eco.detail_media_title')}>
+              <div className="ies-eco-media-grid">
+                {mediaList.map((item, idx) => {
+                  const captionText = locale === 'en'
+                    ? item.caption?.en_us || item.caption?.zh_cn || item.path
+                    : item.caption?.zh_cn || item.caption?.en_us || item.path
+                  return (
+                    <button
+                      key={`${item.path}-${idx}`}
+                      type="button"
+                      className="ies-eco-media-card"
+                      onClick={() => setLightboxMedia({ src: item.url, caption: captionText })}
+                    >
+                      <div className="ies-eco-media-frame">
+                        <img
+                          src={item.url}
+                          alt={captionText}
+                          className="ies-eco-media-img"
+                        />
+                      </div>
+                      <div className="ies-eco-media-footer">
+                        <span>{captionText}</span>
+                        <span className="ies-eco-media-zoom">{pt('ies.eco.detail_media_zoom')}</span>
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+            </Card>
+          ) : null}
+
+          <Card title={pt('ies.eco.detail_tab_overview')}>
+            {readmePick.content ? (
+              <div className="ies-stack">
+                {readmePick.fallbackLocale ? (
+                  <Alert variant="info" title={pt('ies.eco.detail_doc_fallback')} />
+                ) : null}
+                <SafeMarkdown
+                  content={readmePick.content}
+                  resolveImageSrc={resolveMarkdownImageSrc}
+                  onImageClick={(src, alt) => setLightboxMedia({ src, caption: alt || title })}
+                />
+              </div>
+            ) : (
+              <EmptyState icon="info" title={pt('ies.eco.detail_no_readme')} />
+            )}
+          </Card>
+        </div>
+      ) : null}
+
+      {activeTab === 'changelog' ? (
+        <Card title={pt('ies.eco.detail_tab_changelog')}>
+          {changelogPick.content ? (
+            <div className="ies-stack">
+              {changelogPick.fallbackLocale ? (
+                <Alert variant="info" title={pt('ies.eco.detail_doc_fallback')} />
+              ) : null}
+              <SafeMarkdown
+                content={changelogPick.content}
+                resolveImageSrc={resolveMarkdownImageSrc}
+                onImageClick={(src, alt) => setLightboxMedia({ src, caption: alt || title })}
+              />
+            </div>
+          ) : (
+            <EmptyState icon="info" title={pt('ies.eco.detail_no_changelog')} />
+          )}
+        </Card>
+      ) : null}
+
+      {activeTab === 'specs' ? (
+        <div className="ies-stack">
+          {validKind === 'device_model' ? (
+            <>
+              <Card title={pt('ies.eco.detail_specs_interfaces')}>
+                {deviceInterfaces.length > 0 ? (
+                  <Table>
+                    <THead>
+                      <TR>
+                        <TH>{pt('ies.eco.detail_col_name')}</TH>
+                        <TH>{pt('ies.eco.detail_col_direction')}</TH>
+                        <TH>{pt('ies.eco.detail_col_carrier')}</TH>
+                        <TH>{pt('ies.eco.detail_col_unit')}</TH>
+                        <TH>{pt('ies.eco.detail_col_range')}</TH>
+                        <TH>{pt('ies.eco.detail_col_desc')}</TH>
+                      </TR>
+                    </THead>
+                    <TBody>
+                      {deviceInterfaces.map(([name, info]) => (
+                        <TR key={name}>
+                          <TD className="ies-mono">{name}</TD>
+                          <TD className="ies-mono">{String(info.type ?? '—')}</TD>
+                          <TD className="ies-mono">{String(info.carrier ?? '—')}</TD>
+                          <TD className="ies-mono">{String(info.unit ?? '—')}</TD>
+                          <TD className="ies-mono">{formatValidRange(info.valid_range)}</TD>
+                          <TD>{localizedSemanticsText(info, locale, 'description') || localizedSemanticsText(info, locale, 'label') || '—'}</TD>
+                        </TR>
+                      ))}
+                    </TBody>
+                  </Table>
+                ) : (
+                  <EmptyState icon="info" title="—" />
+                )}
+              </Card>
+
+              <Card title={pt('ies.eco.detail_specs_properties')}>
+                {deviceProperties.length > 0 ? (
+                  <Table>
+                    <THead>
+                      <TR>
+                        <TH>{pt('ies.eco.detail_col_name')}</TH>
+                        <TH>{pt('ies.eco.detail_col_default')}</TH>
+                        <TH>{pt('ies.eco.detail_col_unit')}</TH>
+                        <TH>{pt('ies.eco.detail_col_range')}</TH>
+                        <TH>{pt('ies.eco.detail_col_desc')}</TH>
+                      </TR>
+                    </THead>
+                    <TBody>
+                      {deviceProperties.map(([name, info]) => (
+                        <TR key={name}>
+                          <TD className="ies-mono">{name}</TD>
+                          <TD className="ies-mono">{info.value !== undefined && info.value !== null ? String(info.value) : '—'}</TD>
+                          <TD className="ies-mono">{String(info.unit ?? '—')}</TD>
+                          <TD className="ies-mono">{formatValidRange(info.valid_range)}</TD>
+                          <TD>{localizedSemanticsText(info, locale, 'description') || localizedSemanticsText(info, locale, 'label') || '—'}</TD>
+                        </TR>
+                      ))}
+                    </TBody>
+                  </Table>
+                ) : (
+                  <EmptyState icon="info" title="—" />
+                )}
+              </Card>
+
+              {equationsSummary ? (
+                <Card title={pt('ies.eco.detail_specs_equations')}>
+                  <div className="ies-flex" style={{ gap: 'var(--ies-space-4)' }}>
+                    <span>
+                      {pt('ies.eco.detail_eq_vars')}：<strong>{equationsSummary.variable_count ?? 0}</strong>
+                    </span>
+                    <span>
+                      {pt('ies.eco.detail_eq_rels')}：<strong>{equationsSummary.relation_count ?? 0}</strong>
+                    </span>
+                  </div>
+                </Card>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <Card title={pt('ies.eco.detail_specs_contracts')}>
+                <div className="ies-stack">
+                  <div>
+                    <strong>{pt('ies.eco.detail_consumes')}：</strong>
+                    <span className="ies-mono">{(entry?.consumes ?? (specs.consumes as string[] | undefined) ?? []).join(', ') || '—'}</span>
+                  </div>
+                  <div>
+                    <strong>{pt('ies.eco.detail_produces')}：</strong>
+                    <span className="ies-mono">{(entry?.produces ?? (specs.produces as string[] | undefined) ?? []).join(', ') || '—'}</span>
+                  </div>
+                  {Array.isArray(specs.capabilities) && specs.capabilities.length > 0 ? (
+                    <div>
+                      <strong>{pt('ies.eco.detail_capabilities')}：</strong>
+                      <span className="ies-mono">{(specs.capabilities as string[]).join(', ')}</span>
+                    </div>
+                  ) : null}
+                </div>
+              </Card>
+
+              {pluginParamEntries.length > 0 ? (
+                <Card title={pt('ies.eco.detail_specs_params')}>
+                  <Table>
+                    <THead>
+                      <TR>
+                        <TH>{pt('ies.eco.detail_col_name')}</TH>
+                        <TH>{pt('ies.eco.detail_col_type')}</TH>
+                        <TH>{pt('ies.eco.detail_col_default')}</TH>
+                        <TH>{pt('ies.eco.detail_col_desc')}</TH>
+                      </TR>
+                    </THead>
+                    <TBody>
+                      {pluginParamEntries.map(([key, schema]) => (
+                        <TR key={key}>
+                          <TD className="ies-mono">{key}</TD>
+                          <TD className="ies-mono">{String(schema.type ?? '—')}</TD>
+                          <TD className="ies-mono">
+                            {schema.default !== undefined ? JSON.stringify(schema.default) : '—'}
+                          </TD>
+                          <TD>
+                            {localizedSemanticsText(schema, locale, 'description')
+                              || localizedSemanticsText(schema, locale, 'label')
+                              || (typeof schema.description === 'string' ? schema.description : '—')}
+                          </TD>
+                        </TR>
+                      ))}
+                    </TBody>
+                  </Table>
+                </Card>
+              ) : null}
+
+              {pluginResources && pluginResources.default ? (
+                <Card title={pt('ies.eco.detail_specs_resources')}>
+                  <Table>
+                    <THead>
+                      <TR>
+                        <TH>CPU</TH>
+                        <TH>Memory (MB)</TH>
+                        <TH>Timeout (s)</TH>
+                        <TH>Process Limit</TH>
+                      </TR>
+                    </THead>
+                    <TBody>
+                      <TR>
+                        <TD className="ies-mono">
+                          {String(pluginResources.default.cpu ?? '—')} / {String(pluginResources.maximum?.cpu ?? '—')}
+                        </TD>
+                        <TD className="ies-mono">
+                          {String(pluginResources.default.memory_mb ?? '—')} / {String(pluginResources.maximum?.memory_mb ?? '—')}
+                        </TD>
+                        <TD className="ies-mono">
+                          {String(pluginResources.default.timeout_seconds ?? '—')} / {String(pluginResources.maximum?.timeout_seconds ?? '—')}
+                        </TD>
+                        <TD className="ies-mono">
+                          {String(pluginResources.default.process_limit ?? '—')} / {String(pluginResources.maximum?.process_limit ?? '—')}
+                        </TD>
+                      </TR>
+                    </TBody>
+                  </Table>
+                </Card>
+              ) : null}
+            </>
+          )}
+        </div>
+      ) : null}
+
+      <Dialog
+        open={lightboxMedia !== null}
+        onClose={() => setLightboxMedia(null)}
+        title={lightboxMedia?.caption ?? title}
+        size="lg"
+      >
+        {lightboxMedia ? (
+          <div className="ies-eco-media-frame ies-eco-media-frame--lightbox">
+            <img src={lightboxMedia.src} alt={lightboxMedia.caption} className="ies-eco-media-img--lightbox" />
+          </div>
+        ) : null}
+      </Dialog>
+    </div>
+  )
+}

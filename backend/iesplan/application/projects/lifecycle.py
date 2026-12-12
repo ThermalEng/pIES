@@ -85,8 +85,8 @@ def _create_project(
 ) -> ProjectRecord:
     """创建项目: 创建者即所有者, 同事务创建初始草稿(revision=1，domain-model §项目聚合)。
 
-    业务规则: 管理员不持有业务项目(仅负责账号与系统管理), 创建一律拒绝
-    (403, PERM-DENIED-001 标准信封); 普通工程师行为不变。
+    业务规则: 工程师与管理员均可创建并持有自己的业务项目(单账号本地部署可直接由管理员
+    完成全流程建模、计算与 MCP 协同); 管理员对他人项目仍仅具只读查看与生命周期管理权限。
     名称全局唯一(uq_projects_name), 冲突抛 ConflictError。
     项目计算基线(0.6.5 事项 1): 创建时必须显式提供 resolution/start_year/
     scenario_mode 三字段, 缺失或非法一律拒绝(PROJ-BASE-001), 不静默使用
@@ -94,11 +94,6 @@ def _create_project(
     基线字段不提供默认值，必须由创建用例显式传入。
     基线创建后无任何更新入口, 数据库层另有不可变触发器(Postgres)。
     """
-    if is_admin(db, user):
-        raise ForbiddenError(
-            "管理员不持有项目, 不可创建项目",
-            params={"role": "admin"},
-        )
     name = (name or "").strip()
     if not name:
         raise InvalidRequestError("项目名称不能为空", code="PROJ-CMD-001")
@@ -216,12 +211,10 @@ def list_visible_projects(db: Session, user: UserRecord, status: str | None = No
     """我的项目列表(仅所有者, 不含已删除; 支持按状态筛选)。
 
     项目只属于所有者；共享通过项目包导出/导入完成（domain-model §项目聚合/§对象生命周期）。
-    业务规则: 管理员不持有业务项目(仅负责账号与系统管理), 一律返回空列表;
-    普通工程师可按状态筛选(status: 'active' 进行中 / 'archived' 已归档 /
-    None 全部未删除), 筛选在数据库查询中完成。
+    业务规则: 工程师与管理员均返回自己拥有的未删除项目(status: 'active' 进行中 /
+    'archived' 已归档 / None 全部未删除), 筛选在数据库查询中完成；全站项目总览仍走
+    ``list_all_projects_case``。
     """
-    if is_admin(db, user):
-        return []
     statuses = [status] if status in ("active", "archived") else ["active", "archived"]
     page = project_domain.list_projects(db, owner_id=user.id, statuses=statuses)
     return [{**project_to_dict(p), "my_role": "owner"} for p in page.items]

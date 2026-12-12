@@ -5,7 +5,9 @@
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import type { EngineeringLocale, EngineeringSemantics } from '../../types'
 import type {
+  ArtifactDocsDto,
   ArtifactKindDto,
+  ArtifactMediaItemDto,
   LocalArtifactDto,
   MarketIndexItemDto,
   MarketModeDto,
@@ -37,6 +39,10 @@ export interface UnifiedCatalogEntry {
   sha256: string | null
   sizeBytes: number | null
   readmeUrl: string | null
+  readmeZhUrl: string | null
+  changelogUrl: string | null
+  changelogZhUrl: string | null
+  media: ArtifactMediaItemDto[]
   memberState: MemberArtifactStateDto
   localArtifact: LocalArtifactDto | null
   updateAvailable: boolean
@@ -194,6 +200,10 @@ export function mergeCatalogEntries(params: {
         sha256: m.sha256,
         sizeBytes: m.size_bytes,
         readmeUrl: m.readme_url ?? null,
+        readmeZhUrl: m.readme_zh_url ?? null,
+        changelogUrl: m.changelog_url ?? null,
+        changelogZhUrl: m.changelog_zh_url ?? null,
+        media: Array.isArray(m.media) ? m.media : [],
         memberState,
         localArtifact: local,
         updateAvailable: Boolean(m.update_available),
@@ -229,6 +239,10 @@ export function mergeCatalogEntries(params: {
       sha256: null,
       sizeBytes: null,
       readmeUrl: null,
+      readmeZhUrl: null,
+      changelogUrl: null,
+      changelogZhUrl: null,
+      media: [],
       memberState: art.installed ? 'local_installed' : 'local_uninstalled',
       localArtifact: art,
       updateAvailable: false,
@@ -426,4 +440,25 @@ export function formatArtifactDiagnostics(diagnostics: Record<string, unknown> |
   }
   const keys = Object.keys(diagnostics)
   return keys.length > 0 ? JSON.stringify(diagnostics) : null
+}
+
+/** 按当前界面语言选择说明或更新记录文本，缺失时显式回退至另一可用语言。 */
+export function pickLocalizedDoc(
+  docs: ArtifactDocsDto | null | undefined,
+  docKind: 'readme' | 'changelog',
+  locale: 'zh' | 'en',
+): { content: string | null; fallbackLocale: 'zh' | 'en' | null } {
+  if (!docs) return { content: null, fallbackLocale: null }
+  const zhKey = docKind === 'readme' ? 'readme_zh' : 'changelog_zh'
+  const enKey = docKind === 'readme' ? 'readme_en' : 'changelog_en'
+  const zhVal = typeof docs[zhKey] === 'string' && docs[zhKey]?.trim() ? docs[zhKey]! : null
+  const enVal = typeof docs[enKey] === 'string' && docs[enKey]?.trim() ? docs[enKey]! : null
+  if (locale === 'zh') {
+    if (zhVal) return { content: zhVal, fallbackLocale: null }
+    if (enVal) return { content: enVal, fallbackLocale: 'en' }
+    return { content: null, fallbackLocale: null }
+  }
+  if (enVal) return { content: enVal, fallbackLocale: null }
+  if (zhVal) return { content: zhVal, fallbackLocale: 'zh' }
+  return { content: null, fallbackLocale: null }
 }

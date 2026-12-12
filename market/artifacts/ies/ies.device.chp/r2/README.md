@@ -1,13 +1,26 @@
-# Gas CHP Unit (`ies.device.chp`, r1)
+# Gas CHP Unit (`ies.device.chp`)
 
-Reference declarative `ies.device-model@1.0.0` model for a natural-gas combined heat and power (CHP) unit.
+![Overview Diagram](assets/overview.svg)
+
+## Overview
+
+Combined heat and power unit burning natural gas (`gas_in`) to cogenerate electricity (`electric_out`) and thermal energy (`heat_out`) with independent electrical and thermal efficiencies.
+
+All technical parameters in this device definition stay economics-free; project-specific construction, maintenance, and port tariffs are configured per instance in System Modeling.
 
 ## Interfaces
-- `gas_in` (`in`, carrier `gas`, unit `m3/h`): Natural gas fuel intake.
-- `electric_out` (`out`, carrier `electricity`, unit `kW`, capped by `rated_electric_kw`).
-- `heat_out` (`out`, carrier `heat`, unit `kW`): Co-generated thermal output.
 
-## Key Properties
-- `rated_electric_kw` (`kW`): Rated electrical capacity.
-- `electric_efficiency` (`1`), `thermal_efficiency` (`1`): Electrical and thermal conversion efficiencies.
-- `lhv_kwh_per_m3` (`kWh/m3`): Lower heating value of natural gas.
+| Port | Direction | Carrier | Unit |
+|---|---|---|---|
+| `gas_in` | `in` | `gas` | `m3/h` |
+| `electric_out` | `out` | `electricity` | `kW` |
+| `heat_out` | `out` | `heat` | `kW` |
+
+## Parameters
+
+| Property | Default | Unit |
+|---|---|---|
+| `rated_electric_kw` | `1000` | `kW` |
+| `electric_efficiency` | `0.4` | `1` |
+| `thermal_efficiency` | `0.45` | `1` |
+| `lhv_kwh_per_m3` | `9.97` | `kWh/m3` |

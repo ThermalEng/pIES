@@ -253,7 +253,7 @@ pricing:
 | 字段 | 必填 | 规则与语义 |
 |---|---|---|
 | `id` | 是 | 本实例建设费用项稳定标识（如 `equipment`、`civil_works`、`demolition`），形成独立资本化折旧资产 `construction:<instance_id>:<id>` |
-| `tax_category` | 是 | 引用 `EffectiveFinanceConfig.tax_categories` 中 `kind: capital` 的资本化财税科目 ID（决定建设进项 VAT 税率、可抵比例、直线折旧年限、残值率及期末残值自动回收开关） |
+| `tax_category` | 是 | 引用 `EffectiveFinanceConfig.tax_categories` 中 `kind: capital` 的资本化财税科目 ID（决定建设进项增值税率、可抵比例、直线折旧年限、残值率及期末残值自动回收开关） |
 | `fixed` | 否 | 可选非负固定建设费 `{value, unit}`（单位须为项目 `currency`，省略等价于 `"0"`） |
 | `linear` | 否 | `0..N` 项属性线性因子列表 `[{property, unit_cost: {value, unit}}]`，各项相加；`property` 须为本设备模型已声明的标量技术属性（被规划变量接管时自动绑定同一规划决策变量），`unit_cost` 非负且量纲乘 `property` 量纲须等于 `currency` |
 

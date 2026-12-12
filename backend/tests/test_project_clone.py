@@ -671,13 +671,25 @@ def test_clone_authorization_and_not_found(client: TestClient, db_session: Sessi
     )
     assert r_stranger.status_code == 403
 
-    # 管理员 → 403（管理员不持有业务项目，不可编辑/克隆）
+    # 管理员克隆他人项目 → 403（管理员仅对他人项目具查看与生命周期管理权，不可编辑/克隆）
+    admin_h = _h(client, admin)
     r_admin = client.post(
         f"/api/projects/{pid}/clone",
-        json={"name": "管理员克隆"},
-        headers=_h(client, admin),
+        json={"name": "管理员越权克隆"},
+        headers=admin_h,
     )
     assert r_admin.status_code == 403
+
+    # 管理员克隆本人项目 → 201（管理员兼任工程师，可完整持有并克隆自己的项目）
+    admin_own_pid = _create_project(client, admin, "管理员自有工程")
+    r_admin_own = client.post(
+        f"/api/projects/{admin_own_pid}/clone",
+        json={"name": "管理员自有克隆"},
+        headers=admin_h,
+    )
+    assert r_admin_own.status_code == 201, r_admin_own.text
+    assert r_admin_own.json()["project"]["owner_id"] == admin.id
+    assert r_admin_own.json()["my_role"] == "owner"
 
     # 不存在 → 404
     r_missing = client.post(

@@ -14,6 +14,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 
 import { useI18n, translateDiagnostic, errorMessage } from '../i18n'
 import { pt } from '../i18n/pageMessages'
@@ -150,7 +151,14 @@ function downloadTextFile(filename: string, text: string) {
 
 export default function CustomizationPage() {
   const { locale } = useI18n()
-  const [activeTab, setActiveTab] = useState<PageTab>('mine')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const activeTab: PageTab = searchParams.get('tab') === 'market' ? 'market' : 'mine'
+  const setActiveTab = (next: PageTab) => {
+    const updated = new URLSearchParams(searchParams)
+    if (next === 'market') updated.set('tab', 'market')
+    else updated.delete('tab')
+    setSearchParams(updated, { replace: true })
+  }
 
   // 生态设置、本地目录与远端市场状态
   const [settings, setSettings] = useState<EcosystemSettingsDto | null>(null)
@@ -776,11 +784,14 @@ export default function CustomizationPage() {
                     : localLife === 'building'
                       ? 'info'
                       : 'warning'
+                const detailHref = `/custom/artifacts/${entry.kind}/${encodeURIComponent(entry.id)}`
                 return (
                   <div key={entry.key} className="ies-custom-card ies-custom-card--compact" data-artifact-key={entry.key}>
                     <div className="ies-custom-card__row">
                       <div className="ies-custom-card__title-col">
-                        <strong>{title}</strong>
+                        <Link to={detailHref} className="ies-custom-card__title-link">
+                          <strong>{title}</strong>
+                        </Link>
                         <span className="ies-custom-card__id-line">
                           {entry.id}
                           {entry.publisher ? ` · ${entry.publisher}` : ''}
@@ -901,6 +912,13 @@ export default function CustomizationPage() {
                               {pt('ies.eco.export_device')}
                             </Button>
                           ) : null}
+                          <Link
+                            to={detailHref}
+                            className="ies-btn ies-btn--ghost ies-btn--sm"
+                            data-testid="artifact-detail-link"
+                          >
+                            {pt('ies.eco.detail_btn')}
+                          </Link>
                         </div>
                       </div>
                     </div>

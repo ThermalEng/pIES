@@ -1,10 +1,28 @@
-# Thermal Energy Storage Tank (`ies.device.thermal_storage`, r1)
+# Thermal Energy Storage Tank (`ies.device.thermal_storage`)
 
-Reference declarative `ies.device-model@1.0.0` model for a stratified thermal energy storage tank.
+![Overview Diagram](assets/overview.svg)
+
+## Overview
+
+Sensible/latent thermal storage tank supporting bidirectional heat charging/discharging (`heat`) with standby retention and SOC bounds.
+
+All technical parameters in this device definition stay economics-free; project-specific construction, maintenance, and port tariffs are configured per instance in System Modeling.
 
 ## Interfaces
-- `heat` (`bidirectional`, carrier `heat`, unit `kW`): Net thermal discharge (`> 0`) or charge (`< 0`).
 
-## State & Constraints
-- `stored_energy` (`kWh`) with `initial: "initial_soc * capacity_kwh"` and per-step `standby_retention`.
-- Mutually exclusive `charge` / `discharge` (`charge[t] * discharge[t] = 0`) and `min_soc` / `max_soc` headroom bounds (`above_minimum`, `below_maximum`).
+| Port | Direction | Carrier | Unit |
+|---|---|---|---|
+| `heat` | `bidirectional` | `heat` | `kW` |
+
+## Parameters
+
+| Property | Default | Unit |
+|---|---|---|
+| `capacity_kwh` | `2000` | `kWh` |
+| `rated_power_kw` | `500` | `kW` |
+| `charge_efficiency` | `0.96` | `1` |
+| `discharge_efficiency` | `0.96` | `1` |
+| `standby_retention` | `0.99` | `1` |
+| `initial_soc` | `0.5` | `1` |
+| `min_soc` | `0.1` | `1` |
+| `max_soc` | `0.95` | `1` |

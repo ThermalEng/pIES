@@ -713,43 +713,74 @@ def test_anonymous_and_xuserid_rejected(client: TestClient, db_session: Session)
 
 
 # ---------------------------------------------------------------------------
-# 管理员项目规则(4345872 前端配套): 不持有项目 / 不可创建 / 空列表
+# 管理员兼任工程师(二合一)项目规则: 可创建/持有/编辑本人项目, 不可编辑他人项目
 # ---------------------------------------------------------------------------
 
 
-def test_admin_cannot_create_project_via_api(client: TestClient, db_session: Session) -> None:
-    """管理员经 API 创建项目返回 403(标准 ForbiddenError 信封)。"""
-    admin = make_user(db_session, "admin_nocreate", role="admin")
+def test_admin_can_create_and_list_own_projects_via_api(
+    client: TestClient, db_session: Session
+) -> None:
+    """管理员经 API 可创建并持有本人项目；GET /api/projects 仅返回本人项目，不混入他人项目。"""
+    owner = make_user(db_session, "owner_other_admin_check")
+    admin = make_user(db_session, "admin_owner", role="admin")
+    other_pid = _create_project(client, owner, "他人项目")
+    admin_h = _h(client, admin)
+
     resp = client.post(
         "/api/projects",
         json={
-            "name": "管理员项目",
+            "name": "管理员自建项目",
             "baseline_resolution": "1h",
             "baseline_start_year": 2026,
             "baseline_scenario_mode": "single",
         },
-        headers=_h(client, admin),
+        headers=admin_h,
     )
-    assert resp.status_code == 403
-    err = resp.json()["error"]
-    assert err["code"] == "PERM-DENIED-001"
-    assert err["message_key"] == "ies.diag.perm.denied"
-    assert set(resp.json()) == {"error"}
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    admin_pid = body["project"]["id"]
+    assert body["project"]["owner_id"] == admin.id
+    assert body["my_role"] == "owner"
+
+    # 我的项目列表仅返回管理员本人拥有的项目（不含他人项目）
+    own_list = client.get("/api/projects", headers=admin_h)
+    assert own_list.status_code == 200
+    assert [p["id"] for p in own_list.json()["projects"]] == [admin_pid]
+    assert own_list.json()["projects"][0]["my_role"] == "owner"
+
+    # 管理员全站视图仍可见本人与他人全部项目
+    all_list = client.get("/api/projects/admin-visible", headers=admin_h)
+    assert all_list.status_code == 200
+    assert {p["id"] for p in all_list.json()["projects"]} >= {admin_pid, other_pid}
+
+    # 管理员可编辑自己项目的草稿，但不可编辑他人项目草稿（403）
+    own_view = client.get(f"/api/projects/{admin_pid}", headers=admin_h)
+    assert own_view.status_code == 200
+    assert own_view.json()["my_role"] == "owner"
+
+    r_edit_other = client.put(
+        f"/api/projects/{other_pid}/draft",
+        json={"commands": []},
+        headers=admin_h,
+    )
+    assert r_edit_other.status_code == 403
 
 
-def test_admin_cannot_create_project_via_service(db_session: Session) -> None:
-    """直接调用项目应用服务创建管理员项目同样被拒(规则位于应用服务)。"""
+def test_admin_can_create_project_via_service(db_session: Session) -> None:
+    """直接调用项目应用服务允许管理员创建并持有本人项目。"""
     from iesplan.application.projects import lifecycle as lifecycle_uc
-    from iesplan.core.errors import ForbiddenError
 
-    admin = make_user(db_session, "admin_nosvc", role="admin")
-    with pytest.raises(ForbiddenError):
-        lifecycle_uc.create_project(
-            db_session, admin, name="管理员服务项目",
-            baseline_resolution="1h",
-            baseline_start_year=2026,
-            baseline_scenario_mode="single",
-        )
+    admin = make_user(db_session, "admin_svc_ok", role="admin")
+    project = lifecycle_uc.create_project(
+        db_session,
+        admin,
+        name="管理员服务项目",
+        baseline_resolution="1h",
+        baseline_start_year=2026,
+        baseline_scenario_mode="single",
+    )
+    assert project.owner_id == admin.id
+    assert [p["id"] for p in lifecycle_uc.list_visible_projects(db_session, admin)] == [project.id]
 
 
 def test_engineer_can_create_project(client: TestClient, db_session: Session) -> None:
@@ -769,8 +800,10 @@ def test_engineer_can_create_project(client: TestClient, db_session: Session) ->
     assert resp.json()["project"]["owner_id"] == owner.id
 
 
-def test_admin_visible_projects_empty(client: TestClient, db_session: Session) -> None:
-    """管理员访问“我的项目”列表返回空列表(不持有业务项目)。"""
+def test_admin_visible_projects_empty_when_no_owned_projects(
+    client: TestClient, db_session: Session
+) -> None:
+    """管理员未创建本人项目时，访问“我的项目”列表仍为空（不会列出他人项目）。"""
     owner = make_user(db_session, "owner_emptylist")
     admin = make_user(db_session, "admin_emptylist", role="admin")
     _create_project(client, owner, "他人项目")
