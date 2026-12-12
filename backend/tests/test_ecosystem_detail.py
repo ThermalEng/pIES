@@ -295,6 +295,30 @@ def test_malicious_svg_rejected_on_plugin_and_device_import(db: Session) -> None
             ],
         )
 
+    for ns_svg in (
+        (
+            b'<svg xmlns="http://www.w3.org/2000/svg" xmlns:s="http://www.w3.org/2000/svg">'
+            b"<s:script>alert(1)</s:script></svg>"
+        ),
+        (
+            b'<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="http://www.w3.org/2000/svg">'
+            b"<x:foreignObject/></svg>"
+        ),
+        (
+            b'<svg xmlns="http://www.w3.org/2000/svg" xmlns:a="http://www.w3.org/1999/xlink">'
+            b'<a a:href="&#106;avascript:alert(1)"><rect width="10" height="10"/></a></svg>'
+        ),
+    ):
+        with pytest.raises(EcosystemValidationError, match="禁止的 SVG 脚本"):
+            ecosystem_app.import_device_model_case(
+                db,
+                admin,
+                yaml_text=dev_yaml,
+                revision=2,
+                source_origin="offline_import",
+                media_files=[("assets/overview.svg", ns_svg, "image/svg+xml", None)],
+            )
+
 
 def test_non_disruptive_docs_sync_preserves_disabled_artifacts(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

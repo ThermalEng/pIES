@@ -51,10 +51,9 @@ OPTIONAL_DOC_FILENAMES: dict[str, str] = {
     "changelog_en": "CHANGELOG.md",
     "changelog_zh": "CHANGELOG.zh-CN.md",
 }
-_SVG_FORBIDDEN_RE = re.compile(
-    r"<\s*script\b|<\s*foreignObject\b|\bjavascript:|data\s*:\s*text/html|\bon[a-z]+\s*=|<!\s*(?:DOCTYPE|ENTITY)\b",
-    re.IGNORECASE,
-)
+_SVG_PRE_PARSE_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_SVG_UNSAFE_URI_RE = re.compile(r"(?:javascript:|data\s*:\s*text/html)", re.IGNORECASE)
+_SVG_FORBIDDEN_TAGS = frozenset({"script", "foreignobject"})
 
 _SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 _CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|!=)?\s*(\d+\.\d+\.\d+)$")
@@ -162,7 +161,7 @@ def validate_safe_svg(raw_bytes: bytes, *, label: str = "svg") -> None:
         text = raw_bytes.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise MarketError(f"{label} must be valid UTF-8: {exc}") from exc
-    if _SVG_FORBIDDEN_RE.search(text):
+    if _SVG_PRE_PARSE_RE.search(text):
         raise MarketError(f"{label} contains forbidden active/scriptable SVG content")
     try:
         root = ET.fromstring(text)
@@ -171,6 +170,17 @@ def validate_safe_svg(raw_bytes: bytes, *, label: str = "svg") -> None:
     tag = root.tag.rsplit("}", 1)[-1].lower()
     if tag != "svg":
         raise MarketError(f"{label} root element must be <svg>, got {tag!r}")
+    for elem in root.iter():
+        local_tag = elem.tag.rsplit("}", 1)[-1].lower()
+        if local_tag in _SVG_FORBIDDEN_TAGS:
+            raise MarketError(f"{label} contains forbidden active/scriptable SVG content: <{local_tag}>")
+        for attr_name, attr_val in elem.attrib.items():
+            local_attr = attr_name.rsplit("}", 1)[-1].lower()
+            if local_attr.startswith("on"):
+                raise MarketError(f"{label} contains forbidden active/scriptable SVG content: {local_attr}")
+            cleaned_val = re.sub(r"[\s\x00-\x1f]+", "", attr_val)
+            if _SVG_UNSAFE_URI_RE.search(cleaned_val):
+                raise MarketError(f"{label} contains forbidden active/scriptable SVG content")
 
 
 def validate_doc_bytes(raw_bytes: bytes, *, label: str) -> str:

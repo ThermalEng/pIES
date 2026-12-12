@@ -1280,5 +1280,24 @@ def test_official_artifacts_bilingual_docs_media_and_unsafe_svg_rejection(tmp_pa
     with pytest.raises(MarketError, match="forbidden active/scriptable SVG"):
         validate_plugin_package(bad_plugin_dir, require_market_fields=True)
 
+    # Namespaced forbidden elements/attrs and entity-encoded javascript: must also be rejected
+    for malicious_svg in (
+        (
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:s="http://www.w3.org/2000/svg">'
+            "<s:script>alert(1)</s:script></svg>"
+        ),
+        (
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="http://www.w3.org/2000/svg">'
+            "<x:foreignObject/></svg>"
+        ),
+        (
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:a="http://www.w3.org/1999/xlink">'
+            '<a a:href="&#106;avascript:alert(1)"><rect width="10" height="10"/></a></svg>'
+        ),
+    ):
+        (bad_plugin_dir / "assets/overview.svg").write_text(malicious_svg, encoding="utf-8")
+        with pytest.raises(MarketError, match="forbidden active/scriptable SVG"):
+            validate_plugin_package(bad_plugin_dir, require_market_fields=True)
+
 
 

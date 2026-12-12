@@ -94,11 +94,23 @@ function localizedSemanticsText(obj: unknown, locale: 'zh' | 'en', field: 'label
   return ''
 }
 
+function formatRangeBound(bound: unknown, unlimitedLabel: string): string {
+  if (bound === undefined || bound === null) return unlimitedLabel
+  if (typeof bound === 'object') {
+    const rec = bound as Record<string, unknown>
+    if (typeof rec.property_ref === 'string' && rec.property_ref.trim()) {
+      return rec.property_ref.trim()
+    }
+    return JSON.stringify(bound)
+  }
+  return String(bound)
+}
+
 function formatValidRange(vr: unknown): string {
   if (!vr || typeof vr !== 'object') return '—'
   const rec = vr as Record<string, unknown>
-  const minVal = rec.minimum !== undefined && rec.minimum !== null ? String(rec.minimum) : '-∞'
-  const maxVal = rec.maximum !== undefined && rec.maximum !== null ? String(rec.maximum) : '+∞'
+  const minVal = formatRangeBound(rec.minimum, '-∞')
+  const maxVal = formatRangeBound(rec.maximum, '+∞')
   return `${minVal} ~ ${maxVal}`
 }
 
@@ -152,10 +164,16 @@ export default function ArtifactDetailPage() {
       ) ?? null
       const stableId = matchedLocal?.stable_id ?? decodedId
 
+      const localReady = Boolean(
+        matchedLocal && matchedLocal.approval_status === 'approved' && matchedLocal.install_status === 'ready',
+      )
+      const hasRemoteEntry = mItems.some((m) => m.kind === validKind && m.id === stableId)
+      const useLocal = Boolean(matchedLocal && (localReady || cfg.market_mode !== 'online' || !hasRemoteEntry))
+
       let lDet: ArtifactDetailResponseDto | null = null
       let mDet: MarketArtifactDetailResponseDto | null = null
 
-      if (matchedLocal) {
+      if (useLocal && matchedLocal) {
         lDet = await getEcosystemArtifactDetail(matchedLocal.id)
       }
       if (
@@ -163,7 +181,11 @@ export default function ArtifactDetailPage() {
         (!lDet || (Object.keys(lDet.docs || {}).length === 0 && (lDet.media || []).length === 0))
       ) {
         try {
-          mDet = await getMarketArtifactDetail({ kind: validKind, artifact_id: stableId })
+          mDet = await getMarketArtifactDetail({
+            kind: validKind,
+            artifact_id: stableId,
+            ...(useLocal && matchedLocal ? { version_or_revision: matchedLocal.version } : {}),
+          })
         } catch {
           mDet = null
         }
@@ -207,8 +229,8 @@ export default function ArtifactDetailPage() {
   const mediaList: ArtifactMediaItemDto[] = useMemo(() => {
     if (localDetail?.media && localDetail.media.length > 0) return localDetail.media
     if (marketDetail?.media && marketDetail.media.length > 0) return marketDetail.media
-    return entry?.media ?? []
-  }, [localDetail?.media, marketDetail?.media, entry?.media])
+    return localDetail ? [] : (entry?.media ?? [])
+  }, [localDetail, marketDetail?.media, entry?.media])
 
   const specs: Record<string, unknown> = useMemo(() => {
     if (localDetail?.specs) return localDetail.specs

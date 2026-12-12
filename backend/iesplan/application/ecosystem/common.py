@@ -51,10 +51,9 @@ _DOC_FILE_KEY_MAP: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("changelog_en", ("CHANGELOG.md",)),
     ("changelog_zh", ("CHANGELOG.zh-CN.md",)),
 )
-_SVG_FORBIDDEN_RE = re.compile(
-    r"<\s*script\b|<\s*foreignObject\b|\bjavascript:|data\s*:\s*text/html|\bon[a-z]+\s*=|<!\s*(?:DOCTYPE|ENTITY)\b",
-    re.IGNORECASE,
-)
+_SVG_PRE_PARSE_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_SVG_UNSAFE_URI_RE = re.compile(r"(?:javascript:|data\s*:\s*text/html)", re.IGNORECASE)
+_SVG_FORBIDDEN_TAGS = frozenset({"script", "foreignobject"})
 
 
 def validate_safe_svg(raw_bytes: bytes, *, label: str = "svg") -> None:
@@ -63,7 +62,7 @@ def validate_safe_svg(raw_bytes: bytes, *, label: str = "svg") -> None:
         text = raw_bytes.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise EcosystemValidationError(f"{label} 非合法 UTF-8 SVG: {exc}") from exc
-    if _SVG_FORBIDDEN_RE.search(text):
+    if _SVG_PRE_PARSE_RE.search(text):
         raise EcosystemValidationError(
             f"{label} 包含禁止的 SVG 脚本或活跃元素",
             code="ECO-SVG-UNSAFE",
@@ -76,6 +75,29 @@ def validate_safe_svg(raw_bytes: bytes, *, label: str = "svg") -> None:
     tag = root.tag.rsplit("}", 1)[-1].lower()
     if tag != "svg":
         raise EcosystemValidationError(f"{label} 根节点必须为 <svg> (实际为 {tag!r})")
+    for elem in root.iter():
+        local_tag = elem.tag.rsplit("}", 1)[-1].lower()
+        if local_tag in _SVG_FORBIDDEN_TAGS:
+            raise EcosystemValidationError(
+                f"{label} 包含禁止的 SVG 脚本或活跃元素",
+                code="ECO-SVG-UNSAFE",
+                params={"path": label, "tag": local_tag},
+            )
+        for attr_name, attr_val in elem.attrib.items():
+            local_attr = attr_name.rsplit("}", 1)[-1].lower()
+            if local_attr.startswith("on"):
+                raise EcosystemValidationError(
+                    f"{label} 包含禁止的 SVG 脚本或活跃元素",
+                    code="ECO-SVG-UNSAFE",
+                    params={"path": label, "attr": local_attr},
+                )
+            cleaned_val = re.sub(r"[\s\x00-\x1f]+", "", attr_val)
+            if _SVG_UNSAFE_URI_RE.search(cleaned_val):
+                raise EcosystemValidationError(
+                    f"{label} 包含禁止的 SVG 脚本或活跃元素",
+                    code="ECO-SVG-UNSAFE",
+                    params={"path": label, "attr": local_attr},
+                )
 
 
 def normalize_media_path(raw: str) -> tuple[str, str]:

@@ -416,4 +416,62 @@ assert.equal(formatArtifactDiagnostics({ message: 'missing manifest' }), 'missin
   })
 }
 
+// 9. P1-01 regression: local r1 with newer remote r3 must NOT mix r3 metadata/docs onto r1
+{
+  const mergedVersionCheck = mergeCatalogEntries({
+    localArtifacts: [
+      {
+        id: 10,
+        kind: 'device_model',
+        stable_id: 'acme.device.boiler',
+        version: '1',
+        ref: 'acme.device.boiler@1',
+        source_origin: 'offline_import',
+        approval_status: 'approved',
+        install_status: 'ready',
+        uploaded_by: 1,
+        approved_by: 1,
+        approved_at: null,
+        object_id: 'o1',
+        metadata: { names: { 'zh-CN': '本地锅炉 r1', 'en-US': 'Local Boiler r1' }, license: 'BSD-3-Clause' },
+        image_ref: null,
+        diagnostics: null,
+        installed: true,
+        enabled: true,
+        created_at: null,
+        updated_at: null,
+      },
+    ],
+    marketItems: [
+      {
+        id: 'acme.device.boiler',
+        kind: 'device_model',
+        revision: 3,
+        name: { zh_cn: '远端锅炉 r3', en_us: 'Remote Boiler r3' },
+        description: 'Remote r3 description that must not leak to r1',
+        publisher: 'acme',
+        license: 'MIT',
+        compatibility: { pies: '>=1.9.0,<2.0.0' },
+        sha256: 'a'.repeat(64),
+        size_bytes: 512,
+        readme_url: 'https://mkt.test/r3/README.md',
+        media: [{ path: 'assets/overview.svg', url: 'https://mkt.test/r3/overview.svg', media_type: 'image/svg+xml' }],
+        member_state: 'local_installed',
+        local_artifact_id: 10,
+        local_version: '1',
+        update_available: true,
+      },
+    ],
+    marketMode: 'online',
+  })
+  const b = mergedVersionCheck[0]
+  assert.equal(b.versionOrRevision, 'r1')
+  assert.equal(b.remoteVersionOrRevision, 'r3')
+  assert.equal(b.updateAvailable, true)
+  assert.equal(b.license, 'BSD-3-Clause')
+  assert.equal(b.description, '', 'must not attach r3 description to local r1 when r1 is absent remotely')
+  assert.equal(b.readmeUrl, null, 'must not attach r3 readme to local r1')
+  assert.deepEqual(b.media, [], 'must not attach r3 media to local r1')
+}
+
 console.log('ALL E5A ECOSYSTEM MAPPER CHECKS PASSED')

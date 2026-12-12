@@ -161,8 +161,13 @@ export function mergeCatalogEntries(params: {
 
   if (marketMode === 'online') {
     const latestRemoteByKey = new Map<string, MarketIndexItemDto>()
+    const exactRemoteByKeyVer = new Map<string, MarketIndexItemDto>()
     for (const m of marketItems) {
       const key = `${m.kind}:${m.id}`
+      const mVer = m.kind === 'device_model' ? String(m.revision ?? '') : (m.version ?? '')
+      if (mVer) {
+        exactRemoteByKeyVer.set(`${key}@${mVer}`, m)
+      }
       const prev = latestRemoteByKey.get(key)
       if (!prev || isNewerMarketEntry(m, prev)) {
         latestRemoteByKey.set(key, m)
@@ -180,30 +185,47 @@ export function mergeCatalogEntries(params: {
           : 'local_uninstalled'
         : m.member_state
       const remoteVer = versionDisplayForMarket(m)
+      const exactMatch = localReady && local ? exactRemoteByKeyVer.get(`${key}@${local.version}`) ?? null : null
+      const activeRemote = localReady && local ? exactMatch : m
+      const localNames = localReady && local ? localizedFromMetadata(meta, m.id) : null
+      const displayNameZh = (localNames && localNames.zh !== m.id ? localNames.zh : '') || activeRemote?.name?.zh_cn || m.name?.zh_cn || m.name?.en_us || m.id
+      const displayNameEn = (localNames && localNames.en !== m.id ? localNames.en : '') || activeRemote?.name?.en_us || m.name?.en_us || m.name?.zh_cn || m.id
       out.push({
         key,
         id: m.id,
         kind: m.kind,
         versionOrRevision: localReady && local ? versionDisplayForLocal(local) : remoteVer,
-        displayNameZh: m.name?.zh_cn || m.name?.en_us || m.id,
-        displayNameEn: m.name?.en_us || m.name?.zh_cn || m.id,
-        description: m.description,
-        publisher: m.publisher,
+        displayNameZh,
+        displayNameEn,
+        description: localReady
+          ? (typeof meta.description === 'string' && meta.description ? meta.description : activeRemote?.description ?? '')
+          : m.description,
+        publisher: activeRemote?.publisher ?? m.publisher,
         maintainerEmail:
-          typeof m.maintainer_email === 'string' && m.maintainer_email.trim()
-            ? m.maintainer_email.trim()
+          typeof (activeRemote ?? m).maintainer_email === 'string' && (activeRemote ?? m).maintainer_email?.trim()
+            ? (activeRemote ?? m).maintainer_email!.trim()
             : null,
-        license: m.license,
-        compatibility: m.compatibility ?? {},
-        consumes: Array.isArray(m.consumes) ? m.consumes : Array.isArray(meta.consumes) ? (meta.consumes as string[]) : [],
-        produces: Array.isArray(m.produces) ? m.produces : Array.isArray(meta.produces) ? (meta.produces as string[]) : [],
-        sha256: m.sha256,
-        sizeBytes: m.size_bytes,
-        readmeUrl: m.readme_url ?? null,
-        readmeZhUrl: m.readme_zh_url ?? null,
-        changelogUrl: m.changelog_url ?? null,
-        changelogZhUrl: m.changelog_zh_url ?? null,
-        media: Array.isArray(m.media) ? m.media : [],
+        license: localReady
+          ? (typeof meta.license === 'string' && meta.license ? meta.license : activeRemote?.license ?? null)
+          : m.license,
+        compatibility: localReady
+          ? (meta.compatibility && typeof meta.compatibility === 'object' && !Array.isArray(meta.compatibility)
+            ? (meta.compatibility as Record<string, string>)
+            : activeRemote?.compatibility ?? {})
+          : (m.compatibility ?? {}),
+        consumes: localReady
+          ? (Array.isArray(meta.consumes) ? (meta.consumes as string[]) : Array.isArray(activeRemote?.consumes) ? activeRemote!.consumes! : [])
+          : (Array.isArray(m.consumes) ? m.consumes : []),
+        produces: localReady
+          ? (Array.isArray(meta.produces) ? (meta.produces as string[]) : Array.isArray(activeRemote?.produces) ? activeRemote!.produces! : [])
+          : (Array.isArray(m.produces) ? m.produces : []),
+        sha256: activeRemote?.sha256 ?? null,
+        sizeBytes: activeRemote?.size_bytes ?? null,
+        readmeUrl: activeRemote?.readme_url ?? null,
+        readmeZhUrl: activeRemote?.readme_zh_url ?? null,
+        changelogUrl: activeRemote?.changelog_url ?? null,
+        changelogZhUrl: activeRemote?.changelog_zh_url ?? null,
+        media: Array.isArray(activeRemote?.media) ? activeRemote!.media! : [],
         memberState,
         localArtifact: local,
         updateAvailable: Boolean(m.update_available),
