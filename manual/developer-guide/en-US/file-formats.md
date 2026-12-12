@@ -8,11 +8,11 @@ Core pIES business documents and offline interchange packages use standalone, ve
 
 | Format Contract | Recommended Filename / Suffix | Responsibility | Primary Consumers |
 |---|---|---|---|
-| [Device Model YAML](formats/device-model-yaml.md) | `*.device.yaml` | Device identity, time-invariant technical parameters, five interface classes, and declarative equations | Device catalog, frontend form schemas, assembly, equation parser |
-| [Device Data CSV](formats/device-data-csv.md) | `*.data.csv` | Device time series with contiguous `step`, resolution, and units | Data import, assembly binding checks, series materialization |
+| [Device Model YAML and Prototype Package](formats/device-model-yaml.md) | `*.device.yaml` / `*.device.zip` | Self-contained prototype identity & layered classification, physical parameters, five port classes, equations, isomorphic default economics, and optional bundled seed series | Device Library Center, Device Market selection cards, canvas Copy-on-Drop cloning |
+| [Device Data CSV](formats/device-data-csv.md) | `*.data.csv` | `# device_id`-free generic step time series with explicit resolution and per-column physical units | Data import, assembly dimensional column binding, series materialization |
 | [Price Series CSV](formats/price-series-csv.md) | `*.price.csv` | Full-horizon, cyclic, or intraday energy price curves bound directly to existing device ports | Data import, assembly port tariff checks, price materialization |
 | [Finance YAML Contract](formats/finance-yaml.md) | `finance_profile.yaml` / `finance_overrides.yaml` / `effective_finance.yaml` | Regional generic tax rules, standard tax/depreciation category dictionary, and sparse project overrides snapshot | Finance merger, assembly tax-category checks, generation, evaluation |
-| [Assembly YAML](formats/assembly-yaml.md) | `*.assembly.yaml` | Project baseline, device instances, source bindings, inline device economics (`economics`), connection topology, and planning config | Assembly validator |
+| [Assembly YAML](formats/assembly-yaml.md) | `*.assembly.yaml` | Project baseline, self-contained device nodes (inline parameters/ports/equations/source bindings & `economics`), connection topology, and planning config | Assembly validator |
 | [Network Boundaries and System Equations](formats/network-relations.md) | `system_equations` inside assembly | Cross-instance allocation, auxiliary technical variables, and closed unconnected-port semantics | Assembly validator, common technical contributions, generators |
 | [Named Amounts, Payments, and Assets](formats/finance-relations.md) | Optional global extension sections inside finance triplet | Project-level global amount formulas, named cash movements, composite assets, and derived taxes | Finance merger, generators, result adapter |
 | [Solver Bundle](formats/solver-bundle.md) | `bundle.yaml` + input/output directories | Solver input files, structured commands, output manifest, and result mappings | Solver runtime, result adapter |
@@ -31,11 +31,11 @@ FinanceProfile (regional baseline) + FinanceOverrides (project overrides)
 EffectiveFinanceConfig (immutable snapshot)
         │ Exact Reference
         ▼
-Device YAML + Data CSV + Assembly YAML ──→ ValidatedAssemblyArtifact
-                                                      │
-        Calculation Config + Evaluation Confirmation ─┼→ Series Materialization → GeneratorProvider → Solver Bundle
-                                                                                                              │
-                                                                 ComputeResult ← ExecutionReceipt ← SolverRuntime
+Self-Contained Assembly YAML (cloned from prototypes) + Data/Price CSVs ──→ ValidatedAssemblyArtifact
+                                                                                  │
+                                    Calculation Config + Evaluation Confirmation ─┼→ Series Materialization → GeneratorProvider → Solver Bundle
+                                                                                                                                          │
+                                                                                             ComputeResult ← ExecutionReceipt ← SolverRuntime
 ```
 
 Assembly YAML focuses on system structure, bindings, and planning intent, and MUST NOT include calculation configuration options (generator, solver, precision, etc.) or process/path details.
@@ -62,7 +62,7 @@ Prior to the public `2.0` release, proprietary file contract markers are uniform
 - Frozen historical snapshots and sealed results remain as recorded without forcing current code to re-solve legacy formats.
 - Portable project package dependency requirements:
   - Each dataset version owns dedicated metadata and directory inside the package;
-  - The package MUST self-contain the exact finance triplet, planning configs, and canonical project model texts required by the current draft and packaged historical versions, matching the exact set of referenced items;
+  - The package MUST self-contain the exact finance triplet, planning configs, and referenced dataset and price-series files required by the current draft and packaged historical versions (whose device nodes are inline and self-contained), matching the exact set of referenced items;
   - On confirmed import, the target database reconstructs fresh identities via the official save path and remaps all internal references without reusing source database IDs or revision numbers.
 
 ## Frontend Forms and Canonicalization
@@ -70,11 +70,11 @@ Prior to the public `2.0` release, proprietary file contract markers are uniform
 1. **Unified entry point**: For configurations whose authoritative input is a file contract (such as device models, finance documents, and full planning documents), structured frontend forms MUST serialize into the complete document prior to submission and enter through the same official backend parsing endpoint, avoiding a second parsing implementation in the frontend.
 2. **Sole canonical form**: Before producing an assembly artifact, the validator performs safe parsing, dependency resolution, stable key sorting, and comment stripping to produce canonical bytes and a validation receipt; together these form `ValidatedAssemblyArtifact`, the sole credential accepted by generators.
 
-## Minimum Offline Delivery Set for Plugins
+## Minimum Offline Delivery Set for Device Prototypes
 
-Delivering new device technical content SHOULD supply a minimal self-contained set passing validation independently:
+Delivering new engineering device prototype content SHOULD supply a minimal self-contained set passing validation independently:
 
-1. `*.device.yaml` technical definition;
-2. Minimal valid and typical `*.data.csv` samples;
-3. Minimal `*.assembly.yaml` referencing that device;
+1. `*.device.yaml` or a `*.device.zip` prototype package bundling `meta.yaml`, `data/*.csv`, and schematics;
+2. Minimal valid and typical `# device_id`-free `*.data.csv` / `*.price.csv` samples;
+3. Minimal self-contained `*.assembly.yaml` cloning or inlining that device node;
 4. Contract tests covering valid cases, common invalid cases, and a verifiable calculation baseline.

@@ -2,7 +2,7 @@
 
 > Owner: `finance`; Status: `1.8.0` Effective Target Contract; Governing Spec: [Architecture Constitution](../ARCHITECTURE_CONSTITUTION.md)
 
-This page defines the optional project-level global and cross-device settlement extension sections in the Finance Triplet `1.0.0`: `amounts`, `cash_movements`, `assets`, and **derived taxes**. Standard single-device construction fee lists, composable maintenance lists, port energy tariffs, and maximum-used-capacity charges are declared directly on device instances in [Assembly YAML](assembly-yaml.md#device-bound-economic-configuration-economics) without using these extensions; regional tax categories appear in [Finance YAML Contract](finance-yaml.md), and baseline comparisons in [Public Contracts](../contracts.md#evaluation-scope-and-frozen-baseline).
+This page defines the optional project-level global and cross-device settlement extension sections in the Finance Triplet `1.0.0`: `amounts`, `cash_movements`, `assets`, and **derived taxes**. Standard single-device construction fee lists, composable maintenance lists, port energy tariffs, and maximum-used-capacity charges are declared directly on device nodes in [Assembly YAML](assembly-yaml.md#device-node-inline-economic-configuration-economics) without using these extensions; regional tax categories appear in [Finance YAML Contract](finance-yaml.md), and baseline comparisons in [Public Contracts](../contracts.md#evaluation-scope-and-frozen-baseline).
 
 ## Three-Way Separation of Amounts, Occurrences, and Uses
 

@@ -1,8 +1,8 @@
 # Assembly YAML
 
-> Contract ID: `ies.assembly`; Target `schema_version`: `"1.0.0"` (`1.8.0` Effective Target Contract); Recommended Filename: `<assembly-id>.assembly.yaml`
+> Contract ID: `ies.assembly`; Target `schema_version`: `"1.0.0"` (`1.9.0` Effective Target Contract); Recommended Filename: `<assembly-id>.assembly.yaml`
 
-Assembly YAML defines the complete verifiable system modeling, device-bound economic configuration, and planning inputs: the project computation baseline, device instances with data source bindings and inline economic definitions (`economics`), physical port connections, an exact reference to the immutable regional generic tax snapshot (`EffectiveFinanceConfig`), and planning configuration. It excludes solver runtime options (`generator`/`solver`/precision, which belong to `CalculationConfig`), shell commands, and host paths. Versioning rules appear in [Single Current Contract and Project Package Dependencies](../file-formats.md#single-current-contract-and-project-package-dependencies).
+Assembly YAML defines the complete verifiable system modeling, self-contained device nodes, economic bindings, and planning inputs: the project computation baseline, self-contained device nodes (inlining technical parameters, ports, equations, data-source bindings, and inline economic definitions `economics`), physical port connections, an exact reference to the immutable regional generic tax snapshot (`EffectiveFinanceConfig`), and planning configuration. It requires no external global device-library lookups and excludes solver runtime options (`generator`/`solver`/precision, which belong to `CalculationConfig`), shell commands, and host paths. Versioning rules appear in [Single Current Contract and Project Package Dependencies](../file-formats.md#single-current-contract-and-project-package-dependencies).
 
 ## Minimal Structural Example
 
@@ -21,12 +21,30 @@ project_baseline:
 
 devices:
   grid:
-    definition:
+    names:
+      zh-CN: 公共电网连接
+      en-US: Public Grid Connection
+    source_prototype:
       id: ies.device.grid_connection
+      revision: 3
     asset_origin: existing
     properties:
-      max_import_power_kw: {value: 5000, unit: kW}
-      max_export_power_kw: {value: 2000, unit: kW}
+      max_import_power_kw: {value: 5000, unit: kW, valid_range: {minimum: 0, maximum: null}}
+      max_export_power_kw: {value: 2000, unit: kW, valid_range: {minimum: 0, maximum: null}}
+    interfaces:
+      electricity_import:
+        type: out
+        carrier: electricity
+        unit: kW
+        valid_range: {minimum: 0, maximum: {property_ref: max_import_power_kw}}
+      electricity_export:
+        type: in
+        carrier: electricity
+        unit: kW
+        valid_range: {minimum: 0, maximum: {property_ref: max_export_power_kw}}
+    equations:
+      variables: {}
+      relations: []
     predefined_interfaces: {}
     economics:
       energy_tariffs:
@@ -47,12 +65,42 @@ devices:
             kind: constant
             value: {value: "0.4026", unit: CNY/kWh}
   battery_1:
-    definition:
+    names:
+      zh-CN: 磷酸铁锂储能
+      en-US: LFP Battery Storage
+    source_prototype:
       id: ies.device.battery
+      revision: 3
     asset_origin: new
     properties:
-      rated_capacity_kwh: {value: 2000, unit: kWh}
-      rated_power_kw: {value: 1000, unit: kW}
+      rated_capacity_kwh: {value: 2000, unit: kWh, valid_range: {minimum: 0, maximum: null}}
+      rated_power_kw: {value: 1000, unit: kW, valid_range: {minimum: 0, maximum: null}}
+      charge_efficiency: {value: 0.95, unit: "1", valid_range: {minimum: 0.01, maximum: 1}}
+      discharge_efficiency: {value: 0.95, unit: "1", valid_range: {minimum: 0.01, maximum: 1}}
+      initial_soc: {value: 0.5, unit: "1", valid_range: {minimum: 0, maximum: 1}}
+    interfaces:
+      electricity_in:
+        type: in
+        carrier: electricity
+        unit: kW
+        valid_range: {minimum: 0, maximum: {property_ref: rated_power_kw}}
+      electricity_out:
+        type: out
+        carrier: electricity
+        unit: kW
+        valid_range: {minimum: 0, maximum: {property_ref: rated_power_kw}}
+    equations:
+      variables:
+        soc_energy:
+          unit: kWh
+          valid_range: {minimum: 0, maximum: {property_ref: rated_capacity_kwh}}
+          initial:
+            expression: "initial_soc * rated_capacity_kwh"
+      relations:
+        - id: energy_balance
+          expression: "soc_energy[t] = soc_energy[t-1] + (electricity_in[t] * charge_efficiency - electricity_out[t] / discharge_efficiency) * step_duration"
+        - id: no_simultaneous_chg_dis
+          expression: "electricity_in[t] * electricity_out[t] = 0"
     predefined_interfaces: {}
     economics:
       construction:
@@ -87,10 +135,30 @@ devices:
           aggregation: integrate_positive
           unit_cost: {value: "0.02", unit: CNY/kWh}
   load:
-    definition:
+    names:
+      zh-CN: 园区电负荷
+      en-US: Campus Electric Load
+    source_prototype:
       id: ies.device.electric_load
+      revision: 3
     asset_origin: existing
     properties: {}
+    interfaces:
+      electricity_in:
+        type: in
+        carrier: electricity
+        unit: kW
+        valid_range: {minimum: 0, maximum: null}
+      electricity_demand:
+        type: predefined
+        carrier: electricity
+        unit: kW
+        valid_range: {minimum: 0, maximum: null}
+    equations:
+      variables: {}
+      relations:
+        - id: demand_balance
+          expression: "electricity_in[t] = electricity_demand[t]"
     predefined_interfaces:
       electricity_demand:
         mode: data_repeat
@@ -152,7 +220,7 @@ extensions: {}
 |---|---|
 | `assembly` | Stable identifier `id` and human-readable `name` |
 | `project_baseline` | Project-creation `resolution`, `scenario_mode` (`single`), and Gregorian `start_year` |
-| `devices` | Device instances, referenced device types, asset origin (`existing`/`new`), property overrides, `predefined_interfaces` source bindings, and inline economic configuration `economics` |
+| `devices` | Self-contained device nodes (Copy-on-Drop cloned from device prototypes or authored inline, holding `properties`, `interfaces`, `equations`, `asset_origin`, `predefined_interfaces`, `economics`, and optional read-only provenance `source_prototype`) |
 | `connections` | Directed edges between real connectable `<device>.<interface>` ports |
 | `system_equations` | Optional mapping of system equation blocks; full schema in [Network Boundaries and System Equations](network-relations.md) |
 | `finance` | Exact reference to the `EffectiveFinanceConfig` merged from regional `FinanceProfile` + project `FinanceOverrides` prior to assembly |
@@ -160,16 +228,30 @@ extensions: {}
 | `outputs.system_series` | Optional auxiliary system output selection list; see [Saving, Freezing, and Public Outputs](network-relations.md#saving-freezing-and-public-outputs) |
 | `extensions` | Namespaced extension section |
 
-## Device Instances and Predefined Sources
+## Self-Contained Device Nodes and Predefined Sources
 
-- **Instance rules**: `asset_origin` is required (`existing` or `new`); `properties` MAY override only properties declared on the device model while preserving explicit units; `blind` interfaces cannot be wired or source-bound.
-- **Predefined interface bindings**: Every `predefined` slot on a device MUST declare exactly one of the following discriminated-union sources under `predefined_interfaces` (`path` is a project-relative CSV path or dataset object reference; full operating-period row count for `data_full` is checked at task submission):
+Every `devices.<instance_id>` (`instance_id` is a stable `lower_snake_case` local identifier without `__`) is a **self-contained engineering node** structurally isomorphic to [Device Model YAML](device-model-yaml.md), retiring external `definition.id` model references and per-project `_N` private model tables:
+
+| Node Field | Required | Rules and Semantics |
+|---|---|---|
+| `names` | No | Localized display labels `{zh-CN?, en-US?}` (UI/report readability only; never referenced in equations or calculation) |
+| `source_prototype` | No | Read-only non-semantic provenance `{id: <namespaced_id>, revision?: <positive_int>}` recording which library prototype the node was cloned from; **ignored by assembly validation, catalog lookups, and solver generation**, and optional for hand-authored or custom inline nodes |
+| `asset_origin` | Yes | Required `existing` (existing/virtual boundary device) or `new` (new build); never inferred implicitly |
+| `properties` | Yes | Scalar technical parameter map on this node (`{}` when empty); each `{value, unit, valid_range?, engineering_semantics?}` follows the exact `ies.device-model` schema |
+| `interfaces` | Yes | Five-kind series port map on this node (`in` / `out` / `bidirectional` / `predefined` / `blind`, `{}` when empty); `blind` ports cannot be wired or bound to external data |
+| `equations` | Yes | Restricted declarative `{variables, relations}` on this node, referencing only this node's `properties`, `interfaces`, `equations.variables`, and the project baseline `step_duration` |
+| `predefined_interfaces` | Yes | Complete external data-source bindings for every `type: predefined` port on this node (`{}` when none exist) |
+| `economics` | No | Inline economic configuration on this node (omitted or `{}` when cost-free), partitioned strictly by `asset_origin` |
+| `extensions` | No | Node-level namespaced extension map (omitting equals `{}`) |
+
+- **Predefined interface bindings and column selection**: **Every** `predefined` port declared on a node MUST declare exactly one of the following discriminated-union sources under `predefined_interfaces` (hand-authored/packaged files use project-relative CSV `path`, whereas persisted workspaces/snapshots use dataset-version object references; full operating-period row count for `data_full` is checked at task submission):
   - `{mode: constant, value}`
-  - `{mode: data_repeat, path}`
-  - `{mode: data_full, path}`
-  - `{mode: data_predict, path, target_type}`
+  - `{mode: data_repeat, path, column?}`
+  - `{mode: data_full, path, column?}`
+  - `{mode: data_predict, path, target_type, column?}`
+  Here optional `column` selects the target data column inside a [Device Data CSV](device-data-csv.md): when `column` is omitted, a 1-data-column CSV binds its sole data column automatically (column name need not match `<iface>`), while a multi-column CSV defaults to the column named `<iface>`; assembly and materialization verify `resolution`, `source_mode`, and physical dimensional compatibility between `unit.<column>` and the port's `unit`, converting units automatically.
 
-## Device-Bound Economic Configuration (`economics`)
+## Device Node Inline Economic Configuration (`economics`)
 
 Construction costs, maintenance costs, and energy fees are declared directly inside `devices.<instance_id>.economics` (cost-free devices such as pure loads or passive pipes MAY omit `economics` or set `{}`) and **partition strictly by `asset_origin`** without special-case hybrid exemptions:
 

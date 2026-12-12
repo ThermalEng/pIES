@@ -8,7 +8,7 @@ pIES 将“声明式业务内容”与“可执行计算能力”分开扩展：
 
 | 扩展类型 | 所属模块 | 固定内容与版本机制 | 发现与运行方式 |
 |---|---|---|---|
-| 设备技术模型 | `devices` | 稳定 `device.id` + 发布 `revision` + 统一 `ies.device-model` schema（无单设备语义版本） | 声明式 YAML 解析发布，所有设备共用统一解析器与方程 AST |
+| 自包含设备原型 | `devices` | 稳定 `device.id` + 发布 `revision` + 统一 `ies.device-model` schema（单文件 `.device.yaml` 或 `.device.zip` 原型包，无单设备语义版本） | 声明式 YAML/ZIP 解析发布，支持携带分类分层、默认经济与自带序列，拖入项目即 Copy-on-Drop 克隆 |
 | 计算环节与算法插件（`1.2.0` 生效） | `computation` / `customization` | 统一 `ies.algorithm-plugin@1.0.0`（`plugin.yaml`），覆盖 `predictor`、`generator`、`solver`、`evaluator` 与 `algorithm` 五类，按 `(kind, stable_id)` 维护唯一当前生效语义版本 | 内置与第三方插件统一封装为计算镜像，由 `backend` 经 `job_runner` 拉起临时断网容器执行，永不热加载进控制面进程 |
 | 存储适配器 | `storage` | 命名空间 ID + 三段式语义版本 | 组合根注入，仅负责字节级存取与健康状态 |
 
@@ -23,13 +23,13 @@ pIES 将“声明式业务内容”与“可执行计算能力”分开扩展：
   3. **可替换性**：更换符合契约的插件无需修改 `backend` 调度、API 路由或其他领域模块；
   4. **依赖隔离**：计算镜像不得依赖主程序内部库（零 `iesplan`）、数据库、ORM、Redis 或后端内部业务服务，并以“仅按公开文件契约编写的零依赖独立参考插件无需改动主程序业务逻辑即可跑通”作为核心验收门禁。
 
-## 设备内容接入
+## 设备原型接入
 
-设备描述符仅来源于[设备模型 YAML](formats/device-model-yaml.md)，只定义非时变技术属性（`properties`）、五类时序接口（`interfaces`）及受限声明式方程（`equations`）。
+设备描述符来源于[设备模型 YAML 与设备原型包](formats/device-model-yaml.md)，统一承载分类分层元数据（`category` / `tier` / `tags`）、标量技术参数（`properties`）、五类时序接口（`interfaces`）、受限声明式方程（`equations`）以及可选同构默认 `asset_origin`、`predefined_interfaces`、`economics` 与 `data/*.csv` 标准初始序列。
 
-- 设备定义不包含成本、价格、税务、计算精度或执行路径；
-- `predefined` 接口在设备定义中仅声明槽位与单位/值域，项目级数据源（`constant` / `data_repeat` / `data_full` / `data_predict`）在装配实例绑定；
-- 新增设备无需在前端、装配或生成器中编写设备 ID 特判分支。
+- 设备原型禁止内嵌地区税率、折旧制度、计算精度或代码执行路径；
+- 原型拖入项目画布后即克隆为项目内自包含节点（Copy-on-Drop），对全局设备库零运行期卸载锁；
+- 新增设备原型无需在前端、装配或生成器中编写设备 ID 特判分支。
 
 ## 方程能力扩展
 
@@ -57,7 +57,7 @@ pIES 将“声明式业务内容”与“可执行计算能力”分开扩展：
 
 ## 开发新扩展的标准流程
 
-1. 确定扩展类别（纯声明式 `ies.device-model` 设备 YAML、五类 `ies.algorithm-plugin` 计算插件或内部存储适配器），分配带命名空间的稳定 ID（插件另配三段式语义版本）；
+1. 确定扩展类别（自包含 `ies.device-model` 设备原型 `.device.yaml`/`.device.zip`、五类 `ies.algorithm-plugin` 计算插件或内部存储适配器），分配带命名空间的稳定 ID（插件另配三段式语义版本）；
 2. 对计算插件编写 `plugin.yaml`（声明 `consumes`/`produces`、`runtime.entrypoint`、`parameters_schema` 与无网络 `tests` 样例）并按公开文件契约实现独立 CLI 入口脚本；
 3. 使用 `contracts/schemas/` 公开 Schema 与 `pies_market.check_pr --docker-selftest` 验证归档安全、输入输出契约、单位边界与离线确定性自检；
 4. 在本地实例离线导入或上架公共市场（触发 `job_runner` 受控构建与 `--network=none` 自检门禁）；

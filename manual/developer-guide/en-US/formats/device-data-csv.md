@@ -1,48 +1,54 @@
 # Device Data CSV
 
-> Contract ID: `ies.device-data`; Target `schema_version`: `"1.0.0"`; Recommended Filename: `<dataset-id>.data.csv`
+> Contract ID: `ies.device-data`; Target `schema_version`: `"1.0.0"` (`1.9.0` Effective Target Contract); Recommended Filename: `<dataset-id>.data.csv`
 
-Device Data CSV supplies time-series inputs with explicit sampling interval, units, and contiguous `step` indices to device `predefined` interfaces. Users MUST ensure data completeness, absence of gaps, and resolution consistency with the project before uploading; the platform strictly validates at import and assembly boundaries without implicit interpolation, resampling, or padding.
+Device Data CSV supplies device-agnostic time-series inputs with an explicit sampling interval, per-column physical units, and contiguous `step` indices to `predefined` interfaces on any compatible device (**decoupled from any specific device-type ID**; the legacy `# device_id` metadata key is retired). Users MUST ensure data completeness, absence of gaps, and resolution consistency with the project before uploading; the platform strictly validates and performs explicit dimensional unit conversion at import and assembly boundaries without implicit interpolation, resampling, or padding.
 
 ## File Structure Example
 
 ```csv
 # schema: ies.device-data
 # schema_version: 1.0.0
-# dataset_id: campus_electric_load_2025
-# device_id: acme.device.electric_load
-# source_mode: data_predict
+# dataset_id: deyang_campus_weather_load_2025
+# source_mode: data_repeat
 # resolution: 1h
-# unit.electric_demand: kW
-step,electric_demand
-0,48.3
-1,46.7
-2,45.9
+# unit.solar_irradiance: W/m2
+# unit.ambient_temp: degC
+step,solar_irradiance,ambient_temp
+0,0.0,8.4
+1,0.0,7.9
+2,0.0,7.5
 ```
 
-*(Note: This excerpt shows only the first 3 rows; production files MUST satisfy the full row count required by their `source_mode`.)*
+*(Note: This excerpt shows only the first 3 rows; production files MUST satisfy the full row count required by their `source_mode`. Single-column and multi-column datasets share the exact same contract.)*
 
 ## File Layout and Metadata
 
 From top to bottom, the file contains `# `-prefixed metadata lines (each key at most once), one CSV header row, and data rows (no comments may appear inside the data section; general notes use `# note.<name>:` in the metadata header):
 
-| Metadata Key | Description |
-|---|---|
-| `schema` | Fixed to `ies.device-data` |
-| `schema_version` | Fixed to `"1.0.0"` |
-| `dataset_id` | Stable dataset identifier |
-| `device_id` | Stable base device type ID (without the project model's `_N` suffix) |
-| `source_mode` | Source mode: `data_repeat`, `data_full`, or `data_predict` (`constant` enters scalar values directly in assembly with no CSV) |
-| `resolution` | Sampling interval (e.g., `15min`, `30min`, `1h`); MUST match the project baseline |
-| `unit.<column>` | Explicit unit for each data column; MUST be dimensionally compatible with the target device interface |
-| `prepared` | Optional. `true` identifies a prepared step sequence and requires `point_count` |
-| `point_count` | Used with `prepared: true`; must equal the number of data rows |
+| Metadata Key | Required | Description |
+|---|---|---|
+| `schema` | Yes | Fixed to `ies.device-data` |
+| `schema_version` | Yes | Fixed to `"1.0.0"` |
+| `dataset_id` | Yes | Stable dataset identifier |
+| `source_mode` | Yes | Source mode: `data_repeat`, `data_full`, or `data_predict` (`constant` supplies scalar values directly in the node binding with no CSV) |
+| `resolution` | Yes | Sampling interval (`15min`, `30min`, or `1h`); MUST match `project_baseline.resolution` when bound in a project |
+| `unit.<column>` | Yes | Explicit unit for each data column `<column>` (from the common unit vocabulary); MUST be dimensionally compatible with the target `predefined` port `unit` |
+| `prepared` | No | Optional; `true` identifies a prepared step sequence and requires `point_count` |
+| `point_count` | Conditional | Required when `prepared: true`; MUST equal the actual number of data rows |
 
-## CSV Dialect and Header Requirements
+*(Note: Legacy `# device_id` is retired; unknown core metadata keys including `# device_id` are rejected directly under strict contract validation.)*
+
+## CSV Dialect, Multi-Column Headers, and Dimensional Column Binding
 
 - **Encoding and formatting**: UTF-8 (no BOM), LF line endings, comma-delimited (RFC 4180 quoting), period decimal separator; booleans as `true`/`false`.
 - **No missing or non-finite values**: Empty cells, `NaN`, `Inf`/`Infinity`, localized thousands separators, and spreadsheet formulas are prohibited.
-- **Header and step contiguity**: The first column MUST be `step`, incrementing strictly by `+1` starting from `0`; subsequent column names MUST match `predefined` interface IDs on the target device model, rejecting unknown or duplicate columns.
+- **Header and step contiguity**: The first column MUST be `step`, incrementing strictly by `+1` starting from `0`, followed by `1..K` unique data column names (lowercase identifiers `^[a-z][a-z0-9_]*$`, distinct from `step`). Every data column MUST declare `# unit.<column>` exactly once in the metadata section (untyped columns and dangling `# unit.*` keys are rejected).
+- **Device-agnostic port column resolution and unit conversion**: A single dataset MAY bind simultaneously to compatible `predefined` ports across any number of device nodes in a project, resolving the target data column via the optional `column` field on `predefined_interfaces.<iface>`:
+  1. **Explicit `column` specified**: Selects the exact CSV data column `<column>` (blocking if absent);
+  2. **`column` omitted on a 1-data-column CSV**: Automatically binds that sole data column (**column name is not required to match `<iface>`**; for example, a `step,power` load file in `MW` binds directly to an `electricity_demand` port in `kW`);
+  3. **`column` omitted on a multi-column (`>= 2` data columns) CSV**: Defaults to the column matching `<iface>`; if no column named `<iface>` exists, assembly validation emits an explicit column-selection diagnostic instructing the user to specify `column`;
+  4. **Dimensional compatibility and unit conversion**: Assembly verifies `# resolution == project_baseline.resolution`, `# source_mode == mode`, and **physical dimensional compatibility** between `# unit.<column>` and `interfaces.<iface>.unit` (e.g., `MW` to `kW`, `°C` to `K`); materialization converts values accurately into the target interface unit (and internal SI units) and verifies converted values against `interfaces.<iface>.valid_range`.
 
 ## Source Mode Coverage and Materialization Alignment
 
@@ -50,10 +56,10 @@ Each source mode satisfies distinct coverage rules across assembly and materiali
 
 | Mode | File Input Coverage Requirement | Materialization Behavior in Computation |
 |---|---|---|
-| `constant` | No CSV file; scalar value supplied directly in assembly binding | Expands into a constant contiguous series over the full horizon |
+| `constant` | No CSV file; scalar value supplied directly in `predefined_interfaces` | Expands into a constant contiguous series over the full horizon |
 | `data_repeat` | Complete contiguous day, week, or year sequence (no separate period field; the whole file is the repeat baseline) | Tiles cyclically from `step=0` to total operating-period steps |
 | `data_full` | MUST cover every operating-period step derived from `start_year` and `operation_years` starting at `step=0` (checked at task submission) | Consumed verbatim without tiling, truncation, or extrapolation |
-| `data_predict` | Satisfies historical training/input requirements of the chosen prediction target type (`target_type` declared in assembly binding) | Trained and generated by the selected prediction algorithm during computation to yield a full-horizon series and receipt |
+| `data_predict` | Satisfies historical training/input requirements of the chosen prediction target type (`target_type` declared in node binding) | Trained and generated by the selected prediction algorithm during computation to yield a full-horizon series and receipt |
 
 Prior to materialization, sources for different devices do not need equal row counts; upon materialization during computation, all series align onto the project baseline resolution and full operating-horizon contiguous `step` axis.
 
@@ -61,11 +67,11 @@ Prior to materialization, sources for different devices do not need equal row co
 
 The dataset upload endpoint accepts `ies.device-data` and `ies.price-series` through their `# schema:` metadata. A missing or unknown schema returns `DATA-META-003`.
 
-- Checks `# resolution` matches the upload request, `step` is contiguous from `0`, cells are non-empty and finite, and every column declares `unit.<col>` (violations return `400` `DATA-VAL-001`).
+- Checks `# resolution` matches the upload request, `step` is contiguous from `0`, cells are non-empty and finite, at least one data column exists, and every column declares a valid `unit.<col>` 1-to-1 (violations return `400` `DATA-VAL-001`).
 - Raw `data_repeat` uploads must cover exactly one day, week, or year. Upload accepts both common-year and leap-year lengths. Assembly matches annual cycles to the project start year.
 - For `prepared: true` files, upload checks the declared `point_count` against the actual data rows.
-- Dataset versions can store source and conversion details in `provenance.conversion_note`. Cloning a project and exchanging a project package preserve this information.
-- Specific device, interface, and `source_mode` matching is verified when binding instances in project assembly.
+- Dataset versions can store source and conversion details in `provenance.conversion_note`. Cloning a project, importing seed series from a device prototype, and exchanging a project package all preserve provenance notes.
+- Specific device node port, `column` dimension, and `source_mode` matching is verified when binding nodes in project assembly; a single dataset MAY be shared across multiple device nodes within a project.
 
 Profiles read the saved step series at its original resolution. Complete `data_full` series aligned to the project start year use calendar months. A standard 365-day `data_repeat` baseline uses non-leap month boundaries. Historical forecast inputs use relative steps. Zero fractions and flat segments inform review, while the format and binding contracts govern validation.
 
@@ -74,7 +80,8 @@ Profiles read the saved step series at its original resolution. Complete `data_f
 | Issue | Remedy |
 |---|---|
 | `step` gaps, duplicates, or non-increasing order | Blocked with offending line number; fix source file and upload a new version |
+| Carries retired `# device_id` or other unknown metadata keys | Blocked; remove `# device_id` and place freeform notes under `# note.*:` |
 | `data_repeat` is not an exact full day, week, or year length | Blocked; complete the periodic baseline and re-upload |
-| Resolution mismatches project baseline, or values fall outside device `valid_range` | Blocked; preprocess externally and upload a new version |
-| Column unit dimensionally incompatible with interface (e.g., `kWh` provided for `kW`) | Blocked; align units with device interface |
-| Extra comment columns inside data rows | Move notes into `# note.*:` metadata lines |
+| Resolution mismatches project baseline, or unit-converted values fall outside port `valid_range` | Blocked; preprocess externally and upload a new version |
+| Selected column unit dimensionally incompatible with target port (e.g., `kWh` provided for `kW`) | Blocked; verify selected `column` and port physical dimensions |
+| Multi-column CSV omits `column` and lacks a column matching `<iface>` | Blocked; explicitly specify `predefined_interfaces.<iface>.column` |

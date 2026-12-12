@@ -1,30 +1,30 @@
 # Device Catalog
 
-> Code Boundary: `backend/iesplan/devices/`; File Contract: [Device Model YAML](../formats/device-model-yaml.md)
+> Code Boundary: `backend/iesplan/devices/`; File Contract: [Device Model YAML and Prototype Package](../formats/device-model-yaml.md)
 
-`devices` owns parsing, validation, and public descriptors (`DeviceDescriptor`) for pure technical device specifications. It is the single device source of truth consumed by the frontend device palette, equation modeling, and project assembly.
+`devices` owns parsing, five-stage ingestion validation, classification/tier metadata extraction, and immutable public descriptors (`DeviceDescriptor`) for self-contained engineering device prototypes (standalone `.device.yaml` files and `.device.zip` prototype packages). It is the sole prototype source of truth serving the Device Library Center, Device Market engineering selection cards, and Modeling Canvas Copy-on-Drop cloning.
 
 ## Responsibilities and Boundaries
 
-- **Owns**: Stable device type IDs, localized display name keys, time-invariant `properties` (units and valid ranges), five `interfaces` classes (`in` / `out` / `bidirectional` / `predefined` / `blind`), declarative `equations`, device Provider discovery, and atomic catalog snapshot publication.
-- **Does not own**: Project device instance IDs, canvas coordinates, `existing`/`new` asset origin, port connections, project dataset bindings, financial prices/costs, calculation precision, or solver options.
-- **Strict isolation**: Device files and catalog services MUST NOT carry or fall back to price catalogs; callers obtain `DeviceDescriptor` exclusively through public facades without reading physical file paths.
+- **Owns**: Stable prototype IDs, localized display names, intrinsic classification metadata (`category` across 6 functional classes, `tier` `generic`/`specialized`, `tags`), scalar `properties` (defaults, units, valid ranges, and engineering semantics), five `interfaces` classes (`in` / `out` / `bidirectional` / `predefined` / `blind`), restricted declarative `equations`, isomorphic default `asset_origin` / `predefined_interfaces` / `economics`, bundled `data/*.csv` seed-series summaries, and canonical prototype documents.
+- **Does not own**: Project canvas instance IDs and coordinates, subsequent project-local edits on cloned nodes, bus connection topologies, regional VAT rates and depreciation regimes (`finance`), calculation precision, or solver options (`CalculationConfig`).
+- **One-way cloning and zero reverse locks**: Dropping a prototype into a project clones it once into a self-contained project node; assembly and computation consume only the node's inline definition without runtime lookups or uninstall locks against `devices`, and callers MUST NOT bypass public facades to read physical file paths.
 
-## Validation Gate and Publication Mechanism
+## Validation Gate and Layered Library Mechanism
 
-1. **Shared validation**. Market, local imports, and saved project models use the same device model contract. The backend parses YAML, validates units and equations, and produces the canonical device document.
-2. **Member catalog**. The local ecosystem stores each current device revision and member enablement. The canvas, preflight, and task submission use the member's enabled devices together with saved project models. Task submission freezes the device contributions it uses.
-3. **Offline delivery**. First initialization imports 11 base device models from the official offline suite. Administrators can disable them using ordinary artifact controls. New members receive the suite artifacts that are ready.
+1. **Unified five-stage validation**: Public market downloads, local `.device.yaml` / `.device.zip` imports, dual-mode editor saves, and canvas "Save to Device Library" exports all share the exact same parser validating the YAML safe subset, classification enums, parameter/port dimensions, declarative equations, bipartite default economics, and bundled seed CSV series.
+2. **Separated library installation and palette residency**: The local catalog maintains the active `revision` per `(kind: "device_model", stable_id)`, while each member independently controls installation (`installed`), canvas quick-palette residency (`in_palette`, defaulting to `true` for `generic` and `false` for `specialized`), and star/pin ordering (`pinned`) so specialized prefabs never clutter the modeling canvas palette.
+3. **Offline delivery**: First initialization imports the official base device prototype packages from the bundled offline suite. Administrators can enable, disable, or uninstall prototypes via standard artifact controls without breaking existing projects that already cloned nodes.
 
 ## Plannable Energy Storage Modeling Rules
 
-Built-in batteries and other storage devices support both fixed-parameter simulation and capacity/power optimization through the unified equation contract:
+Built-in batteries and other storage prototypes support both fixed-parameter simulation and capacity/power optimization through the unified equation contract:
 
 - Stored energy uses explicit energy units, and capacity, rated power, initial state, SOC bounds, and charge/discharge efficiencies use affine relations—placing a plannable capacity variable in a denominator to form bilinear constraints is prohibited;
 - Zero capacity means zero usable storage (initial stored energy scales to zero alongside capacity) without fabricating artificial SOC ratios or injecting undeclared terminal equality constraints.
 
-## Workflow for Adding a New Device
+## Workflow for Adding a New Device Prototype
 
-1. Author a pure technical definition per [Device Model YAML](../formats/device-model-yaml.md) with a stable namespaced ID (no per-device semantic version).
-2. Define `properties` and the five `interfaces` classes (only `predefined` declares input slots, without embedding project data sources in device files; omitted `type` canonicalizes to `blind`).
-3. Author restricted declarative `equations` accompanied by valid/invalid YAML and CSV samples, and verify end-to-end flow through the catalog endpoint, GUI form, assembly validator, and computation pipeline without modifying consumer device-type lookup tables.
+1. Author a prototype per [Device Model YAML and Prototype Package](../formats/device-model-yaml.md) with a stable namespaced ID (no per-device semantic version) and explicit `category` and `tier`.
+2. Define `properties`, five-kind `interfaces`, and restricted declarative `equations`, optionally adding default `asset_origin`, isomorphic default `economics`, and `data/*.csv` periodic seed series packaged as `.device.zip`.
+3. Pass five-stage ingestion validation and verify end-to-end flow across Device Market selection cards, Copy-on-Drop canvas cloning, assembly validation, and solving without modifying consumer device-type tables.

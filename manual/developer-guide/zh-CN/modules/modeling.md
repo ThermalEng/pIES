@@ -2,7 +2,7 @@
 
 > 代码边界：`backend/iesplan/modeling/`；相关格式：[设备模型 YAML](../formats/device-model-yaml.md)、[网络边界与系统方程](../formats/network-relations.md)
 
-`modeling` 负责将设备模型与系统方程中的受限声明式表达式解析为统一的公共 AST，完成词法、语义与量纲校验，并转换为与求解器无关的声明式数学贡献（`ies.modeling.contribution@1.0.0`），供生成器消费。
+`modeling` 负责将设备原型、自包含装配设备节点与系统方程中的受限声明式表达式解析为统一的公共 AST，完成词法、语义与量纲校验，并转换为与求解器无关的声明式数学贡献（`ies.modeling.contribution@1.0.0`），供生成器消费。
 
 ## 职责与边界
 
@@ -13,12 +13,12 @@
 ## 转换流水线
 
 ```text
-DeviceDescriptor.equations / system_equations
+设备原型或自包含装配节点 equations / system_equations
   ↓ 安全词法与语法解析
 规范公共 AST（ies.equation.ast@1.0.0）
   ↓ 标识符、单位与时间索引校验
-设备 / 系统级数学贡献模板
-  ↓ 绑定实例属性覆盖、接口引用与项目基线步长
+设备 / 系统级数学贡献
+  ↓ 绑定节点属性值（或规划变量引用）、接口引用与项目基线步长
 不可变公共数学贡献（variables, relations, state transitions, initial_ast）
 ```
 

@@ -1,21 +1,21 @@
 # Models and Algorithms Extension Guide
 
-> Status: Effective Specification; Product Version: `1.5.0`; Governing Spec: [Architecture Constitution](ARCHITECTURE_CONSTITUTION.md); Related Formats: [Device Model YAML](formats/device-model-yaml.md), [Algorithm Plugin Package](formats/algorithm-plugin-package.md), [Calculation Config](formats/calculation-config.md)
+> Status: Effective Specification; Product Version: `1.9.0`; Governing Spec: [Architecture Constitution](ARCHITECTURE_CONSTITUTION.md); Related Formats: [Device Model YAML and Prototype Package](formats/device-model-yaml.md), [Algorithm Plugin Package](formats/algorithm-plugin-package.md), [Calculation Config](formats/calculation-config.md)
 
-This guide defines the long-term delivery standards, public market index and stateless submission contracts, identity and single-active-version model, orthogonal operating mode and approval controls, and security isolation boundaries for user-defined device models, algorithm plugin packages, and the independent public **pIES Market** (delivered in `1.2.0`).
+This guide defines the long-term delivery standards, public market index and stateless submission contracts, identity and single-active-version model, orthogonal operating mode and approval controls, and security isolation boundaries for self-contained device prototypes (`.device.yaml` / `.device.zip`), layered Device Library management, algorithm plugin packages, and the independent public **pIES Market**.
 
 ## Core Architectural Positioning
 
 The models and algorithms ecosystem comprises **local management (`ThermalEng/pIES`)** and an **independent public marketplace (`ThermalEng/pIES-Market`)**:
 
-- **Local model & plugin management**: Manages declarative device models (`ies.device-model` YAML unified across bidirectional forms for common metadata/`properties`/`interfaces` fields, online YAML editing, and `.device.yaml` file import/export, keeping complex `equations` in YAML/expression editing) and algorithm plugins (`ies.algorithm-plugin` ZIPs built under controlled isolation, offline self-tested, and executed along the single-chain container pipeline). All public `.schema.json` contracts reside in single-source `contracts/schemas/`, and plugins execute as zero-SDK, language-agnostic command-line processes.
-- **pIES Market (public marketplace)**: Decoupled from any pIES deployment instance, composed of a static JSON index (`index.json`), artifact distribution with a co-hosted pure static browse/download page (allowing unauthenticated filtering, README/license/`sha256` inspection, and offline package downloads), and an independent self-hostable thin stateless submission gateway. The public market MUST NOT become a runtime dependency for local pIES computation—when the market is disabled, unreachable, or offline, locally installed models, plugins, and offline import/export continue operating normally.
-- **Unified single-page "Models and Algorithms" view & admin console split**: pIES upgrades `/custom` into a single unified "Models and Algorithms" page without maintaining a parallel "Shared Hub" workflow, organized into two peer tabs:
-  - **"Market & Installed"**: Presents the unified artifact stream supporting filtering by artifact/plugin kind (device models and the five algorithm plugin kinds), viewing the current active version/revision, and opening each item's Level-2 detail page (`/custom/artifacts/:kind/:artifactId`) to inspect bilingual overview docs (`README.md` / `README.zh-CN.md`), recent changelogs (`CHANGELOG.md` / `CHANGELOG.zh-CN.md`), sanitized illustration galleries (`assets/*`), and structured interface/parameter specs, while marking each entry with one of three primary frontend badges:
-    - **`Remote`**: Public market artifacts visible only in Online mode;
-    - **`Local (Not Installed)`**: Ready (`ready`) local catalog entries that the current member has not yet installed and enabled;
-    - **`Local (Installed)`**: Entries installed and active for modeling or computation by the current member.
-  - **"My Creations / Drafts"**: Hosts the personal custom device model editor (form/YAML/file import-export, draft saving, and publishing) alongside the member's local submission records and backend lifecycle states (`pending_approval` / `building` / `ready` / `build_failed` / `disabled`) with diagnostics.
+- **Local device prototype library & plugin management**: Manages layered self-contained engineering device prototypes (`ies.device-model`, unified across bidirectional forms for identity/classification/`properties`/`interfaces`/`economics`, online YAML editing, and both standalone `.device.yaml` and `.device.zip` prototype package import/export, keeping complex `equations` in YAML/expression editing) and algorithm plugins (`ies.algorithm-plugin` ZIPs built under controlled isolation, offline self-tested, and executed along the single-chain container pipeline). All public `.schema.json` contracts reside in single-source `contracts/schemas/`, and plugins execute as zero-SDK, language-agnostic command-line processes.
+- **pIES Market (public marketplace)**: Decoupled from any pIES deployment instance, composed of a static JSON index (`index.json`), artifact distribution with a co-hosted pure static browse/download page (allowing unauthenticated filtering, engineering selection spec/README/license/`sha256` inspection, and offline `.device.zip` or `.algorithm.zip` downloads), and an independent self-hostable thin stateless submission gateway. The public market MUST NOT become a runtime dependency for local pIES computation—when the market is disabled, unreachable, or offline, locally installed device prototypes, plugins, and offline import/export continue operating normally.
+- **Separated "Device Models vs. Algorithm Plugins" views in `/custom` & admin console split**: The unified `/custom` ("Models & Algorithms") entry separates **engineering device prototype selection** from **software algorithm plugins** according to their distinct workflows:
+  - **"Market & Installed"** (with URL-backed **"Device Models"** and **"Algorithm Plugins"** sub-views):
+    - **Device Models sub-view (Engineering Selection & Device Library Center)**: Uses an engineering equipment selection card grid displaying schematic figures (`assets/*`), input→output port flows and carriers, required external `predefined` data slots, key default parameters, default `economics` summaries, and bundled seed-series badges; supports filtering by 6 functional categories (`category`), specificity tier (`tier`: `generic` / `specialized`), energy carriers (`carriers`), presence of economics or seed data, freeform `tags`, and installation state, plus per-member **star/pin (`pinned`)** and **canvas quick-palette resident (`in_palette`)** toggles on installed prototypes; the Level-2 detail page (`/custom/artifacts/device_model/:artifactId`) renders bilingual `README` / `CHANGELOG`, figure galleries, full port/equation/economics tables, and interactive curve previews plus CSV downloads for bundled `data/*.csv` seed series (importable on demand inside projects);
+    - **Algorithm Plugins sub-view**: Focused on the five software plugin kinds (`predictor` / `generator` / `solver` / `evaluator` / `algorithm`), highlighting semantic version, `consumes` / `produces` contract badges, license, `sha256`, and Level-2 README/CHANGELOG/parameter-schema details;
+    - Both sub-views mark each entry with one of three primary badges: **`Remote`** (visible in Online mode only), **`Local (Not Installed)`** (local catalog `ready` but not installed by the current member), or **`Local (Installed)`** (installed into the current member's Device Library or plugin catalog).
+  - **"My Creations / Drafts"**: Hosts the personal self-contained device prototype editor (form/YAML/file import-export, draft saving, library publication, and specialized prototypes saved from project canvases via "Save to Device Library") alongside local submission records and backend lifecycle states (`pending_approval` / `building` / `ready` / `build_failed` / `disabled`) with diagnostics.
   - **Admin Console (`/admin`)**: Centralizes the two orthogonal instance policies (`market_mode` and `local_upload_requires_approval`), market index and submission gateway URLs, optional `pip_index_url` mirror/intranet source, pending approval queue, and enabling/disabling/uninstalling local catalog entries.
 
 ## Identity, Namespace Ownership, and Single Active Version Model
@@ -28,14 +28,14 @@ The models and algorithms ecosystem comprises **local management (`ThermalEng/pI
 | Single-instance local personal drafts | `user.<public_namespace>.<type>.<slug>` | `public_namespace` is a system-allocated 12-char Base32 CSPRNG token (60-bit entropy), immutable for life, preventing cross-instance offline package collisions and redacting internal usernames |
 | Community / vendor public market | `<publisher>.<type>.<slug>` | Public market submissions converge to a readable `<publisher>` prefix; upon first approved PR, `publishers.yaml` binds `<publisher>` to the verified public maintainer email (consented before OTP), restricting subsequent submissions and PR updates to the live email recorded on `main`; official `ies` MAY optionally register a public contact email in `publishers.yaml` while external gateway submissions to `ies.*` remain forbidden |
 
-- **Preserving original identity and revision across instances**: Downloading from the public market or importing an offline package **preserves the original stable ID and publisher-assigned exact version or integer `revision` verbatim** (pure technical `.device.yaml` bodies carry no version field; `revision` travels in market index or export metadata, defaulting to `revision = 1` or an explicit import parameter for bare single-file imports), never renumbering locally.
+- **Preserving original identity and revision across instances**: Downloading from the public market or importing an offline package **preserves the original stable ID and publisher-assigned exact version or integer `revision` verbatim** (`.device.yaml` bodies embed no version field; `revision` travels in packaged `meta.yaml`, market index metadata, or import parameters, defaulting to `revision = 1` for bare `.device.yaml` or local `.device.zip` imports omitting `meta.yaml`), never renumbering locally.
 - **Conflict rejection and explicit overwrite upgrade**: The local catalog keeps **only 1 current active version** per `(kind, stable_id)`: duplicate submissions for the same `(kind, stable_id, version/revision)` are rejected directly with `409` conflict (**automatic renaming, auto-incrementing revisions, or silent overwrites are strictly prohibited**); submitting a new version for the same `(kind, stable_id)` performs an explicit **overwrite upgrade**—replacing the active entry in place and deleting the old plugin image on a best-effort basis (logging a warning on cleanup failure without affecting the new version). **The platform provides no multi-version coexistence, compatibility adapter layer, or automated cross-version migration**—when a model/plugin upgrades, existing projects or configs have only two valid outcomes: either the newer model/plugin handles older inputs itself, or validation/execution fails explicitly according to current contracts.
 
 ### Instance-Level Single-Version Cache and Snapshot Freezing
 
 - **No runtime hot-reloading**: Web, API, and scheduler control-plane processes never load or `import` user plugin source code; the composition root statically registers trusted execution bridges at startup only.
 - **Instance-level single active version cache + per-member installation**: Underlying artifact blobs and built plugin images maintain one unique current active version per `(kind, stable_id)` in the instance catalog, while installation/activation state is tracked independently **per member**. Project drafts and calculation configs consume artifacts directly by stable ID (and the plugin's sole current version ref), without per-project version pin tables, draft multi-version switchers, or cross-version compatibility shims.
-- **Immediate post-install availability & submission freezing**: Only the current active artifact in `ready` state that is installed and enabled for the current member MAY be referenced by projects and calculation configs (drafts and unready entries are prohibited). At task submission, exact references, per-stage option slots, and immutable input files freeze into `CalcSnapshot` with object references. Artifact upgrades, disables, and uninstalls use a direct-operation model: administrators SHOULD choose an appropriate maintenance window, and the platform does not guarantee that in-flight tasks not yet entering affected computation stages can still complete after artifact changes (missing plugins or images fail explicitly), while frozen inputs and persisted results/evidence remain intact.
+- **Immediate post-install availability, zero project lock on device prototypes & submission freezing**: Only active `ready` artifacts installed by the current member MAY be selected from the Device Library palette or calculation configs (drafts and unready entries are prohibited). **Coupling rules differ strictly between device prototypes and algorithm plugins**: dropping a device prototype onto a canvas performs Copy-on-Drop into a self-contained project node, so subsequent upgrades, disables, or uninstalls of device prototypes **never affect existing project drafts, historical versions, or in-flight tasks**; algorithm plugins are referenced by exact version in calculation configs and freeze into `CalcSnapshot` at submission, using a direct-operation model for upgrades/disables/uninstalls (missing plugin images fail affected unstarted stages explicitly while frozen inputs and persisted evidence remain intact).
 
 ### External Integrity Verification Boundary
 
@@ -53,22 +53,48 @@ Once ingested into managed object storage under an immutable `ObjectId`, pIES da
 {
   "schema": "ies.market-index",
   "schema_version": "1.0.0",
-  "generated_at": "2026-11-25T12:00:00Z",
+  "generated_at": "2026-12-12T12:00:00Z",
   "artifacts": [
     {
       "id": "acme.device.chp",
       "kind": "device_model",
-      "revision": 1,
+      "revision": 2,
       "name": { "zh_cn": "燃气热电联产机组", "en_us": "Gas CHP Unit" },
-      "description": "Pure technical declarative gas CHP device model.",
+      "description": "Self-contained gas CHP prototype bundling default capex/O&M and sample heat load data.",
       "publisher": "acme",
       "maintainer_email": "maintainer@acme.example",
       "license": "MPL-2.0",
-      "compatibility": { "pies": ">=1.2.0,<2.0.0" },
-      "url": "artifacts/acme.device.chp-r1.device.yaml",
-      "readme_url": "artifacts/acme.device.chp-r1.README.md",
+      "compatibility": { "pies": ">=1.9.0,<2.0.0" },
+      "url": "artifacts/acme.device.chp-r2.device.zip",
+      "readme_url": "artifacts/acme.device.chp-r2.README.md",
+      "device_summary": {
+        "category": "conversion",
+        "tier": "generic",
+        "tags": ["chp", "cogeneration"],
+        "asset_origin": "new",
+        "carriers": ["electricity", "gas", "heat"],
+        "ports": [
+          { "id": "gas_in", "type": "in", "carrier": "gas", "unit": "kW" },
+          { "id": "electricity_out", "type": "out", "carrier": "electricity", "unit": "kW" },
+          { "id": "heat_out", "type": "out", "carrier": "heat", "unit": "kW" }
+        ],
+        "key_properties": [
+          { "id": "rated_electric_kw", "value": 1000, "unit": "kW" },
+          { "id": "electric_efficiency", "value": 0.38, "unit": "1" }
+        ],
+        "has_economics": true,
+        "seed_datasets": [
+          {
+            "path": "data/typical_industrial_heat.data.csv",
+            "kind": "device_data",
+            "resolution": "1h",
+            "point_count": 8760,
+            "columns": [{ "name": "heat_demand", "unit": "kW" }]
+          }
+        ]
+      },
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "size_bytes": 4096
+      "size_bytes": 28672
     },
     {
       "id": "acme.solver.cbc_mps",
@@ -79,7 +105,7 @@ Once ingested into managed object storage under an immutable `ObjectId`, pIES da
       "publisher": "acme",
       "maintainer_email": "maintainer@acme.example",
       "license": "MPL-2.0",
-      "compatibility": { "pies": ">=1.2.0,<2.0.0" },
+      "compatibility": { "pies": ">=1.8.0,<2.0.0" },
       "consumes": ["ies.solver-bundle.mps@1.0.0"],
       "produces": ["ies.primal-solution@1.0.0"],
       "url": "artifacts/acme.solver.cbc_mps-1.0.0.algorithm.zip",
@@ -91,7 +117,7 @@ Once ingested into managed object storage under an immutable `ObjectId`, pIES da
 }
 ```
 
-- **Version markers**: `kind: "device_model"` uses positive integer `revision`; the five algorithm plugin kinds (`predictor` / `generator` / `solver` / `evaluator` / `algorithm`) use three-part semantic `version`; multiple historical versions/revisions of the same `id` coexist in `artifacts`.
+- **Version markers & atomic `.device.zip` packaging**: Without adding a parallel artifact `kind`, device prototypes keep `kind: "device_model"` and positive integer `revision`; index builds package the entire device directory into `artifacts/<id>-r<revision>.device.zip` (`sha256` and `size_bytes` cover the whole ZIP so model, seed CSVs, default economics, and figures stay atomically consistent) and extract a read-only `device_summary` projection so uninstalled remote items render complete engineering selection cards without pre-downloading archives. The five algorithm plugin kinds continue using three-part semantic `version` and `.algorithm.zip`.
 - **Public maintainer email & decoupled governance**: `build_index` projects optional `maintainer_email` live from `publishers.yaml` onto each active index item (omitted when unconfigured, such as official `ies` without an email) for clickable `mailto:` links on the static market page and pIES Customization Center. Publisher `status: suspended` blocks only new or modified third-party submissions without breaking full-repo builds or historical artifact downloads, while per-version delisting is controlled independently via `delisted: true` in each version's `meta.yaml`.
 - **Delisting isolation**: Delisting in the public market removes or marks entries for remote distribution only and **never remotely revokes or breaks artifacts already installed on local pIES instances**.
 
@@ -101,14 +127,17 @@ The submission gateway requires no database or account system, treating GitHub P
 
 1. **Public email consent & OTP request**: Contributors explicitly consent to publicly displaying their maintainer email (`public_email_consent: true`) before requesting an OTP. The gateway sends a short-lived code over SMTP (with a friendly public-contact notice) and returns a server-HMAC-signed stateless challenge token binding the normalized email and random salt (the OTP itself is HMAC-hashed, never plaintext in the token), optionally keeping a simple per-email send cooldown;
 2. **Stateless verification**: Matching the code against the challenge token issues a purpose-bound, short-lived stateless submission token carrying the verified normalized email; pIES backend proxies OTP and submission requests statelessly without persisting or logging submitter emails locally;
-3. **Upload pre-check, live ownership & version immutability**: Uploading `.device.yaml` or `.algorithm.zip` with the token checks ZIP bounds and structural/manifest schemas, verifies exact-version immutability directly against `main` (`409` if the version directory already exists on `main`, even if delisted), and checks live `publishers.yaml` on `main` for maintainer authority (enforcing a single open registration PR per unregistered namespace to prevent squatting and concurrent registration conflicts);
+3. **Upload pre-check, live ownership & version immutability**: Uploading `.device.zip` (the submission wizard automatically packs standalone local prototypes with `meta.yaml` into `.device.zip`) or `.algorithm.zip` with the token checks ZIP bounds and structural/manifest/bundled-CSV schemas, verifies exact-version immutability directly against `main` (`409` if the version directory already exists on `main`, even if delisted), and checks live `publishers.yaml` on `main` for maintainer authority (enforcing a single open registration PR per unregistered namespace to prevent squatting and concurrent registration conflicts);
 4. **Create PR or in-place same-version update**: When no open PR exists for `(id, version/revision)`, the gateway creates a branch and opens a PR (`201`, `updated: false`, automatically using a `-resubmit-<old_pr>` branch name if a closed unmerged PR left its branch behind); when an open PR already exists and the caller matches the live maintainer authority, the gateway appends a non-force-push commit that cleanly replaces the version directory (removing stale files) and refreshes the structured PR metadata (`200`, `updated: true`);
 5. **Read-only isolated CI, Webhook email notifications & human merge**: PRs trigger a read-only `pull_request` workflow (`pull_request_target` prohibited; zero GitHub write tokens, zero SMTP/release secrets, `--network=none` during self-tests, and `--base-ref origin/main` enforcing `status: active` only on newly added or non-`delisted`-modified third-party artifacts). GitHub Webhooks (`POST /v1/webhooks/github`, verified with dedicated `GITHUB_WEBHOOK_SECRET`) trigger SMTP notifications to the live maintainer after filtering non-submission PRs, closed PRs, and stale `head_sha` runs: concise CI failure diagnostics with same-version resubmission guidance, PR merged notices, and PR closed notices with latest human reviewer feedback. After human merge, a separate trusted release workflow computes `sha256` and regenerates `index.json` and the static catalog page. **Responsibilities are explicitly bounded: the submission gateway handles only submission workflow, webhook notifications, and basic entry checks; `pIES-Market` is responsible solely for artifact structure, identity, and public contract format; publishers are responsible for public artifact content and domain correctness; and third-party code runs solely inside isolated containers.**
 
-## Device Model Library Rules
+## Self-Contained Device Prototype Library and Layered Palette Rules
 
-1. **Pure technical semantics and dual-mode authoring**: Follow [Device Model YAML](formats/device-model-yaml.md), containing only stable identity, time-invariant `properties`, five `interfaces` classes, optional template `inputs`, and declarative `equations`, excluding prices, costs, precision, or code paths. "My Creations / Drafts" provides bidirectional common-field forms, online YAML editing, and `.device.yaml` import/export backed by the authoritative backend validator.
-2. **Validation gate, palette visibility, and version isolation**: Invalid candidates remain in drafts only; installed and enabled models appear in project model creation selectors, while restoring historical project versions displays only model references declared in that version.
+1. **Isomorphic self-contained prototypes and dual-format import/export**: Follow [Device Model YAML and Prototype Package](formats/device-model-yaml.md), carrying classification metadata (`category` / `tier` / `tags`), physical ports and equations, default `asset_origin`, isomorphic default `economics`, and optional bundled `data/*.csv` seed series inside `.device.zip` (retiring `inputs` templates while prohibiting embedded regional tax rates, depreciation regimes, precision, or executable code). Local uploads, offline imports, and "My Creations / Drafts" accept both standalone `.device.yaml` files and `.device.zip` packages.
+2. **Layered classification and anti-clutter canvas quick palette**:
+   - Per `(user_id, artifact_id)`, members track library installation (`installed`), **canvas quick-palette residency (`in_palette`)**, and **star/pin state (`pinned`)**;
+   - Newly installed `tier: generic` base prototypes default to `in_palette = true` and appear in collapsible 6-category sections in the Modeling Canvas left quick palette; newly installed or canvas-saved `tier: specialized` prefab prototypes enter the member's Device Library with `in_palette = false` by default (toggleable to `in_palette = true` anytime, or draggable on demand via the canvas "+ More from Device Library…" drawer);
+   - In-project parameter edits and unlocked "Advanced: Ports & Equations" tweaks remain strictly inside that project node without polluting the global Device Library unless the user explicitly runs "Save to Device Library" through the five-stage validation gate.
 
 ## Algorithm Plugin Unidirectional Pipeline, Build Trust Boundary, and Execution Rules
 
@@ -134,13 +163,13 @@ Administrators configure two **mutually orthogonal** instance policies under `/a
 **Single-step disable & image cleanup**:
 
 - When disabling or uninstalling a local artifact, administrators mark it `disabled` to immediately block new task selections and call `job_runner`'s allowlisted `delete_plugin_image` on a best-effort basis to remove the `pies.managed="true"` `pies-plugin/*` image (never touching `pies-plugin-base`; cleanup failures log warnings and clear the state reference without maintaining background retry state machines);
-- **The official offline suite** includes 11 base device models and four core stage plugins in `market/artifacts/ies/`. The Docker build packages them into the backend image at `/app/official-suite/`. First initialization uses the standard device import and plugin build and offline self-test paths. New members receive the approved, ready artifacts by default. Artifacts disabled by administrators remain disabled after restart.
+- **The official offline suite** includes official base device prototype packages (`.device.zip`) and core stage plugins in `market/artifacts/ies/`. The Docker build packages them into the backend image at `/app/official-suite/`. First initialization uses the standard device prototype import and plugin build and offline self-test paths. New members receive the approved, ready artifacts by default (with `generic` prototypes enabled in the canvas palette by default). Artifacts disabled by administrators remain disabled after restart.
 - **To upgrade artifacts on an existing instance**, first upgrade pIES, then select the new release in Market or import it from the bundled offline suite in local mode. Calculation configurations reference exact plugin versions. Select the new version and save the configuration after replacing a plugin.
 - The generator and financial evaluator share pure mathematical rules in `market/official_shared/`. The packer injects the modules listed in `official_inject.yaml`. The `pies_market.export_official` command exports self-contained artifacts to the standalone Market repository.
 - **Object reference protection**: Object-storage packages referenced by historical project versions, task snapshots, or evidence remain protected by `ObjectOwner` and MUST NOT be physically deleted.
 
 ## External Delivery Self-Check List
 
-- **Before submitting a device model**: Confirm `1.0.0` schema compliance, absence of financial/precision/code fields, readable `<publisher>` prefix (for market submissions), license, and valid sample inputs.
+- **Before submitting a device prototype**: Confirm `1.0.0` schema and five-stage validation compliance, accurate `category` / `tier`, absence of regional tax rates/precision/code fields, `# device_id`-free dimensionally valid `data/*.csv` seed files (if bundled), and readable `<publisher>` prefix, `meta.yaml`, and explicit license for market submissions.
 - **Before submitting an algorithm plugin**: Confirm `plugin.yaml` sits directly at the ZIP root (declaring a valid `runtime.entrypoint` command array, `compatibility.pies` version constraint, and matching `consumes`/`produces` contracts) and passes `--network=none` self-tests via local upload or `pies_market.check_pr --docker-selftest`; include a clear `README.md`, explicit license, and at least one network-free `tests` case for public market submissions.
 - **MCP-assisted development and local import**: Public contract lookups and stateless static validations never mutate the active local catalog; formal local-catalog imports invoke the standard import/upload use cases independently, inheriting `local_upload_requires_approval`, single-active-version rules, and `--network=none` self-test gates verbatim (see [MCP Collaboration Adapter](mcp.md)).
