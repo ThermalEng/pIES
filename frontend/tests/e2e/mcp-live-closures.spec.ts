@@ -92,7 +92,6 @@ function build8760ElectricLoadCsv(): string {
     '# schema: ies.device-data',
     '# schema_version: 1.0.0',
     '# dataset_id: mcp_live_elec_load',
-    '# device_id: ies.device.electric_load',
     '# source_mode: data_repeat',
     '# resolution: 1h',
     '# unit.electricity_demand: kW',
@@ -293,7 +292,7 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       expect(initResp.status()).toBe(200)
       const initJson = await initResp.json()
       expect(initJson.result.serverInfo.name).toBe('pIES')
-      expect(initJson.result.serverInfo.version).toBe('1.8.0')
+      expect(initJson.result.serverInfo.version).toBe('1.9.0')
 
       const notifResp = await mcpRpc(
         request,
@@ -327,16 +326,9 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       expect(finEvalRef).toBeTruthy()
 
       const specOf = (keyword: string) => {
-        const hit = (devicesRes.data.items as any[]).find((it) => String(it.type_id).includes(keyword))
-        if (!hit) throw new Error(`Missing device type: ${keyword}`)
+        const hit = (devicesRes.data.devices as any[]).find((it) => String(it.stable_id).includes(keyword))
+        if (!hit) throw new Error(`Missing device prototype: ${keyword}`)
         return hit
-      }
-      const portOf = (keyword: string, carrier: string, direction: string) => {
-        const p = (specOf(keyword).ports as any[]).find(
-          (it) => it.energy_carrier === carrier && it.direction === direction,
-        )
-        if (!p) throw new Error(`Missing port ${keyword}/${carrier}/${direction}`)
-        return p.name as string
       }
 
       // ------------------------------------------------------------------
@@ -390,72 +382,161 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       ]
       const devName = (kw: string) => `MCP ${kw}`
 
-      const draftCommands: any[] = devKeywords.map((kw) => ({
-        id: `live-dev-${kw}`,
+      const cloneCommands: any[] = devKeywords.map((kw) => ({
+        id: `live-clone-${kw}`,
         unit: 'model',
-        type: 'model.upsert_device',
+        type: 'model.clone_prototype',
         payload: {
+          prototype_id: specOf(kw).stable_id,
           name: devName(kw),
-          device_type: specOf(kw).type_id,
-          kind: kw === 'grid_connection' ? 'existing' : 'new',
-          params:
-            kw === 'grid_connection'
-              ? { max_import_power_kw: 5000 }
-              : kw === 'electric_load'
-                ? { electricity_demand: { mode: 'data_repeat', dataset_version_id: datasetVersionId } }
-                : kw === 'heat_load'
-                  ? { heat_demand: 30 }
-                  : kw === 'cooling_load'
-                    ? { cool_demand: 20 }
-                    : {},
-          ...(kw === 'grid_connection'
-            ? {
-                economics: {
-                  energy_tariffs: {
-                    electricity_import: {
-                      direction: 'purchase',
-                      tax_category: 'op_elec',
-                      aggregation: 'integrate_positive',
-                      pricing: { kind: 'constant', value: { value: '0.7', unit: 'CNY/kWh' } },
-                    },
-                  },
-                },
-              }
-            : {}),
+          asset_origin: kw === 'grid_connection' ? 'existing' : 'new',
         },
       }))
-      draftCommands.push({
-        id: 'live-dev-bat1',
+      cloneCommands.push({
+        id: 'live-clone-bat1',
         unit: 'model',
-        type: 'model.upsert_device',
+        type: 'model.clone_prototype',
         payload: {
+          prototype_id: 'ies.device.battery',
           name: 'bat1',
-          device_type: 'ies.device.battery',
-          kind: 'new',
-          params: { capacity_kwh: 200, rated_power_kw: 100 },
+          asset_origin: 'new',
           position: { x: 1, y: 1 },
-          economics: {
-            construction: [
-              {
-                id: 'battery_pack',
-                tax_category: 'cap_equip',
-                linear: [
-                  { property: 'capacity_kwh', unit_cost: { value: '900', unit: 'CNY/kWh' } },
-                ],
-              },
-            ],
-            maintenance: [
-              {
-                id: 'annual_om',
-                kind: 'annual_constant',
-                tax_category: 'op_maint',
-                property: 'capacity_kwh',
-                unit_cost: { value: '18', unit: 'CNY/kWh/a' },
-              },
-            ],
-          },
         },
       })
+      const cloneRes = await mcpCall(request, defaultCred.plaintext, 'update_project_draft', {
+        project_id: projectId,
+        commands: cloneCommands,
+      })
+      expect(cloneRes.isError, JSON.stringify(cloneRes.data)).toBe(false)
+
+      const projAfterClone = await mcpCall(request, defaultCred.plaintext, 'get_project', {
+        project_id: projectId,
+      })
+      expect(projAfterClone.isError, JSON.stringify(projAfterClone.data)).toBe(false)
+      const clonedByName: Record<string, any> = {}
+      for (const dev of projAfterClone.data.draft.content.model.devices as any[]) {
+        clonedByName[dev.name] = dev
+      }
+      const portOf = (keyword: string, carrier: string, direction: string) => {
+        const dev = clonedByName[devName(keyword)]
+        const interfaces = (dev?.interfaces ?? {}) as Record<string, Record<string, any>>
+        const found = Object.entries(interfaces).find(
+          ([, spec]) => spec?.carrier === carrier && spec?.type === direction,
+        )
+        if (!found) throw new Error(`Missing port ${keyword}/${carrier}/${direction}`)
+        return found[0]
+      }
+      const patchProps = (name: string, overrides: Record<string, number>) => {
+        const curProps = { ...(clonedByName[name]?.properties ?? {}) }
+        for (const [k, v] of Object.entries(overrides)) {
+          curProps[k] = { ...curProps[k], value: v }
+        }
+        return curProps
+      }
+
+      const draftCommands: any[] = [
+        {
+          id: 'live-dev-grid_connection',
+          unit: 'model',
+          type: 'model.upsert_device',
+          payload: {
+            name: devName('grid_connection'),
+            properties: patchProps(devName('grid_connection'), { max_import_power_kw: 5000 }),
+            economics: {
+              energy_tariffs: {
+                electricity_import: {
+                  direction: 'purchase',
+                  tax_category: 'op_elec',
+                  aggregation: 'integrate_positive',
+                  pricing: { kind: 'constant', value: { value: '0.7', unit: 'CNY/kWh' } },
+                },
+              },
+            },
+          },
+        },
+        {
+          id: 'live-dev-electric_load',
+          unit: 'model',
+          type: 'model.upsert_device',
+          payload: {
+            name: devName('electric_load'),
+            predefined_interfaces: {
+              ...(clonedByName[devName('electric_load')]?.predefined_interfaces ?? {}),
+              electricity_demand: {
+                mode: 'data_repeat',
+                dataset_version_id: datasetVersionId,
+                column: 'electricity_demand',
+              },
+            },
+            economics: null,
+          },
+        },
+        {
+          id: 'live-dev-heat_pump',
+          unit: 'model',
+          type: 'model.upsert_device',
+          payload: { name: devName('heat_pump'), economics: null },
+        },
+        {
+          id: 'live-dev-electric_chiller',
+          unit: 'model',
+          type: 'model.upsert_device',
+          payload: { name: devName('electric_chiller'), economics: null },
+        },
+        {
+          id: 'live-dev-heat_load',
+          unit: 'model',
+          type: 'model.upsert_device',
+          payload: {
+            name: devName('heat_load'),
+            predefined_interfaces: {
+              ...(clonedByName[devName('heat_load')]?.predefined_interfaces ?? {}),
+              heat_demand: { mode: 'constant', value: 30 },
+            },
+          },
+        },
+        {
+          id: 'live-dev-cooling_load',
+          unit: 'model',
+          type: 'model.upsert_device',
+          payload: {
+            name: devName('cooling_load'),
+            predefined_interfaces: {
+              ...(clonedByName[devName('cooling_load')]?.predefined_interfaces ?? {}),
+              cool_demand: { mode: 'constant', value: 20 },
+            },
+          },
+        },
+        {
+          id: 'live-dev-bat1',
+          unit: 'model',
+          type: 'model.upsert_device',
+          payload: {
+            name: 'bat1',
+            properties: patchProps('bat1', { capacity_kwh: 200, rated_power_kw: 100 }),
+            economics: {
+              construction: [
+                {
+                  id: 'battery_pack',
+                  tax_category: 'cap_equip',
+                  linear: [
+                    { property: 'capacity_kwh', unit_cost: { value: '900', unit: 'CNY/kWh' } },
+                  ],
+                },
+              ],
+              maintenance: [
+                {
+                  id: 'annual_om',
+                  kind: 'annual_constant',
+                  tax_category: 'op_maint',
+                  property: 'capacity_kwh',
+                  unit_cost: { value: '18', unit: 'CNY/kWh/a' },
+                },
+              ],
+            },
+          },
+        },
+      ]
 
       const links: Array<[string, string, string, string]> = [
         ['grid_connection', 'electricity', 'electric_load', 'electricity'],
@@ -737,7 +818,7 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
         (d) => d.name === 'bat1',
       )
       expect(batAfterApply, JSON.stringify(projAfterApply.data.draft.content.model.devices)).toBeTruthy()
-      expect(batAfterApply.params.capacity_kwh).toBeCloseTo(plannedCap.value, 6)
+      expect(batAfterApply.properties.capacity_kwh.value).toBeCloseTo(plannedCap.value, 6)
 
       // ------------------------------------------------------------------
       // 场景 B：最小评价器插件静态校验 -> 企业审批入库 -> 真实 Docker 构建与断网自检

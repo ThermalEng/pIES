@@ -6,7 +6,7 @@
 import { test, expect } from '@playwright/test'
 import type { Page, BrowserContext } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { createEngineer, loginToken, requestJson } from './setup/api'
+import { cloneAndConfigureDevices, createEngineer, loginToken, requestJson } from './setup/api'
 import { financeProfile } from './financial-scaffold'
 
 test.describe('场景 4: 数据上传 / 质量报告 / 设备引用', () => {
@@ -29,7 +29,7 @@ test.describe('场景 4: 数据上传 / 质量报告 / 设备引用', () => {
         schema_version: '1.0.0',
         mode: 'planning',
         predictions: [],
-        generator: 'ies.generator.highs_milp@1.2.0',
+        generator: 'ies.generator.highs_milp@1.3.0',
         solver: 'ies.solver.highs@1.16.1',
         algorithm: null,
         evaluators: [],
@@ -95,42 +95,47 @@ test.describe('设备数据与价格序列一对多引用同步', () => {
     await requestJson(setup.request, 'PUT', `/api/projects/${projectId}/finance-profile`, {
       profile_ref: { id: profileId },
     }, token)
-    const before = await requestJson(setup.request, 'GET', `/api/projects/${projectId}`, undefined, token)
-    await requestJson(setup.request, 'PUT', `/api/projects/${projectId}/draft`, {
-      expected_revision: before.draft.revision,
-      commands: [
+    await cloneAndConfigureDevices(
+      setup.request,
+      projectId,
+      token,
+      [
         {
-          id: 'u-grid1', unit: 'model', type: 'model.upsert_device',
-          payload: {
-            name: 'grid1', device_type: 'ies.device.grid_connection', kind: 'existing',
-            params: { max_import_power_kw: 2000, max_export_power_kw: 200 },
-            position: { x: 80, y: 80 },
-          },
+          id: 'u-grid1',
+          prototypeId: 'ies.device.grid_connection',
+          name: 'grid1',
+          assetOrigin: 'existing',
+          propertyValues: { max_import_power_kw: 2000, max_export_power_kw: 200 },
+          position: { x: 80, y: 80 },
+          economics: null,
         },
         {
-          id: 'u-load1', unit: 'model', type: 'model.upsert_device',
-          payload: {
-            name: 'load1', device_type: 'ies.device.electric_load', kind: 'new',
-            params: { peak_power_kw: 2000 },
-            position: { x: 360, y: 80 },
-          },
+          id: 'u-load1',
+          prototypeId: 'ies.device.electric_load',
+          name: 'load1',
+          assetOrigin: 'new',
+          propertyValues: { peak_power_kw: 2000 },
+          position: { x: 360, y: 80 },
         },
         {
-          id: 'u-grid2', unit: 'model', type: 'model.upsert_device',
-          payload: {
-            name: 'grid2', device_type: 'ies.device.grid_connection', kind: 'existing',
-            params: { max_import_power_kw: 2000, max_export_power_kw: 200 },
-            position: { x: 80, y: 260 },
-          },
+          id: 'u-grid2',
+          prototypeId: 'ies.device.grid_connection',
+          name: 'grid2',
+          assetOrigin: 'existing',
+          propertyValues: { max_import_power_kw: 2000, max_export_power_kw: 200 },
+          position: { x: 80, y: 260 },
+          economics: null,
         },
         {
-          id: 'u-load2', unit: 'model', type: 'model.upsert_device',
-          payload: {
-            name: 'load2', device_type: 'ies.device.electric_load', kind: 'new',
-            params: { peak_power_kw: 2000 },
-            position: { x: 360, y: 260 },
-          },
+          id: 'u-load2',
+          prototypeId: 'ies.device.electric_load',
+          name: 'load2',
+          assetOrigin: 'new',
+          propertyValues: { peak_power_kw: 2000 },
+          position: { x: 360, y: 260 },
         },
+      ],
+      () => [
         {
           id: 'u-conn1', unit: 'model', type: 'model.upsert_connection',
           payload: {
@@ -146,14 +151,14 @@ test.describe('设备数据与价格序列一对多引用同步', () => {
           },
         },
       ],
-    }, token)
+    )
     await requestJson(setup.request, 'PUT', `/api/projects/${projectId}/config`, {
       calculation_config: {
         schema: 'ies.calculation-config',
         schema_version: '1.0.0',
         mode: 'planning',
         predictions: [],
-        generator: 'ies.generator.highs_milp@1.2.0',
+        generator: 'ies.generator.highs_milp@1.3.0',
         solver: 'ies.solver.highs@1.16.1',
         algorithm: null,
         evaluators: [],

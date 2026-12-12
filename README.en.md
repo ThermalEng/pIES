@@ -84,7 +84,7 @@ As campus and building energy systems evolve from single-carrier supply toward m
 
 ## 🚀 Core Engineering Capabilities
 
-1. **High-Fidelity Equipment Catalog & Mixed Assets**: Built-in `pv`, `battery`, `heat_pump`, `gas_boiler`, `electric_chiller`, `grid_connection`, `transport_pipe`, and multi-carrier loads, plus project-scoped custom model templates ([Models & Algorithms](manual/developer-guide/en-US/customization-center.md)) and mixed `existing` / `new` sizing.
+1. **High-Fidelity Equipment Catalog & Mixed Assets**: Built-in `pv`, `battery`, `heat_pump`, `gas_boiler`, `electric_chiller`, `grid_connection`, `transport_pipe`, and multi-carrier loads, plus self-contained Copy-on-Drop device prototypes ([Models & Algorithms](manual/developer-guide/en-US/customization-center.md)), node duplication, per-unit equation tuning, and mixed `existing` / `new` sizing.
 2. **8760h Time-Series Validation & Built-In Samples**: Non-leap 365-day CSV ingestion (`step` or fixed UTC offset timestamps) with per-row structural diagnostics and one-click sample dataset generation.
 3. **Full-Lifecycle Finance & Open Evaluator Plugins**: Construction installment schedules (`payments`), periodic renewals (`maintenance_expenses`), static/dynamic payback, NPV, classified FIRR states, and [baseline difference comparisons](manual/user-guide/en-US/results-and-exports.md), extensible in parallel via open evaluator plugins for carbon, reliability, and domain metrics with explicit tax boundaries ([Concepts, Units, and Limits](manual/user-guide/en-US/concepts-and-limits.md)).
 4. **Revision Lineage & Offline Project Packages**: Apply optimal capacities back into immutable project `Revision` snapshots, or export self-contained `.zip` archives with conflict-aware offline import proposals.
@@ -120,7 +120,7 @@ flowchart TB
 - **Zero-Trust Validation Boundaries**: Backend services authoritatively validate device YAML, assembly YAML, finance JSON, and calculation configs; the frontend retains unsaved form inputs verbatim upon `409` conflicts or `422` field diagnostics.
 - **Automated Quality Gates**:
   - Backend [test_architecture_gates.py](backend/tests/test_architecture_gates.py): Pure Python AST checks enforcing strict boundary isolation across `core`, domain modules, `application`, `api`, and `worker`;
-  - Frontend logic suite ([frontend/tests/](frontend/tests/)): 27 pure logic test suites plus offline static Help Center manifest verification.
+  - Frontend logic suite ([frontend/tests/](frontend/tests/)): 33 pure logic test suites plus offline static Help Center manifest verification.
 
 ---
 

@@ -8,7 +8,7 @@
 
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { createEngineer, loginToken, buildMinimalModel, requestJson } from './setup/api'
+import { cloneAndConfigureDevices, createEngineer, loginToken, buildMinimalModel, requestJson } from './setup/api'
 import { APP } from './financial-scaffold'
 
 test.describe('模型页读取状态', () => {
@@ -89,7 +89,7 @@ test.describe('模型页读取状态', () => {
     await expect(page.getByText(/模型加载失败|Failed to load model/)).toBeVisible({ timeout: 60_000 })
     await expect(page.getByRole('button', { name: /^重试$|^Retry$/ })).toBeVisible({ timeout: 30_000 })
     // 未就绪: 设备面板与画布节点均不渲染, 校验按钮不可用。
-    expect(await page.getByLabel(/设备面板|Device palette/).count()).toBe(0)
+    expect(await page.getByLabel(/设备原型选框|Device Palette/i).count()).toBe(0)
     expect(await page.locator('.react-flow__node').count()).toBe(0)
     await expect(page.getByRole('button', { name: /校验系统图|Validate graph/ })).toBeDisabled()
     // 未读到真实修订: 不得出现“已保存”, 也不得有任何模型写请求。
@@ -109,7 +109,7 @@ test.describe('模型页读取状态', () => {
     expect(projectGets).toBe(getsBeforeRetry + 1)
     expect(await page.locator('.react-flow__node').count()).toBeGreaterThanOrEqual(6)
     await expect(page.getByText(/^已保存$|^Saved$/)).toBeVisible({ timeout: 30_000 })
-    await expect(page.getByLabel(/设备面板|Device palette/)).toBeVisible()
+    await expect(page.getByLabel(/设备原型选框|Device Palette/i)).toBeVisible()
     await expect(page.getByRole('button', { name: /校验系统图|Validate graph/ })).toBeEnabled()
     expect(writeReqs).toEqual([])
 
@@ -190,15 +190,15 @@ test.describe('模型页读取状态', () => {
 
       // 延迟期间: 只显示加载中, 无面板/节点/可用校验, 无写请求。
       await expect(page.getByText(/模型加载中|Loading model/)).toBeVisible({ timeout: 30_000 })
-      expect(await page.getByLabel(/设备面板|Device palette/).count()).toBe(0)
+      expect(await page.getByLabel(/设备原型选框|Device Palette/i).count()).toBe(0)
       expect(await page.locator('.react-flow__node').count()).toBe(0)
       await expect(page.getByRole('button', { name: /校验系统图|Validate graph/ })).toBeDisabled()
       expect(writeReqs).toEqual([])
 
       // 真实成功且为空模型: 占位 + 面板出现(合法可编辑空态, 非失败)。
       releaseProject()
-      await expect(page.getByText(/从左侧面板拖拽设备|Drag devices from the left panel/)).toBeVisible({ timeout: 60_000 })
-      await expect(page.getByLabel(/设备面板|Device palette/)).toBeVisible({ timeout: 30_000 })
+      await expect(page.getByText(/从左侧选框拖拽设备原型到画布|Drag prototypes from the palette/)).toBeVisible({ timeout: 60_000 })
+      await expect(page.getByLabel(/设备原型选框|Device Palette/i)).toBeVisible({ timeout: 30_000 })
       await expect(page.getByRole('button', { name: /校验系统图|Validate graph/ })).toBeEnabled()
       await expect(page.getByText(/^已保存$|^Saved$/)).toBeVisible({ timeout: 30_000 })
       expect(writeReqs).toEqual([])
@@ -301,7 +301,7 @@ test.describe('模型页读取状态', () => {
     await page.getByRole('button', { name: /^刷新$|^Refresh$/ }).click({ timeout: 30_000 })
     await expect(page.getByText(/模型加载失败|Failed to load model/)).toBeVisible({ timeout: 60_000 })
     expect(await page.locator('.react-flow__node').count()).toBeGreaterThanOrEqual(6)
-    expect(await page.getByText(/从左侧面板拖拽设备|Drag devices from the left panel/).count()).toBe(0)
+    expect(await page.getByText(/从左侧选框拖拽设备原型到画布|Drag prototypes from the palette/).count()).toBe(0)
     await expect(page.getByRole('button', { name: /校验系统图|Validate graph/ })).toBeDisabled()
     await page.locator('.react-flow__node', { hasText: 'E2E heat_load' }).first().click()
     expect(await page.locator('#mp-device-name').count()).toBe(0)
@@ -348,15 +348,15 @@ test.describe('模型页读取状态', () => {
     expect(pid).toBeTruthy()
     await apiCtx.close()
 
-    const typesPath = `/api/projects/${pid}/device-types`
-    // 定向故障: 仅注册表 GET 可 500 一次, 其余真实放行。
+    const typesPath = '/api/ecosystem/artifacts'
+    // 定向故障: 仅设备原型目录 GET 可 500 一次, 其余真实放行。
     let failTypes = true
     let injectedFailures = 0
     let typesGets = 0
     const context = await browser.newContext()
     const page = await context.newPage()
     await context.route(
-      (url) => url.pathname === typesPath,
+      (url) => url.pathname === typesPath && url.searchParams.get('kind') === 'device_model',
       async (route) => {
         if (route.request().method() !== 'GET') {
           await route.continue()
@@ -390,19 +390,20 @@ test.describe('模型页读取状态', () => {
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText(/系统建模|System Modeling/i).click({ timeout: 30_000 })
     await expect(page).toHaveURL(/\/model$/)
 
-    // 严格确认对真实项目设备目录的故障注入实际命中，不能仅等待错误文案。
+    // 严格确认对真实设备原型目录的故障注入实际命中，不能仅等待错误文案。
     await expect.poll(() => injectedFailures).toBe(1)
-    // 描述符失败 → 图不就绪: 可见错误 + 重试, 无面板/节点, 无写请求。
-    await expect(page.getByText(/模型加载失败|Failed to load model/)).toBeVisible({ timeout: 60_000 })
+    // 原型目录失败 → 选框不可用: 可见错误 + 重试, 无原型条目/节点, 无写请求。
+    await expect(page.getByText(/设备原型库加载失败|Failed to load device prototypes/)).toBeVisible({ timeout: 60_000 })
     await expect(page.getByRole('button', { name: /^重试$|^Retry$/ })).toBeVisible({ timeout: 30_000 })
-    expect(await page.getByLabel(/设备面板|Device palette/).count()).toBe(0)
+    expect(await page.locator('.mp-palette-item').count()).toBe(0)
     expect(await page.locator('.react-flow__node').count()).toBe(0)
     expect(writeReqs).toEqual([])
 
-    // 重试一并重取注册表 → 真实恢复为空图可编辑态。
+    // 重试一并重取原型目录 → 真实恢复为空图可编辑态。
     await page.getByRole('button', { name: /^重试$|^Retry$/ }).click({ timeout: 30_000 })
-    await expect(page.getByText(/从左侧面板拖拽设备|Drag devices from the left panel/)).toBeVisible({ timeout: 60_000 })
-    await expect(page.getByLabel(/设备面板|Device palette/)).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByText(/从左侧选框拖拽设备原型到画布|Drag prototypes from the palette/)).toBeVisible({ timeout: 60_000 })
+    await expect(page.getByLabel(/设备原型选框|Device Palette/i)).toBeVisible({ timeout: 30_000 })
+    expect(await page.locator('.mp-palette-item').count()).toBeGreaterThan(0)
     expect(injectedFailures).toBe(1)
     expect(typesGets).toBeGreaterThanOrEqual(2) // 首次 500 + 用户显式重试真实 GET
     expect(writeReqs).toEqual([])
@@ -446,19 +447,15 @@ test.describe('模型页读取状态', () => {
     const pidB = await mkProject(projectB)
     // B 仅放一个同名绝不重复的设备, 与 A 的 6 节点明确区分。
     const bDevice = uniqueName('E2E-B-lifecycle')
-    const deviceTypes = await requestJson(apiCtx.request, 'GET', '/api/registry/device-types', undefined, userToken)
-    const heatType = (deviceTypes.items as Array<{ type_id: string }>).find((it) => it.type_id.includes('heat_load'))
+    const deviceCatalog = await requestJson(apiCtx.request, 'GET', '/api/ecosystem/artifacts?kind=device_model', undefined, userToken)
+    const heatType = (deviceCatalog.items as Array<{ stable_id: string }>).find((it) => it.stable_id.includes('heat_load'))
     expect(heatType).toBeTruthy()
-    const viewB = await requestJson(apiCtx.request, 'GET', `/api/projects/${pidB}`, undefined, userToken)
-    await requestJson(apiCtx.request, 'PUT', `/api/projects/${pidB}/draft`, {
-      expected_revision: viewB.draft.revision,
-      commands: [{
-        id: `e2e-lifecycle-${pidB}`,
-        unit: 'model',
-        type: 'model.upsert_device',
-        payload: { name: bDevice, device_type: heatType!.type_id, kind: 'new', params: {} },
-      }],
-    }, userToken)
+    await cloneAndConfigureDevices(apiCtx.request, pidB, userToken, [{
+      id: `e2e-lifecycle-${pidB}`,
+      prototypeId: heatType!.stable_id,
+      name: bDevice,
+      assetOrigin: 'new',
+    }])
     await apiCtx.close()
 
     const pathA = `/api/projects/${pidA}`

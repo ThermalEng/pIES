@@ -19,14 +19,14 @@
 - **账号管理**（顶部“账号管理”）：查看全部账号，执行停用、启用、密码重置或删除非内置管理员账号。重置密码会生成一次性临时密码并使该用户现有会话失效；删除账号会不可逆地连带删除其名下项目（确认弹窗会预先展示受影响项目清单，操作前请先备份导出）。
 - **系统设置**（顶部“系统设置”）：开启/关闭登录页自助注册、查看对象存储已用空间与对象数量、查看各服务组件健康状态与当前产品版本。
 - **生态治理**（顶部“生态治理”，`/admin/ecosystem`，仅管理员）：
-  - 配置**正交双开关**：`market_mode`（`local` 离线本地模式 vs `online` 联网公共市场模式）与 `local_upload_requires_approval`（无论本地还是联网模式，统一控制非管理员本地 `.device.yaml`/`.algorithm.zip` 上传是否须经管理员审批，防止绕过）；
+  - 配置**正交双开关**：`market_mode`（`local` 离线本地模式 vs `online` 联网公共市场模式）与 `local_upload_requires_approval`（无论本地还是联网模式，统一控制非管理员本地 `.device.yaml`/`.device.zip`/`.algorithm.zip` 上传是否须经管理员审批，防止绕过）；
   - 配置单源 `pip_index_url`（非空时插件依赖安装仅使用该 `--index-url`）、`market_index_url`（默认预填官方公共市场 `https://thermaleng.github.io/pIES-Market/index.json`）与可选 `submission_gateway_url`（默认预填官方投稿网关 `https://pies-market-gateway-208262182430.asia-northeast1.run.app`；在 `local` 模式下零出网）；
   - 处理待审批队列（审批通过触发构建/自检，或填写原因拒绝），以及查看本地制品目录、停用条目或执行本地卸载与镜像清理（不影响已冻结历史快照与已封存证据）。
 - **审计日志**（顶部“审计日志”）：按操作类型、对象类型/编号或游标翻页只读检索系统关键变更审计记录（普通工程师无权访问）。*(界面暂不提供在线备份恢复或存储巡检按钮，运维操作请由部署人员在服务端完成。)*
 
 ### 版本升级与开放生态排查
 
-- **升级提示**：升级至 `1.8.0` 前须先收口或排空全部 `queued`/`running`/`cancelling` 在途任务；由运维人员执行数据库迁移（含 `v1_8_0_device_bound_economics`，遵循 `2.0` 前单一当前契约规则，直接清理未迁移的 `1.7` 遗留可编辑草稿与旧独立绑定数据）并使用 `docker compose up -d --build` 重建镜像，历史已封存结果证据（`Evidence`）原样只读保留、绝不重写。
+- **升级提示**：升级至 `1.9.0` 前须先收口或排空全部 `queued`/`running`/`cancelling` 在途任务；由运维人员执行数据库迁移（含 `v1_9_0_self_contained_prototypes`，遵循 `2.0` 前单一当前契约规则，清理遗留未迁移草稿与已退役的模型模板/项目私有模型表）并使用 `docker compose up -d --build` 重建镜像，历史已封存结果证据（`Evidence`）原样只读保留、绝不重写。
 - **插件构建或自检失败（`build_failed`）**：普通用户可在 `/custom` 的本地提交状态表查看诊断摘要；如需调整隔离构建源 `pip_index_url` 或核查依赖版本冲突，请联系管理员在 `/admin/ecosystem` 与容器日志中排查。
 - **远端市场加载失败**：在 `online` 模式下若远端 `market_index_url` 不可达，页面会显式报错并提供重试，不会伪造空白市场，同时本地已安装制品不受影响。
 

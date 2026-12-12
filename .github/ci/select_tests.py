@@ -21,13 +21,14 @@ SMOKE_BROWSER = "infra.spec.ts"
 BACKEND_GROUPS = {
     "auth": ("test_auth_api.py", "test_security_regression.py", "test_mcp_s1.py"),
     "admin": ("test_auth_api.py", "test_security.py"),
-    "project": ("test_project_*.py", "test_package_project_models.py"),
-    "package": ("test_package_*.py", "test_wave2_c_packages.py"),
+    "project": ("test_project_*.py", "test_package_*.py"),
+    "package": ("test_package_*.py", "test_wave2_c_packages.py", "test_v190_device_prototypes.py"),
     "config": ("test_config*.py", "test_calculation_config_schema.py", "test_wave2_a_configuration.py"),
     "datasets": ("test_dataset_api.py", "test_device_data_v2.py", "test_device_data_upload.py"),
     "devices": (
-        "test_device_model_v2*.py", "test_device_candidate_gate.py",
-        "test_s1_template_data_binding.py",
+        "test_device_model_v2*.py",
+        "test_device_candidate_gate.py",
+        "test_v190_device_prototypes.py",
     ),
     "modeling": ("test_modeling_contract2.py", "test_equation_grammar.py", "test_expression.py"),
     "assembly": ("test_assembly_*.py", "test_wave1_assembly.py"),
@@ -59,9 +60,9 @@ BROWSER_GROUPS = {
     "package": ("project-import.spec.ts", "project-restore.spec.ts"),
     "config": ("config-revision.spec.ts", "task-selection.spec.ts"),
     "datasets": ("data-preview-d5.spec.ts", "device-data-upload.spec.ts"),
-    "devices": ("model-new.spec.ts", "model-load-state.spec.ts", "e5a-open-ecosystem.spec.ts"),
-    "modeling": ("model-new.spec.ts", "model-electricity-carrier.spec.ts"),
-    "assembly": ("economic-bindings-issue03.spec.ts", "s1-template-data-binding.spec.ts"),
+    "devices": ("device-prototypes-v190.spec.ts", "model-load-state.spec.ts", "e5a-open-ecosystem.spec.ts"),
+    "modeling": ("device-prototypes-v190.spec.ts", "model-electricity-carrier.spec.ts"),
+    "assembly": ("economic-bindings-issue03.spec.ts", "device-prototypes-v190.spec.ts"),
     "finance": (
         "economic-bindings-issue03.spec.ts", "financial-evaluation.spec.ts",
         "finance-named-amounts-f1.spec.ts", "finance-transactions-f2.spec.ts",
@@ -86,12 +87,12 @@ BROWSER_GROUPS = {
 ALIASES = {
     "auth": "auth", "identity": "auth", "csrf": "auth", "limits": "auth",
     "admin": "admin", "audit": "admin", "admin_audit": "admin",
-    "project": "project", "projects": "project", "project_models": "project",
+    "project": "project", "projects": "project",
     "project_versions": "project", "project_import": "package",
     "package": "package", "packages": "package", "exports": "package",
     "config": "config", "configuration": "config", "config_revisions": "config",
     "datasets": "datasets", "dataset": "datasets", "objects": "storage",
-    "devices": "devices", "model_templates": "devices", "customization": "devices",
+    "devices": "devices", "customization": "devices",
     "model": "modeling", "modeling": "modeling", "assembly": "assembly",
     "assembly_bindings": "assembly",
     "finance": "finance", "evaluation": "finance", "metrics": "finance",
@@ -113,15 +114,20 @@ PAGE_SPECS = {
     "AdminAuditPage.tsx": ("admin-audit.spec.ts",),
     "AdminEcosystemPage.tsx": ("e5a-open-ecosystem.spec.ts",),
     "AdminUsersPage.tsx": ("admin-help-lang.spec.ts",),
+    "ArtifactDetailPage.tsx": ("e5a-open-ecosystem.spec.ts", "device-prototypes-v190.spec.ts"),
     "ConfigPage.tsx": ("config-revision.spec.ts", "e5a-open-ecosystem.spec.ts"),
-    "CustomizationPage.tsx": ("model-new.spec.ts", "e5a-open-ecosystem.spec.ts"),
+    "CustomizationPage.tsx": ("device-prototypes-v190.spec.ts", "e5a-open-ecosystem.spec.ts"),
     "DataPage.tsx": ("data-config-tasks.spec.ts", "data-preview-d5.spec.ts", "device-data-upload.spec.ts"),
-    "EconomicBindingsPage.tsx": ("economic-bindings-issue03.spec.ts",),
     "ExportPage.tsx": ("excel-export-lang.spec.ts", "export-assessment-r7.spec.ts"),
     "FinancePage.tsx": ("financial-evaluation.spec.ts", "finance-named-amounts-f1.spec.ts"),
     "HelpPage.tsx": ("admin-help-lang.spec.ts",),
     "LoginPage.tsx": ("auth-navigation-model.spec.ts",),
-    "ModelPage.tsx": ("auth-navigation-model.spec.ts", "model-load-state.spec.ts", "model-edge-highlight.spec.ts"),
+    "ModelPage.tsx": (
+        "auth-navigation-model.spec.ts",
+        "model-load-state.spec.ts",
+        "model-edge-highlight.spec.ts",
+        "device-prototypes-v190.spec.ts",
+    ),
     "PlanningPage.tsx": ("planning-issue05.spec.ts",),
     "SystemEquationsEditor.tsx": ("system-equations.spec.ts",),
     "ProjectListPage.tsx": ("data-project-d3.spec.ts",),
@@ -133,11 +139,10 @@ PAGE_SPECS = {
     "ValidationPage.tsx": ("evaluation-empty-gate.spec.ts",),
     "VersionsPage.tsx": ("project-versions.spec.ts",),
     "WorkbenchPage.tsx": ("auth-navigation-model.spec.ts", "page-loading.spec.ts"),
-    "model/NewModelPage.tsx": ("model-new.spec.ts",),
-    "model/DeviceNode.tsx": ("model-new.spec.ts",),
-    "model/canvasModel.ts": ("auth-navigation-model.spec.ts", "model-new.spec.ts"),
-    "model/model.css": ("model-new.spec.ts", "model-edge-highlight.spec.ts"),
-    "model/text.ts": ("model-new.spec.ts",),
+    "model/DeviceNode.tsx": ("device-prototypes-v190.spec.ts",),
+    "model/canvasModel.ts": ("auth-navigation-model.spec.ts", "device-prototypes-v190.spec.ts"),
+    "model/model.css": ("device-prototypes-v190.spec.ts", "model-edge-highlight.spec.ts"),
+    "model/text.ts": ("device-prototypes-v190.spec.ts",),
     "uploadHeadScan.ts": ("device-data-upload.spec.ts",),
     "workbench.css": ("page-loading.spec.ts",),
     "workbench.tsx": ("auth-navigation-model.spec.ts", "page-loading.spec.ts"),
@@ -175,12 +180,12 @@ FRONTEND_GROUPS = {
 }
 PAGE_LOGIC = {
     "AdminEcosystemPage.tsx": ("e5a_ecosystem_mappers.test.mjs",),
+    "ArtifactDetailPage.tsx": ("e5a_ecosystem_mappers.test.mjs",),
     "ConfigPage.tsx": ("config_validation_mappers.test.mjs", "e5a_ecosystem_mappers.test.mjs"),
     "CustomizationPage.tsx": ("e5a_ecosystem_mappers.test.mjs",),
     "DataPage.tsx": ("dataset-version-mapping.test.mjs", "upload_head_scan.test.mjs"),
     "HelpPage.tsx": ("help_markdown.test.mjs",),
     "ModelPage.tsx": ("modeling_mappers.test.mjs",),
-    "EconomicBindingsPage.tsx": ("project_draft_commands.test.mjs",),
     "ResultsPage.tsx": ("result_view_no_synthetic_diagnostics.test.mjs", "f4_results_evaluators.test.mjs"),
     "TasksPage.tsx": ("tasks_mappers.test.mjs", "task_selection.test.mjs"),
     "VersionsPage.tsx": ("project_versions_mapper.test.mjs",),
@@ -231,11 +236,10 @@ BACKEND_SECONDS = {
     "test_prediction_capability.py": 150,
     "test_auth_api.py": 51,
     "test_package_configs.py": 45,
-    "test_package_project_models.py": 40,
+    "test_v190_device_prototypes.py": 25,
     "test_project_api.py": 35,
     "test_device_data_upload.py": 33,
     "test_config_revisions.py": 27,
-    "test_model_template_api.py": 25,
     "test_dataset_api.py": 20,
 }
 BROWSER_SECONDS = {
@@ -694,24 +698,29 @@ def self_test() -> None:
         "economic-bindings-issue03.spec.ts"
         in pick(["frontend/src/features/finance/api.ts"])["browser_specs"]
     )
-    assert "model-new.spec.ts" in pick(["frontend/src/features/modeling/form.ts"])["browser_specs"]
+    assert (
+        "device-prototypes-v190.spec.ts"
+        in pick(["frontend/src/features/modeling/mappers.ts"])["browser_specs"]
+    )
     assert (
         "economic-bindings-issue03.spec.ts"
         in pick(["frontend/src/features/assembly-bindings/api.ts"])["browser_specs"]
     )
     assert (
-        "s1-template-data-binding.spec.ts"
+        "device-prototypes-v190.spec.ts"
         in pick(["frontend/src/features/validation/api.ts"])["browser_specs"]
     )
     assert "admin-audit.spec.ts" in pick(["frontend/src/features/admin-audit/api.ts"])["browser_specs"]
     assert "financial-evaluation.spec.ts" in pick(["frontend/src/pages/FinancePage.tsx"])["browser_specs"]
-    economic = pick(["frontend/src/pages/EconomicBindingsPage.tsx"])
-    assert economic["browser_specs"] == "economic-bindings-issue03.spec.ts infra.spec.ts"
+    detail = pick(["frontend/src/pages/ArtifactDetailPage.tsx"])
+    assert detail["browser_specs"] == (
+        "device-prototypes-v190.spec.ts e5a-open-ecosystem.spec.ts infra.spec.ts"
+    )
     data = pick(["frontend/src/pages/DataPage.tsx"])
     assert "data-config-tasks.spec.ts" in data["browser_specs"]
     assert "device-data-upload.spec.ts" in data["browser_specs"]
     assert "economic-bindings-issue03.spec.ts" not in data["browser_specs"]
-    assert "page-loading.spec.ts" not in economic["browser_specs"]
+    assert "page-loading.spec.ts" not in detail["browser_specs"]
     assert "system-equations.spec.ts" in pick([
         "frontend/src/pages/SystemEquationsEditor.tsx"
     ])["browser_specs"].split()
@@ -782,7 +791,10 @@ def self_test() -> None:
     assert "help_markdown.test.mjs" in pick(["frontend/src/lib/helpMarkdown.ts"])["frontend_tests"]
     assert "admin-help-lang.spec.ts" in pick(["frontend/src/lib/helpMarkdown.ts"])["browser_specs"]
     assert "help_markdown.test.mjs" in pick(["manual/user-guide/zh-CN/getting-started.md"])["frontend_tests"]
-    assert "modeling_mappers.test.mjs" in pick(["frontend/src/features/modeling/form.ts"])["frontend_tests"]
+    assert (
+        "modeling_mappers.test.mjs"
+        in pick(["frontend/src/features/modeling/mappers.ts"])["frontend_tests"]
+    )
     assert "dataset-version-mapping.test.mjs" in pick(["frontend/src/pages/DataPage.tsx"])["frontend_tests"]
     assert (
         "e5a_ecosystem_mappers.test.mjs"

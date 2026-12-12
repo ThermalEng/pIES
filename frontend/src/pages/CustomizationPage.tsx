@@ -42,87 +42,48 @@ import {
 } from '../components/ui'
 import {
   applyDeviceFormToText,
-  createTemplate,
-  deleteTemplate,
   diagnosticsFromApiError,
+  editEngineeringText,
   exportDeviceModel,
+  exportDeviceModelZip,
   formatArtifactDiagnostics,
   getEcosystemSettings,
   getMarketIndex,
-  getPublishedTemplate,
-  getTemplateDetail,
   importDeviceModel,
+  importDevicePackage,
   installEcosystemArtifact,
   installMarketArtifact,
   listEcosystemArtifacts,
-  listMyTemplates,
   mergeCatalogEntries,
   parseDeviceFormFromText,
-  editEngineeringText,
-  publishTemplate,
   requestMarketSubmitOtp,
   resolveArtifactLifecycleStatus,
-  saveTemplateDraft,
+  setArtifactPreferences,
   setEcosystemArtifactEnabled,
-  setTemplateEnabled,
   submitMarketArtifact,
   uninstallMemberArtifact,
   uploadPluginZip,
-  validateTemplateYaml,
+  validateDeviceModel,
+  validateDevicePackage,
   verifyMarketSubmitOtp,
 } from '../features/customization'
 import type {
   ArtifactKindDto,
   DeviceBasicFormState,
+  DeviceModelValidateResponseDto,
   EcosystemSettingsDto,
   LocalArtifactDto,
   MarketIndexItemDto,
   MarketSubmitResponseDto,
   ModelDiagnosticDto,
-  TemplateDto,
-  TemplateRevisionDto,
   UnifiedCatalogEntry,
 } from '../features/customization'
-import { isValidDeviceId } from '../features/modeling'
+import { buildYamlSkeleton, isValidDeviceId } from '../features/modeling'
+import { downloadBlob } from '../shared/download'
+import type { DeviceCategory, DeviceTier } from '../types'
 
-const TEMPLATE_SKELETON = [
-  'schema: ies.device-model',
-  'schema_version: "1.0.0"',
-  '',
-  'device:',
-  '  id: your.namespace.template_id',
-  '  names:',
-  '    zh-CN: 模板名称',
-  '    en-US: Template Name',
-  '',
-  'inputs: {}',
-  '# 示例（按需取消注释）:',
-  '# inputs:',
-  '#   properties:',
-  '#     peak_power_kw:',
-  '#       value:',
-  '#         type: number',
-  '#         unit: kW',
-  '#         valid_range: {minimum: 0, maximum: 1000}',
-  '',
-  'properties: {}',
-  '# cop:',
-  '#   value: 3.2',
-  '#   unit: "1"',
-  '#   valid_range: {minimum: 1, maximum: 10}',
-  '',
-  'interfaces: {}',
-  '# electricity_in:',
-  '#   type: in',
-  '#   carrier: electricity',
-  '#   unit: kW',
-  '#   valid_range: {minimum: 0, maximum: null}',
-  '',
-  'equations:',
-  '  variables: {}',
-  '  relations: []',
-  '',
-].join('\n')
+const INITIAL_DEVICE_SKELETON = buildYamlSkeleton()
+const DEVICE_CATEGORIES: readonly DeviceCategory[] = ['generation', 'conversion', 'storage', 'boundary', 'load', 'network']
 
 type MarketSection = 'models' | 'plugins'
 type PluginKindFilter = 'all' | Exclude<ArtifactKindDto, 'device_model'>
@@ -146,7 +107,6 @@ const PLUGIN_KINDS: readonly PluginKindFilter[] = [
 ]
 
 type PageTab = 'mine' | 'market'
-type EditorMode = 'list' | 'edit'
 
 function downloadTextFile(filename: string, text: string) {
   const blob = new Blob([text], { type: 'text/yaml;charset=utf-8' })
@@ -196,30 +156,27 @@ export default function CustomizationPage() {
   // 「市场与已安装」筛选
   const [pluginKindFilter, setPluginKindFilter] = useState<PluginKindFilter>('all')
   const [searchQuery, setSearchQuery] = useState('')
+  const [modelCatFilter, setModelCatFilter] = useState<'all' | DeviceCategory>('all')
+  const [modelTierFilter, setModelTierFilter] = useState<'all' | DeviceTier>('all')
+  const [modelCarrierFilter, setModelCarrierFilter] = useState<string>('all')
+  const [modelEconFilter, setModelEconFilter] = useState<'all' | 'yes' | 'no'>('all')
+  const [modelStateFilter, setModelStateFilter] = useState<'all' | 'local_installed' | 'local_uninstalled' | 'remote'>('all')
+  const [modelSeedFilter, setModelSeedFilter] = useState<'all' | 'yes' | 'no'>('all')
 
-  // 模板草稿状态（与既有 /custom 完全兼容）
-  const [templates, setTemplates] = useState<TemplateDto[] | null>(null)
-  const [listError, setListError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [mode, setMode] = useState<EditorMode>('list')
-  const [selected, setSelected] = useState<TemplateDto | null>(null)
-  const [slug, setSlug] = useState('')
-  const [yamlText, setYamlText] = useState(TEMPLATE_SKELETON)
-  const [description, setDescription] = useState('')
+  // 1.9.0 设备原型编辑器与静态校验
+  const [yamlText, setYamlText] = useState(INITIAL_DEVICE_SKELETON)
+  const [editorRevision, setEditorRevision] = useState('1')
   const [diagnostics, setDiagnostics] = useState<ModelDiagnosticDto[]>([])
+  const [validateInfo, setValidateInfo] = useState<DeviceModelValidateResponseDto | null>(null)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [revisionDetail, setRevisionDetail] = useState<{
-    revision: TemplateRevisionDto
-    summary: Record<string, unknown> | null
-  } | null>(null)
   const [showBasicForm, setShowBasicForm] = useState(false)
 
-  // 本地 .device.yaml 导入 & .algorithm.zip 上传
+  // 本地 .device.yaml / .device.zip 导入 & .algorithm.zip 上传
   const [importYaml, setImportYaml] = useState('')
+  const [importPackageFile, setImportPackageFile] = useState<File | null>(null)
   const [importFileName, setImportFileName] = useState<string | null>(null)
-  const [importRevision, setImportRevision] = useState('1')
-  const [importSha, setImportSha] = useState('')
+  const [importRevision, setImportRevision] = useState('')
   const [pluginFile, setPluginFile] = useState<File | null>(null)
   const [pluginSha, setPluginSha] = useState('')
   const [uploadBusy, setUploadBusy] = useState(false)
@@ -244,22 +201,6 @@ export default function CustomizationPage() {
   const [subBusy, setSubBusy] = useState(false)
   const [subError, setSubError] = useState<string | null>(null)
   const [subResult, setSubResult] = useState<MarketSubmitResponseDto | null>(null)
-
-  const reloadTemplates = useCallback(async (): Promise<TemplateDto[] | null> => {
-    setLoading(true)
-    setListError(null)
-    try {
-      const items = await listMyTemplates()
-      setTemplates(items)
-      return items
-    } catch (err) {
-      setListError(err instanceof Error ? err.message : String(err))
-      setTemplates(null)
-      return null
-    } finally {
-      setLoading(false)
-    }
-  }, [])
 
   const reloadEcosystem = useCallback(async () => {
     setEcoLoading(true)
@@ -290,9 +231,8 @@ export default function CustomizationPage() {
   }, [])
 
   useEffect(() => {
-    void reloadTemplates()
     void reloadEcosystem()
-  }, [reloadTemplates, reloadEcosystem])
+  }, [reloadEcosystem])
 
   // 设备基础表单双向同步视图（从 YAML 实时派生）
   const deviceForm: DeviceBasicFormState = useMemo(
@@ -314,180 +254,116 @@ export default function CustomizationPage() {
     [deviceForm, yamlText],
   )
 
-  const openEditor = useCallback(async (tpl: TemplateDto | null) => {
-    setActionError(null)
-    setDiagnostics([])
-    setRevisionDetail(null)
-    setSelected(tpl)
-    if (tpl) {
-      try {
-        const detail = await getTemplateDetail(tpl.template_id)
-        setYamlText(detail.document ? JSON.stringify(detail.document, null, 2) : TEMPLATE_SKELETON)
-        setDescription(detail.template.description ?? '')
-        setSlug(detail.template.slug ?? '')
-        setDiagnostics(detail.diagnostics)
-      } catch (err) {
-        setActionError(err instanceof Error ? err.message : String(err))
-        setYamlText(TEMPLATE_SKELETON)
-        setDescription('')
-        setSlug('')
-      }
-    } else {
-      setYamlText(TEMPLATE_SKELETON)
-      setDescription('')
-      setSlug('')
-    }
-    setMode('edit')
-  }, [])
-
-  const closeEditor = useCallback(() => {
-    setMode('list')
-    setSelected(null)
-    setDiagnostics([])
-    setRevisionDetail(null)
-    void reloadTemplates()
-  }, [reloadTemplates])
-
-  const handleValidate = useCallback(async () => {
+  const handleValidateDeviceYaml = useCallback(async () => {
     setBusy(true)
     setActionError(null)
+    setValidateInfo(null)
+    setDiagnostics([])
     try {
-      const result = await validateTemplateYaml(yamlText)
-      setDiagnostics(result.diagnostics)
-      if (!result.valid) {
+      const res = await validateDeviceModel(yamlText)
+      setValidateInfo(res)
+      setDiagnostics(res.diagnostics ?? [])
+      if (!res.valid) {
         setActionError(pt('ies.custom.validation_failed'))
       }
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err))
+      setActionError(errorMessage(err))
     } finally {
       setBusy(false)
     }
   }, [yamlText])
 
-  const handleSaveDraft = useCallback(async () => {
+  const handleImportFromEditor = useCallback(async () => {
     setBusy(true)
     setActionError(null)
+    setEcoActionError(null)
+    setEcoActionOk(null)
+    setDiagnostics([])
     try {
-      let createSlug = slug.trim()
-      if (!selected && !createSlug) {
-        const m = yamlText.match(/^\s{2}id:\s*["']?([^"'\s#]+)/m)
-        if (m) {
-          const parts = m[1].split('.')
-          createSlug = parts[parts.length - 1] || ''
-        }
-      }
-      const result = selected
-        ? await saveTemplateDraft(selected.template_id, yamlText, description)
-        : await createTemplate(createSlug || 'my-device', yamlText, description || null)
-      setSelected(result)
-      setDiagnostics([])
-      await reloadTemplates()
+      const rev = Math.max(1, Number.parseInt(editorRevision, 10) || 1)
+      const created = await importDeviceModel({
+        yaml_text: yamlText,
+        revision: rev,
+        source_origin: 'local_upload',
+      })
+      setEcoActionOk(pt('ies.eco.import_ok', { id: created.stable_id, status: created.approval_status }))
+      await reloadEcosystem()
     } catch (err) {
       const diags = diagnosticsFromApiError(err)
-      if (diags.length > 0) {
-        setDiagnostics(diags)
-        setActionError(pt('ies.custom.validation_failed'))
-      } else {
-        setActionError(err instanceof Error ? err.message : String(err))
-      }
+      if (diags.length > 0) setDiagnostics(diags)
+      setActionError(errorMessage(err))
     } finally {
       setBusy(false)
     }
-  }, [selected, yamlText, slug, description, reloadTemplates])
-
-  const handlePublish = useCallback(async () => {
-    if (!selected) return
-    setBusy(true)
-    setActionError(null)
-    try {
-      const result = await publishTemplate(selected.template_id)
-      setRevisionDetail({ revision: result.revision, summary: {} })
-      setDiagnostics([])
-      const list = await reloadTemplates()
-      const updated = list?.find((item) => item.template_id === selected.template_id) ?? null
-      if (updated) setSelected(updated)
-    } catch (err) {
-      const diags = diagnosticsFromApiError(err)
-      if (diags.length > 0) {
-        setDiagnostics(diags)
-        setActionError(pt('ies.custom.validation_failed'))
-      } else {
-        setActionError(err instanceof Error ? err.message : String(err))
-      }
-    } finally {
-      setBusy(false)
-    }
-  }, [selected, reloadTemplates])
-
-  const handleToggleEnabled = useCallback(async (tpl: TemplateDto, enabled: boolean) => {
-    setBusy(true)
-    setActionError(null)
-    try {
-      await setTemplateEnabled(tpl.template_id, enabled)
-      await reloadTemplates()
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(false)
-    }
-  }, [reloadTemplates])
-
-  const handleDelete = useCallback(async (tpl: TemplateDto) => {
-    setBusy(true)
-    setActionError(null)
-    try {
-      await deleteTemplate(tpl.template_id)
-      await reloadTemplates()
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(false)
-    }
-  }, [reloadTemplates])
-
-  const showPublished = useCallback(async (tpl: TemplateDto) => {
-    setBusy(true)
-    setActionError(null)
-    try {
-      const detail = await getPublishedTemplate(tpl.template_id)
-      setSelected(detail.template)
-      setRevisionDetail({ revision: detail.revision, summary: detail.summary })
-      if (detail.document) {
-        setYamlText(JSON.stringify(detail.document, null, 2))
-      }
-      setMode('edit')
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(false)
-    }
-  }, [])
+  }, [editorRevision, reloadEcosystem, yamlText])
 
   const yamlIdValid = useMemo(() => {
     const m = yamlText.match(/^\s{2}id:\s*["']?([^"'\s#]+)/m)
     return !m || isValidDeviceId(m[1])
   }, [yamlText])
 
+  const handleValidateUploadFile = async () => {
+    setUploadBusy(true)
+    setEcoActionError(null)
+    setEcoActionOk(null)
+    setDiagnostics([])
+    setValidateInfo(null)
+    try {
+      const res = importPackageFile
+        ? await validateDevicePackage(importPackageFile)
+        : await validateDeviceModel(importYaml)
+      setValidateInfo(res)
+      setDiagnostics(res.diagnostics ?? [])
+      if (!res.valid) {
+        setEcoActionError(pt('ies.custom.validation_failed'))
+      } else {
+        setEcoActionOk(
+          pt('ies.eco.validate_device_ok', {
+            id: res.device_id ?? String(res.summary?.stable_id ?? ''),
+            category: res.category ?? 'conversion',
+            tier: res.tier ?? 'generic',
+          }),
+        )
+      }
+    } catch (err) {
+      setEcoActionError(errorMessage(err))
+    } finally {
+      setUploadBusy(false)
+    }
+  }
+
   // 本地导入与插件上传
   const handleImportDevice = async () => {
-    if (!importYaml.trim()) return
+    if (!importPackageFile && !importYaml.trim()) return
     setUploadBusy(true)
     setEcoActionError(null)
     setEcoActionOk(null)
     try {
-      const rev = Math.max(1, Number.parseInt(importRevision, 10) || 1)
-      const created = await importDeviceModel({
-        yaml_text: importYaml,
-        revision: rev,
-        expected_sha256: importSha.trim() || null,
-        source_origin: 'local_upload',
-      })
+      const revTrim = importRevision.trim()
+      if (revTrim && (!/^\d+$/.test(revTrim) || Number.parseInt(revTrim, 10) < 1)) {
+        setEcoActionError(locale === 'zh' ? '修订号必须为正整数' : 'Revision must be a positive integer')
+        return
+      }
+      const created = importPackageFile
+        ? await importDevicePackage({
+            file: importPackageFile,
+            ...(revTrim ? { revision: Number.parseInt(revTrim, 10) } : {}),
+            source_origin: 'local_upload',
+          })
+        : await importDeviceModel({
+            yaml_text: importYaml,
+            revision: revTrim ? Number.parseInt(revTrim, 10) : 1,
+            source_origin: 'local_upload',
+          })
       setEcoActionOk(pt('ies.eco.import_ok', { id: created.stable_id, status: created.approval_status }))
       setImportYaml('')
+      setImportPackageFile(null)
       setImportFileName(null)
-      setImportSha('')
+      setImportRevision('')
       await reloadEcosystem()
     } catch (err) {
+      const diags = diagnosticsFromApiError(err)
+      if (diags.length > 0) setDiagnostics(diags)
       setEcoActionError(errorMessage(err))
     } finally {
       setUploadBusy(false)
@@ -522,6 +398,35 @@ export default function CustomizationPage() {
     try {
       const res = await exportDeviceModel(artifactId)
       downloadTextFile(res.filename, res.yaml_text)
+    } catch (err) {
+      setEcoActionError(errorMessage(err))
+    } finally {
+      setEcoBusyKey(null)
+    }
+  }
+
+  const handleExportDeviceZip = async (artifactId: number, stableId: string, version: string) => {
+    setEcoBusyKey(`export-zip-${artifactId}`)
+    setEcoActionError(null)
+    try {
+      const blob = await exportDeviceModelZip(artifactId)
+      downloadBlob(blob, `${stableId}-r${version}.device.zip`)
+    } catch (err) {
+      setEcoActionError(errorMessage(err))
+    } finally {
+      setEcoBusyKey(null)
+    }
+  }
+
+  const handleTogglePreference = async (
+    artifactId: number,
+    patch: { in_palette?: boolean; pinned?: boolean },
+  ) => {
+    setEcoBusyKey(`pref-${artifactId}`)
+    setEcoActionError(null)
+    try {
+      const updated = await setArtifactPreferences(artifactId, patch)
+      setLocalArtifacts((prev) => prev.map((a) => (a.id === updated.id ? updated : a)))
     } catch (err) {
       setEcoActionError(errorMessage(err))
     } finally {
@@ -691,6 +596,7 @@ export default function CustomizationPage() {
         entry.description,
         entry.publisher ?? '',
         entry.maintainerEmail ?? '',
+        ...entry.tags,
       ].some((v) => v.toLowerCase().includes(q)),
     )
   }, [mergedEntries, searchQuery])
@@ -700,16 +606,42 @@ export default function CustomizationPage() {
     [searchedEntries],
   )
 
+  const allModelCarriers = useMemo(() => {
+    const s = new Set<string>()
+    for (const e of modelEntries) {
+      for (const c of e.deviceSummary?.carriers ?? []) s.add(c)
+    }
+    return [...s].sort()
+  }, [modelEntries])
+
+  const filteredModelEntries = useMemo(
+    () =>
+      modelEntries.filter((entry) => {
+        const ds = entry.deviceSummary
+        if (modelCatFilter !== 'all' && ds?.category !== modelCatFilter) return false
+        if (modelTierFilter !== 'all' && ds?.tier !== modelTierFilter) return false
+        if (modelCarrierFilter !== 'all' && !(ds?.carriers ?? []).includes(modelCarrierFilter)) return false
+        if (modelEconFilter === 'yes' && !ds?.has_economics) return false
+        if (modelEconFilter === 'no' && ds?.has_economics) return false
+        if (modelStateFilter !== 'all' && entry.memberState !== modelStateFilter) return false
+        const hasSeed = Boolean(ds?.seed_datasets && ds.seed_datasets.length > 0)
+        if (modelSeedFilter === 'yes' && !hasSeed) return false
+        if (modelSeedFilter === 'no' && hasSeed) return false
+        return true
+      }),
+    [modelEntries, modelCatFilter, modelTierFilter, modelCarrierFilter, modelEconFilter, modelStateFilter, modelSeedFilter],
+  )
+
   const pluginEntries = useMemo(
     () => searchedEntries.filter((entry) => entry.kind !== 'device_model'),
     [searchedEntries],
   )
 
   const visibleCatalogEntries = useMemo(() => {
-    if (marketSection === 'models') return modelEntries
+    if (marketSection === 'models') return filteredModelEntries
     if (pluginKindFilter === 'all') return pluginEntries
     return pluginEntries.filter((entry) => entry.kind === pluginKindFilter)
-  }, [marketSection, modelEntries, pluginEntries, pluginKindFilter])
+  }, [marketSection, filteredModelEntries, pluginEntries, pluginKindFilter])
 
   return (
     <div className="ies-custom-page">
@@ -792,7 +724,67 @@ export default function CustomizationPage() {
                     aria-label={pt('ies.eco.search_placeholder')}
                   />
                 </div>
-                {marketSection === 'plugins' ? (
+                {marketSection === 'models' ? (
+                  <div className="ies-form-row" style={{ gap: 'var(--ies-space-2)', flexWrap: 'wrap' }}>
+                    <Select
+                      aria-label={pt('ies.eco.filter_category')}
+                      value={modelCatFilter}
+                      onChange={(e) => setModelCatFilter(e.target.value as 'all' | DeviceCategory)}
+                    >
+                      <option value="all">{pt('ies.eco.filter_category')}: {pt('ies.eco.all')}</option>
+                      {DEVICE_CATEGORIES.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </Select>
+                    <Select
+                      aria-label={pt('ies.eco.filter_tier')}
+                      value={modelTierFilter}
+                      onChange={(e) => setModelTierFilter(e.target.value as 'all' | DeviceTier)}
+                    >
+                      <option value="all">{pt('ies.eco.filter_tier')}: {pt('ies.eco.all')}</option>
+                      <option value="generic">generic</option>
+                      <option value="specialized">specialized</option>
+                    </Select>
+                    <Select
+                      aria-label={pt('ies.eco.filter_carrier')}
+                      value={modelCarrierFilter}
+                      onChange={(e) => setModelCarrierFilter(e.target.value)}
+                    >
+                      <option value="all">{pt('ies.eco.filter_carrier')}: {pt('ies.eco.all')}</option>
+                      {allModelCarriers.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </Select>
+                    <Select
+                      aria-label={pt('ies.eco.filter_has_econ')}
+                      value={modelEconFilter}
+                      onChange={(e) => setModelEconFilter(e.target.value as 'all' | 'yes' | 'no')}
+                    >
+                      <option value="all">{pt('ies.eco.filter_has_econ')}: {pt('ies.eco.all')}</option>
+                      <option value="yes">{pt('ies.eco.yes')}</option>
+                      <option value="no">{pt('ies.eco.no')}</option>
+                    </Select>
+                    <Select
+                      aria-label={pt('ies.eco.filter_state')}
+                      value={modelStateFilter}
+                      onChange={(e) => setModelStateFilter(e.target.value as 'all' | 'local_installed' | 'local_uninstalled' | 'remote')}
+                    >
+                      <option value="all">{pt('ies.eco.filter_state')}: {pt('ies.eco.all')}</option>
+                      <option value="local_installed">{pt('ies.eco.state_local_installed')}</option>
+                      <option value="local_uninstalled">{pt('ies.eco.state_local_uninstalled')}</option>
+                      <option value="remote">{pt('ies.eco.state_remote')}</option>
+                    </Select>
+                    <Select
+                      aria-label={pt('ies.eco.filter_seed')}
+                      value={modelSeedFilter}
+                      onChange={(e) => setModelSeedFilter(e.target.value as 'all' | 'yes' | 'no')}
+                    >
+                      <option value="all">{pt('ies.eco.filter_seed')}: {pt('ies.eco.all')}</option>
+                      <option value="yes">{pt('ies.eco.yes')}</option>
+                      <option value="no">{pt('ies.eco.no')}</option>
+                    </Select>
+                  </div>
+                ) : (
                   <div className="ies-segmented" role="group" aria-label={pt('ies.eco.filter_plugin_kind')}>
                     {PLUGIN_KINDS.map((kind) => (
                       <button
@@ -806,7 +798,7 @@ export default function CustomizationPage() {
                       </button>
                     ))}
                   </div>
-                ) : null}
+                )}
                 <Button size="sm" variant="secondary" onClick={() => void reloadEcosystem()} loading={ecoLoading}>
                   {pt('ies.eco.refresh')}
                 </Button>
@@ -874,6 +866,56 @@ export default function CustomizationPage() {
                               ) : null}
                               {entry.license ? <span>{pt('ies.eco.license')}：{entry.license}</span> : null}
                               {entry.sha256 ? <span>SHA-256：<code>{entry.sha256.slice(0, 12)}…</code></span> : null}
+                            </div>
+                          ) : null}
+                          {entry.kind === 'device_model' && entry.deviceSummary ? (
+                            <div className="ies-custom-card__meta" style={{ marginTop: 4, flexWrap: 'wrap', gap: '6px' }}>
+                              {entry.deviceSummary.category ? (
+                                <Badge variant="neutral" size="sm" label={entry.deviceSummary.category} />
+                              ) : null}
+                              {entry.deviceSummary.tier ? (
+                                <Badge variant={entry.deviceSummary.tier === 'generic' ? 'primary' : 'neutral'} size="sm" label={entry.deviceSummary.tier} />
+                              ) : null}
+                              {entry.deviceSummary.asset_origin ? (
+                                <Badge variant="neutral" size="sm" label={entry.deviceSummary.asset_origin} />
+                              ) : null}
+                              {entry.deviceSummary.ports && entry.deviceSummary.ports.length > 0 ? (
+                                <span className="ies-text-note">
+                                  {pt('ies.eco.summary_ports')}: {entry.deviceSummary.ports.map((p) => `${p.id}(${p.type}:${p.carrier})`).join(', ')}
+                                </span>
+                              ) : null}
+                              {entry.deviceSummary.key_properties && entry.deviceSummary.key_properties.length > 0 ? (
+                                <span className="ies-text-note">
+                                  {pt('ies.eco.summary_props')}: {entry.deviceSummary.key_properties.map((p) => `${p.id}=${p.value ?? ''}${p.unit ? p.unit : ''}`).join(', ')}
+                                </span>
+                              ) : null}
+                              {entry.deviceSummary.has_economics ? (
+                                <>
+                                  <Badge variant="info" size="sm" label={pt('ies.eco.summary_econ')} />
+                                  {entry.deviceSummary.economics_summary ? (
+                                    <span className="ies-text-note">
+                                      {[
+                                        ...(entry.deviceSummary.economics_summary.construction ?? []).flatMap((c) => [
+                                          ...(c.fixed ? [`${c.id}:${c.fixed.value}${c.fixed.unit}`] : []),
+                                          ...(c.linear ?? []).map((l) => `${l.property}:${l.unit_cost.value}${l.unit_cost.unit}`),
+                                        ]),
+                                        ...(entry.deviceSummary.economics_summary.maintenance ?? [])
+                                          .filter((m) => m.unit_cost)
+                                          .map((m) => `${m.id}:${m.unit_cost!.value}${m.unit_cost!.unit}`),
+                                        ...(entry.deviceSummary.economics_summary.energy_tariffs ?? []).map(
+                                          (tf) => `${tf.interface}:${tf.value ? `${tf.value.value}${tf.value.unit}` : tf.pricing_kind}`,
+                                        ),
+                                      ].join(' · ')}
+                                    </span>
+                                  ) : null}
+                                </>
+                              ) : null}
+                              {entry.deviceSummary.seed_datasets && entry.deviceSummary.seed_datasets.length > 0 ? (
+                                <Badge variant="info" size="sm" label={pt('ies.eco.summary_seeds', { count: entry.deviceSummary.seed_datasets.length })} />
+                              ) : null}
+                              {entry.tags.length > 0 ? (
+                                <span className="ies-text-note">#{entry.tags.join(' #')}</span>
+                              ) : null}
                             </div>
                           ) : null}
                         </div>
@@ -961,16 +1003,47 @@ export default function CustomizationPage() {
                                 {pt('ies.eco.upgrade_to', { ver: entry.remoteVersionOrRevision ?? '' })}
                               </Button>
                             ) : null}
+                            {entry.kind === 'device_model' && entry.memberState === 'local_installed' && entry.localArtifact ? (
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant={entry.localArtifact.pinned ? 'primary' : 'secondary'}
+                                  disabled={ecoBusyKey !== null}
+                                  onClick={() => void handleTogglePreference(entry.localArtifact!.id, { pinned: !entry.localArtifact!.pinned })}
+                                >
+                                  {entry.localArtifact.pinned ? `★ ${pt('ies.eco.unpin')}` : `☆ ${pt('ies.eco.pin')}`}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant={entry.localArtifact.in_palette ? 'primary' : 'secondary'}
+                                  disabled={ecoBusyKey !== null}
+                                  onClick={() => void handleTogglePreference(entry.localArtifact!.id, { in_palette: !entry.localArtifact!.in_palette })}
+                                >
+                                  {entry.localArtifact.in_palette ? pt('ies.eco.palette_remove') : pt('ies.eco.palette_add')}
+                                </Button>
+                              </>
+                            ) : null}
                             {entry.kind === 'device_model' && entry.localArtifact ? (
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                loading={ecoBusyKey === `export-${entry.localArtifact.id}`}
-                                disabled={ecoBusyKey !== null}
-                                onClick={() => void handleExportDevice(entry.localArtifact!.id)}
-                              >
-                                {pt('ies.eco.export_device')}
-                              </Button>
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  loading={ecoBusyKey === `export-${entry.localArtifact.id}`}
+                                  disabled={ecoBusyKey !== null}
+                                  onClick={() => void handleExportDevice(entry.localArtifact!.id)}
+                                >
+                                  {pt('ies.eco.export_device')}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  loading={ecoBusyKey === `export-zip-${entry.localArtifact.id}`}
+                                  disabled={ecoBusyKey !== null}
+                                  onClick={() => void handleExportDeviceZip(entry.localArtifact!.id, entry.id, entry.localArtifact!.version)}
+                                >
+                                  {pt('ies.eco.export_zip')}
+                                </Button>
+                              </>
                             ) : null}
                             <Link
                               to={detailHref}
@@ -991,9 +1064,9 @@ export default function CustomizationPage() {
         </div>
       ) : (
         <div className="ies-stack" style={{ marginTop: 'var(--ies-space-4)' }}>
-          {/* 1. 模板草稿管理（完全保留 /custom 既有选择器与工作流） */}
+          {/* 1. 1.9.0 自包含设备原型编辑器与静态校验（不依赖全局模板注册） */}
           <Card
-            title={pt('ies.eco.templates_section')}
+            title={pt('ies.eco.device_editor_title')}
             actions={
               <div className="ies-flex">
                 {canSubmitToMarket ? (
@@ -1011,392 +1084,318 @@ export default function CustomizationPage() {
                     {pt('ies.eco.submit_market_btn')}
                   </Button>
                 ) : null}
-                <Button variant="primary" size="sm" onClick={() => void openEditor(null)}>
-                  {pt('ies.custom.create')}
+                <Button variant="secondary" size="sm" onClick={() => setShowBasicForm((v) => !v)}>
+                  {pt('ies.eco.toggle_basic_form')}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setYamlText(buildYamlSkeleton())
+                    setDiagnostics([])
+                    setValidateInfo(null)
+                    setActionError(null)
+                  }}
+                >
+                  {pt('ies.modeling.yaml.reset')}
                 </Button>
               </div>
             }
           >
-            {listError ? <Alert variant="error" title={listError} closable onClose={() => setListError(null)} /> : null}
-
-            {mode === 'list' ? (
-              <div className="ies-custom-list">
-                {loading ? <Spinner size="lg" /> : null}
-                {templates !== null && templates.length === 0 ? (
-                  <p className="ies-custom-empty">{pt('ies.custom.empty')}</p>
-                ) : null}
-                {templates?.map((tpl) => (
-                  <div key={tpl.id} className="ies-custom-card">
-                    <div className="ies-custom-card__head">
-                      <button type="button" className="ies-custom-card__name" onClick={() => void openEditor(tpl)}>
-                        {tpl.template_id}
-                      </button>
-                      <Badge
-                        variant={tpl.status === 'published' ? 'success' : tpl.status === 'disabled' ? 'warning' : 'neutral'}
-                        size="sm"
-                        label={pt(`ies.custom.status.${tpl.status}`)}
+            <div className="ies-custom-editor">
+              {showBasicForm && deviceForm.valid ? (
+                <div className="ies-subblock">
+                  <h3>{pt('ies.eco.basic_form_title')}</h3>
+                  <div className="ies-form-grid">
+                    <FormField label="device.id" htmlFor="ies-device-form-id">
+                      <Input
+                        id="ies-device-form-id"
+                        value={deviceForm.deviceId}
+                        onChange={(e) => updateDeviceForm({ deviceId: e.target.value })}
                       />
-                    </div>
-                    <div className="ies-custom-card__meta">
-                      {tpl.description ? <span className="ies-custom-card__desc">{tpl.description}</span> : null}
-                      {tpl.slug ? <span>slug: {tpl.slug}</span> : null}
-                      {tpl.public_namespace ? <span>ns: {tpl.public_namespace.slice(0, 6)}…</span> : null}
-                      <span>
-                        {pt('ies.custom.draft_rev')}: {tpl.draft_revision}
-                      </span>
-                      <span>
-                        {pt('ies.custom.published_rev')}: {tpl.published_revision}
-                      </span>
-                    </div>
-                    <div className="ies-custom-card__actions">
-                      {tpl.published_revision > 0 ? (
-                        <>
-                          <Button variant="secondary" size="sm" disabled={busy} onClick={() => void showPublished(tpl)}>
-                            {pt('ies.custom.view_published')}
-                          </Button>
-                          <Button variant="secondary" size="sm" disabled={busy} onClick={() => void handleToggleEnabled(tpl, tpl.status === 'disabled')}>
-                            {tpl.status === 'disabled' ? pt('ies.custom.enable') : pt('ies.custom.disable')}
-                          </Button>
-                        </>
-                      ) : (
-                        <Button variant="danger-outline" size="sm" disabled={busy} onClick={() => void handleDelete(tpl)}>
-                          {pt('ies.custom.delete')}
-                        </Button>
-                      )}
-                    </div>
+                    </FormField>
+                    <FormField label="names.zh-CN" htmlFor="ies-device-form-zh">
+                      <Input
+                        id="ies-device-form-zh"
+                        value={deviceForm.nameZh}
+                        onChange={(e) => updateDeviceForm({ nameZh: e.target.value })}
+                      />
+                    </FormField>
+                    <FormField label="names.en-US" htmlFor="ies-device-form-en">
+                      <Input
+                        id="ies-device-form-en"
+                        value={deviceForm.nameEn}
+                        onChange={(e) => updateDeviceForm({ nameEn: e.target.value })}
+                      />
+                    </FormField>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <div className="ies-custom-editor">
-                <div className="ies-custom-editor__head">
-                  <Button variant="ghost" size="sm" onClick={closeEditor}>
-                    ← {pt('ies.custom.back')}
-                  </Button>
-                  <h2>{selected ? selected.template_id : pt('ies.custom.new_template')}</h2>
-                  {selected ? (
-                    <Badge variant={selected.status === 'published' ? 'success' : 'neutral'} size="sm" label={pt(`ies.custom.status.${selected.status}`)} />
-                  ) : null}
-                  <Button variant="secondary" size="sm" onClick={() => setShowBasicForm((v) => !v)}>
-                    {pt('ies.eco.toggle_basic_form')}
-                  </Button>
-                </div>
-
-                {!selected ? (
-                  <>
-                    <label className="ies-form-label" htmlFor="ies-custom-slug">
-                      slug {pt('ies.custom.slug_hint')}
-                    </label>
-                    <input
-                      id="ies-custom-slug"
-                      className="ies-input"
-                      value={slug}
-                      onChange={(e) => setSlug(e.target.value)}
-                      maxLength={64}
-                      placeholder="my-heat-pump"
-                      pattern="[a-z0-9]+([._-][a-z0-9]+)*"
-                      aria-label="slug"
-                    />
-                  </>
-                ) : (
-                  <div className="ies-custom-id-display">
-                    <span>slug: {selected.slug ?? '—'}</span>
-                    {' · '}
-                    <span>namespace: {selected.public_namespace ?? '—'}</span>
-                    {' · '}
-                    <span>完整 ID: {selected.template_id}</span>
-                  </div>
-                )}
-
-                {showBasicForm && deviceForm.valid ? (
-                  <div className="ies-subblock">
-                    <h3>{pt('ies.eco.basic_form_title')}</h3>
-                    <div className="ies-form-grid">
-                      <FormField label="device.id" htmlFor="ies-device-form-id">
-                        <Input
-                          id="ies-device-form-id"
-                          value={deviceForm.deviceId}
-                          onChange={(e) => updateDeviceForm({ deviceId: e.target.value })}
-                        />
-                      </FormField>
-                      <FormField label="names.zh-CN" htmlFor="ies-device-form-zh">
-                        <Input
-                          id="ies-device-form-zh"
-                          value={deviceForm.nameZh}
-                          onChange={(e) => updateDeviceForm({ nameZh: e.target.value })}
-                        />
-                      </FormField>
-                      <FormField label="names.en-US" htmlFor="ies-device-form-en">
-                        <Input
-                          id="ies-device-form-en"
-                          value={deviceForm.nameEn}
-                          onChange={(e) => updateDeviceForm({ nameEn: e.target.value })}
-                        />
-                      </FormField>
+                  <div style={{ marginTop: 'var(--ies-space-3)' }}>
+                    <div className="ies-flex" style={{ justifyContent: 'space-between' }}>
+                      <strong>properties ({deviceForm.properties.length})</strong>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() =>
+                          updateDeviceForm({
+                            properties: [
+                              ...deviceForm.properties,
+                              { name: `prop_${deviceForm.properties.length + 1}`, value: '1', unit: '1', min: '0', max: '' },
+                            ],
+                          })
+                        }
+                      >
+                        + {pt('ies.eco.add_property')}
+                      </Button>
                     </div>
-                    <div style={{ marginTop: 'var(--ies-space-3)' }}>
-                      <div className="ies-flex" style={{ justifyContent: 'space-between' }}>
-                        <strong>properties ({deviceForm.properties.length})</strong>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() =>
-                            updateDeviceForm({
-                              properties: [
-                                ...deviceForm.properties,
-                                { name: `prop_${deviceForm.properties.length + 1}`, value: '1', unit: '1', min: '0', max: '' },
-                              ],
-                            })
-                          }
-                        >
-                          + {pt('ies.eco.add_property')}
-                        </Button>
+                    {deviceForm.properties.map((row, idx) => (
+                      <div key={idx} className="ies-form-row" style={{ marginTop: 'var(--ies-space-2)', flexWrap: 'wrap' }}>
+                        <Input
+                          value={row.name}
+                          aria-label={`prop-name-${idx}`}
+                          placeholder="name"
+                          onChange={(e) => {
+                            const next = [...deviceForm.properties]
+                            next[idx] = { ...row, name: e.target.value }
+                            updateDeviceForm({ properties: next })
+                          }}
+                        />
+                        <Input
+                          value={row.value}
+                          aria-label={`prop-value-${idx}`}
+                          placeholder="value"
+                          onChange={(e) => {
+                            const next = [...deviceForm.properties]
+                            next[idx] = { ...row, value: e.target.value }
+                            updateDeviceForm({ properties: next })
+                          }}
+                        />
+                        <Input
+                          value={row.unit}
+                          aria-label={`prop-unit-${idx}`}
+                          placeholder="unit"
+                          onChange={(e) => {
+                            const next = [...deviceForm.properties]
+                            next[idx] = { ...row, unit: e.target.value }
+                            updateDeviceForm({ properties: next })
+                          }}
+                        />
+                        {(['label', 'description'] as const).map((field) => {
+                          const language = locale === 'zh' ? 'zh-CN' : 'en-US'
+                          const label = field === 'label'
+                            ? (locale === 'zh' ? '显示名' : 'Display name')
+                            : (locale === 'zh' ? '工程说明' : 'Engineering description')
+                          return (
+                            <Input
+                              key={field}
+                              aria-label={`${row.name} ${label}`}
+                              placeholder={label}
+                              value={row.engineeringSemantics?.[field]?.[language] ?? ''}
+                              onChange={(e) => {
+                                const next = [...deviceForm.properties]
+                                next[idx] = { ...row, engineeringSemantics: editEngineeringText(row.engineeringSemantics, field, language, e.target.value) }
+                                updateDeviceForm({ properties: next })
+                              }}
+                            />
+                          )
+                        })}
                       </div>
-                      {deviceForm.properties.map((row, idx) => (
-                        <div key={idx} className="ies-form-row" style={{ marginTop: 'var(--ies-space-2)', flexWrap: 'wrap' }}>
-                          <Input
-                            value={row.name}
-                            aria-label={`prop-name-${idx}`}
-                            placeholder="name"
-                            onChange={(e) => {
-                              const next = [...deviceForm.properties]
-                              next[idx] = { ...row, name: e.target.value }
-                              updateDeviceForm({ properties: next })
-                            }}
-                          />
-                          <Input
-                            value={row.value}
-                            aria-label={`prop-value-${idx}`}
-                            placeholder="value"
-                            onChange={(e) => {
-                              const next = [...deviceForm.properties]
-                              next[idx] = { ...row, value: e.target.value }
-                              updateDeviceForm({ properties: next })
-                            }}
-                          />
-                          <Input
-                            value={row.unit}
-                            aria-label={`prop-unit-${idx}`}
-                            placeholder="unit"
-                            onChange={(e) => {
-                              const next = [...deviceForm.properties]
-                              next[idx] = { ...row, unit: e.target.value }
-                              updateDeviceForm({ properties: next })
-                            }}
-                          />
-                          {(['label', 'description'] as const).map((field) => {
-                            const language = locale === 'zh' ? 'zh-CN' : 'en-US'
-                            const label = field === 'label'
-                              ? (locale === 'zh' ? '显示名' : 'Display name')
-                              : (locale === 'zh' ? '工程说明' : 'Engineering description')
-                            return (
-                              <Input
-                                key={field}
-                                aria-label={`${row.name} ${label}`}
-                                placeholder={label}
-                                value={row.engineeringSemantics?.[field]?.[language] ?? ''}
-                                onChange={(e) => {
-                                  const next = [...deviceForm.properties]
-                                  next[idx] = { ...row, engineeringSemantics: editEngineeringText(row.engineeringSemantics, field, language, e.target.value) }
-                                  updateDeviceForm({ properties: next })
-                                }}
-                              />
-                            )
-                          })}
-                        </div>
-                      ))}
+                    ))}
+                  </div>
+                  <div style={{ marginTop: 'var(--ies-space-3)' }}>
+                    <div className="ies-flex" style={{ justifyContent: 'space-between' }}>
+                      <strong>interfaces ({deviceForm.interfaces.length})</strong>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() =>
+                          updateDeviceForm({
+                            interfaces: [
+                              ...deviceForm.interfaces,
+                              { name: `port_${deviceForm.interfaces.length + 1}`, type: 'in', carrier: 'electricity', unit: 'kW' },
+                            ],
+                          })
+                        }
+                      >
+                        + {pt('ies.eco.add_interface')}
+                      </Button>
                     </div>
-                    <div style={{ marginTop: 'var(--ies-space-3)' }}>
-                      <div className="ies-flex" style={{ justifyContent: 'space-between' }}>
-                        <strong>interfaces ({deviceForm.interfaces.length})</strong>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() =>
-                            updateDeviceForm({
-                              interfaces: [
-                                ...deviceForm.interfaces,
-                                { name: `port_${deviceForm.interfaces.length + 1}`, type: 'in', carrier: 'electricity', unit: 'kW' },
-                              ],
-                            })
-                          }
+                    {deviceForm.interfaces.map((row, idx) => (
+                      <div key={idx} className="ies-form-row" style={{ marginTop: 'var(--ies-space-2)', flexWrap: 'wrap' }}>
+                        <Input
+                          value={row.name}
+                          aria-label={`iface-name-${idx}`}
+                          placeholder="name"
+                          onChange={(e) => {
+                            const next = [...deviceForm.interfaces]
+                            next[idx] = { ...row, name: e.target.value }
+                            updateDeviceForm({ interfaces: next })
+                          }}
+                        />
+                        <Select
+                          value={row.type}
+                          aria-label={`iface-type-${idx}`}
+                          onChange={(e) => {
+                            const next = [...deviceForm.interfaces]
+                            next[idx] = { ...row, type: e.target.value }
+                            updateDeviceForm({ interfaces: next })
+                          }}
                         >
-                          + {pt('ies.eco.add_interface')}
-                        </Button>
+                          <option value="in">in</option>
+                          <option value="out">out</option>
+                          <option value="bidirectional">bidirectional</option>
+                          <option value="predefined">predefined</option>
+                          <option value="blind">blind</option>
+                        </Select>
+                        <Input
+                          value={row.carrier}
+                          aria-label={`iface-carrier-${idx}`}
+                          placeholder="carrier"
+                          onChange={(e) => {
+                            const next = [...deviceForm.interfaces]
+                            next[idx] = { ...row, carrier: e.target.value }
+                            updateDeviceForm({ interfaces: next })
+                          }}
+                        />
+                        {(['label', 'direction'] as const).map((field) => {
+                          const language = locale === 'zh' ? 'zh-CN' : 'en-US'
+                          const label = field === 'label'
+                            ? (locale === 'zh' ? '显示名' : 'Display name')
+                            : (locale === 'zh' ? '方向说明' : 'Direction guidance')
+                          return (
+                            <Input
+                              key={field}
+                              aria-label={`${row.name} ${label}`}
+                              placeholder={label}
+                              value={row.engineeringSemantics?.[field]?.[language] ?? ''}
+                              onChange={(e) => {
+                                const next = [...deviceForm.interfaces]
+                                next[idx] = { ...row, engineeringSemantics: editEngineeringText(row.engineeringSemantics, field, language, e.target.value) }
+                                updateDeviceForm({ interfaces: next })
+                              }}
+                            />
+                          )
+                        })}
                       </div>
-                      {deviceForm.interfaces.map((row, idx) => (
-                        <div key={idx} className="ies-form-row" style={{ marginTop: 'var(--ies-space-2)', flexWrap: 'wrap' }}>
-                          <Input
-                            value={row.name}
-                            aria-label={`iface-name-${idx}`}
-                            placeholder="name"
-                            onChange={(e) => {
-                              const next = [...deviceForm.interfaces]
-                              next[idx] = { ...row, name: e.target.value }
-                              updateDeviceForm({ interfaces: next })
-                            }}
-                          />
-                          <Select
-                            value={row.type}
-                            aria-label={`iface-type-${idx}`}
-                            onChange={(e) => {
-                              const next = [...deviceForm.interfaces]
-                              next[idx] = { ...row, type: e.target.value }
-                              updateDeviceForm({ interfaces: next })
-                            }}
-                          >
-                            <option value="in">in</option>
-                            <option value="out">out</option>
-                            <option value="bidirectional">bidirectional</option>
-                            <option value="predefined">predefined</option>
-                            <option value="blind">blind</option>
-                          </Select>
-                          <Input
-                            value={row.carrier}
-                            aria-label={`iface-carrier-${idx}`}
-                            placeholder="carrier"
-                            onChange={(e) => {
-                              const next = [...deviceForm.interfaces]
-                              next[idx] = { ...row, carrier: e.target.value }
-                              updateDeviceForm({ interfaces: next })
-                            }}
-                          />
-                          {(['label', 'direction'] as const).map((field) => {
-                            const language = locale === 'zh' ? 'zh-CN' : 'en-US'
-                            const label = field === 'label'
-                              ? (locale === 'zh' ? '显示名' : 'Display name')
-                              : (locale === 'zh' ? '方向说明' : 'Direction guidance')
-                            return (
-                              <Input
-                                key={field}
-                                aria-label={`${row.name} ${label}`}
-                                placeholder={label}
-                                value={row.engineeringSemantics?.[field]?.[language] ?? ''}
-                                onChange={(e) => {
-                                  const next = [...deviceForm.interfaces]
-                                  next[idx] = { ...row, engineeringSemantics: editEngineeringText(row.engineeringSemantics, field, language, e.target.value) }
-                                  updateDeviceForm({ interfaces: next })
-                                }}
-                              />
-                            )
-                          })}
-                        </div>
-                      ))}
-                    </div>
+                    ))}
                   </div>
-                ) : null}
-
-                <label className="ies-form-label" htmlFor="ies-custom-yaml">
-                  {pt('ies.custom.yaml_label')}
-                </label>
-                <Textarea
-                  id="ies-custom-yaml"
-                  className="ies-custom-editor__yaml"
-                  value={yamlText}
-                  onChange={(e) => setYamlText(e.target.value)}
-                  rows={22}
-                  aria-label={pt('ies.custom.yaml_label')}
-                  spellCheck={false}
-                />
-                {!yamlIdValid ? <p className="ies-custom-warn">{pt('ies.custom.id_invalid')}</p> : null}
-
-                <label className="ies-form-label" htmlFor="ies-custom-desc">
-                  {pt('ies.custom.desc_label')}
-                </label>
-                <input
-                  id="ies-custom-desc"
-                  className="ies-input"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  maxLength={500}
-                  placeholder={pt('ies.custom.desc_placeholder')}
-                />
-
-                {actionError ? (
-                  <Alert variant="error" title={actionError} closable onClose={() => setActionError(null)}>
-                    {diagnostics.length > 0 ? <DiagnosticList diagnostics={diagnostics} /> : null}
-                  </Alert>
-                ) : null}
-                {diagnostics.length > 0 && !actionError ? <DiagnosticList diagnostics={diagnostics} /> : null}
-
-                {revisionDetail ? (
-                  <div className="ies-custom-revision">
-                    <h3>{pt('ies.custom.published_ok')}</h3>
-                    <p>
-                      {pt('ies.custom.rev_label')}: v{revisionDetail.revision.revision} ·{' '}
-                      {pt('ies.custom.schema_version')}: {revisionDetail.revision.schema_version} ·{' '}
-                      {pt('ies.custom.inputs')}: {revisionDetail.revision.input_count}
-                    </p>
-                  </div>
-                ) : null}
-
-                <div className="ies-custom-editor__actions">
-                  <Button variant="secondary" disabled={busy} loading={busy} onClick={() => void handleValidate()}>
-                    {pt('ies.custom.validate')}
-                  </Button>
-                  <Button variant="primary" disabled={busy} loading={busy} onClick={() => void handleSaveDraft()}>
-                    {selected ? pt('ies.custom.save_draft') : pt('ies.custom.create')}
-                  </Button>
-                  {selected ? (
-                    <Button variant="primary" disabled={busy} loading={busy} onClick={() => void handlePublish()}>
-                      {pt('ies.custom.publish')}
-                    </Button>
-                  ) : null}
                 </div>
+              ) : null}
+
+              <label className="ies-form-label" htmlFor="ies-custom-yaml">
+                {pt('ies.custom.yaml_label')}
+              </label>
+              <Textarea
+                id="ies-custom-yaml"
+                className="ies-custom-editor__yaml"
+                value={yamlText}
+                onChange={(e) => setYamlText(e.target.value)}
+                rows={18}
+                aria-label={pt('ies.custom.yaml_label')}
+                spellCheck={false}
+              />
+              {!yamlIdValid ? <p className="ies-custom-warn">{pt('ies.custom.id_invalid')}</p> : null}
+
+              <FormField label={locale === 'zh' ? '修订号 (revision)' : 'Revision'} htmlFor="ies-editor-rev">
+                <Input
+                  id="ies-editor-rev"
+                  value={editorRevision}
+                  onChange={(e) => setEditorRevision(e.target.value)}
+                  inputMode="numeric"
+                />
+              </FormField>
+
+              {actionError ? (
+                <Alert variant="error" title={actionError} closable onClose={() => setActionError(null)}>
+                  {diagnostics.length > 0 ? <DiagnosticList diagnostics={diagnostics} /> : null}
+                </Alert>
+              ) : null}
+              {diagnostics.length > 0 && !actionError ? <DiagnosticList diagnostics={diagnostics} /> : null}
+              {validateInfo?.valid ? (
+                <Alert
+                  variant="success"
+                  title={pt('ies.eco.validate_device_ok', {
+                    id: validateInfo.device_id ?? String(validateInfo.summary?.stable_id ?? ''),
+                    category: validateInfo.category ?? 'conversion',
+                    tier: validateInfo.tier ?? 'generic',
+                  })}
+                />
+              ) : null}
+
+              <div className="ies-custom-editor__actions">
+                <Button variant="secondary" disabled={busy || !yamlText.trim()} loading={busy} onClick={() => void handleValidateDeviceYaml()}>
+                  {pt('ies.eco.validate_device_btn')}
+                </Button>
+                <Button variant="primary" disabled={busy || !yamlText.trim()} loading={busy} onClick={() => void handleImportFromEditor()}>
+                  {pt('ies.eco.import_device_btn')}
+                </Button>
               </div>
-            )}
+            </div>
           </Card>
 
-          {/* 2. 本地 .device.yaml 导入与 .algorithm.zip 上传 */}
+          {/* 2. 本地 .device.yaml / .device.zip 导入与 .algorithm.zip 上传 */}
           <div className="ies-grid ies-grid--cols-2 ies-grid--equal">
             <Card title={pt('ies.eco.import_device_title')}>
               <FormField label={pt('ies.eco.yaml_file_or_text')} htmlFor="ies-eco-import-yaml">
                 <div className="ies-stack--sm">
                   <FileInput
                     id="ies-eco-import-file"
-                    accept=".yaml,.yml"
+                    accept=".yaml,.yml,.zip"
                     fileName={importFileName}
                     ariaLabel={pt('ies.eco.choose_device_file')}
                     onChange={(e) => {
-                      const file = e.target.files?.[0]
+                      const file = e.target.files?.[0] ?? null
                       setImportFileName(file?.name ?? null)
-                      if (file) void file.text().then((txt) => setImportYaml(txt))
+                      if (!file) {
+                        setImportPackageFile(null)
+                        return
+                      }
+                      if (file.name.toLowerCase().endsWith('.zip')) {
+                        setImportPackageFile(file)
+                        setImportYaml('')
+                        setImportRevision('')
+                      } else {
+                        setImportPackageFile(null)
+                        void file.text().then((txt) => setImportYaml(txt))
+                      }
                     }}
                   />
                   <Textarea
                     id="ies-eco-import-yaml"
                     className="ies-code-textarea"
                     value={importYaml}
-                    onChange={(e) => setImportYaml(e.target.value)}
+                    onChange={(e) => {
+                      setImportPackageFile(null)
+                      setImportYaml(e.target.value)
+                    }}
                     rows={4}
                     placeholder="schema: ies.device-model"
                   />
                 </div>
               </FormField>
-              <div className="ies-form-grid">
-                <FormField label={locale === 'zh' ? '修订号' : 'Revision'} htmlFor="ies-eco-import-rev">
-                  <Input
-                    id="ies-eco-import-rev"
-                    value={importRevision}
-                    onChange={(e) => setImportRevision(e.target.value)}
-                    inputMode="numeric"
-                  />
-                </FormField>
-                <FormField label={pt('ies.eco.expected_sha_optional')} htmlFor="ies-eco-import-sha">
-                  <Input
-                    id="ies-eco-import-sha"
-                    value={importSha}
-                    onChange={(e) => setImportSha(e.target.value)}
-                    placeholder="64-hex sha256"
-                  />
-                </FormField>
-              </div>
-              <div className="ies-card-footer-action">
+              <FormField label={locale === 'zh' ? '修订号（可选）' : 'Revision (optional)'} htmlFor="ies-eco-import-rev">
+                <Input
+                  id="ies-eco-import-rev"
+                  value={importRevision}
+                  onChange={(e) => setImportRevision(e.target.value)}
+                  inputMode="numeric"
+                  placeholder={importPackageFile ? (locale === 'zh' ? '留空按 ZIP 清单修订号' : 'Blank uses ZIP manifest revision') : '1'}
+                />
+              </FormField>
+              <div className="ies-card-footer-action ies-flex" style={{ gap: '8px' }}>
+                <Button
+                  variant="ghost"
+                  size="md"
+                  loading={uploadBusy}
+                  disabled={uploadBusy || (!importPackageFile && !importYaml.trim())}
+                  onClick={() => void handleValidateUploadFile()}
+                >
+                  {pt('ies.eco.validate_device_btn')}
+                </Button>
                 <Button
                   variant="secondary"
                   size="md"
                   loading={uploadBusy}
-                  disabled={uploadBusy || !importYaml.trim()}
+                  disabled={uploadBusy || (!importPackageFile && !importYaml.trim())}
                   onClick={() => void handleImportDevice()}
                 >
                   {pt('ies.eco.import_device_btn')}
@@ -1498,14 +1497,24 @@ export default function CustomizationPage() {
                         </TD>
                         <TD align="right" className="ies-col-nowrap">
                           {art.kind === 'device_model' ? (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              loading={ecoBusyKey === `export-${art.id}`}
-                              onClick={() => void handleExportDevice(art.id)}
-                            >
-                              {pt('ies.eco.export_device')}
-                            </Button>
+                            <div className="ies-table__actions">
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                loading={ecoBusyKey === `export-${art.id}`}
+                                onClick={() => void handleExportDevice(art.id)}
+                              >
+                                {pt('ies.eco.export_device')}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                loading={ecoBusyKey === `export-zip-${art.id}`}
+                                onClick={() => void handleExportDeviceZip(art.id, art.stable_id, art.version)}
+                              >
+                                {pt('ies.eco.export_zip')}
+                              </Button>
+                            </div>
                           ) : '—'}
                         </TD>
                       </TR>

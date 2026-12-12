@@ -11,7 +11,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import type { APIRequestContext, Page } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { adminToken, createEngineer, loginToken, requestJson } from './setup/api'
+import { adminToken, cloneAndConfigureDevices, createEngineer, loginToken, requestJson } from './setup/api'
 import { APP, scaffoldProject } from './financial-scaffold'
 
 const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD ?? 'Iesplan-Admin-2026!'
@@ -92,23 +92,36 @@ test.describe('审计日志只读查看', () => {
     const hp1Economics = (view0.draft.content.model.devices as Array<{ name: string; economics?: unknown }>)
       .find((d) => d.name === 'hp1')?.economics
     expect(hp1Economics).toBeTruthy()
-    const put2 = await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
-      expected_revision: view0.draft.revision,
-      commands: [{
-        id: 'aud-dev-hp2', unit: 'model', type: 'model.upsert_device',
-        payload: {
-          name: 'hp2', device_type: 'ies.device.heat_pump', kind: 'new',
-          params: { rated_heat_kw: 500, cop: 4.0 }, position: { x: 6.0, y: 6.0 },
-          economics: hp1Economics,
+    const revAfterHp2 = await cloneAndConfigureDevices(
+      apiCtx.request,
+      pid,
+      ownerToken,
+      [
+        {
+          id: 'aud-dev-hp2',
+          prototypeId: 'ies.device.heat_pump',
+          name: 'hp2',
+          assetOrigin: 'new',
+          propertyValues: { rated_heat_kw: 500, cop: 4.0 },
+          position: { x: 6.0, y: 6.0 },
+          economics: hp1Economics as Record<string, unknown>,
         },
-      }, {
-        id: 'aud-conn-grid-hp2', unit: 'model', type: 'model.upsert_connection',
-        payload: {
-          name: 'c-grid-hp2', from_device: 'grid1', from_port: 'electricity_import',
-          to_device: 'hp2', to_port: 'electricity_in',
+      ],
+      () => [
+        {
+          id: 'aud-conn-grid-hp2',
+          unit: 'model',
+          type: 'model.upsert_connection',
+          payload: {
+            name: 'c-grid-hp2',
+            from_device: 'grid1',
+            from_port: 'electricity_import',
+            to_device: 'hp2',
+            to_port: 'electricity_in',
+          },
         },
-      }],
-    }, ownerToken)
+      ],
+    )
     await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/planning-config`, {
       planning_config: {
         objective: {
@@ -124,7 +137,7 @@ test.describe('审计日志只读查看', () => {
       expected_revision: 1,
     }, ownerToken)
     const v1 = await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/versions`, {
-      name: 'aud-v1', reason: 'manual_save', expected_revision: put2.revision,
+      name: 'aud-v1', reason: 'manual_save', expected_revision: revAfterHp2,
     }, ownerToken)
     const v1Id: number = v1.version.id
     const precheck = await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/validation/run`, {}, ownerToken)

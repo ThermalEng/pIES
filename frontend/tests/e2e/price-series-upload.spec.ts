@@ -47,7 +47,7 @@ async function prepareProject(browser: Browser, tag: string): Promise<{ username
       schema_version: '1.0.0',
       mode: 'planning',
       predictions: [],
-      generator: 'ies.generator.highs_milp@1.2.0',
+      generator: 'ies.generator.highs_milp@1.3.0',
       solver: 'ies.solver.highs@1.16.1',
       algorithm: null,
       evaluators: [],
@@ -103,9 +103,9 @@ test.describe('价格序列上传：对象 ID 可取且版本详情持久可查'
     const oid = await uploadPriceAndReadOid(page, 'e2e-price-series')
     await page.getByRole('button', { name: /^确定$|^OK$/i }).click()
 
-    // 版本详情复查同源可得（DB 持久化，非仅上传返回体）：点开版本行，
+    // 版本详情复查同源可得（DB 持久化，非仅上传返回体）：点开对应数据集版本行，
     // 详情内的可复制输入框值与上传所得为同一 oid。
-    await page.getByRole('button', { name: /版本|Versions/ }).first().click()
+    await page.getByRole('row').filter({ hasText: 'e2e-price-series' }).first().getByRole('button', { name: /版本|Versions/ }).click()
     const versionsDialog = page.getByRole('dialog').filter({ hasText: /版本列表/ })
     await versionsDialog.getByRole('row').filter({ hasText: /v1/ }).first().click()
     await expect(page.locator('#price-oid-detail')).toHaveValue(oid)
@@ -115,7 +115,7 @@ test.describe('价格序列上传：对象 ID 可取且版本详情持久可查'
 
     // 刷新后仍可取得同一 oid。
     await page.reload()
-    await page.getByRole('button', { name: /版本|Versions/ }).first().click()
+    await page.getByRole('row').filter({ hasText: 'e2e-price-series' }).first().getByRole('button', { name: /版本|Versions/ }).click()
     const versionsDialog2 = page.getByRole('dialog').filter({ hasText: /版本列表/ })
     await versionsDialog2.getByRole('row').filter({ hasText: /v1/ }).first().click()
     await expect(page.locator('#price-oid-detail')).toHaveValue(oid)

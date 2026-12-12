@@ -28,7 +28,7 @@ import type { BrowserContext, Page } from '@playwright/test'
 import path from 'node:path'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { APP, financeProfile } from './financial-scaffold'
-import { createEngineer, loginToken, requestJson } from './setup/api'
+import { cloneAndConfigureDevices, createEngineer, loginToken, requestJson } from './setup/api'
 
 const CSV_PATH = path.join(process.cwd(), 'device-data-external', 'electric_load_repeat_24h.csv')
 
@@ -104,10 +104,10 @@ test.describe('0.15 外部数据 CSV: 合法来源声明经任务中心 GUI 提�
         schema_version: '1.0.0',
         mode: 'planning',
         predictions: [],
-        generator: 'ies.generator.highs_milp@1.2.0',
+        generator: 'ies.generator.highs_milp@1.3.0',
         solver: 'ies.solver.highs@1.16.1',
         algorithm: null,
-        evaluators: [{ evaluator: 'ies.evaluator.finance@1.1.0', parameters: {} }],
+        evaluators: [{ evaluator: 'ies.evaluator.finance@1.2.0', parameters: {} }],
         precision: 'medium',
         time_limit_seconds: 600,
         options: {},
@@ -151,24 +151,25 @@ test.describe('0.15 外部数据 CSV: 合法来源声明经任务中心 GUI 提�
     expect(entry!.latest_version.resolution).toBe('1h')
 
     // ---- 3. 公开草稿命令: 来源声明 + 装配 + 计算基线/确认/配置 ----
-    const view = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}`, undefined, token)
-    const put = await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
-      expected_revision: view.draft.revision,
-      commands: [
+    const rev: number = await cloneAndConfigureDevices(
+      apiCtx.request,
+      pid,
+      token,
+      [
         {
-          id: 'guicsv-dev-grid1', unit: 'model', type: 'model.upsert_device',
-          payload: {
-            name: 'grid1', device_type: 'ies.device.grid_connection', kind: 'existing',
-            params: { max_import_power_kw: 800, max_export_power_kw: 200 },
-            position: { x: 0.0, y: 0.0 },
-            economics: {
-              energy_tariffs: {
-                electricity_import: {
-                  direction: 'purchase',
-                  tax_category: 'op_elec',
-                  aggregation: 'integrate_positive',
-                  pricing: { kind: 'constant', value: { value: '0.7', unit: 'CNY/kWh' } },
-                },
+          id: 'guicsv-dev-grid1',
+          prototypeId: 'ies.device.grid_connection',
+          name: 'grid1',
+          assetOrigin: 'existing',
+          propertyValues: { max_import_power_kw: 800, max_export_power_kw: 200 },
+          position: { x: 0.0, y: 0.0 },
+          economics: {
+            energy_tariffs: {
+              electricity_import: {
+                direction: 'purchase',
+                tax_category: 'op_elec',
+                aggregation: 'integrate_positive',
+                pricing: { kind: 'constant', value: { value: '0.7', unit: 'CNY/kWh' } },
               },
             },
           },
@@ -176,60 +177,66 @@ test.describe('0.15 外部数据 CSV: 合法来源声明经任务中心 GUI 提�
         {
           // 外部 CSV 消费入口: 预定义槽 electricity_demand 的数据来源声明
           // (本轮修复的预检对象; 合法 dict 声明必须经校验门禁放行)。
-          id: 'guicsv-dev-load1', unit: 'model', type: 'model.upsert_device',
-          payload: {
-            name: 'load1', device_type: 'ies.device.electric_load', kind: 'new',
-            params: {
-              peak_power_kw: 200,
-              electricity_demand: { mode: 'data_repeat', dataset_version_id: dvid },
+          id: 'guicsv-dev-load1',
+          prototypeId: 'ies.device.electric_load',
+          name: 'load1',
+          assetOrigin: 'new',
+          propertyValues: { peak_power_kw: 200 },
+          predefinedInterfaces: {
+            electricity_demand: {
+              mode: 'data_repeat',
+              dataset_version_id: dvid,
+              column: 'electricity_demand',
             },
-            position: { x: 2.0, y: 0.0 },
+          },
+          position: { x: 2.0, y: 0.0 },
+        },
+        {
+          id: 'guicsv-dev-hp1',
+          prototypeId: 'ies.device.heat_pump',
+          name: 'hp1',
+          assetOrigin: 'new',
+          propertyValues: { rated_heat_kw: 600, cop: 3.5 },
+          position: { x: 1.0, y: 1.0 },
+          economics: {
+            construction: [
+              {
+                id: 'heat_pump_unit',
+                tax_category: 'cap_equip',
+                linear: [
+                  { property: 'rated_heat_kw', unit_cost: { value: '2800', unit: 'CNY/kW' } },
+                ],
+              },
+            ],
+            maintenance: [
+              {
+                id: 'annual_om',
+                kind: 'annual_constant',
+                tax_category: 'op_maint',
+                property: 'rated_heat_kw',
+                unit_cost: { value: '28', unit: 'CNY/kW/a' },
+              },
+              {
+                id: 'running_om',
+                kind: 'interface_flow',
+                tax_category: 'op_maint',
+                interface: 'electricity_in',
+                aggregation: 'integrate_positive',
+                unit_cost: { value: '0.008', unit: 'CNY/kWh' },
+              },
+            ],
           },
         },
         {
-          id: 'guicsv-dev-hp1', unit: 'model', type: 'model.upsert_device',
-          payload: {
-            name: 'hp1', device_type: 'ies.device.heat_pump', kind: 'new',
-            params: { rated_heat_kw: 600, cop: 3.5 },
-            position: { x: 1.0, y: 1.0 },
-            economics: {
-              construction: [
-                {
-                  id: 'heat_pump_unit',
-                  tax_category: 'cap_equip',
-                  linear: [
-                    { property: 'rated_heat_kw', unit_cost: { value: '2800', unit: 'CNY/kW' } },
-                  ],
-                },
-              ],
-              maintenance: [
-                {
-                  id: 'annual_om',
-                  kind: 'annual_constant',
-                  tax_category: 'op_maint',
-                  property: 'rated_heat_kw',
-                  unit_cost: { value: '28', unit: 'CNY/kW/a' },
-                },
-                {
-                  id: 'running_om',
-                  kind: 'interface_flow',
-                  tax_category: 'op_maint',
-                  interface: 'electricity_in',
-                  aggregation: 'integrate_positive',
-                  unit_cost: { value: '0.008', unit: 'CNY/kWh' },
-                },
-              ],
-            },
-          },
+          id: 'guicsv-dev-heatload',
+          prototypeId: 'ies.device.heat_load',
+          name: 'heatload',
+          assetOrigin: 'new',
+          predefinedInterfaces: { heat_demand: { mode: 'constant', value: 30 } },
+          position: { x: 3.0, y: 1.0 },
         },
-        {
-          id: 'guicsv-dev-heatload', unit: 'model', type: 'model.upsert_device',
-          payload: {
-            name: 'heatload', device_type: 'ies.device.heat_load', kind: 'new',
-            params: { heat_demand: 30 },
-            position: { x: 3.0, y: 1.0 },
-          },
-        },
+      ],
+      () => [
         {
           id: 'guicsv-conn-grid-load1', unit: 'model', type: 'model.upsert_connection',
           payload: {
@@ -255,14 +262,13 @@ test.describe('0.15 外部数据 CSV: 合法来源声明经任务中心 GUI 提�
           id: 'guicsv-calc', unit: 'config', type: 'config.patch',
           payload: {
             mode: 'fixed_operation',
-            generator: 'ies.generator.highs_milp@1.2.0',
+            generator: 'ies.generator.highs_milp@1.3.0',
             solver: 'ies.solver.highs@1.16.1',
             time_axis: { resolution: '1h', start: '2025-01-01T00:00:00Z' },
           },
         },
       ],
-    }, token)
-    let rev: number = put.revision
+    )
 
     await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/planning-config`, {
       planning_config: {
@@ -292,10 +298,10 @@ test.describe('0.15 外部数据 CSV: 合法来源声明经任务中心 GUI 提�
         schema_version: '1.0.0',
         mode: 'planning',
         predictions: [],
-        generator: 'ies.generator.highs_milp@1.2.0',
+        generator: 'ies.generator.highs_milp@1.3.0',
         solver: 'ies.solver.highs@1.16.1',
         algorithm: null,
-        evaluators: [{ evaluator: 'ies.evaluator.finance@1.1.0', parameters: {} }],
+        evaluators: [{ evaluator: 'ies.evaluator.finance@1.2.0', parameters: {} }],
         precision: 'medium',
         time_limit_seconds: 600,
         options: {},

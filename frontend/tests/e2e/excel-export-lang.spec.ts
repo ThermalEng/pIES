@@ -12,7 +12,7 @@ import * as zlib from 'node:zlib'
 import { test, expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { createEngineer, loginToken, requestJson } from './setup/api'
+import { cloneAndConfigureDevices, createEngineer, loginToken, requestJson } from './setup/api'
 import { APP, scaffoldProject } from './financial-scaffold'
 
 const EVALUATION = {
@@ -89,14 +89,18 @@ test.describe('R8: Excel 导出语言', () => {
     const pid = await scaffoldProject(
       requestJson, apiCtx.request, userToken, uniqueName('导出语言项目'), uniqueName('exclang-tariff'),
     )
-    const view0 = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}`, undefined, userToken)
-    const put2 = await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
-      expected_revision: view0.draft.revision,
-      commands: [{
-        id: 'exl-dev-hp2', unit: 'model', type: 'model.upsert_device',
-        payload: {
-          name: 'hp2', device_type: 'ies.device.heat_pump', kind: 'new',
-          params: { rated_heat_kw: 500, cop: 4.0 }, position: { x: 6.0, y: 6.0 },
+    await cloneAndConfigureDevices(
+      apiCtx.request,
+      pid,
+      userToken,
+      [
+        {
+          id: 'exl-dev-hp2',
+          prototypeId: 'ies.device.heat_pump',
+          name: 'hp2',
+          assetOrigin: 'new',
+          position: { x: 6.0, y: 6.0 },
+          propertyValues: { rated_heat_kw: 500, cop: 4.0 },
           economics: {
             construction: [
               {
@@ -124,14 +128,22 @@ test.describe('R8: Excel 导出语言', () => {
             ],
           },
         },
-      }, {
-        id: 'exl-conn-grid-hp2', unit: 'model', type: 'model.upsert_connection',
-        payload: {
-          name: 'c-grid-hp2', from_device: 'grid1', from_port: 'electricity_import',
-          to_device: 'hp2', to_port: 'electricity_in',
+      ],
+      () => [
+        {
+          id: 'exl-conn-grid-hp2',
+          unit: 'model',
+          type: 'model.upsert_connection',
+          payload: {
+            name: 'c-grid-hp2',
+            from_device: 'grid1',
+            from_port: 'electricity_import',
+            to_device: 'hp2',
+            to_port: 'electricity_in',
+          },
         },
-      }],
-    }, userToken)
+      ],
+    )
     await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/planning-config`, {
       planning_config: {
         objective: {
@@ -146,7 +158,6 @@ test.describe('R8: Excel 导出语言', () => {
       },
       expected_revision: 1,
     }, userToken)
-    void put2
     const precheck = await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/validation/run`, {}, userToken)
     expect((precheck.report?.diagnostics ?? []).filter((d: { blocking: boolean }) => d.blocking)).toEqual([])
     const cfg = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}/config`, undefined, userToken)

@@ -2,22 +2,22 @@
 
 > **Contract-First Rule**: Always call `get_public_contract` and `get_help_doc` before drafting any `.device.yaml` or `plugin.yaml`. The snippets below illustrate workflow structure only and are not full schema definitions.
 
-## 1. Pure-Technical Device Model (`.device.yaml`)
+## 1. Self-Contained Device Prototype (`.device.yaml` / `.device.zip`)
 
 ### Workflow Steps
 
 1. Read live contract & guide:
    - `get_public_contract(filename='device-model-1.0.0.schema.json')`
    - `get_help_doc(doc_id='device-model-yaml')`
-2. Keep the model **purely technical**: declare `device`, `properties`, `interfaces`, and declarative `equations` only. Never put tariffs, prices, investment costs, or executable code paths inside `.device.yaml`.
+2. Author a **self-contained prototype**: declare `device` (including required `category`, optional `tier: generic|specialized` and `tags`), `properties`, `interfaces`, and declarative `equations`; optionally include default `asset_origin`, `predefined_interfaces`, `economics`, and (in `.device.zip` archives) bundled `data/*.csv` seed datasets, `README*.md`, `CHANGELOG*.md`, and `assets/*` schematics. Never embed regional tax rules, depreciation schedules, tolerances, or executable code paths inside prototypes.
 3. Provide concise bilingual (`zh-CN` / `en-US`) or single-language engineering semantics where helpful (precise definition + engineering impact, especially port sign direction).
 4. Run side-effect-free static validation first:
-   - Call `validate_device_model(yaml_text=...)`.
+   - Call `validate_device_model(yaml_text=...)` (or `yaml_base64=...` / `zip_base64=...` for `.device.zip`).
    - Iterate until `valid == true`. This never writes to the database or changes active instance artifacts.
 5. Import into the standard local catalog when ready:
-   - Call `import_device_model(yaml_text=..., revision=1)`.
-   - Respect approval and single-active-version rules: if `local_upload_requires_approval` is enabled on the instance, non-admin imports enter `approval_status="pending"` awaiting administrator approval; re-importing the same `stable_id` + `revision` returns a conflict (`409`), while a higher `revision` upgrades the active entry.
-   - Check status anytime via `list_local_artifacts` / `get_local_artifact`. Once approved and `install_status == "ready"`, call `install_local_artifact(artifact_id=...)` to install and enable it for your account if it is not yet enabled.
+   - Call `import_device_model(yaml_text=..., revision=1)` (or `zip_base64=...` for `.device.zip`, preserving `meta.yaml` revision when present).
+   - Respect approval and single-active-version rules: if `local_upload_requires_approval` is enabled on the instance, non-admin imports enter `approval_status="pending"` awaiting administrator approval; re-importing the same `stable_id` + `revision` returns a conflict (`409`), while a higher `revision` upgrades the active entry (without affecting existing self-contained project nodes).
+   - Check status anytime via `list_local_artifacts` / `get_local_artifact`. Once approved and `install_status == "ready"`, call `install_local_artifact(artifact_id=...)` to install and enable it for your account (and optionally adjust `set_artifact_preferences` for `in_palette` / `pinned`).
 
 ### Minimal Structural Sketch (Illustrative Only)
 
@@ -26,7 +26,10 @@ schema: ies.device-model
 schema_version: "1.0.0"
 device:
   id: acme.device.example_boiler
+  category: conversion
+  tier: generic
   names: {zh-CN: 示例锅炉, en-US: Example Boiler}
+asset_origin: new
 properties:
   efficiency:
     value: 0.92

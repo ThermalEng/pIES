@@ -851,7 +851,24 @@ def _cmd_model_upsert_device(content: dict, payload: dict) -> dict:
         "extensions",
     ):
         if dict_field in payload:
-            device[dict_field] = copy.deepcopy(payload[dict_field])
+            value = payload[dict_field]
+            if dict_field == "interfaces":
+                for iface_key, iface_spec in value.items():
+                    if not isinstance(iface_spec, dict):
+                        raise InvalidRequestError(
+                            f"设备端口 {iface_key} 定义必须为对象",
+                            code="PROJ-CMD-005",
+                            params={"name": name, "field": f"interfaces.{iface_key}"},
+                        )
+            elif dict_field == "properties":
+                for prop_key, prop_spec in value.items():
+                    if not isinstance(prop_spec, dict):
+                        raise InvalidRequestError(
+                            f"设备参数 {prop_key} 定义必须为对象",
+                            code="PROJ-CMD-005",
+                            params={"name": name, "field": f"properties.{prop_key}"},
+                        )
+            device[dict_field] = copy.deepcopy(value)
 
     if "economics" in payload:
         raw_econ = payload["economics"]

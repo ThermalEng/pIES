@@ -1,61 +1,39 @@
 /**
- * 建模 feature 公开入口(页面组合真正需要的请求、类型与纯映射)。
- *
- * 草稿模型写经 features/projects 唯一公开草稿传输发送, 本家族只准备
- * 业务 payload; 模板目录和候选保存请求经 shared/http 发送。
+ * 建模 feature 公开入口（1.9.0 自包含原型节点与 Copy-on-Drop 协议）。
  */
 
 export {
+  clonePrototype,
+  duplicateDevice,
   getModel,
-  getTemplate,
-  listDeviceTypes,
-  listTemplates,
   removeConnection,
   removeDevice,
-  saveCandidate,
+  renameDevice,
+  saveDeviceToLibrary,
   sendCommands,
   upsertConnection,
   upsertDevice,
   validateModel,
 } from './api'
 export * from './components'
-export * from './hooks'
-export * from './form'
 export {
+  buildYamlSkeleton,
   connectionName,
   connFromDraft,
   deviceFromDraft,
-  deviceTypeFromServer,
-  deviceTypeListFromServer,
-  diagFromServer,
-  diagnosticsFromError,
-  formValuesToInputsOrErrors,
-  modelSectionFromView,
-  buildYamlSkeleton,
   isValidDeviceId,
+  modelSectionFromView,
+  numberInRange,
+  parseFiniteNumber,
+  validRangeFromServer,
 } from './mappers'
 export type {
-  CandidateSaveRequestDto,
-  CandidateSaveResultDto,
-  CatalogResponseDto,
-  DeviceParameterSpecDto,
-  DeviceTypeDto,
-  DeviceTypeListResponseDto,
+  ClonePrototypePayloadDto,
+  ClonePrototypeResultDto,
   DraftConnectionDto,
   DraftDeviceDto,
-  ModelDiagnosticDto,
-  ProjectModelDto,
-  TemplateDetailDto,
-  TemplateRevisionDetailDto,
-  TemplateRevisionDto,
-  TemplateSummaryDto,
+  DuplicateDevicePayloadDto,
+  SaveDeviceToLibraryRequestDto,
+  UnboundSeedNoticeDto,
+  ValidRangeDto,
 } from './contracts'
-export type {
-  CandidateModel,
-  ModelDiagnostic,
-  SavedModelInfo,
-  TemplateDetail,
-  TemplateRevision,
-  TemplateSummary,
-} from './model'
-export { CandidateSaveError } from './model'

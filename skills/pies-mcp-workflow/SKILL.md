@@ -25,9 +25,12 @@ Follow this sequence when building or modifying a project via MCP:
    - Call `create_dataset` then `upload_dataset_version` with inline `csv_text` or `csv_base64` (never pass local filesystem paths) and a concise verbatim `conversion_note`.
    - Call `get_dataset_profile` (with optional `column`, `window`, and `start`) to verify integral energy, peaks, calendar anchors, native-resolution representative windows, and quality hints before binding.
 3. **Author topology & device economics**:
-   - Apply ordered semantic commands via `update_project_draft` (`model.upsert_device` with inline `params` dataset references and `economics` pricing/costs, `model.upsert_connection`, `assembly.set_system_equations`).
-   - Author device-bound `economics` directly inside `model.upsert_device`: `existing` devices take `energy_tariffs` (`constant` / `time_series` / `monthly_daily` / `monthly_tiered` pricing and optional `max_capacity_charge`); `new` devices take `construction[]` and `maintenance[]` (`annual_constant` / `annual_series` / `interface_flow`).
-   - Use `save_project_model` only when a project-scoped custom device model is needed.
+   - Inspect enabled device prototypes via `list_enabled_devices` (filterable by `category`, `tier`, `carrier`, `has_economics`, `tag`, `in_palette`, `pinned`, `q`; toggle member library flags with `set_artifact_preferences`).
+   - Apply ordered semantic commands via `update_project_draft`:
+     - Clone a library prototype as a self-contained project node with `model.clone_prototype` (auto-imports resolution-matched seed CSVs and returns `unbound_notices` on mismatches), duplicate an existing node with `model.duplicate_device`, or write/modify self-contained inline nodes (`asset_origin`, `properties`, `interfaces`, `equations`, `predefined_interfaces` with optional `column`, `economics`, `extensions`) via `model.upsert_device`.
+     - Connect ports with `model.upsert_connection` and declare system blocks with `assembly.set_system_equations`.
+   - Author device-bound `economics` directly inside the device node: `existing` devices take `energy_tariffs` (`constant` / `time_series` / `monthly_daily` / `monthly_tiered` pricing and optional `max_capacity_charge`); `new` devices take `construction[]` and `maintenance[]` (`annual_constant` / `annual_series` / `interface_flow`).
+   - Node edits stay local to the project; call `save_device_to_library` only when you explicitly want to promote a project node into your reusable user device library (`user.<public_namespace>.device.<slug>`).
 4. **Configure regional finance, planning, and calculation**:
    - Bind a regional generic `FinanceProfile` via `set_project_finance_profile` (or register one via `register_finance_profile`), then save project-level `FinanceOverrides` via `save_project_finance_overrides` when tax/cashflow overrides are needed.
    - Save `save_project_planning_config` and `save_project_calculation_config` using exact `plugin@version` refs from `list_available_plugins`.

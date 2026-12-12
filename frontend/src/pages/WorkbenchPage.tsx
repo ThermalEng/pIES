@@ -29,7 +29,6 @@ import { WorkbenchProvider } from './workbench'
 /** 已发版子页面模块(见文件头注释),惰性加载做代码分割。 */
 const subPageLoaders = import.meta.glob<{ default: ComponentType }>([
   './ModelPage.tsx',
-  './model/NewModelPage.tsx',
   './DataPage.tsx',
   './ConfigPage.tsx',
   './PlanningPage.tsx',
@@ -52,7 +51,6 @@ function lazySubPage(file: string): ComponentType {
 }
 
 const ModelPage = lazySubPage('./ModelPage.tsx')
-const NewModelPage = lazySubPage('./model/NewModelPage.tsx')
 const DataPage = lazySubPage('./DataPage.tsx')
 const ConfigPage = lazySubPage('./ConfigPage.tsx')
 const PlanningPage = lazySubPage('./PlanningPage.tsx')
@@ -77,7 +75,6 @@ export default function WorkbenchPage() {
         <Route element={<ProjectPage />}>
           <Route index element={<Navigate to="tasks" replace />} />
           <Route path="model" element={<ModelPage />} />
-          <Route path="model/new" element={<NewModelPage />} />
           <Route path="data" element={<DataPage />} />
           <Route path="config" element={<ConfigPage />} />
           <Route path="planning" element={<PlanningPage />} />

@@ -1,9 +1,8 @@
 /**
- * 建模画布自定义节点(ReactFlow Node)。
+ * 建模画布自定义节点(ReactFlow Node，1.9.0 自包含原型节点)。
  *
- * 展示:名称、类型、存量/新增徽章、容量;
- * 端口句柄按 载能:方向 推导,左右分布(in 左 / out 右),载能以颜色 + 文字双重编码。
- * 状态不只靠颜色:存量/新增徽章带图标与形状,精度带文字。
+ * 展示：本地化节点标题、设备实例名、存量/新增徽章、主容量；
+ * 端口句柄直接从节点自身 `interfaces` 派生。
  */
 
 import { memo, useMemo } from 'react'
@@ -11,23 +10,23 @@ import type { CSSProperties } from 'react'
 import { Handle, Position } from '@xyflow/react'
 import type { Node, NodeProps } from '@xyflow/react'
 
-import type { DeviceTypeSpec, EnergyCarrier, ParameterSpec } from '../../types'
+import type { EnergyCarrier } from '../../types'
 import {
-  capacityParamKey,
+  capacityPropertyKey,
   carrierLabelKey,
   derivePorts,
   handleId,
-  paramNumber,
+  localizedNodeTitle,
+  propertyNumber,
 } from './canvasModel'
 import type { LocalDevice } from './canvasModel'
 import { lt } from './text'
 import { useI18n } from '../../i18n'
 import { Icon } from '../../components/ui'
 
-/** 节点 data(ReactFlow Node<DeviceNodeData, 'device'> 的约束需要 type 别名)。 */
+/** 节点 data(ReactFlow Node<DeviceNodeData, 'device'>)。 */
 export type DeviceNodeData = {
   device: LocalDevice
-  spec: DeviceTypeSpec
   locale: 'zh' | 'en'
   onSelect: (deviceId: string) => void
 }
@@ -37,15 +36,14 @@ const KIND_BADGE: Record<LocalDevice['kind'], { cls: string; icon: 'plus' | 'clo
   existing: { cls: 'mp-node__kind--existing', icon: 'clock', labelKey: 'node.kind_existing' },
 }
 
-/** 端口句柄样式:in 左 / out 右,竖向按序号分布。 */
 function handleStyle(index: number, count: number, side: 'in' | 'out'): CSSProperties {
   const top = count <= 1 ? 50 : 30 + (index * 55) / (count - 1)
   return side === 'in' ? { top: `${top}%`, left: -1 } : { top: `${top}%`, right: -1, left: 'auto' }
 }
 
-function PortHandles({ device, spec }: { device: LocalDevice; spec: DeviceTypeSpec }) {
+function PortHandles({ device }: { device: LocalDevice }) {
   const { t } = useI18n()
-  const ports = useMemo(() => derivePorts(spec, device.params), [spec, device.params])
+  const ports = useMemo(() => derivePorts(device), [device])
   const ins = ports.filter((p) => p.direction === 'in')
   const outs = ports.filter((p) => p.direction === 'out')
   const labelOf = (carrier: EnergyCarrier): string => {
@@ -67,7 +65,7 @@ function PortHandles({ device, spec }: { device: LocalDevice; spec: DeviceTypeSp
             className={`mp-handle mp-handle--${port.carrier}`}
             style={handleStyle(i, ins.length, 'in')}
             aria-label={`${label} ${lt('port.direction_in')}`}
-            title={`${label} (${lt('port.direction_in')})`}
+            title={`${port.name}: ${label} (${lt('port.direction_in')})`}
           />
         )
       })}
@@ -83,7 +81,7 @@ function PortHandles({ device, spec }: { device: LocalDevice; spec: DeviceTypeSp
             className={`mp-handle mp-handle--${port.carrier}`}
             style={handleStyle(i, outs.length, 'out')}
             aria-label={`${label} ${lt('port.direction_out')}`}
-            title={`${label} (${lt('port.direction_out')})`}
+            title={`${port.name}: ${label} (${lt('port.direction_out')})`}
           />
         )
       })}
@@ -92,13 +90,13 @@ function PortHandles({ device, spec }: { device: LocalDevice; spec: DeviceTypeSp
 }
 
 function DeviceNodeView({ data }: NodeProps<Node<DeviceNodeData, 'device'>>) {
-  const { device, spec, onSelect } = data
+  const { device, locale, onSelect } = data
   const { t } = useI18n()
-  const typeLabel = data.locale === 'zh' ? spec.name_zh : spec.name_en
+  const titleLabel = localizedNodeTitle(device, locale)
   const kind = KIND_BADGE[device.kind]
-  const capacityKey = useMemo(() => capacityParamKey(spec), [spec])
-  const capacityValue = capacityKey ? paramNumber(device.params, capacityKey) : null
-  const capacitySpec: ParameterSpec | null = capacityKey ? spec.parameters[capacityKey] ?? null : null
+  const capacityKey = useMemo(() => capacityPropertyKey(device.properties), [device.properties])
+  const capacityValue = capacityKey ? propertyNumber(device.properties, capacityKey) : null
+  const capacityUnit = capacityKey ? device.properties[capacityKey]?.unit ?? null : null
 
   return (
     <div
@@ -106,7 +104,7 @@ function DeviceNodeView({ data }: NodeProps<Node<DeviceNodeData, 'device'>>) {
       data-kind={device.kind}
       role="button"
       tabIndex={0}
-      aria-label={`${typeLabel}: ${device.name}`}
+      aria-label={`${titleLabel}: ${device.name}`}
       onClick={(event) => {
         event.stopPropagation()
         onSelect(device.id)
@@ -119,8 +117,8 @@ function DeviceNodeView({ data }: NodeProps<Node<DeviceNodeData, 'device'>>) {
       }}
     >
       <header className="mp-node__head">
-        <span className="mp-node__name" title={typeLabel}>
-          {typeLabel}
+        <span className="mp-node__name" title={titleLabel}>
+          {titleLabel}
         </span>
         <span className={`mp-node__kind ${kind.cls}`} title={t('ies.modeling.kind')}>
           <Icon name={kind.icon} size={11} />
@@ -131,14 +129,13 @@ function DeviceNodeView({ data }: NodeProps<Node<DeviceNodeData, 'device'>>) {
       <div className="mp-node__meta">
         <span className="mp-node__capacity" title={lt('node.capacity')}>
           {capacityValue !== null
-            ? `${t('ies.modeling.capacity')} ${capacityValue}${capacitySpec?.unit ? ` ${capacitySpec.unit}` : ''}`
+            ? `${t('ies.modeling.capacity')} ${capacityValue}${capacityUnit ? ` ${capacityUnit}` : ''}`
             : lt('node.capacity_none')}
         </span>
       </div>
-      <PortHandles device={device} spec={spec} />
+      <PortHandles device={device} />
     </div>
   )
 }
 
-/** 自定义节点需作为稳定引用传入 ReactFlow nodeTypes。 */
 export const DeviceNode = memo(DeviceNodeView)

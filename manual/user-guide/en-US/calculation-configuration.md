@@ -56,17 +56,17 @@ The top of **Calc Config** provides a segmented toggle between **Form editor** a
   - **Staged (`generator` + `solver`) or Unified (`algorithm`)**: Mutually exclusive execution modes; picking a plugin renders scalar inputs from `parameters_schema` and syncs them into slotted `options` (`{"generator": {...}, "solver": {...}}` or `{"algorithm": {...}}`).
   - **Object and array parameters**: Click **Edit in JSON** to open a two-way synced inline editor in place, or **View in YAML document** to inspect/edit the full YAML; hover over (or focus/click) any annotated parameter path or field label (marked with a subtle dotted underline) to open its two-layer engineering guidance popover.
   - **Pre-solve predictions (`predictions[]`)**: Pick a `predictor` plugin and enter target `{instance, interface}` identifiers (deduplicated per target and grouped per plugin into joint multi-target prediction runs).
-  - **Parallel evaluators (`evaluators[]`)**: Compose `0..N` post-solve evaluation plugins (at most **1** primary financial evaluator producing `ies.financial-evaluation@1.0.0` per task—such as official `ies.evaluator.finance@1.1.0` or a third-party financial evaluator—while generic `ies.evaluation-report@1.0.0` evaluators are unlimited; `[]` skips evaluation and delivers engineering solution & curves directly), each with per-evaluator `parameters`.
+  - **Parallel evaluators (`evaluators[]`)**: Compose `0..N` post-solve evaluation plugins (at most **1** primary financial evaluator producing `ies.financial-evaluation@1.0.0` per task—such as official `ies.evaluator.finance@1.2.0` or a third-party financial evaluator—while generic `ies.evaluation-report@1.0.0` evaluators are unlimited; `[]` skips evaluation and delivers engineering solution & curves directly), each with per-evaluator `parameters`.
 - **Full YAML document**: Edit the complete 13-field CalculationConfig directly (including custom `outputs`, unlisted plugin refs, or raw `options`), syncing bidirectionally with Form editor and supporting direct save.
 
-### `1.8.0` Official Baseline & Replaceable Sample Plugins
+### `1.9.0` Official Baseline & Replaceable Sample Plugins
 
-The four official `1.8.0` baseline plugins installed offline on first cold start are:
+The four official `1.9.0` baseline plugins installed offline on first cold start are:
 
 - `ies.predictor.naive@1.0.0` (pre-solve predictor);
-- `ies.generator.highs_milp@1.2.0` (MILP bundle generator supporting device-bound economics, convex/non-convex monthly tiered pricing, max-capacity charges, composable maintenance, and terminal salvage recovery);
+- `ies.generator.highs_milp@1.3.0` (MILP bundle generator consuming self-contained project device nodes directly and supporting device-bound economics, convex/non-convex monthly tiered pricing, max-capacity charges, composable maintenance, and terminal salvage recovery);
 - `ies.solver.highs@1.16.1` (HiGHS mathematical solver);
-- `ies.evaluator.finance@1.1.0` (primary financial evaluator matching generator accounting with hand-calculation parity).
+- `ies.evaluator.finance@1.2.0` (primary financial evaluator consuming self-contained node facts with full hand-calculation parity).
 
 You can also install official replaceable sample plugins from the market or locally (all running under the zero-SDK pure CLI and file contract):
 

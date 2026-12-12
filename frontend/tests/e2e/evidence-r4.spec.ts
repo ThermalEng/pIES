@@ -7,8 +7,9 @@
 
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { createEngineer, loginToken, requestJson } from './setup/api'
+import { cloneAndConfigureDevices, createEngineer, loginToken, requestJson } from './setup/api'
 import { APP, scaffoldProject } from './financial-scaffold'
+import type { APIRequestContext } from '@playwright/test'
 
 const EVALUATION = {
   evaluation_years: 1,
@@ -16,6 +17,68 @@ const EVALUATION = {
   operation_years: 1,
   discount_rate: 0.08,
   construction_payments: [{ t: 0, ratio: 1 }],
+}
+
+async function addSecondHeatPump(
+  request: APIRequestContext,
+  pid: number,
+  userToken: string,
+): Promise<void> {
+  await cloneAndConfigureDevices(
+    request,
+    pid,
+    userToken,
+    [
+      {
+        id: 'st-dev-hp2',
+        prototypeId: 'ies.device.heat_pump',
+        name: 'hp2',
+        assetOrigin: 'new',
+        position: { x: 6.0, y: 6.0 },
+        propertyValues: { rated_heat_kw: 500, cop: 4.0 },
+        economics: {
+          construction: [
+            {
+              id: 'heat_pump_unit',
+              tax_category: 'cap_equip',
+              linear: [{ property: 'rated_heat_kw', unit_cost: { value: '2800', unit: 'CNY/kW' } }],
+            },
+          ],
+          maintenance: [
+            {
+              id: 'annual_om',
+              kind: 'annual_constant',
+              tax_category: 'op_maint',
+              property: 'rated_heat_kw',
+              unit_cost: { value: '28', unit: 'CNY/kW/a' },
+            },
+            {
+              id: 'running_om',
+              kind: 'interface_flow',
+              tax_category: 'op_maint',
+              interface: 'electricity_in',
+              aggregation: 'integrate_positive',
+              unit_cost: { value: '0.008', unit: 'CNY/kWh' },
+            },
+          ],
+        },
+      },
+    ],
+    () => [
+      {
+        id: 'st-conn-grid-hp2',
+        unit: 'model',
+        type: 'model.upsert_connection',
+        payload: {
+          name: 'c-grid-hp2',
+          from_device: 'grid1',
+          from_port: 'electricity_import',
+          to_device: 'hp2',
+          to_port: 'electricity_in',
+        },
+      },
+    ],
+  )
 }
 
 test.describe('R4: 证据收集失败可见', () => {
@@ -32,49 +95,7 @@ test.describe('R4: 证据收集失败可见', () => {
     const pid = await scaffoldProject(
       requestJson, apiCtx.request, userToken, uniqueName('R4项目'), uniqueName('r4-tariff'),
     )
-    const view0 = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}`, undefined, userToken)
-    await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
-      expected_revision: view0.draft.revision,
-      commands: [{
-        id: 'st-dev-hp2', unit: 'model', type: 'model.upsert_device',
-        payload: {
-          name: 'hp2', device_type: 'ies.device.heat_pump', kind: 'new',
-          params: { rated_heat_kw: 500, cop: 4.0 }, position: { x: 6.0, y: 6.0 },
-          economics: {
-            construction: [
-              {
-                id: 'heat_pump_unit',
-                tax_category: 'cap_equip',
-                linear: [{ property: 'rated_heat_kw', unit_cost: { value: '2800', unit: 'CNY/kW' } }],
-              },
-            ],
-            maintenance: [
-              {
-                id: 'annual_om',
-                kind: 'annual_constant',
-                tax_category: 'op_maint',
-                property: 'rated_heat_kw',
-                unit_cost: { value: '28', unit: 'CNY/kW/a' },
-              },
-              {
-                id: 'running_om',
-                kind: 'interface_flow',
-                tax_category: 'op_maint',
-                interface: 'electricity_in',
-                aggregation: 'integrate_positive',
-                unit_cost: { value: '0.008', unit: 'CNY/kWh' },
-              },
-            ],
-          },
-        },
-      }, {
-        id: 'st-conn-grid-hp2', unit: 'model', type: 'model.upsert_connection',
-        payload: {
-          name: 'c-grid-hp2', from_device: 'grid1', from_port: 'electricity_import',
-          to_device: 'hp2', to_port: 'electricity_in',
-        },
-      }],
-    }, userToken)
+    await addSecondHeatPump(apiCtx.request, pid, userToken)
     await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/planning-config`, {
       planning_config: {
         objective: {
@@ -234,49 +255,7 @@ test.describe('R4: 证据收集失败可见', () => {
     const pidA = await scaffoldProject(
       requestJson, apiCtx.request, userToken, projectA, uniqueName('r4sw-tariff'),
     )
-    const view0 = await requestJson(apiCtx.request, 'GET', `/api/projects/${pidA}`, undefined, userToken)
-    await requestJson(apiCtx.request, 'PUT', `/api/projects/${pidA}/draft`, {
-      expected_revision: view0.draft.revision,
-      commands: [{
-        id: 'st-dev-hp2', unit: 'model', type: 'model.upsert_device',
-        payload: {
-          name: 'hp2', device_type: 'ies.device.heat_pump', kind: 'new',
-          params: { rated_heat_kw: 500, cop: 4.0 }, position: { x: 6.0, y: 6.0 },
-          economics: {
-            construction: [
-              {
-                id: 'heat_pump_unit',
-                tax_category: 'cap_equip',
-                linear: [{ property: 'rated_heat_kw', unit_cost: { value: '2800', unit: 'CNY/kW' } }],
-              },
-            ],
-            maintenance: [
-              {
-                id: 'annual_om',
-                kind: 'annual_constant',
-                tax_category: 'op_maint',
-                property: 'rated_heat_kw',
-                unit_cost: { value: '28', unit: 'CNY/kW/a' },
-              },
-              {
-                id: 'running_om',
-                kind: 'interface_flow',
-                tax_category: 'op_maint',
-                interface: 'electricity_in',
-                aggregation: 'integrate_positive',
-                unit_cost: { value: '0.008', unit: 'CNY/kWh' },
-              },
-            ],
-          },
-        },
-      }, {
-        id: 'st-conn-grid-hp2', unit: 'model', type: 'model.upsert_connection',
-        payload: {
-          name: 'c-grid-hp2', from_device: 'grid1', from_port: 'electricity_import',
-          to_device: 'hp2', to_port: 'electricity_in',
-        },
-      }],
-    }, userToken)
+    await addSecondHeatPump(apiCtx.request, pidA, userToken)
     await requestJson(apiCtx.request, 'PUT', `/api/projects/${pidA}/planning-config`, {
       planning_config: {
         objective: {

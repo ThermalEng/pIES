@@ -23,7 +23,7 @@ import {
   putDraftCommands,
   sendDraftCommand,
 } from '../src/features/projects/index.ts'
-import { modelSectionFromView, deviceTypeFromServer } from '../src/features/modeling/index.ts'
+import { modelSectionFromView } from '../src/features/modeling/index.ts'
 import { saveWorkingInputs } from '../src/features/tasks/index.ts'
 import { derivePorts } from '../src/pages/model/canvasModel.ts'
 import { ApiError } from '../src/types.ts'
@@ -176,11 +176,12 @@ globalThis.fetch = async (url, init = {}) => {
               name: 'hp1',
               ref: 'hp1',
               display_name: '热泵1',
-              device_type: 'ies.device.heat_pump',
-              kind: 'new',
-              params: {
-                cop: 3.2,
-                heat_demand: { mode: 'data_repeat', dataset_version_id: 11 },
+              asset_origin: 'new',
+              properties: { cop: { value: 3.2, unit: '1' } },
+              interfaces: { heat_demand: { type: 'predefined', carrier: 'heat', unit: 'kW' } },
+              equations: { variables: {}, relations: [] },
+              predefined_interfaces: {
+                heat_demand: { mode: 'data_repeat', dataset_version_id: 11, column: 'heat_kw' },
               },
               economics: { construction: [{ id: 'equip', tax_category: 'cap_equip', fixed: { value: '500', unit: 'CNY' } }] },
             },
@@ -207,17 +208,21 @@ globalThis.fetch = async (url, init = {}) => {
       && project.draft.dataset_usage.byVersionId[11][0].target === 'heat_demand',
   )
 
-  // collectDraftDatasetUsage: 支持同一数据集/价格序列被多设备多端口复用，且 monthly_daily 跨月去重
+  // collectDraftDatasetUsage: 从 1.9.0 predefined_interfaces 收集数据集+column，支持一对多复用及价格去重
   const oidA = 'a'.repeat(64)
   const oidB = 'b'.repeat(64)
   const usage = collectDraftDatasetUsage([
     {
       name: 'load1',
-      params: { electricity_demand: { mode: 'data_repeat', dataset_version_id: 21 } },
+      predefined_interfaces: {
+        electricity_demand: { mode: 'data_repeat', dataset_version_id: 21, column: 'elec_kw' },
+      },
     },
     {
       name: 'load2',
-      params: { electricity_demand: { mode: 'data_full', dataset_version_id: 21 } },
+      predefined_interfaces: {
+        heat_demand: { mode: 'data_full', dataset_version_id: 21, column: 'heat_kw' },
+      },
     },
     {
       name: 'grid1',
@@ -251,8 +256,9 @@ globalThis.fetch = async (url, init = {}) => {
     },
   ])
   check(
-    'collectDraftDatasetUsage: 设备数据一对多复用(load1 + load2)',
-    usage.byVersionId[21]?.map((r) => `${r.device}.${r.target}`).join(',') === 'load1.electricity_demand,load2.electricity_demand',
+    'collectDraftDatasetUsage: 1.9.0 多列共享数据集一对多复用(load1.electricity_demand[elec_kw] + load2.heat_demand[heat_kw])',
+    usage.byVersionId[21]?.map((r) => `${r.device}.${r.target}:${r.column}`).join(',') ===
+      'load1.electricity_demand:elec_kw,load2.heat_demand:heat_kw',
   )
   check(
     'collectDraftDatasetUsage: 价格序列一对多复用且 monthly_daily 同端口去重',
@@ -278,40 +284,33 @@ globalThis.fetch = async (url, init = {}) => {
 }
 
 // ---------------------------------------------------------------------------
-// 4. deviceTypeFromServer 与 derivePorts: 后端 selector.py 规范与全部五种接口类型
+// 4. derivePorts: 1.9.0 自包含节点 interfaces 五种接口类型句柄投影
 // ---------------------------------------------------------------------------
 {
-  const typeDto = {
-    type_id: 'ies.device.solar_collector',
-    schema_version: '1.0.0',
-    names: { 'zh-CN': '太阳能集热器', 'en-US': 'Solar Collector' },
-    ports: [
-      { name: 'water_in', direction: 'in', energy_carrier: 'water', unit: 'm3/h' },
-      { name: 'heat_out', direction: 'out', energy_carrier: 'heat', unit: 'kW' },
-      { name: 'storage_loop', direction: 'bidirectional', energy_carrier: 'thermal_oil', unit: 'kW' },
-      { name: 'solar_irradiance', direction: 'predefined', energy_carrier: 'solar_radiation', unit: 'W/m2' },
-      { name: 'ambient_loss', direction: 'blind', energy_carrier: 'ambient_heat', unit: 'kW' },
-    ],
-    parameters: {
-      area: { name: 'area', unit: 'm2', min: 1.0, max: 10000.0, default: 50.0 },
-    },
-  }
-  const spec = deviceTypeFromServer(typeDto)
-  check('deviceTypeFromServer: 真实非 1.0.0 schema_version 直读', spec.schema_version === '1.0.0')
-  check('deviceTypeFromServer: 多语言名称', spec.name_zh === '太阳能集热器' && spec.name_en === 'Solar Collector')
-  check('deviceTypeFromServer: 开放载能 ID 保留', spec.energy_carriers.join(',') === 'water,heat,thermal_oil,solar_radiation,ambient_heat')
-  check('deviceTypeFromServer: 全部五种接口方向保留', spec.ports.map((p) => p.direction).join(',') === 'in,out,bidirectional,predefined,blind')
-  check('deviceTypeFromServer: 参数直映射', spec.parameters.area.name === 'area' && spec.parameters.area.default === 50.0)
-  check('deviceTypeFromServer: 不包含编造属性', !('is_load' in spec) && !('capabilities' in spec) && !('model_method' in spec) && !('stateful' in spec) && !('version' in spec))
-
-  // 接口语义投影 (derivePorts: 仅 in/out/bidirectional 派生连接句柄，predefined/blind 严禁派生连接句柄)
-  const handles = derivePorts(spec, {})
+  const handles = derivePorts({
+    water_in: { type: 'in', carrier: 'water', unit: 'm3/h' },
+    heat_out: { type: 'out', carrier: 'heat', unit: 'kW' },
+    storage_loop: { type: 'bidirectional', carrier: 'thermal_oil', unit: 'kW' },
+    solar_irradiance: { type: 'predefined', carrier: 'solar_radiation', unit: 'W/m2' },
+    ambient_loss: { type: 'blind', carrier: 'ambient_heat', unit: 'kW' },
+  })
   check('derivePorts: 仅 in/out/bidirectional 派生句柄 (in*1 + out*1 + bi*2 = 4)', handles.length === 4)
   check('derivePorts: in 接口派生单一 in 句柄', handles.some((h) => h.name === 'water_in' && h.direction === 'in') && !handles.some((h) => h.name === 'water_in' && h.direction === 'out'))
   check('derivePorts: out 接口派生单一 out 句柄', handles.some((h) => h.name === 'heat_out' && h.direction === 'out') && !handles.some((h) => h.name === 'heat_out' && h.direction === 'in'))
   check('derivePorts: bidirectional 接口派生 in 和 out 两个句柄', handles.filter((h) => h.name === 'storage_loop').length === 2)
   check('derivePorts: predefined 接口无连接句柄 (禁止作为连接目标或输出)', !handles.some((h) => h.name === 'solar_irradiance'))
   check('derivePorts: blind 接口无连接句柄 (禁止作为连接目标或输出)', !handles.some((h) => h.name === 'ambient_loss'))
+
+  const hpHandles = derivePorts({
+    source_prototype: { id: 'ies.device.heat_pump', revision: 1 },
+    properties: { mode: { value: 'cooling' } },
+    interfaces: {
+      electricity_in: { type: 'in', carrier: 'electricity', unit: 'kW' },
+      heat_out: { type: 'out', carrier: 'heat', unit: 'kW' },
+      cool_out: { type: 'out', carrier: 'cool', unit: 'kW' },
+    },
+  })
+  check('derivePorts: 1.9.0 不按 source_prototype/mode 裁剪声明端口', hpHandles.length === 3 && hpHandles.some((h) => h.name === 'heat_out') && hpHandles.some((h) => h.name === 'cool_out'))
 }
 
 // ---------------------------------------------------------------------------
