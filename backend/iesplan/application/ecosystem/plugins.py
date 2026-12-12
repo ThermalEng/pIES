@@ -25,6 +25,7 @@ from iesplan import __version__
 from iesplan import audit as audit_domain
 from iesplan import ecosystem as ecosystem_domain
 from iesplan.application.ecosystem.common import (
+    extract_docs_and_media_from_files,
     initial_approval_status,
     is_admin_user,
     require_admin,
@@ -44,6 +45,8 @@ from iesplan.config import settings as app_settings
 from iesplan.core.errors import AppError
 from iesplan.core.schemas import load_contract_schema
 from iesplan.core.yamlmini import load as _yaml_load
+from iesplan.devices import from_dict as device_from_dict
+from iesplan.devices import to_dict as device_to_dict
 from iesplan.ecosystem import (
     PLUGIN_KINDS,
     SOURCE_ORIGINS,
@@ -298,6 +301,7 @@ def validate_plugin_package_case(
         )
         manifest, extracted_files, _ = inspect_plugin_zip(raw_bytes)
         meta = _extract_metadata_from_manifest(manifest)
+        extract_docs_and_media_from_files(extracted_files)
     except EcosystemValidationError as exc:
         return {
             "valid": False,
@@ -1019,6 +1023,11 @@ def upload_plugin_zip_case(
                 params={"expected": expected_identity, "actual": actual_triplet},
             )
     meta = _extract_metadata_from_manifest(manifest)
+    docs_map, media_list = extract_docs_and_media_from_files(files)
+    if docs_map:
+        meta["docs"] = docs_map
+    if media_list:
+        meta["media"] = media_list
 
     settings_rec = ecosystem_domain.get_settings(db)
     admin_flag = is_admin_user(db, user.id)
@@ -1493,6 +1502,141 @@ def get_catalog_artifact_case(
         None,
     )
     return serialize_artifact(artifact, install=install)
+
+
+def _build_device_detail_specs(db: Session, record: LocalArtifactRecord) -> dict[str, Any]:
+    canon = json.loads(get_object(db, record.object_id).decode("utf-8"))
+    doc_dict = device_to_dict(device_from_dict(canon))
+    eq = doc_dict.get("equations") or {}
+    return {
+        "kind": "device_model",
+        "device": dict(doc_dict.get("device") or {}),
+        "inputs": dict(doc_dict.get("inputs") or {}),
+        "properties": dict(doc_dict.get("properties") or {}),
+        "interfaces": dict(doc_dict.get("interfaces") or {}),
+        "equations_summary": {
+            "variable_count": len(eq.get("variables") or {}),
+            "relation_count": len(eq.get("relations") or []),
+        },
+    }
+
+
+def _build_plugin_detail_specs(record: LocalArtifactRecord) -> dict[str, Any]:
+    meta = dict(record.metadata_json)
+    return {
+        "kind": record.kind,
+        "plugin_id": record.stable_id,
+        "version": record.version,
+        "license": meta.get("license"),
+        "compatibility": dict(meta.get("compatibility") or {}),
+        "consumes": list(meta.get("consumes") or ()),
+        "produces": list(meta.get("produces") or ()),
+        "capabilities": list(meta.get("capabilities") or ()),
+        "modes": list(meta["modes"]) if meta.get("modes") is not None else None,
+        "precisions": list(meta["precisions"]) if meta.get("precisions") is not None else None,
+        "outputs": list(meta["outputs"]) if meta.get("outputs") is not None else None,
+        "parameters_schema": dict(meta.get("parameters_schema") or {}),
+        "resources": dict(meta.get("resources") or {}),
+        "test_count": len(meta.get("tests") or ()),
+    }
+
+
+def get_artifact_detail_case(
+    db: Session,
+    user: UserRecord,
+    artifact_id: int,
+) -> dict[str, Any]:
+    """返回本地生态制品完整二级详情：基本信息、中英简介/更新记录、配图清单与技术规格。"""
+    artifact = ecosystem_domain.get_artifact(db, artifact_id)
+    if artifact is None:
+        raise EcosystemArtifactNotFoundError("生态制品不存在", params={"artifact_id": artifact_id})
+    install = next(
+        (
+            rec
+            for rec in ecosystem_domain.list_member_installs(db, user.id, kind=artifact.kind)
+            if rec.artifact_id == artifact.id
+        ),
+        None,
+    )
+    serialized = serialize_artifact(artifact, install=install)
+    meta = artifact.metadata_json or {}
+    raw_docs = meta.get("docs") if isinstance(meta.get("docs"), Mapping) else {}
+    docs = {
+        key: raw_docs[key]
+        for key in ("readme_en", "readme_zh", "changelog_en", "changelog_zh")
+        if isinstance(raw_docs.get(key), str) and raw_docs[key].strip()
+    }
+    raw_media = meta.get("media") if isinstance(meta.get("media"), list) else []
+    media: list[dict[str, Any]] = []
+    for item in raw_media:
+        if not isinstance(item, Mapping):
+            continue
+        raw_path = str(item.get("path") or "").strip()
+        if not raw_path.startswith("assets/"):
+            continue
+        sub_rel = raw_path[len("assets/") :]
+        media.append(
+            {
+                "path": raw_path,
+                "url": f"/api/ecosystem/artifacts/{artifact.id}/assets/{sub_rel}",
+                "media_type": str(item.get("media_type") or "application/octet-stream"),
+                "caption": dict(item.get("caption") or {})
+                if isinstance(item.get("caption"), Mapping)
+                else {},
+            }
+        )
+    specs = (
+        _build_device_detail_specs(db, artifact)
+        if artifact.kind == "device_model"
+        else _build_plugin_detail_specs(artifact)
+    )
+    return {
+        "source": "local",
+        "artifact": serialized,
+        "docs": docs,
+        "media": media,
+        "specs": specs,
+    }
+
+
+def get_artifact_asset_case(
+    db: Session,
+    user: UserRecord,
+    artifact_id: int,
+    asset_path: str,
+) -> tuple[bytes, str]:
+    """按已登记媒体清单安全读取制品配图字节与 MIME 类型（禁止任意归档路径遍历）。"""
+    del user
+    artifact = ecosystem_domain.get_artifact(db, artifact_id)
+    if artifact is None:
+        raise EcosystemArtifactNotFoundError("生态制品不存在", params={"artifact_id": artifact_id})
+    cleaned = asset_path.strip().lstrip("/")
+    if not cleaned or "\\" in cleaned:
+        raise EcosystemArtifactNotFoundError("制品配图不存在", params={"path": asset_path})
+    expected_path = cleaned if cleaned.startswith("assets/") else f"assets/{cleaned}"
+    raw_media = (artifact.metadata_json or {}).get("media")
+    if not isinstance(raw_media, list):
+        raise EcosystemArtifactNotFoundError("制品配图不存在", params={"path": asset_path})
+
+    matched: Mapping[str, Any] | None = None
+    for item in raw_media:
+        if isinstance(item, Mapping) and item.get("path") == expected_path:
+            matched = item
+            break
+    if matched is None:
+        raise EcosystemArtifactNotFoundError("制品配图不存在", params={"path": asset_path})
+
+    media_type = str(matched.get("media_type") or "application/octet-stream")
+    oid = matched.get("object_id")
+    if isinstance(oid, str) and oid.strip():
+        return get_object(db, oid), media_type
+
+    if artifact.kind != "device_model":
+        archive_bytes = get_object(db, artifact.object_id)
+        with zipfile.ZipFile(io.BytesIO(archive_bytes), mode="r") as zf:
+            if expected_path in zf.namelist():
+                return zf.read(expected_path), media_type
+    raise EcosystemArtifactNotFoundError("制品配图内容缺失", params={"path": asset_path})
 
 
 def install_artifact_for_user_case(

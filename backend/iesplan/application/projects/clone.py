@@ -26,7 +26,6 @@ from sqlalchemy.orm import Session
 from iesplan import audit as audit_domain
 from iesplan import configuration as configuration_domain
 from iesplan import dataset as dataset_domain
-from iesplan import identity as identity_domain
 from iesplan import model as model_domain
 from iesplan import project as project_domain
 from iesplan.application.projects.authorization import ensure_access
@@ -34,7 +33,6 @@ from iesplan.application.projects.content_objects import (
     load_content_object,
     store_content_object,
 )
-from iesplan.core.errors import ForbiddenError
 from iesplan.core.jsonutil import canonical_json
 from iesplan.identity.contracts import UserRecord
 from iesplan.project import (
@@ -393,11 +391,6 @@ def _clone_project(
 ) -> ProjectRecord:
     """内部克隆编排（只 flush，事务由顶层拥有）。"""
     ensure_access(db, user, project_id, "edit")
-    if "admin" in identity_domain.user_roles(db, user.id):
-        raise ForbiddenError(
-            "管理员不持有项目, 不可克隆项目",
-            params={"role": "admin"},
-        )
     source = require_project(db, project_id)
     source_draft = require_current_draft(db, source)
     source_content = load_content_object(db, source_draft.content_object_id)

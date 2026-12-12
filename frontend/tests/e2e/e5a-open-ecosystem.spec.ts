@@ -376,6 +376,7 @@ test.describe('E5a open ecosystem product integration', () => {
 
     // 在线市场三态: remote -> download -> local_uninstalled + 维护者邮箱展示
     await page.getByRole('tab', { name: /市场与已安装|Market & Installed/i }).click()
+    await page.getByRole('tab', { name: /算法插件|Algorithm Plugins/i }).click()
     const mktCard = page.locator('[data-artifact-key="evaluator:acme.evaluator.carbon"]')
     const maintainerLink = mktCard.locator('[data-testid="catalog-maintainer-email"]')
     await expect(maintainerLink).toBeVisible()
@@ -649,5 +650,219 @@ test.describe('E5a open ecosystem product integration', () => {
     ])
     expect(savedCfg.options).toEqual({ generator: { use_cache: false } })
     sess.assertNoErrors([{ method: 'GET', path: `/api/projects/${project.id}/config`, status: 404 }])
+  })
+
+  test('artifact level-2 detail page: overview, svg gallery zoom lightbox, changelog, specs & back link', async ({
+    page,
+    request,
+  }) => {
+    const userName = uniqueName('e5a-det')
+    const userPass = strongPassword()
+    const eng = await createEngineer(request, userName, userPass)
+    const sess = await createSession(page, eng.username, eng.password)
+
+    await page.goto('/custom?tab=market')
+    await expect(page.getByRole('tab', { name: /市场与已安装|Market & Installed/i })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('tab', { name: /设备模型|Device Models/i })).toHaveAttribute('aria-selected', 'true')
+
+    const hpCard = page.locator('[data-artifact-key="device_model:ies.device.heat_pump"]')
+    await expect(hpCard).toBeVisible()
+    await expect(page.locator('[data-artifact-key="solver:ies.solver.highs"]')).toHaveCount(0)
+    await hpCard.getByTestId('artifact-detail-link').click()
+
+    await expect(page).toHaveURL(/\/custom\/artifacts\/device_model\/ies\.device\.heat_pump$/)
+    await expect(page.locator('.ies-eco-detail__id')).toHaveText('ies.device.heat_pump')
+
+    // Overview SVG diagram loads & opens zoom lightbox
+    const galleryImg = page.locator('.ies-eco-media-img').first()
+    await expect(galleryImg).toBeVisible()
+    await expect.poll(async () => galleryImg.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0)
+
+    await page.locator('.ies-eco-media-card').first().click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    await expect(dialog.locator('.ies-eco-media-img--lightbox')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+
+    // Changelog tab
+    await page.getByRole('tab', { name: /近期更新|Recent Changes/i }).click()
+    await expect(page.getByText(/Revision r2|修订 r2/i)).toBeVisible()
+
+    // Specs tab
+    await page.getByRole('tab', { name: /技术规格与参数|Specs & Parameters/i }).click()
+    await expect(page.getByRole('cell', { name: 'heat_out', exact: true })).toBeVisible()
+    await expect(page.getByRole('cell', { name: 'cop', exact: true })).toBeVisible()
+
+    // Back link preserves ?tab=market (models section)
+    await page.getByTestId('artifact-detail-back').click()
+    await expect(page).toHaveURL(/\/custom\?tab=market$/)
+    await expect(page.getByRole('tab', { name: /市场与已安装|Market & Installed/i })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('tab', { name: /设备模型|Device Models/i })).toHaveAttribute('aria-selected', 'true')
+
+    // P2-01 regression: grid_connection property_ref valid_range shows property name without [object Object]
+    const gcCard = page.locator('[data-artifact-key="device_model:ies.device.grid_connection"]')
+    await expect(gcCard).toBeVisible()
+    await gcCard.getByTestId('artifact-detail-link').click()
+    await expect(page).toHaveURL(/\/custom\/artifacts\/device_model\/ies\.device\.grid_connection$/)
+    await page.getByRole('tab', { name: /技术规格与参数|Specs & Parameters/i }).click()
+    await expect(page.getByRole('cell', { name: '0 ~ max_import_power_kw', exact: true })).toBeVisible()
+    await expect(page.locator('body')).not.toContainText('[object Object]')
+
+    // Separate Plugins section: switch tab, filter by solver, inspect detail, and navigate back to ?tab=market&section=plugins
+    await page.getByTestId('artifact-detail-back').click()
+    await expect(page).toHaveURL(/\/custom\?tab=market$/)
+    await page.getByRole('tab', { name: /算法插件|Algorithm Plugins/i }).click()
+    await expect(page).toHaveURL(/\/custom\?tab=market&section=plugins$/)
+    await expect(page.getByRole('tab', { name: /算法插件|Algorithm Plugins/i })).toHaveAttribute('aria-selected', 'true')
+    await expect(hpCard).toHaveCount(0)
+    const solverCard = page.locator('[data-artifact-key="solver:ies.solver.highs"]')
+    const evalCard = page.locator('[data-artifact-key="evaluator:ies.evaluator.finance"]')
+    await expect(solverCard).toBeVisible()
+    await expect(evalCard).toBeVisible()
+    await page.getByRole('button', { name: /^求解器$|^Solver$/i }).click()
+    await expect(solverCard).toBeVisible()
+    await expect(evalCard).toHaveCount(0)
+    await solverCard.getByTestId('artifact-detail-link').click()
+    await expect(page).toHaveURL(/\/custom\/artifacts\/solver\/ies\.solver\.highs$/)
+    await page.getByTestId('artifact-detail-back').click()
+    await expect(page).toHaveURL(/\/custom\?tab=market&section=plugins$/)
+    await expect(page.getByRole('tab', { name: /算法插件|Algorithm Plugins/i })).toHaveAttribute('aria-selected', 'true')
+    sess.assertNoErrors()
+  })
+
+  test('P1-01 regression: local r1 with newer remote r2 does not mix r2 docs/media into r1 detail', async ({
+    page,
+    request,
+  }) => {
+    const userName = uniqueName('e5a-ver')
+    const userPass = strongPassword()
+    const eng = await createEngineer(request, userName, userPass)
+
+    await page.route('**/api/ecosystem/settings', async (route) => {
+      await route.fulfill({
+        json: {
+          market_mode: 'online',
+          local_upload_requires_approval: false,
+          pip_index_url: null,
+          market_index_url: 'https://market.example.com/index.json',
+          submission_gateway_url: null,
+        },
+      })
+    })
+    await page.route('**/api/ecosystem/artifacts', async (route) => {
+      await route.fulfill({
+        json: {
+          items: [
+            {
+              id: 701,
+              kind: 'device_model',
+              stable_id: 'acme.device.boiler',
+              version: '1',
+              ref: 'acme.device.boiler@1',
+              source_origin: 'offline_import',
+              approval_status: 'approved',
+              install_status: 'ready',
+              uploaded_by: 1,
+              approved_by: 1,
+              approved_at: null,
+              object_id: 'o1',
+              metadata: { names: { 'zh-CN': '本地锅炉 r1', 'en-US': 'Local Boiler r1' }, license: 'BSD-3-Clause' },
+              image_ref: null,
+              diagnostics: null,
+              installed: true,
+              enabled: true,
+              created_at: '2026-12-01T00:00:00Z',
+              updated_at: '2026-12-01T00:00:00Z',
+            },
+          ],
+        },
+      })
+    })
+    await page.route('**/api/ecosystem/artifacts/701/detail', async (route) => {
+      await route.fulfill({
+        json: {
+          source: 'local',
+          artifact: {
+            id: 701,
+            kind: 'device_model',
+            stable_id: 'acme.device.boiler',
+            version: '1',
+            ref: 'acme.device.boiler@1',
+            source_origin: 'offline_import',
+            approval_status: 'approved',
+            install_status: 'ready',
+            uploaded_by: 1,
+            approved_by: 1,
+            approved_at: null,
+            object_id: 'o1',
+            metadata: { names: { 'zh-CN': '本地锅炉 r1', 'en-US': 'Local Boiler r1' } },
+            image_ref: null,
+            diagnostics: null,
+            installed: true,
+            enabled: true,
+            created_at: null,
+            updated_at: null,
+          },
+          docs: {},
+          media: [],
+          specs: { kind: 'device_model', properties: {}, interfaces: {} },
+        },
+      })
+    })
+    await page.route('**/api/ecosystem/market/index', async (route) => {
+      await route.fulfill({
+        json: {
+          generated_at: '2026-12-12T00:00:00Z',
+          market_index_url: 'https://market.example.com/index.json',
+          items: [
+            {
+              id: 'acme.device.boiler',
+              kind: 'device_model',
+              revision: 2,
+              name: { zh_cn: '远端锅炉 r2', en_us: 'Remote Boiler r2' },
+              description: 'REMOTE_R2_DESC_SHOULD_NOT_APPEAR',
+              publisher: 'REMOTE_R2_PUBLISHER',
+              maintainer_email: 'r2-leak@acme.test',
+              license: 'MIT',
+              compatibility: { pies: '>=1.9.0,<2.0.0' },
+              sha256: 'a'.repeat(64),
+              size_bytes: 512,
+              member_state: 'local_installed',
+              local_artifact_id: 701,
+              local_version: '1',
+              update_available: true,
+            },
+          ],
+        },
+      })
+    })
+    await page.route('**/api/ecosystem/market/detail*', async (route) => {
+      const url = new URL(route.request().url())
+      const ver = url.searchParams.get('version_or_revision')
+      if (ver === '1') {
+        await route.fulfill({ status: 404, json: { error: { code: 'ECO-MARKET-ARTIFACT-NOT-FOUND', message: 'not found' } } })
+        return
+      }
+      await route.fulfill({
+        json: {
+          source: 'market',
+          item: { id: 'acme.device.boiler', kind: 'device_model', version: '2', revision: 2, name: {}, description: 'REMOTE_R2', publisher: 'acme', license: 'MIT', compatibility: {}, consumes: [], produces: [], sha256: 'a'.repeat(64), size_bytes: 512 },
+          local_artifact: null,
+          docs: { readme_zh: 'REMOTE_R2_DOC_SHOULD_NOT_APPEAR' },
+          media: [],
+          specs: {},
+        },
+      })
+    })
+
+    const sess = await createSession(page, eng.username, eng.password)
+    await page.goto('/custom/artifacts/device_model/acme.device.boiler')
+    await expect(page.locator('.ies-eco-detail__id')).toHaveText('acme.device.boiler')
+    await expect(page.locator('body')).not.toContainText('REMOTE_R2_DOC_SHOULD_NOT_APPEAR')
+    await expect(page.locator('body')).not.toContainText('REMOTE_R2_DESC_SHOULD_NOT_APPEAR')
+    await expect(page.locator('body')).not.toContainText('REMOTE_R2_PUBLISHER')
+    await expect(page.locator('body')).not.toContainText('r2-leak@acme.test')
+    sess.assertNoErrors([{ method: 'GET', path: '/api/ecosystem/market/detail', status: 404 }])
   })
 })

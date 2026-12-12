@@ -41,7 +41,7 @@
 
 新建设备**仅配置多科目建设费列表（`construction[]`）与混合维护费列表（`maintenance[]`），禁止声明 `energy_tariffs`**。
 
-- **多科目建设费（`construction[]`）**：可将同一台新建设备按费用性质拆分为多条建设项（如 `equipment` 主设备、`civil_works` 土建基础、`demolition` 配套拆除）逐项相加。每条包含唯一 `id`、引用的 `kind: capital` 财税科目（决定建设进项 VAT、直线折旧年限、残值率与期末残值自动回收开关）、可选非负固定费 `fixed` 以及 `0..N` 项属性线性因子 `linear[]`（`{property, unit_cost}`；被规划变量接管的属性随优化容量自动缩放）。每条建设项自动形成独立资本化资产 `construction:<instance_id>:<id>`。
+- **多科目建设费（`construction[]`）**：可将同一台新建设备按费用性质拆分为多条建设项（如 `equipment` 主设备、`civil_works` 土建基础、`demolition` 配套拆除）逐项相加。每条包含唯一 `id`、引用的 `kind: capital` 财税科目（决定建设进项增值税、直线折旧年限、残值率与期末残值自动回收开关）、可选非负固定费 `fixed` 以及 `0..N` 项属性线性因子 `linear[]`（`{property, unit_cost}`；被规划变量接管的属性随优化容量自动缩放）。每条建设项自动形成独立资本化资产 `construction:<instance_id>:<id>`。
 - **混合维护费（`maintenance[]`）**：支持三种形态任意组合并逐项相加，每条指定唯一 `id` 与独立 `tax_category`：
   1. **`annual_constant`（线性因子 × 年度常量）**：按可选标量 `property` 乘年度单价（省略 `property` 时为固定年费）在运营第 `1..N` 年每年计取，仅绑定 `operating` 科目，归入年度固定运维（`fixed_om`）。
   2. **`annual_series`（线性因子 × 运营年序列）**：按稀疏或完整运营年映射 `schedule`（键为运营年 `"1"`..`"N"`，如仅填 `"10"` 与 `"20"` 表示电池第 10、20 年换电芯）乘可选标量 `property` 计取，归入指定年维护/大修（`maintenance`）；可绑定 `operating`（发生当年费用化）或 `capital`（每次发生形成独立资产 `maintenance:<instance_id>:<id>:op_year_<j>`，自下一运营年 $j+1$ 起直线折旧）。

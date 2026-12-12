@@ -27,7 +27,7 @@ MCP credentials are dedicated, purpose-limited credentials rather than long-live
 P_MCP = P_user ∩ P_token
 ```
 
-MCP never grants privileges beyond the owning user; it only narrows the user's existing role and project `view`/`edit` permissions according to the credential's scope:
+MCP never grants privileges beyond the owning user; it only narrows the user's existing role and project `view`/`edit` permissions according to the credential's scope. Because administrator accounts also hold full engineer project-ownership capabilities, single-user local deployments only need **one** MCP credential issued under the administrator account for end-to-end project modeling, data upload, computation, and artifact import, while every operation marked `Denied` below (project deletion, `/admin` governance/approvals, and password or credential management) remains strictly blocked on `/api/mcp` even for administrators:
 
 | Credential Attribute | Normative Semantics |
 |---|---|

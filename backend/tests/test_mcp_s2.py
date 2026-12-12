@@ -1586,3 +1586,135 @@ def test_mcp_s2_v180_device_economics_semantics_and_evaluation_guard(
     )
     assert res_rej["isError"] is True
     assert rej_body["error"]["code"] == "TASK-REQ-015"
+
+
+def test_mcp_admin_single_account_project_workflow_and_admin_isolation(
+    client: TestClient, db: Session
+) -> None:
+    """管理员兼任工程师(单账号单 MCP)：可经 MCP 建/列/编/克隆本人项目，同时 /admin 与他人编辑仍硬隔离。"""
+    admin = make_user(db, "mcp_single_admin", role="admin", password="InitPassword1!")
+    other = make_user(db, "mcp_other_eng", role="engineer", password="InitPassword1!")
+    seed_official_devices(db, admin.id)
+    seed_official_devices(db, other.id)
+    db.commit()
+
+    # 他人先建一个项目
+    _, other_tok = _issue_mcp_token(client, login_headers(client, other), name="other-tok")
+    res_other, other_body = _mcp_call(
+        client,
+        other_tok,
+        "create_project",
+        {
+            "name": "他人隔离工程",
+            "currency": "CNY",
+            "baseline_resolution": "1h",
+            "baseline_start_year": 2026,
+            "baseline_scenario_mode": "single",
+        },
+        req_id=200,
+    )
+    assert res_other["isError"] is False, other_body
+    other_pid = other_body["project"]["id"]
+
+    # 管理员签发 1 个 MCP 凭证完成项目闭环
+    _, admin_tok = _issue_mcp_token(
+        client,
+        login_headers(client, admin),
+        name="admin-single-mcp",
+        allow_task_submission=True,
+    )
+
+    # 1) MCP 列表不含任何 /admin 管理工具，且 MCP 凭证不能访问 /api/admin/* REST
+    r_list = _mcp_post(
+        client, {"jsonrpc": "2.0", "id": 201, "method": "tools/list", "params": {}}, token=admin_tok
+    )
+    assert r_list.status_code == 200
+    tool_names = [t["name"] for t in r_list.json()["result"]["tools"]]
+    assert not any(
+        "delete" in name or "admin" in name or "token" in name or "password" in name
+        for name in tool_names
+    )
+    client.cookies.clear()
+    assert (
+        client.get("/api/admin/audit", headers={"Authorization": f"Bearer {admin_tok}"}).status_code
+        == 401
+    )
+    assert (
+        client.get("/api/auth/users", headers={"Authorization": f"Bearer {admin_tok}"}).status_code
+        == 401
+    )
+
+    # 2) 管理员经 MCP 创建、列出（不含他人项目）、编辑草稿、克隆本人项目均成功
+    res_cp, cp_body = _mcp_call(
+        client,
+        admin_tok,
+        "create_project",
+        {
+            "name": "管理员单账号工程",
+            "currency": "CNY",
+            "baseline_resolution": "1h",
+            "baseline_start_year": 2026,
+            "baseline_scenario_mode": "single",
+        },
+        req_id=202,
+    )
+    assert res_cp["isError"] is False, cp_body
+    admin_pid = cp_body["project"]["id"]
+    assert cp_body["project"]["owner_id"] == admin.id
+    assert cp_body["my_role"] == "owner"
+
+    res_lp, lp_body = _mcp_call(client, admin_tok, "list_projects", {}, req_id=203)
+    assert res_lp["isError"] is False, lp_body
+    assert [p["id"] for p in lp_body["projects"]] == [admin_pid]
+
+    res_dr, dr_body = _mcp_call(
+        client,
+        admin_tok,
+        "update_project_draft",
+        {
+            "project_id": admin_pid,
+            "commands": [
+                {
+                    "id": "cmd-admin-grid",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "grid1",
+                        "device_type": "ies.device.grid_connection",
+                        "kind": "existing",
+                    },
+                }
+            ],
+        },
+        req_id=204,
+    )
+    assert res_dr["isError"] is False, dr_body
+
+    res_cl, cl_body = _mcp_call(
+        client,
+        admin_tok,
+        "clone_project",
+        {"project_id": admin_pid, "name": "管理员单账号克隆"},
+        req_id=205,
+    )
+    assert res_cl["isError"] is False, cl_body
+    assert cl_body["project"]["owner_id"] == admin.id
+
+    # 3) 管理员经 MCP 仍不可编辑或克隆他人项目（仅具只读查看与生命周期管理权）
+    res_other_edit, _ = _mcp_call(
+        client,
+        admin_tok,
+        "update_project_draft",
+        {"project_id": other_pid, "commands": []},
+        req_id=206,
+    )
+    assert res_other_edit["isError"] is True
+
+    res_other_clone, _ = _mcp_call(
+        client,
+        admin_tok,
+        "clone_project",
+        {"project_id": other_pid, "name": "越权克隆他人"},
+        req_id=207,
+    )
+    assert res_other_clone["isError"] is True

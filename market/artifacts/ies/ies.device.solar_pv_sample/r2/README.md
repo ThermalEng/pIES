@@ -1,7 +1,23 @@
-# Sample Solar PV Device (`ies.device.solar_pv_sample` r1)
+# Sample Solar PV Device (`ies.device.solar_pv_sample`)
 
-Pure technical declarative solar photovoltaic device model conforming to `ies.device-model@1.0.0`.
+![Overview Diagram](assets/overview.svg)
 
-- **Properties**: `rated_capacity_kwp` (`kWp`), `reference_irradiance` (`W/m2`)
-- **Interfaces**: `solar_irradiance` (`predefined`, `solar`), `electric_out` (`out`, `electricity`)
-- **Equations**: `electric_out[t] = rated_capacity_kwp * solar_irradiance[t] / reference_irradiance`
+## Overview
+
+Lightweight sample photovoltaic device driven solely by irradiance (`solar_irradiance`) and `rated_capacity_kwp` for tutorial and test benchmarks.
+
+All technical parameters in this device definition stay economics-free; project-specific construction, maintenance, and port tariffs are configured per instance in System Modeling.
+
+## Interfaces
+
+| Port | Direction | Carrier | Unit |
+|---|---|---|---|
+| `solar_irradiance` | `predefined` | `solar` | `W/m2` |
+| `electric_out` | `out` | `electricity` | `kW` |
+
+## Parameters
+
+| Property | Default | Unit |
+|---|---|---|
+| `rated_capacity_kwp` | `100` | `kWp` |
+| `reference_irradiance` | `1000` | `W/m2` |

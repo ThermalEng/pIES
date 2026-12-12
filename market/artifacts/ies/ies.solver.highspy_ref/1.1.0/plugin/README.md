@@ -1,7 +1,20 @@
 # HiGHSpy Reference Solver (`ies.solver.highspy_ref@1.1.0`)
 
-Reference Python `solver` plugin using `highspy==1.16.1` to solve `ies.solver-bundle.mps@1.0.0` (`/work/in/bundle/input/problem.mps`) and stream 0-based `ies.primal-solution@1.0.0` (`/work/out/primal_solution.json`).
+![Overview Diagram](assets/overview.svg)
 
-## Contracts
-- Consumes: `ies.solver-bundle.mps@1.0.0`
-- Produces: `ies.primal-solution@1.0.0`
+## Overview
+
+Lightweight Python reference solver powered by `highspy==1.16.1`, demonstrating how standalone solver plugins read `ies.solver-bundle.mps@1.0.0` and stream `ies.primal-solution@1.0.0`.
+
+## Stage Contracts
+
+- **Kind**: `solver`
+- **Consumes**: `ies.solver-bundle.mps@1.0.0`
+- **Produces**: `ies.primal-solution@1.0.0`
+- **Capabilities**: —
+
+## Configurable Parameters
+
+| Key | Type | Default |
+|---|---|---|
+| `threads` | `integer` | `—` |
