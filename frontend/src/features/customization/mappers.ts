@@ -188,8 +188,19 @@ export function mergeCatalogEntries(params: {
       const exactMatch = localReady && local ? exactRemoteByKeyVer.get(`${key}@${local.version}`) ?? null : null
       const activeRemote = localReady && local ? exactMatch : m
       const localNames = localReady && local ? localizedFromMetadata(meta, m.id) : null
-      const displayNameZh = (localNames && localNames.zh !== m.id ? localNames.zh : '') || activeRemote?.name?.zh_cn || m.name?.zh_cn || m.name?.en_us || m.id
-      const displayNameEn = (localNames && localNames.en !== m.id ? localNames.en : '') || activeRemote?.name?.en_us || m.name?.en_us || m.name?.zh_cn || m.id
+      const displayNameZh = localReady
+        ? (localNames && localNames.zh !== m.id ? localNames.zh : '') || activeRemote?.name?.zh_cn || activeRemote?.name?.en_us || m.id
+        : m.name?.zh_cn || m.name?.en_us || m.id
+      const displayNameEn = localReady
+        ? (localNames && localNames.en !== m.id ? localNames.en : '') || activeRemote?.name?.en_us || activeRemote?.name?.zh_cn || m.id
+        : m.name?.en_us || m.name?.zh_cn || m.id
+      const localPublisher = typeof meta.publisher === 'string' && meta.publisher.trim() ? meta.publisher.trim() : null
+      const localMaintainerEmail =
+        typeof meta.maintainer_email === 'string' && meta.maintainer_email.trim() ? meta.maintainer_email.trim() : null
+      const remoteMaintainerEmail =
+        typeof activeRemote?.maintainer_email === 'string' && activeRemote.maintainer_email.trim()
+          ? activeRemote.maintainer_email.trim()
+          : null
       out.push({
         key,
         id: m.id,
@@ -200,11 +211,8 @@ export function mergeCatalogEntries(params: {
         description: localReady
           ? (typeof meta.description === 'string' && meta.description ? meta.description : activeRemote?.description ?? '')
           : m.description,
-        publisher: activeRemote?.publisher ?? m.publisher,
-        maintainerEmail:
-          typeof (activeRemote ?? m).maintainer_email === 'string' && (activeRemote ?? m).maintainer_email?.trim()
-            ? (activeRemote ?? m).maintainer_email!.trim()
-            : null,
+        publisher: localReady ? (localPublisher ?? activeRemote?.publisher ?? null) : (m.publisher ?? null),
+        maintainerEmail: localReady ? (localMaintainerEmail ?? remoteMaintainerEmail) : remoteMaintainerEmail,
         license: localReady
           ? (typeof meta.license === 'string' && meta.license ? meta.license : activeRemote?.license ?? null)
           : m.license,
@@ -249,8 +257,9 @@ export function mergeCatalogEntries(params: {
       displayNameZh: names.zh,
       displayNameEn: names.en,
       description: typeof meta.description === 'string' ? meta.description : '',
-      publisher: null,
-      maintainerEmail: null,
+      publisher: typeof meta.publisher === 'string' && meta.publisher.trim() ? meta.publisher.trim() : null,
+      maintainerEmail:
+        typeof meta.maintainer_email === 'string' && meta.maintainer_email.trim() ? meta.maintainer_email.trim() : null,
       license: typeof meta.license === 'string' ? meta.license : null,
       compatibility:
         meta.compatibility && typeof meta.compatibility === 'object' && !Array.isArray(meta.compatibility)

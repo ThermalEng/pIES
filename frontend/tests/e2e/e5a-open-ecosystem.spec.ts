@@ -798,7 +798,8 @@ test.describe('E5a open ecosystem product integration', () => {
               revision: 2,
               name: { zh_cn: '远端锅炉 r2', en_us: 'Remote Boiler r2' },
               description: 'REMOTE_R2_DESC_SHOULD_NOT_APPEAR',
-              publisher: 'acme',
+              publisher: 'REMOTE_R2_PUBLISHER',
+              maintainer_email: 'r2-leak@acme.test',
               license: 'MIT',
               compatibility: { pies: '>=1.9.0,<2.0.0' },
               sha256: 'a'.repeat(64),
@@ -836,6 +837,8 @@ test.describe('E5a open ecosystem product integration', () => {
     await expect(page.locator('.ies-eco-detail__id')).toHaveText('acme.device.boiler')
     await expect(page.locator('body')).not.toContainText('REMOTE_R2_DOC_SHOULD_NOT_APPEAR')
     await expect(page.locator('body')).not.toContainText('REMOTE_R2_DESC_SHOULD_NOT_APPEAR')
+    await expect(page.locator('body')).not.toContainText('REMOTE_R2_PUBLISHER')
+    await expect(page.locator('body')).not.toContainText('r2-leak@acme.test')
     sess.assertNoErrors([{ method: 'GET', path: '/api/ecosystem/market/detail', status: 404 }])
   })
 })

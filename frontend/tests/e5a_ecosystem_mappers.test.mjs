@@ -128,11 +128,28 @@ assert.equal(resolveArtifactLifecycleStatus({ approval_status: 'approved', insta
     {
       id: 'acme.carbon',
       kind: 'evaluator',
+      version: '1.0.0',
+      name: { zh_cn: '碳排放评价', en_us: 'Carbon Eval' },
+      description: 'Remote carbon evaluator v1.0.0',
+      publisher: 'acme',
+      maintainer_email: 'maintainer@acme.org',
+      license: 'MIT',
+      compatibility: { sdk: '>=1.0.0' },
+      consumes: ['solution'],
+      produces: ['report'],
+      sha256: 'd'.repeat(64),
+      size_bytes: 2048,
+      member_state: 'remote',
+      update_available: false,
+    },
+    {
+      id: 'acme.carbon',
+      kind: 'evaluator',
       version: '1.1.0',
       name: { zh_cn: '碳排放评价', en_us: 'Carbon Eval' },
       description: 'Remote carbon evaluator',
       publisher: 'acme',
-      maintainer_email: 'maintainer@acme.org',
+      maintainer_email: 'maintainer-v11@acme.org',
       license: 'MIT',
       compatibility: { sdk: '>=1.0.0' },
       consumes: ['solution'],
@@ -450,6 +467,7 @@ assert.equal(formatArtifactDiagnostics({ message: 'missing manifest' }), 'missin
         name: { zh_cn: '远端锅炉 r3', en_us: 'Remote Boiler r3' },
         description: 'Remote r3 description that must not leak to r1',
         publisher: 'acme',
+        maintainer_email: 'r3@acme.test',
         license: 'MIT',
         compatibility: { pies: '>=1.9.0,<2.0.0' },
         sha256: 'a'.repeat(64),
@@ -468,10 +486,65 @@ assert.equal(formatArtifactDiagnostics({ message: 'missing manifest' }), 'missin
   assert.equal(b.versionOrRevision, 'r1')
   assert.equal(b.remoteVersionOrRevision, 'r3')
   assert.equal(b.updateAvailable, true)
+  assert.equal(b.displayNameZh, '本地锅炉 r1')
+  assert.equal(b.displayNameEn, 'Local Boiler r1')
+  assert.equal(b.publisher, null, 'must not leak remote r3 publisher to local r1 when r1 is absent remotely')
+  assert.equal(b.maintainerEmail, null, 'must not leak remote r3 maintainerEmail to local r1 when r1 is absent remotely')
   assert.equal(b.license, 'BSD-3-Clause')
   assert.equal(b.description, '', 'must not attach r3 description to local r1 when r1 is absent remotely')
   assert.equal(b.readmeUrl, null, 'must not attach r3 readme to local r1')
   assert.deepEqual(b.media, [], 'must not attach r3 media to local r1')
+
+  const emptyMetaCheck = mergeCatalogEntries({
+    localArtifacts: [
+      {
+        id: 11,
+        kind: 'device_model',
+        stable_id: 'acme.device.pump',
+        version: '1',
+        ref: 'acme.device.pump@1',
+        source_origin: 'offline_import',
+        approval_status: 'approved',
+        install_status: 'ready',
+        uploaded_by: 1,
+        approved_by: 1,
+        approved_at: null,
+        object_id: 'o2',
+        metadata: {},
+        image_ref: null,
+        diagnostics: null,
+        installed: true,
+        enabled: true,
+        created_at: null,
+        updated_at: null,
+      },
+    ],
+    marketItems: [
+      {
+        id: 'acme.device.pump',
+        kind: 'device_model',
+        revision: 3,
+        name: { zh_cn: '远端水泵 r3', en_us: 'Remote Pump r3' },
+        description: 'Remote pump r3',
+        publisher: 'remote-pub',
+        maintainer_email: 'pump-r3@acme.test',
+        license: 'MIT',
+        compatibility: {},
+        sha256: 'b'.repeat(64),
+        size_bytes: 256,
+        member_state: 'local_installed',
+        local_artifact_id: 11,
+        local_version: '1',
+        update_available: true,
+      },
+    ],
+    marketMode: 'online',
+  })
+  const p = emptyMetaCheck[0]
+  assert.equal(p.displayNameZh, 'acme.device.pump')
+  assert.equal(p.displayNameEn, 'acme.device.pump')
+  assert.equal(p.publisher, null)
+  assert.equal(p.maintainerEmail, null)
 }
 
 console.log('ALL E5A ECOSYSTEM MAPPER CHECKS PASSED')
