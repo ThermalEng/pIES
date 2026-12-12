@@ -36,6 +36,8 @@ version_configs/{NNNN}/*.yaml   # 各历史版本对应的独立财务与规划�
     {"path": "project.json", "size_bytes": 412, "media_type": "application/json"},
     {"path": "draft.json", "size_bytes": 1840, "media_type": "application/json"},
     {"path": "finance_profile.yaml", "size_bytes": 190, "media_type": "application/yaml"},
+    {"path": "finance_overrides.yaml", "size_bytes": 96, "media_type": "application/yaml"},
+    {"path": "effective_finance.yaml", "size_bytes": 280, "media_type": "application/yaml"},
     {"path": "versions/0001.json", "size_bytes": 1820, "media_type": "application/json"},
     {"path": "datasets/7/v2/dataset.json", "size_bytes": 388, "media_type": "application/json"},
     {"path": "datasets/7/v2/data.csv", "size_bytes": 1024, "media_type": "text/csv"},
@@ -45,7 +47,11 @@ version_configs/{NNNN}/*.yaml   # 各历史版本对应的独立财务与规划�
   "files": {
     "project": "project.json",
     "draft": "draft.json",
-    "configs": {"finance_profile": "finance_profile.yaml"},
+    "configs": {
+      "finance_profile": "finance_profile.yaml",
+      "finance_overrides": "finance_overrides.yaml",
+      "effective_finance": "effective_finance.yaml"
+    },
     "versions": ["versions/0001.json"],
     "datasets": ["datasets/7/v2/dataset.json"],
     "evidence": [],

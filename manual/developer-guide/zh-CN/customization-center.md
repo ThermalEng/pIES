@@ -74,15 +74,25 @@
         "asset_origin": "new",
         "carriers": ["electricity", "gas", "heat"],
         "ports": [
-          { "id": "gas_in", "type": "in", "carrier": "gas", "unit": "kW" },
-          { "id": "electricity_out", "type": "out", "carrier": "electricity", "unit": "kW" },
-          { "id": "heat_out", "type": "out", "carrier": "heat", "unit": "kW" }
+          { "id": "gas_in", "type": "in", "carrier": "gas", "unit": "kW", "label": { "zh_cn": "燃气输入", "en_us": "Gas Input" } },
+          { "id": "electricity_out", "type": "out", "carrier": "electricity", "unit": "kW", "label": { "zh_cn": "发电输出", "en_us": "Electricity Output" } },
+          { "id": "heat_out", "type": "out", "carrier": "heat", "unit": "kW", "label": { "zh_cn": "供热输出", "en_us": "Heat Output" } }
         ],
         "key_properties": [
-          { "id": "rated_electric_kw", "value": 1000, "unit": "kW" },
-          { "id": "electric_efficiency", "value": 0.38, "unit": "1" }
+          { "id": "rated_electric_kw", "value": 1000, "unit": "kW", "label": { "zh_cn": "额定电功率", "en_us": "Rated Electric Power" } },
+          { "id": "electric_efficiency", "value": 0.38, "unit": "1", "label": { "zh_cn": "发电效率", "en_us": "Electric Efficiency" } }
         ],
         "has_economics": true,
+        "economics_summary": {
+          "currency": "CNY",
+          "construction": [
+            { "id": "equipment", "linear": [{ "property": "rated_electric_kw", "unit_cost": { "value": "4500", "unit": "CNY/kW" } }] }
+          ],
+          "maintenance": [
+            { "id": "routine_om", "kind": "annual_constant", "property": "rated_electric_kw", "unit_cost": { "value": "120", "unit": "CNY/kW/a" } }
+          ],
+          "energy_tariffs": []
+        },
         "seed_datasets": [
           {
             "path": "data/typical_industrial_heat.data.csv",
@@ -117,7 +127,10 @@
 }
 ```
 
-- **版本标识与 `.device.zip` 原子打包**：不新增平行制品 `kind`，设备原型继续使用 `kind: "device_model"` 与正整数 `revision`；构建索引时统一将整个设备源目录打包为 `artifacts/<id>-r<revision>.device.zip`（`sha256` 与 `size_bytes` 覆盖完整 ZIP，确保模型、自带 CSV 序列、经济预设与配图原子一致），同时由 `build_index` 从包内 `.device.yaml` 与 `data/*.csv` 自动提取只读 `device_summary` 投影，使未安装的远端条目无需预下载整包即可渲染完整工程选型卡片。五类算法插件继续使用三段式语义化 `version` 与 `.algorithm.zip`。
+- **版本标识与 `.device.zip` 原子打包**：不新增平行制品 `kind`，设备原型继续使用 `kind: "device_model"` 与正整数 `revision`；构建索引时统一将整个设备源目录打包为 `artifacts/<id>-r<revision>.device.zip`（`sha256` 与 `size_bytes` 覆盖完整 ZIP，确保模型、自带 CSV 序列、经济预设与配图原子一致），同时由 `build_index` 从包内 `.device.yaml` 与 `data/*.csv` 自动提取只读 `device_summary` 投影，使未安装的远端条目无需预下载整包即可渲染完整工程选型卡片（均不要求在 `.device.yaml` 新增手工摘要字段）：
+  - `key_properties` 按 `.device.yaml` `properties` 声明顺序取前 6 项；
+  - `ports[]` 与 `key_properties[]` 自动带出可选 `label`（映射自各自 `engineering_semantics.label`，省略时界面回退显示字段 ID）；
+  - `economics_summary`（`economics` 为空时为 `null` 或省略）提取可直接展示的选型成本概览：统一币种 `currency`、`construction[]`（`{id, fixed?, linear?}`）、`maintenance[]`（`annual_constant` / 含 `schedule_count` 的 `annual_series` / `interface_flow`）与 `energy_tariffs[]`（`{interface, direction, pricing_kind, value?, has_max_capacity_charge}`）。五类算法插件继续使用三段式语义化 `version` 与 `.algorithm.zip`。
 - **维护者公开联系邮箱与治理分离**：`build_index` 按 `publishers.yaml` 实时向每个上架条目投影可选 `maintainer_email`（未配置邮箱的 `ies` 制品省略该键），供静态市场页与 pIES 定制中心展示 `mailto:` 联系入口；发布者 `status: suspended` 仅阻止新增或更新投稿（全量构建与存量制品下架不受影响），单个版本下架独立由对应 `meta.yaml` 的 `delisted: true` 控制。
 - **下架隔离**：公共市场下架仅将对应条目从远端可分发索引移除（或标记停止分发），**绝不远程自动撤销或破坏各 pIES 实例本地已安装的制品**。
 

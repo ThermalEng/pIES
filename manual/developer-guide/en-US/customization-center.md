@@ -74,15 +74,25 @@ Once ingested into managed object storage under an immutable `ObjectId`, pIES da
         "asset_origin": "new",
         "carriers": ["electricity", "gas", "heat"],
         "ports": [
-          { "id": "gas_in", "type": "in", "carrier": "gas", "unit": "kW" },
-          { "id": "electricity_out", "type": "out", "carrier": "electricity", "unit": "kW" },
-          { "id": "heat_out", "type": "out", "carrier": "heat", "unit": "kW" }
+          { "id": "gas_in", "type": "in", "carrier": "gas", "unit": "kW", "label": { "zh_cn": "燃气输入", "en_us": "Gas Input" } },
+          { "id": "electricity_out", "type": "out", "carrier": "electricity", "unit": "kW", "label": { "zh_cn": "发电输出", "en_us": "Electricity Output" } },
+          { "id": "heat_out", "type": "out", "carrier": "heat", "unit": "kW", "label": { "zh_cn": "供热输出", "en_us": "Heat Output" } }
         ],
         "key_properties": [
-          { "id": "rated_electric_kw", "value": 1000, "unit": "kW" },
-          { "id": "electric_efficiency", "value": 0.38, "unit": "1" }
+          { "id": "rated_electric_kw", "value": 1000, "unit": "kW", "label": { "zh_cn": "额定电功率", "en_us": "Rated Electric Power" } },
+          { "id": "electric_efficiency", "value": 0.38, "unit": "1", "label": { "zh_cn": "发电效率", "en_us": "Electric Efficiency" } }
         ],
         "has_economics": true,
+        "economics_summary": {
+          "currency": "CNY",
+          "construction": [
+            { "id": "equipment", "linear": [{ "property": "rated_electric_kw", "unit_cost": { "value": "4500", "unit": "CNY/kW" } }] }
+          ],
+          "maintenance": [
+            { "id": "routine_om", "kind": "annual_constant", "property": "rated_electric_kw", "unit_cost": { "value": "120", "unit": "CNY/kW/a" } }
+          ],
+          "energy_tariffs": []
+        },
         "seed_datasets": [
           {
             "path": "data/typical_industrial_heat.data.csv",
@@ -117,7 +127,10 @@ Once ingested into managed object storage under an immutable `ObjectId`, pIES da
 }
 ```
 
-- **Version markers & atomic `.device.zip` packaging**: Without adding a parallel artifact `kind`, device prototypes keep `kind: "device_model"` and positive integer `revision`; index builds package the entire device directory into `artifacts/<id>-r<revision>.device.zip` (`sha256` and `size_bytes` cover the whole ZIP so model, seed CSVs, default economics, and figures stay atomically consistent) and extract a read-only `device_summary` projection so uninstalled remote items render complete engineering selection cards without pre-downloading archives. The five algorithm plugin kinds continue using three-part semantic `version` and `.algorithm.zip`.
+- **Version markers & atomic `.device.zip` packaging**: Without adding a parallel artifact `kind`, device prototypes keep `kind: "device_model"` and positive integer `revision`; index builds package the entire device directory into `artifacts/<id>-r<revision>.device.zip` (`sha256` and `size_bytes` cover the whole ZIP so model, seed CSVs, default economics, and figures stay atomically consistent) and extract a read-only `device_summary` projection from packaged `.device.yaml` and `data/*.csv` so uninstalled remote items render complete engineering selection cards without pre-downloading archives (requiring zero extra manual summary fields in `.device.yaml`):
+  - `key_properties` projects up to the first 6 declared entries of `.device.yaml` `properties` in declaration order;
+  - `ports[]` and `key_properties[]` automatically project optional `label` from each item's `engineering_semantics.label` (UI falls back to the ID when omitted);
+  - `economics_summary` (`null` or omitted when `economics` is empty) projects display-ready selection cost summaries: unified `currency`, `construction[]` (`{id, fixed?, linear?}`), `maintenance[]` (`annual_constant` / `annual_series` with `schedule_count` / `interface_flow`), and `energy_tariffs[]` (`{interface, direction, pricing_kind, value?, has_max_capacity_charge}`). The five algorithm plugin kinds continue using three-part semantic `version` and `.algorithm.zip`.
 - **Public maintainer email & decoupled governance**: `build_index` projects optional `maintainer_email` live from `publishers.yaml` onto each active index item (omitted when unconfigured, such as official `ies` without an email) for clickable `mailto:` links on the static market page and pIES Customization Center. Publisher `status: suspended` blocks only new or modified third-party submissions without breaking full-repo builds or historical artifact downloads, while per-version delisting is controlled independently via `delisted: true` in each version's `meta.yaml`.
 - **Delisting isolation**: Delisting in the public market removes or marks entries for remote distribution only and **never remotely revokes or breaks artifacts already installed on local pIES instances**.
 

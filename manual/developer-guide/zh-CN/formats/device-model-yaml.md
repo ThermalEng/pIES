@@ -89,7 +89,7 @@ extensions: {}
 |---|---|---|
 | `schema` | 是 | 固定为 `ies.device-model` |
 | `schema_version` | 是 | 固定为 `"1.0.0"` |
-| `device` | 是 | 设备身份与设备库分类元数据 `{id, names, category?, tier?, tags?}` |
+| `device` | 是 | 设备身份与设备库分类元数据 `{id, names, category, tier?, tags?}` |
 | `properties` | 是 | 不随时间变化的标量技术参数定义 |
 | `interfaces` | 是 | 随计算步变化的五类序列端口定义 |
 | `equations` | 是 | `properties`、接口序列与内部状态变量之间的受限声明式关系 |
@@ -104,7 +104,7 @@ extensions: {}
 |---|---|---|
 | `id` | 是 | 稳定小写命名空间字符串 `^[a-z0-9]+([._-][a-z0-9]+)*$`（遵循[稳定命名空间与所有权规则](../customization-center.md#稳定命名空间与所有权规则)：本地入库与离线导入同时接受四段式个人原型 `user.<public_namespace>.device.<slug>` 与三段式 `<publisher>.device.<slug>`，公共市场投稿与发布仅接受三段式 `<publisher>.device.<slug>`；不含单设备语义版本或项目实例后缀） |
 | `names` | 是 | 本地化显示名 `{zh-CN?, en-US?}`，至少提供一个非空语种，不参与方程引用 |
-| `category` | 市场包必填 / 单文件可选 | 6 大固定工程功能分类枚举（单文件手写省略时默认为 `conversion`，`.device.zip` 与市场投稿必填）：<br>• `boundary`：外部边界与交易（电网、气网、热网及虚拟购售边界）<br>• `generation`：发电与可再生能源（光伏、风机、出力曲线电源）<br>• `conversion`：能量转换与耦合（热泵、热电联产、燃气/电锅炉、制冷机）<br>• `storage`：储能与蓄能（电化学储能、蓄热、蓄冷、储氢）<br>• `load`：终端负荷（电、热、冷、蒸汽负荷）<br>• `network`：传输与网络（管道、母线联络、变压与输配环节） |
+| `category` | 是 | 6 大固定工程功能分类闭合枚举（单文件 `.device.yaml` 与 `.device.zip` / 市场投稿统一必填，不设静默默认值或第七类）：<br>• `boundary`：外部边界与交易（电网、气网、热网及虚拟购售边界）<br>• `generation`：发电与可再生能源（光伏、风机、出力曲线电源）<br>• `conversion`：能量转换与耦合（热泵、热电联产、燃气/电锅炉、制冷机）<br>• `storage`：储能与蓄能（电化学储能、蓄热、蓄冷、储氢）<br>• `load`：终端负荷（电、热、冷、蒸汽负荷）<br>• `network`：传输与网络（管道、母线联络、变压与输配环节） |
 | `tier` | 否 | 设备通用度分层（省略默认为 `generic`）：<br>• `generic`：**基础通用原型**（标准物理方程与通用边界，适合作为跨项目基础建模积木）<br>• `specialized`：**专有预制原型**（带特定厂家型号、园区/地区分时电价、项目询价造价或地方典型年序列的预制件；从项目画布「另存为设备库原型」时默认置为 `specialized`） |
 | `tags` | 否 | 自由检索标签列表 `string[]`（省略默认为 `[]`；最多 16 项去首尾空白的非空短字符串，单项不超过 32 个字符，禁止重复） |
 
@@ -232,9 +232,9 @@ equations:
 
 从设备库将原型拖入项目画布（或经 MCP 添加设备节点）时，执行**纯原型克隆（Copy-on-Drop）**：
 
-- 将原型的 `names`、`properties`、`interfaces`、`equations`、`asset_origin`、`predefined_interfaces` 与 `economics` 完整拷贝为项目 `assembly.devices.<instance_id>` 下的**自包含设备节点**（其中 `predefined_interfaces` 的 `constant` 常量绑定与 `economics` 的常量/阶梯计价直接原样保留），并写入只读非语义溯源字段 `source_prototype: {id, revision}`（不再创建项目私有 `_N` 模型表，也不在装配或计算时回查全局设备库）。
+- 将原型的 `names`、`properties`、`interfaces`、`equations`、`asset_origin`、`predefined_interfaces`、`economics` 与 `extensions` 完整无损拷贝为项目 `assembly.devices.<instance_id>` 下的**自包含设备节点**（其中 `predefined_interfaces` 的 `constant` 常量绑定与 `economics` 的常量/阶梯计价直接原样保留），并写入只读非语义溯源字段 `source_prototype: {id, revision}`（不再创建项目私有 `_N` 模型表，也不在装配或计算时回查全局设备库）。
 - 若原型的默认 `predefined_interfaces` 或 `economics.energy_tariffs` 绑定了包内 `data/*.csv` 初始序列：
-  - 当该 CSV 的 `# resolution` 与当前项目 `project_baseline.resolution` 一致时，自动将其导入为当前项目的数据集版本（同一项目内多次拖入同一原型修订的同一附件自动复用已导入数据集，不重复膨胀），并将新节点的对应槽位改写为该项目数据集/价格对象引用；
+  - 当该 CSV 的 `# resolution` 与当前项目 `project_baseline.resolution` 一致时，自动将其导入为当前项目的数据集/价格版本（在既有 `provenance.conversion_note` 记录来源原型与附件路径；同一项目内多次拖入同一原型修订的同一附件自动复用已导入数据集，不重复膨胀），并将新节点的对应槽位直接绑定至该项目数据集/价格对象引用，无需额外拦截确认弹窗或计算前确认门禁；
   - 当 `# resolution` 与项目基线不一致时，节点本体仍正常克隆上画布，对应序列槽位保持未绑定并给出明确交互提示与装配诊断，**绝不执行隐式重采样或插值**。
 - 若原型默认 `economics` 的币种或 `tax_category` 槽位 ID 在当前项目的 `EffectiveFinanceConfig` 中不存在或不匹配，拖入动作不阻断，`economics` 原样保留在节点上，由装配预检精确高亮对应字段供用户映射或调整。
 - 项目一旦完成节点克隆即与全局设备库彻底解耦：设备库原型的覆盖升级、停用或卸载**绝不破坏或静默篡改**任何既有项目草稿与历史快照。画布内解锁「高级：端口与方程」仅修改当前项目节点；仅当用户显式执行「另存为设备库原型」时，才将所选节点（可勾选是否携带当前 `economics` 及已绑定的 `data_repeat` / 日内分时 CSV）提取校验并发布为 `user.<public_namespace>.device.<slug>` 设备库原型（默认 `tier: specialized`）。
