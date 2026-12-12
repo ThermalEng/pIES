@@ -12,10 +12,19 @@ from pathlib import Path
 import pytest
 from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model
 from bundle_testkit import materialized_file
-from device_testkit import get_device, official_device_path, validate_assembly_text
+from device_testkit import (
+    get_device,
+    make_inline_device,
+    official_device_path,
+    validate_assembly_doc,
+)
 from iesplan.computation import CalculationConfig, build_registry, materialize_non_predictive_series
 from iesplan.core.yamlmini import load as yaml_load
-from iesplan.devices import instantiate_template, parse_device_model_v2, to_dict
+from iesplan.devices import (
+    document_from_assembly_node,
+    parse_device_model_v2,
+    to_assembly_node_dict,
+)
 from iesplan.finance import EffectiveFinanceConfig, EvaluationInput
 from iesplan.modeling import build_math_contribution
 from legacy_solve_testkit import HIGHS_ADAPTER_PATH
@@ -32,7 +41,6 @@ def _curve_csv() -> bytes:
         "# schema: ies.device-data",
         "# schema_version: 1.0.0",
         "# dataset_id: synthetic_curve_issue02",
-        f"# device_id: {CURVE_ID}",
         "# source_mode: data_repeat",
         "# resolution: 1h",
         "# unit.unit_output: 1",
@@ -67,80 +75,70 @@ def _finance() -> EffectiveFinanceConfig:
     })
 
 
-def _assembly(capacity_kw: float, *, optimize: bool) -> str:
+def _assembly(capacity_kw: float, *, optimize: bool) -> dict:
     # 固定容量场景的唯一规划变量指向电网端口上界，曲线容量并未被接管。
     parameter = "installed_capacity_kw" if optimize else "max_export_power_kw"
     device = "curve1" if optimize else "grid1"
     objective = "curve_capacity" if optimize else "0"
     lower = "0" if optimize else "1000"
     upper = "100" if optimize else "1000"
-    return f"""schema: ies.assembly
-schema_version: "1.0.0"
-assembly:
-  id: synthetic_curve
-  name: Synthetic curve
-project_baseline:
-  resolution: 1h
-  start_year: 2026
-  scenario_mode: single
-devices:
-  curve1:
-    definition:
-      id: {CURVE_ID}
-    asset_origin: new
-    properties:
-      installed_capacity_kw:
-        value: {capacity_kw}
-        unit: kW
-    predefined_interfaces:
-      unit_output:
-        mode: data_repeat
-        path: data/synthetic_curve.data.csv
-  grid1:
-    definition:
-      id: ies.device.grid_connection
-    asset_origin: new
-    properties:
-      max_import_power_kw:
-        value: 1000
-        unit: kW
-      max_export_power_kw:
-        value: 1000
-        unit: kW
-    predefined_interfaces: {{}}
-connections:
-  curve_export:
-    from: curve1.electric_out
-    to: grid1.electricity_export
-finance:
-  ref:
-    kind: object
-    object_id: synthetic-finance
-    media_type: application/yaml
-  profile_id: synthetic-curve
-planning:
-  objective:
-    sense: maximize
-    expression: "{objective}"
-  variables:
-    curve_capacity:
-      device_ref: {device}
-      parameter: {parameter}
-      lower_bound: "{lower}"
-      upper_bound: "{upper}"
-      unit: kW
-  constraints: {{}}
-outputs:
-  series:
-    - curve1.electric_out
-  metrics: []
-extensions: {{}}
-"""
+    return {
+        "schema": "ies.assembly",
+        "schema_version": "1.0.0",
+        "assembly": {"id": "synthetic_curve", "name": "Synthetic curve"},
+        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+        "devices": {
+            "curve1": make_inline_device(
+                CURVE_ID,
+                asset_origin="new",
+                property_values={"installed_capacity_kw": capacity_kw},
+                predefined_interfaces={
+                    "unit_output": {
+                        "mode": "data_repeat",
+                        "path": "data/synthetic_curve.data.csv",
+                    }
+                },
+                economics={},
+            ),
+            "grid1": make_inline_device(
+                "ies.device.grid_connection",
+                asset_origin="new",
+                property_values={
+                    "max_import_power_kw": 1000,
+                    "max_export_power_kw": 1000,
+                },
+                predefined_interfaces={},
+                economics={},
+            ),
+        },
+        "connections": {
+            "curve_export": {"from": "curve1.electric_out", "to": "grid1.electricity_export"},
+        },
+        "finance": {
+            "ref": {"kind": "object", "object_id": "synthetic-finance", "media_type": "application/yaml"},
+            "profile_id": "synthetic-curve",
+        },
+        "planning": {
+            "objective": {"sense": "maximize", "expression": objective},
+            "variables": {
+                "curve_capacity": {
+                    "device_ref": device,
+                    "parameter": parameter,
+                    "lower_bound": lower,
+                    "upper_bound": upper,
+                    "unit": "kW",
+                }
+            },
+            "constraints": {},
+        },
+        "outputs": {"series": ["curve1.electric_out"], "metrics": []},
+        "extensions": {},
+    }
 
 
 def _inputs(capacity_kw: float, *, optimize: bool = False):
     raw = _curve_csv()
-    result = validate_assembly_text(
+    result = validate_assembly_doc(
         _assembly(capacity_kw, optimize=optimize),
         dataset_contents={"data/synthetic_curve.data.csv": {
             "object_id": "synthetic-curve-object",
@@ -153,7 +151,7 @@ def _inputs(capacity_kw: float, *, optimize: bool = False):
     assert result.artifact is not None
     models = {}
     for instance, entry in json.loads(result.artifact.canonical_text)["devices"].items():
-        math = build_math_contribution(get_device(entry["definition"]["id"]))
+        math = build_math_contribution(document_from_assembly_node(instance, entry))
         assert math.ok, math.diagnostics
         models[instance] = math.contribution
     materialized = materialize_non_predictive_series(
@@ -188,25 +186,14 @@ def test_public_model_parser_and_template_instantiator_preserve_units() -> None:
     assert parsed.document.properties["installed_capacity_kw"].unit == "kW"
     assert parsed.document.interfaces["electric_out"].unit == "kW"
 
-    template = dict(raw)
-    template["inputs"] = {
-        "properties": {"installed_capacity_kw": {"value": {
-            "type": "number", "unit": "kW",
-            "valid_range": {"minimum": 0, "maximum": 1000000},
-        }}},
-        "interfaces": {"unit_output": {"type": "data_repeat"}},
+    node = to_assembly_node_dict(parsed.document, asset_origin="new")
+    node["properties"]["installed_capacity_kw"]["value"] = 75
+    node["predefined_interfaces"] = {
+        "unit_output": {"mode": "data_repeat", "path": "data/synthetic_curve.data.csv"}
     }
-    instance, diagnostics = instantiate_template(template, {
-        "properties": {"installed_capacity_kw": {"value": 75}},
-        "interfaces": {"unit_output": "data/synthetic_curve.data.csv"},
-    })
-    assert instance is not None, diagnostics
-    assert instance.document.properties["installed_capacity_kw"].value == 75
-    assert instance.receipt["data_bindings"] == [{
-        "interface": "unit_output", "mode": "data_repeat",
-        "path": "data/synthetic_curve.data.csv",
-    }]
-    assert "inputs" not in to_dict(instance.document)
+    restored = document_from_assembly_node("curve1", node)
+    assert restored.properties["installed_capacity_kw"].value == 75
+    assert restored.predefined_interfaces["unit_output"]["path"] == "data/synthetic_curve.data.csv"
 
     # 两种模型独立共存，气象驱动光伏未改变方程及两个必需气象槽。
     pv = get_device("ies.device.pv")

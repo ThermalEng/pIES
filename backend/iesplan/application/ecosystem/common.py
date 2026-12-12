@@ -376,6 +376,8 @@ def serialize_artifact(
         "diagnostics": record.diagnostics,
         "installed": install is not None,
         "enabled": install.enabled if install is not None else False,
+        "in_palette": install.in_palette if install is not None else False,
+        "pinned": install.pinned if install is not None else False,
         "created_at": record.created_at,
         "updated_at": record.updated_at,
     }

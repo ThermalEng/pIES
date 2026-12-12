@@ -506,7 +506,8 @@ class _MockGitHubServer:
         self._server.server_close()
 
 
-def _sample_device_yaml(device_id: str = "acme.device.chp_unit") -> str:
+def _sample_device_yaml(device_id: str = "acme.device.chp_unit", *, include_category: bool = True) -> str:
+    cat_line = "  category: conversion\n  tier: generic\n" if include_category else ""
     return (
         "schema: ies.device-model\n"
         'schema_version: "1.0.0"\n'
@@ -515,6 +516,7 @@ def _sample_device_yaml(device_id: str = "acme.device.chp_unit") -> str:
         "  names:\n"
         "    zh-CN: 热电联产机组\n"
         "    en-US: CHP Unit\n"
+        f"{cat_line}"
         "properties:\n"
         "  elec_eff:\n"
         "    value: 0.4\n"
@@ -536,6 +538,25 @@ def _sample_device_yaml(device_id: str = "acme.device.chp_unit") -> str:
         "    - id: gen\n"
         '      expression: "electric_out[t] = fuel_in[t] * elec_eff"\n'
     )
+
+
+def _sample_device_zip(
+    device_id: str = "acme.device.chp_unit",
+    *,
+    yaml_bytes: bytes | None = None,
+    extra_files: dict[str, bytes] | None = None,
+) -> bytes:
+    import io
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            f"{device_id}.device.yaml",
+            yaml_bytes if yaml_bytes is not None else _sample_device_yaml(device_id).encode("utf-8"),
+        )
+        for rel_path, content in sorted((extra_files or {}).items()):
+            zf.writestr(rel_path, content)
+    return buf.getvalue()
 
 
 def _build_plugin_zip(
@@ -780,7 +801,7 @@ def test_e2e_submission_update_stale_cleanup_first_pr_guard_immutability_and_res
                 "license": "MPL-2.0",
                 "notes": "Initial submission",
             },
-            files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
+            files={"file": ("acme.device.chp_unit-r1.device.zip", _sample_device_zip())},
         )
         assert dev_resp.status_code == 201, dev_resp.text
         dev_body = dev_resp.json()
@@ -802,8 +823,8 @@ def test_e2e_submission_update_stale_cleanup_first_pr_guard_immutability_and_res
             data={"kind": "device_model", "revision": "1"},
             files={
                 "file": (
-                    "acme.device.chp_unit-r1.device.yaml",
-                    _sample_device_yaml().encode(),
+                    "acme.device.chp_unit-r1.device.zip",
+                    _sample_device_zip(),
                 )
             },
         )
@@ -816,8 +837,8 @@ def test_e2e_submission_update_stale_cleanup_first_pr_guard_immutability_and_res
             data={"kind": "device_model", "revision": "1"},
             files={
                 "file": (
-                    "acme.device.boiler-r1.device.yaml",
-                    _sample_device_yaml("acme.device.boiler").encode(),
+                    "acme.device.boiler-r1.device.zip",
+                    _sample_device_zip("acme.device.boiler"),
                 )
             },
         )
@@ -832,6 +853,22 @@ def test_e2e_submission_update_stale_cleanup_first_pr_guard_immutability_and_res
         gh.branches[dev_body["branch"]][stale_path] = b"stale"
 
         updated_yaml = _sample_device_yaml().replace("value: 0.4", "value: 0.42").encode()
+        updated_zip = _sample_device_zip(
+            yaml_bytes=updated_yaml,
+            extra_files={
+                "data/typical.data.csv": (
+                    b"# schema: ies.device-data\n"
+                    b"# schema_version: 1.0.0\n"
+                    b"# dataset_id: typical_chp\n"
+                    b"# source_mode: data_repeat\n"
+                    b"# resolution: 1h\n"
+                    b"# unit.power: kW\n"
+                    b"step,power\n"
+                    + b"".join(f"{i},{100.0 + i}\n".encode() for i in range(24))
+                ),
+                "assets/overview.svg": b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>',
+            },
+        )
         upd_resp = client.post(
             "/v1/submissions",
             headers={"Authorization": f"Bearer {token}"},
@@ -841,21 +878,27 @@ def test_e2e_submission_update_stale_cleanup_first_pr_guard_immutability_and_res
                 "license": "MPL-2.0",
                 "notes": "Fixed efficiency value",
             },
-            files={"file": ("acme.device.chp_unit-r1.device.yaml", updated_yaml)},
+            files={"file": ("acme.device.chp_unit-r1.device.zip", updated_zip)},
         )
         assert upd_resp.status_code == 200, upd_resp.text
         upd_body = upd_resp.json()
         assert upd_body["updated"] is True
         assert upd_body["pr_number"] == 1
-        assert upd_body["sha256"] == hashlib.sha256(updated_yaml).hexdigest()
+        assert upd_body["sha256"] == hashlib.sha256(updated_zip).hexdigest()
         pr1_second_head = gh.branch_heads[dev_body["branch"]]
         assert pr1_second_head != pr1_first_head
         assert gh.commits[pr1_second_head]["parents"] == [pr1_first_head]
         assert stale_path not in gh.branches[dev_body["branch"]]
+        assert (
+            "artifacts/acme/acme.device.chp_unit/r1/data/typical.data.csv"
+            in gh.branches[dev_body["branch"]]
+        )
+        assert "artifacts/acme/acme.device.chp_unit/r1/assets/overview.svg" in gh.branches[dev_body["branch"]]
         assert len(gh.pulls) == 1
         pr1_updated_meta = extract_submission_metadata_from_pr_body(gh.pulls[0]["body"])
         assert pr1_updated_meta is not None
         assert pr1_updated_meta["sha256"] == upd_body["sha256"]
+        assert pr1_updated_meta["package_filename"] == "acme.device.chp_unit-r1.device.zip"
         assert pr1_updated_meta["notes"] == "Fixed efficiency value"
 
         # 4) Merge PR #1 to main -> exact version r1 is now immutable (409 even for owner)
@@ -864,7 +907,7 @@ def test_e2e_submission_update_stale_cleanup_first_pr_guard_immutability_and_res
             "/v1/submissions",
             headers={"Authorization": f"Bearer {token}"},
             data={"kind": "device_model", "revision": "1"},
-            files={"file": ("acme.device.chp_unit-r1.device.yaml", updated_yaml)},
+            files={"file": ("acme.device.chp_unit-r1.device.zip", updated_zip)},
         )
         assert r_immut.status_code == 409, r_immut.text
         assert "already exists" in r_immut.text
@@ -936,7 +979,7 @@ def test_maintainer_handoff_follows_live_main_publishers_yaml() -> None:
             "/v1/submissions",
             headers={"Authorization": f"Bearer {old_token}"},
             data={"kind": "device_model", "revision": "1"},
-            files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
+            files={"file": ("acme.device.chp_unit-r1.device.zip", _sample_device_zip())},
         )
         assert r1.status_code == 201
 
@@ -949,7 +992,7 @@ def test_maintainer_handoff_follows_live_main_publishers_yaml() -> None:
             "/v1/submissions",
             headers={"Authorization": f"Bearer {old_token}"},
             data={"kind": "device_model", "revision": "1"},
-            files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
+            files={"file": ("acme.device.chp_unit-r1.device.zip", _sample_device_zip())},
         )
         assert r_old_denied.status_code == 403
 
@@ -958,7 +1001,7 @@ def test_maintainer_handoff_follows_live_main_publishers_yaml() -> None:
             "/v1/submissions",
             headers={"Authorization": f"Bearer {new_token}"},
             data={"kind": "device_model", "revision": "1", "notes": "Updated by new maintainer"},
-            files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
+            files={"file": ("acme.device.chp_unit-r1.device.zip", _sample_device_zip())},
         )
         assert r_new_ok.status_code == 200, r_new_ok.text
         assert r_new_ok.json()["updated"] is True
@@ -993,7 +1036,7 @@ def test_github_webhook_verification_filtering_and_three_notifications(
             "/v1/submissions",
             headers={"Authorization": f"Bearer {owner_token}"},
             data={"kind": "device_model", "revision": "1"},
-            files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
+            files={"file": ("acme.device.chp_unit-r1.device.zip", _sample_device_zip())},
         )
         assert sub_resp.status_code == 201
         pr1 = gh.pulls[0]
@@ -1286,7 +1329,7 @@ def test_missing_publishers_registry_returns_502_without_github_writes() -> None
             "/v1/submissions",
             headers={"Authorization": f"Bearer {token}"},
             data={"kind": "device_model", "revision": "1"},
-            files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
+            files={"file": ("acme.device.chp_unit-r1.device.zip", _sample_device_zip())},
         )
 
         assert response.status_code == 502, response.text
@@ -1318,7 +1361,7 @@ def test_git_failure_and_orphan_branch_conflict_409() -> None:
             "/v1/submissions",
             headers={"Authorization": f"Bearer {token}"},
             data={"kind": "device_model", "revision": "1"},
-            files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
+            files={"file": ("acme.device.chp_unit-r1.device.zip", _sample_device_zip())},
         )
         assert r1.status_code == 502
         assert branch not in gh.branches
@@ -1340,7 +1383,7 @@ def test_git_failure_and_orphan_branch_conflict_409() -> None:
             "/v1/submissions",
             headers={"Authorization": f"Bearer {token}"},
             data={"kind": "device_model", "revision": "2"},
-            files={"file": ("acme.device.chp_unit-r2.device.yaml", _sample_device_yaml().encode())},
+            files={"file": ("acme.device.chp_unit-r2.device.zip", _sample_device_zip())},
         )
         assert r_conflict.status_code == 409, r_conflict.text
         assert gh.branch_heads[branch_r2] == "commit-existing-r2"
@@ -1435,7 +1478,7 @@ def test_auth_token_failures_smtp_sanitization_and_otp_cooldown(
                 "/v1/submissions",
                 headers={"Authorization": f"Bearer {bad_bearer}"},
                 data={"kind": "device_model", "revision": "1"},
-                files={"file": ("dev.device.yaml", _sample_device_yaml().encode())},
+                files={"file": ("dev.device.zip", _sample_device_zip())},
             )
             assert resp.status_code == 401
 
@@ -1443,7 +1486,7 @@ def test_auth_token_failures_smtp_sanitization_and_otp_cooldown(
             client.post(
                 "/v1/submissions",
                 data={"kind": "device_model", "revision": "1"},
-                files={"file": ("dev.device.yaml", _sample_device_yaml().encode())},
+                files={"file": ("dev.device.zip", _sample_device_zip())},
             ).status_code
             == 401
         )
@@ -1532,20 +1575,20 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
                 "/v1/submissions",
                 headers={"Authorization": f"Bearer {intruder_token}"},
                 data={"kind": "device_model", "revision": "1"},
-                files={"file": ("acme.device.chp.device.yaml", _sample_device_yaml().encode())},
+                files={"file": ("acme.device.chp.device.zip", _sample_device_zip())},
             ).status_code
             == 403
         )
 
         # 2) Suspended publisher submitting new version -> 403;
         #    overwriting an already-published version on main -> 409 (immutability precedes suspended)
-        beta_yaml = _sample_device_yaml("beta.device.chp").encode()
+        beta_zip = _sample_device_zip("beta.device.chp")
         assert (
             client.post(
                 "/v1/submissions",
                 headers={"Authorization": f"Bearer {suspended_token}"},
                 data={"kind": "device_model", "revision": "1"},
-                files={"file": ("beta.device.chp.device.yaml", beta_yaml)},
+                files={"file": ("beta.device.chp.device.zip", beta_zip)},
             ).status_code
             == 403
         )
@@ -1560,7 +1603,7 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
                 "/v1/submissions",
                 headers={"Authorization": f"Bearer {suspended_token}"},
                 data={"kind": "device_model", "revision": "1"},
-                files={"file": ("beta.device.chp.device.yaml", beta_yaml)},
+                files={"file": ("beta.device.chp.device.zip", beta_zip)},
             ).status_code
             == 409
         )
@@ -1592,7 +1635,7 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
                             "revision": 1,
                             "publisher": "gamma",
                             "maintainer_email": "evil@attacker.org",
-                            "package_filename": "gamma.device.chp-r1.device.yaml",
+                            "package_filename": "gamma.device.chp-r1.device.zip",
                             "sha256": "0" * 64,
                         }
                     )
@@ -1607,8 +1650,8 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
             data={"kind": "device_model", "revision": "1"},
             files={
                 "file": (
-                    "gamma.device.chp-r1.device.yaml",
-                    _sample_device_yaml("gamma.device.chp").encode(),
+                    "gamma.device.chp-r1.device.zip",
+                    _sample_device_zip("gamma.device.chp"),
                 )
             },
         )
@@ -1622,22 +1665,75 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
             (intruder_token, "admin.device.chp"),
             (intruder_token, f"user.{ns}.device.chp"),
         ):
-            forb_yaml = _sample_device_yaml(forbidden_id).encode()
+            forb_zip = _sample_device_zip(forbidden_id)
             r_forb = client.post(
                 "/v1/submissions",
                 headers={"Authorization": f"Bearer {tok}"},
                 data={"kind": "device_model", "revision": "1"},
-                files={"file": (f"{forbidden_id}.device.yaml", forb_yaml)},
+                files={"file": (f"{forbidden_id}.device.zip", forb_zip)},
             )
             assert r_forb.status_code == 403
 
-        # 4) Malformed YAML -> sanitized 422 (never 500)
+        # 4) Malformed YAML, missing category, or # device_id CSV in .device.zip -> sanitized 422 (never 500)
         assert (
             client.post(
                 "/v1/submissions",
                 headers={"Authorization": f"Bearer {intruder_token}"},
                 data={"kind": "device_model", "revision": "1"},
-                files={"file": ("bad.device.yaml", b"schema: [unclosed")},
+                files={
+                    "file": (
+                        "bad.device.zip",
+                        _sample_device_zip("acme.device.bad", yaml_bytes=b"schema: [unclosed"),
+                    )
+                },
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/v1/submissions",
+                headers={"Authorization": f"Bearer {owner_token}"},
+                data={"kind": "device_model", "revision": "1"},
+                files={
+                    "file": (
+                        "nocat.device.zip",
+                        _sample_device_zip(
+                            "acme.device.nocat",
+                            yaml_bytes=_sample_device_yaml(
+                                "acme.device.nocat", include_category=False
+                            ).encode(),
+                        ),
+                    )
+                },
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/v1/submissions",
+                headers={"Authorization": f"Bearer {owner_token}"},
+                data={"kind": "device_model", "revision": "1"},
+                files={
+                    "file": (
+                        "legacycsv.device.zip",
+                        _sample_device_zip(
+                            "acme.device.legcsv",
+                            extra_files={
+                                "data/legacy.data.csv": (
+                                    b"# schema: ies.device-data\n"
+                                    b"# schema_version: 1.0.0\n"
+                                    b"# dataset_id: leg\n"
+                                    b"# device_id: acme.device.legcsv\n"
+                                    b"# source_mode: data_repeat\n"
+                                    b"# resolution: 1h\n"
+                                    b"# unit.power: kW\n"
+                                    b"step,power\n"
+                                    + b"".join(f"{i},1.0\n".encode() for i in range(24))
+                                )
+                            },
+                        ),
+                    )
+                },
             ).status_code
             == 422
         )
@@ -1689,7 +1785,7 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
                 "/v1/submissions",
                 headers={"Authorization": f"Bearer {owner_token}"},
                 data={"kind": "device_model", "revision": "1"},
-                files={"file": ("big.device.yaml", b"x" * 20000)},
+                files={"file": ("big.device.zip", b"x" * 20000)},
             ).status_code
             == 413
         )
@@ -1725,7 +1821,7 @@ def test_webhook_diagnostics_degrades_gracefully_within_budget(
             "/v1/submissions",
             headers={"Authorization": f"Bearer {owner_token}"},
             data={"kind": "device_model", "revision": "1"},
-            files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
+            files={"file": ("acme.device.chp_unit-r1.device.zip", _sample_device_zip())},
         )
         assert sub_resp.status_code == 201
         pr1 = gh.pulls[0]
@@ -1794,7 +1890,7 @@ def test_webhook_diagnostics_degrades_gracefully_within_budget(
             "/v1/submissions",
             headers={"Authorization": f"Bearer {owner_token}"},
             data={"kind": "device_model", "revision": "1", "notes": "Updated notes"},
-            files={"file": ("acme.device.chp_unit-r1.device.yaml", _sample_device_yaml().encode())},
+            files={"file": ("acme.device.chp_unit-r1.device.zip", _sample_device_zip())},
         )
         assert upd_resp.status_code == 200
         patch_paths = [path for method, path in gh.write_calls if method == "PATCH"]

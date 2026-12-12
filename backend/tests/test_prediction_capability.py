@@ -457,7 +457,6 @@ def _predict_history_csv(values: list[float], rows: int = 24) -> bytes:
         "# schema: ies.device-data",
         "# schema_version: 1.0.0",
         "# dataset_id: predict_history",
-        "# device_id: ies.device.electric_load",
         "# source_mode: data_predict",
         "# resolution: 1h",
         "# unit.electricity_demand: kW",
@@ -530,18 +529,21 @@ def _prepare_predict_project(
         vids[dev] = make_version(db, client, pid, user, f"{dev}历史", raw)
     view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
     revision = view["draft"]["revision"]
+    from device_testkit import make_draft_device
+
     commands: list[dict] = [
         {
             "id": "fixture-declare-grid",
             "unit": "model",
             "type": "model.upsert_device",
-            "payload": {
-                "name": "grid1",
-                "device_type": "ies.device.grid_connection",
-                "kind": "existing",
-                "params": {"max_import_power_kw": 800, "max_export_power_kw": 200},
-                "position": {"x": 0.0, "y": 0.0},
-            },
+            "payload": make_draft_device(
+                "grid1",
+                "ies.device.grid_connection",
+                asset_origin="existing",
+                params={"max_import_power_kw": 800, "max_export_power_kw": 200},
+                economics={},
+                position={"x": 0.0, "y": 0.0},
+            ),
         }
     ]
     for i, (dev, target_type, _history) in enumerate(targets):
@@ -550,11 +552,11 @@ def _prepare_predict_project(
                 "id": f"fixture-declare-{dev}",
                 "unit": "model",
                 "type": "model.upsert_device",
-                "payload": {
-                    "name": dev,
-                    "device_type": "ies.device.electric_load",
-                    "kind": "new",
-                    "params": {
+                "payload": make_draft_device(
+                    dev,
+                    "ies.device.electric_load",
+                    asset_origin="new",
+                    params={
                         "peak_power_kw": 100,
                         "electricity_demand": {
                             "mode": "data_predict",
@@ -562,8 +564,9 @@ def _prepare_predict_project(
                             "target_type": target_type,
                         },
                     },
-                    "position": {"x": 2.0, "y": float(i)},
-                },
+                    economics={},
+                    position={"x": 2.0, "y": float(i)},
+                ),
             }
         )
         commands.append(

@@ -3,7 +3,7 @@
 版本/草稿编排唯一实现（旧 services.project 已删除；project 域仅保留
 require_*/纯组装/序列化，存储 IO 与跨域编排归属本层）：
 
-- 以项目模型清单推进草稿修订 / 创建版本 / 恢复版本 / 应用结果 /
+- 创建版本 / 恢复版本 / 应用结果 /
   任务提交冻结固化 / 当前版本与草稿一致性判断；
 - 只读：版本列表 / 版本详情。
 
@@ -139,37 +139,6 @@ def _assemble(
         effective_revision=eff_rev,
         planning_revision=plan_rev,
     )
-
-
-def replace_project_model_refs(
-    db: Session,
-    user: UserRecord,
-    project_id: int,
-    refs: list[dict[str, object]],
-) -> DraftRecord:
-    """以项目模型清单的权威快照推进草稿修订(调用方拥有事务)。"""
-    ensure_access(db, user, project_id, "edit")
-    project = project_domain.require_project(db, project_id)
-    draft = project_domain.require_current_draft(db, project)
-    content = _load_content_object(db, draft.content_object_id)
-    content["project_models"] = refs
-    content_object_id = _store_content_object(db, content)
-    new_draft = project_domain.create_draft(
-        db,
-        project_id=project.id,
-        content_object_id=content_object_id,
-        updated_by=user.id,
-    )
-    _audit(
-        db,
-        "project",
-        project.id,
-        "project.models_updated",
-        user.id,
-        after={"revision": new_draft.revision, "model_count": len(refs)},
-    )
-    db.flush()
-    return new_draft
 
 
 def _do_create_version(
@@ -556,9 +525,13 @@ def apply_scheme(
             )
         src_content = _load_content_object(db, source.content_object_id)
         draft_content = dict(src_content)
+        from iesplan.assembly import device_instance_refs
+
         devices = draft_content["model"]["devices"]
+        refs = device_instance_refs(devices)
+        by_ref = {ref: d for ref, d in zip(refs, devices, strict=True)}
         for param in params:
-            device = next(
+            device = by_ref.get(param["device_ref"]) or next(
                 (d for d in devices if d.get("name") == param["device_ref"]), None
             )
             if device is None:
@@ -567,9 +540,16 @@ def apply_scheme(
                     params={"version_id": source.id, "device": param["device_ref"]},
                     location={"object_type": "project_version", "object_id": source.id},
                 )
-            merged = dict(device.get("params") or {})
-            merged[param["parameter"]] = param["value"]
-            device["params"] = merged
+            props = dict(device.get("properties") or {})
+            prop_name = param["parameter"]
+            existing_prop = props.get(prop_name)
+            if isinstance(existing_prop, Mapping):
+                updated_prop = dict(existing_prop)
+                updated_prop["value"] = param["value"]
+                props[prop_name] = updated_prop
+            else:
+                props[prop_name] = {"value": param["value"], "unit": "1"}
+            device["properties"] = props
         eff_lineage, plan_rev = _source_pins(db, project_id, src_content)
         content_object_id = _store_content_object(db, draft_content)
         new_draft = project_domain.create_draft(
@@ -798,6 +778,5 @@ __all__ = [
     "get_version",
     "list_versions",
     "load_task_into_draft",
-    "replace_project_model_refs",
     "restore_version",
 ]

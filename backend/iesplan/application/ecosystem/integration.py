@@ -6,7 +6,6 @@ backend 进程永不 import 用户 Python 源码；仅解析冻结或已批准�
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -38,9 +37,8 @@ from iesplan.computation.predictors import (
     build_predictor_registry,
 )
 from iesplan.computation.runtime.stage_runner import StageContainerDescriptor
-from iesplan.devices import DeviceModelDocument, from_dict
+from iesplan.devices import DeviceModelDocument
 from iesplan.ecosystem import PLUGIN_KINDS, LocalArtifactRecord
-from iesplan.storage import get_object
 from iesplan.tasks import InvalidRequestError
 
 
@@ -169,34 +167,6 @@ def _algorithm_descriptor_from_artifact(record: LocalArtifactRecord) -> Algorith
         produces=spec.produces or ("ies.engineering-solution@1.0.0",),
         companions=companions,
     )
-
-
-def _deserialize_device_document(db: Session, rec: LocalArtifactRecord) -> DeviceModelDocument:
-    raw = get_object(db, rec.object_id)
-    return from_dict(json.loads(raw.decode("utf-8")))
-
-
-def list_user_enabled_device_documents(
-    db: Session, user_id: int
-) -> list[tuple[LocalArtifactRecord, DeviceModelDocument]]:
-    """查询成员已安装且启用（approved + ready）的本地设备模型（每稳定 ID 仅 1 个当前生效版本）。"""
-    records = ecosystem_domain.list_enabled_artifacts_for_user(db, user_id, kind="device_model")
-    return [(rec, _deserialize_device_document(db, rec)) for rec in records]
-
-
-def resolve_enabled_local_device(
-    db: Session,
-    user_id: int,
-    stable_id: str,
-) -> LocalArtifactRecord | None:
-    """按 stable_id 解析当前成员已安装启用的单一 ready 本地设备模型。"""
-    rec = ecosystem_domain.get_artifact_by_stable_id(db, "device_model", stable_id)
-    if rec is None or rec.approval_status != "approved" or rec.install_status != "ready":
-        return None
-    install = ecosystem_domain.get_member_install(db, user_id, rec.id)
-    if install is None or not install.enabled:
-        return None
-    return rec
 
 
 def augment_stage_registries_for_user(
@@ -338,9 +308,8 @@ def verify_submission_ecosystem_artifacts(
     *,
     user_id: int,
     calc_config: Mapping[str, Any],
-    device_type_ids: set[str] | tuple[str, ...] = (),
 ) -> tuple[dict[str, str], dict[str, DeviceModelDocument]]:
-    """单事务核对提交消费的生态插件与当前启用本地设备模型，并带回 CalcSnapshot 冻结修订与文档。"""
+    """单事务核对提交消费的生态阶段插件（1.9.0 项目无全局设备模型锁）。"""
     user_installs = {
         rec.artifact_id: rec
         for rec in ecosystem_domain.list_member_installs(db, user_id, enabled_only=True)
@@ -364,25 +333,7 @@ def verify_submission_ecosystem_artifacts(
                 },
             )
 
-    frozen_dev_versions: dict[str, str] = {}
-    local_dev_docs: dict[str, DeviceModelDocument] = {}
-    for stable_id in sorted(set(device_type_ids)):
-        rec = ecosystem_domain.get_artifact_by_stable_id(db, "device_model", stable_id)
-        if rec is None:
-            continue  # 未登记类型交给统一装配闸门报告
-        if (
-            rec.approval_status != "approved"
-            or rec.install_status != "ready"
-            or rec.id not in user_installs
-        ):
-            raise InvalidRequestError(
-                f"引用的本地设备模型 {stable_id!r} 已下架、未审批或未对当前成员启用，无法提交计算任务",
-                code="TASK-REQ-007",
-                params={"device_id": stable_id, "install_status": rec.install_status},
-            )
-        frozen_dev_versions[rec.stable_id] = rec.version
-        local_dev_docs[rec.stable_id] = _deserialize_device_document(db, rec)
-    return frozen_dev_versions, local_dev_docs
+    return {}, {}
 
 
 def resolve_local_stage_descriptor(

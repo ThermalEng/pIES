@@ -118,7 +118,6 @@ BASE_META = [
     "# schema: ies.device-data",
     "# schema_version: 1.0.0",
     "# dataset_id: predict_history",
-    "# device_id: ies.device.electric_load",
     "# source_mode: data_predict",
     "# resolution: 1h",
     "# unit.electricity_demand: kW",
@@ -321,11 +320,11 @@ class TestDeviceDataUploadAccepted:
         assert len(data_files) == 1
         stored = get_object(db, data_files[0]["object_id"])
         lines = stored.decode("utf-8").splitlines()
-        assert lines[:7] == BASE_META
-        assert lines[7] == HEADER
-        assert len(lines) == 7 + 1 + 24
-        assert lines[8] == "0,48.0"
-        assert lines[9] == "1,49.0"
+        assert lines[:6] == BASE_META
+        assert lines[6] == HEADER
+        assert len(lines) == 6 + 1 + 24
+        assert lines[7] == "0,48.0"
+        assert lines[8] == "1,49.0"
         assert stored.endswith(b"\n") and b"\r" not in stored
 
     def test_headerless_timestamp_csv_is_rejected(

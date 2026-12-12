@@ -5,6 +5,7 @@ device:
   names:
     zh-CN: 光伏发电
     en-US: Photovoltaic
+  category: generation
 properties:
   rated_capacity_kwp:
     value: 100

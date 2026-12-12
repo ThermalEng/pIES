@@ -45,7 +45,6 @@ import iesplan.audit.persistence  # noqa: E402,F401
 import iesplan.configuration.persistence  # noqa: E402,F401
 import iesplan.dataset.persistence  # noqa: E402,F401
 import iesplan.identity.persistence  # noqa: E402,F401
-import iesplan.model.persistence  # noqa: E402,F401
 import iesplan.package.persistence  # noqa: E402,F401
 import iesplan.project.persistence  # noqa: E402,F401
 import iesplan.results.persistence  # noqa: E402,F401

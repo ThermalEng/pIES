@@ -667,18 +667,19 @@ def test_import_preserves_instance_data_source_binding(
             "commands": [
                 {
                     "id": "add-load", "unit": "model", "type": "model.upsert_device",
-                    "payload": {
-                        "name": "load1",
-                        "device_type": "ies.device.electric_load",
-                        "kind": "new",
-                        "params": {
+                    "payload": __import__("device_testkit").make_draft_device(
+                        "load1",
+                        "ies.device.electric_load",
+                        asset_origin="new",
+                        params={
                             "peak_power_kw": 100,
                             "electricity_demand": {
                                 "mode": "data_repeat",
                                 "dataset_version_id": dvid,
                             },
                         },
-                    },
+                        economics={},
+                    ),
                 },
             ],
         },
@@ -700,9 +701,9 @@ def test_import_preserves_instance_data_source_binding(
     content = projects_lifecycle.get_current_draft_content(db, imported.id)
     assert "dataset_bindings" not in content
     device = next(d for d in content["model"]["devices"] if d["name"] == "load1")
-    new_version_id = device["params"]["electricity_demand"]["dataset_version_id"]
+    new_version_id = device["predefined_interfaces"]["electricity_demand"]["dataset_version_id"]
     assert new_version_id != dvid
-    assert device["params"]["electricity_demand"] == {
+    assert device["predefined_interfaces"]["electricity_demand"] == {
         "mode": "data_repeat",
         "dataset_version_id": new_version_id,
     }

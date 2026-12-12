@@ -58,9 +58,9 @@ from iesplan.core.yamlmini import load as yaml_load
 from iesplan.storage import put_object
 
 OFFICIAL_NAIVE_PREDICTOR_REF = "ies.predictor.naive@1.0.0"
-OFFICIAL_GENERATOR_REF = "ies.generator.highs_milp@1.2.0"
+OFFICIAL_GENERATOR_REF = "ies.generator.highs_milp@1.3.0"
 OFFICIAL_SOLVER_REF = "ies.solver.highs@1.16.1"
-OFFICIAL_EVALUATOR_FINANCE_REF = "ies.evaluator.finance@1.1.0"
+OFFICIAL_EVALUATOR_FINANCE_REF = "ies.evaluator.finance@1.2.0"
 
 _OFFICIAL_SUITE_CACHE: dict[str, Path] | None = None
 _OFFICIAL_SUITE_TMPDIR: Path | None = None
@@ -114,9 +114,9 @@ def get_unpacked_official_plugins() -> dict[str, Path]:
             ies_root = repo_root / "market" / "artifacts" / "ies"
             art_map = {
                 OFFICIAL_NAIVE_PREDICTOR_REF: ies_root / "ies.predictor.naive/1.0.0",
-                OFFICIAL_GENERATOR_REF: ies_root / "ies.generator.highs_milp/1.2.0",
+                OFFICIAL_GENERATOR_REF: ies_root / "ies.generator.highs_milp/1.3.0",
                 OFFICIAL_SOLVER_REF: ies_root / "ies.solver.highs/1.16.1",
-                OFFICIAL_EVALUATOR_FINANCE_REF: ies_root / "ies.evaluator.finance/1.1.0",
+                OFFICIAL_EVALUATOR_FINANCE_REF: ies_root / "ies.evaluator.finance/1.2.0",
             }
             for ref, art_dir in art_map.items():
                 dest = tmp_root / ref.replace("@", "-")

@@ -23,6 +23,7 @@ os.environ.setdefault("IESPLAN_QUEUE", "memory")
 import pytest  # noqa: E402
 from assembly_fixture import declare_compute_device  # noqa: E402
 from auth_helpers import make_user  # noqa: E402
+from device_testkit import make_draft_device  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine, select  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
@@ -161,9 +162,13 @@ def _prepare_with_planning(
     if external_supply:
         response = client.put(f"/api/projects/{pid}/draft", headers=_h(client, user), json={
             "expected_revision": revision, "commands": [
-                {"id": "source", "unit": "model", "type": "model.upsert_device", "payload": {
-                    "name": "grid", "device_type": "ies.device.grid_connection", "kind": "existing",
-                    "params": {"max_import_power_kw": 100, "max_export_power_kw": 0}}},
+                {"id": "source", "unit": "model", "type": "model.upsert_device", "payload": make_draft_device(
+                    "grid",
+                    "ies.device.grid_connection",
+                    asset_origin="existing",
+                    params={"max_import_power_kw": 100, "max_export_power_kw": 0},
+                    economics={},
+                )},
                 {"id": "supply", "unit": "model", "type": "model.upsert_connection", "payload": {
                     "name": "supply", "from_device": "grid", "from_port": "electricity_import",
                     "to_device": device_ref, "to_port": "electricity"}},
@@ -252,7 +257,7 @@ def _submit_tax_calc_task(client: TestClient, db: Session) -> int:
     pid = _prepare_tax_loop(client, db, user)
     cfg_body = {
         **dict(_CONFIG_BODY),
-        "evaluators": [{"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}}],
+        "evaluators": [{"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}}],
     }
     rev = _save_config_body(client, pid, user, cfg_body)
     status, body = _submit_task(
@@ -432,11 +437,11 @@ class TestComputeChainEndToEnd:
         assert sealed["compute_result"]["receipt_id"] == sealed["receipt"]["receipt_id"]
         assert sealed["receipt"]["status"] == "succeeded"
         assert sealed["receipt"]["executable_ref"] == "ies.solver.highs@1.16.1"
-        assert sealed["bundle_manifest"]["bundle"]["generator"] == ("ies.generator.highs_milp@1.2.0")
+        assert sealed["bundle_manifest"]["bundle"]["generator"] == ("ies.generator.highs_milp@1.3.0")
         snapshot = worker_app.get_snapshot_record(db, task.calc_snapshot_id)
         assert snapshot is not None
         assert sealed["bundle_manifest"]["bundle"] == {
-            "generator": "ies.generator.highs_milp@1.2.0",
+            "generator": "ies.generator.highs_milp@1.3.0",
             "contract": "ies.solver-bundle.mps@1.0.0",
         }
         assert sealed["receipt"]["executor_ref"] == snapshot.executor
@@ -477,7 +482,7 @@ class TestComputeChainEndToEnd:
         assert sealed["outcome"] == "normal_completion"
         assert sealed["compute_result"]["math_status"] == "solved"
         assert sealed["receipt"]["bundle_id"] == f"snapshot-{snapshot.id}:attempt-{claim.attempt_id}"
-        assert sealed["bundle_manifest"]["bundle"]["generator"] == "ies.generator.highs_milp@1.2.0"
+        assert sealed["bundle_manifest"]["bundle"]["generator"] == "ies.generator.highs_milp@1.3.0"
 
         fin = sealed["financial_evaluation"]
         assert fin["schema"] == "ies.financial-evaluation"
@@ -852,7 +857,7 @@ def _controlled_plane(plane, mode: str, started: threading.Event, timeout: float
     )
 
     gen_reg = GeneratorRegistry({
-        "ies.generator.highs_milp@1.2.0": _ControlledGenerator(mode, started, timeout),
+        "ies.generator.highs_milp@1.3.0": _ControlledGenerator(mode, started, timeout),
     })
     probe_desc = StageContainerDescriptor(
         plugin_id="test.solver.probe",
@@ -1081,7 +1086,7 @@ def test_step_relation_real_task_freezes_ports_and_survives_later_draft(
     }
     assert result["execution_status"] == "completed"
     assert sealed["receipt"]["status"] == "succeeded"
-    assert sealed["bundle_manifest"]["bundle"]["generator"] == "ies.generator.highs_milp@1.2.0"
+    assert sealed["bundle_manifest"]["bundle"]["generator"] == "ies.generator.highs_milp@1.3.0"
     # Fixed columns and tautological rows may be eliminated before MPS export.
     # The restored port must still satisfy the frozen constraint, and the sealed
     # result must remain attached to the old task after a later draft edit.
@@ -1148,7 +1153,7 @@ def test_standalone_planning_variables_flow_to_task_solution_and_finance(
         user,
         {
             **dict(_CONFIG_BODY),
-            "evaluators": [{"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}}],
+            "evaluators": [{"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}}],
         },
     )
     status, body = _submit_task(

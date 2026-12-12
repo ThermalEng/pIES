@@ -1,37 +1,29 @@
 # 非法样例: 装配携带 calculation 章节 → ASM-SYN-002
 schema: ies.assembly
 schema_version: "1.0.0"
-
 assembly:
   id: bad_calculation
   name: 非法计算章节
-
 project_baseline:
   resolution: 1h
-  start_year: 2026
   scenario_mode: single
-
+  start_year: 2026
 devices: {}
-
 connections: {}
-
 finance:
   ref:
     kind: relative_file
     path: finance/campus.effective-finance.yaml
   profile_id: cn-north-demo
-
 planning:
   objective:
     sense: minimize
     expression: "0"
   variables: {}
   constraints: {}
-
 outputs:
   series: []
   metrics: []
-
 extensions: {}
 calculation:
   mode: fixed_operation

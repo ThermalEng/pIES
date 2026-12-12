@@ -132,6 +132,8 @@ class MemberArtifactInstallRecord:
     stable_id: str
     version: str
     enabled: bool = True
+    in_palette: bool = True
+    pinned: bool = False
     installed_at: str | None = None
     updated_at: str | None = None
 

@@ -95,7 +95,7 @@ test.describe('pIES-Market static site', () => {
     // 1. 双种子制品渲染
     const solarReleases = page.locator('.market-card[data-artifact-id="ies.device.solar_pv_sample"]')
     const carbonReleases = page.locator('.market-card[data-artifact-id="ies.evaluator.sample_carbon"]')
-    const solarCard = solarReleases.filter({ has: page.getByText('r2', { exact: true }) })
+    const solarCard = solarReleases.filter({ has: page.getByText('r3', { exact: true }) })
     const carbonCard = carbonReleases.filter({ has: page.getByText('v1.0.1', { exact: true }) })
     await expect(solarCard).toBeVisible()
     await expect(carbonCard).toBeVisible()

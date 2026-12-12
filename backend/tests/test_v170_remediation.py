@@ -14,7 +14,7 @@ os.environ.setdefault("IESPLAN_QUEUE", "memory")
 
 import pytest  # noqa: E402
 from auth_helpers import login_headers, make_user  # noqa: E402
-from device_testkit import seed_official_devices  # noqa: E402
+from device_testkit import make_draft_device, seed_official_devices  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
@@ -193,23 +193,13 @@ def test_p1_2_validate_project_catches_outputs_and_port_direction(db: Session) -
                 "id": "d1",
                 "unit": "model",
                 "type": "model.upsert_device",
-                "payload": {
-                    "name": "eload",
-                    "device_type": "ies.device.electric_load",
-                    "kind": "existing",
-                    "params": {},
-                },
+                "payload": make_draft_device("eload", "ies.device.electric_load", asset_origin="existing"),
             },
             {
                 "id": "d2",
                 "unit": "model",
                 "type": "model.upsert_device",
-                "payload": {
-                    "name": "grid",
-                    "device_type": "ies.device.grid_connection",
-                    "kind": "existing",
-                    "params": {},
-                },
+                "payload": make_draft_device("grid", "ies.device.grid_connection", asset_origin="existing"),
             },
             {
                 "id": "c1",
@@ -336,24 +326,19 @@ def test_codex_p1_out_to_out_bus_merge_allowed_and_handler_cmd_location(db: Sess
                 "id": "d1",
                 "unit": "model",
                 "type": "model.upsert_device",
-                "payload": {"name": "pv1", "device_type": "ies.device.pv", "kind": "existing", "params": {}},
+                "payload": make_draft_device("pv1", "ies.device.pv", asset_origin="existing"),
             },
             {
                 "id": "d2",
                 "unit": "model",
                 "type": "model.upsert_device",
-                "payload": {"name": "pv2", "device_type": "ies.device.pv", "kind": "existing", "params": {}},
+                "payload": make_draft_device("pv2", "ies.device.pv", asset_origin="existing"),
             },
             {
                 "id": "d3",
                 "unit": "model",
                 "type": "model.upsert_device",
-                "payload": {
-                    "name": "eload",
-                    "device_type": "ies.device.electric_load",
-                    "kind": "existing",
-                    "params": {},
-                },
+                "payload": make_draft_device("eload", "ies.device.electric_load", asset_origin="existing"),
             },
             {
                 "id": "c_merge",
@@ -396,12 +381,7 @@ def test_codex_p1_out_to_out_bus_merge_allowed_and_handler_cmd_location(db: Sess
                     "id": "ok-0",
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {
-                        "name": "pv3",
-                        "device_type": "ies.device.pv",
-                        "kind": "existing",
-                        "params": {},
-                    },
+                    "payload": make_draft_device("pv3", "ies.device.pv", asset_origin="existing"),
                 },
                 {
                     "id": "bad-1",
@@ -439,23 +419,18 @@ def test_f02_f03_f04_constant_source_validation_plugin_catalog_and_traceback_str
                 "id": "d-grid",
                 "unit": "model",
                 "type": "model.upsert_device",
-                "payload": {
-                    "name": "grid",
-                    "device_type": "ies.device.grid_connection",
-                    "kind": "existing",
-                    "params": {},
-                },
+                "payload": make_draft_device("grid", "ies.device.grid_connection", asset_origin="existing"),
             },
             {
                 "id": "d-load",
                 "unit": "model",
                 "type": "model.upsert_device",
-                "payload": {
-                    "name": "eload",
-                    "device_type": "ies.device.electric_load",
-                    "kind": "existing",
-                    "params": {"electricity_demand": 1.0},
-                },
+                "payload": make_draft_device(
+                    "eload",
+                    "ies.device.electric_load",
+                    asset_origin="existing",
+                    params={"electricity_demand": 1.0},
+                ),
             },
             {
                 "id": "c-gl",
@@ -487,12 +462,7 @@ def test_f02_f03_f04_constant_source_validation_plugin_catalog_and_traceback_str
                 "id": "d-load-empty",
                 "unit": "model",
                 "type": "model.upsert_device",
-                "payload": {
-                    "name": "eload",
-                    "device_type": "ies.device.electric_load",
-                    "kind": "existing",
-                    "params": {},
-                },
+                "payload": make_draft_device("eload", "ies.device.electric_load", asset_origin="existing"),
             }
         ],
     )

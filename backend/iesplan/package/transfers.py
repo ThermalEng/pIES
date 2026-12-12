@@ -191,8 +191,16 @@ def parse_package(data: bytes) -> tuple[dict, dict[str, bytes]]:
         reasons.append(f"包包含禁止内容({', '.join(sorted(forbidden))}), 拒绝导入")
 
     # 结构: files 为路径/元数据映射; objects 为对象条目清单
-    if not isinstance(manifest.get("files"), dict):
+    files_map = manifest.get("files")
+    allowed_files_keys = frozenset(
+        {"project", "draft", "configs", "versions", "datasets", "evidence", "version_configs"}
+    )
+    if not isinstance(files_map, dict):
         reasons.append("清单缺少 files 文件映射")
+    else:
+        unknown_files_keys = sorted(set(files_map) - allowed_files_keys)
+        if unknown_files_keys:
+            reasons.append(f"清单 files 含未知或已退役键({', '.join(unknown_files_keys)}), 拒绝导入")
     objects_manifest = manifest.get("objects")
     if not isinstance(objects_manifest, list):
         reasons.append("清单缺少 objects 对象清单")

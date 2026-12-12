@@ -22,7 +22,7 @@ from time import perf_counter
 import pytest
 from _compiler_testkit import HIGHS_MILP_PROVIDER
 from bundle_testkit import materialized_file
-from device_testkit import list_devices, validate_assembly_text
+from device_testkit import validate_assembly_text
 from ies_official_compute.finance_rules import (
     IRREvaluationStatus,
     PaybackStatus,
@@ -148,13 +148,14 @@ def _campus_inputs():
     validated = validate_assembly_text(text, package_dir=SAMPLES)
     assert validated.ok, [(d.code, d.params) for d in validated.diagnostics if d.blocking]
     artifact = validated.artifact
-    contributions = {}
-    for doc in list_devices():
-        built = build_math_contribution(doc)
-        assert built.ok, (doc.device.id, built.diagnostics)
-        contributions[doc.device.id] = built.contribution
+    from iesplan.devices import document_from_assembly_node
+
     doc = json.loads(artifact.canonical_text)
-    models = {inst: contributions[dev["definition"]["id"]] for inst, dev in doc["devices"].items()}
+    models = {}
+    for inst, dev in doc["devices"].items():
+        built = build_math_contribution(document_from_assembly_node(inst, dev))
+        assert built.ok, (inst, built.diagnostics)
+        models[inst] = built.contribution
     finance = effective_from_yaml(
         (SAMPLES / "finance" / "campus.effective-finance.yaml").read_text(encoding="utf-8")
     )
@@ -445,72 +446,71 @@ def test_gas_volume_driver_same_source_across_gates() -> None:
     )
     finance = _effective_from_yaml(raw_fin)
 
-    text = (SAMPLES / "valid" / "campus.assembly.yaml").read_text(encoding="utf-8")
-    gb_device = (
-        "  gb1:\n"
-        "    definition:\n"
-        "      id: ies.device.gas_boiler\n"
-        "    asset_origin: new\n"
-        "    properties:\n"
-        "      rated_heat_kw:\n"
-        "        value: 500\n"
-        "        unit: kW\n"
-        "    predefined_interfaces: {}\n"
-        "    economics:\n"
-        "      construction:\n"
-        "        - id: equip\n"
-        "          tax_category: cap_equip\n"
-        "          linear:\n"
-        "            - property: rated_heat_kw\n"
-        "              unit_cost:\n"
-        "                value: \"1500\"\n"
-        "                unit: CNY/kW\n"
-        "      maintenance:\n"
-        "        - id: annual_om\n"
-        "          kind: annual_constant\n"
-        "          tax_category: op_maint\n"
-        "          property: rated_heat_kw\n"
-        "          unit_cost:\n"
-        "            value: \"15\"\n"
-        "            unit: CNY/kW·a\n"
-        "        - id: var_om\n"
-        "          kind: interface_flow\n"
-        "          tax_category: op_maint\n"
-        "          interface: gas_in\n"
-        "          aggregation: integrate_positive\n"
-        "          unit_cost:\n"
-        "            value: \"2.5\"\n"
-        "            unit: CNY/m3\n"
-    )
-    assert text.count("  elec_load:\n    definition:") == 1
-    text = text.replace(
-        "  elec_load:\n    definition:", gb_device + "  elec_load:\n    definition:"
+    from device_testkit import make_inline_device
+    from iesplan.core.yamlmini import dump as _yaml_dump
+    from iesplan.core.yamlmini import load as _yaml_load
+    from iesplan.devices import document_from_assembly_node
+
+    raw_doc = _yaml_load((SAMPLES / "valid" / "campus.assembly.yaml").read_text(encoding="utf-8"))
+    raw_doc["devices"]["gb1"] = make_inline_device(
+        "ies.device.gas_boiler",
+        asset_origin="new",
+        property_values={"rated_heat_kw": 500},
+        predefined_interfaces={},
+        economics={
+            "construction": [
+                {
+                    "id": "equip",
+                    "tax_category": "cap_equip",
+                    "linear": [
+                        {
+                            "property": "rated_heat_kw",
+                            "unit_cost": {"value": "1500", "unit": "CNY/kW"},
+                        }
+                    ],
+                }
+            ],
+            "maintenance": [
+                {
+                    "id": "annual_om",
+                    "kind": "annual_constant",
+                    "tax_category": "op_maint",
+                    "property": "rated_heat_kw",
+                    "unit_cost": {"value": "15", "unit": "CNY/kW·a"},
+                },
+                {
+                    "id": "var_om",
+                    "kind": "interface_flow",
+                    "tax_category": "op_maint",
+                    "interface": "gas_in",
+                    "aggregation": "integrate_positive",
+                    "unit_cost": {"value": "2.5", "unit": "CNY/m3"},
+                },
+            ],
+        },
     )
     old_objective = (
-        "expression: pv1__construction + pv1__maintenance"
+        "pv1__construction + pv1__maintenance"
         " + grid__electricity_import__energy_purchase"
     )
-    assert text.count(old_objective) == 1
-    text = text.replace(old_objective, old_objective + " + gb1__maintenance__var_om")
-    text = text.replace(
-        "    kind: relative_file\n    path: finance/campus.effective-finance.yaml",
-        "    kind: object\n    object_id: fin:gas",
+    assert raw_doc["planning"]["objective"]["expression"] == old_objective
+    raw_doc["planning"]["objective"]["expression"] = (
+        old_objective + " + gb1__maintenance__var_om"
     )
+    raw_doc["finance"]["ref"] = {"kind": "object", "object_id": "fin:gas"}
+    text = _yaml_dump(raw_doc)
     validated = validate_assembly_text(
         text, package_dir=SAMPLES, finance_snapshots={"fin:gas": finance}
     )
     assert validated.ok, [(d.code, d.params) for d in validated.diagnostics if d.blocking]
     artifact = validated.artifact
 
-    contributions = {}
-    for doc in list_devices():
-        built = build_math_contribution(doc)
-        assert built.ok, (doc.device.id, built.diagnostics)
-        contributions[doc.device.id] = built.contribution
     doc = json.loads(artifact.canonical_text)
-    models = {
-        inst: contributions[dev["definition"]["id"]] for inst, dev in doc["devices"].items()
-    }
+    models = {}
+    for inst, dev in doc["devices"].items():
+        built = build_math_contribution(document_from_assembly_node(inst, dev))
+        assert built.ok, (inst, built.diagnostics)
+        models[inst] = built.contribution
 
     def collect(node, found: set):
         if isinstance(node, dict):

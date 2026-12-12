@@ -25,6 +25,7 @@ from iesplan.application.projects.lifecycle import (
     list_all_projects_case,
     list_visible_projects,
     project_to_dict,
+    save_device_to_library_case,
     unarchive_project_case,
     update_draft,
     version_to_dict,
@@ -37,7 +38,6 @@ from iesplan.application.projects.versions import (
     get_version,
     list_versions,
     load_task_into_draft,
-    replace_project_model_refs,
     restore_version,
 )
 
@@ -61,8 +61,8 @@ __all__ = [
     "load_content_object",
     "load_task_into_draft",
     "project_to_dict",
-    "replace_project_model_refs",
     "restore_version",
+    "save_device_to_library_case",
     "store_content_object",
     "unarchive_project_case",
     "update_draft",

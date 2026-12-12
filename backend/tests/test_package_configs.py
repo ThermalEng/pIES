@@ -26,6 +26,7 @@ os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
 
 import pytest  # noqa: E402
 from auth_helpers import login_headers, make_user  # noqa: E402
+from device_testkit import make_draft_device  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import (
     create_engine,  # noqa: E402
@@ -502,10 +503,13 @@ def test_package_restores_calculation_config_after_enabling_dependencies(
         f"/api/projects/{pid}/draft",
         json={"commands": [{
             "id": "add-grid", "unit": "model", "type": "model.upsert_device",
-            "payload": {
-                "name": "grid", "device_type": grid.stable_id, "kind": "existing",
-                "params": {"max_import_power_kw": 500, "max_export_power_kw": 0},
-            },
+            "payload": make_draft_device(
+                "grid",
+                grid.stable_id,
+                asset_origin="existing",
+                params={"max_import_power_kw": 500, "max_export_power_kw": 0},
+                economics={},
+            ),
         }]},
         headers=_h(client, owner),
     )
@@ -534,7 +538,7 @@ def test_package_restores_calculation_config_after_enabling_dependencies(
     assert response.status_code == 400, response.text
     error = response.json()["error"]
     assert error["message_key"] == "ies.import.missing_dependencies"
-    assert error["params"]["reasons"] == [grid.stable_id, OFFICIAL_SOLVER_REF]
+    assert error["params"]["reasons"] == [OFFICIAL_SOLVER_REF]
 
     for artifact in (grid, solver):
         ecosystem_domain.set_member_install_enabled(db, importer.id, artifact.id, enabled=True)
@@ -655,17 +659,18 @@ def _bind_version(client: TestClient, user, pid: int, dvid: int, expected_revisi
                 "id": f"bind-{tag}",
                 "unit": "model",
                 "type": "model.upsert_device",
-                "payload": {
-                    "name": f"load-{tag}",
-                    "device_type": "ies.device.electric_load",
-                    "kind": "existing",
-                    "params": {
+                "payload": make_draft_device(
+                    f"load-{tag}",
+                    "ies.device.electric_load",
+                    asset_origin="existing",
+                    params={
                         "electricity_demand": {
                             "mode": "data_repeat",
                             "dataset_version_id": dvid,
                         },
                     },
-                },
+                    economics={},
+                ),
             }],
         },
         headers=_h(client, user),
@@ -1749,13 +1754,12 @@ def test_issue04_d1_demand_rate_and_binding_package_roundtrip(client: TestClient
         json={"expected_revision": view["draft"]["revision"], "commands": [{
             "id": "d1-device-demand-econ", "unit": "model",
             "type": "model.upsert_device",
-            "payload": {
-                "name": "grid1",
-                "device_type": "ies.device.grid_connection",
-                "kind": "existing",
-                "params": {},
-                "economics": grid_economics,
-            },
+            "payload": make_draft_device(
+                "grid1",
+                "ies.device.grid_connection",
+                asset_origin="existing",
+                economics=grid_economics,
+            ),
         }]},
         headers=_h(client, owner),
     )
@@ -2223,34 +2227,36 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
                     "id": "p1-grid",
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {
-                        "name": "grid",
-                        "device_type": "ies.device.grid_connection",
-                        "kind": "existing",
-                        "economics": _tariffs(old_ts_oid, old_md_v1_oid),
-                    },
+                    "payload": make_draft_device(
+                        "grid",
+                        "ies.device.grid_connection",
+                        asset_origin="existing",
+                        economics=_tariffs(old_ts_oid, old_md_v1_oid),
+                    ),
                 },
                 {
                     "id": "p1-bat",
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {
-                        "name": "bat1",
-                        "device_type": "ies.device.battery",
-                        "kind": "new",
-                        "params": {"capacity_kwh": 200, "rated_power_kw": 100},
-                    },
+                    "payload": make_draft_device(
+                        "bat1",
+                        "ies.device.battery",
+                        asset_origin="new",
+                        params={"capacity_kwh": 200, "rated_power_kw": 100},
+                        economics={},
+                    ),
                 },
                 {
                     "id": "p1-load",
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {
-                        "name": "eload",
-                        "device_type": "ies.device.electric_load",
-                        "kind": "existing",
-                        "params": {"electricity_demand": 100.0},
-                    },
+                    "payload": make_draft_device(
+                        "eload",
+                        "ies.device.electric_load",
+                        asset_origin="existing",
+                        params={"electricity_demand": 100.0},
+                        economics={},
+                    ),
                 },
                 {
                     "id": "p1-conn-gl",
@@ -2380,11 +2386,6 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
     # 冻结当前导入草稿为版本，并对历史版本与当前版本分别跑 _assembly_gate + _check_submit_coverage
     current_ver = create_version(db, importer, imported.id, "v2-imported-draft", "manual_save")
     current_content = load_content_object(db, current_ver.content_object_id)
-    from iesplan.application.ecosystem import list_user_enabled_device_documents
-
-    local_docs = {
-        rec.stable_id: doc for rec, doc in list_user_enabled_device_documents(db, importer.id)
-    }
     monkeypatch.setattr(
         submissions_mod,
         "get_object",
@@ -2397,7 +2398,6 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
             frozen_content,
             "calc",
             operation_years=1,
-            local_device_documents=local_docs,
         )
         submissions_mod._check_submit_coverage(
             db=db, artifact=gate.artifact, evaluation={"operation_years": 1}
@@ -2429,12 +2429,12 @@ def test_package_price_oid_missing_rejected_on_export_and_import(
                     "id": "ghost-grid",
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {
-                        "name": "grid",
-                        "device_type": "ies.device.grid_connection",
-                        "kind": "existing",
-                        "params": {"max_import_power_kw": 100.0},
-                        "economics": {
+                    "payload": make_draft_device(
+                        "grid",
+                        "ies.device.grid_connection",
+                        asset_origin="existing",
+                        params={"max_import_power_kw": 100.0},
+                        economics={
                             "energy_tariffs": {
                                 "electricity_import": {
                                     "direction": "purchase",
@@ -2452,7 +2452,7 @@ def test_package_price_oid_missing_rejected_on_export_and_import(
                                 }
                             }
                         },
-                    },
+                    ),
                 }
             ]
         },

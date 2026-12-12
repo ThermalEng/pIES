@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from device_testkit import make_draft_device
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -43,13 +44,14 @@ def declare_compute_device(
                     "id": "fixture-declare-battery",
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {
-                        "name": FIXTURE_BATTERY_NAME,
-                        "device_type": FIXTURE_BATTERY_TYPE,
-                        "kind": "new",
-                        "params": dict(FIXTURE_BATTERY_PARAMS),
-                        "position": {"x": 1.0, "y": 1.0},
-                    },
+                    "payload": make_draft_device(
+                        FIXTURE_BATTERY_NAME,
+                        FIXTURE_BATTERY_TYPE,
+                        asset_origin="new",
+                        params=dict(FIXTURE_BATTERY_PARAMS),
+                        economics={},
+                        position={"x": 1.0, "y": 1.0},
+                    ),
                 }
             ],
         },

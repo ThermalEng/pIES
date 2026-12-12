@@ -346,7 +346,7 @@ def test_capability_gate_and_duplicate_output_are_public_input_errors():
 STORAGE = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.ledger_storage, names: {zh-CN: 状态储存, en-US: Storage}}
+device: {id: acme.device.ledger_storage, category: storage, names: {zh-CN: 状态储存, en-US: Storage}}
 properties:
   eta_c: {value: 0.9, unit: "1", valid_range: {minimum: 0, maximum: 1}}
   eta_d: {value: 0.98, unit: "1", valid_range: {minimum: 0, maximum: 1}}
@@ -378,7 +378,7 @@ def test_two_step_energy_accounts_keep_losses_and_leap_year_connection(tmp_path)
     count = 17544
     data = (
         "# schema: ies.device-data\n# schema_version: 1.0.0\n"
-        "# dataset_id: ledger\n# device_id: acme.device.ledger_storage\n"
+        "# dataset_id: ledger\n"
         "# source_mode: data_full\n# resolution: 1h\n"
         "# unit.charge: kW\n# unit.discharge: kW\nstep,charge,discharge\n"
         + "\n".join(f"{i},{4 if i == 0 else 0},{1.764 if i == 1 else 0}" for i in range(count))

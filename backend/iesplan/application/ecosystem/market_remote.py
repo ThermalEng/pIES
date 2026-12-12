@@ -380,6 +380,21 @@ def get_market_index_case(
                 "compatibility": dict(raw_compat) if isinstance(raw_compat, Mapping) else {},
                 "consumes": list(entry.get("consumes") or ()),
                 "produces": list(entry.get("produces") or ()),
+                **(
+                    {
+                        "category": entry.get("category"),
+                        "tier": entry.get("tier"),
+                        "tags": list(entry.get("tags") or ()),
+                        "asset_origin": entry.get("asset_origin"),
+                        "device_summary": (
+                            dict(entry["device_summary"])
+                            if isinstance(entry.get("device_summary"), Mapping)
+                            else None
+                        ),
+                    }
+                    if kind == "device_model"
+                    else {}
+                ),
                 "sha256": str(entry["sha256"]),
                 "size_bytes": int(entry.get("size_bytes") or 0),
                 "readme_url": (
@@ -559,6 +574,16 @@ def get_market_artifact_detail_case(
     raw_name = entry.get("name")
     raw_compat = entry.get("compatibility")
     raw_maintainer_email = entry.get("maintainer_email")
+    dev_extra: dict[str, Any] = {}
+    if kind == "device_model":
+        dev_summary = entry.get("device_summary")
+        dev_extra = {
+            "category": entry.get("category"),
+            "tier": entry.get("tier"),
+            "tags": list(entry.get("tags") or ()),
+            "asset_origin": entry.get("asset_origin"),
+            "device_summary": dict(dev_summary) if isinstance(dev_summary, Mapping) else None,
+        }
     return {
         "source": "market",
         "item": {
@@ -578,6 +603,7 @@ def get_market_artifact_detail_case(
             "compatibility": dict(raw_compat) if isinstance(raw_compat, Mapping) else {},
             "consumes": list(entry.get("consumes") or ()),
             "produces": list(entry.get("produces") or ()),
+            **dev_extra,
             "sha256": str(entry["sha256"]),
             "size_bytes": int(entry.get("size_bytes") or 0),
         },
@@ -589,6 +615,7 @@ def get_market_artifact_detail_case(
             "compatibility": dict(raw_compat) if isinstance(raw_compat, Mapping) else {},
             "consumes": list(entry.get("consumes") or ()),
             "produces": list(entry.get("produces") or ()),
+            **dev_extra,
         },
     }
 
@@ -844,12 +871,50 @@ def submit_to_market_case(
     if readme_markdown is not None and readme_markdown.strip():
         form_data["readme_markdown"] = readme_markdown.strip()
 
+    submit_bytes = bytes(file_bytes)
+    submit_filename = filename or ("artifact.device.zip" if kind == "device_model" else "plugin.zip")
+    if kind == "device_model" and not submit_bytes.startswith((b"PK\x03\x04", b"PK\x05\x06")):
+        from iesplan.core.yamlmini import YamlParseError
+        from iesplan.core.yamlmini import load as _yaml_load
+        from iesplan.devices import pack_device_zip, parse_device_model_v2
+
+        try:
+            raw_map = _yaml_load(submit_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, YamlParseError) as exc:
+            raise EcosystemValidationError(f"投稿设备 YAML 解析失败: {exc}") from exc
+        if not isinstance(raw_map, Mapping):
+            raise EcosystemValidationError("投稿设备 YAML 顶层须为 mapping")
+        parsed = parse_device_model_v2(raw_map)
+        if not parsed.ok or parsed.document is None or parsed.document.device is None:
+            raise EcosystemValidationError("投稿设备 YAML 未通过契约校验")
+        rev_int = int(form_data.get("revision") or 1)
+        meta_yaml = {
+            "schema": "ies.market-artifact-meta",
+            "schema_version": "1.0.0",
+            "id": parsed.document.device.id,
+            "kind": "device_model",
+            "revision": rev_int,
+            "description": (description or "").strip(),
+            "license": (license_name or "MIT").strip(),
+        }
+        submit_bytes = pack_device_zip(
+            parsed.document,
+            raw_yaml_bytes=submit_bytes,
+            meta_yaml=meta_yaml,
+            readme_files=(
+                {"README.md": readme_markdown.strip()}
+                if readme_markdown and readme_markdown.strip()
+                else None
+            ),
+        )
+        submit_filename = f"{parsed.document.device.id}-r{rev_int}.device.zip"
+
     endpoint = _gateway_url(gateway_url, "/v1/submissions")
     headers = {"Authorization": f"Bearer {submission_token.strip()}"}
     files = {
         "file": (
-            filename or ("artifact.device.yaml" if kind == "device_model" else "plugin.zip"),
-            bytes(file_bytes),
+            submit_filename,
+            submit_bytes,
             "application/octet-stream",
         )
     }

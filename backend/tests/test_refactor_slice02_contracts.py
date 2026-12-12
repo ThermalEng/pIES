@@ -25,7 +25,6 @@ import iesplan.audit as audit
 import iesplan.configuration as configuration
 import iesplan.dataset as dataset
 import iesplan.identity as identity
-import iesplan.model as model
 import iesplan.package as package
 import iesplan.project as project
 import iesplan.results as results
@@ -44,7 +43,6 @@ _DOMAIN_FACADES = {
     "tasks": tasks,
     "results": results,
     "package": package,
-    "model": model,
 }
 
 _ERROR_BASES = {

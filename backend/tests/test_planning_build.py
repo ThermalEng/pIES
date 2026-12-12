@@ -237,27 +237,30 @@ class TestAssemblyBoundaryUniqueness:
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
 
     def test_same_parameter_different_instances_pass(self):
-        text = _strip_year_offset(_load("campus.assembly.yaml"))
-        gas_device = (
-            "  gas1:\n"
-            "    definition:\n"
-            "      id: ies.device.gas_boiler\n"
-            "    asset_origin: existing\n"
-            "    properties: {}\n"
-            "    predefined_interfaces: {}\n"
+        from device_testkit import make_inline_device
+
+        from iesplan.core.yamlmini import dump as yaml_dump
+        from iesplan.core.yamlmini import load as yaml_load
+
+        doc = yaml_load(_strip_year_offset(_load("campus.assembly.yaml")))
+        doc["devices"]["gas1"] = make_inline_device(
+            "ies.device.gas_boiler", asset_origin="existing", economics={},
         )
-        anchor_devices = "        path: data/campus_heat.data.csv\n\nconnections:"
-        assert anchor_devices in text
-        text = text.replace(
-            anchor_devices,
-            "        path: data/campus_heat.data.csv\n" + gas_device + "\nconnections:",
-            1,
-        )
-        text = _with_extra_var(
-            text,
-            _var_block("gas_cap", "gas1", "rated_heat_kw", "0", "500", "kW")
-            + _var_block("hp_cap", "hp1", "rated_heat_kw", "0", "600", "kW"),
-        )
+        doc["planning"]["variables"]["gas_cap"] = {
+            "device_ref": "gas1",
+            "parameter": "rated_heat_kw",
+            "lower_bound": "0",
+            "upper_bound": "500",
+            "unit": "kW",
+        }
+        doc["planning"]["variables"]["hp_cap"] = {
+            "device_ref": "hp1",
+            "parameter": "rated_heat_kw",
+            "lower_bound": "0",
+            "upper_bound": "600",
+            "unit": "kW",
+        }
+        text = yaml_dump(doc)
         result = _validate(text)
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
 

@@ -81,7 +81,7 @@ def _make_document(
     }
     rels = tuple(EquationRelation(id=rid, expression=expr) for rid, expr in (relations or []))
     return DeviceModelDocument(
-        device=DeviceInfo(id=device_id),
+        device=DeviceInfo(id=device_id, category="conversion"),
         properties=props,
         interfaces=ifaces,
         equations=Equations(variables=eq_vars, relations=rels),
@@ -96,7 +96,7 @@ def _out(name: str, unit: str = "kW", vr=None) -> dict:
 HEAT_PUMP = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.heat_pump, names: {zh-CN: 热泵, en-US: Heat Pump}}
+device: {id: acme.device.heat_pump, category: conversion, names: {zh-CN: 热泵, en-US: Heat Pump}}
 properties:
   cop: {value: 3.2, unit: "1", valid_range: {minimum: 1, maximum: 10}}
 interfaces:
@@ -113,7 +113,7 @@ equations:
 BATTERY = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.battery, names: {zh-CN: 电池, en-US: Battery}}
+device: {id: acme.device.battery, category: storage, names: {zh-CN: 电池, en-US: Battery}}
 properties:
   charge_efficiency: {value: 0.95, unit: "1", valid_range: {minimum: 0, maximum: 1}}
   initial_soc: {value: 0.5, unit: "1", valid_range: {minimum: 0, maximum: 1}}
@@ -184,7 +184,7 @@ class TestValidContribution:
         text = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.minimal, names: {zh-CN: 最小, en-US: Minimal}}
+device: {id: acme.device.minimal, category: conversion, names: {zh-CN: 最小, en-US: Minimal}}
 properties: {}
 interfaces: {}
 equations: {variables: {}, relations: []}
@@ -222,7 +222,7 @@ equations: {variables: {}, relations: []}
         text_a = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.two, names: {zh-CN: 双关系}}
+device: {id: acme.device.two, category: conversion, names: {zh-CN: 双关系}}
 properties: {}
 interfaces:
   a: {type: out, carrier: electricity, unit: kW, valid_range: {minimum: 0, maximum: null}}

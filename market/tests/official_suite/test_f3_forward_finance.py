@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 from _compiler_testkit import evaluate_forward_finance, generate_highs_bundle
-from device_testkit import list_devices, validate_assembly_doc, validate_assembly_text
+from device_testkit import list_devices, make_inline_device, validate_assembly_doc, validate_assembly_text
 from forward_evaluator import FINANCIAL_EVALUATION_SCHEMA, FINANCIAL_EVALUATION_VERSION
 from iesplan.computation import PRIMAL_SOLUTION_OUTPUT_PATH
 from iesplan.computation.result_adapters import ResultAdapter
@@ -618,15 +618,11 @@ def _complex_finance_case(
             "scenario_mode": "single",
         },
         "devices": {
-            "grid": {
-                "definition": {"id": "ies.device.grid_connection"},
-                "asset_origin": "existing",
-                "properties": {
-                    "max_import_power_kw": {"value": 100.0, "unit": "kW"},
-                    "max_export_power_kw": {"value": 0.0, "unit": "kW"},
-                },
-                "predefined_interfaces": {},
-                "economics": {
+            "grid": make_inline_device(
+                "ies.device.grid_connection",
+                asset_origin="existing",
+                property_values={"max_import_power_kw": 100.0, "max_export_power_kw": 0.0},
+                economics={
                     "energy_tariffs": {
                         "electricity_import": {
                             "direction": "purchase",
@@ -648,16 +644,12 @@ def _complex_finance_case(
                         }
                     }
                 },
-            },
-            "hp": {
-                "definition": {"id": "ies.device.heat_pump"},
-                "asset_origin": "new",
-                "properties": {
-                    "rated_heat_kw": {"value": 40.0, "unit": "kW"},
-                    "cop": {"value": 2.0, "unit": "1"},
-                },
-                "predefined_interfaces": {},
-                "economics": {
+            ),
+            "hp": make_inline_device(
+                "ies.device.heat_pump",
+                asset_origin="new",
+                property_values={"rated_heat_kw": 40.0, "cop": 2.0},
+                economics={
                     "construction": [
                         {
                             "id": "equip",
@@ -696,15 +688,16 @@ def _complex_finance_case(
                         },
                     ],
                 },
-            },
-            "hload": {
-                "definition": {"id": "ies.device.heat_load"},
-                "asset_origin": "existing",
-                "properties": {"peak_heat_kw": {"value": 100.0, "unit": "kW"}},
-                "predefined_interfaces": {
+            ),
+            "hload": make_inline_device(
+                "ies.device.heat_load",
+                asset_origin="existing",
+                property_values={"peak_heat_kw": 100.0},
+                predefined_interfaces={
                     "heat_demand": {"mode": "constant", "value": heat_demand_val},
                 },
-            },
+                economics={},
+            ),
         },
         "connections": {
             "e_grid_hp": {"from": "grid.electricity_import", "to": "hp.electricity_in"},
@@ -1153,105 +1146,89 @@ def test_forward_finance_reconciles_zero_realized_loss_sign_crossing_base(tmp_pa
     finance = merge_effective(
         FinanceProfile.from_dict(profile_payload), _empty_overrides("zero-loss-sign-cross")
     )
-    pv_yaml = """schema: ies.assembly
-schema_version: "1.0.0"
-assembly:
-  id: zero_loss_sign_cross
-  name: Zero Loss Sign Cross
-project_baseline:
-  resolution: 1h
-  start_year: 2025
-  scenario_mode: single
-devices:
-  grid:
-    definition:
-      id: ies.device.grid_connection
-    asset_origin: existing
-    properties:
-      max_import_power_kw:
-        value: 0
-        unit: kW
-      max_export_power_kw:
-        value: 20
-        unit: kW
-    predefined_interfaces: {}
-    economics:
-      energy_tariffs:
-        electricity_export:
-          direction: sale
-          tax_category: op_cit
-          pricing:
-            kind: constant
-            value:
-              value: "1.0"
-              unit: CNY/kWh
-  pv1:
-    definition:
-      id: ies.device.pv
-    asset_origin: new
-    properties:
-      rated_capacity_kwp:
-        value: 10
-        unit: kWp
-    predefined_interfaces:
-      solar_irradiance:
-        mode: constant
-        value: 1000
-      ambient_temperature:
-        mode: constant
-        value: 25
-    economics:
-      construction:
-        - id: pv_capex
-          tax_category: cap_0
-          linear:
-            - property: rated_capacity_kwp
-              unit_cost:
-                value: "10"
-                unit: CNY/kW
-      maintenance:
-        - id: pv_om
-          kind: annual_constant
-          tax_category: op_cit
-          unit_cost:
-            value: "50"
-            unit: CNY/a
-connections:
-  e_export:
-    from: pv1.electric_out
-    to: grid.electricity_export
-finance:
-  ref:
-    kind: object
-    object_id: fin:zero-cross
-  profile_id: zero-loss-sign-cross
-planning:
-  objective:
-    sense: maximize
-    expression: system.after_tax_npv
-  variables:
-    v_pv:
-      device_ref: pv1
-      parameter: rated_capacity_kwp
-      unit: kWp
-      lower_bound: "0"
-      upper_bound: "10"
-  construction_units:
-    u_pv:
-      device_ref: pv1
-      mode: mandatory
-      scales:
-        v_pv:
-          active_lower_bound: "0"
-          active_upper_bound: "10"
-  constraints: {}
-outputs:
-  series:
-    - grid.electricity_export
-  metrics: []
-extensions: {}
-"""
-    res = validate_assembly_text(pv_yaml, finance_snapshots={"fin:zero-cross": finance})
+    pv_doc = {
+        "schema": "ies.assembly",
+        "schema_version": "1.0.0",
+        "assembly": {"id": "zero_loss_sign_cross", "name": "Zero Loss Sign Cross"},
+        "project_baseline": {"resolution": "1h", "start_year": 2025, "scenario_mode": "single"},
+        "devices": {
+            "grid": make_inline_device(
+                "ies.device.grid_connection",
+                asset_origin="existing",
+                property_values={"max_import_power_kw": 0, "max_export_power_kw": 20},
+                economics={
+                    "energy_tariffs": {
+                        "electricity_export": {
+                            "direction": "sale",
+                            "tax_category": "op_cit",
+                            "pricing": {
+                                "kind": "constant",
+                                "value": {"value": "1.0", "unit": "CNY/kWh"},
+                            },
+                        }
+                    }
+                },
+            ),
+            "pv1": make_inline_device(
+                "ies.device.pv",
+                asset_origin="new",
+                property_values={"rated_capacity_kwp": 10},
+                predefined_interfaces={
+                    "solar_irradiance": {"mode": "constant", "value": 1000},
+                    "ambient_temperature": {"mode": "constant", "value": 25},
+                },
+                economics={
+                    "construction": [
+                        {
+                            "id": "pv_capex",
+                            "tax_category": "cap_0",
+                            "linear": [
+                                {
+                                    "property": "rated_capacity_kwp",
+                                    "unit_cost": {"value": "10", "unit": "CNY/kW"},
+                                }
+                            ],
+                        }
+                    ],
+                    "maintenance": [
+                        {
+                            "id": "pv_om",
+                            "kind": "annual_constant",
+                            "tax_category": "op_cit",
+                            "unit_cost": {"value": "50", "unit": "CNY/a"},
+                        }
+                    ],
+                },
+            ),
+        },
+        "connections": {
+            "e_export": {"from": "pv1.electric_out", "to": "grid.electricity_export"}
+        },
+        "finance": {"ref": {"kind": "object", "object_id": "fin:zero-cross"}, "profile_id": "zero-loss-sign-cross"},
+        "planning": {
+            "objective": {"sense": "maximize", "expression": "system.after_tax_npv"},
+            "variables": {
+                "v_pv": {
+                    "device_ref": "pv1",
+                    "parameter": "rated_capacity_kwp",
+                    "unit": "kWp",
+                    "lower_bound": "0",
+                    "upper_bound": "10",
+                }
+            },
+            "construction_units": {
+                "u_pv": {
+                    "device_ref": "pv1",
+                    "mode": "mandatory",
+                    "scales": {"v_pv": {"active_lower_bound": "0", "active_upper_bound": "10"}},
+                }
+            },
+            "constraints": {},
+        },
+        "outputs": {"series": ["grid.electricity_export"], "metrics": []},
+        "extensions": {},
+    }
+    res = validate_assembly_doc(pv_doc, finance_snapshots={"fin:zero-cross": finance})
     assert res.artifact is not None, res.diagnostics
     artifact = res.artifact
     models = {
@@ -1408,103 +1385,76 @@ def test_forward_finance_reconciles_shared_expression_cancellation_no_loss_balan
     overrides = FinanceOverrides.from_dict(overrides_payload, profile=base_profile)
     finance = merge_effective(base_profile, overrides)
 
-    assembly_yaml = """schema: ies.assembly
-schema_version: "1.0.0"
-assembly:
-  id: shared_cancel
-  name: Shared Expression Cancellation
-project_baseline:
-  resolution: 1h
-  start_year: 2025
-  scenario_mode: single
-devices:
-  grid:
-    definition:
-      id: ies.device.grid_connection
-    asset_origin: existing
-    properties:
-      max_import_power_kw:
-        value: 20
-        unit: kW
-      max_export_power_kw:
-        value: 0
-        unit: kW
-    predefined_interfaces: {}
-  hp:
-    definition:
-      id: ies.device.heat_pump
-    asset_origin: new
-    properties:
-      rated_heat_kw:
-        value: 20
-        unit: kW
-      cop:
-        value: 2.0
-        unit: "1"
-    predefined_interfaces: {}
-    economics:
-      construction:
-        - id: equip
-          tax_category: cap_1y
-          fixed:
-            value: "100"
-            unit: CNY
-          linear:
-            - property: rated_heat_kw
-              unit_cost:
-                value: "50"
-                unit: CNY/kW
-  hload:
-    definition:
-      id: ies.device.heat_load
-    asset_origin: existing
-    properties:
-      peak_heat_kw:
-        value: 20
-        unit: kW
-    predefined_interfaces:
-      heat_demand:
-        mode: constant
-        value: 0
-connections:
-  e_grid_hp:
-    from: grid.electricity_import
-    to: hp.electricity_in
-  h_hp_load:
-    from: hp.heat_out
-    to: hload.heat_in
-finance:
-  ref:
-    kind: object
-    object_id: fin:shared-cancel
-  profile_id: shared-cancel
-planning:
-  objective:
-    sense: maximize
-    expression: system.after_tax_npv
-  variables:
-    v_cap:
-      device_ref: hp
-      parameter: rated_heat_kw
-      unit: kW
-      lower_bound: "0"
-      upper_bound: "20"
-  construction_units:
-    u_hp:
-      device_ref: hp
-      mode: optional
-      scales:
-        v_cap:
-          active_lower_bound: "0"
-          active_upper_bound: "20"
-  constraints: {}
-outputs:
-  series:
-    - grid.electricity_import
-  metrics: []
-extensions: {}
-"""
-    res = validate_assembly_text(assembly_yaml, finance_snapshots={"fin:shared-cancel": finance})
+    assembly_doc = {
+        "schema": "ies.assembly",
+        "schema_version": "1.0.0",
+        "assembly": {"id": "shared_cancel", "name": "Shared Expression Cancellation"},
+        "project_baseline": {"resolution": "1h", "start_year": 2025, "scenario_mode": "single"},
+        "devices": {
+            "grid": make_inline_device(
+                "ies.device.grid_connection",
+                asset_origin="existing",
+                property_values={"max_import_power_kw": 20, "max_export_power_kw": 0},
+                economics={},
+            ),
+            "hp": make_inline_device(
+                "ies.device.heat_pump",
+                asset_origin="new",
+                property_values={"rated_heat_kw": 20, "cop": 2.0},
+                economics={
+                    "construction": [
+                        {
+                            "id": "equip",
+                            "tax_category": "cap_1y",
+                            "fixed": {"value": "100", "unit": "CNY"},
+                            "linear": [
+                                {
+                                    "property": "rated_heat_kw",
+                                    "unit_cost": {"value": "50", "unit": "CNY/kW"},
+                                }
+                            ],
+                        }
+                    ],
+                    "maintenance": [],
+                },
+            ),
+            "hload": make_inline_device(
+                "ies.device.heat_load",
+                asset_origin="existing",
+                property_values={"peak_heat_kw": 20},
+                predefined_interfaces={"heat_demand": {"mode": "constant", "value": 0}},
+                economics={},
+            ),
+        },
+        "connections": {
+            "e_grid_hp": {"from": "grid.electricity_import", "to": "hp.electricity_in"},
+            "h_hp_load": {"from": "hp.heat_out", "to": "hload.heat_in"},
+        },
+        "finance": {"ref": {"kind": "object", "object_id": "fin:shared-cancel"}, "profile_id": "shared-cancel"},
+        "planning": {
+            "objective": {"sense": "maximize", "expression": "system.after_tax_npv"},
+            "variables": {
+                "v_cap": {
+                    "device_ref": "hp",
+                    "parameter": "rated_heat_kw",
+                    "unit": "kW",
+                    "lower_bound": "0",
+                    "upper_bound": "20",
+                }
+            },
+            "construction_units": {
+                "u_hp": {
+                    "device_ref": "hp",
+                    "mode": "optional",
+                    "scales": {"v_cap": {"active_lower_bound": "0", "active_upper_bound": "20"}},
+                }
+            },
+            "constraints": {},
+        },
+        "outputs": {"series": ["grid.electricity_import"], "metrics": []},
+        "extensions": {},
+    }
+    res = validate_assembly_doc(assembly_doc, finance_snapshots={"fin:shared-cancel": finance})
     assert res.artifact is not None, res.diagnostics
     artifact = res.artifact
     models = {
@@ -1664,77 +1614,59 @@ def test_forward_finance_resolves_standalone_planning_variables_without_construc
     overrides = FinanceOverrides.from_dict(overrides_payload, profile=base_profile)
     finance = merge_effective(base_profile, overrides)
 
-    assembly_yaml = """schema: ies.assembly
-schema_version: "1.0.0"
-assembly:
-  id: standalone_pvar_asm
-  name: Standalone Planning Variable Assembly
-project_baseline:
-  resolution: 1h
-  start_year: 2025
-  scenario_mode: single
-devices:
-  grid:
-    definition:
-      id: ies.device.grid_connection
-    asset_origin: new
-    properties:
-      max_import_power_kw:
-        value: 10
-        unit: kW
-      max_export_power_kw:
-        value: 0
-        unit: kW
-    predefined_interfaces: {}
-    economics:
-      construction:
-        - id: conn
-          tax_category: cap_0
-          linear:
-            - property: max_import_power_kw
-              unit_cost:
-                value: "10"
-                unit: CNY/kW
-  load:
-    definition:
-      id: ies.device.electric_load
-    asset_origin: existing
-    properties:
-      peak_power_kw:
-        value: 10
-        unit: kW
-    predefined_interfaces:
-      electricity_demand:
-        mode: constant
-        value: 0
-connections:
-  e_grid_load:
-    from: grid.electricity_import
-    to: load.electricity_in
-finance:
-  ref:
-    kind: object
-    object_id: fin:standalone-pvar
-  profile_id: standalone-pvar
-planning:
-  objective:
-    sense: minimize
-    expression: "0"
-  variables:
-    v_imp:
-      device_ref: grid
-      parameter: max_import_power_kw
-      unit: kW
-      lower_bound: "5"
-      upper_bound: "5"
-  constraints: {}
-outputs:
-  series:
-    - grid.electricity_import
-  metrics: []
-extensions: {}
-"""
-    res = validate_assembly_text(assembly_yaml, finance_snapshots={"fin:standalone-pvar": finance})
+    assembly_doc = {
+        "schema": "ies.assembly",
+        "schema_version": "1.0.0",
+        "assembly": {"id": "standalone_pvar_asm", "name": "Standalone Planning Variable Assembly"},
+        "project_baseline": {"resolution": "1h", "start_year": 2025, "scenario_mode": "single"},
+        "devices": {
+            "grid": make_inline_device(
+                "ies.device.grid_connection",
+                asset_origin="new",
+                property_values={"max_import_power_kw": 10, "max_export_power_kw": 0},
+                economics={
+                    "construction": [
+                        {
+                            "id": "conn",
+                            "tax_category": "cap_0",
+                            "linear": [
+                                {
+                                    "property": "max_import_power_kw",
+                                    "unit_cost": {"value": "10", "unit": "CNY/kW"},
+                                }
+                            ],
+                        }
+                    ]
+                },
+            ),
+            "load": make_inline_device(
+                "ies.device.electric_load",
+                asset_origin="existing",
+                property_values={"peak_power_kw": 10},
+                predefined_interfaces={"electricity_demand": {"mode": "constant", "value": 0}},
+            ),
+        },
+        "connections": {
+            "e_grid_load": {"from": "grid.electricity_import", "to": "load.electricity_in"}
+        },
+        "finance": {"ref": {"kind": "object", "object_id": "fin:standalone-pvar"}, "profile_id": "standalone-pvar"},
+        "planning": {
+            "objective": {"sense": "minimize", "expression": "0"},
+            "variables": {
+                "v_imp": {
+                    "device_ref": "grid",
+                    "parameter": "max_import_power_kw",
+                    "unit": "kW",
+                    "lower_bound": "5",
+                    "upper_bound": "5",
+                }
+            },
+            "constraints": {},
+        },
+        "outputs": {"series": ["grid.electricity_import"], "metrics": []},
+        "extensions": {},
+    }
+    res = validate_assembly_doc(assembly_doc, finance_snapshots={"fin:standalone-pvar": finance})
     assert res.artifact is not None, res.diagnostics
     artifact = res.artifact
     models = {

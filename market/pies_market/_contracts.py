@@ -23,7 +23,7 @@ from typing import Any
 import yaml
 from jsonschema import Draft202012Validator
 
-CURRENT_PIES_VERSION = "1.8.0"
+CURRENT_PIES_VERSION = "1.9.0"
 MARKET_INDEX_SCHEMA = "ies.market-index"
 MARKET_INDEX_VERSION = "1.0.0"
 MARKET_SUBMISSION_SCHEMA = "ies.market-submission"
@@ -444,7 +444,7 @@ def validate_market_submission(data: Mapping[str, Any]) -> dict[str, Any]:
     filename = check_relative_path(doc["package_filename"], "package_filename")
     if "/" in filename:
         raise MarketError("package_filename must be a basename without directory separators")
-    expected_ext = ".device.yaml" if doc["kind"] == "device_model" else ".algorithm.zip"
+    expected_ext = ".device.zip" if doc["kind"] == "device_model" else ".algorithm.zip"
     if not filename.endswith(expected_ext):
         raise MarketError(
             f"package_filename {filename!r} must end with {expected_ext!r} for kind {doc['kind']!r}"
@@ -695,6 +695,78 @@ def validate_plugin_package(
     }
 
 
+def _write_deterministic_zip(dest: Path, rel_files: list[tuple[str, Path]]) -> dict[str, Any]:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    sorted_files = sorted(rel_files, key=lambda item: item[0])
+    with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        for rel_posix, fp in sorted_files:
+            zinfo = zipfile.ZipInfo(filename=rel_posix, date_time=_FIXED_ZIP_TIME)
+            zinfo.compress_type = zipfile.ZIP_DEFLATED
+            zinfo.external_attr = (0o100644 & 0xFFFF) << 16
+            zf.writestr(zinfo, fp.read_bytes())
+    raw = dest.read_bytes()
+    return {
+        "path": str(dest),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "size_bytes": len(raw),
+    }
+
+
+def collect_dir_data_files(device_dir: Path) -> dict[str, bytes]:
+    """Collect regular `data/*.csv` files under a device directory."""
+    data_dir = device_dir / "data"
+    if not data_dir.exists():
+        return {}
+    if data_dir.is_symlink() or not data_dir.is_dir():
+        raise MarketError(f"data must be a regular directory: {data_dir}")
+    bundled: dict[str, bytes] = {}
+    for fp in sorted(data_dir.rglob("*")):
+        if fp.is_symlink():
+            raise MarketError(f"Symlink forbidden under data/: {fp}")
+        if fp.is_dir():
+            continue
+        rel = f"data/{fp.relative_to(data_dir).as_posix()}"
+        if not rel.endswith(".csv"):
+            raise MarketError(f"Only .csv files are allowed under data/: {rel!r}")
+        bundled[rel] = fp.read_bytes()
+    return bundled
+
+
+def pack_device_package(
+    source_dir: str | Path,
+    *,
+    device_id: str,
+    output_path: str | Path,
+) -> dict[str, Any]:
+    """Deterministically pack a validated device directory into `<id>-r<rev>.device.zip`."""
+    src = Path(source_dir)
+    if not src.is_dir():
+        raise MarketError(f"Device package directory does not exist: {src}")
+    rel_files: list[tuple[str, Path]] = []
+    yaml_name = f"{device_id}.device.yaml"
+    yaml_path = src / yaml_name
+    if not yaml_path.is_file() or yaml_path.is_symlink():
+        raise MarketError(f"Missing device YAML in {src}: {yaml_name}")
+    rel_files.append((yaml_name, yaml_path))
+    meta_path = src / "meta.yaml"
+    if meta_path.is_file() and not meta_path.is_symlink():
+        rel_files.append(("meta.yaml", meta_path))
+    for doc_name in OPTIONAL_DOC_FILENAMES.values():
+        doc_path = src / doc_name
+        if doc_path.is_file() and not doc_path.is_symlink():
+            rel_files.append((doc_name, doc_path))
+    for sub_dir in ("assets", "data"):
+        root_sub = src / sub_dir
+        if not root_sub.is_dir():
+            continue
+        for fp in sorted(root_sub.rglob("*")):
+            if fp.is_symlink():
+                raise MarketError(f"Symlink forbidden in device package: {fp}")
+            if fp.is_file():
+                rel_files.append((f"{sub_dir}/{fp.relative_to(root_sub).as_posix()}", fp))
+    return _write_deterministic_zip(Path(output_path), rel_files)
+
+
 def pack_plugin_package(
     source_dir: str | Path,
     *,
@@ -706,7 +778,6 @@ def pack_plugin_package(
     if run_validate:
         validate_plugin_package(src, run_tests=False, require_market_fields=require_market_fields)
     dest = Path(output_path)
-    dest.parent.mkdir(parents=True, exist_ok=True)
 
     rel_files: list[tuple[str, Path]] = []
     for dirpath, dirnames, filenames in os.walk(src, topdown=True, followlinks=False):
@@ -719,21 +790,7 @@ def pack_plugin_package(
                 continue
             rel_posix = (rel / fname).as_posix() if rel != Path(".") else fname
             rel_files.append((rel_posix, fp))
-    rel_files.sort(key=lambda item: item[0])
-
-    with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-        for rel_posix, fp in rel_files:
-            zinfo = zipfile.ZipInfo(filename=rel_posix, date_time=_FIXED_ZIP_TIME)
-            zinfo.compress_type = zipfile.ZIP_DEFLATED
-            zinfo.external_attr = (0o100644 & 0xFFFF) << 16
-            zf.writestr(zinfo, fp.read_bytes())
-
-    raw = dest.read_bytes()
-    return {
-        "path": str(dest),
-        "sha256": hashlib.sha256(raw).hexdigest(),
-        "size_bytes": len(raw),
-    }
+    return _write_deterministic_zip(dest, rel_files)
 
 
 def validate_stage_outputs(

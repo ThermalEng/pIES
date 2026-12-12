@@ -97,13 +97,14 @@ def _campus_inputs():
     validated = validate_assembly_text(text, package_dir=SAMPLES)
     assert validated.ok, [(d.code, d.params) for d in validated.diagnostics if d.blocking]
     artifact = validated.artifact
-    contributions = {}
-    for doc in list_devices():
-        built = build_math_contribution(doc)
-        assert built.ok, (doc.device.id, built.diagnostics)
-        contributions[doc.device.id] = built.contribution
+    from iesplan.devices import document_from_assembly_node
+
     doc = json.loads(artifact.canonical_text)
-    models = {inst: contributions[dev["definition"]["id"]] for inst, dev in doc["devices"].items()}
+    models = {}
+    for inst, dev in doc["devices"].items():
+        built = build_math_contribution(document_from_assembly_node(inst, dev))
+        assert built.ok, (inst, built.diagnostics)
+        models[inst] = built.contribution
     finance = effective_from_yaml(
         (SAMPLES / "finance" / "campus.effective-finance.yaml").read_text(encoding="utf-8")
     )

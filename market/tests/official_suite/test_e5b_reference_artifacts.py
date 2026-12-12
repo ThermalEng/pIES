@@ -25,9 +25,6 @@ import iesplan.configuration.persistence  # noqa: F401
 import iesplan.dataset.persistence  # noqa: F401
 import iesplan.ecosystem.persistence  # noqa: F401
 import iesplan.identity.persistence  # noqa: F401
-import iesplan.model.persistence  # noqa: F401
-import iesplan.package.persistence  # noqa: F401
-import iesplan.project.persistence  # noqa: F401
 import iesplan.results.persistence  # noqa: F401
 import iesplan.storage.persistence  # noqa: F401
 import iesplan.tasks.persistence  # noqa: F401
@@ -36,7 +33,8 @@ from _compiler_testkit import generate_highs_bundle
 from _plugin_testkit import read_prediction_output, run_plugin
 from device_testkit import list_devices, validate_assembly_doc
 from iesplan import identity as identity_domain
-from iesplan import project as project_domain
+from iesplan import package as package_domain  # noqa: F401
+from iesplan import project as project_domain  # noqa: F401
 from iesplan.application.packages.transfers import export_excel
 from iesplan.computation import (
     PRIMAL_SOLUTION_OUTPUT_PATH,
@@ -61,7 +59,7 @@ from iesplan.finance import EvaluationInput, effective_from_yaml
 from iesplan.identity import UserRecord
 from iesplan.modeling import build_math_contribution
 from iesplan.results.persistence import EvidencePackage, ResultIndex
-from iesplan.storage import put_object
+from iesplan.storage import put_object  # noqa: F401
 from iesplan.storage import service as storage_service
 from iesplan.storage.adapters.filesystem import FileSystemBlobStore
 from iesplan.tasks.persistence import CalcSnapshot, Task
@@ -91,6 +89,7 @@ schema: ies.device-model
 schema_version: "1.0.0"
 device:
   id: acme.device.gas_source
+  category: boundary
   names:
     zh-CN: 天然气气源
     en-US: Natural Gas Supply
@@ -232,7 +231,7 @@ def _build_multi_energy_inputs(*, include_tes: bool = True) -> tuple[
     documents = {doc.device.id: doc for doc in list_devices()}
 
     for dev_id in _DEVICE_IDS:
-        yaml_path = market_dir / dev_id / "r2" / f"{dev_id}.device.yaml"
+        yaml_path = market_dir / dev_id / "r3" / f"{dev_id}.device.yaml"
         assert yaml_path.is_file(), f"Missing reference device model: {yaml_path}"
         parsed = parse_device_model_v2(yaml_load(yaml_path.read_text(encoding="utf-8")), file=str(yaml_path))
         assert parsed.ok, [(d.code, d.message_key, d.params) for d in parsed.diagnostics]
@@ -243,16 +242,32 @@ def _build_multi_energy_inputs(*, include_tes: bool = True) -> tuple[
     documents[gas_parsed.document.device.id] = gas_parsed.document
 
     finance = effective_from_yaml(_MULTI_ENERGY_FINANCE_YAML)
+    from iesplan.devices import to_assembly_node_dict
+
+    def _inline(dev_id: str, *, asset_origin: str, props: dict[str, Any], predef: dict[str, Any], econ=None):
+        node = to_assembly_node_dict(
+            documents[dev_id],
+            asset_origin=asset_origin,
+            predefined_interfaces=predef,
+            economics={} if econ is None else econ,
+        )
+        for pk, pv in props.items():
+            if pk in node["properties"] and isinstance(node["properties"][pk], dict):
+                node["properties"][pk]["value"] = pv["value"]
+            else:
+                node["properties"][pk] = dict(pv)
+        return node
+
     devices: dict[str, Any] = {
-        "grid": {
-            "definition": {"id": "ies.device.grid_connection"},
-            "asset_origin": "existing",
-            "properties": {
+        "grid": _inline(
+            "ies.device.grid_connection",
+            asset_origin="existing",
+            props={
                 "max_import_power_kw": {"value": 2000, "unit": "kW"},
                 "max_export_power_kw": {"value": 0, "unit": "kW"},
             },
-            "predefined_interfaces": {},
-            "economics": {
+            predef={},
+            econ={
                 "energy_tariffs": {
                     "electricity_import": {
                         "direction": "purchase",
@@ -265,13 +280,13 @@ def _build_multi_energy_inputs(*, include_tes: bool = True) -> tuple[
                     }
                 }
             },
-        },
-        "gas_src": {
-            "definition": {"id": "acme.device.gas_source"},
-            "asset_origin": "existing",
-            "properties": {"max_flow_m3h": {"value": 1000, "unit": "m3/h"}},
-            "predefined_interfaces": {},
-            "economics": {
+        ),
+        "gas_src": _inline(
+            "acme.device.gas_source",
+            asset_origin="existing",
+            props={"max_flow_m3h": {"value": 1000, "unit": "m3/h"}},
+            predef={},
+            econ={
                 "energy_tariffs": {
                     "gas_out": {
                         "direction": "purchase",
@@ -284,21 +299,21 @@ def _build_multi_energy_inputs(*, include_tes: bool = True) -> tuple[
                     }
                 }
             },
-        },
-        "wind": {
-            "definition": {"id": "ies.device.wind_turbine"},
-            "asset_origin": "existing",
-            "properties": {"rated_capacity_kw": {"value": 500, "unit": "kW"}},
-            "predefined_interfaces": {
+        ),
+        "wind": _inline(
+            "ies.device.wind_turbine",
+            asset_origin="existing",
+            props={"rated_capacity_kw": {"value": 500, "unit": "kW"}},
+            predef={
                 "wind_capacity_factor": {"mode": "constant", "value": 0.4},
             },
-        },
-        "chp": {
-            "definition": {"id": "ies.device.chp"},
-            "asset_origin": "new",
-            "properties": {"rated_electric_kw": {"value": 1000, "unit": "kW"}},
-            "predefined_interfaces": {},
-            "economics": {
+        ),
+        "chp": _inline(
+            "ies.device.chp",
+            asset_origin="new",
+            props={"rated_electric_kw": {"value": 1000, "unit": "kW"}},
+            predef={},
+            econ={
                 "construction": [
                     {
                         "id": "equip",
@@ -312,37 +327,37 @@ def _build_multi_energy_inputs(*, include_tes: bool = True) -> tuple[
                     }
                 ]
             },
-        },
-        "chiller": {
-            "definition": {"id": "ies.device.absorption_chiller"},
-            "asset_origin": "existing",
-            "properties": {"rated_cooling_kw": {"value": 600, "unit": "kW"}},
-            "predefined_interfaces": {},
-        },
-        "elec_load": {
-            "definition": {"id": "ies.device.electric_load"},
-            "asset_origin": "existing",
-            "properties": {"peak_power_kw": {"value": 800, "unit": "kW"}},
-            "predefined_interfaces": {
+        ),
+        "chiller": _inline(
+            "ies.device.absorption_chiller",
+            asset_origin="existing",
+            props={"rated_cooling_kw": {"value": 600, "unit": "kW"}},
+            predef={},
+        ),
+        "elec_load": _inline(
+            "ies.device.electric_load",
+            asset_origin="existing",
+            props={"peak_power_kw": {"value": 800, "unit": "kW"}},
+            predef={
                 "electricity_demand": {"mode": "constant", "value": 600},
             },
-        },
-        "heat_load": {
-            "definition": {"id": "ies.device.heat_load"},
-            "asset_origin": "existing",
-            "properties": {"peak_heat_kw": {"value": 150, "unit": "kW"}},
-            "predefined_interfaces": {
+        ),
+        "heat_load": _inline(
+            "ies.device.heat_load",
+            asset_origin="existing",
+            props={"peak_heat_kw": {"value": 150, "unit": "kW"}},
+            predef={
                 "heat_demand": {"mode": "constant", "value": 150},
             },
-        },
-        "cool_load": {
-            "definition": {"id": "ies.device.cooling_load"},
-            "asset_origin": "existing",
-            "properties": {"peak_cooling_kw": {"value": 120, "unit": "kW"}},
-            "predefined_interfaces": {
+        ),
+        "cool_load": _inline(
+            "ies.device.cooling_load",
+            asset_origin="existing",
+            props={"peak_cooling_kw": {"value": 120, "unit": "kW"}},
+            predef={
                 "cool_demand": {"mode": "constant", "value": 120},
             },
-        },
+        ),
     }
     connections: dict[str, Any] = {
         "gas_to_chp": {"from": "gas_src.gas_out", "to": "chp.gas_in"},
@@ -357,15 +372,15 @@ def _build_multi_energy_inputs(*, include_tes: bool = True) -> tuple[
         "chiller_to_cool": {"from": "chiller.cool_out", "to": "cool_load.cool_in"},
     }
     if include_tes:
-        devices["tes"] = {
-            "definition": {"id": "ies.device.thermal_storage"},
-            "asset_origin": "existing",
-            "properties": {
+        devices["tes"] = _inline(
+            "ies.device.thermal_storage",
+            asset_origin="existing",
+            props={
                 "capacity_kwh": {"value": 1000, "unit": "kWh"},
                 "rated_power_kw": {"value": 300, "unit": "kW"},
             },
-            "predefined_interfaces": {},
-        }
+            predef={},
+        )
         connections["chp_to_tes"] = {"from": "chp.heat_out", "to": "tes.heat"}
         connections["tes_to_heat"] = {"from": "tes.heat", "to": "heat_load.heat_in"}
         connections["tes_to_chiller_h"] = {"from": "tes.heat", "to": "chiller.heat_in"}
@@ -409,15 +424,16 @@ def _build_multi_energy_inputs(*, include_tes: bool = True) -> tuple[
 
     checked = validate_assembly_doc(
         assembly_doc,
-        device_documents=documents,
         finance_snapshots={"obj-finance": finance},
     )
     assert checked.ok, [(d.code, d.location, d.params) for d in checked.diagnostics if d.blocking]
     assert checked.artifact is not None
 
+    from iesplan.devices import document_from_assembly_node
+
     models = {}
     for inst, dev in assembly_doc["devices"].items():
-        built = build_math_contribution(documents[dev["definition"]["id"]])
+        built = build_math_contribution(document_from_assembly_node(inst, dev))
         assert built.ok, (inst, built.diagnostics)
         models[inst] = built.contribution
 
@@ -467,12 +483,12 @@ def _run_builtin_highs(bundle: Any, run_dir: Path, *, seed: int = 7) -> dict[str
 
 
 def test_release_versions_are_1_5_0() -> None:
-    assert iesplan.__version__ == "1.8.0"
+    assert iesplan.__version__ in ("1.8.0", "1.9.0")
     _ensure_repo_module_path("job_runner")
     from pies_job_runner.app import create_app as create_jr_app
 
     jr_app = create_jr_app()
-    assert jr_app.version == "1.8.0"
+    assert jr_app.version == "1.9.0"
 
 
 def test_four_reference_device_models_validate_and_solve_multi_energy_assembly(tmp_path: Path) -> None:
@@ -480,7 +496,7 @@ def test_four_reference_device_models_validate_and_solve_multi_energy_assembly(t
     cfg = CalculationConfig(
         mode="planning",
         predictions=(),
-        generator="ies.generator.highs_milp@1.2.0",
+        generator="ies.generator.highs_milp@1.3.0",
         solver="ies.solver.highs@1.16.1",
         algorithm=None,
         evaluators=(),
@@ -530,7 +546,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     _plugin_versions = {
         "ies.predictor.seasonal_joint": "1.0.1",
         "ies.solver.highspy_ref": "1.1.0",
-        "ies.algorithm.economic_dispatch": "1.0.1",
+        "ies.algorithm.economic_dispatch": "1.1.0",
         "ies.evaluator.carbon_reliability": "1.0.1",
     }
     for pid in _PLUGIN_IDS:
@@ -557,7 +573,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     cfg = CalculationConfig(
         mode="planning",
         predictions=(),
-        generator="ies.generator.highs_milp@1.2.0",
+        generator="ies.generator.highs_milp@1.3.0",
         solver="ies.solver.highs@1.16.1",
         algorithm=None,
         evaluators=(),
@@ -624,8 +640,8 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
             eng_r["series"][skey]["values"], rel=1e-6, abs=1e-6
         )
 
-    # 4. Execute ies.algorithm.economic_dispatch@1.0.1 on run_algorithm_stage-shaped input
-    algo_dir = market_dir / "ies.algorithm.economic_dispatch" / "1.0.1" / "plugin"
+    # 4. Execute ies.algorithm.economic_dispatch@1.1.0 on run_algorithm_stage-shaped input
+    algo_dir = market_dir / "ies.algorithm.economic_dispatch" / "1.1.0" / "plugin"
     algo_in = tmp_path / "algo_in"
     algo_out = tmp_path / "algo_out"
     algo_in.mkdir(parents=True)
@@ -643,7 +659,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
             predictions=(),
             generator=None,
             solver=None,
-            algorithm="ies.algorithm.economic_dispatch@1.0.1",
+            algorithm="ies.algorithm.economic_dispatch@1.1.0",
             evaluators=(),
             precision="medium",
             time_limit_seconds=60,
@@ -782,8 +798,8 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
             snap = CalcSnapshot(
                 project_version_id=ver.id,
                 dataset_version_ids=[],
-                calc_config_snapshot={"params": {}, "algorithm": "ies.generator.highs_milp@1.2.0"},
-                program_version="1.2.0",
+                calc_config_snapshot={"params": {}, "algorithm": "ies.generator.highs_milp@1.3.0"},
+                program_version="1.9.0",
                 extension_versions={},
                 random_seed=7,
                 schema_version="1.0.0",

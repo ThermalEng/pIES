@@ -20,6 +20,7 @@ os.environ.setdefault("IESPLAN_QUEUE", "memory")
 
 import pytest  # noqa: E402
 from auth_helpers import login_headers, make_user  # noqa: E402
+from device_testkit import make_draft_device  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
@@ -162,7 +163,7 @@ _CONFIG_BODY: dict = {
     "schema_version": "1.0.0",
     "mode": "planning",
     "predictions": [],
-    "generator": "ies.generator.highs_milp@1.2.0",
+    "generator": "ies.generator.highs_milp@1.3.0",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
     "evaluators": [],
@@ -179,7 +180,7 @@ _CONFIG_BODY: dict = {
 #: 同值, 经 config.patch 草稿命令显式声明, 不得依赖回退。
 EXPLICIT_CALC_PATCH = {
     "mode": "fixed_operation",
-    "generator": "ies.generator.highs_milp@1.2.0",
+    "generator": "ies.generator.highs_milp@1.3.0",
     "solver": "ies.solver.highs@1.16.1",
     "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
 }
@@ -577,17 +578,17 @@ def test_bind_unknown_dataset_version_fails_at_input(
             "id": "c-bind-bogus",
             "unit": "model",
             "type": "model.upsert_device",
-            "payload": {
-                "name": "bad_load",
-                "device_type": "ies.device.electric_load",
-                "kind": "existing",
-                "params": {
+            "payload": make_draft_device(
+                "bad_load",
+                "ies.device.electric_load",
+                asset_origin="existing",
+                params={
                     "electricity_demand": {
                         "mode": "data_repeat",
                         "dataset_version_id": 999999,
                     }
                 },
-            },
+            ),
         }]},
         headers=_h(client, owner),
     )

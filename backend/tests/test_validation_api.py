@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
-from device_testkit import seed_official_devices
+from device_testkit import make_draft_device, seed_official_devices
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -68,7 +68,7 @@ CALC_PAYLOAD: dict = {
     "schema_version": "1.0.0",
     "mode": "planning",
     "predictions": [],
-    "generator": "ies.generator.highs_milp@1.2.0",
+    "generator": "ies.generator.highs_milp@1.3.0",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
     "evaluators": [],
@@ -131,14 +131,12 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture()
 def client(factory: sessionmaker, data_dir: Path) -> Iterator[TestClient]:
-    """挂载校验/注册表/数据集/项目路由的测试客户端(DB 依赖覆盖为 SQLite 会话)。"""
-    from iesplan.api import model as model_api
+    """挂载校验/数据集/项目路由的测试客户端(DB 依赖覆盖为 SQLite 会话)。"""
     from iesplan.api import projects as project_api
     from iesplan.api import validation as validation_api
     from iesplan.api.datasets import router as datasets_router
 
     app = create_app()
-    app.include_router(model_api.registry_router)
     app.include_router(datasets_router)
     app.include_router(project_api.router)
     app.include_router(validation_api.router)
@@ -183,7 +181,7 @@ def _declare_device(
                     "id": cmd_id,
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {"name": name, "device_type": device_type, "kind": "new"},
+                    "payload": make_draft_device(name, device_type, asset_origin="new", economics={}),
                 }
             ],
         },
@@ -206,18 +204,19 @@ def _bind_load_version(
                     "id": cmd_id,
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {
-                        "name": "电负荷",
-                        "device_type": ELECTRIC_LOAD,
-                        "kind": "existing",
-                        "params": {
+                    "payload": make_draft_device(
+                        "电负荷",
+                        ELECTRIC_LOAD,
+                        asset_origin="existing",
+                        params={
                             "peak_power_kw": 200,
                             "electricity_demand": {
                                 "mode": "data_repeat",
                                 "dataset_version_id": version_id,
                             },
                         },
-                    },
+                        economics={},
+                    ),
                 }
             ],
         },
@@ -445,17 +444,18 @@ def test_foreign_dataset_version_binding_blocked(
                     "id": "bind-foreign",
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {
-                        "name": "电负荷A",
-                        "device_type": ELECTRIC_LOAD,
-                        "kind": "existing",
-                        "params": {
+                    "payload": make_draft_device(
+                        "电负荷A",
+                        ELECTRIC_LOAD,
+                        asset_origin="existing",
+                        params={
                             "electricity_demand": {
                                 "mode": "data_repeat",
                                 "dataset_version_id": version_b,
                             },
                         },
-                    },
+                        economics={},
+                    ),
                 }
             ],
         },

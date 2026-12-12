@@ -141,7 +141,6 @@ def _device_csv_24h() -> str:
         "# schema: ies.device-data\n"
         "# schema_version: 1.0.0\n"
         "# dataset_id: load_24h\n"
-        "# device_id: ies.device.electric_load\n"
         "# source_mode: data_repeat\n"
         "# resolution: 1h\n"
         "# unit.electricity_demand: kW\n"
@@ -168,7 +167,7 @@ def _calc_config_body(**overrides: Any) -> dict[str, Any]:
         "schema_version": "1.0.0",
         "mode": "planning",
         "predictions": [],
-        "generator": "ies.generator.highs_milp@1.2.0",
+        "generator": "ies.generator.highs_milp@1.3.0",
         "solver": "ies.solver.highs@1.16.1",
         "algorithm": None,
         "evaluators": [],
@@ -327,6 +326,8 @@ def _author_computable_project_via_mcp(
     assert res["isError"] is False, cleared
 
     # 通过草稿语义命令添加设备、绑定数据集、写入装配与计算声明
+    from device_testkit import make_draft_device
+
     device_type = "ies.device.battery"
     device_name = "bat1"
     res, draft = _mcp_call(
@@ -340,49 +341,46 @@ def _author_computable_project_via_mcp(
                     "id": "cmd-dev-1",
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {
-                        "name": device_name,
-                        "device_type": device_type,
-                        "kind": "new",
-                        "params": {
-                            "capacity_kwh": 200,
-                            "rated_power_kw": 100,
-                        },
-                        "position": {"x": 100.0, "y": 100.0},
-                    },
+                    "payload": make_draft_device(
+                        device_name,
+                        device_type,
+                        asset_origin="new",
+                        params={"capacity_kwh": 200, "rated_power_kw": 100},
+                        economics={},
+                        position={"x": 100.0, "y": 100.0},
+                    ),
                 },
                 {
                     "id": "cmd-dev-grid",
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {
-                        "name": "mcp_grid",
-                        "device_type": "ies.device.grid_connection",
-                        "kind": "existing",
-                        "params": {
-                            "max_import_power_kw": 800,
-                            "max_export_power_kw": 200,
-                        },
-                        "position": {"x": 180.0, "y": 100.0},
-                    },
+                    "payload": make_draft_device(
+                        "mcp_grid",
+                        "ies.device.grid_connection",
+                        asset_origin="existing",
+                        params={"max_import_power_kw": 800, "max_export_power_kw": 200},
+                        economics={},
+                        position={"x": 180.0, "y": 100.0},
+                    ),
                 },
                 {
                     "id": "cmd-dev-load",
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {
-                        "name": "mcp_load",
-                        "device_type": "ies.device.electric_load",
-                        "kind": "existing",
-                        "params": {
+                    "payload": make_draft_device(
+                        "mcp_load",
+                        "ies.device.electric_load",
+                        asset_origin="existing",
+                        params={
                             "peak_power_kw": 200,
                             "electricity_demand": {
                                 "mode": "data_repeat",
                                 "dataset_version_id": dev_version_id,
                             },
                         },
-                        "position": {"x": 320.0, "y": 100.0},
-                    },
+                        economics={},
+                        position={"x": 320.0, "y": 100.0},
+                    ),
                 },
                 {
                     "id": "cmd-conn-grid-load",
@@ -403,7 +401,7 @@ def _author_computable_project_via_mcp(
                     "payload": {
                         "patch": {
                             "mode": "fixed_operation",
-                            "generator": "ies.generator.highs_milp@1.2.0",
+                            "generator": "ies.generator.highs_milp@1.3.0",
                             "solver": "ies.solver.highs@1.16.1",
                             "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
                         }
@@ -493,9 +491,6 @@ def test_mcp_s2_tool_catalog_and_payload_security_boundaries(
         "create_dataset",
         "upload_dataset_version",
         "update_project_draft",
-        "list_project_models",
-        "save_project_model",
-        "remove_project_model",
         "register_finance_profile",
         "set_project_finance_profile",
         "get_project_finance_overrides",
@@ -514,6 +509,8 @@ def test_mcp_s2_tool_catalog_and_payload_security_boundaries(
         "select_task_result",
     }
     assert expected_s2 <= set(tools)
+    for retired in ("list_project_models", "save_project_model", "remove_project_model"):
+        assert retired not in tools
     assert "assess_task_result" not in tools
     assert "create_result_check_task" not in tools
 
@@ -656,10 +653,10 @@ def test_mcp_s2_blank_project_modeling_and_validation_closure(
     assert res["isError"] is False, restored
     assert restored["version"]["name"] == "restored-v1"
 
-    # 项目自定义设备模型查询
-    res, models_list = _mcp_call(client, default_tok, "list_project_models", {"project_id": pid})
+    # 已启用设备原型目录查询（全局原型库代替项目私有模型表）
+    res, models_list = _mcp_call(client, default_tok, "list_enabled_devices", {})
     assert res["isError"] is False
-    assert isinstance(models_list["project_models"], list)
+    assert isinstance(models_list["devices"], list)
 
 
 # ---------------------------------------------------------------------------
@@ -990,7 +987,7 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
         ("retry_task", {"project_id": pid, "task_id": 1}),
         (
             "retry_task_evaluator",
-            {"project_id": pid, "task_id": 1, "evaluator": "ies.evaluator.finance@1.1.0"},
+            {"project_id": pid, "task_id": 1, "evaluator": "ies.evaluator.finance@1.2.0"},
         ),
         (
             "select_task_result",
@@ -1186,7 +1183,7 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
         },
         "evaluator_results": [
             {
-                "evaluator": "ies.evaluator.finance@1.1.0",
+                "evaluator": "ies.evaluator.finance@1.2.0",
                 "status": "failed",
                 "error": {"code": "EVAL-TIMEOUT", "message": "timeout"},
             }
@@ -1228,7 +1225,7 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
     bess = next(
         d for d in proj_after_apply["draft"]["content"]["model"]["devices"] if d["name"] == "bat1"
     )
-    assert bess["params"]["capacity_kwh"] == pytest.approx(320.0)
+    assert bess["properties"]["capacity_kwh"]["value"] == pytest.approx(320.0)
 
     # 计算授权凭证触发 select_task_result，验证审计记录带 channel="mcp_token" + mcp_token_id
     res_sel, sel_body = _mcp_call(
@@ -1420,8 +1417,7 @@ def test_mcp_s2_v180_device_economics_semantics_and_evaluation_guard(
         assert valid_domain in sem_desc
 
     draft_desc = tools["update_project_draft"]["description"]
-    assert "economics" in draft_desc and "energy_tariffs" in draft_desc
-    assert "construction" in draft_desc and "maintenance" in draft_desc
+    assert "economics" in draft_desc and "predefined_interfaces" in draft_desc
 
     eval_desc = tools["submit_task"]["inputSchema"]["properties"]["evaluation"]["description"]
     assert "maintenance_expenses" in eval_desc
@@ -1538,12 +1534,12 @@ def test_mcp_s2_v180_device_economics_semantics_and_evaluation_guard(
                     "id": "cmd-v180-grid",
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {
-                        "name": "grid1",
-                        "device_type": "ies.device.grid_connection",
-                        "kind": "existing",
-                        "economics": grid_econ,
-                    },
+                    "payload": __import__("device_testkit").make_draft_device(
+                        "grid1",
+                        "ies.device.grid_connection",
+                        asset_origin="existing",
+                        economics=grid_econ,
+                    ),
                 },
                 {
                     "id": "cmd-v180-bat",
@@ -1678,11 +1674,12 @@ def test_mcp_admin_single_account_project_workflow_and_admin_isolation(
                     "id": "cmd-admin-grid",
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {
-                        "name": "grid1",
-                        "device_type": "ies.device.grid_connection",
-                        "kind": "existing",
-                    },
+                    "payload": __import__("device_testkit").make_draft_device(
+                        "grid1",
+                        "ies.device.grid_connection",
+                        asset_origin="existing",
+                        economics={},
+                    ),
                 }
             ],
         },

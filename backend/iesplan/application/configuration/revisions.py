@@ -660,9 +660,8 @@ def _save_planning_config(
     if any(c.type == "step_relation" for c in config.constraints.values()):
         # 规划保存是真实公开边界；使用当前项目实例键和设备目录完成
         # 逐步关系的引用/表达式校验。无需等待草稿全部可计算。
-        from iesplan.application.ecosystem import list_user_enabled_device_documents
-        from iesplan.application.models import load_project_device_documents
         from iesplan.assembly import check_step_relations, device_instance_refs
+        from iesplan.devices import document_from_assembly_node
 
         draft = project_domain.require_current_draft(db, project)
         content = project_domain.parse_content_object(get_object(db, draft.content_object_id))
@@ -673,12 +672,20 @@ def _save_planning_config(
                 "项目实例引用不唯一", code="PROJ-PLAN-003",
                 params={"detail": "duplicate_instance_ref"},
             )
-        instances = {
-            ref: {"definition": {"id": device.get("device_type")}}
-            for ref, device in zip(refs, items, strict=True)
-        }
-        catalog = {record.stable_id: doc for record, doc in list_user_enabled_device_documents(db, user_id)}
-        catalog.update(load_project_device_documents(db, content))
+        instances = {}
+        catalog = {}
+        for ref, device in zip(refs, items, strict=True):
+            entry = {
+                "asset_origin": device.get("asset_origin") or device.get("kind"),
+                "properties": device.get("properties") or {},
+                "interfaces": device.get("interfaces") or {},
+                "equations": device.get("equations") or {},
+                "predefined_interfaces": device.get("predefined_interfaces") or {},
+            }
+            if isinstance(device.get("economics"), dict):
+                entry["economics"] = dict(device["economics"])
+            instances[ref] = entry
+            catalog[ref] = document_from_assembly_node(ref, device)
         step_diags = []
         check_step_relations(config.to_dict(), instances, catalog, step_diags)
         if step_diags:

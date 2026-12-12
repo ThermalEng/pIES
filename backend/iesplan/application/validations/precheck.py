@@ -13,8 +13,9 @@ U07 项目校验流程（旧 ``iesplan.services.validation`` 已删除；计算�
 - 对象读写经 storage 公开门面（``put_object`` / ``add_ref`` / ``get_object``）；
 - 项目/草稿读取与内容解析经 project 域公开门面（``require_project`` /
   ``require_current_draft`` / ``parse_content_object``）；
-- 模型能力经 application.models、计算配置能力经 application.configuration
-  用例改接；其余 project / dataset / audit 域调用经域公开门面。
+- 设备契约与拓扑/数值校验经 ``devices`` 公开门面与装配自包含节点对齐。
+- 计算配置能力经 ``application.configuration`` 用例改接；其余 ``project`` /
+  ``dataset`` / ``audit`` 域调用经域公开门面。
 
 事务：写用例（``mark_baseline_confirmed`` / ``store_validation_report``）
 顶层函数拥有提交/回滚；``validate_project`` 与读取函数为只读，不提交事务。
@@ -39,8 +40,6 @@ from iesplan import audit as audit_domain
 from iesplan import configuration as configuration_domain
 from iesplan import dataset as dataset_domain
 from iesplan import project as project_domain
-from iesplan.application.ecosystem import list_user_enabled_device_documents
-from iesplan.application.models import load_project_device_documents
 from iesplan.assembly import parse_predefined_source_declaration
 from iesplan.audit.contracts import AuditRecord
 from iesplan.core.diagnostics import (
@@ -56,9 +55,14 @@ from iesplan.core.diagnostics import (
     Diagnostic,
     make_diag,
 )
-from iesplan.core.errors import AppError, NotFoundError
-from iesplan.devices import DeviceModelDocument as DeviceTypeSpec
-from iesplan.devices import PropertySpec
+from iesplan.core.errors import AppError
+from iesplan.devices import (
+    DeviceModelDocument as DeviceTypeSpec,
+)
+from iesplan.devices import (
+    PropertySpec,
+    document_from_assembly_node,
+)
 from iesplan.identity.contracts import UserRecord
 from iesplan.project.contracts import ProjectRecord
 from iesplan.storage import add_ref, find_refs_by_owner, get_object, put_object
@@ -242,14 +246,19 @@ def validate_project(
     )
 
 
-def _device_spec(
-    dev: dict, device_documents: Mapping[str, DeviceTypeSpec]
-) -> DeviceTypeSpec | None:
-    """从成员启用目录或项目模型取设备规格。"""
-    type_id = dev.get("device_type")
-    if not isinstance(type_id, str) or not type_id:
+def _device_spec(dev: Mapping[str, Any]) -> DeviceTypeSpec | None:
+    """从自包含草稿设备节点构建不可变 DeviceModelDocument（零全局回查）。"""
+    name = str(dev.get("name") or "")
+    if not (
+        isinstance(dev.get("properties"), Mapping)
+        and isinstance(dev.get("interfaces"), Mapping)
+        and isinstance(dev.get("equations"), Mapping)
+    ):
         return None
-    return device_documents.get(type_id)
+    try:
+        return document_from_assembly_node(name, dev)
+    except Exception:
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -270,55 +279,45 @@ def _model_section(content: dict) -> tuple[list[dict], list[dict]]:
     )
 
 
-def _validate_device_params(
-    device_type: str | None,
-    params: dict | None,
-    device_documents: Mapping[str, DeviceTypeSpec],
+def _validate_inline_device_node(
+    dev: Mapping[str, Any],
+    spec: DeviceTypeSpec | None,
     device_name: str = "",
 ) -> list[Diagnostic]:
-    """按设备文档 schema 校验设备参数(类型/单位/范围/枚举)。
-
-    规则(与旧 U04 参数校验一致):
-    - 类型未注册抛 NotFoundError(CONN-TYPE-002);
-    - 未声明的参数键拒绝(PARAM-UNIT-002, actual=unknown);缺省键不校验, 按注册表默认值解释;
-    - 数值参数校验 min/max(越界 → PARAM-RNG-003), 类型不匹配 → PARAM-UNIT-002。
-    全部传入键均须已在注册表声明，仅一处对齐例外(0.12-A2/0.15): 已注册
-    descriptor 中 type=predefined 的接口名允许以有效数值标量作 constant
-    或数据序列来源声明(映射形态, 与 assembly builder 转换同集合)显式声明
-    来源; 未知键仍拒绝，非 predefined 接口名不放宽。
-    项目已保存模型文档优先于公开目录。
-    """
-    spec = device_documents.get(device_type) if isinstance(device_type, str) else None
-    if spec is None:
-        raise NotFoundError(
-            f"设备类型未启用: {device_type}",
-            code="CONN-TYPE-002",
-            message_key="ies.diag.conn.type_unregistered",
-            params={"device_id": device_name, "type_id": device_type},
-        )
-    params = dict(params or {})  # 拷贝: 归一缺省键不得改写调用方原字典
-    # 全部传入键必须已在注册表声明(下循环 unknown 即拒)，仅 predefined 常量例外
-    provided = dict(params)
-    diags: list[Diagnostic] = []
+    """按自包含节点自身 properties/interfaces/predefined_interfaces 校验取值与来源绑定。"""
     loc = {"object_type": "device", "object_id": str(device_name), "field": ""}
-
-    for name, value in provided.items():
-        pspec = spec.properties.get(name)
-        if pspec is None:
-            ispec = spec.interfaces.get(name)
+    if spec is None:
+        return [
+            make_diag(
+                "ASM-SYN-004",
+                severity=SEVERITY_ERROR,
+                params={"field": "device", "reason": "self_contained_node_invalid"},
+                location=loc,
+            )
+        ]
+    diags: list[Diagnostic] = []
+    for pid, pspec in spec.properties.items():
+        diags.extend(_check_param_value(pid, pspec.value, pspec, loc))
+    predef = dev.get("predefined_interfaces")
+    if isinstance(predef, Mapping):
+        for iface_id, val in predef.items():
+            ispec = spec.interfaces.get(str(iface_id))
             if ispec is None or ispec.type != "predefined":
                 diags.append(
                     make_diag(
                         PARAM_UNIT_MISMATCH,
                         severity=SEVERITY_ERROR,
-                        params={"param": name, "expected": "registered", "actual": "unknown"},
-                        location={**loc, "field": name},
+                        params={"param": iface_id, "expected": "predefined_interface", "actual": "unknown"},
+                        location={**loc, "field": f"predefined_interfaces.{iface_id}"},
                     )
                 )
                 continue
-            diags.extend(_check_predefined_constant(name, value, ispec, loc))
-            continue
-        diags.extend(_check_param_value(name, value, pspec, loc))
+            if isinstance(val, Mapping) and val.get("mode") == "constant":
+                diags.extend(
+                    _check_predefined_constant(str(iface_id), val.get("value"), ispec, loc)
+                )
+            else:
+                diags.extend(_check_predefined_constant(str(iface_id), val, ispec, loc))
     return diags
 
 
@@ -610,29 +609,18 @@ def _check_model(
     *,
     user_id: int | None = None,
     content: dict | None = None,
-) -> dict[str, DeviceTypeSpec]:
-    """模型完整性: 拓扑/设备参数/负荷/载体供给(草稿内容 2.0 名键事实)。"""
+) -> dict[str, DeviceTypeSpec | None]:
+    """模型完整性: 拓扑/自包含设备参数/负荷/载体供给。"""
+    del user_id
     if content is None:
         content = _current_draft_content(db, project_id)
-    project = project_domain.require_project(db, project_id)
+    project_domain.require_project(db, project_id)
     devices, conns = _model_section(content)
-    effective_user_id = user_id if user_id is not None else project.owner_id
-    device_documents = {
-        rec.stable_id: doc
-        for rec, doc in list_user_enabled_device_documents(db, effective_user_id)
-    }
-    device_documents.update(load_project_device_documents(db, content))
     by_name = {d.get("name"): d for d in devices if isinstance(d.get("name"), str)}
-    specs = {name: _device_spec(dev, device_documents) for name, dev in by_name.items()}
-    # 每台设备参数校验(类型未注册抛 NotFoundError，与旧行为一致先行阻断)
+    specs = {name: _device_spec(dev) for name, dev in by_name.items()}
     for name, dev in by_name.items():
-        diags.extend(
-            _validate_device_params(
-                dev.get("device_type"), dev.get("params"), device_documents, name
-            )
-        )
+        diags.extend(_validate_inline_device_node(dev, specs[name], name))
     loc = {"object_type": "project", "object_id": str(project_id)}
-    # 至少 1 个负荷
     load_names = [
         name
         for name, spec in specs.items()
@@ -647,7 +635,6 @@ def _check_model(
                 location=loc,
             )
         )
-    # 电/热/冷每个有负荷的载体必须有供给设备(出方向声明接口, 双向不计)
     load_carriers: set[str] = set()
     for name in load_names:
         spec = specs[name]
@@ -672,7 +659,7 @@ def _check_model(
             )
         )
     _check_topology(devices, conns, specs, diags)
-    return device_documents
+    return specs
 
 
 # ---------------------------------------------------------------------------
@@ -782,20 +769,27 @@ def _check_planning(
     if len(set(refs)) != len(refs):
         return
     devices_map: dict[str, dict[str, Any]] = {}
+    catalog_by_ref: dict[str, DeviceTypeSpec] = {}
     for ref, dev in zip(refs, devices_list, strict=True):
         entry: dict[str, Any] = {
-            "definition": {"id": dev.get("device_type")},
-            "asset_origin": dev.get("kind"),
+            "asset_origin": dev.get("asset_origin") or dev.get("kind"),
+            "properties": dev.get("properties") or {},
+            "interfaces": dev.get("interfaces") or {},
+            "equations": dev.get("equations") or {},
+            "predefined_interfaces": dev.get("predefined_interfaces") or {},
         }
         if isinstance(dev.get("economics"), Mapping):
             entry["economics"] = dict(dev["economics"])
         devices_map[ref] = entry
+        spec = device_documents.get(str(dev.get("name") or "")) or _device_spec(dev)
+        if spec is not None:
+            catalog_by_ref[ref] = spec
     doc = {
         "devices": devices_map,
         "planning": PlanningConfig.from_dict(planning_row.content).to_dict(),
     }
     snapshot = EffectiveFinanceConfig.from_dict(eff_row.content)
-    check_planning(doc, snapshot, device_documents, diags)
+    check_planning(doc, snapshot, catalog_by_ref, diags)
 
 
 # ---------------------------------------------------------------------------
@@ -820,19 +814,27 @@ def _check_data(
     if content is None:
         content = _current_draft_content(db, project.id)
     devices, _ = _model_section(content)
-    if device_documents:
+    if devices:
         for dev in devices:
             dev_name = dev.get("name")
             if not isinstance(dev_name, str) or not dev_name:
                 continue
-            spec = _device_spec(dev, device_documents)
+            spec = (
+                device_documents.get(dev_name)
+                if device_documents is not None
+                else None
+            ) or _device_spec(dev)
             if spec is None:
                 continue
-            params = dev.get("params") if isinstance(dev.get("params"), Mapping) else {}
+            predef = (
+                dev.get("predefined_interfaces")
+                if isinstance(dev.get("predefined_interfaces"), Mapping)
+                else {}
+            )
             for iface_name, iface in spec.interfaces.items():
                 if iface.type != "predefined":
                     continue
-                if iface_name not in params:
+                if iface_name not in predef:
                     diags.append(
                         make_diag(
                             VALID_DATA_NO_BINDING,

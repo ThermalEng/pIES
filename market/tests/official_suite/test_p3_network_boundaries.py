@@ -17,6 +17,7 @@ from iesplan.assembly.rules.solvability import run_phase_d
 from iesplan.assembly.schema import AssemblyDevice, AssemblyEdge, AssemblySpec
 from iesplan.computation import CalculationConfig, materialize_non_predictive_series
 from iesplan.core.yamlmini import load as yaml_load
+from iesplan.devices import to_assembly_node_dict
 from iesplan.devices.parser2 import parse_device_model_v2
 from iesplan.finance import FinanceProfile, merge_effective
 from iesplan.modeling import build_math_contribution, contribution_to_dict
@@ -33,7 +34,7 @@ from test_project_model import HEATER_YAML, LOAD_YAML, _evaluation_n, _finance_p
 BOUNDARIES = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.boundaries, names: {zh-CN: 边界, en-US: Boundaries}}
+device: {id: acme.device.boundaries, category: boundary, names: {zh-CN: 边界, en-US: Boundaries}}
 properties:
   initial_count: {value: 2, unit: "1", valid_range: {minimum: 0, maximum: null}}
 interfaces:
@@ -68,10 +69,11 @@ def _case(texts, connections, predefined=None):
         built = build_math_contribution(document)
         assert built.ok, built.diagnostics
         models[inst] = built.contribution
-        doc["devices"][inst] = {
-            "definition": {"id": document.device.id}, "asset_origin": "existing",
-            "properties": {}, "predefined_interfaces": (predefined or {}).get(inst, {}),
-        }
+        doc["devices"][inst] = to_assembly_node_dict(
+            document,
+            asset_origin="existing",
+            predefined_interfaces=(predefined or {}).get(inst, {}),
+        )
     doc["connections"] = connections
     doc["planning"] = {"objective": {"sense": "minimize", "expression": "0"},
                        "variables": {"fixture_scale": {

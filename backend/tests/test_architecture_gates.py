@@ -577,7 +577,6 @@ _BUSINESS_DOMAIN_PACKAGES: frozenset[str] = frozenset(
         "engines",
         "finance",
         "identity",
-        "model",
         "modeling",
         "package",
         "planning",

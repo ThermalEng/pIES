@@ -33,7 +33,6 @@ from iesplan import configuration as configuration_domain
 from iesplan import dataset as dataset_domain
 from iesplan import ecosystem as ecosystem_domain
 from iesplan import identity as identity_domain  # noqa: F401 - 加载本域 ORM 声明
-from iesplan import model as model_domain
 from iesplan import package as package_domain  # noqa: F401 - 加载本域 ORM 声明
 from iesplan import project as project_domain
 from iesplan import results as results_domain
@@ -196,7 +195,6 @@ def collect_immutable_tables() -> tuple[str, ...]:
     tables.extend(getattr(audit_domain, "IMMUTABLE_TABLES", ()))
     tables.extend(getattr(configuration_domain, "IMMUTABLE_TABLES", ()))
     tables.extend(getattr(ecosystem_domain, "IMMUTABLE_TABLES", ()))
-    tables.extend(getattr(model_domain, "IMMUTABLE_TABLES", ()))
     return tuple(tables)
 
 

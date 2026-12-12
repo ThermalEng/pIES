@@ -24,12 +24,15 @@ from pies_market._common import MarketValidationError, load_strict_yaml
 from pies_market._contracts import (
     MarketError,
     check_relative_path,
+    collect_dir_data_files,
     collect_dir_docs_and_media,
     default_media_caption,
+    pack_device_package,
     pack_plugin_package,
     validate_plugin_package,
     write_json_file,
 )
+from pies_market.device_validate import validate_device_model_file
 
 OFFICIAL_INJECT_FILENAME = "official_inject.yaml"
 OFFICIAL_INJECT_SCHEMA = "ies.official-inject"
@@ -253,9 +256,14 @@ def build_official_suite_bundle(
         if kind == "device_model":
             rev = int(meta["revision"])
             src_yaml = ver_dir / f"{stable_id}.device.yaml"
-            raw_bytes = src_yaml.read_bytes()
-            rel_file = f"{stable_id}-r{rev}.device.yaml"
-            (output_root / rel_file).write_bytes(raw_bytes)
+            bundled_data = collect_dir_data_files(ver_dir)
+            validate_device_model_file(src_yaml, allow_user_namespace=False, bundled_files=bundled_data)
+            rel_file = f"{stable_id}-r{rev}.device.zip"
+            pack_device_package(
+                ver_dir,
+                device_id=stable_id,
+                output_path=output_root / rel_file,
+            )
             docs_out, media_out = _copy_suite_docs_and_media(stable_id, ver_dir)
             entry_doc: dict[str, Any] = {
                 "id": stable_id,

@@ -15,7 +15,13 @@ from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import pytest
-from device_testkit import validate_assembly_doc, validate_assembly_text, validate_project_export
+from device_testkit import (
+    make_draft_device,
+    make_inline_device,
+    validate_assembly_doc,
+    validate_assembly_text,
+    validate_project_export,
+)
 
 from iesplan.assembly import AssemblyValidationResult, parse_assembly_doc
 from iesplan.assembly.diags import (
@@ -124,8 +130,7 @@ class TestHappyPath:
         # 回执依赖锁包含全部设备(裸 ID → 统一 schema 版本)
         deps = artifact.receipt.dependencies
         devices_lock = deps["devices"]
-        assert devices_lock.get("ies.device.heat_pump") == "1.0.0"
-        assert devices_lock.get("ies.device.grid_connection") == "1.0.0"
+        assert devices_lock == {}
         assert "calculation" not in deps
         # 规范文本携带项目基线,不含 calculation/time_axis/resources;
         # 文件绑定保留 path 与 content 身份
@@ -143,14 +148,17 @@ class TestHappyPath:
 class TestUnhappyPath:
     def test_unknown_device_blocks_with_stable_code(self):
         text = (VALID_DIR / "campus.assembly.yaml").read_text(encoding="utf-8")
-        text = text.replace("id: ies.device.heat_pump", "id: ies.device.unknown")
+        text = text.replace(
+            "heat_out[t] = electricity_in[t] * cop",
+            "heat_out[t] = ghost[t] * cop",
+        )
         result = validate_assembly_text(text, package_dir=SAMPLES_DIR)
         assert not result.ok and result.artifact is None
         assert any(d.code == ASM_REF_MODEL_UNREG for d in result.diagnostics)
 
     def test_definition_version_pin_blocked(self):
         text = (VALID_DIR / "campus.assembly.yaml").read_text(encoding="utf-8")
-        # definition.id 禁止 @版本钉选(结构阶段拒绝)
+        # source_prototype.id 禁止 @版本钉选(结构阶段拒绝)
         text = text.replace("id: ies.device.heat_pump", "id: ies.device.heat_pump@2.0.0")
         result = validate_assembly_text(text, package_dir=SAMPLES_DIR)
         assert result.artifact is None
@@ -158,26 +166,29 @@ class TestUnhappyPath:
 
     def test_undeclared_parameter_blocks(self):
         text = (VALID_DIR / "campus.assembly.yaml").read_text(encoding="utf-8")
-        text = text.replace(
-            '      cop:\n        value: 3.5\n        unit: "1"\n',
-            (
-                '      cop:\n        value: 3.5\n        unit: "1"\n'
-                '      magic:\n        value: 1\n        unit: "1"\n'
-            ),
-        )
+        text = text.replace("  hp1:\n", "  hp__1:\n")
         result = validate_assembly_text(text, package_dir=SAMPLES_DIR)
         assert result.artifact is None
         assert any(d.code == ASM_INPUT_UNDECLARED for d in result.diagnostics)
 
     def test_binding_to_non_predefined_slot_blocks(self):
         text = (VALID_DIR / "campus.assembly.yaml").read_text(encoding="utf-8")
+        target = (
+            "    predefined_interfaces: {}\n"
+            "    equations:\n"
+            "      relations:\n"
+            '        - expression: "electricity_export[t] * electricity_import[t] = 0"'
+        )
         text = text.replace(
-            "    predefined_interfaces: {}",
+            target,
             (
                 "    predefined_interfaces:\n"
                 "      electricity_import:\n"
                 "        mode: constant\n"
                 "        value: 1\n"
+                "    equations:\n"
+                "      relations:\n"
+                "        - expression: \"electricity_export[t] * electricity_import[t] = 0\""
             ),
             1,
         )
@@ -207,46 +218,38 @@ class TestUnhappyPath:
 
     def test_unconnected_input_is_closed_not_invalid(self):
         # A closed zero-flow boundary is a relation, not an input-completeness error.
-        text = (
-            "schema: ies.assembly\n"
-            'schema_version: "1.0.0"\n'
-            "assembly:\n  id: bad\n  name: bad\n"
-            "project_baseline:\n  resolution: 1h\n  start_year: 2026\n  scenario_mode: single\n"
-            "devices:\n"
-            "  hp1:\n"
-            "    definition:\n"
-            "      id: ies.device.heat_pump\n"
-            "    asset_origin: new\n"
-            "    properties:\n"
-            "      rated_heat_kw:\n"
-            "        value: 600\n"
-            "        unit: kW\n"
-            "      cop:\n"
-            "        value: 3.5\n"
-            '        unit: "1"\n'
-            "    predefined_interfaces: {}\n"
-            "connections: {}\n"
-            "finance:\n"
-            "  ref:\n"
-            "    kind: object\n"
-            '    object_id: "fin:campus"\n'
-            "  profile_id: cn-north-demo\n"
-            "planning:\n"
-            "  objective:\n"
-            "    sense: minimize\n"
-            '    expression: "0"\n'
-            "  variables:\n"
-            "    hp_cap:\n"
-            "      device_ref: hp1\n"
-            "      parameter: rated_heat_kw\n"
-            '      lower_bound: "0"\n'
-            '      upper_bound: "1000"\n'
-            "      unit: kW\n"
-            "  constraints: {}\n"
-            "outputs:\n  series: []\n  metrics: []\n"
-            "extensions: {}\n"
-        )
-        result = validate_assembly_text(text, finance_snapshots=_finance_snapshots())
+        doc = {
+            "schema": "ies.assembly",
+            "schema_version": "1.0.0",
+            "assembly": {"id": "bad", "name": "bad"},
+            "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+            "devices": {
+                "hp1": make_inline_device(
+                    "ies.device.heat_pump",
+                    asset_origin="new",
+                    property_values={"rated_heat_kw": 600, "cop": 3.5},
+                    economics={},
+                ),
+            },
+            "connections": {},
+            "finance": {"ref": {"kind": "object", "object_id": "fin:campus"}, "profile_id": "cn-north-demo"},
+            "planning": {
+                "objective": {"sense": "minimize", "expression": "0"},
+                "variables": {
+                    "hp_cap": {
+                        "device_ref": "hp1",
+                        "parameter": "rated_heat_kw",
+                        "lower_bound": "0",
+                        "upper_bound": "1000",
+                        "unit": "kW",
+                    }
+                },
+                "constraints": {},
+            },
+            "outputs": {"series": [], "metrics": []},
+            "extensions": {},
+        }
+        result = validate_assembly_doc(doc, finance_snapshots=_finance_snapshots())
         assert result.ok, result.diagnostics
 
     def test_nonfinite_parameter_blocks(self):
@@ -265,35 +268,27 @@ class TestProjectExport:
             "name": "campus",
             "model": {
                 "devices": [
-                    {
-                        "name": "grid1",
-                        "device_type": "ies.device.grid_connection",
-                        "kind": "existing",
-                        "params": {
-                            "max_import_power_kw": 800,
-                            "max_export_power_kw": 200,
-                        },
-                    },
-                    {
-                        "name": "hp1",
-                        "device_type": "ies.device.heat_pump",
-                        "kind": "new",
-                        "params": {
-                            "rated_heat_kw": 600,
-                            "cop": 3.5,
-                        },
-                        "economics": _HP_ECONOMICS,
-                    },
-                    {
-                        "name": "load1",
-                        "device_type": "ies.device.electric_load",
-                        "kind": "existing",
-                        "params": {
-                            "peak_power_kw": 100,
-                            # 2.0 显式来源声明:常量需求(数据序列来源由 S2c 独立入口提供)
-                            "electricity_demand": 100.0,
-                        },
-                    },
+                    make_draft_device(
+                        "grid1",
+                        "ies.device.grid_connection",
+                        asset_origin="existing",
+                        params={"max_import_power_kw": 800, "max_export_power_kw": 200},
+                        economics={},
+                    ),
+                    make_draft_device(
+                        "hp1",
+                        "ies.device.heat_pump",
+                        asset_origin="new",
+                        params={"rated_heat_kw": 600, "cop": 3.5},
+                        economics=_HP_ECONOMICS,
+                    ),
+                    make_draft_device(
+                        "load1",
+                        "ies.device.electric_load",
+                        asset_origin="existing",
+                        params={"peak_power_kw": 100, "electricity_demand": 100.0},
+                        economics={},
+                    ),
                 ],
                 # predefined 接口不进入 connections(需求序列由来源声明提供)
                 # 可连接负荷输入口必须由供电边 feeding(无来边即输入不完备)
@@ -337,41 +332,34 @@ class TestProjectExport:
             "name": "campus-pipe",
             "model": {
                 "devices": [
-                    {
-                        "name": "grid1",
-                        "device_type": "ies.device.grid_connection",
-                        "kind": "existing",
-                        "params": {
-                            "max_import_power_kw": 800,
-                            "max_export_power_kw": 200,
-                        },
-                    },
-                    {
-                        "name": "hp1",
-                        "device_type": "ies.device.heat_pump",
-                        "kind": "new",
-                        "params": {
-                            "rated_heat_kw": 600,
-                            "cop": 3.5,
-                        },
-                        "economics": _HP_ECONOMICS,
-                    },
-                    {
-                        "name": "load1",
-                        "device_type": "ies.device.electric_load",
-                        "kind": "existing",
-                        "params": {
-                            "peak_power_kw": 100,
-                            # 2.0 显式来源声明:常量需求(数据序列来源由 S2c 独立入口提供)
-                            "electricity_demand": 100.0,
-                        },
-                    },
-                    {
-                        "name": "pipe1",
-                        "device_type": "ies.device.transport_pipe",
-                        "kind": "new",
-                        "params": {"loss_rate": 0.03},
-                    },
+                    make_draft_device(
+                        "grid1",
+                        "ies.device.grid_connection",
+                        asset_origin="existing",
+                        params={"max_import_power_kw": 800, "max_export_power_kw": 200},
+                        economics={},
+                    ),
+                    make_draft_device(
+                        "hp1",
+                        "ies.device.heat_pump",
+                        asset_origin="new",
+                        params={"rated_heat_kw": 600, "cop": 3.5},
+                        economics=_HP_ECONOMICS,
+                    ),
+                    make_draft_device(
+                        "load1",
+                        "ies.device.electric_load",
+                        asset_origin="existing",
+                        params={"peak_power_kw": 100, "electricity_demand": 100.0},
+                        economics={},
+                    ),
+                    make_draft_device(
+                        "pipe1",
+                        "ies.device.transport_pipe",
+                        asset_origin="new",
+                        params={"loss_rate": 0.03},
+                        economics={},
+                    ),
                 ],
                 # predefined 接口不进入 connections(需求序列由来源声明提供)
                 "connections": [
@@ -410,7 +398,7 @@ class TestProjectExport:
         artifact = result.artifact
         assert artifact is not None
         # 显式管道进入设备依赖锁(与手写样例的依赖锁断言同口径)
-        assert artifact.receipt.dependencies["devices"].get("ies.device.transport_pipe") == "1.0.0"
+        assert artifact.receipt.dependencies["devices"] == {}
         # 管道实例与其损耗方程进入规范文本(显式设备非隐式合成)
         assert "pipe1" in artifact.canonical_text
         assert "loss_rate" in artifact.canonical_text
@@ -487,32 +475,25 @@ class TestProjectExport:
             "name": "campus_pipe",
             "model": {
                 "devices": [
-                    {
-                        "name": "grid1",
-                        "device_type": "ies.device.grid_connection",
-                        "kind": "existing",
-                        "params": {
-                        },
-                    },
-                    {
-                        "name": "hp1",
-                        "device_type": "ies.device.heat_pump",
-                        "kind": "new",
-                        "params": {
-                            "rated_heat_kw": 600,
-                            "cop": 3.5,
-                        },
-                        "economics": _HP_ECONOMICS,
-                    },
-                    {
-                        "name": "hload1",
-                        "device_type": "ies.device.heat_load",
-                        "kind": "existing",
-                        "params": {
-                            # 2.0 显式来源声明:常量需求(需求接口本身永不连边)
-                            "heat_demand": 800.0,
-                        },
-                    },
+                    make_draft_device(
+                        "grid1",
+                        "ies.device.grid_connection",
+                        asset_origin="existing",
+                        params={},
+                    ),
+                    make_draft_device(
+                        "hp1",
+                        "ies.device.heat_pump",
+                        asset_origin="new",
+                        params={"rated_heat_kw": 600, "cop": 3.5},
+                        economics=_HP_ECONOMICS,
+                    ),
+                    make_draft_device(
+                        "hload1",
+                        "ies.device.heat_load",
+                        asset_origin="existing",
+                        params={"heat_demand": 800.0},
+                    ),
                 ],
                 "connections": [
                     {
@@ -595,12 +576,12 @@ class TestProjectExport:
         # 无名 / 端点缺失 / 设备或接口不可解析 / 边 id 重复一律阻断, 无静默丢弃;
         # 阻断统一使用 ASM-CONV-001 并携带对应 reason
         base_devices = [
-            {
-                "name": "grid1",
-                "device_type": "ies.device.grid_connection",
-                "kind": "existing",
-                "params": {},
-            }
+            make_draft_device(
+                "grid1",
+                "ies.device.grid_connection",
+                asset_origin="existing",
+                params={},
+            )
         ]
         good = {
             "name": "c1",

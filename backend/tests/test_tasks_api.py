@@ -161,7 +161,7 @@ def _seed_dataset(db: Session, user, pid: int) -> int:
 #: time_axis 缺一即阻断(ASM-CONV-001)。夹具必须显式声明, 不得依赖回退。
 EXPLICIT_CALC_PATCH = {
     "mode": "fixed_operation",
-    "generator": "ies.generator.highs_milp@1.2.0",
+    "generator": "ies.generator.highs_milp@1.3.0",
     "solver": "ies.solver.highs@1.16.1",
     "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
 }
@@ -223,23 +223,26 @@ def _bind_and_freeze(
 ) -> None:
     """固化当前草稿为不可变项目版本(如有测试数据集版本则挂在设备预定义接口引用上)。"""
     if dataset_version_id is not None:
+        from device_testkit import make_draft_device
+
         resp = client.put(
             f"/api/projects/{pid}/draft",
             json={"expected_revision": revision, "commands": [{
                 "id": "c-bind-load",
                 "unit": "model",
                 "type": "model.upsert_device",
-                "payload": {
-                    "name": "测试负荷",
-                    "device_type": "ies.device.electric_load",
-                    "kind": "existing",
-                    "params": {
+                "payload": make_draft_device(
+                    "测试负荷",
+                    "ies.device.electric_load",
+                    asset_origin="existing",
+                    params={
                         "electricity_demand": {
                             "mode": "data_repeat",
                             "dataset_version_id": dataset_version_id,
                         }
                     },
-                },
+                    economics={},
+                ),
             }]},
             headers=_h(client, user),
         )
@@ -287,7 +290,7 @@ _CONFIG_BODY: dict[str, Any] = {
     "schema_version": "1.0.0",
     "mode": "planning",
     "predictions": [],
-    "generator": "ies.generator.highs_milp@1.2.0",
+    "generator": "ies.generator.highs_milp@1.3.0",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
     "evaluators": [],
@@ -626,7 +629,7 @@ def test_submit_accepts_tax_rules_with_capable_generator(
     ).scalar_one()
     assert snapshot.result_adapter == "ies.backend.result_adapter@1.0.0"
     assert snapshot.executor == "ies.executor.container@1.0.0"
-    assert snapshot.calc_config_snapshot["generator"] == "ies.generator.highs_milp@1.2.0"
+    assert snapshot.calc_config_snapshot["generator"] == "ies.generator.highs_milp@1.3.0"
     assert db.execute(select(func.count(Task.id))).scalar() == 1
     config_cases.set_project_finance_profile(db, pid, "cn-north-demo", owner.id)
     save_compute_planning(db, pid, owner.id, device_ref)
@@ -733,7 +736,7 @@ def test_submit_legacy_path_freezes_and_new_cashflow_is_accepted(
     cashflow_snapshot = db.get(CalcSnapshot, body["task"]["calc_snapshot_id"])
     assert cashflow_snapshot is not None
     assert cashflow_snapshot.schema_version == "1.0.0"  # CalcSnapshot remains independent
-    assert cashflow_snapshot.calc_config_snapshot["generator"] == "ies.generator.highs_milp@1.2.0"
+    assert cashflow_snapshot.calc_config_snapshot["generator"] == "ies.generator.highs_milp@1.3.0"
     assert cashflow_snapshot.result_adapter == "ies.backend.result_adapter@1.0.0"
     assert cashflow_snapshot.canonical_assembly_text
     assert db.execute(select(func.count(Task.id))).scalar() == 2

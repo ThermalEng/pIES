@@ -61,6 +61,11 @@ from iesplan.assembly.schema import (
     AssemblySpec,
 )
 from iesplan.core.diagnostics import Diagnostic
+from iesplan.core.econ_units import convert_value_to_unit
+from iesplan.devices import (
+    parse_device_model_v2,
+    resolve_device_data_column,
+)
 from iesplan.finance import EffectiveFinanceConfig
 
 
@@ -197,15 +202,13 @@ def _run_validation(
     from iesplan.assembly.rules.planning import check_planning
 
     diags: list[Diagnostic] = []
-    registry = device_documents or {}
 
-    # --- 阶段 2:模型 / 属性 / 预定义来源 --------------------------------
-    _check_devices(doc, registry, diags)
+    # --- 阶段 2:自包含节点 / 属性 / 预定义来源 --------------------------------
+    registry = _check_devices(doc, diags)
     _check_properties(doc, registry, diags)
     resource_media = _check_predefined(
         doc, registry, package_dir, dataset_contents, diags,
         operation_years=operation_years,
-        device_base_ids=device_base_ids,
     )
 
     if _any_blocking(diags):
@@ -255,7 +258,7 @@ def _run_validation(
 
     # --- 规范化与产物签发 --------------------------------------------------
     canonical_text = canonicalize_assembly_doc(doc)
-    dependency_lock = _dependency_lock(doc, registry)
+    dependency_lock = _dependency_lock(doc)
     finance_section = doc.get("finance") or {}
     finance_ref = finance_section.get("ref") or {}
     planning = doc.get("planning") or {}
@@ -302,59 +305,96 @@ def _run_validation(
 # ---------------------------------------------------------------------------
 
 
-def _definition_id(dev: Mapping) -> str:
-    """实例 definition.id(裸稳定设备 ID；结构阶段已拒绝 @钉选)。"""
-    definition = dev.get("definition")
-    if isinstance(definition, Mapping):
-        raw = definition.get("id")
-        if isinstance(raw, str):
-            return raw
-    return ""
+def _resolve_iface_numeric_bounds(iface: Any, descriptor: Any) -> tuple[float | None, float | None]:
+    lo = iface.minimum
+    hi = iface.maximum
+    if lo is None and iface.minimum_property_ref:
+        ps = descriptor.properties.get(iface.minimum_property_ref)
+        if ps is not None and isinstance(ps.value, (int, float)) and not isinstance(ps.value, bool):
+            lo = float(ps.value)
+    if hi is None and iface.maximum_property_ref:
+        ps = descriptor.properties.get(iface.maximum_property_ref)
+        if ps is not None and isinstance(ps.value, (int, float)) and not isinstance(ps.value, bool):
+            hi = float(ps.value)
+    return lo, hi
 
 
-def _check_devices(doc: dict, registry, diags: list[Diagnostic]) -> None:
+def _check_devices(doc: dict, diags: list[Diagnostic]) -> dict[str, Any]:
+    """解析并校验全部自包含设备节点的 properties / interfaces / equations。"""
+    node_docs: dict[str, Any] = {}
     for dev_id, dev in (doc.get("devices") or {}).items():
         if not isinstance(dev, Mapping):
             continue
-        type_id = _definition_id(dev)
-        if type_id not in registry:
+        sid = str(dev_id)
+        if "__" in sid:
             diags.append(
                 make_diag(
-                    ASM_REF_MODEL_UNREG,
+                    ASM_INPUT_UNDECLARED,
                     severity="error",
                     blocking=True,
-                    params={"device": dev_id, "definition": type_id},
-                    location={"object_type": "device", "object_id": dev_id, "field": "definition.id"},
+                    params={"device": sid, "reason": "instance_id_forbids_double_underscore"},
+                    location={"object_type": "device", "object_id": sid, "field": sid},
                 )
             )
+            continue
+        if (
+            not isinstance(dev.get("properties"), Mapping)
+            or not isinstance(dev.get("interfaces"), Mapping)
+            or not isinstance(dev.get("equations"), Mapping)
+        ):
+            continue
+        proto_id = str((dev.get("source_prototype") or {}).get("id") or sid)
+        candidate = {
+            "schema": "ies.device-model",
+            "schema_version": "1.0.0",
+            "device": {
+                "id": proto_id,
+                "names": dict(dev.get("names") or {"zh-CN": sid}),
+                "category": "conversion",
+            },
+            "properties": dev.get("properties") or {},
+            "interfaces": dev.get("interfaces") or {},
+            "equations": dev.get("equations") or {"variables": {}, "relations": []},
+        }
+        parsed = parse_device_model_v2(candidate, file=f"devices.{sid}")
+        if not parsed.ok or parsed.document is None:
+            for pd in parsed.diagnostics:
+                fld = (pd.location or {}).get("field")
+                diags.append(
+                    make_diag(
+                        ASM_REF_MODEL_UNREG,
+                        severity="error",
+                        blocking=True,
+                        params={
+                            "device": sid,
+                            "detail": (pd.params or {}).get("detail", str(pd.code)),
+                            "source_code": pd.code,
+                        },
+                        location={
+                            "object_type": "device",
+                            "object_id": sid,
+                            "field": str(fld or "device"),
+                        },
+                    )
+                )
+            continue
+        node_docs[sid] = parsed.document
+    return node_docs
 
 
-def _check_properties(doc: dict, registry, diags: list[Diagnostic]) -> None:
-    """properties: 只允许已声明字段；数值有限；单位与模型量纲兼容；值域越界非阻断。"""
+def _check_properties(doc: dict, registry: Mapping[str, Any], diags: list[Diagnostic]) -> None:
+    """properties: 数值有限；单位可识别；值域越界保留非阻断提示。"""
     for dev_id, dev in (doc.get("devices") or {}).items():
         if not isinstance(dev, Mapping):
             continue
-        descriptor = registry.get(_definition_id(dev))
+        descriptor = registry.get(str(dev_id))
         if descriptor is None:
             continue
         props = dev.get("properties") or {}
         for name, entry in props.items():
-            if name not in descriptor.properties:
-                diags.append(
-                    make_diag(
-                        ASM_INPUT_UNDECLARED,
-                        severity="error",
-                        blocking=True,
-                        params={"device": dev_id, "param": name},
-                        location={
-                            "object_type": "device",
-                            "object_id": dev_id,
-                            "field": f"properties.{name}",
-                        },
-                    )
-                )
+            ps = descriptor.properties.get(name)
+            if ps is None:
                 continue
-            ps = descriptor.properties[name]
             value = entry.get("value") if isinstance(entry, Mapping) else None
             unit = entry.get("unit") if isinstance(entry, Mapping) else ""
             if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -434,24 +474,14 @@ def _check_properties(doc: dict, registry, diags: list[Diagnostic]) -> None:
 
 def _check_predefined(
     doc: dict,
-    registry,
+    registry: Mapping[str, Any],
     package_dir: str | Path | None,
     dataset_contents: Mapping[str, Mapping[str, Any]] | None,
     diags: list[Diagnostic],
     *,
     operation_years: int | None = None,
-    device_base_ids: Mapping[str, str] | None = None,
 ) -> dict[str, dict]:
-    """预定义来源声明: 槽覆盖 + 槽类型 + 文件内容确认。
-
-    每个 predefined 接口必须恰好有一个显式绑定，缺失/多余/绑到非
-    predefined 接口均阻断；不得回退到设备文件自带来源。文件绑定读取
-    字节并按绑定上下文确认(device_id/mode/分辨率/step/列/单位/值域)。
-    ``data_full`` 文件长度须等于已确认运营年限推导的运营期总点数
-    （``operation_years`` 仅提交闸门传入；缺席时不核对运营期长度）。
-    返回资源记录 {path: {"media_type"}}；文件绑定的 content 身份就地
-    写入绑定映射(规范文本保留 path 与 content)。
-    """
+    """预定义来源声明: 槽覆盖 + 槽类型 + 无 device_id 通用列选择与量纲换算确认。"""
     resources: dict[str, dict] = {}
     contents = dict(dataset_contents or {})
     baseline = doc.get("project_baseline") or {}
@@ -460,8 +490,7 @@ def _check_predefined(
     for dev_id, dev in (doc.get("devices") or {}).items():
         if not isinstance(dev, Mapping):
             continue
-        type_id = _definition_id(dev)
-        descriptor = registry.get(type_id)
+        descriptor = registry.get(str(dev_id))
         if descriptor is None:
             continue
         bindings = dev.get("predefined_interfaces") or {}
@@ -504,8 +533,6 @@ def _check_predefined(
                 continue
             if not isinstance(binding, Mapping):
                 continue
-            # 绑定形态(mode 枚举/键集合/target_type 非空)已由结构阶段严格
-            # 判别联合阻断，此处直接使用，不重复设防。
             mode = binding.get("mode")
             if mode == "constant":
                 continue
@@ -534,9 +561,16 @@ def _check_predefined(
                 )
                 continue
             if _check_csv_binding(
-                dev_id, type_id, iface_id, iface, binding, payload, resolution, start_year, diags,
+                dev_id,
+                descriptor,
+                iface_id,
+                iface,
+                binding,
+                payload,
+                resolution,
+                start_year,
+                diags,
                 operation_years=operation_years,
-                base_device_id=(device_base_ids or {}).get(type_id, type_id),
             ):
                 object_id = payload.get("object_id", "")
                 media_type = payload.get("media_type", "") or "text/csv"
@@ -623,28 +657,15 @@ def _bind_fail(
 def _convert_bound_to_iface_unit(
     val: float, from_unit: str, to_unit: str, resolution: object
 ) -> float:
-    from iesplan.assembly.context import unit_category
-    from iesplan.core.units import UnitError, convert
-
-    if from_unit.strip() == to_unit.strip():
-        return val
-    try:
-        return convert(val, from_unit, to_unit)
-    except UnitError as exc:
-        step_h = {"15min": 0.25, "30min": 0.5, "1h": 1.0}.get(str(resolution))
-        cats = (unit_category(from_unit), unit_category(to_unit))
-        if step_h is not None and cats == ("energy", "power"):
-            return convert(convert(val, from_unit, "kWh") / step_h, "kW", to_unit)
-        if step_h is not None and cats == ("power", "energy"):
-            return convert(convert(val, from_unit, "kW") * step_h, "kWh", to_unit)
-        raise UnitError(f"无法将单位 {from_unit!r} 换算为 {to_unit!r}") from exc
+    res = str(resolution) if resolution is not None else None
+    return convert_value_to_unit(val, from_unit, to_unit, resolution=res)
 
 
 def _check_csv_binding(
     dev_id: str,
-    type_id: str,
+    descriptor: Any,
     iface_id: str,
-    iface,
+    iface: Any,
     binding: Mapping,
     payload: Mapping[str, Any],
     resolution: object,
@@ -652,26 +673,19 @@ def _check_csv_binding(
     diags: list[Diagnostic],
     *,
     operation_years: int | None = None,
-    base_device_id: str | None = None,
 ) -> bool:
-    """绑定 CSV 内容或已入库元数据确认(device_id/mode/分辨率/列/单位/覆盖长度)。"""
+    """绑定 CSV 内容或已入库元数据确认（mode/分辨率/列匹配/单位兼容/换算值域/覆盖长度）。"""
     from iesplan.core.contracts import horizon_point_count
     from iesplan.core.units import UnitError
     from iesplan.devices import parse_data_file_v2, repeat_cycle_lengths
 
     mode = binding.get("mode")
-    expected_device_id = base_device_id or type_id
-    col = iface_id.lower()
+    explicit_col = binding.get("column")
+    explicit_col_str = str(explicit_col) if isinstance(explicit_col, str) and explicit_col.strip() else None
+    minimum, maximum = _resolve_iface_numeric_bounds(iface, descriptor)
 
     db_meta = payload.get("meta")
     if isinstance(db_meta, Mapping):
-        actual_dev_id = db_meta.get("device_id")
-        if actual_dev_id != expected_device_id:
-            _bind_fail(
-                diags, dev_id, iface_id, "csv_device_mismatch",
-                {"expected": expected_device_id, "actual": actual_dev_id},
-            )
-            return False
         actual_mode = db_meta.get("source_mode")
         if actual_mode != mode:
             _bind_fail(
@@ -687,16 +701,19 @@ def _check_csv_binding(
             )
             return False
         header = [str(cell) for cell in (db_meta.get("column_order") or ())]
-        if col not in header:
+        col, col_err = resolve_device_data_column(
+            header, iface_id, explicit_col_str.lower() if explicit_col_str else None
+        )
+        if col is None:
             _bind_fail(
                 diags, dev_id, iface_id, "csv_column_missing",
-                {"column": iface_id, "header": header},
+                {"column": explicit_col_str or iface_id, "header": header, "detail": col_err},
             )
             return False
         units_map = db_meta.get("units") or {}
-        unit = units_map.get(iface_id, units_map.get(col, ""))
+        unit = units_map.get(col, units_map.get(explicit_col_str or iface_id, ""))
         if not unit:
-            _bind_fail(diags, dev_id, iface_id, "csv_unit_missing", {"column": iface_id})
+            _bind_fail(diags, dev_id, iface_id, "csv_unit_missing", {"column": col})
             return False
         if not units_compatible(unit, iface.unit):
             _bind_fail(
@@ -707,10 +724,9 @@ def _check_csv_binding(
         column_bounds = db_meta.get("column_bounds")
         if isinstance(column_bounds, Mapping):
             bounds = column_bounds.get(col)
-            if not isinstance(bounds, Mapping):
-                bounds = column_bounds.get(iface_id)
+            if not isinstance(bounds, Mapping) and explicit_col_str:
+                bounds = column_bounds.get(explicit_col_str)
             if isinstance(bounds, Mapping):
-                minimum, maximum = iface.valid_range or (None, None)
                 bmin = bounds.get("min")
                 bmax = bounds.get("max")
                 if bmin is not None or bmax is not None:
@@ -775,12 +791,6 @@ def _check_csv_binding(
     if parsed is None or any(d.blocking for d in parse_diags):
         return False
     meta = parsed.meta
-    if meta.device_id != expected_device_id:
-        _bind_fail(
-            diags, dev_id, iface_id, "csv_device_mismatch",
-            {"expected": expected_device_id, "actual": meta.device_id},
-        )
-        return False
     if meta.source_mode != mode:
         _bind_fail(
             diags, dev_id, iface_id, "csv_mode_mismatch",
@@ -794,17 +804,19 @@ def _check_csv_binding(
         )
         return False
     header = [str(cell) for cell in parsed.header]
-    col = iface_id.lower()
-    if col not in header:
+    col, col_err = resolve_device_data_column(
+        header, iface_id.lower(), explicit_col_str.lower() if explicit_col_str else None
+    )
+    if col is None:
         _bind_fail(
             diags, dev_id, iface_id, "csv_column_missing",
-            {"column": iface_id, "header": header},
+            {"column": explicit_col_str or iface_id, "header": header, "detail": col_err},
         )
         return False
     col_idx = header.index(col)
-    unit = meta.units.get(iface_id, meta.units.get(col, ""))
+    unit = meta.units.get(col, meta.units.get(explicit_col_str or iface_id, ""))
     if not unit:
-        _bind_fail(diags, dev_id, iface_id, "csv_unit_missing", {"column": iface_id})
+        _bind_fail(diags, dev_id, iface_id, "csv_unit_missing", {"column": col})
         return False
     if not units_compatible(unit, iface.unit):
         _bind_fail(
@@ -812,7 +824,6 @@ def _check_csv_binding(
             {"unit": unit, "expected": iface.unit},
         )
         return False
-    minimum, maximum = iface.valid_range or (None, None)
     steps: list[int] = []
     for row_no, row in enumerate(parsed.rows):
         cell = row[0].strip() if len(row) > 0 else ""
@@ -895,12 +906,8 @@ def _check_csv_binding(
 # ---------------------------------------------------------------------------
 
 
-def _check_connection_endpoints(doc: dict, registry, diags: list[Diagnostic]) -> None:
+def _check_connection_endpoints(doc: dict, registry: Mapping[str, Any], diags: list[Diagnostic]) -> None:
     """connections 端点类型: predefined/blind 永不进入 connections。"""
-    dev_type: dict[str, str] = {}
-    for dev_id, dev in (doc.get("devices") or {}).items():
-        if isinstance(dev, Mapping):
-            dev_type[str(dev_id)] = _definition_id(dev)
     for edge_id, conn in (doc.get("connections") or {}).items():
         if not isinstance(conn, Mapping):
             continue
@@ -909,7 +916,7 @@ def _check_connection_endpoints(doc: dict, registry, diags: list[Diagnostic]) ->
             if not isinstance(ref, str) or "." not in ref:
                 continue
             dev_id, _, iface_id = ref.partition(".")
-            descriptor = registry.get(dev_type.get(dev_id, ""))
+            descriptor = registry.get(dev_id)
             if descriptor is None:
                 continue
             iface = descriptor.interfaces.get(iface_id)
@@ -972,7 +979,7 @@ def _spec_from_doc(doc: dict) -> AssemblySpec:
         devices.append(
             AssemblyDevice(
                 id=str(dev_id),
-                definition_id=_definition_id(dev),
+                definition_id=str(dev_id),
                 kind=str(dev.get("asset_origin") or "existing"),
                 properties={str(k): dict(v) for k, v in properties.items() if isinstance(v, Mapping)},
                 predefined={str(k): dict(v) for k, v in predefined.items() if isinstance(v, Mapping)},
@@ -1065,11 +1072,8 @@ def _phase4_outputs(doc: dict, diags: list[Diagnostic]) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _dependency_lock(doc: dict, registry) -> dict:
-    """依赖锁定: 设备内容锁 + 项目基线 + 方程契约身份。
-
-    方程契约版本取 modeling 公开门面(本回执固定的方程语义版本)。
-    """
+def _dependency_lock(doc: dict) -> dict:
+    """依赖锁定: 1.9.0 节点自包含（无全局设备库版本锁），仅保留基线与方程契约身份。"""
     from iesplan.modeling import (
         CONTRACT_SCHEMA_ID,
         CONTRACT_SCHEMA_VERSION,
@@ -1077,17 +1081,9 @@ def _dependency_lock(doc: dict, registry) -> dict:
         EQUATION_AST_VERSION,
     )
 
-    devices_lock: dict[str, str] = {}
-    for dev in (doc.get("devices") or {}).values():
-        if not isinstance(dev, Mapping):
-            continue
-        type_id = _definition_id(dev)
-        descriptor = registry.get(type_id)
-        if descriptor is not None:
-            devices_lock[type_id] = descriptor.schema_version
     baseline = doc.get("project_baseline") or {}
     return {
-        "devices": dict(sorted(devices_lock.items())),
+        "devices": {},
         "baseline": {
             "resolution": baseline.get("resolution"),
             "start_year": baseline.get("start_year"),

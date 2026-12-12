@@ -6,7 +6,7 @@ HiGHS primal, paired adapter and worker sealing function; no mock peak values.
 from __future__ import annotations
 
 import pytest
-from _compiler_testkit import HIGHS_MILP_PROVIDER, evaluate_forward_finance
+from _compiler_testkit import HIGHS_MILP_PROVIDER, evaluate_forward_finance, inline_assembly_doc
 from device_testkit import validate_assembly_doc
 from iesplan.computation import CalculationConfig, materialize_non_predictive_series
 from iesplan.core.yamlmini import load as yaml_load
@@ -227,7 +227,9 @@ def _inputs(*, resolution="1h", start_year=2024, rate="12",
     if dispatch:
         models["gen1"] = _contribution(grid_yaml)
     result = validate_assembly_doc(
-        doc, finance_snapshots={"obj-finance": finance}, device_documents=docs,
+        inline_assembly_doc(doc, docs),
+        finance_snapshots={"obj-finance": finance},
+        device_documents=docs,
         operation_years=operation_years,
     )
     assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]

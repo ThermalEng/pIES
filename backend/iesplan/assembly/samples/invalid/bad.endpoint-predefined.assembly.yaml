@@ -1,46 +1,176 @@
 # 非法样例: 连接端点为 predefined 接口 → ASM-EDGE-011
 schema: ies.assembly
 schema_version: "1.0.0"
-
 assembly:
   id: bad_endpoint_predefined
   name: 非法端点
-
 project_baseline:
   resolution: 1h
-  start_year: 2026
   scenario_mode: single
-
+  start_year: 2026
 devices:
-  grid:
-    definition:
-      id: ies.device.grid_connection
-    asset_origin: existing
-    properties: {}
-    predefined_interfaces: {}
   elec_load:
-    definition:
-      id: ies.device.electric_load
+    names:
+      en-US: Electric Load
+      zh-CN: 电负荷
     asset_origin: existing
+    source_prototype:
+      id: ies.device.electric_load
+      revision: 3
     properties:
       peak_power_kw:
-        value: 100
+        engineering_semantics:
+          description:
+            en-US: "Nominal design peak electric load constant (kW); hourly balance follows electricity_in[t] = electricity_demand[t]."
+            zh-CN: "电负荷节点的设计峰值功率标称常量（单位：kW）；节点逐时平衡方程固定为 electricity_in[t] = electricity_demand[t]。"
+          impact:
+            en-US: Recorded for design reference or financial/planning references only; does not clip the bound demand curve.
+            zh-CN: 仅作设计峰值记录或供财务/规划约束引用，不直接截断绑定的逐时负荷序列，常规可填负荷曲线最大值或保持 0。
+          label:
+            en-US: Design peak electric load
+            zh-CN: 设计峰值电负荷
         unit: kW
+        valid_range:
+          maximum: 10000000
+          minimum: 0
+        value: 100
+    interfaces:
+      electricity_demand:
+        carrier: electricity
+        engineering_semantics:
+          description:
+            en-US: Active electric power demand required at every step (kW).
+            zh-CN: 每个时间步必须被严格满足的电负荷有功功率需求（单位：kW）。
+          impact:
+            en-US: Bind a power-unit (kW) load CSV and ensure combined supply plus grid import capacity exceeds the demand peak to avoid infeasibility.
+            zh-CN: 须绑定园区实测或典型电负荷功率 CSV（单位 kW，而非每步电量 kWh），确保装机与电网购电上限大于负荷峰值以免求解不可行。
+          label:
+            en-US: Electric demand series
+            zh-CN: 电负荷序列
+        type: predefined
+        unit: kW
+        valid_range:
+          maximum: null
+          minimum: 0
+      electricity_in:
+        carrier: electricity
+        engineering_semantics:
+          description:
+            en-US: Active electric power drawn by the load from the electric bus (kW).
+            zh-CN: 负荷节点从交流电母线吸收的有功电功率（单位：kW）。
+          direction:
+            en-US: Positive (+) flows from the electric bus into the load.
+            zh-CN: 正值（+）表示电功率由母线流入负荷节点。
+          label:
+            en-US: Electricity input
+            zh-CN: 电输入
+        type: in
+        unit: kW
+        valid_range:
+          maximum: null
+          minimum: 0
     predefined_interfaces:
       electricity_demand:
         mode: data_repeat
         path: data/campus_load.data.csv
+    equations:
+      relations:
+        - expression: "electricity_in[t] = electricity_demand[t]"
+          id: serve
+      variables: {}
+  grid:
+    names:
+      en-US: Grid Connection
+      zh-CN: 电网连接
+    asset_origin: existing
+    source_prototype:
+      id: ies.device.grid_connection
+      revision: 3
+    properties:
+      max_export_power_kw:
+        engineering_semantics:
+          description:
+            en-US: "Upper bound on reverse power export to the external grid (kW): electricity_export[t] ≤ max_export_power_kw, mutually exclusive with import."
+            zh-CN: "项目向外部公共电网反送上网的有功功率上界（单位：kW），约束 electricity_export[t] ≤ max_export_power_kw，且与购电满足互斥关系 electricity_export[t]·electricity_import[t] = 0。"
+          impact:
+            en-US: Keep 0 for zero-export / anti-islanding campuses; set to the utility-approved export limit when surplus feed-in is allowed.
+            zh-CN: 若园区执行“自发自用、禁止余电上网（防逆流）”保持 0 即可；允许余电上网时填入电网批复的最大并网反送功率。
+          label:
+            en-US: Maximum grid export power
+            zh-CN: 售电功率上限
+        unit: kW
+        valid_range:
+          maximum: 200000
+          minimum: 0
+        value: 0
+      max_import_power_kw:
+        engineering_semantics:
+          description:
+            en-US: "Upper bound on active power imported from the external grid into the project bus (kW): electricity_import[t] ≤ max_import_power_kw."
+            zh-CN: "外部公共电网向项目交流母线单向供电的有功功率上界（单位：kW），约束 electricity_import[t] ≤ max_import_power_kw。"
+          impact:
+            en-US: Set to campus transformer or utility contract capacity (kW); initial value is 0—leaving it at 0 blocks all grid imports and can cause infeasibility.
+            zh-CN: 按园区配电变压器总容量（kVA × 功率因数）或报装受电容量填写；默认为 0，若忘改会导致无法从电网购电而求解不可行。
+          label:
+            en-US: Maximum grid import power
+            zh-CN: 购电功率上限
+        unit: kW
+        valid_range:
+          maximum: 200000
+          minimum: 0
+        value: 0
+    interfaces:
+      electricity_export:
+        carrier: electricity
+        engineering_semantics:
+          description:
+            en-US: "Non-negative active power exported from the campus bus to the utility grid (kW), bound to feed-in sale tariffs."
+            zh-CN: 园区母线向外部公共电网反送上网的非负有功功率（单位：kW），常用于经济绑定中的余电上网结算。
+          direction:
+            en-US: Positive (+) sends surplus campus power into the external grid (export).
+            zh-CN: 正值（+）表示园区余电送入外部电网（上网售电）。
+          label:
+            en-US: Grid export power
+            zh-CN: 售电功率
+        type: in
+        unit: kW
+        valid_range:
+          maximum:
+            property_ref: max_export_power_kw
+          minimum: 0
+      electricity_import:
+        carrier: electricity
+        engineering_semantics:
+          description:
+            en-US: "Non-negative active power supplied by the external grid to the campus bus (kW), bound to import tariffs and monthly demand charges."
+            zh-CN: 外部公共电网向园区母线供给的非负有功功率（单位：kW），常用于经济绑定中的购电计费与自然月最大需量计量。
+          direction:
+            en-US: Positive (+) supplies power from the utility grid into the campus bus (import).
+            zh-CN: 正值（+）表示外网向园区母线供电（购电）。
+          label:
+            en-US: Grid import power
+            zh-CN: 购电功率
+        type: out
+        unit: kW
+        valid_range:
+          maximum:
+            property_ref: max_import_power_kw
+          minimum: 0
+    predefined_interfaces: {}
+    equations:
+      relations:
+        - expression: "electricity_export[t] * electricity_import[t] = 0"
+          id: import_export_exclusivity
+      variables: {}
 connections:
   e_bad:
     from: grid.electricity_import
     to: elec_load.electricity_demand
-
 finance:
   ref:
     kind: relative_file
     path: finance/campus.effective-finance.yaml
   profile_id: cn-north-demo
-
 planning:
   objective:
     sense: minimize
@@ -50,9 +180,7 @@ planning:
       device_ref: any_device
       parameter: any_param
   constraints: {}
-
 outputs:
   series: []
   metrics: []
-
 extensions: {}

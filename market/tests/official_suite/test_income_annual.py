@@ -10,7 +10,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 import pytest
-from _compiler_testkit import HIGHS_MILP_PROVIDER
+from _compiler_testkit import HIGHS_MILP_PROVIDER, inline_assembly_doc
 from device_testkit import validate_assembly_doc
 from ies_official_compute.finance_rules import LossBalance, income_tax_payable, use_losses
 from iesplan.computation import (
@@ -223,7 +223,7 @@ def _gen_inputs(
     parsed = parse_device_model_v2(yaml_load(INCOME_GEN_YAML), file="test.yaml")
     assert parsed.ok, parsed.diagnostics
     result = validate_assembly_doc(
-        doc,
+        inline_assembly_doc(doc, {"acme.device.gen": parsed.document}),
         finance_snapshots={"obj-finance": finance},
         device_documents={"acme.device.gen": parsed.document},
         operation_years=2,

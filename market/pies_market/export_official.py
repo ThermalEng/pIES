@@ -89,6 +89,8 @@ def export_official_artifacts(
                 if not dev_yaml.is_file():
                     raise MarketValidationError(f"Missing device YAML: {dev_yaml}")
                 shutil.copy2(dev_yaml, dst_ver_dir / dev_yaml.name)
+                if (ver_dir / "data").is_dir():
+                    shutil.copytree(ver_dir / "data", dst_ver_dir / "data", dirs_exist_ok=True)
                 exported.append(
                     {
                         "id": art_id,

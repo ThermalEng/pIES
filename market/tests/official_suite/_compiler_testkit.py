@@ -318,6 +318,39 @@ def monotone_demand_meters(doc, finance, *args, **kwargs):
     return normalized_monotone_demand_meters(doc, finance, *args, **kwargs)
 
 
+def inline_assembly_doc(doc: Mapping[str, Any], device_documents: Mapping[str, Any]) -> dict[str, Any]:
+    """Expand synthetic `devices.<id>.definition` nodes into 1.9.0 self-contained nodes."""
+    from iesplan.devices import to_assembly_node_dict
+
+    out = dict(doc)
+    raw_devices = doc.get("devices") or {}
+    inlined: dict[str, Any] = {}
+    for inst, node in raw_devices.items():
+        if isinstance(node, Mapping) and isinstance(node.get("definition"), Mapping):
+            document = device_documents[node["definition"]["id"]]
+            converted = to_assembly_node_dict(
+                document,
+                asset_origin=node.get("asset_origin"),
+                predefined_interfaces=node.get("predefined_interfaces") or {},
+                economics=node.get("economics"),
+            )
+            if node.get("properties"):
+                converted["properties"] = {
+                    **converted["properties"],
+                    **{k: dict(v) for k, v in node["properties"].items()},
+                }
+            for extra in ("names", "extensions", "position"):
+                if extra in node and node[extra]:
+                    converted[extra] = (
+                        dict(node[extra]) if isinstance(node[extra], Mapping) else node[extra]
+                    )
+            inlined[inst] = converted
+        else:
+            inlined[inst] = node
+    out["devices"] = inlined
+    return out
+
+
 
 def make_synthetic_builder(*, doc, devices, models, series, finance, evaluation, point_count, step_s):
     """Build a compiler fixture with a deliberately short operating horizon."""

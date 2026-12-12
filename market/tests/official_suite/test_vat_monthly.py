@@ -12,7 +12,7 @@ import subprocess
 from decimal import Decimal
 
 import pytest
-from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model
+from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model, inline_assembly_doc
 from _compiler_testkit import make_project_builder as _new_builder
 from bundle_testkit import materialized_file
 from device_testkit import validate_assembly_doc
@@ -158,7 +158,7 @@ def _finance_payload(*, refunds=(), opening="0", basis="tax_inclusive", rules="a
 HEATER_YAML = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.heater, names: {zh-CN: 加热器, en-US: Heater}}
+device: {id: acme.device.heater, category: conversion, names: {zh-CN: 加热器, en-US: Heater}}
 properties:
   efficiency: {value: 0.9, unit: "1", valid_range: {minimum: 0, maximum: 1}}
 interfaces:
@@ -182,7 +182,7 @@ equations:
 TANK_YAML = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.tank, names: {zh-CN: 罐, en-US: Tank}}
+device: {id: acme.device.tank, category: storage, names: {zh-CN: 罐, en-US: Tank}}
 properties:
   soc0: {value: 0.5, unit: "1", valid_range: {minimum: 0, maximum: 1}}
   rated_kw: {value: 60, unit: kW, valid_range: {minimum: 0, maximum: 1000}}
@@ -204,7 +204,7 @@ equations:
 LOAD_YAML = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.load, names: {zh-CN: 负荷, en-US: Load}}
+device: {id: acme.device.load, category: load, names: {zh-CN: 负荷, en-US: Load}}
 properties: {}
 interfaces:
   heat_in:
@@ -227,7 +227,7 @@ equations:
 GRID_YAML = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.grid, names: {zh-CN: 电网, en-US: Grid}}
+device: {id: acme.device.grid, category: boundary, names: {zh-CN: 电网, en-US: Grid}}
 properties: {}
 interfaces:
   supply:
@@ -510,12 +510,11 @@ def _inputs(
             maintenance_tax=maintenance_tax,
         )
     finance = merge_effective(FinanceProfile.from_dict(payload), None)
+    docs = _device_docs(heater_yaml=heater_yaml, grid_yaml=grid_yaml, load_yaml=load_yaml)
     result = validate_assembly_doc(
-        doc,
+        inline_assembly_doc(doc, docs),
         finance_snapshots={"obj-finance": finance},
-        device_documents=_device_docs(
-            heater_yaml=heater_yaml, grid_yaml=grid_yaml, load_yaml=load_yaml
-        ),
+        device_documents=docs,
         operation_years=2,
     )
     assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
@@ -1055,7 +1054,7 @@ def test_vat_maintenance_credit_basis_independent(tmp_path) -> None:
 HEATER_UNBOUNDED_YAML = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.heater, names: {zh-CN: 加热器, en-US: Heater}}
+device: {id: acme.device.heater, category: conversion, names: {zh-CN: 加热器, en-US: Heater}}
 properties:
   efficiency: {value: 0.9, unit: "1", valid_range: {minimum: 0, maximum: 1}}
 interfaces:

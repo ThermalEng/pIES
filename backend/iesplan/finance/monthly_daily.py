@@ -12,16 +12,15 @@ from calendar import monthrange
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 
+from iesplan.core.econ_units import (
+    DAY_POINTS,
+)
+from iesplan.core.econ_units import (
+    price_repeat_cycle_lengths as price_repeat_cycle_lengths,
+)
 from iesplan.core.units import convert as _convert_unit
 
-DAY_POINTS = {"15min": 96, "30min": 48, "1h": 24}
 MONTHS = frozenset(range(1, 13))
-
-
-def price_repeat_cycle_lengths(resolution: str) -> tuple[int, int, int]:
-    """S1 price-series-csv.md: data_repeat 合法周期点数（单日 / 单周 / 365天平年）。"""
-    day = DAY_POINTS[resolution]
-    return (day, day * 7, day * 365)
 
 
 def check_monthly_daily_curves[Points](

@@ -1,43 +1,110 @@
 # 非法样例: asset_origin 非法枚举 → ASM-SYN-005
 schema: ies.assembly
 schema_version: "1.0.0"
-
 assembly:
   id: bad_asset_origin
   name: 非法身份
-
 project_baseline:
   resolution: 1h
-  start_year: 2026
   scenario_mode: single
-
+  start_year: 2026
 devices:
   hp1:
-    definition:
-      id: ies.device.heat_pump
+    names:
+      en-US: Heat Pump
+      zh-CN: 热泵
     asset_origin: legacy
+    source_prototype:
+      id: ies.device.heat_pump
+      revision: 3
     properties:
+      cop:
+        engineering_semantics:
+          description:
+            en-US: "Useful thermal output divided by electric input (dimensionless COP), satisfying heat_out[t] = electricity_in[t] · COP."
+            zh-CN: "有效热或冷输出功率与输入电功率之比 COP（无量纲），满足 heat_out[t] = electricity_in[t] · COP。"
+          impact:
+            en-US: Higher COP lowers electricity use per unit of heat; typical seasonal COP is 2.5–3.5 for air-source and 3.5–4.8 for ground/water-source heat pumps.
+            zh-CN: COP 越高单位制热耗电越少；空气源热泵综合季节能效通常取 2.5～3.5，水源/地源热泵通常取 3.5～4.8。
+          label:
+            en-US: Coefficient of performance
+            zh-CN: 性能系数
+        unit: "1"
+        valid_range:
+          maximum: 6.5
+          minimum: 2.0
+        value: 3.2
       rated_heat_kw:
-        value: 600
+        engineering_semantics:
+          description:
+            en-US: "Sustained useful heating output ceiling Q_rated (kW), bounding heat_out[t] ≤ Q_rated."
+            zh-CN: "热泵机组持续供热出力上界 Q_rated（单位：kW），约束 heat_out[t] ≤ Q_rated。"
+          impact:
+            en-US: Size against design heat demand or optimize as a planning variable; pair with gas boilers or thermal storage for peak shaving.
+            zh-CN: 按设计热负荷规模填写或设为规划容量变量；容量不足时需由燃气锅炉或蓄热罐协同补峰。
+          label:
+            en-US: Rated heating power
+            zh-CN: 额定供热功率
         unit: kW
+        valid_range:
+          maximum: 1000000
+          minimum: 0
+        value: 600
+    interfaces:
+      electricity_in:
+        carrier: electricity
+        engineering_semantics:
+          description:
+            en-US: Active electric power drawn from the electric bus by the heat pump (kW).
+            zh-CN: 热泵压缩机与辅机从电母线吸收的有功电功率（单位：kW）。
+          direction:
+            en-US: Positive (+) flows from the electric bus into the heat pump.
+            zh-CN: 正值（+）表示电功率流入热泵设备。
+          label:
+            en-US: Electricity input
+            zh-CN: 电输入
+        type: in
+        unit: kW
+        valid_range:
+          maximum: null
+          minimum: 0
+      heat_out:
+        carrier: heat
+        engineering_semantics:
+          description:
+            en-US: Useful thermal power supplied to the heating bus (kW).
+            zh-CN: 热泵向供热母线输出的有效热功率（单位：kW）。
+          direction:
+            en-US: Positive (+) supplies thermal power to the heat bus.
+            zh-CN: 正值（+）表示热功率由设备向热母线供给。
+          label:
+            en-US: Heat output
+            zh-CN: 供热输出
+        type: out
+        unit: kW
+        valid_range:
+          maximum:
+            property_ref: rated_heat_kw
+          minimum: 0
     predefined_interfaces: {}
+    equations:
+      relations:
+        - expression: "heat_out[t] = electricity_in[t] * cop"
+          id: heat_conversion
+      variables: {}
 connections: {}
-
 finance:
   ref:
     kind: relative_file
     path: finance/campus.effective-finance.yaml
   profile_id: cn-north-demo
-
 planning:
   objective:
     sense: minimize
     expression: "0"
   variables: {}
   constraints: {}
-
 outputs:
   series: []
   metrics: []
-
 extensions: {}

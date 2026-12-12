@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest  # type: ignore[import-untyped]
 from _compiler_testkit import build_project_model
-from device_testkit import list_devices, validate_assembly_text
+from device_testkit import validate_assembly_text
 from iesplan.computation import CalculationConfig, materialize_non_predictive_series
 from iesplan.finance import effective_from_yaml
 from iesplan.modeling import build_math_contribution
@@ -55,16 +55,14 @@ def chain():
         (d.code, d.params) for d in validated.diagnostics if d.blocking
     ]
     artifact = validated.artifact
-    contributions = {}
-    for doc in list_devices():
-        built = build_math_contribution(doc)
-        assert built.ok, (doc.device.id, built.diagnostics)
-        contributions[doc.device.id] = built.contribution
+    from iesplan.devices import document_from_assembly_node
+
     doc = json.loads(artifact.canonical_text)
-    models = {
-        inst: contributions[dev["definition"]["id"]]
-        for inst, dev in doc["devices"].items()
-    }
+    models = {}
+    for inst, dev in doc["devices"].items():
+        built = build_math_contribution(document_from_assembly_node(inst, dev))
+        assert built.ok, (inst, built.diagnostics)
+        models[inst] = built.contribution
     finance = effective_from_yaml(
         (SAMPLES / "finance" / "campus.effective-finance.yaml").read_text(
             encoding="utf-8"
@@ -92,7 +90,7 @@ def chain():
     assert not mat.pending_predict
     config = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.2.0",
+        generator="ies.generator.highs_milp@1.3.0",
         solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=3600,

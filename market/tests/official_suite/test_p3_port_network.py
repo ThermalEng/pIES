@@ -14,6 +14,7 @@ from iesplan.assembly.rules.solvability import build_buses, run_phase_d
 from iesplan.assembly.schema import AssemblyDevice, AssemblyEdge, AssemblySpec
 from iesplan.computation import CalculationConfig, materialize_non_predictive_series
 from iesplan.core.yamlmini import load as yaml_load
+from iesplan.devices import to_assembly_node_dict
 from iesplan.devices.parser2 import parse_device_model_v2
 from iesplan.finance import FinanceProfile, merge_effective
 from iesplan.modeling import build_math_contribution
@@ -28,7 +29,7 @@ from test_project_model import LOAD_YAML, _evaluation_n, _finance_payload, _isla
 SOURCE = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.network_source, names: {zh-CN: 测试电源, en-US: Test source}}
+device: {id: acme.device.network_source, category: boundary, names: {zh-CN: 测试电源, en-US: Test source}}
 properties: {}
 interfaces:
   power_out: {type: out, carrier: electricity, unit: kW, valid_range: {minimum: 0, maximum: 20}}
@@ -44,7 +45,7 @@ equations:
 ROUTE = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.network_route, names: {zh-CN: 限额传输, en-US: Limited transfer}}
+device: {id: acme.device.network_route, category: network, names: {zh-CN: 限额传输, en-US: Limited transfer}}
 properties:
   capacity: {value: 5, unit: kW, valid_range: {minimum: 0, maximum: 20}}
   efficiency: {value: 0.8, unit: "1", valid_range: {minimum: 0.1, maximum: 1}}
@@ -83,13 +84,13 @@ def _inputs(demand: float = 4.0, parallel_demand: float | None = None):
         built = build_math_contribution(document)
         assert built.ok, built.diagnostics
         models[inst] = built.contribution
-        doc["devices"][inst] = {
-            "definition": {"id": document.device.id}, "asset_origin": "existing",
-            "properties": {},
-            "predefined_interfaces": ({
+        doc["devices"][inst] = to_assembly_node_dict(
+            document,
+            asset_origin="existing",
+            predefined_interfaces=({
                 "electricity_demand": {"mode": "constant", "value": demand},
             } if inst == "load" else {}),
-        }
+        )
     doc["connections"] = {
         "feed": {"from": "source.power_out", "to": "route.power_in"},
         "delivery": {"from": "route.power_out", "to": "load.electricity_in"},
@@ -222,7 +223,10 @@ def test_assembly_and_generation_share_actual_port_membership() -> None:
     artifact, models, series, finance, _config, evaluation = inputs
     doc = json.loads(artifact.canonical_text)
     spec = AssemblySpec(
-        devices=[AssemblyDevice(inst, node["definition"]["id"]) for inst, node in doc["devices"].items()],
+        devices=[
+            AssemblyDevice(inst, node.get("source_prototype", {}).get("id", inst))
+            for inst, node in doc["devices"].items()
+        ],
         edges=[AssemblyEdge(key, node["from"], node["to"]) for key, node in doc["connections"].items()],
     )
     summaries = build_buses(spec, CheckContext(registry=documents))

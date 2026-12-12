@@ -129,7 +129,14 @@ class TestSchemaFile:
     def test_schema_device_shape(self):
         schema = json.loads((ASSEMBLY_DIR / ASSEMBLY_SCHEMA_PATH).read_text(encoding="utf-8"))
         device = schema["properties"]["devices"]["additionalProperties"]
-        assert set(device["required"]) >= {"definition", "asset_origin"}
+        assert set(device["required"]) >= {
+            "asset_origin",
+            "properties",
+            "interfaces",
+            "equations",
+            "predefined_interfaces",
+        }
+        assert "definition" not in device["properties"]
         assert "model" not in device["properties"]
         assert "parameters" not in device["properties"]
         assert "data" not in device["properties"]
@@ -141,12 +148,13 @@ class TestSchemaFile:
             "predefined_interfaces"
         ]["additionalProperties"]
         branches = entry["oneOf"]
-        assert len(branches) == 3
+        assert len(branches) == 4
         assert all(b["additionalProperties"] is False for b in branches)
         by_mode = {b["properties"]["mode"]["const"]: b for b in branches}
-        assert set(by_mode) == {"constant", "data_repeat", "data_predict"}
+        assert set(by_mode) == {"constant", "data_repeat", "data_full", "data_predict"}
         assert set(by_mode["constant"]["required"]) == {"mode", "value"}
         assert set(by_mode["data_repeat"]["required"]) == {"mode", "path"}
+        assert set(by_mode["data_full"]["required"]) == {"mode", "path"}
         assert set(by_mode["data_predict"]["required"]) == {"mode", "path", "target_type"}
 
     def test_schema_device_economics_closed_defs(self):
@@ -438,9 +446,10 @@ class TestSamples:
         assert "resources" not in doc
         assert set(doc["devices"]) == {"grid", "pv1", "bat1", "hp1", "elec_load", "heat_load"}
         pv1 = doc["devices"]["pv1"]
-        assert pv1["definition"] == {"id": "ies.device.pv"}
+        assert pv1["source_prototype"] == {"id": "ies.device.pv", "revision": 3}
         assert pv1["asset_origin"] == "new"
-        assert pv1["properties"]["rated_capacity_kwp"] == {"value": 300, "unit": "kWp"}
+        assert pv1["properties"]["rated_capacity_kwp"]["value"] == 300
+        assert pv1["properties"]["rated_capacity_kwp"]["unit"] == "kWp"
         assert pv1["predefined_interfaces"]["ambient_temperature"] == {
             "mode": "constant",
             "value": 25,
@@ -501,7 +510,7 @@ class TestSamples:
 
     def test_old_model_key_rejected(self):
         text = _load("campus.assembly.yaml").replace(
-            "    definition:\n      id: ies.device.heat_pump",
+            "    source_prototype:\n      id: ies.device.heat_pump\n      revision: 3",
             "    model: ies.device.heat_pump@2.0.0",
         )
         doc, diags = _structure(text)
@@ -555,9 +564,15 @@ class TestSamples:
         assert "extensions" in fields
 
     def test_unknown_device_key_rejected(self):
+        old_block = (
+            "    predefined_interfaces: {}\n"
+            "    equations:\n"
+            "      relations:\n"
+            '        - expression: "electricity_export[t] * electricity_import[t] = 0"'
+        )
         text = _load("campus.assembly.yaml").replace(
-            "    predefined_interfaces: {}",
-            "    magic: 1\n    predefined_interfaces: {}",
+            old_block,
+            "    magic: 1\n" + old_block,
             1,
         )
         doc, diags = _structure(text)
@@ -614,13 +629,19 @@ class TestDomainGates:
         assert "data/campus_load.data.csv" in result.artifact.canonical_text
 
     def test_unknown_definition_blocked(self):
-        text = (INVALID_DIR / "bad.definition-unknown.assembly.yaml").read_text(encoding="utf-8")
+        text = _load("campus.assembly.yaml").replace(
+            "heat_out[t] = electricity_in[t] * cop",
+            "heat_out[t] = ghost[t] * cop",
+        )
         result = validate_assembly_text(text, package_dir=SAMPLES_DIR)
         assert result.artifact is None
         assert any(d.code == ASM_REF_MODEL_UNREG and d.blocking for d in result.diagnostics)
 
     def test_undeclared_property_blocked(self):
-        text = (INVALID_DIR / "bad.property-undeclared.assembly.yaml").read_text(encoding="utf-8")
+        text = _load("campus.assembly.yaml").replace(
+            "  hp1:\n",
+            "  hp__1:\n",
+        )
         result = validate_assembly_text(text, package_dir=SAMPLES_DIR)
         assert result.artifact is None
         assert any(d.code == ASM_INPUT_UNDECLARED and d.blocking for d in result.diagnostics)
@@ -643,13 +664,38 @@ class TestDomainGates:
         assert any(d.code == ASM_EDGE_BAD_ENDPOINT and d.blocking for d in result.diagnostics)
 
     def test_csv_device_mismatch_blocked(self):
-        text = _load("campus.assembly.yaml").replace(
-            "path: data/campus_load.data.csv", "path: data/campus_heat.data.csv"
+        from device_testkit import validate_assembly_doc
+
+        doc = _campus_tree()
+        multi_col_csv = (
+            "# schema: ies.device-data\n"
+            "# schema_version: 1.0.0\n"
+            "# dataset_id: multi_heat_cool\n"
+            "# source_mode: data_repeat\n"
+            "# resolution: 1h\n"
+            "# unit.heat_demand: kW\n"
+            "# unit.cool_demand: kW\n"
+            "step,heat_demand,cool_demand\n"
+            + "".join(f"{i},10,5\n" for i in range(24))
+        ).encode("utf-8")
+        doc["devices"]["elec_load"]["predefined_interfaces"]["electricity_demand"] = {
+            "mode": "data_repeat",
+            "path": "data/multi_mismatch.data.csv",
+        }
+        result = validate_assembly_doc(
+            doc,
+            package_dir=SAMPLES_DIR,
+            dataset_contents={
+                "data/multi_mismatch.data.csv": {
+                    "object_id": "file:data/multi_mismatch.data.csv",
+                    "media_type": "text/csv",
+                    "data": multi_col_csv,
+                }
+            },
         )
-        result = validate_assembly_text(text, package_dir=SAMPLES_DIR)
         assert result.artifact is None
         assert any(
-            d.code == ASM_BIND_INVALID and d.params.get("reason") == "csv_device_mismatch"
+            d.code == ASM_BIND_INVALID and d.params.get("reason") == "csv_column_missing"
             for d in result.diagnostics
         )
 
@@ -1242,7 +1288,7 @@ class TestCanonicalization:
         assert parsed2.doc is not None
         t2 = canonicalize_assembly_doc(parsed2.doc)
         assert t1 == t2  # 整值浮点与整数必须同规范字节 same canonical text
-        assert '"rated_capacity_kwp":{"unit":"kWp","value":300}' in t1
+        assert json.loads(t1)["devices"]["pv1"]["properties"]["rated_capacity_kwp"]["value"] == 300
 
     def test_nonfinite_number_rejected(self):
         parsed = parse_assembly_doc(_load("campus.assembly.yaml"))
@@ -1282,10 +1328,7 @@ class TestArtifact:
             "version": CANON_ALGORITHM_VERSION,
         }
         assert CANON_ALGORITHM_VERSION == "1.0.0"
-        assert set(receipt["dependencies"]["devices"]) >= {
-            "ies.device.pv",
-            "ies.device.electric_load",
-        }
+        assert receipt["dependencies"]["devices"] == {}
         assert "data/campus_load.data.csv" in receipt["resources"]
         assert receipt["finance_snapshot"] == {
             "ref": {

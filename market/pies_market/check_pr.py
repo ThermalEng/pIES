@@ -19,8 +19,10 @@ from typing import Any
 
 from pies_market._common import MarketValidationError, load_strict_yaml
 from pies_market._contracts import (
+    OPTIONAL_DOC_FILENAMES,
     PLUGIN_KINDS,
     MarketError,
+    collect_dir_data_files,
     collect_dir_docs_and_media,
     extract_submission_metadata_from_pr_body,
     load_plugin_manifest,
@@ -34,7 +36,7 @@ from pies_market._contracts import (
     validate_publishers_registry,
     validate_stage_outputs,
 )
-from pies_market.device_validate import validate_device_model_file
+from pies_market.device_validate import build_device_summary, validate_device_model_file
 from pies_market.official_suite import assemble_official_plugin, has_official_inject
 
 META_SCHEMA = "ies.market-artifact-meta"
@@ -90,6 +92,7 @@ class MarketArtifactEntry:
     changelog_path: Path | None = None
     changelog_zh_path: Path | None = None
     media_paths: tuple[tuple[str, Path, str], ...] = ()
+    device_summary: Mapping[str, Any] | None = None
 
 
 def _validate_compatibility(compat: object) -> dict[str, str]:
@@ -767,7 +770,24 @@ def scan_and_validate_artifacts(
 
                 if kind == "device_model":
                     source_path = ver_dir / f"{art_id}.device.yaml"
-                    device_doc = validate_device_model_file(source_path, allow_user_namespace=False)
+                    allowed_root_names = {
+                        "meta.yaml",
+                        f"{art_id}.device.yaml",
+                        "assets",
+                        "data",
+                        *OPTIONAL_DOC_FILENAMES.values(),
+                    }
+                    for child in sorted(ver_dir.iterdir()):
+                        if child.is_symlink():
+                            raise MarketValidationError(f"Symlink forbidden in device directory: {child}")
+                        if child.name not in allowed_root_names:
+                            raise MarketValidationError(
+                                f"Unauthorized entry in device directory {ver_dir}: {child.name!r}"
+                            )
+                    bundled_data = collect_dir_data_files(ver_dir)
+                    device_doc = validate_device_model_file(
+                        source_path, allow_user_namespace=False, bundled_files=bundled_data
+                    )
                     if device_doc["device"]["id"] != art_id:
                         raise MarketValidationError(
                             f"Device YAML id {device_doc['device']['id']!r} mismatches meta {art_id!r}"
@@ -781,6 +801,7 @@ def scan_and_validate_artifacts(
                             f"Device model artifact missing non-empty README.md: {ver_dir}"
                         )
                     docs_map, media_paths = collect_dir_docs_and_media(ver_dir)
+                    device_summary = build_device_summary(device_doc, bundled_files=bundled_data)
                     entries.append(
                         MarketArtifactEntry(
                             id=art_id,
@@ -801,6 +822,7 @@ def scan_and_validate_artifacts(
                             changelog_path=docs_map.get("changelog_en"),
                             changelog_zh_path=docs_map.get("changelog_zh"),
                             media_paths=media_paths,
+                            device_summary=device_summary,
                         )
                     )
                 else:

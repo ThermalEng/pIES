@@ -179,7 +179,7 @@ def check_amount_sources(doc: Mapping, finance, registry: Mapping, diags: list) 
                     )
                     broken = True
                 else:
-                    desc = registry.get((dev.get("definition") or {}).get("id"))
+                    desc = registry.get(inst)
                     if desc is not None:
                         prop_spec = desc.properties.get(source["property"])
                         if prop_spec is None:
@@ -208,7 +208,7 @@ def check_amount_sources(doc: Mapping, finance, registry: Mapping, diags: list) 
                     )
                     broken = True
                 else:
-                    desc = registry.get((dev.get("definition") or {}).get("id"))
+                    desc = registry.get(inst)
                     if desc is not None:
                         spec = desc.interfaces.get(iface)
                         if spec is None or spec.type not in ("in", "out"):

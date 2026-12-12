@@ -99,8 +99,9 @@ def check_system_equations(doc: Mapping, registry: Mapping, diags: list) -> dict
                         kind = entry["kind"]
                         _map(entry, ("kind", "instance", kind))
                         field += ".instance"
-                        instance = doc["devices"][entry["instance"]]
-                        descriptor = registry[instance["definition"]["id"]]
+                        if entry["instance"] not in doc["devices"]:
+                            raise KeyError(entry["instance"])
+                        descriptor = registry[entry["instance"]]
                         field = f"{base}.{category}.{name}.{kind}"
                         table = (
                             descriptor.equations.variables

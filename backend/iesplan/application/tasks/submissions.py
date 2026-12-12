@@ -50,11 +50,6 @@ from iesplan.application.ecosystem import (
     augment_stage_registries_for_user,
     verify_submission_ecosystem_artifacts,
 )
-from iesplan.application.models import (
-    load_project_device_base_ids,
-    load_project_device_documents,
-    project_device_type_ids,
-)
 from iesplan.application.projects import (
     current_version_matches_draft as _current_version_matches_draft,
 )
@@ -84,6 +79,7 @@ from iesplan.core.diagnostics import (
 from iesplan.core.errors import AppError, ConflictError, NotFoundError
 from iesplan.core.idgen import new_id
 from iesplan.core.jsonutil import jsonable
+from iesplan.devices import document_from_assembly_node
 from iesplan.identity.contracts import UserRecord
 from iesplan.project.contracts import ProjectRecord, ProjectVersionRecord
 from iesplan.storage import (
@@ -431,28 +427,26 @@ def _resolve_execution_refs(
     return "ies.backend.result_adapter@1.0.0", executors[0], tuple(descriptor.capabilities or ())
 
 
-def _freeze_device_models(artifact: Any, device_documents: Mapping[str, Any]) -> dict[str, Any]:
-    """逐装配实例数学贡献冻结(``{instance_id: contribution dict}``)。
-
-    实例 → 类型经规范文本 ``devices.<inst>.definition.id`` 唯一确定(闸门
-    已阻断未知类型)；贡献由本次闸门实际解析的设备文档构建，与各校验阶段
-    同一次解析，不二次读取当前目录。构建失败(方程语义阻断)即闸门失败，
-    不建快照、不补默认。同一输入恒得同一字节(``contribution_to_dict``
-    稳定键序)。
-    """
+def _freeze_device_models(artifact: Any) -> dict[str, Any]:
+    """逐自包含装配实例冻结数学贡献（``{instance_id: contribution dict}``）。"""
     doc = json.loads(artifact.canonical_text)
     devices = doc.get("devices") or {}
     frozen: dict[str, Any] = {}
     for inst in sorted(devices):
-        # definition.id 与设备文档由闸门保证：未知类型已阻断，此处直接使用。
-        type_id = (devices[inst].get("definition") or {}).get("id")
-        built = modeling_domain.build_math_contribution(device_documents[type_id])
+        node_doc = document_from_assembly_node(inst, devices[inst])
+        built = modeling_domain.build_math_contribution(node_doc)
         if not built.ok or built.contribution is None:
             raise AssemblyValidationError(
                 list(built.diagnostics),
                 message=f"设备数学贡献构建失败: {inst!r}",
             )
-        frozen[inst] = modeling_domain.contribution_to_dict(built.contribution)
+        contrib = modeling_domain.contribution_to_dict(built.contribution)
+        src_proto = devices[inst].get("source_prototype")
+        if isinstance(src_proto, Mapping) and isinstance(src_proto.get("id"), str) and src_proto["id"]:
+            contrib["device_id"] = src_proto["id"]
+        else:
+            contrib["device_id"] = inst
+        frozen[inst] = contrib
     return frozen
 
 
@@ -623,24 +617,13 @@ def _assemble_snapshot(
         random_seed = _derive_random_seed(version.id)
     dataset_ids = _referenced_snapshot_dataset_ids(db, project_id, content)
     extensions = dict(content.get("extensions") or {})
-    project_model_ids = project_device_type_ids(db, content)
-    consumed_local_device_ids: set[str] = set()
-    for dev in (content.get("model") or {}).get("devices") or ():
-        if not isinstance(dev, Mapping):
-            continue
-        dtype = dev.get("device_type")
-        if not isinstance(dtype, str) or not dtype or dtype in project_model_ids:
-            continue
-        consumed_local_device_ids.add(dtype)
+    extensions.pop("local_device_models", None)
 
-    frozen_local_devices, local_device_docs = verify_submission_ecosystem_artifacts(
+    verify_submission_ecosystem_artifacts(
         db,
         user_id=actor.id,
         calc_config=calc_config,
-        device_type_ids=consumed_local_device_ids,
     )
-    if frozen_local_devices:
-        extensions["local_device_models"] = frozen_local_devices
 
     (
         predictor_registry,
@@ -681,7 +664,6 @@ def _assemble_snapshot(
         content,
         task_type,
         operation_years=evaluation.operation_years,
-        local_device_documents=local_device_docs,
     )
     assert gate.artifact is not None
     artifact = gate.artifact
@@ -692,7 +674,7 @@ def _assemble_snapshot(
     check_comparison_inputs(
         evaluation, artifact, effective, selected_ref, generator_capabilities,
     )
-    device_models = _freeze_device_models(artifact, gate.device_documents)
+    device_models = _freeze_device_models(artifact)
     # 提交边界运营期覆盖核对(装配不核对点数; 已确认运营年限后在此阻断):
     # 规范文本基线 + 设备端口时变序列点数 == 运营期总点数。
     _check_submit_coverage(db=db, artifact=artifact, evaluation=frozen_evaluation)
@@ -1565,15 +1547,6 @@ def _assembly_gate(
     require_project(db, project_id)
     export_content["name"] = f"project_{project_id}"
     contents = _dataset_contents_for(db, project_id, content)
-    # 本项目已保存模型: 按版本内容精确引用一次读取并经构造器/校验器同一次
-    # 合并解析; 本地生态设备已在上游 FOR UPDATE 锁后以精确版本注入,
-    # 冻结链继续消费闸门结果, 不二次读取当前模型清单。
-    device_documents = load_project_device_documents(db, content)
-    device_base_ids = load_project_device_base_ids(db, content)
-    if local_device_documents:
-        for stable_id, local_doc in local_device_documents.items():
-            device_documents.setdefault(stable_id, local_doc)
-            device_base_ids.setdefault(stable_id, stable_id)
     result = validate_project_export(
         export_content,
         dataset_contents=contents,
@@ -1581,8 +1554,6 @@ def _assembly_gate(
         planning=planning,
         finance_snapshots=finance_snapshots,
         operation_years=operation_years,
-        device_documents=device_documents,
-        device_base_ids=device_base_ids,
     )
     if result.artifact is None:
         raise AssemblyValidationError(result.diagnostics)
@@ -1640,7 +1611,6 @@ def _dataset_contents_for(
         qr = ver.quality_report
         if isinstance(qr, Mapping) and qr.get("schema") == "ies.device-data":
             entry["meta"] = {
-                "device_id": qr.get("device_id"),
                 "source_mode": qr.get("source_mode"),
                 "resolution": qr.get("resolution") or ver.resolution,
                 "row_count": qr.get("row_count", data_file.row_count),

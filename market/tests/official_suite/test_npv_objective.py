@@ -12,7 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model
+from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model, inline_assembly_doc
 from bundle_testkit import materialized_file
 from device_testkit import validate_assembly_doc
 from iesplan.assembly import parse_assembly_doc
@@ -131,7 +131,7 @@ def _finance_payload() -> dict:
 HEATER_YAML = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.heater, names: {zh-CN: 加热器, en-US: Heater}}
+device: {id: acme.device.heater, category: conversion, names: {zh-CN: 加热器, en-US: Heater}}
 properties:
   efficiency: {value: 0.9, unit: "1", valid_range: {minimum: 0, maximum: 1}}
 interfaces:
@@ -147,7 +147,7 @@ equations:
 TANK_YAML = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.tank, names: {zh-CN: 罐, en-US: Tank}}
+device: {id: acme.device.tank, category: storage, names: {zh-CN: 罐, en-US: Tank}}
 properties:
   soc0: {value: 0.5, unit: "1", valid_range: {minimum: 0, maximum: 1}}
   rated_kw: {value: 60, unit: kW, valid_range: {minimum: 0, maximum: 1000}}
@@ -169,7 +169,7 @@ equations:
 LOAD_YAML = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.load, names: {zh-CN: 负荷, en-US: Load}}
+device: {id: acme.device.load, category: load, names: {zh-CN: 负荷, en-US: Load}}
 properties: {}
 interfaces:
   heat_in: {type: in, carrier: heat, unit: kW, valid_range: {minimum: 0, maximum: null}}
@@ -188,7 +188,7 @@ equations:
 GRID_YAML = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.grid, names: {zh-CN: 电网, en-US: Grid}}
+device: {id: acme.device.grid, category: boundary, names: {zh-CN: 电网, en-US: Grid}}
 properties: {}
 interfaces:
   supply:
@@ -395,10 +395,11 @@ def _device_documents():
 def _issued_artifact(doc: dict, finance, device_ids: tuple[str, ...]):
     """公开装配入口签发产物（不断言之外的手工装配不再使用）。"""
     documents = _device_documents()
+    docs_subset = {key: documents[key] for key in device_ids}
     result = validate_assembly_doc(
-        doc,
+        inline_assembly_doc(doc, docs_subset),
         finance_snapshots={"obj-finance": finance},
-        device_documents={key: documents[key] for key in device_ids},
+        device_documents=docs_subset,
         operation_years=2,
     )
     assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
@@ -679,7 +680,7 @@ CHOICE_FIXED = 10.0
 GEN_YAML = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.gen, names: {zh-CN: 发电机, en-US: Generator}}
+device: {id: acme.device.gen, category: generation, names: {zh-CN: 发电机, en-US: Generator}}
 properties:
   cap_kw: {value: 10, unit: kW, valid_range: {minimum: 0, maximum: 100}}
 interfaces:

@@ -50,6 +50,7 @@
                 "maxItems": 10,
                 "items": { "$ref": "#/$defs/media_item" }
               },
+              "device_summary": { "$ref": "#/$defs/device_summary" },
               "sha256": { "$ref": "#/$defs/sha256_hex" },
               "size_bytes": { "type": "integer", "minimum": 1 }
             }
@@ -165,6 +166,91 @@
         "url": { "$ref": "#/$defs/relative_path" },
         "media_type": { "enum": ["image/svg+xml", "image/png", "image/jpeg", "image/webp"] },
         "caption": { "$ref": "#/$defs/localized_name" }
+      }
+    },
+    "device_summary_port": {
+      "type": "object",
+      "required": ["id", "type", "carrier", "unit"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": { "enum": ["in", "out", "bidirectional", "predefined", "blind"] },
+        "carrier": { "type": "string", "minLength": 1 },
+        "unit": { "type": "string", "minLength": 1 },
+        "label": { "$ref": "#/$defs/localized_name" }
+      }
+    },
+    "device_summary_property": {
+      "type": "object",
+      "required": ["id", "value", "unit"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "value": { "type": ["number", "string", "boolean"] },
+        "unit": { "type": "string", "minLength": 1 },
+        "label": { "$ref": "#/$defs/localized_name" }
+      }
+    },
+    "device_summary_seed_dataset": {
+      "type": "object",
+      "required": ["path", "kind", "resolution", "point_count"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "$ref": "#/$defs/relative_path" },
+        "kind": { "enum": ["device_data", "price_series"] },
+        "resolution": { "enum": ["15min", "30min", "1h"] },
+        "point_count": { "type": "integer", "minimum": 1 },
+        "unit": { "type": "string", "minLength": 1 },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "unit"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "unit": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "device_summary": {
+      "type": "object",
+      "required": [
+        "category",
+        "tier",
+        "tags",
+        "carriers",
+        "ports",
+        "key_properties",
+        "has_economics",
+        "seed_datasets"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "enum": ["boundary", "generation", "conversion", "storage", "load", "network"]
+        },
+        "tier": { "enum": ["generic", "specialized"] },
+        "tags": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "asset_origin": { "type": ["string", "null"], "enum": ["existing", "new", null] },
+        "carriers": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "ports": { "type": "array", "items": { "$ref": "#/$defs/device_summary_port" } },
+        "key_properties": {
+          "type": "array",
+          "maxItems": 6,
+          "items": { "$ref": "#/$defs/device_summary_property" }
+        },
+        "has_economics": { "type": "boolean" },
+        "economics_summary": {
+          "type": ["object", "null"],
+          "additionalProperties": true
+        },
+        "seed_datasets": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/device_summary_seed_dataset" }
+        }
       }
     }
   }

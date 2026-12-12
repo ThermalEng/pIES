@@ -30,7 +30,7 @@ import pytest  # type: ignore[import-untyped]
 from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model  # noqa: E402
 from assembly_fixture import declare_compute_device  # noqa: E402
 from auth_helpers import make_user  # noqa: E402
-from device_testkit import validate_project_export  # noqa: E402
+from device_testkit import make_draft_device, validate_project_export  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from iesplan.api import projects as projects_api  # noqa: E402
 from iesplan.api import tasks as tasks_api  # noqa: E402
@@ -114,7 +114,6 @@ def _full_csv(n1: int, v1: float, n2: int, v2: float) -> bytes:
         "# schema: ies.device-data",
         "# schema_version: 1.0.0",
         "# dataset_id: load_full_two_years",
-        "# device_id: ies.device.electric_load",
         "# source_mode: data_full",
         "# resolution: 1h",
         "# unit.electricity_demand: kW",
@@ -138,29 +137,29 @@ def _gate_full_artifact(raw: bytes):
         "name": "decl_gate_full",
         "model": {
             "devices": [
-                {
-                    "name": "grid1",
-                    "device_type": "ies.device.grid_connection",
-                    "kind": "existing",
-                    "params": {"max_import_power_kw": 800, "max_export_power_kw": 200},
-                    "economics": _grid_const_economics(),
-                },
-                {
-                    "name": "hp1",
-                    "device_type": "ies.device.heat_pump",
-                    "kind": "new",
-                    "params": {"rated_heat_kw": 600, "cop": 3.5},
-                    "economics": _HP_ECONOMICS,
-                },
-                {
-                    "name": "load1",
-                    "device_type": "ies.device.electric_load",
-                    "kind": "new",
-                    "params": {
+                make_draft_device(
+                    "grid1",
+                    "ies.device.grid_connection",
+                    asset_origin="existing",
+                    params={"max_import_power_kw": 800, "max_export_power_kw": 200},
+                    economics=_grid_const_economics(),
+                ),
+                make_draft_device(
+                    "hp1",
+                    "ies.device.heat_pump",
+                    asset_origin="new",
+                    params={"rated_heat_kw": 600, "cop": 3.5},
+                    economics=_HP_ECONOMICS,
+                ),
+                make_draft_device(
+                    "load1",
+                    "ies.device.electric_load",
+                    asset_origin="new",
+                    params={
                         "peak_power_kw": 200,
                         "electricity_demand": {"mode": "data_full", "dataset_version_id": 9},
                     },
-                },
+                ),
             ],
             "connections": [
                 {
@@ -350,32 +349,32 @@ def _prepare_full_project(client: TestClient, db: Session, user, raw: bytes) -> 
             "id": "fixture-declare-grid",
             "unit": "model",
             "type": "model.upsert_device",
-            "payload": {
-                "name": "grid1",
-                "device_type": "ies.device.grid_connection",
-                "kind": "existing",
-                "params": {"max_import_power_kw": 800, "max_export_power_kw": 200},
-                "economics": _grid_const_economics(),
-                "position": {"x": 0.0, "y": 0.0},
-            },
+            "payload": make_draft_device(
+                "grid1",
+                "ies.device.grid_connection",
+                asset_origin="existing",
+                params={"max_import_power_kw": 800, "max_export_power_kw": 200},
+                economics=_grid_const_economics(),
+                position={"x": 0.0, "y": 0.0},
+            ),
         },
         {
             "id": "fixture-declare-load1",
             "unit": "model",
             "type": "model.upsert_device",
-            "payload": {
-                "name": "load1",
-                "device_type": "ies.device.electric_load",
-                "kind": "new",
-                "params": {
+            "payload": make_draft_device(
+                "load1",
+                "ies.device.electric_load",
+                asset_origin="new",
+                params={
                     "peak_power_kw": 200,
                     "electricity_demand": {
                         "mode": "data_full",
                         "dataset_version_id": vid,
                     },
                 },
-                "position": {"x": 2.0, "y": 0.0},
-            },
+                position={"x": 2.0, "y": 0.0},
+            ),
         },
         {
             "id": "fixture-connect-load1",
@@ -508,7 +507,7 @@ class TestFullHorizonTrueSolve:
 STORE_YAML = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.store, names: {zh-CN: 储能, en-US: Store}}
+device: {id: acme.device.store, category: storage, names: {zh-CN: 储能, en-US: Store}}
 properties:
   soc0: {value: 200, unit: kWh, valid_range: {minimum: 0, maximum: 1000}}
   cap_kwh: {value: 400, unit: kWh, valid_range: {minimum: 0, maximum: 1000}}
@@ -695,14 +694,14 @@ def _prepare_predict_n2(client: TestClient, db: Session, user) -> int:
             "id": "fixture-declare-grid",
             "unit": "model",
             "type": "model.upsert_device",
-            "payload": {
-                "name": "grid1",
-                "device_type": "ies.device.grid_connection",
-                "kind": "existing",
-                "params": {"max_import_power_kw": 800, "max_export_power_kw": 200},
-                "economics": _grid_const_economics(),
-                "position": {"x": 0.0, "y": 0.0},
-            },
+            "payload": make_draft_device(
+                "grid1",
+                "ies.device.grid_connection",
+                asset_origin="existing",
+                params={"max_import_power_kw": 800, "max_export_power_kw": 200},
+                economics=_grid_const_economics(),
+                position={"x": 0.0, "y": 0.0},
+            ),
         }
     )
     for i, dev in enumerate(vids):
@@ -711,11 +710,11 @@ def _prepare_predict_n2(client: TestClient, db: Session, user) -> int:
                 "id": f"fixture-declare-{dev}",
                 "unit": "model",
                 "type": "model.upsert_device",
-                "payload": {
-                    "name": dev,
-                    "device_type": "ies.device.electric_load",
-                    "kind": "new",
-                    "params": {
+                "payload": make_draft_device(
+                    dev,
+                    "ies.device.electric_load",
+                    asset_origin="new",
+                    params={
                         "peak_power_kw": 200,
                         "electricity_demand": {
                             "mode": "data_predict",
@@ -723,8 +722,8 @@ def _prepare_predict_n2(client: TestClient, db: Session, user) -> int:
                             "target_type": "load",
                         },
                     },
-                    "position": {"x": 2.0, "y": float(i)},
-                },
+                    position={"x": 2.0, "y": float(i)},
+                ),
             }
         )
         commands.append(
@@ -825,7 +824,7 @@ class TestGeneratorEmptySeriesHorizon:
         finance = merge_effective(FinanceProfile.from_dict(payload), None)
         config = CalculationConfig(
             mode="planning",
-            generator="ies.generator.highs_milp@1.2.0",
+            generator="ies.generator.highs_milp@1.3.0",
             solver="ies.solver.highs@1.16.1",
             precision="medium",
             time_limit_seconds=600,
@@ -979,12 +978,12 @@ def _prepare_tou_project(client: TestClient, db: Session, user, raw: bytes) -> t
             "id": "fixture-declare-grid",
             "unit": "model",
             "type": "model.upsert_device",
-            "payload": {
-                "name": "grid1",
-                "device_type": "ies.device.grid_connection",
-                "kind": "existing",
-                "params": {"max_import_power_kw": 800, "max_export_power_kw": 200},
-                "economics": {
+            "payload": make_draft_device(
+                "grid1",
+                "ies.device.grid_connection",
+                asset_origin="existing",
+                params={"max_import_power_kw": 800, "max_export_power_kw": 200},
+                economics={
                     "energy_tariffs": {
                         "electricity_import": {
                             "direction": "purchase",
@@ -1010,26 +1009,26 @@ def _prepare_tou_project(client: TestClient, db: Session, user, raw: bytes) -> t
                         },
                     }
                 },
-                "position": {"x": 0.0, "y": 0.0},
-            },
+                position={"x": 0.0, "y": 0.0},
+            ),
         },
         {
             "id": "fixture-declare-load1",
             "unit": "model",
             "type": "model.upsert_device",
-            "payload": {
-                "name": "load1",
-                "device_type": "ies.device.electric_load",
-                "kind": "new",
-                "params": {
+            "payload": make_draft_device(
+                "load1",
+                "ies.device.electric_load",
+                asset_origin="new",
+                params={
                     "peak_power_kw": 200,
                     "electricity_demand": {
                         "mode": "data_full",
                         "dataset_version_id": vid,
                     },
                 },
-                "position": {"x": 2.0, "y": 0.0},
-            },
+                position={"x": 2.0, "y": 0.0},
+            ),
         },
         {
             "id": "fixture-connect-load1",
@@ -1175,7 +1174,6 @@ def _annual_csv(dataset_id: str, device_id: str, column: str, unit: str, value: 
         "# schema: ies.device-data",
         "# schema_version: 1.0.0",
         f"# dataset_id: {dataset_id}",
-        f"# device_id: {device_id}",
         "# source_mode: data_full",
         "# resolution: 1h",
         f"# unit.{column}: {unit}",
@@ -1286,46 +1284,42 @@ def _prepare_build_project(
             "id": "fixture-declare-grid",
             "unit": "model",
             "type": "model.upsert_device",
-            "payload": {
-                "name": "grid1",
-                "device_type": "ies.device.grid_connection",
-                "kind": "existing",
-                "params": {"max_import_power_kw": 800, "max_export_power_kw": 200},
-                "economics": _grid_const_economics(),
-                "position": {"x": 0.0, "y": 0.0},
-            },
+            "payload": make_draft_device(
+                "grid1",
+                "ies.device.grid_connection",
+                asset_origin="existing",
+                params={"max_import_power_kw": 800, "max_export_power_kw": 200},
+                economics=_grid_const_economics(),
+                position={"x": 0.0, "y": 0.0},
+            ),
         },
         {
             "id": "fixture-declare-load1",
             "unit": "model",
             "type": "model.upsert_device",
-            "payload": {
-                "name": "load1",
-                "device_type": "ies.device.electric_load",
-                "kind": "new",
-                "params": {
+            "payload": make_draft_device(
+                "load1",
+                "ies.device.electric_load",
+                asset_origin="new",
+                params={
                     "peak_power_kw": 200,
                     "electricity_demand": {
                         "mode": "data_full",
                         "dataset_version_id": load_vid,
                     },
                 },
-                "position": {"x": 2.0, "y": 0.0},
-            },
+                position={"x": 2.0, "y": 0.0},
+            ),
         },
         {
             "id": "fixture-declare-pv1",
             "unit": "model",
             "type": "model.upsert_device",
-            "payload": {
-                "name": "pv1",
-                "device_type": "ies.device.pv",
-                "kind": "new",
-                "params": {
-                    # temp_coeff 置 0（无温度折减；属性覆盖取标量，单位从 descriptor）：
-                    # 本测试只验收首年建设容量不验收温度折减（温度口径见
-                    # test_project_model.py 的参考温度测试；目录方程已用
-                    # stc_reference_temperature 属性修正 K/°C 口径）。
+            "payload": make_draft_device(
+                "pv1",
+                "ies.device.pv",
+                asset_origin="new",
+                params={
                     "temp_coeff": 0,
                     "solar_irradiance": {
                         "mode": "data_full",
@@ -1336,9 +1330,9 @@ def _prepare_build_project(
                         "dataset_version_id": temp_vid,
                     },
                 },
-                "economics": pv_economics,
-                "position": {"x": 1.0, "y": 1.0},
-            },
+                economics=pv_economics,
+                position={"x": 1.0, "y": 1.0},
+            ),
         },
         {
             "id": "fixture-connect-pv-load",
@@ -1549,7 +1543,6 @@ def _heat_demand_csv() -> bytes:
         "# schema: ies.device-data",
         "# schema_version: 1.0.0",
         "# dataset_id: heat_two_years",
-        "# device_id: ies.device.heat_load",
         "# source_mode: data_full",
         "# resolution: 1h",
         "# unit.heat_demand: kW",
@@ -1581,44 +1574,46 @@ def _prepare_hp_project(client: TestClient, db: Session, user) -> int:
             "id": "fixture-declare-grid",
             "unit": "model",
             "type": "model.upsert_device",
-            "payload": {
-                "name": "grid1",
-                "device_type": "ies.device.grid_connection",
-                "kind": "existing",
-                "params": {"max_import_power_kw": 800, "max_export_power_kw": 200},
-                "economics": _grid_const_economics(),
-                "position": {"x": 0.0, "y": 0.0},
-            },
+            "payload": make_draft_device(
+                "grid1",
+                "ies.device.grid_connection",
+                asset_origin="existing",
+                params={"max_import_power_kw": 800, "max_export_power_kw": 200},
+                economics=_grid_const_economics(),
+                position={"x": 0.0, "y": 0.0},
+            ),
         },
         {
             "id": "fixture-declare-hp1",
             "unit": "model",
             "type": "model.upsert_device",
-            "payload": {
-                "name": "hp1",
-                "device_type": "ies.device.heat_pump",
-                "kind": "new",
-                "params": {},
-                "position": {"x": 1.0, "y": 1.0},
-            },
+            "payload": make_draft_device(
+                "hp1",
+                "ies.device.heat_pump",
+                asset_origin="new",
+                params={},
+                economics={},
+                position={"x": 1.0, "y": 1.0},
+            ),
         },
         {
             "id": "fixture-declare-heat-load",
             "unit": "model",
             "type": "model.upsert_device",
-            "payload": {
-                "name": "heat_load1",
-                "device_type": "ies.device.heat_load",
-                "kind": "new",
-                "params": {
+            "payload": make_draft_device(
+                "heat_load1",
+                "ies.device.heat_load",
+                asset_origin="new",
+                params={
                     "peak_heat_kw": 200,
                     "heat_demand": {
                         "mode": "data_full",
                         "dataset_version_id": heat_vid,
                     },
                 },
-                "position": {"x": 2.0, "y": 0.0},
-            },
+                economics={},
+                position={"x": 2.0, "y": 0.0},
+            ),
         },
         {
             "id": "fixture-connect-grid-hp",

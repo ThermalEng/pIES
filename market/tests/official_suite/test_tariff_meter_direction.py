@@ -9,7 +9,7 @@ from __future__ import annotations
 from copy import deepcopy
 
 import pytest
-from _compiler_testkit import build_project_model_package
+from _compiler_testkit import build_project_model_package, inline_assembly_doc
 from device_testkit import validate_assembly_doc
 from iesplan.computation import CalculationConfig, materialize_non_predictive_series
 from iesplan.core.yamlmini import dump as yaml_dump
@@ -85,7 +85,7 @@ def _case(interface: str, direction: str, price: str = "0.7", *, bad_unit=False,
         assert result.ok, result.diagnostics
         documents[result.document.device.id] = result.document
     checked = validate_assembly_doc(
-        doc,
+        inline_assembly_doc(doc, documents),
         finance_snapshots={"obj-finance": finance},
         device_documents=documents,
         operation_years=2,

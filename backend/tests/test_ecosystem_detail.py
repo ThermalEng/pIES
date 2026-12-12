@@ -14,7 +14,7 @@ import httpx
 import pytest
 import yaml
 from auth_helpers import login_headers, make_user
-from device_testkit import official_device_path
+from device_testkit import read_official_device_yaml
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
@@ -267,7 +267,7 @@ def test_official_suite_cold_start_and_detail_asset_endpoints(
     gen_detail = client.get(f"/api/ecosystem/artifacts/{gen.id}/detail", headers=eng_headers)
     assert gen_detail.status_code == 200
     gd = gen_detail.json()
-    assert "1.2.0" in gd["docs"]["changelog_en"]
+    assert "1.3.0" in gd["docs"]["changelog_en"]
     assert gd["media"][0]["path"] == "assets/overview.svg"
     gen_svg = client.get(gd["media"][0]["url"], headers=eng_headers)
     assert gen_svg.status_code == 200 and b"<svg" in gen_svg.content
@@ -291,7 +291,7 @@ def test_malicious_svg_rejected_on_plugin_and_device_import(db: Session) -> None
             job_runner_client=_make_fake_job_runner(),
         )
 
-    dev_yaml = official_device_path("ies.device.heat_pump").read_text(encoding="utf-8")
+    dev_yaml = read_official_device_yaml("ies.device.heat_pump")
     with pytest.raises(EcosystemValidationError, match="禁止的 SVG 脚本"):
         ecosystem_app.import_device_model_case(
             db,
@@ -350,9 +350,9 @@ def test_non_disruptive_docs_sync_preserves_disabled_artifacts(
         eng = identity_app.create_user(
             db, "eng_sync", "Test12345", role="engineer", force_password_change=False
         )
-        dev_yaml = official_device_path("ies.device.heat_pump").read_bytes()
+        dev_yaml = read_official_device_yaml("ies.device.heat_pump").encode("utf-8")
         hp_res = ecosystem_app.import_device_model_case(
-            db, admin, yaml_text=dev_yaml, revision=2, source_origin="offline_import"
+            db, admin, yaml_text=dev_yaml, revision=3, source_origin="offline_import"
         )
         # Simulate an older DB record without docs/media where admin disabled it
         ecosystem_domain.update_artifact(

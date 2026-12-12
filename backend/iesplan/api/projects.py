@@ -103,6 +103,27 @@ class ApplyResultRequest(BaseModel):
     description: str | None = Field(default=None, max_length=2000)
 
 
+class SaveDeviceToLibraryRequest(BaseModel):
+    """画布设备节点另存为设备库原型请求体（1.9.0）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    slug: str = Field(min_length=1, max_length=64)
+    category: Literal[
+        "boundary",
+        "generation",
+        "conversion",
+        "storage",
+        "load",
+        "network",
+    ]
+    tier: Literal["generic", "specialized"] = "specialized"
+    tags: list[str] = Field(default_factory=list)
+    include_economics: bool = False
+    include_seed_data: bool = False
+    revision: int = Field(default=1, ge=1)
+
+
 # ---------------------------------------------------------------------------
 # 路由
 # ---------------------------------------------------------------------------
@@ -299,6 +320,33 @@ def delete_project_endpoint(
     user: CurrentUser,
 ) -> None:
     project_ops.delete_project(db, user, project_id)
+
+
+@router.post(
+    "/{project_id}/devices/{device_name}/save-to-library",
+    status_code=201,
+    summary="将画布自包含设备节点另存为设备库原型",
+)
+def save_device_to_library_endpoint(
+    project_id: int,
+    device_name: str,
+    payload: SaveDeviceToLibraryRequest,
+    db: Annotated[Session, Depends(get_request_db)],
+    user: CurrentUser,
+) -> dict[str, Any]:
+    return project_ops.save_device_to_library_case(
+        db,
+        user,
+        project_id,
+        device_name,
+        slug=payload.slug,
+        category=payload.category,
+        tier=payload.tier,
+        tags=payload.tags,
+        include_economics=payload.include_economics,
+        include_seed_data=payload.include_seed_data,
+        revision=payload.revision,
+    )
 
 # ---------------------------------------------------------------------------
 # 项目包导入(校验提案 → 确认导入, 每次新项目身份)

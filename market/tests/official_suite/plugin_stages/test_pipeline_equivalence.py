@@ -23,7 +23,7 @@ from _plugin_testkit import (
     write_normalized_stage_input,
 )
 from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
-from device_testkit import list_devices, validate_assembly_text
+from device_testkit import validate_assembly_text
 from iesplan.computation import (
     PRIMAL_SOLUTION_OUTPUT_PATH,
     CalculationConfig,
@@ -92,16 +92,14 @@ def _load_campus_inputs(*, assembly_text: str | None = None, samples_dir: Path =
     assert validated.ok, [(d.code, d.params) for d in validated.diagnostics if d.blocking]
     artifact = validated.artifact
 
-    contributions = {}
-    for dev in list_devices():
-        built = build_math_contribution(dev)
-        assert built.ok, (dev.device.id, built.diagnostics)
-        contributions[dev.device.id] = built.contribution
+    from iesplan.devices import document_from_assembly_node
 
     doc = json.loads(artifact.canonical_text)
-    models = {
-        inst: contributions[dev["definition"]["id"]] for inst, dev in doc["devices"].items()
-    }
+    models = {}
+    for inst, dev in doc["devices"].items():
+        built = build_math_contribution(document_from_assembly_node(inst, dev))
+        assert built.ok, (inst, built.diagnostics)
+        models[inst] = built.contribution
     finance = effective_from_yaml(
         (samples_dir / "finance" / "campus.effective-finance.yaml").read_text(
             encoding="utf-8"
@@ -194,7 +192,7 @@ def test_campus_full_pipeline_equivalence(tmp_path: Path) -> None:
         generator=GENERATOR_REF,
         solver=SOLVER_REF,
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}},),
         precision="medium",
         time_limit_seconds=600,
         options={"generator": {}, "solver": {}},
@@ -376,7 +374,7 @@ def test_four_stage_pipeline_with_grouped_joint_predictor_equivalence(tmp_path: 
         generator=GENERATOR_REF,
         solver=SOLVER_REF,
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}},),
         precision="medium",
         time_limit_seconds=600,
         options={"generator": {}, "solver": {}},
@@ -580,7 +578,7 @@ def test_third_party_mps_solver_replaceability(tmp_path: Path) -> None:
         generator=GENERATOR_REF,
         solver="acme.solver.custom_mps@1.0.0",
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}},),
         precision="medium",
         time_limit_seconds=120,
         options={"generator": {}, "solver": {}},
@@ -732,7 +730,7 @@ def test_infeasible_model_pipeline_produces_non_feasible_solution_and_blocks_eva
         generator=GENERATOR_REF,
         solver=SOLVER_REF,
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}},),
         precision="medium",
         time_limit_seconds=600,
         options={"generator": {}, "solver": {}},

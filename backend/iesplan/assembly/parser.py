@@ -54,24 +54,34 @@ TOP_SECTIONS: tuple[str, ...] = (
 
 _ASSEMBLY_KEYS: tuple[str, ...] = ("id", "name")
 _BASELINE_KEYS: tuple[str, ...] = ("resolution", "start_year", "scenario_mode")
-#: 设备实例键（1.8.0 内聚经济配置）
+#: 设备实例键（1.9.0 自包含节点）
 _DEVICE_KEYS: tuple[str, ...] = (
-    "definition",
+    "names",
+    "source_prototype",
     "asset_origin",
     "properties",
+    "interfaces",
+    "equations",
     "predefined_interfaces",
     "economics",
+    "extensions",
 )
 #: 存量/新增身份(不得推断，缺失阻断)
 _ASSET_ORIGINS: tuple[str, ...] = ("existing", "new")
 #: 预定义来源模式判别联合
 _PREDEFINED_MODES: tuple[str, ...] = ("constant", "data_repeat", "data_full", "data_predict")
-#: 各模式允许的精确键集合(缺少/多余一律拒绝，无默认)
-_PREDEFINED_KEYS: dict[str, frozenset] = {
+#: 各模式允许的必填/可选精确键集合
+_PREDEFINED_REQUIRED_KEYS: dict[str, frozenset] = {
     "constant": frozenset({"mode", "value"}),
     "data_repeat": frozenset({"mode", "path"}),
     "data_full": frozenset({"mode", "path"}),
     "data_predict": frozenset({"mode", "path", "target_type"}),
+}
+_PREDEFINED_ALLOWED_KEYS: dict[str, frozenset] = {
+    "constant": frozenset({"mode", "value"}),
+    "data_repeat": frozenset({"mode", "path", "column"}),
+    "data_full": frozenset({"mode", "path", "column"}),
+    "data_predict": frozenset({"mode", "path", "target_type", "column"}),
 }
 
 #: finance.ref kind 判别联合(object 精确对象引用 / 包内 relative_file)
@@ -377,7 +387,18 @@ class _DocBuilder:
         m = self._require_map(value, field)
         if m is None:
             return
-        self._build_definition(m.get("definition"), f"{field}.definition")
+        if "names" in m and m["names"] is not None:
+            nmap = self._require_map(m["names"], f"{field}.names")
+            if nmap is not None:
+                for nk, nv in nmap.items():
+                    if not isinstance(nv, str) or not nv.strip():
+                        self._diag(
+                            ASM_SYN_TYPE,
+                            f"{field}.names.{nk}",
+                            {"reason": "expected_non_empty_string"},
+                        )
+        if "source_prototype" in m and m["source_prototype"] is not None:
+            self._build_source_prototype(m["source_prototype"], f"{field}.source_prototype")
         if "asset_origin" not in m:
             self._diag(
                 ASM_SYN_FIELD,
@@ -386,6 +407,13 @@ class _DocBuilder:
             )
         else:
             self._enum(m.get("asset_origin"), _ASSET_ORIGINS, f"{field}.asset_origin")
+        for req in ("properties", "interfaces", "equations", "predefined_interfaces"):
+            if req not in m or m[req] is None:
+                self._diag(
+                    ASM_SYN_FIELD,
+                    f"{field}.{req}",
+                    {"reason": "missing_field", "key": req},
+                )
         for key in m:
             if key not in _DEVICE_KEYS:
                 self._diag(ASM_SYN_PARSE, f"{field}.{key}", {"reason": "unknown_key", "key": key})
@@ -395,6 +423,10 @@ class _DocBuilder:
             if pmap is not None:
                 for name, entry in pmap.items():
                     self._build_property(entry, f"{field}.properties.{name}")
+        if m.get("interfaces") is not None:
+            self._require_map(m.get("interfaces"), f"{field}.interfaces")
+        if m.get("equations") is not None:
+            self._require_map(m.get("equations"), f"{field}.equations")
         predef = m.get("predefined_interfaces")
         if predef is not None:
             pmap = self._require_map(predef, f"{field}.predefined_interfaces")
@@ -407,38 +439,44 @@ class _DocBuilder:
                             {"reason": "invalid_local_id"},
                         )
                         continue
-                    self._build_predefined_binding(binding, f"{field}.predefined_interfaces.{iface_id}")
+                    self._build_predefined_binding(
+                        binding, f"{field}.predefined_interfaces.{iface_id}"
+                    )
         econ = m.get("economics")
         if econ is not None:
             self._build_device_economics(econ, m.get("asset_origin"), f"{field}.economics")
+        if "extensions" in m and m["extensions"] is not None:
+            self._build_extensions(m["extensions"], f"{field}.extensions")
 
-    def _build_definition(self, value: Any, field: str) -> None:
-        """definition.id: 稳定设备 ID(裸 ID，禁止 @版本钉选与 latest 别名)。"""
+    def _build_source_prototype(self, value: Any, field: str) -> None:
+        """source_prototype: {id: 裸稳定设备原型 ID, revision?: 正整数} 只读溯源标记。"""
         m = self._require_map(value, field)
         if m is None:
-            self._diag(ASM_SYN_FIELD, field, {"reason": "missing_field", "key": "definition"})
             return
         for key in m:
-            if key != "id":
+            if key not in ("id", "revision"):
                 self._diag(ASM_SYN_PARSE, f"{field}.{key}", {"reason": "unknown_key", "key": key})
         raw_id = m.get("id")
         if not isinstance(raw_id, str) or not raw_id:
             self._diag(ASM_SYN_TYPE, f"{field}.id", {"reason": "expected_non_empty_string"})
-            return
-        if "@" in raw_id:
+        elif "@" in raw_id:
             self._diag(
                 ASM_SYN_VERSION_PIN,
                 f"{field}.id",
                 {"reason": "version_pin_forbidden", "value": raw_id},
             )
+        if "revision" in m and m["revision"] is not None:
+            rev = m["revision"]
+            if isinstance(rev, bool) or not isinstance(rev, int) or rev < 1:
+                self._diag(ASM_SYN_TYPE, f"{field}.revision", {"reason": "expected_positive_int"})
 
     def _build_property(self, value: Any, field: str) -> None:
-        """properties.<name>: {value: 有限标量, unit: 非空单位}，精确键集合。"""
+        """properties.<name>: {value, unit, valid_range?, engineering_semantics?}。"""
         m = self._require_map(value, field)
         if m is None:
             return
         for key in m:
-            if key not in ("value", "unit"):
+            if key not in ("value", "unit", "valid_range", "engineering_semantics"):
                 self._diag(ASM_SYN_PARSE, f"{field}.{key}", {"reason": "unknown_key", "key": key})
         if "value" not in m:
             self._diag(ASM_SYN_FIELD, f"{field}.value", {"reason": "missing_field", "key": "value"})
@@ -450,14 +488,14 @@ class _DocBuilder:
                     f"{field}.value",
                     {"reason": "expected_scalar", "actual": type(val).__name__},
                 )
-            elif not _is_finite_number(val):
+            elif isinstance(val, (int, float)) and not _is_finite_number(val):
                 self._diag(ASM_SYN_TYPE, f"{field}.value", {"reason": "non_finite_value"})
         unit = m.get("unit")
         if not isinstance(unit, str) or not unit.strip():
             self._diag(ASM_SYN_TYPE, f"{field}.unit", {"reason": "expected_non_empty_unit"})
 
     def _build_predefined_binding(self, value: Any, field: str) -> None:
-        """predefined_interfaces.<iface>: 严格判别联合，无默认无多余键。"""
+        """predefined_interfaces.<iface>: 严格判别联合，允许可选 column。"""
         m = self._require_map(value, field)
         if m is None:
             return
@@ -469,13 +507,18 @@ class _DocBuilder:
                 {"reason": "invalid_enum", "value": repr(mode), "allowed": list(_PREDEFINED_MODES)},
             )
             return
-        allowed = _PREDEFINED_KEYS[mode]
+        required = _PREDEFINED_REQUIRED_KEYS[mode]
+        allowed = _PREDEFINED_ALLOWED_KEYS[mode]
         for key in m:
             if key not in allowed:
                 self._diag(ASM_SYN_PARSE, f"{field}.{key}", {"reason": "unknown_key", "key": key})
-        for key in allowed:
+        for key in required:
             if key not in m:
                 self._diag(ASM_SYN_FIELD, f"{field}.{key}", {"reason": "missing_field", "key": key})
+        if "column" in m and m["column"] is not None:
+            col = m["column"]
+            if not isinstance(col, str) or not col.strip():
+                self._diag(ASM_SYN_TYPE, f"{field}.column", {"reason": "expected_non_empty_string"})
         if mode == "constant":
             val = m.get("value")
             if isinstance(val, bool) or not isinstance(val, (int, float)):

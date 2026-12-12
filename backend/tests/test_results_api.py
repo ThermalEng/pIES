@@ -132,7 +132,7 @@ def _canonical(doc: dict[str, Any]) -> str:
 #: 同值, 经 config.patch 草稿命令显式声明, 不得依赖回退。
 EXPLICIT_CALC_PATCH = {
     "mode": "fixed_operation",
-    "generator": "ies.generator.highs_milp@1.2.0",
+    "generator": "ies.generator.highs_milp@1.3.0",
     "solver": "ies.solver.highs@1.16.1",
     "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
 }
@@ -218,7 +218,7 @@ _CONFIG_BODY: dict[str, Any] = {
     "schema_version": "1.0.0",
     "mode": "planning",
     "predictions": [],
-    "generator": "ies.generator.highs_milp@1.2.0",
+    "generator": "ies.generator.highs_milp@1.3.0",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
     "evaluators": [],
@@ -815,9 +815,9 @@ def test_apply_scheme_writes_params_to_source_version(client: TestClient, db: Se
 
     # 新工作状态: 目标参数已写回, 其他参数完整保留
     bat1 = next(d for d in _draft_devices(client, pid, owner) if d["name"] == "bat1")
-    assert bat1["params"]["capacity_kwh"] == 320.0
-    assert bat1["params"]["rated_power_kw"] == 100
-    assert bat1["kind"] == "new"
+    assert bat1["properties"]["capacity_kwh"]["value"] == 320.0
+    assert bat1["properties"]["rated_power_kw"]["value"] == 100
+    assert bat1["asset_origin"] == "new"
 
     # 来源版本与证据保持不变
     v1_now = client.get(
@@ -853,11 +853,14 @@ def test_apply_scheme_ignores_post_compute_edits(client: TestClient, db: Session
         f"/api/projects/{pid}/draft",
         json={"expected_revision": view["draft"]["revision"], "commands": [{
             "id": "post-compute-dev", "unit": "model", "type": "model.upsert_device",
-            "payload": {
-                "name": "late1", "device_type": "ies.device.battery", "kind": "new",
-                "params": {"capacity_kwh": 10, "rated_power_kw": 5},
-                "position": {"x": 9.0, "y": 9.0},
-            },
+            "payload": __import__("device_testkit").make_draft_device(
+                "late1",
+                "ies.device.battery",
+                asset_origin="new",
+                params={"capacity_kwh": 10, "rated_power_kw": 5},
+                economics={},
+                position={"x": 9.0, "y": 9.0},
+            ),
         }]},
         headers=_h(client, owner),
     )
@@ -880,7 +883,7 @@ def test_apply_scheme_ignores_post_compute_edits(client: TestClient, db: Session
     bat1 = next(
         d for d in _draft_devices(client, pid, owner) if d["name"] == "bat1"
     )
-    assert bat1["params"]["capacity_kwh"] == 320.0
+    assert bat1["properties"]["capacity_kwh"]["value"] == 320.0
 
     # 规划指针回到来源冻结修订, 而非最新
     planning_now = client.get(

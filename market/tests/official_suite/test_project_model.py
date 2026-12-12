@@ -10,8 +10,12 @@ from __future__ import annotations
 import json
 
 import pytest  # type: ignore[import-untyped]
-from _compiler_testkit import build_project_model, finance_component_declarations
-from device_testkit import official_device_path
+from _compiler_testkit import (
+    build_project_model,
+    finance_component_declarations,
+    inline_assembly_doc,
+)
+from device_testkit import get_device
 from iesplan.assembly.contracts import ValidatedAssemblyArtifact, ValidationReceipt
 from iesplan.computation import CalculationConfig, MaterializedSet, materialize_non_predictive_series
 from iesplan.core.expression import ExpressionError
@@ -32,7 +36,7 @@ from milp.mps import write_mps
 HEATER_YAML = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.heater, names: {zh-CN: 加热器, en-US: Heater}}
+device: {id: acme.device.heater, category: conversion, names: {zh-CN: 加热器, en-US: Heater}}
 properties:
   efficiency: {value: 0.9, unit: "1", valid_range: {minimum: 0, maximum: 1}}
 interfaces:
@@ -48,7 +52,7 @@ equations:
 TANK_YAML = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.tank, names: {zh-CN: 罐, en-US: Tank}}
+device: {id: acme.device.tank, category: storage, names: {zh-CN: 罐, en-US: Tank}}
 properties:
   soc0: {value: 0.5, unit: "1", valid_range: {minimum: 0, maximum: 1}}
   rated_kw: {value: 50, unit: kW, valid_range: {minimum: 0, maximum: 1000}}
@@ -66,7 +70,7 @@ equations:
 LOAD_YAML = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.load, names: {zh-CN: 负荷, en-US: Load}}
+device: {id: acme.device.load, category: load, names: {zh-CN: 负荷, en-US: Load}}
 properties: {}
 interfaces:
   heat_in: {type: in, carrier: heat, unit: kW, valid_range: {minimum: 0, maximum: null}}
@@ -81,7 +85,7 @@ equations:
 HUB_YAML = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.hub, names: {zh-CN: 枢纽, en-US: Hub}}
+device: {id: acme.device.hub, category: conversion, names: {zh-CN: 枢纽, en-US: Hub}}
 properties: {}
 interfaces:
   charge: {type: in, carrier: electricity, unit: kW, valid_range: {minimum: 0, maximum: 100}}
@@ -96,7 +100,7 @@ equations:
 BILINEAR_YAML = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.bl, names: {zh-CN: 双线性, en-US: Bilinear}}
+device: {id: acme.device.bl, category: conversion, names: {zh-CN: 双线性, en-US: Bilinear}}
 properties: {}
 interfaces:
   x: {type: in, carrier: electricity, unit: kW, valid_range: {minimum: 0, maximum: null}}
@@ -382,7 +386,7 @@ def _inputs(
         )
     config = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.2.0",
+        generator="ies.generator.highs_milp@1.3.0",
         solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=600,
@@ -588,7 +592,7 @@ def test_mps_deterministic_bytes() -> None:
 SRC_YAML = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.src, names: {zh-CN: 电源, en-US: Source}}
+device: {id: acme.device.src, category: boundary, names: {zh-CN: 电源, en-US: Source}}
 properties: {}
 interfaces:
   power_out: {type: out, carrier: electricity, unit: kW, valid_range: {minimum: 0, maximum: null}}
@@ -603,7 +607,7 @@ equations:
 GEN_YAML = """
 schema: ies.device-model
 schema_version: "1.0.0"
-device: {id: acme.device.gen, names: {zh-CN: 机组, en-US: Unit}}
+device: {id: acme.device.gen, category: generation, names: {zh-CN: 机组, en-US: Unit}}
 properties:
   cap_kw: {value: 60, unit: kW, valid_range: {minimum: 0, maximum: 1000}}
   floor_kw: {value: 5, unit: kW, valid_range: {minimum: 0, maximum: 1000}}
@@ -703,7 +707,7 @@ def _island_inputs():
     result = materialize_non_predictive_series(artifact, {}, operation_years=1)
     config = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.2.0",
+        generator="ies.generator.highs_milp@1.3.0",
         solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=600,
@@ -815,7 +819,7 @@ def _gen_inputs():
     result = materialize_non_predictive_series(artifact, {}, operation_years=1)
     config = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.2.0",
+        generator="ies.generator.highs_milp@1.3.0",
         solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=600,
@@ -986,7 +990,7 @@ def test_empty_series_builds_full_two_year_horizon_from_evaluation() -> None:
     assert {s.point_count for s in materialized.series} == {17520}
     config = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.2.0",
+        generator="ies.generator.highs_milp@1.3.0",
         solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=600,
@@ -1018,8 +1022,10 @@ def _pv_25c_inputs():
     `temp_coeff` 取目录默认值 −0.004（非零，不得以 0 绕开）。
     返回 (model, rows)。
     """
-    catalog = official_device_path("ies.device.pv")
-    contribution = _contribution(catalog.read_text(encoding="utf-8"))
+    pv_doc = get_device("ies.device.pv")
+    built = build_math_contribution(pv_doc)
+    assert built.ok, built.diagnostics
+    contribution = built.contribution
     doc = {
         "schema": "ies.assembly",
         "schema_version": "1.0.0",
@@ -1038,6 +1044,7 @@ def _pv_25c_inputs():
                     "solar_irradiance": {"mode": "constant", "value": 1000},
                     "ambient_temperature": {"mode": "constant", "value": 25},
                 },
+                "economics": {},
             },
         },
         "connections": {},
@@ -1056,6 +1063,7 @@ def _pv_25c_inputs():
         },
         "outputs": {"series": []},
     }
+    doc = inline_assembly_doc(doc, {"ies.device.pv": pv_doc})
     artifact = ValidatedAssemblyArtifact(
         canonical_text=json.dumps(doc), receipt=ValidationReceipt(),
     )
@@ -1066,7 +1074,7 @@ def _pv_25c_inputs():
     )
     config = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.2.0",
+        generator="ies.generator.highs_milp@1.3.0",
         solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=600,

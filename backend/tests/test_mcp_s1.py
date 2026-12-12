@@ -602,7 +602,7 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
     # 2. 已启用设备、可用插件、地区 FinanceProfile 发现
     res_dev, dev_data = _mcp_tool_call(client, alice_mcp, "list_enabled_devices")
     assert res_dev["isError"] is False
-    assert len(dev_data.get("items") or []) >= 1
+    assert len(dev_data.get("devices") or []) >= 1
 
     res_plug, plug_data = _mcp_tool_call(client, alice_mcp, "list_available_plugins")
     assert res_plug["isError"] is False
