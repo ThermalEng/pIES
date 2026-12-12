@@ -6,8 +6,11 @@
  *   若用户在 YAML 中显式写出或附带额外顶层键，均按原样校验/保留，绝不静默丢弃。
  */
 
-import { parseYamlOrJsonObject, serializeYamlDoc } from '../../shared/yamlDoc'
+import { isMap, parseDocument, stringify } from 'yaml'
 import type { CalculationConfigBody } from '../../types'
+
+export const CALC_CONFIG_SCHEMA = 'ies.calculation-config'
+export const CALC_CONFIG_SCHEMA_VERSION = '1.0.0'
 
 export interface CalcConfigFormDraft {
   mode: string
@@ -96,7 +99,7 @@ export function calcConfigToYaml(draft: CalcConfigFormDraft): string {
     evaluators: draft.evaluators,
     options: draft.options,
   }
-  return serializeYamlDoc(doc)
+  return stringify(doc, { lineWidth: 0 })
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -123,26 +126,43 @@ export type CalcConfigYamlParseResult =
     }
   | {
       ok: false
-      errorKind: 'empty' | 'syntax' | 'not_object' | 'invalid_field'
+      errorKind: 'empty' | 'syntax' | 'not_object' | 'invalid_field' | 'invalid_protocol'
       detail?: string
     }
 
-/** YAML / JSON 文本 → 结构化草稿与原始对象（不做领域或插件能力校验）。 */
+/** YAML 1.2 / JSON 文本 → 结构化草稿与原始对象（保留插件参数原始 JSON 类型，不做财务十进制转换）。 */
 export function calcConfigFromYaml(source: string): CalcConfigYamlParseResult {
-  const parsed = parseYamlOrJsonObject(source)
-  if (parsed.errorKind !== null || parsed.value === null) {
+  const trimmed = source.trim()
+  if (!trimmed) return { ok: false, errorKind: 'empty' }
+  const doc = parseDocument(trimmed, { uniqueKeys: true, strict: true })
+  if (doc.errors.length > 0) {
     return {
       ok: false,
-      errorKind: parsed.errorKind ?? 'syntax',
-      detail: parsed.detail,
+      errorKind: 'syntax',
+      detail: doc.errors.map((e) => e.message).join('; '),
     }
   }
-  const obj = parsed.value
+  if (!isMap(doc.contents)) {
+    return { ok: false, errorKind: 'not_object' }
+  }
+  const parsed = doc.toJS({ maxAliasCount: 0 }) as unknown
+  if (!isPlainObject(parsed)) {
+    return { ok: false, errorKind: 'not_object' }
+  }
+  const obj = parsed
 
   for (const key of ['mode', 'precision', 'generator', 'solver', 'algorithm', 'schema', 'schema_version'] as const) {
     if (!isOptionalString(obj[key])) {
       return { ok: false, errorKind: 'invalid_field', detail: key }
     }
+  }
+
+  // 协议头缺省时由保存入口补齐当前常量；若用户显式写出非当前协议头，必须明确报错而非切回表单时静默改写。
+  if (typeof obj.schema === 'string' && obj.schema !== CALC_CONFIG_SCHEMA) {
+    return { ok: false, errorKind: 'invalid_protocol', detail: `schema (${CALC_CONFIG_SCHEMA})` }
+  }
+  if (typeof obj.schema_version === 'string' && obj.schema_version !== CALC_CONFIG_SCHEMA_VERSION) {
+    return { ok: false, errorKind: 'invalid_protocol', detail: `schema_version (${CALC_CONFIG_SCHEMA_VERSION})` }
   }
 
   const timeRes = scalarToText(obj.time_limit_seconds, 'time_limit_seconds')

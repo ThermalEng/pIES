@@ -79,6 +79,7 @@ const PAGE_MESSAGES_ZH: Record<string, string> = {
   'ies.config.yaml_invalid': 'YAML/JSON 语法无效，请修正后再切换或保存',
   'ies.config.yaml_not_object': '计算配置 YAML 根节点必须为键值映射对象',
   'ies.config.yaml_invalid_field': '字段「{field}」类型非法，请修正后再切换或保存',
+  'ies.config.yaml_invalid_protocol': '不支持的协议头：{detail}，请修正或省略协议头字段',
   'ies.config.yaml_unknown_keys': '包含表单未展开的未知字段（{keys}），请先在 YAML 文档中修正后再切回表单',
 
   // -------------------------------------------------------------------------
@@ -479,6 +480,7 @@ const PAGE_MESSAGES_EN: Record<string, string> = {
   'ies.config.yaml_invalid': 'Invalid YAML/JSON syntax; fix before switching views or saving',
   'ies.config.yaml_not_object': 'Calculation config YAML root must be a key-value mapping',
   'ies.config.yaml_invalid_field': 'Field "{field}" has an invalid type; fix before switching views or saving',
+  'ies.config.yaml_invalid_protocol': 'Unsupported protocol header: {detail}; fix or omit the header field',
   'ies.config.yaml_unknown_keys': 'Unknown top-level fields ({keys}) are not shown in Form editor; fix them in YAML first',
 
   // Diagnostic rendering (data / config shared)

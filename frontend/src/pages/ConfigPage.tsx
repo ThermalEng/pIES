@@ -56,7 +56,7 @@ const STANDARD_OUTPUTS: ReadonlyArray<{ value: string; zh: string; en: string }>
 const STANDARD_PRECISIONS = new Set(['', 'low', 'medium', 'high'])
 
 function formatYamlParseError(
-  errorKind: 'empty' | 'syntax' | 'not_object' | 'invalid_field',
+  errorKind: 'empty' | 'syntax' | 'not_object' | 'invalid_field' | 'invalid_protocol',
   detail?: string,
 ): string {
   if (errorKind === 'not_object' || errorKind === 'empty') {
@@ -64,6 +64,9 @@ function formatYamlParseError(
   }
   if (errorKind === 'invalid_field') {
     return pt('ies.config.yaml_invalid_field', { field: detail ?? '' })
+  }
+  if (errorKind === 'invalid_protocol') {
+    return pt('ies.config.yaml_invalid_protocol', { detail: detail ?? '' })
   }
   const base = pt('ies.config.yaml_invalid')
   return detail ? `${base}：${detail}` : base
