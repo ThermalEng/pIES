@@ -3,14 +3,14 @@
 借用公共规划编译器完成语法和量纲核对。只验证声明，不生成数学行。
 计算层消费已通过装配门禁的冻结数据。
 """
+
 from __future__ import annotations
 
 import re
 from collections import Counter
 from collections.abc import Mapping
 
-from iesplan.assembly.diags import ASM_PLAN_DIM, ASM_PLAN_SYNTAX, ASM_PLAN_UNDEF
-from iesplan.assembly.diags import make_asm_diag
+from iesplan.assembly.diags import ASM_PLAN_DIM, ASM_PLAN_SYNTAX, ASM_PLAN_UNDEF, make_asm_diag
 from iesplan.core.contracts import compile_step_relation_expression
 from iesplan.core.expression import ExpressionCodeError, ExpressionDimensionError, ExpressionError
 from iesplan.core.units import ALIAS_MAP, UNITS, dims_of
@@ -59,7 +59,12 @@ def check_step_relations(planning: Mapping, devices: Mapping, registry: Mapping,
     已达到可计算状态。内部读取、冻结与恢复绝不再次调用本函数。
     """
     constraints = planning.get("constraints") or {}
-    if not any(entry.get("type") == "step_relation" for entry in constraints.values() if isinstance(entry, Mapping)):
+    has_step = any(
+        entry.get("type") == "step_relation"
+        for entry in constraints.values()
+        if isinstance(entry, Mapping)
+    )
+    if not has_step:
         return
     symbols = {"step_duration": Counter({"time": 1})}
     for name, item in (planning.get("variables") or {}).items():
@@ -68,7 +73,7 @@ def check_step_relations(planning: Mapping, devices: Mapping, registry: Mapping,
         if name == "step_duration":
             continue
         instance = devices.get(item.get("device_ref")) if isinstance(item, Mapping) else None
-        desc = registry.get((instance.get("definition") or {}).get("id")) if isinstance(instance, Mapping) else None
+        desc = registry.get(item.get("device_ref")) if isinstance(instance, Mapping) else None
         spec = desc.properties.get(item.get("parameter")) if desc is not None else None
         if spec is not None:
             symbols[name] = Counter(dict(dims_of(spec.unit)))
@@ -90,17 +95,36 @@ def check_step_relations(planning: Mapping, devices: Mapping, registry: Mapping,
             instance_id, iface_id = target["instance"], target["interface"]
             instance = devices.get(instance_id)
             if not isinstance(instance, Mapping):
-                _reject(diags, ASM_PLAN_UNDEF, ref_field + ".instance", "step_unknown_instance", instance=instance_id)
+                _reject(
+                    diags,
+                    ASM_PLAN_UNDEF,
+                    ref_field + ".instance",
+                    "step_unknown_instance",
+                    instance=instance_id,
+                )
                 broken = True
                 continue
-            descriptor = registry.get((instance.get("definition") or {}).get("id"))
+            descriptor = registry.get(instance_id)
             port = descriptor.interfaces.get(iface_id) if descriptor is not None else None
             if port is None:
-                _reject(diags, ASM_PLAN_UNDEF, ref_field + ".interface", "step_unknown_interface", instance=instance_id, interface=iface_id)
+                _reject(
+                    diags,
+                    ASM_PLAN_UNDEF,
+                    ref_field + ".interface",
+                    "step_unknown_interface",
+                    instance=instance_id,
+                    interface=iface_id,
+                )
                 broken = True
                 continue
             if port.type not in ("in", "out", "bidirectional"):
-                _reject(diags, ASM_PLAN_UNDEF, ref_field + ".interface", "step_port_not_connectable", port_type=port.type)
+                _reject(
+                    diags,
+                    ASM_PLAN_UNDEF,
+                    ref_field + ".interface",
+                    "step_port_not_connectable",
+                    port_type=port.type,
+                )
                 broken = True
                 continue
             local[alias] = Counter(dict(dims_of(port.unit)))
@@ -109,22 +133,30 @@ def check_step_relations(planning: Mapping, devices: Mapping, registry: Mapping,
         expression = entry["expression"]
         used = set()
 
-        def substitute(match):
+        def substitute(match, _refs=refs, _used=used):
             alias = match.group(1)
-            if alias not in refs:
+            if alias not in _refs:
                 return match.group(0)
-            used.add(alias)
+            _used.add(alias)
             return alias
 
         rewritten = _PORT_TOKEN.sub(substitute, expression)
         # All port aliases must be indexed as alias[t], all planning variables must
         # remain scalar, and t+1/t-1/fixed-step/slices are forbidden.
         if "[" in rewritten or "]" in rewritten or any(
-            re.search(r"\b" + re.escape(alias) + r"\b", _PORT_TOKEN.sub(
-                lambda m: "" if m.group(1) == alias else m.group(0), expression))
+            re.search(
+                r"\b" + re.escape(alias) + r"\b",
+                _PORT_TOKEN.sub(lambda m, a=alias: "" if m.group(1) == a else m.group(0), expression),
+            )
             for alias in refs
         ):
-            _reject(diags, ASM_PLAN_SYNTAX, field + ".expression", "step_invalid_index", expression=expression)
+            _reject(
+                diags,
+                ASM_PLAN_SYNTAX,
+                field + ".expression",
+                "step_invalid_index",
+                expression=expression,
+            )
             continue
         if not used:
             _reject(diags, ASM_PLAN_SYNTAX, field + ".expression", "step_no_indexed_port")

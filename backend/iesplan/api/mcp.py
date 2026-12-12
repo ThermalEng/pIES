@@ -40,9 +40,6 @@ from iesplan.application import (
     identity as identity_app,
 )
 from iesplan.application import (
-    models as models_app,
-)
-from iesplan.application import (
     projects as projects_app,
 )
 from iesplan.application import (
@@ -253,10 +250,24 @@ def _tool_get_help_doc(
 def _tool_list_enabled_devices(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    project_id = args.get("project_id")
-    if project_id is not None:
-        return models_app.list_project_device_types(db, user, project_id)
-    return models_app.list_device_types(db, user)
+    catalog = ecosystem_app.list_catalog_artifacts_case(
+        db,
+        user,
+        kind="device_model",
+        approval_status="approved",
+        category=args.get("category"),
+        tier=args.get("tier"),
+        carrier=args.get("carrier"),
+        has_economics=args.get("has_economics"),
+        tag=args.get("tag"),
+        in_palette=args.get("in_palette"),
+        pinned=args.get("pinned"),
+        q=args.get("q"),
+    )
+    devices = [
+        item for item in catalog["items"] if item.get("installed") and item.get("enabled")
+    ]
+    return {"devices": devices, "count": len(devices)}
 
 
 def _tool_list_available_plugins(
@@ -526,33 +537,6 @@ def _tool_update_project_draft(
     return projects_app.update_draft(db, user, args["project_id"], args["commands"])
 
 
-def _tool_list_project_models(
-    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
-) -> dict[str, Any]:
-    return {"project_models": models_app.get_project_models(db, user, args["project_id"])}
-
-
-def _tool_save_project_model(
-    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
-) -> dict[str, Any]:
-    return models_app.save_project_model(
-        db,
-        user,
-        args["project_id"],
-        model_yaml=args.get("model_yaml", ""),
-        source=args.get("source", "direct_yaml"),
-        template_id=args.get("template_id"),
-        template_inputs=args.get("template_inputs"),
-    )
-
-
-def _tool_remove_project_model(
-    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
-) -> dict[str, Any]:
-    revision = models_app.delete_project_model(db, user, args["project_id"], args["model_id"])
-    return {"ok": True, "deleted": str(args["model_id"]), "project_revision": revision}
-
-
 def _tool_register_finance_profile(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
@@ -727,8 +711,26 @@ def _tool_select_task_result(
 # ---------------------------------------------------------------------------
 
 
-def _decode_yaml_payload(args: dict[str, Any]) -> bytes:
-    """将纯载荷 UTF-8 文本或 Base64 字节流解码为设备模型 YAML 字节（严禁服务端路径）。"""
+def _decode_device_payload(args: dict[str, Any]) -> tuple[bytes, bool]:
+    """将 UTF-8 YAML 文本或 Base64 `.device.yaml` / `.device.zip` 解码为字节流与是否 ZIP 标志。"""
+    zip_b64 = args.get("zip_base64")
+    if zip_b64 is not None:
+        max_bytes = ecosystem_app.MAX_DEVICE_PACKAGE_BYTES
+        max_b64_chars = ((max_bytes + 2) // 3) * 4 + 16
+        if len(zip_b64) > max_b64_chars:
+            raise http_error(413, "API-REQ-001", "ies.error.file_too_large", max_bytes=max_bytes)
+        try:
+            raw = base64.b64decode(zip_b64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise http_error(
+                400, "API-REQ-001", "ies.error.invalid_base64", field="zip_base64"
+            ) from exc
+        if not raw:
+            raise http_error(400, "API-REQ-001", "ies.error.empty_file")
+        if len(raw) > max_bytes:
+            raise http_error(413, "API-REQ-001", "ies.error.file_too_large", max_bytes=max_bytes)
+        return raw, True
+
     max_bytes = ecosystem_app.MAX_DEVICE_YAML_BYTES
     yaml_text = args.get("yaml_text")
     yaml_base64 = args.get("yaml_base64")
@@ -749,7 +751,7 @@ def _decode_yaml_payload(args: dict[str, Any]) -> bytes:
         raise http_error(400, "API-REQ-001", "ies.error.empty_file")
     if len(raw) > max_bytes:
         raise http_error(413, "API-REQ-001", "ies.error.file_too_large", max_bytes=max_bytes)
-    return raw
+    return raw, False
 
 
 def _decode_plugin_zip_base64(raw_b64: str) -> bytes:
@@ -774,7 +776,10 @@ def _decode_plugin_zip_base64(raw_b64: str) -> bytes:
 def _tool_validate_device_model(
     _db: Session, _user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    return ecosystem_app.validate_device_model_case(yaml_text=_decode_yaml_payload(args))
+    raw, is_zip = _decode_device_payload(args)
+    if is_zip:
+        return ecosystem_app.validate_device_model_case(zip_bytes=raw)
+    return ecosystem_app.validate_device_model_case(yaml_text=raw)
 
 
 def _tool_validate_plugin_package(
@@ -790,11 +795,13 @@ def _tool_validate_plugin_package(
 def _tool_import_device_model(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
+    raw, is_zip = _decode_device_payload(args)
     return ecosystem_app.import_device_model_case(
         db,
         user,
-        yaml_text=_decode_yaml_payload(args),
-        revision=args.get("revision", 1),
+        yaml_text=b"" if is_zip else raw,
+        zip_bytes=raw if is_zip else None,
+        revision=args.get("revision"),
         source_origin=args.get("source_origin", "local_upload"),
     )
 
@@ -852,6 +859,40 @@ def _tool_install_local_artifact(
             user,
             args["artifact_id"],
             enabled=bool(args.get("enabled", True)),
+        )
+    }
+
+
+def _tool_set_artifact_preferences(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return {
+        "artifact": ecosystem_app.set_member_artifact_preferences_case(
+            db,
+            user,
+            args["artifact_id"],
+            in_palette=args.get("in_palette"),
+            pinned=args.get("pinned"),
+        )
+    }
+
+
+def _tool_save_device_to_library(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return {
+        "artifact": projects_app.save_device_to_library_case(
+            db,
+            user,
+            args["project_id"],
+            args["device_name"],
+            slug=args["slug"],
+            category=args["category"],
+            tier=args.get("tier", "specialized"),
+            tags=tuple(args.get("tags") or ()),
+            include_economics=bool(args.get("include_economics", False)),
+            include_seed_data=bool(args.get("include_seed_data", False)),
+            revision=int(args.get("revision", 1)),
         )
     }
 
@@ -959,16 +1000,29 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
     _ToolSpec(
         "list_enabled_devices",
-        "List enabled device models, properties, ports (interfaces), and engineering semantics "
-        "for the user (optionally including project-local saved models).",
+        "List installed & enabled self-contained device prototypes for the user with rich "
+        "category/tier/carrier/economics/palette/pin filters and device_summary metadata.",
         {
             "type": "object",
             "properties": {
-                "project_id": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": "Optional project id to include project-scoped saved models.",
-                }
+                "category": {
+                    "type": "string",
+                    "enum": [
+                        "boundary",
+                        "generation",
+                        "conversion",
+                        "storage",
+                        "load",
+                        "network",
+                    ],
+                },
+                "tier": {"type": "string", "enum": ["generic", "specialized"]},
+                "carrier": {"type": "string"},
+                "has_economics": {"type": "boolean"},
+                "tag": {"type": "string"},
+                "in_palette": {"type": "boolean"},
+                "pinned": {"type": "boolean"},
+                "q": {"type": "string"},
             },
             "additionalProperties": False,
         },
@@ -1255,14 +1309,14 @@ _TOOLS: tuple[_ToolSpec, ...] = (
         "update_project_draft",
         "Apply semantic draft commands to the project's working draft. Each command envelope "
         "requires {unit, type, payload} where `unit` matches the prefix of `type` before `.` "
-        "(e.g. unit='model' for model.upsert_device / model.remove_device / model.upsert_connection / "
+        "(e.g. unit='model' for model.clone_prototype / model.duplicate_device / "
+        "model.upsert_device / model.remove_device / model.upsert_connection / "
         "model.remove_connection; unit='assembly' for assembly.set_system_equations; "
-        "unit='config' for config.patch). Device data versions are bound directly inside "
-        "`model.upsert_device` payload.params (`{mode, dataset_version_id}`); "
-        "device economics are authored inline inside "
-        "`model.upsert_device` payload.economics (`existing`: `energy_tariffs` supporting "
-        "`constant`/`time_series`/`monthly_daily`/`monthly_tiered` pricing and optional "
-        "`max_capacity_charge`; `new`: `construction[]` and `maintenance[]`; pass null to clear).",
+        "unit='config' for config.patch). Device nodes are self-contained (`asset_origin`, "
+        "`properties`, `interfaces`, `equations`, `predefined_interfaces` supporting "
+        "`{mode: 'constant', value}` / `{mode: 'data_repeat'|'data_full', dataset_version_id, column?}` / "
+        "`{mode: 'data_predict', dataset_version_id, target_type, column?}`, and optional "
+        "`economics`; pass economics=null to clear).",
         {
             "type": "object",
             "required": ["project_id", "commands"],
@@ -1288,9 +1342,9 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                                 "type": "string",
                                 "minLength": 1,
                                 "description": (
-                                    "Command type (e.g. 'model.upsert_device', "
-                                    "'model.upsert_connection', "
-                                    "'assembly.set_system_equations')."
+                                    "Command type (e.g. 'model.clone_prototype', "
+                                    "'model.duplicate_device', 'model.upsert_device', "
+                                    "'model.upsert_connection', 'assembly.set_system_equations')."
                                 ),
                             },
                             "payload": {
@@ -1309,45 +1363,36 @@ _TOOLS: tuple[_ToolSpec, ...] = (
         _tool_update_project_draft,
     ),
     _ToolSpec(
-        "list_project_models",
-        "List project-scoped saved custom device models.",
-        _PROJECT_ID_SCHEMA,
-        _tool_list_project_models,
-    ),
-    _ToolSpec(
-        "save_project_model",
-        "Validate and save a project-scoped custom device model from inline YAML or template.",
+        "save_device_to_library",
+        "Extract a self-contained device node from a project's working draft and save it as a "
+        "reusable device prototype (`user.<public_namespace>.device.<slug>`) in the device library.",
         {
             "type": "object",
-            "required": ["project_id"],
+            "required": ["project_id", "device_name", "slug", "category"],
             "properties": {
                 "project_id": {"type": "integer", "minimum": 1},
-                "model_yaml": {"type": "string", "maxLength": 2_000_000},
-                "source": {
+                "device_name": {"type": "string", "minLength": 1},
+                "slug": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"},
+                "category": {
                     "type": "string",
-                    "enum": ["direct_yaml", "template"],
-                    "default": "direct_yaml",
+                    "enum": [
+                        "boundary",
+                        "generation",
+                        "conversion",
+                        "storage",
+                        "load",
+                        "network",
+                    ],
                 },
-                "template_id": {"type": "string", "minLength": 1},
-                "template_inputs": {"type": "object"},
+                "tier": {"type": "string", "enum": ["generic", "specialized"], "default": "specialized"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "include_economics": {"type": "boolean", "default": False},
+                "include_seed_data": {"type": "boolean", "default": False},
+                "revision": {"type": "integer", "minimum": 1, "default": 1},
             },
             "additionalProperties": False,
         },
-        _tool_save_project_model,
-    ),
-    _ToolSpec(
-        "remove_project_model",
-        "Remove a project-scoped saved device model by model_id.",
-        {
-            "type": "object",
-            "required": ["project_id", "model_id"],
-            "properties": {
-                "project_id": {"type": "integer", "minimum": 1},
-                "model_id": {"type": "integer", "minimum": 1},
-            },
-            "additionalProperties": False,
-        },
-        _tool_remove_project_model,
+        _tool_save_device_to_library,
     ),
     _ToolSpec(
         "register_finance_profile",
@@ -1584,25 +1629,39 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     # --- S3 制品静态校验、标准本地入库与自检诊断工具（默认 MCP 凭证允许） ---
     _ToolSpec(
         "validate_device_model",
-        "Statelessly validate an ies.device-model@1.0.0 YAML payload (yaml_text or yaml_base64) "
-        "against public contracts with zero database writes or catalog changes.",
+        "Statelessly validate an ies.device-model@1.0.0 YAML payload (yaml_text / yaml_base64) "
+        "or .device.zip package (zip_base64) against public contracts with zero database writes.",
         {
             "type": "object",
             "properties": {
                 "yaml_text": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "UTF-8 .device.yaml text (mutually exclusive with yaml_base64).",
+                    "description": (
+                        "UTF-8 .device.yaml text (mutually exclusive with yaml_base64/zip_base64)."
+                    ),
                 },
                 "yaml_base64": {
                     "type": "string",
                     "minLength": 1,
                     "description": (
-                        "Base64-encoded .device.yaml bytes (mutually exclusive with yaml_text)."
+                        "Base64-encoded .device.yaml bytes (mutually exclusive with yaml_text/zip_base64)."
+                    ),
+                },
+                "zip_base64": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": (
+                        "Base64-encoded .device.zip prototype package bytes "
+                        "(mutually exclusive with yaml_text/yaml_base64)."
                     ),
                 },
             },
-            "oneOf": [{"required": ["yaml_text"]}, {"required": ["yaml_base64"]}],
+            "oneOf": [
+                {"required": ["yaml_text"]},
+                {"required": ["yaml_base64"]},
+                {"required": ["zip_base64"]},
+            ],
             "additionalProperties": False,
         },
         _tool_validate_device_model,
@@ -1636,32 +1695,46 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
     _ToolSpec(
         "import_device_model",
-        "Import an ies.device-model@1.0.0 YAML payload into the standard local ecosystem catalog. "
-        "Inherits local_upload_requires_approval (non-admin enters pending approval when enabled), "
-        "single active version upgrades, and 409 conflict on duplicate stable_id+revision.",
+        "Import an ies.device-model@1.0.0 YAML payload or .device.zip package into the standard "
+        "local ecosystem catalog. Inherits local_upload_requires_approval, single active revision "
+        "upgrades, and 409 conflict on duplicate/older stable_id+revision.",
         {
             "type": "object",
             "properties": {
                 "yaml_text": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "UTF-8 .device.yaml text (mutually exclusive with yaml_base64).",
+                    "description": (
+                        "UTF-8 .device.yaml text (mutually exclusive with yaml_base64/zip_base64)."
+                    ),
                 },
                 "yaml_base64": {
                     "type": "string",
                     "minLength": 1,
                     "description": (
-                        "Base64-encoded .device.yaml bytes (mutually exclusive with yaml_text)."
+                        "Base64-encoded .device.yaml bytes (mutually exclusive with yaml_text/zip_base64)."
                     ),
                 },
-                "revision": {"type": "integer", "minimum": 1, "default": 1},
+                "zip_base64": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": (
+                        "Base64-encoded .device.zip prototype package bytes "
+                        "(mutually exclusive with yaml_text/yaml_base64)."
+                    ),
+                },
+                "revision": {"type": "integer", "minimum": 1},
                 "source_origin": {
                     "type": "string",
                     "enum": ["local_upload", "offline_import"],
                     "default": "local_upload",
                 },
             },
-            "oneOf": [{"required": ["yaml_text"]}, {"required": ["yaml_base64"]}],
+            "oneOf": [
+                {"required": ["yaml_text"]},
+                {"required": ["yaml_base64"]},
+                {"required": ["zip_base64"]},
+            ],
             "additionalProperties": False,
         },
         _tool_import_device_model,
@@ -1760,6 +1833,22 @@ _TOOLS: tuple[_ToolSpec, ...] = (
         },
         _tool_install_local_artifact,
     ),
+    _ToolSpec(
+        "set_artifact_preferences",
+        "Update member-level canvas palette pinning preferences (`in_palette` and `pinned`) "
+        "for an installed local ecosystem artifact.",
+        {
+            "type": "object",
+            "required": ["artifact_id"],
+            "properties": {
+                "artifact_id": {"type": "integer", "minimum": 1},
+                "in_palette": {"type": "boolean"},
+                "pinned": {"type": "boolean"},
+            },
+            "additionalProperties": False,
+        },
+        _tool_set_artifact_preferences,
+    ),
 )
 
 _TOOL_ENTRIES: dict[str, tuple[Draft202012Validator, _ToolSpec]] = {
@@ -1851,8 +1940,10 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
                             "4. Call `create_dataset` and `upload_dataset_version` (passing `csv_text` "
                             "or `csv_base64` with a concise verbatim `conversion_note` summarizing "
                             "source workbook, sheet, unit conversion, and gap/leap-year handling), "
-                            "then reference the returned `dataset_version_id` (or `price_object_id`) "
-                            "directly on target devices via `update_project_draft` (`model.upsert_device`).\n"
+                            "then reference the returned `dataset_version_id` (and optional `column`) or "
+                            "`price_object_id` directly on self-contained devices via "
+                            "`update_project_draft` (`model.upsert_device` `predefined_interfaces` / "
+                            "`economics`).\n"
                             "5. Inspect `get_dataset_profile` to verify integral energy, peaks, "
                             "and representative windows."
                         ),
@@ -1876,9 +1967,11 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
                             "plugins & parameter schemas via `list_available_plugins`, and "
                             "platform parameter semantics via `get_platform_semantics`.\n"
                             "2. Create or clone a project (`create_project` / `clone_project`), "
-                            "upload and bind canonical datasets (`create_dataset`, "
-                            "`upload_dataset_version`, `update_project_draft`), and inspect "
-                            "dimensional profiles via `get_dataset_profile`.\n"
+                            "clone enabled prototypes into the draft (`update_project_draft` with "
+                            "`model.clone_prototype`), upload and bind canonical datasets "
+                            "(`create_dataset`, `upload_dataset_version`, `model.upsert_device` "
+                            "`predefined_interfaces`), and inspect dimensional profiles via "
+                            "`get_dataset_profile`.\n"
                             "3. Author topology and device-bound `economics` via `update_project_draft` "
                             "(`model.upsert_device` accepts `economics`: `existing` devices take "
                             "`energy_tariffs` with `constant`/`time_series`/`monthly_daily`/`monthly_tiered` "
@@ -1919,9 +2012,10 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
                             f"Author a pIES `{kind}` strictly from live public contracts:\n"
                             f"1. Read `get_public_contract(filename='{schema_file}')` and "
                             f"`get_help_doc(doc_id='{doc_id}')`.\n"
-                            "2. Keep device models purely technical (no prices, costs, or code "
-                            "paths) and plugins zero-SDK pure CLI processes reading `PIES_WORK_IN` "
-                            "(/work/in) and writing `PIES_WORK_OUT` (/work/out).\n"
+                            "2. Declare device prototype `category`/`tier`/`tags`, optional "
+                            "`asset_origin`/`economics`/`predefined_interfaces` (with `.device.zip` "
+                            "seed `data/*.csv`), and keep plugins zero-SDK pure CLI processes "
+                            "reading `PIES_WORK_IN` (/work/in) and writing `PIES_WORK_OUT` (/work/out).\n"
                             "3. First run side-effect-free static validation "
                             "(`validate_device_model` or `validate_plugin_package`) until "
                             "`valid=true`.\n"

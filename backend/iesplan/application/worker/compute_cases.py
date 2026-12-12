@@ -578,7 +578,15 @@ def predict_round_stage(
             from iesplan.computation.sequences import project_column
 
             csv_rel = f"history/{device_id}__{interface_id}.csv"
-            vals = project_column(read_content(resources[object_id]), str(interface_id))
+            col_opt = binding.get("column")
+            iface_unit = ((devices[device_id].get("interfaces") or {}).get(interface_id) or {}).get("unit")
+            vals = project_column(
+                read_content(resources[object_id]),
+                str(interface_id),
+                column=str(col_opt) if col_opt is not None else None,
+                target_unit=str(iface_unit) if iface_unit else None,
+                resolution=str(baseline["resolution"]),
+            )
             grouped.setdefault(algo_ref, (descriptor, [], {}))
             grouped[algo_ref][1].append(
                 {

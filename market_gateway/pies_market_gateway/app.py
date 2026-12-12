@@ -32,11 +32,10 @@ from pies_market_gateway.contracts import (
     RESERVED_PUBLISHERS,
     GatewayValidationError,
     ParsedArtifactIdentity,
-    load_safe_yaml,
     normalize_email,
     parse_artifact_id,
     submission_version_label,
-    validate_device_model_mapping,
+    validate_device_zip_preflight,
     validate_market_submission,
     validate_pies_compatibility_map,
     validate_plugin_zip_preflight,
@@ -187,7 +186,7 @@ def create_app(
     otp_last_sent: dict[str, float] = {}
     otp_cooldown_lock = threading.Lock()
 
-    app = FastAPI(title="pIES Market Submission Gateway", version="1.8.0")
+    app = FastAPI(title="pIES Market Submission Gateway", version="1.9.0")
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
@@ -350,50 +349,99 @@ def create_app(
         with tempfile.TemporaryDirectory(prefix="pies-gw-preflight-") as tmp_dir:
             tmp_root = Path(tmp_dir)
             if kind == "device_model":
-                if revision is None or isinstance(revision, bool) or revision < 1:
-                    raise HTTPException(
-                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                        detail="device_model submission requires integer revision >= 1",
-                    )
+                zip_path = tmp_root / "submission.device.zip"
+                zip_path.write_bytes(raw_bytes)
+                _check_zip_bounds(zip_path, max_expanded_bytes=cfg.max_upload_bytes * 4)
                 try:
-                    yaml_text = raw_bytes.decode("utf-8")
-                    raw_doc = load_safe_yaml(yaml_text)
-                    device_doc = validate_device_model_mapping(raw_doc, allow_user_namespace=False)
-                except (UnicodeDecodeError, GatewayValidationError) as exc:
+                    dev_pkg = validate_device_zip_preflight(zip_path, allow_user_namespace=False)
+                except GatewayValidationError as exc:
                     msg = str(exc).lower()
-                    if isinstance(exc, GatewayValidationError) and (
-                        "forbidden in public market" in msg or "reserved" in msg
-                    ):
+                    if "forbidden in public market" in msg or "reserved" in msg:
                         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
                     raise HTTPException(
                         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                         detail=str(exc),
                     ) from exc
 
-                artifact_id = str(device_doc["device"]["id"])
+                meta_raw = dev_pkg.meta_raw or {}
+                meta_rev = meta_raw.get("revision")
+                if revision is None or isinstance(revision, bool) or revision < 1:
+                    if isinstance(meta_rev, int) and not isinstance(meta_rev, bool) and meta_rev >= 1:
+                        resolved_rev = meta_rev
+                    else:
+                        raise HTTPException(
+                            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail="device_model submission requires integer revision >= 1",
+                        )
+                else:
+                    if meta_rev is not None and meta_rev != revision:
+                        raise HTTPException(
+                            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail=(
+                                f"Submitted revision {revision} conflicts with "
+                                f"meta.yaml revision {meta_rev}"
+                            ),
+                        )
+                    resolved_rev = revision
+
+                artifact_id = dev_pkg.artifact_id
                 parsed_id = _reject_reserved_or_user_id(artifact_id, kind)
                 publisher = parsed_id.publisher
-                ver_label = f"r{revision}"
-                package_filename = f"{artifact_id}-{ver_label}.device.yaml"
-                names_map = _device_localized_names(device_doc["device"]["names"])
+                if meta_raw.get("publisher") is not None and meta_raw.get("publisher") != publisher:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail=(
+                            f"meta.yaml publisher {meta_raw.get('publisher')!r} "
+                            f"conflicts with {publisher!r}"
+                        ),
+                    )
+                meta_license = str(meta_raw.get("license") or "").strip()
+                if (
+                    license is not None
+                    and license.strip()
+                    and meta_license
+                    and license.strip() != meta_license
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail=(
+                            f"Submitted license {license.strip()!r} conflicts with "
+                            f"meta.yaml license {meta_license!r}"
+                        ),
+                    )
+
+                ver_label = f"r{resolved_rev}"
+                package_filename = f"{artifact_id}-{ver_label}.device.zip"
+                names_map = _device_localized_names(dev_pkg.device_doc["device"]["names"])
+                if isinstance(meta_raw.get("name"), Mapping):
+                    for k, v in meta_raw["name"].items():
+                        if k in ("zh_cn", "en_us") and isinstance(v, str) and v.strip():
+                            names_map[k] = v.strip()
                 if name_zh_cn and name_zh_cn.strip():
                     names_map["zh_cn"] = name_zh_cn.strip()
                 if name_en_us and name_en_us.strip():
                     names_map["en_us"] = name_en_us.strip()
-                desc_text = (description or "").strip() or f"Device model {artifact_id}"
-                lic_text = (license or "").strip() or "MPL-2.0"
-                compat_map = compat_override or {"pies": f">={app.version},<2.0.0"}
-                title_label = names_map.get("en_us") or artifact_id
-                readme_content = (
-                    (readme_markdown or "").strip()
-                    or f"# {title_label} (`{artifact_id}` {ver_label})\n\n{desc_text}\n"
+                desc_text = (
+                    (description or "").strip()
+                    or str(meta_raw.get("description") or "").strip()
+                    or f"Device model {artifact_id}"
                 )
+                lic_text = (license or "").strip() or meta_license or "MPL-2.0"
+                meta_compat = (
+                    validate_pies_compatibility_map(
+                        meta_raw["compatibility"], label="meta.yaml compatibility"
+                    )
+                    if isinstance(meta_raw.get("compatibility"), Mapping)
+                    else None
+                )
+                compat_map = compat_override or meta_compat or {"pies": f">={app.version},<2.0.0"}
+                title_label = names_map.get("en_us") or artifact_id
                 meta_doc: dict[str, Any] = {
                     "schema": "ies.market-artifact-meta",
                     "schema_version": "1.0.0",
                     "id": artifact_id,
                     "kind": "device_model",
-                    "revision": revision,
+                    "revision": resolved_rev,
                     "name": names_map,
                     "description": desc_text,
                     "publisher": publisher,
@@ -405,14 +453,25 @@ def create_app(
                 files_to_commit[f"{base_dir}/meta.yaml"] = yaml.safe_dump(
                     meta_doc, sort_keys=False, allow_unicode=True
                 ).encode("utf-8")
-                files_to_commit[f"{base_dir}/{artifact_id}.device.yaml"] = raw_bytes
-                files_to_commit[f"{base_dir}/README.md"] = readme_content.encode("utf-8")
+                files_to_commit[f"{base_dir}/{artifact_id}.device.yaml"] = dev_pkg.yaml_bytes
+                for doc_name, doc_bytes in dev_pkg.docs.items():
+                    files_to_commit[f"{base_dir}/{doc_name}"] = doc_bytes
+                if readme_markdown and readme_markdown.strip():
+                    files_to_commit[f"{base_dir}/README.md"] = readme_markdown.strip().encode("utf-8")
+                elif "README.md" not in dev_pkg.docs:
+                    files_to_commit[f"{base_dir}/README.md"] = (
+                        f"# {title_label} (`{artifact_id}` {ver_label})\n\n{desc_text}\n"
+                    ).encode()
+                for asset_rel, asset_bytes in dev_pkg.assets.items():
+                    files_to_commit[f"{base_dir}/{asset_rel}"] = asset_bytes
+                for data_rel, data_bytes in dev_pkg.bundled_data.items():
+                    files_to_commit[f"{base_dir}/{data_rel}"] = data_bytes
                 submission_payload: dict[str, Any] = {
                     "schema": MARKET_SUBMISSION_SCHEMA,
                     "schema_version": MARKET_SUBMISSION_VERSION,
                     "artifact_id": artifact_id,
                     "kind": "device_model",
-                    "revision": revision,
+                    "revision": resolved_rev,
                     "publisher": publisher,
                     "maintainer_email": submitter_email,
                     "package_filename": package_filename,

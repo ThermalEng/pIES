@@ -1,14 +1,13 @@
-"""`ies.device-model` 2.2.0 公开契约：深度不可变值对象与唯一规范化。
+"""`ies.device-model` 1.9.0 公开契约：自包含设备原型值对象、唯一规范化、Copy-on-Drop 与市场摘要。
 
 对应格式标准 [device-model-yaml.md](../../../manual/developer-guide/zh-CN/formats/device-model-yaml.md)
-与包内 `schema/device-model-1.0.0.contract.md`。
+与契约 Schema `contracts/schemas/device-model-1.0.0.schema.json`。
 
-顶层只允许 `schema/schema_version/device/properties/interfaces/equations`；
-模板额外允许顶层 `inputs`（见 ``DeviceModelTemplate``）。设备不声明独立语义版本，
-内容由稳定 ID、发布 revision 与校验回执固定。文本文件只校验字头。
-
-所有 interface 都不承载项目来源（source/mode/value/data_ref/target_type 均禁止）；
-项目来源由装配实例绑定。本模块是纯数据类型与纯函数：不访问数据库、文件系统与业务模块。
+1.9.0 变更：
+- 退役模板 ``inputs`` 与非正式实例化链路；
+- ``device`` 必填 6 大工程分类枚举 ``category``，支持可选 ``tier``（默认 ``generic``）与 ``tags``；
+- 同构支持可选 ``asset_origin``、``predefined_interfaces``、``economics`` 与 ``extensions``；
+- 本模块是纯数据类型与纯函数：不访问数据库与文件系统（仅依赖 ``core``）。
 """
 
 from __future__ import annotations
@@ -20,19 +19,34 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
 
+from iesplan.core.econ_units import extract_currency
+from iesplan.core.pricecsv import is_price_series_csv, parse_price_series_file
+
 #: 统一文件契约标识与版本
 SCHEMA_ID = "ies.device-model"
 SCHEMA_VERSION = "1.0.0"
 
-#: 模板 inputs 叶子类型（标量 + 预定义数据 + 结构容器）
-INPUT_SCALAR_TYPES: tuple[str, ...] = ("number", "boolean", "string")
-INPUT_DATA_TYPES: tuple[str, ...] = ("data_repeat", "data_full", "data_predict")
-INPUT_TYPES: tuple[str, ...] = INPUT_SCALAR_TYPES + INPUT_DATA_TYPES + ("object", "array")
+#: 6 大固定工程功能分类闭合枚举
+DEVICE_CATEGORIES: tuple[str, ...] = (
+    "boundary",
+    "generation",
+    "conversion",
+    "storage",
+    "load",
+    "network",
+)
+
+#: 设备通用度分层
+DEVICE_TIERS: tuple[str, ...] = ("generic", "specialized")
+
+#: 检索标签约束
+MAX_TAGS = 16
+MAX_TAG_LEN = 32
 
 #: 接口类型（五类；缺省规范化为 blind）
 INTERFACE_TYPES: tuple[str, ...] = ("in", "out", "bidirectional", "predefined", "blind")
 
-#: 允许被连接的接口类型（in/out/bidirectional 之外均为盲或预定义）
+#: 允许被连接的接口类型
 CONNECTABLE_TYPES: tuple[str, ...] = ("in", "out", "bidirectional")
 
 #: 稳定设备类型 ID（非项目实例 ID）
@@ -56,17 +70,33 @@ def _freeze(value: Any) -> Any:
     """递归转换为深度不可变结构（tuple 代替 list，MappingProxyType 代替 dict）。"""
     if isinstance(value, Mapping):
         return MappingProxyType({str(k): _freeze(v) for k, v in value.items()})
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return tuple(_freeze(v) for v in value)
+    return value
+
+
+def thaw_json(value: Any) -> Any:
+    """递归还原为普通 JSON 兼容对象（dict/list）。"""
+    if isinstance(value, Mapping):
+        return {str(key): thaw_json(val) for key, val in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [thaw_json(item) for item in value]
     return value
 
 
 @dataclass(frozen=True, slots=True)
 class DeviceInfo:
-    """``device``：稳定身份与本地化显示名。"""
+    """``device``：稳定身份、本地化显示名与设备库分类元数据。"""
 
     id: str
     names: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    category: str = "conversion"
+    tier: str = "generic"
+    tags: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "names", MappingProxyType({str(k): str(v) for k, v in self.names.items()}))
+        object.__setattr__(self, "tags", tuple(str(t) for t in self.tags))
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,11 +123,7 @@ class PropertySpec:
 
 @dataclass(frozen=True, slots=True)
 class InterfaceSpec:
-    """``interfaces`` 单项：序列接口。
-
-    值域界可为数值或 ``{property_ref}``（实例额定能力引用，实例级解析）。
-    设备模型不承载项目来源；来源由装配实例绑定。
-    """
+    """``interfaces`` 单项：序列接口。"""
 
     id: str
     type: str  # in/out/bidirectional/predefined/blind
@@ -122,7 +148,7 @@ class InterfaceSpec:
 
 @dataclass(frozen=True, slots=True)
 class EquationVariable:
-    """``equations.variables`` 内部序列变量（值域界同接口支持 property 引用）。"""
+    """``equations.variables`` 内部序列变量。"""
 
     id: str
     unit: str
@@ -153,36 +179,22 @@ class Equations:
 
 @dataclass(frozen=True, slots=True)
 class DeviceModelDocument:
-    """一份 ``ies.device-model`` 2.2.0 设备的深度不可变文档。
-
-    ``inputs`` 仅在模板（未实例化阶段）存在；普通模型为 ``None``。
-    """
+    """一份 ``ies.device-model`` 1.9.0 自包含设备原型的深度不可变文档。"""
 
     schema_version: str = SCHEMA_VERSION
     device: DeviceInfo | None = None
     properties: Mapping[str, PropertySpec] = field(default_factory=lambda: MappingProxyType({}))
     interfaces: Mapping[str, InterfaceSpec] = field(default_factory=lambda: MappingProxyType({}))
     equations: Equations = field(default_factory=Equations)
-    inputs: Mapping[str, Any] | None = None  # 模板专用；实例化后删除
+    asset_origin: str | None = None
+    predefined_interfaces: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+    economics: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+    extensions: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
 
-
-@dataclass(frozen=True, slots=True)
-class TemplateInputSpec:
-    """``inputs`` 叶子声明（number/boolean/string/data_repeat/data_full/data_predict/object/array）。"""
-
-    path: str  # 点分路径，如 "peak_power_kw"、"profile.rows"
-    type: str
-    unit: str | None = None
-    valid_range: tuple[float | None, float | None] | None = None
-    children: tuple[TemplateInputSpec, ...] = ()  # object/array 子声明
-
-
-@dataclass(frozen=True, slots=True)
-class TemplateInputs:
-    """模板顶层 ``inputs`` 的扁平声明视图（供表单生成与实例化校验）。"""
-
-    raw: Mapping[str, Any]  # 原始 inputs 树
-    leaves: tuple[TemplateInputSpec, ...]  # 深度优先叶子清单
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "predefined_interfaces", _freeze(self.predefined_interfaces or {}))
+        object.__setattr__(self, "economics", _freeze(self.economics or {}))
+        object.__setattr__(self, "extensions", _freeze(self.extensions or {}))
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,28 +223,28 @@ def _flow_range_to_dict(
     }
 
 
-def _thaw_json(value: Any) -> Any:
-    if isinstance(value, Mapping):
-        return {key: _thaw_json(val) for key, val in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_thaw_json(item) for item in value]
-    return value
-
-
 def engineering_semantics_dict(semantics: Mapping[str, Any] | None) -> dict[str, Any]:
     if semantics is None:
         return {}
-    return {"engineering_semantics": _thaw_json(semantics)}
+    return {"engineering_semantics": thaw_json(semantics)}
 
 
 def to_dict(document: DeviceModelDocument) -> dict[str, Any]:
-    """文档 → 普通 dict（供规范化/回执/序列化；非规范化顺序）。"""
+    """文档 → 普通 dict（供规范化/回执/序列化；符合 device-model-1.0.0.schema.json）。"""
     out: dict[str, Any] = {
         "schema": SCHEMA_ID,
         "schema_version": document.schema_version,
     }
     if document.device is not None:
-        out["device"] = {"id": document.device.id, "names": dict(document.device.names)}
+        dev_out: dict[str, Any] = {
+            "id": document.device.id,
+            "names": dict(document.device.names),
+            "category": document.device.category,
+            "tier": document.device.tier,
+        }
+        if document.device.tags:
+            dev_out["tags"] = list(document.device.tags)
+        out["device"] = dev_out
     out["properties"] = {
         pid: {
             "value": p.value,
@@ -277,8 +289,14 @@ def to_dict(document: DeviceModelDocument) -> dict[str, Any]:
             {"id": r.id, "expression": r.expression} for r in document.equations.relations
         ],
     }
-    if document.inputs is not None:
-        out["inputs"] = document.inputs
+    if document.asset_origin is not None:
+        out["asset_origin"] = document.asset_origin
+    if document.predefined_interfaces:
+        out["predefined_interfaces"] = thaw_json(document.predefined_interfaces)
+    if document.economics:
+        out["economics"] = thaw_json(document.economics)
+    if document.extensions:
+        out["extensions"] = thaw_json(document.extensions)
     return out
 
 
@@ -288,16 +306,14 @@ def canonical_bytes(document: DeviceModelDocument) -> bytes:
 
 
 def _valid_range_of(raw: object) -> tuple[float | None, float | None] | None:
-    """``{"minimum", "maximum"}`` → 值域元组；缺席返回 None。"""
     if not isinstance(raw, Mapping):
         return None
     return (raw.get("minimum"), raw.get("maximum"))
 
 
 def _flow_range_of(raw: Mapping[str, Any] | None) -> dict[str, Any]:
-    """还原已规范化的接口/内部变量值域，不重新解析或校验模型。"""
     if raw is None:
-        return {"valid_range": None}
+        return {"valid_range": (None, None), "minimum_property_ref": None, "maximum_property_ref": None}
     minimum, maximum = raw.get("minimum"), raw.get("maximum")
     return {
         "valid_range": (
@@ -309,15 +325,23 @@ def _flow_range_of(raw: Mapping[str, Any] | None) -> dict[str, Any]:
     }
 
 
-def from_dict(raw: Mapping[str, Any]) -> DeviceModelDocument:
-    """规范 ``to_dict`` 形态 → 深度不可变文档（纯结构还原，不重校验）。
+def _variable_range_of(raw: Mapping[str, Any] | None) -> dict[str, Any]:
+    if raw is None:
+        return {"valid_range": None}
+    return _flow_range_of(raw)
 
-    供已通过入口校验并保存的模型对象在消费链读取时还原为领域文档；
-    不再重复 schema/方程/值域校验（入口唯一校验，宪法 §2.6）。
-    """
+
+def from_dict(raw: Mapping[str, Any]) -> DeviceModelDocument:
+    """规范 ``to_dict`` 形态 → 深度不可变文档（纯结构还原，不重校验）。"""
     device_raw = raw.get("device")
     device = (
-        DeviceInfo(id=str(device_raw["id"]), names=_freeze(device_raw.get("names") or {}))
+        DeviceInfo(
+            id=str(device_raw["id"]),
+            names=device_raw.get("names") or {},
+            category=str(device_raw["category"]),
+            tier=str(device_raw.get("tier") or "generic"),
+            tags=tuple(str(t) for t in (device_raw.get("tags") or ())),
+        )
         if isinstance(device_raw, Mapping)
         else None
     )
@@ -337,7 +361,7 @@ def from_dict(raw: Mapping[str, Any]) -> DeviceModelDocument:
     for iid, item in (raw.get("interfaces") or {}).items():
         interfaces[str(iid)] = InterfaceSpec(
             id=str(iid),
-            type=str(item["type"]),
+            type=str(item.get("type") or "blind"),
             carrier=str(item["carrier"]),
             unit=str(item["unit"]),
             engineering_semantics=item.get("engineering_semantics"),
@@ -349,7 +373,7 @@ def from_dict(raw: Mapping[str, Any]) -> DeviceModelDocument:
             str(vid): EquationVariable(
                 id=str(vid),
                 unit=str(item["unit"]),
-                **_flow_range_of(item.get("valid_range")),
+                **_variable_range_of(item.get("valid_range")),
                 initial_property_ref=(item.get("initial") or {}).get("property_ref"),
                 initial_expression=(item.get("initial") or {}).get("expression"),
             )
@@ -360,26 +384,338 @@ def from_dict(raw: Mapping[str, Any]) -> DeviceModelDocument:
         EquationRelation(id=str(item["id"]), expression=str(item["expression"]))
         for item in (equations_raw.get("relations") or [])
     )
-    inputs = _freeze(raw["inputs"]) if raw.get("inputs") is not None else None
     return DeviceModelDocument(
         schema_version=str(raw.get("schema_version", SCHEMA_VERSION)),
         device=device,
         properties=properties,
         interfaces=MappingProxyType(interfaces),
         equations=Equations(variables=variables, relations=relations),
-        inputs=inputs,
+        asset_origin=str(raw["asset_origin"]) if raw.get("asset_origin") is not None else "new",
+        predefined_interfaces=raw.get("predefined_interfaces") or {},
+        economics=raw.get("economics") or {},
+        extensions=raw.get("extensions") or {},
     )
 
 
+def document_from_assembly_node(instance_id: str, node: Mapping[str, Any]) -> DeviceModelDocument:
+    """从自包含装配节点还原纯技术＋经济 ``DeviceModelDocument``（供构模与装配规则复用）。"""
+    synthesized = {
+        "schema": SCHEMA_ID,
+        "schema_version": SCHEMA_VERSION,
+        "device": {
+            "id": str((node.get("source_prototype") or {}).get("id") or instance_id),
+            "names": dict(node.get("names") or {}),
+            "category": "conversion",
+            "tier": "generic",
+        },
+        "properties": node.get("properties") or {},
+        "interfaces": node.get("interfaces") or {},
+        "equations": node.get("equations") or {"variables": {}, "relations": []},
+        "asset_origin": node.get("asset_origin"),
+        "predefined_interfaces": node.get("predefined_interfaces") or {},
+        "economics": node.get("economics") or {},
+        "extensions": node.get("extensions") or {},
+    }
+    return from_dict(synthesized)
+
+
+def to_assembly_node_dict(
+    document: DeviceModelDocument,
+    *,
+    revision: int | None = None,
+    asset_origin: str | None = None,
+    predefined_interfaces: Mapping[str, Any] | None = None,
+    economics: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Copy-on-Drop：无损克隆原型为 ``assembly.devices.<id>`` 自包含节点。"""
+    doc_dict = to_dict(document)
+    node: dict[str, Any] = {}
+    if document.device is not None:
+        if document.device.names:
+            node["names"] = dict(document.device.names)
+        src_proto: dict[str, Any] = {"id": document.device.id}
+        if revision is not None:
+            src_proto["revision"] = int(revision)
+        node["source_prototype"] = src_proto
+    resolved_origin = asset_origin or document.asset_origin or "new"
+    node["asset_origin"] = resolved_origin
+    node["properties"] = doc_dict["properties"]
+    node["interfaces"] = doc_dict["interfaces"]
+    node["equations"] = doc_dict["equations"]
+    if predefined_interfaces is not None:
+        node["predefined_interfaces"] = thaw_json(predefined_interfaces)
+    elif document.predefined_interfaces:
+        node["predefined_interfaces"] = thaw_json(document.predefined_interfaces)
+    else:
+        node["predefined_interfaces"] = {}
+    resolved_econ = thaw_json(economics) if economics is not None else thaw_json(document.economics)
+    if resolved_econ:
+        node["economics"] = resolved_econ
+    if document.extensions:
+        node["extensions"] = thaw_json(document.extensions)
+    return node
+
+
 def canonical_receipt(document: DeviceModelDocument) -> dict[str, Any]:
-    """校验回执：schema、规范化器版本与结构统计。文本文件只校验字头。"""
+    """校验回执：schema、规范化器版本与结构统计。"""
     return {
         "schema": SCHEMA_ID,
         "schema_version": document.schema_version,
         "canonicalizer": "ies.device-model.canonical@1.0.0",
         "device_id": document.device.id if document.device is not None else None,
+        "category": document.device.category if document.device is not None else None,
+        "tier": document.device.tier if document.device is not None else "generic",
+        "asset_origin": document.asset_origin or "new",
+        "has_economics": bool(document.economics),
         "property_count": len(document.properties),
         "interface_count": len(document.interfaces),
         "relation_count": len(document.equations.relations),
-        "is_template": document.inputs is not None,
     }
+
+
+def _summary_label(semantics: Mapping[str, Any] | None) -> dict[str, str] | None:
+    if not isinstance(semantics, Mapping):
+        return None
+    raw = semantics.get("label")
+    if not isinstance(raw, Mapping):
+        return None
+    out: dict[str, str] = {}
+    if isinstance(raw.get("zh-CN"), str) and raw["zh-CN"].strip():
+        out["zh_cn"] = raw["zh-CN"].strip()
+    if isinstance(raw.get("en-US"), str) and raw["en-US"].strip():
+        out["en_us"] = raw["en-US"].strip()
+    return out or None
+
+
+def _detect_currency(econ: Mapping[str, Any], bundled_data: Mapping[str, bytes] | None) -> str | None:
+    for item in econ.get("construction") or ():
+        if not isinstance(item, Mapping):
+            continue
+        fixed = item.get("fixed")
+        if isinstance(fixed, Mapping) and isinstance(fixed.get("unit"), str):
+            cur = extract_currency(fixed["unit"])
+            if cur:
+                return cur
+        for lin in item.get("linear") or ():
+            if isinstance(lin, Mapping):
+                uc = lin.get("unit_cost")
+                if isinstance(uc, Mapping) and isinstance(uc.get("unit"), str):
+                    cur = extract_currency(uc["unit"])
+                    if cur:
+                        return cur
+    for item in econ.get("maintenance") or ():
+        if not isinstance(item, Mapping):
+            continue
+        uc = item.get("unit_cost")
+        if isinstance(uc, Mapping) and isinstance(uc.get("unit"), str):
+            cur = extract_currency(uc["unit"])
+            if cur:
+                return cur
+        sched = item.get("schedule")
+        if isinstance(sched, Mapping):
+            for val in sched.values():
+                if isinstance(val, Mapping) and isinstance(val.get("unit"), str):
+                    cur = extract_currency(val["unit"])
+                    if cur:
+                        return cur
+    tariffs = econ.get("energy_tariffs") or {}
+    if isinstance(tariffs, Mapping):
+        for entry in tariffs.values():
+            if not isinstance(entry, Mapping):
+                continue
+            pricing = entry.get("pricing") or {}
+            if isinstance(pricing, Mapping):
+                val = pricing.get("value")
+                if isinstance(val, Mapping) and isinstance(val.get("unit"), str):
+                    cur = extract_currency(val["unit"])
+                    if cur:
+                        return cur
+                sm = pricing.get("series_meta")
+                if isinstance(sm, Mapping) and isinstance(sm.get("unit"), str):
+                    cur = extract_currency(sm["unit"])
+                    if cur:
+                        return cur
+                for tier in pricing.get("tiers") or ():
+                    if isinstance(tier, Mapping) and isinstance(tier.get("price"), Mapping):
+                        u = tier["price"].get("unit")
+                        if isinstance(u, str):
+                            cur = extract_currency(u)
+                            if cur:
+                                return cur
+            mcc = entry.get("max_capacity_charge")
+            if isinstance(mcc, Mapping) and isinstance(mcc.get("rate"), Mapping):
+                u = mcc["rate"].get("unit")
+                if isinstance(u, str):
+                    cur = extract_currency(u)
+                    if cur:
+                        return cur
+    for raw_bytes in (bundled_data or {}).values():
+        if is_price_series_csv(raw_bytes):
+            parsed, _ = parse_price_series_file(raw_bytes)
+            if parsed is not None:
+                cur = extract_currency(parsed.meta.unit)
+                if cur:
+                    return cur
+    return None
+
+
+def _summarize_seed_datasets(bundled_data: Mapping[str, bytes] | None) -> list[dict[str, Any]]:
+    from iesplan.devices.datacontract2 import is_device_data_csv, parse_data_file_v2
+
+    summaries: list[dict[str, Any]] = []
+    for rel_path, raw_bytes in sorted((bundled_data or {}).items()):
+        if not rel_path.endswith(".csv"):
+            continue
+        if is_price_series_csv(raw_bytes):
+            parsed, _ = parse_price_series_file(raw_bytes)
+            if parsed is not None:
+                summaries.append(
+                    {
+                        "path": rel_path,
+                        "kind": "price_series",
+                        "resolution": parsed.meta.resolution,
+                        "point_count": len(parsed.values),
+                        "unit": parsed.meta.unit,
+                    }
+                )
+        elif is_device_data_csv(raw_bytes):
+            parsed, _ = parse_data_file_v2(raw_bytes)
+            if parsed is not None:
+                cols = [c for c in parsed.header if c != "step"]
+                summaries.append(
+                    {
+                        "path": rel_path,
+                        "kind": "device_data",
+                        "resolution": parsed.meta.resolution,
+                        "point_count": len(parsed.rows),
+                        "columns": [
+                            {"name": col, "unit": parsed.meta.units.get(col, "-")} for col in cols
+                        ],
+                    }
+                )
+    return summaries
+
+
+def build_device_summary(
+    document: DeviceModelDocument,
+    *,
+    bundled_data: Mapping[str, bytes] | None = None,
+) -> dict[str, Any]:
+    """提取只读 ``device_summary`` 市场选型投影（对齐 market-index-1.0.0.schema.json）。"""
+    dev = document.device
+    carriers = list(dict.fromkeys(iface.carrier for iface in document.interfaces.values()))
+    ports: list[dict[str, Any]] = []
+    for iid, iface in document.interfaces.items():
+        port_entry: dict[str, Any] = {
+            "id": iid,
+            "type": iface.type,
+            "carrier": iface.carrier,
+            "unit": iface.unit,
+        }
+        lbl = _summary_label(iface.engineering_semantics)
+        if lbl is not None:
+            port_entry["label"] = lbl
+        ports.append(port_entry)
+
+    key_properties: list[dict[str, Any]] = []
+    for pid, prop in list(document.properties.items())[:6]:
+        prop_entry: dict[str, Any] = {
+            "id": pid,
+            "value": prop.value,
+            "unit": prop.unit,
+        }
+        lbl = _summary_label(prop.engineering_semantics)
+        if lbl is not None:
+            prop_entry["label"] = lbl
+        key_properties.append(prop_entry)
+
+    econ = thaw_json(document.economics) if document.economics else {}
+    has_econ = bool(econ)
+    econ_summary: dict[str, Any] | None = None
+    if has_econ:
+        currency = _detect_currency(econ, bundled_data) or "CNY"
+        construction_sum: list[dict[str, Any]] = []
+        for item in econ.get("construction") or []:
+            c_entry: dict[str, Any] = {"id": item["id"]}
+            if item.get("fixed") is not None:
+                c_entry["fixed"] = item["fixed"]
+            if item.get("linear"):
+                c_entry["linear"] = [
+                    {"property": f["property"], "unit_cost": f["unit_cost"]} for f in item["linear"]
+                ]
+            construction_sum.append(c_entry)
+
+        maintenance_sum: list[dict[str, Any]] = []
+        for item in econ.get("maintenance") or []:
+            m_entry: dict[str, Any] = {"id": item["id"], "kind": item["kind"]}
+            if item.get("property") is not None:
+                m_entry["property"] = item["property"]
+            if item.get("unit_cost") is not None:
+                m_entry["unit_cost"] = item["unit_cost"]
+            if item.get("interface") is not None:
+                m_entry["interface"] = item["interface"]
+            if isinstance(item.get("schedule"), Mapping):
+                m_entry["schedule_count"] = len(item["schedule"])
+            maintenance_sum.append(m_entry)
+
+        tariff_sum: list[dict[str, Any]] = []
+        for iface_id, entry in sorted((econ.get("energy_tariffs") or {}).items()):
+            pricing = entry.get("pricing") or {}
+            t_entry: dict[str, Any] = {
+                "interface": iface_id,
+                "direction": entry["direction"],
+                "pricing_kind": pricing["kind"],
+                "has_max_capacity_charge": entry.get("max_capacity_charge") is not None,
+            }
+            if pricing["kind"] == "constant" and "value" in pricing:
+                t_entry["value"] = pricing["value"]
+            tariff_sum.append(t_entry)
+
+        econ_summary = {
+            "currency": currency,
+            "construction": construction_sum,
+            "maintenance": maintenance_sum,
+            "energy_tariffs": tariff_sum,
+        }
+
+    return {
+        "category": dev.category if dev is not None else "conversion",
+        "tier": dev.tier if dev is not None else "generic",
+        "tags": list(dev.tags) if dev is not None else [],
+        "asset_origin": document.asset_origin or "new",
+        "carriers": carriers,
+        "ports": ports,
+        "key_properties": key_properties,
+        "has_economics": has_econ,
+        "economics_summary": econ_summary,
+        "seed_datasets": _summarize_seed_datasets(bundled_data),
+    }
+
+
+__all__ = [
+    "CONNECTABLE_TYPES",
+    "DEVICE_CATEGORIES",
+    "DEVICE_TIERS",
+    "INTERFACE_TYPES",
+    "MAX_TAGS",
+    "MAX_TAG_LEN",
+    "SCHEMA_ID",
+    "SCHEMA_VERSION",
+    "CanonicalModel",
+    "DeviceInfo",
+    "DeviceModelDocument",
+    "EquationRelation",
+    "EquationVariable",
+    "Equations",
+    "InterfaceSpec",
+    "PropertySpec",
+    "build_device_summary",
+    "canonical_bytes",
+    "canonical_receipt",
+    "document_from_assembly_node",
+    "from_dict",
+    "is_valid_id",
+    "thaw_json",
+    "to_assembly_node_dict",
+    "to_dict",
+]

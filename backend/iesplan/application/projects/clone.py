@@ -6,7 +6,7 @@
   数据集绑定、任务工作输入等；清除历史导入证据与陈旧版本配置钉选）；
 - 当前数据集版本引用（为目标项目建立独立数据集与版本元数据行，底层不可变
   数据对象直接共享 StoredObject 并追加 ObjectRef，不物理拷贝大文件）；
-- 项目自有自定义模型（保留既有后缀与 device_id，共享不可变模型对象）；
+- 当前草稿内自包含设备节点直接随草稿无损复制；
 - 当前财务配置（Profile 指针 + 当前 Overrides/Effective 快照，共享不可变
   Effective 内容对象）、当前规划配置、当前计算配置；
 - 默认不复制历史任务、运行日志、历史版本与历史结果证据。
@@ -18,7 +18,6 @@
 from __future__ import annotations
 
 import copy
-import json
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -26,14 +25,12 @@ from sqlalchemy.orm import Session
 from iesplan import audit as audit_domain
 from iesplan import configuration as configuration_domain
 from iesplan import dataset as dataset_domain
-from iesplan import model as model_domain
 from iesplan import project as project_domain
 from iesplan.application.projects.authorization import ensure_access
 from iesplan.application.projects.content_objects import (
     load_content_object,
     store_content_object,
 )
-from iesplan.core.jsonutil import canonical_json
 from iesplan.identity.contracts import UserRecord
 from iesplan.project import (
     InvalidRequestError,
@@ -44,7 +41,7 @@ from iesplan.project import (
     require_project,
 )
 from iesplan.project.contracts import ProjectRecord
-from iesplan.storage import attach, get_object, put_object
+from iesplan.storage import attach
 
 #: 项目名称最大长度（与 API ProjectCreateRequest / ProjectCloneRequest 对齐）
 _MAX_PROJECT_NAME_LEN: int = 200
@@ -82,9 +79,8 @@ def _referenced_dataset_version_ids(
     db: Session,
     source_project_id: int,
     content: dict[str, Any],
-    source_models: list[model_domain.ProjectModelRecord],
 ) -> set[int]:
-    """收集当前草稿设备接口、设备计价价格序列与项目模型回执引用的数据集版本 ID。"""
+    """收集当前草稿设备预定义接口与设备计价价格序列引用的数据集版本 ID。"""
     ids: set[int] = set(referenced_dataset_version_ids(content))
     price_oids = set(referenced_price_oids(content))
     if price_oids:
@@ -93,14 +89,6 @@ def _referenced_dataset_version_ids(
                 qr = ver.quality_report
                 if isinstance(qr, dict) and qr.get("price_object_id") in price_oids:
                     ids.add(ver.id)
-    for pm in source_models:
-        receipt = json.loads(get_object(db, pm.receipt_object_id).decode("utf-8"))
-        bindings = receipt.get("data_bindings") if isinstance(receipt, dict) else None
-        if not isinstance(bindings, list):
-            continue
-        for item in bindings:
-            if isinstance(item, dict) and isinstance(item.get("dataset_version_id"), int):
-                ids.add(item["dataset_version_id"])
     return ids
 
 
@@ -200,98 +188,15 @@ def _remap_draft_content(
         if k not in _STRIPPED_DRAFT_KEYS
     }
     for device in (cloned.get("model") or {}).get("devices") or []:
-        params = device.get("params") if isinstance(device, dict) else None
-        if not isinstance(params, dict):
+        predef = device.get("predefined_interfaces") if isinstance(device, dict) else None
+        if not isinstance(predef, dict):
             continue
-        for decl in params.values():
+        for decl in predef.values():
             if isinstance(decl, dict):
                 old_vid = decl.get("dataset_version_id")
                 if old_vid in version_id_map:
                     decl["dataset_version_id"] = version_id_map[old_vid]
     return cloned
-
-
-def _clone_project_models(
-    db: Session,
-    *,
-    source_models: list[model_domain.ProjectModelRecord],
-    source_model_refs: list[dict[str, Any]],
-    cloned_project_id: int,
-    user_id: int,
-    version_id_map: dict[int, int],
-) -> list[dict[str, Any]]:
-    """复制项目自有自定义设备模型，共享不可变模型对象并重映射草稿引用。"""
-    if not source_models:
-        return []
-    max_suffix = max(pm.suffix for pm in source_models)
-    model_domain.advance_project_model_suffix(db, cloned_project_id, max_suffix + 1)
-
-    model_id_map: dict[str, model_domain.ProjectModelRecord] = {}
-    for pm in source_models:
-        receipt_object_id = pm.receipt_object_id
-        receipt = json.loads(get_object(db, pm.receipt_object_id).decode("utf-8"))
-        bindings = receipt.get("data_bindings") if isinstance(receipt, dict) else None
-        receipt_changed = False
-        if isinstance(bindings, list):
-            for item in bindings:
-                if isinstance(item, dict) and item.get("dataset_version_id") in version_id_map:
-                    item["dataset_version_id"] = version_id_map[item["dataset_version_id"]]
-                    receipt_changed = True
-        if receipt_changed:
-            receipt_handle = put_object(
-                db,
-                canonical_json(receipt).encode("utf-8"),
-                "application/json",
-                source_category="project_model_receipt",
-            )
-            receipt_object_id = receipt_handle.id
-
-        cloned_pm = model_domain.create_project_model(
-            db,
-            project_id=cloned_project_id,
-            suffix=pm.suffix,
-            base_device_id=pm.base_device_id,
-            device_id=pm.device_id,
-            project_revision=2,
-            model_object_id=pm.model_object_id,
-            receipt_object_id=receipt_object_id,
-            source=pm.source,
-            template_id=pm.template_id,
-            template_revision=pm.template_revision,
-            created_by=user_id,
-        )
-        attach(
-            db,
-            pm.model_object_id,
-            "project_model",
-            cloned_pm.id,
-            ref_entity_type="project_model",
-            purpose="model_yaml",
-        )
-        attach(
-            db,
-            receipt_object_id,
-            "project_model",
-            cloned_pm.id,
-            ref_entity_type="project_model",
-            purpose="receipt",
-        )
-        model_id_map[str(pm.id)] = cloned_pm
-
-    cloned_refs: list[dict[str, Any]] = []
-    for ref in source_model_refs:
-        if not isinstance(ref, dict):
-            continue
-        mapped = model_id_map.get(str(ref.get("id")))
-        if mapped is not None:
-            cloned_refs.append(
-                {
-                    "id": str(mapped.id),
-                    "device_id": mapped.device_id,
-                    "revision": mapped.revision,
-                }
-            )
-    return cloned_refs
 
 
 def _clone_configurations(
@@ -417,9 +322,8 @@ def _clone_project(
         schema_version=source.schema_version,
     )
 
-    source_models = model_domain.list_project_models(db, source.id)
     referenced_version_ids = _referenced_dataset_version_ids(
-        db, source.id, source_content, source_models
+        db, source.id, source_content
     )
     dataset_id_map, version_id_map = _clone_datasets(
         db,
@@ -443,24 +347,6 @@ def _clone_project(
         updated_by=user.id,
     )
 
-    source_model_refs = source_content.get("project_models") or []
-    cloned_model_refs = _clone_project_models(
-        db,
-        source_models=source_models,
-        source_model_refs=source_model_refs if isinstance(source_model_refs, list) else [],
-        cloned_project_id=cloned.id,
-        user_id=user.id,
-        version_id_map=version_id_map,
-    )
-    if cloned_model_refs:
-        cloned_content["project_models"] = cloned_model_refs
-        project_domain.create_draft(
-            db,
-            project_id=cloned.id,
-            content_object_id=store_content_object(db, cloned_content),
-            updated_by=user.id,
-        )
-
     _clone_configurations(
         db,
         source=source,
@@ -480,7 +366,6 @@ def _clone_project(
             "name": target_name,
             "cloned_datasets": len(dataset_id_map),
             "cloned_dataset_versions": len(version_id_map),
-            "cloned_project_models": len(source_models),
         },
     )
     db.flush()

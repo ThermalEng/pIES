@@ -1463,8 +1463,16 @@ def list_catalog_artifacts_case(
     *,
     kind: str | None = None,
     approval_status: str | None = None,
+    category: str | None = None,
+    tier: str | None = None,
+    carrier: str | None = None,
+    has_economics: bool | None = None,
+    tag: str | None = None,
+    in_palette: bool | None = None,
+    pinned: bool | None = None,
+    q: str | None = None,
 ) -> dict[str, Any]:
-    """列出本地生态目录条目，并附带当前成员的安装与启用态。"""
+    """列出本地生态目录条目，并附带当前成员的安装/启用/选框/置顶态与多维筛选。"""
     if kind is not None and kind not in ("device_model",) + PLUGIN_KINDS:
         raise EcosystemValidationError(f"不支持的制品 kind: {kind!r}")
     artifacts = ecosystem_domain.list_artifacts(
@@ -1474,12 +1482,45 @@ def list_catalog_artifacts_case(
         rec.artifact_id: rec
         for rec in ecosystem_domain.list_member_installs(db, user.id, kind=kind)
     }
-    return {
-        "items": [
-            serialize_artifact(item, install=installs.get(item.id))
-            for item in artifacts
-        ]
-    }
+    q_norm = q.strip().lower() if isinstance(q, str) and q.strip() else None
+    items: list[dict[str, Any]] = []
+    for item in artifacts:
+        meta = item.metadata_json or {}
+        install = installs.get(item.id)
+        if category is not None and meta.get("category") != category:
+            continue
+        if tier is not None and meta.get("tier") != tier:
+            continue
+        if has_economics is not None and bool(meta.get("has_economics")) is not has_economics:
+            continue
+        tags_list = [str(t) for t in (meta.get("tags") or ())]
+        if tag is not None and tag not in tags_list:
+            continue
+        if carrier is not None:
+            carriers = (meta.get("device_summary") or {}).get("carriers") or ()
+            if carrier not in carriers:
+                continue
+        if in_palette is not None and (
+            install.in_palette if install is not None else False
+        ) is not in_palette:
+            continue
+        if pinned is not None and (install.pinned if install is not None else False) is not pinned:
+            continue
+        if q_norm is not None:
+            names = meta.get("names") or (meta.get("device") or {}).get("names") or {}
+            haystack = " ".join(
+                [
+                    item.stable_id,
+                    str(names.get("zh-CN") or ""),
+                    str(names.get("en-US") or ""),
+                    str(meta.get("description") or ""),
+                    *tags_list,
+                ]
+            ).lower()
+            if q_norm not in haystack:
+                continue
+        items.append(serialize_artifact(item, install=install))
+    return {"items": items}
 
 
 def get_catalog_artifact_case(
@@ -1508,16 +1549,22 @@ def _build_device_detail_specs(db: Session, record: LocalArtifactRecord) -> dict
     canon = json.loads(get_object(db, record.object_id).decode("utf-8"))
     doc_dict = device_to_dict(device_from_dict(canon))
     eq = doc_dict.get("equations") or {}
+    meta = record.metadata_json or {}
     return {
         "kind": "device_model",
         "device": dict(doc_dict.get("device") or {}),
-        "inputs": dict(doc_dict.get("inputs") or {}),
+        "asset_origin": doc_dict.get("asset_origin"),
         "properties": dict(doc_dict.get("properties") or {}),
         "interfaces": dict(doc_dict.get("interfaces") or {}),
+        "predefined_interfaces": dict(doc_dict.get("predefined_interfaces") or {}),
+        "economics": dict(doc_dict.get("economics") or {}),
+        "equations": eq,
         "equations_summary": {
             "variable_count": len(eq.get("variables") or {}),
             "relation_count": len(eq.get("relations") or []),
         },
+        "device_summary": dict(meta.get("device_summary") or {}),
+        "seed_datasets": list(meta.get("seed_datasets") or []),
     }
 
 
@@ -1684,6 +1731,35 @@ def set_member_artifact_enabled_case(
     try:
         install = ecosystem_domain.set_member_install_enabled(
             db, user.id, artifact_id, enabled=enabled
+        )
+        if install is None:
+            raise EcosystemArtifactNotFoundError(
+                "当前成员尚未安装该制品版本", params={"artifact_id": artifact_id}
+            )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return serialize_artifact(artifact, install=install)
+
+
+def set_member_artifact_preferences_case(
+    db: Session,
+    user: UserRecord,
+    artifact_id: int,
+    *,
+    in_palette: bool | None = None,
+    pinned: bool | None = None,
+) -> dict[str, Any]:
+    """更新成员已安装制品的画布选框常驻（in_palette）与星标置顶（pinned）偏好。"""
+    if in_palette is None and pinned is None:
+        raise EcosystemValidationError("至少提供 in_palette 或 pinned 之一")
+    artifact = ecosystem_domain.get_artifact(db, artifact_id)
+    if artifact is None:
+        raise EcosystemArtifactNotFoundError("生态制品不存在", params={"artifact_id": artifact_id})
+    try:
+        install = ecosystem_domain.set_member_install_preferences(
+            db, user.id, artifact_id, in_palette=in_palette, pinned=pinned
         )
         if install is None:
             raise EcosystemArtifactNotFoundError(

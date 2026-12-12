@@ -17,6 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
+from device_testkit import make_draft_device
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
@@ -156,12 +157,13 @@ def test_validation_check_data_through_dataset_domain(db: Session, data_dir: Pat
     content = {
         "model": {
             "devices": [
-                {
-                    "name": "load1",
-                    "device_type": "ies.device.electric_load",
-                    "kind": "existing",
-                    "params": {"electricity_demand": {"mode": "data_repeat", "dataset_version_id": v1.id}},
-                }
+                make_draft_device(
+                    "load1",
+                    "ies.device.electric_load",
+                    asset_origin="existing",
+                    params={"electricity_demand": {"mode": "data_repeat", "dataset_version_id": v1.id}},
+                    economics={},
+                )
             ],
             "connections": [],
         }
@@ -178,12 +180,13 @@ def test_validation_check_data_through_dataset_domain(db: Session, data_dir: Pat
     bad = {
         "model": {
             "devices": [
-                {
-                    "name": "load1",
-                    "device_type": "ies.device.electric_load",
-                    "kind": "existing",
-                    "params": {"electricity_demand": {"mode": "data_repeat", "dataset_version_id": 999999}},
-                }
+                make_draft_device(
+                    "load1",
+                    "ies.device.electric_load",
+                    asset_origin="existing",
+                    params={"electricity_demand": {"mode": "data_repeat", "dataset_version_id": 999999}},
+                    economics={},
+                )
             ],
             "connections": [],
         }

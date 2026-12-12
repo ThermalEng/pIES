@@ -22,7 +22,7 @@ from _plugin_testkit import (
     write_json_file,
 )
 from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
-from device_testkit import list_devices, validate_assembly_text
+from device_testkit import validate_assembly_text
 from iesplan.computation import materialize_non_predictive_series
 from iesplan.computation.protocols import CalculationConfig
 from iesplan.finance import EvaluationInput, effective_from_yaml
@@ -97,7 +97,7 @@ def _write_bundle(
             "schema: ies.solver-bundle",
             "schema_version: 1.0.0",
             "bundle:",
-            "  generator: ies.generator.highs_milp@1.2.0",
+            "  generator: ies.generator.highs_milp@1.3.0",
             "  contract: ies.solver-bundle.mps@1.0.0",
             "inputs:",
             *[
@@ -388,14 +388,14 @@ def test_generate_stage_and_solve_stage_campus_end_to_end(tmp_path: Path) -> Non
     assert validated.ok
     artifact = validated.artifact
 
-    contributions = {}
-    for dev in list_devices():
-        built = build_math_contribution(dev)
-        assert built.ok
-        contributions[dev.device.id] = built.contribution
+    from iesplan.devices import document_from_assembly_node
 
     doc = json.loads(artifact.canonical_text)
-    models = {inst: contributions[dev["definition"]["id"]] for inst, dev in doc["devices"].items()}
+    models = {}
+    for inst, dev in doc["devices"].items():
+        built = build_math_contribution(document_from_assembly_node(inst, dev))
+        assert built.ok, (inst, built.diagnostics)
+        models[inst] = built.contribution
     finance = effective_from_yaml(
         (IESPLAN_SAMPLES / "finance" / "campus.effective-finance.yaml").read_text(encoding="utf-8")
     )
@@ -428,10 +428,10 @@ def test_generate_stage_and_solve_stage_campus_end_to_end(tmp_path: Path) -> Non
     target_cfg = CalculationConfig(
         mode="planning",
         predictions=(),
-        generator="ies.generator.highs_milp@1.2.0",
+        generator="ies.generator.highs_milp@1.3.0",
         solver="ies.solver.highs@1.16.1",
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}},),
         precision="medium",
         time_limit_seconds=120,
         options={"generator": {}, "solver": {}},

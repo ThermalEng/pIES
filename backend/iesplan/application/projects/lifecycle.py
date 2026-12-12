@@ -15,7 +15,10 @@ tasks, audit} 域公开门面 + content_objects 用例``；不导入 ORM、不�
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import copy
+import re
+from collections.abc import Mapping, Sequence
+from pathlib import PurePosixPath
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -23,7 +26,6 @@ from sqlalchemy.orm import Session
 from iesplan import audit as audit_domain
 from iesplan import dataset as dataset_domain
 from iesplan import identity as identity_domain
-from iesplan import model as model_domain
 from iesplan import project as project_domain
 from iesplan import tasks as tasks_domain
 from iesplan.application.projects.authorization import ensure_access
@@ -33,8 +35,16 @@ from iesplan.application.projects.content_objects import (
     store_content_object,
 )
 from iesplan.core.contracts import ProjectBaseline, ProjectBaselineError
-from iesplan.core.errors import ConflictError, ForbiddenError
+from iesplan.core.errors import ConflictError, ForbiddenError, NotFoundError
 from iesplan.core.jsonutil import jsonable
+from iesplan.core.yamlmini import dump as yaml_dump
+from iesplan.devices import (
+    DEVICE_CATEGORIES,
+    DEVICE_TIERS,
+    pack_device_zip,
+    parse_device_model_v2,
+    to_assembly_node_dict,
+)
 from iesplan.identity.contracts import UserRecord
 from iesplan.project import (
     OWNER_CAPABILITIES,
@@ -365,62 +375,250 @@ def delete_project(
 _COMMAND_HANDLERS: dict[str, Any] = {}
 
 
-def _created_source_bindings(
-    db: Session, content: dict, device_type: str
-) -> dict[str, dict]:
-    """模板保存时记录的数据来源 → 新建实例的显式 params 来源声明。
+_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
-    只在该设备首次创建时传递(用户可随后在实例来源编辑中修改); 不参与装配/
-    提交/运行时的隐式补齐, 实例 params 是唯一权威。
-    """
-    ref = next(
-        (
-            item
-            for item in content.get("project_models") or []
-            if str(item.get("device_id")) == device_type
-        ),
-        None,
+
+def _import_seed_csv(
+    db: Session,
+    *,
+    project: ProjectRecord,
+    user: UserRecord,
+    stable_id: str,
+    rev_str: str,
+    rel_path: str,
+    object_id: str,
+) -> tuple[int, dict[str, Any]]:
+    from iesplan.application import datasets as datasets_app
+
+    csv_bytes = get_object(db, object_id)
+    ver = datasets_app.import_seed_dataset_in_transaction(
+        db,
+        project_id=project.id,
+        user_id=user.id,
+        name=f"{stable_id}:{PurePosixPath(rel_path).name}",
+        resolution=project.baseline_resolution,
+        csv_bytes=csv_bytes,
+        conversion_note=f"seed:{stable_id}@r{rev_str}:{rel_path}",
     )
-    if ref is None:
-        return {}
-    model = model_domain.get_project_model(db, int(ref["id"]))
-    if model is None:
-        return {}
-    import json
-
-    receipt = json.loads(get_object(db, model.receipt_object_id).decode("utf-8"))
-    bindings = receipt.get("data_bindings") if isinstance(receipt, dict) else None
-    if not isinstance(bindings, list):
-        return {}
-    out: dict[str, dict] = {}
-    for item in bindings:
-        if not isinstance(item, dict):
-            continue
-        iface = item.get("interface")
-        mode = item.get("mode")
-        vid = item.get("dataset_version_id")
-        if isinstance(iface, str) and isinstance(mode, str) and isinstance(vid, int):
-            out[iface] = {"mode": mode, "dataset_version_id": vid}
-    return out
+    return ver.id, dict(ver.quality_report or {})
 
 
-def _with_created_source_bindings(db: Session, content: dict, cmd: dict) -> dict:
-    """新建实例时把模板已填写的接口/模式/数据集版本落实到 params。"""
-    payload = dict(cmd["payload"])
+def _apply_clone_prototype_command(
+    db: Session,
+    user: UserRecord,
+    project: ProjectRecord,
+    content: dict,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Copy-on-Drop：克隆已安装启用设备原型为自包含草稿节点并自动导入分辨率匹配序列。"""
+    from iesplan.application import ecosystem as ecosystem_app
+
+    allowed = {"artifact_id", "prototype_id", "name", "asset_origin", "position"}
+    extra = sorted(k for k in payload if k not in allowed)
+    if extra:
+        raise InvalidRequestError(
+            "model.clone_prototype 不接受额外字段",
+            code="PROJ-CMD-005",
+            params={"extra": extra},
+        )
     name = payload.get("name")
-    if any(device.get("name") == name for device in content["model"]["devices"]):
-        return cmd
-    device_type = payload.get("device_type")
-    if not isinstance(device_type, str):
-        return cmd
-    bindings = _created_source_bindings(db, content, device_type)
-    if not bindings:
-        return cmd
-    params = dict(payload.get("params") or {})
-    for iface, declaration in bindings.items():
-        params.setdefault(iface, declaration)
-    payload["params"] = params
-    return {**cmd, "payload": payload}
+    if not isinstance(name, str) or not name.strip():
+        raise InvalidRequestError("model.clone_prototype 缺少设备名称", code="PROJ-CMD-005")
+    name = name.strip()
+    devices = content["model"]["devices"]
+    if any(d.get("name") == name for d in devices):
+        raise InvalidRequestError("设备名称已存在", code="PROJ-CMD-005", params={"name": name})
+
+    artifact_id = payload.get("artifact_id")
+    prototype_id = payload.get("prototype_id")
+    if artifact_id is None and not (isinstance(prototype_id, str) and prototype_id.strip()):
+        raise InvalidRequestError(
+            "model.clone_prototype 需要 artifact_id 或 prototype_id", code="PROJ-CMD-005"
+        )
+    asset_origin = payload.get("asset_origin")
+    if asset_origin is not None and asset_origin not in ("existing", "new"):
+        raise InvalidRequestError("设备 asset_origin 仅支持 existing/new", code="PROJ-CMD-005")
+
+    record, doc = ecosystem_app.get_enabled_device_prototype(
+        db,
+        user.id,
+        artifact_id=int(artifact_id) if artifact_id is not None else None,
+        prototype_id=prototype_id,
+    )
+    rev_int = int(record.version) if record.version.isdigit() else 1
+    node = to_assembly_node_dict(
+        doc,
+        revision=rev_int,
+        asset_origin=asset_origin,
+    )
+    node["name"] = name
+
+    meta = record.metadata_json or {}
+    by_path = {
+        str(entry["path"]): entry
+        for entry in (meta.get("bundled_data") or ())
+        if isinstance(entry, Mapping) and isinstance(entry.get("path"), str)
+    }
+    unbound_notices: list[dict[str, Any]] = []
+
+    predef = node.get("predefined_interfaces") or {}
+    for iface_id, binding in list(predef.items()):
+        if not isinstance(binding, Mapping):
+            continue
+        mode = binding.get("mode")
+        rel_path = binding.get("path")
+        if mode not in ("data_repeat", "data_predict") or not isinstance(rel_path, str):
+            continue
+        entry = by_path.get(rel_path)
+        if (
+            entry is not None
+            and entry.get("resolution") == project.baseline_resolution
+            and entry.get("object_id")
+        ):
+            vid, _qr = _import_seed_csv(
+                db,
+                project=project,
+                user=user,
+                stable_id=record.stable_id,
+                rev_str=record.version,
+                rel_path=rel_path,
+                object_id=str(entry["object_id"]),
+            )
+            decl: dict[str, Any] = {"mode": mode, "dataset_version_id": vid}
+            if isinstance(binding.get("column"), str) and binding["column"].strip():
+                decl["column"] = binding["column"].strip()
+            if mode == "data_predict" and isinstance(binding.get("target_type"), str):
+                decl["target_type"] = binding["target_type"]
+            predef[iface_id] = decl
+        else:
+            del predef[iface_id]
+            unbound_notices.append(
+                {
+                    "slot": f"predefined_interfaces.{iface_id}",
+                    "path": rel_path,
+                    "csv_resolution": entry.get("resolution") if entry else None,
+                    "project_resolution": project.baseline_resolution,
+                    "reason": "resolution_mismatch",
+                }
+            )
+
+    economics = node.get("economics")
+    if isinstance(economics, dict) and isinstance(economics.get("energy_tariffs"), dict):
+        tariffs = economics["energy_tariffs"]
+        imported_prices: dict[str, dict[str, Any]] = {}
+        for iface_id, tariff in list(tariffs.items()):
+            if not isinstance(tariff, dict) or not isinstance(tariff.get("pricing"), dict):
+                continue
+            pricing = tariff["pricing"]
+            pkind = pricing.get("kind")
+            if pkind == "time_series" and isinstance(pricing.get("path"), str):
+                rel_path = pricing["path"]
+                entry = by_path.get(rel_path)
+                if (
+                    entry is not None
+                    and entry.get("resolution") == project.baseline_resolution
+                    and entry.get("object_id")
+                ):
+                    if rel_path not in imported_prices:
+                        _vid, qr = _import_seed_csv(
+                            db,
+                            project=project,
+                            user=user,
+                            stable_id=record.stable_id,
+                            rev_str=record.version,
+                            rel_path=rel_path,
+                            object_id=str(entry["object_id"]),
+                        )
+                        imported_prices[rel_path] = qr
+                    qr = imported_prices[rel_path]
+                    pricing.pop("path", None)
+                    pricing["ref"] = qr["price_object_id"]
+                    pricing["series_meta"] = {
+                        "resolution": qr["resolution"],
+                        "point_count": qr["row_count"],
+                        "unit": qr["unit"],
+                    }
+                else:
+                    pricing.pop("path", None)
+                    pricing.pop("ref", None)
+                    pricing.pop("series_meta", None)
+                    unbound_notices.append(
+                        {
+                            "slot": f"economics.energy_tariffs.{iface_id}",
+                            "path": rel_path,
+                            "csv_resolution": entry.get("resolution") if entry else None,
+                            "project_resolution": project.baseline_resolution,
+                            "reason": "resolution_mismatch",
+                        }
+                    )
+            elif pkind == "monthly_daily" and isinstance(pricing.get("months"), dict):
+                months = pricing["months"]
+                all_match = True
+                mismatched_path = None
+                mismatched_res = None
+                for m_entry in months.values():
+                    if not isinstance(m_entry, Mapping) or not isinstance(m_entry.get("path"), str):
+                        continue
+                    rel_path = m_entry["path"]
+                    entry = by_path.get(rel_path)
+                    if (
+                        entry is None
+                        or entry.get("resolution") != project.baseline_resolution
+                        or not entry.get("object_id")
+                    ):
+                        all_match = False
+                        mismatched_path = rel_path
+                        mismatched_res = entry.get("resolution") if entry else None
+                        break
+                if all_match:
+                    for m_entry in months.values():
+                        if not isinstance(m_entry, dict) or not isinstance(m_entry.get("path"), str):
+                            continue
+                        rel_path = m_entry.pop("path")
+                        if rel_path not in imported_prices:
+                            entry = by_path[rel_path]
+                            _vid, qr = _import_seed_csv(
+                                db,
+                                project=project,
+                                user=user,
+                                stable_id=record.stable_id,
+                                rev_str=record.version,
+                                rel_path=rel_path,
+                                object_id=str(entry["object_id"]),
+                            )
+                            imported_prices[rel_path] = qr
+                        qr = imported_prices[rel_path]
+                        m_entry["ref"] = qr["price_object_id"]
+                        m_entry["series_meta"] = {
+                            "resolution": qr["resolution"],
+                            "point_count": qr["row_count"],
+                            "unit": qr["unit"],
+                        }
+                else:
+                    pricing["months"] = {}
+                    unbound_notices.append(
+                        {
+                            "slot": f"economics.energy_tariffs.{iface_id}",
+                            "path": mismatched_path,
+                            "csv_resolution": mismatched_res,
+                            "project_resolution": project.baseline_resolution,
+                            "reason": "resolution_mismatch",
+                        }
+                    )
+        if not tariffs:
+            economics.pop("energy_tariffs", None)
+            if not economics:
+                node.pop("economics", None)
+
+    devices.append(node)
+    if "position" in payload:
+        content["layout"].setdefault("positions", {})[name] = payload["position"]
+    return {
+        "device": name,
+        "stored": True,
+        "source_prototype": node.get("source_prototype"),
+        "unbound_notices": unbound_notices,
+    }
 
 
 def _update_draft(
@@ -458,11 +656,21 @@ def _update_draft(
         cid = cmd.get("id") if isinstance(cmd.get("id"), str) and cmd.get("id") else None
         try:
             _validate_command_scope(cmd, project_id, command_index=idx)
-            if cmd.get("type") == "model.upsert_device" and isinstance(cmd.get("payload"), dict):
-                _validate_device_type_ref(db, content, cmd["payload"], user_id=user.id)
-                cmd = _with_created_source_bindings(db, content, cmd)
-                _validate_device_dataset_refs(db, project_id, cmd["payload"])
-            result = _apply_command(content, cmd, command_index=idx)
+            if cmd.get("type") == "model.clone_prototype":
+                if cmd.get("unit") != "model":
+                    raise InvalidRequestError(
+                        "命令唯一写入单元与命令类型前缀不一致", code="PROJ-CMD-002"
+                    )
+                payload = cmd.get("payload")
+                if not isinstance(payload, dict):
+                    raise InvalidRequestError("命令负载必须是对象", code="PROJ-CMD-005")
+                result = _apply_clone_prototype_command(db, user, project, content, payload)
+            else:
+                if cmd.get("type") == "model.upsert_device" and isinstance(
+                    cmd.get("payload"), dict
+                ):
+                    _validate_device_dataset_refs(db, project_id, cmd["payload"])
+                result = _apply_command(content, cmd, command_index=idx)
         except InvalidRequestError as exc:
             if exc.location is None:
                 exc.location = {"field": f"commands[{idx}]"}
@@ -562,51 +770,26 @@ def _apply_command(content: dict, cmd: dict, *, command_index: int = 0) -> dict:
     return handler(content, payload)
 
 
-def _validate_device_type_ref(
-    db: Session,
-    content: dict,
-    payload: dict,
-    *,
-    user_id: int | None = None,
-) -> None:
-    """device_type 引用边界: 本项目模型或当前成员已启用的本地设备。"""
-    type_id = payload.get("device_type")
-    if type_id is None:
-        return
-    if not isinstance(type_id, str) or not type_id:
-        raise InvalidRequestError(
-            "设备 device_type 必须为非空字符串",
-            code="PROJ-CMD-005",
-            params={"device_type": type_id},
-        )
-    from iesplan.application.models import project_device_type_ids
-
-    if type_id in project_device_type_ids(db, content):
-        return
-    if user_id is not None:
-        from iesplan.application.ecosystem import resolve_enabled_local_device
-
-        if resolve_enabled_local_device(db, user_id, type_id) is not None:
-            return
-    raise InvalidRequestError(
-        "设备 device_type 未注册",
-        code="PROJ-CMD-005",
-        params={"device_type": type_id},
-    )
-
-
 def _cmd_model_upsert_device(content: dict, payload: dict) -> dict:
-    """upsert 设备实例(模型内容契约表示；布局位置入 layout 节，domain-model §项目聚合)。
-
-    2.0 设备契约允许 name/device_type/kind/params/position/economics；额外字段
-    (如无去向的 model_fidelity)当场拒绝，不静默丢弃。
-    params/economics 提供即完整替换（economics 为 null 时清除）；非对象当场拒绝。
-    device_type 新建必须提供；引用归属由草稿写入前的项目边界校验判定。
-    """
+    """upsert 自包含设备节点（支持内联编辑属性/端口/方程/预定义接口/经济与布局坐标）。"""
     name = payload.get("name")
-    if not isinstance(name, str) or not name:
+    if not isinstance(name, str) or not name.strip():
         raise InvalidRequestError("model.upsert_device 缺少设备名称", code="PROJ-CMD-005")
-    allowed = ("name", "device_type", "kind", "params", "position", "economics")
+    name = name.strip()
+    allowed = (
+        "name",
+        "asset_origin",
+        "kind",
+        "names",
+        "source_prototype",
+        "properties",
+        "interfaces",
+        "equations",
+        "predefined_interfaces",
+        "economics",
+        "extensions",
+        "position",
+    )
     extra = sorted(k for k in payload if k not in allowed)
     if extra:
         raise InvalidRequestError(
@@ -614,28 +797,62 @@ def _cmd_model_upsert_device(content: dict, payload: dict) -> dict:
             code="PROJ-CMD-005",
             params={"extra": extra},
         )
-    if payload.get("kind") is not None and payload["kind"] not in ("existing", "new"):
+
+    origin = payload.get("asset_origin")
+    kind_alias = payload.get("kind")
+    if origin is not None and origin not in ("existing", "new"):
+        raise InvalidRequestError("设备 asset_origin 仅支持 existing/new", code="PROJ-CMD-005")
+    if kind_alias is not None and kind_alias not in ("existing", "new"):
         raise InvalidRequestError("设备 kind 仅支持 existing/new", code="PROJ-CMD-005")
+    if origin is not None and kind_alias is not None and origin != kind_alias:
+        raise InvalidRequestError("设备 asset_origin 与 kind 冲突", code="PROJ-CMD-005")
+    resolved_origin = origin or kind_alias
+
+    for dict_field in (
+        "names",
+        "source_prototype",
+        "properties",
+        "interfaces",
+        "equations",
+        "predefined_interfaces",
+        "extensions",
+    ):
+        if dict_field in payload and not isinstance(payload[dict_field], dict):
+            raise InvalidRequestError(
+                f"设备 {dict_field} 必须为对象",
+                code="PROJ-CMD-005",
+                params={"name": name, "field": dict_field},
+            )
+
     devices = content["model"]["devices"]
     device = next((d for d in devices if d.get("name") == name), None)
     if device is None:
-        if payload.get("device_type") is None:
+        if resolved_origin is None or not all(
+            k in payload for k in ("properties", "interfaces", "equations")
+        ):
             raise InvalidRequestError(
-                "新建设备必须提供 device_type", code="PROJ-CMD-005", params={"name": name}
-            )
-        device = {"name": name}
-        devices.append(device)
-    for field in ("device_type", "kind"):
-        if field in payload:
-            device[field] = payload[field]
-    if "params" in payload:
-        if not isinstance(payload["params"], dict):
-            raise InvalidRequestError(
-                "设备 params 必须为对象",
+                "新建自包含设备必须提供 asset_origin、properties、interfaces 与 equations",
                 code="PROJ-CMD-005",
                 params={"name": name},
             )
-        device["params"] = dict(payload["params"])
+        device = {"name": name, "predefined_interfaces": {}}
+        devices.append(device)
+
+    if resolved_origin is not None:
+        device["asset_origin"] = resolved_origin
+        device.pop("kind", None)
+    for dict_field in (
+        "names",
+        "source_prototype",
+        "properties",
+        "interfaces",
+        "equations",
+        "predefined_interfaces",
+        "extensions",
+    ):
+        if dict_field in payload:
+            device[dict_field] = copy.deepcopy(payload[dict_field])
+
     if "economics" in payload:
         raw_econ = payload["economics"]
         if raw_econ is None:
@@ -647,10 +864,38 @@ def _cmd_model_upsert_device(content: dict, payload: dict) -> dict:
                 params={"name": name},
             )
         else:
-            device["economics"] = dict(raw_econ)
+            device["economics"] = copy.deepcopy(raw_econ)
+
     if "position" in payload:
         content["layout"].setdefault("positions", {})[name] = payload["position"]
     return {"device": name, "stored": True}
+
+
+def _cmd_model_duplicate_device(content: dict, payload: dict) -> dict:
+    """在当前草稿内无损深拷贝既有自包含设备节点为独立副本（不共用后续变更）。"""
+    allowed = {"source_name", "name", "position"}
+    extra = sorted(k for k in payload if k not in allowed)
+    if extra:
+        raise InvalidRequestError(
+            "model.duplicate_device 不接受额外字段", code="PROJ-CMD-005", params={"extra": extra}
+        )
+    source_name = payload.get("source_name")
+    name = payload.get("name")
+    if not isinstance(source_name, str) or not source_name or not isinstance(name, str) or not name.strip():
+        raise InvalidRequestError("model.duplicate_device 需要 source_name 与 name", code="PROJ-CMD-005")
+    name = name.strip()
+    devices = content["model"]["devices"]
+    source = next((d for d in devices if d.get("name") == source_name), None)
+    if source is None:
+        raise InvalidRequestError("源设备不存在", code="PROJ-CMD-005", params={"source_name": source_name})
+    if any(d.get("name") == name for d in devices):
+        raise InvalidRequestError("目标设备名称已存在", code="PROJ-CMD-005", params={"name": name})
+    cloned = copy.deepcopy(source)
+    cloned["name"] = name
+    devices.append(cloned)
+    if "position" in payload:
+        content["layout"].setdefault("positions", {})[name] = payload["position"]
+    return {"device": name, "source_name": source_name, "duplicated": True}
 
 
 def _cmd_model_rename_device(content: dict, payload: dict) -> dict:
@@ -739,16 +984,12 @@ def _cmd_layout_patch(content: dict, payload: dict) -> dict:
 
 
 def _validate_device_dataset_refs(db: Session, project_id: int, payload: dict) -> None:
-    """设备预定义接口 dataset_version_id 输入边界: 版本必须存在且归属本项目(宪法 §2.6)。
-
-    在命令应用前经 dataset 域公开门面确认；跨项目或不存在版本当场返回 400 PROJ-CMD-005，
-    不创建新草稿。
-    """
-    params = payload.get("params")
-    if not isinstance(params, dict):
+    """设备预定义接口 dataset_version_id 输入边界: 版本必须存在且归属本项目(宪法 §2.6)。"""
+    predef = payload.get("predefined_interfaces")
+    if not isinstance(predef, dict):
         return
     project_ds_ids: set[int] | None = None
-    for decl in params.values():
+    for decl in predef.values():
         if not isinstance(decl, dict):
             continue
         dvid = decl.get("dataset_version_id")
@@ -844,6 +1085,7 @@ def _cmd_assembly_set_system_equations(content: dict, payload: dict) -> dict:
 _COMMAND_HANDLERS.update(
     {
         "model.upsert_device": _cmd_model_upsert_device,
+        "model.duplicate_device": _cmd_model_duplicate_device,
         "model.rename_device": _cmd_model_rename_device,
         "model.remove_device": _cmd_model_remove_device,
         "model.upsert_connection": _cmd_model_upsert_connection,
@@ -857,6 +1099,235 @@ _COMMAND_HANDLERS.update(
         "task.set_working_inputs": _cmd_task_set_working_inputs,
     }
 )
+
+
+def save_device_to_library_case(
+    db: Session,
+    user: UserRecord,
+    project_id: int,
+    device_name: str,
+    *,
+    slug: str,
+    category: str,
+    tier: str = "specialized",
+    tags: Sequence[str] = (),
+    include_economics: bool = False,
+    include_seed_data: bool = False,
+    revision: int = 1,
+) -> dict[str, Any]:
+    """将项目画布上的自包含设备节点提取、五步校验并另存到用户设备库（user.<ns>.device.<slug>）。"""
+    from iesplan.application import ecosystem as ecosystem_app
+
+    ensure_access(db, user, project_id, "edit")
+    project = require_project(db, project_id)
+    draft = require_current_draft(db, project)
+    content = _load_draft_content(db, draft)
+    devices = (content.get("model") or {}).get("devices") or []
+    device = next((d for d in devices if isinstance(d, dict) and d.get("name") == device_name), None)
+    if device is None:
+        raise NotFoundError(
+            "设备实例不存在",
+            params={"project_id": project_id, "device": device_name},
+            location={"object_type": "device", "object_id": device_name},
+        )
+    if not _SLUG_RE.fullmatch(slug):
+        raise InvalidRequestError(
+            "设备 slug 仅允许小写字母、数字、下划线与短横线（1-64 字符）",
+            code="PROJ-CMD-005",
+            params={"slug": slug},
+        )
+    if category not in DEVICE_CATEGORIES:
+        raise InvalidRequestError(f"不支持的设备分类: {category!r}", code="PROJ-CMD-005")
+    if tier not in DEVICE_TIERS:
+        raise InvalidRequestError(f"不支持的设备分层: {tier!r}", code="PROJ-CMD-005")
+
+    ns = user.public_namespace
+    if not ns:
+        ns = identity_domain.allocate_public_namespace(db)
+        identity_domain.set_public_namespace(db, user.id, ns)
+    stable_id = f"user.{ns}.device.{slug}"
+
+    bundled_data: dict[str, bytes] = {}
+    predef_out: dict[str, Any] = {}
+    project_ds_ids = set(dataset_domain.list_dataset_ids(db, project_id)) if include_seed_data else set()
+    for iface_id, decl in (device.get("predefined_interfaces") or {}).items():
+        if not isinstance(decl, Mapping):
+            continue
+        mode = decl.get("mode")
+        if mode == "constant":
+            predef_out[str(iface_id)] = {"mode": "constant", "value": decl.get("value")}
+        elif include_seed_data and mode in ("data_repeat", "data_predict"):
+            dvid = decl.get("dataset_version_id")
+            if isinstance(dvid, int) and not isinstance(dvid, bool):
+                ver = dataset_domain.get_version(db, dvid)
+                if ver is None or ver.dataset_id not in project_ds_ids:
+                    raise InvalidRequestError(
+                        "设备引用的数据集版本不存在或不属于当前项目，无法作为原型示例数据打包",
+                        code="PROJ-CMD-005",
+                        params={"interface": str(iface_id), "dataset_version_id": dvid},
+                    )
+                data_file = next(
+                    (f for f in dataset_domain.list_files(db, dvid) if f.file_kind == "data"),
+                    None,
+                )
+                if data_file is None:
+                    raise InvalidRequestError(
+                        "设备引用的数据集版本缺少数据本体，无法作为原型示例数据打包",
+                        code="PROJ-CMD-005",
+                        params={"interface": str(iface_id), "dataset_version_id": dvid},
+                    )
+                rel = f"data/{iface_id}.data.csv"
+                bundled_data[rel] = get_object(db, data_file.object_id)
+                entry: dict[str, Any] = {"mode": mode, "path": rel}
+                if isinstance(decl.get("column"), str) and decl["column"].strip():
+                    entry["column"] = decl["column"].strip()
+                if mode == "data_predict" and isinstance(decl.get("target_type"), str):
+                    entry["target_type"] = decl["target_type"]
+                predef_out[str(iface_id)] = entry
+
+    econ_out: dict[str, Any] | None = None
+    if include_economics and isinstance(device.get("economics"), Mapping):
+        econ_out = copy.deepcopy(dict(device["economics"]))
+        tariffs = econ_out.get("energy_tariffs")
+        if isinstance(tariffs, dict):
+            price_by_oid: dict[str, tuple[Any, int]] = {}
+            if include_seed_data:
+                for ds_id in project_ds_ids:
+                    for ver in reversed(dataset_domain.list_versions(db, ds_id)):
+                        qr = ver.quality_report
+                        oid = qr.get("price_object_id") if isinstance(qr, Mapping) else None
+                        if not isinstance(oid, str) or not oid or oid in price_by_oid:
+                            continue
+                        data_file = next(
+                            (f for f in dataset_domain.list_files(db, ver.id) if f.file_kind == "data"),
+                            None,
+                        )
+                        if data_file is not None:
+                            price_by_oid[oid] = (ver, data_file.object_id)
+
+            ref_to_rel: dict[str, str] = {}
+            for iface_id, t_entry in list(tariffs.items()):
+                if not isinstance(t_entry, dict) or not isinstance(t_entry.get("pricing"), dict):
+                    continue
+                pricing = t_entry["pricing"]
+                pkind = pricing.get("kind")
+                if pkind == "time_series":
+                    ref_oid = pricing.get("ref")
+                    if include_seed_data:
+                        pmode = pricing.get("mode")
+                        if pmode != "data_repeat":
+                            raise InvalidRequestError(
+                                "设备原型仅支持携带重复周期 (data_repeat) 价格序列；"
+                                "全运营期 (data_full) 请取消携带示例数据后另存",
+                                code="PROJ-CMD-005",
+                                params={"interface": str(iface_id), "mode": pmode},
+                            )
+                        resolved = (
+                            price_by_oid.get(ref_oid)
+                            if isinstance(ref_oid, str) and ref_oid
+                            else None
+                        )
+                        if resolved is None:
+                            raise InvalidRequestError(
+                                "设备价格引用的序列数据集不存在或不属于当前项目，无法作为示例数据打包",
+                                code="PROJ-CMD-005",
+                                params={"interface": str(iface_id), "ref": ref_oid},
+                            )
+                        price_ver, file_obj_id = resolved
+                        qr_mode = (
+                            price_ver.quality_report.get("source_mode")
+                            if isinstance(price_ver.quality_report, Mapping)
+                            else None
+                        )
+                        if qr_mode == "data_full":
+                            raise InvalidRequestError(
+                                "全运营期 (data_full) 价格文件不得转为循环原型价格，请取消携带示例数据后另存",
+                                code="PROJ-CMD-005",
+                                params={"interface": str(iface_id), "ref": ref_oid},
+                            )
+                        if ref_oid not in ref_to_rel:
+                            rel = f"data/{iface_id}.price.csv"
+                            bundled_data[rel] = get_object(db, file_obj_id)
+                            ref_to_rel[ref_oid] = rel
+                        pricing.pop("ref", None)
+                        pricing.pop("series_meta", None)
+                        pricing["mode"] = "data_repeat"
+                        pricing["path"] = ref_to_rel[ref_oid]
+                    else:
+                        del tariffs[iface_id]
+                elif pkind == "monthly_daily" and isinstance(pricing.get("months"), dict):
+                    if not include_seed_data:
+                        del tariffs[iface_id]
+                    else:
+                        for m_key, m_val in pricing["months"].items():
+                            if not isinstance(m_val, dict):
+                                continue
+                            ref_oid = m_val.pop("ref", None)
+                            m_val.pop("series_meta", None)
+                            resolved = (
+                                price_by_oid.get(ref_oid)
+                                if isinstance(ref_oid, str) and ref_oid
+                                else None
+                            )
+                            if resolved is None:
+                                raise InvalidRequestError(
+                                    "设备分月日价格引用不存在或不属于当前项目，无法作为示例数据打包",
+                                    code="PROJ-CMD-005",
+                                    params={
+                                        "interface": str(iface_id),
+                                        "month": str(m_key),
+                                        "ref": ref_oid,
+                                    },
+                                )
+                            _price_ver, file_obj_id = resolved
+                            if ref_oid not in ref_to_rel:
+                                rel = f"data/{iface_id}_m{m_key}.price.csv"
+                                bundled_data[rel] = get_object(db, file_obj_id)
+                                ref_to_rel[ref_oid] = rel
+                            m_val["path"] = ref_to_rel[ref_oid]
+            if not tariffs:
+                econ_out.pop("energy_tariffs", None)
+
+    names = dict(device.get("names") or {})
+    if not names:
+        names = {"zh-CN": device_name, "en-US": device_name}
+    clean_tags = [str(t).strip() for t in tags if str(t).strip()]
+    proto_dict: dict[str, Any] = {
+        "schema": "ies.device-model",
+        "schema_version": "1.0.0",
+        "device": {
+            "id": stable_id,
+            "names": names,
+            "category": category,
+            "tier": tier,
+            **({"tags": clean_tags} if clean_tags else {}),
+        },
+        "asset_origin": device.get("asset_origin") or device.get("kind") or "new",
+        "properties": copy.deepcopy(device.get("properties") or {}),
+        "interfaces": copy.deepcopy(device.get("interfaces") or {}),
+        "equations": copy.deepcopy(device.get("equations") or {"variables": {}, "relations": []}),
+        "predefined_interfaces": predef_out,
+    }
+    if econ_out:
+        proto_dict["economics"] = econ_out
+    if isinstance(device.get("extensions"), Mapping) and device["extensions"]:
+        proto_dict["extensions"] = copy.deepcopy(dict(device["extensions"]))
+
+    raw_yaml = yaml_dump(proto_dict).encode("utf-8")
+    if bundled_data:
+        parsed = parse_device_model_v2(proto_dict, bundled_files=bundled_data)
+        if not parsed.ok or parsed.document is None:
+            details = "; ".join(str(d.params.get("detail") or d.code) for d in parsed.diagnostics[:5])
+            raise InvalidRequestError(f"另存设备原型校验失败: {details}", code="PROJ-CMD-005")
+        zip_bytes = pack_device_zip(
+            parsed.document, raw_yaml_bytes=raw_yaml, bundled_data=bundled_data
+        )
+        return ecosystem_app.import_device_model_case(
+            db, user, zip_bytes=zip_bytes, revision=revision, source_origin="local_upload"
+        )
+    return ecosystem_app.import_device_model_case(
+        db, user, yaml_text=raw_yaml, revision=revision, source_origin="local_upload"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -923,4 +1394,5 @@ __all__ = [
     "draft_to_dict",
     "version_to_dict",
     "get_current_draft_content",
+    "save_device_to_library_case",
 ]

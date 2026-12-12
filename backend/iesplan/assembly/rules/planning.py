@@ -282,7 +282,7 @@ def check_planning(
                 {"device_ref": pvar.device_ref},
             )
             continue
-        descriptor = registry.get((dev.get("definition") or {}).get("id"))
+        descriptor = registry.get(pvar.device_ref)
         if descriptor is None:
             continue
         prop_spec = descriptor.properties.get(pvar.parameter)

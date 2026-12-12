@@ -19,6 +19,7 @@ from pies_market._contracts import (
     MARKET_INDEX_VERSION,
     MarketError,
     default_media_caption,
+    pack_device_package,
     pack_plugin_package,
     validate_doc_bytes,
     validate_media_entry,
@@ -144,11 +145,13 @@ def build_market_index(
         )
         if entry.kind == "device_model":
             assert entry.revision is not None
-            rel_pkg = f"artifacts/{entry.id}-r{entry.revision}.device.yaml"
+            rel_pkg = f"artifacts/{entry.id}-r{entry.revision}.device.zip"
             dest_pkg = output_root / rel_pkg
-            raw_bytes = entry.source_path.read_bytes()
-            dest_pkg.write_bytes(raw_bytes)
-            digest = hashlib.sha256(raw_bytes).hexdigest()
+            packed = pack_device_package(
+                entry.artifact_dir,
+                device_id=entry.id,
+                output_path=dest_pkg,
+            )
 
             item: dict[str, Any] = {
                 "id": entry.id,
@@ -160,9 +163,11 @@ def build_market_index(
                 "license": entry.license,
                 "compatibility": dict(entry.compatibility),
                 "url": rel_pkg,
-                "sha256": digest,
-                "size_bytes": len(raw_bytes),
+                "sha256": packed["sha256"],
+                "size_bytes": packed["size_bytes"],
             }
+            if entry.device_summary is not None:
+                item["device_summary"] = dict(entry.device_summary)
             if maintainer_email:
                 item["maintainer_email"] = maintainer_email
             _emit_entry_docs_and_media(

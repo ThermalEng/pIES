@@ -14,6 +14,7 @@ schema: ies.device-model
 schema_version: "1.0.0"
 device:
   id: {device_id}
+  category: load
   names:
     zh-CN: 探针负荷
     en-US: Probe Load

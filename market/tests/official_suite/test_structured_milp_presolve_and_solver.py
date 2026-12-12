@@ -325,7 +325,7 @@ def test_presolve_interleaved_series_nonzero_fixed_and_single_counted_objective(
         "schema": VARIABLE_MAP_SCHEMA,
         "schema_version": VARIABLE_MAP_VERSION,
         "assembly": {"id": "test_presolve", "schema_version": "1.0.0"},
-        "generator": "ies.generator.highs_milp@1.2.0",
+        "generator": "ies.generator.highs_milp@1.3.0",
         "records": RECORDS_PATH,
         "column_count": len(presolved.model.columns),
         "objective_offset": obj_offset,
@@ -355,7 +355,7 @@ def test_presolve_interleaved_series_nonzero_fixed_and_single_counted_objective(
     }
     bundle = SolverBundle(
         manifest=SolverBundleManifest(
-            bundle={"generator": "ies.generator.highs_milp@1.2.0", "contract": "ies.solver-bundle.mps@1.0.0"},
+            bundle={"generator": "ies.generator.highs_milp@1.3.0", "contract": "ies.solver-bundle.mps@1.0.0"},
             inputs=[
                 {"path": PROBLEM_PATH, "media_type": "application/mps"},
                 {"path": PARAMETERS_PATH, "media_type": "application/json"},
@@ -2157,8 +2157,12 @@ def test_end_to_end_presolve_fixed_false_vs_true_equivalence_through_result_adap
         },
         "extensions": {},
     }
+    from _compiler_testkit import inline_assembly_doc
+
     checked = validate_assembly_doc(
-        doc, device_documents=documents, finance_snapshots={"obj-finance": eff_finance}
+        inline_assembly_doc(doc, documents),
+        device_documents=documents,
+        finance_snapshots={"obj-finance": eff_finance},
     )
     assert checked.ok, [(d.code, d.location, d.params) for d in checked.diagnostics]
     artifact = checked.artifact

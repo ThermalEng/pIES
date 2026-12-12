@@ -257,10 +257,7 @@ def _register_business_routers(application: FastAPI) -> None:
         exports,
         health,
         mcp,
-        model,
-        model_templates,
         objects,
-        project_models,
         projects,
         results,
         tasks,
@@ -275,16 +272,8 @@ def _register_business_routers(application: FastAPI) -> None:
     application.include_router(admin.router)
     # 项目(U02/U03)
     application.include_router(projects.router)
-    # 项目模型候选门禁与保存(切片 dm2-A)
-    application.include_router(project_models.router)
-    # 用户自定义模型模板(切片 dm2: 完整生命周期 + 项目模板目录)
-    application.include_router(model_templates.router)
     # 本地模型与插件生态(切片 E2)
     application.include_router(ecosystem.router)
-    # 设备类型注册表(公开; 项目建模写入走项目草稿语义命令)
-    application.include_router(model.registry_router)
-    # 项目作用域设备选择器(公开目录 + 本项目已保存模型)
-    application.include_router(model.project_selector_router)
     # 数据集(U05) + 模板
     application.include_router(datasets.router)
     # 计算配置(U06, 0.12-A1 起 CalculationConfig revision)

@@ -691,6 +691,131 @@
             }
           }
         }
+      },
+      "device_category": {
+        "label": { "zh-CN": "设备工程分类", "en-US": "Device Engineering Category" },
+        "description": {
+          "zh-CN": "设备原型的 6 大固定工程功能分类，用于设备库分栏检索、组件面板展示及另存为原型归类。",
+          "en-US": "Six fixed engineering category buckets used to organize device prototypes across the library, canvas palette, and Save-to-Library workflow."
+        },
+        "impact": {
+          "zh-CN": "仅影响设备库与建模组件板分类展示，不改变数学构模方程或财务口径。",
+          "en-US": "Affects library and palette organization only; does not alter physical equations or financial semantics."
+        },
+        "options": {
+          "boundary": {
+            "label": { "zh-CN": "外部边界与交易（boundary）", "en-US": "External Boundary (boundary)" },
+            "description": {
+              "zh-CN": "电网、气网、热网及虚拟外购/外售边界节点。",
+              "en-US": "Electricity/gas/heat grid connections and virtual trade boundary nodes."
+            },
+            "impact": {
+              "zh-CN": "通常作为 existing 资产并携带双向或单向能源计价。",
+              "en-US": "Typically modeled as existing assets carrying energy tariffs."
+            }
+          },
+          "generation": {
+            "label": { "zh-CN": "发电与可再生能源（generation）", "en-US": "Generation & Renewables (generation)" },
+            "description": {
+              "zh-CN": "光伏、风电及按出力曲线供电的原动机。",
+              "en-US": "PV, wind turbines, and dispatchable/curve-driven generators."
+            },
+            "impact": {
+              "zh-CN": "常绑定气象或出力曲线预设数据。",
+              "en-US": "Often pairs with weather or generation-profile seed datasets."
+            }
+          },
+          "conversion": {
+            "label": { "zh-CN": "能量转换与耦合（conversion）", "en-US": "Energy Conversion (conversion)" },
+            "description": {
+              "zh-CN": "热泵、锅炉、冷水机组、热电联产及电解槽等能量耦合设备。",
+              "en-US": "Heat pumps, boilers, chillers, CHP units, and multi-carrier converters."
+            },
+            "impact": {
+              "zh-CN": "连接不同能源介质母线，承担多能互补转换。",
+              "en-US": "Couples distinct energy carriers across campus buses."
+            }
+          },
+          "storage": {
+            "label": { "zh-CN": "储能与蓄能（storage）", "en-US": "Energy Storage (storage)" },
+            "description": {
+              "zh-CN": "电化学储能、蓄热水箱、蓄冷水罐及储氢设施。",
+              "en-US": "Batteries, thermal storage tanks, cold storage, and hydrogen buffers."
+            },
+            "impact": {
+              "zh-CN": "含跨步长状态递推方程，是削峰填谷核心设备。",
+              "en-US": "Carries inter-step state equations for peak shaving and arbitrage."
+            }
+          },
+          "load": {
+            "label": { "zh-CN": "终端负荷（load）", "en-US": "End-Use Load (load)" },
+            "description": {
+              "zh-CN": "电、热、冷、蒸汽等固定或预测用能负荷。",
+              "en-US": "Electricity, heat, cooling, or steam demand sinks."
+            },
+            "impact": {
+              "zh-CN": "通常通过 predefined_interfaces 绑定负荷曲线。",
+              "en-US": "Commonly binds demand curves through predefined_interfaces."
+            }
+          },
+          "network": {
+            "label": { "zh-CN": "传输与网络（network）", "en-US": "Network & Transport (network)" },
+            "description": {
+              "zh-CN": "管网、变配电联络、集线器及母线传输环节。",
+              "en-US": "Pipelines, transformers, feeders, and distribution links."
+            },
+            "impact": {
+              "zh-CN": "描述园区内部输配损耗与传输约束。",
+              "en-US": "Represents intra-site transmission losses and capacity limits."
+            }
+          }
+        }
+      },
+      "device_tier": {
+        "label": { "zh-CN": "设备通用度分层", "en-US": "Device Reuse Tier" },
+        "description": {
+          "zh-CN": "区分适合跨项目长期复用的基础通用原型（generic）与带特定型号、区域曲线或预置造价的专有预制原型（specialized）。",
+          "en-US": "Distinguishes cross-project generic building blocks (generic) from preconfigured vendor/regional prototypes with seed data or defaults (specialized)."
+        },
+        "impact": {
+          "zh-CN": "generic 原型默认常驻建模画布组件板，specialized 原型默认收于设备库中按需置顶或引用。",
+          "en-US": "Generic prototypes default into the canvas palette, while specialized prototypes reside in the Device Library unless pinned."
+        },
+        "options": {
+          "generic": {
+            "label": { "zh-CN": "基础通用原型（generic）", "en-US": "Generic Prototype (generic)" },
+            "description": {
+              "zh-CN": "标准物理方程与通用边界积木，默认纳入画布组件板。",
+              "en-US": "Clean standard physical equations meant for broad cross-project modeling."
+            },
+            "impact": {
+              "zh-CN": "成员可通过个人偏好手动取消组件板展示或置顶。",
+              "en-US": "Members can customize palette visibility or pinning per preference."
+            }
+          },
+          "specialized": {
+            "label": { "zh-CN": "专有预制原型（specialized）", "en-US": "Specialized Prototype (specialized)" },
+            "description": {
+              "zh-CN": "含特定设备参数、预设电价、造价模板或典型年示例数据的预制件。",
+              "en-US": "Preconfigured vendor, regional-tariff, or seed-dataset prototype."
+            },
+            "impact": {
+              "zh-CN": "默认保留在设备库以免组件板膨胀；从画布“另存为原型”默认置为此层级。",
+              "en-US": "Kept in the Device Library by default to prevent palette clutter; Save-to-Library defaults to specialized."
+            }
+          }
+        }
+      },
+      "data_column": {
+        "label": { "zh-CN": "CSV 目标数据列（column）", "en-US": "CSV Target Column (column)" },
+        "description": {
+          "zh-CN": "绑定多列设备数据 CSV 时显式指定的数据列名；省略时对单数据列 CSV 自动绑定唯一数据列，对多列 CSV 默认按端口名匹配。",
+          "en-US": "Explicit column name within a multi-column device CSV; when omitted, single-column CSVs bind their sole column automatically and multi-column CSVs default to matching the interface ID."
+        },
+        "impact": {
+          "zh-CN": "支持多个设备或同设备多端口共享同一份综合气象/负荷 CSV，并自动按 # unit.<col> 执行物理量纲换算。",
+          "en-US": "Enables multiple devices or ports to share one multi-column CSV with automatic unit conversion from # unit.<col>."
+        }
       }
     }
   }

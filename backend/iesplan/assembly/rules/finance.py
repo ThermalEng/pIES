@@ -23,6 +23,17 @@ from iesplan.assembly.diags import (
 )
 from iesplan.assembly.diags import make_asm_diag as make_diag
 from iesplan.core.diagnostics import Diagnostic
+from iesplan.core.econ_units import (
+    DIM_POWER as _DIM_POWER,
+)
+from iesplan.core.econ_units import (
+    DIM_TIME as _DIM_TIME,
+)
+from iesplan.core.econ_units import (
+    add_dimensions,
+    driver_dimensions,
+    resolve_tariff_aggregation,
+)
 from iesplan.core.units import UnitError, dims_of, normalize_unit
 from iesplan.core.yamlmini import YamlParseError
 from iesplan.finance import (
@@ -37,40 +48,6 @@ from iesplan.finance import (
     parse_price_series_file,
     price_repeat_cycle_lengths,
 )
-
-_DIM_TIME = "time"
-_DIM_POWER = "power"
-_DIM_ENERGY = "energy"
-
-
-def add_dimensions(left: Mapping[str, int], right: Mapping[str, int]) -> dict[str, int]:
-    """量纲多重集加法（指数可正可负；零指数删除）。"""
-    out = dict(left)
-    for key, value in right.items():
-        out[key] = out.get(key, 0) + value
-        if out[key] == 0:
-            del out[key]
-    return out
-
-
-def driver_dimensions(target_unit: str, aggregation: str | None) -> dict[str, int]:
-    """归一化端口聚合量纲（integrate_positive 将功率转为能量或消去 time^-1）。"""
-    dims = dict(dims_of(target_unit))
-    if aggregation == "integrate_positive":
-        if dims == {_DIM_POWER: 1}:
-            return {_DIM_ENERGY: 1}
-        return add_dimensions(dims, {_DIM_TIME: 1})
-    return dims
-
-
-def resolve_tariff_aggregation(port_unit: str, declared: str | None) -> str:
-    """解析端口能源计费聚合算子；省略时按端口单位量纲确定默认算子。"""
-    if declared in ("integrate_positive", "sum_positive"):
-        return declared
-    dims = dict(dims_of(port_unit))
-    if dims == {_DIM_POWER: 1} or dims.get(_DIM_TIME, 0) < 0:
-        return "integrate_positive"
-    return "sum_positive"
 
 
 def nonnegative_instance_lower_bound(
@@ -895,8 +872,7 @@ def check_device_economics(
         economics = dev.get("economics")
         if not economics:
             continue
-        definition = dev.get("definition") or {}
-        descriptor = registry.get(definition.get("id"))
+        descriptor = registry.get(dev_id)
         if descriptor is None:
             continue
         origin = dev.get("asset_origin")

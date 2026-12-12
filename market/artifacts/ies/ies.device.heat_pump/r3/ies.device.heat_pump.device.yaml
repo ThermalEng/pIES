@@ -1,0 +1,104 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.heat_pump
+  names:
+    zh-CN: 热泵
+    en-US: Heat Pump
+  category: conversion
+  tier: generic
+  tags:
+    - heat-pump
+    - heating
+    - electrification
+    - conversion
+asset_origin: new
+properties:
+  cop:
+    value: 3.2
+    unit: '1'
+    valid_range:
+      minimum: 2.0
+      maximum: 6.5
+    engineering_semantics:
+      label:
+        zh-CN: 性能系数
+        en-US: Coefficient of performance
+      description:
+        zh-CN: 有效热或冷输出功率与输入电功率之比 COP（无量纲），满足 heat_out[t] = electricity_in[t] · COP。
+        en-US: Useful thermal output divided by electric input (dimensionless COP), satisfying heat_out[t] = electricity_in[t] · COP.
+      impact:
+        zh-CN: COP 越高单位制热耗电越少；空气源热泵综合季节能效通常取 2.5～3.5，水源/地源热泵通常取 3.5～4.8。
+        en-US: Higher COP lowers electricity use per unit of heat; typical seasonal COP is 2.5–3.5 for air-source and 3.5–4.8 for ground/water-source heat pumps.
+  rated_heat_kw:
+    value: 500
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: 1000000
+    engineering_semantics:
+      label:
+        zh-CN: 额定供热功率
+        en-US: Rated heating power
+      description:
+        zh-CN: 热泵机组持续供热出力上界 Q_rated（单位：kW），约束 heat_out[t] ≤ Q_rated。
+        en-US: Sustained useful heating output ceiling Q_rated (kW), bounding heat_out[t] ≤ Q_rated.
+      impact:
+        zh-CN: 按设计热负荷规模填写或设为规划容量变量；容量不足时需由燃气锅炉或蓄热罐协同补峰。
+        en-US: Size against design heat demand or optimize as a planning variable; pair with gas boilers or thermal storage for peak shaving.
+interfaces:
+  electricity_in:
+    type: in
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 电输入
+        en-US: Electricity input
+      description:
+        zh-CN: 热泵压缩机与辅机从电母线吸收的有功电功率（单位：kW）。
+        en-US: Active electric power drawn from the electric bus by the heat pump (kW).
+      direction:
+        zh-CN: 正值（+）表示电功率流入热泵设备。
+        en-US: Positive (+) flows from the electric bus into the heat pump.
+  heat_out:
+    type: out
+    carrier: heat
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum:
+        property_ref: rated_heat_kw
+    engineering_semantics:
+      label:
+        zh-CN: 供热输出
+        en-US: Heat output
+      description:
+        zh-CN: 热泵向供热母线输出的有效热功率（单位：kW）。
+        en-US: Useful thermal power supplied to the heating bus (kW).
+      direction:
+        zh-CN: 正值（+）表示热功率由设备向热母线供给。
+        en-US: Positive (+) supplies thermal power to the heat bus.
+equations:
+  variables: {}
+  relations: [{id: heat_conversion, expression: 'heat_out[t] = electricity_in[t] * cop'}]
+economics:
+  construction:
+    - id: equipment
+      tax_category: equip_10y
+      linear:
+        - property: rated_heat_kw
+          unit_cost:
+            value: "1450"
+            unit: CNY/kW
+  maintenance:
+    - id: routine_om
+      kind: annual_constant
+      tax_category: om_service
+      property: rated_heat_kw
+      unit_cost:
+        value: "28"
+        unit: CNY/kW/a

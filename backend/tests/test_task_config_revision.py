@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest  # noqa: E402
 from auth_helpers import login_headers, make_user  # noqa: E402
-from device_testkit import get_device
+from device_testkit import get_device, make_draft_device
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
@@ -152,7 +152,7 @@ def _body(**overrides: Any) -> dict[str, Any]:
         "schema_version": "1.0.0",
         "mode": "planning",
         "predictions": [],
-        "generator": "ies.generator.highs_milp@1.2.0",
+        "generator": "ies.generator.highs_milp@1.3.0",
         "solver": "ies.solver.highs@1.16.1",
         "algorithm": None,
         "evaluators": [],
@@ -368,7 +368,7 @@ def test_scheduling_config_accepted_without_task_params(
     assert snap is not None
     frozen = dict(snap.calc_config_snapshot)
     assert "task_params" not in frozen
-    assert frozen["mode"] == "planning" and frozen["generator"] == "ies.generator.highs_milp@1.2.0"
+    assert frozen["mode"] == "planning" and frozen["generator"] == "ies.generator.highs_milp@1.3.0"
 
 
 def test_detail_shows_config_revision(client: TestClient, db: Session) -> None:
@@ -447,17 +447,19 @@ def _prepare_load_project(
     commands = [
         {
             "id": "m-grid1", "unit": "model", "type": "model.upsert_device",
-            "payload": {
-                "name": "grid1", "device_type": "ies.device.grid_connection",
-                "kind": "new", "params": {},
-            },
+            "payload": make_draft_device(
+                "grid1", "ies.device.grid_connection", asset_origin="new", economics={},
+            ),
         },
         {
             "id": "m-load1", "unit": "model", "type": "model.upsert_device",
-            "payload": {
-                "name": "load1", "device_type": "ies.device.electric_load",
-                "kind": "new", "params": {"peak_power_kw": 100, **resolved_demands},
-            },
+            "payload": make_draft_device(
+                "load1",
+                "ies.device.electric_load",
+                asset_origin="new",
+                params={"peak_power_kw": 100, **resolved_demands},
+                economics={},
+            ),
         },
         {
             "id": "m-conn1", "unit": "model", "type": "model.upsert_connection",
@@ -517,12 +519,35 @@ def test_predefined_constant_passes_precheck_and_submits(
 
 
 def test_unknown_param_key_still_blocked(client: TestClient, db: Session) -> None:
-    """未知参数键仍被预检阻断(不对齐例外不豁免未知键)。"""
+    """未知预定义接口键仍被预检阻断(不对齐例外不豁免未知键)。"""
     owner = make_user(db, "owner_const_unknown")
-    pid = _prepare_load_project(
-        client, db, owner,
-        {"electricity_demand": 100.0, "mystery_param": 1},
+    pid = _prepare_load_project(client, db, owner, {"electricity_demand": 100.0})
+    view = client.get(f"/api/projects/{pid}", headers=_h(client, owner)).json()
+    load_dev = dict(
+        next(d for d in view["draft"]["content"]["model"]["devices"] if d["name"] == "load1")
     )
+    load_dev.pop("ref", None)
+    load_dev.pop("display_name", None)
+    load_dev["predefined_interfaces"] = {
+        **(load_dev.get("predefined_interfaces") or {}),
+        "mystery_param": 1,
+    }
+    upd = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "expected_revision": view["draft"]["revision"],
+            "commands": [
+                {
+                    "id": "m-unk",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": load_dev,
+                }
+            ],
+        },
+        headers=_h(client, owner),
+    )
+    assert upd.status_code == 200, upd.text
     report = _run_validation(client, pid, owner)
     hits = _blocking(report, "PARAM-UNIT-002")
     assert any(
@@ -556,15 +581,16 @@ def test_nonfinite_predefined_constant_rejected_at_entry() -> None:
     编码与 error 严重度。
     """
     from iesplan.application.validations.precheck import (  # noqa: E402
-        _validate_device_params,
+        _validate_inline_device_node,
     )
+    from iesplan.devices import document_from_assembly_node  # noqa: E402
 
     for bad in (float("inf"), float("-inf"), float("nan")):
-        diags = _validate_device_params(
-            "ies.device.electric_load", {"electricity_demand": bad},
-            device_documents={"ies.device.electric_load": get_device("ies.device.electric_load")},
-            device_name="load1",
+        dev = make_draft_device(
+            "load1", "ies.device.electric_load", params={"electricity_demand": bad}
         )
+        spec = document_from_assembly_node("load1", dev)
+        diags = _validate_inline_device_node(dev, spec, device_name="load1")
         assert any(
             d.code == "PARAM-UNIT-002" and d.severity == "error" for d in diags
         ), bad
@@ -615,9 +641,13 @@ def test_changed_inputs_with_new_key_yield_new_task_and_snapshot(
         f"/api/projects/{pid}/draft",
         json={"expected_revision": draft_rev, "commands": [{
             "id": "m-dem2", "unit": "model", "type": "model.upsert_device",
-            "payload": {
-                "name": "load1", "params": {"peak_power_kw": 100, "electricity_demand": 200.0},
-            },
+            "payload": make_draft_device(
+                "load1",
+                "ies.device.electric_load",
+                asset_origin="new",
+                params={"peak_power_kw": 100, "electricity_demand": 200.0},
+                economics={},
+            ),
         }]},
         headers=_h(client, owner),
     )
@@ -808,7 +838,7 @@ def test_missing_generator_registry_is_server_error() -> None:
     )
     from iesplan.core.errors import AppError  # noqa: E402
 
-    body = _body(generator="ies.generator.highs_milp@1.2.0", solver="ies.solver.highs@1.16.1")
+    body = _body(generator="ies.generator.highs_milp@1.3.0", solver="ies.solver.highs@1.16.1")
     try:
         _resolve_execution_refs(body, None, project_id=1)
     except AppError as exc:
@@ -842,7 +872,7 @@ def test_snapshot_freezes_per_instance_device_models(
     assert models, "快照必须冻结逐实例设备贡献"
     for entry in models.values():
         assert entry["device_id"] == "ies.device.battery"
-        assert entry["variables"]["capacity_kwh"]["value"] == 1000
+        assert entry["variables"]["capacity_kwh"]["value"] == 200
 
     status, second = _submit(client, pid, owner, {"config_revision": rev}, key="devmodels-2")
     assert status == 201, second
@@ -854,7 +884,19 @@ def test_snapshot_freezes_per_instance_device_models(
     }
     assert restored == models
 
-    built = build_math_contribution(get_device("ies.device.battery"))
+    from iesplan.devices import from_dict, to_dict
+
+    bat_dict = dict(to_dict(get_device("ies.device.battery")))
+    bat_dict["properties"] = dict(bat_dict["properties"])
+    bat_dict["properties"]["capacity_kwh"] = {
+        **bat_dict["properties"]["capacity_kwh"],
+        "value": 200,
+    }
+    bat_dict["properties"]["rated_power_kw"] = {
+        **bat_dict["properties"]["rated_power_kw"],
+        "value": 100,
+    }
+    built = build_math_contribution(from_dict(bat_dict))
     assert built.ok and built.contribution is not None
     original = built.contribution
     assert original.canonical_text
@@ -872,11 +914,8 @@ def test_snapshot_freezes_per_instance_device_models(
 def test_device_catalog_change_does_not_rewrite_history(
     client: TestClient, db: Session, factory,
 ) -> None:
-    """提交后修改设备目录，历史快照输入不变，新提交不再复用旧快照。
-
-    设备文档变更只影响新冻结的贡献；已封存快照行按当时内容解释。
-    """
-    from device_testkit import official_device_path
+    """Copy-on-Drop 项目自包含解耦全局目录，项目内修改才产生新快照且不改写历史快照。"""
+    from device_testkit import read_official_device_yaml
 
     from iesplan.application.ecosystem import import_device_model_case
 
@@ -892,23 +931,56 @@ def test_device_catalog_change_does_not_rewrite_history(
     assert first_models
 
     administrator = make_user(db, "owner_dev_hist_admin", role="admin")
-    original = official_device_path("ies.device.battery").read_text(encoding="utf-8")
+    original = read_official_device_yaml("ies.device.battery")
     updated = original.replace("  capacity_kwh:\n    value: 1000", "  capacity_kwh:\n    value: 2000")
     assert updated != original
     import_device_model_case(db, administrator, yaml_text=updated, revision=2)
     status, body2 = _submit(client, pid, owner, {"config_revision": rev}, key="devhist-2")
     assert status == 201, body2
-    assert body2["task"]["calc_snapshot_id"] != first_id
-    second = tasks_domain.get_snapshot(factory(), body2["task"]["calc_snapshot_id"])
+    assert body2["task"]["calc_snapshot_id"] == first_id
+
+    view = client.get(f"/api/projects/{pid}", headers=_h(client, owner)).json()
+    bat_node = next(d for d in view["draft"]["content"]["model"]["devices"] if d["name"] == "bat1")
+    bat_node["properties"]["capacity_kwh"]["value"] = 2000
+    upd_draft = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "expected_revision": view["draft"]["revision"],
+            "commands": [
+                {
+                    "id": "upd-bat-cap",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "bat1",
+                        "properties": bat_node["properties"],
+                    },
+                }
+            ],
+        },
+        headers=_h(client, owner),
+    )
+    assert upd_draft.status_code == 200, upd_draft.text
+    ver_resp = client.post(
+        f"/api/projects/{pid}/versions",
+        json={
+            "name": "v2-bat2000",
+            "reason": "snapshot_freeze",
+            "expected_revision": upd_draft.json()["revision"],
+        },
+        headers=_h(client, owner),
+    )
+    assert ver_resp.status_code == 201, ver_resp.text
+
+    status, body3 = _submit(client, pid, owner, {"config_revision": rev}, key="devhist-3")
+    assert status == 201, body3
+    assert body3["task"]["calc_snapshot_id"] != first_id
+    second = tasks_domain.get_snapshot(factory(), body3["task"]["calc_snapshot_id"])
     assert second is not None
     second_models = jsonable(dict(second.device_models or {}))
     assert second_models != first_models
     for entry in second_models.values():
         assert entry["variables"]["capacity_kwh"]["value"] == 2000
-
-    status, body3 = _submit(client, pid, owner, {"config_revision": rev}, key="devhist-3")
-    assert status == 201, body3
-    assert body3["task"]["calc_snapshot_id"] == body2["task"]["calc_snapshot_id"]
 
     first_again = tasks_domain.get_snapshot(factory(), first_id)
     assert first_again is not None
@@ -1032,7 +1104,7 @@ def test_unified_algorithm_submit_freezes_14_field_snapshot(
             precisions=("medium",),
             outputs=("solution",),
             capabilities=("network.closed_ports",),
-            evaluators=("ies.evaluator.finance@1.1.0", "custom.evaluator@1.0.0"),
+            evaluators=("ies.evaluator.finance@1.2.0", "custom.evaluator@1.0.0"),
             parameters_schema={"type": "object", "additionalProperties": False},
         )
         ref = descriptor.ref
@@ -1090,7 +1162,7 @@ def test_unified_algorithm_submit_freezes_14_field_snapshot(
         precisions=("medium",),
         outputs=("solution",),
         capabilities=("network.closed_ports",),
-        evaluators=("ies.evaluator.finance@1.1.0", "custom.evaluator@1.0.0"),
+        evaluators=("ies.evaluator.finance@1.2.0", "custom.evaluator@1.0.0"),
         parameters_schema={"type": "object", "additionalProperties": False},
     )
     seed_test_stage_plugin(

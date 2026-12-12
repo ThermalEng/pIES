@@ -1,11 +1,12 @@
-"""`ies.device-data` 2.1.0 连续 step 文件契约。
+"""`ies.device-data` 1.0.0 连续 step 文件契约（1.9.0 无 device_id 通用多列版）。
 
-装配前输入(``prepared: false``)以非负整数 ``step`` 表达原始序列, 不含时间戳、
-时区或 UTC 偏移; 0.6.5 起与项目基线同分辨率、0..N-1 严格连续, 不做任何
-重采样/插值/聚合/补齐; ``data_repeat`` 的完整来源序列整体作为重复基线,
-只能是完整日/周/年(点数见 ``repeat_cycle_lengths``, 不另设周期字段)。
-计算阶段物化的 ``prepared: true`` 计算文件必须使用从 0 开始的连续 step,
-物化实现见后续版本。本模块只实现纯协议解析、设备内容绑定、数值校验和规范化。
+契约要点（device-data-csv.md / 1.9.0-S1）：
+- 彻底退役 ``# device_id`` 元信息行：共享数据集通过列与物理量纲适配任意设备；
+- 允许 1..K 个数据列，每数据列须有 ``# unit.<列>: <单位>`` 声明（由公共单位表识别）；
+- 端口绑定列选择（``resolve_device_data_column``）：
+  1. 显式 ``column`` 优先精确匹配；
+  2. 省略且仅 1 数据列时自动绑定该唯一数据列（无需与端口名一致）；
+  3. 省略且多列（>=2）时默认匹配端口 ID ``<iface>``，未命中即诊断。
 """
 
 from __future__ import annotations
@@ -15,13 +16,15 @@ import io
 import json
 import math
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from iesplan.core.diagnostics import Diagnostic, make_diag
+from iesplan.core.econ_units import convert_value_to_unit
 from iesplan.core.timeaxis import RESOLUTIONS
-from iesplan.core.units import units_compatible
-from iesplan.devices.contracts2 import DeviceModelDocument, is_valid_id
+from iesplan.core.units import is_known_unit, units_compatible
+from iesplan.devices.contracts2 import DeviceModelDocument
 
 SCHEMA_ID = "ies.device-data"
 SCHEMA_VERSION = "1.0.0"
@@ -31,27 +34,24 @@ RESOLUTION_VALUES = tuple(RESOLUTIONS)
 MAX_ROWS_PER_DIAG = 5
 
 _REQUIRED_META_KEYS = (
-    "schema", "schema_version", "dataset_id", "device_id",
-    "source_mode", "resolution",
+    "schema",
+    "schema_version",
+    "dataset_id",
+    "source_mode",
+    "resolution",
 )
-_OPTIONAL_META_KEYS = frozenset(
-    {"point_count", "prepared"}
-)
+_OPTIONAL_META_KEYS = frozenset({"point_count", "prepared"})
+_ID_RE = re.compile(r"^[a-z0-9]+([._-][a-z0-9]+)*$")
+_COL_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
 def repeat_cycle_lengths(resolution: str, *, start_year: int) -> tuple[int, int, int]:
-    """data_repeat 完整日/周/年点数(0.6.5 条目 3)。
-
-    日/周点数由分辨率年点数按非闰年 365 天推导; 年点数在闰年起始年下加一日
-    (闰年由起始年推导)。完整来源序列整体即重复基线, 不另设周期字段。
-    分辨率非法时抛 KeyError, 调用方须保证元信息已校验。
-    """
+    """data_repeat 完整日/周/年点数。"""
     from iesplan.core.contracts import is_leap_year
 
     yearly, _, _ = RESOLUTIONS[resolution]
     day = yearly // 365
     return day, day * 7, yearly + (day if is_leap_year(start_year) else 0)
-_ID_RE = re.compile(r"^[a-z0-9]+([._-][a-z0-9]+)*$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +59,6 @@ class DeviceData2Meta:
     schema_id: str = SCHEMA_ID
     schema_version: str = SCHEMA_VERSION
     dataset_id: str = ""
-    device_id: str = ""
     source_mode: str = "data_predict"
     resolution: str = "1h"
     point_count: int | None = None
@@ -127,7 +126,8 @@ def parse_metadata_v2(text_lines: list[str]) -> tuple[DeviceData2Meta, list[Diag
             notes[key[5:]] = value
         elif key not in _REQUIRED_META_KEYS and key not in _OPTIONAL_META_KEYS:
             diags.append(_diag(
-                "DATA-META-002", {"key": key, "detail": "未知核心字段，应使用 note.*"},
+                "DATA-META-002",
+                {"key": key, "detail": "未知或已退役核心字段（1.9.0 已退役 device_id），请使用 note.*"},
                 field_name=key,
             ))
 
@@ -144,7 +144,6 @@ def parse_metadata_v2(text_lines: list[str]) -> tuple[DeviceData2Meta, list[Diag
         }))
     for name, valid, allowed in (
         ("dataset_id", bool(_ID_RE.fullmatch(raw["dataset_id"])), "稳定小写 ID"),
-        ("device_id", is_valid_id(raw["device_id"]), "稳定设备 ID"),
         ("source_mode", raw["source_mode"] in SOURCE_MODES, SOURCE_MODES),
         ("resolution", raw["resolution"] in RESOLUTION_VALUES, RESOLUTION_VALUES),
     ):
@@ -155,9 +154,6 @@ def parse_metadata_v2(text_lines: list[str]) -> tuple[DeviceData2Meta, list[Diag
             ))
 
     source_mode = raw["source_mode"]
-    # 0.6.5 条目 3: 不设周期字段; 文件声明 period 属未知核心字段,
-    # 已由上游未知字段分支按 DATA-META-002 拒绝。
-
     prepared_text = raw.get("prepared")
     prepared = prepared_text == "true"
     if prepared_text not in (None, "true", "false"):
@@ -182,41 +178,47 @@ def parse_metadata_v2(text_lines: list[str]) -> tuple[DeviceData2Meta, list[Diag
             diags.append(_diag("DATA-META-002", {"key": "point_count"}, field_name="point_count"))
     elif source_mode == "constant":
         diags.append(_diag(
-            "DATA-META-011", {"column": "", "mode": "constant", "source_mode": source_mode,
-                               "detail": "constant 只允许预备后的计算文件"},
+            "DATA-META-011",
+            {"column": "", "mode": "constant", "source_mode": source_mode,
+             "detail": "constant 只允许预备后的计算文件"},
             field_name="source_mode",
         ))
     elif point_count is not None:
         diags.append(_diag(
-            "DATA-META-004", {"field": "prepared", "value": prepared_text,
-                               "allowed": "点数仅用于 prepared: true"},
+            "DATA-META-004",
+            {"field": "prepared", "value": prepared_text, "allowed": "点数仅用于 prepared: true"},
             field_name="prepared",
         ))
 
     return DeviceData2Meta(
-        schema_id=raw["schema"], schema_version=raw["schema_version"],
-        dataset_id=raw["dataset_id"], device_id=raw["device_id"],
+        schema_id=raw["schema"],
+        schema_version=raw["schema_version"],
+        dataset_id=raw["dataset_id"],
         source_mode=source_mode,
         resolution=raw["resolution"],
-        point_count=point_count, prepared=prepared,
-        units=units, notes=notes, declared_columns=tuple(declared),
+        point_count=point_count,
+        prepared=prepared,
+        units=units,
+        notes=notes,
+        declared_columns=tuple(declared),
     ), diags
 
 
-def serialize_metadata_v2(
-    meta: DeviceData2Meta, *, column_order: tuple[str, ...] | None = None,
-) -> str:
+def serialize_metadata_v2(meta: DeviceData2Meta, *, column_order: tuple[str, ...] = ()) -> str:
     lines = [
-        f"# schema: {meta.schema_id}", f"# schema_version: {meta.schema_version}",
-        f"# dataset_id: {meta.dataset_id}", f"# device_id: {meta.device_id}",
-        f"# source_mode: {meta.source_mode}", f"# resolution: {meta.resolution}",
+        f"# schema: {meta.schema_id}",
+        f"# schema_version: {meta.schema_version}",
+        f"# dataset_id: {meta.dataset_id}",
+        f"# source_mode: {meta.source_mode}",
+        f"# resolution: {meta.resolution}",
     ]
     if meta.prepared:
-        lines.extend([
-            f"# point_count: {meta.point_count}", "# prepared: true",
-        ])
-    for column in column_order or tuple(sorted(meta.units)):
-        if column != STEP_COL and column in meta.units:
+        lines.append("# prepared: true")
+        if meta.point_count is not None:
+            lines.append(f"# point_count: {meta.point_count}")
+    columns = column_order or meta.declared_columns or tuple(sorted(meta.units))
+    for column in columns:
+        if column in meta.units:
             lines.append(f"# unit.{column}: {meta.units[column]}")
     for name in sorted(meta.notes):
         lines.append(f"# note.{name}: {meta.notes[name]}")
@@ -232,12 +234,7 @@ class ParsedDataFile2:
 
 
 def read_schema_marker(data: bytes) -> tuple[str | None, str | None]:
-    """读取文件前导 schema 标记（只看标记，不做完整校验）。
-
-    返回 ``(schema, schema_version)``；任一缺失为 None。无前导标记
-    （通用时间戳 CSV 等）返回 ``(None, None)``。解码失败同样返回
-    ``(None, None)``（由各路径自身解码诊断覆盖）。
-    """
+    """读取文件前导 schema 标记（只看标记，不做完整校验）。"""
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -263,13 +260,35 @@ def read_schema_marker(data: bytes) -> tuple[str | None, str | None]:
 
 
 def is_device_data_csv(data: bytes) -> bool:
-    """上传字节是否为 ies.device-data 文件（只看 schema 标记，不做完整校验）。
-
-    ``schema`` 标记恰为本契约标识即命中；无标记或异构标记返回 False
-    （异构标记由上传入口按 schema 错误可见拒绝，不走通用路径伪装）。
-    """
+    """上传字节是否为 ies.device-data 文件（只看 schema 标记，不做完整校验）。"""
     schema, _ = read_schema_marker(data)
     return schema == SCHEMA_ID
+
+
+def resolve_device_data_column(
+    columns: Sequence[str],
+    interface_id: str,
+    explicit_column: str | None = None,
+) -> tuple[str | None, str | None]:
+    """按 S1 列匹配规则解析 CSV 数据列。
+
+    Returns ``(column_name, error_reason)``:
+    - 显式指定 ``column`` 时精确匹配（不在表头则返回 ``missing_explicit_column``）；
+    - 省略且仅 1 个数据列时自动匹配唯一数据列；
+    - 省略且 >=2 个数据列时默认匹配 ``interface_id``（未命中则返回 ``missing_default_column``）。
+    """
+    data_cols = [c for c in columns if c != STEP_COL]
+    if not data_cols:
+        return None, "no_data_columns"
+    if explicit_column is not None:
+        if explicit_column in data_cols:
+            return explicit_column, None
+        return None, "missing_explicit_column"
+    if len(data_cols) == 1:
+        return data_cols[0], None
+    if interface_id in data_cols:
+        return interface_id, None
+    return None, "missing_default_column"
 
 
 def parse_data_file_v2(data: bytes) -> tuple[ParsedDataFile2 | None, list[Diagnostic]]:
@@ -310,6 +329,29 @@ def parse_data_file_v2(data: bytes) -> tuple[ParsedDataFile2 | None, list[Diagno
     for name in set(normalized):
         if normalized.count(name) > 1:
             diags.append(_diag("DATA-COL-004", {"column": name}, field_name=name))
+    data_cols = [c for c in normalized[1:]]
+    if not data_cols:
+        diags.append(_diag("DATA-DIAL-001", {"detail": "至少需要一个数据列"}))
+    for col in data_cols:
+        if not _COL_ID_RE.fullmatch(col):
+            diags.append(_diag(
+                "DATA-COL-005",
+                {"column": col, "expected": "snake_case 列标识符 ^[a-z][a-z0-9_]*$"},
+                field_name=col,
+            ))
+        u = meta.units.get(col)
+        if u is not None and not is_known_unit(u.strip()):
+            diags.append(_diag(
+                "DATA-COL-006",
+                {"column": col, "actual": u, "expected": "有效已知单位"},
+                field_name=col,
+            ))
+    for extra_col in sorted(set(meta.units) - set(data_cols)):
+        diags.append(_diag(
+            "DATA-META-002",
+            {"key": f"unit.{extra_col}", "detail": f"声明了不存在数据列的单位 unit.{extra_col}"},
+            field_name=f"unit.{extra_col}",
+        ))
     rows: list[list[str]] = []
     try:
         reader = csv.reader(io.StringIO("\n".join(lines[header_index + 1:])))
@@ -400,62 +442,105 @@ def check_device_data_row_count(
     return None
 
 
+def _resolve_iface_range(
+    document: DeviceModelDocument, iface_id: str
+) -> tuple[float | None, float | None]:
+    iface = document.interfaces[iface_id]
+    lo = iface.minimum
+    hi = iface.maximum
+    if lo is None and iface.minimum_property_ref:
+        prop = document.properties.get(iface.minimum_property_ref)
+        if prop is not None and isinstance(prop.value, (int, float)) and not isinstance(prop.value, bool):
+            lo = float(prop.value)
+    if hi is None and iface.maximum_property_ref:
+        prop = document.properties.get(iface.maximum_property_ref)
+        if prop is not None and isinstance(prop.value, (int, float)) and not isinstance(prop.value, bool):
+            hi = float(prop.value)
+    return lo, hi
+
+
 def canonicalize_device_data_v2(
     data: bytes,
-    document: DeviceModelDocument | None,
+    document: DeviceModelDocument | None = None,
     *,
     expected_rows: int | None = None,
     expected_interfaces: list[str] | None = None,
     baseline_resolution: str | None = None,
     baseline_start_year: int | None = None,
+    column_bindings: Mapping[str, str | None] | None = None,
 ) -> DeviceData2Result:
+    """解析、校验并规范化无 device_id 设备数据 CSV。
+
+    - ``document is None``：独立校验全部数据列的 ``unit.<col>``、步序与有限数值。
+    - ``document is not None``：按 ``column_bindings`` / ``expected_interfaces`` 解析列绑定，
+      校验量纲兼容性并换算至端口单位后核对 ``valid_range``。
+    """
     parsed, diags = parse_data_file_v2(data)
     if parsed is None:
         return DeviceData2Result(DeviceData2Meta(), (STEP_COL,), [], [], (), diags)
     meta = parsed.meta
-    if document is None or document.device is None:
-        diags.append(_diag(
-            "SYS-CFG-001", {"detail": "缺少已校验的设备模型，无法核对数据绑定"},
-            field_name="device_id",
-        ))
-        return DeviceData2Result(meta, (STEP_COL,), [], [], (), diags)
-    if meta.device_id != document.device.id:
-        diags.append(_diag(
-            "DATA-META-008",
-            {"declared": meta.device_id, "expected": document.device.id},
-            field_name="device_id",
-        ))
-
     file_columns = list(parsed.header[1:])
-    if expected_interfaces is not None:
-        expected_columns = [
-            iid for iid in expected_interfaces
-            if iid in document.interfaces and document.interfaces[iid].type == "predefined"
-        ]
-    else:
-        expected_columns = [
-            iid for iid, iface in document.interfaces.items()
-            if iface.type == "predefined" and iid in file_columns
-        ]
+
+    # interface -> column mapping when binding against a device document
+    iface_to_col: dict[str, str] = {}
+    if document is not None:
+        if expected_interfaces is not None:
+            target_ifaces = [
+                iid for iid in expected_interfaces
+                if iid in document.interfaces and document.interfaces[iid].type == "predefined"
+            ]
+        elif column_bindings is not None:
+            target_ifaces = [
+                iid for iid in column_bindings
+                if iid in document.interfaces and document.interfaces[iid].type == "predefined"
+            ]
+        else:
+            predefined_ifaces = [
+                iid for iid, iface in document.interfaces.items() if iface.type == "predefined"
+            ]
+            target_ifaces = [iid for iid in predefined_ifaces if iid in file_columns]
+            if not target_ifaces and file_columns:
+                if len(file_columns) == 1:
+                    target_ifaces = predefined_ifaces if len(predefined_ifaces) == 1 else []
+                else:
+                    # 兜底：存在预定义端口但多列不匹配时仍逐端口报错
+                    target_ifaces = predefined_ifaces
+
+        for iid in target_ifaces:
+            explicit = (column_bindings or {}).get(iid)
+            col_name, reason = resolve_device_data_column(file_columns, iid, explicit)
+            if col_name is None:
+                code = "DATA-COL-005"
+                diags.append(_diag(
+                    code,
+                    {"column": explicit or iid, "interface": iid, "reason": reason},
+                    field_name=explicit or iid,
+                ))
+            else:
+                iface_to_col[iid] = col_name
+
+    # 所有数据列均需声明 unit.<col>
     for column in file_columns:
-        if column not in expected_columns:
-            diags.append(_diag("DATA-COL-003", {"column": column}, field_name=column))
-    for column in expected_columns:
-        if column not in file_columns:
-            diags.append(_diag("DATA-COL-005", {"column": column}, field_name=column))
-    present_columns = [column for column in expected_columns if column in file_columns]
-    for column in present_columns:
         declared_unit = meta.units.get(column)
         if declared_unit is None:
             diags.append(_diag("DATA-COL-007", {"column": column}, field_name=column))
-        elif not units_compatible(declared_unit, document.interfaces[column].unit):
-            diags.append(_diag(
-                "DATA-COL-006", {"column": column, "actual": declared_unit,
-                                  "expected": document.interfaces[column].unit}, field_name=column,
-            ))
+
+    if document is not None:
+        for iid, col_name in iface_to_col.items():
+            declared_unit = meta.units.get(col_name)
+            if declared_unit is None:
+                continue
+            target_unit = document.interfaces[iid].unit
+            if not units_compatible(declared_unit, target_unit):
+                diags.append(_diag(
+                    "DATA-COL-006",
+                    {"column": col_name, "interface": iid, "actual": declared_unit, "expected": target_unit},
+                    field_name=col_name,
+                ))
 
     steps: list[int] = []
     rows_out: list[dict[str, Any]] = []
+    col_indices = {col: parsed.header.index(col) for col in file_columns}
     for row_no, row in enumerate(parsed.rows, start=1):
         step = _parse_step(row[0])
         if step is None:
@@ -463,8 +548,8 @@ def canonicalize_device_data_v2(
         else:
             steps.append(step)
         values: dict[str, Any] = {}
-        for column in present_columns:
-            value = row[parsed.header.index(column)].strip()
+        for column in file_columns:
+            value = row[col_indices[column]].strip()
             if not value:
                 diags.append(_diag("DATA-VAL-002", {"column": column}, field_name=column, rows=[row_no]))
                 values[column] = None
@@ -476,15 +561,29 @@ def canonicalize_device_data_v2(
                 ))
                 values[column] = None
                 continue
-            iface = document.interfaces[column]
-            if (iface.minimum is not None and number < iface.minimum) or \
-                    (iface.maximum is not None and number > iface.maximum):
-                diags.append(_diag(
-                    "DATA-VAL-001", {"column": column, "value": number,
-                                      "minimum": iface.minimum, "maximum": iface.maximum},
-                    field_name=column, rows=[row_no],
-                ))
             values[column] = number
+            if document is not None:
+                for iid, bound_col in iface_to_col.items():
+                    if bound_col != column:
+                        continue
+                    declared_unit = meta.units.get(column)
+                    if not declared_unit:
+                        continue
+                    target_unit = document.interfaces[iid].unit
+                    if not units_compatible(declared_unit, target_unit):
+                        continue
+                    converted = convert_value_to_unit(
+                        number, declared_unit, target_unit, resolution=meta.resolution,
+                    )
+                    lo, hi = _resolve_iface_range(document, iid)
+                    if (lo is not None and converted < lo) or (hi is not None and converted > hi):
+                        diags.append(_diag(
+                            "DATA-VAL-001",
+                            {"column": column, "interface": iid, "value": converted,
+                             "minimum": lo, "maximum": hi},
+                            field_name=column,
+                            rows=[row_no],
+                        ))
         rows_out.append(values)
 
     if len(steps) == len(parsed.rows):
@@ -494,12 +593,6 @@ def canonicalize_device_data_v2(
                 "DATA-STEP-002", {"detail": "step 必须严格递增且不重复"},
                 field_name=STEP_COL, rows=bad_order,
             ))
-        # 0.6.5 条目 3 口径: 装配前原始序列必须 0..N-1 严格连续,
-        # 不做插值/补齐; 分辨率与基线一致(另行校验); data_repeat 的完整
-        # 来源序列整体即重复基线, 只能是完整日/周/年, 不另设周期字段。
-        # data_predict 的覆盖要求由预测目标与算法契约规定(后续版本),
-        # 此处只校验连续性与分辨率; constant 没有原始序列文件(格式标准
-        # device-data-csv), 原始 constant 声明仍由来源校验拒绝。
         if not meta.prepared:
             if steps != list(range(len(steps))):
                 diags.append(_diag(
@@ -527,20 +620,21 @@ def canonicalize_device_data_v2(
                 "DATA-STEP-004", {"expected": expected_rows, "actual": len(steps)}, field_name=STEP_COL,
             ))
 
-    column_order = (STEP_COL,) + tuple(present_columns)
+    column_order = (STEP_COL,) + tuple(file_columns)
     transformations = ("steps_validated", "units_declared", "values_checked")
-    return DeviceData2Result(
-        meta, column_order, rows_out, steps, transformations, diags,
-    )
+    return DeviceData2Result(meta, column_order, rows_out, steps, transformations, diags)
 
 
 def build_data_quality_report_v2(result: DeviceData2Result) -> dict[str, Any]:
     return {
-        "schema": result.meta.schema_id, "schema_version": result.meta.schema_version,
-        "dataset_id": result.meta.dataset_id, "device_id": result.meta.device_id,
-        "source_mode": result.meta.source_mode, "resolution": result.meta.resolution,
+        "schema": result.meta.schema_id,
+        "schema_version": result.meta.schema_version,
+        "dataset_id": result.meta.dataset_id,
+        "source_mode": result.meta.source_mode,
+        "resolution": result.meta.resolution,
         "prepared": result.meta.prepared,
-        "point_count": result.meta.point_count, "row_count": len(result.rows),
+        "point_count": result.meta.point_count,
+        "row_count": len(result.rows),
         "column_order": list(result.column_order),
         "has_blocking_errors": any(diag.blocking for diag in result.diagnostics),
         "transformations": list(result.transformations),
@@ -557,7 +651,6 @@ def summary_json_v2(result: DeviceData2Result) -> str:
 @dataclass(frozen=True, slots=True)
 class PendingDataFile:
     dataset_id: str
-    device_id: str
     source_mode: str
     resolution: str
     prepared: bool
@@ -570,18 +663,35 @@ def pending_from_result(result: DeviceData2Result) -> PendingDataFile | None:
     if any(diag.blocking for diag in result.diagnostics):
         return None
     return PendingDataFile(
-        dataset_id=result.meta.dataset_id, device_id=result.meta.device_id,
-        source_mode=result.meta.source_mode, resolution=result.meta.resolution,
+        dataset_id=result.meta.dataset_id,
+        source_mode=result.meta.source_mode,
+        resolution=result.meta.resolution,
         prepared=result.meta.prepared,
-        point_count=result.meta.point_count, row_count=len(result.rows),
+        point_count=result.meta.point_count,
+        row_count=len(result.rows),
         column_order=result.column_order,
     )
 
 
 __all__ = [
-    "SCHEMA_ID", "SCHEMA_VERSION", "STEP_COL", "DeviceData2Meta", "ParsedDataFile2",
-    "DeviceData2Result", "PendingDataFile", "parse_metadata_v2", "serialize_metadata_v2",
-    "parse_data_file_v2", "canonical_table_bytes_v2", "check_device_data_row_count",
-    "canonicalize_device_data_v2", "build_data_quality_report_v2", "summary_json_v2",
+    "SCHEMA_ID",
+    "SCHEMA_VERSION",
+    "STEP_COL",
+    "DeviceData2Meta",
+    "ParsedDataFile2",
+    "DeviceData2Result",
+    "PendingDataFile",
+    "parse_metadata_v2",
+    "serialize_metadata_v2",
+    "parse_data_file_v2",
+    "is_device_data_csv",
+    "read_schema_marker",
+    "resolve_device_data_column",
+    "repeat_cycle_lengths",
+    "canonical_table_bytes_v2",
+    "check_device_data_row_count",
+    "canonicalize_device_data_v2",
+    "build_data_quality_report_v2",
+    "summary_json_v2",
     "pending_from_result",
 ]

@@ -222,6 +222,8 @@ def _add_device(
     device_type: str, name: str, params: dict,
 ) -> int:
     """经草稿语义命令声明 2.0 名键设备实例(设备名即装配引用)，返回新修订号。"""
+    from device_testkit import make_draft_device
+
     resp = client.put(
         f"/api/projects/{project_id}/draft",
         json={
@@ -229,10 +231,14 @@ def _add_device(
             "commands": [
                 {
                     "id": f"add-{name}", "unit": "model", "type": "model.upsert_device",
-                    "payload": {
-                        "name": name, "device_type": device_type, "kind": "new",
-                        "params": params, "position": {"x": 1.0, "y": 1.0},
-                    },
+                    "payload": make_draft_device(
+                        name,
+                        device_type,
+                        asset_origin="new",
+                        params=params,
+                        economics={},
+                        position={"x": 1.0, "y": 1.0},
+                    ),
                 }
             ],
         },
@@ -293,7 +299,7 @@ def _create_sample_dataset(client: TestClient, user_id: int, project_id: int) ->
 #: 这些字段, 夹具必须经 config.patch 显式声明, 不得依赖回退。
 EXPLICIT_CALC_PATCH = {
     "mode": "fixed_operation",
-    "generator": "ies.generator.highs_milp@1.2.0",
+    "generator": "ies.generator.highs_milp@1.3.0",
     "solver": "ies.solver.highs@1.16.1",
     "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
 }
@@ -365,6 +371,14 @@ def _declare_constant_bindings(
     client: TestClient, user_id: int, project_id: int, revision: int,
 ) -> int:
     """经 model.upsert_device 显式声明设备预定义接口常量来源, 返回新修订号。"""
+    from device_testkit import make_draft_device
+
+    base_devices = {
+        "pv": (D_PV, {"rated_capacity_kwp": 500}),
+        "eload": (D_ELOAD, {"peak_power_kw": 800}),
+        "hload": (D_HLOAD, {"peak_heat_kw": 800}),
+        "cload": (D_CLOAD, {"peak_cooling_kw": 800}),
+    }
     resp = client.put(
         f"/api/projects/{project_id}/draft",
         json={
@@ -375,7 +389,14 @@ def _declare_constant_bindings(
                     "project_id": project_id,
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {"name": name, "params": dict(params)},
+                    "payload": make_draft_device(
+                        name,
+                        base_devices[name][0],
+                        asset_origin="new",
+                        params={**base_devices[name][1], **params},
+                        economics={},
+                        position={"x": 1.0, "y": 1.0},
+                    ),
                 }
                 for idx, (name, params) in enumerate(CONSTANT_BINDINGS.items())
             ],
@@ -392,7 +413,7 @@ CALC_PAYLOAD: dict[str, Any] = {
     "schema_version": "1.0.0",
     "mode": "planning",
     "predictions": [],
-    "generator": "ies.generator.highs_milp@1.2.0",
+    "generator": "ies.generator.highs_milp@1.3.0",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
     "evaluators": [],
@@ -913,7 +934,7 @@ def test_config_gate(client: TestClient, db: Session) -> None:
 
     # 合法保存 → revision 1 → 读回一致
     body = _save_config(client, eng_id, pid)
-    assert body["calculation_config"]["generator"] == "ies.generator.highs_milp@1.2.0"
+    assert body["calculation_config"]["generator"] == "ies.generator.highs_milp@1.3.0"
     resp = client.get(f"/api/projects/{pid}/config", headers=_h(client, eng_id))
     assert resp.status_code == 200, resp.text
     assert resp.json() == body

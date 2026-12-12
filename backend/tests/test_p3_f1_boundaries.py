@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import jsonschema
 import pytest
-from device_testkit import list_devices, validate_assembly_doc
+from device_testkit import validate_assembly_doc
 
 from iesplan.application.tasks.submissions import (
     InvalidRequestError,
@@ -25,6 +25,7 @@ from iesplan.assembly import (
 from iesplan.assembly.amounts import check_amount_relations, check_amount_sources
 from iesplan.core.contracts import Constraint, PlanningConfig, PlanningConfigError
 from iesplan.core.yamlmini import dump as yaml_dump
+from iesplan.devices import document_from_assembly_node
 from iesplan.finance import EffectiveFinanceConfig, EvaluationInput, FinanceTripletError, effective_from_yaml
 
 SAMPLES = Path(__file__).resolve().parents[1] / "iesplan" / "assembly" / "samples"
@@ -72,7 +73,10 @@ def context():
     finance["amounts"] = {"spend": _amount(_device_property())}
     doc["finance"]["ref"] = {"kind": "object", "object_id": "test-finance"}
     doc["planning"]["constraints"]["spend_limit"] = _constraint()
-    return doc, finance, {entry.device.id: entry for entry in list_devices()}
+    return doc, finance, {
+        inst: document_from_assembly_node(inst, node)
+        for inst, node in doc["devices"].items()
+    }
 
 
 def _validate(doc, finance):

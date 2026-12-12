@@ -45,6 +45,11 @@ class UninstallImageRequest(BaseModel):
     force: bool = Field(default=False)
 
 
+class ArtifactPreferencesRequest(BaseModel):
+    in_palette: bool | None = None
+    pinned: bool | None = None
+
+
 class MarketInstallRequest(BaseModel):
     artifact_id: str = Field(min_length=1, description="市场制品稳定 ID")
     kind: str = Field(
@@ -118,15 +123,34 @@ def update_ecosystem_settings_endpoint(
     )
 
 
-@router.get("/artifacts", summary="列出本地生态目录条目（含成员安装态）")
+@router.get("/artifacts", summary="列出本地生态目录条目（含成员安装态与多维筛选）")
 def list_artifacts_endpoint(
     db: Annotated[Session, Depends(get_request_db)],
     user: CurrentUser,
     kind: str | None = None,
     approval_status: str | None = None,
+    category: str | None = None,
+    tier: str | None = None,
+    carrier: str | None = None,
+    has_economics: bool | None = None,
+    tag: str | None = None,
+    in_palette: bool | None = None,
+    pinned: bool | None = None,
+    q: str | None = None,
 ) -> dict[str, Any]:
     return ecosystem_app.list_catalog_artifacts_case(
-        db, user, kind=kind, approval_status=approval_status
+        db,
+        user,
+        kind=kind,
+        approval_status=approval_status,
+        category=category,
+        tier=tier,
+        carrier=carrier,
+        has_economics=has_economics,
+        tag=tag,
+        in_palette=in_palette,
+        pinned=pinned,
+        q=q,
     )
 
 
@@ -173,13 +197,59 @@ def import_device_model_endpoint(
     )
 
 
-@router.get("/device-models/{artifact_id}/export", summary="导出纯技术设备模型 YAML")
+@router.post(
+    "/device-models/import-package",
+    status_code=201,
+    summary="上传导入 .device.zip 原型包或 .device.yaml",
+)
+async def import_device_package_endpoint(
+    db: Annotated[Session, Depends(get_request_db)],
+    user: CurrentUser,
+    file: Annotated[UploadFile, File(...)],
+    revision: Annotated[int | None, Form(ge=1)] = None,
+    source_origin: Annotated[Literal["local_upload", "offline_import"], Form()] = "local_upload",
+) -> dict[str, Any]:
+    raw_bytes = await file.read()
+    return await run_in_threadpool(
+        ecosystem_app.import_device_model_case,
+        db,
+        user,
+        yaml_text=raw_bytes,
+        revision=revision,
+        source_origin=source_origin,
+    )
+
+
+@router.get("/device-models/{artifact_id}/export", summary="导出设备原型 (.device.yaml 或 .device.zip)")
 def export_device_model_endpoint(
     artifact_id: int,
     db: Annotated[Session, Depends(get_request_db)],
     user: CurrentUser,
-) -> dict[str, Any]:
-    return ecosystem_app.export_device_model_case(db, user, artifact_id=artifact_id)
+    format: Literal["yaml", "zip"] = "yaml",
+) -> Any:
+    out = ecosystem_app.export_device_model_case(
+        db, user, artifact_id=artifact_id, export_format=format
+    )
+    if format == "zip":
+        return Response(
+            content=out["zip_bytes"],
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{out["filename"]}"',
+            },
+        )
+    return out
+
+
+@router.get("/device-models/{artifact_id}/seed-data/{seed_path:path}", summary="读取设备原型包内置初始 CSV")
+def get_device_seed_data_endpoint(
+    artifact_id: int,
+    seed_path: str,
+    db: Annotated[Session, Depends(get_request_db)],
+    user: CurrentUser,
+) -> Response:
+    raw, media_type = ecosystem_app.get_device_seed_data_case(db, user, artifact_id, seed_path)
+    return Response(content=raw, media_type=media_type)
 
 
 @router.post("/plugins/upload", status_code=201, summary="上传算法插件 ZIP")
@@ -268,6 +338,18 @@ def uninstall_member_artifact_endpoint(
     user: CurrentUser,
 ) -> dict[str, Any]:
     return ecosystem_app.uninstall_member_artifact_case(db, user, artifact_id)
+
+
+@router.patch("/artifacts/{artifact_id}/preferences", summary="当前成员更新选框常驻或星标置顶偏好")
+def update_member_artifact_preferences_endpoint(
+    artifact_id: int,
+    body: ArtifactPreferencesRequest,
+    db: Annotated[Session, Depends(get_request_db)],
+    user: CurrentUser,
+) -> dict[str, Any]:
+    return ecosystem_app.set_member_artifact_preferences_case(
+        db, user, artifact_id, in_palette=body.in_palette, pinned=body.pinned
+    )
 
 
 @router.post("/admin/artifacts/{artifact_id}/uninstall-image", summary="管理员并发安全下架并清理插件镜像")

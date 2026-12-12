@@ -155,7 +155,7 @@ def _declare_explicit_calc(
             "id": "c-calc", "unit": "config", "type": "config.patch",
             "payload": {
                 "mode": "fixed_operation",
-                "generator": "ies.generator.highs_milp@1.2.0",
+                "generator": "ies.generator.highs_milp@1.3.0",
                 "solver": "ies.solver.highs@1.16.1",
                 "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
             },
@@ -181,8 +181,10 @@ def _declare_explicit_calc(
 def _add_device(client: TestClient, token: str, pid: int) -> None:
     """添加一台光伏设备(使默认配置产生可校验的容量变量)。
 
-    2.0 唯一建模面: 经草稿语义命令写入名键设备。
+    2.0 唯一建模面: 经草稿语义命令写入自包含名键设备。
     """
+    from device_testkit import make_draft_device
+
     view = client.get(f"/api/projects/{pid}", headers=_bearer(token)).json()
     revision = view["draft"]["revision"]
     resp = client.put(
@@ -194,12 +196,12 @@ def _add_device(client: TestClient, token: str, pid: int) -> None:
                     "id": "proto-add-pv1",
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": {
-                        "name": "PV1",
-                        "device_type": "ies.device.pv",
-                        "kind": "new",
-                        "params": {},
-                    },
+                    "payload": make_draft_device(
+                        "PV1",
+                        "ies.device.pv",
+                        asset_origin="new",
+                        economics={},
+                    ),
                 }
             ],
         },
@@ -248,7 +250,7 @@ _CALC_PAYLOAD: dict = {
     "schema_version": "1.0.0",
     "mode": "planning",
     "predictions": [],
-    "generator": "ies.generator.highs_milp@1.2.0",
+    "generator": "ies.generator.highs_milp@1.3.0",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
     "evaluators": [],
@@ -475,7 +477,7 @@ def test_success_wrappers_config_validation_model_domain(client: TestClient, db:
         client.post(f"/api/projects/{pid}/validation/run", headers=_bearer(tok)),
         {"report", "stored"},
     )
-    registry = _assert_wrapper(client.get("/api/registry/device-types", headers=_bearer(tok)), {"items"})
+    registry = _assert_wrapper(client.get("/api/ecosystem/artifacts", headers=_bearer(tok)), {"items"})
     assert isinstance(registry["items"], list)
     _assert_wrapper(client.get(f"/api/projects/{pid}/validation", headers=_bearer(tok)), {"report", "stored"})
 

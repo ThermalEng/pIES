@@ -138,6 +138,8 @@ class MemberArtifactInstall(Base):
     stable_id: Mapped[str] = mapped_column(Text, nullable=False)
     version: Mapped[str] = mapped_column(Text, nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    in_palette: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     installed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_now
     )
@@ -189,6 +191,8 @@ def _row_to_install(row: MemberArtifactInstall) -> MemberArtifactInstallRecord:
         stable_id=row.stable_id,
         version=row.version,
         enabled=bool(row.enabled),
+        in_palette=bool(row.in_palette),
+        pinned=bool(row.pinned),
         installed_at=_iso(row.installed_at),
         updated_at=_iso(row.updated_at),
     )
@@ -439,6 +443,8 @@ def upsert_member_install(
     user_id: int,
     artifact: LocalArtifactRecord,
     enabled: bool = True,
+    in_palette: bool | None = None,
+    pinned: bool | None = None,
 ) -> MemberArtifactInstallRecord:
     """为成员安装并启用（或更新启用态）指定精确制品版本。"""
     stmt = select(MemberArtifactInstall).where(
@@ -447,6 +453,10 @@ def upsert_member_install(
     )
     row = db.execute(stmt).scalar_one_or_none()
     if row is None:
+        meta = artifact.metadata_json if isinstance(artifact.metadata_json, dict) else {}
+        default_in_palette = (
+            (meta.get("tier") != "specialized") if artifact.kind == "device_model" else True
+        )
         row = MemberArtifactInstall(
             user_id=user_id,
             artifact_id=artifact.id,
@@ -454,11 +464,42 @@ def upsert_member_install(
             stable_id=artifact.stable_id,
             version=artifact.version,
             enabled=bool(enabled),
+            in_palette=default_in_palette if in_palette is None else bool(in_palette),
+            pinned=False if pinned is None else bool(pinned),
         )
         db.add(row)
     else:
         row.enabled = bool(enabled)
+        if in_palette is not None:
+            row.in_palette = bool(in_palette)
+        if pinned is not None:
+            row.pinned = bool(pinned)
         row.updated_at = _now()
+    db.flush()
+    return _row_to_install(row)
+
+
+def set_member_install_preferences(
+    db: Session,
+    user_id: int,
+    artifact_id: int,
+    *,
+    in_palette: bool | None = None,
+    pinned: bool | None = None,
+) -> MemberArtifactInstallRecord | None:
+    """更新成员已安装制品的选框常驻（in_palette）与星标置顶（pinned）偏好。"""
+    stmt = select(MemberArtifactInstall).where(
+        MemberArtifactInstall.user_id == user_id,
+        MemberArtifactInstall.artifact_id == artifact_id,
+    )
+    row = db.execute(stmt).scalar_one_or_none()
+    if row is None:
+        return None
+    if in_palette is not None:
+        row.in_palette = bool(in_palette)
+    if pinned is not None:
+        row.pinned = bool(pinned)
+    row.updated_at = _now()
     db.flush()
     return _row_to_install(row)
 

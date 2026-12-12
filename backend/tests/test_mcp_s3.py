@@ -25,7 +25,6 @@ import iesplan.configuration.persistence  # noqa: F401
 import iesplan.dataset.persistence  # noqa: F401
 import iesplan.ecosystem.persistence  # noqa: F401
 import iesplan.identity.persistence  # noqa: F401
-import iesplan.model.persistence  # noqa: F401
 import iesplan.package.persistence  # noqa: F401
 import iesplan.project.persistence  # noqa: F401
 import iesplan.results.persistence  # noqa: F401
@@ -48,6 +47,7 @@ def _sample_device_yaml(device_id: str = "acme.device.mcp_boiler", *, eff: float
         'schema_version: "1.0.0"\n'
         "device:\n"
         f"  id: {device_id}\n"
+        "  category: conversion\n"
         "  names: {zh-CN: MCP 示例锅炉, en-US: MCP Example Boiler}\n"
         "properties:\n"
         "  efficiency:\n"
@@ -408,7 +408,7 @@ def test_s3_product_version_and_tool_surface(
     db: Session,
 ) -> None:
     client, _ = env_setup
-    assert iesplan.__version__ == "1.8.0"
+    assert iesplan.__version__ == "1.9.0"
 
     user = make_user(db, "s3_surface", role="engineer", password="Pass1234!")
     token = _issue_mcp_token(client, login_headers(client, user), name="s3")
@@ -428,7 +428,7 @@ def test_s3_product_version_and_tool_surface(
         token=token,
     )
     assert init_resp.status_code == 200
-    assert init_resp.json()["result"]["serverInfo"]["version"] == "1.8.0"
+    assert init_resp.json()["result"]["serverInfo"]["version"] == "1.9.0"
 
     tools_resp = _mcp_post(
         client,

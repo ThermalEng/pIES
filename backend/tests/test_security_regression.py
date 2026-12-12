@@ -180,6 +180,8 @@ def test_model_api_non_owner_denied_and_owner_allowed(client: TestClient, db: Se
     assert resp.status_code == 403, resp.text
 
     # 非所有者写(草稿语义命令)→ 403
+    from device_testkit import make_draft_device
+
     body = {
         "expected_revision": 1,
         "commands": [
@@ -187,7 +189,7 @@ def test_model_api_non_owner_denied_and_owner_allowed(client: TestClient, db: Se
                 "id": "c-c03",
                 "unit": "model",
                 "type": "model.upsert_device",
-                "payload": {"name": "PV1", "device_type": "ies.device.pv", "kind": "new"},
+                "payload": make_draft_device("PV1", "ies.device.pv", asset_origin="new", economics={}),
             }
         ],
     }
@@ -235,7 +237,7 @@ def test_non_owner_cannot_cancel_or_retry_task(client: TestClient, db: Session) 
             "id": "c-calc", "unit": "config", "type": "config.patch",
             "payload": {
                 "mode": "fixed_operation",
-                "generator": "ies.generator.highs_milp@1.2.0",
+                "generator": "ies.generator.highs_milp@1.3.0",
                 "solver": "ies.solver.highs@1.16.1",
                 "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
             },
@@ -268,7 +270,7 @@ def test_non_owner_cannot_cancel_or_retry_task(client: TestClient, db: Session) 
             "schema_version": "1.0.0",
             "mode": "planning",
             "predictions": [],
-            "generator": "ies.generator.highs_milp@1.2.0",
+            "generator": "ies.generator.highs_milp@1.3.0",
             "solver": "ies.solver.highs@1.16.1",
             "algorithm": None,
             "evaluators": [],

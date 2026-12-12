@@ -15,6 +15,7 @@ os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
 
 import pytest  # noqa: E402
 from auth_helpers import make_user  # noqa: E402
+from device_testkit import make_draft_device  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
@@ -133,7 +134,7 @@ def test_update_draft_applies_command(db_session: Session) -> None:
         "project_id": pid,
         "unit": "model",
         "type": "model.upsert_device",
-        "payload": {"name": "pv1", "device_type": "ies.device.pv", "kind": "new"},
+        "payload": make_draft_device("pv1", "ies.device.pv", asset_origin="new"),
     }
     first = lifecycle_uc.update_draft(db_session, owner, pid, [cmd])
     assert first["revision"] == 2

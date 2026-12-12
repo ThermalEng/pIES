@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest  # type: ignore[import-untyped]
 from auth_helpers import make_user  # noqa: E402
+from device_testkit import make_draft_device  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from iesplan.api import projects as projects_api  # noqa: E402
 from iesplan.api import tasks as tasks_api  # noqa: E402
@@ -194,42 +195,43 @@ def _prepare_t2_project(
             "id": "fixture-declare-grid",
             "unit": "model",
             "type": "model.upsert_device",
-            "payload": {
-                "name": "grid1",
-                "device_type": "ies.device.grid_connection",
-                "kind": "existing",
-                "params": {"max_import_power_kw": 800, "max_export_power_kw": 200},
-                "economics": grid_economics or _grid_economics(),
-                "position": {"x": 0.0, "y": 0.0},
-            },
+            "payload": make_draft_device(
+                "grid1",
+                "ies.device.grid_connection",
+                asset_origin="existing",
+                params={"max_import_power_kw": 800, "max_export_power_kw": 200},
+                economics=grid_economics or _grid_economics(),
+                position={"x": 0.0, "y": 0.0},
+            ),
         },
         {
             "id": "fixture-declare-load1",
             "unit": "model",
             "type": "model.upsert_device",
-            "payload": {
-                "name": "load1",
-                "device_type": "ies.device.electric_load",
-                "kind": "new",
-                "params": {
+            "payload": make_draft_device(
+                "load1",
+                "ies.device.electric_load",
+                asset_origin="new",
+                params={
                     "peak_power_kw": 200,
                     "electricity_demand": {"mode": "data_full", "dataset_version_id": vid},
                 },
-                "position": {"x": 2.0, "y": 0.0},
-            },
+                economics={},
+                position={"x": 2.0, "y": 0.0},
+            ),
         },
         {
             "id": "fixture-declare-hp1",
             "unit": "model",
             "type": "model.upsert_device",
-            "payload": {
-                "name": "hp1",
-                "device_type": "ies.device.heat_pump",
-                "kind": "new",
-                "params": {"rated_heat_kw": 600, "cop": 3.5},
-                "economics": hp_economics,
-                "position": {"x": 1.0, "y": 1.0},
-            },
+            "payload": make_draft_device(
+                "hp1",
+                "ies.device.heat_pump",
+                asset_origin="new",
+                params={"rated_heat_kw": 600, "cop": 3.5},
+                economics=hp_economics,
+                position={"x": 1.0, "y": 1.0},
+            ),
         },
         {
             "id": "fixture-connect-load1",
@@ -263,17 +265,19 @@ def _prepare_t2_project(
             {
                 "id": "fixture-declare-heat-load",
                 "unit": "model", "type": "model.upsert_device",
-                "payload": {
-                    "name": "heat_load1", "device_type": "ies.device.heat_load",
-                    "kind": "new",
-                    "params": {
+                "payload": make_draft_device(
+                    "heat_load1",
+                    "ies.device.heat_load",
+                    asset_origin="new",
+                    params={
                         "peak_heat_kw": 200,
                         "heat_demand": {
                             "mode": "data_full", "dataset_version_id": heat_vid,
                         },
                     },
-                    "position": {"x": 2.0, "y": 2.0},
-                },
+                    economics={},
+                    position={"x": 2.0, "y": 2.0},
+                ),
             },
             {
                 "id": "fixture-connect-hp-heat-load",
@@ -291,13 +295,14 @@ def _prepare_t2_project(
                 "id": "fixture-declare-hp-old",
                 "unit": "model",
                 "type": "model.upsert_device",
-                "payload": {
-                    "name": "hp_old",
-                    "device_type": "ies.device.heat_pump",
-                    "kind": "existing",
-                    "params": {"rated_heat_kw": 600, "cop": 3.5},
-                    "position": {"x": 1.0, "y": -1.0},
-                },
+                "payload": make_draft_device(
+                    "hp_old",
+                    "ies.device.heat_pump",
+                    asset_origin="existing",
+                    params={"rated_heat_kw": 600, "cop": 3.5},
+                    economics={},
+                    position={"x": 1.0, "y": -1.0},
+                ),
             },
             {
                 "id": "fixture-connect-hp-old",
@@ -342,7 +347,7 @@ def _solve(client, db, engine, plane, pid, user, evaluation, key, expected_revis
         client,
         pid,
         user,
-        body=_body(evaluators=[{"evaluator": "ies.evaluator.finance@1.1.0", "parameters": {}}]),
+        body=_body(evaluators=[{"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}}]),
         expected_revision=expected_revision,
     )
     status, body = _submit_task(

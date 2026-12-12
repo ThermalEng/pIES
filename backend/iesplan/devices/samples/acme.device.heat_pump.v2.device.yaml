@@ -3,6 +3,7 @@ schema_version: "1.0.0"
 device:
   id: acme.device.heat_pump
   names: {zh-CN: 热泵, en-US: Heat Pump}
+  category: conversion
 properties:
   cop:
     value: 3.2
