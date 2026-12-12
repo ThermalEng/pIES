@@ -187,7 +187,7 @@ equations:
    - `asset_origin: new` 仅允许声明 `economics.construction[]` 与 `economics.maintenance[]`；
    - `asset_origin: existing` 仅允许在本设备非负单向 `in`/`out` 端口声明 `economics.energy_tariffs`（含可选 `max_capacity_charge`）；
    - 原型内所有金额、费率与单价原子（及绑定的包内 `data/*.price.csv`）必须共享**单一一致币种**，且各费用项严格按[装配 YAML](assembly-yaml.md#设备节点内聚经济配置-economics) 对应种类的量纲公式校验（`construction[].fixed` 与 `annual_series` 无属性项为 `currency`；`construction[].linear[].unit_cost × property` 与 `annual_series` 带属性项为 `currency`；`annual_constant` 无属性项为 `currency/year`、带属性项 `unit_cost × property` 为 `currency/year`；`interface_flow` 与 `energy_tariffs.pricing` 乘端口聚合流量/能量为 `currency`；`max_capacity_charge.rate × port_power` 为 `currency`）；
-   - 各费用项的 `tax_category` 为 `lower_snake_case` 财税科目槽位 ID（推荐对齐地区基准预设中的通用槽位：`power_trade`、`gas_heat_trade`、`om_service`、`equip_10y`、`civil_20y`、`overhaul_10y`，亦允许引用项目自定义科目 ID）：设备库入库边界仅校验标识符语法与字段完整性（不在 `devices` 模块复制财税科目字典），科目在具体项目中的存在性、`operating` / `capital` 类别匹配、税率及折旧年限统一在项目装配第 4 阶段结合 `EffectiveFinanceConfig` 权威核对。
+   - 各费用项的 `tax_category` 为 `lower_snake_case` 财税科目槽位 ID（推荐对齐地区基准预设中的通用槽位：`power_trade`、`gas_heat_trade`、`om_service`、`equip_10y`、`civil_20y`、`overhaul_10y`，亦允许引用项目自定义科目 ID）：设备库入库边界仅校验标识符语法与字段完整性（不在 `devices` 模块复制财税科目字典）；项目装配第 4 阶段依据 `EffectiveFinanceConfig` 核对科目是否存在及其 `kind` 是否匹配费用用途，税率与折旧年限由 `finance` 校验并合并到有效快照中。
 2. **原型允许的默认序列引用边界**：
    - 禁止在设备原型中写入数据库对象引用 `ref` 或依赖特定项目起止年限的 `data_full` 全运营期序列；
    - **单文件 `<id>.device.yaml`**：无外部文件载体，`predefined_interfaces` 仅允许 `{mode: "constant", value}`，`energy_tariffs.*.pricing` 仅允许 `constant` 与 `monthly_tiered`（出现 `path` 引用时直接拒绝并提示打包为 `.device.zip`）；
