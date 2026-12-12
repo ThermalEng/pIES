@@ -396,7 +396,19 @@ export default function ArtifactDetailPage() {
   const equationsSummary = specs.equations_summary && typeof specs.equations_summary === 'object'
     ? (specs.equations_summary as { variable_count?: number; relation_count?: number })
     : null
+  const equationsSpec = specs.equations && typeof specs.equations === 'object'
+    ? (specs.equations as {
+        variables?: Record<string, Record<string, unknown>>
+        relations?: Array<Record<string, unknown>>
+      })
+    : null
+  const equationRelations = Array.isArray(equationsSpec?.relations) ? equationsSpec.relations : []
+  const equationVariables = equationsSpec?.variables && typeof equationsSpec.variables === 'object'
+    ? Object.entries(equationsSpec.variables)
+    : []
   const deviceSummary = entry?.deviceSummary ?? localArt?.metadata?.device_summary ?? null
+  const economicsSummary = deviceSummary?.economics_summary ?? null
+  const rawEconomics = specs.economics && typeof specs.economics === 'object' ? (specs.economics as Record<string, unknown>) : null
   const seedDatasets: DeviceSummarySeedDatasetDto[] =
     (localArt?.metadata?.seed_datasets && Array.isArray(localArt.metadata.seed_datasets)
       ? localArt.metadata.seed_datasets
@@ -700,42 +712,95 @@ export default function ArtifactDetailPage() {
                 )}
               </Card>
 
-              {equationsSummary ? (
+              {(equationsSummary || equationRelations.length > 0 || equationVariables.length > 0) ? (
                 <Card title={pt('ies.eco.detail_specs_equations')}>
-                  <div className="ies-flex" style={{ gap: 'var(--ies-space-4)' }}>
-                    <span>
-                      {pt('ies.eco.detail_eq_vars')}：<strong>{equationsSummary.variable_count ?? 0}</strong>
-                    </span>
-                    <span>
-                      {pt('ies.eco.detail_eq_rels')}：<strong>{equationsSummary.relation_count ?? 0}</strong>
-                    </span>
+                  <div className="ies-stack">
+                    {equationsSummary ? (
+                      <div className="ies-flex" style={{ gap: 'var(--ies-space-4)' }}>
+                        <span>
+                          {pt('ies.eco.detail_eq_vars')}：<strong>{equationsSummary.variable_count ?? equationVariables.length}</strong>
+                        </span>
+                        <span>
+                          {pt('ies.eco.detail_eq_rels')}：<strong>{equationsSummary.relation_count ?? equationRelations.length}</strong>
+                        </span>
+                      </div>
+                    ) : null}
+                    {equationVariables.length > 0 ? (
+                      <Table>
+                        <THead>
+                          <TR>
+                            <TH>{pt('ies.eco.detail_col_name')}</TH>
+                            <TH>{pt('ies.eco.detail_col_unit')}</TH>
+                            <TH>{pt('ies.eco.detail_col_range')}</TH>
+                            <TH>{pt('ies.eco.detail_col_desc')}</TH>
+                          </TR>
+                        </THead>
+                        <TBody>
+                          {equationVariables.map(([name, info]) => (
+                            <TR key={name}>
+                              <TD className="ies-mono">{name}</TD>
+                              <TD className="ies-mono">{String(info.unit ?? '—')}</TD>
+                              <TD className="ies-mono">{formatValidRange(info.valid_range)}</TD>
+                              <TD>{localizedSemanticsText(info, locale, 'description') || localizedSemanticsText(info, locale, 'label') || '—'}</TD>
+                            </TR>
+                          ))}
+                        </TBody>
+                      </Table>
+                    ) : null}
+                    {equationRelations.length > 0 ? (
+                      <Table>
+                        <THead>
+                          <TR>
+                            <TH>{pt('ies.eco.detail_col_name')}</TH>
+                            <TH>{pt('ies.eco.detail_eq_domain')}</TH>
+                            <TH>{pt('ies.eco.detail_eq_expr')}</TH>
+                            <TH>{pt('ies.eco.detail_eq_desc')}</TH>
+                          </TR>
+                        </THead>
+                        <TBody>
+                          {equationRelations.map((rel, idx) => (
+                            <TR key={String(rel.id ?? idx)}>
+                              <TD className="ies-mono">{String(rel.id ?? `rel_${idx + 1}`)}</TD>
+                              <TD className="ies-mono">{String(rel.domain ?? 't')}</TD>
+                              <TD className="ies-mono">{String(rel.expression ?? '—')}</TD>
+                              <TD>{localizedSemanticsText(rel, locale, 'description') || localizedSemanticsText(rel, locale, 'label') || '—'}</TD>
+                            </TR>
+                          ))}
+                        </TBody>
+                      </Table>
+                    ) : null}
                   </div>
                 </Card>
               ) : null}
 
-              {deviceSummary?.has_economics && deviceSummary.economics_summary ? (
+              {(economicsSummary || (deviceSummary?.has_economics && rawEconomics)) ? (
                 <Card title={pt('ies.eco.detail_specs_economics')}>
                   <div className="ies-stack--sm">
-                    <div className="ies-text-note">Currency: {deviceSummary.economics_summary.currency ?? 'CNY'}</div>
-                    {deviceSummary.economics_summary.construction?.map((c) => (
+                    <div className="ies-text-note">Currency: {economicsSummary?.currency ?? 'CNY'}</div>
+                    {economicsSummary?.construction?.map((c) => (
                       <div key={c.id} className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)' }}>
                         construction.{c.id}
                         {c.fixed ? `: fixed=${c.fixed.value} ${c.fixed.unit}` : ''}
                         {c.linear?.length ? ` linear=[${c.linear.map((l) => `${l.property}*${l.unit_cost.value} ${l.unit_cost.unit}`).join(', ')}]` : ''}
                       </div>
                     ))}
-                    {deviceSummary.economics_summary.maintenance?.map((m) => (
+                    {economicsSummary?.maintenance?.map((m) => (
                       <div key={m.id} className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)' }}>
                         maintenance.{m.id} ({m.kind})
                         {m.unit_cost ? `: ${m.unit_cost.value} ${m.unit_cost.unit}` : ''}
                       </div>
                     ))}
-                    {deviceSummary.economics_summary.energy_tariffs?.map((tf) => (
+                    {economicsSummary?.energy_tariffs?.map((tf) => (
                       <div key={tf.interface} className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)' }}>
                         tariff.{tf.interface} ({tf.direction} · {tf.pricing_kind})
                         {tf.value ? `: ${tf.value.value} ${tf.value.unit}` : ''}
                       </div>
                     ))}
+                    {!economicsSummary && rawEconomics ? (
+                      <pre className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)', margin: 0, whiteSpace: 'pre-wrap' }}>
+                        {JSON.stringify(rawEconomics, null, 2)}
+                      </pre>
+                    ) : null}
                   </div>
                 </Card>
               ) : null}

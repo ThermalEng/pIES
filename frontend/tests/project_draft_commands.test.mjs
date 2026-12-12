@@ -300,6 +300,17 @@ globalThis.fetch = async (url, init = {}) => {
   check('derivePorts: bidirectional 接口派生 in 和 out 两个句柄', handles.filter((h) => h.name === 'storage_loop').length === 2)
   check('derivePorts: predefined 接口无连接句柄 (禁止作为连接目标或输出)', !handles.some((h) => h.name === 'solar_irradiance'))
   check('derivePorts: blind 接口无连接句柄 (禁止作为连接目标或输出)', !handles.some((h) => h.name === 'ambient_loss'))
+
+  const hpHandles = derivePorts({
+    source_prototype: { id: 'ies.device.heat_pump', revision: 1 },
+    properties: { mode: { value: 'cooling' } },
+    interfaces: {
+      electricity_in: { type: 'in', carrier: 'electricity', unit: 'kW' },
+      heat_out: { type: 'out', carrier: 'heat', unit: 'kW' },
+      cool_out: { type: 'out', carrier: 'cool', unit: 'kW' },
+    },
+  })
+  check('derivePorts: 1.9.0 不按 source_prototype/mode 裁剪声明端口', hpHandles.length === 3 && hpHandles.some((h) => h.name === 'heat_out') && hpHandles.some((h) => h.name === 'cool_out'))
 }
 
 // ---------------------------------------------------------------------------

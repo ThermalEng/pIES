@@ -88,5 +88,5 @@ export interface SaveDeviceToLibraryRequestDto {
   tags: string[]
   include_economics: boolean
   include_seed_data: boolean
-  revision: number
+  revision?: number
 }

@@ -98,8 +98,8 @@ export function parseHandle(
  */
 export function derivePorts(
   source:
-    | Pick<LocalDevice, 'interfaces' | 'properties' | 'sourcePrototype'>
-    | Pick<Device, 'interfaces' | 'properties' | 'source_prototype'>
+    | Pick<LocalDevice, 'interfaces'>
+    | Pick<Device, 'interfaces'>
     | Record<string, DeviceInterfaceSpec>,
 ): PortDef[] {
   const isNodeLike =
@@ -112,26 +112,10 @@ export function derivePorts(
   const interfaces: Record<string, DeviceInterfaceSpec> = isNodeLike
     ? ((source as { interfaces: Record<string, DeviceInterfaceSpec> }).interfaces ?? {})
     : (source as Record<string, DeviceInterfaceSpec>)
-  const properties = isNodeLike
-    ? ((source as { properties?: Record<string, DevicePropertySpec> }).properties ?? {})
-    : {}
-  const nodeRef = source as {
-    sourcePrototype?: { id?: string } | null
-    source_prototype?: { id?: string } | null
-  }
-  const protoId = isNodeLike
-    ? (nodeRef.sourcePrototype?.id ?? nodeRef.source_prototype?.id)
-    : undefined
-  const modeVal = properties?.mode?.value
-  const mode = typeof modeVal === 'string' ? modeVal : ''
 
   const ports: PortDef[] = []
   for (const [name, spec] of Object.entries(interfaces)) {
     if (!spec || typeof spec !== 'object') continue
-    if (protoId === 'ies.device.heat_pump') {
-      if (mode === 'heating' && spec.carrier === 'cool') continue
-      if (mode === 'cooling' && spec.carrier === 'heat') continue
-    }
     if (spec.type === 'bidirectional') {
       ports.push({ name, carrier: spec.carrier, direction: 'in' })
       ports.push({ name, carrier: spec.carrier, direction: 'out' })

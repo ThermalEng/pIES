@@ -259,11 +259,12 @@ function ModelCanvas({ projectId }: { projectId: number }) {
   const [protoLoading, setProtoLoading] = useState(true)
   const [protoError, setProtoError] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [cloneRefreshSeq, setCloneRefreshSeq] = useState(0)
 
   // -- 草稿模型与财务状态 --
   const [devices, setDevices] = useState<LocalDevice[]>([])
   const [connections, setConnections] = useState<LocalConnection[]>([])
-  const [draftRevision, setDraftRevision] = useState<number>(1)
+  const [, setDraftRevision] = useState<number>(1)
   const [effectiveFinanceRevision, setEffectiveFinanceRevision] = useState<number | null>(null)
   const [taxCategories, setTaxCategories] = useState<TaxCategoryOption[]>([])
   const [taxCategoriesState, setTaxCategoriesState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
@@ -461,6 +462,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
         setDevices((prev) => [...prev, localDev])
         setSelectedDeviceId(localDev.id)
         setSelectedConnId(null)
+        setCloneRefreshSeq((n) => n + 1)
         setSaveState('saved')
         setAutosave('saved')
         showFlash(t('ies.modeling.device_added', { name }))
@@ -604,23 +606,6 @@ function ModelCanvas({ projectId }: { projectId: number }) {
               saveLayout(projectId, layout)
             }
             setSelectedDeviceId((selected) => (selected === deviceId ? finalName : selected))
-          }
-          // 若修改了端口定义，同步裁剪不再合法的局部边预览
-          if (patch.interfaces !== undefined) {
-            const devMap = new Map(devicesRef.current.map((d) => [d.id, d]))
-            setConnections((prev) =>
-              prev.filter((c) => {
-                const fd = devMap.get(c.fromDeviceId)
-                const td = devMap.get(c.toDeviceId)
-                const fp = parseHandle(c.fromHandle)
-                const tp = parseHandle(c.toHandle)
-                if (!fd || !td || !fp || !tp) return false
-                return (
-                  derivePorts(fd).some((p) => p.name === fp.name && p.direction === 'out' && p.carrier === fp.carrier) &&
-                  derivePorts(td).some((p) => p.name === tp.name && p.direction === 'in' && p.carrier === tp.carrier)
-                )
-              }),
-            )
           }
           setSaveState('saved')
           setAutosave('saved')
@@ -1103,7 +1088,9 @@ function ModelCanvas({ projectId }: { projectId: number }) {
                 projectId={projectId}
                 currency={project?.currency ?? 'CNY'}
                 device={selectedDevice}
+                connections={connections}
                 connectedPorts={selectedConnectedPorts}
+                cloneRefreshSeq={cloneRefreshSeq}
                 taxCategories={taxCategories}
                 taxCategoriesState={taxCategoriesState}
                 taxCategoriesError={taxCategoriesError}
@@ -1158,7 +1145,6 @@ function ModelCanvas({ projectId }: { projectId: number }) {
         open={saveLibDevice !== null}
         projectId={projectId}
         device={saveLibDevice}
-        draftRevision={draftRevision}
         onClose={() => setSaveLibDevice(null)}
         onSaved={(art) => {
           setSaveLibDevice(null)
@@ -1234,7 +1220,7 @@ function Palette({
   }
 
   const visiblePrototypes = useMemo(() => {
-    const palettePool = prototypes.filter((p) => p.in_palette || p.pinned)
+    const palettePool = prototypes.filter((p) => p.in_palette)
     const q = query.trim().toLowerCase()
     if (!q) return palettePool
     return palettePool.filter((p) => {
@@ -1568,14 +1554,12 @@ function SaveToLibraryDialog({
   open,
   projectId,
   device,
-  draftRevision,
   onClose,
   onSaved,
 }: {
   open: boolean
   projectId: number
   device: LocalDevice | null
-  draftRevision: number
   onClose: () => void
   onSaved: (art: LocalArtifactDto) => void
 }) {
@@ -1584,6 +1568,7 @@ function SaveToLibraryDialog({
   const [category, setCategory] = useState<DeviceCategory>('conversion')
   const [tier, setTier] = useState<DeviceTier>('specialized')
   const [tagsText, setTagsText] = useState('')
+  const [revisionText, setRevisionText] = useState('')
   const [includeEcon, setIncludeEcon] = useState(true)
   const [includeSeed, setIncludeSeed] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -1595,6 +1580,7 @@ function SaveToLibraryDialog({
     setCategory('conversion')
     setTier('specialized')
     setTagsText('')
+    setRevisionText('')
     setIncludeEcon(Boolean(device.economics && Object.keys(device.economics).length > 0))
     setIncludeSeed(false)
     setErrMsg(null)
@@ -1607,6 +1593,15 @@ function SaveToLibraryDialog({
     if (!cleanSlug) {
       setErrMsg(t('ies.common.required_field'))
       return
+    }
+    const revTrim = revisionText.trim()
+    let parsedRev: number | undefined
+    if (revTrim) {
+      if (!/^\d+$/.test(revTrim) || Number.parseInt(revTrim, 10) < 1) {
+        setErrMsg(lt('sidebar.save_lib_rev_invalid'))
+        return
+      }
+      parsedRev = Number.parseInt(revTrim, 10)
     }
     setBusy(true)
     setErrMsg(null)
@@ -1622,7 +1617,7 @@ function SaveToLibraryDialog({
         tags,
         include_economics: includeEcon,
         include_seed_data: includeSeed,
-        revision: draftRevision,
+        ...(parsedRev !== undefined ? { revision: parsedRev } : {}),
       })
       onSaved(res)
     } catch (err) {
@@ -1690,6 +1685,15 @@ function SaveToLibraryDialog({
           placeholder="custom, chp"
         />
       </FormField>
+      <FormField label={lt('sidebar.save_lib_rev')} htmlFor="mp-save-lib-rev">
+        <Input
+          id="mp-save-lib-rev"
+          inputMode="numeric"
+          value={revisionText}
+          onChange={(e) => setRevisionText(e.target.value)}
+          placeholder={lt('sidebar.save_lib_rev_placeholder')}
+        />
+      </FormField>
       <div className="ies-stack" style={{ gap: '8px', marginTop: '8px' }}>
         <Checkbox
           id="mp-save-lib-econ"
@@ -1722,7 +1726,9 @@ function DeviceSidebar({
   projectId,
   currency,
   device,
+  connections,
   connectedPorts,
+  cloneRefreshSeq,
   taxCategories,
   taxCategoriesState,
   taxCategoriesError,
@@ -1737,7 +1743,9 @@ function DeviceSidebar({
   projectId: number
   currency: string
   device: LocalDevice
+  connections: LocalConnection[]
   connectedPorts: ReadonlySet<string>
+  cloneRefreshSeq: number
   taxCategories: TaxCategoryOption[]
   taxCategoriesState: 'idle' | 'loading' | 'ready' | 'error'
   taxCategoriesError: string | null
@@ -1835,7 +1843,7 @@ function DeviceSidebar({
     return () => {
       cancelled = true
     }
-  }, [projectId, currency, datasetVersionsReload])
+  }, [projectId, currency, datasetVersionsReload, cloneRefreshSeq])
 
   useEffect(() => {
     const switched = previousDevice.current.editorId !== device.editorId
@@ -2051,14 +2059,41 @@ function DeviceSidebar({
       setAdvError(`interfaces YAML: ${parsedIface.detail ?? parsedIface.errorKind}`)
       return
     }
+    for (const [ifaceKey, ifaceVal] of Object.entries(parsedIface.value)) {
+      if (!ifaceVal || typeof ifaceVal !== 'object' || Array.isArray(ifaceVal)) {
+        setAdvError(lt('sidebar.adv_iface_entry_invalid', { key: ifaceKey }))
+        return
+      }
+    }
     const parsedEq = parseYamlOrJsonObject(advEquationsText)
     if (parsedEq.errorKind !== null || !parsedEq.value) {
       setAdvError(`equations YAML: ${parsedEq.detail ?? parsedEq.errorKind}`)
       return
     }
+    const nextIfaces = parsedIface.value as unknown as Record<string, DeviceInterfaceSpec>
+    const nextPorts = derivePorts({ ...device, interfaces: nextIfaces })
+    const brokenPorts: string[] = []
+    for (const c of connections) {
+      if (c.fromDeviceId === device.id) {
+        const fp = parseHandle(c.fromHandle)
+        if (!fp || !nextPorts.some((p) => p.name === fp.name && p.direction === 'out' && p.carrier === fp.carrier)) {
+          brokenPorts.push(fp?.name ?? c.fromHandle)
+        }
+      }
+      if (c.toDeviceId === device.id) {
+        const tp = parseHandle(c.toHandle)
+        if (!tp || !nextPorts.some((p) => p.name === tp.name && p.direction === 'in' && p.carrier === tp.carrier)) {
+          brokenPorts.push(tp?.name ?? c.toHandle)
+        }
+      }
+    }
+    if (brokenPorts.length > 0) {
+      setAdvError(lt('sidebar.adv_connected_port_blocked', { ports: [...new Set(brokenPorts)].join(', ') }))
+      return
+    }
     setAdvSaving(true)
     const saved = await onPatch({
-      interfaces: parsedIface.value as unknown as Record<string, DeviceInterfaceSpec>,
+      interfaces: nextIfaces,
       equations: parsedEq.value as unknown as DeviceEquationsSpec,
     })
     setAdvSaving(false)
@@ -2247,7 +2282,7 @@ function DeviceSidebar({
           })}
 
           {interfaceEntries
-            .filter(([, spec]) => spec.type !== 'predefined' && spec.engineering_semantics)
+            .filter(([, spec]) => Boolean(spec && typeof spec === 'object') && spec.type !== 'predefined' && spec.engineering_semantics)
             .map(([portName, spec]) => (
               <div className="mp-param__head" key={portName}>
                 <span>
@@ -2348,7 +2383,7 @@ function DeviceSidebar({
                                 ? cols[0]
                                 : cols.includes(draft.column)
                                   ? draft.column
-                                  : (cols[0] ?? '')
+                                  : ''
                             const next = { ...draft, datasetVersionId: vidStr, column: nextCol }
                             patchSource(portName, { datasetVersionId: vidStr, column: nextCol })
                             persistSource(portName, next)
@@ -2381,7 +2416,9 @@ function DeviceSidebar({
                               persistSource(portName, next)
                             }}
                           >
-                            <option value="">{lt('source.column_auto')}</option>
+                            <option value="">
+                              {colOptions.length > 1 ? lt('source.column_choose') : lt('source.column_auto')}
+                            </option>
                             {draft.column && !colOptions.includes(draft.column) ? (
                               <option value={draft.column}>{draft.column}</option>
                             ) : null}
@@ -2389,6 +2426,11 @@ function DeviceSidebar({
                               <option key={col} value={col}>{col}</option>
                             ))}
                           </Select>
+                        ) : null}
+                        {draft.datasetVersionId && colOptions.length > 1 && !draft.column ? (
+                          <p className="mp-sidebar__hint" data-testid={`mp-source-column-hint-${portName}`}>
+                            {lt('source.column_pick_hint')}
+                          </p>
                         ) : null}
                       </>
                     ) : null}

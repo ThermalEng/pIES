@@ -76,8 +76,12 @@ const TEXTS: Record<string, Entry> = {
   'source.version_choose': { zh: '选择数据集版本', en: 'Choose dataset version' },
   'source.version_empty': { zh: '项目暂无数据集版本', en: 'No dataset versions in this project' },
   'source.column': { zh: '数据列 (column)', en: 'Column' },
-  'source.column_choose': { zh: '选择数据列', en: 'Choose column' },
+  'source.column_choose': { zh: '请选择数据列…', en: 'Select column…' },
   'source.column_auto': { zh: '（未指定列名）', en: '(No column selected)' },
+  'source.column_pick_hint': {
+    zh: '检测到多列数据集，请显式选择目标数据列后再参与计算。',
+    en: 'Multiple columns found; explicitly choose a target column.',
+  },
   'source.target_type': { zh: '预测目标类型', en: 'Prediction target type' },
   'source.loading': { zh: '数据集版本加载中…', en: 'Loading dataset versions…' },
   'source.load_failed': { zh: '数据集版本加载失败', en: 'Failed to load dataset versions' },
@@ -126,6 +130,9 @@ const TEXTS: Record<string, Entry> = {
   'sidebar.save_lib_cat': { zh: '设备分类', en: 'Category' },
   'sidebar.save_lib_tier': { zh: '分层定位', en: 'Tier' },
   'sidebar.save_lib_tags': { zh: '标签（逗号分隔）', en: 'Tags (comma-separated)' },
+  'sidebar.save_lib_rev': { zh: '原型修订号（可选，默认 r1）', en: 'Prototype Revision (optional, defaults to r1)' },
+  'sidebar.save_lib_rev_placeholder': { zh: '留空默认 1，可填正整数覆盖/升级修订', en: 'Blank defaults to 1; positive integer to upgrade' },
+  'sidebar.save_lib_rev_invalid': { zh: '修订号必须为正整数', en: 'Revision must be a positive integer' },
   'sidebar.save_lib_econ': { zh: '同时保存当前节点经济参数（economics）', en: 'Include node economics' },
   'sidebar.save_lib_seed': { zh: '将当前绑定的数据序列打包为默认示例数据', en: 'Bundle bound data series as seed CSV' },
   'sidebar.save_lib_ok': { zh: '已另存为设备原型 {id} (r{rev})', en: 'Saved to library as {id} (r{rev})' },
@@ -140,6 +147,14 @@ const TEXTS: Record<string, Entry> = {
   'sidebar.adv_lock': { zh: '重新锁定', en: 'Lock Read-Only' },
   'sidebar.adv_save': { zh: '保存端口与方程', en: 'Save Ports & Equations' },
   'sidebar.adv_saved': { zh: '高级端口与方程已保存', en: 'Advanced ports & equations saved' },
+  'sidebar.adv_iface_entry_invalid': {
+    zh: '端口 {key} 的声明必须为非空映射对象（YAML mapping）。',
+    en: 'Interface {key} must be a non-null YAML mapping object.',
+  },
+  'sidebar.adv_connected_port_blocked': {
+    zh: '端口 {ports} 当前仍有画布连线，请先断开关联连线后再修改或删除该端口。',
+    en: 'Port(s) {ports} still have canvas connections; disconnect them before modifying or removing the port.',
+  },
   'sidebar.adv_interfaces_label': { zh: '端口声明 (interfaces YAML / JSON)', en: 'Interfaces YAML / JSON' },
   'sidebar.adv_equations_label': { zh: '数学方程 (equations YAML / JSON)', en: 'Equations YAML / JSON' },
   'sidebar.delete_confirm': {

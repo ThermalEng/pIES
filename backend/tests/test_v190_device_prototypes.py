@@ -2218,3 +2218,151 @@ def test_v190_http_validate_device_model_and_package_endpoints(
     after_items = client.get("/api/ecosystem/artifacts", headers=hdrs).json()["items"]
     assert {item["stable_id"] for item in after_items} == before_ids
     assert "acme.device.custom_hp" not in before_ids
+
+
+def test_v190_http_rejects_null_interface_and_property_entries(
+    client: TestClient, db: Session
+) -> None:
+    """`model.upsert_device` rejects non-mapping interface/property entries at HTTP boundary."""
+    user = make_user(db, "v190_null_iface")
+    seed_official_devices(db, user.id)
+    hdrs = login_headers(client, user)
+
+    proj_resp = client.post(
+        "/api/projects",
+        json={
+            "name": "null-iface-proj",
+            "baseline_resolution": "1h",
+            "baseline_start_year": 2026,
+            "baseline_scenario_mode": "single",
+        },
+        headers=hdrs,
+    )
+    assert proj_resp.status_code == 201, proj_resp.text
+    pid = proj_resp.json()["project"]["id"]
+
+    clone_resp = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "commands": [
+                {
+                    "id": "c1",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {"prototype_id": "ies.device.heat_pump", "name": "hp1"},
+                }
+            ]
+        },
+        headers=hdrs,
+    )
+    assert clone_resp.status_code == 200, clone_resp.text
+
+    with TestClient(client.app, raise_server_exceptions=False) as err_client:
+        bad_iface = err_client.put(
+            f"/api/projects/{pid}/draft",
+            json={
+                "commands": [
+                    {
+                        "id": "u1",
+                        "unit": "model",
+                        "type": "model.upsert_device",
+                        "payload": {"name": "hp1", "interfaces": {"heat_out": None}},
+                    }
+                ]
+            },
+            headers=hdrs,
+        )
+        assert bad_iface.status_code in (400, 422), bad_iface.text
+        assert bad_iface.json()["error"]["code"] == "PROJ-CMD-005"
+
+        bad_prop = err_client.put(
+            f"/api/projects/{pid}/draft",
+            json={
+                "commands": [
+                    {
+                        "id": "u2",
+                        "unit": "model",
+                        "type": "model.upsert_device",
+                        "payload": {"name": "hp1", "properties": {"cop": None}},
+                    }
+                ]
+            },
+            headers=hdrs,
+        )
+        assert bad_prop.status_code in (400, 422), bad_prop.text
+        assert bad_prop.json()["error"]["code"] == "PROJ-CMD-005"
+
+
+def test_v190_save_to_library_revision_independent_of_project_draft(
+    client: TestClient, db: Session
+) -> None:
+    """`save-to-library` defaults to revision 1 regardless of draft revision and requires explicit bump."""
+    user = make_user(db, "v190_save_rev")
+    seed_official_devices(db, user.id)
+    hdrs = login_headers(client, user)
+
+    proj_resp = client.post(
+        "/api/projects",
+        json={
+            "name": "save-rev-proj",
+            "baseline_resolution": "1h",
+            "baseline_start_year": 2026,
+            "baseline_scenario_mode": "single",
+        },
+        headers=hdrs,
+    )
+    assert proj_resp.status_code == 201, proj_resp.text
+    pid = proj_resp.json()["project"]["id"]
+
+    for idx in range(3):
+        cmd = (
+            {
+                "id": f"s-{idx}",
+                "unit": "model",
+                "type": "model.clone_prototype",
+                "payload": {"prototype_id": "ies.device.heat_pump", "name": "hp1"},
+            }
+            if idx == 0
+            else {
+                "id": f"s-{idx}",
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {
+                    "name": "hp1",
+                    "properties": {
+                        "cop": {"value": 3.5 + idx * 0.1, "unit": "1"},
+                        "rated_heat_kw": {"value": 600, "unit": "kW"},
+                    },
+                },
+            }
+        )
+        r = client.put(f"/api/projects/{pid}/draft", json={"commands": [cmd]}, headers=hdrs)
+        assert r.status_code == 200, r.text
+    draft_rev = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["revision"]
+    assert draft_rev >= 4
+
+    base_body = {
+        "slug": "hp_rev_check",
+        "category": "conversion",
+        "tier": "specialized",
+        "tags": [],
+        "include_economics": False,
+        "include_seed_data": False,
+    }
+    first = client.post(f"/api/projects/{pid}/devices/hp1/save-to-library", json=base_body, headers=hdrs)
+    assert first.status_code == 201, first.text
+    assert first.json()["version"] == "1"
+
+    with TestClient(client.app, raise_server_exceptions=False) as err_client:
+        conflict = err_client.post(
+            f"/api/projects/{pid}/devices/hp1/save-to-library", json=base_body, headers=hdrs
+        )
+        assert conflict.status_code == 409, conflict.text
+
+    second = client.post(
+        f"/api/projects/{pid}/devices/hp1/save-to-library",
+        json={**base_body, "revision": 2},
+        headers=hdrs,
+    )
+    assert second.status_code == 201, second.text
+    assert second.json()["version"] == "2"

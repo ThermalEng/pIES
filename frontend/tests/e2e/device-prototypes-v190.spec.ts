@@ -5,6 +5,77 @@ import { createSession, uniqueName, strongPassword } from './fixtures'
 import { adminToken, createEngineer, createProject, loginToken, requestJson } from './setup/api'
 import { APP } from './financial-scaffold'
 
+function crc32(buf: Buffer): number {
+  let crc = 0xffffffff
+  for (let i = 0; i < buf.length; i += 1) {
+    crc ^= buf[i]!
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0)
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0
+}
+
+function buildStoredZip(files: Array<{ name: string; content: string | Buffer }>): Buffer {
+  const localParts: Buffer[] = []
+  const centralParts: Buffer[] = []
+  let offset = 0
+  for (const f of files) {
+    const nameBuf = Buffer.from(f.name, 'utf8')
+    const dataBuf = Buffer.isBuffer(f.content) ? f.content : Buffer.from(f.content, 'utf8')
+    const crc = crc32(dataBuf)
+
+    const local = Buffer.alloc(30 + nameBuf.length)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4)
+    local.writeUInt16LE(0, 6)
+    local.writeUInt16LE(0, 8)
+    local.writeUInt16LE(0, 10)
+    local.writeUInt16LE(0, 12)
+    local.writeUInt32LE(crc, 14)
+    local.writeUInt32LE(dataBuf.length, 18)
+    local.writeUInt32LE(dataBuf.length, 22)
+    local.writeUInt16LE(nameBuf.length, 26)
+    local.writeUInt16LE(0, 28)
+    nameBuf.copy(local, 30)
+    localParts.push(local, dataBuf)
+
+    const central = Buffer.alloc(46 + nameBuf.length)
+    central.writeUInt32LE(0x02014b50, 0)
+    central.writeUInt16LE(20, 4)
+    central.writeUInt16LE(20, 6)
+    central.writeUInt16LE(0, 8)
+    central.writeUInt16LE(0, 10)
+    central.writeUInt16LE(0, 12)
+    central.writeUInt16LE(0, 14)
+    central.writeUInt32LE(crc, 16)
+    central.writeUInt32LE(dataBuf.length, 20)
+    central.writeUInt32LE(dataBuf.length, 24)
+    central.writeUInt16LE(nameBuf.length, 28)
+    central.writeUInt16LE(0, 30)
+    central.writeUInt16LE(0, 32)
+    central.writeUInt16LE(0, 34)
+    central.writeUInt16LE(0, 36)
+    central.writeUInt32LE(0, 38)
+    central.writeUInt32LE(offset, 42)
+    nameBuf.copy(central, 46)
+    centralParts.push(central)
+
+    offset += local.length + dataBuf.length
+  }
+  const cdBuf = Buffer.concat(centralParts)
+  const eocd = Buffer.alloc(22)
+  eocd.writeUInt32LE(0x06054b50, 0)
+  eocd.writeUInt16LE(0, 4)
+  eocd.writeUInt16LE(0, 6)
+  eocd.writeUInt16LE(files.length, 8)
+  eocd.writeUInt16LE(files.length, 10)
+  eocd.writeUInt32LE(cdBuf.length, 12)
+  eocd.writeUInt32LE(offset, 16)
+  eocd.writeUInt16LE(0, 20)
+  return Buffer.concat([...localParts, cdBuf, eocd])
+}
+
 const CUSTOM_PROTO_YAML = (deviceId: string) => `schema: ies.device-model
 schema_version: "1.0.0"
 device:
@@ -66,6 +137,40 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
 
     await page.goto('/custom')
     await expect(page.locator('#ies-custom-yaml')).toBeVisible({ timeout: 15_000 })
+    // P2 #5 & SHA cleanup: no unused expected_sha256 field; blank revision .device.zip preserves manifest revision r3
+    await expect(page.locator('#ies-eco-import-sha')).toHaveCount(0)
+    const zipProtoId = `acme.device.zip_rev3_${Date.now().toString(36)}`
+    const zipBuffer = buildStoredZip([
+      {
+        name: 'meta.yaml',
+        content: [
+          'schema: ies.market-artifact-meta',
+          'schema_version: 1.0.0',
+          `id: ${zipProtoId}`,
+          'kind: device_model',
+          'revision: 3',
+        ].join('\n'),
+      },
+      {
+        name: `${zipProtoId}.device.yaml`,
+        content: CUSTOM_PROTO_YAML(zipProtoId),
+      },
+    ])
+    await page.locator('#ies-eco-import-file').setInputFiles({
+      name: `${zipProtoId}.device.zip`,
+      mimeType: 'application/zip',
+      buffer: zipBuffer,
+    })
+    await expect(page.locator('#ies-eco-import-rev')).toHaveValue('')
+    const importZipRespPromise = page.waitForResponse(
+      (res) => res.request().method() === 'POST' && res.url().includes('/api/ecosystem/device-models/import-package'),
+      { timeout: 15_000 },
+    )
+    await page.getByRole('button', { name: /导入设备|Import device/i }).last().click()
+    const importZipResp = await importZipRespPromise
+    expect(importZipResp.status()).toBe(201)
+    const importedZipArtifact = await importZipResp.json()
+    expect(String(importedZipArtifact.version)).toBe('3')
 
     // 1.1 非法 YAML 静态校验（无副作用，提示阻断诊断）
     await page.locator('#ies-custom-yaml').fill('schema: ies.device-model\nschema_version: "1.0.0"\ndevice:\n  id: bad\n')
@@ -208,8 +313,17 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await predefSlot.locator('#mp-source-version-electricity_demand').selectOption(versionOptionVal!)
     expect((await bindVerPut).status()).toBe(200)
 
+    // P1 #1: 多列数据集绑定版本后不得自动默认选中第一列，需显式选择目标列
     const colSelect = predefSlot.locator('#mp-source-column-electricity_demand')
     await expect(colSelect).toBeVisible()
+    await expect(colSelect).toHaveValue('')
+    await expect(predefSlot.locator('[data-testid="mp-source-column-hint-electricity_demand"]')).toBeVisible()
+    const draftAfterVerOnly = await requestJson(apiCtx.request, 'GET', `/api/projects/${project.id}`, undefined, engToken)
+    const loadBeforeColPick = draftAfterVerOnly.draft.content.model.devices.find(
+      (d: any) => d?.source_prototype?.id === 'ies.device.electric_load',
+    )
+    expect(loadBeforeColPick?.predefined_interfaces?.electricity_demand?.column).toBeUndefined()
+
     const bindColPut = page.waitForResponse(
       (res) => res.request().method() === 'PUT' && res.url().endsWith(`/api/projects/${project.id}/draft`),
       { timeout: 15_000 },
@@ -224,17 +338,68 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     )
     expect(clonedLoad?.predefined_interfaces?.electricity_demand?.column).toBe('col_electric_b')
 
-    // 2.3 高级选项卡：默认只读锁定，解锁后可编辑并保存方程
+    // 2.3 高级选项卡：默认只读锁定，解锁后拦截空接口映射并保留输入，且阻断重命名已连线端口
     await page.getByRole('tab', { name: /高级|Advanced/i }).click()
     await expect(page.locator('#mp-adv-equations')).toHaveAttribute('readonly', '')
     await page.locator('[data-testid="mp-advanced-unlock"]').click()
     await expect(page.locator('#mp-adv-equations')).not.toHaveAttribute('readonly', '')
+
+    // P2 #4: null 接口映射保存被阻断并保留编辑器文本
+    const origIfaceYaml = await page.locator('#mp-adv-interfaces').inputValue()
+    await page.locator('#mp-adv-interfaces').fill(`${origIfaceYaml}\nbroken_port:\n`)
+    await page.getByRole('button', { name: /保存端口与方程|Save Ports & Equations/i }).click()
+    await expect(page.locator('.mp-sidebar .ies-alert--error')).toBeVisible()
+    expect(await page.locator('#mp-adv-interfaces').inputValue()).toContain('broken_port:')
+    await page.locator('#mp-adv-interfaces').fill(origIfaceYaml)
+
     const saveAdvPut = page.waitForResponse(
       (res) => res.request().method() === 'PUT' && res.url().endsWith(`/api/projects/${project.id}/draft`),
       { timeout: 15_000 },
     )
     await page.getByRole('button', { name: /保存端口与方程|Save Ports & Equations/i }).click()
     expect((await saveAdvPut).status()).toBe(200)
+
+    // P2 #3: 将电网与电负荷相连后，重命名已连线端口会被明确阻断且连线保留
+    const latestAfterAdv = await requestJson(apiCtx.request, 'GET', `/api/projects/${project.id}`, undefined, engToken)
+    const gridCloneRes = await requestJson(apiCtx.request, 'PUT', `/api/projects/${project.id}/draft`, {
+      commands: [
+        {
+          id: 'e2e-clone-grid',
+          unit: 'model',
+          type: 'model.clone_prototype',
+          payload: { prototype_id: 'ies.device.grid_connection', name: 'grid_check', position: { x: 40, y: 120 } },
+        },
+        {
+          id: 'e2e-wire-load',
+          unit: 'model',
+          type: 'model.upsert_connection',
+          payload: {
+            name: 'conn-grid-load',
+            from_device: 'grid_check',
+            from_port: 'electricity_import',
+            to_device: clonedLoad.name,
+            to_port: 'electricity_in',
+          },
+        },
+      ],
+    }, engToken)
+    expect(gridCloneRes.revision).toBeGreaterThan(latestAfterAdv.draft.revision)
+    await page.reload({ waitUntil: 'networkidle' })
+    const connectedLoadNode = page.locator(`.react-flow__node`, { hasText: String(clonedLoad.name) }).first()
+    await expect(connectedLoadNode).toBeVisible({ timeout: 10_000 })
+    await connectedLoadNode.click()
+    await page.getByRole('tab', { name: /高级|Advanced/i }).click()
+    await page.locator('[data-testid="mp-advanced-unlock"]').click()
+    await page.locator('#mp-adv-interfaces').fill(
+      origIfaceYaml.replace('electricity_in:', 'electricity_renamed:'),
+    )
+    await page.getByRole('button', { name: /保存端口与方程|Save Ports & Equations/i }).click()
+    await expect(page.locator('.mp-sidebar .ies-alert--error')).toBeVisible()
+    await expect(page.locator('.mp-sidebar .ies-alert--error')).toContainText(/仍有画布连线|still have canvas connections/i)
+    await expect(page.locator('.react-flow__edge[data-id="conn-grid-load"]')).toHaveCount(1)
+    // 切回物理选项卡继续后续复制节点（重新锁定清理错误状态）
+    await page.locator('#mp-adv-interfaces').fill(origIfaceYaml)
+    await page.getByRole('tab', { name: /物理参数|Physical/i }).click()
 
     // 2.4 复制节点
     const dupPut = page.waitForResponse(
@@ -244,23 +409,28 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await page.locator('[data-testid="mp-duplicate-device"]').click()
     expect((await dupPut).status()).toBe(200)
     const draftAfterDup = await requestJson(apiCtx.request, 'GET', `/api/projects/${project.id}`, undefined, engToken)
-    expect(draftAfterDup.draft.content.model.devices.length).toBe(3)
+    expect(draftAfterDup.draft.content.model.devices.length).toBe(4)
 
-    // 2.5 显式另存为个人原型 (user.<ns>.device.<slug>)
+    // 2.5 P1 #2: 项目 draftRevision >= 5 时，显式另存为个人原型默认 revision 为 r1（而非项目 draftRevision）
+    expect(draftAfterDup.draft.revision).toBeGreaterThanOrEqual(5)
     await page.locator('[data-testid="mp-save-to-library"]').click()
     const slug = `v190_load_${Date.now().toString(36)}`
+    await expect(page.locator('#mp-save-lib-rev')).toHaveValue('')
     await page.locator('#mp-save-lib-slug').fill(slug)
     const saveLibPost = page.waitForResponse(
       (res) => res.request().method() === 'POST' && res.url().includes(`/api/projects/${project.id}/devices/`) && res.url().endsWith('/save-to-library'),
       { timeout: 15_000 },
     )
     await page.getByRole('dialog').getByRole('button', { name: /另存为我的原型|Save to Library/i }).click()
-    expect((await saveLibPost).status()).toBe(201)
+    const saveLibResp = await saveLibPost
+    expect(saveLibResp.status()).toBe(201)
+    const savedLibArt = await saveLibResp.json()
+    expect(String(savedLibArt.version)).toBe('1')
 
     // 2.6 卸载全局外部原型后，重新加载工程画布节点依然完好可用（Zero Global Lock-in）
     await requestJson(apiCtx.request, 'POST', `/api/ecosystem/artifacts/${extArtifact.id}/uninstall`, undefined, engToken)
     await page.reload({ waitUntil: 'networkidle' })
-    await expect(page.locator('.react-flow__node')).toHaveCount(3, { timeout: 15_000 })
+    await expect(page.locator('.react-flow__node')).toHaveCount(4, { timeout: 15_000 })
 
     session.assertNoErrors()
     await context.close()

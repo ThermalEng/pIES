@@ -171,11 +171,22 @@ export async function saveDeviceToLibrary(
   deviceName: string,
   body: SaveDeviceToLibraryRequestDto,
 ): Promise<LocalArtifactDto> {
+  const payload: Record<string, unknown> = {
+    slug: body.slug,
+    category: body.category,
+    tier: body.tier,
+    tags: body.tags,
+    include_economics: body.include_economics,
+    include_seed_data: body.include_seed_data,
+  }
+  if (body.revision !== undefined) {
+    payload.revision = body.revision
+  }
   return request<LocalArtifactDto>(
     `/projects/${projectId}/devices/${encodeURIComponent(deviceName)}/save-to-library`,
     {
       method: 'POST',
-      body,
+      body: payload,
     },
   )
 }

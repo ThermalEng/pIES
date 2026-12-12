@@ -44,6 +44,15 @@ for (const key of [
   'ies.eco.state_local_installed',
   'ies.eco.market_load_error',
   'ies.eco.market_section_label',
+  'ies.eco.filter_category',
+  'ies.eco.filter_tier',
+  'ies.eco.filter_carrier',
+  'ies.eco.filter_has_econ',
+  'ies.eco.filter_state',
+  'ies.eco.filter_seed',
+  'ies.eco.detail_eq_expr',
+  'ies.eco.detail_eq_domain',
+  'ies.eco.detail_eq_desc',
   'ies.eco.section_models',
   'ies.eco.section_plugins',
   'ies.eco.filter_plugin_kind',
@@ -109,7 +118,7 @@ assert.equal(resolveArtifactLifecycleStatus({ approval_status: 'approved', insta
       enabled: false,
       installed: false,
       sha256: 'b'.repeat(64),
-      metadata: { names: { 'zh-CN': '冷水机', 'en-US': 'Chiller' } },
+      metadata: { names: { 'zh-CN': '冷水机', 'en-US': 'Chiller' }, tags: ['hvac', 'cooling'] },
       diagnostics: null,
       created_at: '2026-11-28T00:00:00Z',
     },
@@ -248,6 +257,7 @@ assert.equal(resolveArtifactLifecycleStatus({ approval_status: 'approved', insta
   assert.equal(byId['acme.wind'].versionOrRevision, '1.10.0', 'semver collapse must pick 1.10.0 over 1.2.0')
   assert.equal(byId['acme.device.boiler'].versionOrRevision, 'r3', 'revision collapse must pick r3 over r1')
   assert.equal(byId['acme.chiller'].memberState, 'local_uninstalled')
+  assert.deepEqual(byId['acme.chiller'].tags, ['hvac', 'cooling'])
 
   // Unready / disabled local rows must NOT override remote member_state to local_installed/local_uninstalled
   for (const [label, patch] of [

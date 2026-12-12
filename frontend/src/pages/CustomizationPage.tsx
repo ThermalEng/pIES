@@ -160,6 +160,8 @@ export default function CustomizationPage() {
   const [modelTierFilter, setModelTierFilter] = useState<'all' | DeviceTier>('all')
   const [modelCarrierFilter, setModelCarrierFilter] = useState<string>('all')
   const [modelEconFilter, setModelEconFilter] = useState<'all' | 'yes' | 'no'>('all')
+  const [modelStateFilter, setModelStateFilter] = useState<'all' | 'local_installed' | 'local_uninstalled' | 'remote'>('all')
+  const [modelSeedFilter, setModelSeedFilter] = useState<'all' | 'yes' | 'no'>('all')
 
   // 1.9.0 设备原型编辑器与静态校验
   const [yamlText, setYamlText] = useState(INITIAL_DEVICE_SKELETON)
@@ -174,8 +176,7 @@ export default function CustomizationPage() {
   const [importYaml, setImportYaml] = useState('')
   const [importPackageFile, setImportPackageFile] = useState<File | null>(null)
   const [importFileName, setImportFileName] = useState<string | null>(null)
-  const [importRevision, setImportRevision] = useState('1')
-  const [importSha, setImportSha] = useState('')
+  const [importRevision, setImportRevision] = useState('')
   const [pluginFile, setPluginFile] = useState<File | null>(null)
   const [pluginSha, setPluginSha] = useState('')
   const [uploadBusy, setUploadBusy] = useState(false)
@@ -338,24 +339,27 @@ export default function CustomizationPage() {
     setEcoActionError(null)
     setEcoActionOk(null)
     try {
-      const rev = Math.max(1, Number.parseInt(importRevision, 10) || 1)
+      const revTrim = importRevision.trim()
+      if (revTrim && (!/^\d+$/.test(revTrim) || Number.parseInt(revTrim, 10) < 1)) {
+        setEcoActionError(locale === 'zh' ? '修订号必须为正整数' : 'Revision must be a positive integer')
+        return
+      }
       const created = importPackageFile
         ? await importDevicePackage({
             file: importPackageFile,
-            revision: rev,
+            ...(revTrim ? { revision: Number.parseInt(revTrim, 10) } : {}),
             source_origin: 'local_upload',
           })
         : await importDeviceModel({
             yaml_text: importYaml,
-            revision: rev,
-            expected_sha256: importSha.trim() || null,
+            revision: revTrim ? Number.parseInt(revTrim, 10) : 1,
             source_origin: 'local_upload',
           })
       setEcoActionOk(pt('ies.eco.import_ok', { id: created.stable_id, status: created.approval_status }))
       setImportYaml('')
       setImportPackageFile(null)
       setImportFileName(null)
-      setImportSha('')
+      setImportRevision('')
       await reloadEcosystem()
     } catch (err) {
       const diags = diagnosticsFromApiError(err)
@@ -592,6 +596,7 @@ export default function CustomizationPage() {
         entry.description,
         entry.publisher ?? '',
         entry.maintainerEmail ?? '',
+        ...entry.tags,
       ].some((v) => v.toLowerCase().includes(q)),
     )
   }, [mergedEntries, searchQuery])
@@ -618,9 +623,13 @@ export default function CustomizationPage() {
         if (modelCarrierFilter !== 'all' && !(ds?.carriers ?? []).includes(modelCarrierFilter)) return false
         if (modelEconFilter === 'yes' && !ds?.has_economics) return false
         if (modelEconFilter === 'no' && ds?.has_economics) return false
+        if (modelStateFilter !== 'all' && entry.memberState !== modelStateFilter) return false
+        const hasSeed = Boolean(ds?.seed_datasets && ds.seed_datasets.length > 0)
+        if (modelSeedFilter === 'yes' && !hasSeed) return false
+        if (modelSeedFilter === 'no' && hasSeed) return false
         return true
       }),
-    [modelEntries, modelCatFilter, modelTierFilter, modelCarrierFilter, modelEconFilter],
+    [modelEntries, modelCatFilter, modelTierFilter, modelCarrierFilter, modelEconFilter, modelStateFilter, modelSeedFilter],
   )
 
   const pluginEntries = useMemo(
@@ -755,6 +764,25 @@ export default function CustomizationPage() {
                       <option value="yes">{pt('ies.eco.yes')}</option>
                       <option value="no">{pt('ies.eco.no')}</option>
                     </Select>
+                    <Select
+                      aria-label={pt('ies.eco.filter_state')}
+                      value={modelStateFilter}
+                      onChange={(e) => setModelStateFilter(e.target.value as 'all' | 'local_installed' | 'local_uninstalled' | 'remote')}
+                    >
+                      <option value="all">{pt('ies.eco.filter_state')}: {pt('ies.eco.all')}</option>
+                      <option value="local_installed">{pt('ies.eco.state_local_installed')}</option>
+                      <option value="local_uninstalled">{pt('ies.eco.state_local_uninstalled')}</option>
+                      <option value="remote">{pt('ies.eco.state_remote')}</option>
+                    </Select>
+                    <Select
+                      aria-label={pt('ies.eco.filter_seed')}
+                      value={modelSeedFilter}
+                      onChange={(e) => setModelSeedFilter(e.target.value as 'all' | 'yes' | 'no')}
+                    >
+                      <option value="all">{pt('ies.eco.filter_seed')}: {pt('ies.eco.all')}</option>
+                      <option value="yes">{pt('ies.eco.yes')}</option>
+                      <option value="no">{pt('ies.eco.no')}</option>
+                    </Select>
                   </div>
                 ) : (
                   <div className="ies-segmented" role="group" aria-label={pt('ies.eco.filter_plugin_kind')}>
@@ -862,10 +890,31 @@ export default function CustomizationPage() {
                                 </span>
                               ) : null}
                               {entry.deviceSummary.has_economics ? (
-                                <Badge variant="info" size="sm" label={pt('ies.eco.summary_econ')} />
+                                <>
+                                  <Badge variant="info" size="sm" label={pt('ies.eco.summary_econ')} />
+                                  {entry.deviceSummary.economics_summary ? (
+                                    <span className="ies-text-note">
+                                      {[
+                                        ...(entry.deviceSummary.economics_summary.construction ?? []).flatMap((c) => [
+                                          ...(c.fixed ? [`${c.id}:${c.fixed.value}${c.fixed.unit}`] : []),
+                                          ...(c.linear ?? []).map((l) => `${l.property}:${l.unit_cost.value}${l.unit_cost.unit}`),
+                                        ]),
+                                        ...(entry.deviceSummary.economics_summary.maintenance ?? [])
+                                          .filter((m) => m.unit_cost)
+                                          .map((m) => `${m.id}:${m.unit_cost!.value}${m.unit_cost!.unit}`),
+                                        ...(entry.deviceSummary.economics_summary.energy_tariffs ?? []).map(
+                                          (tf) => `${tf.interface}:${tf.value ? `${tf.value.value}${tf.value.unit}` : tf.pricing_kind}`,
+                                        ),
+                                      ].join(' · ')}
+                                    </span>
+                                  ) : null}
+                                </>
                               ) : null}
                               {entry.deviceSummary.seed_datasets && entry.deviceSummary.seed_datasets.length > 0 ? (
                                 <Badge variant="info" size="sm" label={pt('ies.eco.summary_seeds', { count: entry.deviceSummary.seed_datasets.length })} />
+                              ) : null}
+                              {entry.tags.length > 0 ? (
+                                <span className="ies-text-note">#{entry.tags.join(' #')}</span>
                               ) : null}
                             </div>
                           ) : null}
@@ -1302,6 +1351,8 @@ export default function CustomizationPage() {
                       }
                       if (file.name.toLowerCase().endsWith('.zip')) {
                         setImportPackageFile(file)
+                        setImportYaml('')
+                        setImportRevision('')
                       } else {
                         setImportPackageFile(null)
                         void file.text().then((txt) => setImportYaml(txt))
@@ -1321,24 +1372,15 @@ export default function CustomizationPage() {
                   />
                 </div>
               </FormField>
-              <div className="ies-form-grid">
-                <FormField label={locale === 'zh' ? '修订号' : 'Revision'} htmlFor="ies-eco-import-rev">
-                  <Input
-                    id="ies-eco-import-rev"
-                    value={importRevision}
-                    onChange={(e) => setImportRevision(e.target.value)}
-                    inputMode="numeric"
-                  />
-                </FormField>
-                <FormField label={pt('ies.eco.expected_sha_optional')} htmlFor="ies-eco-import-sha">
-                  <Input
-                    id="ies-eco-import-sha"
-                    value={importSha}
-                    onChange={(e) => setImportSha(e.target.value)}
-                    placeholder="64-hex sha256"
-                  />
-                </FormField>
-              </div>
+              <FormField label={locale === 'zh' ? '修订号（可选）' : 'Revision (optional)'} htmlFor="ies-eco-import-rev">
+                <Input
+                  id="ies-eco-import-rev"
+                  value={importRevision}
+                  onChange={(e) => setImportRevision(e.target.value)}
+                  inputMode="numeric"
+                  placeholder={importPackageFile ? (locale === 'zh' ? '留空按 ZIP 清单修订号' : 'Blank uses ZIP manifest revision') : '1'}
+                />
+              </FormField>
               <div className="ies-card-footer-action ies-flex" style={{ gap: '8px' }}>
                 <Button
                   variant="ghost"
