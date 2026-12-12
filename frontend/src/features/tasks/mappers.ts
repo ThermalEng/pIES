@@ -231,10 +231,6 @@ export function describeFrozenEvaluation(
     const n = evaluation.construction_payments.length
     parts.push(locale === 'en' ? `${n} payment${n === 1 ? '' : 's'}` : `付款${n}笔`)
   }
-  if (Array.isArray(evaluation.maintenance_expenses)) {
-    const n = evaluation.maintenance_expenses.length
-    parts.push(locale === 'en' ? `${n} maintenance` : `维护${n}笔`)
-  }
   const by = evaluation.confirmed_by
   if (typeof by === 'number' && Number.isFinite(by)) {
     parts.push(locale === 'en' ? `confirmed by #${by}` : `确认人#${by}`)

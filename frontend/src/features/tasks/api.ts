@@ -63,9 +63,8 @@ export async function listTasks(params?: TaskListParams): Promise<PageResult<Tas
 
 /** 提交任务(请求体与后端 TaskCreateRequest 同形; 评价确认顶层提交)。 */
 export async function createTask(input: TaskCreateInput): Promise<Task> {
-  // 数据集版本清单唯一权威是草稿 dataset_bindings(数据页绑定); 提交装配
-  // 只读该绑定。对话框不再发送 dataset_ids(旧 config.dataset_ids 后端
-  // 从未消费, 为误导性输入, 删除)。
+  // 数据集版本清单唯一权威是设备实例引用的数据集/价格序列; 提交装配
+  // 直接从草稿设备参数与计价引用推导, 不在此重复发送 dataset_ids。
   const config: { config_revision?: number; priority?: number; deadline?: string } = {}
   if (input.config_revision !== undefined) config.config_revision = input.config_revision
   if (input.priority !== undefined) config.priority = input.priority

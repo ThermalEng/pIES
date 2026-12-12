@@ -54,6 +54,7 @@ export type ResultDetail =
   | 'operation'
   | 'comparison'
   | 'demand'
+  | 'tiered'
   | 'vat'
   | 'income'
   | 'relations'
@@ -65,6 +66,7 @@ export const DETAIL_PARENT_TAB: Record<ResultDetail, FixedResultTab> = {
   operation: 'financial',
   comparison: 'financial',
   demand: 'tax',
+  tiered: 'tax',
   vat: 'tax',
   income: 'tax',
   relations: 'tax',
@@ -267,7 +269,12 @@ export function buildAnnualOperationChartData(fin: FinancialEvaluationBlock): {
   }
 }
 
-/** 构造单条计量绑定的自然月需量峰功率与需量费图表数据。 */
+/** 解析月最大容量费记录的计量端口身份（1.8.0：`instance_id.interface_id`）。 */
+export function demandMeterKey(row: FinancialEvaluationBlock['monthly_demand'][number]): string {
+  return `${row.instance_id}.${row.interface_id}`
+}
+
+/** 构造单条计量端口的自然月最大容量费（峰功率与费用）图表数据。 */
 export function buildMonthlyDemandChartData(
   fin: FinancialEvaluationBlock,
   preferredBindingId?: string | null,
@@ -284,14 +291,14 @@ export function buildMonthlyDemandChartData(
     return { billingIds: [], activeBillingId: null, peakUnit: '', categories: [], peakSeries: [], chargeSeries: [] }
   }
   const billingIds = Array.from(
-    new Set(all.map((r) => r.billing_id).filter((id): id is string => typeof id === 'string' && id.length > 0)),
+    new Set(all.map((r) => demandMeterKey(r)).filter((id) => id.length > 0 && id !== '—')),
   )
   const activeBillingId =
     preferredBindingId && billingIds.includes(preferredBindingId) ? preferredBindingId : (billingIds[0] ?? null)
   const rows =
     activeBillingId !== null
       ? all
-          .filter((r) => r.billing_id === activeBillingId)
+          .filter((r) => demandMeterKey(r) === activeBillingId)
           .sort((a, b) => (a.calendar_year ?? 0) - (b.calendar_year ?? 0) || (a.calendar_month ?? 0) - (b.calendar_month ?? 0))
       : []
   const categories = rows.map(
@@ -318,6 +325,68 @@ export function buildMonthlyDemandChartData(
         label: 'charge',
         color: 'var(--ies-warning)',
         ...toSeriesData(rows.map((r) => r.charge)),
+      },
+    ],
+  }
+}
+
+/** 1.8.0 构造单条阶梯计价端口的自然月累计用量与阶梯结算费图表数据。 */
+export function buildMonthlyTieredChartData(
+  fin: FinancialEvaluationBlock,
+  preferredMeterKey?: string | null,
+): {
+  meterKeys: string[]
+  activeMeterKey: string | null
+  quantityUnit: string
+  categories: string[]
+  quantitySeries: CategorySeries[]
+  chargeSeries: CategorySeries[]
+} {
+  const all = fin?.monthly_tiered_bills ?? []
+  if (all.length === 0) {
+    return {
+      meterKeys: [],
+      activeMeterKey: null,
+      quantityUnit: '',
+      categories: [],
+      quantitySeries: [],
+      chargeSeries: [],
+    }
+  }
+  const keyOf = (r: (typeof all)[number]) => `${r.instance_id}.${r.interface_id}`
+  const meterKeys = Array.from(new Set(all.map(keyOf)))
+  const activeMeterKey =
+    preferredMeterKey && meterKeys.includes(preferredMeterKey) ? preferredMeterKey : (meterKeys[0] ?? null)
+  const rows =
+    activeMeterKey !== null
+      ? all
+          .filter((r) => keyOf(r) === activeMeterKey)
+          .sort((a, b) => (a.calendar_year ?? 0) - (b.calendar_year ?? 0) || (a.calendar_month ?? 0) - (b.calendar_month ?? 0))
+      : []
+  const categories = rows.map(
+    (r) =>
+      `${r.calendar_year ?? '—'}-${r.calendar_month !== undefined && r.calendar_month !== null ? String(r.calendar_month).padStart(2, '0') : '—'}`,
+  )
+  const quantityUnit = rows[0]?.quantity_unit ?? ''
+  return {
+    meterKeys,
+    activeMeterKey,
+    quantityUnit,
+    categories,
+    quantitySeries: [
+      {
+        key: 'total_quantity',
+        label: 'total_quantity',
+        color: 'var(--ies-primary)',
+        ...toSeriesData(rows.map((r) => r.total_quantity)),
+      },
+    ],
+    chargeSeries: [
+      {
+        key: 'total_charge',
+        label: 'total_charge',
+        color: 'var(--ies-viz-2)',
+        ...toSeriesData(rows.map((r) => r.total_charge)),
       },
     ],
   }
@@ -359,32 +428,20 @@ export function buildVatPoolChartData(
   }
 }
 
-/** 构造单个所得税规则的逐年税基/抵亏/实缴税额图数据。 */
+/** 构造企业所得税的逐年税基/抵亏/实缴税额图数据。 */
 export function buildIncomeTaxChartData(
   fin: FinancialEvaluationBlock,
-  preferredRule?: string | null,
 ): {
-  rules: string[]
-  activeRule: string | null
   categories: string[]
   series: CategorySeries[]
 } {
   const income = fin?.tax_cash?.income ?? []
   if (income.length === 0) {
-    return { rules: [], activeRule: null, categories: [], series: [] }
+    return { categories: [], series: [] }
   }
-  const rules = Array.from(
-    new Set(income.map((r) => r.rule).filter((r): r is string => typeof r === 'string' && r.length > 0)),
-  )
-  const activeRule = preferredRule && rules.includes(preferredRule) ? preferredRule : (rules[0] ?? null)
-  const rows =
-    activeRule !== null
-      ? income.filter((r) => r.rule === activeRule).sort((a, b) => (a.year ?? 0) - (b.year ?? 0))
-      : []
+  const rows = [...income].sort((a, b) => (a.year ?? 0) - (b.year ?? 0))
   const categories = rows.map((r) => `y=${r.year ?? '—'}`)
   return {
-    rules,
-    activeRule,
     categories,
     series: [
       { key: 'taxable_base', label: 'taxable_base', color: 'var(--ies-viz-1)', ...toSeriesData(rows.map((r) => r.taxable_base)) },
@@ -395,11 +452,7 @@ export function buildIncomeTaxChartData(
 }
 
 function depreciationSourceLabel(row: FinancialEvaluationBlock['tax_cash']['depreciation'][number]): string {
-  const bf = row.base_from
-  if (!bf || typeof bf !== 'object') return String(row.rule ?? '—')
-  if (bf.kind === 'upfront_capex_net') return `${row.rule ?? '—'}:${bf.finance_type ?? '—'}`
-  if (bf.kind === 'asset') return `${row.rule ?? '—'}:${bf.id ?? '—'}`
-  return `${row.rule ?? '—'}:y=${bf.year ?? '—'}#${bf.position ?? '—'}`
+  return `${row.tax_category}:${row.base_from}`
 }
 
 /** 构造计税折旧按身份分组的逐年柱状图数据（不跨资产或跨规则求和）。 */
@@ -595,7 +648,7 @@ export function buildCostItemChartGroups(
     const truncated = items.length > maxBars
     const visible = items.slice(0, maxBars)
     const categories = visible.map(
-      (it) => `${it.instance_id ?? '—'}.${it.item_id ?? '—'}${it.axis === 'scalar' || it.axis === undefined ? '' : `(${it.period ?? '—'})`}`,
+      (it) => `${it.instance_id ?? '—'}.${it.item_id ?? it.interface_id ?? it.component ?? '—'}${it.axis === 'scalar' || it.axis === undefined ? '' : `(${it.period ?? '—'})`}`,
     )
     out.push({
       unit,

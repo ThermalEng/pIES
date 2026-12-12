@@ -905,7 +905,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                     "type": "string",
                     "minLength": 1,
                     "description": (
-                        "Optional domain filter (finance, economic_bindings, planning, "
+                        "Optional domain filter (finance, planning, "
                         "calculation_config, evaluation, modeling)."
                     ),
                 }
@@ -1256,9 +1256,13 @@ _TOOLS: tuple[_ToolSpec, ...] = (
         "Apply semantic draft commands to the project's working draft. Each command envelope "
         "requires {unit, type, payload} where `unit` matches the prefix of `type` before `.` "
         "(e.g. unit='model' for model.upsert_device / model.remove_device / model.upsert_connection / "
-        "model.remove_connection; unit='dataset' for dataset.bind / dataset.unbind; "
-        "unit='assembly' for assembly.set_system_equations; "
-        "unit='config' for config.patch).",
+        "model.remove_connection; unit='assembly' for assembly.set_system_equations; "
+        "unit='config' for config.patch). Device data versions are bound directly inside "
+        "`model.upsert_device` payload.params (`{mode, dataset_version_id}`); "
+        "device economics are authored inline inside "
+        "`model.upsert_device` payload.economics (`existing`: `energy_tariffs` supporting "
+        "`constant`/`time_series`/`monthly_daily`/`monthly_tiered` pricing and optional "
+        "`max_capacity_charge`; `new`: `construction[]` and `maintenance[]`; pass null to clear).",
         {
             "type": "object",
             "required": ["project_id", "commands"],
@@ -1277,7 +1281,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                                 "minLength": 1,
                                 "description": (
                                     "Write unit matching the prefix of `type` before `.` "
-                                    "(e.g. 'model', 'dataset', 'assembly', 'config')."
+                                    "(e.g. 'model', 'assembly', 'config')."
                                 ),
                             },
                             "type": {
@@ -1285,7 +1289,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                                 "minLength": 1,
                                 "description": (
                                     "Command type (e.g. 'model.upsert_device', "
-                                    "'model.upsert_connection', 'dataset.bind', "
+                                    "'model.upsert_connection', "
                                     "'assembly.set_system_equations')."
                                 ),
                             },
@@ -1500,7 +1504,8 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                     "description": (
                         "Mandatory top-level evaluation confirmation inputs "
                         "(evaluation_years, construction_period, operation_years, discount_rate, "
-                        "construction_payments, optional comparison)."
+                        "construction_payments, optional comparison; does NOT accept "
+                        "maintenance_expenses, which belongs in new devices' economics.maintenance[])."
                     ),
                 },
                 "idempotency_key": _IDEMPOTENCY_KEY_SCHEMA,
@@ -1846,7 +1851,8 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
                             "4. Call `create_dataset` and `upload_dataset_version` (passing `csv_text` "
                             "or `csv_base64` with a concise verbatim `conversion_note` summarizing "
                             "source workbook, sheet, unit conversion, and gap/leap-year handling), "
-                            "then bind via `update_project_draft` (`dataset.bind`) when applicable.\n"
+                            "then reference the returned `dataset_version_id` (or `price_object_id`) "
+                            "directly on target devices via `update_project_draft` (`model.upsert_device`).\n"
                             "5. Inspect `get_dataset_profile` to verify integral energy, peaks, "
                             "and representative windows."
                         ),
@@ -1873,16 +1879,22 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
                             "upload and bind canonical datasets (`create_dataset`, "
                             "`upload_dataset_version`, `update_project_draft`), and inspect "
                             "dimensional profiles via `get_dataset_profile`.\n"
-                            "3. Author topology via `update_project_draft`, bind a regional "
-                            "FinanceProfile (`set_project_finance_profile`), save "
-                            "`save_project_finance_overrides`, `save_project_planning_config`, "
-                            "`save_project_calculation_config`, and snapshot a version via "
-                            "`create_project_version`.\n"
+                            "3. Author topology and device-bound `economics` via `update_project_draft` "
+                            "(`model.upsert_device` accepts `economics`: `existing` devices take "
+                            "`energy_tariffs` with `constant`/`time_series`/`monthly_daily`/`monthly_tiered` "
+                            "pricing and optional `max_capacity_charge`; `new` devices take "
+                            "`construction[]` and `maintenance[]`). Bind a regional FinanceProfile "
+                            "(`set_project_finance_profile`), save `save_project_finance_overrides`, "
+                            "`save_project_planning_config`, `save_project_calculation_config`, "
+                            "and snapshot a version via `create_project_version`.\n"
                             "4. Run `validate_project` and resolve every blocking diagnostic. "
                             "If your MCP credential has compute authorization enabled "
                             "(`allow_task_submission=true`), submit via `submit_task` with full "
-                            "explicit `evaluation` confirmation inputs, then inspect "
-                            "`get_task_result` and `get_task_result_series`."
+                            "explicit `evaluation` confirmation inputs (`evaluation_years`, "
+                            "`construction_period`, `operation_years`, `discount_rate`, "
+                            "`construction_payments`, optional `comparison`; note `evaluation` does "
+                            "NOT accept `maintenance_expenses`), then inspect `get_task_result` "
+                            "and `get_task_result_series`."
                         ),
                     },
                 }

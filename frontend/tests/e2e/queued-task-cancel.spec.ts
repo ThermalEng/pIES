@@ -27,7 +27,6 @@ test('从任务中心提交并取消排队任务', async ({ browser }) => {
   await submit.locator('#task-operation-years').fill('1')
   await submit.locator('#task-discount-rate').fill('0.08')
   await submit.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 1}]')
-  await submit.locator('#task-maintenance-expenses').fill('[]')
 
   const submitted = page.waitForResponse((response) =>
     response.request().method() === 'POST'

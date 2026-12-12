@@ -716,7 +716,7 @@ assert.equal(
           monthly_demand: [],
           tax_cash: {
             vat: [],
-            vat_rules: [],
+            vat_categories: [],
             refunds: [],
             income: [],
             depreciation: [],

@@ -119,28 +119,6 @@ def _upload_version(client, headers, pid: int, device_id: str, mode: str = "data
     return int(resp.json()["dataset_version"]["id"])
 
 
-def _bind_dataset(client, headers, pid: int, vid: int) -> int:
-    project = client.get(f"/api/projects/{pid}", headers=headers)
-    revision = int(project.json()["draft"]["revision"])
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={
-            "expected_revision": revision,
-            "commands": [
-                {
-                    "id": "bind-template-data",
-                    "unit": "dataset",
-                    "type": "dataset.bind",
-                    "payload": {"dataset_version_id": vid, "role": "main"},
-                }
-            ],
-        },
-        headers=headers,
-    )
-    assert resp.status_code == 200, resp.text
-    return int(resp.json()["revision"])
-
-
 def _add_device(
     client, headers, pid: int, name: str, device_type: str, params: dict | None = None,
 ) -> None:
@@ -185,7 +163,6 @@ def test_template_data_binding_reaches_assembly(
 
     # CSV 的 device_id 是稳定设备 ID(不含项目作用域 _N 编号), 用户无需猜编号。
     vid = _upload_version(client, headers, pid, base_id)
-    _bind_dataset(client, headers, pid, vid)
     template_id, _revision = _publish_template(client, headers, TEMPLATE_YAML, slug="electric-load")
 
     resp = _save(
@@ -303,7 +280,6 @@ def test_template_data_modes_declared_and_saved(
         client, headers, template_yaml, slug=f"electric-load-{mode.replace('_', '-')}"
     )
     vid = _upload_version(client, headers, pid, base_id, mode)
-    _bind_dataset(client, headers, pid, vid)
     resp = _save(
         client,
         pid,
@@ -517,7 +493,6 @@ def test_template_prediction_created_then_confirmed_and_submitted(client, db_ses
     template = TEMPLATE_YAML.replace("type: data_repeat", "type: data_predict")
     template_id, _revision = _publish_template(client, headers, template)
     vid = _upload_version(client, headers, pid, base_id, "data_predict")
-    _bind_dataset(client, headers, pid, vid)
     saved = _save(
         client, pid, headers, "", source="template", template_id=template_id,
         template_inputs=_template_inputs(dataset_export_path(vid)),

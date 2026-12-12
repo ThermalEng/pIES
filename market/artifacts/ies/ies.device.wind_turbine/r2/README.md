@@ -1,7 +1,23 @@
-# Wind Turbine (`ies.device.wind_turbine`, r1)
+# Wind Turbine (`ies.device.wind_turbine`)
 
-Reference declarative `ies.device-model@1.0.0` model for a wind turbine generator.
+![Overview Diagram](assets/overview.svg)
+
+## Overview
+
+Wind turbine model scaling predefined capacity factor (`wind_capacity_factor`) by `rated_capacity_kw` and `availability_factor`.
+
+All technical parameters in this device definition stay economics-free; project-specific construction, maintenance, and port tariffs are configured per instance in System Modeling.
 
 ## Interfaces
-- `wind_capacity_factor` (`predefined`, carrier `wind`, unit `1`, range `[0, 1]`): Dimensionless normalized wind generation profile.
-- `electric_out` (`out`, carrier `electricity`, unit `kW`): Electrical power output (`rated_capacity_kw * availability_factor * wind_capacity_factor[t]`).
+
+| Port | Direction | Carrier | Unit |
+|---|---|---|---|
+| `wind_capacity_factor` | `predefined` | `wind` | `1` |
+| `electric_out` | `out` | `electricity` | `kW` |
+
+## Parameters
+
+| Property | Default | Unit |
+|---|---|---|
+| `rated_capacity_kw` | `1000` | `kW` |
+| `availability_factor` | `0.98` | `1` |

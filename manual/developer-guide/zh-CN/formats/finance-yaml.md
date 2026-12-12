@@ -2,10 +2,10 @@
 
 > 契约标识：`ies.finance-profile`、`ies.finance-overrides`、`ies.effective-finance-config`；目标 `schema_version`：`"1.0.0"`（`1.8.0` 生效目标契约）；项目包推荐文件名：`finance_profile.yaml`、`finance_overrides.yaml`、`effective_finance.yaml`
 
-本页是财务三件套（地区通用财税画像 `FinanceProfile`、项目稀疏覆盖 `FinanceOverrides` 与确定性合并快照 `EffectiveFinanceConfig`）的唯一字段级正文。整体财务边界与规划/评价规则见[财务计算](../modules/finance.md)，配套版本规则见[单一当前契约](../file-formats.md#单一当前契约与项目包依赖)。
+本页是财务三件套（地区通用财税预设 `FinanceProfile`、项目稀疏覆盖 `FinanceOverrides` 与确定性合并快照 `EffectiveFinanceConfig`）的唯一字段级正文。整体财务边界与规划/评价规则见[财务计算](../modules/finance.md)，配套版本规则见[单一当前契约](../file-formats.md#单一当前契约与项目包依赖)。
 
 ```text
-FinanceProfile（地区通用财税画像，禁止引用具体项目设备 ID，人工以 YAML 编写）
+FinanceProfile（地区通用财税预设，禁止引用具体项目设备 ID，人工以 YAML 编写）
 FinanceOverrides（项目级稀疏覆盖与项目全局公式，人工以 YAML 编写，无覆盖时为空覆盖）
         │
         ▼ 确定性合并 + 领域引用与无环校验
@@ -36,7 +36,7 @@ assembly / computation / 项目包
 | `kind` | 适用费用项 | 必填字段与核算语义 |
 |---|---|---|
 | `operating` | 已建设备端口 `energy_tariffs` / `max_capacity_charge`、新建设备费用化 `maintenance`、具名收付 `cash_movements` | `{kind: "operating", display_name, vat_rate, deductible_ratio, credit_pool, cit_included}`（6 项全部必填）：<br>• **按 `price_basis` 统一折算 `gross` 与全额增值税 $\text{VAT}_{\text{full}}$**：记月度/当期带符号原始结算额为 $M$（`raw`）、税率为 $v = \text{vat\_rate}$；当 `price_basis: tax_inclusive` 时 $\text{gross} = M,\ \text{VAT}_{\text{full}} = M \cdot \frac{v}{1 + v}$；当 `price_basis: tax_exclusive` 时 $\text{gross} = M \cdot (1 + v),\ \text{VAT}_{\text{full}} = M \cdot v$（负电价时段沿同一合同方向在当月内做带符号线性冲减）；<br>• **购入/支出侧**（`direction: purchase`、最大容量费、维护费、流出收付）：可抵进项增值税 $\text{deductible\_input} = \text{VAT}_{\text{full}} \cdot \text{deductible\_ratio}$ 送入 `credit_pool`（无专票不可抵扣填 `deductible_ratio: "0"`，纯收入科目固定填 `"1"`），净支出 $\text{net\_basis} = \text{gross} - \text{deductible\_input}$ 在 `cit_included: true` 时计入当年企业所得税税前可扣成本；<br>• **外售/收入侧**（`direction: sale`、流入收付）：销项增值税 $\text{output\_tax} = \text{VAT}_{\text{full}}$ 送入 `credit_pool`，净收入 $\text{net\_revenue} = \text{gross} - \text{output\_tax}$ 在 `cit_included: true` 时计入当年企业所得税应税收入。 |
-| `capital` | 新建设备 `construction[]`、新建设备资本化大修 `maintenance[]`（限 `kind: annual_series`）、全局组合 `assets` | `{kind: "capital", display_name, vat_rate, deductible_ratio, credit_pool, depreciation}`（6 项全部必填，不设绝对月份 `vat_confirmation`）：<br>• 对新建设备 `construction[]` 与资本化 `annual_series` 维护项，按与上行完全一致的 `price_basis` 公式由原始金额 $M$ 折算含税支出 `gross` 与可抵进项 $\text{deductible\_input} = \text{VAT}_{\text{full}} \cdot \text{deductible\_ratio}$，并在固定发生当期（见下方「时间口径与分量」）送入 `credit_pool`；对全局组合 `assets`，进项 VAT 已由原 `cash_movements` 确认，此处不二次拆算进项税；<br>• 净支出 $B = \text{net\_basis} = \text{gross} - \text{deductible\_input}$ 不作发生当年所得税费用全额扣除，而是形成独立资本化资产并按 `depreciation`（`{method: "straight_line", life_years, residual_ratio, salvage_recovery}`）计提直线折旧与期末残值。 |
+| `capital` | 新建设备 `construction[]`、新建设备资本化大修 `maintenance[]`（限 `kind: annual_series`）、全局组合 `assets` | `{kind: "capital", display_name, vat_rate, deductible_ratio, credit_pool, depreciation}`（6 项全部必填，不设绝对月份 `vat_confirmation`）：<br>• 对新建设备 `construction[]` 与资本化 `annual_series` 维护项，按与上行完全一致的 `price_basis` 公式由原始金额 $M$ 折算含税支出 `gross` 与可抵进项 $\text{deductible\_input} = \text{VAT}_{\text{full}} \cdot \text{deductible\_ratio}$，并在固定发生当期（见下方「时间口径与分量」）送入 `credit_pool`；对全局组合 `assets`，进项增值税已由原 `cash_movements` 确认，此处不二次拆算进项税；<br>• 净支出 $B = \text{net\_basis} = \text{gross} - \text{deductible\_input}$ 不作发生当年所得税费用全额扣除，而是形成独立资本化资产并按 `depreciation`（`{method: "straight_line", life_years, residual_ratio, salvage_recovery}`）计提直线折旧与期末残值。 |
 
 - **`price_basis` 两种口径简短对照示例**（以原始售电结算额 $M = 100\text{ CNY}$、$v = 0.13$ 为例）：`tax_inclusive` 下 $\text{gross} = 100$、$\text{output\_tax} = 100 \times 0.13 / 1.13 \approx 11.5044$、$\text{net\_revenue} \approx 88.4956$；`tax_exclusive` 下 $\text{gross} = 113$、$\text{output\_tax} = 13$、$\text{net\_revenue} = 113 - 13 = 100$（购入侧若 $d = 0$ 不可抵扣，则 `tax_exclusive` 下 $\text{gross} = 113$、$\text{deductible\_input} = 0$、$\text{net\_basis} = 113$）。
 - **`credit_pool: null` 的唯一双向等价规则**：**当且仅当 `vat_rate` 精确为 `"0"`**（免税、无增值税或纯税前测算科目）时，`credit_pool` **必须**为 `null`（禁止零税率科目绑定非空抵扣池）；凡 `vat_rate > 0` 的科目，`credit_pool` **必须**指向 `credit_pools` 中已声明的抵扣池 ID（有增值税但不可抵扣的普通发票支出须填有效 `credit_pool` 并设 `deductible_ratio: {value: "0", unit: "1"}`）。
@@ -166,7 +166,7 @@ assets: {}
 | `profile.currency` | 是 | 项目结算币种（如 `CNY` / `USD`） |
 | `profile.base_year` | 是 | 整数财务基准年（`1900–2999`），与项目运行 `start_year` 独立 |
 | `profile.price_basis` | 是 | `tax_inclusive`（含税价口径）或 `tax_exclusive`（不含税价口径）；约束装配 `economics` 全部设备价格与本财务配置的默认含税口径一致 |
-| `credit_pools` | 是 | 增值税共享留抵池映射（无 VAT 时显式写 `{}`）：`{opening_credit: Money, receivable_policy: "end_receivable", refunds: [{period, amount, arrival_period}]}`；`period` 与 `arrival_period` 为 `1..12E` 正整数税务月（`arrival_period >= period`），`end_receivable` 表示期末未退完的留抵余额不计入期内现金流 |
+| `credit_pools` | 是 | 增值税共享留抵池映射（无增值税时显式写 `{}`）：`{opening_credit: Money, receivable_policy: "end_receivable", refunds: [{period, amount, arrival_period}]}`；`period` 与 `arrival_period` 为 `1..12E` 正整数税务月（`arrival_period >= period`），`end_receivable` 表示期末未退完的留抵余额不计入期内现金流 |
 | `tax_categories` | 是 | 标准财税与折旧科目字典（至少包含项目设备实际引用的科目；纯税前测算可声明 `vat_rate: "0"` 且 `credit_pool: null` 的科目） |
 | `surtaxes` | 是 | 附加税与派生税映射（无附加税写 `{}`）：每项必填 `display_name`、`axis`（`"tax_month"\|"financial_year"`）、`rate`、`payment_lag`、`cit_deductible`，并在 **`base_pool` 与 `base_from` 之间严格二选一互斥**（不可同填或全缺），须与完整同期间财务金额/收付/资产/税务依赖图共同构成有向无环图（DAG，详见[派生税费](finance-relations.md#派生税费)） |
 | `income_tax` | 是 | 企业所得税全局规则：`{enabled: bool, rate, loss_carryforward_years, opening_losses: [{amount, last_usable_year}]}`；`enabled: false` 仅跳过所得税税基与税额计算，不改变资本化资产的账面折旧与期末残值回收 |
@@ -175,7 +175,7 @@ assets: {}
 
 ### 月份日价格
 
-分月日内电价曲线（`kind: monthly_daily`）与全期/循环价格序列（`kind: time_series`）、按月梯度计价（`kind: monthly_tiered`）均已在 `1.8.0` 迁入装配设备实例端口 `devices.<id>.economics.energy_tariffs.<port>.pricing`，不再存放在地区财务画像中；完整写法见[四类能源定价方式](assembly-yaml.md#四类能源定价方式-pricing)。
+分月日内电价曲线（`kind: monthly_daily`）与全期/循环价格序列（`kind: time_series`）、按月梯度计价（`kind: monthly_tiered`）均已在 `1.8.0` 迁入装配设备实例端口 `devices.<id>.economics.energy_tariffs.<port>.pricing`，不再存放在地区财税预设中；完整写法见[四类能源定价方式](assembly-yaml.md#四类能源定价方式-pricing)。
 
 ### 时间口径与分量
 

@@ -25,8 +25,8 @@
 //   年固定运维 = 28×50 = 1400; 年变动运维 = 0.008×(100/7)×8760 = 1001.1428571428571;
 //   建设总额 = 2800×50 = 140000; 付款 0.6/0.4 → CF[t=0]=-84000, CF[t=1]=-56000
 //   (无维护, 全负现金流无 IRR);
-//   目标(公开事实同构) = 2×87600 + 1400 + 2×1001.1428571428571 + 140000
-//     = 318602.28571428571 CNY。
+//   目标(公开事实同构) = 2×87600 + 2×1400 + 2×1001.1428571428571 + 140000
+//     = 320002.28571428571 CNY。
 //
 // oracle 说明: /tasks/{id}/inputs 按已验收契约不返回规范装配文本(体量大且无界面
 // 消费者), 故实例参数 20 被冻结消费由求解值(87600 vs 默认 70080)与真实逐时序列
@@ -63,7 +63,7 @@ const EXPECTED_FIXED_OM = 28 * 50
 const EXPECTED_VARIABLE_OM = 0.008 * HP_ELEC_KW * ANNUAL_HOURS
 const EXPECTED_ENERGY_NET = 0.7 * HP_ELEC_KW * ANNUAL_HOURS
 const EXPECTED_OBJECTIVE =
-  2 * EXPECTED_ENERGY_NET + EXPECTED_FIXED_OM + 2 * EXPECTED_VARIABLE_OM + EXPECTED_CONSTRUCTION_TOTAL
+  2 * EXPECTED_ENERGY_NET + 2 * EXPECTED_FIXED_OM + 2 * EXPECTED_VARIABLE_OM + EXPECTED_CONSTRUCTION_TOTAL
 
 /** 项目模型 YAML(与后端 test_project_model_consumption.SINK_YAML 同构)。 */
 const SINK_YAML = `schema: ies.device-model
@@ -113,7 +113,6 @@ async function submitEvaluationViaUI(page: Page): Promise<void> {
   await page.locator('#task-operation-years').fill('2')
   await page.locator('#task-discount-rate').fill('0.08')
   await page.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
-  await page.locator('#task-maintenance-expenses').fill('[]')
   const submitBtn = page.getByRole('button', { name: /提交任务|Submit task/i }).last()
   await expect(submitBtn).toBeEnabled({ timeout: 10_000 })
   await submitBtn.click({ timeout: 30_000 })
@@ -385,38 +384,9 @@ test.describe('项目已保存模型消费链', () => {
       draftModel.connections.find((c) => c.from_device === 'hp1' && c.to_device === 'heatload'),
     ).toBeTruthy()
 
-    // 7) 离开画布(卸载自动保存)后经当前 UI 会话补齐新实例的财务绑定覆盖
-    //    (装配配置, 非被测画布动作), 再跑装配预检。
+    // 7) 离开画布(卸载自动保存)后直接跑装配预检(1.8.0 未配置 economics 的新实例默认不计费,
+    //    无需单独财务绑定命令)。
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click({ timeout: 30_000 })
-    const rev = view.draft.revision
-    const finBindResp = await page.request.put(`/api/projects/${pid}/draft`, {
-      data: {
-        expected_revision: rev,
-        commands: [
-          {
-            id: 'proj-model-finbind',
-            unit: 'assembly',
-            type: 'assembly.set_finance_binding',
-            payload: {
-              instances: {
-                grid1: { type: 'none' },
-                heatload: { type: 'none' },
-                userload: { type: 'none' },
-                hp1: {
-                  type: 'costed',
-                  finance_type: 'heat_pump_system',
-                  drivers: {
-                    heat_kw: { property: 'rated_heat_kw' },
-                    consumed_kwh: { interface: 'electricity_in', aggregation: 'integrate_positive' },
-                  },
-                },
-              },
-            },
-          },
-        ],
-      },
-    })
-    expect(finBindResp.ok(), await finBindResp.text()).toBeTruthy()
     const precheckResp = await page.request.post(`/api/projects/${pid}/validation/run`, { data: {} })
     expect(precheckResp.ok(), await precheckResp.text()).toBeTruthy()
     const precheck = await precheckResp.json()
@@ -501,11 +471,11 @@ test.describe('项目已保存模型消费链', () => {
       expect(Number(row.variable_om)).toBeCloseTo(EXPECTED_VARIABLE_OM, 6)
     }
     // objectiveFromPublicFacts: 脚手架 objective 原文(全期购电 + 建设 +
-    // 1 年固定运维 + 全期变动运维)按公开封存财务事实的同构展开, 非读取
+    // 全期固定运维 + 全期变动运维)按公开封存财务事实的同构展开, 非读取
     // 求解器目标字段(LP 目标值未公开投影); 断言容差 <1 CNY。
     const objectiveFromPublicFacts =
       Math.abs(Number(ao[0].energy_net)) + Math.abs(Number(ao[1].energy_net)) +
-      Number(ao[0].fixed_om) +
+      Number(ao[0].fixed_om) + Number(ao[1].fixed_om) +
       Number(ao[0].variable_om) + Number(ao[1].variable_om) +
       Number(fin.construction_total)
     expect(Math.abs(objectiveFromPublicFacts - EXPECTED_OBJECTIVE)).toBeLessThan(1)

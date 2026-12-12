@@ -55,6 +55,12 @@ export interface WorkbenchValue {
   selectTaskWithDraft: (
     taskId: number | null,
   ) => Promise<{ loaded: boolean; error: string | null; draftRevision: number | null }>
+  /**
+   * 显式将指定任务的冻结快照输入完整载入本项目可编辑工作区草稿（始终执行，不因已选中该任务而跳过）。
+   */
+  loadTaskIntoWorkspace: (
+    taskId: number,
+  ) => Promise<{ loaded: boolean; error: string | null; draftRevision: number | null; configRevision: number | null }>
   /** 重新加载项目信息与版本列表(即发即忘, 不报告结果)。 */
   refresh: () => void
   /** 重新加载并等待结果: 任一失败在对应位置留空并返回错误文本, 不抛错。 */
@@ -206,6 +212,35 @@ export function WorkbenchProvider({ projectId, children }: { projectId: number; 
     [projectId, refreshDetailed, setSelectedTaskId],
   )
 
+  const loadTaskIntoWorkspace = useCallback(
+    async (
+      taskId: number,
+    ): Promise<{ loaded: boolean; error: string | null; draftRevision: number | null; configRevision: number | null }> => {
+      if (draftLoadingRef.current !== null) {
+        return { loaded: false, error: null, draftRevision: null, configRevision: null }
+      }
+      draftLoadingRef.current = taskId
+      setDraftLoadingTaskId(taskId)
+      try {
+        const loaded = await loadTaskDraft(projectId, taskId)
+        setSelectedTaskId(taskId)
+        await refreshDetailed()
+        return {
+          loaded: true,
+          error: null,
+          draftRevision: loaded.draftRevision,
+          configRevision: loaded.configRevision,
+        }
+      } catch (err) {
+        return { loaded: false, error: errorMessage(err), draftRevision: null, configRevision: null }
+      } finally {
+        draftLoadingRef.current = null
+        setDraftLoadingTaskId(null)
+      }
+    },
+    [projectId, refreshDetailed, setSelectedTaskId],
+  )
+
   useEffect(() => {
     refresh()
   }, [refresh])
@@ -226,10 +261,11 @@ export function WorkbenchProvider({ projectId, children }: { projectId: number; 
       setSelectedTaskId,
       draftLoadingTaskId,
       selectTaskWithDraft,
+      loadTaskIntoWorkspace,
       refresh,
       refreshDetailed,
     }),
-    [projectId, project, projectLoading, projectError, versions, currentVersion, autosave, refresh, refreshDetailed, selectedTaskId, setSelectedTaskId, draftLoadingTaskId, selectTaskWithDraft],
+    [projectId, project, projectLoading, projectError, versions, currentVersion, autosave, refresh, refreshDetailed, selectedTaskId, setSelectedTaskId, draftLoadingTaskId, selectTaskWithDraft, loadTaskIntoWorkspace],
   )
 
   return <WorkbenchContext.Provider value={value}>{children}</WorkbenchContext.Provider>

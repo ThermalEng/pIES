@@ -20,8 +20,8 @@ test('任务运行图标旋转、完成进度100%，保留共享资源观测', a
   await page.goto(`/projects/${pid}/tasks`)
   const created = await requestJson(page.request, 'POST', `/api/projects/${pid}/tasks`, {
     task_type: 'optimization', config: { config_revision: config.revision },
-    evaluation: { evaluation_years: 1, construction_period: 0, operation_years: 1,
-      discount_rate: 0.08, construction_payments: [{ t: 0, ratio: 1 }], maintenance_expenses: [] },
+    evaluation: { evaluation_years: 5, construction_period: 0, operation_years: 5,
+      discount_rate: 0.08, construction_payments: [{ t: 0, ratio: 1 }] },
     idempotency_key: uniqueName('resource-task'),
   })
   const taskId = created.task.id

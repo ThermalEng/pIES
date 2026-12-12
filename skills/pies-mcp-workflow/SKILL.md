@@ -24,17 +24,18 @@ Follow this sequence when building or modifying a project via MCP:
    - Clean local spreadsheets into canonical `ies.device-data` or `ies.price-series` step CSV files using [`references/excel-cleaning-checklist.md`](references/excel-cleaning-checklist.md).
    - Call `create_dataset` then `upload_dataset_version` with inline `csv_text` or `csv_base64` (never pass local filesystem paths) and a concise verbatim `conversion_note`.
    - Call `get_dataset_profile` (with optional `column`, `window`, and `start`) to verify integral energy, peaks, calendar anchors, native-resolution representative windows, and quality hints before binding.
-3. **Author topology & bindings**:
-   - Apply ordered semantic commands via `update_project_draft` (`model.upsert_device`, `model.upsert_connection`, `dataset.bind`, `assembly.set_finance_binding`, `assembly.set_tariff_bindings`).
+3. **Author topology & device economics**:
+   - Apply ordered semantic commands via `update_project_draft` (`model.upsert_device` with inline `params` dataset references and `economics` pricing/costs, `model.upsert_connection`, `assembly.set_system_equations`).
+   - Author device-bound `economics` directly inside `model.upsert_device`: `existing` devices take `energy_tariffs` (`constant` / `time_series` / `monthly_daily` / `monthly_tiered` pricing and optional `max_capacity_charge`); `new` devices take `construction[]` and `maintenance[]` (`annual_constant` / `annual_series` / `interface_flow`).
    - Use `save_project_model` only when a project-scoped custom device model is needed.
-4. **Configure finance, planning, and calculation**:
-   - Bind a regional profile via `set_project_finance_profile` (or register one via `register_finance_profile`), then save `save_project_finance_overrides`.
+4. **Configure regional finance, planning, and calculation**:
+   - Bind a regional generic `FinanceProfile` via `set_project_finance_profile` (or register one via `register_finance_profile`), then save project-level `FinanceOverrides` via `save_project_finance_overrides` when tax/cashflow overrides are needed.
    - Save `save_project_planning_config` and `save_project_calculation_config` using exact `plugin@version` refs from `list_available_plugins`.
    - Snapshot the working state with `create_project_version`.
 5. **Validate until zero blocking diagnostics**:
    - Call `validate_project` and fix every blocking diagnostic before any calculation.
 6. **Compute & decision loop (requires `allow_task_submission=true`)**:
-   - Confirm with the engineer all mandatory top-level `evaluation` inputs (`evaluation_years`, `construction_period`, `operation_years`, `discount_rate`, `construction_payments`, `maintenance_expenses`, optional `comparison`). Never fabricate engineering-economic assumptions silently.
+   - Confirm with the engineer all mandatory top-level `evaluation` inputs (`evaluation_years`, `construction_period`, `operation_years`, `discount_rate`, `construction_payments`, optional `comparison`). Do not pass retired `maintenance_expenses` in `evaluation` (maintenance belongs in `new` devices' `economics.maintenance[]`), and never fabricate engineering-economic assumptions silently.
    - Submit with `submit_task` (pinning the saved `config_revision`), monitor with `get_task_detail`, and inspect sealed outputs (`solver_summary`, `financial_evaluation`, `evaluator_results`, `evaluation_reports`) via `get_task_result` and paginated `get_task_result_series`.
    - Derive follow-up scenarios with `apply_task_result` (allowed on default credentials).
    - Use `cancel_task`, `retry_task`, `retry_task_evaluator`, and `select_task_result` (`adopt` / `reference`) only when authorized and requested.

@@ -138,15 +138,6 @@ class PackageExport:
         }
 
 
-def bound_dataset_ids(content: dict) -> list[int]:
-    """从项目内容取出绑定的数据集版本 id 清单。"""
-    return [
-        int(binding["dataset_version_id"])
-        for binding in content.get("dataset_bindings", [])
-        if binding.get("dataset_version_id") is not None
-    ]
-
-
 
 
 
@@ -263,6 +254,5 @@ __all__ = [
     "PACKAGE_FORMAT_VERSION",
     "parse_package",
     "parse_evidence_content",
-    "bound_dataset_ids",
     "media_file_kind",
 ]

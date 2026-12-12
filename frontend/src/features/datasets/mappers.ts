@@ -19,11 +19,14 @@ export function qualityFromServer(q: QualityReportDto): QualityReport {
   const ranges = checks.ranges ?? {}
   const rowCount = Number(checks.row_count?.expected ?? 0)
   const oid = q.price_object_id
+  const explicitRows = typeof q.row_count === 'number' && Number.isFinite(q.row_count) ? q.row_count : (rowCount > 0 ? rowCount : null)
   return {
     missing_rate: rowCount > 0 ? Number(missing.total ?? 0) / rowCount : null,
     outlier_rate: rowCount > 0 ? Number(ranges.total ?? 0) / rowCount : null,
     interpolation_notes: null,
     price_object_id: typeof oid === 'string' && oid ? oid : null,
+    row_count: explicitRows,
+    unit: typeof q.unit === 'string' && q.unit ? q.unit : null,
   }
 }
 

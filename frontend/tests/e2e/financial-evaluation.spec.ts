@@ -84,16 +84,48 @@ interface SealedEvaluation {
   }
 }
 
-/** 既有 JSON 入口的组合维护 + 同年固定维护; S3 不增加逐笔报告字段。 */
-const AFFINE_MAINTENANCE = [
-  {
-    year: 3, amount: '1000.00', currency: 'CNY', terms: [
-      { kind: 'scale_unit_cost', instance_id: 'hp1', property: 'rated_heat_kw', unit_cost: { value: '2', unit: 'CNY/kW' } },
-      { kind: 'cost_component_share', instance_id: 'hp1', component: 'upfront_capex', ratio: 0.01 },
-    ],
-  },
-  { year: 3, amount: '2500.50', currency: 'CNY', terms: [] },
-]
+/** 1.8.0 hp1 内聚经济参数：含建设费、日常/变动运维与运营第 2 年(t=3)周期大修(规模线性+固定叠加)。 */
+const HP1_ECONOMICS_WITH_SERIES = {
+  construction: [
+    {
+      id: 'heat_pump_unit',
+      tax_category: 'cap_equip',
+      linear: [
+        { property: 'rated_heat_kw', unit_cost: { value: '2800', unit: 'CNY/kW' } },
+      ],
+    },
+  ],
+  maintenance: [
+    {
+      id: 'annual_om',
+      kind: 'annual_constant',
+      tax_category: 'op_maint',
+      property: 'rated_heat_kw',
+      unit_cost: { value: '28', unit: 'CNY/kW/a' },
+    },
+    {
+      id: 'running_om',
+      kind: 'interface_flow',
+      tax_category: 'op_maint',
+      interface: 'electricity_in',
+      aggregation: 'integrate_positive',
+      unit_cost: { value: '0.008', unit: 'CNY/kWh' },
+    },
+    {
+      id: 'scale_overhaul',
+      kind: 'annual_series',
+      tax_category: 'op_maint',
+      property: 'rated_heat_kw',
+      schedule: { '2': { value: '30', unit: 'CNY/kW' } },
+    },
+    {
+      id: 'fixed_overhaul',
+      kind: 'annual_series',
+      tax_category: 'op_maint',
+      schedule: { '2': { value: '3500.50', unit: 'CNY' } },
+    },
+  ],
+}
 
 /** 从下载的 xlsx 财务摘要提取 A/B 单元格；仅用 Docker 内 Python 标准库。 */
 function excelRows(xlsxPath: string, sheetName: string): unknown[][] {
@@ -325,32 +357,33 @@ function expectSealedCardMatches(snapshot: SealedCardSnapshot, fin: SealedEvalua
   )
 }
 
-/** 确认 → 提交(K=1/N=2/付款 0.6+0.4/维护入参), 业务步骤经 UI。 */
-async function submitEvaluationViaUI(page: Page, maintenanceJson: string, verifyDraft = false): Promise<void> {
+/** 确认 → 提交(K=1/N=2/付款 0.6+0.4), 业务步骤经 UI（1.8.0 维护费已归属设备 economics.maintenance[]）。 */
+async function submitEvaluationViaUI(page: Page, verifyDraft = false): Promise<void> {
+  const paymentsJson = '[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]'
   await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click({ timeout: 30_000 })
   await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
   await page.locator('#task-type').selectOption('optimization')
   await page.locator('#task-construction-period').fill('1')
   await page.locator('#task-operation-years').fill('2')
   await page.locator('#task-discount-rate').fill('0.08')
-  await page.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
-  await page.locator('#task-maintenance-expenses').fill(maintenanceJson)
+  await page.locator('#task-construction-payments').fill(paymentsJson)
   if (verifyDraft) {
     // 先取消关闭当前编辑，再等自动草稿保存完成；重新加载页面验证是服务端草稿，
-    // 而非同一个未卸载的 React 输入框仍握着这份 JSON。
+    // 而非同一个未卸载的 React 输入框仍握着这份输入。
     await page.getByRole('dialog').getByRole('button', { name: /取消|Cancel/i }).click({ timeout: 30_000 })
     await expect(page.getByRole('dialog')).toBeHidden({ timeout: 10_000 })
     const pid = Number(new URL(page.url()).pathname.match(/\/projects\/(\d+)/)?.[1])
     expect(pid).toBeGreaterThan(0)
     await expect.poll(async () => {
       const project = await requestJson(page.request, 'GET', `/api/projects/${pid}`)
-      return project.draft.content.task_working_inputs?.maintenance_expenses
-    }, { timeout: 30_000 }).toBe(maintenanceJson)
+      return project.draft.content.task_working_inputs?.construction_payments
+    }, { timeout: 30_000 }).toBe(paymentsJson)
     await page.reload()
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
-    await expect(page.locator('#task-maintenance-expenses')).toHaveValue(maintenanceJson)
-    await expect(page.locator('#task-construction-payments')).toHaveValue('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
-    expect(JSON.parse(await page.locator('#task-maintenance-expenses').inputValue())).toEqual(AFFINE_MAINTENANCE)
+    await expect(page.locator('#task-construction-period')).toHaveValue('1')
+    await expect(page.locator('#task-operation-years')).toHaveValue('2')
+    await expect(page.locator('#task-discount-rate')).toHaveValue('0.08')
+    await expect(page.locator('#task-construction-payments')).toHaveValue(paymentsJson)
   }
   const submitBtn = page.getByRole('button', { name: /提交任务|Submit task/i }).last()
   await expect(submitBtn).toBeEnabled({ timeout: 10_000 })
@@ -437,7 +470,9 @@ test.describe('T3: K1N2 财务评价确认/求解/结果/导出', () => {
     const apiCtx = await browser.newContext({ baseURL: APP })
     await createEngineer(apiCtx.request, username, password)
     const token = await loginToken(apiCtx.request, username, password)
-    const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, profileId)
+    const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, profileId, {
+      deviceEconomics: { hp1: HP1_ECONOMICS_WITH_SERIES },
+    })
     const precheck = await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/validation/run`, {}, token)
     const blockers = (precheck.report?.diagnostics ?? []).filter(
       (d: { blocking: boolean }) => d.blocking,
@@ -452,8 +487,8 @@ test.describe('T3: K1N2 财务评价确认/求解/结果/导出', () => {
     await expect(page.getByRole('button', { name: /提交任务|Submit task/i }).first()).toBeVisible()
 
     await saveConstructionPlanning(page, pid)
-    // 确认 → 草稿保存/重开 → 提交(原入口, 固定+规划容量+本实例capex组合)。
-    await submitEvaluationViaUI(page, JSON.stringify(AFFINE_MAINTENANCE), true)
+    // 确认 → 草稿保存/重开 → 提交(hp1.economics.maintenance 含日常/变动/第2年周期大修)。
+    await submitEvaluationViaUI(page, true)
     await waitCompleted(page)
 
     // 详情 → 结果页封存卡(同一封存事实展示)
@@ -464,20 +499,24 @@ test.describe('T3: K1N2 财务评价确认/求解/结果/导出', () => {
     // 会话内读取封存卡实际展示(与 HTTP oracle 的对账在其后完成)。
     const snapshot = await captureSealedCard(page)
     await page.getByRole('tab', { name: '过程与税务' }).click()
-    await expect(page.getByText(/未绑定需量计量点|No demand meter was bound/i)).toBeVisible()
+    await expect(page.getByText(/未配置端口最大容量费|No port max-capacity charge was configured/i)).toBeVisible()
     await page.getByRole('tab', { name: '总览' }).click()
 
     // 同任务冻结输入、实际规划容量与年度金额分别取不同封存来源对账；
-    // 手算系数来自创建的财务画像: hp1 upfront_capex=2800 CNY/kW。
+    // 手算系数来自 1.8.0 hp1.economics: construction=2800 CNY/kW, annual_series op_year 2 = 30*cap + 3500.50。
     const listedBefore = await requestJson(page.request, 'GET', `/api/projects/${pid}/tasks?limit=10`)
     const taskId: number = (listedBefore.items as TaskListItem[])[0].id
     const before = await requestJson(page.request, 'GET', `/api/projects/${pid}/tasks/${taskId}/result`)
     const frozen = await requestJson(page.request, 'GET', `/api/projects/${pid}/tasks/${taskId}/inputs`)
-    const frozenExpenses = frozen.inputs.snapshot.evaluation.maintenance_expenses as typeof AFFINE_MAINTENANCE
+    const frozenEval = frozen.inputs.snapshot.evaluation as Record<string, unknown>
     expect(frozen.inputs.snapshot.schema_version).toBe('1.0.0')
-    expect(frozenExpenses.map((entry) => entry.year)).toEqual([3, 3])
-    expect(frozenExpenses.map((entry) => entry.terms)).toEqual(AFFINE_MAINTENANCE.map((entry) => entry.terms))
-    expect(frozenExpenses.map((entry) => Number(entry.amount))).toEqual([1000, 2500.5])
+    expect('maintenance_expenses' in frozenEval).toBe(false)
+    expect(
+      (frozenEval.construction_payments as Array<{ t: number; ratio: string | number }>).map((p) => ({
+        t: p.t,
+        ratio: Number(p.ratio),
+      })),
+    ).toEqual([{ t: 0, ratio: 0.6 }, { t: 1, ratio: 0.4 }])
     const finBefore = before.result.financial_evaluation as SealedEvaluation
     const cap = (before.result.planning_solution?.params ?? []).find(
       (item: { variable: string }) => item.variable === 'hp_cap',
@@ -493,7 +532,7 @@ test.describe('T3: K1N2 财务评价确认/求解/结果/导出', () => {
     expect(typeof finBefore.construction_units[0].scales[0].value).toBe('number')
     await expectConstructionDecisions(page, finBefore.construction_units)
     expect(Number(finBefore.construction_total)).toBeCloseTo(2800 * capacity, 5)
-    const handMaintenance = 1000 + 2 * capacity + 0.01 * (2800 * capacity) + 2500.5
+    const handMaintenance = 30 * capacity + 3500.5
     expect(Number(finBefore.annual_operation[0].maintenance)).toBe(0)
     expect(Number(finBefore.annual_operation[1].maintenance)).toBeCloseTo(handMaintenance, 5)
     const op3 = finBefore.annual_operation[1]
@@ -512,7 +551,7 @@ test.describe('T3: K1N2 财务评价确认/求解/结果/导出', () => {
     expectSealedCardMatches(snapshot, finBefore)
 
     // 提交后修改当前草稿, 不创建第二个大模型任务；结果页旧任务必须不变。
-    const changedMaintenance = '[{"year":3,"amount":"9999.00","currency":"CNY"}]'
+    const changedPayments = '[{"t": 0, "ratio": 0.5}, {"t": 1, "ratio": 0.5}]'
     await page.goto(`/projects/${pid}/planning`)
     await expect(page.locator('#planning-expression')).toBeVisible()
     await page.locator('input[id^="planning-var-lower-"]').first().fill('90')
@@ -520,12 +559,12 @@ test.describe('T3: K1N2 财务评价确认/求解/结果/导出', () => {
     await expect(page.getByText(/规划配置已保存 revision|Planning config saved/)).toBeVisible()
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click({ timeout: 30_000 })
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
-    await page.locator('#task-maintenance-expenses').fill(changedMaintenance)
+    await page.locator('#task-construction-payments').fill(changedPayments)
     await page.getByRole('dialog').getByRole('button', { name: /取消|Cancel/i }).click({ timeout: 30_000 })
     await expect.poll(async () => {
       const p = await requestJson(page.request, 'GET', `/api/projects/${pid}`)
-      return p.draft.content.task_working_inputs?.maintenance_expenses
-    }, { timeout: 30_000 }).toBe(changedMaintenance)
+      return p.draft.content.task_working_inputs?.construction_payments
+    }, { timeout: 30_000 }).toBe(changedPayments)
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('结果分析').click({ timeout: 30_000 })
     await expect(page).toHaveURL(/\/results/)
     expectSealedCardMatches(await captureSealedCard(page), finBefore)
@@ -533,7 +572,7 @@ test.describe('T3: K1N2 财务评价确认/求解/结果/导出', () => {
     const after = await requestJson(page.request, 'GET', `/api/projects/${pid}/tasks/${taskId}/result`)
     expect(after.result.financial_evaluation).toEqual(finBefore)
     const inputsAfter = await requestJson(page.request, 'GET', `/api/projects/${pid}/tasks/${taskId}/inputs`)
-    expect(inputsAfter.inputs.snapshot.evaluation.maintenance_expenses).toEqual(frozenExpenses)
+    expect(inputsAfter.inputs.snapshot.evaluation).toEqual(frozenEval)
 
     // 导出页: Excel 报告下载并落盘, 供下载内容验证消费同一封存事实。
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('导出').click({ timeout: 30_000 })
@@ -623,23 +662,46 @@ test.describe('T3: K1N2 财务评价确认/求解/结果/导出', () => {
     const token = await loginToken(apiCtx.request, username, password)
     const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, `zero-${Date.now()}`, {
       includeElectricLoad: false,
-      financeTypes: {
-        heat_pump_system: {
-          upfront_capex: { fixed: { value: '0', unit: 'CNY' } },
-          annual_fixed_om: { linear: { heat_kw: { unit_cost: { value: '0', unit: 'CNY/kW·a' } } } },
-          period_variable_om: { linear: { consumed_kwh: { unit_cost: { value: '0', unit: 'CNY/kWh' } } } },
+      deviceEconomics: {
+        grid1: {
+          energy_tariffs: {
+            electricity_import: {
+              direction: 'purchase',
+              tax_category: 'op_elec',
+              aggregation: 'integrate_positive',
+              pricing: { kind: 'constant', value: { value: '0', unit: 'CNY/kWh' } },
+            },
+          },
+        },
+        hp1: {
+          construction: [
+            {
+              id: 'heat_pump_unit',
+              tax_category: 'cap_equip',
+              linear: [{ property: 'rated_heat_kw', unit_cost: { value: '0', unit: 'CNY/kW' } }],
+            },
+          ],
+          maintenance: [
+            {
+              id: 'annual_om',
+              kind: 'annual_constant',
+              tax_category: 'op_maint',
+              property: 'rated_heat_kw',
+              unit_cost: { value: '0', unit: 'CNY/kW/a' },
+            },
+          ],
         },
       },
-      extraEnergyPrices: {
-        grid_import: { carrier: 'electricity', direction: 'purchase', kind: 'constant',
-          value: { value: '0', unit: 'CNY/kWh' } },
+      planningObjective: {
+        sense: 'minimize',
+        expression: 'grid1__electricity_import__energy_purchase + hp1__construction + hp1__maintenance',
       },
     })
     const context = await browser.newContext()
     const page = await context.newPage()
     const session = await createSession(page, username, password)
     await page.getByText(projectName).click()
-    await submitEvaluationViaUI(page, '[]')
+    await submitEvaluationViaUI(page)
     await waitCompleted(page)
     await openResults(page)
     const snapshot = await captureSealedCard(page)
@@ -682,22 +744,26 @@ test.describe('T3: K1N2 财务评价确认/求解/结果/导出', () => {
     const apiCtx = await browser.newContext({ baseURL: APP })
     await createEngineer(apiCtx.request, username, password)
     const token = await loginToken(apiCtx.request, username, password)
-    // 真实公开输入(公开契约内): 售热价格(carrier heat / direction sale,
-    // CNY/kWh)与售热计费绑定(绑定热负荷 in 接口, 满足方向/载体相容规则);
-    // 不建电负荷, 项目为“建热泵售热”正收益场景; 求解仍由真实 Worker 完成。
+    // 真实公开输入(1.8.0 设备内聚契约): heatload 设为 existing 并在 heat_in 端口配置售热电价
+    // (direction: sale, tax_category: op_heat, CNY/kWh); 不建电负荷, 项目为“建热泵售热”正收益场景。
     const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, profileId, {
       includeElectricLoad: false,
-      extraEnergyPrices: {
-        heat_sale: {
-          carrier: 'heat', direction: 'sale', kind: 'constant',
-          value: { value: '0.6', unit: 'CNY/kWh' },
+      deviceKinds: { heatload: 'existing' },
+      deviceEconomics: {
+        heatload: {
+          energy_tariffs: {
+            heat_in: {
+              direction: 'sale',
+              tax_category: 'op_heat',
+              aggregation: 'integrate_positive',
+              pricing: { kind: 'constant', value: { value: '0.6', unit: 'CNY/kWh' } },
+            },
+          },
         },
       },
-      extraTariffBindings: {
-        heat_sale: {
-          price: 'heat_sale', instance: 'heatload', interface: 'heat_in',
-          aggregation: 'integrate_positive',
-        },
+      planningObjective: {
+        sense: 'minimize',
+        expression: 'grid1__electricity_import__energy_purchase + heatload__heat_in__energy_sale + hp1__construction + hp1__maintenance',
       },
     })
     const precheck = await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/validation/run`, {}, token)
@@ -713,8 +779,8 @@ test.describe('T3: K1N2 财务评价确认/求解/结果/导出', () => {
     await expect(page).toHaveURL(/\/projects\/\d+\/tasks$/)
     await expect(page.getByRole('button', { name: /提交任务|Submit task/i }).first()).toBeVisible()
 
-    // 确认 → 提交(K=1/N=2/付款 0.6+0.4/无维护)。
-    await submitEvaluationViaUI(page, '[]')
+    // 确认 → 提交(K=1/N=2/付款 0.6+0.4)。
+    await submitEvaluationViaUI(page)
     await waitCompleted(page)
     await openResults(page)
 

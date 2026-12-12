@@ -623,7 +623,7 @@
  * ------------------------------------------------------------------------- */
 
 .mp-sidebar {
-  width: 320px;
+  width: 340px;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -646,6 +646,47 @@
   font-size: var(--ies-fs-sm);
   font-weight: 700;
   color: var(--ies-color-text);
+}
+
+.mp-sidebar__identity {
+  flex: none;
+  padding: var(--ies-space-3) var(--ies-space-4);
+  border-bottom: 1px solid var(--ies-color-border);
+}
+
+.mp-sidebar__tabs {
+  flex: none;
+  padding: 0 var(--ies-space-3);
+}
+
+.mp-sidebar__tabs .ies-tabs {
+  margin-bottom: 0;
+}
+
+.mp-sidebar__tabs .ies-tabs__tab {
+  flex: 1;
+  justify-content: center;
+  padding: var(--ies-space-2) var(--ies-space-3);
+}
+
+.mp-tariff-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--ies-radius-full);
+  font-size: var(--ies-fs-xs);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.mp-tariff-badge--purchase {
+  background: var(--ies-primary-subtle);
+  color: var(--ies-primary-text);
+}
+
+.mp-tariff-badge--sale {
+  background: var(--ies-success-subtle, var(--ies-neutral-subtle));
+  color: var(--ies-success-text, var(--ies-neutral-text));
 }
 
 .mp-sidebar__body {

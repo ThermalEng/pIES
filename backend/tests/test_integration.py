@@ -288,30 +288,6 @@ def _create_sample_dataset(client: TestClient, user_id: int, project_id: int) ->
     return dataset_id, version["id"]
 
 
-def _bind_dataset(client: TestClient, user_id: int, project_id: int, revision: int, version_id: int) -> int:
-    """草稿命令绑定数据集版本, 返回新修订号。"""
-    resp = client.put(
-        f"/api/projects/{project_id}/draft",
-        json={
-            "expected_revision": revision,
-            "commands": [
-                {
-                    "id": f"bind-{version_id}",
-                    "project_id": project_id,
-                    "unit": "dataset",
-                    "type": "dataset.bind",
-                    "payload": {"dataset_version_id": version_id, "role": "primary"},
-                }
-            ],
-        },
-        headers=_h(client, user_id),
-    )
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["results"][0]["status"] == "applied"
-    return body["revision"]
-
-
 #: 现行装配边界要求的显式计算声明(无静默默认): mode/generator/solver/
 #: time_axis 缺一即阻断(ASM-CONV-001)。PUT /config 同步的 calc_config 节不含
 #: 这些字段, 夹具必须经 config.patch 显式声明, 不得依赖回退。
@@ -591,9 +567,8 @@ def _prepare_project(
     ]
     assert not model_bad, model_bad
 
-    # 数据集: 内置样例(1h, 8760 行) + 绑定
+    # 数据集: 内置样例(1h, 8760 行; 负荷设备已显式声明常量边界，无需手动项目级绑定)
     dataset_id, version_id = _create_sample_dataset(client, user_id, pid)
-    revision = _bind_dataset(client, user_id, pid, revision, version_id)
 
     # 保存计算配置 revision + 显式财务引用 + 显式计算声明 +
     # 显式装配两节 + 最小规划修订(储能容量单变量) + 财务基准确认
@@ -668,7 +643,7 @@ def test_task_submit_snapshot_preguard(client: TestClient, db: Session) -> None:
     report = resp.json()["report"]
     assert report["blocks_submit"] is True
     codes = {d["code"] for d in report["diagnostics"]}
-    assert {"VALID-DATA-001", "VALID-MODEL-002"} <= codes
+    assert {"VALID-MODEL-002", "VALID-CONFIG-001"} <= codes
     assert resp.json()["stored"]["object_id"] > 0  # 报告已持久化为内容寻址对象
 
     # 全链路准备(含基准确认)

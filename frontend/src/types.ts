@@ -168,6 +168,19 @@ export interface ProjectCloneInput {
   description?: string
 }
 
+export interface DatasetUsageRef {
+  device: string
+  target: string
+  kind: 'device' | 'price'
+}
+
+export interface DraftDatasetUsage {
+  /** 按数据集版本 ID 索引的设备预定义接口引用列表（支持一对多复用）。 */
+  byVersionId: Record<number, DatasetUsageRef[]>
+  /** 按价格序列对象 ID 索引的设备端口计价引用列表（支持一对多复用）。 */
+  byPriceOid: Record<string, DatasetUsageRef[]>
+}
+
 export interface ProjectDraft {
   id: EntityId
   project_id: EntityId
@@ -177,13 +190,8 @@ export interface ProjectDraft {
   updated_by: EntityId
   updated_at: ISO8601
   created_at: ISO8601
-  /** 草稿数据集绑定清单(U03 dataset.bind 语义命令写入)。 */
-  dataset_bindings?: Array<{
-    dataset_version_id: number
-    dataset_id?: number | null
-    role?: string | null
-    note?: string | null
-  }>
+  /** 当前草稿模型设备实际引用的数据集版本与价格序列索引（唯一事实源）。 */
+  dataset_usage: DraftDatasetUsage
   /**
    * 任务提交工作输入(任务对话框可编辑态的草稿侧副本, task.set_working_inputs
    * 写入/load-draft 载入; 缺席即无暂存, 对话框取默认空态)。
@@ -197,9 +205,9 @@ export interface ProjectDraft {
 
 /**
  * 任务提交工作输入的项目侧契约(草稿 task_working_inputs)。
- *
+/**
  * 键: task_type + 评价确认块(construction_period/operation_years/
- * discount_rate/construction_payments/maintenance_expenses/comparison)。
+ * discount_rate/construction_payments/comparison)。
  * 值: 载入时为冻结业务值原样(数字/清单/定点字符串), 编辑后为用户所填原文
  * (含未完成态); 后端只做容器级存放、不解析, 提交边界严格解析。
  * 评价确认与 FinanceProfile 和封闭 CalculationConfig 分离。
@@ -210,7 +218,6 @@ export interface TaskWorkingInputs {
   operation_years?: unknown
   discount_rate?: unknown
   construction_payments?: unknown
-  maintenance_expenses?: unknown
   comparison?: unknown
 }
 
@@ -306,15 +313,105 @@ export type Fidelity = 'low' | 'medium' | 'high'
 /** 设备属性:存量(existing)或新增(new),规划选型的核心区分。 */
 export type DeviceKind = 'existing' | 'new'
 
-/** 2.0 设备实例(名键; 位置入 layout 节, 不在此处)。 */
+/** 1.8.0 金额/单价/阈值原子(保留十进制原文与单位)。 */
+export interface MonetaryAmountAtom {
+  value: string
+  unit: string
+}
+
+/** 1.8.0 价格序列元数据(与 ies.price-series@1.0.0 入库事实对齐)。 */
+export interface PriceSeriesMeta {
+  resolution: string
+  point_count: number
+  unit: string
+}
+
+/** 1.8.0 月度阶梯电价/能价单档(末档 up_to 为 null)。 */
+export interface MonthlyTierEntry {
+  up_to: MonetaryAmountAtom | null
+  price: MonetaryAmountAtom
+}
+
+/** 1.8.0 存量设备端口能源计价方式(常量 / 时序 / 分月典型日 / 月度阶梯)。 */
+export type EnergyTariffPricing =
+  | { kind: 'constant'; value: MonetaryAmountAtom }
+  | { kind: 'time_series'; mode: 'data_repeat' | 'data_full'; ref: string; series_meta: PriceSeriesMeta }
+  | { kind: 'monthly_daily'; months: Record<string, { ref: string; series_meta: PriceSeriesMeta }> }
+  | { kind: 'monthly_tiered'; tiers: MonthlyTierEntry[] }
+
+/** 1.8.0 存量设备端口可选最大容量费(按自然月峰值功率计费；tax_category 可省略以继承端口科目)。 */
+export interface MaxCapacityChargeSpec {
+  rate: MonetaryAmountAtom
+  tax_category?: string
+}
+
+/** 1.8.0 存量设备单端口能源计价声明。 */
+export interface EnergyTariffSpec {
+  direction: 'purchase' | 'sale'
+  tax_category: string
+  aggregation?: 'integrate_positive' | 'sum_positive'
+  pricing: EnergyTariffPricing
+  max_capacity_charge?: MaxCapacityChargeSpec | null
+}
+
+/** 1.8.0 新建设备建设费线性项。 */
+export interface ConstructionLinearTerm {
+  property: string
+  unit_cost: MonetaryAmountAtom
+}
+
+/** 1.8.0 新建设备单科目建设费项(支持固定 + 多项线性组合)。 */
+export interface ConstructionItemSpec {
+  id: string
+  tax_category: string
+  fixed?: MonetaryAmountAtom | null
+  linear?: ConstructionLinearTerm[]
+}
+
+/** 1.8.0 新建设备混合维护费项(年度固定 / 指定年序列 / 按端口流量)。 */
+export type MaintenanceItemSpec =
+  | {
+      id: string
+      kind: 'annual_constant'
+      tax_category: string
+      unit_cost: MonetaryAmountAtom
+      property?: string | null
+    }
+  | {
+      id: string
+      kind: 'annual_series'
+      tax_category: string
+      schedule: Record<string, MonetaryAmountAtom>
+      property?: string | null
+    }
+  | {
+      id: string
+      kind: 'interface_flow'
+      tax_category: string
+      interface: string
+      aggregation: 'integrate_positive' | 'sum_positive'
+      unit_cost: MonetaryAmountAtom
+    }
+
+/** 1.8.0 设备实例内聚经济参数(existing 仅允许 energy_tariffs；new 仅允许 construction/maintenance)。 */
+export interface DeviceEconomics {
+  energy_tariffs?: Record<string, EnergyTariffSpec>
+  construction?: ConstructionItemSpec[]
+  maintenance?: MaintenanceItemSpec[]
+  [key: string]: unknown
+}
+
+/** 2.0 设备实例(名键; 位置入 layout 节; 1.8.0 起承载设备内聚 economics)。 */
 export interface Device {
   name: string
   ref: string
   display_name: string
   device_type: string
   kind: DeviceKind
-  /** 参数(容量、效率曲线、投资/运维成本等),键与模式版本由 schema_version 约定。 */
+  /** 纯技术参数(容量、效率曲线等)。 */
   params: Record<string, unknown>
+  /** 1.8.0 设备内聚经济参数(可选)。 */
+  economics?: DeviceEconomics | null
 }
 
 export interface DeviceInput {
@@ -322,6 +419,7 @@ export interface DeviceInput {
   kind: DeviceKind
   name: string
   params?: Record<string, unknown>
+  economics?: DeviceEconomics | null
 }
 
 /** 2.0 连接(名键; 只表达真实端点, 无类型/容量/损耗字段)。 */
@@ -454,8 +552,10 @@ export interface QualityReport {
   missing_rate: number | null
   outlier_rate: number | null
   interpolation_notes: string[] | null
-  /** 价格序列对象 id（仅 ies.price-series 版本有；财务 ref 即填该值）。 */
+  /** 价格序列对象 id（仅 ies.price-series 版本有；设备能源计价 ref 即填该值）。 */
   price_object_id: string | null
+  row_count?: number | null
+  unit?: string | null
 }
 
 export interface DatasetVersion {
@@ -609,42 +709,18 @@ export interface EvaluationConstructionPayment {
   ratio: number
 }
 
-/** 维护金额关联项(有序；组合项仍属于同一笔维护付款)。 */
-export type EvaluationMaintenanceTerm =
-  | {
-      kind: 'scale_unit_cost'
-      instance_id: string
-      property: string
-      unit_cost: { value: string; unit: string }
-    }
-  | {
-      kind: 'cost_component_share'
-      instance_id: string
-      component: 'upfront_capex'
-      ratio: number
-    }
-
-/** 评价确认维护条目(固定金额可为 "0"，关联项可省略；冻结统一为 terms 列表)。 */
-export interface EvaluationMaintenanceExpense {
-  year: number
-  amount: string
-  currency: string
-  terms?: EvaluationMaintenanceTerm[]
-}
-
 export interface TaskCreateInput {
   project_id: EntityId
   type: TaskType
   /** 计算类任务必填: 本项目已保存 CalculationConfig 的 revision(冻结进快照)。 */
   config_revision?: number
-  /** 计算类任务必填: 评价确认(E=K+N/折现率 0..1 比例/付款比例/维护清单, 均无默认值; 以顶层字段提交)。 */
+  /** 计算类任务必填: 评价确认(E=K+N/折现率 0..1 比例/付款比例, 均无默认值; 维护费已内聚到新建设备 economics.maintenance[])。 */
   evaluation?: {
     evaluation_years: number
     construction_period: number
     operation_years: number
     discount_rate: number
     construction_payments: EvaluationConstructionPayment[]
-    maintenance_expenses: EvaluationMaintenanceExpense[]
     comparison?: EvaluationComparison
   }
   priority?: number
@@ -800,10 +876,10 @@ export interface FinancialEvaluationYear {
   net: string
 }
 
-/** One frozen solved meter bill for one natural calendar month (no recomputation). */
+/** One frozen solved monthly max-capacity bill (1.8.0). */
 export interface FinancialMonthlyDemand {
-  billing_id: string
-  charge_id: string
+  instance_id: string
+  interface_id: string
   calendar_year: number
   calendar_month: number
   financial_year: number
@@ -811,6 +887,37 @@ export interface FinancialMonthlyDemand {
   peak_unit: string
   rate: { value: string; unit: string }
   charge: string
+}
+
+/** 1.8.0 monthly tiered bill row (frozen contract-basis quantities & charges). */
+export interface FinancialMonthlyTieredBillTier {
+  tier_index: number
+  quantity: string
+  rate: { value: string; unit: string }
+  charge: string
+}
+
+export interface FinancialMonthlyTieredBill {
+  instance_id: string
+  interface_id: string
+  direction: 'purchase' | 'sale'
+  calendar_year: number
+  calendar_month: number
+  financial_year: number
+  total_quantity: string
+  quantity_unit: string
+  tiers: FinancialMonthlyTieredBillTier[]
+  total_charge: string
+}
+
+/** 1.8.0 end-of-horizon book-value salvage recovery row. */
+export interface FinancialSalvageRecovery {
+  asset_id: string
+  instance_id: string | null
+  component: 'construction' | 'maintenance' | 'composite_asset' | string
+  item_id: string | null
+  t: number
+  amount: string
 }
 
 export interface FinancialEvaluationRow {
@@ -825,6 +932,8 @@ export interface FinancialEvaluationRow {
 export interface FinancialTaxCashVatRow {
   pool: string
   month: number
+  output_tax?: string
+  deductible_input?: string
   paid: string
   refund_claimed: string
   refund_arrived: string
@@ -832,9 +941,9 @@ export interface FinancialTaxCashVatRow {
   receivable: string
 }
 
-export interface FinancialTaxCashVatRuleRow {
-  rule: string
-  pool: string
+export interface FinancialTaxCashVatCategoryRow {
+  tax_category: string
+  pool: string | null
   month: number
   output_tax: string
   deductible_input: string
@@ -848,7 +957,6 @@ export interface FinancialTaxCashRefund {
 }
 
 export interface FinancialTaxCashIncomeRow {
-  rule: string
   year: number
   taxable_base: string
   loss_used: string
@@ -859,10 +967,8 @@ export interface FinancialTaxCashIncomeRow {
 }
 
 export interface FinancialTaxCashDepreciation {
-  rule: string
-  base_from: { kind: 'upfront_capex_net'; finance_type: string }
-    | { kind: 'maintenance_expense_net'; year: number; position: number }
-    | { kind: 'asset'; id: string }
+  tax_category: string
+  base_from: string
   year: number
   amount: string
 }
@@ -875,7 +981,6 @@ export interface FinancialNetCashflow {
 }
 
 export interface FinancialTaxCashLossBalance {
-  rule: string
   vintage_id: string
   year: number
   last_usable_year: number
@@ -884,7 +989,7 @@ export interface FinancialTaxCashLossBalance {
 
 export interface FinancialTaxCash {
   vat: FinancialTaxCashVatRow[]
-  vat_rules: FinancialTaxCashVatRuleRow[]
+  vat_categories: FinancialTaxCashVatCategoryRow[]
   refunds: FinancialTaxCashRefund[]
   income: FinancialTaxCashIncomeRow[]
   depreciation: FinancialTaxCashDepreciation[]
@@ -902,7 +1007,7 @@ export interface FinancialCashMovement {
   axis: 'financial_year' | 'tax_month'
   period: number
   direction: 'inflow' | 'outflow'
-  price_basis: 'tax_inclusive' | 'tax_exclusive'
+  tax_category: string | null
   raw: string
   gross: string
   deductible_input: string
@@ -915,6 +1020,7 @@ export interface FinancialCashMovement {
 
 export interface FinancialAsset {
   id: string
+  tax_category: string
   basis: string
   capitalized_at: FinancialTimePoint
   available_from: number
@@ -922,7 +1028,7 @@ export interface FinancialAsset {
 }
 
 export interface FinancialDerivedTax {
-  rule: string
+  surtax_id: string
   axis: 'financial_year' | 'tax_month'
   period: number
   assessed: string
@@ -938,18 +1044,21 @@ export interface FinancialConstructionUnit {
   scales: Array<{ planning_variable_id: string; value: number; unit: string }>
 }
 
-/** Same-solve named cost facts. Amount strings are never recomputed by consumers. */
+/** Same-solve audit ledger rows (1.8.0). */
 export interface FinancialCostItem {
   instance_id: string
-  finance_type: string
+  tax_category: string
   component: string
-  item_id: string
+  item_id: string | null
+  interface_id: string | null
   axis: 'scalar' | 'financial_year' | 'tax_month'
   period: number
   raw: string
   gross: string
   deductible_input: string
+  output_tax: string
   net_basis: string
+  net_revenue: string
   unit: string
 }
 
@@ -1013,6 +1122,7 @@ export interface FinancialEvaluationBlock {
   construction_total_unit: string
   annual_fixed_om: string
   payments_applied: FinancialEvaluationPayment[]
+  salvage_recoveries?: FinancialSalvageRecovery[]
   net_cashflows: FinancialNetCashflow[]
   construction_units: FinancialConstructionUnit[]
   cost_items: FinancialCostItem[]
@@ -1021,6 +1131,7 @@ export interface FinancialEvaluationBlock {
   assets: FinancialAsset[]
   annual_operation: FinancialEvaluationYear[]
   monthly_demand: FinancialMonthlyDemand[]
+  monthly_tiered_bills?: FinancialMonthlyTieredBill[]
   tax_cash: FinancialTaxCash
   annual_net_flows: string[]
   comparison: FinancialComparison

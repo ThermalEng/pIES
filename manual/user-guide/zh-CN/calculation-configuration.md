@@ -1,77 +1,74 @@
 # 计算配置
 
-计算配置相关页面（包含“财务配置”、“成本与计费绑定”、“规划配置”与“计算配置”）共同完成经济规则、优化目标、约束条件与求解选项的设置。各项配置每次保存都会生成不可变修订版本（Revision），确保后续任务提交时能够精确追溯。
+计算配置相关页面包含**财务配置**、**规划配置**与**计算配置**，共同完成地区通用财税规则、优化目标与约束及求解插件选项的设置（设备的建设费、维护费、端口能源价格与最大使用容量费均在[系统建模](system-modeling.md#设备内聚经济配置economics)的设备侧栏内聚配置）。各项配置每次保存都会生成不可变修订版本（Revision），确保后续任务提交时能够精确追溯。
 
 ---
 
-## 一、配置项目财务
+## 一、配置地区通用财务（YAML 编辑器）
 
-在工作台打开“财务配置”，管理地区财务基准（财务画像）、项目覆写与最终生效的“有效财务配置”：
+在工作台打开**财务配置**，管理跨项目复用的地区通用财税预设（`FinanceProfile`）、单项目稀疏覆写（`FinanceOverrides`）与只读合并快照（`EffectiveFinanceConfig`）。页面的文本编辑区与只读快照均采用 **YAML 格式**（解析器兼容直接粘贴 JSON 文本），字段级契约见[财务 YAML 契约](../../developer-guide/zh-CN/formats/finance-yaml.md)：
 
-1. **选择或登记财务画像**：在已有画像列表中选择并点击“引用/切换”；或准备符合[财务 YAML 契约](../../developer-guide/zh-CN/formats/finance-yaml.md)的完整文档粘贴至“财务画像文档”，按需在下方结构化编辑区增改需量费项后点击“登记”并引用到项目。
-2. **项目覆盖（可选）**：如需微调当前项目的设备单价、能源价格或需量费率，可在“项目覆盖”中填写稀疏覆盖文档或通过结构化编辑区调整并保存；点击“清空覆盖”或“沿用画像”可撤销覆盖。
-3. **核对有效财务配置**：在只读视图中核对合并后的成本、能源价格、需量费与税务参数。*(注：若修改了财务配置，请重新检查并保存下文的“规划配置”，使规划绑定同步失效校验。)*
+1. **选择或登记地区通用财税预设（`ies.finance-profile@1.0.0`）**：
+   - 在已有财税预设列表中选择并点击“引用/切换”；或编写/粘贴地区通用财税 YAML 文档后点击“登记”并引用到项目。
+   - 地区财税预设仅定义跨项目通用的财税制度：**禁止**包含具体设备造价、能源价格目录，也**禁止**引用项目具体设备实例、系统方程块或建设单元 ID。核心节包括：
+     - `profile`：稳定标识 `id`、地区标签 `region`、结算币种 `currency`、财务基准年 `base_year` 与价格含税口径 `price_basis`（`tax_inclusive` 含税价或 `tax_exclusive` 不含税价，须与设备侧栏所有单价口径一致）；
+     - `tax_categories`：**标准财税与折旧科目字典**，是连接设备 `economics` 与地区税制/折旧政策的唯一桥梁，按 `kind` 分为两类：
+       - `operating`（经营/费用科目，用于已建端口 `energy_tariffs` / `max_capacity_charge`、新建费用化 `maintenance` 与具名收付 `cash_movements`）：声明 `display_name`、`vat_rate`、`deductible_ratio`、`credit_pool`、`cit_included`；
+       - `capital`（资本化折旧科目，用于新建 `construction[]`、资本化 `annual_series` 大修与全局组合 `assets`）：声明 `display_name`、`vat_rate`、`deductible_ratio`、`credit_pool` 与 `depreciation`（`{method: "straight_line", life_years, residual_ratio, salvage_recovery}`）；
+       - 仅当 `vat_rate` 精确为 `"0"` 时 `credit_pool` 必须为 `null`；凡 `vat_rate > 0` 的科目均须指向已声明的 `credit_pools` ID（不可抵扣普通发票将 `deductible_ratio` 设为 `"0"`）。
+     - `credit_pools`：增值税共享留抵池（`opening_credit`、`receivable_policy: end_receivable`、`refunds`）；
+     - `surtaxes`：派生附加税映射（如城建税、教育费附加），按 `base_pool`（引用抵扣池）或 `base_from`（引用上游税源，二选一互斥）构成无环依赖图（DAG）；
+     - `income_tax`：企业所得税全局规则（`enabled`、`rate`、`loss_carryforward_years`、`opening_losses`）。**账面直线折旧与期末残值回收严格独立于 `income_tax.enabled`**：关闭所得税仅跳过折旧抵税与税额计算，不改变资产年末账面净值及期末残值自动回收金额；
+     - `net_cashflows`（可选）：地区通用纯税后净现金项（无则写 `{}`）。
+2. **项目财务覆盖（`ies.finance-overrides@1.0.0`，可选）**：
+   - 常规项目直接引用地区财税预设即可零覆盖运行（仅保留空覆盖文档）。
+   - 当当前项目存在差异化城建税档位（如市区 7% 改县镇 5%）、期初留抵税额、项目专属 `tax_categories`（如定制 8 年折旧大修科目）或需要引用具体设备实例的项目级全局收付公式（`amounts`、`cash_movements`、`assets`、`net_cashflows`，如按装机功率垫付的流动资金或存量设备增量运维费，详见[命名金额、支付与资产](../../developer-guide/zh-CN/formats/finance-relations.md)）时，在“项目覆盖”YAML 编辑器中编写稀疏覆盖并保存；点击“清空覆盖”可还原为纯地区财税预设合并。
+   - 项目覆盖禁止修改 `currency`、`base_year` 与 `price_basis`，禁止删除财税预设已有科目或改变已有科目的 `kind`。
+3. **核对只读有效财务配置（`ies.effective-finance-config@1.0.0`）**：
+   - 合并结果以只读 YAML 展示。修改地区财税预设或项目覆盖后，请重新核对并保存**规划配置**及设备侧栏引用的 `tax_category`。
 
-### 年度费用、换新折旧与净回收
-
-通过财务完整文档可直接配置以下项目级经济关系，无需寻找专用表单：
-
-- **常年固定运维（`annual_fixed_om`）**：固定年费（如 `CNY/a`）与按容量等规模计取的年费；按实际运行量计费的使用运维费在 `period_variable_om` 独立配置；
-- **换新折旧与费用扣除**：大修或换新支出在“提交任务”的维护清单填写；若需资本化折旧，在所得税规则的 `depreciation` 中以 `base_from` 引用初建成本或对应评价年的维护项序号（`first_year` 填写自投产起的运营年序号，与维护支付所用的评价年区分；资本化项目不再同时设为当期费用扣除）；
-- **期末净回收或额外净现金（`net_cashflows`）**：显式填写时点、流入/流出方向与固定金额或来源比例（计税残值不会自动转化为现金回收）；
-- **选建与发生条件**：需随某个设备建设单元开关同步触发的固定成本，请在装配的 `cost_occurrence` 中明确关联建设单元（参见[费用发生条件](../../developer-guide/zh-CN/formats/assembly-yaml.md#费用发生条件)）；
-- **命名费用与金额约束**：需要针对同一规模拆分多笔独立税率费用、自定义收付发生或资产组合时，可使用财务文档中的 `items`、`amounts`、`cash_movements`、`assets` 扩展节（写法见[命名金额、支付与资产](../../developer-guide/zh-CN/formats/finance-relations.md)），并在“规划配置”的完整文档通过 `amount_relation` 施加预算或金额约束（参见[金额引用约束](../../developer-guide/zh-CN/formats/assembly-yaml.md#金额引用约束)）。
-
-### 按月份配置日价格曲线
-
-适用于不同自然月沿用各自典型日价格曲线的场景（若各年价格不同，请使用全期价格序列）：
-
-1. 在“数据管理”上传完整一天的价格 CSV 文件并复制“价格对象 ID”（详见[价格序列文件](data-preparation.md#价格序列文件)）。
-2. 在“财务配置”的画像或项目覆盖中定位目标能源价格条目，将“价格来源”切换为“按月份选择日曲线”。
-3. 设置分辨率与价格单位，为 1—12 月分别填入价格对象 ID（可先填一月后点击“全部月份引用一月曲线”批量填充，再单独替换特定月份）。
-4. 登记画像或保存项目覆盖，确认有效财务配置更新后重新保存规划配置。
+*(提示：能源分时序列、分月日曲线与按月梯度计价均直接在**系统建模**的已建设备侧栏配置，日常与指定年大修维护费直接在新建设备侧栏配置，无需在财务配置中维护设备单价或电价目录。)*
 
 ---
 
-## 二、设备成本与计费绑定
+## 二、规划配置与系统技术方程
 
-在“成本与计费绑定”页面中，将项目设备实例与财务配置中的类别及能源价格关联（保存至当前装配草稿）：
-
-1. **设备实例成本归属**：为画布中的每一个设备实例显式选择“无设备成本（`none`）”或“计入设备成本（`costed`）”。选择 `costed` 时，选择对应的 `finance_type`，并把所需的每个 `driver` 映射到该实例的技术属性或接口（时序接口须选定积分 `integrate_positive` 或累计 `sum_positive`）。*(无设备成本的纯计量节点仍可参与下方能源与需量计费。)*
-2. **能源购售计费点（可选）**：按需要添加计费点，指定唯一计费标识、所引用的价格条目（买/卖会计方向由价格本身决定，不依赖接口的物理方向名称）、计量设备、单向时序接口及聚合方式；无需电价计费时可留空。
-3. **自然月最大需量计量绑定（可选）**：填写唯一计费点标识并绑定需量费项、受电设备及电力输出功率接口；未配置时不会产生需量账单。
-4. 点击“保存成本与计费绑定”。注意草稿保存成功仅代表关系已记录，具体引用、量纲与完整性将在“校验”页做权威检查。
-
----
-
-## 三、规划配置与系统技术方程
-
-1. **规划目标**：选择最大化或最小化并填写目标表达式；执行税后净现值优化时，选择最大化并填入 `system.after_tax_npv`。
+1. **规划目标**：选择最大化或最小化并填写目标表达式；执行全周期税后净现值优化时，选择最大化并填入保留完整目标 `system.after_tax_npv`。普通标量财务目标可直接引用设备内聚财务分量标识符（例如 `<instance_id>__construction`、`<instance_id>__construction__<item_id>`、`<instance_id>__maintenance`、`<instance_id>__maintenance__<item_id>`、`<instance_id>__<interface_id>__energy_purchase` / `energy_sale` / `max_capacity_charge`，详见[规划表达式中的财务分量标识符](../../developer-guide/zh-CN/formats/assembly-yaml.md#规划表达式中的财务分量标识符)）或命名金额。
 2. **规划变量**：逐项添加需要优化的容量或参数变量，填写变量名、选择设备实例及技术参数，并按需填入上下界十进制数值（留空表示不设该侧项目边界，不自动补零或设默认值）。
-3. **规划约束与逐步关系**：需要额外经济或技术限制时可添加约束；若需编写跨实例的逐步端口约束（`step_relation`）或金额约束（`amount_relation`），可切换至“完整 YAML 文档”编辑（格式见[逐步技术约束](../../developer-guide/zh-CN/formats/assembly-yaml.md#逐步技术约束)），系统会自动保留表单未展开的合法字段。
-4. **系统技术方程（可选）**：如需声明跨设备能量分配、来源账户或输出系统辅助序列，可在“系统技术方程”编辑器填写 `system_equations` 与 `outputs` 片段并保存至草稿（参见[网络边界与系统方程](../../developer-guide/zh-CN/formats/network-relations.md)）。
-5. 点击“保存规划配置”生成新修订号。
+3. **可选建设单元（`construction_units`）**：常规无固定入场费的连续容量规划无需配置。当新建设备存在非零固定建设费 `fixed > 0` 或正的最小起建门槛（半连续区间 $\{0\} \cup [L, U]$）时，可在完整 YAML 中声明 `construction_units`（`mode: optional` 或 `mandatory`）；归属 `optional` 单元的新建设备在未选建（$z = 0$）时其全部 `construction[]` 与 `maintenance[]` 费用自动归零，且其已连接外部端口流量必须归零（详见[建设激活目标语义](../../developer-guide/zh-CN/formats/assembly-yaml.md#建设激活目标语义)）。
+4. **规划约束与逐步/金额关系**：需要额外经济或技术限制时可添加约束；若需编写跨实例的逐步端口约束（`step_relation`）或金额预算约束（`amount_relation`），可切换至“完整 YAML 文档”编辑（参见[逐步技术约束](../../developer-guide/zh-CN/formats/assembly-yaml.md#逐步技术约束)与[金额引用约束](../../developer-guide/zh-CN/formats/assembly-yaml.md#金额引用约束)），系统会自动保留表单未展开的合法字段。
+5. **系统技术方程（可选）**：如需声明跨设备能量分配、来源账户或输出系统辅助序列，可在“系统技术方程”编辑器填写 `system_equations` 与 `outputs` 片段并保存至草稿（参见[网络边界与系统方程](../../developer-guide/zh-CN/formats/network-relations.md)）。
+6. 点击“保存规划配置”生成新修订号。
 
 使用官方生成器时，不必仅为增值税和所得税的正负分段设置人工容量上限；设备技术关系及其他财务约束仍按其必要边界检查。长周期任务达到时限后若已有可行方案，可在结果页查看和评价；“已有可行解”不代表容量已证明最优，最优界或 Gap 无证据时显示 `—`。
 
 ---
 
-## 四、计算配置（13 字段契约、阶段插件目录与并联评价器）
+## 三、计算配置（13 字段契约、阶段插件目录与并联评价器）
 
-打开“计算配置”页设置本次求解的执行方案（**本页不包含评价年限或折现率**，这些参数在提交任务时确认）。`1.2.0` 采用 **13 个必需顶层字段** 的单向流水线契约（已移除旧版 `convergence` 字段，新增分槽 `options` 与并联 `evaluators[]`）：
+打开**计算配置**页设置本次求解的执行方案（**本页不包含评价年限或折现率**，这些参数在提交任务时确认）。计算配置采用 **13 个必需顶层字段** 的单向流水线契约（含分槽 `options` 与并联 `evaluators[]`）：
 
-### 阶段插件目录与表单编排
+### 表单编辑与完整 YAML 文档双视图
 
-页面顶部自动加载 `/api/ecosystem/stage-catalog`，统一展示当前账号已安装并启用的就绪算法插件（官方套件插件与第三方插件完全平权）：
+计算配置页顶部提供**表单编辑**与**完整 YAML 文档**双视图切换（与规划配置页保持一致，YAML 1.2 原生兼容直接粘贴 JSON，避免在表单下方重复展示高级参数文本框）：
 
-- **分步模式（`generator` + `solver`）或一体化模式（`algorithm`）**：二选一互斥；选定插件后，下方会按其声明的 `parameters_schema` 显示标量表单并同步至 `options`（分槽结构为 `{"generator": {...}, "solver": {...}}` 或 `{"algorithm": {...}}`）。
-- **对象与数组参数**：在对应的 JSON 区域编辑；对带细虚线下划线标注的参数路径或字段标签，将鼠标悬停（或聚焦/点击）即可弹出双层工程说明浮层（精确定义与工程影响）。
-- **前置预测（`predictions[]`）**：选择 `predictor` 插件并填写目标 `{instance, interface}` 添加预测条目（系统自动去重同一目标并按插件同层分组联合预测）。
-- **并联评价器（`evaluators[]`）**：可添加 `0..N` 个后置评价插件（其中产出主财务契约 `ies.financial-evaluation@1.0.0` 的主财务评价器单次任务最多启用 **1** 个，如官方财务评价 `ies.evaluator.finance@1.0.0` 或第三方主财务评价器；通用 `ies.evaluation-report@1.0.0` 评价器数量不限；空数组 `[]` 表示跳过评价直接交付标准工程解与步曲线），每项独立配置 `parameters`。
+- **表单编辑**：上半区配置基础计算参数（`mode`、`precision`、`time_limit_seconds`、`seed` 与 `outputs` 勾选）；下半区自动加载 `/api/ecosystem/stage-catalog`，统一展示当前账号已安装并启用的就绪算法插件（官方套件插件与第三方插件完全平权）：
+  - **分步模式（`generator` + `solver`）或一体化模式（`algorithm`）**：二选一互斥；选定插件后，下方按其声明的 `parameters_schema` 显示标量表单并同步至 `options`（分槽结构为 `{"generator": {...}, "solver": {...}}` 或 `{"algorithm": {...}}`）。
+  - **对象与数组参数**：点击“在 JSON 中编辑”即可就地展开双向同步的行内编辑器，也可点击“在 YAML 文档中查看”切换至完整 YAML 视图；对带细虚线下划线标注的参数路径或字段标签，悬停或聚焦即可查看双层工程说明。
+  - **前置预测（`predictions[]`）**：选择 `predictor` 插件并填写目标 `{instance, interface}` 添加预测条目（系统自动去重同一目标并按插件同层分组联合预测）。
+  - **并联评价器（`evaluators[]`）**：可添加 `0..N` 个后置评价插件（其中产出主财务契约 `ies.financial-evaluation@1.0.0` 的主财务评价器单次任务最多启用 **1** 个，如官方财务评价 `ies.evaluator.finance@1.1.0` 或第三方主财务评价器；通用 `ies.evaluation-report@1.0.0` 评价器数量不限；空数组 `[]` 表示跳过评价直接交付标准工程解与步曲线），每项独立配置 `parameters`。
+- **完整 YAML 文档**：用于直接编辑完整 13 字段计算配置（包括自定义 `outputs`、未列于目录的插件精确引用或原始 `options`），双向同步回表单并支持直接保存。
 
-### 官方核心插件与可替换示例插件
+### `1.8.0` 官方基础插件与可替换示例插件
 
-除首次冷启动默认离线安装的四大官方基础插件（`ies.predictor.naive@1.0.0`、`ies.generator.highs_milp@1.1.0`、`ies.solver.highs@1.16.1`、`ies.evaluator.finance@1.0.0`）外，可在市场或本地引入官方可替换示例插件（全部遵循零私有 SDK 的纯命令行与文件契约）：
+首次冷启动默认离线安装的四大 `1.8.0` 官方基础插件为：
+
+- `ies.predictor.naive@1.0.0`（前置预测器）；
+- `ies.generator.highs_milp@1.2.0`（MILP 求解包生成器，支持设备内聚经济建模、凸/非凸按月梯度计价、最大使用容量费、混合维护费与自动期末残值回收）；
+- `ies.solver.highs@1.16.1`（HiGHS 数学求解器）；
+- `ies.evaluator.finance@1.1.0`（主财务评价器，与生成器保持全量手算口径一致）。
+
+此外，还可在市场或本地引入官方可替换示例插件（全部遵循零私有 SDK 的纯命令行与文件契约）：
 
 - `ies.predictor.seasonal_joint`（`predictor`）：支持多目标联合季节移动平均预测；
 - `ies.solver.highspy_ref`（`solver`）：基于 `requirements.txt`（`highspy==1.16.1`）直接消费标准 `.mps` Solver Bundle 的外部参考求解器；
@@ -90,6 +87,6 @@
 | 并联评价器（`evaluators`） | JSON 数组（可为 `[]`），每项 `{evaluator, parameters}`；单次任务最多 1 个主财务评价器（`ies.financial-evaluation@1.0.0`），通用评价报告插件不限 |
 | 分槽选项（`options`） | 可选 JSON 对象，分步模式按 `{"generator": {...}, "solver": {...}}`、一体化模式按 `{"algorithm": {...}}` 分槽传递 |
 
-填写完成后点击“保存计算配置”，界面会显示当前最新修订号（例如 `v1`）。如遇到他人先保存造成的版本冲突（`409`），页面会保留你正在编辑的内容，可按需选择“重新加载最新配置”或修改后重新保存。若计算配置尚未保存，后续项目校验将会提示阻断错误，且无法提交计算任务。
+填写完成后点击“保存计算配置”，界面会显示当前最新修订号（例如 `v1`）。若计算配置尚未保存，后续项目校验将会提示阻断错误，且无法提交计算任务。
 
 下一步阅读[校验与任务](validation-and-tasks.md)。

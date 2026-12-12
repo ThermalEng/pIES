@@ -24,7 +24,6 @@ from iesplan import audit as audit_domain
 from iesplan import configuration as configuration_domain
 from iesplan import dataset as dataset_domain
 from iesplan import ecosystem as ecosystem_domain
-from iesplan import identity as identity_domain
 from iesplan import model as model_domain
 from iesplan import project as project_domain
 from iesplan import results as results_domain
@@ -82,7 +81,13 @@ from iesplan.core.contracts import (
     ProjectBaselineError,
 )
 from iesplan.core.diagnostics import SEVERITY_ERROR
-from iesplan.core.errors import AppError, ConflictError, ForbiddenError, NotFoundError
+from iesplan.core.errors import (
+    AppError,
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    http_error,
+)
 from iesplan.core.jsonutil import jsonable
 from iesplan.core.yamlmini import dump as yaml_dump
 from iesplan.core.yamlmini import load as yaml_load
@@ -100,9 +105,6 @@ from iesplan.package import (
     ImportValidationError,
     PackageExport,
 )
-from iesplan.package import (
-    bound_dataset_ids as _bound_dataset_ids,
-)
 from iesplan.package import create_proposal as _create_proposal
 from iesplan.package import get_proposal as _get_proposal
 from iesplan.package import (
@@ -112,6 +114,12 @@ from iesplan.package import parse_package as _parse_package
 from iesplan.package import set_proposal_review as _set_proposal_review
 from iesplan.package.contracts import ImportProposalRecord
 from iesplan.planning.contracts import validate_planning_domain
+from iesplan.project import (
+    referenced_dataset_version_ids as _referenced_dataset_version_ids,
+)
+from iesplan.project import (
+    referenced_price_oids as _referenced_price_oids,
+)
 from iesplan.project.contracts import DraftRecord, ProjectRecord, ProjectVersionRecord
 from iesplan.storage import add_ref, get_object, get_object_content, object_info, put_content, put_object
 
@@ -141,6 +149,44 @@ def _audit_entry(
         result=result,
         extra=extra,
     )
+
+
+def _resolve_price_dataset_version_ids(
+    db: Session,
+    project_id: int,
+    price_oids: set[str],
+) -> list[int]:
+    """将设备内聚计价引用的价格序列 oid 解析为项目内对应数据集版本 id；缺失即拒绝导出。"""
+    if not price_oids:
+        return []
+    matched: list[int] = []
+    resolved: set[str] = set()
+    for ds_id in dataset_domain.list_dataset_ids(db, project_id):
+        for ver in reversed(dataset_domain.list_versions(db, ds_id)):
+            qr = ver.quality_report
+            oid = qr.get("price_object_id") if isinstance(qr, Mapping) else None
+            if not (isinstance(oid, str) and oid in price_oids):
+                continue
+            has_data = any(
+                f.file_kind == "data" for f in dataset_domain.list_files(db, ver.id)
+            )
+            if has_data:
+                matched.append(ver.id)
+                resolved.add(oid)
+    missing = sorted(price_oids - resolved)
+    if missing:
+        raise http_error(
+            400,
+            "PROJ-EXP-002",
+            "ies.msg.err.generic",
+            detail=(
+                "设备经济参数引用的价格序列数据集缺失，无法导出完整项目包: "
+                + ", ".join(missing)
+            ),
+            project_id=project_id,
+            missing_price_oids=missing,
+        )
+    return matched
 
 
 def _collect_datasets(db: Session, dataset_version_ids: list[int]) -> list[dict]:
@@ -239,13 +285,24 @@ def _build_package_zip(
     """
     versions = sorted(project_domain.list_versions(db, project.id), key=lambda v: v.version_no)
 
-    # 数据集版本 id 全集: 当前草稿绑定 + 全部版本绑定 + 证据快照绑定
-    dataset_ids: list[int] = list(_bound_dataset_ids(draft_content))
+    # 数据集版本 id 全集: 草稿/历史版本设备引用 + 证据快照 + 设备计价价格序列 + 项目模型回执
+    dataset_ids: list[int] = list(_referenced_dataset_version_ids(draft_content))
+    price_oids: list[str] = list(_referenced_price_oids(draft_content))
     version_contents: dict[int, dict] = {}
     for version in versions:
         content = _load_content_object(db, version.content_object_id)
         version_contents[version.version_no] = content
-        dataset_ids.extend(_bound_dataset_ids(content))
+        dataset_ids.extend(_referenced_dataset_version_ids(content))
+        price_oids.extend(_referenced_price_oids(content))
+    for pm in model_domain.list_project_models(db, project.id):
+        receipt = json.loads(get_object(db, pm.receipt_object_id).decode("utf-8"))
+        for item in (receipt.get("data_bindings") if isinstance(receipt, dict) else None) or []:
+            if isinstance(item, dict) and isinstance(item.get("dataset_version_id"), int):
+                dataset_ids.append(item["dataset_version_id"])
+    if price_oids:
+        dataset_ids.extend(
+            _resolve_price_dataset_version_ids(db, project.id, set(price_oids))
+        )
     evidence_list = _collect_evidence(db, project.id)
     for item in evidence_list:
         snapshot = item["snapshot"]
@@ -712,8 +769,8 @@ def parse_config_files(entries: dict[str, bytes], manifest: dict) -> dict:
     - 三件套必须齐全(Profile + Overrides + Effective 一并导入, 缺一拒绝);
     - 内容严格恢复(FinanceProfile/FinanceOverrides/EffectiveFinanceConfig/
       PlanningConfig.from_dict: 拒未知/缺失字段);
-    - Overrides 对 Profile 结构校验(profile_ref 匹配、只许既有叶子、
-      禁改单位/carrier/direction/tax、禁新增 finance_type/price_id);
+    - Overrides 对 Profile 结构与合并校验(profile_ref 精确匹配、稀疏覆写
+      财税参数或新增项目专属科目/公式后与 Profile 合并仍满足财务领域契约);
     - Effective 的 profile_id 必须等于组内 Profile 稳定 id(来源一致),
       且其内容必须等于精确来源合并结果(公开 merge_effective 确定);
     对象字节完整性由 _parse_package 的对象清单一一对应 + 大小校验承担
@@ -1104,7 +1161,11 @@ def _check_package_step_relations(
 
 
 def _check_version_dependencies(
-    entries: dict[str, bytes], manifest: dict, baseline: ProjectBaseline, device_documents: Mapping[str, Any],
+    entries: dict[str, bytes],
+    manifest: dict,
+    baseline: ProjectBaseline,
+    device_documents: Mapping[str, Any],
+    content_docs: list[tuple[str, dict]],
 ) -> None:
     """2.0 历史依赖关系边界校验(上传入口一次校验, 任一失败 → 拒绝整个导入)。
 
@@ -1183,9 +1244,11 @@ def _check_version_dependencies(
         _check_package_step_relations(
             group.get("planning"), content, entries, manifest, device_documents, label=f"版本 {key}",
         )
+    carried_dataset_version_ids: set[int] = set()
+    carried_price_oids: set[str] = set()
     for meta_path in files_meta.get("datasets") or []:
         if meta_path not in entries:
-            continue
+            raise ImportValidationError([f"包内数据集元数据缺失: {meta_path}"])
         try:
             meta = json.loads(entries[meta_path].decode("utf-8"))
         except (UnicodeDecodeError, ValueError) as exc:
@@ -1210,6 +1273,7 @@ def _check_version_dependencies(
                         ]
                     ) from exc
         base = meta_path.removesuffix("/dataset.json")
+        has_data_file = False
         for file_meta in meta.get("files") or []:
             kind = (file_meta or {}).get("file_kind")
             matches = [
@@ -1219,6 +1283,40 @@ def _check_version_dependencies(
             ]
             if len(matches) != 1:
                 raise ImportValidationError([f"数据集版本数据文件缺失或歧义: {meta_path} {kind}"])
+            if kind == "data":
+                has_data_file = True
+        qr = ver_meta.get("quality_report")
+        price_oid = qr.get("price_object_id") if isinstance(qr, dict) else None
+        if has_data_file:
+            carried_dataset_version_ids.add(int(meta["dataset_version_id"]))
+        if has_data_file and isinstance(price_oid, str) and price_oid:
+            carried_price_oids.add(price_oid)
+
+    # 校验草稿与全部历史版本引用的设备数据集版本与价格序列对象均在包内携带对应数据集数据文件，
+    # 确认导入阶段只消费已校验映射，不静默跳过。
+    for label, content in content_docs:
+        missing_vids = [
+            str(vid)
+            for vid in _referenced_dataset_version_ids(content)
+            if vid not in carried_dataset_version_ids
+        ]
+        if missing_vids:
+            raise ImportValidationError(
+                [
+                    f"{label}引用的设备数据集版本在项目包中缺失对应数据集文件: "
+                    f"{', '.join(missing_vids)}"
+                ]
+            )
+        missing_price_oids = [
+            oid for oid in _referenced_price_oids(content) if oid not in carried_price_oids
+        ]
+        if missing_price_oids:
+            raise ImportValidationError(
+                [
+                    f"{label}引用的价格序列对象在项目包中缺失对应数据集文件: "
+                    f"{', '.join(missing_price_oids)}"
+                ]
+            )
 
 
 def import_proposal(
@@ -1236,11 +1334,6 @@ def import_proposal(
     - 暂存对象与源包由提案登记存储引用, 提案存续期间不被当孤儿;
     - 确认导入见 confirm_import(确认时才创建新项目身份, 导入者成为所有者)。
     """
-    if "admin" in identity_domain.user_roles(db, user.id):
-        raise ForbiddenError(
-            "管理员不持有项目, 不可导入项目",
-            params={"role": "admin"},
-        )
     manifest, entries = _parse_package(file_bytes)
     # 拟创建项目快照: 只做命名/币种/基线的输入校验与快照记录, 不创建
     # 普通项目(确认时才创建新项目身份, 导入者成为所有者, 原授权不迁移)。
@@ -1266,8 +1359,8 @@ def import_proposal(
         db, user.id, content_docs, referenced, device_documents,
         calculation.to_dict() if calculation is not None else None,
     )
-    # 历史规划按对应版本核对端口；当前规划只引用当前草稿。
-    _check_version_dependencies(entries, manifest, baseline, device_documents)
+    # 历史规划按对应版本核对端口；当前规划只引用当前草稿；同时核对价格序列对象完整闭环。
+    _check_version_dependencies(entries, manifest, baseline, device_documents, content_docs)
     if "planning" in package_configs:
         _check_package_step_relations(
             package_configs["planning"], content_docs[0][1],
@@ -1418,11 +1511,6 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
     导入者成为新项目所有者; 原授权关系不迁移。确认重放返回同一已应用项目。
     同一提案的并发确认经提案行锁串行化, 等候者返回同一项目。
     """
-    if "admin" in identity_domain.user_roles(db, user.id):
-        raise ForbiddenError(
-            "管理员不持有项目, 不可导入项目",
-            params={"role": "admin"},
-        )
     proposal = _get_proposal(db, proposal_id)
     if proposal is None:
         raise NotFoundError(
@@ -1479,8 +1567,9 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
     }
 
     # 1) 数据集(同源 dataset 只建一次, 各版本分别重建; 原数据集版本标识 →
-    # 新标识; 数据文件按元数据同目录唯一匹配)
+    # 新标识; 价格序列对象 oid 同步重映射到暂存新对象 oid; 数据文件按元数据同目录唯一匹配)
     dataset_id_map: dict[int, int] = {}
+    price_oid_map: dict[str, str] = {}
     new_dataset_by_source: dict[Any, int] = {}
     for meta_path in manifest.get("files", {}).get("datasets", []):
         if meta_path not in entries:
@@ -1504,6 +1593,32 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
             dataset = dataset_domain.set_dataset_status(db, dataset.id, "published")
             dataset_id = dataset.id
             new_dataset_by_source[group_key] = dataset_id
+        base = meta_path.removesuffix("/dataset.json")
+        matched_files: list[tuple[dict[str, Any], str, int]] = []
+        data_object_id: int | None = None
+        for file_meta in meta.get("files", []):
+            kind = str(file_meta.get("file_kind") or "data")
+            # 边界已保证同目录同 kind 唯一; 此处只消费, 暂存若被篡改则读取错误自然可见。
+            match = next(
+                p for p in staged_by_path
+                if p.startswith(base + "/") and p != meta_path
+                and p.rsplit("/", 1)[-1].split(".", 1)[0] == kind
+            )
+            obj_id = staged_by_path[match]
+            matched_files.append((file_meta, kind, obj_id))
+            if kind == "data":
+                data_object_id = obj_id
+        raw_qr = ver_meta.get("quality_report")
+        quality_report = dict(raw_qr) if isinstance(raw_qr, dict) else raw_qr
+        old_price_oid = (
+            quality_report.get("price_object_id")
+            if isinstance(quality_report, dict)
+            else None
+        )
+        if isinstance(old_price_oid, str) and old_price_oid and data_object_id is not None:
+            new_price_oid = str(object_info(db, data_object_id)["oid"])
+            quality_report["price_object_id"] = new_price_oid
+            price_oid_map[old_price_oid] = new_price_oid
         version = dataset_domain.create_version(
             db,
             dataset_id=dataset_id,
@@ -1513,25 +1628,17 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
             units=ver_meta.get("units") or {},
             created_by=user.id,
             resolution=ver_meta.get("resolution"),
-            quality_report=ver_meta.get("quality_report"),
+            quality_report=quality_report,
             provenance=ver_meta.get("provenance"),
             license=ver_meta.get("license"),
             created_reason="imported",
         )
         dataset_id_map[int(meta.get("dataset_version_id") or 0)] = version.id
-        base = meta_path.removesuffix("/dataset.json")
-        for file_meta in meta.get("files", []):
-            kind = str(file_meta.get("file_kind") or "data")
-            # 边界已保证同目录同 kind 唯一; 此处只消费, 暂存若被篡改则读取错误自然可见。
-            match = next(
-                p for p in staged_by_path
-                if p.startswith(base + "/") and p != meta_path
-                and p.rsplit("/", 1)[-1].split(".", 1)[0] == kind
-            )
+        for file_meta, kind, obj_id in matched_files:
             dataset_domain.add_file(
                 db,
                 dataset_version_id=version.id,
-                object_id=staged_by_path[match],
+                object_id=obj_id,
                 file_kind=kind,
                 format=str(file_meta.get("format") or "csv"),
                 row_count=int(file_meta.get("row_count", 0)),
@@ -1539,24 +1646,45 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
             )
 
     def _remap(content: dict) -> dict:
-        """重映射数据集绑定到新项目的数据集版本标识(原授权/标识不迁移)。"""
-        bindings = content.get("dataset_bindings") or []
-        for binding in bindings:
-            original = binding.get("dataset_version_id")
-            if original in dataset_id_map:
-                binding["dataset_version_id"] = dataset_id_map[original]
-                binding.pop("dataset_id", None)
-        # 设备实例显式来源声明(params[predefined] 字典形态)同样引用数据集版本;
-        # 导入重建版本后按映射改写, 保持页面编辑/快照/导入导出一致事实。
+        """重映射设备数据集版本与设备计价价格序列引用到新项目身份(原授权/标识不迁移)。"""
+        content.pop("dataset_bindings", None)
+        # 设备实例显式来源声明(params[predefined] 字典形态)与设备内聚计价(economics.energy_tariffs)
+        # 同样引用数据集版本或价格序列对象; 导入重建后按映射改写, 保持草稿/历史版本/导出一致事实。
         for device in (content.get("model") or {}).get("devices") or []:
-            params = device.get("params") if isinstance(device, dict) else None
-            if not isinstance(params, dict):
+            if not isinstance(device, dict):
                 continue
-            for decl in params.values():
-                if isinstance(decl, dict):
-                    original = decl.get("dataset_version_id")
-                    if original in dataset_id_map:
-                        decl["dataset_version_id"] = dataset_id_map[original]
+            params = device.get("params")
+            if isinstance(params, dict):
+                for decl in params.values():
+                    if isinstance(decl, dict):
+                        original = decl.get("dataset_version_id")
+                        if original in dataset_id_map:
+                            decl["dataset_version_id"] = dataset_id_map[original]
+            economics = device.get("economics")
+            if not isinstance(economics, dict):
+                continue
+            tariffs = economics.get("energy_tariffs")
+            if not isinstance(tariffs, dict):
+                continue
+            for entry in tariffs.values():
+                if not isinstance(entry, dict):
+                    continue
+                pricing = entry.get("pricing")
+                if not isinstance(pricing, dict):
+                    continue
+                pkind = pricing.get("kind")
+                if pkind == "time_series":
+                    old_ref = pricing.get("ref")
+                    if isinstance(old_ref, str) and old_ref:
+                        pricing["ref"] = price_oid_map[old_ref]
+                elif pkind == "monthly_daily":
+                    months = pricing.get("months")
+                    if isinstance(months, dict):
+                        for month_entry in months.values():
+                            if isinstance(month_entry, dict):
+                                old_ref = month_entry.get("ref")
+                                if isinstance(old_ref, str) and old_ref:
+                                    month_entry["ref"] = price_oid_map[old_ref]
         return content
 
     def _ensure_profile(entry_bytes: bytes, label: str) -> configuration_domain.FinanceProfileRecord:

@@ -2,15 +2,13 @@
  * 数据集 feature 请求(传输层实现, 经 shared/http 直调)。
  *
  * 成功正文按 contracts 具名键直接消费后交 mappers 映射; 畸形体自然抛错可见。
- * 绑定/解绑经 features/projects 唯一公开草稿传输发送(dataset.bind/unbind
- * 业务 payload), 不在本家族复制命令组装。
+ * 数据集版本是否被项目使用由模型设备实例的显式引用决定，不再存在项目级手动绑定命令。
  */
 
 import { ApiError } from '../../types'
 import type { Dataset, DatasetVersion, Diagnostic, PageResult } from '../../types'
 import type { DatasetUploadInput } from '../../types'
 import { request, requestBlob } from '../../shared/http'
-import { sendDraftCommand } from '../projects'
 import type {
   DatasetCreateResponseDto,
   DatasetDetailResponseDto,
@@ -147,25 +145,4 @@ export function datasetProfile(
   if (opts.column) query.set('column', opts.column)
   if (opts.start) query.set('start', opts.start)
   return request<DatasetProfileResponse>(`/projects/${projectId}/datasets/${id}/versions/${versionNo}/profile?${query}`)
-}
-
-/** 绑定数据集版本到项目草稿(dataset.bind 语义命令, 经 projects 传输)。 */
-export async function bindVersion(
-  projectId: number,
-  datasetVersionId: number,
-  datasetId: number,
-): Promise<{ revision: number }> {
-  return sendDraftCommand(projectId, 'dataset.bind', {
-    dataset_version_id: datasetVersionId,
-    dataset_id: datasetId,
-    role: 'annual',
-  })
-}
-
-/** 解除数据集版本绑定(dataset.unbind 语义命令, 经 projects 传输)。 */
-export async function unbindVersion(
-  projectId: number,
-  datasetVersionId: number,
-): Promise<{ revision: number }> {
-  return sendDraftCommand(projectId, 'dataset.unbind', { dataset_version_id: datasetVersionId })
 }

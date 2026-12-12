@@ -347,12 +347,6 @@ def _prepare_full_project(client: TestClient, db: Session, user, raw: bytes) -> 
     revision = view["draft"]["revision"]
     commands = [
         {
-            "id": "c-bind-load1",
-            "unit": "dataset",
-            "type": "dataset.bind",
-            "payload": {"dataset_version_id": vid, "role": "main"},
-        },
-        {
             "id": "fixture-declare-grid",
             "unit": "model",
             "type": "model.upsert_device",
@@ -695,15 +689,7 @@ def _prepare_predict_n2(client: TestClient, db: Session, user) -> int:
         )
     view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
     revision = view["draft"]["revision"]
-    commands = [
-        {
-            "id": f"c-bind-{dev}",
-            "unit": "dataset",
-            "type": "dataset.bind",
-            "payload": {"dataset_version_id": vid, "role": "main"},
-        }
-        for dev, vid in vids.items()
-    ]
+    commands: list[dict] = []
     commands.append(
         {
             "id": "fixture-declare-grid",
@@ -989,12 +975,6 @@ def _prepare_tou_project(client: TestClient, db: Session, user, raw: bytes) -> t
     view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
     revision = view["draft"]["revision"]
     commands = [
-        {
-            "id": "c-bind-load1",
-            "unit": "dataset",
-            "type": "dataset.bind",
-            "payload": {"dataset_version_id": vid, "role": "main"},
-        },
         {
             "id": "fixture-declare-grid",
             "unit": "model",
@@ -1303,18 +1283,6 @@ def _prepare_build_project(
     revision = view["draft"]["revision"]
     commands = [
         {
-            "id": "c-bind-pv-irr",
-            "unit": "dataset",
-            "type": "dataset.bind",
-            "payload": {"dataset_version_id": irr_vid, "role": "input"},
-        },
-        {
-            "id": "c-bind-pv-temp",
-            "unit": "dataset",
-            "type": "dataset.bind",
-            "payload": {"dataset_version_id": temp_vid, "role": "input"},
-        },
-        {
             "id": "fixture-declare-grid",
             "unit": "model",
             "type": "model.upsert_device",
@@ -1425,7 +1393,7 @@ def _prepare_build_project(
     }
     config_cases.save_planning_config(db, pid, planning, user.id)
     revision = _set_explicit_calc(client, pid, user, revision)
-    _bind_and_freeze(client, pid, user, load_vid, revision=revision)
+    _bind_and_freeze(client, pid, user, None, revision=revision)
     return pid
 
 
@@ -1701,7 +1669,7 @@ def _prepare_hp_project(client: TestClient, db: Session, user) -> int:
     }
     config_cases.save_planning_config(db, pid, planning, user.id)
     revision = _set_explicit_calc(client, pid, user, revision)
-    _bind_and_freeze(client, pid, user, heat_vid, revision=revision)
+    _bind_and_freeze(client, pid, user, None, revision=revision)
     return pid
 
 

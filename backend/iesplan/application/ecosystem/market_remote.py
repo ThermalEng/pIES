@@ -18,7 +18,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from iesplan import ecosystem as ecosystem_domain
-from iesplan.application.ecosystem.common import verify_external_sha256
+from iesplan.application.ecosystem.common import MAX_DOC_BYTES, verify_external_sha256
 from iesplan.application.ecosystem.device_models import import_device_model_case
 from iesplan.application.ecosystem.integration import augment_stage_registries_for_user
 from iesplan.application.ecosystem.plugins import (
@@ -340,6 +340,24 @@ def get_market_index_case(
         else:
             member_state = "remote"
         readme_rel = entry.get("readme_url")
+        readme_zh_rel = entry.get("readme_zh_url")
+        changelog_rel = entry.get("changelog_url")
+        changelog_zh_rel = entry.get("changelog_zh_url")
+        resolved_media: list[dict[str, Any]] = []
+        raw_media = entry.get("media")
+        if isinstance(raw_media, list):
+            for m in raw_media:
+                if not isinstance(m, Mapping) or not isinstance(m.get("url"), str):
+                    continue
+                resolved_media.append(
+                    {
+                        "url": _resolve_market_item_url(index_url, str(m["url"])),
+                        "media_type": str(m.get("media_type") or "application/octet-stream"),
+                        "caption": dict(m.get("caption") or {})
+                        if isinstance(m.get("caption"), Mapping)
+                        else {},
+                    }
+                )
         raw_name = entry.get("name")
         raw_compat = entry.get("compatibility")
         raw_maintainer_email = entry.get("maintainer_email")
@@ -364,7 +382,27 @@ def get_market_index_case(
                 "produces": list(entry.get("produces") or ()),
                 "sha256": str(entry["sha256"]),
                 "size_bytes": int(entry.get("size_bytes") or 0),
-                "readme_url": _resolve_market_item_url(index_url, str(readme_rel)) if readme_rel else None,
+                "readme_url": (
+                    _resolve_market_item_url(index_url, str(readme_rel))
+                    if readme_rel
+                    else None
+                ),
+                "readme_zh_url": (
+                    _resolve_market_item_url(index_url, str(readme_zh_rel))
+                    if readme_zh_rel
+                    else None
+                ),
+                "changelog_url": (
+                    _resolve_market_item_url(index_url, str(changelog_rel))
+                    if changelog_rel
+                    else None
+                ),
+                "changelog_zh_url": (
+                    _resolve_market_item_url(index_url, str(changelog_zh_rel))
+                    if changelog_zh_rel
+                    else None
+                ),
+                "media": resolved_media,
                 "member_state": member_state,
                 "local_artifact_id": local.id if local is not None else None,
                 "local_version": local.version if local is not None else None,
@@ -415,6 +453,144 @@ def _select_market_entry(
     if kind == "device_model":
         return max(candidates, key=lambda e: int(e["revision"]))
     return max(candidates, key=lambda e: _parse_semver_tuple(e["version"], "market.version"))
+
+
+def _fetch_optional_doc_text(client: httpx.Client, url: str) -> str | None:
+    try:
+        resp = client.get(url)
+    except httpx.HTTPError:
+        return None
+    if resp.status_code >= 400:
+        return None
+    content = resp.content
+    if len(content) > MAX_DOC_BYTES:
+        return None
+    try:
+        return content.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def get_market_artifact_detail_case(
+    db: Session,
+    user: UserRecord,
+    *,
+    kind: str,
+    artifact_id: str,
+    version_or_revision: str | int | None = None,
+    http_client: httpx.Client | None = None,
+) -> dict[str, Any]:
+    """在线模式下读取公共市场条目的远端说明文档、更新记录、配图清单与本地安装状态。"""
+    settings_rec = _require_online_settings(db)
+    index_url = _require_market_index_url(settings_rec)
+    if kind not in ARTIFACT_KINDS:
+        raise EcosystemValidationError(f"不支持的制品 kind: {kind!r}", params={"kind": kind})
+    if not isinstance(artifact_id, str) or not artifact_id.strip():
+        raise EcosystemValidationError("artifact_id 不能为空", params={"field": "artifact_id"})
+
+    def _load(client: httpx.Client) -> tuple[Mapping[str, Any], dict[str, str]]:
+        index_doc = _fetch_market_index_doc(index_url, client=client)
+        selected = _select_market_entry(
+            index_doc,
+            artifact_id=artifact_id.strip(),
+            kind=kind,
+            version_or_revision=version_or_revision,
+        )
+        doc_urls = {
+            "readme_en": selected.get("readme_url"),
+            "readme_zh": selected.get("readme_zh_url"),
+            "changelog_en": selected.get("changelog_url"),
+            "changelog_zh": selected.get("changelog_zh_url"),
+        }
+        docs_out: dict[str, str] = {}
+        for doc_key, raw_url in doc_urls.items():
+            if not isinstance(raw_url, str) or not raw_url.strip():
+                continue
+            resolved = _resolve_market_item_url(index_url, raw_url)
+            text = _fetch_optional_doc_text(client, resolved)
+            if text is not None and text.strip():
+                docs_out[doc_key] = text
+        return selected, docs_out
+
+    if http_client is not None:
+        entry, docs = _load(http_client)
+    else:
+        with build_http_client() as client:
+            entry, docs = _load(client)
+
+    local = ecosystem_domain.get_artifact_by_stable_id(db, kind, str(entry["id"]))
+    local_payload = None
+    if local is not None:
+        install = next(
+            (
+                rec
+                for rec in ecosystem_domain.list_member_installs(db, user.id, kind=local.kind)
+                if rec.artifact_id == local.id
+            ),
+            None,
+        )
+        from iesplan.application.ecosystem.common import serialize_artifact
+
+        local_payload = serialize_artifact(local, install=install)
+
+    media_out: list[dict[str, Any]] = []
+    raw_media = entry.get("media")
+    if isinstance(raw_media, list):
+        for m in raw_media:
+            if not isinstance(m, Mapping) or not isinstance(m.get("url"), str):
+                continue
+            raw_url = str(m["url"])
+            rel_path = (
+                "assets/" + raw_url.split(".assets/", 1)[1]
+                if ".assets/" in raw_url
+                else raw_url
+            )
+            media_out.append(
+                {
+                    "path": rel_path,
+                    "url": _resolve_market_item_url(index_url, raw_url),
+                    "media_type": str(m.get("media_type") or "application/octet-stream"),
+                    "caption": dict(m.get("caption") or {})
+                    if isinstance(m.get("caption"), Mapping)
+                    else {},
+                }
+            )
+
+    raw_name = entry.get("name")
+    raw_compat = entry.get("compatibility")
+    raw_maintainer_email = entry.get("maintainer_email")
+    return {
+        "source": "market",
+        "item": {
+            "id": str(entry["id"]),
+            "kind": kind,
+            "version": str(entry["revision"]) if kind == "device_model" else str(entry["version"]),
+            "revision": int(entry["revision"]) if kind == "device_model" else None,
+            "name": dict(raw_name) if isinstance(raw_name, Mapping) else {},
+            "description": str(entry.get("description") or ""),
+            "publisher": str(entry.get("publisher") or ""),
+            "maintainer_email": (
+                raw_maintainer_email.strip().lower()
+                if isinstance(raw_maintainer_email, str) and raw_maintainer_email.strip()
+                else None
+            ),
+            "license": str(entry.get("license") or ""),
+            "compatibility": dict(raw_compat) if isinstance(raw_compat, Mapping) else {},
+            "consumes": list(entry.get("consumes") or ()),
+            "produces": list(entry.get("produces") or ()),
+            "sha256": str(entry["sha256"]),
+            "size_bytes": int(entry.get("size_bytes") or 0),
+        },
+        "local_artifact": local_payload,
+        "docs": docs,
+        "media": media_out,
+        "specs": {
+            "kind": kind,
+            "compatibility": dict(raw_compat) if isinstance(raw_compat, Mapping) else {},
+            "consumes": list(entry.get("consumes") or ()),
+            "produces": list(entry.get("produces") or ()),
+        },
+    }
 
 
 def install_from_market_case(

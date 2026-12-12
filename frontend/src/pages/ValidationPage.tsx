@@ -87,7 +87,7 @@ export default function ValidationPage() {
     (diag: Diagnostic): string | null => {
       const objType = diag.location?.object_type
       if (!objType) return null
-      if (objType === 'device' || objType === 'connection' || objType === 'model') {
+      if (objType === 'device' || objType === 'connection' || objType === 'model' || objType === 'tariff' || objType === 'binding' || objType === 'economic_binding' || objType === 'economics') {
         return `/projects/${projectId}/model`
       }
       if (objType === 'dataset' || objType === 'timeseries' || objType === 'data') {
@@ -97,8 +97,7 @@ export default function ValidationPage() {
         return `/projects/${projectId}/config`
       }
       if (objType === 'planning') return `/projects/${projectId}/planning`
-      if (objType === 'finance' || objType === 'tariff') return `/projects/${projectId}/finance`
-      if (objType === 'binding' || objType === 'economic_binding') return `/projects/${projectId}/bindings`
+      if (objType === 'finance') return `/projects/${projectId}/finance`
       return null
     },
     [projectId],

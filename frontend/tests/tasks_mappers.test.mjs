@@ -35,7 +35,7 @@ const tk = require('/tmp/b1-tasks.cjs')
     annual_net_flows: null, facts: { cap: { axis: 'scalar', unit: 'CNY', values: ['1.00000000000000001'] } } },
     facts: { limit: { kind: 'declared_fact', id: 'cap' } }, comparability: { service_basis: 'same', differences: 'none' } }
   const form = { ...tk.DEFAULT_FORM, constructionPeriod: '0', operationYears: '1', discountRate: '0.08',
-    constructionPayments: '[{"t":0,"ratio":1}]', maintenanceExpenses: '[]', comparison: JSON.stringify(comparison) }
+    constructionPayments: '[{"t":0,"ratio":1}]', comparison: JSON.stringify(comparison) }
   check('F3 comparison document submitted unchanged', JSON.stringify(tk.parseEvaluation(form)?.comparison) === JSON.stringify(comparison))
   check('F3 comparison working roundtrip', tk.formFromWorking(tk.workingOfForm(form)).comparison === form.comparison)
   check('F3 frozen object restores to document without loss', JSON.stringify(JSON.parse(tk.formFromWorking({
@@ -207,9 +207,9 @@ const PAYMENTS = JSON.stringify([{ t: 0, ratio: '0.6' }, { t: 1, ratio: '0.4' }]
 
 // 10. working 往返(calc)
 {
-  const f = { ...tk.DEFAULT_FORM, constructionPeriod: '1', operationYears: '1', discountRate: '0.08', constructionPayments: PAYMENTS, maintenanceExpenses: '[]' }
+  const f = { ...tk.DEFAULT_FORM, constructionPeriod: '1', operationYears: '1', discountRate: '0.08', constructionPayments: PAYMENTS }
   const w = tk.workingOfForm(f)
-  check('working 键 snake_case', w.task_type === 'calc' && w.construction_period === '1' && !('dataset_ids' in w))
+  check('working 键 snake_case 且不含 maintenance_expenses', w.task_type === 'calc' && w.construction_period === '1' && !('dataset_ids' in w) && !('maintenance_expenses' in w))
   const back = tk.formFromWorking(w)
   check('working 往返文本', back.constructionPeriod === '1' && back.discountRate === '0.08')
   check('付款文本原文往返', back.constructionPayments === PAYMENTS)
@@ -218,16 +218,17 @@ const PAYMENTS = JSON.stringify([{ t: 0, ratio: '0.6' }, { t: 1, ratio: '0.4' }]
 }
 // 11. 空串不静默变 0(解析前判空)
 {
-  const f = { ...tk.DEFAULT_FORM, constructionPeriod: '', operationYears: '1', discountRate: '0.08', constructionPayments: PAYMENTS, maintenanceExpenses: '[]' }
+  const f = { ...tk.DEFAULT_FORM, constructionPeriod: '', operationYears: '1', discountRate: '0.08', constructionPayments: PAYMENTS }
   check('起始年空值拒绝', tk.parseEvaluation(f) === null)
   const g = { ...f, constructionPeriod: '0', discountRate: '' }
   check('折现率空值拒绝', tk.parseEvaluation(g) === null)
 }
 // 12. 评价解析口径
 {
-  const f = { ...tk.DEFAULT_FORM, constructionPeriod: '1', operationYears: '2', discountRate: '0.080', constructionPayments: PAYMENTS, maintenanceExpenses: '[]' }
+  const f = { ...tk.DEFAULT_FORM, constructionPeriod: '1', operationYears: '2', discountRate: '0.080', constructionPayments: PAYMENTS }
   const p = tk.parseEvaluation(f)
   check('E=K+N 派生', p !== null && p.evaluation_years === 3 && p.construction_period === 1 && p.operation_years === 2)
+  check('1.8.0 解析不含 maintenance_expenses', p !== null && !('maintenance_expenses' in p))
   check('折现率 0..1 接受', p !== null && p.discount_rate === 0.08)
   const bad = { ...f, discountRate: '1.5' }
   check('折现率越界拒绝', tk.parseEvaluation(bad) === null)
@@ -241,32 +242,15 @@ const PAYMENTS = JSON.stringify([{ t: 0, ratio: '0.6' }, { t: 1, ratio: '0.4' }]
   const f = { ...tk.DEFAULT_FORM, constructionPeriod: ' +2 ', operationYears: '3' }
   check('独立年限展示接受规范数值写法', tk.deriveEvaluationYears(f) === 5)
   check('其他字段未填仍禁止提交', tk.parseEvaluation(f) === null)
-  const badOther = { ...f, discountRate: '2', constructionPayments: 'bad', maintenanceExpenses: 'bad' }
+  const badOther = { ...f, discountRate: '2', constructionPayments: 'bad' }
   check('其他字段非法不影响 E', tk.deriveEvaluationYears(badOther) === 5 && tk.parseEvaluation(badOther) === null)
   for (const [key, value] of [['constructionPeriod', ''], ['constructionPeriod', '-1'], ['constructionPeriod', '0.5'], ['operationYears', '0'], ['operationYears', 'no']]) {
     check(`非法年限不展示 E: ${key}=${value}`, tk.deriveEvaluationYears({ ...f, [key]: value }) === null)
   }
 }
-// ISSUE-06 S1: JSON 维护关联项在工作态、提交态与载入态保留同年顺序。
-{
-  const expenses = [
-    { year: 2, amount: '0', currency: 'CNY', terms: [
-      { kind: 'scale_unit_cost', instance_id: 'bat1', property: 'capacity_kwh', unit_cost: { value: '3.25', unit: 'CNY/kWh' } },
-      { kind: 'cost_component_share', instance_id: 'bat1', component: 'upfront_capex', ratio: 0.2 },
-    ] },
-    { year: 2, amount: '100', currency: 'CNY', terms: [] },
-  ]
-  const f = { ...tk.DEFAULT_FORM, constructionPeriod: '0', operationYears: '2', discountRate: '0.08', constructionPayments: '[{"t":0,"ratio":1}]', maintenanceExpenses: JSON.stringify(expenses) }
-  const parsed = tk.parseEvaluation(f)
-  check('关联项提交保持有序列表', parsed !== null && JSON.stringify(parsed.maintenance_expenses) === JSON.stringify(expenses))
-  const working = tk.workingOfForm(f)
-  check('编辑态原文无损保存', working.maintenance_expenses === f.maintenanceExpenses)
-  const restored = tk.formFromWorking({ ...working, maintenance_expenses: expenses })
-  check('冻结列表载入再次提交不丢关联项', JSON.stringify(tk.parseEvaluation(restored)?.maintenance_expenses) === JSON.stringify(expenses))
-}
 // 13. 提交装配
 {
-  const f = { ...tk.DEFAULT_FORM, constructionPeriod: '1', operationYears: '1', discountRate: '0.08', constructionPayments: PAYMENTS, maintenanceExpenses: '[]' }
+  const f = { ...tk.DEFAULT_FORM, constructionPeriod: '1', operationYears: '1', discountRate: '0.08', constructionPayments: PAYMENTS }
   const input = tk.buildInput(f, 4, 2)
   check('提交顶层 evaluation', input.evaluation !== undefined && input.evaluation.evaluation_years === 2)
   check('提交 config_revision', input.config_revision === 2)
@@ -281,8 +265,8 @@ const PAYMENTS = JSON.stringify([{ t: 0, ratio: '0.6' }, { t: 1, ratio: '0.4' }]
 {
   check(
     '评价摘要',
-    tk.describeFrozenEvaluation({ evaluation_years: 2, construction_period: 1, operation_years: 1, discount_rate: 0.08, construction_payments: [{}, {}], maintenance_expenses: [], confirmed_by: 3, confirmed_at: '2026-10-16T10:00:00Z' }) ===
-      'E2 · K1 · N1 · r0.08 · 付款2笔 · 维护0笔 · 确认人#3 · 2026-10-16T10:00:00Z',
+    tk.describeFrozenEvaluation({ evaluation_years: 2, construction_period: 1, operation_years: 1, discount_rate: 0.08, construction_payments: [{}, {}], confirmed_by: 3, confirmed_at: '2026-10-16T10:00:00Z' }) ===
+      'E2 · K1 · N1 · r0.08 · 付款2笔 · 确认人#3 · 2026-10-16T10:00:00Z',
   )
   check('评价缺席占位', tk.describeFrozenEvaluation({}) === '—')
   check('配置摘要', tk.describeFrozenConfig({ mode: 'planning', generator: 'g', solver: 'highs', config_ref: { revision: 2 } }) === 'planning · g · highs · revision v2')
@@ -300,14 +284,14 @@ const PAYMENTS = JSON.stringify([{ t: 0, ratio: '0.6' }, { t: 1, ratio: '0.4' }]
   check('旧 task_type 收敛为 calc', legacy.type === 'calc' && legacy.constructionPeriod === '1')
 }
 
-// Field diagnostics and submission parsing share one basic input boundary.
+// Field diagnostics and submission parsing share one basic input boundary (4 required fields in 1.8.0).
 {
   const valid = { ...tk.DEFAULT_FORM, constructionPeriod: '0', operationYears: '1',
-    discountRate: '0.08', constructionPayments: '[{"t":0,"ratio":1}]', maintenanceExpenses: '[]' }
-  check('empty form identifies all five required fields', Object.keys(tk.evaluationFieldErrors(tk.DEFAULT_FORM)).length === 5)
+    discountRate: '0.08', constructionPayments: '[{"t":0,"ratio":1}]' }
+  check('empty form identifies all four required fields', Object.keys(tk.evaluationFieldErrors(tk.DEFAULT_FORM)).length === 4)
   check('valid fields have no diagnostics', Object.keys(tk.evaluationFieldErrors(valid)).length === 0)
   for (const [field, value] of [['constructionPeriod', '-1'], ['operationYears', '1.5'],
-    ['discountRate', 'Infinity'], ['constructionPayments', '{}'], ['maintenanceExpenses', 'not json']]) {
+    ['discountRate', 'Infinity'], ['constructionPayments', '{}']]) {
     const form = { ...valid, [field]: value }
     const errors = tk.evaluationFieldErrors(form)
     check(`invalid ${field} is located and blocks parsing`, Object.keys(errors).length === 1 && !!errors[field] && tk.parseEvaluation(form) === null)

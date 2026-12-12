@@ -3,8 +3,8 @@
  * 支持新建、打开、归档/撤销归档、删除(明确确认)。
  *
  * 权限规则(后端仍会权威校验,此处仅为可用性提示):
- * - 仅所有者可执行归档/删除等管理操作;共享通过项目包导出/导入完成。
- * - 管理员不持有项目, 不可创建项目(仅负责账号与系统管理)。
+ * - 工程师与管理员均可创建并持有自己的业务项目(仅所有者可执行编辑/克隆/归档/删除等操作);
+ *   跨用户共享通过项目包导出/导入完成。
  *
  * 键盘可达性:
  * - 列表行可 Tab 聚焦,Enter / Space 打开项目(行内按钮独立聚焦)。
@@ -13,7 +13,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
-import { useNavigate, useOutletContext } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 
 import {
   CloneProjectDialog,
@@ -68,7 +68,6 @@ const BASELINE_RESOLUTIONS: BaselineResolution[] = ['15min', '30min', '1h']
 export default function ProjectsPage() {
   const { t } = useI18n()
   const navigate = useNavigate()
-  const { isAdmin } = useOutletContext<{ isAdmin: boolean | null }>() as { isAdmin: boolean | null }
 
   // 列表
   const [projects, setProjects] = useState<Project[]>([])
@@ -296,16 +295,14 @@ export default function ProjectsPage() {
     <div className="ies-content--wide">
       <div className="ies-page-header">
         <h1 className="ies-page-title">{t('ies.nav.projects')}</h1>
-        {isAdmin === false ? (
-          <div className="ies-flex">
-            <Button variant="primary" icon="plus" onClick={() => setCreateOpen(true)}>
-              {t('ies.project.new')}
-            </Button>
-            <Button variant="secondary" icon="upload" onClick={() => setImportOpen(true)}>
-              {t('ies.import.open_button')}
-            </Button>
-          </div>
-        ) : null}
+        <div className="ies-flex">
+          <Button variant="primary" icon="plus" onClick={() => setCreateOpen(true)}>
+            {t('ies.project.new')}
+          </Button>
+          <Button variant="secondary" icon="upload" onClick={() => setImportOpen(true)}>
+            {t('ies.import.open_button')}
+          </Button>
+        </div>
       </div>
 
       {notice ? (
@@ -358,19 +355,15 @@ export default function ProjectsPage() {
           <Spinner label={t('ies.common.loading')} />
         </div>
       ) : sortedProjects.length === 0 ? (
-        isAdmin === true ? (
-          <EmptyState icon="info" title={t('ies.project.empty_admin')} />
-        ) : isAdmin === false ? (
-          <EmptyState
-            icon="info"
-            title={t('ies.project.empty')}
-            action={
-              <Button variant="primary" icon="plus" onClick={() => setCreateOpen(true)}>
-                {t('ies.project.new')}
-              </Button>
-            }
-          />
-        ) : null
+        <EmptyState
+          icon="info"
+          title={t('ies.project.empty')}
+          action={
+            <Button variant="primary" icon="plus" onClick={() => setCreateOpen(true)}>
+              {t('ies.project.new')}
+            </Button>
+          }
+        />
       ) : (
         <Card flush>
           <Table>

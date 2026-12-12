@@ -5,7 +5,9 @@
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import type { EngineeringLocale, EngineeringSemantics } from '../../types'
 import type {
+  ArtifactDocsDto,
   ArtifactKindDto,
+  ArtifactMediaItemDto,
   LocalArtifactDto,
   MarketIndexItemDto,
   MarketModeDto,
@@ -37,6 +39,10 @@ export interface UnifiedCatalogEntry {
   sha256: string | null
   sizeBytes: number | null
   readmeUrl: string | null
+  readmeZhUrl: string | null
+  changelogUrl: string | null
+  changelogZhUrl: string | null
+  media: ArtifactMediaItemDto[]
   memberState: MemberArtifactStateDto
   localArtifact: LocalArtifactDto | null
   updateAvailable: boolean
@@ -155,8 +161,13 @@ export function mergeCatalogEntries(params: {
 
   if (marketMode === 'online') {
     const latestRemoteByKey = new Map<string, MarketIndexItemDto>()
+    const exactRemoteByKeyVer = new Map<string, MarketIndexItemDto>()
     for (const m of marketItems) {
       const key = `${m.kind}:${m.id}`
+      const mVer = m.kind === 'device_model' ? String(m.revision ?? '') : (m.version ?? '')
+      if (mVer) {
+        exactRemoteByKeyVer.set(`${key}@${mVer}`, m)
+      }
       const prev = latestRemoteByKey.get(key)
       if (!prev || isNewerMarketEntry(m, prev)) {
         latestRemoteByKey.set(key, m)
@@ -174,26 +185,55 @@ export function mergeCatalogEntries(params: {
           : 'local_uninstalled'
         : m.member_state
       const remoteVer = versionDisplayForMarket(m)
+      const exactMatch = localReady && local ? exactRemoteByKeyVer.get(`${key}@${local.version}`) ?? null : null
+      const activeRemote = localReady && local ? exactMatch : m
+      const localNames = localReady && local ? localizedFromMetadata(meta, m.id) : null
+      const displayNameZh = localReady
+        ? (localNames && localNames.zh !== m.id ? localNames.zh : '') || activeRemote?.name?.zh_cn || activeRemote?.name?.en_us || m.id
+        : m.name?.zh_cn || m.name?.en_us || m.id
+      const displayNameEn = localReady
+        ? (localNames && localNames.en !== m.id ? localNames.en : '') || activeRemote?.name?.en_us || activeRemote?.name?.zh_cn || m.id
+        : m.name?.en_us || m.name?.zh_cn || m.id
+      const localPublisher = typeof meta.publisher === 'string' && meta.publisher.trim() ? meta.publisher.trim() : null
+      const localMaintainerEmail =
+        typeof meta.maintainer_email === 'string' && meta.maintainer_email.trim() ? meta.maintainer_email.trim() : null
+      const remoteMaintainerEmail =
+        typeof activeRemote?.maintainer_email === 'string' && activeRemote.maintainer_email.trim()
+          ? activeRemote.maintainer_email.trim()
+          : null
       out.push({
         key,
         id: m.id,
         kind: m.kind,
         versionOrRevision: localReady && local ? versionDisplayForLocal(local) : remoteVer,
-        displayNameZh: m.name?.zh_cn || m.name?.en_us || m.id,
-        displayNameEn: m.name?.en_us || m.name?.zh_cn || m.id,
-        description: m.description,
-        publisher: m.publisher,
-        maintainerEmail:
-          typeof m.maintainer_email === 'string' && m.maintainer_email.trim()
-            ? m.maintainer_email.trim()
-            : null,
-        license: m.license,
-        compatibility: m.compatibility ?? {},
-        consumes: Array.isArray(m.consumes) ? m.consumes : Array.isArray(meta.consumes) ? (meta.consumes as string[]) : [],
-        produces: Array.isArray(m.produces) ? m.produces : Array.isArray(meta.produces) ? (meta.produces as string[]) : [],
-        sha256: m.sha256,
-        sizeBytes: m.size_bytes,
-        readmeUrl: m.readme_url ?? null,
+        displayNameZh,
+        displayNameEn,
+        description: localReady
+          ? (typeof meta.description === 'string' && meta.description ? meta.description : activeRemote?.description ?? '')
+          : m.description,
+        publisher: localReady ? (localPublisher ?? activeRemote?.publisher ?? null) : (m.publisher ?? null),
+        maintainerEmail: localReady ? (localMaintainerEmail ?? remoteMaintainerEmail) : remoteMaintainerEmail,
+        license: localReady
+          ? (typeof meta.license === 'string' && meta.license ? meta.license : activeRemote?.license ?? null)
+          : m.license,
+        compatibility: localReady
+          ? (meta.compatibility && typeof meta.compatibility === 'object' && !Array.isArray(meta.compatibility)
+            ? (meta.compatibility as Record<string, string>)
+            : activeRemote?.compatibility ?? {})
+          : (m.compatibility ?? {}),
+        consumes: localReady
+          ? (Array.isArray(meta.consumes) ? (meta.consumes as string[]) : Array.isArray(activeRemote?.consumes) ? activeRemote!.consumes! : [])
+          : (Array.isArray(m.consumes) ? m.consumes : []),
+        produces: localReady
+          ? (Array.isArray(meta.produces) ? (meta.produces as string[]) : Array.isArray(activeRemote?.produces) ? activeRemote!.produces! : [])
+          : (Array.isArray(m.produces) ? m.produces : []),
+        sha256: activeRemote?.sha256 ?? null,
+        sizeBytes: activeRemote?.size_bytes ?? null,
+        readmeUrl: activeRemote?.readme_url ?? null,
+        readmeZhUrl: activeRemote?.readme_zh_url ?? null,
+        changelogUrl: activeRemote?.changelog_url ?? null,
+        changelogZhUrl: activeRemote?.changelog_zh_url ?? null,
+        media: Array.isArray(activeRemote?.media) ? activeRemote!.media! : [],
         memberState,
         localArtifact: local,
         updateAvailable: Boolean(m.update_available),
@@ -217,8 +257,9 @@ export function mergeCatalogEntries(params: {
       displayNameZh: names.zh,
       displayNameEn: names.en,
       description: typeof meta.description === 'string' ? meta.description : '',
-      publisher: null,
-      maintainerEmail: null,
+      publisher: typeof meta.publisher === 'string' && meta.publisher.trim() ? meta.publisher.trim() : null,
+      maintainerEmail:
+        typeof meta.maintainer_email === 'string' && meta.maintainer_email.trim() ? meta.maintainer_email.trim() : null,
       license: typeof meta.license === 'string' ? meta.license : null,
       compatibility:
         meta.compatibility && typeof meta.compatibility === 'object' && !Array.isArray(meta.compatibility)
@@ -229,6 +270,10 @@ export function mergeCatalogEntries(params: {
       sha256: null,
       sizeBytes: null,
       readmeUrl: null,
+      readmeZhUrl: null,
+      changelogUrl: null,
+      changelogZhUrl: null,
+      media: [],
       memberState: art.installed ? 'local_installed' : 'local_uninstalled',
       localArtifact: art,
       updateAvailable: false,
@@ -426,4 +471,25 @@ export function formatArtifactDiagnostics(diagnostics: Record<string, unknown> |
   }
   const keys = Object.keys(diagnostics)
   return keys.length > 0 ? JSON.stringify(diagnostics) : null
+}
+
+/** 按当前界面语言选择说明或更新记录文本，缺失时显式回退至另一可用语言。 */
+export function pickLocalizedDoc(
+  docs: ArtifactDocsDto | null | undefined,
+  docKind: 'readme' | 'changelog',
+  locale: 'zh' | 'en',
+): { content: string | null; fallbackLocale: 'zh' | 'en' | null } {
+  if (!docs) return { content: null, fallbackLocale: null }
+  const zhKey = docKind === 'readme' ? 'readme_zh' : 'changelog_zh'
+  const enKey = docKind === 'readme' ? 'readme_en' : 'changelog_en'
+  const zhVal = typeof docs[zhKey] === 'string' && docs[zhKey]?.trim() ? docs[zhKey]! : null
+  const enVal = typeof docs[enKey] === 'string' && docs[enKey]?.trim() ? docs[enKey]! : null
+  if (locale === 'zh') {
+    if (zhVal) return { content: zhVal, fallbackLocale: null }
+    if (enVal) return { content: enVal, fallbackLocale: 'en' }
+    return { content: null, fallbackLocale: null }
+  }
+  if (enVal) return { content: enVal, fallbackLocale: null }
+  if (zhVal) return { content: zhVal, fallbackLocale: 'zh' }
+  return { content: null, fallbackLocale: null }
 }

@@ -530,16 +530,7 @@ def _prepare_predict_project(
         vids[dev] = make_version(db, client, pid, user, f"{dev}历史", raw)
     view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
     revision = view["draft"]["revision"]
-    commands = [
-        {
-            "id": f"c-bind-{dev}",
-            "unit": "dataset",
-            "type": "dataset.bind",
-            "payload": {"dataset_version_id": vid, "role": "main"},
-        }
-        for dev, vid in vids.items()
-    ]
-    commands.append(
+    commands: list[dict] = [
         {
             "id": "fixture-declare-grid",
             "unit": "model",
@@ -552,7 +543,7 @@ def _prepare_predict_project(
                 "position": {"x": 0.0, "y": 0.0},
             },
         }
-    )
+    ]
     for i, (dev, target_type, _history) in enumerate(targets):
         commands.append(
             {

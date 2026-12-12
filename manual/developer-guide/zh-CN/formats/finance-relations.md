@@ -102,11 +102,11 @@ cash_movements:
 | 字段 | 规则 |
 |---|---|
 | `basis_from` | 引用 `movement` 的 `net_basis`（`{kind: "movement", id, basis: "net_basis", period}`），或引用仅由 `movement` `net_basis` 项组成的纯线性加权组合 `amount`（`{kind: "amount", id, period: {kind: "scalar"}}`，其 `constant` 必须为 `"0"` 且各项系数非负） |
-| `tax_category` | 必填，引用 `EffectiveFinanceConfig.tax_categories` 中 `kind: capital` 的折旧科目 ID——**此处仅消费该科目的 `depreciation`（直线折旧年限、残值率与 `salvage_recovery`），绝不二次拆算进项 VAT** |
+| `tax_category` | 必填，引用 `EffectiveFinanceConfig.tax_categories` 中 `kind: capital` 的折旧科目 ID——**此处仅消费该科目的 `depreciation`（直线折旧年限、残值率与 `salvage_recovery`），绝不二次拆算进项增值税** |
 | `capitalized_at` | 必填 `TimePoint`（资本化时点：按评价年 `{kind: "financial_year", year}` 时须满足 `year < K + available_from`；按税务月 `{kind: "tax_month", month}` 时须满足 `month <= 12 * (K + available_from - 1)`） |
 | `available_from` | 必填正整数运营年（`1..N`，最早开始计提直线折旧的运营年度） |
 
-- **进项 VAT 与所得税扣除唯一职责防重**：被 `assets` 引用的底层 `cash_movements` 负责且仅负责确认一次进项 VAT（无增值税填 `tax_category: null`；含可抵进项增值税时绑定 `cit_included: false` 的 `operating` 科目按发生期进抵扣池），`assets` 只对其剔除进项后的 `net_basis` 计提折旧，严禁绑定 `cit_included: true` 导致当期费用化与资本化折旧双重扣除；同一 `cash_movements` 发生项被各 `assets` 分配的总份额不得超过 `1`。示例（`CNY`、`K=1`、`E>=2`）：
+- **进项增值税与所得税扣除唯一职责防重**：被 `assets` 引用的底层 `cash_movements` 负责且仅负责确认一次进项增值税（无增值税填 `tax_category: null`；含可抵进项增值税时绑定 `cit_included: false` 的 `operating` 科目按发生期进抵扣池），`assets` 只对其剔除进项后的 `net_basis` 计提折旧，严禁绑定 `cit_included: true` 导致当期费用化与资本化折旧双重扣除；同一 `cash_movements` 发生项被各 `assets` 分配的总份额不得超过 `1`。示例（`CNY`、`K=1`、`E>=2`）：
 
 ```yaml
 amounts:

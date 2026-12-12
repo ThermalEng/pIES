@@ -85,8 +85,8 @@ def _create_project(
 ) -> ProjectRecord:
     """创建项目: 创建者即所有者, 同事务创建初始草稿(revision=1，domain-model §项目聚合)。
 
-    业务规则: 管理员不持有业务项目(仅负责账号与系统管理), 创建一律拒绝
-    (403, PERM-DENIED-001 标准信封); 普通工程师行为不变。
+    业务规则: 工程师与管理员均可创建并持有自己的业务项目(单账号本地部署可直接由管理员
+    完成全流程建模、计算与 MCP 协同); 管理员对他人项目仍仅具只读查看与生命周期管理权限。
     名称全局唯一(uq_projects_name), 冲突抛 ConflictError。
     项目计算基线(0.6.5 事项 1): 创建时必须显式提供 resolution/start_year/
     scenario_mode 三字段, 缺失或非法一律拒绝(PROJ-BASE-001), 不静默使用
@@ -94,11 +94,6 @@ def _create_project(
     基线字段不提供默认值，必须由创建用例显式传入。
     基线创建后无任何更新入口, 数据库层另有不可变触发器(Postgres)。
     """
-    if is_admin(db, user):
-        raise ForbiddenError(
-            "管理员不持有项目, 不可创建项目",
-            params={"role": "admin"},
-        )
     name = (name or "").strip()
     if not name:
         raise InvalidRequestError("项目名称不能为空", code="PROJ-CMD-001")
@@ -216,12 +211,10 @@ def list_visible_projects(db: Session, user: UserRecord, status: str | None = No
     """我的项目列表(仅所有者, 不含已删除; 支持按状态筛选)。
 
     项目只属于所有者；共享通过项目包导出/导入完成（domain-model §项目聚合/§对象生命周期）。
-    业务规则: 管理员不持有业务项目(仅负责账号与系统管理), 一律返回空列表;
-    普通工程师可按状态筛选(status: 'active' 进行中 / 'archived' 已归档 /
-    None 全部未删除), 筛选在数据库查询中完成。
+    业务规则: 工程师与管理员均返回自己拥有的未删除项目(status: 'active' 进行中 /
+    'archived' 已归档 / None 全部未删除), 筛选在数据库查询中完成；全站项目总览仍走
+    ``list_all_projects_case``。
     """
-    if is_admin(db, user):
-        return []
     statuses = [status] if status in ("active", "archived") else ["active", "archived"]
     page = project_domain.list_projects(db, owner_id=user.id, statuses=statuses)
     return [{**project_to_dict(p), "my_role": "owner"} for p in page.items]
@@ -465,11 +458,10 @@ def _update_draft(
         cid = cmd.get("id") if isinstance(cmd.get("id"), str) and cmd.get("id") else None
         try:
             _validate_command_scope(cmd, project_id, command_index=idx)
-            if cmd.get("type") == "dataset.bind" and isinstance(cmd.get("payload"), dict):
-                _validate_dataset_bind(db, project_id, cmd["payload"])
             if cmd.get("type") == "model.upsert_device" and isinstance(cmd.get("payload"), dict):
                 _validate_device_type_ref(db, content, cmd["payload"], user_id=user.id)
                 cmd = _with_created_source_bindings(db, content, cmd)
+                _validate_device_dataset_refs(db, project_id, cmd["payload"])
             result = _apply_command(content, cmd, command_index=idx)
         except InvalidRequestError as exc:
             if exc.location is None:
@@ -746,56 +738,37 @@ def _cmd_layout_patch(content: dict, payload: dict) -> dict:
     return {"stored": True}
 
 
-def _validate_dataset_bind(db: Session, project_id: int, payload: dict) -> None:
-    """dataset.bind 输入边界: 版本必须存在且归属本项目(宪法 §2.6)。
+def _validate_device_dataset_refs(db: Session, project_id: int, payload: dict) -> None:
+    """设备预定义接口 dataset_version_id 输入边界: 版本必须存在且归属本项目(宪法 §2.6)。
 
-    在命令应用前经 dataset 域公开门面确认；失败当场返回业务错误，
-    不创建新草稿、不写入绑定。非整数 id 交由内容命令守卫报错。
+    在命令应用前经 dataset 域公开门面确认；跨项目或不存在版本当场返回 400 PROJ-CMD-005，
+    不创建新草稿。
     """
-    dvid = payload.get("dataset_version_id")
-    if not isinstance(dvid, int):
+    params = payload.get("params")
+    if not isinstance(params, dict):
         return
-    version = dataset_domain.get_version(db, dvid)
-    if version is None:
-        raise InvalidRequestError(
-            "绑定的数据集版本不存在",
-            code="PROJ-CMD-005",
-            params={"dataset_version_id": dvid},
-        )
-    if version.dataset_id not in dataset_domain.list_dataset_ids(db, project_id):
-        raise InvalidRequestError(
-            "数据集版本不属于本项目，不可绑定",
-            code="PROJ-CMD-005",
-            params={"dataset_version_id": dvid, "project_id": project_id},
-        )
-
-
-def _cmd_dataset_bind(content: dict, payload: dict) -> dict:
-    """绑定数据集版本(domain-model §数据集/§项目聚合的契约表示)。"""
-    dvid = payload.get("dataset_version_id")
-    if not isinstance(dvid, int):
-        raise InvalidRequestError("dataset.bind 需要整数 dataset_version_id", code="PROJ-CMD-005")
-    bindings = content["dataset_bindings"]
-    if any(b.get("dataset_version_id") == dvid for b in bindings):
-        return {"dataset_version_id": dvid, "bound": True, "duplicate": True}
-    entry = {"dataset_version_id": dvid}
-    for key in ("role", "note", "dataset_id"):
-        if key in payload:
-            entry[key] = payload[key]
-    bindings.append(entry)
-    return {"dataset_version_id": dvid, "bound": True}
-
-
-def _cmd_dataset_unbind(content: dict, payload: dict) -> dict:
-    """解除数据集版本绑定。"""
-    dvid = payload.get("dataset_version_id")
-    bindings = content["dataset_bindings"]
-    if not any(b.get("dataset_version_id") == dvid for b in bindings):
-        raise InvalidRequestError(
-            "数据集绑定不存在", code="PROJ-CMD-005", params={"dataset_version_id": dvid}
-        )
-    content["dataset_bindings"] = [b for b in bindings if b.get("dataset_version_id") != dvid]
-    return {"dataset_version_id": dvid, "unbound": True}
+    project_ds_ids: set[int] | None = None
+    for decl in params.values():
+        if not isinstance(decl, dict):
+            continue
+        dvid = decl.get("dataset_version_id")
+        if not isinstance(dvid, int) or isinstance(dvid, bool):
+            continue
+        version = dataset_domain.get_version(db, dvid)
+        if version is None:
+            raise InvalidRequestError(
+                "设备引用的数据集版本不存在",
+                code="PROJ-CMD-005",
+                params={"dataset_version_id": dvid},
+            )
+        if project_ds_ids is None:
+            project_ds_ids = set(dataset_domain.list_dataset_ids(db, project_id))
+        if version.dataset_id not in project_ds_ids:
+            raise InvalidRequestError(
+                "数据集版本不属于本项目，不可引用",
+                code="PROJ-CMD-005",
+                params={"dataset_version_id": dvid, "project_id": project_id},
+            )
 
 
 def _cmd_config_patch(content: dict, payload: dict) -> dict:
@@ -876,8 +849,6 @@ _COMMAND_HANDLERS.update(
         "model.upsert_connection": _cmd_model_upsert_connection,
         "model.remove_connection": _cmd_model_remove_connection,
         "layout.patch": _cmd_layout_patch,
-        "dataset.bind": _cmd_dataset_bind,
-        "dataset.unbind": _cmd_dataset_unbind,
         "config.patch": _cmd_config_patch,
         "config.set_variable": _cmd_config_set_variable,
         "project.set_language": _cmd_project_set_language,

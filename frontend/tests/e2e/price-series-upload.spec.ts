@@ -2,8 +2,8 @@
 //
 // - 价格 CSV 经上传对话框同口上传：头扫描识别 price-series（文件分辨率
 //   只读行可见，字段/UTC 偏移隐藏），与 device-data 同一自描述路径；
-// - 上传成功后结果面板显示可复制的价格对象 ID（财务 time_series.ref
-//   即填该值）；关闭后打开版本详情仍可见同一 oid（DB 版本行持久化，
+// - 上传成功后结果面板显示可复制的价格对象 ID（存量设备端口能源计价
+//   time_series.ref / monthly_daily.months[].ref 即填该值）；关闭后打开版本详情仍可见同一 oid（DB 版本行持久化，
 //   非仅上传返回体）；刷新页面后复查仍可见。
 // F3 复制语义收口：成功态只在真实复制成功后出现；复制不可用时给出
 // 可见失败反馈（结果面板与版本详情共用同一局部复制块）。
@@ -47,7 +47,7 @@ async function prepareProject(browser: Browser, tag: string): Promise<{ username
       schema_version: '1.0.0',
       mode: 'planning',
       predictions: [],
-      generator: 'ies.generator.highs_milp@1.1.0',
+      generator: 'ies.generator.highs_milp@1.2.0',
       solver: 'ies.solver.highs@1.16.1',
       algorithm: null,
       evaluators: [],

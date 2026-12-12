@@ -24,6 +24,8 @@ from pies_market._common import MarketValidationError, load_strict_yaml
 from pies_market._contracts import (
     MarketError,
     check_relative_path,
+    collect_dir_docs_and_media,
+    default_media_caption,
     pack_plugin_package,
     validate_plugin_package,
     write_json_file,
@@ -202,6 +204,38 @@ def build_official_suite_bundle(
             child.unlink()
 
     entries: list[dict[str, Any]] = []
+
+    def _copy_suite_docs_and_media(
+        stable_id: str,
+        primary_dir: Path,
+        *,
+        fallback_dir: Path | None = None,
+    ) -> tuple[dict[str, str], list[dict[str, Any]]]:
+        docs_map, media_paths = collect_dir_docs_and_media(primary_dir, fallback_dir=fallback_dir)
+        docs_out: dict[str, str] = {}
+        media_out: list[dict[str, Any]] = []
+        base_rel = Path("docs") / stable_id
+        for key, src_doc in docs_map.items():
+            rel_doc = (base_rel / src_doc.name).as_posix()
+            dst_doc = output_root / rel_doc
+            dst_doc.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_doc, dst_doc)
+            docs_out[key] = rel_doc
+        for sub_rel, abs_path, media_type in media_paths:
+            rel_media = (base_rel / "assets" / sub_rel).as_posix()
+            dst_media = output_root / rel_media
+            dst_media.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(abs_path, dst_media)
+            media_out.append(
+                {
+                    "path": f"assets/{sub_rel}",
+                    "file": rel_media,
+                    "media_type": media_type,
+                    "caption": default_media_caption(sub_rel),
+                }
+            )
+        return docs_out, media_out
+
     for stable_id in selected_ids:
         id_dir = ies_root / stable_id
         if not id_dir.is_dir():
@@ -222,14 +256,18 @@ def build_official_suite_bundle(
             raw_bytes = src_yaml.read_bytes()
             rel_file = f"{stable_id}-r{rev}.device.yaml"
             (output_root / rel_file).write_bytes(raw_bytes)
-            entries.append(
-                {
-                    "id": stable_id,
-                    "kind": kind,
-                    "revision": rev,
-                    "file": rel_file,
-                }
-            )
+            docs_out, media_out = _copy_suite_docs_and_media(stable_id, ver_dir)
+            entry_doc: dict[str, Any] = {
+                "id": stable_id,
+                "kind": kind,
+                "revision": rev,
+                "file": rel_file,
+            }
+            if docs_out:
+                entry_doc["docs"] = docs_out
+            if media_out:
+                entry_doc["media"] = media_out
+            entries.append(entry_doc)
         else:
             version = str(meta["version"])
             rel_file = f"{stable_id}-{version}.algorithm.zip"
@@ -251,14 +289,20 @@ def build_official_suite_bundle(
                     run_validate=False,
                     require_market_fields=True,
                 )
-            entries.append(
-                {
-                    "id": stable_id,
-                    "kind": kind,
-                    "version": version,
-                    "file": rel_file,
-                }
+            docs_out, media_out = _copy_suite_docs_and_media(
+                stable_id, ver_dir / "plugin", fallback_dir=ver_dir
             )
+            entry_doc = {
+                "id": stable_id,
+                "kind": kind,
+                "version": version,
+                "file": rel_file,
+            }
+            if docs_out:
+                entry_doc["docs"] = docs_out
+            if media_out:
+                entry_doc["media"] = media_out
+            entries.append(entry_doc)
 
     manifest: dict[str, Any] = {
         "schema": OFFICIAL_SUITE_MANIFEST_SCHEMA,

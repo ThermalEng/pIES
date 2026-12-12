@@ -51,11 +51,20 @@ const specOf = (typeId) =>
 // deviceFromDraft
 // ---------------------------------------------------------------------------
 const hp = cm.deviceFromDraft(
-  { name: 'hp1', device_type: 'ies.device.heat_pump', kind: 'new', params: { cop: 3.5 } },
+  {
+    name: 'hp1',
+    device_type: 'ies.device.heat_pump',
+    kind: 'new',
+    params: { cop: 3.5 },
+    economics: {
+      construction: [{ id: 'equip', tax_category: 'cap_equip', fixed: { value: '1000', unit: 'CNY' } }],
+    },
+  },
   { x: 80, y: 80 },
 )
 check('设备 id 即设备名(名键)', hp.id === 'hp1')
 check('设备类型/属性/参数透传', hp.deviceType === 'ies.device.heat_pump' && hp.kind === 'new' && hp.params.cop === 3.5)
+check('1.8.0 设备 economics 原样透传', hp.economics?.construction?.[0]?.id === 'equip')
 check('无旧 id/精度字段', !('model_fidelity' in hp))
 
 // ---------------------------------------------------------------------------

@@ -409,12 +409,12 @@ _LOAD_INSTANCES = ("grid1", "load1")
 
 def _prepare_load_project(
     client: TestClient, db: Session, owner,
-    demands: dict[str, Any], name: str = "负荷绑定测试项目",
+    demands: dict[str, Any] | Any, name: str = "负荷绑定测试项目",
 ) -> int:
     """含负荷的可提交项目: 电网 + 电负荷(需求经 params 声明) + 电池(规划变量载体)。
 
-    demands 并入负荷 params(如 {"electricity_demand": 100.0}); finance_binding
-    全覆盖三实例(none), tariff 空声明。调用方用 demands 构造合法/非法常量。
+    demands 并入负荷 params(如 {"electricity_demand": 100.0}，或接收真实 dataset_version_id
+    的可调用对象); finance_binding 全覆盖三实例(none), tariff 空声明。
     """
     from test_tasks_api import (  # noqa: E402
         _bind_and_freeze,
@@ -426,6 +426,22 @@ def _prepare_load_project(
     )
 
     pid = _create_project(client, owner, name)
+    if callable(demands):
+        ds_resp = client.post(
+            f"/api/projects/{pid}/datasets",
+            json={"name": "load-sample"},
+            headers=_h(client, owner),
+        )
+        assert ds_resp.status_code == 201, ds_resp.text
+        ds_id = ds_resp.json()["dataset"]["id"]
+        ver_resp = client.post(
+            f"/api/projects/{pid}/datasets/{ds_id}/sample?resolution=1h",
+            headers=_h(client, owner),
+        )
+        assert ver_resp.status_code == 201, ver_resp.text
+        resolved_demands = demands(ver_resp.json()["dataset_version"]["id"])
+    else:
+        resolved_demands = demands
     _declare_finance(db, owner, pid)
     device_ref, revision = _declare_device_and_planning(client, db, owner, pid)
     commands = [
@@ -440,7 +456,7 @@ def _prepare_load_project(
             "id": "m-load1", "unit": "model", "type": "model.upsert_device",
             "payload": {
                 "name": "load1", "device_type": "ies.device.electric_load",
-                "kind": "new", "params": {"peak_power_kw": 100, **demands},
+                "kind": "new", "params": {"peak_power_kw": 100, **resolved_demands},
             },
         },
         {
@@ -561,7 +577,7 @@ def test_predefined_source_declaration_passes_precheck(
     owner = make_user(db, "owner_decl_ok")
     pid = _prepare_load_project(
         client, db, owner,
-        {"electricity_demand": {"mode": "data_repeat", "dataset_version_id": 1}},
+        lambda vid: {"electricity_demand": {"mode": "data_repeat", "dataset_version_id": vid}},
     )
     report = _run_validation(client, pid, owner)
     assert _blocking(report, "PARAM-UNIT-002") == [], report.get("diagnostics")
@@ -574,7 +590,7 @@ def test_malformed_source_declaration_still_blocked(
     owner = make_user(db, "owner_decl_bad")
     pid = _prepare_load_project(
         client, db, owner,
-        {"electricity_demand": {"mode": "data_guess", "dataset_version_id": 7}},
+        lambda vid: {"electricity_demand": {"mode": "data_guess", "dataset_version_id": vid}},
     )
     report = _run_validation(client, pid, owner)
     hits = _blocking(report, "PARAM-UNIT-002")

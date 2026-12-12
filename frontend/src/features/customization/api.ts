@@ -9,6 +9,7 @@ import { request } from '../../shared/http'
 import { ApiError } from '../../types'
 import type {
   AdminUninstallImageResponseDto,
+  ArtifactDetailResponseDto,
   ArtifactKindDto,
   ArtifactListResponseDto,
   DeviceModelExportResponseDto,
@@ -16,6 +17,7 @@ import type {
   EcosystemSettingsDto,
   EcosystemSettingsUpdateRequestDto,
   LocalArtifactDto,
+  MarketArtifactDetailResponseDto,
   MarketIndexResponseDto,
   MarketInstallRequestDto,
   MarketInstallResponseDto,
@@ -175,6 +177,24 @@ export async function importDeviceModel(
   return request<LocalArtifactDto>('/ecosystem/device-models/import', {
     method: 'POST',
     body,
+  })
+}
+
+/** 读取本地生态制品二级详情、中英文说明、配图与规格。 */
+export async function getEcosystemArtifactDetail(
+  artifactId: number,
+): Promise<ArtifactDetailResponseDto> {
+  return request<ArtifactDetailResponseDto>(`/ecosystem/artifacts/${artifactId}/detail`)
+}
+
+/** 在线模式下读取远端公共市场制品二级详情与文档。 */
+export async function getMarketArtifactDetail(params: {
+  kind: ArtifactKindDto
+  artifact_id: string
+  version_or_revision?: string | number | null
+}): Promise<MarketArtifactDetailResponseDto> {
+  return request<MarketArtifactDetailResponseDto>('/ecosystem/market/detail', {
+    query: params,
   })
 }
 

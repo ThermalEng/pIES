@@ -49,7 +49,6 @@ const NAV_GROUPS: NavGroup[] = [
       { path: 'config', labelKey: 'ies.nav.config', icon: 'config' },
       { path: 'planning', labelKey: 'ies.nav.planning', icon: 'config' },
       { path: 'finance', labelKey: 'ies.nav.finance', icon: 'finance' },
-      { path: 'bindings', labelKey: 'ies.nav.bindings', icon: 'finance' },
     ],
   },
   {
@@ -237,7 +236,7 @@ export default function ProjectPage() {
             <h1 className="wb-header__title" title={projectName}>{projectName}</h1>
             {project ? (
               <div className="wb-header__meta">
-                <span className="wb-header__chip">
+                <span className="wb-header__chip" title={t('ies.workbench.version_tip')}>
                   {t('ies.workbench.version')}:{' '}
                   <strong className="ies-mono">v{currentVersion?.version_no ?? '—'}</strong>
                 </span>

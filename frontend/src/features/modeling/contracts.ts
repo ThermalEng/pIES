@@ -22,7 +22,7 @@
  * 依赖方向: features/modeling → ../../types(共享错误类型)/../../shared/http(HTTP 层)。
  */
 
-import type { DeviceKind, EngineeringSemantics, InterfaceDirection } from '../../types'
+import type { DeviceEconomics, DeviceKind, EngineeringSemantics, InterfaceDirection } from '../../types'
 
 // ---------------------------------------------------------------------------
 // 模板 inputs(与后端 TemplateInputSpec / device-model-1.0.0.schema.json 对应)
@@ -207,7 +207,7 @@ export type CandidateDiagnosticDto = ModelDiagnosticDto
 // 草稿模型节(项目视图 draft.content.model; 2.0 名键设备与端点连接)
 // ---------------------------------------------------------------------------
 
-/** 草稿设备条目(2.0 名键, 无 id/状态/时间字段)。 */
+/** 草稿设备条目(2.0 名键, 1.8.0 起承载设备内聚 economics)。 */
 export interface DraftDeviceDto {
   name: string
   ref: string
@@ -215,6 +215,7 @@ export interface DraftDeviceDto {
   device_type: string
   kind: DeviceKind
   params: Record<string, unknown>
+  economics?: DeviceEconomics | null
 }
 
 /** 草稿连接条目(2.0 名键端点, 无类型/容量/损耗)。 */

@@ -422,9 +422,9 @@ def _save_finance_overrides(
 
     流程(失败原子, 任一失败不落任何行):
     1. 项目必须已引用注册 Profile(否则 400, 无静默默认);
-    2. 严格恢复 + 对目标 Profile 结构校验(profile_ref 必须精确匹配, 覆盖
-       只许既有叶子, 禁改单位/carrier/direction/tax, 禁新增 finance_type/
-       price_id);
+    2. 严格恢复 + 对目标 Profile 结构与合并校验(profile_ref 必须精确匹配,
+       稀疏覆写财税参数或新增项目专属科目/公式后与 Profile 合并仍满足
+       财务领域契约);
     3. 追加 Overrides revision(空覆盖 = 显式空文档; 版本链以显式 revision
        引用, 不计算业务文本摘要);
     4. 从 Profile + 新 Overrides 确定性合并 → 追加 Effective revision →

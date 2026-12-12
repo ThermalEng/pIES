@@ -4,18 +4,18 @@
   "domains": {
     "finance": {
       "profile_select": {
-        "label": { "zh-CN": "地区通用财务画像", "en-US": "Regional Generic Finance Profile" },
+        "label": { "zh-CN": "地区通用财税预设", "en-US": "Regional Generic Finance Profile" },
         "description": {
           "zh-CN": "定义地区基准币种、含税口径、增值税抵扣池、标准财税与折旧科目字典（tax_categories）、派生附加税及企业所得税规则的不可变通用模板（FinanceProfile），不包含具体设备的造价或能源单价。",
           "en-US": "Immutable regional generic tax baseline (FinanceProfile) defining currency, price basis, VAT credit pools, standard tax & depreciation categories (tax_categories), surtaxes, and corporate income tax rules—without project device costs or energy prices."
         },
         "impact": {
-          "zh-CN": "切换地区画像会重算项目有效财税快照并使既有规划配置失效；常规项目绑定所在地区画像即可零覆盖运行，设备具体造价、维护费与端口电价直接在系统建模设备侧栏配置。",
+          "zh-CN": "切换地区财税预设会重算项目有效财税快照并使既有规划配置失效；常规项目绑定所在地区财税预设即可零覆盖运行，设备具体造价、维护费与端口电价直接在系统建模设备侧栏配置。",
           "en-US": "Switching the regional profile recomputes the effective tax snapshot and invalidates saved planning configs; most projects inherit the regional profile with zero overrides while configuring device costs, maintenance, and port tariffs directly in System Modeling."
         }
       },
       "profile_doc": {
-        "label": { "zh-CN": "财务画像文档（YAML）", "en-US": "Finance Profile Document (YAML)" },
+        "label": { "zh-CN": "财税预设文档（YAML）", "en-US": "Finance Profile Document (YAML)" },
         "description": {
           "zh-CN": "遵循 ies.finance-profile@1.0.0 的纯通用地区财税 YAML 文档（兼容粘贴 JSON），包含 profile、credit_pools、tax_categories、surtaxes、income_tax 与 net_cashflows，禁止引用项目具体设备或方程实例 ID。",
           "en-US": "Regional generic ies.finance-profile@1.0.0 YAML document (accepting pasted JSON) declaring profile, credit_pools, tax_categories, surtaxes, income_tax, and net_cashflows, without referencing project-specific device or equation instance IDs."
@@ -28,7 +28,7 @@
       "overrides_doc": {
         "label": { "zh-CN": "项目财务覆盖（YAML）", "en-US": "Project Finance Overrides (YAML)" },
         "description": {
-          "zh-CN": "基于已绑定 FinanceProfile 的项目级稀疏覆写 YAML 文档（ies.finance-overrides@1.0.0，兼容粘贴 JSON），支持微调地区税率/留抵、新增项目专属财税科目及项目全局收付公式，与画像确定性合并为不可变 EffectiveFinanceConfig。",
+          "zh-CN": "基于已绑定 FinanceProfile 的项目级稀疏覆写 YAML 文档（ies.finance-overrides@1.0.0，兼容粘贴 JSON），支持微调地区税率/留抵、新增项目专属财税科目及项目全局收付公式，与地区预设确定性合并为不可变 EffectiveFinanceConfig。",
           "en-US": "Project-level sparse overrides YAML document (ies.finance-overrides@1.0.0, accepting pasted JSON) for tuning regional tax rates/credits, adding project-specific tax categories, or defining project-wide cash-flow formulas merged deterministically into EffectiveFinanceConfig."
         },
         "impact": {

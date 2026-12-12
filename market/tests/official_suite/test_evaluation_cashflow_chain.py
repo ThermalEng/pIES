@@ -191,12 +191,6 @@ def _prepare_t2_project(
     view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
     commands = [
         {
-            "id": "c-bind-load1",
-            "unit": "dataset",
-            "type": "dataset.bind",
-            "payload": {"dataset_version_id": vid, "role": "main"},
-        },
-        {
             "id": "fixture-declare-grid",
             "unit": "model",
             "type": "model.upsert_device",
@@ -266,11 +260,6 @@ def _prepare_t2_project(
         # Real demand on the heat outlet closes the heat-pump energy balance;
         # the electric load remains a distinct, monthly-variable meter load.
         commands += [
-            {
-                "id": "c-bind-heat-load",
-                "unit": "dataset", "type": "dataset.bind",
-                "payload": {"dataset_version_id": heat_vid, "role": "input"},
-            },
             {
                 "id": "fixture-declare-heat-load",
                 "unit": "model", "type": "model.upsert_device",

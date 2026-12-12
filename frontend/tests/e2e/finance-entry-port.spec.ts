@@ -81,7 +81,7 @@ test.describe('S0 财务入口: 非标准端口部署', () => {
     const select = page.locator('#finance-profile-select')
     await select.selectOption(profileId, { timeout: 30_000 })
     await page.getByRole('button', { name: /引用\/切换|Reference/ }).click({ timeout: 30_000 })
-    await expect(page.getByText(/已引用画像|Profile .* referenced/).first()).toBeVisible({
+    await expect(page.getByText(/已引用财税预设|Profile .* referenced/).first()).toBeVisible({
       timeout: 30_000,
     })
 

@@ -216,7 +216,10 @@ def _seed_rich_project(
                 "name": "电锅炉1",
                 "device_type": custom_device_id,
                 "kind": "existing",
-                "params": {"rated_power": 250},
+                "params": {
+                    "rated_power": 250,
+                    "load_v2": {"mode": "data_repeat", "dataset_version_id": v2.id},
+                },
                 "position": {"x": 360, "y": 80},
             },
         },
@@ -231,18 +234,6 @@ def _seed_rich_project(
                 "to_device": "电锅炉1",
                 "to_port": "heat_out",
             },
-        },
-        {
-            "id": "c4",
-            "unit": "dataset",
-            "type": "dataset.bind",
-            "payload": {"dataset_version_id": v2.id, "dataset_id": ds.id, "role": "load"},
-        },
-        {
-            "id": "c5",
-            "unit": "dataset",
-            "type": "dataset.bind",
-            "payload": {"dataset_version_id": ds2_v1.id, "dataset_id": ds2.id, "role": "weather"},
         },
         {
             "id": "c8",
@@ -474,13 +465,14 @@ def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
     assert dataset_domain.list_files(db_session, cloned_ds2_versions[0].id)[0].object_id == src_ds2_v1_obj_id
     assert dataset_domain.list_files(db_session, cloned_ds2_versions[1].id)[0].object_id == src_ds2_v2_obj_id
 
-    # 草稿 dataset_bindings 与设备 params.load_profile.dataset_version_id 均已重映射到克隆项目
-    bound_vids = {b["dataset_version_id"] for b in cloned_content["dataset_bindings"]}
-    assert bound_vids == {cloned_ds1_versions[0].id, cloned_ds2_versions[0].id}
-    assert seeded["ds_v2_id"] not in bound_vids
-    assert seeded["ds2_v1_id"] not in bound_vids
+    # 设备 params 引用的全部 dataset_version_id 均已重映射到克隆项目（不再有独立 dataset_bindings）
+    assert "dataset_bindings" not in cloned_content
     hp_dev = next(d for d in cloned_content["model"]["devices"] if d["name"] == "热泵1")
+    boiler_dev = next(d for d in cloned_content["model"]["devices"] if d["name"] == "电锅炉1")
     assert hp_dev["params"]["load_profile"]["dataset_version_id"] == cloned_ds2_versions[0].id
+    assert boiler_dev["params"]["load_v2"]["dataset_version_id"] == cloned_ds1_versions[0].id
+    assert hp_dev["params"]["load_profile"]["dataset_version_id"] != seeded["ds2_v1_id"]
+    assert boiler_dev["params"]["load_v2"]["dataset_version_id"] != seeded["ds_v2_id"]
 
     # 4. 项目自定义模型复制、共享 model_object_id、后续新增模型后缀不冲突
     cloned_pms = model_domain.list_project_models(db_session, cloned_id)
@@ -537,9 +529,12 @@ def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
                 },
                 {
                     "id": "clone-edit-2",
-                    "unit": "dataset",
-                    "type": "dataset.unbind",
-                    "payload": {"dataset_version_id": cloned_ds1_versions[0].id},
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "电锅炉1",
+                        "params": {"rated_power": 250},
+                    },
                 },
             ]
         },
@@ -570,9 +565,12 @@ def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
 
     # 原项目保持原样
     src_after_view = client.get(f"/api/projects/{pid}", headers=headers).json()
-    src_hp = next(d for d in src_after_view["draft"]["content"]["model"]["devices"] if d["name"] == "热泵1")
+    src_devices = src_after_view["draft"]["content"]["model"]["devices"]
+    src_hp = next(d for d in src_devices if d["name"] == "热泵1")
+    src_boiler = next(d for d in src_devices if d["name"] == "电锅炉1")
     assert src_hp["params"]["cop"] == 3.6
-    assert len(src_after_view["draft"]["content"]["dataset_bindings"]) == 2
+    assert src_hp["params"]["load_profile"]["dataset_version_id"] == seeded["ds2_v1_id"]
+    assert src_boiler["params"]["load_v2"]["dataset_version_id"] == seeded["ds_v2_id"]
     assert len(src_after_view["versions"]) == 1
     assert len(tasks_domain.list_tasks(db_session, pid)) == 1
     src_ovr_after = configuration_domain.get_overrides_revision(
@@ -673,13 +671,25 @@ def test_clone_authorization_and_not_found(client: TestClient, db_session: Sessi
     )
     assert r_stranger.status_code == 403
 
-    # 管理员 → 403（管理员不持有业务项目，不可编辑/克隆）
+    # 管理员克隆他人项目 → 403（管理员仅对他人项目具查看与生命周期管理权，不可编辑/克隆）
+    admin_h = _h(client, admin)
     r_admin = client.post(
         f"/api/projects/{pid}/clone",
-        json={"name": "管理员克隆"},
-        headers=_h(client, admin),
+        json={"name": "管理员越权克隆"},
+        headers=admin_h,
     )
     assert r_admin.status_code == 403
+
+    # 管理员克隆本人项目 → 201（管理员兼任工程师，可完整持有并克隆自己的项目）
+    admin_own_pid = _create_project(client, admin, "管理员自有工程")
+    r_admin_own = client.post(
+        f"/api/projects/{admin_own_pid}/clone",
+        json={"name": "管理员自有克隆"},
+        headers=admin_h,
+    )
+    assert r_admin_own.status_code == 201, r_admin_own.text
+    assert r_admin_own.json()["project"]["owner_id"] == admin.id
+    assert r_admin_own.json()["my_role"] == "owner"
 
     # 不存在 → 404
     r_missing = client.post(
@@ -697,3 +707,245 @@ def test_clone_authorization_and_not_found(client: TestClient, db_session: Sessi
         headers=_h(client, owner),
     )
     assert r_deleted.status_code == 404
+
+
+def test_clone_preserves_non_latest_price_series_and_passes_submit_coverage(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """1.8.0 设备内聚计价(time_series / monthly_daily)引用非最新价格版本时克隆保留并可提交核对。"""
+    from device_testkit import seed_official_devices
+
+    from iesplan.application.ecosystem import list_user_enabled_device_documents
+    from iesplan.application.projects.content_objects import load_content_object
+    from iesplan.application.tasks import submissions as submissions_mod
+
+    def _price_csv(count: int, value: str) -> bytes:
+        rows = "\n".join(f"{i},{value}" for i in range(count))
+        return (
+            "# schema: ies.price-series\n"
+            "# schema_version: 1.0.0\n"
+            "# resolution: 1h\n"
+            "# unit: CNY/kWh\n"
+            "step,price\n"
+            f"{rows}\n"
+        ).encode()
+
+    owner = make_user(db_session, "clone_v180_price_owner")
+    seed_official_devices(db_session, owner.id)
+    db_session.commit()
+    headers = _h(client, owner)
+    pid = _create_project(client, owner, "1.8.0 价格序列克隆源")
+
+    # 两个价格数据集均上传 v1/v2，且均不写入 dataset_bindings；草稿仅引用非最新 v1
+    ds_ts = create_dataset(db_session, pid, "克隆分时电价", user_id=owner.id)
+    ts_v1 = upload_dataset_version(
+        db_session, ds_ts.id, "1h", _price_csv(8760, "0.60"), {}, user_id=owner.id
+    )
+    ts_v2 = upload_dataset_version(
+        db_session, ds_ts.id, "1h", _price_csv(8760, "0.70"), {}, user_id=owner.id
+    )
+    oid_ts_v1 = ts_v1.quality_report["price_object_id"]
+    src_ts_v1_obj_id = dataset_domain.list_files(db_session, ts_v1.id)[0].object_id
+
+    ds_md = create_dataset(db_session, pid, "克隆分月典型日电价", user_id=owner.id)
+    md_v1 = upload_dataset_version(
+        db_session, ds_md.id, "1h", _price_csv(24, "0.35"), {}, user_id=owner.id
+    )
+    md_v2 = upload_dataset_version(
+        db_session, ds_md.id, "1h", _price_csv(24, "0.45"), {}, user_id=owner.id
+    )
+    oid_md_v1 = md_v1.quality_report["price_object_id"]
+    src_md_v1_obj_id = dataset_domain.list_files(db_session, md_v1.id)[0].object_id
+    assert ts_v2.id != ts_v1.id and md_v2.id != md_v1.id
+
+    put_resp = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "commands": [
+                {
+                    "id": "cp-grid",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "grid",
+                        "device_type": "ies.device.grid_connection",
+                        "kind": "existing",
+                        "economics": {
+                            "energy_tariffs": {
+                                "electricity_import": {
+                                    "direction": "purchase",
+                                    "tax_category": "op_elec",
+                                    "pricing": {
+                                        "kind": "time_series",
+                                        "mode": "data_full",
+                                        "ref": oid_ts_v1,
+                                        "series_meta": {
+                                            "resolution": "1h",
+                                            "point_count": 8760,
+                                            "unit": "CNY/kWh",
+                                        },
+                                    },
+                                },
+                                "electricity_export": {
+                                    "direction": "sale",
+                                    "tax_category": "op_elec",
+                                    "pricing": {
+                                        "kind": "monthly_daily",
+                                        "months": {
+                                            str(m): {
+                                                "ref": oid_md_v1,
+                                                "series_meta": {
+                                                    "resolution": "1h",
+                                                    "point_count": 24,
+                                                    "unit": "CNY/kWh",
+                                                },
+                                            }
+                                            for m in range(1, 13)
+                                        },
+                                    },
+                                },
+                            }
+                        },
+                    },
+                },
+                {
+                    "id": "cp-bat",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "bat1",
+                        "device_type": "ies.device.battery",
+                        "kind": "new",
+                        "params": {"capacity_kwh": 200, "rated_power_kw": 100},
+                    },
+                },
+                {
+                    "id": "cp-load",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "eload",
+                        "device_type": "ies.device.electric_load",
+                        "kind": "existing",
+                        "params": {"electricity_demand": 80.0},
+                    },
+                },
+                {
+                    "id": "cp-conn-gl",
+                    "unit": "model",
+                    "type": "model.upsert_connection",
+                    "payload": {
+                        "name": "c_gl",
+                        "from_device": "grid",
+                        "from_port": "electricity_import",
+                        "to_device": "eload",
+                        "to_port": "electricity_in",
+                    },
+                },
+                {
+                    "id": "cp-conn-gb",
+                    "unit": "model",
+                    "type": "model.upsert_connection",
+                    "payload": {
+                        "name": "c_gb",
+                        "from_device": "grid",
+                        "from_port": "electricity_import",
+                        "to_device": "bat1",
+                        "to_port": "electricity",
+                    },
+                },
+                {
+                    "id": "cp-conn-bg",
+                    "unit": "model",
+                    "type": "model.upsert_connection",
+                    "payload": {
+                        "name": "c_bg",
+                        "from_device": "bat1",
+                        "from_port": "electricity",
+                        "to_device": "grid",
+                        "to_port": "electricity_export",
+                    },
+                },
+            ]
+        },
+        headers=headers,
+    )
+    assert put_resp.status_code == 200, put_resp.text
+
+    _, profile = register_finance_profile(db_session, PROFILE_PAYLOAD, owner.id)
+    set_project_finance_profile(db_session, pid, profile.profile_id, owner.id)
+    save_planning_config(
+        db_session,
+        pid,
+        {
+            "objective": {"sense": "minimize", "expression": "0"},
+            "variables": {
+                "cap": {
+                    "device_ref": "bat1",
+                    "parameter": "capacity_kwh",
+                    "lower_bound": "0",
+                    "upper_bound": "1000",
+                    "unit": "kWh",
+                }
+            },
+            "constraints": {},
+        },
+        owner.id,
+    )
+    db_session.commit()
+
+    r_clone = client.post(
+        f"/api/projects/{pid}/clone",
+        json={"name": "1.8.0 价格序列克隆目标"},
+        headers=headers,
+    )
+    assert r_clone.status_code == 201, r_clone.text
+    cloned_id = r_clone.json()["project"]["id"]
+
+    cloned_datasets = {
+        ds.name: ds
+        for ds in dataset_domain.list_datasets(db_session, cloned_id)
+        if ds.project_id == cloned_id
+    }
+    assert set(cloned_datasets) == {"克隆分时电价", "克隆分月典型日电价"}
+
+    # 两个价格数据集均保留非最新被引用的 v1 与最新 v2，且共享原不可变 StoredObject + 新增 ObjectRef
+    for ds_name, expected_oid, expected_obj_id in (
+        ("克隆分时电价", oid_ts_v1, src_ts_v1_obj_id),
+        ("克隆分月典型日电价", oid_md_v1, src_md_v1_obj_id),
+    ):
+        vers = list(reversed(dataset_domain.list_versions(db_session, cloned_datasets[ds_name].id)))
+        assert len(vers) == 2
+        assert vers[0].quality_report["price_object_id"] == expected_oid
+        cloned_file = dataset_domain.list_files(db_session, vers[0].id)[0]
+        assert cloned_file.object_id == expected_obj_id
+        ref_ids = {
+            int(r.ref_entity_id)
+            for r in list_refs(db_session, expected_obj_id)
+            if r.ref_type == "dataset_file"
+        }
+        assert cloned_file.id in ref_ids
+
+    # 克隆项目固化版本后，_assembly_gate + _check_submit_coverage 无需重读 CSV 即可通过
+    cloned_ver = create_version(db_session, owner, cloned_id, "cloned-v1", "manual_save")
+    cloned_content = load_content_object(db_session, cloned_ver.content_object_id)
+    local_docs = {
+        rec.stable_id: doc
+        for rec, doc in list_user_enabled_device_documents(db_session, owner.id)
+    }
+    monkeypatch.setattr(
+        submissions_mod,
+        "get_object",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("must not re-read price CSV bytes")),
+    )
+    gate, _ = submissions_mod._assembly_gate(
+        db_session,
+        cloned_id,
+        cloned_content,
+        "calc",
+        operation_years=1,
+        local_device_documents=local_docs,
+    )
+    submissions_mod._check_submit_coverage(
+        db=db_session, artifact=gate.artifact, evaluation={"operation_years": 1}
+    )

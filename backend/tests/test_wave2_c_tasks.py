@@ -563,10 +563,10 @@ def test_restore_version_without_finance_clears_pointers(
 def test_bind_unknown_dataset_version_fails_at_input(
     client: TestClient, db: Session
 ) -> None:
-    """dataset.bind 不存在的版本 → PUT /draft 当场业务错误，不建新草稿。
+    """设备引用不存在的数据集版本 → PUT /draft 当场业务错误，不建新草稿。
 
-    存在性与归属确认在命令输入边界经 dataset 公开门面完成；失败不推进
-    草稿修订、不写入绑定。
+    存在性与归属确认在 model.upsert_device 命令输入边界经 dataset 公开门面完成；
+    失败不推进草稿修订、不写入设备引用。
     """
     owner = _user(db, "w2c_owner_badvid")
     pid = _project(client, owner, "w2c-proj-badvid")
@@ -574,8 +574,20 @@ def test_bind_unknown_dataset_version_fails_at_input(
     resp = client.put(
         f"/api/projects/{pid}/draft",
         json={"expected_revision": revision, "commands": [{
-            "id": "c-bind-bogus", "unit": "dataset", "type": "dataset.bind",
-            "payload": {"dataset_version_id": 999999, "role": "main"},
+            "id": "c-bind-bogus",
+            "unit": "model",
+            "type": "model.upsert_device",
+            "payload": {
+                "name": "bad_load",
+                "device_type": "ies.device.electric_load",
+                "kind": "existing",
+                "params": {
+                    "electricity_demand": {
+                        "mode": "data_repeat",
+                        "dataset_version_id": 999999,
+                    }
+                },
+            },
         }]},
         headers=_h(client, owner),
     )
@@ -583,7 +595,7 @@ def test_bind_unknown_dataset_version_fails_at_input(
     assert resp.json()["error"]["code"] == "PROJ-CMD-005"
     view = client.get(f"/api/projects/{pid}", headers=_h(client, owner)).json()
     assert view["draft"]["revision"] == revision
-    assert view["draft"]["content"].get("dataset_bindings", []) == []
+    assert not any(d["name"] == "bad_load" for d in view["draft"]["content"]["model"]["devices"])
 
 
 def test_submit_errors_match_old_codes(client: TestClient, db: Session) -> None:

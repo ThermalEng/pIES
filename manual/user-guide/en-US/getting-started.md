@@ -6,9 +6,9 @@ Confirm the following details with your system administrator before signing in:
 
 - The pIES access URL;
 - Your username and initial password;
-- The settlement currency for new projects (projects do not store a time zone; the UTC offset for generic timestamp data files is declared separately when uploading datasets).
+- The settlement currency for new projects (projects do not store a time zone; standard device-data and price-series files use contiguous step sequences starting at `step=0`).
 
-If you need to start or upgrade the service from `1.1.x` to `1.2.0` yourself, see [Deployment and Operations](../../developer-guide/en-US/deployment.md).
+If you need to deploy or upgrade pIES yourself, see [Deployment and Operations](../../developer-guide/en-US/deployment.md).
 
 ## Sign In and Sessions
 
@@ -35,11 +35,11 @@ The left workbench navigation lists **System Modeling**, **Data**, **Calc Config
 
 When getting familiar with the interface for the first time, follow this sequence to complete an end-to-end run:
 
-1. In **System Modeling**, drag and configure devices and connect their ports.
-2. In **Data**, click **Built-in sample data** to generate a demonstration load and weather dataset, and click **Bind to project** once validation passes.
-3. In **Calc Config** (including Finance, Cost & tariff bindings, Planning config, and Calculation Config), fill in economic parameters, planning objectives, and solver settings, and save each section.
+1. In **System Modeling**, drag and configure devices, connect their ports, and configure device-bound economics directly in the device inspector (port energy tariffs and optional max-capacity charges for `existing` devices; construction and maintenance costs for `new` devices).
+2. In **Data**, click **Built-in sample data** to generate a demonstration load and time-of-use price dataset (or upload standard `step` CSVs), then bind device series and price series to their corresponding device ports in **System Modeling**.
+3. In **Calc Config** (comprising **Finance**, **Planning config**, and **Calc Config**), bind a regional generic **Finance Profile** (with optional **Project overrides**), configure planning objectives and constraints, and save solver and evaluator settings.
 4. In **Validation**, run the project preflight check and confirm there are no blocking errors.
-5. In **Tasks**, enter the evaluation confirmation parameters and click **Submit task**.
+5. In **Tasks**, confirm the construction period, operating years, discount rate, and construction payment schedule (choosing absolute evaluation or difference comparison as needed) and click **Submit task**.
 6. After the task completes, inspect the solution, step curves, and financial metrics in **Results**, and download the Excel report in **Exports**.
 
 *(Note: Built-in sample data is for feature demonstration only. For engineering projects, upload real project data and verify all parameters.)*

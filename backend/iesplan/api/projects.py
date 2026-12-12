@@ -141,7 +141,7 @@ def list_projects_endpoint(
 
     参数契约: status 仅接受 'active' / 'archived'; 不传返回全部未删除项目。
     非法 status 由参数校验返回标准 422 错误信封(API-REQ-001)。
-    管理员不持有业务项目: 应用服务对其返回空列表。
+    工程师与管理员均返回本人拥有的项目；全站项目整体视图见 ``GET /projects/admin-visible``。
     """
     return {"projects": project_ops.list_visible_projects(db, user, status=status)}
 

@@ -17,8 +17,8 @@ import { createSession, uniqueName, strongPassword } from './fixtures'
 import { createEngineer, loginToken, requestJson } from './setup/api'
 import { APP, financeProfile } from './financial-scaffold'
 
-const PRICE_A = '0.75'
-const PRICE_B = '0.95'
+const TAX_RATE_A = '0.15'
+const TAX_RATE_B = '0.20'
 
 //: S4-D 样例项目模型(与 project-model-consumption.spec.ts 同构: 属性驱动汇)。
 const SINK_TYPE = 'acme.device.consumption_load'
@@ -54,25 +54,25 @@ equations:
       expression: "heat_in[t] = rated_demand_kw"
 `
 
-function overridesPayload(profileId: string, price: string): Record<string, unknown> {
+function overridesPayload(profileId: string, taxRate: string): Record<string, unknown> {
   return {
     schema: 'ies.finance-overrides',
     schema_version: '1.0.0',
     profile_ref: { id: profileId },
-    energy_prices: {
-      grid_import: { kind: 'constant', value: { value: price, unit: 'CNY/kWh' } },
+    income_tax: {
+      rate: { value: taxRate, unit: '1' },
     },
   }
 }
 
-async function currentPrice(
+async function currentTaxRate(
   api: APIRequestContext, pid: number, token: string,
 ): Promise<string> {
   const ovr = await requestJson(api, 'GET', `/api/projects/${pid}/finance-overrides`, undefined, token)
-  return ovr.finance_overrides.energy_prices.grid_import.value.value as string
+  return ovr.finance_overrides.income_tax.rate.value as string
 }
 
-/** 源项目: 画像 + 0.75 覆盖(hist-a) + 0.95 覆盖(hist-b), 当前 0.95。 */
+/** 源项目: 1.8.0 地区画像 + 0.15 所得税率覆盖(hist-a) + 0.20 覆盖(hist-b), 当前 0.20。 */
 async function scaffoldSource(
   api: APIRequestContext, token: string, projectName: string, profileId: string,
 ): Promise<{ pid: number; histA: number }> {
@@ -91,14 +91,14 @@ async function scaffoldSource(
   }, token)
   const rev1 = (await requestJson(api, 'GET', `/api/projects/${pid}/finance-overrides`, undefined, token)).revision
   await requestJson(api, 'PUT', `/api/projects/${pid}/finance-overrides`, {
-    finance_overrides: overridesPayload(profileId, PRICE_A), expected_revision: rev1,
+    finance_overrides: overridesPayload(profileId, TAX_RATE_A), expected_revision: rev1,
   }, token)
   const histA = await requestJson(api, 'POST', `/api/projects/${pid}/versions`, {
     name: 'hist-a', reason: 'manual_save',
   }, token)
   const rev2 = (await requestJson(api, 'GET', `/api/projects/${pid}/finance-overrides`, undefined, token)).revision
   await requestJson(api, 'PUT', `/api/projects/${pid}/finance-overrides`, {
-    finance_overrides: overridesPayload(profileId, PRICE_B), expected_revision: rev2,
+    finance_overrides: overridesPayload(profileId, TAX_RATE_B), expected_revision: rev2,
   }, token)
   await requestJson(api, 'POST', `/api/projects/${pid}/versions`, {
     name: 'hist-b', reason: 'manual_save',
@@ -165,20 +165,20 @@ test.describe('S4-C: 项目包导入 GUI', () => {
     await expect(page).toHaveURL(/\/projects\/\d+/)
     const newPid = Number(page.url().match(/\/projects\/(\d+)/)?.[1])
     expect(newPid).toBeTruthy()
-    // 草稿存在(详情可用), 当前配置为 0.95, 历史有两个版本。
+    // 草稿存在(详情可用), 当前配置为 0.20, 历史有两个版本。
     await expect(page.getByText(projectName).first()).toBeVisible({ timeout: 30_000 })
     // GUI 登录已接管会话, API 再读前重登(此后无 GUI 动作)。
     const verifyToken = await loginToken(apiCtx.request, importerName, password)
-    expect(await currentPrice(apiCtx.request, newPid, verifyToken)).toBe(PRICE_B)
+    expect(await currentTaxRate(apiCtx.request, newPid, verifyToken)).toBe(TAX_RATE_B)
     const versions = await requestJson(apiCtx.request, 'GET', `/api/projects/${newPid}/versions`, undefined, verifyToken)
     expect(versions.versions).toHaveLength(2)
-    // 历史恢复 hist-a 得 0.75; 源项目仍为 0.95。
+    // 历史恢复 hist-a 得 0.15; 源项目仍为 0.20。
     const histAVersion = (versions.versions as Array<{ id: number; name: string }>).find((v) => v.name === 'hist-a')
     expect(histAVersion).toBeTruthy()
     expect(histA).toBeTruthy()
     await requestJson(apiCtx.request, 'POST', `/api/projects/${newPid}/versions/${histAVersion?.id}/restore`, {}, verifyToken)
-    expect(await currentPrice(apiCtx.request, newPid, verifyToken)).toBe(PRICE_A)
-    expect(await currentPrice(apiCtx.request, pid, ownerToken)).toBe(PRICE_B)
+    expect(await currentTaxRate(apiCtx.request, newPid, verifyToken)).toBe(TAX_RATE_A)
+    expect(await currentTaxRate(apiCtx.request, pid, ownerToken)).toBe(TAX_RATE_B)
     // 确认后恰好一个项目: 上传未预建、确认未重复创建。
     expect(await listProjectIds(apiCtx.request, verifyToken)).toHaveLength(1)
     await apiCtx.close()

@@ -36,11 +36,11 @@ async function createProjectEnterConfig(page: Page, projectName: string): Promis
 /** 填写全部必填字段(精度由用户明确选择 medium)。 */
 async function fillConfig(page: Page, mode: string, timeLimit: string): Promise<void> {
   await page.locator('#calc-mode').fill(mode)
-  await page.locator('#calc-generator').fill('ies.generator.highs_milp@1.1.0')
-  await page.locator('#calc-solver').fill('ies.solver.highs@1.16.1')
+  await page.locator('#calc-catalog-generator').selectOption('ies.generator.highs_milp@1.2.0')
+  await page.locator('#calc-catalog-solver').selectOption('ies.solver.highs@1.16.1')
   await page.locator('#calc-precision').selectOption('medium')
   await page.locator('#calc-time-limit').fill(timeLimit)
-  await page.locator('#calc-outputs').fill('["solution"]')
+  await page.locator('#calc-output-solution').check()
 }
 
 test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
@@ -88,6 +88,9 @@ test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
     await expect(page.getByRole('tooltip')).toHaveCount(0)
     await expect(page.locator('#calc-slot-generator-acceleration')).toHaveCount(0)
     await expect(page.locator('#calc-slot-generator-acceleration-json')).toHaveCount(0)
+    // 表单视图不重复渲染下方高级 JSON 卡片
+    await expect(page.locator('#calc-generator')).toHaveCount(0)
+    await expect(page.locator('#calc-options')).toHaveCount(0)
     const generatorOptions = { acceleration: { mode: 'off' } }
     await page.getByRole('link', { name: '在 JSON 中编辑' }).click()
     const inlineJson = page.locator('#calc-slot-generator-acceleration-json')
@@ -99,27 +102,33 @@ test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
     await expect(page.getByText(SAVED_OK)).toHaveCount(0)
     await inlineJson.fill(JSON.stringify({ mode: 'on_demand_mutex' }))
     await expect(page.locator('.ies-json-field-inline [role="alert"]')).toHaveCount(0)
-    expect(JSON.parse(await page.locator('#calc-options').inputValue())).toEqual({
-      generator: { acceleration: { mode: 'on_demand_mutex' } },
-    })
-    await page.locator('#calc-options').fill(JSON.stringify({ generator: generatorOptions }))
-    expect(JSON.parse(await inlineJson.inputValue())).toEqual(generatorOptions.acceleration)
+    // 切换至完整 YAML 文档：核对行内编辑实时同步，并在 YAML 中修改为 mode: off 切回表单同步
+    await page.locator('#calc-view-yaml').click()
+    const yamlEditor = page.locator('#calc-yaml')
+    await expect(yamlEditor).toBeVisible()
+    const yamlAfterInline = await yamlEditor.inputValue()
+    expect(yamlAfterInline).toContain('mode: on_demand_mutex')
+    await yamlEditor.fill(yamlAfterInline.replace('mode: on_demand_mutex', 'mode: off'))
+    await page.locator('#calc-view-form').click()
+    await page.getByRole('link', { name: '在 JSON 中编辑' }).click()
+    expect(JSON.parse(await page.locator('#calc-slot-generator-acceleration-json').inputValue())).toEqual(generatorOptions.acceleration)
     await page.getByLabel('求解线程数', { exact: true }).fill('2')
     await page.getByRole('button', { name: SAVE_BTN }).click()
     await expect(page.getByText(SAVED_OK).first()).toBeVisible({ timeout: 10_000 })
     await expect(page.getByText(/当前 revision: v1|Current revision.*v1/i)).toBeVisible()
 
-    // 3) 重读(刷新) → 值保持
+    // 3) 重读(刷新) → 表单与 YAML 视图均保持完整配置
     await page.reload()
     await expect(page.locator('#calc-mode')).toHaveValue('planning')
     await expect(page.locator('#calc-precision')).toHaveValue('medium')
     await expect(page.locator('#calc-time-limit')).toHaveValue('600')
-    expect(JSON.parse(await page.locator('#calc-options').inputValue())).toEqual({
-      generator: generatorOptions,
-      solver: { threads: 2 },
-    })
-    // 重读经 pretty() 美化缩进，内容一致即可
-    await expect(page.locator('#calc-outputs')).toHaveValue('[\n  "solution"\n]')
+    await expect(page.locator('#calc-output-solution')).toBeChecked()
+    await page.locator('#calc-view-yaml').click()
+    const reloadedYaml = await page.locator('#calc-yaml').inputValue()
+    expect(reloadedYaml).toContain('mode: off')
+    expect(reloadedYaml).toContain('threads: 2')
+    expect(reloadedYaml).toContain('- solution')
+    await page.locator('#calc-view-form').click()
 
     // 4) 第二标签页保存 v2(时间限制 600→900)
     const tabB = await context.newPage()
@@ -180,15 +189,14 @@ test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
     await page.getByText(projectName).click()
     await expect(page).toHaveURL(/\/projects\/\d+(\/tasks)?$/)
 
-    // 数据: 内置样例生成并绑定(场景 4 同流程)
+    // 数据: 内置样例生成(场景 4 同流程; 设备常量需求已就绪, 无需手工绑定到项目)
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('数据管理').click()
     await expect(page).toHaveURL(/\/data$/)
     await page.getByRole('button', { name: /内置样例数据|Built-in sample data/i }).click()
     await page.getByRole('button', { name: /生成并上传|Generate & upload/i }).click()
     await expect(page.getByText(/已通过校验|Validation passed|Good quality/i).first()).toBeVisible({ timeout: 30_000 })
     await page.getByRole('button', { name: /^确定$|^OK$/i }).click()
-    await page.getByRole('button', { name: /绑定到项目|Bind to project/i }).first().click()
-    await expect(page.getByText(/已绑定|Bound/i).first()).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByText(/样例|sample/i).first()).toBeVisible({ timeout: 10_000 })
 
     // 配置: GUI 真实填写保存 → v1
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('计算配置').click()
@@ -207,7 +215,6 @@ test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
     await dialog.locator('#task-operation-years').fill('1')
     await dialog.locator('#task-discount-rate').fill('0.08')
     await dialog.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 1}]')
-    await dialog.locator('#task-maintenance-expenses').fill('[]')
     const submitBtn = dialog.getByRole('button', { name: /^提交任务$|^Submit task$/i })
     await expect(submitBtn).toBeEnabled()
     await submitBtn.click()
@@ -256,18 +263,23 @@ test.describe('PR #26: 生成器静态能力在保存边界反馈', () => {
     await expect(page.locator('#calc-mode')).toHaveValue('unsupported_mode')
 
     await page.locator('#calc-mode').fill('planning')
-    await page.locator('#calc-solver').fill('test.solver.unknown@1.0.0')
+    // 切换至完整 YAML 文档编辑未注册求解器与非法输出项：422 保留 YAML 原文并可修正保存
+    await page.locator('#calc-view-yaml').click()
+    const yamlBox = page.locator('#calc-yaml')
+    const baseYaml = await yamlBox.inputValue()
+    const badSolverYaml = baseYaml.replace('ies.solver.highs@1.16.1', 'test.solver.unknown@1.0.0')
+    await yamlBox.fill(badSolverYaml)
     await page.getByRole('button', { name: SAVE_BTN }).click()
     await expect(page.getByText(/不支持求解器|does not support solver/i).first()).toBeVisible()
-    await expect(page.locator('#calc-solver')).toHaveValue('test.solver.unknown@1.0.0')
+    await expect(yamlBox).toHaveValue(badSolverYaml)
 
-    await page.locator('#calc-solver').fill('ies.solver.highs@1.16.1')
-    await page.locator('#calc-outputs').fill('["solution", "unknown"]')
+    const badOutputsYaml = baseYaml.replace('- solution', '- solution\n  - unknown')
+    await yamlBox.fill(badOutputsYaml)
     await page.getByRole('button', { name: SAVE_BTN }).click()
     await expect(page.getByText(/不支持输出|does not support outputs/i).first()).toBeVisible()
-    await expect(page.locator('#calc-outputs')).toHaveValue('["solution", "unknown"]')
+    await expect(yamlBox).toHaveValue(badOutputsYaml)
 
-    await page.locator('#calc-outputs').fill('["solution"]')
+    await yamlBox.fill(baseYaml)
     await page.getByRole('button', { name: SAVE_BTN }).click()
     await expect(page.getByText(SAVED_OK).first()).toBeVisible()
     await expect(page.getByText(/当前 revision: v1|Current revision.*v1/i)).toBeVisible()

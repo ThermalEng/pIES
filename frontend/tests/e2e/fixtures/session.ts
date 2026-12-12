@@ -22,8 +22,8 @@ export async function loginViaUI(page: Page, username: string, password: string)
   await page.getByLabel(/用户名|Username/i).fill(username)
   await page.getByLabel(/^密码|^Password/i).fill(password)
   await page.getByRole('button', { name: /登\s*录|Sign in/i }).click()
-  // 工程师登录成功后进入项目列表(/); 管理员不持有项目, 默认进入账号管理(/admin/users)
-  await expect(page).toHaveURL(username === 'admin' ? /\/admin\/users$/ : /\/$/)
+  // 工程师与管理员登录成功后均默认进入本人项目列表(/)
+  await expect(page).toHaveURL(/\/$/)
 }
 
 /**

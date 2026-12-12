@@ -1,11 +1,20 @@
-# `ies.generator.highs_milp@1.2.0`
+# HiGHS MILP Bundle Generator (`ies.generator.highs_milp@1.2.0`)
 
-Official deterministic HiGHS MILP Solver Bundle generator plugin for pIES.
-Compiles validated assembly, device math contributions, materialized sequences,
-effective finance configuration, calculation configuration, and evaluation inputs
-into an `ies.solver-bundle.mps@1.0.0` directory (`/work/out/bundle/`).
+![Overview Diagram](assets/overview.svg)
 
-VAT paid/credit and income profit/loss splits use sign elimination when possible,
-finite-bound Big-M otherwise, or standard two-member MPS SOS1 when a required
-upper bound is absent. Planning capacity and power limits are never invented.
-SOS1 constraints remain part of the original model with acceleration disabled.
+## Overview
+
+Official deterministic MILP/LP bundle generator (v1.2.0) compiling v1.8.0 device-cohesive economics, regional effective tax rules, and physical network equations into `ies.solver-bundle.mps@1.0.0` with exact provenance.
+
+## Stage Contracts
+
+- **Kind**: `generator`
+- **Consumes**: `ies.stage-input@1.0.0`
+- **Produces**: `ies.solver-bundle.mps@1.0.0`
+- **Capabilities**: `affine`, `mutex_bigm`, `finance.vat`, `finance.construction_input_vat`, `finance.income_tax`, `finance.credit_pools`, `finance.financial_facts`, `finance.frozen_baseline`, `finance.cashflow_difference`, `finance.cash_movements`, `finance.assets`, `finance.derived_tax`, `finance.monthly_demand`, `finance.monthly_daily_prices`, `finance.monthly_tiered_prices`, `finance.affine_maintenance`, `finance.net_cashflows`, `technical.step_constraints`, `network.closed_ports`, `modeling.system_equations`, `outputs.system_series`, `planning.construction_activation`, `finance.amount_references`, `finance.amount_constraints`
+
+## Configurable Parameters
+
+| Key | Type | Default |
+|---|---|---|
+| `acceleration` | `object` | `—` |

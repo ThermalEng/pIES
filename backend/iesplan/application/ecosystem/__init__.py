@@ -27,6 +27,7 @@ from iesplan.application.ecosystem.integration import (
     verify_submission_ecosystem_artifacts,
 )
 from iesplan.application.ecosystem.market_remote import (
+    get_market_artifact_detail_case,
     get_market_index_case,
     get_stage_catalog_case,
     install_from_market_case,
@@ -37,6 +38,8 @@ from iesplan.application.ecosystem.market_remote import (
 from iesplan.application.ecosystem.plugins import (
     MAX_PLUGIN_ZIP_BYTES,
     approve_artifact_case,
+    get_artifact_asset_case,
+    get_artifact_detail_case,
     get_catalog_artifact_case,
     install_artifact_for_user_case,
     list_catalog_artifacts_case,
@@ -63,8 +66,11 @@ __all__ = [
     "configured_plugin_identities",
     "enable_official_suite_for_user",
     "export_device_model_case",
+    "get_artifact_asset_case",
+    "get_artifact_detail_case",
     "get_catalog_artifact_case",
     "get_ecosystem_settings_case",
+    "get_market_artifact_detail_case",
     "get_market_index_case",
     "get_stage_catalog_case",
     "import_device_model_case",

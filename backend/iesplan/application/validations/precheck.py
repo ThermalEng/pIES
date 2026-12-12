@@ -84,9 +84,9 @@ def _register_diag_codes() -> None:
         VALID_MODEL_NO_LOAD: "模型缺少负荷(至少 1 个)",
         VALID_MODEL_NO_SUPPLY: "有负荷的载体缺少供给设备",
         VALID_CONFIG_NOT_SAVED: "计算配置未保存(无默认配置可用)",
-        VALID_DATA_NO_BINDING: "项目未绑定任何数据集版本",
+        VALID_DATA_NO_BINDING: "存在未声明数据来源的设备预定义接口",
         VALID_DATA_VERSION_INVALID: "所选数据集版本存在阻断性质量问题",
-        VALID_DATA_BINDING_BROKEN: "绑定的数据集版本缺失/已删除或不属于本项目",
+        VALID_DATA_BINDING_BROKEN: "设备引用的数据集版本或价格序列缺失、已删除或不属于本项目",
         VALID_READY_NOT_ASSEMBLABLE: "计算快照不可组装",
     }
     for code, desc in codes.items():
@@ -675,51 +675,6 @@ def _check_model(
     return device_documents
 
 
-def _tariff_references_dataset(value: Any) -> bool:
-    """递归检查电价绑定中是否存在引用数据集版本的声明。"""
-    if isinstance(value, Mapping):
-        if "dataset_version_id" in value or "dataset_id" in value:
-            return True
-        if value.get("mode") in ("data_repeat", "data_full", "data_predict", "monthly_daily"):
-            return True
-        return any(_tariff_references_dataset(v) for v in value.values())
-    if isinstance(value, list):
-        return any(_tariff_references_dataset(item) for item in value)
-    return False
-
-
-def _project_uses_only_non_dataset_sources(
-    content: Mapping[str, Any] | None,
-    device_documents: Mapping[str, DeviceTypeSpec] | None,
-) -> bool:
-    """当项目存在预定义接口且全部显式声明为有限常量标量、且无电价数据集引用时返回 True。"""
-    if not isinstance(content, Mapping) or not device_documents:
-        return False
-    devices, _ = _model_section(dict(content))
-    if not devices:
-        return False
-    if any(_tariff_references_dataset(dev.get("economics")) for dev in devices):
-        return False
-    predefined_count = 0
-    for dev in devices:
-        spec = _device_spec(dev, device_documents)
-        if spec is None:
-            return False
-        params = dev.get("params") if isinstance(dev.get("params"), Mapping) else {}
-        for iface_name, iface in spec.interfaces.items():
-            if iface.type != "predefined":
-                continue
-            predefined_count += 1
-            if iface_name not in params:
-                return False
-            val = params[iface_name]
-            if isinstance(val, (bool, Mapping)) or not isinstance(val, (int, float)):
-                return False
-            if not math.isfinite(float(val)):
-                return False
-    return predefined_count > 0
-
-
 # ---------------------------------------------------------------------------
 # 检查项 b/d: 参数/变量/目标/约束/算法兼容(复用 U06)
 # ---------------------------------------------------------------------------
@@ -856,104 +811,168 @@ def _check_data(
     content: dict | None = None,
     device_documents: Mapping[str, DeviceTypeSpec] | None = None,
 ) -> None:
-    """数据集: 当存在需要数据集的来源时至少绑定一个版本; 绑定版本有效且属于本项目; UTC 偏移一致。
+    """数据集与价格序列预检: 以模型设备实例显式引用为唯一事实源。
 
-    绑定来源以当前草稿内容文档的 dataset_bindings 为权威(U03 dataset.bind),
-    不推断"项目名下数据集的最新版本"——那可能与项目实际计算输入不一致。
-    质量报告缺失/结构损坏一律按阻断处理(fail-closed), 不产生 500。
+    - 设备预定义接口须已声明有限常量或数据集版本来源(缺省报 VALID-DATA-001);
+    - 设备 params 引用的全部 dataset_version_id 与 economics 引用的全部 price_object_id
+      须真实存在、归属本项目且质量报告无阻断错误(fail-closed, 不产生 500)。
     """
     if content is None:
-        bindings = _load_dataset_bindings(db, project.id)
-    else:
-        raw_bindings = content.get("dataset_bindings")
-        bindings = [b for b in raw_bindings if isinstance(b, dict)] if isinstance(raw_bindings, list) else []
-    if not bindings:
-        if _project_uses_only_non_dataset_sources(content, device_documents):
-            return
-        diags.append(
-            make_diag(
-                VALID_DATA_NO_BINDING,
-                severity=SEVERITY_ERROR,
-                params={"project_id": project.id},
-                location={
-                    "object_type": "project",
-                    "object_id": str(project.id),
-                    "field": "dataset_bindings",
-                },
-            )
-        )
+        content = _current_draft_content(db, project.id)
+    devices, _ = _model_section(content)
+    if device_documents:
+        for dev in devices:
+            dev_name = dev.get("name")
+            if not isinstance(dev_name, str) or not dev_name:
+                continue
+            spec = _device_spec(dev, device_documents)
+            if spec is None:
+                continue
+            params = dev.get("params") if isinstance(dev.get("params"), Mapping) else {}
+            for iface_name, iface in spec.interfaces.items():
+                if iface.type != "predefined":
+                    continue
+                if iface_name not in params:
+                    diags.append(
+                        make_diag(
+                            VALID_DATA_NO_BINDING,
+                            severity=SEVERITY_ERROR,
+                            params={
+                                "project_id": project.id,
+                                "device": dev_name,
+                                "interface": iface_name,
+                            },
+                            location={
+                                "object_type": "device",
+                                "object_id": dev_name,
+                                "field": iface_name,
+                            },
+                        )
+                    )
+
+    version_ids = project_domain.referenced_dataset_version_ids(content)
+    price_oids = project_domain.referenced_price_oids(content)
+    if not version_ids and not price_oids:
         return
-    version_ids = [b["dataset_version_id"] for b in bindings if isinstance(b, dict)]
-    rows = dataset_domain.list_versions_by_ids(db, version_ids)
-    by_id = {v.id: v for v in rows}
+
     project_dataset_ids = set(dataset_domain.list_dataset_ids(db, project.id))
-    for binding in bindings:
-        if not isinstance(binding, dict) or not isinstance(binding.get("dataset_version_id"), int):
-            continue  # 内容损坏的绑定条目由草稿内容校验负责, 不在此重复报
-        version_id = binding["dataset_version_id"]
-        version = by_id.get(version_id)
-        loc = {
-            "object_type": "dataset_version",
-            "object_id": str(version_id),
-            "field": "quality_report",
-        }
-        if version is None:
-            diags.append(
-                make_diag(
-                    VALID_DATA_BINDING_BROKEN,
-                    severity=SEVERITY_ERROR,
-                    params={
-                        "dataset_version_id": version_id,
-                        "reason_code": "version_missing",
-                    },
-                    location=loc,
+    if version_ids:
+        rows = dataset_domain.list_versions_by_ids(db, version_ids)
+        by_id = {v.id: v for v in rows}
+        for version_id in version_ids:
+            version = by_id.get(version_id)
+            loc = {
+                "object_type": "dataset_version",
+                "object_id": str(version_id),
+                "field": "quality_report",
+            }
+            if version is None:
+                diags.append(
+                    make_diag(
+                        VALID_DATA_BINDING_BROKEN,
+                        severity=SEVERITY_ERROR,
+                        params={
+                            "dataset_version_id": version_id,
+                            "reason_code": "version_missing",
+                        },
+                        location=loc,
+                    )
                 )
-            )
-            continue
-        if version.dataset_id not in project_dataset_ids:
-            diags.append(
-                make_diag(
-                    VALID_DATA_BINDING_BROKEN,
-                    severity=SEVERITY_ERROR,
-                    params={
-                        "dataset_version_id": version_id,
-                        "reason_code": "foreign_version",
-                        "dataset_id": version.dataset_id,
-                    },
-                    location=loc,
+                continue
+            if version.dataset_id not in project_dataset_ids:
+                diags.append(
+                    make_diag(
+                        VALID_DATA_BINDING_BROKEN,
+                        severity=SEVERITY_ERROR,
+                        params={
+                            "dataset_version_id": version_id,
+                            "reason_code": "foreign_version",
+                            "dataset_id": version.dataset_id,
+                        },
+                        location=loc,
+                    )
                 )
-            )
-            continue
-        # 质量报告缺失/结构损坏 → fail-closed 阻断(无质量证据视为无效输入)
-        report = version.quality_report
-        if not isinstance(report, dict):
-            diags.append(
-                make_diag(
-                    VALID_DATA_VERSION_INVALID,
-                    severity=SEVERITY_ERROR,
-                    params={
-                        "dataset_id": version.dataset_id,
-                        "version_no": version.version_no,
-                        "reason_code": "quality_report_missing",
-                    },
-                    location=loc,
+                continue
+            report = version.quality_report
+            if not isinstance(report, dict):
+                diags.append(
+                    make_diag(
+                        VALID_DATA_VERSION_INVALID,
+                        severity=SEVERITY_ERROR,
+                        params={
+                            "dataset_id": version.dataset_id,
+                            "version_no": version.version_no,
+                            "reason_code": "quality_report_missing",
+                        },
+                        location=loc,
+                    )
                 )
-            )
-            continue
-        blocking_codes = _quality_blocking_codes(report)
-        if report.get("has_blocking_errors") or blocking_codes:
-            diags.append(
-                make_diag(
-                    VALID_DATA_VERSION_INVALID,
-                    severity=SEVERITY_ERROR,
-                    params={
-                        "dataset_id": version.dataset_id,
-                        "version_no": version.version_no,
-                        "codes": blocking_codes,
-                    },
-                    location=loc,
+                continue
+            blocking_codes = _quality_blocking_codes(report)
+            if report.get("has_blocking_errors") or blocking_codes:
+                diags.append(
+                    make_diag(
+                        VALID_DATA_VERSION_INVALID,
+                        severity=SEVERITY_ERROR,
+                        params={
+                            "dataset_id": version.dataset_id,
+                            "version_no": version.version_no,
+                            "codes": blocking_codes,
+                        },
+                        location=loc,
+                    )
                 )
+
+    if price_oids:
+        price_versions_by_oid: dict[str, Any] = {}
+        for ds_id in project_dataset_ids:
+            for ver in reversed(dataset_domain.list_versions(db, ds_id)):
+                qr = ver.quality_report
+                oid = qr.get("price_object_id") if isinstance(qr, Mapping) else None
+                if isinstance(oid, str) and oid and oid not in price_versions_by_oid:
+                    price_versions_by_oid[oid] = ver
+        for oid in price_oids:
+            ver = price_versions_by_oid.get(oid)
+            if ver is None:
+                diags.append(
+                    make_diag(
+                        VALID_DATA_BINDING_BROKEN,
+                        severity=SEVERITY_ERROR,
+                        params={
+                            "price_object_id": oid,
+                            "reason_code": "price_series_missing",
+                        },
+                        location={
+                            "object_type": "project",
+                            "object_id": str(project.id),
+                            "field": "energy_tariffs",
+                        },
+                    )
+                )
+                continue
+            report = ver.quality_report
+            blocking_codes = (
+                _quality_blocking_codes(report)
+                if isinstance(report, dict)
+                else ["QUALITY-REPORT-STRUCT"]
             )
+            if not isinstance(report, dict) or report.get("has_blocking_errors") or blocking_codes:
+                diags.append(
+                    make_diag(
+                        VALID_DATA_VERSION_INVALID,
+                        severity=SEVERITY_ERROR,
+                        params={
+                            "dataset_id": ver.dataset_id,
+                            "version_no": ver.version_no,
+                            "codes": blocking_codes,
+                        },
+                        location={
+                            "object_type": "dataset_version",
+                            "object_id": str(ver.id),
+                            "field": "quality_report",
+                        },
+                    )
+                )
 
 
 def _current_draft_content(db: Session, project_id: int) -> dict:
@@ -965,15 +984,6 @@ def _current_draft_content(db: Session, project_id: int) -> dict:
     content = project_domain.parse_content_object(raw)
     content.pop("applied_commands", None)
     return content
-
-
-def _load_dataset_bindings(db: Session, project_id: int) -> list[dict]:
-    """当前草稿内容文档的 dataset_bindings(U03 dataset.bind 写入的权威绑定来源)。"""
-    content = _current_draft_content(db, project_id)
-    bindings = content.get("dataset_bindings")
-    if not isinstance(bindings, list):
-        return []
-    return [b for b in bindings if isinstance(b, dict)]
 
 
 def _quality_blocking_codes(report: dict) -> list[str]:

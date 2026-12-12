@@ -112,7 +112,7 @@ test.describe('D2: 版本加载失败可见', () => {
     await expect(dialog).toBeHidden({ timeout: 30_000 })
 
     // 同项目 A1 版本失败(reload 重进, 不声称 state 沿用):
-    // 整组错误, A1/A2 行均不发布(A2 成功也不缩水), 无伪无版本/可绑定。
+    // 整组错误, A1/A2 行均不发布(A2 成功也不缩水), 无伪无版本。
     failA1Version = true
     await page.reload()
     await expect(page.getByText('页面加载失败')).toBeVisible({ timeout: 60_000 })
@@ -120,7 +120,7 @@ test.describe('D2: 版本加载失败可见', () => {
     expect(await page.getByText(dsA1Name).count()).toBe(0)
     expect(await page.getByText(dsA2Name).count()).toBe(0)
     expect(await page.getByText('该数据集暂无版本').count()).toBe(0)
-    expect(await page.getByRole('button', { name: '绑定到项目' }).count()).toBe(0)
+    expect(await page.getByRole('button', { name: '版本列表' }).count()).toBe(0)
     expect(writePosts).toEqual([])
     // 解除后重试: A1/A2 真实行恢复, 版本号/分辨率与已有 API 同源, A2 仍合法空。
     failA1Version = false
@@ -143,13 +143,13 @@ test.describe('D2: 版本加载失败可见', () => {
     await expect(page).toHaveURL(/\/data$/)
 
     // B 失败态只剩错误+重试(新挂载, 无旧行可滞留): 无伪“无版本”,
-    // 无可交互绑定按钮。
+    // 无残留行操作按钮。
     await expect(page.getByText('页面加载失败')).toBeVisible({ timeout: 60_000 })
     await expect(page.getByRole('button', { name: '重试', exact: true })).toBeVisible({ timeout: 30_000 })
     expect(await page.getByText(dsA1Name).count()).toBe(0)
     expect(await page.getByText(dsA2Name).count()).toBe(0)
     expect(await page.getByText('该数据集暂无版本').count()).toBe(0)
-    expect(await page.getByRole('button', { name: '绑定到项目' }).count()).toBe(0)
+    expect(await page.getByRole('button', { name: '版本列表' }).count()).toBe(0)
     expect(await page.getByText(dsBName).count()).toBe(0)
     expect(writePosts).toEqual([])
 

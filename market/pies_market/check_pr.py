@@ -21,6 +21,7 @@ from pies_market._common import MarketValidationError, load_strict_yaml
 from pies_market._contracts import (
     PLUGIN_KINDS,
     MarketError,
+    collect_dir_docs_and_media,
     extract_submission_metadata_from_pr_body,
     load_plugin_manifest,
     load_safe_yaml,
@@ -85,6 +86,10 @@ class MarketArtifactEntry:
     readme_path: Path | None
     consumes: tuple[str, ...] = ()
     produces: tuple[str, ...] = ()
+    readme_zh_path: Path | None = None
+    changelog_path: Path | None = None
+    changelog_zh_path: Path | None = None
+    media_paths: tuple[tuple[str, Path, str], ...] = ()
 
 
 def _validate_compatibility(compat: object) -> dict[str, str]:
@@ -775,6 +780,7 @@ def scan_and_validate_artifacts(
                         raise MarketValidationError(
                             f"Device model artifact missing non-empty README.md: {ver_dir}"
                         )
+                    docs_map, media_paths = collect_dir_docs_and_media(ver_dir)
                     entries.append(
                         MarketArtifactEntry(
                             id=art_id,
@@ -791,6 +797,10 @@ def scan_and_validate_artifacts(
                             artifact_dir=ver_dir,
                             source_path=source_path,
                             readme_path=readme_candidate,
+                            readme_zh_path=docs_map.get("readme_zh"),
+                            changelog_path=docs_map.get("changelog_en"),
+                            changelog_zh_path=docs_map.get("changelog_zh"),
+                            media_paths=media_paths,
                         )
                     )
                 else:
@@ -819,15 +829,19 @@ def scan_and_validate_artifacts(
                             require_market_fields=True,
                         )
                     if source_path.is_dir():
-                        readme_candidate = (
-                            ver_dir / "README.md"
-                            if (ver_dir / "README.md").is_file()
-                            else source_path / "README.md"
+                        docs_map, media_paths = collect_dir_docs_and_media(
+                            source_path, fallback_dir=ver_dir
                         )
+                        readme_candidate = docs_map.get("readme_en")
+                        readme_zh_candidate = docs_map.get("readme_zh")
+                        changelog_candidate = docs_map.get("changelog_en")
+                        changelog_zh_candidate = docs_map.get("changelog_zh")
                     else:
-                        readme_candidate = ver_dir / "README.md"
-                        if not readme_candidate.is_file():
-                            readme_candidate = None
+                        docs_map, media_paths = collect_dir_docs_and_media(ver_dir)
+                        readme_candidate = docs_map.get("readme_en")
+                        readme_zh_candidate = docs_map.get("readme_zh")
+                        changelog_candidate = docs_map.get("changelog_en")
+                        changelog_zh_candidate = docs_map.get("changelog_zh")
                     if pkg_info["plugin_id"] != art_id:
                         raise MarketValidationError(
                             f"plugin.yaml plugin_id {pkg_info['plugin_id']!r} mismatches meta {art_id!r}"
@@ -862,6 +876,10 @@ def scan_and_validate_artifacts(
                             readme_path=readme_candidate,
                             consumes=tuple(pkg_info["consumes"]),
                             produces=tuple(pkg_info["produces"]),
+                            readme_zh_path=readme_zh_candidate,
+                            changelog_path=changelog_candidate,
+                            changelog_zh_path=changelog_zh_candidate,
+                            media_paths=media_paths,
                         )
                     )
     return entries

@@ -18,20 +18,85 @@ from pies_market._contracts import (
     MARKET_INDEX_SCHEMA,
     MARKET_INDEX_VERSION,
     MarketError,
+    default_media_caption,
     pack_plugin_package,
+    validate_doc_bytes,
+    validate_media_entry,
     write_json_file,
 )
 from pies_market.check_pr import _load_and_check_publishers, scan_and_validate_artifacts
 from pies_market.official_suite import assemble_official_plugin, has_official_inject
 
 
-def _extract_readme_from_zip(archive: Path, dest: Path) -> bool:
+def _extract_file_from_zip(archive: Path, names: tuple[str, ...], dest: Path) -> bool:
     with zipfile.ZipFile(archive, "r") as zf:
-        for candidate in ("README.md", "readme.md"):
-            if candidate in zf.namelist():
-                dest.write_bytes(zf.read(candidate))
+        existing = set(zf.namelist())
+        for candidate in names:
+            if candidate in existing:
+                raw = zf.read(candidate)
+                validate_doc_bytes(raw, label=candidate)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(raw)
                 return True
     return False
+
+
+def _emit_entry_docs_and_media(
+    entry: Any,
+    *,
+    output_root: Path,
+    ver_tag: str,
+    item: dict[str, Any],
+) -> None:
+    doc_fields = (
+        ("readme_url", entry.readme_path, ("README.md", "readme.md"), "README.md"),
+        ("readme_zh_url", entry.readme_zh_path, ("README.zh-CN.md",), "README.zh-CN.md"),
+        ("changelog_url", entry.changelog_path, ("CHANGELOG.md",), "CHANGELOG.md"),
+        ("changelog_zh_url", entry.changelog_zh_path, ("CHANGELOG.zh-CN.md",), "CHANGELOG.zh-CN.md"),
+    )
+    for url_key, src_path, zip_candidates, out_suffix in doc_fields:
+        rel_doc = f"artifacts/{entry.id}-{ver_tag}.{out_suffix}"
+        if src_path is not None and src_path.is_file():
+            shutil.copy2(src_path, output_root / rel_doc)
+            item[url_key] = rel_doc
+        elif entry.kind != "device_model" and entry.source_path.is_file() and _extract_file_from_zip(
+            entry.source_path, zip_candidates, output_root / rel_doc
+        ):
+            item[url_key] = rel_doc
+
+    media_list: list[dict[str, Any]] = []
+    if entry.media_paths:
+        for sub_rel, abs_path, media_type in entry.media_paths:
+            rel_media = f"artifacts/{entry.id}-{ver_tag}.assets/{sub_rel}"
+            dest_media = output_root / rel_media
+            dest_media.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(abs_path, dest_media)
+            media_list.append(
+                {
+                    "url": rel_media,
+                    "media_type": media_type,
+                    "caption": default_media_caption(sub_rel),
+                }
+            )
+    elif entry.kind != "device_model" and entry.source_path.is_file():
+        with zipfile.ZipFile(entry.source_path, "r") as zf:
+            for member in sorted(zf.namelist()):
+                if member.startswith("assets/") and not member.endswith("/"):
+                    raw = zf.read(member)
+                    sub_rel, media_type = validate_media_entry(member, raw)
+                    rel_media = f"artifacts/{entry.id}-{ver_tag}.assets/{sub_rel}"
+                    dest_media = output_root / rel_media
+                    dest_media.parent.mkdir(parents=True, exist_ok=True)
+                    dest_media.write_bytes(raw)
+                    media_list.append(
+                        {
+                            "url": rel_media,
+                            "media_type": media_type,
+                            "caption": default_media_caption(sub_rel),
+                        }
+                    )
+    if media_list:
+        item["media"] = media_list
 
 
 def build_market_index(
@@ -100,10 +165,12 @@ def build_market_index(
             }
             if maintainer_email:
                 item["maintainer_email"] = maintainer_email
-            if entry.readme_path is not None and entry.readme_path.is_file():
-                rel_readme = f"artifacts/{entry.id}-r{entry.revision}.README.md"
-                shutil.copy2(entry.readme_path, output_root / rel_readme)
-                item["readme_url"] = rel_readme
+            _emit_entry_docs_and_media(
+                entry,
+                output_root=output_root,
+                ver_tag=f"r{entry.revision}",
+                item=item,
+            )
             index_artifacts.append(item)
         else:
             assert entry.version is not None
@@ -153,14 +220,12 @@ def build_market_index(
             }
             if maintainer_email:
                 item["maintainer_email"] = maintainer_email
-            rel_readme = f"artifacts/{entry.id}-{entry.version}.README.md"
-            if entry.readme_path is not None and entry.readme_path.is_file():
-                shutil.copy2(entry.readme_path, output_root / rel_readme)
-                item["readme_url"] = rel_readme
-            elif entry.source_path.is_file() and _extract_readme_from_zip(
-                entry.source_path, output_root / rel_readme
-            ):
-                item["readme_url"] = rel_readme
+            _emit_entry_docs_and_media(
+                entry,
+                output_root=output_root,
+                ver_tag=entry.version,
+                item=item,
+            )
             index_artifacts.append(item)
 
     timestamp = (

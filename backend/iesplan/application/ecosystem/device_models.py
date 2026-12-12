@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -11,9 +12,11 @@ from sqlalchemy.orm import Session
 from iesplan import audit as audit_domain
 from iesplan import ecosystem as ecosystem_domain
 from iesplan.application.ecosystem.common import (
+    MAX_DOC_BYTES,
     initial_approval_status,
     is_admin_user,
     serialize_artifact,
+    store_artifact_media_objects,
     validate_artifact_stable_id,
 )
 from iesplan.core.yamlmini import dump as _yaml_dump
@@ -104,6 +107,20 @@ def validate_device_model_case(*, yaml_text: str | bytes) -> dict[str, Any]:
     return {"valid": True, "diagnostics": [], "summary": summary}
 
 
+def _sanitize_docs_mapping(docs: Mapping[str, str] | None) -> dict[str, str]:
+    if not docs:
+        return {}
+    clean: dict[str, str] = {}
+    for key in ("readme_en", "readme_zh", "changelog_en", "changelog_zh"):
+        val = docs.get(key)
+        if isinstance(val, str) and val.strip():
+            encoded = val.encode("utf-8")
+            if len(encoded) > MAX_DOC_BYTES:
+                raise EcosystemValidationError(f"文档 {key!r} 超出 {MAX_DOC_BYTES} 字节限制")
+            clean[key] = val
+    return clean
+
+
 def import_device_model_case(
     db: Session,
     user: UserRecord,
@@ -112,6 +129,8 @@ def import_device_model_case(
     revision: int = 1,
     source_origin: str = "local_upload",
     expected_device_id: str | None = None,
+    docs: Mapping[str, str] | None = None,
+    media_files: Sequence[tuple[str, bytes, str, Mapping[str, str] | None]] | None = None,
 ) -> dict[str, Any]:
     """导入/上传 ies.device-model@1.0.0：严格保留 ID 与 revision，同版本 409 拒绝，异版本覆盖升级。"""
     if source_origin not in SOURCE_ORIGINS:
@@ -135,7 +154,8 @@ def import_device_model_case(
     canon_bytes = canonical_bytes(doc)
     version_str = str(rev)
 
-    metadata = {
+    clean_docs = _sanitize_docs_mapping(docs)
+    metadata: dict[str, Any] = {
         "schema": SCHEMA_ID,
         "schema_version": SCHEMA_VERSION,
         "revision": rev,
@@ -145,6 +165,8 @@ def import_device_model_case(
             for name, iface in doc.interfaces.items()
         ],
     }
+    if clean_docs:
+        metadata["docs"] = clean_docs
 
     settings_rec = ecosystem_domain.get_settings(db)
     admin_flag = is_admin_user(db, user.id)
@@ -203,6 +225,14 @@ def import_device_model_case(
                 ref_entity_type="local_artifacts",
                 purpose="生态设备模型规范文档",
             )
+            if media_files:
+                media_meta = store_artifact_media_objects(db, upgraded.id, media_files)
+                next_meta = dict(upgraded.metadata_json)
+                next_meta["media"] = media_meta
+                upgraded = ecosystem_domain.update_artifact(
+                    db, upgraded.id, metadata_json=next_meta
+                )
+                assert upgraded is not None
             install = None
             if install_status == "ready":
                 install = ecosystem_domain.upsert_member_install(
@@ -257,6 +287,14 @@ def import_device_model_case(
             ref_entity_type="local_artifacts",
             purpose="生态设备模型规范文档",
         )
+        if media_files:
+            media_meta = store_artifact_media_objects(db, artifact.id, media_files)
+            next_meta = dict(artifact.metadata_json)
+            next_meta["media"] = media_meta
+            artifact = ecosystem_domain.update_artifact(
+                db, artifact.id, metadata_json=next_meta
+            )
+            assert artifact is not None
         install = None
         if install_status == "ready":
             install = ecosystem_domain.upsert_member_install(

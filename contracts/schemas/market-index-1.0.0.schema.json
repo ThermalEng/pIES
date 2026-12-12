@@ -42,6 +42,14 @@
               "compatibility": { "$ref": "#/$defs/compatibility" },
               "url": { "$ref": "#/$defs/relative_path" },
               "readme_url": { "$ref": "#/$defs/relative_path" },
+              "readme_zh_url": { "$ref": "#/$defs/relative_path" },
+              "changelog_url": { "$ref": "#/$defs/relative_path" },
+              "changelog_zh_url": { "$ref": "#/$defs/relative_path" },
+              "media": {
+                "type": "array",
+                "maxItems": 10,
+                "items": { "$ref": "#/$defs/media_item" }
+              },
               "sha256": { "$ref": "#/$defs/sha256_hex" },
               "size_bytes": { "type": "integer", "minimum": 1 }
             }
@@ -86,6 +94,14 @@
               },
               "url": { "$ref": "#/$defs/relative_path" },
               "readme_url": { "$ref": "#/$defs/relative_path" },
+              "readme_zh_url": { "$ref": "#/$defs/relative_path" },
+              "changelog_url": { "$ref": "#/$defs/relative_path" },
+              "changelog_zh_url": { "$ref": "#/$defs/relative_path" },
+              "media": {
+                "type": "array",
+                "maxItems": 10,
+                "items": { "$ref": "#/$defs/media_item" }
+              },
               "sha256": { "$ref": "#/$defs/sha256_hex" },
               "size_bytes": { "type": "integer", "minimum": 1 }
             }
@@ -140,6 +156,16 @@
     "sha256_hex": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
+    },
+    "media_item": {
+      "type": "object",
+      "required": ["url", "media_type"],
+      "additionalProperties": false,
+      "properties": {
+        "url": { "$ref": "#/$defs/relative_path" },
+        "media_type": { "enum": ["image/svg+xml", "image/png", "image/jpeg", "image/webp"] },
+        "caption": { "$ref": "#/$defs/localized_name" }
+      }
     }
   }
 }

@@ -1,21 +1,20 @@
-# `ies.solver.highs@1.16.1`
+# HiGHS MILP/LP Solver (`ies.solver.highs@1.16.1`)
 
-Official HiGHS 1.16.1 MILP/LP solver plugin for pIES with direct sparse interior-point
-(`hipo`) root LP solving, bundled `on_demand_mutex` acceleration, and streaming 0-based
-`ies.primal-solution@1.0.0` output.
+![Overview Diagram](assets/overview.svg)
 
-Supports standard two-member MPS SOS1 through exact zero-bound branching, including
-unbounded members and acceleration `off`. It keeps the original column order and
-accepts ordinary SOS1 MPS files without a pIES-specific comment.
+## Overview
 
-Large LP relaxations use HiGHS's multi-threaded direct sparse Cholesky interior-point
-solver (`hipo`, falling back to `ipm` when unavailable) with threads sized to the
-container's allocated CPU quota. Only verified original-model incumbents are retained
-at the time limit, with uncertified global bounds and gaps left empty.
+Official HiGHS 1.16.1 solver plugin featuring multi-threaded `hipo` interior-point root LP solves, `on_demand_mutex` acceleration, strict wall-clock budgeting, and verified original-model primal solution streaming.
 
-The stage enforces its solver subprocess's wall-clock budget, including native
-preprocessing. Candidates replace complete files before publication. At this
-internal algorithm deadline the last complete verified candidate is returned as
-`feasible/time_limit`; without one, the result is `not_solved/time_limit`.
-Output conversion follows the solve budget. Nonzero child exits remain failures;
-external cancellation, container timeout, and OOM retain framework failure rules.
+## Stage Contracts
+
+- **Kind**: `solver`
+- **Consumes**: `ies.solver-bundle.mps@1.0.0`
+- **Produces**: `ies.primal-solution@1.0.0`
+- **Capabilities**: `solver.milp`, `solver.lp`, `solver.primal_solution`, `solver.on_demand_mutex`
+
+## Configurable Parameters
+
+| Key | Type | Default |
+|---|---|---|
+| `threads` | `integer` | `—` |

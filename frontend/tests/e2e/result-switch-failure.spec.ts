@@ -20,7 +20,6 @@ const EVALUATION = {
   operation_years: 1,
   discount_rate: 0.08,
   construction_payments: [{ t: 0, ratio: 1 }],
-  maintenance_expenses: [],
 }
 
 async function submitOptimization(
@@ -79,7 +78,7 @@ test.describe('C2/C3: 结果失败可见与切换状态归属', () => {
       planning_config: {
         objective: {
           sense: 'minimize',
-          expression: 'grid_import__period_energy_purchase + hp1__upfront_capex + 1 year * hp1__annual_fixed_om + hp1__period_variable_om',
+          expression: 'grid1__electricity_import__energy_purchase + hp1__construction + hp1__maintenance',
         },
         variables: {
           hp_cap: { device_ref: 'hp1', parameter: 'rated_heat_kw', lower_bound: '60', upper_bound: '1000', unit: 'kW' },

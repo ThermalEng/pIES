@@ -159,7 +159,6 @@ test.describe('1.5.0 MCP 专用凭证管理、协议隔离与数据转换说明�
               operation_years: 1,
               discount_rate: 0.08,
               construction_payments: [{ t: 0, ratio: 1 }],
-              maintenance_expenses: [],
             },
           },
         },
@@ -210,7 +209,7 @@ test.describe('1.5.0 MCP 专用凭证管理、协议隔离与数据转换说明�
     })
     expect(afterRevoke.status()).toBe(401)
 
-    // 8. 校验帮助中心侧栏官方 Skill 下载入口与 1.7.0 产品版本
+    // 8. 校验帮助中心侧栏官方 Skill 下载入口与 1.8.0 产品版本
     await page.goto('/help')
     const helpSkillLink = page.getByTestId('help-skill-download')
     await expect(helpSkillLink).toBeVisible({ timeout: 10_000 })
@@ -218,7 +217,7 @@ test.describe('1.5.0 MCP 专用凭证管理、协议隔离与数据转换说明�
     const helpManifestResp = await page.request.get(`${appUrl}/help/manifest.json`)
     expect(helpManifestResp.status()).toBe(200)
     const helpManifest = await helpManifestResp.json()
-    expect(helpManifest.appVersion).toBe('1.7.0')
+    expect(helpManifest.appVersion).toBe('1.8.0')
 
     session.assertNoErrors()
     await context.close()

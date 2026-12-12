@@ -1,8 +1,25 @@
-# Absorption Chiller (`ies.device.absorption_chiller`, r1)
+# Absorption Chiller (`ies.device.absorption_chiller`)
 
-Reference declarative `ies.device-model@1.0.0` model for a heat-driven absorption chiller.
+![Overview Diagram](assets/overview.svg)
+
+## Overview
+
+Drives absorption cooling (`cool_out`) using thermal input (`heat_in`) with auxiliary electric demand (`aux_electric_ratio`).
+
+All technical parameters in this device definition stay economics-free; project-specific construction, maintenance, and port tariffs are configured per instance in System Modeling.
 
 ## Interfaces
-- `heat_in` (`in`, carrier `heat`, unit `kW`): Thermal driving heat input.
-- `electricity_in` (`in`, carrier `electricity`, unit `kW`): Auxiliary pump electrical draw (`cool_out[t] * aux_electric_ratio`).
-- `cool_out` (`out`, carrier `cool`, unit `kW`, capped by `rated_cooling_kw`): Cooling output (`heat_in[t] * thermal_cop`).
+
+| Port | Direction | Carrier | Unit |
+|---|---|---|---|
+| `heat_in` | `in` | `heat` | `kW` |
+| `electricity_in` | `in` | `electricity` | `kW` |
+| `cool_out` | `out` | `cool` | `kW` |
+
+## Parameters
+
+| Property | Default | Unit |
+|---|---|---|
+| `rated_cooling_kw` | `600` | `kW` |
+| `thermal_cop` | `1.2` | `1` |
+| `aux_electric_ratio` | `0.03` | `1` |
